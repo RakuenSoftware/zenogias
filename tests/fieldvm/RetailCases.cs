@@ -208,6 +208,7 @@ internal static class RetailCases
                 for (int index = 0; index < host.Items[category].Length; index++)
                 { var slot = campaignWords.GetProperty("items")[category][index]; host.Items[category][index] = (slot[0].GetInt32(), slot[1].GetInt32()); }
         }
+        if (item.TryGetProperty("commands", out var commandWords)) for (int id = 0; id < 11; id++) host.CommandFlags[id] = commandWords[id].GetInt32();
         if (item.TryGetProperty("resume", out var resumeWords))
         {
             var r = host.Menus.Resume; r.Field = resumeWords[0].GetInt32(); r.Camera = resumeWords[1].GetInt32(); r.Position = resumeWords[2].GetInt32(); r.Entry = resumeWords[3].GetInt32(); r.Music = resumeWords[4].GetInt32();
@@ -247,6 +248,7 @@ internal static class RetailCases
         if (item.TryGetProperty("words", out var stateWords))
         {
             host.Control.Word233C = (short)stateWords.GetProperty("w233c").GetInt32(); host.TravelFlags = stateWords.GetProperty("travel").GetInt32();
+            if (stateWords.TryGetProperty("yggdrasil", out var yggdrasil)) for (int word = 0; word < 4; word++) host.Yggdrasil[word] = yggdrasil[word].GetInt32();
             host.PartyLockBits = stateWords.GetProperty("lock").GetInt32(); host.Control.TurnFlags = (byte)stateWords.GetProperty("flags").GetInt32();
             for (int word = 0; word < 3; word++) host.Control.TurnSteps[word] = (short)stateWords.GetProperty("steps")[word].GetInt32();
         }
@@ -276,6 +278,13 @@ internal static class RetailCases
         if (soundFrame) vm.SoundSources.Frame(vm);
         else if (item.TryGetProperty("frame", out var pictureFrame) && pictureFrame.GetBoolean()) host.Pictures.Frame(host);   // 800920d8, 800757f8
         else vm.Step();
+        if (item.TryGetProperty("observer_frame", out var observerFrame) && observerFrame.GetBoolean())   // fe b1, then 800a84c0 with the case's counter, blink row and drawn view heading
+        {
+            var hud = host.Pictures.Observer ?? throw new InvalidOperationException("fe b1 built no observer tiles.");
+            var words = picturesBefore.GetProperty("observer"); host.Pictures.ObserverCounter = words.GetProperty("counter").GetInt32(); hud.Blink = words.GetProperty("blink").GetInt32();
+            host.Camera.DrawnViewHeading = BinaryPrimitives.ReadInt16LittleEndian(Convert.FromHexString(cameraHex.GetString()!).AsSpan(0x10e));
+            hud.Frame(ref host.Pictures.ObserverCounter, host.Camera.DrawnViewHeading, host.Camera.EyeDrawn, host.Camera.TargetDrawn, host.Ratan2);
+        }
         if (instruction[0] == 0xc6 && vm.Budget != 8 + 0x20) return $"budget {vm.Budget}";
         var after = item.GetProperty("after");
         if (after.TryGetProperty("budget", out var budget) && budget.GetInt32() != vm.Budget) return $"budget retail {budget.GetInt32()}, runtime {vm.Budget}";
@@ -363,8 +372,9 @@ internal static class RetailCases
                 return $"distance lights 800b22e2..800b2339 differ: retail {distanceAfter.GetString()}";
         }
         if (after.TryGetProperty("words", out var wordsAfter) && (wordsAfter.GetProperty("lock").GetInt32() != host.PartyLockBits || wordsAfter.GetProperty("flags").GetInt32() != host.Control.TurnFlags || wordsAfter.GetProperty("w233c").GetInt32() != host.Control.Word233C || wordsAfter.GetProperty("travel").GetInt32() != host.TravelFlags
-            || Enumerable.Range(0, 3).Any(word => wordsAfter.GetProperty("steps")[word].GetInt32() != host.Control.TurnSteps[word])))
-            return $"+0x2318 / 800b21ae..b2 / 800b21d2 retail {wordsAfter}, runtime {host.PartyLockBits:x} {string.Join(',', host.Control.TurnSteps)} {host.Control.TurnFlags:x}";
+            || Enumerable.Range(0, 3).Any(word => wordsAfter.GetProperty("steps")[word].GetInt32() != host.Control.TurnSteps[word])
+            || (wordsAfter.TryGetProperty("yggdrasil", out var yggdrasilAfter) && Enumerable.Range(0, 4).Any(word => yggdrasilAfter[word].GetInt32() != host.Yggdrasil[word]))))
+            return $"+0x2318 / 800b21ae..b2 / 800b21d2 / +0x182c..+0x1834 retail {wordsAfter}, runtime {host.PartyLockBits:x} {string.Join(',', host.Control.TurnSteps)} {host.Control.TurnFlags:x} {string.Join(',', host.Yggdrasil)}";
         if (after.TryGetProperty("draw", out var drawAfter) && (drawAfter[0].GetInt32() != (short)host.Control.DrawBoundary || drawAfter[1].GetInt32() != vm.ObjectTurnX || drawAfter[2].GetInt32() != vm.ObjectTurnY || drawAfter[3].GetInt32() != vm.ObjectTurnZ))
             return $"800b21d4 / 800b2184..88 retail {drawAfter}, runtime {host.Control.DrawBoundary} {vm.ObjectTurnX} {vm.ObjectTurnY} {vm.ObjectTurnZ}";
         if (after.TryGetProperty("margins", out var marginsAfter) && (marginsAfter[0].GetInt32() != host.Control.ScreenMarginX || marginsAfter[1].GetInt32() != host.Control.ScreenMarginY))
@@ -375,6 +385,8 @@ internal static class RetailCases
             for (int word = 0; word < 5; word++) if (resumeAfter[word].GetInt32() != (runtime[word] & 0xffff)) return $"resume word +0x{0x231a + 2 * word:x} retail {resumeAfter[word]}, runtime {runtime[word]}";
             if ((after.GetProperty("frozen").GetInt32() != 0) != host.Control.RecordFrozen) return $"800b02c8 retail {after.GetProperty("frozen")}, runtime {host.Control.RecordFrozen}";
         }
+        if (after.TryGetProperty("commands", out var commandsAfter) && Enumerable.Range(0, 11).Any(id => commandsAfter[id].GetInt32() != host.CommandFlags[id]))
+            return $"Gear command flags +0x16da retail {commandsAfter}, runtime {string.Join(',', host.CommandFlags)}";
         if (after.TryGetProperty("campaign", out var campaignAfter))
         {
             if (campaignAfter.GetProperty("gold").GetInt32() != host.Gold || campaignAfter.GetProperty("recruited").GetInt32() != host.RecruitedBits || campaignAfter.GetProperty("frame").GetInt32() != host.PartyFrameBits)
@@ -453,7 +465,7 @@ internal static class RetailCases
         if (after.TryGetProperty("budget", out var budgetAfter) && budgetAfter.GetInt32() != vm.Budget) return $"budget retail {budgetAfter.GetInt32()}, runtime {vm.Budget}";
         if (after.GetProperty("accumulated").GetInt32() != (host.AccumulatedButtons & 0xffff)) return $"accumulated buttons retail {after.GetProperty("accumulated").GetInt32():x}, runtime {host.AccumulatedButtons:x}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield: retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
-        if (pictures && PictureWords.Diff(host, picturesBefore, after.GetProperty("pictures")) is { } pictureDifference) return "pictures " + pictureDifference;
+        if (pictures && PictureWords.Diff(host, picturesBefore, after.GetProperty("pictures"), instruction.Length > 2 ? instruction[2] : -1) is { } pictureDifference) return "pictures " + pictureDifference;
         if (after.TryGetProperty("movie", out var movieAfter) && MovieWords.Diff(host.Movie, movieAfter) is { } movieDifference) return "movie " + movieDifference;
         if (after.TryGetProperty("sources", out var sourcesAfter))
         {

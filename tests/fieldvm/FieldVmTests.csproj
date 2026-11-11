@@ -15,6 +15,21 @@
     <Compile Include="../../runtime/battling/BattlingMath.cs" />
     <Compile Include="../../runtime/battling/BattlingRandom.cs" />
     <Compile Include="../../runtime/field/*.cs" />
+    <Compile Include="../../runtime/battle/GearVm*.cs" />
+    <Compile Include="../../runtime/battle/GearController.cs" />
+    <Compile Include="../../runtime/battle/GearSkeleton.cs" />
+    <Compile Include="../../runtime/battle/GearTrack.cs" />
+    <Compile Include="../../runtime/battle/GearEffectSlots.cs" />
+    <Compile Include="../../runtime/battle/IGearHost*.cs" />
+    <Compile Include="../../runtime/battle/BattleCamera*.cs" />
+    <Compile Include="../../runtime/battle/BattleEffectTask.cs" />
+    <Compile Include="../../runtime/battle/BattleTerrain.cs" />
+    <Compile Include="../../runtime/battle/BattleEffectVm*.cs" />
+    <Compile Include="../../runtime/battle/BattleArenaTint.cs" />
+    <Compile Include="../../runtime/battle/BattleGears.Ribbons.cs" />
+    <Compile Include="../../runtime/battle/BattleEffectOpcodes*.cs" />
+    <Compile Include="../../runtime/battle/BattleEffectProgram.cs" />
+    <Compile Include="../../runtime/battle/GearProgramOpcodes*.cs" />
     <Compile Include="../../runtime/battling/BattlingMath.cs" />
     <Compile Include="*.cs" />
   </ItemGroup>

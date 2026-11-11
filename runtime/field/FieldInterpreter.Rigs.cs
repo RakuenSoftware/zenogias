@@ -82,7 +82,8 @@ public sealed partial class FieldInterpreter
         // (801e8030); the resource is the operand of the instruction after it (800acdec(5), the fe 5c 2 that follows):
         // 800b21dc[slot] = resource * 2 and directory 4 files 0x6ba / 0x6bb + resource * 2 are read; the frame yields.
         // Mode 2: once the read is done (80028a60(1)) the slot's Gear is built from them (801e742c; its operand is not read
-        // again) and +4 |= 0x2000; the frame yields. +4 loses 0x2000 first in every mode.
+        // again) and +4 |= 0x2000; the frame yields. +4 loses 0x2000 first in every mode. The wait undoes the fe dispatcher's
+        // advance (800a1028); any other mode leaves it, one byte past the fe (as fe ca does).
         Register(0x15c, static vm =>
         {
             if (vm.Host.MusicStreaming || vm.Host.DiscBusy) { vm.Yielded = true; return; }
@@ -99,7 +100,7 @@ public sealed partial class FieldInterpreter
                     vm.Host.ActorRig(vm.Actor, slot, vm.Rigs.Resource[slot] / 2);
                     entity.Flags4 |= 0x2000;
                     vm.Advance(5); break;
-                default: break;   // 800a133c: other modes only yield
+                default: vm.Advance(1); break;   // 800a10a0 / 800a10b4 -> 800a133c: other modes only yield; the fe dispatcher's advance (800869d0) stays: the PC is on the sub-opcode
             }
             vm.Yielded = true;
         });

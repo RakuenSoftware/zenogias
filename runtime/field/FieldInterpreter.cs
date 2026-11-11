@@ -13,8 +13,12 @@ public sealed partial class FieldInterpreter
 {
     /// <summary>Instructions one actor may run per frame (800a2250: 800a1ec8(8)).</summary>
     public const int FrameInstructions = 8;
-    /// <summary>800a1ef8: a run that reaches 0x401 instructions stops ("EVENTLOOP ERROR").</summary>
+    /// <summary>800a1ef8: a run that reaches 0x401 instructions ends there: 800a1f28 prints "EVENTLOOP ERROR" (unless the
+    /// debug word 800c268c is set) and both paths return (800a2018). The actor keeps its PC and goes on in its next run.</summary>
     public const int RunawayLimit = 0x401;
+    /// <summary>Runs cut at <see cref="RunawayLimit"/> (retail's "EVENTLOOP ERROR" prints), and the last one's actor and PC.</summary>
+    public int Runaways { get; private set; }
+    public (int Actor, int Pc) LastRunaway { get; private set; }
     /// <summary>Budget of a synchronous run (field start 800a2f30, 800a2400): 0xffff.</summary>
     public const int Unlimited = 0xffff;
 
@@ -99,8 +103,18 @@ public sealed partial class FieldInterpreter
     public bool SlotEnded;
     /// <summary>800afc7c: the run's instruction budget.</summary>
     public int Budget;
-    /// <summary>800afc74: an entry-0 script set up the actor's graphics (checked at 800a2f40).</summary>
-    public bool ActorInitialized;
+    /// <summary>800afc74: drawings set up since field start cleared it for this actor's entry 0 (800a2f10); 80076ac0
+    /// counts each one at its end (80077164..80077174), and 800a2f40 gives an actor whose entry 0 made none the default
+    /// drawing (field bank member 0).</summary>
+    public int DrawingsMade;
+
+    /// <summary>80076ac0 for a drawing from the field's sprite banks (or a Gear-graphics member): the host draws it and
+    /// 800afc74 counts it.</summary>
+    private void DrawSprite(int actor, in FieldSpriteSetup setup) { Host.ActorSprite(actor, setup); DrawingsMade++; }
+    /// <summary>80076ac0 from party slot <paramref name="slot"/>'s bank (8005a414 + 4*slot); counted in 800afc74.</summary>
+    private void DrawPartySprite(int actor, int character, int slot, int clutBank = 1) { Host.PartyMemberSprite(actor, character, slot, clutBank); DrawingsMade++; }
+    /// <summary>80076ac0(actor, 0, [8005a414], 1, 0, 0, 1), the absent member's drawing; counted in 800afc74.</summary>
+    private void DrawAbsent(int actor) { Host.AbsentPartyMember(actor); DrawingsMade++; }
     /// <summary>800c4268: dialogue windows opened (or attempted past the gates) this frame; 8009c5a8 opens one per frame.</summary>
     public int DialoguesOpened;
     /// <summary>Instructions executed since the interpreter was created (diagnostics).</summary>
@@ -149,7 +163,8 @@ public sealed partial class FieldInterpreter
     }
 
     /// <summary>
-    /// 800a1ec8(n): runs the current actor until the budget is spent, a yield after an ended slot, or a suspension.
+    /// 800a1ec8(n): runs the current actor until the budget is spent, a yield after an ended slot, a suspension, or 0x401
+    /// instructions (<see cref="RunawayLimit"/>).
     /// While <see cref="SlotEnded"/> is clear the budget is lifted to 0xffff after every instruction (800a1f8c).
     /// </summary>
     public void Run(int budget)
@@ -159,7 +174,7 @@ public sealed partial class FieldInterpreter
         if (budget <= 0) return;
         for (int count = 0; ; )
         {
-            if (count >= RunawayLimit) throw new FieldScriptException($"run of actor {Actor} exceeded 0x{RunawayLimit:x} instructions (retail EVENTLOOP ERROR, 800a1f28)", Entity.Pc, Code[Entity.Pc], FieldOpcodes.Bytes(Code, Entity.Pc, 4));
+            if (count >= RunawayLimit) { Runaways++; LastRunaway = (Actor, Entity.Pc); return; }   // 800a1ef8..800a1f30
             Step();
             if (!SlotEnded) Budget = Unlimited;
             if (Suspended) return;
@@ -194,13 +209,13 @@ public sealed partial class FieldInterpreter
         for (int actor = 0; actor < Entities.Length; actor++)
         {
             Select(actor);
-            ActorInitialized = false;
+            DrawingsMade = 0;                                                         // 800a2f10
             SlotEnded = false;
             Run(Unlimited);
-            if (!ActorInitialized)
+            if (DrawingsMade == 0)                                                    // 800a2f40
             {
                 var setup = new FieldSpriteSetup(0, 0, 0, 0, 0x80, 0);
-                Host.ActorSprite(actor, setup); Host.Actor(actor).Drawing = setup; Host.Actor(actor).DrawnAsMember = false; // 800a2f68
+                DrawSprite(actor, setup); Host.Actor(actor).Drawing = setup; Host.Actor(actor).DrawnAsMember = false; // 800a2f68
                 Entity.Flags4 |= 0x800;
             }
         }

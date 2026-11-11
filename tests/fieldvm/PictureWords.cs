@@ -30,7 +30,69 @@ internal static class PictureWords
         Background(p, Convert.FromHexString(e.GetProperty("background").GetString()!));
         var display = e.GetProperty("display");
         p.WideColumns = display.GetProperty("wide").GetInt32() != 0;
+        if (e.TryGetProperty("observer", out var observer)) p.ObserverCounter = observer.GetProperty("counter").GetInt32();
+        if (e.TryGetProperty("sprites", out var sprites))
+        {
+            var records = sprites.GetProperty("records"); int buffer = sprites.GetProperty("buffer").GetInt32();
+            p.ScreenSprites = records.ValueKind == JsonValueKind.Null ? null : records.EnumerateArray().Select(pair => Sprite(pair[buffer])).ToArray();
+        }
         Shorts(display.GetProperty("draw")).CopyTo(p.DrawAreas, 0); Shorts(display.GetProperty("display")).CopyTo(p.Displays, 0); Shorts(display.GetProperty("screen")).CopyTo(p.Screens, 0);
+    }
+
+    private static FieldPictures.ScreenSprite Sprite(JsonElement r) => new()
+    {
+        X = (short)r[0].GetInt32(), Y = (short)r[1].GetInt32(), Red = (byte)r[2].GetInt32(), Green = (byte)r[3].GetInt32(), Blue = (byte)r[4].GetInt32(),
+        U = (byte)r[5].GetInt32(), V = (byte)r[6].GetInt32(), Clut = (ushort)r[7].GetInt32(), Width = (short)r[8].GetInt32(), Height = (short)r[9].GetInt32(),
+    };
+
+    private static int[] Words(FieldPictures.ScreenSprite s) => [s.X, s.Y, s.Red, s.Green, s.Blue, s.U, s.V, s.Clut, s.Width, s.Height];
+
+    /// <summary>fe d4: the drawn buffer's records are the model's; the other buffer shares colour, texels and size, and its
+    /// position is the model's after a build (mode 0) and untouched otherwise. Retail's ordering-table chain is the drawn
+    /// list last to first.</summary>
+    private static string? SpritesDiff(FieldPictures p, JsonElement before, JsonElement after, int mode)
+    {
+        var records = after.GetProperty("records");
+        if ((records.ValueKind == JsonValueKind.Null) != (p.ScreenSprites == null)) return $"screen sprite block 800afc68 retail {(records.ValueKind == JsonValueKind.Null ? "null" : "set")}, runtime {(p.ScreenSprites == null ? "null" : "set")}";
+        if (p.ScreenSprites is { } sprites)
+        {
+            int buffer = before.GetProperty("buffer").GetInt32(); var old = before.GetProperty("records");
+            for (int n = 0; n < sprites.Length; n++)
+            {
+                var model = Words(sprites[n]);
+                var drawn = records[n][buffer].EnumerateArray().Select(v => v.GetInt32()).ToArray();
+                var other = records[n][buffer ^ 1].EnumerateArray().Select(v => v.GetInt32()).ToArray();
+                if (!drawn.SequenceEqual(model)) return $"screen sprite {n} (buffer {buffer}) retail [{string.Join(",", drawn)}], runtime [{string.Join(",", model)}]";
+                var expected = (int[])model.Clone();
+                if (mode != 0 && old.ValueKind != JsonValueKind.Null) { expected[0] = old[n][buffer ^ 1][0].GetInt32(); expected[1] = old[n][buffer ^ 1][1].GetInt32(); }
+                if (!other.SequenceEqual(expected)) return $"screen sprite {n} (other buffer) retail [{string.Join(",", other)}], runtime [{string.Join(",", expected)}]";
+            }
+        }
+        var chain = after.GetProperty("chain").EnumerateArray().Select(v => v.ToString()).ToArray();
+        var linked = Enumerable.Reverse(p.ScreenSpritesDrawn).Select(n => n.ToString()).ToArray();
+        return chain.SequenceEqual(linked) ? null : $"ordering-table slot retail [{string.Join(",", chain)}], runtime [{string.Join(",", linked)}]";
+    }
+
+    /// <summary>fe b1 / 800a84c0: 800af278, the counter and blink row, every tile of the drawn buffer as a POLY_FT4 (colour
+    /// 0x80, code 0x2e: textured, semi-transparent), both buffers equal after the setup, and the slot's chain (last linked first).</summary>
+    private static string? ObserverDiff(FieldPictures p, JsonElement after)
+    {
+        var hud = p.Observer;
+        if ((after.GetProperty("set").GetInt32() != 0) != (hud != null)) return $"observer 800af278 retail {after.GetProperty("set").GetInt32()}, runtime {(hud != null ? 1 : 0)}";
+        if (hud == null) return null;
+        if (after.GetProperty("counter").GetInt32() != p.ObserverCounter || after.GetProperty("blink").GetInt32() != hud.Blink) return $"observer counter / blink retail {after.GetProperty("counter")} / {after.GetProperty("blink")}, runtime {p.ObserverCounter} / {hud.Blink}";
+        var tiles = after.GetProperty("tiles");
+        for (int n = 0; n < FieldObserverHud.TileCount; n++)
+        {
+            var t = hud.Tiles[n]; int x0 = t.X, y0 = t.Y, x1 = t.X + t.Width, y1 = t.Y + t.Height;
+            int[] model = [0x80, 0x80, 0x80, 0x2e, x0, y0, t.U[0], t.V[0], FieldObserverHud.Clut, x1, y0, t.U[1], t.V[1], 0xe | t.Rate << 5, x0, y1, t.U[2], t.V[2], x1, y1, t.U[3], t.V[3]];
+            var retail = tiles[n].EnumerateArray().Select(v => v.GetInt32()).ToArray();
+            if (!retail.SequenceEqual(model)) return $"observer tile {n} retail [{string.Join(",", retail)}], runtime [{string.Join(",", model)}]";
+        }
+        var chain = after.GetProperty("chain").EnumerateArray().Select(v => v.ToString()).ToArray();
+        var linked = Enumerable.Reverse(hud.Linked).Select(n => n.ToString()).ToArray();
+        if (!chain.SequenceEqual(linked)) return $"observer slot retail [{string.Join(",", chain)}], runtime [{string.Join(",", linked)}]";
+        return null;
     }
 
     private static short[] Shorts(JsonElement list) => list.EnumerateArray().Select(v => (short)v.GetInt32()).ToArray();
@@ -60,7 +122,7 @@ internal static class PictureWords
         return b;
     }
 
-    public static string? Diff(UnboundFieldHost host, JsonElement before, JsonElement e)
+    public static string? Diff(UnboundFieldHost host, JsonElement before, JsonElement e, int mode = -1)
     {
         var p = host.Pictures;
         var calls = e.GetProperty("calls").EnumerateArray().Select(c => c.GetString()!).ToArray();
@@ -93,6 +155,8 @@ internal static class PictureWords
         if ((display.GetProperty("wide").GetInt32() != 0) != p.WideColumns) return $"wide picture 800adb54 retail {display.GetProperty("wide").GetInt32()}, runtime {p.WideColumns}";
         foreach (var (name, words) in new[] { ("draw", p.DrawAreas), ("display", p.Displays), ("screen", p.Screens) })
             if (!Shorts(display.GetProperty(name)).SequenceEqual(words)) return $"{name} environments retail [{string.Join(",", Shorts(display.GetProperty(name)))}], runtime [{string.Join(",", words)}]";
+        if (e.TryGetProperty("observer", out var observerAfter) && ObserverDiff(p, observerAfter) is { } observerDifference) return observerDifference;
+        if (e.TryGetProperty("sprites", out var spritesAfter) && SpritesDiff(p, before.GetProperty("sprites"), spritesAfter, mode) is { } spriteDifference) return spriteDifference;
         var background = Convert.FromHexString(e.GetProperty("background").GetString()!);
         var mine = BackgroundBytes(p, Convert.FromHexString(before.GetProperty("background").GetString()!));
         for (int at = 0; at < background.Length; at++) if (background[at] != mine[at]) return $"background word 800b{0x80 + at:x4}: retail {background[at]:x2}, runtime {mine[at]:x2}";

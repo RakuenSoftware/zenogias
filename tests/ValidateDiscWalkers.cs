@@ -108,6 +108,14 @@ public partial class ValidateDiscWalkers : Node
                         last[actor] = at;
                     }
                     if (tick % 30 == 0 && moved.Count > 0) GD.Print($"DISC_WALKERS tick={tick} field={view.FieldId} {string.Join(" ", moved)}");
+                    if (tick % 30 == 0)
+                        foreach (int traced in new[] { view.Host.ControlledActor, 10 })
+                        {
+                            if ((uint)traced >= (uint)vm.Entities.Length) continue;
+                            var e = vm.Entities[traced]; var w = view.Host.Actor(traced);
+                            view.Host.TryActorPosition(traced, out var tp);
+                            GD.Print($"DISC_WALKERS trace tick={tick} actor={traced} at=({tp.X >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) speed18={w.ModelSpeed:x} rate={w.ModelRate:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} pc={e.Pc:x4} pad={view.State.Input.Buttons:x} hold={view.State.Control.PlayerHold}");
+                        }
                     if (tick % 30 == 0 && view.Host.ChildrenDrawing is { } children && children != (0, 0)) GD.Print($"DISC_WALKERS tick={tick} field={view.FieldId} children sprites={children.Sprites} models={children.Models} tasks={view.Host.SpriteVm.Tasks.Count}");
                     if (captureTicks.Contains(tick) && capture != "" && DisplayServer.GetName() != "headless")
                     {

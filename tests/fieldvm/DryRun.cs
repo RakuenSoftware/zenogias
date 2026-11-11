@@ -16,9 +16,9 @@ internal static class DryRun
         var script = new FieldScript(archive.Script);
         // New Game's party characters (kernel directory 16 file 1, +0x1d34) and the field overlay's tables.
         var state = disc.DirectoryFile(16, 1); var overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
-        var host = new UnboundFieldHost(0xff, 0xff, 0xff) { Overlay = address => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))), DialogueBlock = archive.Dialogue, TriggerBlock = archive.Triggers, Walkmesh = new FieldWalkmesh(archive.Walkmesh) };
+        var arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable());
+        var host = new DryRunHost(arctangent, 0xff, 0xff, 0xff) { FieldFile = number => disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2), Overlay = address => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))), DialogueBlock = archive.Dialogue, TriggerBlock = archive.Triggers, Walkmesh = new FieldWalkmesh(archive.Walkmesh) };
         for (int slot = 0; slot < 3; slot++) host.Characters[slot] = state[0x1d34 + slot];
-        var arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()); host.Atan2 = arctangent.Atan2;
         host.Encounters = FieldEncounters.ForSection(archive.Encounters); host.Buttons = pad;
         host.ControlledActor = 0;   // 80070ac8: field init
         for (int actor = 0; actor < script.ActorCount; actor++) host.Positions[actor] = default;
@@ -46,8 +46,10 @@ internal static class DryRun
                     if (movies.Frame(0)) Console.WriteLine($"field {field}: frame {frame}: movie loop ended at movie frame {host.Movie.Frame}");
                     continue;
                 }
+                host.Pictures.BeginFrame();                  // 80073f50: the swap clears the ordering table
                 vm.Host.Camera.Frame(vm.Host); vm.Frame();   // 80073230 then 800a2030, as the field loop
                 vm.ActorFrame();                             // 8008110c: walks recorded as host calls (no surface: the step only)
+                host.Rigs.Frame(vm, host);                   // 8007554c -> 8007520c: the Gear slots (after the draw pass hands them their actors)
                 host.Pictures.Frame(host);                   // 800757f0 / 800757f8
                 if (host.Calls.Find(call => call.StartsWith("encounter(", StringComparison.Ordinal)) is { } started)
                 {
@@ -58,6 +60,7 @@ internal static class DryRun
                 if (movies.Begin(1)) { screen.Shown = -1; Console.WriteLine($"field {field}: frame {frame}: movie file {screen.File} sector {screen.Sector} frames {host.Movie.FirstFrame}..{host.Movie.LastFrame} state {host.Movie.State} xa channel {screen.Audio} cues {host.Movie.CueList}"); }
             }
             Console.WriteLine($"field {field}: {frames} frames, {vm.Executed} instructions; encounters period {host.Encounters.Period} count {host.Encounters.Count} countdown {host.Encounters.Countdown}, controlled {host.ControlledActor}");
+            if (vm.Runaways > 0) Console.WriteLine($"  runaway runs (EVENTLOOP ERROR, 800a1f28): {vm.Runaways}, last actor {vm.LastRunaway.Actor} at 0x{vm.LastRunaway.Pc:x4}");
             foreach (string call in host.Calls) if (call.StartsWith("rig", StringComparison.Ordinal)) Console.WriteLine($"  {call}");
             var pictures = host.Pictures;
             Console.WriteLine($"  pictures: vram calls {host.VramCalls.Count} [{string.Join(" ", System.Linq.Enumerable.Take(host.VramCalls, 6))}] strips {pictures.Strips.Count} palette rows {(pictures.Capture?.Length ?? 0) / 256} screen mode {pictures.ScreenMode}");
@@ -79,6 +82,13 @@ internal static class DryRun
             Console.WriteLine($"field {field}: stopped after {vm.Executed} instructions: {error.Message}");
             foreach (string call in host.Calls) if (call.StartsWith("rig", StringComparison.Ordinal)) Console.WriteLine($"  {call}");
             if (missing.Count > 0) Console.WriteLine("skipped (analysis only): " + string.Join(" ", System.Linq.Enumerable.Select(missing, kv => $"{kv.Key}x{kv.Value}")));
+            return 1;
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or Xeno.Battle.GearProgramException)
+        {
+            // A refusal outside the interpreter's own errors (a host, decoder or owner): where the running actor stood.
+            Console.WriteLine($"field {field}: stopped after {vm.Executed} instructions: {error.GetType().Name}: {error.Message} (actor {vm.Actor}, pc 0x{vm.Entity.Pc:x4})");
+            foreach (string call in host.Calls) if (call.StartsWith("rig", StringComparison.Ordinal)) Console.WriteLine($"  {call}");
             return 1;
         }
     }

@@ -111,10 +111,11 @@ public sealed partial class XenoFieldHost
         var state = Actor(actor);
         Array.Clear(state.Model);
         var task = new BattleEffectTask(state.Model) { Name = $"field actor {actor}", Primary = bank, Code = bank.Data };
-        _spriteSetups[actor] = (bank, placement);
+        _spriteSetups[actor] = (bank, placement, setup.ClutBank != 0);
         task.Initialize();
         // 800245d8: animation n from the primary set (+48), ~n from the alternate (+4c: fe 4b binds the actor's file there).
-        task.Animations = animation => animation >= 0 ? (bank.Data, bank.AnimationHeader(animation))
+        int member = placement.Member;
+        task.Animations = animation => animation >= 0 ? (bank.Data, animation < bank.AnimationCount ? bank.AnimationHeader(animation) : throw new BattleEffectException($"Field actor {actor}: sprite animation {animation} is outside its set (field bank member {member}, {bank.AnimationCount} animations)."))
             : task.Alternate is { } alternate ? (alternate.Data, alternate.AnimationHeader(~animation))
             : throw new BattleEffectException($"Field actor {actor}: sprite animation {animation} names the alternate set (+4c), and no file is bound to the object (fe 4a / fe 4b).");
         task.AliasTable = bank.AnimationTable + ((bank.U16(bank.AnimationTable) & 0x3f) + 1) * 2;
@@ -151,9 +152,10 @@ public sealed partial class XenoFieldHost
         }
         _spritesDrew.Add(actor); _shownFrames.Remove(actor);
         PresentSprites();
+        PresentLooks();
     }
 
-    private readonly Dictionary<int, (SpriteBank Bank, FieldSpritePlacement Placement)> _spriteSetups = new();
+    private readonly Dictionary<int, (SpriteBank Bank, FieldSpritePlacement Placement, bool Party)> _spriteSetups = new();
 
     /// <summary>fe 4b / fe 4e: the actor's drawn object takes (or loses) its bound file as the alternate set +4c (80021bf0);
     /// the file is a sprite bank decoded by the one decoder, and the drawing carries its frames beside the primary's.</summary>
@@ -171,7 +173,7 @@ public sealed partial class XenoFieldHost
     /// <summary>The actor's drawing again from its placement, alternate set and page table (fe 4b, fe a6 / fe a7).</summary>
     private void Redraw(int actor, BattleEffectTask task, FieldSpritePlacement placement)
     {
-        var (asset, _) = Drawings!.Bank(placement, Scene.PresentationHz, task.Alternate, task.Pages);
+        var (asset, _) = Drawings!.Bank(placement, Scene.PresentationHz, task.Alternate, task.Pages, _spriteSetups.TryGetValue(actor, out var drawn) && drawn.Party ? drawn.Bank : null);
         _spriteAssets[actor] = asset;
         var error = Scene.SetCharacter(Id(actor), asset, preservePresentation: true);
         if (error != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot take its drawing with the alternate set: {error}");
@@ -179,13 +181,12 @@ public sealed partial class XenoFieldHost
     }
 
     /// <summary>fe 5e: 80023290 on the actor's drawn object (the one kernel routine, <see cref="BattleEffectVm.Blend"/>). A sprite
-    /// applies it to its drawing (8001f6b0); the blend is not presented yet (reported). A model object takes the words.</summary>
+    /// applies it to its drawing (8001f6b0; presented by <see cref="PresentLooks"/>). A model object takes the words.</summary>
     public void SpriteBlend(int actor, int mode)
     {
         var task = SpriteTask(actor) ?? new BattleEffectTask(Actor(actor).Model) { Name = $"field actor {actor} (model object)" };
         if (!BattleEffectVm.Blend(task, mode) || !_spriteActors.ContainsKey(task)) return;
-        _spritesDrew.Add(actor);
-        if ((task.U32(0x3c) & 0xe0) != 0) Report($"blend{actor}", $"blend actor={actor} mode={(task.U32(0x3c) >> 5) & 7} reason=\"the semi-transparency of a field sprite (8001f6b0) is not presented\"");
+        _spritesDrew.Add(actor);   // the look goes to the drawing in the frame's draw pass (PresentLooks)
     }
 
     /// <summary>fe a6 / fe a7: 8002303c gives the actor's sprite a page table (travel record +0x18): entry 0 its picture
@@ -249,7 +250,7 @@ public sealed partial class XenoFieldHost
             var entity = Interpreter!.Entities[actor];
             int slot = (int)(entity.Flags12C >> 13) & 7;
             int rig = animation < 0x10 ? OverlayByte(0x800adfb8u + (uint)animation) : animation - 0x10;
-            if (_rigs.ContainsKey(slot)) StartRigAnimation(slot, rig);   // 801e836c: an empty slot starts nothing
+            if (GearRigs.Has(slot)) StartRigAnimation(slot, rig);   // 801e836c: an empty slot starts nothing
             Interpreter.Rigs.Animation[slot] = rig;
             return true;
         }

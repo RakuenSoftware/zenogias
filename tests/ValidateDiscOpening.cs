@@ -29,6 +29,13 @@ public partial class ValidateDiscOpening : Node
         try
         {
             TitleLoop.DiscFields = true;
+            // --route=FIELD:X:Z[:t],...: goal-directed walking as a player steers. In each field the player first learns which
+            // way each direction button walks (12 ticks each), then holds the button (or pair) whose walk points most toward
+            // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
+            // point named for the new field.
+            var route = new List<(int Field, int X, int Z, bool Talk)>(); int traceFrom = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0;
+            var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0;
+            string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false; int battleStart = 0;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -36,6 +43,15 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) _capture = arg[10..];
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = arg[7..].Split(',');
                 else if (arg == "--battles") battles = true;
+                else if (arg.StartsWith("--trace-from=", StringComparison.Ordinal)) traceFrom = int.Parse(arg[13..]);
+                else if (arg.StartsWith("--route=", StringComparison.Ordinal))
+                    foreach (string step in arg[8..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var parts = step.Split(':');
+                        // FIELD:aN[:t] steers to actor N (where it stands) instead of a fixed point.
+                        if (parts[1].StartsWith('a')) route.Add((int.Parse(parts[0]), int.MinValue + int.Parse(parts[1][1..]), 0, parts.Length > 2 && parts[2] == "t"));
+                        else route.Add((int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), parts.Length > 3 && parts[3] == "t"));
+                    }
                 else if (arg.StartsWith("--walk=", StringComparison.Ordinal))
                     foreach (string step in arg[7..].Split(',', StringSplitOptions.RemoveEmptyEntries))
                     {
@@ -46,7 +62,7 @@ public partial class ValidateDiscOpening : Node
             }
             bool cycle = false;
             if (walk.Count == 0 && Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--play")) { cycle = true; foreach (var d in new[] { "ui_up", "ui_right", "ui_down", "ui_left" }) walk.Add((d, 90)); }
-            static void Press(string action, bool pressed) => Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = pressed });
+            static void Press(string action, bool pressed) { foreach (var part in action.Split('+')) Input.ParseInputEvent(new InputEventAction { Action = part, Pressed = pressed }); }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             // Analysis only: --skip=NAME,... advances over those unimplemented (other lanes') opcodes and reports each count;
             // a run with skips is not a route result.
@@ -127,7 +143,21 @@ public partial class ValidateDiscOpening : Node
                         lastView = view; shown = ""; quiet = 0;
                         GD.Print($"DISC_OPENING field={view.FieldId} entry={loop.FieldEntry} actors={view.Interpreter.Entities.Length} startup_executed={view.Interpreter.Executed} tick={tick}");
                     }
-                    if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} field={view.FieldId} executed={view.Interpreter.Executed} paused={loop.Paused}/{GetTree().Paused} menu={loop.DiscMenuOpen} hold={view.State.Control.PlayerHold} held=0x{view.State.Input.Buttons:x} camera mode={view.State.Camera.Mode} actor={view.State.Camera.Actor} eye={view.State.Camera.EyeDrawn.Integer} target={view.State.Camera.TargetDrawn.Integer} goal={view.State.Camera.TargetGoal.Integer} pitch={view.State.Camera.Pitch} distance={view.State.Camera.Distance} heading={view.State.Camera.Heading} area=({view.State.Camera.AreaX},{view.State.Camera.AreaZ},{view.State.Camera.AreaWidth},{view.State.Camera.AreaDepth})");
+                    if (tick % 30 == 0 && traceFrom >= 0 && tick >= traceFrom)
+                        foreach (int traced in new[] { view.Host.ControlledActor, 10 })
+                        {
+                            if ((uint)traced >= (uint)view.Interpreter.Entities.Length) continue;
+                            var e = view.Interpreter.Entities[traced]; var w = view.Host.Actor(traced);
+                            view.Host.TryActorPosition(traced, out var tp);
+                            GD.Print($"DISC_OPENING trace tick={tick} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} pc={e.Pc:x4} pad={view.State.Input.Buttons:x}");
+                        }
+                    if (tick % 600 == 0)
+                    {
+                        var at = new List<string>();
+                        for (int actor = 0; actor < view.Interpreter.Entities.Length; actor++) if (view.Host.TryActorPosition(actor, out var q)) at.Add($"{actor}:({q.X >> 16},{q.Z >> 16})@{view.Interpreter.Entities[actor].Pc:x4}");
+                        GD.Print($"DISC_OPENING actors tick={tick} field={view.FieldId} " + string.Join(" ", at));
+                    }
+                    if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} field={view.FieldId} executed={view.Interpreter.Executed} player={view.Host.ControlledActor}:{(view.Host.TryActorPosition(view.Host.ControlledActor, out var me0) ? $"({me0.X >> 16},{me0.Y >> 16},{me0.Z >> 16})" : "-")} paused={loop.Paused}/{GetTree().Paused} menu={loop.DiscMenuOpen} hold={view.State.Control.PlayerHold} held=0x{view.State.Input.Buttons:x} camera mode={view.State.Camera.Mode} actor={view.State.Camera.Actor} eye={view.State.Camera.EyeDrawn.Integer} target={view.State.Camera.TargetDrawn.Integer} goal={view.State.Camera.TargetGoal.Integer} pitch={view.State.Camera.Pitch} distance={view.State.Camera.Distance} heading={view.State.Camera.Heading} area=({view.State.Camera.AreaX},{view.State.Camera.AreaZ},{view.State.Camera.AreaWidth},{view.State.Camera.AreaDepth})");
                     window = view.Field.Dialogues.Count > 0;
                     // The dialogue windows (8009c5a8 -> the window model -> the presenter): once their text has stood still for 20
                     // frames (typed out, waiting for the player), what they show, with a capture.
@@ -149,13 +179,61 @@ public partial class ValidateDiscOpening : Node
                 string? want = null;
                 // A player taps confirm through windows and scenes that wait for a button; with control and a walk
                 // schedule, the schedule's direction is held instead.
-                bool walking = !window && walk.Count > 0 && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold == 0;
+                bool control = !window && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold == 0;
+                // A scene took control away: the camera may have turned, so the player learns the buttons again.
+                if (!control && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold != 0) learnField = -1;
+                bool walking = control && walk.Count > 0;
+                if (control && routeIndex < route.Count)
+                {
+                    var view = loop.DiscField!; int field = view.FieldId;
+                    if (route[routeIndex].Field != field)
+                        for (int next = routeIndex + 1; next < route.Count; next++) if (route[next].Field == field) { routeIndex = next; learnField = -1; break; }
+                    if (route[routeIndex].Field == field && view.Host.TryActorPosition(view.Host.ControlledActor, out var me))
+                    {
+                        walking = false; confirmAge = 0;
+                        if (learnField != field)
+                        {
+                            if (learnTick == 0) { learned.Clear(); GD.Print($"DISC_OPENING route learn field={field} tick={tick}"); }
+                            int phase = learnTick / 12; want = buttons[phase];
+                            if (learnTick % 12 == 2) learnFrom = me;
+                            if (learnTick % 12 == 11) learned[buttons[phase]] = ((me.X - learnFrom.X) / 65536.0, (me.Z - learnFrom.Z) / 65536.0);
+                            if (++learnTick == 48)
+                            {
+                                learnField = field; learnTick = 0; bestDistance = double.MaxValue; stuck = 0;
+                                foreach (var (a, b) in new[] { (0, 1), (1, 2), (2, 3), (3, 0) }) learned[buttons[a] + "+" + buttons[b]] = (learned[buttons[a]].X + learned[buttons[b]].X, learned[buttons[a]].Z + learned[buttons[b]].Z);
+                                GD.Print($"DISC_OPENING route learned field={field} " + string.Join(" ", System.Linq.Enumerable.Select(learned, pair => $"{pair.Key}=({pair.Value.X:0.#},{pair.Value.Z:0.#})")));
+                            }
+                        }
+                        else
+                        {
+                            var (_, gx0, gz0, talk) = route[routeIndex];
+                            if (gx0 < int.MinValue + 256 && view.Host.TryActorPosition(gx0 - int.MinValue, out var target)) { gx0 = target.X >> 16; gz0 = target.Z >> 16; }
+                            double gx = gx0 - me.X / 65536.0, gz = gz0 - me.Z / 65536.0, distance = Math.Sqrt(gx * gx + gz * gz);
+                            if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) distance={distance:0} tick={tick}"); await Capture("stuck"); }
+                            if (distance < (route[routeIndex].X < int.MinValue + 256 ? 24 : 8) || stuck > 600)
+                            {
+                                if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < 2 ? "ui_accept" : null;
+                                else { GD.Print($"DISC_OPENING route {(stuck > 600 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}"); routeIndex++; arrivedTicks = 0; bestDistance = double.MaxValue; stuck = 0; }
+                            }
+                            else
+                            {
+                                double best = double.MinValue;
+                                foreach (var (button, way) in learned)
+                                {
+                                    double length = Math.Sqrt(way.X * way.X + way.Z * way.Z); if (length < 1e-6) continue;
+                                    double score = (way.X * gx + way.Z * gz) / length;
+                                    if (score > best) { best = score; want = button; }
+                                }
+                            }
+                        }
+                    }
+                }
                 if (walking)
                 {
                     confirmAge = 0; want = walk[walkStep].Action;
                     if (--walkLeft <= 0 && (walkStep < walk.Count - 1 || cycle)) { walkStep = (walkStep + 1) % walk.Count; walkLeft = walk[walkStep].Ticks; GD.Print($"DISC_OPENING walk step={walkStep} {walk[walkStep].Action ?? "none"} tick={tick}"); }
                 }
-                else { confirmAge++; if (confirmAge % 12 < 2) want = "ui_accept"; }
+                else if (want == null && !(control && routeIndex < route.Count && route[routeIndex].Field == loop.DiscField!.FieldId)) { confirmAge++; if (confirmAge % 12 < 2) want = "ui_accept"; }
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }

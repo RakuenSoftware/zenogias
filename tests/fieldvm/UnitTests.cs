@@ -52,7 +52,9 @@ internal static class UnitTests
         BlockingRequestWaitsForCompletion();
         CallsNestAndReturn();
         RunawayStopsAt0x401();
+        ScreenEffectOverZeroFrames();
         UnimplementedOpcodeNamesItself();
+        DefaultDrawingOnlyWithoutOne();
         VariablesRouteToTheirOwners();
         SuspendedHostStopsTheFrame();
         MovieLoopPlaysTheRequest();
@@ -260,11 +262,36 @@ internal static class UnitTests
     }
 
     // 800a1ef8: a run reaching 0x401 instructions is an error.
+    // 800a1ef8..800a1f30: at 0x401 instructions the run ends (EVENTLOOP ERROR is printed, 800a2018 returns); the actor keeps
+    // its PC, the startup goes on with the next actor, and the next run continues the loop.
     private static void RunawayStopsAt0x401()
     {
-        var (vm, _, _) = Build(1, new() { [(0, 0)] = 0 }, Code(0x01, W(0)));
-        try { vm.Start(); Check(false, "an endless startup script must stop"); }
-        catch (FieldScriptException error) { Check(error.Message.Contains("0x401") && error.Pc == 0, "runaway names the limit and address"); }
+        var code = Code(0x3c, W(0x400), 0x01, W(0), 0x3c, W(0x402), 0x00);   // actor 0: var 0x400 += 1 forever; actor 1: var 0x402 += 1
+        var (vm, _, field) = Build(2, new() { [(0, 0)] = 0, [(1, 0)] = 6 }, code);
+        vm.Start();
+        Check(vm.Runaways == 1 && vm.LastRunaway.Actor == 0, $"the endless startup run is cut once ({vm.Runaways}, {vm.LastRunaway})");
+        Check(field.Read(0x400, false) == 0x201 && field.Read(0x402, false) == 1, $"0x401 instructions ran (0x201 increments), then actor 1's startup ({field.Read(0x400, false):x}, {field.Read(0x402, false)})");
+    }
+
+    // 80071d30 / 80071d4c / 80071d6c divide by the frames with no zero check: the R3000 leaves LO = -1 (dividend >= 0) or 1.
+    private static void ScreenEffectOverZeroFrames()
+    {
+        var screen = new FieldScreen();
+        screen.Effects[1].Red = 0x4000; screen.Effects[1].Green = 0; screen.Effects[1].Blue = 0x100;
+        screen.Start(1, 0, 0x10, 0x20, 0, 1);
+        var e = screen.Effects[1];
+        Check(e.RedStep == 1 && e.GreenStep == -1 && e.BlueStep == 1 && e.Ticks == 0 && e.Active == 1, $"a screen effect over 0 frames steps by the R3000 quotient ({e.RedStep}, {e.GreenStep}, {e.BlueStep})");
+    }
+
+    // 800a2f10 / 800a2f40: 800afc74 is cleared before each actor's entry 0 and counted by every 80076ac0 (80077164..74);
+    // only an actor whose entry 0 made no drawing gets the default one (field bank member 0).
+    private static void DefaultDrawingOnlyWithoutOne()
+    {
+        var host = new UnboundFieldHost();
+        var (vm, _, _) = Build(2, new() { [(0, 0)] = 0, [(1, 0)] = 4 }, Code(0x0b, W(0x8002), 0x00, 0x00), host);
+        vm.Start();
+        var drawn = host.Sprites.ConvertAll(s => (s.Actor, s.Setup.BankMember));
+        Check(drawn.Count == 2 && drawn[0] == (0, 2) && drawn[1] == (1, 0), $"drawings: an actor drawn by its entry 0 keeps its member, the other gets the default: {string.Join(",", drawn)}");
     }
 
     private static void UnimplementedOpcodeNamesItself()

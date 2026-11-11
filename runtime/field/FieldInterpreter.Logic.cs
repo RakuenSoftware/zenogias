@@ -61,6 +61,16 @@ public sealed partial class FieldInterpreter
         Register(0x40, static vm => vm.Store(vm.Get(vm.U16(1)) ^ vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d4a0
         Register(0x41, static vm => vm.Store(vm.Get(vm.U16(1)) << vm.ImmediateOrVariable(3), 5)); // 8009d2d0 (sllv)
         Register(0x42, static vm => vm.Store(vm.Get(vm.U16(1)) >> vm.ImmediateOrVariable(3), 5)); // 8009d260 (srav)
+        // 49 base var index mode (80093d48): the variable at +3 (800acdb8, 800a3074) takes the halfword of the script at
+        // (base +1 (raw u16) + index +5 (800acdec)) & 0xffff, unsigned when byte +7 is 0 and sign-extended otherwise; 8 bytes.
+        Register(0x49, static vm =>
+        {
+            int at = (vm.U16(1) + vm.ImmediateOrVariable(5)) & 0xffff;
+            if (at + 1 >= vm.Code.Length) throw vm.Error($"49 reads the script halfword at 0x{at:x4}, past the script's 0x{vm.Code.Length:x} bytes");
+            int word = vm.Code[at] | vm.Code[at + 1] << 8;
+            vm.Set(vm.U16(3), vm.U8(7) == 0 ? word : (short)word);
+            vm.Advance(8);
+        });
         Register(0x43, static vm => { int variable = vm.U16(1); vm.Set(variable, vm.Host.KernelRandom()); vm.Advance(3); });   // 8009d198: rand()
         // a8 (8009d1f0): rand() first, then the limit operand: variable = rand * (limit + 1) >> 15.
         Register(0xa8, static vm => { int draw = vm.Host.KernelRandom(); vm.Set(vm.U16(1), (int)((long)draw * (vm.ImmediateOrVariable(3) + 1)) >> 15); vm.Advance(5); });
@@ -338,7 +348,7 @@ public sealed partial class FieldInterpreter
     private void DefaultDrawing()
     {
         var setup = new FieldSpriteSetup(0, 0, 0, 0, 0x80, 1);
-        Host.ActorSprite(Actor, setup); Host.Actor(Actor).Drawing = setup; Host.Actor(Actor).DrawnAsMember = false;
+        DrawSprite(Actor, setup); Host.Actor(Actor).Drawing = setup; Host.Actor(Actor).DrawnAsMember = false;
         Entity.Flags0 |= 0x100; Entity.Flags4 |= 0x800;
     }
 }
