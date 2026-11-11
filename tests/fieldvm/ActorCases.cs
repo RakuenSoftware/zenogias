@@ -19,6 +19,8 @@ internal static class ActorCases
     private const int ActorCount = 4, Start = 0x200;
     // 80076ac0's callers in 16: 800a09fc / 800a0afc draw a present member, 800a0bb8 an absent one.
     private const long PresentA = 0x800a0a04, PresentB = 0x800a0b04, Absent = 0x800a0bc0;
+    // 0b (800a16a0) and fe 15 (800a1588) draw a bank member; the member index is the VRAM slot argument (a1).
+    private const long BankA = 0x800a16a8, BankB = 0x800a1590;
 
     public static int Run(string path, string disc1)
     {
@@ -29,7 +31,7 @@ internal static class ActorCases
         foreach (var item in document.RootElement.EnumerateArray())
         {
             var code = Convert.FromHexString(item.GetProperty("code").GetString()!);
-            string name = $"{code[0]:x2}"; string? mismatch;
+            string name = code[0] == 0xfe ? $"fe{code[1]:x2}" : $"{code[0]:x2}"; string? mismatch;
             try { mismatch = Compare(item, code, overlay); } catch (Exception error) { mismatch = "threw " + error.Message; }
             var tally = per.GetValueOrDefault(name);
             if (mismatch is null) { passed++; tally.Pass++; } else { failed++; tally.Fail++; if (tally.Fail <= 3) Console.WriteLine($"MISMATCH {name} {Convert.ToHexStringLower(code)}: {mismatch}"); }
@@ -58,6 +60,7 @@ internal static class ActorCases
             FieldChangePending = item.GetProperty("change").GetInt32() != 0, ControlledActor = item.GetProperty("controlled").GetInt32(),
             PartyGearGraphics = item.GetProperty("gears").GetInt32() != 0, IdleMarksSuppressed = item.GetProperty("idle_marks").GetInt32() != 0,
             PlayerControlHeld = item.GetProperty("held").GetInt32() != 0, DialogueOpen = Ints("dialogues").Any(word => word != 0),
+            CurrentField = item.GetProperty("field").GetInt32(),
         };
         var characters = Ints("characters"); var inGear = Ints("in_gear");
         for (int slot = 0; slot < 3; slot++) { host.Characters[slot] = characters[slot]; host.InGear[slot] = inGear[slot] != 0; }
@@ -98,6 +101,8 @@ internal static class ActorCases
         }
         var party = after.GetProperty("party");
         for (int slot = 0; slot < 3; slot++) if (party[slot].GetInt32() != host.PartyActor(slot)) return $"party actor {slot} retail {party[slot].GetInt32():x}, runtime {host.PartyActor(slot):x}";
+        var gear = after.GetProperty("in_gear");
+        for (int slot = 0; slot < 3; slot++) if ((gear[slot].GetInt32() != 0) != host.InGear[slot]) return $"slot {slot} in Gear retail {gear[slot].GetInt32()}, runtime {host.InGear[slot]}";
         if (after.GetProperty("controlled").GetInt32() != host.ControlledActor) return $"controlled actor retail {after.GetProperty("controlled").GetInt32()}, runtime {host.ControlledActor}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
         if ((after.GetProperty("ended").GetInt32() != 0) != vm.SlotEnded) return $"slot ended retail {after.GetProperty("ended").GetInt32()}, runtime {vm.SlotEnded}";
@@ -113,11 +118,17 @@ internal static class ActorCases
                 case "entry": retailCalls.Add($"entry(0,{a[0]})"); break;
                 case "sprite" when ra == Absent: retailCalls.Add("absent(0)"); break;
                 case "sprite" when ra is PresentA or PresentB: retailCalls.Add($"member(0,{after.GetProperty("actors")[0].GetProperty("character").GetInt32()},{Array.IndexOf(Ints("characters"), after.GetProperty("actors")[0].GetProperty("character").GetInt32())})"); break;
+                case "sprite" when ra is BankA or BankB:
+                    if (host.Sprites.Count != 1) return $"{host.Sprites.Count} runtime sprite setups";
+                    var setup = host.Sprites[0].Setup;
+                    if (host.Sprites[0].Actor != a[0] || setup.VramSlot != a[1] || setup.BankMember != a[1] || setup.ClutBank != a[3] || setup.ClutX != a[4] || setup.Scale != a[5] || setup.Mode != a[6])
+                        return $"sprite retail ({string.Join(',', a)}), runtime {host.Sprites[0]}";
+                    break;
                 case "speed" or "turn": break; // presented through ActorChanged
                 default: return $"unexpected retail call {call.GetProperty("name").GetString()} from {ra:x}";
             }
         }
-        var runtimeCalls = host.Calls.Where(call => !call.StartsWith("party(", StringComparison.Ordinal) && !call.StartsWith("control(", StringComparison.Ordinal)).ToList();
+        var runtimeCalls = host.Calls.Where(call => !call.StartsWith("party(", StringComparison.Ordinal) && !call.StartsWith("control(", StringComparison.Ordinal) && !call.StartsWith("board(", StringComparison.Ordinal)).ToList();
         if (!retailCalls.SequenceEqual(runtimeCalls)) return $"calls retail [{string.Join(' ', retailCalls)}], runtime [{string.Join(' ', runtimeCalls)}]";
         if (instruction[0] is 0xa7 or 0x0c && controlled && !host.DialogueOpen && !host.PlayerControlHeld) return "the oracle has no free control step";
         return null;

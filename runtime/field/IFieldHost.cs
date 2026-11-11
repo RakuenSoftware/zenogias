@@ -87,6 +87,10 @@ public interface IFieldHost
     bool PlayerControlHeld { get; }
     /// <summary>a7's free path (8009f674..8009f9a4): one frame of the player's control from the pad.</summary>
     void ControlPlayer(int actor);
+    /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
+    void BoardGear(int slot);
+    /// <summary>8004f34c: the current field number (fe 41 restarts a Gear record at it).</summary>
+    int CurrentField { get; }
 }
 
 /// <summary>The arguments of 80076ac0 after the actor: VRAM slot, sprite-bank member, CLUT bank, CLUT x, and the two
@@ -131,4 +135,6 @@ public class UnboundFieldHost : IFieldHost
     public bool DialogueOpen { get; set; }
     public bool PlayerControlHeld { get; set; }
     public virtual void ControlPlayer(int actor) => Calls.Add($"control({actor})");
+    public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
+    public int CurrentField { get; set; }
 }

@@ -126,4 +126,11 @@ public sealed class XenoFieldHost : IFieldHost
         Field.PlayerControlTick = true;
         if (!Scene.ControlEnabled) Scene.ControlEnabled = true;
     }
+    /// <summary>fe 41: the slot's member sits in its Gear (the roster record's in-Gear flag, campaign +0x22b1).</summary>
+    public void BoardGear(int slot)
+    {
+        var member = World.PartyRecord(slot) ?? throw new InvalidOperationException($"fe 41 boards party slot {slot}, which is empty.");
+        member.Mounted = true;
+    }
+    public int CurrentField => Field.FieldId;
 }

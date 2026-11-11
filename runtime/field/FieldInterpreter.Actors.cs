@@ -60,6 +60,28 @@ public sealed partial class FieldInterpreter
             vm.Host.ActorChanged(vm.Actor, ActorChange.Forward);
             vm.Advance(1);
         });
+        Register(0x0b, static vm =>                                                          // 800a1624
+        {
+            int member = vm.ImmediateOrVariable(1);
+            vm.SpriteFromBank(member, new FieldSpriteSetup(member, member, 0, 0, member | 0x80, 0)); // 80076ac0, 800a0c94
+            vm.Advance(3);
+        });
+        Register(0x115, static vm =>                                                         // fe 15, 800a14f0
+        {
+            int member = vm.ImmediateOrVariable(2);
+            vm.SpriteFromBank(member, new FieldSpriteSetup(member, member, 0, vm.ImmediateOrVariable(4), member | 0x80, 1));
+            vm.Advance(6);
+        });
+        Register(0x141, static vm =>                                                         // fe 41, 8009fc48
+        {
+            int slot = vm.ImmediateOrVariable(2);
+            if (slot >= 3) slot = 2;
+            if (slot < 0) throw vm.Error($"fe 41 boards party slot {slot}: retail writes the campaign byte before +0x22b1");
+            vm.Host.BoardGear(slot);                                                         // campaign +0x22b1 + slot = 1
+            // 8009fd10: the slot's Gear record {field, x, z} (words 21..29) restarts at the current field (8004f34c).
+            vm.Set(0x2a + slot * 6, vm.Host.CurrentField & 0xfff); vm.Set(0x2c + slot * 6, 0); vm.Set(0x2e + slot * 6, 0);
+            vm.Advance(4);
+        });
         Register(0xbe, static vm =>                                                          // 80094acc
         {
             var actor = vm.Host.Actor(vm.Actor);
@@ -67,6 +89,19 @@ public sealed partial class FieldInterpreter
             vm.Advance(3);
             vm.Host.ActorChanged(vm.Actor, ActorChange.Heading);                              // 80072254
         });
+    }
+
+    /// <summary>0b / fe 15 (800a1624 / 800a14f0): the object flags take 0x200 (0xf07f kept), the actor draws bank member
+    /// <paramref name="member"/> (80076ac0) at its position (800a0c94); +0 |= 0x100 with 0x80 cleared, +4 loses 0x800 and
+    /// the object flags lose 0x20.</summary>
+    private void SpriteFromBank(int member, in FieldSpriteSetup setup)
+    {
+        var entity = Entity;
+        entity.ObjectFlags = (ushort)((entity.ObjectFlags & 0xf07f) | 0x200);
+        Host.ActorSprite(Actor, setup);
+        entity.Flags0 = (entity.Flags0 | 0x100) & ~0x80u;
+        entity.Flags4 &= ~0x800u;
+        entity.ObjectFlags &= 0xffdf;
     }
 
     /// <summary>8008cf3c: a character operand; 0xfd/0xfe/0xff name the characters in party slots 0/1/2 (80062590..98),

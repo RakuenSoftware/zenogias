@@ -20,6 +20,9 @@ import retail_field_cases as base
 RETURN, SCRIPT_FILE, ACTORS, ENTITIES, VARS, ACTOR_COUNT, START = base.RETURN, base.SCRIPT_FILE, base.ACTORS, base.ENTITIES, base.VARS, base.ACTOR_COUNT, base.START
 PARTY_CHARACTERS, PARTY_ACTORS, GEAR_GRAPHICS, CONTROLLED, CONTROLLED2 = 0x80062590, 0x8005a444, 0x800b2268, 0x800b226c, 0x800b233e
 CHANGE, IDLE_MARKS, HELD, DIALOGUES, CAMPAIGN_POINTER, CAMPAIGN = 0x800adb1c, 0x800b21ce, 0x800b2176, 0x800c2a14, 0x8005a39c, 0x80100000
+CURRENT_FIELD = 0x8004f34c
+# 800afb1c: the sprite-bank section (u32 count, u32 offsets): a table of 0x40 members at 0x80120000.
+BANKS_POINTER, BANKS = 0x800afb1c, 0x80120000
 STUBS = {0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn'}
 
 
@@ -30,7 +33,8 @@ class ActorSandbox(base.Sandbox):
         for address in STUBS: self.cpu.hook_add(UC_HOOK_CODE, self.stub, begin=address, end=address, user_data=address)
 
     def stub(self, cpu, address, size, user):
-        args = [cpu.reg_read(r) for r in (UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)]
+        sp = cpu.reg_read(UC_MIPS_REG_SP)
+        args = [cpu.reg_read(r) for r in (UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)] + list(struct.unpack('<3I', self.r(sp + 0x10, 12)))
         ra = cpu.reg_read(UC_MIPS_REG_RA)
         self.calls.append(dict(name=STUBS[address], args=[a - (1 << 32) if a & 0x80000000 else a for a in args], ra=ra))
         cpu.reg_write(UC_MIPS_REG_V0, 0); cpu.reg_write(UC_MIPS_REG_PC, ra)
@@ -45,12 +49,13 @@ class ActorSandbox(base.Sandbox):
         self.w(code_base, body)
         for address, value in ((0x800adbf8, SCRIPT_FILE), (0x800adc00, code_base), (0x800adbfc, ACTOR_COUNT), (0x800afb10, ACTORS),
                                (0x800b0078, ENTITIES), (0x800b06b8, ACTORS), (0x800afd1c, 0), (0x800b00c0, 0), (0x800affec, case['ended']),
-                               (GEAR_GRAPHICS, case['gears']), (CONTROLLED, case['controlled']), (CHANGE, case['change']), (CAMPAIGN_POINTER, CAMPAIGN)):
+                               (GEAR_GRAPHICS, case['gears']), (CONTROLLED, case['controlled']), (CHANGE, case['change']), (CAMPAIGN_POINTER, CAMPAIGN), (CURRENT_FIELD, case['field']), (BANKS_POINTER, BANKS)):
             self.w(address, struct.pack('<I', value))
         self.w(PARTY_ACTORS, struct.pack('<3I', *case['party'])); self.w(PARTY_CHARACTERS, struct.pack('<3I', *case['characters']))
         self.w(IDLE_MARKS, bytes([case['idle_marks']])); self.w(HELD, struct.pack('<h', case['held']))
         for window in range(4): self.w(DIALOGUES + window * 0x498, struct.pack('<h', case['dialogues'][window]))
         self.w(CAMPAIGN + 0x22b1, bytes(case['in_gear']))
+        self.w(BANKS, struct.pack('<65I', 0x40, *(0x200 + member * 0x40 for member in range(0x40))))
         self.w(VARS, bytes.fromhex(case['vars']))
         for actor, entity in enumerate(case['entities']):
             field = ACTORS + actor * 0x5c
@@ -74,7 +79,7 @@ class ActorSandbox(base.Sandbox):
                                speed=struct.unpack('<H', self.r(script + 0x76, 2))[0], character=struct.unpack('<H', self.r(script + 0xe4, 2))[0],
                                direction=list(struct.unpack('<3H', self.r(script + 0x104, 6)))))
         return dict(vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)], actors=actors,
-                    party=list(struct.unpack('<3I', self.r(PARTY_ACTORS, 12))), controlled=struct.unpack('<I', self.r(CONTROLLED, 4))[0],
+                    party=list(struct.unpack('<3I', self.r(PARTY_ACTORS, 12))), in_gear=list(self.r(CAMPAIGN + 0x22b1, 3)), controlled=struct.unpack('<I', self.r(CONTROLLED, 4))[0],
                     calls=[call for call in self.calls if call['name'] != 'sync'],
                     yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
 
@@ -91,10 +96,13 @@ def instruction(rng, op):
     if op == 0x5f: return bytes([op, rng.randrange(8) if rng.random() < 0.8 else rng.randrange(16)])
     if op == 0x21: return bytes([op]) + literal_or_variable([0, 1, 0x100, 0x1000, 0x7fff])
     if op == 0xbe: return bytes([op]) + literal_or_variable([0, 1, 0x80, 0x400, 0x7ff])
+    if op == 0x0b: return bytes([op]) + literal_or_variable([0, 1, 2, 5, 9])
+    if op == 0x115: return bytes([0xfe, 0x15]) + literal_or_variable([0, 1, 2, 5]) + literal_or_variable([0, 1, 3, 0x10])
+    if op == 0x141: return bytes([0xfe, 0x41]) + u16(0x8000 | rng.choice([0, 1, 2, 3, 7]))
     raise ValueError(op)
 
 
-OPCODES = [0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbe]
+OPCODES = [0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbe, 0x0b, 0x115, 0x141]
 
 
 def actor_words(rng):
@@ -126,7 +134,7 @@ def main():
                         entries=[[rng.randrange(0x400) for _ in range(32)] for _ in range(ACTOR_COUNT)],
                         party=[rng.choice([0, 1, 2, 3, 0xff]) for _ in range(3)], characters=members, ended=rng.randrange(2),
                         gears=rng.choice([0, 1]), controlled=rng.randrange(4), change=rng.choice([0, 0, 1]), idle_marks=rng.choice([0, 0, 1]),
-                        held=held_word, dialogues=dialogues, in_gear=[rng.randrange(2) for _ in range(3)],
+                        held=held_word, field=rng.randrange(0x10000), dialogues=dialogues, in_gear=[rng.randrange(2) for _ in range(3)],
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=entities, actors=[actor_words(rng) for _ in range(ACTOR_COUNT)])
             case['after'] = box.run_case(case)
             cases.append(case)
