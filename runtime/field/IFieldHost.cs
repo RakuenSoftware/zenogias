@@ -81,12 +81,22 @@ public interface IFieldHost
     void PlaceAtEntry(int actor, int entry);
     /// <summary>800b21ce: actors that are not controlled do not mark themselves idle (a7).</summary>
     bool IdleMarksSuppressed { get; }
-    /// <summary>A dialogue window is open (800c2a14 + 0x498*i, i &lt; 4).</summary>
+    /// <summary>a7 (8009f618..8009f658): a dialogue window is in use, i.e. one of the four window words 800c2a14 + 0x498*i
+    /// is 0 (all four nonzero lets the player move).</summary>
     bool DialogueOpen { get; }
     /// <summary>800b2176: the player's control is held.</summary>
     bool PlayerControlHeld { get; }
-    /// <summary>a7's free path (8009f674..8009f9a4): one frame of the player's control from the pad.</summary>
-    void ControlPlayer(int actor);
+    /// <summary>a7's free path, the part the player's scene owns: 800adb68 = 1 (the player moved this frame) and the idle
+    /// counter / talk check on circle (8009f6a8..8009f90c, 80081f5c).</summary>
+    void PlayerControlStep(int actor);
+    /// <summary>80079288: one step of the field's random encounters (a7 with a direction held).</summary>
+    void EncounterStep();
+    /// <summary>800af98c: the camera's view heading (ratan2 of target goal minus eye goal, - 0x400; 80073a2c..80073a80).</summary>
+    int CameraViewHeading { get; }
+    /// <summary>800b2354: the pad uses the second direction table (800adf88).</summary>
+    bool AlternatePadDirections { get; }
+    /// <summary>27: the actor's motion words (+0x30..+0x38, +0x40..+0x48) are cleared.</summary>
+    void StopMotion(int actor);
     /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
     void BoardGear(int slot);
     /// <summary>8004f34c: the current field number (fe 41 restarts a Gear record at it).</summary>
@@ -160,7 +170,11 @@ public class UnboundFieldHost : IFieldHost
     public bool IdleMarksSuppressed { get; set; }
     public bool DialogueOpen { get; set; }
     public bool PlayerControlHeld { get; set; }
-    public virtual void ControlPlayer(int actor) => Calls.Add($"control({actor})");
+    public virtual void PlayerControlStep(int actor) => Calls.Add($"control({actor})");
+    public virtual void EncounterStep() => Calls.Add("encounter()");
+    public int CameraViewHeading { get; set; }
+    public bool AlternatePadDirections { get; set; }
+    public virtual void StopMotion(int actor) => Calls.Add($"stop({actor})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     public int CurrentField { get; set; }
     public FieldCamera Camera { get; } = new();

@@ -8,6 +8,9 @@ public sealed partial class FieldInterpreter
 {
     /// <summary>800aea54: the eight compass directions 5f stands an actor in (overlay halfwords, bit 15 = stand still).</summary>
     public const int StandDirections = unchecked((int)0x800aea54);
+    /// <summary>800adf68 / 800adf88: the pad's direction nibble (held word 800afe9c &gt;&gt; 12, xor 0xf) as a walk direction
+    /// (bit 15 = no direction), the second table while 800b2354 is set (a7, 8009f910..8009f978).</summary>
+    public const int PadDirections = unchecked((int)0x800adf68), AlternatePadDirections = unchecked((int)0x800adf88);
     /// <summary>800aea34: the sixteen directions 69 / 6a stand an actor in.</summary>
     public const int WalkDirections = unchecked((int)0x800aea34);
 
@@ -83,6 +86,9 @@ public sealed partial class FieldInterpreter
         Register(0xc0, static vm => vm.Rotate(1, -1));
         Register(0xc1, static vm => vm.Rotate(2, 1));
         Register(0xc2, static vm => vm.Rotate(2, -1));
+        Register(0x6a, static vm =>                                                          // 8009acb4 -> 8009ab08: against the camera
+            vm.Stand((vm.Host.OverlayHalf(WalkDirections + 2 * vm.ImmediateOrVariable(1)) - vm.Host.CameraViewHeading) & 0xfff, 3));
+        Register(0x27, static vm => vm.StopActor());                                        // 8009dc4c
         Register(0x69, static vm => vm.Stand(vm.Host.OverlayHalf(WalkDirections + 2 * vm.ImmediateOrVariable(1)), 3)); // 8009ac7c -> 8009a904
         Register(0x22, static vm =>                                                          // 8009df10
         {
@@ -91,6 +97,28 @@ public sealed partial class FieldInterpreter
             vm.Entity.Flags4 &= ~0x2000000u;
             vm.Advance(1);
         });
+    }
+
+    /// <summary>
+    /// 27 (8009dc4c): stops the actor named by byte +1 (8009cdb4; none for 0xff): its motion words are cleared, it stops
+    /// running (+0 bit 0), and it stands in its walk direction (+0x104 and +0x106 = +0x104 | 0x8000). If the running actor
+    /// has an open dialogue window (8009cd18), the window starts closing.
+    /// </summary>
+    private void StopActor()
+    {
+        int target = ActorOperand(1);
+        if (target != 0xff)
+        {
+            if ((uint)target >= (uint)Entities.Length) throw Error($"27 stops actor {target} of {Entities.Length}");
+            var other = Host.Actor(target);
+            Host.StopMotion(target);                                        // +0x30/+0x34/+0x38, +0x40/+0x44/+0x48 = 0
+            Entities[target].Flags0 |= 1;
+            ushort direction = (ushort)(other.Direction | 0x8000);
+            other.Direction = direction; other.Direction106 = direction;
+            Host.ActorChanged(target, ActorChange.Direction);
+            if (Host.DialogueWindowOpen(Actor)) Host.CloseDialogueWindow(Actor);
+        }
+        Advance(2);
     }
 
     /// <summary>5f / 69 (8009ad6c, 8009a904): the actor stands still facing <paramref name="direction"/>: +0x104 and +0x106
@@ -215,12 +243,19 @@ public sealed partial class FieldInterpreter
             if (!Host.IdleMarksSuppressed) entity.Flags0 |= 0x1000000;
             return;
         }
+        var actor = Host.Actor(Actor);
         if (Host.DialogueOpen || Host.PlayerControlHeld)
         {
-            Host.Actor(Actor).Direction = 0x8000;
+            actor.Direction = 0x8000;
             Host.ActorChanged(Actor, ActorChange.Direction);
             return;
         }
-        Host.ControlPlayer(Actor);
+        int pad = Host.Buttons & 0xffff;
+        if (pad >> 12 != 0) Host.EncounterStep();                           // 80079288
+        Host.PlayerControlStep(Actor);                                       // 800adb68 = 1; 8009f6a8..8009f90c
+        int direction = Host.OverlayHalf((Host.AlternatePadDirections ? AlternatePadDirections : PadDirections) + 2 * ((pad >> 12) ^ 0xf));
+        if ((direction & 0x8000) == 0) direction = (direction - Host.CameraViewHeading) & 0xfff; // 800af98c
+        actor.Direction = (ushort)direction;
+        Host.ActorChanged(Actor, ActorChange.Direction);
     }
 }

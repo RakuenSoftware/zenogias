@@ -59,11 +59,16 @@ internal static class ActorCases
             Overlay = address => BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))),
             FieldChangePending = item.GetProperty("change").GetInt32() != 0, ControlledActor = item.GetProperty("controlled").GetInt32(),
             PartyGearGraphics = item.GetProperty("gears").GetInt32() != 0, IdleMarksSuppressed = item.GetProperty("idle_marks").GetInt32() != 0,
-            PlayerControlHeld = item.GetProperty("held").GetInt32() != 0, DialogueOpen = Ints("dialogues").Any(word => word != 0),
-            CurrentField = item.GetProperty("field").GetInt32(),
+            PlayerControlHeld = item.GetProperty("held").GetInt32() != 0, DialogueOpen = Ints("dialogues").Any(word => word == 0),
+            CurrentField = item.GetProperty("field").GetInt32(), Buttons = item.GetProperty("pad").GetInt32(),
+            AlternatePadDirections = item.GetProperty("alternate").GetInt32() != 0, CameraViewHeading = item.GetProperty("view_heading").GetInt32(),
         };
         var characters = Ints("characters"); var inGear = Ints("in_gear");
         for (int slot = 0; slot < 3; slot++) { host.Characters[slot] = characters[slot]; host.InGear[slot] = inGear[slot] != 0; }
+        // 8009cd18: an actor's window is the first of the four whose owner (+0x0e) is the actor and whose +0x06 is 0.
+        var windows = item.GetProperty("windows").EnumerateArray().Select(w => (Owner: w[0].GetInt32(), Busy: w[1].GetInt32(), State: w[2].GetInt32())).ToArray();
+        int ownWindow = Array.FindIndex(windows, w => w.Owner == 0 && w.Busy == 0);
+        if (ownWindow >= 0) host.OpenWindows.Add(0);
         var vm = new FieldInterpreter(new FieldScript(file), bank, host);
         var entities = item.GetProperty("entities"); var actors = item.GetProperty("actors");
         for (int actor = 0; actor < ActorCount; actor++)
@@ -105,6 +110,9 @@ internal static class ActorCases
         for (int slot = 0; slot < 3; slot++) if (party[slot].GetInt32() != host.PartyActor(slot)) return $"party actor {slot} retail {party[slot].GetInt32():x}, runtime {host.PartyActor(slot):x}";
         var gear = after.GetProperty("in_gear");
         for (int slot = 0; slot < 3; slot++) if ((gear[slot].GetInt32() != 0) != host.InGear[slot]) return $"slot {slot} in Gear retail {gear[slot].GetInt32()}, runtime {host.InGear[slot]}";
+        bool retailClosed = ownWindow >= 0 && windows[ownWindow].State != 0 && after.GetProperty("windows")[ownWindow].GetInt32() == 0;
+        bool runtimeClosed = ownWindow >= 0 && !host.OpenWindows.Contains(0);
+        if (windows.Length > 0 && ownWindow >= 0 && windows[ownWindow].State != 0 && retailClosed != runtimeClosed) return $"window close retail {retailClosed}, runtime {runtimeClosed}";
         if (after.GetProperty("controlled").GetInt32() != host.ControlledActor) return $"controlled actor retail {after.GetProperty("controlled").GetInt32()}, runtime {host.ControlledActor}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
         if ((after.GetProperty("ended").GetInt32() != 0) != vm.SlotEnded) return $"slot ended retail {after.GetProperty("ended").GetInt32()}, runtime {vm.SlotEnded}";
@@ -126,13 +134,13 @@ internal static class ActorCases
                     if (host.Sprites[0].Actor != a[0] || setup.VramSlot != a[1] || setup.BankMember != a[1] || setup.ClutBank != a[3] || setup.ClutX != a[4] || setup.Scale != a[5] || setup.Mode != a[6])
                         return $"sprite retail ({string.Join(',', a)}), runtime {host.Sprites[0]}";
                     break;
+                case "encounter": retailCalls.Add("encounter()"); break;
                 case "speed" or "turn": break; // presented through ActorChanged
                 default: return $"unexpected retail call {call.GetProperty("name").GetString()} from {ra:x}";
             }
         }
-        var runtimeCalls = host.Calls.Where(call => !call.StartsWith("party(", StringComparison.Ordinal) && !call.StartsWith("control(", StringComparison.Ordinal) && !call.StartsWith("board(", StringComparison.Ordinal)).ToList();
+        var runtimeCalls = host.Calls.Where(call => !call.StartsWith("party(", StringComparison.Ordinal) && !call.StartsWith("control(", StringComparison.Ordinal) && !call.StartsWith("board(", StringComparison.Ordinal) && !call.StartsWith("stop(", StringComparison.Ordinal)).ToList();
         if (!retailCalls.SequenceEqual(runtimeCalls)) return $"calls retail [{string.Join(' ', retailCalls)}], runtime [{string.Join(' ', runtimeCalls)}]";
-        if (instruction[0] is 0xa7 or 0x0c && controlled && !host.DialogueOpen && !host.PlayerControlHeld) return "the oracle has no free control step";
         return null;
     }
 }
