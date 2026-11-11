@@ -68,6 +68,7 @@ public sealed partial class XenoFieldHost
             if (Scene.PrepareModelStyle(id, out var prepared) != Godot.Error.Ok || prepared == null || prepared.PrepareTextureCoordinates(Godot.Vector2.One) != Godot.Error.Ok)
                 throw new InvalidOperationException($"fe 1b: actor {actor}'s model texture coordinates cannot scroll by whole pages.");
             _scrolling[actor] = model = prepared;
+            Godot.GD.Print($"XENO_UV_SHIFT actor={actor} model={row.Model} whole_pages={data.Textures.Order.Count - before} first=({(sbyte)du},{(sbyte)dv})");
         }
         var shifted = model.TranslateTextureCoordinates(new Godot.Vector2((sbyte)du / 256f, (sbyte)dv / 256f));
         if (shifted != Godot.Error.Ok) throw new InvalidOperationException($"fe 1b: actor {actor}'s texture shift ({(sbyte)du}, {(sbyte)dv}) was refused: {shifted}.");

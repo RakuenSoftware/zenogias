@@ -63,7 +63,7 @@ public partial class DiscFieldView : Node3D
             Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
             Host = new XenoFieldHost(Field, world, State)
             {
-                Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Vram = Vram, SceneData = data, SceneTextures = textures, FieldFile = number => disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
+                Sound = sound, Drawings = new FieldSpriteDrawings(archive, Vram, assets), Vram = Vram, SceneData = data, SceneTextures = textures, FieldFile = number => disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
                 Entrances = FieldSceneSource.Entrances(archive.Script), Walkmesh = new FieldWalkmesh(archive.Walkmesh), DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
             State.RandomEncounters = FieldEncounters.ForSection(archive.Encounters);
@@ -132,6 +132,7 @@ public partial class DiscFieldView : Node3D
         Host.CameraFrame();
         Interpreter.Frame();
         Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
+        Host.RigFrame(); // the mecha module's controllers (801e39f0 per slot; its place in the frame order is not yet traced)
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
         Interpreter.DrawPass(); // 80075c54: field entity +0x40..+0x48 = the drawn position

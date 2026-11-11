@@ -33,8 +33,18 @@ public sealed record FieldViewSetup(FieldLight[] Lights, ushort AmbientRed, usho
     }
 }
 
-/// <summary>The field compass art: shared TIMs 0 (dial, 8-bit), 2 (letters and pointer, 4-bit) and 3 (shadow, 4-bit).</summary>
-public sealed record FieldCompassArt(RgbaImage Dial, RgbaImage Letters, RgbaImage Pointer, RgbaImage Shadow);
+/// <summary>One compass picture as its quads sample it: <paramref name="Texels"/> x <paramref name="Height"/> texels of depth
+/// <paramref name="Depth"/> at VRAM word (<paramref name="X"/>, <paramref name="Y"/>) through CLUT word <paramref name="Clut"/>.</summary>
+public readonly record struct FieldCompassPage(int X, int Y, int Depth, int Clut, int Texels, int Height)
+{
+    public RgbaImage Decode(PsxVram vram) => vram.DecodeSpan(X, Y, Texels, Height, Depth, Clut);
+    /// <summary>The VRAM words it samples: its texels and its CLUT row.</summary>
+    public (int X, int Y, int Width, int Height)[] Reads => [(X, Y, (Texels + (4 >> Depth) - 1) / (4 >> Depth), Height), ((Clut & 63) * 16, Clut >> 6, Depth == 0 ? 16 : 256, 1)];
+}
+
+/// <summary>The field compass pictures: the dial (shared TIM 0), the glyph strip (TIM 2: letters on its top 40 rows, the
+/// pointer on its last 24) and the shadow (TIM 3), sampled from VRAM where the shared upload placed them.</summary>
+public sealed record FieldCompassArt(FieldCompassPage Dial, FieldCompassPage Glyphs, FieldCompassPage Shadow);
 
 /// <summary>Disc-wide inputs every field load shares: the field overlay and the shared field TIM bundle.</summary>
 public sealed class FieldSharedResources
@@ -52,35 +62,33 @@ public sealed class FieldSharedResources
         Placements = FieldVram.ReadPlacements(Overlay);
         SharedVram = new PsxVram();
         FieldVram.UploadShared(SharedVram, SharedBundle, Placements);
-        Compass = ReadCompass(SharedBundle);
+        Compass = ReadCompass(SharedBundle, Overlay, Placements);
     }
 
+    /// <summary>800ade00: the compass quads' texture rows (12 bytes: depth, blend, page x, y, CLUT x, y), set by 8007a7f4
+    /// (80043a1c GetTPage, 80043a58 GetClut) and 8007a5c4 for the shadow quarters (page (640,448) 4-bit, CLUT (256,242)).</summary>
+    public const uint CompassPages = 0x800ade00;
+
     /// <summary>
-    /// 80070cc8 draws the compass from shared TIMs 0, 2 and 3 with their own palettes (the words the upload leaves on
-    /// rows 251, 245 and 242). Letters are the glyph strip's top 40 rows, the pointer its last 24.
+    /// 80070cc8 draws the compass from shared TIMs 0, 2 and 3 as uploaded (800776fc): each quad samples the page and CLUT of
+    /// its row of <see cref="CompassPages"/>, which must be where the TIM was placed; its size is the TIM's.
     /// </summary>
-    private static FieldCompassArt ReadCompass(byte[] bundle)
+    private static FieldCompassArt ReadCompass(byte[] bundle, byte[] overlay, FieldVram.Placement[] placements)
     {
-        RgbaImage Image(int index, int bits)
+        FieldCompassPage Page(int row, int index)
         {
-            var tim = FieldVram.SharedTim(bundle, index);
-            if (tim.Clut is not { } clut || tim.PixelMode != (bits == 8 ? 1 : 0)) throw new InvalidDataException($"Shared compass TIM {index} is not a {bits}-bit TIM with a CLUT.");
-            if (clut.Width * clut.Height < 1 << bits) throw new InvalidDataException($"Shared compass TIM {index} CLUT holds fewer than {1 << bits} colours.");
-            var palette = clut.Words.Span; var pixels = tim.Pixels; var words = pixels.Words.Span;
-            int packing = 16 / bits, width = pixels.Width * packing;
-            var image = new RgbaImage(width, pixels.Height);
-            for (int row = 0; row < pixels.Height; row++)
-                for (int column = 0; column < width; column++)
-                {
-                    int word = BinaryPrimitives.ReadUInt16LittleEndian(words[((row * pixels.Width + column / packing) * 2)..]);
-                    int color = word >> (column % packing * bits) & ((1 << bits) - 1);
-                    PsxVram.Color(BinaryPrimitives.ReadUInt16LittleEndian(palette[(color * 2)..]), image.Pixels.AsSpan((row * width + column) * 4, 4));
-                }
-            return image;
+            int at = checked((int)(CompassPages - FieldVram.OverlayBase)) + row * 12;
+            if (at + 12 > overlay.Length) throw new InvalidDataException("Field overlay too short for the compass pages at 800ade00.");
+            short S(int offset) => BinaryPrimitives.ReadInt16LittleEndian(overlay.AsSpan(at + offset));
+            int depth = S(0), x = S(4), y = S(6), clutX = S(8), clutY = S(10);
+            var tim = FieldVram.SharedTim(bundle, index); var placed = placements[index];
+            if (tim.Clut == null || tim.PixelMode != depth || depth > 1) throw new InvalidDataException($"Shared compass TIM {index} is not a {4 << depth}-bit TIM with a CLUT.");
+            if (placed.X != x || placed.Y != y || placed.ClutX != clutX || placed.ClutY != clutY) throw new InvalidDataException($"Compass page row {row} ({x},{y}) CLUT ({clutX},{clutY}) is not where shared TIM {index} was placed.");
+            return new(x, y, depth, clutY << 6 | clutX >> 4, tim.Pixels.Width * (4 >> depth), tim.Pixels.Height);
         }
-        var dial = Image(0, 8); var glyphs = Image(2, 4); var shadow = Image(3, 4);
-        if (dial.Width != 64 || dial.Height != 64 || glyphs.Width != 16 || glyphs.Height != 64 || shadow.Width != 32 || shadow.Height != 32) throw new InvalidDataException("Shared compass artwork has unexpected sizes.");
-        return new(dial, glyphs.Crop(0, 0, 16, 40), glyphs.Crop(0, 40, 16, 24), shadow);
+        var art = new FieldCompassArt(Page(0, 0), Page(1, 2), Page(2, 3));
+        if ((art.Dial.Texels, art.Dial.Height, art.Glyphs.Texels, art.Glyphs.Height, art.Shadow.Texels, art.Shadow.Height) != (64, 64, 16, 64, 32, 32)) throw new InvalidDataException("Shared compass artwork has unexpected sizes.");
+        return art;
     }
 }
 

@@ -39,6 +39,21 @@ public sealed class FieldPictures
     /// modelled yet, so the word stays clear.</summary>
     public bool ScriptRerun;
 
+    // ---- display environments (80071fb0 field init, fe df 80086e1c) ------------------------------------------------
+
+    /// <summary>The clip rectangles (x, y, width, height) of the two draw environments 800b249c / 800ba590 (SetDefDrawEnv
+    /// 80043928). The field starts with 320x224 at (0,0) and (0,256) (80071fb0); fe df mode 0 makes them 640 wide.</summary>
+    public readonly short[] DrawAreas = [0, 0, 320, 224, 0, 256, 320, 224];
+    /// <summary>The display rectangles of the two display environments 800b2554 / 800ba648 (SetDefDispEnv 800439e0).</summary>
+    public readonly short[] Displays = [0, 256, 320, 224, 0, 0, 320, 224];
+    /// <summary>Their screen ranges (+8): 80086d8c sets (0, 10, 256, 216) on both.</summary>
+    public readonly short[] Screens = [0, 0, 0, 0, 0, 0, 0, 0];
+    /// <summary>800adb54 (fe df modes 1 / 2): while set, the frame draws the five 128x224 8-bit sprites prepared by
+    /// 800abd18 (pages (640 + 64i, 0), CLUT (0, 0xe8), screen x = 128i) over the field (800abec8 from the frame 80075660).</summary>
+    public bool WideColumns;
+    /// <summary>The width of the displayed frame in pixels (display environment 0's width).</summary>
+    public int DisplayWidth => Displays[2];
+
     // ---- fe 77 texture file (8008a2e8) -----------------------------------------------------------------------------
 
     /// <summary>800b1f74: the directory-4 file the phase-0 instruction read (80028470(4) / 800295d8), freed by phase 2.</summary>

@@ -15,20 +15,48 @@ public partial class XenogearsAssets
     /// so every existing consumer (<c>CharacterAsset.Load</c> in the field and battle views) takes it unchanged. One decoder serves
     /// field, battle and world-map banks; <paramref name="host"/> picks the sprite VM.
     /// </summary>
-    public GDictionary CharacterContent(SpriteBank bank, SpriteHost host, IEnumerable<int>? animations = null, SpriteSheet? sheet = null, int variant = 0, SpritePresentation? presentation = null, Action<SpriteCharacterDefinition.Result>? extend = null)
+    /// <param name="live">When given, every frame picture is bound to this VRAM owner under <paramref name="name"/>: a write
+    /// to the words a frame sampled (<see cref="SpriteFrame.Reads"/>) composes it again from <paramref name="sheet"/>.</param>
+    public GDictionary CharacterContent(SpriteBank bank, SpriteHost host, IEnumerable<int>? animations = null, SpriteSheet? sheet = null, int variant = 0, SpritePresentation? presentation = null, Action<SpriteCharacterDefinition.Result>? extend = null, XenoVramPictures? live = null, string name = "")
     {
         var built = SpriteCharacterDefinition.Build(bank, host, animations, sheet, variant, presentation);
         extend?.Invoke(built);
         var images = new GDictionary(); var scaling = SpriteScaling;
-        foreach (var (number, frame) in built.Frames) images[number.ToString()] = Texture(frame.Image, scaling);
-        foreach (var (number, layers) in built.Layers) for (int index = 0; index < layers.Length; index++) images[$"{number}.layer.{index}"] = Texture(layers[index], scaling);
+        void Bind(string key, ImageTexture texture, SpriteFrame frame, Func<SpriteFrame, RgbaImage> picture)
+        {
+            if (live == null || frame.Reads.Count == 0) return;
+            var reads = new Rect2I[frame.Reads.Count]; for (int index = 0; index < reads.Length; index++) { var (x, y, w, h) = frame.Reads[index]; reads[index] = new(x, y, w, h); }
+            int number = frame.Number;
+            live.Bind($"{name}.{key}", texture, reads, () => Pixels(picture(bank.Frame(number, sheet, variant)), scaling), Image.Format.Rgba8, false);
+        }
+        foreach (var (number, frame) in built.Frames)
+        {
+            var texture = Texture(frame.Image, scaling); images[number.ToString()] = texture;
+            Bind(number.ToString(), texture, frame, static composed => composed.Image);
+        }
+        foreach (var (number, layers) in built.Layers)
+            for (int index = 0; index < layers.Length; index++)
+            {
+                var texture = Texture(layers[index], scaling); images[$"{number}.layer.{index}"] = texture;
+                if (number != 0 && presentation?.Layering is { } layering) { int mask = layering.Layers[index].SubgroupMask; Bind($"{number}.layer.{index}", texture, built.Frames[number], composed => composed.Layer(mask)); }
+            }
         return new GDictionary { ["definition"] = ToVariant(built.Definition), ["images"] = images };
     }
 
-    private static Texture2D Texture(RgbaImage picture, TextureScaling scaling)
+    private static ImageTexture Texture(RgbaImage picture, TextureScaling scaling)
     {
         using var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels);
         return ScaledTexture(image, scaling);
+    }
+
+    /// <summary>The RGBA8 texels of <paramref name="picture"/> as <see cref="Texture"/> scales them.</summary>
+    private static byte[] Pixels(RgbaImage picture, TextureScaling scaling)
+    {
+        if (!scaling.Enlarges) return picture.Pixels;
+        using var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels);
+        using var enlarged = scaling.Apply(image);
+        if (enlarged.GetFormat() != Image.Format.Rgba8) enlarged.Convert(Image.Format.Rgba8);
+        return enlarged.GetData();
     }
 
     /// <summary>The decoder's plain tree (dictionaries, lists, numbers, strings, booleans) as Godot containers.</summary>
