@@ -151,7 +151,13 @@ public sealed class BattlePlayback : IBattleEffectHost
     public void StartEventAnimation(int slot, int animation, int target, Action ended)
     {
         var task = EventSprite(slot, "801e9430");
-        task.Target = target >= 0 ? ((uint)target < (uint)Bodies.Length ? Bodies[target] : null) ?? throw new BattleEffectException($"Battle event 801e9894: slot {target} has no drawing record.") : task.Target;
+        if (target >= 0)
+        {
+            // 801e9894 -> 800bf85c: the attacker becomes the actor (800c3e1c), the target mask 800d3634 = 1 << target, the
+            // attacker's target (+74) and the target list (800d363c) the target alone.
+            var aimed = ((uint)target < (uint)Bodies.Length ? Bodies[target] : null) ?? throw new BattleEffectException($"Battle event 801e9894: slot {target} has no drawing record.");
+            task.Target = aimed; Vm.Actor = task; Vm.Targets.Clear(); Vm.Targets.Add(aimed);
+        }
         task.Cycle = finished => { if (ReferenceEquals(finished, task)) ended(); };
         Vm.StartAnimation(task, animation);
         task.Set8(0xb0, animation == 1 ? 1 : 0xff);

@@ -70,6 +70,52 @@ public sealed partial class BattleEffectVm
         }, 0xc2);
     }
 
+    private static void RegisterFacingAndMotion()
+    {
+        // 97 800c16f4: while the task is above its ground (+06 &lt; +84) it waits a tick on this instruction; landed, its
+        // forward speed stops (80021fc0), it faces its target (+74) and the target faces it (80023124, 80021fe0, 800223b0).
+        Register(static (vm, task, at, o) =>
+        {
+            if (task.S16(6) < task.S16(0x84)) { task.Wait = 1; return Exit.Stop; }
+            var target = task.Target ?? throw new BattleEffectException($"Battle effect 97 at 0x{at:x} (task {task.Name}) has no target (+74).");
+            task.Set32(0x18, 0); vm.Velocity(task);
+            int toTarget = vm.Angle(task.S16(2), task.S16(0xa), target.S16(2), target.S16(0xa));
+            vm.SetHeading(task, (short)toTarget); vm.Direction(task, (short)toTarget);
+            int toTask = vm.Angle(target.S16(2), target.S16(0xa), task.S16(2), task.S16(0xa));
+            vm.SetHeading(target, (short)toTask); vm.Direction(target, (short)toTask);
+            return Exit.Advance;
+        }, 0x97);
+        // c5 8001fcac: the motion (80022cdc) steps operand / (skip + 1) times at once.
+        Register(static (vm, task, at, o) =>
+        {
+            int steps = o[0] / (vm.FrameSkip + 1);
+            for (int step = 0; step < steps; step++) vm.Motion(task);
+            return Exit.Advance;
+        }, 0xc5);
+        // e3 800c1420: the target (+74) runs the program of the header at instruction + s16 of this bank (80023538), its
+        // animation +af = 3fh (81 then ends it like 80).
+        Register(static (vm, task, at, o) =>
+        {
+            var target = task.Target ?? throw new BattleEffectException($"Battle effect e3 at 0x{at:x} (task {task.Name}) has no target (+74).");
+            target.Set8(0xaf, 0x3f);
+            vm.Start(target, task.Code, at + o.S16(0)); return Exit.Advance;
+        }, 0xe3);
+        // sub 23 800b4860 -> 800b6518: the task faces its destination (+a0, +a4): heading 80021fe0 and view 800223b0.
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            int heading = (short)vm.Angle(task.S16(2), task.S16(0xa), task.S16(0xa0), task.S16(0xa4));
+            vm.SetHeading(task, heading); vm.Direction(task, heading);
+        }, 0x23);
+        // sub 08 800b4ea8: +40 bit 19; 800b6dc0: with a subgroup table (object +34) every subgroup's offsets and rotations
+        // and the object pivot (+3c / +3d) clear.
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            task.Set32(0x40, task.U32(0x40) | 0x80000u);
+            if (task.FrameSet == null) return;
+            Array.Clear(task.SubgroupRotations); task.Object[0x3c] = 0; task.Object[0x3d] = 0; vm.Host.Drew(task);
+        }, 0x08);
+    }
+
     /// <summary>800b5b3c for one pin; false when it ended.</summary>
     private bool TickPin(Pin pin)
     {
