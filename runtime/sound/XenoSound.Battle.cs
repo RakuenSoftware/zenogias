@@ -10,7 +10,7 @@ namespace Xeno.Sound;
 /// </summary>
 public sealed partial class XenoSound
 {
-    private const int BattleEntryDirectory = 0xc, ResidentBattleDirectory = 0x2c;
+    private const int BattleEntryDirectory = 0xc, ResidentBattleDirectory = Xeno.Battle.BattleSoundFiles.ResidentBattleDirectory, ResidentBattleSetFile = Xeno.Battle.BattleSoundFiles.ResidentBattleSetFile;
     /// <summary>800b2290's field-start value (80070a28): the field's battle piece unless a script changes it.</summary>
     public const int DefaultBattleMusic = 0x1d;
 
@@ -105,7 +105,7 @@ public sealed partial class XenoSound
         // 800b81e4..800b81ec, the battle start: the boot slot 3 bank (800595ac, SPU 0x68000) is freed; that region holds the
         // battle's effect bank (800c3a6c) while the battle runs.
         if (_bootSlot3 != 0) { Driver.FreeBank(_bootSlot3); if (FieldSlots[3] == _bootSlot3) FieldSlots[3] = 0; _bootSlot3 = 0; }
-        byte[] set = File(ResidentBattleDirectory, 3);
+        byte[] set = File(ResidentBattleDirectory, ResidentBattleSetFile);
         _eventSet = Driver.RegisterSoundSet(set); _eventIdentifier = BinaryPrimitives.ReadUInt16LittleEndian(set.AsSpan(0x14));
     }
 

@@ -11,7 +11,15 @@ public sealed partial class BattleGears
     /// <summary>02/03 -> 80080c6c(slot): the slot's action is over; the playback of the acting combatant completes.</summary>
     public void EndAction(int slot) => ActionDone(slot);
     /// <summary>800d3368[slot] (20h entries; slots past the combatants hold no Gear here).</summary>
-    public GearController? Gear(int slot) => (uint)slot < (uint)Controllers.Length ? Controllers[slot] : (uint)slot < 0x20 ? null : throw new GearProgramException($"Gear slot {slot} is outside the battle's controllers (800d3368).");
+    public GearController? Gear(int slot) => (uint)slot < (uint)Controllers.Length ? Controllers[slot] : throw new GearProgramException($"Gear slot {slot} is outside the battle's controllers (800d3368, 20h).");
+    /// <summary>800ab8ac..800ab8d8: the first empty slot from 13h below 1fh.</summary>
+    public int AddGear(GearController clone)
+    {
+        for (int slot = 0x13; slot < 0x1f; slot++)
+            if (Controllers[slot] == null) { Controllers[slot] = clone; Rigs[slot] = Rigs[clone.U8(0x21)]; return slot; }
+        throw new GearProgramException($"Gear {clone.Name}: no free clone slot 13h..1eh (800ab8d8 runs on with slot 1fh).");
+    }
+    public void RemoveGear(int slot) { Controllers[slot] = null; if (slot >= 0x13) Rigs[slot] = null; }
     /// <summary>800c3e30: the target mask of the action being started.</summary>
     public int Targets => Target;
     /// <summary>800c3d40: the slot whose Gear the last start named.</summary>
@@ -42,6 +50,8 @@ public sealed partial class BattleGears
     {
         var bundle = controller.Bundle as GearBundle ?? throw new GearProgramException($"Gear {controller.Name}: 05 prepares a bundle that is not one.");
         bundle.Prepared = true;
+        // 800ab3e4..800ab414: the bundle's drawing bank (+b4 entry 0) becomes frame set 8005a474.
+        if (bundle.Drawing is { Length: > 0 } drawing && drawing[0].Length > 0) BundleSet = new Xeno.Disc.SpriteBank(drawing[0]);
         bundle.SoundsRegistered = BundlePresentation?.Invoke(controller.Slot, bundle) ?? false;
         controller.Set8(0x63, bundle.SoundsRegistered ? 1 : 0);
     }

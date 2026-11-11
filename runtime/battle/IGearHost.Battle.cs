@@ -72,4 +72,9 @@ public partial interface IGearHost
     /// out (set 0 the resident battle set 8005919c, 1 the Gear's own (+b0 entry 1), 2 the bundle's (+b4 entry 1), 3
     /// 800c4924's).</summary>
     void FadeSound(GearController controller, int set, int sound, int ticks) => throw new GearProgramException("The Gear host does not model FadeSound (800aca04 -> 8003a3b8).");
+    /// <summary>800ab898..800ab8d8: the first free controller slot from 13h below 1fh takes <paramref name="clone"/>
+    /// (800d3368[slot]); returns the slot.</summary>
+    int AddGear(GearController clone) => throw new GearProgramException("The Gear host does not model controller clones (800ab898).");
+    /// <summary>800a9ff0's last step: 800d3368[slot] = 0 (the controller and its buffers are freed).</summary>
+    void RemoveGear(int slot) => throw new GearProgramException("The Gear host does not model releasing a controller (800a9ff0).");
 }

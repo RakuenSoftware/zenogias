@@ -28,6 +28,9 @@ public enum BattleEffectTicker : byte { Sprite, EndsWithProgram, CameraControlle
 public sealed class BattleEffectTask
 {
     public BattleEffectTicker Ticker;
+    /// <summary>A tick installed in front of the task's own (8001cd6c with the old one kept, 8001cd7c): runs first each
+    /// frame (a Gear-timeline effect following its bone, 800afc68).</summary>
+    public Action<BattleEffectTask>? Follow;
     public const int RecordSize = 0xb4;
     public readonly byte[] Record = new byte[RecordSize];
     /// <summary>The bank whose code the cursor points into, and the cursor as a bank offset (+64); -1 = no program.</summary>

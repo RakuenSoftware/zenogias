@@ -53,7 +53,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         Vm.Camera = Camera;
         var state = encounter.State;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
-            if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; Gears.Results = GearResult; Gears.HitDisplay = GearHits; break; }
+            if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; Gears.Results = GearResult; Gears.HitDisplay = GearHits; Gears.Effects = Vm; Gears.CommonSet = Vm.CommonBank; break; }
         EnemySpriteRoster? roster = null;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
@@ -134,8 +134,10 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// 1; OP45 and 800aa384 write its result bytes), an action the current one's results (ffh: no packet).</summary>
     private int GearResult(int slot)
     {
-        if (_gearEvent) return (uint)slot < (uint)EventResults.Length ? EventResults[slot] : throw new BattleEffectException($"Gear 3e reads the result of slot {slot}, outside 800c4000's eleven.");
         var playback = _encounter.State.Queue.Playback;
+        // 800c360c stays where the last start left it: 1 after a battle event's Gear action (800aa384), the action's
+        // record during an action.
+        if (_gearEvent || _eventRecord && !playback.AwaitingPlayback) return (uint)slot < (uint)EventResults.Length ? EventResults[slot] : 0xff;
         if (!playback.AwaitingPlayback) throw new BattleEffectException("A Gear program reads an action result (800c4000) outside an action.");
         if ((uint)slot >= BattleState.SlotCount) return 0xff;
         int type = playback.Current.Impact[slot].Type;
@@ -150,8 +152,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         var actor = state.Queue.Actor ?? throw new BattleEffectException("A Gear hit cue has no acting combatant.");
         state.Displays.Dispatch(state, actor.Slot, playback.Current.Impact); Hits++;
     }
-    /// <summary>A battle event's Gear action runs (800aa384 until its end).</summary>
-    private bool _gearEvent;
+    /// <summary>A battle event's Gear action runs (800aa384 until its end); the last record set was an event's (record 0).</summary>
+    private bool _gearEvent, _eventRecord;
     /// <summary>Screen fader and camera tremor requests for the presentation.</summary>
     public Action<int, int, int, int, int>? Fader;
     public Action<int, int, int, int>? Tremor;
@@ -195,7 +197,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         var body = ((uint)gear < (uint)Bodies.Length ? Bodies[gear] : null) ?? throw new BattleEffectException($"Battle event 23 (800aa384): slot {gear} has no drawing record.");
         EventAttack(body, first, "800aa384");
         if ((uint)first < (uint)EventResults.Length) EventResults[first] = 0;
-        _gearEvent = true;
+        _gearEvent = true; _eventRecord = true;
         gears.EventAction(gear, mask, action, () => { _gearEvent = false; ended(); });
     }
 
@@ -314,6 +316,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// whose pictures lie in VRAM (an enemy) the voice bank is loaded once (800c3622 = 1).</summary>
     private void StartDriver(BattleState state)
     {
+        _eventRecord = false;
         Camera.RestoreMode = 0; Vm.SignalRaised = false;
         var actor = state.Queue.Actor; if (actor == null) return;
         // 800bf3e8: the action's targets (record +14e) in slot order, each aimed at the actor (+74), the actor at the first.

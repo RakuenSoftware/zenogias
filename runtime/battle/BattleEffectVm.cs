@@ -149,6 +149,7 @@ public sealed partial class BattleEffectVm
             foreach (var task in Tasks.ToArray())
             {
                 if (task.Released) continue;
+                task.Follow?.Invoke(task);
                 if (task.Ticker == BattleEffectTicker.Sprite) { for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { Countdown(task); Motion(task); } continue; }
                 // 80022df4 / 800bc018: countdown and motion (a controller publishes its position); at the program's end the
                 // task's end callback runs (the default release, or the controller's 800bbee0); with +ac bit 6 a second pass.

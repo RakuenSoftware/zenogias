@@ -15,6 +15,7 @@ public sealed partial class BattleGears
     /// <summary>800ae220 set 0: the resident battle set's identifier (8005919c +14h; XenoSound.BattleSetIdentifier).</summary>
     public Func<int>? ResidentSet;
     public int SoundRequests { get; private set; }
+    private int? _residentIdentifier;
 
     private void Sound(uint routine, int identifier, int sound, int value = 0, int ticks = 0)
     {
@@ -34,7 +35,7 @@ public sealed partial class BattleGears
             3 => throw new GearProgramException($"Gear {controller.Name}: sound set 3 is 800c4924's, not yet traced."),
             _ => throw new GearProgramException($"Gear {controller.Name}: sound set {set} (800ae220 knows 0..3)."),
         };
-        if (set == 0) return (ResidentSet ?? throw new GearProgramException("The resident battle sound set (8005919c) is not connected."))();
+        if (set == 0) return ResidentSet?.Invoke() ?? (_residentIdentifier ??= BinaryPrimitives.ReadUInt16LittleEndian(_disc.DirectoryFile(BattleSoundFiles.ResidentBattleDirectory, BattleSoundFiles.ResidentBattleSetFile - 2).AsSpan(0x14)));
         if (seds == null || seds.Length < 0x16 || !seds.AsSpan().StartsWith("seds"u8)) throw new GearProgramException($"Gear {controller.Name}: sound set {set} has no seds.");
         return BinaryPrimitives.ReadUInt16LittleEndian(seds.AsSpan(0x14));
     }
@@ -58,12 +59,13 @@ public sealed partial class BattleGears
         return (mask & bit) == 0;
     }
 
-    /// <summary>800ae2a4's battle records: 5 (800ae93c) a sound, 8 (800aeae0) the targets' reactions; the drawings (1 effect
-    /// spawn 800ae34c -> 800afb4c, 2 ribbon, 3/4 emitter, 9) are not modelled yet.</summary>
+    /// <summary>800ae2a4's battle records: 5 (800ae93c) a sound, 8 (800aeae0) the targets' reactions; the drawings 1 (an effect,
+    /// BattleGears.Effects.cs); 2 ribbon, 3/4 emitter and 9 are not modelled yet.</summary>
     public void TimelineEvent(GearController c, int type, byte[] data, int at)
     {
         switch (type)
         {
+            case 1: TimelineEffect(c, data, at); break;
             case 5: TimelineSound(c, data, at); break;
             case 8: Reactions(c, data, at); break;
             default: throw new GearProgramException($"Gear {c.Name}: timeline record type {type} at 0x{at:x} (800ae2a4 table 8007075c) is a drawing not modelled yet.");

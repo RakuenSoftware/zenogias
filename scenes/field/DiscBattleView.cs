@@ -120,7 +120,8 @@ public partial class DiscBattleView : Node3D
                         data = GearRigSource.EnemyGear(disc, enemySet, owner);
                     }
                     string actorId = participant.ActorId;
-                    if (Field.PrepareRigBank(actorId, "gear", GearRigScene.Build(data, Field)) != Error.Ok || Field.ActivateRig(Field.RigBanks[(actorId, "gear")]) != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its Gear rig.");
+                    var gearRoot = GearRigScene.Build(data, Field); _gearBodies[slot] = gearRoot;
+                    if (Field.PrepareRigBank(actorId, "gear", gearRoot) != Error.Ok || Field.ActivateRig(Field.RigBanks[(actorId, "gear")]) != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its Gear rig.");
                     Field.Rigs[actorId].Visible = true;
                     var gearBody = Field.Actors[actorId];
                     participant.ReadPosition = () => new(gearBody.Position.X, gearBody.Position.Y, gearBody.Position.Z);
@@ -240,7 +241,7 @@ public partial class DiscBattleView : Node3D
             // ends. An opcode or state the interpreter does not have yet stops the battle with its name and address.
             else Playback.Frame();
         }
-        PresentEffects(); Camera.StepShake(); AdvanceCamera(); PresentInterface();
+        PoseGears(); PresentEffects(); Camera.StepShake(); AdvanceCamera(); PresentInterface();
     }
 
     /// <summary>Checks only: each queued action's receipt is acknowledged as soon as it is requested, without drawing it (as the

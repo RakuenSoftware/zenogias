@@ -496,6 +496,47 @@ public sealed partial class BattleEffectVm
         return child;
     }
 
+    /// <summary>
+    /// 80023fd8(n, set, &amp;point, 18h): a task without a parent running animation n of <paramref name="set"/> (the frame set
+    /// it draws from, 80023a48 +24). The header's drawing type and mode as for a child; while the battle runs (800591ad) it
+    /// takes from the action's actor (800c3e1c) its target (+74), speed (+18), heading (+32), drawing bits (+40 8..12,
+    /// +3c 3, 4 and 8..15), scale (+2c), +ac bit 2 and time factor (7..18), +7c, the +a8/+ac view bits, sound set (+50)
+    /// and animation (+8d = +af); its sets (+44/+48) and frame counter clear, speed scale +82 = 800591a8 (2000h), its place
+    /// is the point (s16 &lt;&lt; 16); then the program starts (80023538) and the type's start (80024730).
+    /// </summary>
+    public BattleEffectTask SpawnFree(Xeno.Disc.SpriteBank set, int animation, short x, short y, short z, string name)
+    {
+        int header = set.AnimationHeader(animation);
+        var task = new BattleEffectTask { Name = name, Primary = set, Ticker = BattleEffectTicker.EndsWithProgram };
+        task.Initialize();
+        int type = HeaderType(set.Data, header), mode = DrawingMode(type);
+        if (Actor is { } actor)
+        {
+            task.Target = actor.Target; task.Set32(0x18, actor.S32(0x18)); task.Set16(0x32, actor.S16(0x32));
+            task.Set32(0x40, (int)((task.U32(0x40) & ~0x1f00u) | (actor.U32(0x40) & 0x1f00u)));
+            task.Set32(0x3c, (int)((task.U32(0x3c) & ~0x18u) | (actor.U32(0x3c) & 0x18u)));
+            task.Record[0x3d] = actor.Record[0x3d]; task.Set16(0x2c, actor.S16(0x2c));
+            task.Set32(0x3c, (int)((task.U32(0x3c) | 0x04000000u) & ~4u));
+            task.SpeedWord = (task.SpeedWord & ~4u) | (actor.SpeedWord & 4u);
+            task.SpeedWord = (task.SpeedWord & 0xfff8007fu) | (actor.SpeedWord & 0x7ff80u);
+            task.Set32(0x7c, actor.S32(0x7c));
+            task.VmWord = (task.VmWord & 0x3fffffffu) | (actor.VmWord & 0xc0000000u);
+            task.SpeedWord = (task.SpeedWord & ~3u) | (actor.SpeedWord & 3u);
+            task.SoundSet = actor.SoundSet; task.Set8(0x8d, actor.U8(0xaf));
+        }
+        task.Set16(0x34, 0);
+        task.Set32(0x40, (int)((task.U32(0x40) & 0xfffe1fffu) | (uint)(type & 0xf) << 13));
+        task.Set32(0x3c, (int)((task.U32(0x3c) & ~3u) | (uint)(mode & 3)));
+        task.Set16(0x82, 0x2000);
+        task.Set32(0, x << 16); task.Set32(4, y << 16); task.Set32(8, z << 16);
+        Start(task, set.Data, header);
+        Tasks.Add(task);
+        TypeStart(task, type);
+        Spawns++; if (task.Ticker == BattleEffectTicker.CameraController) ControllersStarted++;
+        Host.Spawned(task);
+        return task;
+    }
+
     /// <summary>80024730: the start of a drawing type. 0c / 0d: frame counter +34 = 1 and the type becomes 0a / 0b; 0a / 0b:
     /// +34 = 0; then the camera takes the controller (800bc158) and the task starts at the eye controller's position
     /// (8006f99c; type 0b from 0b itself: the target controller's 8006f9ac) and is ticked by 800bc018. 07: a counted tick
