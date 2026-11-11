@@ -394,14 +394,12 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>
     /// 98 / 12's busy test (800932fc..80093338), each word from its owner:
     /// 8004f308 == -1, the field music step has work left (XenoSound.PendingMusic: 80085b20 arms it, 80078b5c steps it);
-    /// 800adb2c, the overlay file loader 80085560 has a read in flight (its one caller is the music bank load 80085bcc;
-    /// XenoSound loads a bank whole, so it is never in flight at a script step);
+    /// 800adb2c, the overlay file loader 80085560 has a read in flight (its one caller is the music bank load 80085bcc):
+    /// <see cref="MusicStreaming"/>;
     /// 800adb90, fe 4a's sound file read waits for fe 4b (set 8008ae10, cleared 8008aa04; neither opcode runs on the disc
     /// path yet, so it is never set: their owner adds the word here).
     /// </summary>
-    public bool FieldBusy => Sound.PendingMusic == -1;
-    /// <summary>800adb70: the movie owner has a movie starting or running (98 waits; the dialogue opener skips its disc check).</summary>
-    public bool MovieRequested => Field.Movie.Active != null;
+    public bool FieldBusy => MusicStreaming || Sound.PendingMusic == -1;
     /// <summary>98 / 12: the one transition owner takes the change (scripts stop while it is pending, 800adb1c) and
     /// the disc field view hands it to the title loop.</summary>
     public void FieldChangeRequested()
