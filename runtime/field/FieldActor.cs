@@ -17,8 +17,11 @@ public sealed class FieldActor
     public ushort AnimationSpeed;
     /// <summary>Script entity +0xe4: the party character 16 bound to the actor.</summary>
     public ushort Character;
-    /// <summary>Field entity +0x50: the heading be turns; field entity +0x52: the facing 46 reads.</summary>
-    public ushort Heading, Facing;
+    /// <summary>Field entity +0x50 / +0x52 / +0x54: the model rotation about x, y, z (4096 per turn): bd/be turn x, bf/c0
+    /// y (the facing 46 reads), c1/c2 z; 80072254 rebuilds the model matrix after each.</summary>
+    public ushort RotationX, RotationY, RotationZ;
+    /// <summary>Script entity +0xe8: set to 0xff by 22 (and by a7's talk check, 8009f8c8).</summary>
+    public ushort Partner;
 }
 
 /// <summary>Which actor words an opcode changed, so the host can present them.</summary>
@@ -30,6 +33,6 @@ public enum ActorChange
     Forward,
     /// <summary>+0x76 (21, 80021bcc).</summary>
     AnimationSpeed,
-    /// <summary>Field entity +0x50 (be, then 80072254).</summary>
-    Heading,
+    /// <summary>Field entity +0x50..+0x54 (bd..c2, then 80072254).</summary>
+    Rotation,
 }

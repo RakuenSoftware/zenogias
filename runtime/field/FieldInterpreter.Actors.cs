@@ -8,6 +8,8 @@ public sealed partial class FieldInterpreter
 {
     /// <summary>800aea54: the eight compass directions 5f stands an actor in (overlay halfwords, bit 15 = stand still).</summary>
     public const int StandDirections = unchecked((int)0x800aea54);
+    /// <summary>800aea34: the sixteen directions 69 / 6a stand an actor in.</summary>
+    public const int WalkDirections = unchecked((int)0x800aea34);
 
     private void RegisterActors()
     {
@@ -35,15 +37,7 @@ public sealed partial class FieldInterpreter
             vm.Entity.Flags0 |= 0x40000;
             vm.Advance(7);
         });
-        Register(0x5f, static vm =>                                                          // 8009ad6c
-        {
-            var actor = vm.Host.Actor(vm.Actor);
-            ushort direction = (ushort)(vm.Host.OverlayHalf(StandDirections + 2 * vm.U8(1)) | 0x8000);
-            actor.Direction = direction; actor.Direction106 = direction;
-            if (!vm.Host.FieldChangePending) actor.Direction108 = direction;                  // 800adb1c
-            vm.Host.ActorChanged(vm.Actor, ActorChange.Direction);
-            vm.Advance(2);
-        });
+        Register(0x5f, static vm => vm.Stand(vm.Host.OverlayHalf(StandDirections + 2 * vm.U8(1)), 2)); // 8009ad6c
         Register(0x21, static vm =>                                                          // 8009e094
         {
             var actor = vm.Host.Actor(vm.Actor);
@@ -54,8 +48,8 @@ public sealed partial class FieldInterpreter
         Register(0x46, static vm =>                                                          // 80092808
         {
             var actor = vm.Host.Actor(vm.Actor);
-            actor.ForwardX = (short)((uint)(Xeno.Battling.BattlingMath.Cos((short)actor.Facing) * 9) >> 10);       // 8003f8cc, srl
-            actor.ForwardZ = (short)(-(Xeno.Battling.BattlingMath.Sin((short)actor.Facing) * 36) >> 12);          // 8003f8b0, sra
+            actor.ForwardX = (short)((uint)(Xeno.Battling.BattlingMath.Cos((short)actor.RotationY) * 9) >> 10);       // 8003f8cc, srl
+            actor.ForwardZ = (short)(-(Xeno.Battling.BattlingMath.Sin((short)actor.RotationY) * 36) >> 12);          // 8003f8b0, sra
             vm.Entity.Flags4 |= 0x800;
             vm.Host.ActorChanged(vm.Actor, ActorChange.Forward);
             vm.Advance(1);
@@ -82,13 +76,48 @@ public sealed partial class FieldInterpreter
             vm.Set(0x2a + slot * 6, vm.Host.CurrentField & 0xfff); vm.Set(0x2c + slot * 6, 0); vm.Set(0x2e + slot * 6, 0);
             vm.Advance(4);
         });
-        Register(0xbe, static vm =>                                                          // 80094acc
+        // bd/be (80094a5c/80094acc) turn x, bf/c0 (80094b3c/80094bac) y, c1/c2 (80094c1c/80094c8c) z by the operand.
+        Register(0xbd, static vm => vm.Rotate(0, 1));
+        Register(0xbe, static vm => vm.Rotate(0, -1));
+        Register(0xbf, static vm => vm.Rotate(1, 1));
+        Register(0xc0, static vm => vm.Rotate(1, -1));
+        Register(0xc1, static vm => vm.Rotate(2, 1));
+        Register(0xc2, static vm => vm.Rotate(2, -1));
+        Register(0x69, static vm => vm.Stand(vm.Host.OverlayHalf(WalkDirections + 2 * vm.ImmediateOrVariable(1)), 3)); // 8009ac7c -> 8009a904
+        Register(0x22, static vm =>                                                          // 8009df10
         {
-            var actor = vm.Host.Actor(vm.Actor);
-            actor.Heading = (ushort)(actor.Heading - vm.ImmediateOrVariable(1));
-            vm.Advance(3);
-            vm.Host.ActorChanged(vm.Actor, ActorChange.Heading);                              // 80072254
+            vm.Entity.ObjectFlags &= 0xffdf;
+            vm.Host.Actor(vm.Actor).Partner = 0xff;
+            vm.Entity.Flags4 &= ~0x2000000u;
+            vm.Advance(1);
         });
+    }
+
+    /// <summary>5f / 69 (8009ad6c, 8009a904): the actor stands still facing <paramref name="direction"/>: +0x104 and +0x106
+    /// take it with bit 15, +0x108 too unless a field change is pending (800adb1c).</summary>
+    private void Stand(int direction, int length)
+    {
+        var actor = Host.Actor(Actor);
+        ushort word = (ushort)(direction | 0x8000);
+        if (!Host.FieldChangePending) actor.Direction108 = word;
+        actor.Direction = word; actor.Direction106 = word;
+        Host.ActorChanged(Actor, ActorChange.Direction);
+        Advance(length);
+    }
+
+    /// <summary>Turns rotation <paramref name="axis"/> (field entity +0x50 + 2*axis) by the operand (800acdec +1).</summary>
+    private void Rotate(int axis, int sign)
+    {
+        var actor = Host.Actor(Actor);
+        int turn = sign * ImmediateOrVariable(1);
+        switch (axis)
+        {
+            case 0: actor.RotationX = (ushort)(actor.RotationX + turn); break;
+            case 1: actor.RotationY = (ushort)(actor.RotationY + turn); break;
+            default: actor.RotationZ = (ushort)(actor.RotationZ + turn); break;
+        }
+        Advance(3);
+        Host.ActorChanged(Actor, ActorChange.Rotation);                       // 80072254
     }
 
     /// <summary>0b / fe 15 (800a1624 / 800a14f0): the object flags take 0x200 (0xf07f kept), the actor draws bank member

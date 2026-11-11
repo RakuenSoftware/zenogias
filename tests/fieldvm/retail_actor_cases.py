@@ -62,10 +62,10 @@ class ActorSandbox(base.Sandbox):
             self.w(field + 0x4c, struct.pack('<I', ENTITIES + actor * 0x200)); self.w(field + 4, struct.pack('<I', 0x80110000 + actor * 0x100))
             self.write_entity(ENTITIES + actor * 0x200, entity)
             words = case['actors'][actor]
-            self.w(field + 0x50, struct.pack('<HH', words['heading'], words['facing'])); self.w(field + 0x58, struct.pack('<H', words['object_flags']))
+            self.w(field + 0x50, struct.pack('<3H', *words['rotation'])); self.w(field + 0x58, struct.pack('<H', words['object_flags']))
             script = ENTITIES + actor * 0x200
             self.w(script + 0x60, struct.pack('<h', words['forward_x'])); self.w(script + 0x64, struct.pack('<h', words['forward_z']))
-            self.w(script + 0x76, struct.pack('<H', words['speed'])); self.w(script + 0xe4, struct.pack('<H', words['character']))
+            self.w(script + 0x76, struct.pack('<H', words['speed'])); self.w(script + 0xe4, struct.pack('<H', words['character'])); self.w(script + 0xe8, struct.pack('<H', words['partner']))
             self.w(script + 0x104, struct.pack('<3H', *words['direction']))
         cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
         cpu.emu_start(self.table[code[0]], RETURN, count=200000)
@@ -73,8 +73,7 @@ class ActorSandbox(base.Sandbox):
         actors = []
         for actor in range(ACTOR_COUNT):
             field, script = ACTORS + actor * 0x5c, ENTITIES + actor * 0x200
-            heading, facing = struct.unpack('<HH', self.r(field + 0x50, 4))
-            actors.append(dict(heading=heading, facing=facing, object_flags=struct.unpack('<H', self.r(field + 0x58, 2))[0],
+            actors.append(dict(rotation=list(struct.unpack('<3H', self.r(field + 0x50, 6))), partner=struct.unpack('<H', self.r(script + 0xe8, 2))[0], object_flags=struct.unpack('<H', self.r(field + 0x58, 2))[0],
                                forward_x=struct.unpack('<h', self.r(script + 0x60, 2))[0], forward_z=struct.unpack('<h', self.r(script + 0x64, 2))[0],
                                speed=struct.unpack('<H', self.r(script + 0x76, 2))[0], character=struct.unpack('<H', self.r(script + 0xe4, 2))[0],
                                direction=list(struct.unpack('<3H', self.r(script + 0x104, 6)))))
@@ -95,18 +94,20 @@ def instruction(rng, op):
     if op == 0x1d: return bytes([op]) + struct.pack('<3h', rng.randrange(-3000, 3000), rng.randrange(-3000, 3000), rng.randrange(-500, 500))
     if op == 0x5f: return bytes([op, rng.randrange(8) if rng.random() < 0.8 else rng.randrange(16)])
     if op == 0x21: return bytes([op]) + literal_or_variable([0, 1, 0x100, 0x1000, 0x7fff])
-    if op == 0xbe: return bytes([op]) + literal_or_variable([0, 1, 0x80, 0x400, 0x7ff])
+    if op in (0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2): return bytes([op]) + literal_or_variable([0, 1, 0x80, 0x400, 0x7ff])
+    if op == 0x69: return bytes([op]) + u16(0x8000 | rng.randrange(16))
+    if op == 0x22: return bytes([op])
     if op == 0x0b: return bytes([op]) + literal_or_variable([0, 1, 2, 5, 9])
     if op == 0x115: return bytes([0xfe, 0x15]) + literal_or_variable([0, 1, 2, 5]) + literal_or_variable([0, 1, 3, 0x10])
     if op == 0x141: return bytes([0xfe, 0x41]) + u16(0x8000 | rng.choice([0, 1, 2, 3, 7]))
     raise ValueError(op)
 
 
-OPCODES = [0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbe, 0x0b, 0x115, 0x141]
+OPCODES = [0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22]
 
 
 def actor_words(rng):
-    return dict(heading=rng.randrange(0x10000), facing=rng.randrange(0x10000), object_flags=rng.randrange(0x10000), forward_x=rng.randrange(-0x8000, 0x8000),
+    return dict(rotation=[rng.randrange(0x10000) for _ in range(3)], partner=rng.randrange(0x10000), object_flags=rng.randrange(0x10000), forward_x=rng.randrange(-0x8000, 0x8000),
                 forward_z=rng.randrange(-0x8000, 0x8000), speed=rng.randrange(0x10000), character=rng.randrange(0x10000), direction=[rng.randrange(0x10000) for _ in range(3)])
 
 

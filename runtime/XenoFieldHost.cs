@@ -48,11 +48,14 @@ public sealed class XenoFieldHost : IFieldHost
     public FieldActor Actor(int actor) => _actors.TryGetValue(actor, out var found) ? found : _actors[actor] = new FieldActor();
     private static string Id(int actor) => actor.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>Hands an actor change to the scene: the heading turns the actor's model (4096 per turn). The walk
-    /// direction, forward vector and animation speed are read by the actor motion owner (not yet on the disc path).</summary>
+    /// <summary>Hands an actor change to the scene: the rotation turns the actor's model (4096 per turn; the scene's x and z
+    /// turn the other way, as the converted landmarks do). The walk direction, forward vector and animation speed are read
+    /// by the actor motion owner (not yet on the disc path).</summary>
     public void ActorChanged(int actor, ActorChange change)
     {
-        if (change == ActorChange.Heading && Scene.Actors.TryGetValue(Id(actor), out var node)) node.Rotation = new(0, Actor(actor).Heading * Mathf.Tau / 4096, 0);
+        if (change != ActorChange.Rotation || !Scene.Actors.TryGetValue(Id(actor), out var node)) return;
+        var words = Actor(actor);
+        node.Rotation = new(-(short)words.RotationX * Mathf.Tau / 4096, (short)words.RotationY * Mathf.Tau / 4096, -(short)words.RotationZ * Mathf.Tau / 4096);
     }
 
     /// <summary>8009e574: the actor stands at (x, z) on the walk surface (height from the surface under it, 0 off it).</summary>
@@ -126,11 +129,12 @@ public sealed class XenoFieldHost : IFieldHost
         Field.PlayerControlTick = true;
         if (!Scene.ControlEnabled) Scene.ControlEnabled = true;
     }
-    /// <summary>fe 41: the slot's member sits in its Gear (the roster record's in-Gear flag, campaign +0x22b1).</summary>
+    /// <summary>fe 41: the slot's in-Gear byte (campaign +0x22b1 + slot) is set. The campaign keeps that byte on the slot's
+    /// roster record; an empty slot or the guest's slot has none, and a member who joins later starts on foot
+    /// (XenoWorld.JoinParty clears it), so retail's write to an empty slot leaves nothing to observe.</summary>
     public void BoardGear(int slot)
     {
-        var member = World.PartyRecord(slot) ?? throw new InvalidOperationException($"fe 41 boards party slot {slot}, which is empty.");
-        member.Mounted = true;
+        if (World.PartyRecord(slot) is { } member) member.Mounted = true;
     }
     public int CurrentField => Field.FieldId;
 }

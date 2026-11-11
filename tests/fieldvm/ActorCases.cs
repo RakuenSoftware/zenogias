@@ -71,7 +71,8 @@ internal static class ActorCases
             RetailCases.Load(vm.Entities[actor], entities[actor]);
             var words = actors[actor]; var state = host.Actor(actor);
             vm.Entities[actor].ObjectFlags = (ushort)words.GetProperty("object_flags").GetInt32();
-            state.Heading = (ushort)words.GetProperty("heading").GetInt32(); state.Facing = (ushort)words.GetProperty("facing").GetInt32();
+            var rotation = words.GetProperty("rotation"); state.RotationX = (ushort)rotation[0].GetInt32(); state.RotationY = (ushort)rotation[1].GetInt32(); state.RotationZ = (ushort)rotation[2].GetInt32();
+            state.Partner = (ushort)words.GetProperty("partner").GetInt32();
             state.ForwardX = (short)words.GetProperty("forward_x").GetInt32(); state.ForwardZ = (short)words.GetProperty("forward_z").GetInt32();
             state.AnimationSpeed = (ushort)words.GetProperty("speed").GetInt32(); state.Character = (ushort)words.GetProperty("character").GetInt32();
             var direction = words.GetProperty("direction"); state.Direction = (ushort)direction[0].GetInt32(); state.Direction106 = (ushort)direction[1].GetInt32(); state.Direction108 = (ushort)direction[2].GetInt32();
@@ -92,7 +93,8 @@ internal static class ActorCases
             var direction = words.GetProperty("direction");
             (string Name, int Retail, int Runtime)[] fields =
             [
-                ("heading", words.GetProperty("heading").GetInt32(), state.Heading), ("facing", words.GetProperty("facing").GetInt32(), state.Facing),
+                ("rotation x", words.GetProperty("rotation")[0].GetInt32(), state.RotationX), ("rotation y", words.GetProperty("rotation")[1].GetInt32(), state.RotationY),
+                ("rotation z", words.GetProperty("rotation")[2].GetInt32(), state.RotationZ), ("+0xe8", words.GetProperty("partner").GetInt32(), state.Partner),
                 ("forward x", words.GetProperty("forward_x").GetInt32(), state.ForwardX), ("forward z", words.GetProperty("forward_z").GetInt32(), state.ForwardZ),
                 ("speed", words.GetProperty("speed").GetInt32(), state.AnimationSpeed), ("character", words.GetProperty("character").GetInt32(), state.Character),
                 ("+0x104", direction[0].GetInt32(), state.Direction), ("+0x106", direction[1].GetInt32(), state.Direction106), ("+0x108", direction[2].GetInt32(), state.Direction108),
