@@ -176,6 +176,9 @@ internal static class RetailCases
                 var record = campaignWords.GetProperty("records")[id];
                 host.Hp[id] = record[0].GetInt32(); host.MaxHp[id] = record[1].GetInt32(); host.Ep[id] = record[2].GetInt32(); host.MaxEp[id] = record[3].GetInt32(); host.Gears[id] = record[4].GetInt32();
             }
+            for (int category = 0; category < 5; category++)
+                for (int index = 0; index < host.Items[category].Length; index++)
+                { var slot = campaignWords.GetProperty("items")[category][index]; host.Items[category][index] = (slot[0].GetInt32(), slot[1].GetInt32()); }
         }
         if (item.TryGetProperty("triggers", out var triggers))
         {
@@ -307,6 +310,12 @@ internal static class RetailCases
                 int[] runtime = [host.Hp[id], host.MaxHp[id], host.Ep[id], host.MaxEp[id], host.Gears[id]];
                 for (int word = 0; word < 5; word++) if (record[word].GetInt32() != runtime[word]) return $"character {id} word {word} retail {record[word]}, runtime {runtime[word]}";
             }
+            for (int category = 0; category < 5; category++)
+                for (int index = 0; index < host.Items[category].Length; index++)
+                {
+                    var slot = campaignAfter.GetProperty("items")[category][index];
+                    if ((slot[0].GetInt32(), slot[1].GetInt32()) != host.Items[category][index]) return $"item slot {category}/{index} retail {slot}, runtime {host.Items[category][index]}";
+                }
         }
         if (after.TryGetProperty("seed", out var seedAfter) && seedAfter.GetUInt32() != host.Random.Seed) return $"seed 8005a1fc retail {seedAfter.GetUInt32():x8}, runtime {host.Random.Seed:x8}";
         if (particles && ParticleWords.Diff(host.Particles, item, after, host) is { } particleDifference) return particleDifference;

@@ -39,7 +39,8 @@ BUSY, FIELD, STYLE, CONTROLLED = (0x8004f308, 0x800adb90), 0x8004f34c, (0x800b00
 OBJECTS = 0x801b0000   # drawn objects the actor records point at (+4)
 TRIGGERS, TRIGGER_QUADS = 0x801b8000, 4   # the field's trigger quads (800adbf4, 24 bytes each) for c9 / cb / 0a / cc
 TRIGGER_OPS = [0xc9, 0xcb, 0x0a, 0xcc]
-CAMPAIGN_OPS = [0x8f, 0x90, 0x79, 0x7a, 0xba, 0xbb, 0x1a1, 0x1a2]   # gold, HP / EP, recruited bits, assigned Gear, the music-step wait
+ITEM_BANKS = ((0x2026, 0x1f90, 150), (0x1d9c, 0x1d38, 100), (0x1ec8, 0x1e00, 200), (0x2120, 0x20bc, 100), (0x221a, 0x2184, 150))   # ids, counts, slots
+CAMPAIGN_OPS = [0x8c, 0x8f, 0x90, 0x79, 0x7a, 0xba, 0xbb, 0x1a1, 0x1a2]   # gold, HP / EP, recruited bits, assigned Gear, the music-step wait
 AMBIENT, TRACK_HEIGHT, CAMERA_ACTOR = 0x800b225c, 0x800b21cd, 0x800b233e   # fe 3f back colour, fe 25 follow height byte, fe aa camera actor
 WARP, WARP_SIZE, WARP_BUFFERS = 0x800b2078, 0x3c, 0x800adb24   # fe 26 / fe 27 distortion words (FieldScreenWarp), its buffers flag
 # Particle templates 800b02cc (eight banks of 0x78), the selection words 800b2374..800b2384, 800adb40, 800b0044 and the
@@ -215,6 +216,8 @@ class Sandbox:
             for id, (hp, max_hp, ep, max_ep, gear) in enumerate(c['records']):
                 base = CAMPAIGN + 0x26c + id * 0xa4
                 self.w(base + 0x4c, struct.pack('<4H', hp, max_hp, ep, max_ep)); self.w(base + 0xa0, struct.pack('<b', gear))
+            for (ids, counts, size), bank in zip(ITEM_BANKS, c['items']):
+                self.w(CAMPAIGN + ids, bytes(item for item, _ in bank)); self.w(CAMPAIGN + counts, bytes(count for _, count in bank))
         if 'triggers' in case:
             self.w(TRIGGERS, bytes.fromhex(case['triggers'])); self.w(0x800adbf4, struct.pack('<I', TRIGGERS))
             for actor in range(ACTOR_COUNT): self.w(ENTITIES + actor * 0x200 + 0x1a, struct.pack('<H', case['heights'][actor]))
@@ -266,7 +269,8 @@ class Sandbox:
         if 'campaign' in case:
             records = [list(struct.unpack('<4H', self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0x4c, 8))) + [struct.unpack('<b', self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0xa0, 1))[0]] for id in range(11)]
             result |= dict(campaign=dict(gold=struct.unpack('<i', self.r(CAMPAIGN + 0x1924, 4))[0], recruited=struct.unpack('<H', self.r(CAMPAIGN + 0x1d30, 2))[0],
-                                         music_step=struct.unpack('<i', self.r(0x8004f308, 4))[0], records=records))
+                                         music_step=struct.unpack('<i', self.r(0x8004f308, 4))[0], records=records,
+                                         items=[[list(pair) for pair in zip(self.r(CAMPAIGN + ids, size), self.r(CAMPAIGN + counts, size))] for ids, counts, size in ITEM_BANKS]))
         if 'particles' in case:
             kind, a0, a1, done = struct.unpack('<4i', self.r(STUB + GROUP_STUB, 16))
             result = dict(particles=self.r(PARTICLES, PARTICLES_SIZE).hex(), selection=list(struct.unpack('<5i', self.r(SELECTION, 20))),
@@ -343,6 +347,18 @@ def random_entity(rng):
                 flags12c=rng.randrange(0, 4) << 6, portrait=rng.choice([0xff, 0xff, rng.randrange(6), rng.randrange(6), rng.randrange(90)]), choice=rng.randrange(256), ww=rng.choice([0, 0, rng.randrange(256)]), wh=rng.choice([0, 0, rng.randrange(256)]), wflags=no_placement3(rng.choice([0, rng.randrange(0x100), rng.randrange(1 << 32)])), wx=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]), wy=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]))
 
 
+def item_bank(rng, size):
+    # Slots as the inventory holds them: item 0 / count 0 empty, else an id 1..255 with 1..99 (some at 99), each id once;
+    # sometimes full.
+    ids = rng.sample(range(1, 256), min(size, 255)); full = rng.random() < 0.1
+    bank = []
+    for index in range(size):
+        if full or rng.random() < 0.5: bank.append([ids[index], rng.choice([1, 2, 50, 98, 99])])
+        elif rng.random() < 0.2: bank.append([ids[index], 0])   # an id left with no count
+        else: bank.append([0, 0])
+    return bank
+
+
 def instruction(rng, op):
     def u16(v): return struct.pack('<H', v & 0xffff)
     def operand(): return u16(rng.randrange(-0x8000, 0x8000)) if rng.random() < 0.5 else u16(variable(rng))
@@ -400,6 +416,7 @@ def instruction(rng, op):
     if op == 0x199: return bytes([0xfe, 0x99, rng.choice([0, 1, rng.randrange(256)])])
     if op == 0x1cf: return bytes([0xfe, 0xcf]) + literal_or_variable(rng, [2, 70, 0x200, 0x4046]) + literal_or_variable(rng, [0, 1, 3])
     if op in TRIGGER_OPS: return bytes([op, 0]) + u16(rng.randrange(0x10000))   # quad index set by the case
+    if op == 0x8c: return bytes([op]) + literal_or_variable(rng, [1, 5, 0x105, 0x1ff, 0x210, 0x301, 0x4ff, 0x500, 0x7fff])
     if op in (0x8f, 0x90): return bytes([op]) + literal_or_variable(rng, [0, 1, 100, 5000, 0x7fff])
     if op in (0x79, 0x7a): return bytes([op])
     if op in (0xba, 0xbb): return bytes([op, rng.choice([0, 1, 5, 10, 11, rng.randrange(256)])])
@@ -590,7 +607,8 @@ def main():
                 case['party'][0] = rng.randrange(ACTOR_COUNT)
             if op in CAMPAIGN_OPS:
                 case['campaign'] = dict(gold=rng.choice([0, 50, 9999999, 9999990, rng.randrange(10000000)]), recruited=rng.randrange(0x1000), music_step=rng.choice([0, -1, 1, -1]),
-                                        records=[[rng.randrange(1000), rng.randrange(1000), rng.randrange(200), rng.randrange(200), rng.choice([-1, 0, 3, 19])] for _ in range(11)])
+                                        records=[[rng.randrange(1000), rng.randrange(1000), rng.randrange(200), rng.randrange(200), rng.choice([-1, 0, 3, 19])] for _ in range(11)],
+                                        items=[item_bank(rng, size) for _, _, size in ITEM_BANKS])
             if op in TRIGGER_OPS:   # quads around the controlled actor (either winding, some degenerate), heights around its y
                 c = case['controlled']; centre = [rng.randrange(-0x400, 0x400) for _ in range(3)]
                 case['positions'] = [[(v + rng.randrange(-12, 13)) << 16 | rng.randrange(0x10000) for v in centre] for _ in range(ACTOR_COUNT)]

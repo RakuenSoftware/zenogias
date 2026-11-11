@@ -360,6 +360,14 @@ public sealed partial class XenoFieldHost : IFieldHost
         if ((uint)character >= 11) throw new InvalidOperationException($"fe a1: character {character} has no record (retail writes past the eleven).");
         World.Roster.Get(character).Gear.Id = (sbyte)gear;
     }
+    /// <summary>The inventory banks as XenoWorld.Inventory holds them (an empty slot is item 0, count 0).</summary>
+    public int ItemSlots(int category) => World.Inventory.Categories[category].Length;
+    public (int Item, int Count) ItemSlot(int category, int index) { var slot = World.Inventory.Categories[category][index]; return (slot.Item, slot.Quantity); }
+    public void SetItemSlot(int category, int index, int item, int count)
+    {
+        if (item is <= 0 or > 255 || count is < 0 or > 99) throw new InvalidOperationException($"Item slot {category}/{index}: id {item} count {count} has no inventory form.");
+        World.Inventory.Categories[category][index] = new ItemStack { Item = item, Quantity = count };
+    }
     /// <summary>8004f34c: the field control word (the disc field view starts it at the loaded field).</summary>
     public int CurrentField => Control.Field;
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>

@@ -23,6 +23,8 @@ public sealed partial class FieldInterpreter
             vm.Host.Gold = gold < 0 ? 0 : gold;
             vm.Advance(3);
         });
+        // 8c item (8009631c -> 8009635c): one more of the item (800acdec; category = item >> 8, id = its low byte).
+        Register(0x8c, static vm => { vm.GiveItem(vm.ImmediateOrVariable(1)); vm.Advance(3); });
         Register(0x79, static vm => { vm.Host.RestoreCharacters(ether: false); vm.Advance(1); });   // 80097264
         Register(0x7a, static vm => { vm.Host.RestoreCharacters(ether: true); vm.Advance(1); });    // 800972ac
         // ba / bb bit (800965a8 / 800965f4): recruited bit (operand byte) set / cleared in the u16 at +0x1d30; 2 bytes.
@@ -32,5 +34,31 @@ public sealed partial class FieldInterpreter
         Register(0x1a1, static vm => { vm.Host.AssignGear(vm.ImmediateOrVariable(2), vm.ImmediateOrVariable(4)); vm.Advance(6); });
         // fe a2 (8008825c): waits (PC kept) while the music step 8004f308 is -1, else 2 bytes; the frame ends either way.
         Register(0x1a2, static vm => { vm.Yielded = true; if (vm.Host.Sound.PendingMusic != -1) vm.Advance(2); });
+    }
+
+    /// <summary>
+    /// 8009635c(item): category = item &gt;&gt; 8 (0..4, else nothing happens). The first slot holding the id with a count
+    /// (80094e8c and its bank siblings) gets one more while below 99; with none, the first slot whose count or id is 0
+    /// (80094cfc ..) takes the id with count 1; a full bank takes nothing.
+    /// </summary>
+    private void GiveItem(int item)
+    {
+        int category = item >> 8, id = item & 0xff;
+        if ((uint)category >= 5) return;
+        int slots = Host.ItemSlots(category);
+        for (int index = 0; index < slots; index++)
+        {
+            var (held, count) = Host.ItemSlot(category, index);
+            if (held != id || count == 0) continue;
+            if (count < 99) Host.SetItemSlot(category, index, held, count + 1);
+            return;
+        }
+        for (int index = 0; index < slots; index++)
+        {
+            var (held, count) = Host.ItemSlot(category, index);
+            if (count != 0 && held != 0) continue;
+            Host.SetItemSlot(category, index, id, 1);
+            return;
+        }
     }
 }

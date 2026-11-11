@@ -292,6 +292,11 @@ public interface IFieldHost
     int RecruitedBits { get; set; }
     /// <summary>fe a1: character record +0xa0 (s8), the character's Gear.</summary>
     void AssignGear(int character, int gear);
+    /// <summary>The inventory banks (category 0..4: ids / counts at +0x2026 / +0x1f90 (150), +0x1d9c / +0x1d38 (100), +0x1ec8 /
+    /// +0x1e00 (200), +0x2120 / +0x20bc (100), +0x221a / +0x2184 (150)): the slot count, one slot's (id, count), a slot written.</summary>
+    int ItemSlots(int category);
+    (int Item, int Count) ItemSlot(int category, int index);
+    void SetItemSlot(int category, int index, int item, int count);
 }
 
 /// <summary>Which background words an opcode changed: the panorama (fe 80), its anchor (fe 81) or the gradient (fe 82).</summary>
@@ -362,6 +367,11 @@ public class UnboundFieldHost : IFieldHost
     public virtual void RestoreCharacters(bool ether) { for (int id = 0; id < 11; id++) if (ether) Ep[id] = MaxEp[id]; else Hp[id] = MaxHp[id]; }
     public int RecruitedBits { get; set; }
     public virtual void AssignGear(int character, int gear) => Gears[character] = (sbyte)gear;
+    public static readonly int[] BankSizes = [150, 100, 200, 100, 150];
+    public readonly (int Item, int Count)[][] Items = System.Array.ConvertAll(BankSizes, size => new (int, int)[size]);
+    public int ItemSlots(int category) => Items[category].Length;
+    public (int Item, int Count) ItemSlot(int category, int index) => Items[category][index];
+    public virtual void SetItemSlot(int category, int index, int item, int count) => Items[category][index] = (item, count);
     public readonly int[] Characters = [0xff, 0xff, 0xff];
     public virtual int PartyCharacter(int slot) => Characters[slot];
     public virtual void SetPartyActor(int slot, int actor) { _party[slot] = actor; Calls.Add($"party({slot},{actor})"); }
