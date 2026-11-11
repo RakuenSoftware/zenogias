@@ -34,6 +34,27 @@ public sealed partial class FieldInterpreter
             }
             vm.Advance(5);
         });
+        // fe 8b var (80089b54): the variable at +1 (800acdb8) takes the party slot whose actor (8005a444) is the running one,
+        // 0xff for none; 4 bytes.
+        Register(0x18b, static vm =>
+        {
+            int slot = 0xff;
+            for (int at = 0; at < 3; at++) if (vm.Host.PartyActor(at) == vm.Actor) { slot = at; break; }
+            vm.Set(vm.U16(2), slot);
+            vm.Advance(4);
+        });
+        // fe 05 actor layer target (80095cc4): the actor (8009cdb4 +1) stands on walk layer "layer" (800acdec +2 against
+        // its +0x10) -> PC + 7; none (0xff) or another layer -> PC = target.
+        Register(0x105, static vm =>
+        {
+            int target = vm.ActorOperand(2);
+            if (target != 0xff)
+            {
+                vm.Target(target, "fe 05");
+                if (vm.ImmediateOrVariable(3) == (short)vm.Host.ActorLayer(target)) { vm.Advance(7); return; }
+            }
+            vm.JumpTo(vm.U16(5));
+        });
         // d5 mask (80092628): 800b217a = the u16 at +1 (800acdb8, raw); 3 bytes.
         Register(0xd5, static vm => { vm.Host.ButtonMask = vm.U16(1); vm.Advance(3); });
     }

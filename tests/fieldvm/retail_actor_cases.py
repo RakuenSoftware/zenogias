@@ -35,7 +35,7 @@ PLACE_OPS = (0x19, 0x1a, 0x1b, 0x1d)
 TRAVEL, SET_RECORDS = 0x80148000, 0x80149000
 SPRITE_OPS = (0x15e, 0x15f, 0x19a, 0x1a6, 0x1a7, 0x1c1)
 # Drawing words of the script entity: +0x128 (fe c5), +0x11e (fe 5b), +0x134 / +0xee (dd); fe 38 reads the positions.
-LOOK_OPS = (0x1c5, 0x15b, 0xdd, 0x138)
+LOOK_OPS = (0x1c5, 0x15b, 0xdd, 0x138, 0x18b, 0x146, 0x1ce, 0x105)
 
 
 class ActorSandbox(base.Sandbox):
@@ -156,6 +156,7 @@ class ActorSandbox(base.Sandbox):
             self.w(0x800adb02, struct.pack('<h', j['still'])); self.w(0x800c2694, struct.pack('<H', j['pressed']))
             self.w(0x800b2340, struct.pack('<Hhhh', j['ticks'], j['counter'], j['enabled'], 3)); self.w(0x800adb64, struct.pack('<I', j['menu']))
             self.w(ENTITIES + 0x14, struct.pack('<I', j['material'])); self.w(0x800adb28, struct.pack('<I', 0x5a5a))
+        if 'rig_word' in case: self.w(0x800b234a, struct.pack('<h', case['rig_word']))
         if 'gear_actors' in case: self.w(0x8006f990, struct.pack('<3I', *case['gear_actors']))
         if 'walk' in case:
             # fe 06: each actor's triangle per layer (script entity +8), layer l's triangle table 800afb24[l] (14-byte rows,
@@ -198,6 +199,7 @@ class ActorSandbox(base.Sandbox):
                     yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
         if 'gear_actors' in case: after['drawn_objects'] = [(struct.unpack('<I', self.r(ACTORS + actor * 0x5c + 4, 4))[0] - 0x80110000) // 0x100 for actor in range(ACTOR_COUNT)]
         after['push'] = [struct.unpack('<h', self.r(0x800b218c, 2))[0], struct.unpack('<H', self.r(0x800b2178, 2))[0]]
+        if 'rig_word' in case: after['rig_word'] = struct.unpack('<h', self.r(0x800b234a, 2))[0]
         if any('look' in words for words in case['actors']):
             after['looks'] = [dict(rig=struct.unpack('<H', self.r(ENTITIES + a * 0x200 + 0x128, 2))[0], rate=struct.unpack('<h', self.r(ENTITIES + a * 0x200 + 0x11e, 2))[0],
                                    w134=struct.unpack('<I', self.r(ENTITIES + a * 0x200 + 0x134, 4))[0], lift=struct.unpack('<h', self.r(ENTITIES + a * 0x200 + 0xee, 2))[0]) for a in range(ACTOR_COUNT)]
@@ -229,6 +231,10 @@ def instruction(rng, op):
     if op == 0x100000: op = 0x4a
     def u16(v): return struct.pack('<H', v & 0xffff)
     def literal_or_variable(values): return u16(0x8000 | rng.choice(values)) if rng.random() < 0.7 else u16(base.variable(rng))
+    if op == 0x105: return bytes([0xfe, 0x05, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe, 0xfd])]) + literal_or_variable([0, 1, 2, 3]) + u16(rng.randrange(0x400))
+    if op == 0x18b: return bytes([0xfe, 0x8b]) + u16(base.variable(rng))
+    if op == 0x146: return bytes([0xfe, 0x46, rng.choice([0, 0, 1, 2, 0xff])])
+    if op == 0x1ce: return bytes([0xfe, 0xce]) + literal_or_variable([0, 0x40, 0x20, 0x7fff])
     if op == 0x1c5: return bytes([0xfe, 0xc5]) + literal_or_variable([0, 1, 2, 3, 0xf]) + literal_or_variable([0, 1, 5, 0x20, 0xfff])
     if op == 0x15b: return bytes([0xfe, 0x5b]) + literal_or_variable([0, 0x10, 0x40, 0x5b, 0x200, 0x7fff])
     if op == 0xdd:
@@ -466,6 +472,7 @@ def main():
             for words in case['actors']: words['drawn40'] = [rng.randrange(-0x8000, 0x8000) for _ in range(3)]
             for words in case['actors']: words['bounds'] = [rng.randrange(0x10000) for _ in range(4)]; words['layer'] = rng.randrange(4)
             if op == 0x16: case['gear_actors'] = [rng.randrange(ACTOR_COUNT) for _ in range(3)]
+            if op == 0x1ce: case['rig_word'] = rng.randrange(-0x8000, 0x8000)
             if op in LOOK_OPS:
                 for words in case['actors']: words['look'] = dict(rig=rng.randrange(0x10000), rate=rng.randrange(-0x8000, 0x8000), w134=rng.randrange(1 << 32), lift=rng.randrange(-0x8000, 0x8000))
                 if op == 0x138:

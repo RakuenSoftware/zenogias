@@ -94,6 +94,8 @@ public sealed partial class FieldInterpreter
         Register(0x79, static vm => { vm.Host.RestoreCharacters(ether: false); vm.Advance(1); });   // 80097264
         Register(0x7a, static vm => { vm.Host.RestoreCharacters(ether: true); vm.Advance(1); });    // 800972ac
         // ba / bb bit (800965a8 / 800965f4): recruited bit (operand byte) set / cleared in the u16 at +0x1d30; 2 bytes.
+        // b9 bit target (80096534): recruited bit "bit" of +0x1d30 set -> PC + 4, else PC = target.
+        Register(0xb9, static vm => { if ((vm.Host.RecruitedBits >> (vm.U8(1) & 31) & 1) != 0) vm.Advance(4); else vm.JumpTo(vm.U16(2)); });
         Register(0xba, static vm => { vm.Host.RecruitedBits = (vm.Host.RecruitedBits | 1 << (vm.U8(1) & 31)) & 0xffff; vm.Advance(2); });
         Register(0xbb, static vm => { vm.Host.RecruitedBits = vm.Host.RecruitedBits & ~(1 << (vm.U8(1) & 31)) & 0xffff; vm.Advance(2); });
         // fe a1 character gear (80088360): character record +0xa0 = the low byte of the second operand; 6 bytes.

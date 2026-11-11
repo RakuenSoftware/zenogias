@@ -101,6 +101,10 @@ public sealed partial class FieldInterpreter
         });
         // fe 70 n (80089f54): 800b21d2 = n - 0x80 (800acdec +1, a byte); 4 bytes.
         Register(0x170, static vm => { vm.Host.Control.TurnFlags = (byte)(vm.ImmediateOrVariable(2) - 0x80); vm.Advance(4); });
+        // fe ce n (800a0dc0): 800b234a = n (800acdec +1), the mecha module's frame word; 4 bytes.
+        Register(0x1ce, static vm => { vm.Rigs.FrameWord = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });
+        // fe 46 mode (8008ae5c): +4 bit 0x20000 set for mode 0, cleared for any other; 3 bytes.
+        Register(0x146, static vm => { if (vm.U8(2) == 0) vm.Entity.Flags4 |= 0x20000; else vm.Entity.Flags4 &= ~0x20000u; vm.Advance(3); });
         // fe 6a boundary (8008a604): the ordering-table boundary 800b21d4 (s16); 4 bytes.
         Register(0x16a, static vm => { vm.Host.Control.DrawBoundary = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });
         // fe 6f x z y flags (8008b45c): the model turn angles 800b2184 (8009cf78, flags 0x80), 800b2188 (8009cfbc, 0x40) and

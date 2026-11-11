@@ -14,6 +14,9 @@ public sealed class FieldRigSlots
     /// slot starts with when the rigs load (800a24c4) and the last one fe 3c started; 800b225f[slot] (cleared by 93).</summary>
     public readonly int[] Resource = new int[Capacity], Animation = new int[Capacity];
     public readonly byte[] State = new byte[Capacity];
+    /// <summary>800b234a (s16): the word the field frame hands the mecha module each frame (80077b08 -> 801e738c); 0x40 at
+    /// field entry (80070688), fe ce writes it.</summary>
+    public short FrameWord = 0x40;
 }
 
 public sealed partial class FieldInterpreter
