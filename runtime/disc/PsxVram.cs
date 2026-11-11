@@ -175,6 +175,15 @@ public sealed class PsxVram
         return written;
     }
 
+    /// <summary>The MDEC's 15-bit output (depth 3) of an unsigned 8-bit RGB pixel: each channel (c + 4) &gt;&gt; 3, at most 31
+    /// (the hardware rounds; Mednafen's hardware-tested RGB_to_RGB555), bit 15 from the command's STP bit (25), which
+    /// DecDCTin 801d46a0 clears for mode bit 1 clear.</summary>
+    public static ushort MdecWord(byte red, byte green, byte blue, bool stp = false)
+    {
+        static int Five(byte channel) => Math.Min(31, (channel + 4) >> 3);
+        return (ushort)(Five(red) | Five(green) << 5 | Five(blue) << 10 | (stp ? 0x8000 : 0));
+    }
+
     /// <summary>15-bit colour to 8-bit channels as the converters scale them: c * 255 / 31, alpha 0 for word 0. Drawn
     /// semi-transparent (abr 0: B/2 + F/2), a texel with the STP bit (15) blends at alpha 128.</summary>
     public static void Color(ushort word, Span<byte> rgba, bool semiTransparent = false)
