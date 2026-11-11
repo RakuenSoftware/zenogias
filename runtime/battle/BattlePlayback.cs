@@ -330,6 +330,13 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         ReadBodies();
         Vm.HeldButtons = state.Controls.Buttons;   // 800bec18: the battle frame reads pad 1 into 800cbb08
         Vm.LoadModule();   // 800bea48: the battle frame loads the module the sets name (800beb04)
+        // 800bea8c..800beaa0: a Gear's 73 asked for its ability resource (800591b4): 800b8068 loads it (800b7c34), casts it
+        // on the actor (800b7e94) and marks it cast (800591b1 = 1).
+        if (Gears is { AbilityRequest: not 0 } asking)
+        {
+            int resource = asking.AbilityRequest; asking.AbilityRequest = 0;
+            LoadAbility(resource); Cast(); asking.AbilityCast = true;
+        }
         if (Vm.CastRequest != null && Vm.Actor != null) { Vm.CastRequest = null; RunCast(); }
         Vm.Frame();
         Gears?.Frame();
@@ -714,6 +721,13 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     {
         _lastImpact = action.Impact; _lastAction = true;
         var actor = state.Queue.Actor ?? throw new InvalidOperationException("A playback action has no acting combatant.");
+        if (actor.Mounted && Gears != null && action.Kind == BattleActionKind.PrepareAbility)
+        {
+            // 800b9eac (the Gear action player's ability record): driver state 9, 800c3df0 = (word >> 9) & 3f and 800d39e4 =
+            // word & 1ffh, the resource the Gear's 73 casts; nothing is drawn and the next record is read.
+            PreparedVariant = (action.Argument >> 9) & 0x3f; state.PreparedAbility = action.Argument & 0x1ff;
+            return;
+        }
         if (actor.Mounted && Gears != null && action.Kind is BattleActionKind.Attack or BattleActionKind.Animation or BattleActionKind.Approach or BattleActionKind.Return)
         {
             // The Gear action player 800b9c84: an action record's kind byte below f3h is the Gear animation it plays

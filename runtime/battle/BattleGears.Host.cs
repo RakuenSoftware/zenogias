@@ -67,6 +67,13 @@ public sealed partial class BattleGears
     {
         if (controller.Bundle is GearBundle bundle && controller.U8(0x63) != 0) BundleRelease?.Invoke(controller.Slot, bundle);
     }
+    /// <summary>800d39e4: the battle's one prepared ability resource (<see cref="BattleState.PreparedAbility"/>).</summary>
+    public int AbilityResource { get => _encounter.State.PreparedAbility; set => _encounter.State.PreparedAbility = value; }
+    /// <summary>800591b4: the resource a 73 asked the battle frame to load and cast (0 = none); 800591b1: it was.</summary>
+    public int AbilityRequest { get; set; }
+    public bool AbilityCast { get; set; }
+    /// <summary>73 800b8054.</summary>
+    public void RequestAbility(int id) { AbilityRequest = id & 0xffff; AbilityCast = false; }
     /// <summary>800b136c (from 800ba4e0, which the action driver's end 800b8ebc and the turn's end 800721e4 call, and from
     /// the battle frame once the Gears' models are set up, 800beac8): while a combatant Gear's +38 is set or the action's
     /// tasks are pending (800bf6f8) the battle frames run (800be790); then every combatant Gear's bundle is given back

@@ -208,12 +208,12 @@ public sealed partial class GearVm
         Set(0x6f, (c, f) => c.Set16(0x3a, f.Argument != 0 ? Host.Targets : -1));
         // 70 800addcc: when +3a equals the target mask, jump to the instruction + s16 and yield (800adeb8); else on.
         Set(0x70, (c, f) => { int offset = f.S16(); if (c.S16(0x3a) == Host.Targets) { f.Cursor = f.Start + offset; f.Running = false; } });
-        // 71 800addf8: without an argument 800d39e4 = operand (the message 73 shows).
-        Set(0x71, (_, f) => { int id = f.U16(); if (f.Argument == 0) Host.MessageId = id; });
-        // 72 800ade1c: yields past itself once the message is done (800591b1), else waits on itself.
-        Set(0x72, (_, f) => { if (Host.MessageDone) f.Running = false; else f.Wait(); });
-        // 73 800ade38: yields after showing message 800d39e4 (800b8054).
-        Set(0x73, (_, f) => { f.Running = false; Host.ShowMessage(Host.MessageId); });
+        // 71 800addf8: without an argument 800d39e4 = operand (the ability resource 73 casts).
+        Set(0x71, (_, f) => { int id = f.U16(); if (f.Argument == 0) Host.AbilityResource = id; });
+        // 72 800ade1c: yields past itself once the requested resource is cast (800591b1), else waits on itself.
+        Set(0x72, (_, f) => { if (Host.AbilityCast) f.Running = false; else f.Wait(); });
+        // 73 800ade38: yields after requesting the cast of resource 800d39e4 (800b8054).
+        Set(0x73, (_, f) => { f.Running = false; Host.RequestAbility(Host.AbilityResource); });
         // 74 800ade50: 800bf998, then the run leaves without storing its cursor.
         Set(0x74, (_, f) => { Host.ProgramEnded(); f.Left = true; });
     }
