@@ -12,7 +12,7 @@ public static partial class FieldOpcodes
         new(0x003, 0x8009c104, 4, OpcodeFlow.Next, -1, Evidence.Unconfirmed, "unconfirmed in retail (Noah table)"),
         new(0x004, 0x800a1a8c, 1, OpcodeFlow.Stop, -1, Evidence.Manual, "800a1a8c: restarts priority-7 slots at their entry 1 (800a3090) and frees the running slot"),
         new(0x005, 0x800a17f4, 3, OpcodeFlow.Call, 1, Evidence.Manual, "800a17f4: pushes PC+3 on the entity stack (+0x78, depth at +0x12c bits 6..8), PC = u16 at +1"),
-        new(0x006, 0x800a1730, 5, OpcodeFlow.Branch, 1, Evidence.Static, "static: handler adds the length to +0xcc"),
+        new(0x006, 0x800a1730, 5, OpcodeFlow.Call, 1, Evidence.Manual, "800a1730: like 05 but pushes PC+5 (two operand bytes after the target are not read here)"),
         new(0x007, 0x8009eb78, 3, OpcodeFlow.Next, -1, Evidence.Static, "static: handler adds the length to +0xcc"),
         new(0x008, 0x8009ed68, 3, OpcodeFlow.Next, -1, Evidence.Static, "static: handler adds the length to +0xcc"),
         new(0x009, 0x8009f0a0, 3, OpcodeFlow.Next, -1, Evidence.Static, "static: handler adds the length to +0xcc"),
