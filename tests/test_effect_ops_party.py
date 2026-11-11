@@ -178,6 +178,33 @@ class CreatorLineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'root drawing'):CreatorDrawingOrderTests().compile([0xc3,0x1e, 0x8e],parent=None)
 
 
+class PolarPlacementTests(unittest.TestCase):
+    def compile(self,body):
+        return CreatorDrawingOrderTests().compile(body)
+
+    def test_c3_20_places_from_the_radius_yaw_and_roll_registers(self):
+        # Citan's Deathblow row 2 orbit: ec 28 40 (radius 64 at scale 2.0), ec 2a 00, ec 21 00, then ec 2b c0 per frame.
+        compiler=self.compile([0xc3,0x20, 0xec,0x28,0x40, 0xec,0x2a,0x00, 0xec,0x21,0x00, 0xec,0x2b,0xc0, 0x31, 0x8e])
+        found=[(command,when) for when,command in commands(compiler) if command['type']=='actor.polar']
+        self.assertEqual(found[0][0]['args'],dict(actor=found[0][0]['args']['actor'],enabled=True,steps=4096,fixed_point_one=4096,axis_scale=[1/64,-1/64,1/64]))
+        flow=next(item for item in compiler.catalog if item['id']=='t')
+        effects=[effect for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if 'polar' in effect.get('path',[])]
+        # 800b46c0: +0c = trunc(64 * 16 * 8192 / 4096) << 8 = 64 << 13; 800b47c0: +10 += trunc(-64 * 32) << 8.
+        self.assertIn(dict(op='set',path=['battle_effects','t','polar','x'],value=64<<13),effects)
+        self.assertIn(dict(op='math',path=['battle_effects','t','polar','y'],operator='add',value=-64*32<<8,bits=32,signed=True),effects)
+        self.assertIn(dict(type='actor.polar',args=dict(actor=found[0][0]['args']['actor'],enabled=False)),flow['end_commands'])
+
+    def test_a_frame_with_an_unset_register_is_rejected(self):
+        with self.assertRaisesRegex(ValueError,'polar'):self.compile([0xc3,0x20, 0xec,0x28,0x40, 0x31, 0x8e])
+
+    def test_heading_rewrites_radius_and_roll(self):
+        # 80022974 writes +0c and +14 from the move speed: they must be set again before the frame ends.
+        with self.assertRaisesRegex(ValueError,'polar'):self.compile([0xc3,0x20, 0xec,0x28,0x40, 0xec,0x2a,0x00, 0xec,0x21,0x00, 0xec,0x0e,0x00, 0x31, 0x8e])
+
+    def test_c3_64_scales_the_radius_and_is_rejected(self):
+        with self.assertRaisesRegex(ValueError,'C3 64'):self.compile([0xc3,0x64, 0xc3,0x20, 0x8e])
+
+
 class GeometryGreyTests(unittest.TestCase):
     def tints(self,mode,red=0):
         # F9 3A with its table 3 bytes past the operand: r, g, b, ticks 24, mode, weight 32 (Emeralda / char 10 row 5).

@@ -419,6 +419,8 @@ class BattleEffectCompiler:
         state.pop('camera_space',None);state.pop('camera_point',None)
         state['external_values']={}
         state.pop('depth_order_requested',None)
+        # A child runs the default update callback (80023804), not its creator's polar placement.
+        state.pop('polar',None)
         # A child's +3c keeps only bits 3 and 4 of its creator's (80023cb4..80023ce0), never C3 35's bit. A root draws
         # on the party sprite object, whose bit an earlier drawing may have left set (only C3 36 clears it): unknown
         # (None) when its bank can set it at all.
@@ -445,6 +447,8 @@ class BattleEffectCompiler:
         def emit(commands=None,effects=None,ticks=None,ticks_from=None,barrier=None):
             nonlocal step
             key=str(step)
+            # 800b5cc0 places a polar object every frame: every register it reads must be known when a frame ends.
+            if (ticks or ticks_from) and state.get('polar') and not all(state['polar'].values()):raise ValueError('A polar placement reaches a frame with an unconverted register.')
             if mode==15:
                 for command in commands or []:
                     if command['type']=='sprite.style' and command.get('args',{}).get('actor')==actor:command['type']='model.style'
@@ -1493,6 +1497,11 @@ class BattleEffectCompiler:
             elif op==0x8a:
                 emit([dict(type='actor.motion',args=dict(actor=actor,velocity_x=0,velocity_z=0))]+([dict(type='sprite.style',args=dict(actor=actor,strip_speed=0))] if state.get('strip') else []),
                      [dict(op='set',path=own+['move_speed'],value=0),dict(op='set',path=own+['motion_speed'],value=0)])
+            elif op==0xec and data[pc]==0x0e and state.get('polar') is not None:
+                # 800b4b84 -> 80021fe0 -> 80022974: the heading (+32) and +0c / +14 from the move speed, which a polar
+                # placement reads as radius and roll: both must be set again before the frame ends.
+                angle=data[pc+1]*math.tau/256;pc+=2;state['polar'].update(x=False,z=False)
+                emit([dict(type='actor.face',args=dict(actor=actor,radians=angle))])
             elif op==0xec and data[pc]==0x0e:
                 angle=data[pc+1]*math.tau/256;pc+=2
                 emit([dict(type='actor.face',args=dict(actor=actor,radians=angle)),dict(type='actor.motion',args=dict(actor=actor,velocity_z=0,local=True,integration='explicit'),args_from=dict(velocity_x=own+['motion_speed']))])
@@ -1653,7 +1662,34 @@ class BattleEffectCompiler:
                 # This flag changes draw ordering only. A controller that never
                 # submits a drawing has no affected presentation; reject an
                 # actual drawing until its depth policy has been converted.
-                state['depth_order_requested']=True;pc+=1
+                state['depth_order_requested']=True;state['radius_scaled']=True;pc+=1
+            elif op==0xc3 and data[pc]==0x20:
+                # 800b5dc4 stores frame number 1 at +34 (no composition: the drawn picture stays) and replaces the
+                # task's update callback (+6c +8, 8001cd6c) with 800b5cc0: run the program (80023210), then place the
+                # object at its destination (+a0) plus RotMatrix(0, +10 >> 13, +14 >> 13) (8003f738) applied to
+                # (+0c >> 13, 0, 0) (80049cec), the radius scaled by +3a / 1024 when +3a is set (80022cac). The motion
+                # registers are no longer integrated. tests/validate_polar_placement.py runs 800b5cc0.
+                if mode==15:raise ValueError('Polar placement in a model task.')
+                if state.get('radius_scaled') or state.get('depth_order_requested'):raise ValueError('Polar placement after C3 64 (800b4008 sets the radius scale +3a).')
+                pc+=1;frame=1;state['polar']=dict(x=False,y=False,z=False)
+                self.world[identifier].setdefault('polar',dict(x=0,y=0,z=0,radius=0,yaw=0,roll=0))
+                reset=dict(type='actor.polar',args=dict(actor=actor,enabled=False))
+                if reset not in flow['end_commands']:flow['end_commands'].append(reset)
+            elif op==0xec and data[pc] in (0x28,0x2a,0x2b,0x21) and state.get('polar') is not None:
+                # 800b46c0 (28: +0c = n << 8), 800b4790 (2a: +10 = n << 12), 800b47c0 (2b: +10 += n << 8) and 800b4728
+                # (21: +14 = n << 12), n = trunc(byte * 16 * scale(+82) / 4096). Under C3 20 these registers are the
+                # polar radius (+0c), yaw (+10) and roll (+14), each read >> 13 (800b5cc0).
+                kind=data[pc];value=struct.unpack_from('<b',data,pc+1)[0];pc+=2
+                scale=int(round(fixed_scale(state)*4096));increment=int(value*16*scale/4096)
+                register,shift,add={0x28:('x',8,False),0x2a:('y',12,False),0x2b:('y',8,True),0x21:('z',12,False)}[kind]
+                if add and not state['polar'][register]:raise ValueError('A polar register is changed before it is known.')
+                state['polar'][register]=True;path=own+['polar',register]
+                effects=[dict(op='math',path=path,operator='add',value=increment<<shift,bits=32,signed=True) if add else dict(op='set',path=path,value=((increment<<shift)+(1<<31))%(1<<32)-(1<<31))]
+                derived={'x':'radius','y':'yaw','z':'roll'}[register]
+                effects.append(dict(op='copy',path=own+['polar',derived],value_path=path,scale=1/8192,rounding='floor'))
+                if all(state['polar'].values()):
+                    emit([dict(type='actor.polar',args=dict(actor=actor,enabled=True,steps=4096,fixed_point_one=4096,axis_scale=[1/64,-1/64,1/64]),args_from=dict(radius=own+['polar','radius'],yaw=own+['polar','yaw'],roll=own+['polar','roll']))],effects)
+                else:emit(effects=effects)
             elif op==0xc3 and data[pc]==0x1e:
                 # 800b61b0 sets +34 (no drawing until a frame op clears it, as for C3 05), replaces the draw callback
                 # (task +1c +8, 8001cd64) with 800b6004 and stores 40h (flat line) in the colour code +2b. 800b6004

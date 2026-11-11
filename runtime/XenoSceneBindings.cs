@@ -472,6 +472,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         if (type=="actor.update") return BindActorControl(command);
         if (type.StartsWith("particles.",StringComparison.Ordinal)) return BindParticles(command);
         if(type=="sprite.clip")return BindSpriteClip(command);
+        if(type=="actor.polar")return BindActorPolar(command);
         if(type=="model.uv_shift")return BindModelTextureShift(command);
         if (type is "sprite.style" or "model.style") return BindSpriteStyle(command);
         if (type is "screen.distortion" or "screen.distortion_stop" or "screen.distortion_wait") return BindScreenDistortion(command);
