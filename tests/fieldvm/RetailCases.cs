@@ -192,6 +192,11 @@ internal static class RetailCases
                 var record = campaignWords.GetProperty("records")[id];
                 host.Hp[id] = record[0].GetInt32(); host.MaxHp[id] = record[1].GetInt32(); host.Ep[id] = record[2].GetInt32(); host.MaxEp[id] = record[3].GetInt32(); host.Gears[id] = record[4].GetInt32(); host.WeightBase[id] = record[5].GetInt32(); host.WeightExtra[id] = record[6].GetInt32();
             }
+            for (int gear = 0; gear < 20; gear++)
+            {
+                var record = campaignWords.GetProperty("gears")[gear];
+                host.GearHp[gear] = record[0].GetInt64(); host.GearMaxHp[gear] = record[1].GetInt64(); host.GearFuel[gear] = record[2].GetInt32(); host.GearMaxFuel[gear] = record[3].GetInt32();
+            }
             for (int category = 0; category < 5; category++)
                 for (int index = 0; index < host.Items[category].Length; index++)
                 { var slot = campaignWords.GetProperty("items")[category][index]; host.Items[category][index] = (slot[0].GetInt32(), slot[1].GetInt32()); }
@@ -355,6 +360,12 @@ internal static class RetailCases
                 var record = campaignAfter.GetProperty("records")[id];
                 int[] runtime = [host.Hp[id], host.MaxHp[id], host.Ep[id], host.MaxEp[id], host.Gears[id], host.WeightBase[id], host.WeightExtra[id]];
                 for (int word = 0; word < 7; word++) if (record[word].GetInt32() != runtime[word]) return $"character {id} word {word} retail {record[word]}, runtime {runtime[word]}";
+            }
+            for (int gear = 0; gear < 20; gear++)
+            {
+                var fuel = campaignAfter.GetProperty("gears")[gear]; var hp = campaignAfter.GetProperty("gear_hp")[gear];
+                if (fuel[0].GetInt32() != host.GearFuel[gear] || fuel[1].GetInt32() != host.GearMaxFuel[gear] || hp[0].GetInt64() != host.GearHp[gear] || hp[1].GetInt64() != host.GearMaxHp[gear])
+                    return $"Gear record {gear} retail hp {hp} fuel {fuel}, runtime {host.GearHp[gear]}/{host.GearMaxHp[gear]} {host.GearFuel[gear]}/{host.GearMaxFuel[gear]}";
             }
             for (int category = 0; category < 5; category++)
                 for (int index = 0; index < host.Items[category].Length; index++)

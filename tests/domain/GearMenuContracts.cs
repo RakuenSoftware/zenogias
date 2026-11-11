@@ -28,7 +28,8 @@ internal static class GearMenuContracts
             if(gear.ValueKind==JsonValueKind.Null)member.Gear.Id=-1;else member.Gear.ReadSave(gear);
             world.Roster.AddInactive(member);
         }
-        foreach(var spare in state.GetProperty("spares").EnumerateArray()){var gear=new GearState();gear.ReadSave(spare);world.SpareGears[gear.Id]=gear;}
+        foreach(var member in world.Roster.Inactive)world.AssignGear(member,member.Gear.Id);   // each character's Gear is the campaign's record
+        foreach(var spare in state.GetProperty("spares").EnumerateArray()){var gear=new GearState();gear.ReadSave(spare);world.RestoreGearRecord(gear);}
         world.Inventory.Categories=[new ItemStack[150],new ItemStack[100],new ItemStack[200],Bank(state.GetProperty("weapons")),Bank(state.GetProperty("accessories"))];
         int counter=0;foreach(var value in state.GetProperty("counters").EnumerateArray())world.AmmunitionCounters[counter++]=value.GetInt32();
         world.RecordOverwrites=(ushort)state.GetProperty("overwrites").GetInt32();
@@ -61,7 +62,7 @@ internal static class GearMenuContracts
         }
         foreach(var spare in state.GetProperty("spares").EnumerateArray())
         {
-            int gear=spare.GetProperty("Id").GetInt32();Require(world.SpareGears[gear] is not null,$"Spare Gear {gear} is missing in {name}.");SameGear(world.SpareGears[gear]!,spare,name);
+            int gear=spare.GetProperty("Id").GetInt32();SameGear(world.Gears[gear],spare,name);
         }
         for(int category=3;category<=4;category++)
         {

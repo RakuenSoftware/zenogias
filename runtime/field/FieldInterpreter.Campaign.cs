@@ -90,6 +90,7 @@ public sealed partial class FieldInterpreter
             }
             vm.Advance(6);
         });
+        Register(0x1a4, static vm => { vm.Host.RestoreGears(); vm.Advance(2); });                         // fe a4, 80088198
         Register(0x79, static vm => { vm.Host.RestoreCharacters(ether: false); vm.Advance(1); });   // 80097264
         Register(0x7a, static vm => { vm.Host.RestoreCharacters(ether: true); vm.Advance(1); });    // 800972ac
         // ba / bb bit (800965a8 / 800965f4): recruited bit (operand byte) set / cleared in the u16 at +0x1d30; 2 bytes.

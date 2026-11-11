@@ -288,7 +288,7 @@ public partial class ValidateMainMenu : Node
             var gear=menu.GearScreen??throw new Exception("The Gear entry did not open its screen.");
             var parts=gearTables.Equipment.Accessories;
             // 801e3ecc rebuilt the accessory sums of the New Game parts (Extra Ar twice, part 41); 801e3c2c shows defence and agility with them.
-            if(gear.Member!=0 || gear.Option!=GearOption.Equip || fei.Gear.Accessories[0]!=1 || fei.Gear.ArmourBonus!=parts[1].Defence*2+parts[41].Defence || gear.Shown.Defence!=((fei.Gear.Armour+fei.Gear.ArmourBonus)&0xffff) || world.SpareGears[1] is null || world.SpareGears[1]!.Accessories[2]!=41)
+            if(gear.Member!=0 || gear.Option!=GearOption.Equip || fei.Gear.Accessories[0]!=1 || fei.Gear.ArmourBonus!=parts[1].Defence*2+parts[41].Defence || gear.Shown.Defence!=((fei.Gear.Armour+fei.Gear.ArmourBonus)&0xffff) || world.Gears[1].Accessories[2]!=41)
                 throw new Exception("The Gear page did not recalculate Weltall and mirror it into Gear 1.");
             await Capture(capture,"gear-page");
             await Action("ui_accept");

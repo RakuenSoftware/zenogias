@@ -40,7 +40,7 @@ OBJECTS = 0x801b0000   # drawn objects the actor records point at (+4)
 TRIGGERS, TRIGGER_QUADS = 0x801b8000, 4   # the field's trigger quads (800adbf4, 24 bytes each) for c9 / cb / 0a / cc
 TRIGGER_OPS = [0xc9, 0xcb, 0x0a, 0xcc]
 ITEM_BANKS = ((0x2026, 0x1f90, 150), (0x1d9c, 0x1d38, 100), (0x1ec8, 0x1e00, 200), (0x2120, 0x20bc, 100), (0x221a, 0x2184, 150))   # ids, counts, slots
-CAMPAIGN_OPS = [0x169, 0x16b, 0x13a, 0x13b, 0x8e, 0x34, 0x8d, 0x7b, 0x8c, 0x8f, 0x90, 0x79, 0x7a, 0xba, 0xbb, 0x1a1, 0x1a2]   # gold, HP / EP, recruited bits, assigned Gear, the music-step wait
+CAMPAIGN_OPS = [0x1a4, 0x169, 0x16b, 0x13a, 0x13b, 0x8e, 0x34, 0x8d, 0x7b, 0x8c, 0x8f, 0x90, 0x79, 0x7a, 0xba, 0xbb, 0x1a1, 0x1a2]   # gold, HP / EP, recruited bits, assigned Gear, the music-step wait
 AMBIENT, TRACK_HEIGHT, CAMERA_ACTOR = 0x800b225c, 0x800b21cd, 0x800b233e   # fe 3f back colour, fe 25 follow height byte, fe aa camera actor
 WARP, WARP_SIZE, WARP_BUFFERS = 0x800b2078, 0x3c, 0x800adb24   # fe 26 / fe 27 distortion words (FieldScreenWarp), its buffers flag
 # Particle templates 800b02cc (eight banks of 0x78), the selection words 800b2374..800b2384, 800adb40, 800b0044 and the
@@ -225,6 +225,9 @@ class Sandbox:
             for id, (hp, max_hp, ep, max_ep, gear, weight, extra) in enumerate(c['records']):
                 base = CAMPAIGN + 0x26c + id * 0xa4
                 self.w(base + 0x4c, struct.pack('<4H', hp, max_hp, ep, max_ep)); self.w(base + 0xa0, struct.pack('<b', gear)); self.w(base + 0x77, bytes([weight, extra]))
+            for gear, (hp, max_hp, fuel, max_fuel) in enumerate(c['gears']):
+                base = CAMPAIGN + 0x978 + gear * 0xa4
+                self.w(base + 0x38, struct.pack('<2H', fuel, max_fuel)); self.w(base + 0x60, struct.pack('<2I', hp, max_hp))
             for (ids, counts, size), bank in zip(ITEM_BANKS, c['items']):
                 self.w(CAMPAIGN + ids, bytes(item for item, _ in bank)); self.w(CAMPAIGN + counts, bytes(count for _, count in bank))
         if 'triggers' in case:
@@ -286,6 +289,8 @@ class Sandbox:
             records = [list(struct.unpack('<4H', self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0x4c, 8))) + [struct.unpack('<b', self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0xa0, 1))[0]] + list(self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0x77, 2)) for id in range(11)]
             result |= dict(campaign=dict(gold=struct.unpack('<i', self.r(CAMPAIGN + 0x1924, 4))[0], recruited=struct.unpack('<H', self.r(CAMPAIGN + 0x1d30, 2))[0], frame=struct.unpack('<H', self.r(CAMPAIGN + 0x1d32, 2))[0],
                                          music_step=struct.unpack('<i', self.r(0x8004f308, 4))[0], records=records,
+                                         gears=[list(struct.unpack('<2H', self.r(CAMPAIGN + 0x978 + g * 0xa4 + 0x38, 4))) for g in range(20)],
+                                         gear_hp=[list(struct.unpack('<2I', self.r(CAMPAIGN + 0x978 + g * 0xa4 + 0x60, 8))) for g in range(20)],
                                          items=[[list(pair) for pair in zip(self.r(CAMPAIGN + ids, size), self.r(CAMPAIGN + counts, size))] for ids, counts, size in ITEM_BANKS]))
         if 'particles' in case:
             kind, a0, a1, done = struct.unpack('<4i', self.r(STUB + GROUP_STUB, 16))
@@ -458,6 +463,7 @@ def instruction(rng, op):
     if op == 0x102: return bytes([0xfe, 0x02, rng.choice([0, 1, 2, 3, 0xfb, 0xff])]) + u16(rng.randrange(0x10000))
     if op in (0x13a, 0x13b): return bytes([0xfe, op & 0xff]) + literal_or_variable(rng, [0, 1, 5, 10, 11, 0xfc, 0xfd, 0xfe, 0xff])
     if op in (0x10a, 0x10b): return bytes([0xfe, op & 0xff]) + u16(variable(rng) << 4 | rng.randrange(16))
+    if op == 0x1a4: return bytes([0xfe, 0xa4])
     if op == 0x8e: return bytes([op]) + struct.pack('<I', rng.choice([0, 1, 50, 9999999, rng.randrange(1 << 32)])) + u16(rng.randrange(0x10000))
     if op in (0x34, 0x8d): return bytes([op]) + literal_or_variable(rng, [1, 5, 0x105, 0x1ff, 0x210, 0x301, 0x4ff, 0x500]) + (u16(variable(rng)) if op == 0x34 else b'')
     if op == 0x7b:
@@ -668,7 +674,8 @@ def main():
                 case['characters'] = [rng.choice([0, 1, 2, 5, 10, 0xff]) for _ in range(3)]
                 case['campaign'] = dict(gold=rng.choice([0, 50, 9999999, 9999990, rng.randrange(10000000)]), recruited=rng.randrange(0x1000), frame=rng.randrange(0x10000), music_step=rng.choice([0, -1, 1, -1]),
                                         records=[[rng.randrange(1000), rng.randrange(1000), rng.randrange(200), rng.randrange(200), rng.choice([-1, 0, 3, 19]), rng.randrange(256), rng.choice([0, 0, 5, 200])] for _ in range(11)],
-                                        items=[item_bank(rng, size) for _, _, size in ITEM_BANKS])
+                                        items=[item_bank(rng, size) for _, _, size in ITEM_BANKS],
+                                        gears=[[rng.randrange(1 << 20), rng.randrange(1 << 20), rng.randrange(0x10000), rng.randrange(0x10000)] for _ in range(20)])
             if op in TRIGGER_OPS:   # quads around the controlled actor (either winding, some degenerate), heights around its y
                 c = case['controlled']; centre = [rng.randrange(-0x400, 0x400) for _ in range(3)]
                 case['positions'] = [[(v + rng.randrange(-12, 13)) << 16 | rng.randrange(0x10000) for v in centre] for _ in range(ACTOR_COUNT)]
