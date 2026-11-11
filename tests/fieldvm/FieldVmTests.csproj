@@ -26,6 +26,8 @@
     <Compile Include="../../runtime/battle/BattleTerrain.cs" />
     <Compile Include="../../runtime/battle/BattleEffectVm*.cs" />
     <Compile Include="../../runtime/battle/BattleArenaTint.cs" />
+    <Compile Include="../../runtime/battle/BattleScreenWarp.cs" />
+    <Compile Include="../../runtime/XenoWorld.PictureSlots.cs" />
     <Compile Include="../../runtime/battle/BattleGears.Ribbons.cs" />
     <Compile Include="../../runtime/battle/BattleEffectOpcodes*.cs" />
     <Compile Include="../../runtime/battle/BattleEffectProgram.cs" />
