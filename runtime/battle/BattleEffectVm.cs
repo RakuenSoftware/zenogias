@@ -203,10 +203,13 @@ public sealed partial class BattleEffectVm
         if (task.Ticker == BattleEffectTicker.CameraController && _camera != null) _camera.EndController(task); else Release(task);
     }
 
-    /// <summary>The task leaves the task list (8001cd94 / 8001cb48 / 800320e8).</summary>
+    /// <summary>The task leaves the task list (8001cd94 / 8001cb48 / 800320e8). A sprite task's free (80022eb8) first
+    /// releases its children when +ac bit 5 is set (80022f34..80022f4c -> 8001ce74): the module drawings c3 24 / c3 25 make
+    /// (801fc7b0, 801fc6fc set the bit) end with the task they draw.</summary>
     public void Release(BattleEffectTask task)
     {
         if (task.Released) return;
+        if ((task.SpeedWord & 0x20) != 0) ReleaseChildren(task);
         task.Released = true; task.Cursor = -1; task.Parent?.Children.Remove(task); Uncount(task); Host.Released(task);
     }
 
