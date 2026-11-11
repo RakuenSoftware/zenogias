@@ -31,6 +31,48 @@ public sealed partial class XenoFieldHost
         Words.Upload(tim, (x, y), clutAt, clutSize);
     }
 
+    /// <summary>The field as decoded at load (source models, picture set) and the textures the scene loaded by name.</summary>
+    public FieldSceneData? SceneData { get; init; }
+    public Godot.Collections.Dictionary? SceneTextures { get; init; }
+    private readonly System.Collections.Generic.Dictionary<int, Wol.Engine.World.ModelInstance> _scrolling = new();
+
+    /// <summary>
+    /// fe 1b: a model whose texels scroll draws whole texture pages. The first shift rebuilds the actor's model from its
+    /// source with whole pages (<see cref="FieldModelMeshes.Build"/>, every new page picture bound to the live VRAM owner)
+    /// and prepares it for page-periodic texture coordinates; every shift then moves them by (du, dv) / 256 of a page.
+    /// </summary>
+    public void ShiftModelTexture(int actor, int du, int dv)
+    {
+        if (!_scrolling.TryGetValue(actor, out var model))
+        {
+            var data = SceneData ?? throw new InvalidOperationException("fe 1b needs the field's decoded models.");
+            var textures = SceneTextures ?? throw new InvalidOperationException("fe 1b needs the field's loaded textures.");
+            var vram = Vram ?? throw new InvalidOperationException("The field has no live VRAM owner.");
+            var row = data.Objects.Find(o => o.Id == actor) ?? throw new InvalidOperationException($"fe 1b: actor {actor} has no object row.");
+            if (row.Sprite || row.Model < 0 || row.Model >= data.SourceModels.Length) throw new InvalidOperationException($"fe 1b: actor {actor} draws no model (8008b5d4 shifts model primitives).");
+            int before = data.Textures.Order.Count;
+            var mesh = FieldModelMeshes.Build(data.SourceModels[row.Model], data.Textures, fullPages: true, lighting: new Xeno.Disc.FieldLighting(data.View));
+            foreach (var block in mesh.Blocks) foreach (var group in block.Groups) group.Cull ??= "front";
+            foreach (string key in data.Textures.Order.GetRange(before, data.Textures.Order.Count - before))
+            {
+                var texture = FieldDiscDocument.Texture(data.Textures.Pictures[key]); textures[key] = texture;
+                var reads = new System.Collections.Generic.List<Godot.Rect2I>(); foreach (var (x, y, w, h) in data.Textures.Reads(key)) reads.Add(new(x, y, w, h));
+                string name = key; vram.Bind(name, texture, reads.ToArray(), () => data.Textures.Render(name).Pixels);
+            }
+            int index = Scene.ModelMeshes.Count;
+            var loaded = Scene.LoadModels(FieldDiscDocument.Models([mesh], null), textures);
+            if (loaded != Godot.Error.Ok) throw new InvalidOperationException($"fe 1b: actor {actor}'s whole-page model did not load: {loaded}.");
+            string id = actor.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var replaced = Scene.ReplaceModelMesh(id, Scene.ModelMeshes[index]);
+            if (replaced != Godot.Error.Ok) throw new InvalidOperationException($"fe 1b: actor {actor}'s model cannot draw whole pages ({replaced}).");
+            if (Scene.PrepareModelStyle(id, out var prepared) != Godot.Error.Ok || prepared == null || prepared.PrepareTextureCoordinates(Godot.Vector2.One) != Godot.Error.Ok)
+                throw new InvalidOperationException($"fe 1b: actor {actor}'s model texture coordinates cannot scroll by whole pages.");
+            _scrolling[actor] = model = prepared;
+        }
+        var shifted = model.TranslateTextureCoordinates(new Godot.Vector2((sbyte)du / 256f, (sbyte)dv / 256f));
+        if (shifted != Godot.Error.Ok) throw new InvalidOperationException($"fe 1b: actor {actor}'s texture shift ({(sbyte)du}, {(sbyte)dv}) was refused: {shifted}.");
+    }
+
     private Wol.Engine.World.BackgroundLayer Layer(string resource)
     {
         foreach (var layer in Scene.BackgroundLayers) if (layer.Resource == resource) return layer;

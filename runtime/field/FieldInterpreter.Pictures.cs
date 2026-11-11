@@ -25,6 +25,7 @@ public sealed partial class FieldInterpreter
             if (index < strips[bank].Strips) strips[bank].Velocities[index] = (byte)velocity;
             vm.Advance(8);
         });
+        Register(0x11b, static vm => { vm.Host.ShiftModelTexture(vm.Actor, (short)vm.S16(2), (short)vm.S16(4)); vm.Advance(6); }); // 8008b5d4
         Register(0x19b, static vm => vm.ScreenPicture(1));                                                         // 8008ef5c
         Register(0x19c, static vm => vm.ScreenPicture(2));                                                         // 8008efa0
         Register(0x19d, static vm => vm.ScreenPicture(3));                                                         // 8008f070

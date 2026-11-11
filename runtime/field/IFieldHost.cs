@@ -194,6 +194,9 @@ public interface IFieldHost
     /// <summary>80070340(tim, x, y, clut x, clut y, clut w, clut h): the TIM's pixels to (x, y); its CLUT to (clut x, clut y)
     /// unless clut y is -1 (its own place), a non-zero clut w / h replacing its size.</summary>
     void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight);
+    /// <summary>fe 1b (8008b5d4): every textured triangle and quad of the actor's model, in both primitive buffers, adds
+    /// <paramref name="du"/> / <paramref name="dv"/> to its texel u / v bytes (wrapping inside the 256-texel page).</summary>
+    void ShiftModelTexture(int actor, int du, int dv);
     /// <summary>fe 80 / fe 81 / fe 82 changed the background words of <see cref="Pictures"/>.</summary>
     void BackgroundPictureChanged(FieldBackgroundChange change);
 
@@ -326,6 +329,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual void LoadImage(int x, int y, int width, int height, ushort[] words) => VramCalls.Add($"load({(short)x},{(short)y},{(short)width},{(short)height})");
     public virtual byte[] ReadFieldFile(int number) { VramCalls.Add($"read({(uint)number})"); return System.BitConverter.GetBytes(number); }
     public virtual void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight) => VramCalls.Add($"tim({System.BitConverter.ToUInt32(file)},{(short)x},{(short)y},{(short)clutX},{(short)clutY},{(short)clutWidth},{(short)clutHeight})");
+    public virtual void ShiftModelTexture(int actor, int du, int dv) => VramCalls.Add($"uv({actor},{du & 0xff},{dv & 0xff})");
     public int BackgroundChanges;
     public virtual void BackgroundPictureChanged(FieldBackgroundChange change) => BackgroundChanges++;
     public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
