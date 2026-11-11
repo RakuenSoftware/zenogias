@@ -258,7 +258,12 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.Dictionary<int, FieldActor> Actors = new();
     public virtual FieldActor Actor(int actor) => Actors.TryGetValue(actor, out var found) ? found : Actors[actor] = new FieldActor();
     public virtual void ActorChanged(int actor, ActorChange change) { }
-    public virtual void PlaceActor(int actor, int x, int z) => Calls.Add($"place({actor},{x},{z})");
+    /// <summary>8009e574's placement: recorded, and the position becomes (x, the height of the actor's layer, z) from <see cref="Surfaces"/>.</summary>
+    public virtual void PlaceActor(int actor, int x, int z)
+    {
+        Calls.Add($"place({actor},{x},{z})");
+        if (Surfaces.TryGetValue(ActorLayer(actor), out var surface)) Positions[actor] = new(x << 16, surface.Height << 16, z << 16);
+    }
     public virtual void SetActorHeight(int actor, int y)
     {
         Calls.Add($"height({actor},{y})");

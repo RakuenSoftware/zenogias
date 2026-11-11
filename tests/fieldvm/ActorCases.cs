@@ -196,7 +196,9 @@ internal static class ActorCases
                     if (host.Sprites[0].Actor != a[0] || setup.VramSlot != a[1] || setup.BankMember != a[1] || setup.ClutBank != a[3] || setup.ClutX != a[4] || setup.Scale != a[5] || setup.Mode != a[6])
                         return $"sprite retail ({string.Join(',', a)}), runtime {host.Sprites[0]}";
                     break;
+                case "surface" when ra == 0x8009e5fc: break;   // 8009e574's own layer lookups: the host's placement
                 case "surface": retailCalls.Add($"surface({a[2]},{a[0]},{a[1]})"); break;
+                case "material": break;                          // 80080968 inside 8009e574 (+0x14 is the motion cases')
                 case "encounter": break; // stubbed here; retail_encounter_cases.py runs 80079288 live (EncounterCases)
                 case "module" or "preload": break;
                 case "walkmesh" or "push" or "model": break;

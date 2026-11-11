@@ -31,13 +31,13 @@ public sealed partial class FieldInterpreter
         Register(0x19, static vm =>                                                          // 8009e4bc
         {
             int flags = vm.U8(5);
-            vm.Host.PlaceActor(vm.Actor, vm.Operand(1, flags, 0x80), vm.Operand(3, flags, 0x40)); // 8009cf78, 8009cfbc, 8009e574
+            vm.Place(vm.Operand(1, flags, 0x80), vm.Operand(3, flags, 0x40));                 // 8009cf78, 8009cfbc, 8009e574
             vm.Entity.Flags4 &= ~0x200000u; vm.Entity.Flags0 &= ~0x10000u;
             vm.Advance(6);
         });
         Register(0x1d, static vm =>                                                          // 8009e248
         {
-            vm.Host.PlaceActor(vm.Actor, vm.S16(1), vm.S16(3));                               // 800acd7c x2, 8009e574
+            vm.Place(vm.S16(1), vm.S16(3));                                                   // 800acd7c x2, 8009e574
             vm.SetHeight(vm.S16(5));                                                          // 8009e810
             vm.Entity.Flags0 |= 0x40000;
             vm.Advance(7);
@@ -122,7 +122,7 @@ public sealed partial class FieldInterpreter
         {
             vm.Host.SetActorLayer(vm.Actor, vm.U8(1));                                       // +0x10
             var at = vm.Host.ActorPosition(vm.Actor);
-            vm.Host.PlaceActor(vm.Actor, (short)(at.X >> 16), (short)(at.Z >> 16));         // 8009e574
+            vm.Place((short)(at.X >> 16), (short)(at.Z >> 16));                              // 8009e574
             vm.Advance(2);
         });
         Register(0x18, static vm =>                                                          // 8009e83c: collision sizes, nonzero bytes * 2
@@ -179,7 +179,7 @@ public sealed partial class FieldInterpreter
         {
             int flags = vm.U8(6);
             vm.Host.SetActorLayer(vm.Actor, vm.U8(5));                                       // +0x10
-            vm.Host.PlaceActor(vm.Actor, vm.Operand(1, flags, 0x80), vm.Operand(3, flags, 0x40)); // 8009cf78, 8009cfbc, 8009e574
+            vm.Place(vm.Operand(1, flags, 0x80), vm.Operand(3, flags, 0x40));                 // 8009cf78, 8009cfbc, 8009e574
             vm.Entity.Flags4 &= ~0x200000u; vm.Entity.Flags0 &= ~0x10000u;
             vm.Advance(7);
         });
@@ -402,6 +402,25 @@ public sealed partial class FieldInterpreter
     /// has an open dialogue window (8009cd18), the window starts closing.
     /// </summary>
     /// <summary>The entity of an actor operand (8009cdb4) that a handler writes; retail indexes past the table unchecked.</summary>
+    /// <summary>
+    /// 8009e574(x, z): the running actor stands at (x, z) on its walk layer (the host's placement: triangles of every layer,
+    /// the height of its own, the drawn and model positions) and starts at rest: motion +0x40..+0x48, velocity +0x30..+0x38,
+    /// step +0xd0..+0xd8, +0x60..+0x64, the model's +0x0c..+0x14 and +0xf0 / +0xec cleared (8009e784..8009e7d0); +0 loses
+    /// 0x40000 (held height) and gains 0x400000.
+    /// </summary>
+    private void Place(int x, int z)
+    {
+        Host.PlaceActor(Actor, x, z);
+        var actor = Host.Actor(Actor);
+        actor.Material = Material(Actor);                                                // 80080968 -> +0x14
+        if (Host.TryActorPosition(Actor, out var at)) actor.Drawn = (x, (short)(at.Y >> 16), z);   // field entity +0x40..+0x48 (8009e6c4..8009e700)
+        actor.Motion40 = default; actor.Velocity = default; actor.Step = default;
+        actor.ForwardX = 0; actor.ForwardZ = 0;
+        actor.ObjectC = 0; actor.Lift = 0; actor.Object14 = 0;
+        actor.Fall = 0; actor.Elevation = 0;
+        Entity.Flags0 = (Entity.Flags0 & ~0x40000u) | 0x400000;
+    }
+
     /// <summary>8009e810: the running actor's height y (+0x24 = y &lt;&lt; 16 through the host; +0xec and +0x72 = y).</summary>
     private void SetHeight(int y)
     {

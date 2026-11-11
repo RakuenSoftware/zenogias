@@ -24,9 +24,10 @@ CURRENT_FIELD = 0x8004f34c
 # 800afb1c: the sprite-bank section (u32 count, u32 offsets): a table of 0x40 members at 0x80120000.
 BANKS_POINTER, BANKS = 0x800afb1c, 0x80120000
 PAD, ALTERNATE, VIEW_HEADING, WINDOWS = 0x800afe9c, 0x800b2354, 0x800af98c, 0x800c2aa0
-STUBS = {0x80085634: 'sound', 0x800821f4: 'animate', 0x80081f80: 'face', 0x80079288: 'encounter', 0x80081f5c: 'talk', 0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn', 0x8007b1c4: 'surface', 0x8001ad1c: 'graphics', 0x8001b044: 'graphics', 0x8001b3a8: 'graphics'}
+STUBS = {0x80085634: 'sound', 0x800821f4: 'animate', 0x80081f80: 'face', 0x80079288: 'encounter', 0x80081f5c: 'talk', 0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn', 0x8007b1c4: 'surface', 0x80080968: 'material', 0x8001ad1c: 'graphics', 0x8001b044: 'graphics', 0x8001b3a8: 'graphics'}
 LAYER_COUNT = 0x800afb54
-RECORDED_LIVE = frozenset([0x8009e810])
+RECORDED_LIVE = frozenset([0x8009e810, 0x8009e574])
+PLACE_OPS = (0x19, 0x1a, 0x1b, 0x1d)
 
 
 class ActorSandbox(base.Sandbox):
@@ -53,7 +54,8 @@ class ActorSandbox(base.Sandbox):
         if address in self.live: return
         sp = cpu.reg_read(UC_MIPS_REG_SP)
         if address in RECORDED_LIVE:
-            # Recorded and run: 8009e810 writes the actor's own words (+0x24 = y << 16, +0xec, +0x72).
+            # Recorded and run: 8009e810 writes the actor's own words (+0x24 = y << 16, +0xec, +0x72); 8009e574 places the actor
+            # through the stubbed surface lookup 8007b1c4 and material read 80080968 and resets its words.
             args = [cpu.reg_read(r) for r in (UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)] + list(struct.unpack('<3I', self.r(sp + 0x10, 12)))
             self.calls.append(dict(name=STUBS[address], args=[a - (1 << 32) if a & 0x80000000 else a for a in args], ra=cpu.reg_read(UC_MIPS_REG_RA)))
             return
@@ -278,6 +280,9 @@ def main():
                 words = case['actors'][0]; words['jump_frames'] = rng.choice([0, 1, 5, 30]); words['frames'] = rng.choice([0, 1, 4, 5, 29, 30, 31])
                 words['lift'] = rng.randrange(-0x400000, 0x400000); words['gravity'] = rng.choice([0x10000, 0x8000, 0x20000, rng.randrange(-0x40000, 0x40000)]); words['layer'] = rng.randrange(4)
                 words['position'] = [rng.randrange(-1500, 1500) << 16 | rng.randrange(0x10000) for _ in range(3)]
+            if op in PLACE_OPS:
+                # 8009e574 looks up walk layers 0..count-2 (800afb54 - 1) and reads its own layer's height from them.
+                case['layers'] = 5; case['surfaces'] = [(rng.randrange(0x400), rng.randrange(-1500, 1500)) for _ in range(4)]
             for words in case['actors']: words['elevation'] = rng.randrange(-0x8000, 0x8000)
             for words in case['actors']: words['drawn40'] = [rng.randrange(-0x8000, 0x8000) for _ in range(3)]
             for words in case['actors']: words['bounds'] = [rng.randrange(0x10000) for _ in range(4)]; words['layer'] = rng.randrange(4)
