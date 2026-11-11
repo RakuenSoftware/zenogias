@@ -41,7 +41,13 @@ AMBIENT, TRACK_HEIGHT = 0x800b225c, 0x800b21cd   # fe 3f back colour, fe 25 foll
 # COP2 code the camera handlers reach: SquareRoot0 / VectorNormal (80048c4c..), Square0 (8004a414), SetGeomScreen (8004a14c).
 GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a14c, 0x8004a150))
 WINDOWS, STUB, BLOCK = 0x800c26b0, 0x80170000, 0x80171000
-WINDOW_FIELDS = (('flags', 0x3f4, 'H'), ('closing', 0x3f6, 'h'), ('age', 0x3f8, 'H'), ('state', 0x3fc, 'h'), ('owner', 0x3fe, 'h'), ('actor', 0x400, 'h'))
+WINDOW_FIELDS = (('flags', 0x3f4, 'H'), ('closing', 0x3f6, 'h'), ('age', 0x3f8, 'H'), ('state', 0x3fc, 'h'), ('owner', 0x3fe, 'h'), ('actor', 0x400, 'h'),
+                 # the text renderer's part (80033cd0 +0x10/+0x6b, a9 +0x6c/+0x84) and the choice words +0x364..+0x36a
+                 ('lines', 0x0c, 'h'), ('text_flags', 0x10, 'H'), ('stop', 0x6b, 'B'), ('end', 0x6c, 'B'), ('timer', 0x84, 'h'),
+                 ('choice', 0x364, 'h'), ('first', 0x366, 'h'), ('count', 0x368, 'h'), ('cursor', 0x36a, 'h'),
+                 ('pshown', 0x47c, 'B'), ('portrait', 0x47d, 'B'))
+PORTRAITS, PORTRAIT_CURSOR = 0x800b06a4, 0x800adb0c   # 8009c154's cache: three (id, state, second) halfword triples
+LINE_PRIMS = 0x80172000   # +0x28: four lines of 0x60-byte primitives (80034800 colours bytes 4..6 of four sprites each)
 GATES = ((0x800adb2c, 'I'), (0x800afd04, 'I'), (0x800c4268, 'I'), (0x800adb64, 'I'), (0x800adb70, 'I'))
 
 
@@ -53,8 +59,9 @@ BATTLE_DEFAULTS = dict(scripted=5, mounts=[0, 0, 0])
 
 
 # Dialogue state for cases made by other generators (sound): every window free, no gate set, the disc check skipped.
-DIALOGUE_DEFAULTS = dict(windows=[dict(flags=0, closing=0, age=0xffff, state=0, owner=-1, actor=0) for _ in range(4)], mask=0, gates=[0, 0, 0, 0xff, 1],
-                         disc=0, portrait_load=0, screen_point=[0, 0], block=(struct.pack('<I', 0) + bytes(8)).hex(), characters=[0xff, 0xff, 0xff], transition=[0, 8], directions=[[0, 0]] * 4)
+DIALOGUE_DEFAULTS = dict(windows=[dict(flags=0, closing=0, age=0xffff, state=0, owner=-1, actor=0, lines=0, text_flags=0, stop=0, end=0, timer=0, choice=-1, first=0, count=0, cursor=0, pshown=0, portrait=0x80) for _ in range(4)],
+                         portraits=dict(ids=[0xff] * 3, states=[0xff] * 3, seconds=[0] * 3, cursor=0), mask=0, gates=[0, 0, 0, 0xff, 1],
+                         disc=0, screen_point=[0, 0], block=(struct.pack('<I', 0) + bytes(8)).hex(), characters=[0xff, 0xff, 0xff], transition=[0, 8], directions=[[0, 0]] * 4)
 
 
 def words(*values): return b''.join(struct.pack('<I', v & 0xffffffff) for v in values)
@@ -143,11 +150,20 @@ class Sandbox:
             self.w(AMBIENT, bytes(case['ambient'])); self.w(TRACK_HEIGHT, bytes([case['track_height']]))
         self.gte = Gte(); self.projection = None
         for index, window in enumerate(case['windows']):
-            for name, offset, kind in WINDOW_FIELDS: self.w(WINDOWS + index * 0x498 + offset, struct.pack('<' + kind, window[name]))
+            for name, offset, kind in WINDOW_FIELDS: self.w(WINDOWS + index * 0x498 + offset, struct.pack('<' + kind, window.get(name, DIALOGUE_DEFAULTS['windows'][0][name])))
+            self.w(WINDOWS + index * 0x498 + 0x28, struct.pack('<I', LINE_PRIMS + index * 0x180)); self.w(LINE_PRIMS + index * 0x180, bytes(0x180))
         for (address, kind), value in zip(GATES, case['gates']): self.w(address, struct.pack('<' + kind, value))
-        self.w(STUB, words(case['disc'], case['portrait_load'], case['screen_point'][0], case['screen_point'][1]) + bytes(0x60))
+        self.w(STUB, words(case['disc'], 0, case['screen_point'][0], case['screen_point'][1]) + bytes(0x70))
         self.w(BLOCK, bytes.fromhex(case['block'])); self.w(0x800adbf0, struct.pack('<I', BLOCK))
-        self.w(0x800286cc, returning(0)); self.w(0x8009c154, returning(4)); self.w(0x8007f814, SCREEN_STUB); self.w(0x8007f8dc, RECORD)
+        # 8009c154 runs; its disc and memory calls are stubbed: the read poll 80028a60 finds the read done, 80070340 (upload)
+        # counts at STUB+0x70, 800288ec sizes, 80031bdc allocates, 80028470 / 80029afc / 800320e8 return.
+        self.w(0x80028a60, words(0x03e00008, 0x00001021)); self.w(0x800288ec, words(0x03e00008, 0x24020800)); self.w(0x80031bdc, words(0x03e00008, 0x3c028016))
+        for stub in (0x80028470, 0x80029afc, 0x800320e8): self.w(stub, words(0x03e00008, 0))
+        self.w(0x80070340, words(0x3c088017, 0x8d090070, 0x25290001, 0x03e00008, 0xad090070))
+        cache = case['portraits']
+        for slot in range(3): self.w(PORTRAITS + 6 * slot, struct.pack('<3h', cache['ids'][slot], cache['states'][slot], cache['seconds'][slot]))
+        self.w(PORTRAIT_CURSOR, struct.pack('<i', cache['cursor']))
+        self.w(0x800286cc, returning(0)); self.w(0x8007f814, SCREEN_STUB); self.w(0x8007f8dc, RECORD)
         self.w(0x80062590, struct.pack('<3I', *case['characters'])); self.w(0x800b21d6, struct.pack('<H', case['transition'][1]))
         for actor, entity in enumerate(case['entities']):
             self.w(ACTORS + actor * 0x5c + 0x4c, struct.pack('<I', ENTITIES + actor * 0x200))
@@ -166,6 +182,10 @@ class Sandbox:
                       requested=struct.unpack('<I', self.r(0x800adb88, 4))[0], change=struct.unpack('<I', self.r(0x800adb18, 4))[0], mounts=list(self.r(CAMPAIGN + 0x22b1, 3)))
         return dict(battle=launch, directions=[list(struct.unpack('<2H', self.r(ENTITIES + a * 0x200 + 0x104, 4))) for a in range(ACTOR_COUNT)], vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
                     windows=[{name: struct.unpack('<' + kind, self.r(WINDOWS + i * 0x498 + offset, struct.calcsize(kind)))[0] for name, offset, kind in WINDOW_FIELDS} for i in range(4)],
+                    portraits=dict(ids=[struct.unpack('<h', self.r(PORTRAITS + 6 * k, 2))[0] for k in range(3)], states=[struct.unpack('<h', self.r(PORTRAITS + 6 * k + 2, 2))[0] for k in range(3)],
+                                   seconds=[struct.unpack('<h', self.r(PORTRAITS + 6 * k + 4, 2))[0] for k in range(3)], cursor=struct.unpack('<i', self.r(PORTRAIT_CURSOR, 4))[0]),
+                    uploads=struct.unpack('<I', self.r(STUB + 0x70, 4))[0],
+                    colours=[[list(self.r(LINE_PRIMS + i * 0x180 + line * 0x60 + 4 + 0x14 * k, 3)) for line in range(4) for k in range(4)] for i in range(4)],
                     mask=struct.unpack('<H', self.r(0x800b2174, 2))[0], opened=struct.unpack('<I', self.r(0x800c4268, 4))[0],
                     request=list(struct.unpack('<11i', self.r(STUB + 0x20, 44))) if struct.unpack('<I', self.r(STUB + 0x60, 4))[0] else None,
                     transition=[struct.unpack('<I', self.r(0x800b217c, 4))[0], struct.unpack('<H', self.r(0x800b21d6, 2))[0]], 
@@ -202,7 +222,10 @@ def no_placement3(value):
 def random_window(rng):
     used = rng.random() < 0.5
     return dict(flags=rng.choice([0, 1, 0x81, 0xc1, rng.randrange(0x10000)]), closing=rng.choice([0, 0, 1]), age=rng.randrange(0, 20) if used else 0xffff,
-                state=rng.randrange(1, 0x8000), owner=rng.choice([0, 1, 2, 3, -1]) if used else rng.choice([-1, 0]), actor=rng.randrange(ACTOR_COUNT))
+                state=rng.randrange(1, 0x8000), owner=rng.choice([0, 1, 2, 3, -1]) if used else rng.choice([-1, 0]), actor=rng.randrange(ACTOR_COUNT),
+                lines=rng.choice([0, 1, 2, 4]), text_flags=rng.choice([0, 8, 0xc, 4, 0x204, rng.randrange(0x10000)]), stop=rng.choice([0, 1, 1, 2, 3]), end=rng.choice([0, 0, 1]),
+                timer=rng.choice([0, 0, 1, 30]), choice=rng.choice([-1, -1, 0]), first=rng.randrange(16), count=rng.randrange(16), cursor=rng.randrange(16),
+                pshown=rng.choice([0, 1]), portrait=rng.choice([0x80, rng.randrange(6)]))
 
 
 def random_block(rng):
@@ -226,7 +249,7 @@ def random_slot(rng, free_bias=0.5):
 def random_entity(rng):
     return dict(flags0=rng.randrange(1 << 32) & ~1, flags4=(0x100000 if rng.random() < 0.1 else 0) | rng.randrange(0, 0x800), stack=[rng.randrange(0x400) for _ in range(4)],
                 slots=[random_slot(rng) for _ in range(8)], pc=START, current=rng.randrange(8), waited=rng.randrange(8),
-                flags12c=rng.randrange(0, 4) << 6, portrait=rng.choice([0xff, 0xff, rng.randrange(256)]), choice=rng.randrange(256), ww=rng.choice([0, 0, rng.randrange(256)]), wh=rng.choice([0, 0, rng.randrange(256)]), wflags=no_placement3(rng.choice([0, rng.randrange(0x100), rng.randrange(1 << 32)])), wx=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]), wy=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]))
+                flags12c=rng.randrange(0, 4) << 6, portrait=rng.choice([0xff, 0xff, rng.randrange(6), rng.randrange(6), rng.randrange(90)]), choice=rng.randrange(256), ww=rng.choice([0, 0, rng.randrange(256)]), wh=rng.choice([0, 0, rng.randrange(256)]), wflags=no_placement3(rng.choice([0, rng.randrange(0x100), rng.randrange(1 << 32)])), wx=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]), wy=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]))
 
 
 def instruction(rng, op):
@@ -257,7 +280,8 @@ def instruction(rng, op):
     if op == 0xd0: return bytes([op]) + b''.join(u16(0x8000 | rng.randrange(0, 0x8000)) if rng.random() < 0.6 else u16(variable(rng)) for _ in range(5))
     if op == 0xf4: return bytes([op, rng.choice([0, 0, 1, rng.randrange(256)])])
     if op == 0x9c: return bytes([op])
-    if op in (0xd2, 0xf5): return bytes([op]) + u16(rng.randrange(0, 12)) + bytes([no_placement3(rng.choice([0, 0, rng.randrange(256), rng.choice([0x10, 0x20, 0x40, 0x04, 0x08, 0x02, 0x12, 0x22])]))])
+    if op == 0xa9: return bytes([op, rng.choice([0x02, 0x13, 0x24, 0x01, rng.randrange(256)])])
+    if op in (0xd2, 0xf5, 0xd3, 0x03): return bytes([op]) + u16(rng.randrange(0, 12)) + bytes([no_placement3(rng.choice([0, 0, rng.randrange(256), rng.choice([0x10, 0x20, 0x40, 0x04, 0x08, 0x02, 0x12, 0x22])]))])
     if op in (0xd4, 0xfc): return bytes([op, rng.choice([0, 1, 2, 3, 0xff, 0xfb])]) + u16(rng.randrange(0, 12)) + bytes([no_placement3(rng.choice([0, 0, rng.randrange(256), rng.choice([0x10, 0x20, 0x40, 0x04, 0x08, 0x02])]))])
     if op == 0x10d: return bytes([0xfe, 0x0d]) + (u16(0x8000 | rng.choice([0xfc, 0xfd, 0xfe, 0xff, rng.randrange(0x100), rng.randrange(0x8000)])) if rng.random() < 0.7 else u16(variable(rng)))
     if op == 0xd6: return bytes([op]) + (u16(0x8000 | rng.choice([0, 1, 2, 3, rng.randrange(0x8000)])) if rng.random() < 0.7 else u16(variable(rng)))
@@ -338,7 +362,7 @@ def camera_block(rng):
 
 
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0x10d, 0xd6, 0xd2, 0xf5, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142] + CAMERA_OPS + CONTROL_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142] + CAMERA_OPS + CONTROL_OPS
 
 
 def main():
@@ -353,7 +377,8 @@ def main():
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=[random_entity(rng) for _ in range(ACTOR_COUNT)],
                         windows=[random_window(rng) for _ in range(4)], mask=rng.randrange(0x10000),
                         gates=[rng.choice([0] * 6 + [1]), rng.choice([0] * 6 + [1]), rng.choice([0] * 5 + [1]), rng.choice([0xff] * 6 + [0]), rng.choice([0, 1])],
-                        disc=rng.choice([0] * 5 + [1]), portrait_load=rng.choice([0] * 4 + [0xffffffff]),
+                        disc=rng.choice([0] * 5 + [1]), portraits=dict(ids=[rng.choice([0xff, rng.randrange(6)]) for _ in range(3)], states=[rng.choice([0xff, 0, 0, 0, 1, 2]) for _ in range(3)],
+                                                                      seconds=[rng.randrange(2) for _ in range(3)], cursor=rng.randrange(3)),
                         screen_point=[rng.randrange(-40, 360), rng.randrange(-40, 260)], block=random_block(rng).hex(),
                         characters=[rng.choice([0, 1, 2, 5, 0xff, rng.randrange(256)]) for _ in range(3)], transition=[rng.randrange(4), rng.randrange(1, 16)],
                         hold=rng.choice([0, -1, 5]), switches=[rng.choice([0, 1]), rng.choice([0, 1])], ambient=[rng.randrange(256) for _ in range(3)],

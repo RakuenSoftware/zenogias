@@ -1,0 +1,1717 @@
+{
+ "10": {
+  "handler": "800ab5b0",
+  "stubbed": [
+   "80022224",
+   "80028470",
+   "800284b4",
+   "800286cc",
+   "800288ec",
+   "800295d8",
+   "8002a498",
+   "8002dde4",
+   "80031bdc",
+   "80031f70",
+   "8003342c",
+   "80038428",
+   "8003864c",
+   "8003a3b8",
+   "8003fa38",
+   "800445d0",
+   "8004495c",
+   "80048c4c",
+   "80049efc",
+   "80049f8c",
+   "8004b32c",
+   "80080c6c",
+   "800885d0",
+   "8009ef3c",
+   "8009f1c4",
+   "800a1b50",
+   "800a1cf4",
+   "800a216c",
+   "800a2330",
+   "800a2434",
+   "800a2704",
+   "800a2acc",
+   "800a2bb8",
+   "800a3640",
+   "800a429c",
+   "800a579c",
+   "800a5870",
+   "800a5914",
+   "800a9ff0",
+   "800aa600",
+   "800aa650",
+   "800aa6e0",
+   "800aa7dc",
+   "800aa820",
+   "800aa934",
+   "800adf1c",
+   "800ae098",
+   "800ae1bc",
+   "800ae220",
+   "800aeeec",
+   "800aeef8",
+   "800aef68",
+   "800af180",
+   "800af270",
+   "800af2c4",
+   "800af438",
+   "800af518",
+   "800af678",
+   "800afa98",
+   "800afd98",
+   "800b0060",
+   "800b00f4",
+   "800b0164",
+   "800b8054",
+   "800b9258",
+   "800bcaa4",
+   "800bcad0",
+   "800bf6cc",
+   "800bf6f8",
+   "800bf998"
+  ],
+  "runs": {
+   "zero.v0": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "one.v0": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "imm.v0": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "ff.v0": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "rand0.v0": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "rand1.v0": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "rand2.v0": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "rand3.v0": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "zero.v1": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "one.v1": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "imm.v1": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "ff.v1": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "rand0.v1": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "rand1.v1": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "rand2.v1": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "rand3.v1": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "zero.v801c0000": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "one.v801c0000": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "imm.v801c0000": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "ff.v801c0000": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "rand0.v801c0000": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "rand1.v801c0000": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "rand2.v801c0000": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   },
+   "rand3.v801c0000": {
+    "delta": 2,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 28
+   }
+  }
+ },
+ "13": {
+  "handler": "800ab704",
+  "stubbed": [
+   "80022224",
+   "80028470",
+   "800284b4",
+   "800286cc",
+   "800288ec",
+   "800295d8",
+   "8002a498",
+   "8002dde4",
+   "80031bdc",
+   "80031f70",
+   "8003342c",
+   "80038428",
+   "8003864c",
+   "8003a3b8",
+   "8003fa38",
+   "800445d0",
+   "8004495c",
+   "80048c4c",
+   "80049efc",
+   "80049f8c",
+   "8004b32c",
+   "80080c6c",
+   "800885d0",
+   "8009ef3c",
+   "8009f1c4",
+   "800a1b50",
+   "800a1cf4",
+   "800a216c",
+   "800a2330",
+   "800a2434",
+   "800a2704",
+   "800a2acc",
+   "800a2bb8",
+   "800a3640",
+   "800a429c",
+   "800a579c",
+   "800a5870",
+   "800a5914",
+   "800a9ff0",
+   "800aa600",
+   "800aa650",
+   "800aa6e0",
+   "800aa7dc",
+   "800aa820",
+   "800aa934",
+   "800adf1c",
+   "800ae098",
+   "800ae1bc",
+   "800ae220",
+   "800aeeec",
+   "800aeef8",
+   "800aef68",
+   "800af180",
+   "800af270",
+   "800af2c4",
+   "800af438",
+   "800af518",
+   "800af678",
+   "800afa98",
+   "800afd98",
+   "800b0060",
+   "800b00f4",
+   "800b0164",
+   "800b8054",
+   "800b9258",
+   "800bcaa4",
+   "800bcad0",
+   "800bf6cc",
+   "800bf6f8",
+   "800bf998"
+  ],
+  "runs": {
+   "zero.v0": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "one.v0": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "imm.v0": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "ff.v0": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "rand0.v0": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "rand1.v0": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "rand2.v0": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "rand3.v0": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "zero.v1": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "one.v1": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "imm.v1": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "ff.v1": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "rand0.v1": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "rand1.v1": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "rand2.v1": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "rand3.v1": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "zero.v801c0000": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "one.v801c0000": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "imm.v801c0000": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "ff.v801c0000": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "rand0.v801c0000": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "rand1.v801c0000": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "rand2.v801c0000": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   },
+   "rand3.v801c0000": {
+    "delta": 6,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 53
+   }
+  }
+ },
+ "15": {
+  "handler": "800ab898",
+  "stubbed": [
+   "80022224",
+   "80028470",
+   "800284b4",
+   "800286cc",
+   "800288ec",
+   "800295d8",
+   "8002a498",
+   "8002dde4",
+   "80031bdc",
+   "80031f70",
+   "8003342c",
+   "80038428",
+   "8003864c",
+   "8003a3b8",
+   "8003fa38",
+   "800445d0",
+   "8004495c",
+   "80048c4c",
+   "80049efc",
+   "80049f8c",
+   "8004b32c",
+   "80080c6c",
+   "800885d0",
+   "8009ef3c",
+   "8009f1c4",
+   "800a1b50",
+   "800a1cf4",
+   "800a216c",
+   "800a2330",
+   "800a2434",
+   "800a2704",
+   "800a2acc",
+   "800a2bb8",
+   "800a3640",
+   "800a429c",
+   "800a579c",
+   "800a5870",
+   "800a5914",
+   "800a9ff0",
+   "800aa600",
+   "800aa650",
+   "800aa6e0",
+   "800aa7dc",
+   "800aa820",
+   "800aa934",
+   "800adf1c",
+   "800ae098",
+   "800ae1bc",
+   "800ae220",
+   "800aeeec",
+   "800aeef8",
+   "800aef68",
+   "800af180",
+   "800af270",
+   "800af2c4",
+   "800af438",
+   "800af518",
+   "800af678",
+   "800afa98",
+   "800afd98",
+   "800b0060",
+   "800b00f4",
+   "800b0164",
+   "800b8054",
+   "800b9258",
+   "800bcaa4",
+   "800bcad0",
+   "800bf6cc",
+   "800bf6f8",
+   "800bf998"
+  ],
+  "runs": {
+   "zero.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   },
+   "one.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   },
+   "imm.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   },
+   "ff.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 293
+   },
+   "rand0.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   },
+   "rand1.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   },
+   "rand2.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   },
+   "rand3.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   },
+   "zero.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Write to unaligned memory (UC_ERR_WRITE_UNALIGNED) at 00000000",
+    "steps": 44
+   },
+   "one.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Write to unaligned memory (UC_ERR_WRITE_UNALIGNED) at 00000000",
+    "steps": 44
+   },
+   "imm.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Write to unaligned memory (UC_ERR_WRITE_UNALIGNED) at 00000000",
+    "steps": 44
+   },
+   "ff.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Write to unaligned memory (UC_ERR_WRITE_UNALIGNED) at 00000000",
+    "steps": 44
+   },
+   "rand0.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Write to unaligned memory (UC_ERR_WRITE_UNALIGNED) at 00000000",
+    "steps": 44
+   },
+   "rand1.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Write to unaligned memory (UC_ERR_WRITE_UNALIGNED) at 00000000",
+    "steps": 44
+   },
+   "rand2.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Write to unaligned memory (UC_ERR_WRITE_UNALIGNED) at 00000000",
+    "steps": 44
+   },
+   "rand3.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Write to unaligned memory (UC_ERR_WRITE_UNALIGNED) at 00000000",
+    "steps": 44
+   },
+   "zero.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   },
+   "one.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   },
+   "imm.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   },
+   "ff.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 293
+   },
+   "rand0.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   },
+   "rand1.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   },
+   "rand2.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   },
+   "rand3.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 301
+   }
+  }
+ },
+ "1a": {
+  "handler": "800abc08",
+  "stubbed": [
+   "80022224",
+   "80028470",
+   "800284b4",
+   "800286cc",
+   "800288ec",
+   "800295d8",
+   "8002a498",
+   "8002dde4",
+   "80031bdc",
+   "80031f70",
+   "8003342c",
+   "80038428",
+   "8003864c",
+   "8003a3b8",
+   "8003fa38",
+   "800445d0",
+   "8004495c",
+   "80048c4c",
+   "80049efc",
+   "80049f8c",
+   "8004b32c",
+   "80080c6c",
+   "800885d0",
+   "8009ef3c",
+   "8009f1c4",
+   "800a1b50",
+   "800a1cf4",
+   "800a216c",
+   "800a2330",
+   "800a2434",
+   "800a2704",
+   "800a2acc",
+   "800a2bb8",
+   "800a3640",
+   "800a429c",
+   "800a579c",
+   "800a5870",
+   "800a5914",
+   "800a9ff0",
+   "800aa600",
+   "800aa650",
+   "800aa6e0",
+   "800aa7dc",
+   "800aa820",
+   "800aa934",
+   "800adf1c",
+   "800ae098",
+   "800ae1bc",
+   "800ae220",
+   "800aeeec",
+   "800aeef8",
+   "800aef68",
+   "800af180",
+   "800af270",
+   "800af2c4",
+   "800af438",
+   "800af518",
+   "800af678",
+   "800afa98",
+   "800afd98",
+   "800b0060",
+   "800b00f4",
+   "800b0164",
+   "800b8054",
+   "800b9258",
+   "800bcaa4",
+   "800bcad0",
+   "800bf6cc",
+   "800bf6f8",
+   "800bf998"
+  ],
+  "runs": {
+   "zero.v0": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "one.v0": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 67
+   },
+   "imm.v0": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "ff.v0": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 67
+   },
+   "rand0.v0": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "rand1.v0": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "rand2.v0": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "rand3.v0": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 67
+   },
+   "zero.v1": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "one.v1": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 67
+   },
+   "imm.v1": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "ff.v1": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 67
+   },
+   "rand0.v1": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "rand1.v1": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "rand2.v1": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "rand3.v1": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 67
+   },
+   "zero.v801c0000": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "one.v801c0000": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 67
+   },
+   "imm.v801c0000": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "ff.v801c0000": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 67
+   },
+   "rand0.v801c0000": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "rand1.v801c0000": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "rand2.v801c0000": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 51
+   },
+   "rand3.v801c0000": {
+    "delta": 14,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 67
+   }
+  }
+ },
+ "31": {
+  "handler": "800ac7b8",
+  "stubbed": [
+   "80022224",
+   "80028470",
+   "800284b4",
+   "800286cc",
+   "800288ec",
+   "800295d8",
+   "8002a498",
+   "8002dde4",
+   "80031bdc",
+   "80031f70",
+   "8003342c",
+   "80038428",
+   "8003864c",
+   "8003a3b8",
+   "8003fa38",
+   "800445d0",
+   "8004495c",
+   "80048c4c",
+   "80049efc",
+   "80049f8c",
+   "8004b32c",
+   "80080c6c",
+   "800885d0",
+   "8009ef3c",
+   "8009f1c4",
+   "800a1b50",
+   "800a1cf4",
+   "800a216c",
+   "800a2330",
+   "800a2434",
+   "800a2704",
+   "800a2acc",
+   "800a2bb8",
+   "800a3640",
+   "800a429c",
+   "800a579c",
+   "800a5870",
+   "800a5914",
+   "800a9ff0",
+   "800aa600",
+   "800aa650",
+   "800aa6e0",
+   "800aa7dc",
+   "800aa820",
+   "800aa934",
+   "800adf1c",
+   "800ae098",
+   "800ae1bc",
+   "800ae220",
+   "800aeeec",
+   "800aeef8",
+   "800aef68",
+   "800af180",
+   "800af270",
+   "800af2c4",
+   "800af438",
+   "800af518",
+   "800af678",
+   "800afa98",
+   "800afd98",
+   "800b0060",
+   "800b00f4",
+   "800b0164",
+   "800b8054",
+   "800b9258",
+   "800bcaa4",
+   "800bcad0",
+   "800bf6cc",
+   "800bf6f8",
+   "800bf998"
+  ],
+  "runs": {
+   "zero.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "one.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "imm.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "ff.v0": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Read from unaligned memory (UC_ERR_READ_UNALIGNED) at 00000000",
+    "steps": 23
+   },
+   "rand0.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "rand1.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "rand2.v0": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Read from unaligned memory (UC_ERR_READ_UNALIGNED) at 00000000",
+    "steps": 23
+   },
+   "rand3.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "zero.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "one.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "imm.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "ff.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Read from unaligned memory (UC_ERR_READ_UNALIGNED) at 00000000",
+    "steps": 23
+   },
+   "rand0.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "rand1.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "rand2.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Read from unaligned memory (UC_ERR_READ_UNALIGNED) at 00000000",
+    "steps": 23
+   },
+   "rand3.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "zero.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "one.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "imm.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "ff.v801c0000": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Read from unaligned memory (UC_ERR_READ_UNALIGNED) at 00000000",
+    "steps": 23
+   },
+   "rand0.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "rand1.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   },
+   "rand2.v801c0000": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "Read from unaligned memory (UC_ERR_READ_UNALIGNED) at 00000000",
+    "steps": 23
+   },
+   "rand3.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 36
+   }
+  }
+ },
+ "3c": {
+  "handler": "800aca04",
+  "stubbed": [
+   "80022224",
+   "80028470",
+   "800284b4",
+   "800286cc",
+   "800288ec",
+   "800295d8",
+   "8002a498",
+   "8002dde4",
+   "80031bdc",
+   "80031f70",
+   "8003342c",
+   "80038428",
+   "8003864c",
+   "8003a3b8",
+   "8003fa38",
+   "800445d0",
+   "8004495c",
+   "80048c4c",
+   "80049efc",
+   "80049f8c",
+   "8004b32c",
+   "80080c6c",
+   "800885d0",
+   "8009ef3c",
+   "8009f1c4",
+   "800a1b50",
+   "800a1cf4",
+   "800a216c",
+   "800a2330",
+   "800a2434",
+   "800a2704",
+   "800a2acc",
+   "800a2bb8",
+   "800a3640",
+   "800a429c",
+   "800a579c",
+   "800a5870",
+   "800a5914",
+   "800a9ff0",
+   "800aa600",
+   "800aa650",
+   "800aa6e0",
+   "800aa7dc",
+   "800aa820",
+   "800aa934",
+   "800adf1c",
+   "800ae098",
+   "800ae1bc",
+   "800ae220",
+   "800aeeec",
+   "800aeef8",
+   "800aef68",
+   "800af180",
+   "800af270",
+   "800af2c4",
+   "800af438",
+   "800af518",
+   "800af678",
+   "800afa98",
+   "800afd98",
+   "800b0060",
+   "800b00f4",
+   "800b0164",
+   "800b8054",
+   "800b9258",
+   "800bcaa4",
+   "800bcad0",
+   "800bf6cc",
+   "800bf6f8",
+   "800bf998"
+  ],
+  "runs": {
+   "zero.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "one.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "imm.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "ff.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "rand0.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "rand1.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "rand2.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "rand3.v0": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "zero.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "one.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "imm.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "ff.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "rand0.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "rand1.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "rand2.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "rand3.v1": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "zero.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "one.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "imm.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "ff.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "rand0.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "rand1.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "rand2.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   },
+   "rand3.v801c0000": {
+    "delta": 4,
+    "exit": "next",
+    "returned": false,
+    "error": null,
+    "steps": 33
+   }
+  }
+ },
+ "4f": {
+  "handler": "800ad0f0",
+  "stubbed": [
+   "80022224",
+   "80028470",
+   "800284b4",
+   "800286cc",
+   "800288ec",
+   "800295d8",
+   "8002a498",
+   "8002dde4",
+   "80031bdc",
+   "80031f70",
+   "8003342c",
+   "80038428",
+   "8003864c",
+   "8003a3b8",
+   "8003fa38",
+   "800445d0",
+   "8004495c",
+   "80048c4c",
+   "80049efc",
+   "80049f8c",
+   "8004b32c",
+   "80080c6c",
+   "800885d0",
+   "8009ef3c",
+   "8009f1c4",
+   "800a1b50",
+   "800a1cf4",
+   "800a216c",
+   "800a2330",
+   "800a2434",
+   "800a2704",
+   "800a2acc",
+   "800a2bb8",
+   "800a3640",
+   "800a429c",
+   "800a579c",
+   "800a5870",
+   "800a5914",
+   "800a9ff0",
+   "800aa600",
+   "800aa650",
+   "800aa6e0",
+   "800aa7dc",
+   "800aa820",
+   "800aa934",
+   "800adf1c",
+   "800ae098",
+   "800ae1bc",
+   "800ae220",
+   "800aeeec",
+   "800aeef8",
+   "800aef68",
+   "800af180",
+   "800af270",
+   "800af2c4",
+   "800af438",
+   "800af518",
+   "800af678",
+   "800afa98",
+   "800afd98",
+   "800b0060",
+   "800b00f4",
+   "800b0164",
+   "800b8054",
+   "800b9258",
+   "800bcaa4",
+   "800bcad0",
+   "800bf6cc",
+   "800bf6f8",
+   "800bf998"
+  ],
+  "runs": {
+   "zero.v0": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3907
+   },
+   "one.v0": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "imm.v0": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "ff.v0": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "rand0.v0": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "rand1.v0": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "rand2.v0": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "rand3.v0": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "zero.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3907
+   },
+   "one.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "imm.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "ff.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "rand0.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "rand1.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "rand2.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "rand3.v1": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "zero.v801c0000": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3907
+   },
+   "one.v801c0000": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "imm.v801c0000": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "ff.v801c0000": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "rand0.v801c0000": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "rand1.v801c0000": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "rand2.v801c0000": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   },
+   "rand3.v801c0000": {
+    "delta": null,
+    "exit": null,
+    "returned": false,
+    "error": "trap at 00000000",
+    "steps": 3906
+   }
+  }
+ }
+}

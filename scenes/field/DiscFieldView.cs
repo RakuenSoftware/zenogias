@@ -20,6 +20,12 @@ public partial class DiscFieldView : Node3D
     public XenoFieldState State = null!;
     public int FieldId { get; private set; }
     private Xeno.Sound.XenoSound _sound = null!;
+    /// <summary>The field movie loop (800a7c58) over the field's movie words and the movie screen.</summary>
+    public FieldMovieLoop Movies = null!;
+
+    /// <summary>Validators only: called with each new interpreter before its startup scripts run (analysis skips of
+    /// opcodes other lanes own are registered here and reported by the validator).</summary>
+    public static Action<FieldInterpreter>? InterpreterCreated;
 
     /// <summary>The installed discs (copy install), opened once per process.</summary>
     public static XenoDiscSet Discs(string root) => _discs ??= XenoDiscSet.Open(root);
@@ -51,12 +57,21 @@ public partial class DiscFieldView : Node3D
             Host = new XenoFieldHost(Field, world, State)
             {
                 Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
-                Entrances = FieldSceneSource.Entrances(archive.Script), EncounterTable = archive.Encounters, DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
+                Entrances = FieldSceneSource.Entrances(archive.Script), DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
+            State.RandomEncounters = FieldEncounters.ForSection(archive.Encounters);
             State.Control.Field = loop.FieldId;
+            Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, disc));
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
+            Host.Interpreter = Interpreter;
+            Host.PortraitFile = file => DialoguePortraitPictures.File(disc, file);
+            var kernelNames = Host.KernelNames;
+            Host.Text = new FieldTextSource(XenoFont.Load(disc), XenoDisc.Unpack(disc.DirectoryFile(1, 5)),
+                slot => XenoText.Encode(XenogearsAssets.NameResolver(world, kernelNames)(slot) ?? throw new InvalidOperationException($"Name slot {slot} has no name.")), world.PartyIdentity);
             world.Variables.Write(2, loop.FieldEntry);
+            InterpreterCreated?.Invoke(Interpreter);
             Interpreter.Start();
+            Host.FieldLoopRunning = true; // 80078164: the field loop runs after init
             // 800a5ed0: after field init (80070cc8 runs the startup scripts, 800a28d4 -> 800a1ec8) a pending music change
             // is requested (80085b20); 75 in a startup script names the field's music this way.
             if (sound.PendingMusic == -1) sound.RequestMusic(sound.RequestedMusic);
@@ -65,12 +80,40 @@ public partial class DiscFieldView : Node3D
         catch (Exception error) { loop.FieldFailed($"Cannot run field {FieldId} from the disc: {error}"); }
     }
 
-    /// <summary>One field frame of scripts (800a2030).</summary>
-    public void Tick()
+    /// <summary>
+    /// One field frame (80078aac): camera, scripts (800a2030), the music step (80078b5c); then a requested movie starts
+    /// the movie loop (800789a8). While the loop runs, each frame runs what its state allows (<see cref="FieldMovieFrame"/>)
+    /// and one pass of the loop. <paramref name="buttons"/> is the held pad word (800afe9c, original layout).
+    /// </summary>
+    public void Tick(int buttons)
     {
+        State.Input.SetButtons(buttons);
+        if (Movies.Running)
+        {
+            switch (Movies.FieldWork)
+            {
+                case FieldMovieFrame.Scripts:                                // 800a7ec4 -> 80073f50 (buffer swap), 80075910: actor 0 only (800a2054), dialogue windows
+                    DrawBuffer ^= 1; Interpreter.Frame(); Host.DialogueFrame(); break;
+                case FieldMovieFrame.Field: FieldFrame(); break;            // 80077dac + 8007554c
+            }
+            int pressed = State.Input.Pressed; State.Input.Pressed = 0;
+            Movies.Frame(pressed);
+            return;
+        }
+        FieldFrame();
+        Movies.Begin(DrawBuffer);
+    }
+
+    /// <summary>800adb08: the draw buffer index, 0 at field start (80070ab0), toggled by each frame's swap (80077dac -> 80073fe0 -> 80073f50).</summary>
+    public int DrawBuffer { get; private set; }
+
+    private void FieldFrame()
+    {
+        DrawBuffer ^= 1;
         Host.CameraFrame();
-        Host.SyncDialogueWindows();
         Interpreter.Frame();
+        Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
+        Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
         // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.

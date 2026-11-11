@@ -1,0 +1,77 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+
+namespace Xeno.Battle;
+
+/// <summary>
+/// One sprite task the battle effect VM runs: the retail task record (kernel task objects, 800233a4) kept byte for byte
+/// for its scalar fields, so every handler reads and writes the offsets retail does and the sandbox comparison
+/// (tests/battlefx retail cases) checks the same bytes. Pointer fields are held as references beside the record:
+/// the program bank and cursor (+64), the local-data window (+88), the view frame table (+54), the start header (+58),
+/// the cycle callback (+68), the parent (+70) and owner (+74).
+/// <list type="bullet">
+/// <item>+00/+04/+08 position x/y/z (16.16); +0c/+10/+14 velocity x/y/z; +18 forward speed; +1c gravity;</item>
+/// <item>+28..+2a colour bytes; +2b drawing flags; +2c scale (4096 = 1); +30 roll; +32 heading;
+/// +34 frame counter (u16);</item>
+/// <item>+3c / +40 drawing mode words; +82 speed scale (4096 = 1); +84 ground height; +8c local stack byte;
+/// +8e..+9d locals; +9e wait ticks; +a8 VM word (bit 0 travel, 11..16 view-table index, 20..21 view mode,
+/// 22..27 draws, 28..29 end state); +ac speed factor ((+ac >> 7) & fff, 100h = 1); +af animation; +b0 default
+/// animation.</item>
+/// </list>
+/// </summary>
+public sealed class BattleEffectTask
+{
+    public const int RecordSize = 0xb4;
+    public readonly byte[] Record = new byte[RecordSize];
+    /// <summary>The bank whose code the cursor points into, and the cursor as a bank offset (+64); -1 = no program.</summary>
+    public byte[] Code = [];
+    public int Cursor = -1;
+    /// <summary>+88: the local-data window (cc), a bank offset.</summary>
+    public int Window;
+    /// <summary>+58: the header the program started from; +54: its view frame table (bank offsets).</summary>
+    public int Header = -1, ViewTable = -1;
+    /// <summary>+68: the cycle callback 80/81/82/d4 call (the action playback's, 800bf...); null = none.</summary>
+    public Action<BattleEffectTask>? Cycle;
+    /// <summary>+70 the spawning task; +74 the task the drawing acts on (its target's sprite: f8 reads that slot's action
+    /// result, a4 makes it play a reaction animation); a child inherits it.</summary>
+    public BattleEffectTask? Parent, Target;
+    public readonly List<BattleEffectTask> Children = new();
+    /// <summary>A name for errors and the host (the combatant slot or the spawn path).</summary>
+    public string Name = "";
+    /// <summary>Approach callback (fb): the bank offset the task jumps to when it comes within <see cref="CallbackRadius"/>.</summary>
+    public int Callback = -1, CallbackRadius;
+    public bool Released;
+    /// <summary>+48 / +4c: the task's animation sets; animation n (negative: the alternate set, ~n) -> its bank and header.</summary>
+    public Func<int, (byte[] Bank, int Header)>? Animations;
+    /// <summary>+60: the bank offset of the frame alias table (be with bit 15), -1 = none.</summary>
+    public int AliasTable = -1;
+    /// <summary>+20: the task's drawing object (rotation +00..+04, scale +06/+08/+0a, colour +38..+3c), in retail layout.</summary>
+    public readonly byte[] Object = new byte[0x40];
+    public short ObjectS16(int at) => BinaryPrimitives.ReadInt16LittleEndian(Object.AsSpan(at));
+    public void SetObject16(int at, int value) => BinaryPrimitives.WriteInt16LittleEndian(Object.AsSpan(at), unchecked((short)value));
+    /// <summary>+50: the task's sound set (the drawing bundle's seds/wds), null = none (sounds of the set are skipped).</summary>
+    public object? SoundSet;
+
+    public byte U8(int at) => Record[at];
+    public sbyte S8(int at) => (sbyte)Record[at];
+    public ushort U16(int at) => BinaryPrimitives.ReadUInt16LittleEndian(Record.AsSpan(at));
+    public short S16(int at) => BinaryPrimitives.ReadInt16LittleEndian(Record.AsSpan(at));
+    public uint U32(int at) => BinaryPrimitives.ReadUInt32LittleEndian(Record.AsSpan(at));
+    public int S32(int at) => BinaryPrimitives.ReadInt32LittleEndian(Record.AsSpan(at));
+    public void Set8(int at, int value) => Record[at] = unchecked((byte)value);
+    public void Set16(int at, int value) => BinaryPrimitives.WriteInt16LittleEndian(Record.AsSpan(at), unchecked((short)value));
+    public void Set32(int at, int value) => BinaryPrimitives.WriteInt32LittleEndian(Record.AsSpan(at), value);
+    public void Set32(int at, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(Record.AsSpan(at), value);
+
+    /// <summary>The combatant slot of a battle sprite: +a8 bits 30..31 and +ac bits 0..1 (high), as 800c1924 reads them.</summary>
+    public int Slot { get => (int)(VmWord >> 30) | (int)(SpeedWord & 3) << 2; set { VmWord = (VmWord & 0x3fffffffu) | (uint)(value & 3) << 30; SpeedWord = (SpeedWord & ~3u) | (uint)(value >> 2) & 3; } }
+    public int Wait { get => S16(0x9e); set => Set16(0x9e, value); }
+    public int Frame { get => U16(0x34); set => Set16(0x34, value); }
+    public uint VmWord { get => U32(0xa8); set => Set32(0xa8, value); }
+    public uint SpeedWord { get => U32(0xac); set => Set32(0xac, value); }
+    /// <summary>(+ac >> 7) & fff: the task's time factor, 100h = normal speed.</summary>
+    public int TimeFactor => (int)((SpeedWord >> 7) & 0xfff);
+    public int LocalStack { get => S8(0x8c); set => Set8(0x8c, value); }
+    public int Animation { get => S8(0xaf); set => Set8(0xaf, value); }
+}

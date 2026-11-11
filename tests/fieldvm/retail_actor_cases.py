@@ -24,7 +24,8 @@ CURRENT_FIELD = 0x8004f34c
 # 800afb1c: the sprite-bank section (u32 count, u32 offsets): a table of 0x40 members at 0x80120000.
 BANKS_POINTER, BANKS = 0x800afb1c, 0x80120000
 PAD, ALTERNATE, VIEW_HEADING, WINDOWS = 0x800afe9c, 0x800b2354, 0x800af98c, 0x800c2aa0
-STUBS = {0x80085634: 'sound', 0x800821f4: 'animate', 0x80081f80: 'face', 0x80079288: 'encounter', 0x80081f5c: 'talk', 0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn'}
+STUBS = {0x80085634: 'sound', 0x800821f4: 'animate', 0x80081f80: 'face', 0x80079288: 'encounter', 0x80081f5c: 'talk', 0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn', 0x8007b1c4: 'surface'}
+LAYER_COUNT = 0x800afb54
 
 
 class ActorSandbox(base.Sandbox):
@@ -33,15 +34,33 @@ class ActorSandbox(base.Sandbox):
         self.calls = []
         for address in STUBS: self.cpu.hook_add(UC_HOOK_CODE, self.stub, begin=address, end=address, user_data=address)
 
+    # Stubs a subclass runs live instead (the encounter oracle runs 80079288 itself).
+    live = frozenset()
+
+    def prepare(self, case): pass
+
+    def collect(self, case, after): pass
+
     def stub(self, cpu, address, size, user):
+        if address in self.live: return
         sp = cpu.reg_read(UC_MIPS_REG_SP)
         args = [cpu.reg_read(r) for r in (UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)] + list(struct.unpack('<3I', self.r(sp + 0x10, 12)))
         ra = cpu.reg_read(UC_MIPS_REG_RA)
         self.calls.append(dict(name=STUBS[address], args=[a - (1 << 32) if a & 0x80000000 else a for a in args], ra=ra))
-        cpu.reg_write(UC_MIPS_REG_V0, 1 if STUBS[address] == 'talk' else 0); cpu.reg_write(UC_MIPS_REG_PC, ra)
+        result = 1 if STUBS[address] == 'talk' else 0
+        if STUBS[address] == 'surface':
+            # 8007b1c4(x, z, layer, &point): the case's surface of the layer (triangle, height into point +2).
+            if args[2] not in self.surfaces: self.undefined = True  # retail would read an unset height
+            triangle, height = self.surfaces.get(args[2], (-1, None))
+            if height is not None: self.w(args[3] + 2, struct.pack('<h', height))
+            result = triangle & 0xffffffff
+        cpu.reg_write(UC_MIPS_REG_V0, result); cpu.reg_write(UC_MIPS_REG_PC, ra)
 
     def run_case(self, case):
         cpu = self.cpu; cpu.mem_write(0, self.snapshot); self.calls = []
+        self.undefined = False
+        self.surfaces = {layer: tuple(surface) for layer, surface in enumerate(case.get('surfaces', []))}
+        self.w(LAYER_COUNT, struct.pack('<h', case.get('layers', 1)))
         header = bytearray(bytes.fromhex(case['bitmap'])) + struct.pack('<I', ACTOR_COUNT)
         for actor in range(ACTOR_COUNT): header += struct.pack('<32H', *case['entries'][actor])
         self.w(SCRIPT_FILE, header)
@@ -70,12 +89,16 @@ class ActorSandbox(base.Sandbox):
             self.w(script + 0xe2, bytes([words['counter']]))
             self.w(field + 0x50, struct.pack('<3H', *words['rotation'])); self.w(field + 0x58, struct.pack('<H', words['object_flags']))
             script = ENTITIES + actor * 0x200
+            self.w(script + 0x18, struct.pack('<4H', *words.get('bounds', [0, 0, 0, 0])))
+            self.w(script + 0xe0, struct.pack('<h', words.get('jump_frames', 0))); self.w(script + 0x10, struct.pack('<h', words.get('layer', 0)))
+            self.w(0x80110000 + actor * 0x100 + 0x10, struct.pack('<i', words.get('lift', 0))); self.w(0x80110000 + actor * 0x100 + 0x1c, struct.pack('<i', words.get('gravity', 0x10000)))
             self.w(script + 0x60, struct.pack('<h', words['forward_x'])); self.w(script + 0x64, struct.pack('<h', words['forward_z']))
             self.w(script + 0x76, struct.pack('<H', words['speed'])); self.w(script + 0xe4, struct.pack('<H', words['character'])); self.w(script + 0xe8, struct.pack('<H', words['partner']))
             self.w(script + 0x104, struct.pack('<3H', *words['direction']))
             self.w(script + 0x20, struct.pack('<3i', *words['position'])); self.w(script + 0x30, struct.pack('<3i', *words['velocity'])); self.w(script + 0x40, struct.pack('<3i', *words['motion40']))
             self.w(script + 0xd0, struct.pack('<3i', *words['step'])); self.w(script + 0x102, struct.pack('<h', words['frames']))
             self.w(script + 0xe6, struct.pack('<h', words['idle'])); self.w(script + 0xe8, struct.pack('<H', words['partner'])); self.w(script + 0xea, struct.pack('<h', words['walk']))
+        self.prepare(case)
         cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
         op = code[case['entities'][0]['pc'] - START]
         cpu.emu_start(self.table[op], RETURN, count=400000)
@@ -85,16 +108,21 @@ class ActorSandbox(base.Sandbox):
             field, script = ACTORS + actor * 0x5c, ENTITIES + actor * 0x200
             motion = dict(position=list(struct.unpack('<3i', self.r(script + 0x20, 12))), velocity=list(struct.unpack('<3i', self.r(script + 0x30, 12))), motion40=list(struct.unpack('<3i', self.r(script + 0x40, 12))),
                           step=list(struct.unpack('<3i', self.r(script + 0xd0, 12))), frames=struct.unpack('<h', self.r(script + 0x102, 2))[0])
+            model = 0x80110000 + actor * 0x100
+            motion.update(walk=struct.unpack('<h', self.r(script + 0xea, 2))[0], bounds=list(struct.unpack('<4H', self.r(script + 0x18, 8))), jump_frames=struct.unpack('<h', self.r(script + 0xe0, 2))[0], layer=struct.unpack('<h', self.r(script + 0x10, 2))[0],
+                          lift=struct.unpack('<i', self.r(model + 0x10, 4))[0], gravity=struct.unpack('<i', self.r(model + 0x1c, 4))[0])
             motion['drawn'] = list(struct.unpack('<3i', self.r(field + 0x20, 12))); motion['counter'] = self.r(script + 0xe2, 1)[0]
             actors.append(dict(**motion, rotation=list(struct.unpack('<3H', self.r(field + 0x50, 6))), partner=struct.unpack('<H', self.r(script + 0xe8, 2))[0], object_flags=struct.unpack('<H', self.r(field + 0x58, 2))[0],
                                forward_x=struct.unpack('<h', self.r(script + 0x60, 2))[0], forward_z=struct.unpack('<h', self.r(script + 0x64, 2))[0],
                                speed=struct.unpack('<H', self.r(script + 0x76, 2))[0], character=struct.unpack('<H', self.r(script + 0xe4, 2))[0],
                                direction=list(struct.unpack('<3H', self.r(script + 0x104, 6)))))
-        return dict(vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)], actors=actors,
+        after = dict(vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)], actors=actors,
                     windows=[struct.unpack('<h', self.r(WINDOWS + window * 0x498 + 0x0c, 2))[0] for window in range(4)],
                     party=list(struct.unpack('<3I', self.r(PARTY_ACTORS, 12))), in_gear=list(self.r(CAMPAIGN + 0x22b1, 3)), controlled=struct.unpack('<I', self.r(CONTROLLED, 4))[0],
                     calls=[call for call in self.calls if call['name'] not in ('sync', 'talk')],
                     yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
+        self.collect(case, after)
+        return after
 
 
 def instruction(rng, op):
@@ -120,14 +148,42 @@ def instruction(rng, op):
         return start + (bytes([op, 1]) if op == 0x10 else bytes([op, 1]) + u16(0x8000 | rng.choice([1, 3, 10, 40])))
     if op in (0xc4, 0xc5): return bytes([op, rng.choice([0, 0, 1, rng.randrange(256)])])
     if op in (0xe8, 0xe9): return bytes([op]) + u16(0x8000 | rng.choice([0, 1, 4, 0x40])) + u16(0x8000 | rng.choice([1, 2, 0x1f, 0x40])) + u16(0x8000 | rng.choice([0x1000, 0x1001, 0, 0x400, 0x800, 0x123]))
-    if op == 0x27: return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])])
+    def flagged(offsets, extra=b''):
+        flags = rng.randrange(256)
+        return b''.join(struct.pack('<h', rng.randrange(-3000, 3000)) if flags & mask else u16(base.variable(rng)) for mask in offsets) + extra + bytes([flags])
+    if op in (0x24, 0x25): return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])])
+    if op == 0x1b:
+        flags = rng.randrange(256)
+        return bytes([op]) + b''.join(struct.pack('<h', rng.randrange(-3000, 3000)) if flags & mask else u16(base.variable(rng)) for mask in (0x80, 0x40)) + bytes([rng.randrange(4), flags])
+    if op == 0x1c:
+        flags = rng.randrange(256)
+        return bytes([op]) + (struct.pack('<h', rng.randrange(-3000, 3000)) if flags & 0x80 else u16(base.variable(rng))) + bytes([flags])
+    if op == 0x11c: return bytes([0xfe, 0x1c]) + flagged((0x80, 0x40, 0x20))
+    if op in (0x67, 0x68): return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])]) + u16(0x8000 | rng.randrange(8))
+    if op in (0x6b, 0x6c): return bytes([op]) + literal_or_variable([0, 1, 2, 3, 7, 9])
+    if op == 0xaa: return bytes([op, rng.randrange(8)])
+    if op == 0x2c: return bytes([op, rng.choice([0, 1, 2, 5, 0x20, 0xff, rng.randrange(256)])])
+    if op in (0x6f, 0x1a): return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])]) if op == 0x6f else bytes([op, rng.randrange(4)])
+    if op == 0x117: return bytes([0xfe, 0x17, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe]), rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfd])])
+    if op == 0x18: return bytes([op]) + bytes(rng.choice([0, 0, 1, 0x10, 0x7f, 0xff]) for _ in range(4))
+    if op in (0x27, 0x28, 0x29): return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])])
     if op == 0x0b: return bytes([op]) + literal_or_variable([0, 1, 2, 5, 9])
+    if op == 0x57:
+        # A start form (byte +1: 0/1/2, bit 0x80 = land on walk layer +6) and its continuation 57 03, or 57 0f.
+        if rng.random() < 0.1: return bytes([op, 0x0f])
+        form = rng.choice([0, 1, 2]) | rng.choice([0, 0, 0x80]); flags = rng.randrange(256)
+        def operand(mask, literals):
+            return struct.pack('<h', rng.choice(literals)) if flags & mask else struct.pack('<H', base.variable(rng))
+        start = bytes([op, form]) + operand(0x80, list(range(-2000, 2000, 7))) + operand(0x40, list(range(-2000, 2000, 7)))
+        start += operand(0x20, [0, 1, 2, 3] if form & 0x80 else list(range(-1500, 1500, 11)))
+        start += operand(0x10, [1, 2, 3, 5, 10, 30, 60] if form & 3 != 2 else [0, 10, 100, 400, -50]) + bytes([flags])
+        return start + bytes([op, rng.choice([3, 3, 7])])
     if op == 0x115: return bytes([0xfe, 0x15]) + literal_or_variable([0, 1, 2, 5]) + literal_or_variable([0, 1, 3, 0x10])
     if op == 0x141: return bytes([0xfe, 0x41]) + u16(0x8000 | rng.choice([0, 1, 2, 3, 7]))
     raise ValueError(op)
 
 
-OPCODES = [0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
+OPCODES = [0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
 
 
 def actor_words(rng):
@@ -168,8 +224,20 @@ def main():
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=entities, actors=[actor_words(rng) for _ in range(ACTOR_COUNT)])
             if op in (0xc4, 0xc5, 0xe8, 0xe9):
                 for entity in entities: entity['flags12c'] = (entity['flags12c'] & ~0x20) | rng.choice([0, 0x20, 0x20])
+            if op == 0x57:
+                # Variables the jump reads: small values (layers 0..3, a usable duration or speed).
+                vars = bytearray.fromhex(case['vars'])
+                for offset in range(0, 0x800, 2): struct.pack_into('<h', vars, offset, rng.choice([1, 2, 3, 5, 30, rng.randrange(1, 1500)]))
+                case['vars'] = vars.hex()
+                if case['code'][2:4] != '0f' and rng.random() < 0.6: entities[0]['pc'] = START + 11
+                case['layers'] = rng.choice([1, 2, 3, 4]); case['surfaces'] = [(rng.randrange(0x400), rng.randrange(-1500, 1500)) for _ in range(4)]
+                words = case['actors'][0]; words['jump_frames'] = rng.choice([0, 1, 5, 30]); words['frames'] = rng.choice([0, 1, 4, 5, 29, 30, 31])
+                words['lift'] = rng.randrange(-0x400000, 0x400000); words['gravity'] = rng.choice([0x10000, 0x8000, 0x20000, rng.randrange(-0x40000, 0x40000)]); words['layer'] = rng.randrange(4)
+                words['position'] = [rng.randrange(-1500, 1500) << 16 | rng.randrange(0x10000) for _ in range(3)]
+            for words in case['actors']: words['bounds'] = [rng.randrange(0x10000) for _ in range(4)]; words['layer'] = rng.randrange(4)
             if op in (0x10, 0x11): case['actors'][0]['speed'] = rng.choice([0x40, 0x100, 0x200, 0x1000])
             case['after'] = box.run_case(case)
+            if box.undefined: continue
             cases.append(case)
     Path(out).write_text(json.dumps(cases))
     print(f'{len(cases)} retail actor cases for {len(OPCODES)} opcodes')

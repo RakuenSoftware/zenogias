@@ -15,16 +15,17 @@ namespace Xeno.Sound;
 /// Disc files are named as the game names them: (directory table index, file number) is entry
 /// Directories[index] + number - 2 (80028470 selects table[index] - 1, 800295d8 reads base + number - 1).
 /// </summary>
-public sealed class XenoSound : Xeno.Field.IFieldSound
+public sealed partial class XenoSound : Xeno.Field.IFieldSound
 {
     /// <summary>The field overlay (directory 1, file 14), identical on both discs; it holds the music bank table.</summary>
     private const string FieldOverlaySha256 = "38a1ce829a6f094c";
-    private const uint FieldOverlayBase = 0x8006faf0, MusicBankTable = 0x800adfcc;
+    private const uint FieldOverlayBase = 0x8006faf0, MusicBankTable = 0x800adfcc, MovieCueTable = 0x800ae060;
     private const int MusicDirectory = 0x1c, BootDirectory = 1, FieldDirectory = 4, ExtraBankDirectory = 0x2d;
 
     private XenoDisc _disc;
     public XenoSoundDriver Driver { get; }
     private readonly byte[] _musicBanks;
+    private readonly byte[] _overlay;
 
     // Bank handle registers: boot slots 80059560 / 800595ac, field slots 80062518[0..3].
     private int _bootSlot1, _bootSlot3;
@@ -36,7 +37,6 @@ public sealed class XenoSound : Xeno.Field.IFieldSound
     private uint _musicMemory, _heldMemory;
     private bool _holdNext;                                    // 8004f348: the next release holds the piece
     private uint _fieldSet;                                    // 8006259c common field sound-effect set
-    private readonly Dictionary<int, uint> _cueSets = new();
     public int CurrentMusic { get; private set; } = -1;        // 8004f338
     public int MusicHandle => _music;
     public bool StreamMusicBanks { get; set; } = true;
@@ -47,6 +47,7 @@ public sealed class XenoSound : Xeno.Field.IFieldSound
         byte[] overlay = XenoDisc.Unpack(File(BootDirectory, 14));
         if (!Convert.ToHexStringLower(SHA256.HashData(overlay)).StartsWith(FieldOverlaySha256, StringComparison.Ordinal))
             throw new InvalidDataException("The field overlay is not the verified one; its music bank table cannot be read.");
+        _overlay = overlay;
         _musicBanks = overlay.AsSpan((int)(MusicBankTable - FieldOverlayBase), 0x100 * 2).ToArray();
     }
 
@@ -85,6 +86,7 @@ public sealed class XenoSound : Xeno.Field.IFieldSound
     /// <summary>Field start: slots 1 and 3 take the boot banks (80077f18/80077f20); the common field set is registered (80085890).</summary>
     public void EnterField()
     {
+        BattleMusic = DefaultBattleMusic; // 80070a28
         FieldSlots[1] = _bootSlot1; FieldSlots[3] = _bootSlot3;
         if (_fieldSet == 0) _fieldSet = Driver.RegisterSoundSet(File(FieldDirectory, 0xa8));
     }
@@ -263,6 +265,7 @@ public sealed class XenoSound : Xeno.Field.IFieldSound
                 if (_holdNext) { if (_held != 0) Driver.CloseMusic(_held, _heldMemory); _held = _music; _heldMemory = _musicMemory; }
                 else Driver.CloseMusic(_music, _musicMemory);
                 _music = 0; _musicMemory = 0; _opened = false;
+                _holdNext = false;                                 // 8001b658: the hold request is consumed
             }
             if (_musicBank != 0) { Driver.FreeBank(_musicBank); _musicBank = 0; }
         }
@@ -305,15 +308,59 @@ public sealed class XenoSound : Xeno.Field.IFieldSound
     /// <summary>8004f324: the field music scripts requested (0xff none).</summary>
     public int RequestedMusic { get; set; } = 0xff;
 
-    /// <summary>Movie cue list n (80085788): directory 0x1c file 0x115+n is registered as a sound set; returns its identifier.</summary>
-    public int RegisterMovieCues(int list)
+    // ---- movie cues (fe a0's cue list; the field movie loop 800a7c58 calls them) ------------------------------------
+
+    private uint _cueSet;          // 800b235c: the registered cue sound set
+    private int _cueIdentifier;    // its handle +0x14
+    private int _cueCursor = -1;   // 800c3a64: entry index into the cue table 800ae060
+
+    /// <summary>
+    /// 80085788: stops every sound (80039ff8), reads directory 0x1c file 0x115+<paramref name="list"/> and registers it as a
+    /// sound set (80038428), and places the cursor after the (list+1)th closing entry (frame 0xffff) of the cue table
+    /// 800ae060 ({frame, sound} halfword pairs).
+    /// </summary>
+    public void StartMovieCues(int list)
     {
+        if (list is < 0 or >= 0xff) throw new ArgumentOutOfRangeException(nameof(list), "Movie cue list 0..254 (0xff is none).");
+        if (_cueSet != 0) throw new InvalidOperationException("A movie cue set is already registered (80085738 not called).");
+        Driver.StopAllSounds();
         byte[] set = File(MusicDirectory, 0x115 + list);
-        if (!_cueSets.ContainsKey(list)) _cueSets[list] = Driver.RegisterSoundSet(set);
-        return BinaryPrimitives.ReadUInt16LittleEndian(set.AsSpan(20));
+        _cueSet = Driver.RegisterSoundSet(set);
+        _cueIdentifier = BinaryPrimitives.ReadUInt16LittleEndian(set.AsSpan(0x14));
+        int cursor = 0;
+        for (int closed = 0; closed <= list; closed++)
+        {
+            while (CueEntry(cursor).Frame != 0xffff) cursor++;
+            cursor++;
+        }
+        _cueCursor = cursor;
     }
-    public void UnregisterMovieCues(int list)
+
+    /// <summary>80085678: plays every cue whose frame plus the movie's first frame the shown frame has reached, in list
+    /// order, through 80039ec4(identifier &lt;&lt; 16 | sound &amp; 0xff, (sound &gt;&gt; 7) &amp; 0xe).</summary>
+    public void StepMovieCues(int firstFrame, int frame)
     {
-        if (_cueSets.Remove(list, out uint set)) { Driver.StopAllSounds(); Driver.UnregisterSoundSet(set); }
+        if (_cueSet == 0) throw new InvalidOperationException("Movie cues stepped without a registered cue set (80085788).");
+        while (true)
+        {
+            var (cueFrame, sound) = CueEntry(_cueCursor);
+            if (frame < cueFrame + (firstFrame & 0xffff)) return;
+            Driver.PlayCue(_cueIdentifier << 16 | sound & 0xff, sound >> 7 & 0xe);
+            _cueCursor++;
+        }
+    }
+
+    /// <summary>80085738: stops every sound (80039ff8) and unregisters the cue set (8003852c).</summary>
+    public void EndMovieCues()
+    {
+        if (_cueSet == 0) return;
+        Driver.StopAllSounds(); Driver.UnregisterSoundSet(_cueSet); _cueSet = 0; _cueCursor = -1;
+    }
+
+    private (int Frame, int Sound) CueEntry(int index)
+    {
+        int at = (int)(MovieCueTable - FieldOverlayBase) + index * 4;
+        if (index < 0 || at + 4 > _overlay.Length) throw new InvalidDataException($"Movie cue entry {index} lies beyond the field overlay.");
+        return (BinaryPrimitives.ReadUInt16LittleEndian(_overlay.AsSpan(at)), BinaryPrimitives.ReadUInt16LittleEndian(_overlay.AsSpan(at + 2)));
     }
 }

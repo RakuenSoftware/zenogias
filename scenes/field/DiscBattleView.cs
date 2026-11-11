@@ -14,8 +14,9 @@ namespace Xeno;
 /// encounter built from the disc decoders and the live campaign (<see cref="BattleEncounter.FromDisc"/>), each combatant drawn
 /// by the one sprite-bank decoder (party: directory 45, <see cref="BattleSprites"/>; enemies: the set's roster,
 /// <see cref="EnemySpriteRoster"/>), and the typed combat rules ticked at the battle's 60 Hz with the player's buttons.
-/// Enemies decide through the enemy AI interpreter (<see cref="EnemyAiInterpreter"/>). What the disc path does not have yet
-/// stops with its name: action drawings (the battle effect interpreter), Gear bodies (a rig scene from GearRigData).
+/// Enemies decide through the enemy AI interpreter (<see cref="EnemyAiInterpreter"/>); actions play their drawings on the
+/// battle effect interpreter (<see cref="Xeno.Battle.BattlePlayback"/>). What the disc path does not have yet stops with its
+/// name: an effect opcode without a handler, Gear bodies (a rig scene from GearRigData).
 /// </summary>
 public partial class DiscBattleView : Node3D
 {
@@ -23,12 +24,14 @@ public partial class DiscBattleView : Node3D
     public const int BattleHz = 60;
     public FieldScene Field = null!;
     public BattleEncounter Encounter = null!;
+    public Xeno.Battle.BattlePlayback Playback = null!;
     public int FieldId { get; private set; }
     public int Formation { get; private set; }
     /// <summary>Combatant slot -> the animation its drawing stands in.</summary>
     public IReadOnlyDictionary<int, int> Stances => _stances;
     private readonly Dictionary<int, int> _stances = new();
     private readonly List<CharacterAsset> _assets = new();
+    private Xeno.Sound.XenoSound? _sound;
 
     public override void _Ready()
     {
@@ -42,6 +45,8 @@ public partial class DiscBattleView : Node3D
             var row = BattleArenaSource.Formation(FieldArchive.Load(disc, FieldId).Encounters, Formation);
             var arena = BattleArenaSource.Load(disc, row);
             Encounter = BattleEncounter.FromDisc(world, disc, FieldId, Formation);
+            // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
+            Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, world.NextRandom);
             var state = Encounter.State;
             var (document, textures) = FieldDiscDocument.BuildArena(arena);
             var objects = document["objects"].AsGodotArray();
@@ -108,13 +113,17 @@ public partial class DiscBattleView : Node3D
             }
             StartCamera(arena);
             StartInterface(disc, enemySet);
+            // The battle's sound on the one sound service: entry sounds (8001bbac, entry mode 0 as an encounter starts,
+            // 8005954c), the field's battle piece with the field piece held (800783a0), the battle event set.
+            _sound = assets.Sound(disc);
+            _sound.BattleEntry(0); _sound.StartBattleMusic(_sound.BattleMusic); _sound.EnterBattle();
+            GD.Print($"XENO_BATTLE_SOUND battle={FieldId}.{Formation} music={_sound.CurrentMusic} held={(_sound.HasHeldMusic ? 1 : 0)} field_music={_sound.FieldMusicBeforeBattle}");
             loop.DiscBattleReady(this);
         }
         catch (Exception error) { loop.FieldFailed($"Cannot run battle {FieldId}.{Formation} from the disc: {error}"); }
     }
 
-    /// <summary>One battle frame: the player's buttons, then one tick of the typed rules. Action playback belongs to the
-    /// battle effect interpreter; until it lands, the first action to play stops the battle with its name.</summary>
+    /// <summary>One battle frame: the player's buttons, one tick of the typed rules, then one frame of the action playback.</summary>
     public void Tick(int buttons)
     {
         _pressed = buttons & ~_held; _held = buttons;
@@ -127,17 +136,15 @@ public partial class DiscBattleView : Node3D
         if (playback.AwaitingPlayback && AcknowledgePlayback)
         {
             if (!Encounter.CompletePlayback(playback.Requested)) throw new InvalidOperationException("The playback receipt is no longer current.");
+            return;
         }
-        else if (playback.AwaitingPlayback)
-        {
-            string action;
-            try { action = $"{playback.Current.Kind} (animation {playback.Current.Animation}, record {playback.Current.DamageRecord})"; } catch (InvalidOperationException) { action = $"sequence of {playback.Count}"; }
-            throw new NotSupportedException($"Battle drawing interpreter missing: {Encounter.State.Queue.Program} action {action} of slot {Encounter.State.Queue.ExpectedActor?.Slot} has no drawing on the disc path.");
-        }
+        // The current action's drawing runs on the battle effect interpreter; its receipt is acknowledged when the drawing
+        // ends. An opcode or state the interpreter does not have yet stops the battle with its name and address.
+        Playback.Frame();
     }
 
     /// <summary>Checks only: each queued action's receipt is acknowledged as soon as it is requested, without drawing it (as the
-    /// headless disc-battle contract does), until the battle effect interpreter plays the drawings.</summary>
+    /// headless disc-battle contract does), for battles whose drawings stop at an opcode the effect interpreter lacks.</summary>
     public bool AcknowledgePlayback { get; set; }
     /// <summary>The victory result screen's stage (0 summary .. 3 rewards), or -1 while it is not shown.</summary>
     public int ResultStage => _result?.Stage ?? -1;
@@ -189,5 +196,7 @@ public partial class DiscBattleView : Node3D
         RetireInterface();
         foreach (var asset in _assets) asset.Dispose();
         _assets.Clear();
+        // Battle end: the sets are released and the field piece returns (800790b0).
+        if (_sound != null) { _sound.LeaveBattle(); _sound.EndBattleMusic(); _sound = null; }
     }
 }

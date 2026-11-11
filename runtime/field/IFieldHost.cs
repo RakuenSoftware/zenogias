@@ -25,6 +25,11 @@ public interface IFieldHost
     /// <summary>800adb74 == 1 (a movie in the field): the frame's script loop runs actor 0 only (800a2054).</summary>
     bool FirstActorOnly { get; }
 
+    /// <summary>The field movie words (800c3a20.., 800adb70.., 800b06a0) the movie opcodes write (fe 60, fe a0, fe 67,
+    /// fe 61, fe 85, fe cb, fe cc) and the field movie loop (800a7c58) plays. 800adb70 (<see cref="FieldMovie.Request"/>) is also
+    /// what 98 waits on and what lets the dialogue opener 8009c5a8 skip its disc check.</summary>
+    FieldMovie Movie { get; }
+
     /// <summary>
     /// 800b21cc: while set, actors that are mapped to a party slot (8005a444..8005a44c) are not run (800a215c).
     /// </summary>
@@ -51,13 +56,13 @@ public interface IFieldHost
 
     /// <summary>The dialogue window records (800c26b0) the handlers allocate, find and close.</summary>
     FieldDialogueWindows DialogueWindows { get; }
-    /// <summary>A handler set window <paramref name="index"/>'s state to 0 (f4 8009bf14, 9c 8009bc78, 8009c5a8): it starts
-    /// closing; the presenter takes it down.</summary>
-    void DialogueWindowClosing(int index);
     /// <summary>8009c5a8 gates: 800adb2c, 800afd04 set or 800adb64 != 0xff (scene changes and menus that hold dialogue).</summary>
     bool DialogueSuppressed { get; }
-    /// <summary>8009c154(portrait): false while the portrait is still loading (retail returns -1 and the opener retries).</summary>
-    bool DialoguePortraitReady(int portrait);
+    /// <summary>Overlay table 800ae1e0: per portrait id two directory-4 file numbers less 0x46 (picture, mirrored picture).</summary>
+    byte[] PortraitFiles { get; }
+    /// <summary>80070340 for portrait cache slot <paramref name="slot"/>: directory 4 files 0x46 + <paramref name="file"/> and
+    /// 0x46 + <paramref name="second"/> (TIMs) go to the slot's VRAM places (800aeae4).</summary>
+    void UploadPortrait(int slot, int portrait, int file, int second);
     /// <summary>8007f814(actor, &amp;x, &amp;y, lift) and 80086200 (lift 0): the actor's local point (0, lift, 0) on the 320x224
     /// screen, through the one field projection (<see cref="FieldProjection"/>).</summary>
     (int X, int Y) ActorScreenPoint(int actor, int lift);
@@ -113,8 +118,15 @@ public interface IFieldHost
     /// <summary>a7's free path, the part the player's scene owns: 800adb68 = 1 (the player moved this frame) and the idle
     /// counter / talk check on circle (8009f6a8..8009f90c, 80081f5c).</summary>
     void PlayerControlStep(int actor);
-    /// <summary>80079288: one step of the field's random encounters (a7 with a direction held).</summary>
-    void EncounterStep();
+    /// <summary>The field's random encounters (800b2294..800b22e0, weights 80065adc): f7 arms them, a7 steps them (80079288).</summary>
+    FieldEncounters Encounters { get; }
+    /// <summary>800adb2c == 1: a music bank streams from the disc (80085560 sets it, 80085548 clears it).</summary>
+    bool MusicStreaming { get; }
+    /// <summary>Byte 800adb04: the field loop runs (set after field init 80078164; clear while the field loads 800708d8).</summary>
+    bool FieldLoopRunning { get; }
+    /// <summary>80079288 chose <paramref name="formation"/> of the field's encounter section: the battle is requested
+    /// (80059508 = formation, 800594f8 = 0, 800adbdc = 0, 800adbd0 = 1; 800199cc(2) and 80281204 preload the battle).</summary>
+    void StartEncounter(int formation);
     /// <summary>800b2354: the pad uses the second direction table (800adf88).</summary>
     bool AlternatePadDirections { get; }
     /// <summary>27: the actor's motion words (+0x30..+0x38, +0x40..+0x48) are cleared.</summary>
@@ -126,6 +138,15 @@ public interface IFieldHost
     void FaceDirection(int actor, int direction);
     /// <summary>Kernel ratan2 8004b32c(a, b).</summary>
     int Ratan2(int a, int b);
+    /// <summary>8007b1c4(x, z, layer, &amp;point): the triangle of walk layer <paramref name="layer"/> under (x, z) (-1 off the
+    /// layer) and the surface height there (point +2, y down).</summary>
+    int SurfaceAt(int layer, int x, int z, out int height);
+    /// <summary>800afb54: the field's walk layer count.</summary>
+    int WalkLayers { get; }
+    /// <summary>Script entity +0x10: the walk layer the actor stands on.</summary>
+    void SetActorLayer(int actor, int layer);
+    /// <summary>Field entity +0x58 bit 0x20 changed (22/24 clear it, 23/25/29 set it): the actor is drawn or not.</summary>
+    void ActorVisible(int actor, bool visible);
     /// <summary>e8/e9: the drawn position (field entity +0x20/+0x24/+0x28, whole units) of the axes given; the script
     /// position (entity +0x20..) is left as it is.</summary>
     void SetDrawnPosition(int actor, int? x, int? y, int? z);
@@ -159,8 +180,6 @@ public interface IFieldHost
     void LightingChanged(bool fog);
     /// <summary>98 / 12 wait while one of 800adb2c (set), 8004f308 (-1) or 800adb90 (set) says the field is busy.</summary>
     bool FieldBusy { get; }
-    /// <summary>800adb70: a movie start is requested (98 waits for it; the dialogue opener 8009c5a8 then skips its disc check).</summary>
-    bool MovieRequested { get; }
     /// <summary>98 / 12 cleared 800adbec: the field leaves for <see cref="FieldControl.Field"/> at entry variable 2.</summary>
     void FieldChangeRequested();
     /// <summary>Kernel rand() 8003fa38 (seed 8005a1fc): 0..0x7fff.</summary>
@@ -194,7 +213,8 @@ public class UnboundFieldHost : IFieldHost
     private readonly int[] _party;
     public UnboundFieldHost(params int[] party) { _party = party.Length == 3 ? party : [0xff, 0xff, 0xff]; }
     public virtual bool ScriptsSuspended => false;
-    public virtual bool FirstActorOnly => false;
+    public FieldMovie Movie { get; } = new();
+    public virtual bool FirstActorOnly => Movie.State == 1;
     public virtual bool PartyActorsSuspended => false;
     public virtual int PartyActor(int slot) => _party[slot];
     public int Buttons { get; set; }
@@ -202,11 +222,10 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     public virtual void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
     public FieldDialogueWindows DialogueWindows { get; } = new();
-    public readonly System.Collections.Generic.List<int> ClosedWindows = new();
-    public virtual void DialogueWindowClosing(int index) => ClosedWindows.Add(index);
     public bool DialogueSuppressed { get; set; }
-    public bool PortraitReady = true;
-    public virtual bool DialoguePortraitReady(int portrait) => PortraitReady;
+    public byte[] PortraitFiles { get; set; } = new byte[0x200];
+    public readonly System.Collections.Generic.List<(int Slot, int Portrait, int File, int Second)> Uploads = new();
+    public virtual void UploadPortrait(int slot, int portrait, int file, int second) => Uploads.Add((slot, portrait, file, second));
     public (int X, int Y) ScreenPoint;
     public virtual (int X, int Y) ActorScreenPoint(int actor, int lift) => lift == 0 && ScreenX.TryGetValue(actor, out int x) ? (x, 0) : ScreenPoint;
     public byte[] DialogueBlock { get; set; } = [];
@@ -246,13 +265,30 @@ public class UnboundFieldHost : IFieldHost
     /// <summary>800b2176 in <see cref="Control"/>.</summary>
     public bool PlayerControlHeld { get => Control.PlayerHold != 0; set => Control.PlayerHold = value ? -1 : 0; }
     public virtual void PlayerControlStep(int actor) => Calls.Add($"control({actor})");
-    public virtual void EncounterStep() => Calls.Add("encounter()");
+    public FieldEncounters Encounters { get; set; } = new();
+    public bool MusicStreaming { get; set; }
+    public bool FieldLoopRunning { get; set; } = true;
+    /// <summary>Records the request; the field no longer runs (800adbdc = 0).</summary>
+    public virtual void StartEncounter(int formation) { Control.Running = 0; Calls.Add($"encounter({formation})"); }
     public bool AlternatePadDirections { get; set; }
     public virtual void StopMotion(int actor) => Calls.Add($"stop({actor})");
     public virtual void MoveActorTo(int actor, Fixed3 position) => Positions[actor] = position;
     public virtual void FaceDirection(int actor, int direction) => Calls.Add($"face({actor},{direction})");
     public System.Func<int, int, int> Atan2 = static (_, _) => throw new System.InvalidOperationException("The test host has no ratan2 table.");
     public virtual int Ratan2(int a, int b) => Atan2(a, b);
+    /// <summary>Surface heights per layer (the jump oracle supplies them); a layer without one is off the surface.</summary>
+    public readonly System.Collections.Generic.Dictionary<int, (int Triangle, int Height)> Surfaces = new();
+    public virtual int SurfaceAt(int layer, int x, int z, out int height)
+    {
+        Calls.Add($"surface({layer},{x},{z})");
+        var found = Surfaces.TryGetValue(layer, out var surface) ? surface : (-1, 0);
+        height = found.Item2; return found.Item1;
+    }
+    public int WalkLayers { get; set; } = 1;
+    public readonly System.Collections.Generic.Dictionary<int, int> Layers = new();
+    public virtual void SetActorLayer(int actor, int layer) => Layers[actor] = layer;
+    public readonly System.Collections.Generic.Dictionary<int, bool> Visible = new();
+    public virtual void ActorVisible(int actor, bool visible) => Visible[actor] = visible;
     public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     public virtual void LeaveGear(int slot) { InGear[slot] = false; Calls.Add($"leave({slot})"); }
@@ -279,7 +315,6 @@ public class UnboundFieldHost : IFieldHost
     public Xeno.Battling.BattlingRandom Random;
     public virtual int KernelRandom() => Random.Next();
     public bool FieldBusy { get; set; }
-    public bool MovieRequested { get; set; }
     public int FieldChanges;
     public virtual void FieldChangeRequested() => FieldChanges++;
     public FieldLighting Lighting { get; } = new();

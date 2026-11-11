@@ -217,7 +217,7 @@ public static partial class FieldOpcodes
         new(0x0d0, 0x8009cee0, 11, OpcodeFlow.Next, -1, Evidence.Sandbox, "sandbox: PC advance observed over 8 operand fills"),
         new(0x0d1, 0x8009cf70, 0, OpcodeFlow.Unknown, -1, Evidence.Unknown, "length not established"),
         new(0x0d2, 0x8009c0b4, 4, OpcodeFlow.Next, -1, Evidence.Manual, "8009c0b4 -> 8009c5a8, which adds 4 (8009cc7c)"),
-        new(0x0d3, 0x8009c0dc, 0, OpcodeFlow.Unknown, -1, Evidence.Unknown, "length not established"),
+        new(0x0d3, 0x8009c0dc, 4, OpcodeFlow.Next, -1, Evidence.Manual, "8009c0dc -> 8009c5a8(.., 1), which adds 4 (8009cc7c)"),
         new(0x0d4, 0x8009c01c, 5, OpcodeFlow.Next, -1, Evidence.Manual, "8009c01c: actor +1, PC+1 (8009c054), then 8009c5a8 adds 4 (8009cc7c); absent actor adds 6, skipping the following 1-byte 9c (8009c09c)"),
         new(0x0d5, 0x80092628, 3, OpcodeFlow.Next, -1, Evidence.Sandbox, "sandbox: PC advance observed over 8 operand fills"),
         new(0x0d6, 0x800925a0, 3, OpcodeFlow.Next, -1, Evidence.Sandbox, "sandbox: PC advance observed over 8 operand fills"),

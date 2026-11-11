@@ -21,7 +21,7 @@ public partial class ValidateDiscBattle : Node
         try
         {
             TitleLoop.DiscFields = true;
-            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false;
+            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--battle=", StringComparison.Ordinal)) battle = arg[9..];
@@ -31,9 +31,10 @@ public partial class ValidateDiscBattle : Node
                 else if (arg.StartsWith("--party=", StringComparison.Ordinal)) party = arg[8..];
                 // --wait=N: the player waits N ticks at the first command before confirming (the camera frames the turn).
                 else if (arg.StartsWith("--wait=", StringComparison.Ordinal)) wait = int.Parse(arg[7..]);
-                // --fight: the player confirms the ring's command at every turn and confirms through the result screen; each action's
-                // receipt is acknowledged without its drawing (DiscBattleView.AcknowledgePlayback) until the effect interpreter lands.
+                // --fight: the player confirms the ring's command at every turn and confirms through the result screen.
                 else if (arg == "--fight") fight = true;
+                // --acknowledge: action receipts are acknowledged without drawings (DiscBattleView.AcknowledgePlayback).
+                else if (arg == "--acknowledge") acknowledge = true;
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
@@ -60,7 +61,7 @@ public partial class ValidateDiscBattle : Node
             if (loop.DiscBattle == null) throw new InvalidOperationException("The disc battle did not start.");
             var view = loop.DiscBattle ?? throw new InvalidOperationException("The disc battle did not start.");
             var state = view.Encounter.State; var world = loop.Campaign!;
-            view.AcknowledgePlayback = fight; int resultShown = -1;
+            view.AcknowledgePlayback = acknowledge; int resultShown = -1;
             GD.Print($"DISC_BATTLE_VIEW battle={battle} arena_actors={view.Field.Actors.Count} sprites={view.Field.SpriteStates.Count} hz={DiscBattleView.BattleHz}");
             for (int slot = 0; slot < BattleState.SlotCount; slot++)
             {
