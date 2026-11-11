@@ -30,7 +30,23 @@ public sealed class VramPictureSet
     public PsxVram Vram => _vram;
 
     private void Add(string key, RgbaImage image) { Pictures[key] = image; Order.Add(key); }
-    public void Remove(string key) { if (Pictures.Remove(key)) Order.Remove(key); }
+
+    /// <summary>A picture this set decodes with its own reader (a cut of a page, a span across pages, a composed sprite
+    /// frame): <c>Render</c> decodes it from the VRAM as it is now, <c>Reads</c> are the rectangles it samples.</summary>
+    private sealed record Reader(Func<PsxVram, RgbaImage> Render, (int X, int Y, int Width, int Height)[] Reads);
+    private readonly Dictionary<string, Reader> _readers = new(StringComparer.Ordinal);
+
+    /// <summary>Adds the picture <paramref name="key"/> decoded by <paramref name="render"/> from this set's VRAM, sampling
+    /// <paramref name="reads"/>; the live owner decodes it again like every other picture of the set when a write touches
+    /// one of them.</summary>
+    public string Picture(string key, Func<PsxVram, RgbaImage> render, params (int X, int Y, int Width, int Height)[] reads)
+    {
+        if (Pictures.ContainsKey(key)) return key;
+        _readers[key] = new(render, reads);
+        Add(key, render(_vram));
+        return key;
+    }
+    public void Remove(string key) { if (Pictures.Remove(key)) { Order.Remove(key); _readers.Remove(key); } }
 
     public static string Name(int status, int clut, (int U, int V, int Width, int Height)? rect = null) =>
         $"texture-{status:x4}-{clut:x4}" + (rect is { } r ? FormattableString.Invariant($"-{r.U}-{r.V}-{r.Width}-{r.Height}") : "");
@@ -68,6 +84,7 @@ public sealed class VramPictureSet
     /// <summary>The picture <paramref name="key"/> decoded again from the VRAM as it is now (same name, same size).</summary>
     public RgbaImage Render(string key)
     {
+        if (_readers.TryGetValue(key, out var reader)) return reader.Render(_vram);
         var (status, clut, rect) = ParseAny(key);
         if (Layouts.TryGetValue(key, out var layout)) return Compose(status, clut, layout);
         var (u, v, width, height) = rect ?? (0, 0, 256, 256);
@@ -78,6 +95,7 @@ public sealed class VramPictureSet
     /// for 4/8-bit pages, its CLUT row. A write that touches one of them changes the picture.</summary>
     public IReadOnlyList<(int X, int Y, int Width, int Height)> Reads(string key)
     {
+        if (_readers.TryGetValue(key, out var reader)) return reader.Reads;
         var (status, clut, rect) = ParseAny(key);
         var result = new List<(int, int, int, int)>();
         IEnumerable<(int U, int V, int Width, int Height)> rects = Layouts.TryGetValue(key, out var layout)
