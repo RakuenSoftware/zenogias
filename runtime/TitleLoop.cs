@@ -252,7 +252,7 @@ public partial class TitleLoop : Node
                     SceneTickAccumulator -= 1; DiscField!.Tick(SourceButtons());
                 }
             }
-            catch (Exception error) { FieldFailed("Disc field tick failed: " + error.Message); }
+            catch (Exception error) { FieldFailed("Disc field tick failed: " + error.Message + "\n" + error.StackTrace); }
             return;
         }
         if (!IsInstanceValid(FieldView) || FieldView!.ScriptEvents==null) return;

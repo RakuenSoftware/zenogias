@@ -183,13 +183,14 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         string id = Id(actor);
         if (!Scene.Actors.TryGetValue(id, out var node)) return false;
+        Relocate(id, node);
         var before = node.Position; bool player = id == Scene.PlayerId;
         int triangle = player ? Scene.PlayerTriangle : Scene.ActorSteering.GetValueOrDefault(id)?.Triangle ?? -1;
         bool hadLayer = Scene.ActorWalkmeshes.TryGetValue(id, out int layer); var walkLayer = Scene.WalkLayer;
         bool hadHeading = Scene.ActorHeadings.TryGetValue(id, out float heading);
         bool moved = Move(id, node, step, elevation);
         var after = node.Position;
-        Scene.SetActorPosition(id, before); node.Position = before;
+        Scene.SetActorPosition(id, before); node.Position = before; _located[id] = before;
         if (player) { Scene.PlayerTriangle = triangle; Scene.WalkLayer = walkLayer; }
         else if (Scene.ActorSteering.TryGetValue(id, out var steering)) steering.Triangle = triangle;
         if (hadLayer) Scene.ActorWalkmeshes[id] = layer; else Scene.ActorWalkmeshes.Remove(id);
@@ -213,7 +214,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// collision is the controlled actor's step (FieldInterpreter.ControlledStep, 80084158).</summary>
     private bool Move(string id, Node3D node, Fixed3 step, int? elevation)
     {
-        RetireSceneCollision();
+        RetireSceneCollision(); Relocate(id, node);
         var move = new Vector3((float)(step.X / FieldUnit), 0, (float)(step.Z / FieldUnit));
         var before = node.Position;
         if (move.LengthSquared() >= 1e-12f)
@@ -223,7 +224,20 @@ public sealed partial class XenoFieldHost : IFieldHost
         }
         bool moved = move.LengthSquared() < 1e-12f || node.Position.DistanceSquaredTo(before) > 1e-12f;
         if (moved && elevation is int y && node.Position.Y != -y / 64f) Scene.SetActorPosition(id, node.Position with { Y = -y / 64f });
+        _located[id] = node.Position;
         return moved;
+    }
+    /// <summary>Where the mover last left each actor. An actor found elsewhere was placed by something else (a script's
+    /// placement, party staging, a battle return): the mover's triangle for it (the scene's start triangle for the next
+    /// projection) belongs to the old place, so it is dropped and the mover locates the actor afresh, as retail's walk
+    /// finds the triangle under the actor's own position (8007b1c4) every time.</summary>
+    private readonly System.Collections.Generic.Dictionary<string, Vector3> _located = new();
+    private void Relocate(string id, Node3D node)
+    {
+        if (_located.TryGetValue(id, out var at) && at == node.Position) return;
+        if (id == Scene.PlayerId) Scene.PlayerTriangle = -1;
+        else if (Scene.ActorSteering.TryGetValue(id, out var steering)) steering.Triangle = -1;
+        _located[id] = node.Position;
     }
     /// <summary>Every scene actor's body takes no part in the scene's own actor collision (ActorPhysicsState.Collision).</summary>
     private void RetireSceneCollision()
@@ -288,7 +302,26 @@ public sealed partial class XenoFieldHost : IFieldHost
     public bool PartySlotInGear(int slot) => World.PartyRecord(slot) is { Mounted: true };
     /// <summary>Party drawings requested by 16, kept for the sprite lane's bank decoder (as <see cref="Sprites"/>).</summary>
     public readonly List<(int Actor, int Character, int Slot)> PartySprites = new();
-    public void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1) => PartySprites.Add((actor, character, slot));
+    /// <summary>80076ac0(actor, slot, [8005a414 + 4*slot], clut bank, 0, slot, 1): the member is drawn from its party slot's
+    /// bank, the slot's drawing (8006fabc + 4*slot: the character, or in a Gear field its Gear + 0x10) read from directory
+    /// 4 file drawing + 5 and decoded (80032eb4) by the one sprite-bank decoder; placed by clut bank 1 / 2 (80076d48).</summary>
+    public void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1)
+    {
+        PartySprites.Add((actor, character, slot));
+        var setup = new FieldSpriteSetup(slot, slot, clutBank, 0, slot, 1);
+        Sprites.Add((actor, setup));
+        if (Drawings?.Bind(Scene, actor, setup, PartyBank(slot, character)) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement, bound.Asset);
+    }
+    private readonly Dictionary<int, Xeno.Disc.SpriteBank> _partyBanks = new();
+    /// <summary>Party slot <paramref name="slot"/>'s bank: the drawing staging chose (8006fabc), else the member itself (its
+    /// Gear + 0x10 in a Gear field, 8001acf0), from directory 4 file drawing + 5.</summary>
+    private Xeno.Disc.SpriteBank PartyBank(int slot, int character)
+    {
+        int drawing = Field.PartyDrawings[slot];
+        if (drawing == 0xff) drawing = (CurrentField & 0xc000) != 0 ? (CharacterGear(character) is var gear && gear == 0xff ? 0 : gear) + 0x10 : character;
+        if (!_partyBanks.TryGetValue(drawing, out var bank)) _partyBanks[drawing] = bank = new Xeno.Disc.SpriteBank(Xeno.Disc.XenoDisc.Unpack(ReadFieldFile(drawing + 5)));
+        return bank;
+    }
     public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
 
     /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor.</summary>

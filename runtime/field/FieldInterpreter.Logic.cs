@@ -348,7 +348,7 @@ public sealed partial class FieldInterpreter
     private void DefaultDrawing()
     {
         var setup = new FieldSpriteSetup(0, 0, 0, 0, 0x80, 1);
-        Host.ActorSprite(Actor, setup); Host.Actor(Actor).Drawing = setup; Host.Actor(Actor).DrawnAsMember = false;
+        DrawSprite(Actor, setup); Host.Actor(Actor).Drawing = setup; Host.Actor(Actor).DrawnAsMember = false;
         Entity.Flags0 |= 0x100; Entity.Flags4 |= 0x800;
     }
 }

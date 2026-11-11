@@ -111,10 +111,11 @@ public sealed partial class XenoFieldHost
         var state = Actor(actor);
         Array.Clear(state.Model);
         var task = new BattleEffectTask(state.Model) { Name = $"field actor {actor}", Primary = bank, Code = bank.Data };
-        _spriteSetups[actor] = (bank, placement);
+        _spriteSetups[actor] = (bank, placement, setup.ClutBank != 0);
         task.Initialize();
         // 800245d8: animation n from the primary set (+48), ~n from the alternate (+4c: fe 4b binds the actor's file there).
-        task.Animations = animation => animation >= 0 ? (bank.Data, bank.AnimationHeader(animation))
+        int member = placement.Member;
+        task.Animations = animation => animation >= 0 ? (bank.Data, animation < bank.AnimationCount ? bank.AnimationHeader(animation) : throw new BattleEffectException($"Field actor {actor}: sprite animation {animation} is outside its set (field bank member {member}, {bank.AnimationCount} animations)."))
             : task.Alternate is { } alternate ? (alternate.Data, alternate.AnimationHeader(~animation))
             : throw new BattleEffectException($"Field actor {actor}: sprite animation {animation} names the alternate set (+4c), and no file is bound to the object (fe 4a / fe 4b).");
         task.AliasTable = bank.AnimationTable + ((bank.U16(bank.AnimationTable) & 0x3f) + 1) * 2;
@@ -154,7 +155,7 @@ public sealed partial class XenoFieldHost
         PresentLooks();
     }
 
-    private readonly Dictionary<int, (SpriteBank Bank, FieldSpritePlacement Placement)> _spriteSetups = new();
+    private readonly Dictionary<int, (SpriteBank Bank, FieldSpritePlacement Placement, bool Party)> _spriteSetups = new();
 
     /// <summary>fe 4b / fe 4e: the actor's drawn object takes (or loses) its bound file as the alternate set +4c (80021bf0);
     /// the file is a sprite bank decoded by the one decoder, and the drawing carries its frames beside the primary's.</summary>
@@ -172,7 +173,7 @@ public sealed partial class XenoFieldHost
     /// <summary>The actor's drawing again from its placement, alternate set and page table (fe 4b, fe a6 / fe a7).</summary>
     private void Redraw(int actor, BattleEffectTask task, FieldSpritePlacement placement)
     {
-        var (asset, _) = Drawings!.Bank(placement, Scene.PresentationHz, task.Alternate, task.Pages);
+        var (asset, _) = Drawings!.Bank(placement, Scene.PresentationHz, task.Alternate, task.Pages, _spriteSetups.TryGetValue(actor, out var drawn) && drawn.Party ? drawn.Bank : null);
         _spriteAssets[actor] = asset;
         var error = Scene.SetCharacter(Id(actor), asset, preservePresentation: true);
         if (error != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot take its drawing with the alternate set: {error}");
