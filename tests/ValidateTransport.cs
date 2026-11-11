@@ -455,11 +455,14 @@ public partial class ValidateTransport:Node
                             }
                             if(!end.Ok)throw new InvalidOperationException($"No transport hatch surface: player={player.Position} target={target}.");
                             int goal=navigator.Node(endLayer,end.Triangle);
+                            // A step or jump never lands on a step-on edge: the layer selection would lift the body off it again.
+                            bool stepsUp(int candidateLayer,int candidate)=>view.WalkLayers?.LiftsAt(field,candidateLayer,candidate)==true;
                             bool hazard(int candidateLayer,int candidate)=>stage==Stage.Escape && field.WalkmeshLayers[candidateLayer].Triangles[candidate].MaterialIndex is 152 or 153 or 154;
                             bool clear(int candidateLayer,int candidate)
                             {
                                 if(hazard(candidateLayer,candidate))return false;
                                 if(navigator.Node(candidateLayer,candidate)==goal)return true;
+                                if(stepsUp(candidateLayer,candidate))return false; // walking over a step-on edge would lift the body to another layer
                                 var surface=field.WalkmeshLayers[candidateLayer];var triangle=surface.Triangles[candidate];
                                 var center=(surface.Vertices[triangle.Vertices[0]]+surface.Vertices[triangle.Vertices[1]]+surface.Vertices[triangle.Vertices[2]])/3;
                                 foreach(var obstacle in field.ActorBounds)
@@ -471,7 +474,7 @@ public partial class ValidateTransport:Node
                                 return true;
                             }
                             // Landings are predicted against the actors themselves; walking keeps clear of them when it can.
-                            route=navigator.Plan(layer,field.PlayerTriangle,endLayer,end.Triangle,end.Position,clear,(candidateLayer,candidate)=>!hazard(candidateLayer,candidate))??navigator.Plan(layer,field.PlayerTriangle,endLayer,end.Triangle,end.Position,(candidateLayer,candidate)=>!hazard(candidateLayer,candidate),(candidateLayer,candidate)=>!hazard(candidateLayer,candidate));
+                            route=navigator.Plan(layer,field.PlayerTriangle,endLayer,end.Triangle,end.Position,clear,(candidateLayer,candidate)=>!hazard(candidateLayer,candidate) && !stepsUp(candidateLayer,candidate))??navigator.Plan(layer,field.PlayerTriangle,endLayer,end.Triangle,end.Position,(candidateLayer,candidate)=>!hazard(candidateLayer,candidate),(candidateLayer,candidate)=>!hazard(candidateLayer,candidate) && !stepsUp(candidateLayer,candidate));
                             if(route==null && ++unreachable<300)stationary=0; // A scripted ride or boarding may still be changing the surfaces.
                             else if(route==null)
                             {

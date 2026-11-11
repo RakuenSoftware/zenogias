@@ -88,11 +88,12 @@ internal sealed class RouteNavigator
     public bool Sliding(int layer, int triangle) => _sliding[layer] != null && (uint)triangle < (uint)_sliding[layer].Length && _sliding[layer][triangle];
     public bool Passable(int layer, int triangle)
     {
-        var face = _field.WalkmeshLayers[layer].Triangles[triangle];
-        return face.Walkable && (face.BlockedClasses & MovementClass) == 0;
+        var surface = _field.WalkmeshLayers[layer]; var face = surface.Triangles[triangle];
+        return surface.Passable(triangle) && (face.BlockedClasses & MovementClass) == 0;
     }
     /// <summary>Ground the controlled body can stand and walk on without being carried away.</summary>
-    public bool Level(int layer, int triangle) => _sliding[layer] != null && (uint)triangle < (uint)_sliding[layer].Length && Passable(layer, triangle) && !_sliding[layer][triangle];
+    // A crossed unwalkable triangle of a non-blocking layer has no height there (8007d6f8): never ground to stand on.
+    public bool Level(int layer, int triangle) => _sliding[layer] != null && (uint)triangle < (uint)_sliding[layer].Length && Passable(layer, triangle) && _field.WalkmeshLayers[layer].Triangles[triangle].Walkable && !_sliding[layer][triangle];
     public int Node(int layer, int triangle) => _offsets[layer] + triangle;
     public int Component(int layer, int triangle) => _components[layer] == null || (uint)triangle >= (uint)_components[layer].Length ? -1 : _components[layer][triangle];
     private int MovementClass => _field.ActorPhysics.GetValueOrDefault(_field.PlayerId)?.MovementClass ?? _field.MovementClasses.Player;
@@ -139,7 +140,7 @@ internal sealed class RouteNavigator
         var triangle = triangles[grounded.Triangle]; constraints = constraints with { AllowUphill = triangle.JumpUpHill };
         for (int edge = 0; edge < 3; edge++)
         {
-            int neighbour = triangle.Neighbours[edge]; if (neighbour >= 0 && triangles[neighbour].Walkable) continue;
+            int neighbour = triangle.Neighbours[edge]; if (neighbour >= 0 && layer.Passable(neighbour)) continue;
             var a = vertices[triangle.Vertices[edge]]; var b = vertices[triangle.Vertices[(edge + 1) % 3]];
             var tangent = new Vector3(b.X - a.X, 0, b.Z - a.Z).Normalized(); candidates[candidateCount++] = body.Position + tangent * displacement.Dot(tangent);
         }
