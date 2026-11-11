@@ -148,6 +148,24 @@ class CreatorDrawingOrderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'part-drawn'):self.compile([0xc3,0x3b, 0x8e],header=0x0400)
 
 
+class GeometryGreyTests(unittest.TestCase):
+    def tints(self,mode,red=0):
+        # F9 3A with its table 3 bytes past the operand: r, g, b, ticks 24, mode, weight 32 (Emeralda / char 10 row 5).
+        compiler=compile_body([0xf9,0x3a,0x03,0x00,0x8e,red,0,0,24,mode,32])
+        return [command['args'] for _,command in commands(compiler) if command['type']=='environment.tint']
+
+    def test_mode_3_moves_the_stage_palette_toward_grey_in_32_levels(self):
+        # 800b3cd4 ramps over ticks*2 frames; 80025d4c works on 5-bit palette fields (tests/validate_geometry_grey.py).
+        self.assertEqual(self.tints(3),[dict(weight=32,ticks=48,target='grey',levels=32)])
+
+    def test_mode_4_stays_the_darkening_tint(self):
+        self.assertEqual(self.tints(4),[dict(weight=32,ticks=48)])
+
+    def test_colour_offsets_and_other_modes_stay_rejected(self):
+        for mode,red in ((3,1),(0,0),(1,0),(2,0)):
+            with self.assertRaisesRegex(ValueError,'palette transform'):self.tints(mode,red)
+
+
 class PrimarySetBoundTests(unittest.TestCase):
     def test_a_child_on_the_primary_set_draws_nothing_past_it_until_a_frame_in_range(self):
         # Root: op 90 (primary set, 30 frames), E0 child header 3 bytes past its operand. Child: BE 64 (bank has it, the primary set not),
