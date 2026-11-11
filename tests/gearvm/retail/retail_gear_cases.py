@@ -114,7 +114,7 @@ def main():
     out = sys.argv[1]; ops = [int(x, 16) for x in sys.argv[2:]]
     rng = random.Random(11); box = Sandbox(); cases = []
     for op in ops:
-        for k in range(16):
+        for k in range(int(os.environ.get("GEARVM_CASES_PER_OP", "16"))):
             operands = bytes(rng.randrange(256) for _ in range(30))
             arg = rng.choice([0, 1, 2, 0xff, rng.randrange(256)])
             cases.append(dict(op=op, **case(box, rng, bytes([op, arg]) + operands, SETUPS.get(op))))

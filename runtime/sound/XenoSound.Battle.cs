@@ -10,7 +10,7 @@ namespace Xeno.Sound;
 /// </summary>
 public sealed partial class XenoSound
 {
-    private const int BattleEntryDirectory = 0xc, ResidentBattleDirectory = 0x2c;
+    private const int BattleEntryDirectory = 0xc, ResidentBattleDirectory = Xeno.Battle.BattleSoundFiles.ResidentBattleDirectory, ResidentBattleSetFile = Xeno.Battle.BattleSoundFiles.ResidentBattleSetFile;
     /// <summary>800b2290's field-start value (80070a28): the field's battle piece unless a script changes it.</summary>
     public const int DefaultBattleMusic = 0x1d;
 
@@ -105,7 +105,7 @@ public sealed partial class XenoSound
         // 800b81e4..800b81ec, the battle start: the boot slot 3 bank (800595ac, SPU 0x68000) is freed; that region holds the
         // battle's effect bank (800c3a6c) while the battle runs.
         if (_bootSlot3 != 0) { Driver.FreeBank(_bootSlot3); if (FieldSlots[3] == _bootSlot3) FieldSlots[3] = 0; _bootSlot3 = 0; }
-        byte[] set = File(ResidentBattleDirectory, 3);
+        byte[] set = File(ResidentBattleDirectory, ResidentBattleSetFile);
         _eventSet = Driver.RegisterSoundSet(set); _eventIdentifier = BinaryPrimitives.ReadUInt16LittleEndian(set.AsSpan(0x14));
     }
 
@@ -135,6 +135,9 @@ public sealed partial class XenoSound
     public void PlaySetSoundOn(int identifier, int sound, int channel) => Driver.PlayCue(identifier << 16 | sound & 0xffff, channel);
     /// <summary>800b4318: 8003a14c stops the channels playing the sound.</summary>
     public void StopSetSound(int identifier, int sound) => Driver.StopSound(identifier << 16 | sound & 0xffff);
+    /// <summary>8003a3b8(identifier &lt;&lt; 16 | sound, volume, ticks): the set sound's channels move to the volume (Gear 3c fades
+    /// out with 0).</summary>
+    public void SetSetSoundVolume(int identifier, int sound, int volume, int ticks) => Driver.SetSoundVolume(identifier << 16 | sound & 0xffff, volume, ticks);
     /// <summary>801e7ff4 (battle event OP41): 8003a2e4(identifier &lt;&lt; 16 | sound, value) on the channels playing it.</summary>
     public void SetSetSoundLevel(int identifier, int sound, int value) => Driver.SetSoundLevel(identifier << 16 | sound & 0xffff, value);
     /// <summary>The resident battle set's (8005919c) identifier (after <see cref="EnterBattle"/>), for OP31/OP41 with a nonzero bank operand.</summary>
@@ -170,6 +173,8 @@ public sealed partial class XenoSound
 
     /// <summary>800b8b68..800b8c04: the battle voice bank (directory 0x2c file 7) becomes the effect bank (800c0f70, 80037fd8).</summary>
     public void LoadVoiceBank() { FreeEffectBank(); EffectBank = Driver.LoadBank(File(BattleBankDirectory, VoiceBankFile)); }
+    /// <summary>800bfba0: the Gear bank (directory 2ch file 5) becomes the effect bank (800c0f70, 80037fd8).</summary>
+    public void LoadGearBank() { FreeEffectBank(); EffectBank = Driver.LoadBank(File(BattleBankDirectory, 5)); }
 
     /// <summary>Directory 0x2d: battle voices (800b838c selects it as 80028470(0x2c, 1)).</summary>
     public const int VoiceDirectory = 0x2d;

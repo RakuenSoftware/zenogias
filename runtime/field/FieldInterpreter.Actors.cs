@@ -560,7 +560,8 @@ public sealed partial class FieldInterpreter
         {
             if (slot == 0)
             {
-                Host.ControlledActor = Actor;                                 // 800b226c, 800b233e
+                Host.ControlledActor = Actor;                                 // 800b226c
+                Host.Camera.Actor = Actor;                                    // 800b233e (800a0960)
                 entity.Flags0 = (entity.Flags0 | 0x4400) & ~0x80u;
             }
             Host.SetPartyActor(slot, Actor);                                  // 8005a444 + 4*slot

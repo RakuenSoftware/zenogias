@@ -45,6 +45,40 @@ public sealed class WalkmeshLayer
         var normal = Xeno.Battling.BattlingMath.OuterProduct12(Edge(t.B), Edge(t.C));
         return (normal.X, normal.Y, normal.Z);
     }
+
+    /// <summary>A vertex's x and z packed as the walkmesh routines hand them to NCLIP: (x &lt;&lt; 16) + z (a negative z
+    /// borrows from x's half).</summary>
+    public int Packed(int vertex) => Pack(Vertices[vertex * 3], Vertices[vertex * 3 + 2]);
+    public static int Pack(int x, int z) => unchecked((x << 16) + z);
+
+    /// <summary>
+    /// 8007b1c4(x, z, layer, &amp;point, &amp;normal): the first triangle whose three NCLIPs (A, B, P), (B, C, P), (C, A, P) of
+    /// the packed points are not negative; <paramref name="height"/> is 8007b07c's height there. -1 when there is none
+    /// (retail then returns 0 with the point and normal zeroed).
+    /// </summary>
+    public int Surface(int x, int z, out int height)
+    {
+        int point = Pack(x, z);
+        for (int index = 0; index < Triangles.Length; index++)
+        {
+            var t = Triangles[index]; int a = Packed(t.A), b = Packed(t.B), c = Packed(t.C);
+            if (Xeno.Field.PsxGte.NormalClip(a, b, point) < 0 || Xeno.Field.PsxGte.NormalClip(b, c, point) < 0 || Xeno.Field.PsxGte.NormalClip(c, a, point) < 0) continue;
+            height = Height(index, x, z); return index;
+        }
+        height = 0; return -1;
+    }
+
+    /// <summary>8007b07c: the height of the triangle's plane at (x, z) (s16 x and z): with the plane normal n
+    /// (<see cref="Normal"/>), A.y + (-(n.x * (x - A.x)) - n.z * (z - A.z)) / n.y in 32-bit products and a truncating
+    /// division, kept to 16 bits; 0 when n.y is 0.</summary>
+    public int Height(int triangle, int x, int z)
+    {
+        var t = Triangles[triangle]; var n = Normal(triangle);
+        if (n.Y == 0) return 0;
+        int ax = Vertices[t.A * 3], ay = Vertices[t.A * 3 + 1], az = Vertices[t.A * 3 + 2];
+        int sum = unchecked(-(n.X * ((short)x - ax)) - n.Z * ((short)z - az));
+        return (short)(ay + (sum == int.MinValue && n.Y == -1 ? sum : sum / n.Y));
+    }
 }
 
 /// <summary>

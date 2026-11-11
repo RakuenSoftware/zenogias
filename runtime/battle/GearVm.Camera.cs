@@ -19,7 +19,7 @@ public sealed partial class GearVm
         // 67 800ad990: parameter track (word 1 = track << 8 | id; word 2 = updates << 8 | flags) from a start (word 3) to an
         // end (word 4). Yaws (0, 1) are relative to the Gear's heading (root +56) unless argument bit 20h, the pitch (2) is
         // 12 bits; distances and lifts (3..6) are scaled by the arena's s16 +344. Flag 20h: the start is relative to the
-        // parameter's value; 40h: the end is relative to the start; else an angle ends at the start plus the shorter turn
+        // parameter's value; 40h: the end is relative to the start (to the parameter's value with 20h); else an angle ends at the start plus the shorter turn
         // to the end. Kind = (argument &amp; 1fh) + 2.
         Set(0x67, (c, f) =>
         {
@@ -42,8 +42,9 @@ public sealed partial class GearVm
             else if (track < 2) start = (value + heading) & 0xfff;
             else if (track < 3) start = value & 0xfff;
             else start = value;
+            // 800adae8: with 20h the start is stored but t0 keeps the parameter's value, so 40h adds the end to that.
             int goal;
-            if ((flags & 0x40) != 0) goal = (ushort)start + (ushort)end;
+            if ((flags & 0x40) != 0) goal = ((flags & 0x20) != 0 ? current : start & 0xffff) + (end & 0xffff);
             else if (track < 3)
             {
                 int from = track < 2 ? (value + heading) & 0xfff : value & 0xfff;

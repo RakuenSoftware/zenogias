@@ -14,12 +14,16 @@ namespace Xeno.Battle;
 public sealed partial class BattleGears : IGearHost
 {
     public readonly GearVm Vm;
-    public readonly GearController?[] Controllers = new GearController?[BattleState.SlotCount];
-    public readonly GearRigData?[] Rigs = new GearRigData?[BattleState.SlotCount];
+    /// <summary>800d3368[20h]: the combatants' controllers (slots below 11), their clones (13h..1eh) and effect slots.</summary>
+    public readonly GearController?[] Controllers = new GearController?[0x20];
+    public readonly GearRigData?[] Rigs = new GearRigData?[0x20];
     private readonly BattleEncounter _encounter;
     private readonly BattleTerrain _terrain;
     private readonly Func<int> _random;
     private readonly byte[] _arena;
+    private readonly XenoDisc _disc;
+    private byte[]? _overlay;
+    private byte[] Overlay => _overlay ??= XenoDisc.Unpack(_disc.DirectoryFile(GearRigSource.BattleOverlayDirectory, GearRigSource.BattleOverlayFile));
     /// <summary>The battle's one camera, whose tracks the Gear programs drive (65..6a, 0f).</summary>
     public BattleCamera Camera { get; }
     /// <summary>The draw buffer index (+c84, flipped every drawn frame) the camera's ground probe keys on (800b0b14).</summary>
@@ -35,6 +39,7 @@ public sealed partial class BattleGears : IGearHost
         Vm.ConditionValue = GearVm.Distance;
         Vm.ActionEnd = controller => { if (controller.Slot == Acting) ActionEnded = true; };
         var state = encounter.State;
+        _disc = disc;
         byte[]? overlay = null; System.Collections.Generic.Dictionary<int, int>? enemyGears = null;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
@@ -65,9 +70,10 @@ public sealed partial class BattleGears : IGearHost
         }
     }
 
-    /// <summary>Animation 50h.. of the loaded Gear effect bundle (+0c +4, entry n-4eh); refused until a bundle is loaded.</summary>
+    /// <summary>Animation 50h.. of the loaded Gear effect bundle (+0c +4, word n-4eh); refused without a bundle (retail
+    /// reads through a null +0c).</summary>
     private static byte[]? BundleProgram(GearController controller, int animation) =>
-        throw new GearProgramException($"Gear {controller.Name}: animation {animation:x} comes from the Gear effect bundle (+0c), {(controller.Bundle == null ? "none loaded" : "not yet read")}.");
+        controller.Bundle is GearBundle bundle ? bundle.Program(animation) : throw new GearProgramException($"Gear {controller.Name}: animation {animation:x} comes from the Gear effect bundle (+0c), none loaded.");
 
     /// <summary>800bee2c -> 800aa320: the slot's Gear plays <paramref name="animation"/> for its action against <paramref name="target"/>
     /// (+35 = 0, 800c3d40 = slot, 800c3e30 = target).</summary>
@@ -89,6 +95,25 @@ public sealed partial class BattleGears : IGearHost
         Vm.Start(controller, animation, Target);
     }
 
+    /// <summary>800aa384(slot, mask, action) (battle event 23): 800c3d40 = slot, 800c3e30 = mask, 800c3d68 = 1, the
+    /// controller's action flag +35 = 1 (its 02/03 then end the action through 800ab1d8 -> 80080c6c), 80059464 = 0,
+    /// 800591ac = 1, and the program starts (800aa934). <paramref name="ended"/> runs at that end (the event's Gear phase).</summary>
+    public void EventAction(int slot, int mask, int action, Action ended)
+    {
+        ActingGear = slot & 0xffff; Target = mask & 0xffff;
+        if (Gear(slot & 0xffff) is not { } controller) throw new GearProgramException($"800aa384: slot {slot} has no Gear controller (800d3368).");
+        controller.Set8(0x35, 1);
+        _eventEnds[slot & 0xffff] = ended;
+        Vm.Start(controller, action, Target);
+    }
+    private readonly System.Collections.Generic.Dictionary<int, Action> _eventEnds = new();
+    /// <summary>80080c6c(slot) from 800ab1d8: the slot's action record is done; an event's Gear action reports its end.</summary>
+    private void ActionDone(int slot)
+    {
+        if (slot == Acting) ActionEnded = true;
+        if (_eventEnds.Remove(slot, out var ended)) ended();
+    }
+
     /// <summary>800aa454(slot, mask, animation) (effect a4 on a Gear target): like 800aa320 with 800c3d40 / 800c3e30 kept
     /// around it, and no start when the slot is the first target of the mask (800af400).</summary>
     public void TargetAnimation(int slot, int mask, int animation)
@@ -108,7 +133,8 @@ public sealed partial class BattleGears : IGearHost
     /// <summary>One battle frame: every controller (800a9d88, 800aaa20 with one update).</summary>
     public void Frame()
     {
-        foreach (var controller in Controllers) if (controller != null) Vm.Frame(controller, 1, 0);
+        // 800a9d88: slots 0..1fh in order (a controller released or cloned during the loop is seen as the table holds it).
+        for (int slot = 0; slot < Controllers.Length; slot++) if (Controllers[slot] is { } controller) Vm.Frame(controller, 1, 0);
         _buffer = 1 - _buffer;
         // 800a9dc8: the camera tracks after the controllers while 800c3df8.
         if (Camera.TracksRunning) Camera.UpdateTracks(Vm.TrackPool, 1, _buffer, this, _terrain);
@@ -119,7 +145,7 @@ public sealed partial class BattleGears : IGearHost
     public void Publish()
     {
         var state = _encounter.State;
-        for (int slot = 0; slot < Controllers.Length; slot++)
+        for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
             var s = Controllers[slot]?.Skeleton; if (s == null) continue;
             state[slot].Position = new System.Numerics.Vector3(s.S32(0, GearSkeleton.Translation) / 64f, -s.S32(0, GearSkeleton.Translation + 4) / 64f, s.S32(0, GearSkeleton.Translation + 8) / 64f);

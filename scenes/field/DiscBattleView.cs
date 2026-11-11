@@ -120,7 +120,8 @@ public partial class DiscBattleView : Node3D
                         data = GearRigSource.EnemyGear(disc, enemySet, owner);
                     }
                     string actorId = participant.ActorId;
-                    if (Field.PrepareRigBank(actorId, "gear", GearRigScene.Build(data, Field)) != Error.Ok || Field.ActivateRig(Field.RigBanks[(actorId, "gear")]) != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its Gear rig.");
+                    var gearRoot = GearRigScene.Build(data, Field); _gearBodies[slot] = gearRoot;
+                    if (Field.PrepareRigBank(actorId, "gear", gearRoot) != Error.Ok || Field.ActivateRig(Field.RigBanks[(actorId, "gear")]) != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its Gear rig.");
                     Field.Rigs[actorId].Visible = true;
                     var gearBody = Field.Actors[actorId];
                     participant.ReadPosition = () => new(gearBody.Position.X, gearBody.Position.Y, gearBody.Position.Z);
@@ -190,8 +191,45 @@ public partial class DiscBattleView : Node3D
             bundleIdentifier = sound.LoadBattleBundle(parts); bundle = new object();
             return bundle;
         };
+        // 800c0fac on the cast ability's resource: its sound set when it carries one from part 3 on.
+        Playback.RegisterAbilitySounds = ability =>
+        {
+            var parts = ResourceContainer.Split(disc.DirectoryFile(Xeno.Battle.BattleEffectBanks.AbilityDirectory, ability * 2 + 0x20));
+            bool sounds = false; for (int part = 3; part < parts.Length; part++) sounds |= parts[part].AsSpan().StartsWith("seds"u8);
+            if (!sounds) return new object();
+            bundleIdentifier = sound.LoadBattleBundle(parts); bundle = new object();
+            return bundle;
+        };
+        Playback.MusicFade = sound.FadeMusic;
         Playback.ReleaseBundle = () => { sound.ReleaseBattleBundle(); bundle = null; bundleIdentifier = -1; };
         Playback.LoadVoiceBank = sound.LoadVoiceBank;
+        Playback.ReloadResidentWaves = () => throw new NotSupportedException("800bf9ec: directory 0x2c file 1's waves are uploaded again through 8002dde4, which the sound host does not model.");
+        Playback.LoadGearBank = sound.LoadGearBank;
+        // The Gears' sounds (800ae220 sets resolved): play 80039e60, level 8003a2e4, volume 8003a3b8.
+        if (Playback.Gears is { } gears)
+        {
+            gears.ResidentSet = () => sound.BattleSetIdentifier;
+            // 05 800ab33c..800ab368: the bundle's sound set (+b4 entry 1) is registered (80038428) unless it already is;
+            // 06 -> 800b0060 unregisters it (8003852c).
+            var bundleSets = new System.Collections.Generic.Dictionary<Xeno.Battle.GearBundle, uint>();
+            gears.BundlePresentation = (slot, bundle) =>
+            {
+                var drawing = bundle.Drawing;
+                if (drawing.Length < 2 || drawing[1].Length == 0) return false;
+                bundleSets[bundle] = sound.RegisterSet(drawing[1]).Handle; return true;
+            };
+            gears.BundleRelease = (slot, bundle) => { if (bundleSets.Remove(bundle, out uint handle)) sound.UnregisterSet(handle); };
+            gears.Sounds = request =>
+            {
+                switch (request.Routine)
+                {
+                    case 0x80039e60: sound.PlaySetSound(request.Identifier, request.Sound); break;
+                    case 0x8003a2e4: sound.SetSetSoundLevel(request.Identifier, request.Sound, request.Value); break;
+                    case 0x8003a3b8: sound.SetSetSoundVolume(request.Identifier, request.Sound, request.Value, request.Ticks); break;
+                    default: throw new InvalidOperationException($"Gear sound routine {request.Routine:x8} has no sound service call.");
+                }
+            };
+        }
         Playback.Vm.CommonSounds = SoundResident;
         Playback.Sounds = (task, set, number, routine) =>
         {
@@ -239,7 +277,7 @@ public partial class DiscBattleView : Node3D
             // ends. An opcode or state the interpreter does not have yet stops the battle with its name and address.
             else Playback.Frame();
         }
-        PresentEffects(); Camera.StepShake(); AdvanceCamera(); PresentInterface();
+        PoseGears(); PresentEffects(); Camera.StepShake(); AdvanceCamera(); PresentInterface();
     }
 
     /// <summary>Checks only: each queued action's receipt is acknowledged as soon as it is requested, without drawing it (as the

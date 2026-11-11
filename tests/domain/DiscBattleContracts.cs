@@ -38,9 +38,14 @@ internal static class DiscBattleContracts
             _dialogueOpen = -1; State!.Dialogue = Xeno.Battle.BattleEventInterpreter.DialogueDefaults; return true;
         }
         public void Fader(int frames, int mode, int red, int green, int blue) => Note("Fader");
-        public void GearAction(int gear, int targetMask, int action) { Note("GearAction"); Later(() => Interpreter!.GearActionFinished(gear)); }
-        public void GearActionRetire() => Note("GearActionRetire");
-        public void GearAnimation(int gear, int targetMask, int animation) => Note("GearAnimation");
+        public void GearAction(int gear, int targetMask, int action)
+        {
+            Note("GearAction");
+            if (Playback?.Gears != null) Playback.StartEventGearAction(gear, targetMask, action, () => Interpreter!.GearActionFinished(gear));
+            else Later(() => Interpreter!.GearActionFinished(gear));
+        }
+        public void GearActionRetire() { Note("GearActionRetire"); Playback?.RetireEventGearAction(); }
+        public void GearAnimation(int gear, int targetMask, int animation) { Note("GearAnimation"); Playback?.Gears?.Animate(gear, targetMask, animation); }
         public void ReturnDestination(int field, int yaw, int entry, int mode) => Note("ReturnDestination");
         public void Movie(int mode, int file, int fade, int frames) => Note("Movie");
         public void SceneShake(int x, int y, int z, int ticks) => Note("SceneShake");
@@ -70,19 +75,22 @@ internal static class DiscBattleContracts
         public void BattleRoutine9c0e0() => Note("BattleRoutine9c0e0");
     }
 
-    public static void Run(string spec, string image, bool drawn = false, bool menu = false)
+    public static void Run(string spec, string image, bool drawn = false, bool menu = false, bool items = false)
     {
         var parts = spec.Split(':'); int field = int.Parse(parts[0].Split('.')[0], CultureInfo.InvariantCulture), formation = int.Parse(parts[0].Split('.')[1], CultureInfo.InvariantCulture);
         using var disc = XenoDisc.OpenImage(image);
         var world = XenoNewGame.Create(disc);
         string newGame = string.Join('+', Enumerable.Range(0, 3).Select(slot => world.PartyIdentity(slot)).Where(id => id != XenoWorld.EmptyPartySlot));
         if (parts.Length > 1)
-            foreach (string join in parts[1].Split('+'))
+            foreach (string join in parts[1].Split('+', StringSplitOptions.RemoveEmptyEntries))
             {
                 if (join.StartsWith('-')) { world.LeaveParty(int.Parse(join[1..], CultureInfo.InvariantCulture)); continue; }
                 int id = int.Parse(join.TrimEnd('m'), CultureInfo.InvariantCulture); world.JoinParty(id); world.Roster.Get(id).Available = true;
                 if (join.EndsWith('m')) world.Roster.Get(id).Mounted = true;
             }
+        // F.B:joins:items: the campaign the battle starts from may carry battle items (category 0, one of each listed),
+        // as a later save would; the battle itself is played through the command ring.
+        if (parts.Length > 2) foreach (string item in parts[2].Split('+', StringSplitOptions.RemoveEmptyEntries)) if (!world.Inventory.Add(0, int.Parse(item, CultureInfo.InvariantCulture), 1)) throw new Exception($"The inventory has no room for item {item}.");
         var arena = BattleArenaSource.Load(disc, BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation));
         var encounter = BattleEncounter.FromDisc(world, disc, field, formation); var state = encounter.State;
         Console.WriteLine($"DISC_BATTLE battle={field}.{formation} new_game_party={newGame} arena_models={arena.Models.Count} arena_objects={arena.Objects.Count}");
@@ -93,6 +101,7 @@ internal static class DiscBattleContracts
             Console.WriteLine($"  slot={slot} {(slot < 3 ? "character=" + actor.Character.Id + (live ? " (live roster record)" : " (copy)") : "enemy_type=" + actor.EnemyType)} mounted={actor.Mounted} hp={actor.Hp}/{actor.MaxHp} attack={actor.Character.Attack} defence={actor.Character.Defence} agility={actor.Character.Agility} row={actor.Row} home=({actor.Home.X:0.###},{actor.Home.Z:0.###})" + (slot >= 3 ? $" exp={actor.ExpReward} gold={actor.GoldReward}" : ""));
             if (slot < 3 && !live && !actor.Guest) throw new Exception("A party slot does not hold the live roster record.");
         }
+        int itemsUsed = 0, itemTurns = 2, listTicks = 0;
         int ticks = 0, attacks = 0, receipts = 0, eventFrames = 0, calls = 0; string stop = ""; bool calling = false;
         // --disc-battle-drawn: every action plays its drawing on the battle effect interpreter instead of being
         // acknowledged at once; the run stops at the first opcode or state the interpreter does not have.
@@ -118,7 +127,20 @@ internal static class DiscBattleContracts
                 if (encounter.AdvanceClosing()) { stop = "finished " + state.Phase + (state.Script is { } closed ? $" closing={closed.Closing} end_requested={closed.EndRequested}" : ""); break; }
                 continue;
             }
-            if (menu)
+            if (items && encounter.PlayerCanAct && state.Controls.ItemsEnabled && !state.FormationCommitted && itemsUsed < itemTurns)
+            {
+                // --disc-battle-items: the player turns the command ring to Items (left until a page whose down is Items, then
+                // down), confirms it, the
+                // first item and its default target (each press on one tick, released on the next).
+                var before = state.Selection.Stage;
+                listTicks = state.Selection.Stage == BattleSelectionStage.List ? listTicks + 1 : 0;
+                // An empty list takes no confirm: the player cancels (cross) and fights on.
+                if (listTicks > 8) { itemTurns = itemsUsed; encounter.SetButtons(0x40); goto ticked; }
+                int press = state.Selection.Stage != BattleSelectionStage.Idle || state.Controls.ItemCommand ? 0x20 : state.Controls.Menu is 1 or 3 or 4 ? 0x4000 : 0x8000;
+                encounter.SetButtons(ticks % 2 == 0 ? press : 0);
+                if (before != BattleSelectionStage.Committed && state.Selection.Stage == BattleSelectionStage.Committed) itemsUsed++;
+            }
+            else if (menu)
             {
                 // --disc-battle-menu: the player confirms the command ring (circle, 0x20) as the Godot view does: pressed on
                 // one tick, released on the next, while the party may act.
@@ -127,9 +149,14 @@ internal static class DiscBattleContracts
             }
             else if (encounter.PlayerCanAct)
             {
-                int target = state.Cycle.Enemies.First(slot => state[slot].Hp > 0);
-                if (encounter.Attack(1, target)) attacks++; else if (!encounter.EndAttack()) { stop = "the player has no accepted input"; break; }
+                // A player attacks an enemy the targeting policy offers (the cursor skips the others: rows out of reach,
+                // hidden or untargetable ones), closes a committed turn when the attack is refused, or defends when no
+                // enemy can be targeted (the ring's Defend).
+                int target = state.Cycle.Enemies.Where(slot => state[slot].Hp > 0).DefaultIfEmpty(-1).FirstOrDefault(encounter.IsPlayerTarget, -1);
+                if (target >= 0 && encounter.Attack(1, target)) attacks++;
+                else if (!encounter.EndAttack() && !encounter.Defend()) { stop = "the player has no accepted input"; break; }
             }
+            ticked:
             var result = encounter.AdvanceTick();
             if (!result.Succeeded) { stop = result.Error ?? ""; break; }
             var playback = state.Queue.Playback;
@@ -143,7 +170,7 @@ internal static class DiscBattleContracts
         }
         if (drawing != null && stop == "" && state.Queue.Playback.AwaitingPlayback)
             stop = $"tick budget: waiting on {state.Queue.Playback.Current.Kind} of slot {state.Queue.Actor?.Slot}; " + drawing.Describe();
-        Console.WriteLine($"DISC_BATTLE_RUN battle={field}.{formation}{(drawn ? $" drawn drawings={drawing!.Drawings} frames={drawing.Frames} spawns={drawing.Vm.Spawns} controllers={drawing.Vm.ControllersStarted} most_tasks={drawing.Vm.MostTasks}" : "")} ticks={ticks} player_attacks={attacks} receipts={receipts} stop=\"{stop}\"");
+        Console.WriteLine($"DISC_BATTLE_RUN battle={field}.{formation}{(drawn ? $" drawn drawings={drawing!.Drawings} frames={drawing.Frames} spawns={drawing.Vm.Spawns} controllers={drawing.Vm.ControllersStarted} most_tasks={drawing.Vm.MostTasks}" : "")} ticks={ticks}{(items ? $" item_commits={itemsUsed}" : "")} player_attacks={attacks} receipts={receipts} stop=\"{stop}\"");
         if (host != null) Console.WriteLine($"DISC_BATTLE_EVENT battle={field}.{formation} event={new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).Event} calls={calls} event_frames={eventFrames} executed={encounter.Event!.Executed} halted={(state.Script!.Halted ? 1 : 0)} camera_mode={state.Script.CameraMode} routines={string.Join(',', host.Calls.Select(p => $"{p.Key}:{p.Value}"))}");
         world.EndBattle();
     }
