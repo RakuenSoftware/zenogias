@@ -13,8 +13,8 @@ namespace Xeno;
 /// encounter built from the disc decoders and the live campaign (<see cref="BattleEncounter.FromDisc"/>), each combatant drawn
 /// by the one sprite-bank decoder (party: directory 45, <see cref="BattleSprites"/>; enemies: the set's roster,
 /// <see cref="EnemySpriteRoster"/>), and the typed combat rules ticked at the battle's 60 Hz with the player's buttons.
-/// What the disc path does not have yet stops with its name: enemy decisions (the enemy AI interpreter, through
-/// <see cref="IEnemyDecider"/>), action drawings (the battle effect interpreter), Gear bodies (a rig scene from GearRigData).
+/// Enemies decide through the enemy AI interpreter (<see cref="EnemyAiInterpreter"/>). What the disc path does not have yet
+/// stops with its name: action drawings (the battle effect interpreter), Gear bodies (a rig scene from GearRigData).
 /// </summary>
 public partial class DiscBattleView : Node3D
 {

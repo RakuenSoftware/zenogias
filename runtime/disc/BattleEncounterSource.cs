@@ -15,7 +15,7 @@ public readonly record struct BattleFighter(int Character, int Gear, bool Mounte
 /// source shape: the formation row, enemy records and arena layout (<see cref="BattleSource"/>), every fighter's attack
 /// banks (<see cref="BattleBank"/>, <see cref="BattleAttackRecord"/>), the overlay's control, chain and Deathblow tables
 /// (<see cref="BattleOverlayTables"/>), the consumables, the Result tables and the cursor colours of the executable.
-/// Enemy decisions are not part of it: the enemy AI interpreter owns them (<c>IEnemyDecider</c>).
+/// Enemy decisions are not part of it: the enemy AI interpreter runs the set's programs (<c>EnemyAiInterpreter</c>).
 /// The party is the live party: <paramref name="fighters"/> come from the campaign, and each fighter gets both of its
 /// banks, as the loader copies them (801e54e0..801e55f8).
 /// </summary>

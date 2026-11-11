@@ -12,7 +12,7 @@ namespace Xeno.Tests.Domain;
 /// New Game from the kernel block, optionally with the field party instructions a launching field runs (JOIN: fe 18
 /// joins as character ids, -id leaves like fe 19, an 'm' suffix mounts the member like fe 41, e.g. 70.15:-2+0m+3m), the encounter is
 /// <see cref="BattleEncounter.FromDisc"/>, and it runs with player inputs (the basic attack on the first enemy, renderer
-/// receipts acknowledged as the drawing would) until the first enemy decision, which the pending enemy AI interpreter refuses.
+/// receipts acknowledged as the drawing would; enemies decide through the enemy AI interpreter) until the battle ends or stops.
 /// </summary>
 internal static class DiscBattleContracts
 {
