@@ -115,6 +115,17 @@ public sealed partial class XenoFieldHost : IFieldHost
         var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
         return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? Walkmesh.Layers[layer].Normal(hit.Triangle) : default;
     }
+    public int ActorGround(int actor)
+    {
+        if (!Scene.Actors.TryGetValue(Id(actor), out var node) || Scene.WalkmeshLayers.Length == 0) return 0;
+        int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
+        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length) return 0;
+        var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
+        return hit.Ok ? (int)Math.Round(-hit.Position.Y * 64) : 0;
+    }
+    /// <summary>800b2344 / 800b2346 (<see cref="XenoFieldState.Launch"/>).</summary>
+    public int LaunchEnabled => Field.Launch.Enabled;
+    public int LaunchAnimation => Field.Launch.Animation;
     /// <summary>800b218c / 800b2178 (<see cref="XenoFieldState.SurfacePushScale"/>, <see cref="XenoFieldState.SurfacePushHeading"/>).</summary>
     public int SurfacePushScale { get => Field.SurfacePushScale; set => Field.SurfacePushScale = value; }
     public int SurfacePushHeading { get => Field.SurfacePushHeading; set => Field.SurfacePushHeading = value; }

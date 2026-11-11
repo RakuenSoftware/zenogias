@@ -160,14 +160,29 @@ public sealed partial class FieldInterpreter
             actor.Direction106 |= 0x8000;                                              // model +0xc / +0x14 = 0
         }
         entity.Flags4 &= ~0x1000u;
-        if ((entity.Flags0 & 0x800) != 0) throw Error($"actor {index} walks with +0 bit 0x800 (80082fb8: the 800b2344 / 800b2346 animation pair), not on the disc path");
-        if ((actor.Direction & 0x8000) != 0) animation = (short)actor.IdleAnimation;
-        if ((Material(index) & 0x200000) != 0)                            // 8008305c: 80080968 again, after the move
+        if ((entity.Flags0 & 0x800) != 0)
         {
-            // 80083074..800830a8: animation 6 either way (80083094 sits in the branch's delay slot); a standing actor
-            // already playing it also gets +4 bit 0x1000.
-            if ((actor.Direction & 0x8000) != 0 && (short)actor.Animation == 6) entity.Flags4 |= 0x1000;
-            animation = 6;
+            // 80082fc0..8008303c: a jumping actor. Without the launch (800b2344 = 0) the model's speed word is its rate
+            // +0x82 * 48 (* 96 running, animation 2) while it is off the ground (model y +6 != the surface height +0x84),
+            // else 0; the jump animation 800b2346 replaces the stand and material checks.
+            if ((short)Host.LaunchEnabled == 0)
+            {
+                var at = Host.ActorPosition(index);
+                bool airborne = (short)(at.Y >> 16) != (short)Host.ActorGround(index);
+                actor.ModelSpeed = airborne ? (short)actor.Model82 * ((short)animation == 2 ? 0x60 : 0x30) : 0;
+            }
+            animation = (short)Host.LaunchAnimation;
+        }
+        else
+        {
+            if ((actor.Direction & 0x8000) != 0) animation = (short)actor.IdleAnimation;
+            if ((Material(index) & 0x200000) != 0)                            // 8008305c: 80080968 again, after the move
+            {
+                // 80083074..800830a8: animation 6 either way (80083094 sits in the branch's delay slot); a standing actor
+                // already playing it also gets +4 bit 0x1000.
+                if ((actor.Direction & 0x8000) != 0 && (short)actor.Animation == 6) entity.Flags4 |= 0x1000;
+                animation = 6;
+            }
         }
         if ((short)actor.WalkAnimation != 0xff) animation = (short)actor.WalkAnimation;
         if ((short)actor.Animation != animation && (entity.Flags0 & 0x2000000) == 0)

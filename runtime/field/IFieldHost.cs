@@ -154,6 +154,13 @@ public interface IFieldHost
     /// <summary>Script entity +0x50..+0x58: the plane normal (8007b07c) of the triangle under the actor on its walk layer, as
     /// the frame's commit (800815f0) left it.</summary>
     (int X, int Y, int Z) SurfaceNormal(int actor);
+    /// <summary>Model (field entity +4) +0x84: the walk surface's height under the actor (y down, whole units) as the frame's
+    /// commit (80081bc4) and the placement (8009e71c) keep it.</summary>
+    int ActorGround(int actor);
+    /// <summary>800b2344 (fe ae; 0 on field entry): nonzero replaces the jump with the launch.</summary>
+    int LaunchEnabled { get; }
+    /// <summary>800b2346 (fe ae; 3 on field entry): the animation a jumping actor (+0 bit 0x800) plays.</summary>
+    int LaunchAnimation { get; }
     /// <summary>800b218c (fe 39; 0x1000 on field entry): the surface push's speed scale (4096 = 1).</summary>
     int SurfacePushScale { get; set; }
     /// <summary>800b2178 (7f; 0 on field entry): the angle added to every pushing material's heading.</summary>
@@ -350,6 +357,10 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.HashSet<int> Blocked = new();
     public readonly System.Collections.Generic.Dictionary<int, (int X, int Y, int Z)> Normals = new();
     public virtual (int X, int Y, int Z) SurfaceNormal(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Normals, actor);
+    public readonly System.Collections.Generic.Dictionary<int, int> Grounds = new();
+    public virtual int ActorGround(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Grounds, actor);
+    public int LaunchEnabled { get; set; }
+    public int LaunchAnimation { get; set; } = 3;
     public int SurfacePushScale { get; set; } = 0x1000;
     public int SurfacePushHeading { get; set; }
     public virtual bool WalkActor(int actor, Fixed3 step, int? elevation = null) { Calls.Add($"walk({actor},{step.X},{step.Y},{step.Z})"); return !Blocked.Contains(actor); }
