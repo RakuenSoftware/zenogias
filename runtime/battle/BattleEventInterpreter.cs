@@ -77,6 +77,9 @@ public sealed partial class BattleEventInterpreter
     /// <summary>The pass position (index into <see cref="Order"/>) of the next actor slice.</summary>
     public int Cursor { get; private set; }
     public long Executed { get; private set; }
+    /// <summary>The last handler is inside a routine that runs battle frames itself (battle event 39's 800baf48): the next
+    /// frame runs the same actor's instruction again instead of the next actor's slice.</summary>
+    public bool Holding { get; internal set; }
     /// <summary>The running actor and its routine cursor during a handler.</summary>
     public int Actor { get; private set; }
     public int Pc { get; private set; }
@@ -119,6 +122,7 @@ public sealed partial class BattleEventInterpreter
         if (!Calling) return false;
         Tick();
         if (Cursor < Program.ActorCount) Slice(Order[Cursor]);
+        if (Holding) return true;
         Cursor++;
         if (Cursor < Program.ActorCount) return true;
         Cursor = 0;
@@ -140,7 +144,7 @@ public sealed partial class BattleEventInterpreter
     public void Slice(int actor)
     {
         for (int budget = SliceInstructions; budget > 0; budget--)
-            if (Step(actor) == 0) break;
+            if (Step(actor) == 0 || Holding) break;
     }
 
     /// <summary>One instruction of <paramref name="actor"/> (801e8818..801e934c): slot selection, the handler, the
@@ -153,6 +157,7 @@ public sealed partial class BattleEventInterpreter
         int op = Byte(0);
         var info = BattleEventOpcodes.Find(op) ?? throw Error($"opcode {op:x2} is past the 0x4c-entry table (default 801e9314)");
         var handler = Handlers[op] ?? throw Error($"opcode not implemented (actor {actor}, retail thunk {info.Thunk:x8} -> {info.Function:x8})");
+        Holding = false;
         int length = handler(this);
         state.Pc[state.Current] = (ushort)(state.Pc[state.Current] + length);
         Executed++;

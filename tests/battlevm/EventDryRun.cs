@@ -35,7 +35,7 @@ internal static class EventDryRun
         public void MusicFade(int volume, int ticks) => Calls++;
         public void Sound(bool resident, int sound, int volume, int pan) => Calls++;
         public void SoundVolume(bool resident, int sound, int volume) => Calls++;
-        public void Mount() => Calls++;
+        public bool Mount() { Calls++; return true; }
         public void SpriteAnimation(int participant, int animation) => Calls++;
         public void SpriteAnimationRestart(int participant) => Calls++;
         public void SpritePlaybackReset(int participant) => Calls++;

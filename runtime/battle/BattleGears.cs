@@ -42,33 +42,49 @@ public sealed partial class BattleGears : IGearHost
         Vm.ActionEnd = _ => { if (Acting >= 0) ActionEnded = true; };
         var state = encounter.State;
         _disc = disc;
-        byte[]? overlay = null; System.Collections.Generic.Dictionary<int, int>? enemyGears = null;
+        _enemySet = enemySet;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
             var participant = state[slot]; if (!participant.Filled || !participant.Mounted) continue;
-            GearRigData rig;
-            if (slot < 3) rig = GearRigSource.PartyGear(disc, overlay ??= XenoDisc.Unpack(disc.DirectoryFile(GearRigSource.BattleOverlayDirectory, GearRigSource.BattleOverlayFile)), participant.Character.Gear.Id);
-            else
-            {
-                enemyGears ??= GearRigSource.EnemyGearModels(disc.DirectoryFile(GearRigSource.EnemyDirectory, enemySet * 2 + 1));
-                if (!enemyGears.TryGetValue(participant.EnemyType, out int owner)) throw new GearProgramException($"Enemy type {participant.EnemyType} of set {enemySet} is mounted but its roster entry is not a Gear.");
-                rig = GearRigSource.EnemyGear(disc, enemySet, owner);
-            }
-            Rigs[slot] = rig;
-            var skeleton = GearSkeleton.FromRig(rig);
-            var controller = new GearController { Skeleton = skeleton, Name = $"slot {slot}", Slot = slot };
-            controller.Programs = animation => animation < 0x50 ? rig.Program(animation) : BundleProgram(controller, animation);
-            // 800a8bf0 from 800bb540 -> 800a979c (setup flags 0): the configuration record, the motion scale times the
-            // arena configuration's s16 +344 ([800658c8]+344, 800a90f8..800a9118).
-            controller.Configure(rig.Configuration, (short)ArenaWord(0x344));
-            controller.Initialize();   // 800aa898
-            controller.Set8(0x34, 1);
-            skeleton.Set8(0, 6, 1);   // 8009ec4c: the root's rotation order
-            // The root stays where 8009ec4c left it (zero, 8009eeb8..8009eecc): animation 0, started below (800a9464), places it
-            // at the combatant's home with 4a fdh (800ace70: x/z = 800c3eb0 +0e/+10 of the Gear's own slot).
-            Controllers[slot] = controller;
+            SetUp(slot);
         }
     }
+
+    private readonly int _enemySet;
+    private System.Collections.Generic.Dictionary<int, int>? _enemyGears;
+
+    /// <summary>800bb540 -> 800a979c(slot, ..., 0) -> 800a8bf0: the slot's Gear controller from its rig (a party slot: the
+    /// battle bank of 800c3508 by the entity's Gear byte +a0, which 800a9540 loads; an enemy: the set's Gear entry). The
+    /// battle start runs it for every mounted combatant, a boarding (800bb760) for the boarding slot.</summary>
+    public GearController SetUp(int slot)
+    {
+        var participant = _encounter.State[slot];
+        GearRigData rig;
+        if (slot < 3) rig = GearRigSource.PartyGear(_disc, Overlay, participant.Character.Gear.Id);
+        else
+        {
+            _enemyGears ??= GearRigSource.EnemyGearModels(_disc.DirectoryFile(GearRigSource.EnemyDirectory, _enemySet * 2 + 1));
+            if (!_enemyGears.TryGetValue(participant.EnemyType, out int owner)) throw new GearProgramException($"Enemy type {participant.EnemyType} of set {_enemySet} is mounted but its roster entry is not a Gear.");
+            rig = GearRigSource.EnemyGear(_disc, _enemySet, owner);
+        }
+        Rigs[slot] = rig;
+        var skeleton = GearSkeleton.FromRig(rig);
+        var controller = new GearController { Skeleton = skeleton, Name = $"slot {slot}", Slot = slot };
+        controller.Programs = animation => animation < 0x50 ? rig.Program(animation) : BundleProgram(controller, animation);
+        // 800a8bf0 from 800bb540 -> 800a979c (setup flags 0): the configuration record, the motion scale times the
+        // arena configuration's s16 +344 ([800658c8]+344, 800a90f8..800a9118).
+        controller.Configure(rig.Configuration, (short)ArenaWord(0x344));
+        controller.Initialize();   // 800aa898
+        controller.Set8(0x34, 1);
+        skeleton.Set8(0, 6, 1);   // 8009ec4c: the root's rotation order
+        // The root stays where 8009ec4c left it (zero, 8009eeb8..8009eecc): animation 0 (800a9464) places it at the
+        // combatant's home with 4a fdh (800ace70: x/z = 800c3eb0 +0e/+10 of the Gear's own slot).
+        Controllers[slot] = controller;
+        return controller;
+    }
+
+    /// <summary>A boarding's Gear (800bb540): set up (<see cref="SetUp"/>) and animation 0 started (800a8bf0's 800a9464).</summary>
+    public void Board(int slot) => Vm.Start(SetUp(slot), 0);
 
     /// <summary>800a9458..800a9468: once set up, each combatant's Gear starts animation 0 of its own programs (800aa934).</summary>
     public void StartPrograms()
@@ -100,6 +116,7 @@ public sealed partial class BattleGears : IGearHost
         var copied = Gear(source) ?? throw new GearProgramException($"800aa79c: the copied slot {source} has no Gear controller (800d3368).");
         own.Set8(0x34, 0); copied.Set8(0x34, 1);
         Controllers[actor] = copied; Controllers[source] = own;
+        (Rigs[actor], Rigs[source]) = (Rigs[source], Rigs[actor]);   // each controller keeps its rig
     }
 
     /// <summary>800aa320(slot, mask, animation) (battle event OP38): 800c3d40 = slot, 800c3e30 = mask, +35 = 0 and the slot's

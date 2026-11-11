@@ -41,7 +41,7 @@ internal static class EventRetailCases
         public void MusicFade(int volume, int ticks) => Add(0x801e7de4, volume, ticks);
         public void Sound(bool resident, int sound, int volume, int pan) => Add(0x80039f18, (resident ? 0x22 : 0x11) << 16 | sound, volume, pan);
         public void SoundVolume(bool resident, int sound, int volume) => Add(0x8003a2e4, (resident ? 0x22 : 0x11) << 16 | sound, volume);
-        public void Mount() { Add(0x80088490, 0); Add(0x800baf48, 0); Add(0x800883ac, 0); }
+        public bool Mount() { Add(0x80088490, 0); Add(0x800baf48, 0); Add(0x800883ac, 0); return true; }
         public void SpriteAnimation(int participant, int animation) => Add(0x801e9430, participant, animation);
         public void SpriteAnimationRestart(int participant) => Add(0x801e950c, participant);
         public void SpritePlaybackReset(int participant) => Add(0x801e9550, participant);
