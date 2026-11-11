@@ -1,10 +1,9 @@
 using System;
-using System.Text.Json;
 using Xeno.Battling;
 
 namespace Xeno;
 
-/// <summary>Installed rules of the world map's Yggdrasil task (init 8008e190, update 8008e76c): speed by type
+/// <summary>Rules of the world map's Yggdrasil task (read by <see cref="WorldMapProgram"/>) (init 8008e190, update 8008e76c): speed by type
 /// (8008e23c/8008e244), arrival reach (8008bef8), turn step (8008fe0c), the scripted departures by arrival mode and
 /// the kernel ratan2 octant they aim with.</summary>
 public sealed class WorldMapYggdrasilRules
@@ -13,23 +12,9 @@ public sealed class WorldMapYggdrasilRules
     public required int Arrive { get; init; }
     public required int Turn { get; init; }
     public required BattlingArctangent Arctangent { get; init; }
+    /// <summary>The kernel ratan2 octant (80057030, 1025 halfwords) the arctangent reads.</summary>
+    public required short[] Octant { get; init; }
     public required System.Collections.Generic.Dictionary<int, WorldMapDeparture> Departures { get; init; }
-
-    public static WorldMapYggdrasilRules Load(JsonElement source)
-    {
-        var speeds = source.GetProperty("speeds"); var values = new int?[speeds.GetArrayLength()]; int index = 0;
-        foreach (var speed in speeds.EnumerateArray()) values[index++] = speed.ValueKind == JsonValueKind.Null ? null : speed.GetInt32();
-        var octantSource = source.GetProperty("arctangent"); var octant = new short[octantSource.GetArrayLength()]; index = 0;
-        foreach (var entry in octantSource.EnumerateArray()) octant[index++] = entry.GetInt16();
-        var departures = new System.Collections.Generic.Dictionary<int, WorldMapDeparture>();
-        foreach (var mode in source.GetProperty("departures").EnumerateObject())
-        {
-            var record = mode.Value; var points = record.GetProperty("waypoints"); var waypoints = new (int X, int Z)[points.GetArrayLength()]; index = 0;
-            foreach (var point in points.EnumerateArray()) waypoints[index++] = (point[0].GetInt32(), point[1].GetInt32());
-            departures[int.Parse(mode.Name)] = new(waypoints, record.GetProperty("wait").GetInt32(), record.GetProperty("field").GetInt32(), record.GetProperty("entry").GetInt32());
-        }
-        return new() { Speeds = values, Arrive = source.GetProperty("arrive").GetInt32(), Turn = source.GetProperty("turn").GetInt32(), Arctangent = new BattlingArctangent(octant), Departures = departures };
-    }
 }
 
 /// <summary>One scripted departure: waypoints of 8009b1ac, the wait of state 0x2a and the field it names.</summary>

@@ -1,11 +1,10 @@
 using System;
-using System.Text.Json;
 using Xeno.Battling;
 
 namespace Xeno;
 
-/// <summary>Installed rules of the Yggdrasil and map Gear tasks under player control, every value read from the
-/// world-map program (FAT file 37) by the converter with the instruction words it checked.</summary>
+/// <summary>Rules of the Yggdrasil and map Gear tasks under player control, every value read from the world-map program
+/// (FAT file 37) by <see cref="WorldMapProgram"/> with the instruction words it checked.</summary>
 public sealed class WorldMapControlRules
 {
     /// <summary>Heading offsets of the pad's direction nibble (held &gt;&gt; 12) 1..12 against the camera heading (jump tables
@@ -34,21 +33,6 @@ public sealed class WorldMapControlRules
     /// <summary>Records behind the leader's trail cursor each party Gear stands on (tasks 5, 6: +0x58).</summary>
     public required int[] FollowerSpacing { get; init; }
     public required int Trail { get; init; }
-
-    public static WorldMapControlRules Load(JsonElement source, BattlingArctangent arctangent)
-    {
-        var directions = source.GetProperty("directions"); var values = new int?[directions.GetArrayLength()]; int index = 0;
-        if (values.Length != 12) throw new ArgumentException("The pad direction table has twelve entries.");
-        foreach (var direction in directions.EnumerateArray()) values[index++] = direction.ValueKind == JsonValueKind.Null ? null : direction.GetInt32();
-        int Get(string name) => source.GetProperty(name).GetInt32();
-        return new()
-        {
-            Directions = values, ShipTurn = Get("ship_turn"), DisembarkDistance = Get("disembark_distance"), DisembarkStep = Get("disembark_step"), DisembarkMover = Get("disembark_mover"),
-            Descent = Get("descent"), DrivingLift = Get("driving_lift"), ArrivalLift = Get("arrival_lift"), ShipTerrain = Get("ship_terrain"), GearSpeed = Get("gear_speed"),
-            GearWalkOut = Get("gear_walk_out"), Arrive = Get("arrive"), Arctangent = arctangent,
-            FollowerSpacing = source.TryGetProperty("follower_spacing", out var spacing) ? [spacing[0].GetInt32(), spacing[1].GetInt32()] : [], Trail = source.TryGetProperty("trail", out var trail) ? trail.GetInt32() : 0
-        };
-    }
 
     /// <summary>80090e14 / 80090c68 (first half): the pad heading from the held direction nibble and the camera heading.
     /// Returns whether any direction bit is held (the velocity is then (rsin, -rcos) of the heading).</summary>
