@@ -3,8 +3,8 @@ using System;
 namespace Xeno.Battle;
 
 /// <summary>The positioning switch of kernel bc (800202f4, n &gt;= 80h): case n &amp; 3f through table 800185a8 makes a
-/// point (s16 x, y, z); unless the case cleared it, a drawing with +3c bit 24 would take it through the matrix 8004fbb8
-/// (80049d3c); with n bit 6 the point becomes the destination +a0/+a2/+a4, otherwise the position (whole units).</summary>
+/// point (s16 x, y, z); unless the case cleared it, a camera-space drawing (+3c bit 24) takes it into view space through
+/// the frame's view matrix 8004fbb8 (80049d3c); with n bit 6 the point becomes the destination +a0/+a2/+a4, otherwise the position (whole units).</summary>
 public sealed partial class BattleEffectVm
 {
     private void Place(BattleEffectTask task, int at, int n)
@@ -61,8 +61,19 @@ public sealed partial class BattleEffectVm
             case 0x26: { var (x, z) = Host.Home(task.Slot); point = (x, 0, z); break; }
             default: throw new BattleEffectException($"Battle effect bc {n:x2} at 0x{at:x} (task {task.Name}): case {kind:x} of 800185a8 leaves the point unset.");
         }
-        if (transform) throw new BattleEffectException($"Battle effect bc {n:x2} at 0x{at:x} (task {task.Name}): a drawing with +3c bit 24 takes the point through the matrix 8004fbb8 (80049d3c), which is not modelled.");
         var (px, py, pz) = point;
+        if (transform)
+        {
+            // 80020a2c..80020a70: a camera-space drawing (+3c bit 24) takes the point into view space: the frame's view
+            // matrix 8004fbb8 (800bb9d4: LookAt of the drawn eye and target, the shake 800c354c in its translation),
+            // 80049d3c (MVMVA, IR saturated to s16) plus the translation, each a halfword.
+            var camera = Camera ?? throw new BattleEffectException($"Battle effect bc {n:x2} at 0x{at:x} (task {task.Name}) places a camera-space drawing but the interpreter has no battle camera.");
+            var view = camera.View(); var shake = camera.ShakeOffset;
+            short Row(short a, short b, short c) => (short)Math.Clamp(((long)a * (short)px + (long)b * (short)py + (long)c * (short)pz) >> 12, -0x8000, 0x7fff);
+            px = (short)(Row(view.M11, view.M12, view.M13) + view.TX + shake.X);
+            py = (short)(Row(view.M21, view.M22, view.M23) + view.TY + shake.Y);
+            pz = (short)(Row(view.M31, view.M32, view.M33) + view.TZ + shake.Z);
+        }
         if ((n & 0x40) != 0) { SetDestination(task, px, py, pz); return; }
         task.Set32(0, (short)px << 16); task.Set32(4, (short)py << 16); task.Set32(8, (short)pz << 16);
     }

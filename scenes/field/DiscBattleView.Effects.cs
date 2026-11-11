@@ -117,11 +117,27 @@ public partial class DiscBattleView
             foreach (var (task, actor) in new List<KeyValuePair<BattleEffectTask, string>>(_effectActors))
             {
                 if (task.Released || !Playback.Vm.Tasks.Contains(task)) { RetireEffect(task); continue; }
-                Field.SetActorPosition(actor, new Vector3(task.S32(0) / 65536f / 64f, -task.S32(4) / 65536f / 64f, task.S32(8) / 65536f / 64f));
+                Field.SetActorPosition(actor, WorldPlace(task));
                 ApplyLook(actor, task);
             }
         for (int slot = 0; slot < Playback.Sprites.Length; slot++)
             if (Playback.Sprites[slot] is { } sprite && Field.CharacterDefinitions.ContainsKey(Encounter.State[slot].ActorId)) ApplyLook(Encounter.State[slot].ActorId, sprite);
+    }
+
+    /// <summary>A task's place in engine units; a camera-space drawing (+3c bit 24, drawn without the view transform) is
+    /// taken back through the frame's view (inverse of 8004fbb8: Rᵀ(p - T)).</summary>
+    private Vector3 WorldPlace(BattleEffectTask task)
+    {
+        float x = task.S32(0) / 65536f, y = task.S32(4) / 65536f, z = task.S32(8) / 65536f;
+        if ((task.U32(0x3c) & 0x01000000u) != 0)
+        {
+            var v = Camera.View(); var shake = Camera.ShakeOffset;
+            float px = x - v.TX - shake.X, py = y - v.TY - shake.Y, pz = z - v.TZ - shake.Z;
+            float R(short m) => m / 4096f;
+            float wx = R(v.M11) * px + R(v.M21) * py + R(v.M31) * pz, wy = R(v.M12) * px + R(v.M22) * py + R(v.M32) * pz, wz = R(v.M13) * px + R(v.M23) * py + R(v.M33) * pz;
+            x = wx; y = wy; z = wz;
+        }
+        return new Vector3(x / 64f, -y / 64f, z / 64f);
     }
 
     private void ApplyLook(string actor, BattleEffectTask task)

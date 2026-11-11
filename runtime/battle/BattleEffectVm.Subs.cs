@@ -147,6 +147,24 @@ public sealed partial class BattleEffectVm
             task.Set32(0, task.S32(0) + ((cos * distance) << 4)); task.Set32(8, task.S32(8) - ((sin * distance) << 4));
             return Exit.Advance;
         }, 0xc0);
+        // sub 15 800b4a00: the drawing is in camera space (+3c bit 24; bc places it in view coordinates).
+        RegisterSub(static (vm, task, at, o) => task.Set32(0x3c, task.U32(0x3c) | 0x01000000u), 0x15);
+        // sub 48 800b433c: +40 bit 0.
+        RegisterSub(static (vm, task, at, o) => task.Set32(0x40, task.U32(0x40) | 1u), 0x48);
+        // sub 53 800b4b14: not mirrored (+ac bits 2 and 3, +3c bits 3 and 4 clear).
+        RegisterSub(static (vm, task, at, o) => { task.SpeedWord &= ~0xcu; task.Set32(0x3c, task.U32(0x3c) & ~0x18u); vm.Host.Drew(task); }, 0x53);
+        // sub 09 800b4c80: the heading turns half a circle (+32 += 800h) and the velocity reverses.
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            task.Set16(0x32, task.U16(0x32) + 0x800);
+            for (int axis = 0; axis < 3; axis++) task.Set32(0xc + axis * 4, -task.S32(0xc + axis * 4));
+        }, 0x09);
+        // sub 2d 800b48c4 -> 800b6930: the position +00/+04/+08 = the three s16 at operand + s16 (whole units).
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            int record = o.At + o.S16(0); var d = o.Data;
+            for (int axis = 0; axis < 3; axis++) task.Set32(axis * 4, (short)(d[record + axis * 2] | d[record + axis * 2 + 1] << 8) << 16);
+        }, 0x2d);
         // sub 23 800b4860 -> 800b6518: the task faces its destination (+a0, +a4): heading 80021fe0 and view 800223b0.
         RegisterSub(static (vm, task, at, o) =>
         {
