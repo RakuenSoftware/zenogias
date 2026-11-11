@@ -18,6 +18,10 @@ public sealed partial class FieldInterpreter
     public void ActorFrame()
     {
         Trail.Recorded = -1;                                                              // 80081130: 800c3910 = -1
+        // 8008113c..800811c8: after the scripts every actor's +0x68 / +0x6a / +0x6c takes its whole position (the walks of
+        // 8009aee0 and the exit walk 80092b40 compare against it the next frame).
+        for (int index = 0; index < Entities.Length; index++)
+            if (Host.TryActorPosition(index, out var at)) Host.Actor(index).Previous = at.Integer;
         WalkPass();
         int controlled = Host.ControlledActor;
         if ((uint)controlled >= (uint)Entities.Length) throw Error($"the actor frame's controlled actor {controlled} (800b226c) is not one of the field's {Entities.Length} actors");

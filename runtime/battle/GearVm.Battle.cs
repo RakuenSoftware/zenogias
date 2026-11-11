@@ -40,7 +40,7 @@ public sealed partial class GearVm
             f.Wait();
         });
         // 06 800ab44c -> 800b0060: releases the bundle (+63 = 0, +0c = +18 = 0).
-        Set(0x06, (c, f) => { if (c.Bundle == null) return; Host.ReleaseBundle(c); c.Set8(0x63, 0); c.Bundle = null; });
+        Set(0x06, (c, f) => FreeBundle(c));
         // 07 800ab45c: 8002a498(0).
         Set(0x07, (_, _) => Host.StopEffectSounds());
         // 14 800ab778: operand low byte selects the Gear whose programs are used (800af438), the high byte the animation;
@@ -208,12 +208,12 @@ public sealed partial class GearVm
         Set(0x6f, (c, f) => c.Set16(0x3a, f.Argument != 0 ? Host.Targets : -1));
         // 70 800addcc: when +3a equals the target mask, jump to the instruction + s16 and yield (800adeb8); else on.
         Set(0x70, (c, f) => { int offset = f.S16(); if (c.S16(0x3a) == Host.Targets) { f.Cursor = f.Start + offset; f.Running = false; } });
-        // 71 800addf8: without an argument 800d39e4 = operand (the message 73 shows).
-        Set(0x71, (_, f) => { int id = f.U16(); if (f.Argument == 0) Host.MessageId = id; });
-        // 72 800ade1c: yields past itself once the message is done (800591b1), else waits on itself.
-        Set(0x72, (_, f) => { if (Host.MessageDone) f.Running = false; else f.Wait(); });
-        // 73 800ade38: yields after showing message 800d39e4 (800b8054).
-        Set(0x73, (_, f) => { f.Running = false; Host.ShowMessage(Host.MessageId); });
+        // 71 800addf8: without an argument 800d39e4 = operand (the ability resource 73 casts).
+        Set(0x71, (_, f) => { int id = f.U16(); if (f.Argument == 0) Host.AbilityResource = id; });
+        // 72 800ade1c: yields past itself once the requested resource is cast (800591b1), else waits on itself.
+        Set(0x72, (_, f) => { if (Host.AbilityCast) f.Running = false; else f.Wait(); });
+        // 73 800ade38: yields after requesting the cast of resource 800d39e4 (800b8054).
+        Set(0x73, (_, f) => { f.Running = false; Host.RequestAbility(Host.AbilityResource); });
         // 74 800ade50: 800bf998, then the run leaves without storing its cursor.
         Set(0x74, (_, f) => { Host.ProgramEnded(); f.Left = true; });
     }
@@ -286,5 +286,13 @@ public sealed partial class GearVm
         }
         var home = Host.Home(slot);
         c.Set16(0x88, home.X); c.Set16(0x8a, home.Y); c.Set16(0x8c, home.Z);
+    }
+
+    /// <summary>800b0060: a loaded bundle (+0c) is given back: its sound set unregistered when +63 (8003852c), +63 = 0, the
+    /// buffer freed (800320e8), +0c = +18 = 0. Called by 06, 800a9ff0 and 800b136c.</summary>
+    public void FreeBundle(GearController c)
+    {
+        if (c.Bundle == null) return;
+        Host.ReleaseBundle(c); c.Set8(0x63, 0); c.Bundle = null;
     }
 }

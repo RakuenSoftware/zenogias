@@ -59,7 +59,7 @@ class ActorSandbox(base.Sandbox):
             # Recorded and run: 8009e810 writes the actor's own words (+0x24 = y << 16, +0xec, +0x72); 8009e574 places the actor
             # through the stubbed surface lookup 8007b1c4 and material read 80080968 and resets its words.
             args = [cpu.reg_read(r) for r in (UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)] + list(struct.unpack('<3I', self.r(sp + 0x10, 12)))
-            self.calls.append(dict(name=STUBS[address], args=[a - (1 << 32) if a & 0x80000000 else a for a in args], ra=cpu.reg_read(UC_MIPS_REG_RA)))
+            self.calls.append(dict(name=STUBS[address], args=[a - (1 << 32) if a & 0x80000000 else a for a in args], ra=cpu.reg_read(UC_MIPS_REG_RA), actor=struct.unpack('<I', self.r(0x800afd1c, 4))[0]))
             return
         args = [cpu.reg_read(r) for r in (UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)] + list(struct.unpack('<3I', self.r(sp + 0x10, 12)))
         ra = cpu.reg_read(UC_MIPS_REG_RA)
@@ -103,6 +103,7 @@ class ActorSandbox(base.Sandbox):
         self.w(BANKS, struct.pack('<65I', 0x40, *(0x200 + member * 0x40 for member in range(0x40))))
         self.w(VARS, bytes.fromhex(case['vars']))
         self.w(0x800afb20, struct.pack('<I', 0x80141000)); self.w(0x80141000, struct.pack('<4I', *case.get('material_table', [0] * 4)))
+        if 'party_words' in case: pw = case['party_words']; self.w(0x800b2348, struct.pack('<H', pw[0])); self.w(0x800b21cc, bytes([pw[1]])); self.w(0x800b21ce, bytes([pw[2], pw[3]]))
         self.w(0x8005a1fc, struct.pack('<I', case.get('seed', 0))); self.w(0x800b234c, struct.pack('<hh', 0xff, case.get('stand', 0))); self.w(0x800b2355, bytes([0, 5])); self.w(0x800b21b4, struct.pack('<h', case.get('turn_rate', 0x80)))
         for actor, entity in enumerate(case['entities']):
             field = ACTORS + actor * 0x5c; script = ENTITIES + actor * 0x200
@@ -130,6 +131,7 @@ class ActorSandbox(base.Sandbox):
             self.w(script + 0xec, struct.pack('<h', words.get('elevation', 0)))
             self.w(script + 0x118, struct.pack('<I', PARTS + 0x80 * actor)); self.w(PARTS + 0x80 * actor, struct.pack('<32i', *words.get('parts', [0] * 32)))
             self.w(script + 0x70, struct.pack('<H', words.get('tilt', 0)))
+            self.w(script + 0x68, struct.pack('<4h', *words.get('previous', [0, 0, 0]), words.get('stuck', 0)))
             self.w(script + 0x114, struct.pack('<I', ZONES + 0x10 * actor)); self.w(ZONES + 0x10 * actor, struct.pack('<8h', *words.get('zone', [0] * 8)))
             self.w(script + 0xe6, struct.pack('<h', words['idle'])); self.w(script + 0xe8, struct.pack('<H', words['partner'])); self.w(script + 0xea, struct.pack('<h', words['walk']))
         self.prepare(case)
@@ -150,6 +152,7 @@ class ActorSandbox(base.Sandbox):
             motion['linked'] = self.r(script + 0x75, 1)[0]; motion['direction11c'], = struct.unpack('<H', self.r(script + 0x11c, 2))
             motion['object_c'], = struct.unpack('<i', self.r(model + 0xc, 4)); motion['object_14'], = struct.unpack('<i', self.r(model + 0x14, 4))
             motion['scales'] = list(struct.unpack('<3h', self.r(script + 0xf4, 6)))
+            motion['previous'] = list(struct.unpack('<3h', self.r(script + 0x68, 6))); motion['stuck'], = struct.unpack('<h', self.r(script + 0x6e, 2))
             motion['parts'] = list(struct.unpack('<32i', self.r(PARTS + 0x80 * actor, 0x80))); motion['tilt'], = struct.unpack('<H', self.r(script + 0x70, 2))
             motion['model2c'], = struct.unpack('<H', self.r(model + 0x2c, 2)); motion['model82'], = struct.unpack('<H', self.r(model + 0x82, 2))
             motion['zone'] = list(struct.unpack('<8h', self.r(struct.unpack('<I', self.r(script + 0x114, 4))[0], 16)))
@@ -166,6 +169,7 @@ class ActorSandbox(base.Sandbox):
         after['push'] = [struct.unpack('<h', self.r(0x800b218c, 2))[0], struct.unpack('<H', self.r(0x800b2178, 2))[0]]
         after['ground_byte'], after['stand'] = struct.unpack('<hh', self.r(0x800b234c, 4)); after['entry_modes'] = list(self.r(0x800b2355, 2))
         after['material_table'] = list(struct.unpack('<4I', self.r(0x80141000, 16)))
+        after['party_words'] = [struct.unpack('<H', self.r(0x800b2348, 2))[0], self.r(0x800b21cc, 1)[0], self.r(0x800b21ce, 1)[0], self.r(0x800b21cf, 1)[0]]
         after['seed'] = struct.unpack('<I', self.r(0x8005a1fc, 4))[0]; after['turn_rate'] = struct.unpack('<h', self.r(0x800b21b4, 2))[0]
         after['field'] = struct.unpack('<I', self.r(CURRENT_FIELD, 4))[0]; after['gears'] = struct.unpack('<I', self.r(GEAR_GRAPHICS, 4))[0]
         self.collect(case, after)
@@ -276,6 +280,11 @@ def instruction(rng, op):
     if op == 0xfa: return bytes([op, rng.choice([0, 1, 2, 3, 4, 5, 6, 9]), rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])]) + literal_or_variable([0, 1, 0x80, 0x400, 0x7ff])
     if op == 0x89: return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])]) + literal_or_variable([0, 1, 10, 100, 1000, 0x7fff]) + u16(rng.randrange(0x400))
     if op == 0xdb: return bytes([op]) + u16(0x8000 | rng.choice([0, 1, 5, 31])) + literal_or_variable([0, 1, 0xfff, 0x1000, 0x7fff, 0x8000 & 0x7fff])
+    if op in (0x1b5, 0x143, 0x144, 0x124): return bytes([0xfe, op & 0xff])
+    if op == 0x123:
+        flags = rng.randrange(256)
+        def coord(mask): return struct.pack('<h', rng.choice([0x7fff] if mask == 0x80 and rng.random() < 0.1 else [rng.randrange(-600, 600)])) if flags & mask else u16(base.variable(rng))
+        return bytes([0xfe, 0x23]) + b''.join(coord(mask) for mask in (0x80, 0x40, 0x20, 0x10, 0x08, 0x04)) + bytes([flags]) + b''.join(u16(0x8000 | rng.choice([0, 1, 5, 15, 0xff])) for _ in range(3))
     if op == 0x58: return bytes([op]) + literal_or_variable([0, 1, 0x400, 0x800, 0xfff, 0x7fff]) + bytes([rng.choice([0, 1, 2, 2, 3])])
     if op == 0x5c: return bytes([op]) + u16(0x8000 | rng.choice([0, 1, 2, 3, 5]))
     if op in (0x145, 0x14d, 0x14c): return bytes([0xfe, op & 0xff, rng.choice([0, 1, 2, 5, 0xff, rng.randrange(256)])])
@@ -284,7 +293,7 @@ def instruction(rng, op):
 
 WALK_TO = 0x100000  # pseudo opcode: 80099ac0 called directly with each slot mode
 WALK3D = (0x4c, 0x4d, 0x50, 0x51, 0x45, 0x54, 0x55)
-OPCODES = [0x80, 0x1b6, 0x1b8, 0x59, 0x101, 0x147, 0x121, 0xf8, 0xf9, 0xf6, *WALK3D, 0x103, 0x108, 0x104, 0x109, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x58, 0x5c, 0x5d, 0x5e, 0x145, 0x14d, 0x14c, 0x2e, 0x70, 0xd7, 0xd8, 0xd9, 0xfa, 0x89, 0xdb, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
+OPCODES = [0x80, 0x1b6, 0x1b8, 0x59, 0x101, 0x147, 0x121, 0xf8, 0xf9, 0xf6, *WALK3D, 0x103, 0x108, 0x104, 0x109, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x1b5, 0x143, 0x144, 0x124, 0x123, 0x58, 0x5c, 0x5d, 0x5e, 0x145, 0x14d, 0x14c, 0x2e, 0x70, 0xd7, 0xd8, 0xd9, 0xfa, 0x89, 0xdb, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
 
 
 def actor_words(rng):
@@ -325,6 +334,23 @@ def main():
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=entities, actors=[actor_words(rng) for _ in range(ACTOR_COUNT)])
             case['material_table'] = [rng.randrange(1 << 32) for _ in range(4)]
             case['seed'] = rng.randrange(1 << 32); case['turn_rate'] = rng.randrange(-0x8000, 0x8000); case['stand'] = rng.choice([0, 1])
+            if op in (0x1b5, 0x143, 0x144, 0x124, 0x123):
+                # The party walk words (800b2348, 800b21cc / ce / cf), the party actors distinct, positions near each other,
+                # usable speeds (+0x76) and model speeds; +0x68..+0x6e sometimes the position itself (standing still).
+                case['party_words'] = [rng.choice([0, 0, 1, 3]), rng.randrange(2), rng.randrange(2), rng.randrange(2)]
+                pool = rng.sample(range(4), 3); case['party'] = [pool[slot] if slot == 0 or rng.random() < 0.85 else 0xff for slot in range(3)]
+                case['layers'] = 5; case['surfaces'] = [(rng.randrange(0x400), rng.randrange(-1500, 1500)) for _ in range(4)]
+                vars = bytearray.fromhex(case['vars'])
+                for offset in range(0, 0x800, 2): struct.pack_into('<h', vars, offset, rng.choice([0, 1, 5, 30, rng.randrange(-600, 600)]))
+                case['vars'] = vars.hex()
+                for words in case['actors']:
+                    words['position'] = [rng.randrange(-600, 600) << 16 | rng.randrange(0x10000) for _ in range(3)]
+                    words['speed'] = rng.choice([0x100, 0x80, 0x200]); words['model_speed'] = rng.choice([0, 0, 0x40000, 0x400000])
+                    words['previous'] = [p >> 16 for p in words['position']] if rng.random() < 0.5 else [rng.randrange(-600, 600) for _ in range(3)]
+                    words['stuck'] = rng.choice([0, 1, 0x3f, 0x40, 0x41])
+                    words['object_flags'] = rng.choice([0x200, 0x220, 0x240, words['object_flags']])
+                    if rng.random() < 0.3:
+                        words['position'][0] = (case['actors'][0]['position'][0] & ~0xffff) | rng.randrange(0x10000); words['position'][2] = (case['actors'][0]['position'][2] & ~0xffff) | rng.randrange(0x10000)
             if op == 0x5e and rng.random() < 0.5: entities[0]['flags4'] |= 0x10000
             if op == 0x5c:
                 # The slots' Gear records (variables 0x2a + 6*slot: field | layer << 14, x, z), often this field; Gear bytes.

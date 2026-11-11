@@ -112,7 +112,7 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
             foreach (var assignment in gearAssignments.EnumerateObject())
             {
                 int id=int.Parse(assignment.Name,NumberStyles.None,CultureInfo.InvariantCulture);
-                Integer("assigned_gears/"+assignment.Name,world=>world.Roster.Get(id).Gear.Id,(world,value)=>world.Roster.Get(id).Gear.Id=checked((int)value));
+                Integer("assigned_gears/"+assignment.Name,world=>world.Roster.Get(id).Gear.Id,(world,value)=>world.AssignGear(world.Roster.Get(id),checked((int)value)));
             }
         if (program.GetProperty("world").TryGetProperty("mounted",out var mountedCharacters))
             foreach (var mounted in mountedCharacters.EnumerateObject())
@@ -153,7 +153,7 @@ public partial class XenoFieldBindings<TPresentation> : FlowStateSchema<XenoWorl
         }
         foreach (var member in source.GetProperty("available_party").EnumerateArray())
             if (member.GetInt32() == XenoWorld.FieldGuest) world.GuestRecruited = true; else world.Roster.Get(member.GetInt32()).Available = true;
-        foreach (var assignment in source.GetProperty("assigned_gears").EnumerateObject()) world.Roster.Get(int.Parse(assignment.Name, CultureInfo.InvariantCulture)).Gear.Id = assignment.Value.GetInt32();
+        foreach (var assignment in source.GetProperty("assigned_gears").EnumerateObject()) world.AssignGear(world.Roster.Get(int.Parse(assignment.Name, CultureInfo.InvariantCulture)), assignment.Value.GetInt32());
         foreach (var mounted in source.GetProperty("mounted").EnumerateObject()) world.Roster.Get(int.Parse(mounted.Name, CultureInfo.InvariantCulture)).Mounted = mounted.Value.GetBoolean();
         // The ordered party slots; identity 11 is the field guest's slot, not a roster record.
         var party = source.GetProperty("party"); Span<int> active = stackalloc int[3]; int index = 0, guest = -1;

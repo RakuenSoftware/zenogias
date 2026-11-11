@@ -55,12 +55,14 @@ public partial interface IGearHost
     void HitCue() => throw new GearProgramException("The Gear host does not model HitCue (800bf6cc).");
     /// <summary>u16 at the arena configuration (800658c8) + offset (5a 59: points +47c/+482 per 12-byte entry).</summary>
     int ArenaWord(int offset) => throw new GearProgramException("The Gear host does not model ArenaWord (800658c8).");
-    /// <summary>800d39e4: the battle message the next 73 shows (71 sets it).</summary>
-    int MessageId { get => throw new GearProgramException("The Gear host does not model MessageId (800d39e4)."); set => throw new GearProgramException("The Gear host does not model MessageId (800d39e4)."); }
-    /// <summary>73: 800b8054(id): 800591b4 = id, 800591b1 = 0 (the battle message starts).</summary>
-    void ShowMessage(int id) => throw new GearProgramException("The Gear host does not model ShowMessage (800b8054).");
-    /// <summary>800591b1 (byte): the message started by 73 is done (72 waits on it).</summary>
-    bool MessageDone => throw new GearProgramException("The Gear host does not model MessageDone (800591b1).");
+    /// <summary>800d39e4: the ability resource (directory 14 entry) the next 73 casts: 71 sets it, as does a mounted actor's
+    /// ability preparation record (800b9eac).</summary>
+    int AbilityResource { get => throw new GearProgramException("The Gear host does not model AbilityResource (800d39e4)."); set => throw new GearProgramException("The Gear host does not model AbilityResource (800d39e4)."); }
+    /// <summary>73: 800b8054(id): 800591b4 = id, 800591b1 = 0; the battle frame then loads the resource and casts it
+    /// (800bea8c -> 800b8068: 800b7c34, 800b7e94, 800591b1 = 1).</summary>
+    void RequestAbility(int id) => throw new GearProgramException("The Gear host does not model RequestAbility (800b8054).");
+    /// <summary>800591b1 (byte): the resource 73 requested is loaded and cast (72 waits on it).</summary>
+    bool AbilityCast => throw new GearProgramException("The Gear host does not model AbilityCast (800591b1).");
     /// <summary>74 800bf998: 800d2d4c and 800d36bc count up; at 800d2d4c == 2 800a9ff0(0bh) releases slot 0bh's Gear.</summary>
     void ProgramEnded() => throw new GearProgramException("The Gear host does not model ProgramEnded (800bf998).");
     /// <summary>Sub-timeline records the battle draws (800ae2a4, table 8007075c): type 1 (14h bytes, 800ae34c effect spawn),

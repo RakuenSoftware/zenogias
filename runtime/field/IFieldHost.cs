@@ -27,7 +27,9 @@ public interface IFieldHost
     /// <summary>
     /// 800b21cc: while set, actors that are mapped to a party slot (8005a444..8005a44c) are not run (800a215c).
     /// </summary>
-    bool PartyActorsSuspended { get; }
+    bool PartyActorsSuspended { get; set; }
+    /// <summary>800b2348 (u16): fe b5 counts it up; while set fe 23 / fe 24 place the party actors at once (8009aee0).</summary>
+    int PartyPlacing { get; set; }
 
     /// <summary>
     /// The field actor of party slot 0..2 (8005a444 + 4*slot), 0xff when the slot is empty. Actor operands 0xff, 0xfe
@@ -136,7 +138,7 @@ public interface IFieldHost
     /// <summary>8009fa54(entry) + 800a0c94: the actor stands at the field's entry point <paramref name="entry"/>.</summary>
     void PlaceAtEntry(int actor, int entry);
     /// <summary>800b21ce: actors that are not controlled do not mark themselves idle (a7).</summary>
-    bool IdleMarksSuppressed { get; }
+    bool IdleMarksSuppressed { get; set; }
     /// <summary>800b2176: the player's control is held.</summary>
     bool PlayerControlHeld { get; }
     /// <summary>a7's free path, the part the player's scene owns: 800adb68 = 1 (the player moved this frame) and the idle
@@ -320,6 +322,8 @@ public interface IFieldHost
     int Gold { get; set; }
     /// <summary>79 / 7a: each of the eleven character records gets its HP (+0x4c = +0x4e) or EP (+0x50 = +0x52) back.</summary>
     void RestoreCharacters(bool ether);
+    /// <summary>fe a4: each of the 20 Gear records gets its HP (+0x60 = +0x64, u32) and fuel (+0x38 = +0x3a, u16) back.</summary>
+    void RestoreGears();
     /// <summary>+0x1d30 (u16): the recruited bits (bits 0..10 the characters, 11 the field guest) ba / bb set and clear.</summary>
     int RecruitedBits { get; set; }
     /// <summary>+0x1d32 (u16): the party frame bits fe 3a / fe 3b set and clear (XenoWorld.PartyFrameMask).</summary>
@@ -331,6 +335,9 @@ public interface IFieldHost
     /// <summary>Character record +0x4c (u16): the character's HP (7b lowers it).</summary>
     int CharacterHp(int character);
     void SetCharacterHp(int character, int hp);
+    /// <summary>Character record +0x77 / +0x78 (bytes): the body weight and the weight added to it (fe 69 reads, fe 6b writes +0x78).</summary>
+    (int Base, int Extra) CharacterWeight(int character);
+    void SetCharacterWeightExtra(int character, int extra);
     int ItemSlots(int category);
     (int Item, int Count) ItemSlot(int category, int index);
     void SetItemSlot(int category, int index, int item, int count);
@@ -354,6 +361,7 @@ public class UnboundFieldHost : IFieldHost
     public FieldMovie Movie { get; } = new();
     public virtual bool FirstActorOnly => Movie.State == 1;
     public virtual bool PartyActorsSuspended { get; set; }
+    public int PartyPlacing { get; set; }
     public virtual int PartyActor(int slot) => _party[slot];
     public int Buttons { get; set; }
     public int AccumulatedButtons { get; set; }
@@ -402,6 +410,8 @@ public class UnboundFieldHost : IFieldHost
     // The campaign words as plain memory (the retail oracle compares them).
     public int Gold { get; set; }
     public readonly int[] Hp = new int[11], MaxHp = new int[11], Ep = new int[11], MaxEp = new int[11], Gears = new int[11];
+    public readonly long[] GearHp = new long[20], GearMaxHp = new long[20]; public readonly int[] GearFuel = new int[20], GearMaxFuel = new int[20];
+    public virtual void RestoreGears() { for (int id = 0; id < 20; id++) { GearHp[id] = GearMaxHp[id]; GearFuel[id] = GearMaxFuel[id]; } }
     public virtual void RestoreCharacters(bool ether) { for (int id = 0; id < 11; id++) if (ether) Ep[id] = MaxEp[id]; else Hp[id] = MaxHp[id]; }
     public int RecruitedBits { get; set; }
     public int PartyFrameBits { get; set; }
@@ -410,6 +420,9 @@ public class UnboundFieldHost : IFieldHost
     public readonly (int Item, int Count)[][] Items = System.Array.ConvertAll(BankSizes, size => new (int, int)[size]);
     public int ItemSlots(int category) => Items[category].Length;
     public int CharacterHp(int character) => Hp[character];
+    public readonly int[] WeightBase = new int[11], WeightExtra = new int[11];
+    public (int Base, int Extra) CharacterWeight(int character) => (WeightBase[character], WeightExtra[character]);
+    public virtual void SetCharacterWeightExtra(int character, int extra) => WeightExtra[character] = extra & 0xff;
     public virtual void SetCharacterHp(int character, int hp) => Hp[character] = hp & 0xffff;
     public (int Item, int Count) ItemSlot(int category, int index) => Items[category][index];
     public virtual void SetItemSlot(int category, int index, int item, int count) => Items[category][index] = (item, count);

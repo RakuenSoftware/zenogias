@@ -27,34 +27,8 @@ public partial class ValidateTransport:Node
         }
         throw new InvalidOperationException("No available button: "+prefix);
     }
-    /// <summary>Gear commands a player would choose from visible state: Bart keeps Wild Smile on the enemy Gear, each pilot
-    /// builds one attack level with a basic attack, spends it on the strongest learned Deathblow, and Charges when fuel runs short.</summary>
-    internal static int GearCommand(Xeno.Combat.BattleEncounter encounter)
-    {
-        var state=encounter.State;var selection=state.Selection;var actor=state[state.Cycle.Slot];var pilot=actor.Character;long fuel=pilot.Gear.Fuel;var table=encounter.GearAttacks;
-        if(selection.Stage is Xeno.Combat.BattleSelectionStage.Targeting or Xeno.Combat.BattleSelectionStage.List)return 0x20;
-        var controls=state.Controls;int opening=0;
-        for(int tier=Math.Min(state.GearTurnLevel,3);tier>=1 && opening==0 && table.Length==15;tier--)
-            for(int strength=3;strength>=1;strength--)
-            {
-                int record=3+(tier-1)*3+strength-1;
-                if((pilot.Abilities2&(0x8000>>record))!=0 && table[record].Installed && fuel>=table[tier-1].Fuel+table[record].Fuel){opening=tier;break;}
-            }
-        if(controls.AttackPage)
-        {
-            if(state.GearStep!=0)
-            {
-                for(int strength=3;strength>=1;strength--){int record=encounter.GearRecord(strength);if(record>=0 && fuel>=table[record].Fuel)return strength==3?0x20:strength==2?0x10:0x80;}
-                return 0x40;
-            }
-            if(opening!=0)return opening==3?0x20:opening==2?0x10:0x80;
-            return fuel>=table[2].Fuel?0x20:fuel>=table[1].Fuel?0x10:fuel>=table[0].Fuel?0x80:0x40;
-        }
-        Xeno.Combat.BattleParticipant? enemy=null;for(int slot=3;slot<Xeno.Combat.BattleState.SlotCount;slot++)if(state[slot].Filled && state[slot].Hp>0 && state[slot].Mounted){enemy=state[slot];break;}
-        if(pilot.Id==3 && enemy!=null && (enemy.Character.Gear.Status7c&0x10)==0 && encounter.TechniqueAvailable(0))return controls.TechniqueCommand?0x20:controls.AttackCommand?0x1000:0x2000;
-        if(fuel<table[0].Fuel+table[3].Fuel)return controls.GuardCommand?0x20:controls.AttackCommand?0x8000:0x2000;
-        return controls.AttackCommand?0x20:0x2000;
-    }
+    /// <summary>The Gear player (<see cref="GearPlayer.Command"/>), shared with the Godot-free battle checks.</summary>
+    internal static int GearCommand(Xeno.Combat.BattleEncounter encounter)=>GearPlayer.Command(encounter);
     /// <summary>A talk goal with an explicit reach (<actor>!..@r) that the player already stands within: it talks from there
     /// (across a counter) instead of walking to the person.</summary>
     private static bool CounterTalk(FieldScene field,string goal)

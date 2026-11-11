@@ -172,14 +172,32 @@ public sealed partial class XenoFieldHost
         _shownFrames.Remove(actor); _spritesDrew.Add(actor);
     }
 
+    /// <summary>A byte of the field overlay (loaded at 8006faf0).</summary>
+    private int OverlayByte(uint address)
+    {
+        long at = (long)address - 0x8006faf0;
+        return at >= 0 && at < Overlay.Length ? Overlay[at] : throw new InvalidOperationException($"Field overlay byte {address:x8} is outside the loaded overlay ({Overlay.Length} bytes).");
+    }
+
     /// <summary>800821f4 for a sprite object: animation 0xff plays 0; with +4 bit 0x1000000 the object keeps its program;
-    /// otherwise 800245d8 starts the animation. (A Gear actor, +4 bit 0x2000, goes to the mecha module: not a sprite task.)</summary>
+    /// otherwise 800245d8 starts the animation; a Gear actor (+4 bit 0x2000) starts it on its mecha slot (801e8330).</summary>
     private bool AnimateSprite(int actor)
     {
         if (!_spriteTasks.TryGetValue(actor, out var task)) return false;
         int animation = (short)Actor(actor).Animation; if (animation == 0xff) animation = 0;
         uint flags4 = Interpreter is { } vm && (uint)actor < (uint)vm.Entities.Length ? vm.Entities[actor].Flags4 : 0;
-        if ((flags4 & 0x2000) != 0) throw new InvalidOperationException($"Field actor {actor}: a Gear actor (+4 bit 0x2000) plays animation {animation} through the mecha module (801e8330), not its sprite task.");
+        if ((flags4 & 0x2000) != 0)
+        {
+            // 800822d8..8008235c: a Gear actor's animation goes to its mecha slot (+12c bits 13..15): below 10h through the
+            // overlay's byte table 800adfb8, else animation - 10h; 801e8330(slot, 0, it) starts it (+35 = 0, target 0) and
+            // 800b21e4[slot] keeps it.
+            var entity = Interpreter!.Entities[actor];
+            int slot = (int)(entity.Flags12C >> 13) & 7;
+            int rig = animation < 0x10 ? OverlayByte(0x800adfb8u + (uint)animation) : animation - 0x10;
+            if (_rigs.ContainsKey(slot)) StartRigAnimation(slot, rig);   // 801e836c: an empty slot starts nothing
+            Interpreter.Rigs.Animation[slot] = rig;
+            return true;
+        }
         if ((flags4 & 0x1000000) == 0) SpriteVm.StartAnimation(task, animation);
         return true;
     }

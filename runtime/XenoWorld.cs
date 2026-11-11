@@ -125,7 +125,11 @@ public sealed partial class CharacterState(int id)
     public int ApPerTurn, ApStock, LearningRate, LearningModifier;
     public int[] Proficiency { get; } = new int[7];
     public int[] StatusTimers { get; } = new int[13];
-    public GearState Gear { get; } = new();
+    /// <summary>The character's Gear: record +0xa0 names one of the campaign's 20 Gear records (<see cref="XenoWorld.Gears"/>,
+    /// the one owner; <see cref="XenoWorld.AssignGear"/> binds it). A character outside a campaign, or with none (0xff),
+    /// holds a record of its own.</summary>
+    public GearState Gear { get; private set; } = new();
+    internal void BindGear(GearState gear) => Gear = gear;
 
     internal void BeginEncounter() { InEncounter = Gear.InEncounter = true; }
     internal void EndEncounter()

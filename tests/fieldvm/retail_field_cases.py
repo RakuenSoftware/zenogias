@@ -40,7 +40,7 @@ OBJECTS = 0x801b0000   # drawn objects the actor records point at (+4)
 TRIGGERS, TRIGGER_QUADS = 0x801b8000, 4   # the field's trigger quads (800adbf4, 24 bytes each) for c9 / cb / 0a / cc
 TRIGGER_OPS = [0xc9, 0xcb, 0x0a, 0xcc]
 ITEM_BANKS = ((0x2026, 0x1f90, 150), (0x1d9c, 0x1d38, 100), (0x1ec8, 0x1e00, 200), (0x2120, 0x20bc, 100), (0x221a, 0x2184, 150))   # ids, counts, slots
-CAMPAIGN_OPS = [0x13a, 0x13b, 0x8e, 0x34, 0x8d, 0x7b, 0x8c, 0x8f, 0x90, 0x79, 0x7a, 0xba, 0xbb, 0x1a1, 0x1a2]   # gold, HP / EP, recruited bits, assigned Gear, the music-step wait
+CAMPAIGN_OPS = [0x1a4, 0x169, 0x16b, 0x13a, 0x13b, 0x8e, 0x34, 0x8d, 0x7b, 0x8c, 0x8f, 0x90, 0x79, 0x7a, 0xba, 0xbb, 0x1a1, 0x1a2]   # gold, HP / EP, recruited bits, assigned Gear, the music-step wait
 AMBIENT, TRACK_HEIGHT, CAMERA_ACTOR = 0x800b225c, 0x800b21cd, 0x800b233e   # fe 3f back colour, fe 25 follow height byte, fe aa camera actor
 WARP, WARP_SIZE, WARP_BUFFERS = 0x800b2078, 0x3c, 0x800adb24   # fe 26 / fe 27 distortion words (FieldScreenWarp), its buffers flag
 # Particle templates 800b02cc (eight banks of 0x78), the selection words 800b2374..800b2384, 800adb40, 800b0044 and the
@@ -214,15 +214,20 @@ class Sandbox:
         if 'lights' in case: self.w(LIGHTS, bytes.fromhex(case['lights'])); self.w(WORDS21A0, bytes.fromhex(case['words21a0']))
         if 'seed' in case: self.w(SEED, struct.pack('<I', case['seed']))
         if 'started' in case: self.w(0x800adb1c, struct.pack('<I', case['started']))
+        if 'distance' in case: self.w(0x800b22e2, bytes.fromhex(case['distance']))
+        if 'margins' in case: self.w(0x800c3a5c, struct.pack('<2i', *case['margins']))
         if 'resume' in case: self.w(CAMPAIGN + 0x231a, struct.pack('<5H', *case['resume'])); self.w(0x800b02c8, bytes([case['frozen']]))
         if 'start_frames' in case:   # fe 02: 800adc18, and 80095a7c returns the case's screen point (its GTE projection is the projection oracle's)
             self.w(0x800adc18, struct.pack('<I', case['start_frames'])); self.w(0x80095a7c, words(0x3c088017, 0x8d090008, 0xac890000, 0x8d09000c, 0x03e00008, 0xaca90000))
         if 'campaign' in case:
             c = case['campaign']
             self.w(CAMPAIGN + 0x1924, struct.pack('<i', c['gold'])); self.w(CAMPAIGN + 0x1d30, struct.pack('<2H', c['recruited'], c['frame'])); self.w(0x8004f308, struct.pack('<i', c['music_step']))
-            for id, (hp, max_hp, ep, max_ep, gear) in enumerate(c['records']):
+            for id, (hp, max_hp, ep, max_ep, gear, weight, extra) in enumerate(c['records']):
                 base = CAMPAIGN + 0x26c + id * 0xa4
-                self.w(base + 0x4c, struct.pack('<4H', hp, max_hp, ep, max_ep)); self.w(base + 0xa0, struct.pack('<b', gear))
+                self.w(base + 0x4c, struct.pack('<4H', hp, max_hp, ep, max_ep)); self.w(base + 0xa0, struct.pack('<b', gear)); self.w(base + 0x77, bytes([weight, extra]))
+            for gear, (hp, max_hp, fuel, max_fuel) in enumerate(c['gears']):
+                base = CAMPAIGN + 0x978 + gear * 0xa4
+                self.w(base + 0x38, struct.pack('<2H', fuel, max_fuel)); self.w(base + 0x60, struct.pack('<2I', hp, max_hp))
             for (ids, counts, size), bank in zip(ITEM_BANKS, c['items']):
                 self.w(CAMPAIGN + ids, bytes(item for item, _ in bank)); self.w(CAMPAIGN + counts, bytes(count for _, count in bank))
         if 'triggers' in case:
@@ -277,11 +282,15 @@ class Sandbox:
         if 'title' in case: result |= dict(title=[struct.unpack(kind, self.r(address, struct.calcsize(kind)))[0] for address, kind in TITLE_WORDS])
         if 'lights' in case: result |= dict(lights=self.r(LIGHTS, LIGHTS_SIZE).hex(), words21a0=self.r(WORDS21A0, 12).hex())
         if 'seed' in case: result |= dict(seed=struct.unpack('<I', self.r(SEED, 4))[0])
+        if 'distance' in case: result |= dict(distance=self.r(0x800b22e2, 0x58).hex())
+        if 'margins' in case: result |= dict(margins=list(struct.unpack('<2i', self.r(0x800c3a5c, 8))))
         if 'resume' in case: result |= dict(resume=list(struct.unpack('<5H', self.r(CAMPAIGN + 0x231a, 10))), frozen=self.r(0x800b02c8, 1)[0])
         if 'campaign' in case:
-            records = [list(struct.unpack('<4H', self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0x4c, 8))) + [struct.unpack('<b', self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0xa0, 1))[0]] for id in range(11)]
+            records = [list(struct.unpack('<4H', self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0x4c, 8))) + [struct.unpack('<b', self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0xa0, 1))[0]] + list(self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0x77, 2)) for id in range(11)]
             result |= dict(campaign=dict(gold=struct.unpack('<i', self.r(CAMPAIGN + 0x1924, 4))[0], recruited=struct.unpack('<H', self.r(CAMPAIGN + 0x1d30, 2))[0], frame=struct.unpack('<H', self.r(CAMPAIGN + 0x1d32, 2))[0],
                                          music_step=struct.unpack('<i', self.r(0x8004f308, 4))[0], records=records,
+                                         gears=[list(struct.unpack('<2H', self.r(CAMPAIGN + 0x978 + g * 0xa4 + 0x38, 4))) for g in range(20)],
+                                         gear_hp=[list(struct.unpack('<2I', self.r(CAMPAIGN + 0x978 + g * 0xa4 + 0x60, 8))) for g in range(20)],
                                          items=[[list(pair) for pair in zip(self.r(CAMPAIGN + ids, size), self.r(CAMPAIGN + counts, size))] for ids, counts, size in ITEM_BANKS]))
         if 'particles' in case:
             kind, a0, a1, done = struct.unpack('<4i', self.r(STUB + GROUP_STUB, 16))
@@ -434,12 +443,27 @@ def instruction(rng, op):
     if op == 0x183: return bytes([0xfe, 0x83]) + literal_or_variable(rng, [1, 3, 0x81, 0])
     if op == 0x1cf: return bytes([0xfe, 0xcf]) + literal_or_variable(rng, [2, 70, 0x200, 0x4046]) + literal_or_variable(rng, [0, 1, 3])
     if op in TRIGGER_OPS: return bytes([op, 0]) + u16(rng.randrange(0x10000))   # quad index set by the case
+    if 0x130 <= op <= 0x137:
+        mask = rng.choice([1 << rng.randrange(16), rng.randrange(0x10000), 0])
+        return bytes([0xfe, op & 0xff]) + u16(mask) + (bytes([rng.choice([0, 1, 2, 3, 0xfb])]) if op >= 0x134 else b'') + u16(rng.randrange(0x10000))
+    if op == 0x188:
+        flags = rng.choice([0xff, rng.randrange(256) | 0x80])
+        values = [struct.pack('<h', rng.randrange(3))] + [struct.pack('<h', rng.randrange(-0x1000, 0x1000)) for _ in range(7)]
+        return bytes([0xfe, 0x88]) + b''.join(v if flags & m else u16(variable(rng)) for v, m in zip(values, (0x80, 0x40, 0x20, 0x10, 8, 4, 2, 1))) + bytes([flags])
+    if op == 0x189:
+        flags = rng.choice([0xf0, rng.randrange(256) | 0x80])
+        values = [struct.pack('<h', rng.randrange(3))] + [struct.pack('<h', rng.randrange(-0x1000, 0x1000)) for _ in range(3)]
+        return bytes([0xfe, 0x89]) + b''.join(v if flags & m else u16(variable(rng)) for v, m in zip(values, (0x80, 0x40, 0x20, 0x10))) + bytes([flags, rng.choice([0, 1, 2, 3, 0xfb])])
+    if op == 0x174: return bytes([0xfe, 0x74]) + u16(variable(rng))
+    if op == 0x18e: return bytes([0xfe, 0x8e]) + literal_or_variable(rng, [0, 16, 32, 0x7fff]) + literal_or_variable(rng, [0, 16, 32])
+    if op in (0x169, 0x16b): return bytes([0xfe, op & 0xff]) + (u16(variable(rng)) if op == 0x169 else literal_or_variable(rng, [0, 40, 60, 120, 300])) + struct.pack('<H', 0x8000 | rng.choice([0, 1, 5, 10, 0xfc, 0xfd, 0xfe, 0xff]))
     if op == 0x56:
         flags = rng.choice([0xf0, 0x00, rng.randrange(256)])
         return bytes([op]) + b''.join(struct.pack('<H', rng.choice(values)) if flags & mask else u16(variable(rng)) for mask, values in ((0x80, [0x400, 0x4400]), (0x40, [0, 1, 9]), (0x20, [0xffff, 0, 0x400, 0xc00]), (0x10, [0, 1, 3]))) + bytes([flags])
     if op == 0x102: return bytes([0xfe, 0x02, rng.choice([0, 1, 2, 3, 0xfb, 0xff])]) + u16(rng.randrange(0x10000))
     if op in (0x13a, 0x13b): return bytes([0xfe, op & 0xff]) + literal_or_variable(rng, [0, 1, 5, 10, 11, 0xfc, 0xfd, 0xfe, 0xff])
     if op in (0x10a, 0x10b): return bytes([0xfe, op & 0xff]) + u16(variable(rng) << 4 | rng.randrange(16))
+    if op == 0x1a4: return bytes([0xfe, 0xa4])
     if op == 0x8e: return bytes([op]) + struct.pack('<I', rng.choice([0, 1, 50, 9999999, rng.randrange(1 << 32)])) + u16(rng.randrange(0x10000))
     if op in (0x34, 0x8d): return bytes([op]) + literal_or_variable(rng, [1, 5, 0x105, 0x1ff, 0x210, 0x301, 0x4ff, 0x500]) + (u16(variable(rng)) if op == 0x34 else b'')
     if op == 0x7b:
@@ -570,7 +594,7 @@ MENU_OPS = [0x155, 0x1da, 0x157, 0x158, 0x159, 0x15a, 0x156, 0x1cf, 0x187, 0x199
 # The title field's words: fe e0, fe 86, fe cd, fe 83.
 TITLE_OPS = [0x1e0, 0x186, 0x1cd, 0x183]
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb, 0xde, 0xdf, 0x6d, 0x6e, 0x10a, 0x10b, 0x102, 0x56] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS + TITLE_OPS + TRIGGER_OPS + CAMPAIGN_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb, 0xde, 0xdf, 0x6d, 0x6e, 0x10a, 0x10b, 0x102, 0x56, 0x130, 0x131, 0x132, 0x133, 0x134, 0x135, 0x136, 0x137, 0x18e, 0x188, 0x189, 0x174] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS + TITLE_OPS + TRIGGER_OPS + CAMPAIGN_OPS
 
 
 def main():
@@ -627,6 +651,8 @@ def main():
                 if not int(case['code'][2:6], 16) & 0x80:   # a variable sector: within reach of the overlay's turn table 800aea64 (farther reads leave the overlay; the runtime refuses)
                     offset = struct.unpack('<H', bytes.fromhex(case['code'][2:6]))[0]; vars_ = bytearray.fromhex(case['vars'])
                     vars_[offset:offset + 2] = struct.pack('<h', rng.randrange(-0x40, 0x40)); case['vars'] = vars_.hex()
+            if op in (0x188, 0x189): case['distance'] = bytes(rng.randrange(256) for _ in range(0x58)).hex()
+            if op == 0x18e: case['margins'] = [rng.randrange(-100, 100), rng.randrange(-100, 100)]
             if op == 0x56:   # a frozen record: 800a31e8 returns at once (its variable writes are not modelled, SaveRecordResume)
                 case['resume'] = [rng.randrange(0x10000) for _ in range(5)]; case['frozen'] = 1
             if op == 0x102:
@@ -647,8 +673,9 @@ def main():
             if op in CAMPAIGN_OPS:
                 case['characters'] = [rng.choice([0, 1, 2, 5, 10, 0xff]) for _ in range(3)]
                 case['campaign'] = dict(gold=rng.choice([0, 50, 9999999, 9999990, rng.randrange(10000000)]), recruited=rng.randrange(0x1000), frame=rng.randrange(0x10000), music_step=rng.choice([0, -1, 1, -1]),
-                                        records=[[rng.randrange(1000), rng.randrange(1000), rng.randrange(200), rng.randrange(200), rng.choice([-1, 0, 3, 19])] for _ in range(11)],
-                                        items=[item_bank(rng, size) for _, _, size in ITEM_BANKS])
+                                        records=[[rng.randrange(1000), rng.randrange(1000), rng.randrange(200), rng.randrange(200), rng.choice([-1, 0, 3, 19]), rng.randrange(256), rng.choice([0, 0, 5, 200])] for _ in range(11)],
+                                        items=[item_bank(rng, size) for _, _, size in ITEM_BANKS],
+                                        gears=[[rng.randrange(1 << 20), rng.randrange(1 << 20), rng.randrange(0x10000), rng.randrange(0x10000)] for _ in range(20)])
             if op in TRIGGER_OPS:   # quads around the controlled actor (either winding, some degenerate), heights around its y
                 c = case['controlled']; centre = [rng.randrange(-0x400, 0x400) for _ in range(3)]
                 case['positions'] = [[(v + rng.randrange(-12, 13)) << 16 | rng.randrange(0x10000) for v in centre] for _ in range(ACTOR_COUNT)]

@@ -112,7 +112,8 @@ public sealed class FieldActor
     /// clears on arrival (80092a80).</summary>
     public int ObjectSpeed { get => ModelSpeed; set => ModelSpeed = value; }
     /// <summary>Script entity +0x68..+0x6c: the position the exit walk compares against (80092b40), and +0x6e the frames it
-    /// found the actor not moving (0x41 end the walk). On the disc path the walk keeps the position it saw the frame before.</summary>
+    /// found the actor not moving (0x41 end the walk). The actor frame (8008113c) copies the whole position here after the
+    /// scripts.</summary>
     public Fixed3 Previous;
     public short StuckFrames;
     /// <summary>Script entity +0x74: the actor the controlled actor stands on (0xff none, entity creation 80080b34): the

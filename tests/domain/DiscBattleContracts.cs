@@ -28,7 +28,7 @@ internal static class DiscBattleContracts
         public readonly System.Collections.Generic.SortedDictionary<string, int> Calls = new(StringComparer.Ordinal);
         private readonly System.Collections.Generic.List<(int Due, Action Done)> _pending = new();
         private int _frame, _dialogueOpen = -1;
-        private void Note(string name) => Calls[name] = Calls.GetValueOrDefault(name) + 1;
+        private void Note(string name) { Calls[name] = Calls.GetValueOrDefault(name) + 1; if (Environment.GetEnvironmentVariable("XENO_EVENT_NOTES") == "1") Console.WriteLine($"EVENT_NOTE {_frame} {name}"); }
         private void Later(Action done) => _pending.Add((_frame + 3, done));
         public void Frame() { _frame++; foreach (var (_, done) in _pending.Where(p => p.Due <= _frame).ToList()) done(); _pending.RemoveAll(p => p.Due <= _frame); }
         public bool Dialogue(int actor, int message, int portrait, int flags)
@@ -75,12 +75,33 @@ internal static class DiscBattleContracts
         public void BattleRoutine9c0e0() => Note("BattleRoutine9c0e0");
     }
 
-    public static void Run(string spec, string image, bool drawn = false, bool menu = false, bool items = false)
+    /// <summary>--battle-world: the save the campaign starts from (null: New Game).</summary>
+    internal static string? World;
+
+    public static void Run(string spec, string image, bool drawn = false, bool menu = false, bool items = false, bool fight = false)
     {
         var parts = spec.Split(':'); int field = int.Parse(parts[0].Split('.')[0], CultureInfo.InvariantCulture), formation = int.Parse(parts[0].Split('.')[1], CultureInfo.InvariantCulture);
         using var disc = XenoDisc.OpenImage(image);
+        var world = Campaign(disc, parts, out string newGame);
+        var arena = BattleArenaSource.Load(disc, BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation));
+        var encounter = BattleEncounter.FromDisc(world, disc, field, formation);
+        Run(disc, world, encounter, arena, field, formation, newGame, parts, drawn, menu, items, fight);
+    }
+
+    /// <summary>New Game from the kernel block with the spec's field party instructions (joins, leaves, mounts) and items.</summary>
+    internal static XenoWorld Campaign(XenoDisc disc, string[] parts, out string newGame)
+    {
         var world = XenoNewGame.Create(disc);
-        string newGame = string.Join('+', Enumerable.Range(0, 3).Select(slot => world.PartyIdentity(slot)).Where(id => id != XenoWorld.EmptyPartySlot));
+        // --battle-world=SAVE: the campaign a save holds (a route save earned by play) instead of New Game. A record saved
+        // before Gear +f/+74 were typed gets them back from the kernel block (GearEquipmentCatalog.InitializeMenuFields).
+        if (World is { } save)
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(save));
+            world = XenoWorld.ReadSave(document.RootElement);
+            var equipment = DiscMenuCatalogs.For(disc).GearEquipment;
+            for (int id = 0; id < 11; id++) if (world.Roster.TryGet(id, out var member) && (uint)member.Gear.Id < GearEquipmentCatalog.Gears) equipment.InitializeMenuFields(member.Gear);
+        }
+        newGame = string.Join('+', Enumerable.Range(0, 3).Select(slot => world.PartyIdentity(slot)).Where(id => id != XenoWorld.EmptyPartySlot));
         if (parts.Length > 1)
             foreach (string join in parts[1].Split('+', StringSplitOptions.RemoveEmptyEntries))
             {
@@ -91,8 +112,12 @@ internal static class DiscBattleContracts
         // F.B:joins:items: the campaign the battle starts from may carry battle items (category 0, one of each listed),
         // as a later save would; the battle itself is played through the command ring.
         if (parts.Length > 2) foreach (string item in parts[2].Split('+', StringSplitOptions.RemoveEmptyEntries)) if (!world.Inventory.Add(0, int.Parse(item, CultureInfo.InvariantCulture), 1)) throw new Exception($"The inventory has no room for item {item}.");
-        var arena = BattleArenaSource.Load(disc, BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation));
-        var encounter = BattleEncounter.FromDisc(world, disc, field, formation); var state = encounter.State;
+        return world;
+    }
+
+    private static void Run(XenoDisc disc, XenoWorld world, BattleEncounter encounter, BattleArenaData arena, int field, int formation, string newGame, string[] parts, bool drawn, bool menu, bool items, bool fight)
+    {
+        var state = encounter.State;
         Console.WriteLine($"DISC_BATTLE battle={field}.{formation} new_game_party={newGame} arena_models={arena.Models.Count} arena_objects={arena.Objects.Count}");
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
@@ -142,6 +167,16 @@ internal static class DiscBattleContracts
                 int press = state.Selection.Stage != BattleSelectionStage.Idle || state.Controls.ItemCommand ? 0x20 : state.Controls.Menu is 1 or 3 or 4 ? 0x4000 : 0x8000;
                 encounter.SetButtons(ticks % 2 == 0 ? press : 0);
                 if (before != BattleSelectionStage.Committed && state.Selection.Stage == BattleSelectionStage.Committed) itemsUsed++;
+            }
+            else if (fight)
+            {
+                // --disc-battle-fight: controller buttons, pressed on one tick and released on the next. A mounted fighter plays
+                // the Gear page as a player would (GearPlayer: Booster while the tank is at least half full, Bart's Wild Smile,
+                // attack levels, learned Deathblows, Charge); on foot the player
+                // confirms the ring's command.
+                int buttons = ticks % 2 == 0 && encounter.PlayerCanAct ? state[state.Cycle.Slot].Mounted ? Xeno.Tests.GearPlayer.Command(encounter, booster: true) : 0x20 : 0;
+                if (buttons != 0) attacks++;
+                encounter.SetButtons(buttons);
             }
             else if (menu)
             {
