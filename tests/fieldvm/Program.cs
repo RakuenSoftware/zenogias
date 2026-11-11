@@ -25,6 +25,8 @@ internal static class Program
                 using (var disc = Xeno.Disc.XenoDisc.OpenImage(disc1)) RetailCases.Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable());
                 return RetailCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/fieldvm-work/retail_cases.json"), disc1);
             case "camera-frame": return CameraRegisters.RunFrames(Option("--cases", "/home/virant/dev/wol/xeno-agents/fieldcamera-work/camera_frame.json"));
+            case "projection": return ProjectionCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/dialogue2-work/projection.json"), disc1);
+            case "windows": return WindowCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/dialogue2-work/windows.json"));
             case "text": return TextCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/dialogue2-work/text.json"));
             case "actors": return ActorCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/worldmapdisc-work/fvm/actors.json"), disc1);
             case "run": return DryRun.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "4")), int.Parse(Option("--frames", "300")));

@@ -239,16 +239,17 @@ public sealed class XenoFieldHost : IFieldHost
         }
         _portraitSlots[slot] = (portrait, Load(file), Load(second));
     }
-    /// <summary>8007f814 / 80086200 through the one field projection: the view matrix from the drawn camera points, the
-    /// actor matrix from its position (the model rotation of field entity +0xc is not applied; sprites stand upright),
-    /// H from a0's projection distance.</summary>
+    /// <summary>8007f814 / 80086200 through the one field projection: the camera's view matrix 800afa64 from the drawn
+    /// eye and target (<see cref="FieldCamera.ViewMatrix"/>), the actor's model matrix (rotation, scale 0x1000, integer
+    /// position), H from a0's projection distance.</summary>
     public (int X, int Y) ActorScreenPoint(int actor, int lift)
     {
-        Fixed3 eye = CameraDrawn(CameraFocus.Eye).Integer, target = CameraDrawn(CameraFocus.Target).Integer, position = ActorPosition(actor).Integer;
-        var view = FieldProjection.LookAt((eye.X, eye.Y, eye.Z), (target.X, target.Y, target.Z));
-        var model = GteMatrix.Identity with { TX = position.X, TY = position.Y, TZ = position.Z };
-        return FieldProjection.ActorPoint(view, model, lift, Math.Max(1, Camera.Projection));
+        if (Gte == null) throw new InvalidOperationException("The field projection needs the executable's geometry tables (PsxGte).");
+        var view = Camera.ViewMatrix(Gte, CameraDrawn(CameraFocus.Eye), CameraDrawn(CameraFocus.Target));
+        return FieldProjection.ActorPoint(view, FieldProjection.ActorMatrix(Gte, Actor(actor), ActorPosition(actor)), lift, Math.Max(1, Camera.Projection));
     }
+    /// <summary>The kernel geometry library over the boot executable's tables.</summary>
+    public PsxGte? Gte { get; set; }
 
     /// <summary>
     /// 8007f8dc, the record's part (window record 800c26b0 + 0x498*i): the text renderer starts (80032f54: origin x + 8,
