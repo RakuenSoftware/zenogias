@@ -63,8 +63,7 @@ public sealed partial class FieldInterpreter
         bool arrived = distance <= 16;                                                       // 80092a60: 2 * 80099a8c(8)
         if (!arrived)
         {
-            if (walker.Previous == here) walker.StuckFrames++; else walker.StuckFrames = 0;   // 80092b40..80092b90
-            walker.Previous = here;
+            if (walker.Previous == here) walker.StuckFrames++; else walker.StuckFrames = 0;   // 80092b40..80092b90 (+0x68: ActorFrame)
             arrived = (short)walker.StuckFrames >= 0x41;
         }
         Yielded = true;

@@ -27,7 +27,9 @@ public interface IFieldHost
     /// <summary>
     /// 800b21cc: while set, actors that are mapped to a party slot (8005a444..8005a44c) are not run (800a215c).
     /// </summary>
-    bool PartyActorsSuspended { get; }
+    bool PartyActorsSuspended { get; set; }
+    /// <summary>800b2348 (u16): fe b5 counts it up; while set fe 23 / fe 24 place the party actors at once (8009aee0).</summary>
+    int PartyPlacing { get; set; }
 
     /// <summary>
     /// The field actor of party slot 0..2 (8005a444 + 4*slot), 0xff when the slot is empty. Actor operands 0xff, 0xfe
@@ -136,7 +138,7 @@ public interface IFieldHost
     /// <summary>8009fa54(entry) + 800a0c94: the actor stands at the field's entry point <paramref name="entry"/>.</summary>
     void PlaceAtEntry(int actor, int entry);
     /// <summary>800b21ce: actors that are not controlled do not mark themselves idle (a7).</summary>
-    bool IdleMarksSuppressed { get; }
+    bool IdleMarksSuppressed { get; set; }
     /// <summary>800b2176: the player's control is held.</summary>
     bool PlayerControlHeld { get; }
     /// <summary>a7's free path, the part the player's scene owns: 800adb68 = 1 (the player moved this frame) and the idle
@@ -354,6 +356,7 @@ public class UnboundFieldHost : IFieldHost
     public FieldMovie Movie { get; } = new();
     public virtual bool FirstActorOnly => Movie.State == 1;
     public virtual bool PartyActorsSuspended { get; set; }
+    public int PartyPlacing { get; set; }
     public virtual int PartyActor(int slot) => _party[slot];
     public int Buttons { get; set; }
     public int AccumulatedButtons { get; set; }

@@ -28,8 +28,10 @@ public sealed partial class XenoFieldHost : IFieldHost
     public bool FirstActorOnly => Field.ScriptMovie.State == 1;
     /// <summary>The field's movie words (<see cref="XenoFieldState.ScriptMovie"/>).</summary>
     public FieldMovie Movie => Field.ScriptMovie;
-    /// <summary>800b21cc; no script sets it yet on the disc path.</summary>
-    public bool PartyActorsSuspended => false;
+    /// <summary>800b21cc (fe 23 / fe 24 while the party walks into place, fe 44 clears it).</summary>
+    public bool PartyActorsSuspended { get => Field.PartyActorsSuspended; set => Field.PartyActorsSuspended = value; }
+    /// <summary>800b2348 (<see cref="XenoFieldState.PartyMoveInstant"/>).</summary>
+    public int PartyPlacing { get => Field.PartyMoveInstant; set => Field.PartyMoveInstant = value; }
     public int PartyActor(int slot) => Field.PartyActors[slot];
     /// <summary>The field's input owner: held (masked by d5's enable mask) and accumulated words.</summary>
     public int Buttons => Field.Input.Buttons;
@@ -281,8 +283,8 @@ public sealed partial class XenoFieldHost : IFieldHost
         PlaceActor(actor, row.X, row.Z);
     }
 
-    /// <summary>800b21ce: set by opcodes not yet on the disc path; clear.</summary>
-    public bool IdleMarksSuppressed => false;
+    /// <summary>800b21ce (<see cref="XenoFieldState.IdleMarksSuppressed"/>).</summary>
+    public bool IdleMarksSuppressed { get => Field.IdleMarksSuppressed; set => Field.IdleMarksSuppressed = value; }
     /// <summary>800b2176: the control hold in FieldControl (fe 54 / 98 set it, fe 53 releases).</summary>
     public bool PlayerControlHeld => Control.PlayerHold != 0;
     /// <summary>a7's scene part: 800adb68 = 1 (the player had its control step). Talking is the scene's interaction
