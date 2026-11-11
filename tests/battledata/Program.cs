@@ -54,7 +54,26 @@ internal static class Program
                 foreach (var (reason, count) in reasons) Console.WriteLine($"  {count,5} {reason}");
                 return 0;
             }
-            default: Console.Error.WriteLine("modes: encounter, records"); return 2;
+            case "sprites":
+            {
+                // sprites SET CHARACTER...: which animations of the battle drawings decode (party dir 45, enemy roster 2s+1).
+                int set = int.Parse(positional[1], CultureInfo.InvariantCulture);
+                void Probe(string name, SpriteBank bank, SpriteSheet? sheet)
+                {
+                    var ok = new List<int>(); var failed = new List<string>();
+                    for (int animation = 0; animation < bank.AnimationCount; animation++)
+                    {
+                        try { SpriteCharacterDefinition.Build(bank, SpriteHost.Battle, [animation], sheet); ok.Add(animation); }
+                        catch (Exception error) { failed.Add($"{animation}:{error.Message.Split('.')[0]}"); }
+                    }
+                    Console.WriteLine($"BATTLEDATA_SPRITES {name} animations={bank.AnimationCount} decoded=[{string.Join(',', ok)}] failed={failed.Count} {string.Join(" | ", failed.Take(3))}");
+                }
+                var roster = EnemySpriteRoster.Load(disc, set);
+                foreach (var entry in roster.Entries) if (!entry.Gear) { var (bank, sheet) = roster.Drawing(entry.Index); Probe($"enemy-{set}-{entry.Index} default={entry.DefaultAnimation}", bank, sheet); }
+                foreach (string character in positional.Skip(2)) Probe("party-" + character, new SpriteBank(disc.DirectoryFile(45, BattleSprites.PartyFile(int.Parse(character, CultureInfo.InvariantCulture)))), null);
+                return 0;
+            }
+            default: Console.Error.WriteLine("modes: encounter, records, sprites"); return 2;
         }
     }
 }
