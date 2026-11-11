@@ -60,4 +60,15 @@ public sealed class GearController
     public int MotionScale { get => S16(0x1c); set => Set16(0x1c, value); }
     /// <summary>+3c: the track group the waits (21) test.</summary>
     public int Group { get => U16(0x3c); set => Set16(0x3c, value); }
+
+    /// <summary>800aa600: the Gear's height: +24 in its motion scale (+1c) times the root's y scale (record 0 +4e).</summary>
+    public int Height() => S16(0x24) * (MotionScale * Skeleton.S16(0, GearSkeleton.Scale + 2) >> 12) >> 12;
+    /// <summary>800aa650: the Gear's radius: +26 times root scale x when +4a bit 3, else +28 times root scale z, in its
+    /// motion scale (+1c).</summary>
+    public int Radius()
+    {
+        bool wide = (U16(0x4a) & 8) != 0;
+        int size = S16(wide ? 0x26 : 0x28), scale = Skeleton.S16(0, GearSkeleton.Scale + (wide ? 0 : 4));
+        return size * (MotionScale * scale >> 12) >> 12;
+    }
 }

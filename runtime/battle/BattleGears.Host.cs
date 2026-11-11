@@ -10,11 +10,12 @@ public sealed partial class BattleGears
     public int Pending() => 0;
     /// <summary>02/03 -> 80080c6c(slot): the slot's action is over; the playback of the acting combatant completes.</summary>
     public void EndAction(int slot) { if (slot == Acting) ActionEnded = true; }
-    public GearController? Gear(int slot) => (uint)slot < (uint)Controllers.Length ? Controllers[slot] : throw new GearProgramException($"Gear slot {slot} is outside the battle's controllers (800d3368).");
+    /// <summary>800d3368[slot] (20h entries; slots past the combatants hold no Gear here).</summary>
+    public GearController? Gear(int slot) => (uint)slot < (uint)Controllers.Length ? Controllers[slot] : (uint)slot < 0x20 ? null : throw new GearProgramException($"Gear slot {slot} is outside the battle's controllers (800d3368).");
     /// <summary>800c3e30: the target mask of the action being started.</summary>
     public int Targets => Target;
-    /// <summary>800c3d40: the slot whose Gear the action started on.</summary>
-    public int ActingGear => Acting;
+    /// <summary>800c3d40: the slot whose Gear the last start named.</summary>
+    public int ActingGear { get; private set; }
     /// <summary>800c3eb0 + slot*1ch (+0e x, +12 y, +10 z): the combatant's home in retail units.</summary>
     public (int X, int Y, int Z) Home(int slot)
     {

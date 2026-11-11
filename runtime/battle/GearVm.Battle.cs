@@ -43,8 +43,6 @@ public sealed partial class GearVm
         Set(0x06, (c, f) => { if (c.Bundle == null) return; Host.ReleaseBundle(c); c.Set8(0x63, 0); c.Bundle = null; });
         // 07 800ab45c: 8002a498(0).
         Set(0x07, (_, _) => Host.StopEffectSounds());
-        // 0f 800ab58c: camera mode 1 (800bcad0), emitter slots released (800b00f4), 800c3df8 = 0.
-        Set(0x0f, (_, _) => Host.ResetEffects());
         // 14 800ab778: operand low byte selects the Gear whose programs are used (800af438), the high byte the animation;
         // the argument selects the Gear that starts it (800aa934); with argument fd the own queue (+2b) is off for the
         // start and the run leaves without storing its cursor (800adee8). +2b is restored after.
@@ -235,15 +233,8 @@ public sealed partial class GearVm
         }
     }
 
-    /// <summary>800aa650: a Gear's radius: +26 times root scale x when +4a bit 3, else +28 times root scale z, in its
-    /// motion scale (+1c); 0 without a Gear.</summary>
-    private int Radius(int slot)
-    {
-        if (Host.Gear(slot) is not { } gear) return 0;
-        bool wide = (gear.U16(0x4a) & 8) != 0;
-        int size = gear.S16(wide ? 0x26 : 0x28), scale = gear.Skeleton.S16(0, GearSkeleton.Scale + (wide ? 0 : 4));
-        return size * (gear.MotionScale * scale >> 12) >> 12;
-    }
+    /// <summary>800aa650 of a slot: its Gear's radius, 0 without a Gear.</summary>
+    private int Radius(int slot) => Host.Gear(slot)?.Radius() ?? 0;
 
     private static int Reach(GearController c, int value) => value * (c.MotionScale * c.Skeleton.S16(0, GearSkeleton.Scale + 4) >> 12) >> 12;
 

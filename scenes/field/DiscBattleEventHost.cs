@@ -137,7 +137,9 @@ public sealed class DiscBattleEventHost : IBattleEventHost
 
     public void GearAction(int gear, int targetMask, int action) => throw Missing($"800aa384 (Gear action {action} of actor state {gear}: the Gear action interpreter and Gear bodies)");
     public void GearActionRetire() => throw Missing("800b8d04/800bfba0 (Gear action retire)");
-    public void GearAnimation(int gear, int targetMask, int animation) => throw Missing($"800aa320 (Gear animation {animation} of actor state {gear})");
+    /// <summary>OP38 -> 800aa320 on the battle's Gear controllers.</summary>
+    public void GearAnimation(int gear, int targetMask, int animation) =>
+        (_playback.Gears ?? throw Missing($"800aa320 (Gear animation {animation} of actor state {gear}) in a battle without Gears"))!.Animate(gear, targetMask, animation);
     /// <summary>OP26 stored the destination on <see cref="BattleCinematicState.ReturnDestination"/>, which the battle's return reads.</summary>
     public void ReturnDestination(int field, int yaw, int entry, int mode) => Calls.Add($"ReturnDestination field={field} entry={entry}");
     public void Movie(int mode, int file, int fade, int frames) => throw Missing($"8004fe44/80062514 (movie {file} from a battle)");

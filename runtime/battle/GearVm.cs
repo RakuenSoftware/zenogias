@@ -52,13 +52,14 @@ public sealed partial class GearVm
     public GearVm(IGearHost host)
     {
         Host = host;
-        RegisterFlow(); RegisterMotion(); RegisterTracks(); RegisterBattle();
+        RegisterFlow(); RegisterMotion(); RegisterTracks(); RegisterBattle(); RegisterCamera();
     }
 
     partial void RegisterFlow();
     partial void RegisterMotion();
     partial void RegisterTracks();
     partial void RegisterBattle();
+    partial void RegisterCamera();
 
     private void Set(int opcode, Handler handler)
     {

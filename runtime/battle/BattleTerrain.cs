@@ -52,7 +52,7 @@ public sealed class BattleTerrain
 
     /// <summary>800a5914: the triangle containing (x, z) found by walking at most <paramref name="depth"/> neighbours from the
     /// hint; the stamp advances after each walk (all stamps clear when it wraps to 0, then it is 1).</summary>
-    private int Find(int x, int z, int hint, int depth)
+    public int Find(int x, int z, int hint, int depth)
     {
         if (Count == 0 || hint >= Count) return -1;
         int found = -1;
@@ -77,7 +77,7 @@ public sealed class BattleTerrain
     }
 
     /// <summary>800a579c: the first triangle containing (x, z).</summary>
-    private int Scan(int x, int z) { for (int triangle = 0; triangle < Count; triangle++) if (Inside(triangle, x, z)) return triangle; return -1; }
+    public int Scan(int x, int z) { for (int triangle = 0; triangle < Count; triangle++) if (Inside(triangle, x, z)) return triangle; return -1; }
 
     /// <summary>800a5a48: OuterProduct0 (8004a4d8) of each edge and the point (x, z only, components as s16); the y term
     /// D3*IR1 - D1*IR3 must not be negative for all three edges.</summary>
@@ -92,6 +92,9 @@ public sealed class BattleTerrain
 
     /// <summary>800a5be8: the plane height at (x, z): n1 = VectorNormal(b - a), n2 = VectorNormal(c - a), N = OP12(n1, n2);
     /// y = a.y + (-(x - a.x) * N.x - (z - a.z) * N.z) / N.y (0 when N.y is 0).</summary>
+    /// <summary>800a5870(point, triangle): without a terrain or triangle the point keeps <paramref name="y"/>.</summary>
+    public int PlaneHeight(int triangle, int x, int y, int z) => Count == 0 || triangle < 0 ? y : Height(triangle, x, y, z);
+
     private int Height(int triangle, int x, int y, int z)
     {
         var a = Vertex(triangle, 0); var b = Vertex(triangle, 1); var c = Vertex(triangle, 2);

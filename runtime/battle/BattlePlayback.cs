@@ -53,7 +53,7 @@ public sealed class BattlePlayback : IBattleEffectHost
         Vm.Camera = Camera;
         var state = encounter.State;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
-            if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, Vm.Terrain!, Vm.Arctangent!, random); break; }
+            if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; break; }
         EnemySpriteRoster? roster = null;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {

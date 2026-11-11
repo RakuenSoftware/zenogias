@@ -27,9 +27,9 @@ public partial interface IGearHost
     void ReleaseBundle(GearController controller) => throw new GearProgramException("The Gear host does not model ReleaseBundle (800b0060).");
     /// <summary>07 800ab45c: 8002a498(0) (the sound driver's stop of the effect channels).</summary>
     void StopEffectSounds() => throw new GearProgramException("The Gear host does not model StopEffectSounds (8002a498).");
-    /// <summary>0f 800ab58c: the battle camera back to mode 1 unless locked (800bcad0 -> 800bc2f0(1), lock 800c37c8), the
-    /// effect emitter slots 800c3bac[9] released (800b00f4 -> 800a23e8, 800b00d0) and 800c3df8 = 0.</summary>
-    void ResetEffects() => throw new GearProgramException("The Gear host does not model ResetEffects (800ab58c).");
+    /// <summary>The battle camera (800bb7f8..800bcaf8 and the camera tracks 800c3b84..800c3bcc, 800d3354..800d3361) that
+    /// 0f and 65..6a drive; the field mecha module's table maps those opcodes to its loop continuation (801e5974).</summary>
+    BattleCamera Camera => throw new GearProgramException("The Gear host has no battle camera (0f, 65..6a: 800c3b84.., 800d3354..).");
     /// <summary>800c3e30 (u16): the current action's target mask (bit n = slot n).</summary>
     int Targets => throw new GearProgramException("The Gear host does not model Targets (800c3e30).");
     /// <summary>800c3d40: the slot of the Gear whose action runs.</summary>
