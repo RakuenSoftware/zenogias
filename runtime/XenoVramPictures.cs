@@ -85,9 +85,15 @@ public sealed class XenoVramPictures
     /// a write touches one of <paramref name="reads"/>.</summary>
     public void Bind(string name, ImageTexture texture, Rect2I[] reads, Func<byte[]> render)
     {
-        _pictures.RemoveAll(picture => picture.Name == name);
         using var image = texture.GetImage();
-        _pictures.Add(new Picture { Name = name, Texture = texture, PictureWidth = texture.GetWidth(), PictureHeight = texture.GetHeight(), Format = image.GetFormat(), Mipmaps = image.HasMipmaps(), Render = render, Reads = reads });
+        Bind(name, texture, reads, render, image.GetFormat(), image.HasMipmaps());
+    }
+    /// <summary><see cref="Bind(string, ImageTexture, Rect2I[], Func{byte[]})"/> for a texture whose format the caller
+    /// made (no read back of its image).</summary>
+    public void Bind(string name, ImageTexture texture, Rect2I[] reads, Func<byte[]> render, Image.Format format, bool mipmaps)
+    {
+        _pictures.RemoveAll(picture => picture.Name == name);
+        _pictures.Add(new Picture { Name = name, Texture = texture, PictureWidth = texture.GetWidth(), PictureHeight = texture.GetHeight(), Format = format, Mipmaps = mipmaps, Render = render, Reads = reads });
     }
 
     private static byte[] Inflate(byte[] packed)
