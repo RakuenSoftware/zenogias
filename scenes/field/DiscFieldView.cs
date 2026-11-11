@@ -84,7 +84,8 @@ public partial class DiscFieldView : Node3D
         {
             switch (Movies.FieldWork)
             {
-                case FieldMovieFrame.Scripts: Host.SyncDialogueWindows(); Interpreter.Frame(); break;   // 80075910: actor 0 only (800a2054), dialogue windows
+                case FieldMovieFrame.Scripts:                                // 800a7ec4 -> 80073f50 (buffer swap), 80075910: actor 0 only (800a2054), dialogue windows
+                    DrawBuffer ^= 1; Host.SyncDialogueWindows(); Interpreter.Frame(); break;
                 case FieldMovieFrame.Field: FieldFrame(); break;            // 80077dac + 8007554c
             }
             int pressed = State.Input.Pressed; State.Input.Pressed = 0;
@@ -92,11 +93,15 @@ public partial class DiscFieldView : Node3D
             return;
         }
         FieldFrame();
-        Movies.Begin();
+        Movies.Begin(DrawBuffer);
     }
+
+    /// <summary>800adb08: the draw buffer index, 0 at field start (80070ab0), toggled by each frame's swap (80077dac -> 80073fe0 -> 80073f50).</summary>
+    public int DrawBuffer { get; private set; }
 
     private void FieldFrame()
     {
+        DrawBuffer ^= 1;
         Host.CameraFrame();
         Host.SyncDialogueWindows();
         Interpreter.Frame();

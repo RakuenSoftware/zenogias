@@ -56,11 +56,12 @@ public sealed class FieldMovieLoop
     /// 800a7218 passes the decoder flags 3 when there is a cue list or mode bit 0x40 (800adb80), else 1, and channel 1:
     /// the decoder sets CD mode 0x148 with the XA filter on file 1 / that channel (801d38fc..801d3930) and, for flag 2,
     /// clears 0x41 from the mode (801d3974..801d3994): XA audio plays only for flags 1. A movie with sound cues (fe a0)
-    /// is silent except for the cues.
+    /// is silent except for the cues. The field loop checks the request only when the draw buffer index (800adb08, toggled
+    /// by every frame's buffer swap 80073f50) is 1 (800789a0), so a request waits at most one frame.
     /// </summary>
-    public bool Begin()
+    public bool Begin(int drawBuffer)
     {
-        if (Running || _movie.Request == 0) return false;
+        if (Running || _movie.Request == 0 || drawBuffer != 1) return false;
         _movie.StopRequests = 0;
         if (_movie.Loop != 0) throw new NotSupportedException($"Looping field movie (800c3a3a, fe 67 mode 0xfe) of file {_movie.File + 2}: the decoder's restart is not traced.");
         if (_movie.CueList != 0xff) _sound.StartMovieCues(_movie.CueList);

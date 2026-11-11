@@ -214,7 +214,7 @@ internal static class UnitTests
         var screen = new MovieScreen(); var loop = new FieldMovieLoop(host.Movie, host.RecordedSound, screen);
         vm.Start(); vm.Frame();
         Check(host.Movie.Request == 1 && host.Movie.State == 0 && host.Movie.CueList == 3, "fe a0 requests a full-screen movie with its cue list");
-        Check(loop.Begin() && screen.File == 6 && screen.Sector == 100 && screen.First == 10 && screen.Channel == -2, "the loop starts directory 0x19 file 6 at sector 100 from frame 10, XA off (decoder flags 3)");
+        Check(loop.Begin(1) && screen.File == 6 && screen.Sector == 100 && screen.First == 10 && screen.Channel == -2, "the loop starts directory 0x19 file 6 at sector 100 from frame 10, XA off (decoder flags 3)");
         Check(host.RecordedSound.Calls.Contains("cues-start 3") && host.Movie.Started == 1, "80085788 loads cue list 3; 800adb7c set");
         Check(loop.FieldWork == FieldMovieFrame.None && !loop.Frame(0), "before the first frame nothing of the field runs");
         int frames = 0;
@@ -231,7 +231,7 @@ internal static class UnitTests
             Code(0x00, 0xfe, 0x60, W(0x8005), W(0x8000), W(0x8000 | 300), W(0x8080), 0x3c, W(0x416), 0x01, W(11), 0x3c, W(0x418), 0x01, W(17)), host2);
         var screen2 = new MovieScreen(); var loop2 = new FieldMovieLoop(host2.Movie, host2.RecordedSound, screen2);
         vm2.Start(); vm2.Frame();
-        Check(host2.Movie.State == 1 && host2.FirstActorOnly && loop2.Begin() && screen2.Channel == 1 && screen2.File == 7, "fe 60 mode 0: state 1, XA channel 1 (decoder flags 1)");
+        Check(host2.Movie.State == 1 && host2.FirstActorOnly && loop2.Begin(1) && screen2.Channel == 1 && screen2.File == 7, "fe 60 mode 0: state 1, XA channel 1 (decoder flags 1)");
         screen2.Shown = 1;
         int before0 = field2.Read(0x416, false), before1 = field2.Read(0x418, false);
         if (loop2.FieldWork == FieldMovieFrame.Scripts) vm2.Frame();
