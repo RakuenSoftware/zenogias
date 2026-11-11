@@ -308,7 +308,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// position), H from a0's projection distance.</summary>
     public (int X, int Y) ActorScreenPoint(int actor, int lift)
     {
-        var view = Camera.ViewMatrix(CameraDrawn(CameraFocus.Eye), CameraDrawn(CameraFocus.Target));
+        var view = Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
         return FieldProjection.ActorPoint(view, FieldProjection.ActorMatrix(Actor(actor), ActorPosition(actor)), lift, Math.Max(1, Camera.Projection));
     }
 
@@ -409,14 +409,6 @@ public sealed partial class XenoFieldHost : IFieldHost
     public static Fixed3 FromScene(Vector3 point) => new(checked((int)Math.Round(point.X * FieldUnit)), checked((int)Math.Round(-point.Y * FieldUnit)), checked((int)Math.Round(point.Z * FieldUnit)));
 
     public FieldCamera Camera => Field.Camera;
-    public Fixed3 CameraGoal(CameraFocus focus) => FromScene(focus == CameraFocus.Target ? Scene.CameraTargetGoal : Scene.CameraEyeGoal);
-    public Fixed3 CameraDrawn(CameraFocus focus) => FromScene(focus == CameraFocus.Target ? Scene.CameraTarget : Scene.CameraEye);
-    /// <summary>800af93e / 800af960 as the frame update counts them (FieldCamera.Frame); the engine track only draws.</summary>
-    public bool CameraMoving(CameraFocus focus) => Camera.Ticks(focus) != 0;
-    /// <summary>The engine's follow camera in retail units: heading 4096 per turn (unwrapped, as 800af9e6 accumulates),
-    /// pitch in degrees, distance (scene distance * 32, see a0) and the 4096-based zoom.</summary>
-    public CameraFollow CameraFollow => new((short)Math.Round(Scene.OrbitHeading * 4096 / Math.Tau), (short)Math.Round(Mathf.RadToDeg(Scene.OrbitPitch)),
-        (int)Math.Round(Scene.CameraDistance * 32), (short)Math.Round(Scene.CameraScale * 4096));
     public bool TryActorPosition(int actor, out Fixed3 position)
     {
         position = default;
@@ -426,7 +418,6 @@ public sealed partial class XenoFieldHost : IFieldHost
     public Fixed3 ActorPosition(int actor) => Scene.Actors.TryGetValue(actor.ToString(), out var node) ? FromScene(node.Position)
         : throw new InvalidOperationException($"Field camera: actor {actor} has no scene actor (8009cd7c operand).");
 
-    private static CameraPart Part(CameraFocus focus) => focus == CameraFocus.Target ? CameraPart.Target : CameraPart.Eye;
 
     /// <summary>The frame update's mode bookkeeping (80073230) before the scripts run; rate changes reach the engine.</summary>
     /// <summary>Kernel ratan2 (8004b32c) over the boot executable's octant.</summary>
@@ -449,21 +440,27 @@ public sealed partial class XenoFieldHost : IFieldHost
         }
     }
 
+    /// <summary>
+    /// The frame update 80073230 (<see cref="FieldCamera.Frame"/>: tracks, follow goals, easing), then the view heading
+    /// and the screen layers; the engine draws the drawn eye and target FieldCamera leaves (its own follow camera, tracks
+    /// and response stay off on the disc path: the scene is always in script mode).
+    /// </summary>
     public void CameraFrame()
     {
-        if (Camera.Frame(this)) CameraChanged(CameraChange.Response);
-        if (Camera.HeadingMoved) CameraChanged(CameraChange.Heading);
+        Camera.Frame(this);
         // 80073a80: the view heading from the goals, as the frame update stores it (the opener's camera octant reads it).
         if (Arctangent != null)
-        {
-            Fixed3 target = CameraGoal(CameraFocus.Target), eye = CameraGoal(CameraFocus.Eye);
-            Camera.ViewHeading = (short)(Arctangent.Atan2(target.Z - eye.Z, target.X - eye.X) - 0x400);
-        }
+            Camera.ViewHeading = (short)(Arctangent.Atan2(Camera.TargetGoal.Z - Camera.EyeGoal.Z, Camera.TargetGoal.X - Camera.EyeGoal.X) - 0x400);
         // 80071cb4 -> 80071a8c: the layers advance while the field loop's screen state is 2; the 800adc08 hold (b4 sets
         // it, b3 and the field entry clear it) keeps a finished layer active.
         if (Screen.Loop == 2) for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: Screen.Hold == 1);
-        Scene.SetCameraScriptMode(Camera.Mode == 1);
+        Scene.SetCameraScriptMode(true);
+        var placed = Scene.SetCameraView(ToScene(Camera.EyeDrawn), ToScene(Camera.TargetDrawn));
+        if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.EyeDrawn}, target {Camera.TargetDrawn}): {placed}.");
     }
+
+    /// <summary>Script entity +0x72 (the y its last move or placement left): the integer part of the actor's y.</summary>
+    public int ActorWalkHeight(int actor) => ActorPosition(actor).Y >> 16;
 
     public FieldScreen Screen => Field.Screen;
     public FieldControl Control => Field.Control;
@@ -501,10 +498,6 @@ public sealed partial class XenoFieldHost : IFieldHost
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field lighting: the engine refused {(fog ? "e5" : "fe 3f")} ({error}).");
     }
-    /// <summary>fe 3d / fe 3e: the light matrices stay in <see cref="FieldLighting.Matrices"/>. The disc field is not lit
-    /// by them yet: the scene draws under a white ambient (DiscFieldView) and the engine has no lights from the field's view
-    /// setup (8006fdec); binding the three GTE lights is one piece with that setup.</summary>
-    public void LightRowChanged(int row) { }
     public bool MenuDisabled { get => Field.MenuDisabled; set => Field.MenuDisabled = value; }
     public bool CompassHidden { get => Field.CompassHidden; set => Field.CompassHidden = value; }
     /// <summary>f1 started a screen colour layer: the engine's screen effect moves to the colour the layer reaches
@@ -582,38 +575,6 @@ public sealed partial class XenoFieldHost : IFieldHost
                 if (camera.Projection <= 0) throw new InvalidOperationException($"Field camera: projection distance {camera.Projection} (a0 8009ba7c) must be positive.");
                 error = Scene.SetCameraGeometry(camera.Distance / 32f, Mathf.RadToDeg(2 * MathF.Atan(112f / camera.Projection)), (float)(camera.Heading * Math.Tau / 4096), camera.Pitch, camera.Projection / 128f);
                 break;
-            case CameraChange.Heading:
-                error = Scene.SetCameraGeometry(Scene.CameraDistance, Scene.Camera.Fov, (float)(camera.Heading * Math.Tau / 4096), Mathf.RadToDeg(Scene.OrbitPitch), Scene.SpriteNearClip);
-                break;
-            case CameraChange.Points:
-                foreach (var focus in new[] { CameraFocus.Target, CameraFocus.Eye })
-                {
-                    if (error == Error.Ok) error = Scene.SetCameraPoint(Part(focus), false, ToScene(camera.Start(focus)));
-                    if (error == Error.Ok) error = Scene.SetCameraPoint(Part(focus), true, ToScene(camera.End(focus)));
-                }
-                break;
-            case CameraChange.TargetMove: case CameraChange.EyeMove: case CameraChange.TargetSnap: case CameraChange.EyeSnap:
-            {
-                var focus = change is CameraChange.TargetMove or CameraChange.TargetSnap ? CameraFocus.Target : CameraFocus.Eye;
-                error = Scene.SetCameraPoint(Part(focus), false, ToScene(camera.Start(focus)));
-                if (error == Error.Ok) error = Scene.SetCameraPoint(Part(focus), true, ToScene(camera.End(focus)));
-                if (error == Error.Ok) error = Scene.InterpolateCamera(Part(focus), Math.Max(1, camera.Ticks(focus)), snapStart: change is CameraChange.TargetSnap or CameraChange.EyeSnap);
-                break;
-            }
-            case CameraChange.Response:
-                error = Scene.SetCameraResponse(camera.EyeRate, camera.TargetRate, 1 / 64.0, 16, invertY: true);
-                break;
-            case CameraChange.Mode:
-            {
-                // Manual rotation is FieldCamera.Rotate's (800726e8 reads L1 0x4 / R1 0x8 from the masked pad word and the
-                // 800af9d8 0x8000 lock); the engine's own orbit input stays off on the disc path.
-                Scene.SetCameraScriptMode(camera.Mode == 1);
-                break;
-            }
-            case CameraChange.Zoom:
-                // The scene's camera scale is the 4096-based zoom; the frame update reaches the goal after ZoomTicks frames.
-                error = Scene.SetCameraScalar(CameraPart.Scale, (camera.ZoomFixed + camera.ZoomStep * camera.ZoomTicks) / 65536f / 4096f, camera.ZoomTicks);
-                break;
             case CameraChange.Shake:
             {
                 var goal = new Fixed3(camera.Shake.X + camera.ShakeStep.X * camera.ShakeTicks, camera.Shake.Y + camera.ShakeStep.Y * camera.ShakeTicks, camera.Shake.Z + camera.ShakeStep.Z * camera.ShakeTicks);
@@ -621,10 +582,6 @@ public sealed partial class XenoFieldHost : IFieldHost
                 error = Scene.ShakeCamera(new Vector3(amplitude.X, -amplitude.Y, amplitude.Z), Math.Max(1, camera.ShakeTicks));
                 break;
             }
-            case CameraChange.TrackHeight:
-                Scene.CameraFollowHeightHold = camera.TrackHeight == 0;
-                break;
-            case CameraChange.RotationStops: break;   // read by FieldCamera.Rotate
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused {change} ({error}).");
     }
@@ -641,15 +598,13 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
     /// <summary>Kernel ratan2 8004b32c over the executable's octant (BattlingArctangent.FromExecutable).</summary>
     public int Ratan2(int a, int b) => (Arctangent ?? throw new InvalidOperationException("The field host has no ratan2 table.")).Atan2(a, b);
-    /// <summary>8007b1c4: the scene's walk layer <paramref name="layer"/> under (x, z): its triangle and height (field units,
-    /// y down). Retail finds the triangle by the point's x/z alone; the scene projects from above the highest walk height.</summary>
+    /// <summary>8007b1c4 on the field's walkmesh (<see cref="Xeno.Disc.WalkmeshLayer.Surface"/>): the triangle of walk layer
+    /// <paramref name="layer"/> under (x, z) and its height (field units, y down); -1 off the layer.</summary>
     public int SurfaceAt(int layer, int x, int z, out int height)
     {
         height = 0;
-        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length) return -1;
-        var hit = Scene.SurfacePosition(new Vector3(x / 64f, 0, z / 64f), -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
-        if (!hit.Ok) return -1;
-        height = (int)MathF.Round(-hit.Position.Y * 64); return hit.Triangle;
+        if (Walkmesh == null || (uint)layer >= (uint)Walkmesh.Layers.Length) return -1;
+        return Walkmesh.Layers[layer].Surface(x, z, out height);
     }
     public int WalkLayers => Scene.WalkmeshLayers.Length;
     /// <summary>Field entity +0x58 bit 0x20: the scene draws the actor or not.</summary>

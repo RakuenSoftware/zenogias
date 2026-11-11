@@ -28,10 +28,10 @@ public sealed partial class FieldInterpreter
         Register(0x66, static vm => vm.CameraActorPoint(CameraFocus.Eye));                      // 8009019c
         Register(0xac, static vm => vm.CameraMove());                                            // 800903bc
         Register(0xef, static vm => vm.CameraWait());                                            // 8008fa38
-        Register(0xad, static vm => vm.CameraRead(vm.Host.CameraGoal(CameraFocus.Target), 1, 7));   // 80090b18
-        Register(0xae, static vm => vm.CameraRead(vm.Host.CameraGoal(CameraFocus.Eye), 1, 7));      // 80090b9c
-        Register(0x1a8, static vm => vm.CameraRead(vm.Host.CameraDrawn(CameraFocus.Target), 2, 8)); // fe a8, 80090a10
-        Register(0x1a9, static vm => vm.CameraRead(vm.Host.CameraDrawn(CameraFocus.Eye), 2, 8));    // fe a9, 80090a94
+        Register(0xad, static vm => vm.CameraRead(vm.Host.Camera.TargetGoal, 1, 7));   // 80090b18
+        Register(0xae, static vm => vm.CameraRead(vm.Host.Camera.EyeGoal, 1, 7));      // 80090b9c
+        Register(0x1a8, static vm => vm.CameraRead(vm.Host.Camera.TargetDrawn, 2, 8)); // fe a8, 80090a10
+        Register(0x1a9, static vm => vm.CameraRead(vm.Host.Camera.EyeDrawn, 2, 8));    // fe a9, 80090a94
         Register(0xaf, static vm => vm.SnapshotRegister(ref vm.Host.Camera.SnapshotHeading, word: false)); // 80090c20
         Register(0xb0, static vm => vm.SnapshotRegister(ref vm.Host.Camera.SnapshotPitch, word: false));   // 80090cb8
         Register(0xb1, static vm => vm.SnapshotRegister(ref vm.Host.Camera.SnapshotDistance, word: true)); // 80090d50
@@ -46,7 +46,6 @@ public sealed partial class FieldInterpreter
             var camera = vm.Host.Camera;
             int heading = vm.Operand(2, vm.U8(4), 0x80);
             camera.Heading = (short)heading; camera.HeadingGoal = (short)heading;
-            vm.Host.CameraChanged(CameraChange.Heading);
             vm.Advance(5);
         });
         Register(0x76, static vm => vm.CameraRotationLock(false));                              // 80093a68
@@ -109,11 +108,20 @@ public sealed partial class FieldInterpreter
         Register(0x9d, static vm => vm.CameraZoom());                                            // 8009a34c
         Register(0xf2, static vm => vm.CameraShake());                                           // 8008f90c
         // 97 (8009a634): 800af9f4, the heading sectors the follow camera turns away from (read by 800726e8).
+        // fe aa (8008db2c): the follow camera's actor 800b233e = the actor operand after the opcode (8009cdb4); 3 bytes.
+        Register(0x1aa, static vm => { vm.Host.Camera.Actor = vm.ActorOperand(2); vm.Advance(3); });
+        // e6 (80091a08): the camera area 800af9dc..800af9e2 = x, z, width (s16 operands 1, 3, 5, 800acd7c) and the
+        // negated depth (operand 7); advances 9.
+        Register(0xe6, static vm =>
+        {
+            var camera = vm.Host.Camera;
+            camera.AreaX = (short)vm.S16(1); camera.AreaZ = (short)vm.S16(3); camera.AreaWidth = (short)vm.S16(5); camera.AreaDepth = (short)-vm.S16(7);
+            vm.Advance(9);
+        });
         Register(0x97, static vm => { vm.Host.Camera.RotationAvoid = (byte)vm.ImmediateOrVariable(1); vm.Advance(3); });
         Register(0xa1, static vm =>                                                                  // 8009a670
         {
             vm.Host.Camera.RotationStops = (byte)vm.ImmediateOrVariable(1);
-            vm.Host.CameraChanged(CameraChange.RotationStops);
             vm.Advance(3);
         });
     }
@@ -139,11 +147,11 @@ public sealed partial class FieldInterpreter
     /// 800af930 = distance * zoom &gt;&gt; 12 (32-bit product).</summary>
     private void CameraSnapshot()
     {
-        var camera = Host.Camera; var follow = Host.CameraFollow;
+        var camera = Host.Camera;
         camera.SnapshotScale = 0x1000;
-        camera.SnapshotPitch = (short)follow.Pitch;
-        camera.SnapshotHeading = (short)follow.Heading;
-        camera.SnapshotDistance = unchecked(follow.Distance * (short)follow.Zoom) >> 12;
+        camera.SnapshotPitch = (short)camera.Pitch;
+        camera.SnapshotHeading = (short)camera.Heading;
+        camera.SnapshotDistance = unchecked(camera.Distance * (short)camera.Zoom) >> 12;
     }
 
     /// <summary>99 (8008fb98): script camera. Mode 800af934 = 1, both rates 12, the rotation lock 0x8000 in
@@ -156,8 +164,6 @@ public sealed partial class FieldInterpreter
         CameraSnapshot();
         camera.TargetRate = 12; camera.EyeRate = 12;
         camera.FollowFlags |= 0x8000;
-        Host.CameraChanged(CameraChange.Response);
-        Host.CameraChanged(CameraChange.Mode);
         Advance(1);
     }
 
@@ -183,15 +189,12 @@ public sealed partial class FieldInterpreter
             else
             {
                 camera.Mode = 2; camera.TargetRate = rate; camera.EyeRate = rate;
-                Host.CameraChanged(CameraChange.Response);
             }
-            Host.CameraChanged(CameraChange.Mode);
             Advance(3);
         }
         else if (mode == 0)
         {
             camera.FollowFlags &= 0x7fff;
-            Host.CameraChanged(CameraChange.Mode);
             Advance(3);
         }
     }
@@ -204,7 +207,6 @@ public sealed partial class FieldInterpreter
         camera.EyeRate = ImmediateOrVariable(3);
         if (camera.TargetRate == 0) camera.TargetRate = 1;
         if (camera.EyeRate == 0) camera.EyeRate = 1;
-        Host.CameraChanged(CameraChange.Response);
         Budget++;
         Advance(5);
     }
@@ -216,17 +218,16 @@ public sealed partial class FieldInterpreter
         var camera = Host.Camera;
         if (target)
         {
-            var goal = Host.CameraGoal(CameraFocus.Target);
+            var goal = camera.TargetGoal;
             if (start) camera.TargetStart = goal;
             if (end) camera.TargetEnd = goal;
         }
         if (eye)
         {
-            var goal = Host.CameraGoal(CameraFocus.Eye);
+            var goal = camera.EyeGoal;
             if (start) camera.EyeStart = goal;
             if (end) camera.EyeEnd = goal;
         }
-        Host.CameraChanged(CameraChange.Points);
         Budget++;
         Advance(1);
     }
@@ -238,7 +239,6 @@ public sealed partial class FieldInterpreter
         int flags = U8(7);
         var point = new Fixed3(Operand(1, flags, 0x80) << 16, Operand(5, flags, 0x20) << 16, Operand(3, flags, 0x40) << 16);
         if (end) Host.Camera.SetEnd(focus, point); else Host.Camera.SetStart(focus, point);
-        Host.CameraChanged(CameraChange.Points);
         Budget++;
         Advance(8);
     }
@@ -247,7 +247,6 @@ public sealed partial class FieldInterpreter
     private void CameraActorPoint(CameraFocus focus)
     {
         Host.Camera.SetEnd(focus, Host.ActorPosition(ActorOperandOrLeader(1)));
-        Host.CameraChanged(CameraChange.Points);
         Budget++;
         Advance(2);
     }
@@ -277,7 +276,6 @@ public sealed partial class FieldInterpreter
                 {
                     ticks = (short)(frames + 1);
                     if (focus == CameraFocus.Target) camera.TargetRate = 1; else camera.EyeRate = 1;
-                    Host.CameraChanged(CameraChange.Response);
                 }
                 step = new Fixed3(Divide(unchecked(end.X - start.X), ticks), Divide(unchecked(end.Y - start.Y), ticks), Divide(unchecked(end.Z - start.Z), ticks));
             }
@@ -294,8 +292,7 @@ public sealed partial class FieldInterpreter
             camera.Moving = (camera.Moving | (focus == CameraFocus.Target ? 1 : 2)) & 0xffff;
             if (focus == CameraFocus.Target) { camera.TargetTicks = ticks; camera.TargetTrack = start; camera.TargetStep = step; }
             else { camera.EyeTicks = ticks; camera.EyeTrack = start; camera.EyeStep = step; }
-            Host.CameraChanged(focus == CameraFocus.Target ? CameraChange.TargetMove : CameraChange.EyeMove);
-            if ((kind & 0x80) != 0) Host.CameraChanged(focus == CameraFocus.Target ? CameraChange.TargetSnap : CameraChange.EyeSnap);
+            if ((kind & 0x80) != 0) { if (focus == CameraFocus.Target) camera.TargetDrawn = start; else camera.EyeDrawn = start; }
         }
         Advance(4);
     }
@@ -307,7 +304,8 @@ public sealed partial class FieldInterpreter
     private void CameraWait()
     {
         int mask = ImmediateOrVariable(1);
-        int moving = (Host.CameraMoving(CameraFocus.Target) ? 1 : 0) | (Host.CameraMoving(CameraFocus.Eye) ? 2 : 0);
+        var camera = Host.Camera;
+        int moving = (camera.Ticks(CameraFocus.Target) != 0 ? 1 : 0) | (camera.Ticks(CameraFocus.Eye) != 0 ? 2 : 0);
         Yielded = true;
         if ((moving & mask) == 0) Advance(3);
     }
@@ -341,11 +339,10 @@ public sealed partial class FieldInterpreter
         int frames = U8(3);
         if (frames == 0) { frames = 1; camera.Release += 2; }
         camera.ZoomTicks = frames;
-        int goal = ImmediateOrVariable(1), zoom = (short)Host.CameraFollow.Zoom;
+        int goal = ImmediateOrVariable(1), zoom = (short)camera.Zoom;
         camera.ZoomStep = Divide(unchecked(-((zoom - goal) << 16)), frames);
         camera.ZoomFixed = zoom << 16;
         camera.FollowFlags |= 1;
-        Host.CameraChanged(CameraChange.Zoom);
         Advance(4);
     }
 
@@ -392,7 +389,6 @@ public sealed partial class FieldInterpreter
     {
         var camera = Host.Camera;
         camera.FollowFlags = locked ? camera.FollowFlags | 0x8000 : camera.FollowFlags & 0x7fff;
-        Host.CameraChanged(CameraChange.Mode);
         Advance(1);
     }
 }
