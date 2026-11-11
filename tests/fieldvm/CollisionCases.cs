@@ -23,6 +23,7 @@ internal static class CollisionCases
             var record = words.GetProperty("carrier_record");
             state.CarrierRecord = ((ushort)record[0].GetInt32(), (ushort)record[1].GetInt32(), (ushort)record[2].GetInt32(), (short)record[3].GetInt32());
         }
+        if (c.TryGetProperty("surface", out var surface) && surface.ValueKind == JsonValueKind.Object) PrepareSurfaces(surface, vm, host);
         var trail = c.GetProperty("trail"); int index = 0;
         foreach (var r in trail.GetProperty("records").EnumerateArray())
         {
@@ -38,6 +39,31 @@ internal static class CollisionCases
         vm.Trail.Recorded = trail.GetProperty("recorded").GetInt32(); vm.Trail.FollowersStand = (short)trail.GetProperty("stand").GetInt32(); vm.Trail.KeepUp = (byte)trail.GetProperty("keep_up").GetInt32();
     }
 
+    /// <summary>The surface kind: each surface actor's mesh block, the world angles (800afa54) and the object turn (800b2184).</summary>
+    private static void PrepareSurfaces(JsonElement surface, FieldInterpreter vm, UnboundFieldHost host)
+    {
+        var world = surface.GetProperty("world"); var turn = surface.GetProperty("turn");
+        host.Camera.WorldAngleX = (short)world[0].GetInt32(); host.Camera.WorldAngleY = (short)world[1].GetInt32(); host.Camera.WorldAngleZ = (short)world[2].GetInt32();
+        vm.ObjectTurnX = (short)turn[0].GetInt32(); vm.ObjectTurnY = (short)turn[1].GetInt32(); vm.ObjectTurnZ = (short)turn[2].GetInt32();
+        var blocks = new System.Collections.Generic.Dictionary<int, Xeno.Disc.FieldModelBlock>();
+        foreach (var mesh in surface.GetProperty("meshes").EnumerateObject())
+        {
+            var vertices = mesh.Value.GetProperty("vertices").EnumerateArray().SelectMany(v => v.EnumerateArray().Select(e => (short)e.GetInt32())).ToArray();
+            var primitives = new System.Collections.Generic.List<Xeno.Disc.FieldPrimitive>();
+            foreach (var record in mesh.Value.GetProperty("records").EnumerateArray())
+            {
+                int type = record[0].GetInt32();
+                foreach (var p in record[1].EnumerateArray())
+                {
+                    var i = p.EnumerateArray().Select(e => (ushort)e.GetInt32()).Concat(new ushort[] { 0 }).ToArray();
+                    primitives.Add(new(type, (type & 8) != 0 ? 4 : 3, false, false, false, false, false, i[0], i[1], i[2], i[3], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+                }
+            }
+            blocks[int.Parse(mesh.Name)] = new() { Flags = 0, Vertices = vertices, Normals = [], SeparateNormals = false, Morphs = [], Primitives = primitives.ToArray() };
+        }
+        vm.ObjectModel = actor => blocks.TryGetValue(actor, out var block) ? block : null;
+    }
+
     private static string _commits = "";
 
     public static void Run(JsonElement item, FieldInterpreter vm, UnboundFieldHost host)
@@ -45,7 +71,7 @@ internal static class CollisionCases
         var c = item.GetProperty("collision"); int controlled = item.GetProperty("controlled").GetInt32(); _commits = "";
         switch (c.GetProperty("kind").GetString())
         {
-            case "step":
+            case "step" or "surface":
                 var (top, count, moves) = vm.ControlledContacts(controlled);
                 if (moves) _commits = $"{controlled},{top},{count}";
                 break;
@@ -67,6 +93,11 @@ internal static class CollisionCases
             var r = w.GetProperty("record").EnumerateArray().Select(e => e.GetInt32()).ToArray();
             var record = state.CarrierRecord!.Value;
             if (r[0] != record.X || r[1] != record.Y || r[2] != record.Z || r[3] != record.Distance) return $"actor {actor} +0x110 record retail [{string.Join(',', r)}], runtime {record}";
+            if (w.TryGetProperty("normal", out var normal) && item.GetProperty("collision").GetProperty("kind").GetString() == "surface")
+            {
+                var n = host.SurfaceNormal(actor);
+                if (normal[0].GetInt32() != n.X || normal[1].GetInt32() != n.Y || normal[2].GetInt32() != n.Z) return $"actor {actor} +0x50 normal retail [{normal}], runtime {n}";
+            }
         }
         string retail = string.Join(' ', after.GetProperty("commits").EnumerateArray().Select(a => string.Join(',', a.EnumerateArray().Select(e => e.GetInt32()))));
         if (retail != _commits) return $"80084a40 retail [{retail}], runtime [{_commits}]";

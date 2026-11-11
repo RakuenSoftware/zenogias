@@ -61,6 +61,7 @@ class PartySandbox(actors.ActorSandbox):
         for character in range(12): self.w(actors.CAMPAIGN + 0x30c + 0xa4 * character, bytes([p['gears'][character]]))
         self.w(TRIGGERS_POINTER, struct.pack('<I', TRIGGERS)); self.w(TRIGGERS, b''.join(struct.pack('<12h', *quad) for quad in p['triggers']))
         self.w(FOLLOW, struct.pack('<i', p['follow']))
+        if 'gear_actors' in p: self.w(0x8006f990, struct.pack('<3I', *p['gear_actors']))
         self.w(actors.ENTITIES + 0x124, struct.pack('<h', p['file'])); self.w(actors.ENTITIES + 0x120, struct.pack('<I', 0x80157000))
 
     def collect(self, case, after):
@@ -130,8 +131,12 @@ def main():
                 words['velocity'] = [0, 0, 0]; words['object_flags'] &= ~0x200
                 words['position'] = [rng.randrange(-350, 350) << 16 | rng.randrange(0x10000) for _ in range(3)]; words['bounds'] = [rng.randrange(0x100) for _ in range(4)]
                 words['character'] = rng.choice([0, 1, 2, 3, 5, 0xff])
-            if op == 0x11a: case['field'] = rng.randrange(0x4000)
-            if op in (0x118, 0x1c6) and character == 11: case['field'] &= 0x3fff   # the guest has no Gear byte (8001acf0 reads past the records)   # a Gear field's 8006f990 actor is not ported
+            if op == 0x11a:
+                case['field'] = rng.randrange(0x4000)
+                if rng.random() < 0.4:
+                    # A Gear field (8004f34c & 0xc000): each slot's Gear actor (8006f990 + 4*slot) re-created after the member.
+                    case['field'] |= rng.choice([0x4000, 0x8000, 0xc000]); staging['gear_actors'] = [rng.randrange(actors.ACTOR_COUNT) for _ in range(3)]
+            if op in (0x118, 0x1c6) and character == 11: case['field'] &= 0x3fff   # the guest has no Gear byte (8001acf0 reads past the records)
             if op in (0xc9, 0xcb) and rng.random() < 0.7:
                 # The controlled actor near (often inside) the tested quad, its feet below the quad's height and its top above.
                 q = staging['triggers'][code[1]]; xs, zs = [q[0], q[3], q[6], q[9]], [q[2], q[5], q[8], q[11]]

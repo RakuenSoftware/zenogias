@@ -10,6 +10,10 @@ Runs, in the actor sandbox of retail_motion_cases.py (four actors), one of:
 - follow: the party's followers 800815f0 over a trail (800b14f0, indexes 800b2360, 800c3910, 800b234e, 800b21cf), the
   velocity 80081f80 and 8009fa00 live, 800821f4 stubbed (+0xe8 compared).
 - record: the trail write 80081c54 (a0 = actor).
+- surface: the step 80084158 again, one or two of the others model surfaces (+4 0x80): 80083288 runs live over a random
+  mesh block (field entity +0 -> +4: mesh records at +0x10, vertices at +8), the model matrix +0xc built as 80072254 does (RotMatrix, ScaleMatrix), the
+  linked actors' +0x2c by 8004931c, 800afaa4 / 800afc30 by RotMatrix 8003f738 of the case's world and object-turn angles;
+  the COP2 routines they reach run on the full geometry model (psx_gte_model.FullGte).
 
 usage: retail_collision_cases.py disc1.bin out.json [cases per kind]
 """
@@ -22,18 +26,36 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import retail_field_cases as base
 import retail_actor_cases as actors
 import retail_motion_cases as motion
+from psx_gte_model import FullGte
 
 ENTITIES, ACTORS, ACTOR_COUNT = actors.ENTITIES, actors.ACTORS, actors.ACTOR_COUNT
 TRAIL, TRAIL_INDEX, RECORDED, STAND, KEEP_UP = 0x800b14f0, 0x800b2360, 0x800c3910, 0x800b234e, 0x800b21cf
 PRESSED, LATCH, DEBUG, SUSPENDED, HOLD = 0x800c2694, 0x800adf64, 0x800c268c, 0x800b21cc, 0x800b2176
+# RotMatrix, CompMatrix, MulMatrix2, ScaleMatrix, SetRotMatrix, SetTransMatrix, RotTrans, OuterProduct12, VectorNormal.
+SURFACE_GTE = ((0x8003f738, 0x8003f8b0), (0x8004931c, 0x8004947c), (0x80049bdc, 0x80049ce8), (0x80049dcc, 0x80049ef0), (0x80049efc, 0x80049f2c),
+               (0x80049f8c, 0x80049fac), (0x8004a54c, 0x8004a57c), (0x8004a480, 0x8004a4d8), (0x80048c4c, 0x80048e94))
+OBJECTS_AT, ANGLES = 0x80170000, 0x80168000   # surface actor a's drawn object at OBJECTS_AT + 0x1000 * a; RotMatrix angle scratch
+WORLD_ANGLES, WORLD_MATRIX, TURN_ANGLES, TURN_MATRIX = 0x800afa54, 0x800afaa4, 0x800b2184, 0x800afc30
 MODEL, MODEL_STATE = 0x80110000, 0x80150000   # model a at MODEL + 0x100 * a; its +0x7c state block (+0xc = 0: no landing)
 RECORDS = 0x80160800                          # the boarding records (+0x110) the stubbed 80031bdc hands out
-ENTRIES = {'step': 0x80084158, 'talk': 0x8008399c, 'follow': 0x800815f0, 'record': 0x80081c54}
+ENTRIES = {'step': 0x80084158, 'surface': 0x80084158, 'talk': 0x8008399c, 'follow': 0x800815f0, 'record': 0x80081c54}
 
 
 class CollisionSandbox(motion.MotionSandbox):
     def __init__(self, image):
         super().__init__(image)
+        # The COP2 routines 80083288 and its setup reach on the full geometry model (its matrices, RotTrans and 8007b07c's
+        # VectorNormal / OuterProduct12).
+        self.gte = FullGte()
+        for begin, end in SURFACE_GTE:
+            data = self.r(begin, end - begin)
+            for offset in range(0, len(data), 4):
+                word = struct.unpack_from('<I', data, offset)[0]; address = begin + offset
+                if word >> 26 in (0x12, 0x32, 0x3a) and address not in self.words:
+                    if word >> 26 == 0x12 and not (word & 1 << 25) and (word >> 21 & 31) not in (0, 2, 4, 6): continue
+                    self.words[address] = word
+                    self.cpu.hook_add(UC_HOOK_CODE, self.coprocessor, begin=address, end=address)
+        self.snapshot = bytes(self.cpu.mem_read(0, 0x200000))
         self.cpu.hook_add(UC_HOOK_CODE, self.commit, begin=0x80084a40, end=0x80084a40)
         self.cpu.hook_add(UC_HOOK_CODE, self.square, begin=0x80083e38, end=0x80083e38)
 
@@ -54,7 +76,7 @@ class CollisionSandbox(motion.MotionSandbox):
 
     def entry(self, case, op):
         c = case['collision']; kind = c['kind']; index = case['controlled']
-        if kind in ('step', 'talk'):
+        if kind in ('step', 'talk', 'surface'):
             self.cpu.reg_write(UC_MIPS_REG_A0, index); self.cpu.reg_write(UC_MIPS_REG_A1, ACTORS + index * 0x5c); self.cpu.reg_write(UC_MIPS_REG_A2, ENTITIES + index * 0x200)
         elif kind == 'record': self.cpu.reg_write(UC_MIPS_REG_A0, c['actor'])
         return ENTRIES[kind], base.RETURN
@@ -73,6 +95,7 @@ class CollisionSandbox(motion.MotionSandbox):
             self.w(script + 0x50, struct.pack('<3i', *words['normal'])); self.w(script + 0x62, struct.pack('<h', 0))
             self.w(model + 0xac, struct.pack('<I', (words['speed'] & 0xfff) << 7))
         self.w(MODEL_STATE, bytes(0x20))
+        if c.get('surface'): self.surfaces_prepare(case, c['surface'])
         trail = c['trail']
         for index, record in enumerate(trail['records']):
             at = TRAIL + 0x48 * index
@@ -84,6 +107,43 @@ class CollisionSandbox(motion.MotionSandbox):
         self.w(TRAIL_INDEX, struct.pack('<3I', *trail['index'])); self.w(RECORDED, struct.pack('<i', trail['recorded']))
         self.w(STAND, struct.pack('<h', trail['stand'])); self.w(KEEP_UP, bytes([trail['keep_up']]))
 
+    def call(self, address, *arguments):
+        cpu = self.cpu; sp, ra = cpu.reg_read(UC_MIPS_REG_SP), cpu.reg_read(UC_MIPS_REG_RA)
+        for register, value in zip((UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2), arguments): cpu.reg_write(register, value & 0xffffffff)
+        cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000); cpu.reg_write(UC_MIPS_REG_RA, base.RETURN)
+        cpu.emu_start(address, base.RETURN, count=100000)
+        if cpu.reg_read(UC_MIPS_REG_PC) != base.RETURN: raise RuntimeError(f'{address:08x} did not return')
+        cpu.reg_write(UC_MIPS_REG_SP, sp); cpu.reg_write(UC_MIPS_REG_RA, ra)
+
+    def rot_matrix(self, angles, target):
+        self.w(ANGLES, struct.pack('<3h', *angles)); self.call(0x8003f738, ANGLES, target); self.w(target + 0x14, bytes(12))
+
+    def surfaces_prepare(self, case, surface):
+        # The model matrices (+0xc: 80072254 from +0x50 and the scales, translation the whole position), the whole matrices
+        # (+0x2c: a linked actor's by 8004931c, links only to lower actors), 800afaa4 and 800afc30, and each surface's block.
+        self.gte = FullGte()
+        self.w(WORLD_ANGLES, struct.pack('<3h', *surface['world'])); self.rot_matrix(surface['world'], WORLD_MATRIX)
+        self.w(TURN_ANGLES, struct.pack('<3h', *surface['turn'])); self.rot_matrix(surface['turn'], TURN_MATRIX)
+        for actor, words in enumerate(case['actors']):
+            field = ACTORS + actor * 0x5c
+            # 80072254's body (the routine is a recorded stub in the actor sandbox): RotMatrix(+0x50) into +0xc, ScaleMatrix by
+            # the script entity's +0xf4 / +0xf6 / +0xf8 (s32 vector).
+            self.call(0x8003f738, field + 0x50, field + 0xc)
+            self.w(ANGLES + 0x10, struct.pack('<3i', *words.get('scales', [0x1000] * 3))); self.call(0x80049dcc, field + 0xc, ANGLES + 0x10)
+            self.w(field + 0x20, struct.pack('<3i', *(((p + 0x80000000) & 0xffffffff) - 0x80000000 >> 16 for p in words['position'])))
+            linked = words.get('linked', 0xff)
+            if linked == 0xff: self.w(field + 0x2c, self.r(field + 0xc, 0x20))
+            else: self.call(0x8004931c, ACTORS + linked * 0x5c + 0x2c, field + 0xc, field + 0x2c)
+        for actor, mesh in surface['meshes'].items():
+            obj = OBJECTS_AT + 0x1000 * int(actor); block = obj + 0x10; vertices = obj + 0x100; records = obj + 0x400
+            self.w(ACTORS + int(actor) * 0x5c, struct.pack('<I', obj)); self.w(obj + 4, struct.pack('<I', block))
+            self.w(block, struct.pack('<HHHHIII', 0, len(mesh['vertices']), 0, len(mesh['records']), vertices, vertices, records))
+            for index, v in enumerate(mesh['vertices']): self.w(vertices + 8 * index, struct.pack('<3hh', *v, 0))
+            at = records
+            for kind, primitives in mesh['records']:
+                self.w(at, struct.pack('<BBH', kind, 0, len(primitives))); at += 4
+                for indexes in primitives: self.w(at, struct.pack('<4H', *(list(indexes) + [0])[:4])); at += 8
+
     def stub(self, cpu, address, size, user):
         super().stub(cpu, address, size, user)
         if actors.STUBS.get(address) == 'alloc': cpu.reg_write(UC_MIPS_REG_V0, RECORDS + 0x100)   # 80031bdc(12): a fresh boarding record
@@ -94,7 +154,7 @@ class CollisionSandbox(motion.MotionSandbox):
         for actor in range(ACTOR_COUNT):
             script = ENTITIES + actor * 0x200
             record_at = struct.unpack('<I', self.r(script + 0x110, 4))[0]
-            words.append(dict(carrier=self.r(script + 0x74, 1)[0], counter3=self.r(script + 0xe3, 1)[0], record=list(struct.unpack('<3H2xh', self.r(record_at, 10))),
+            words.append(dict(carrier=self.r(script + 0x74, 1)[0], counter3=self.r(script + 0xe3, 1)[0], record=list(struct.unpack('<3H2xh', self.r(record_at, 10))), normal=list(struct.unpack('<3i', self.r(script + 0x50, 12))),
                               allocated=struct.unpack('<I', self.r(script + 0x134, 4))[0] & 0x80))
         trail = []
         for index in range(32):
@@ -113,11 +173,51 @@ def record(rng):
                 velocity=[rng.randrange(-0x40000, 0x40000) for _ in range(3)], normal=[rng.randrange(-4096, 4097) for _ in range(3)], material=rng.randrange(1 << 32), layer=rng.randrange(4))
 
 
+def surface_case(rng, entities, words, controlled):
+    # One or two of the others are model surfaces with a mesh of triangles and quads around the controlled actor's next point
+    # (some windings reversed, so NormalClip rejects them); links (+0x75) only to lower actors; turn axes and tilts.
+    others = [a for a in range(ACTOR_COUNT) if a != controlled]
+    chosen = rng.sample(others, rng.choice([1, 1, 2]))
+    meshes = {}
+    for actor in range(ACTOR_COUNT): words[actor].update(linked=0xff, direction11c=0, object_c=0, object_14=0)
+    for actor in chosen:
+        e, w = entities[actor], words[actor]
+        e['flags4'] |= 0x80; e['flags0'] &= ~1
+        e['flags12c'] = (e['flags12c'] & ~3) | rng.choice([0, 0, 0, 1, 2, 3])
+        w['tilt'] = rng.choice([0, rng.randrange(0x1000), rng.randrange(0x10000)])
+        w['rotation'] = [rng.choice([0, 0, 0, rng.randrange(-0x100, 0x100), rng.randrange(0x10000)]) & 0xffff, rng.randrange(0x10000) if rng.random() < 0.7 else 0, rng.choice([0, 0, rng.randrange(-0x100, 0x100)]) & 0xffff]
+        w['scales'] = [rng.choice([0x1000, 0x1000, 0x800, 0x1800]), rng.choice([0x1000, 0x1000, 0x2000]), rng.choice([0x1000, 0x1000, 0x800])]
+        target = words[controlled]['position']
+        w['position'] = [(target[0] + (rng.randrange(-12, 13) << 16)), target[1] + (rng.choice([0, 0x100000, -0x200000, rng.randrange(-80, 80) << 16])), target[2] + (rng.randrange(-12, 13) << 16)]
+        w['position'] = [((v + 0x80000000) & 0xffffffff) - 0x80000000 for v in w['position']]
+        if actor > 0 and rng.random() < 0.3: w['linked'] = rng.randrange(actor)
+        # A 3 x 3 grid of jittered vertices (cells of span, either winding) plus a few loose ones.
+        span = rng.choice([24, 40, 80]); height = rng.choice([0, 10, 60]); lift = rng.choice([0, 0, -40])
+        vertices = [[(column - 1) * span + rng.randrange(-span // 4, span // 4 + 1), rng.randrange(-height, height + 1) + lift, (row - 1) * span + rng.randrange(-span // 4, span // 4 + 1)] for row in range(3) for column in range(3)]
+        vertices += [[rng.randrange(-2 * span, 2 * span), rng.randrange(-height, height + 1), rng.randrange(-2 * span, 2 * span)] for _ in range(rng.randrange(0, 4))]
+        if rng.random() < 0.05: vertices[0] = [rng.choice([-0x7000, 0x7000]), 0, 0x7000]   # saturates
+        n = len(vertices); records = []
+        cells = [(row * 3 + column, row * 3 + column + 1, row * 3 + column + 3, row * 3 + column + 4) for row in range(2) for column in range(2)]
+        for _ in range(rng.randrange(1, 4)):
+            kind = rng.choice([0, 1, 4, 8, 9, 0xc, 0x10]); primitives = []
+            for _ in range(rng.randrange(0, 6)):
+                a, b, c, d = rng.choice(cells)
+                if rng.random() < 0.15: corners = [rng.randrange(n) for _ in range(4)]
+                elif kind & 8: corners = [a, b, c, d] if rng.random() < 0.5 else [b, a, d, c]
+                else: corners = rng.choice([[a, b, c], [b, d, c], [a, c, b], [b, c, d]])
+                primitives.append(corners[:4 if kind & 8 else 3])
+            records.append([kind, primitives])
+        meshes[str(actor)] = dict(vertices=vertices, records=records)
+    # The world and object turns rotate every position about the origin: mostly none, sometimes a few units' worth.
+    def angles(): return [0, 0, 0] if rng.random() < 0.6 else [rng.choice([0, rng.randrange(-4, 5), rng.randrange(0x1000)]) for _ in range(3)]
+    return dict(meshes=meshes, world=angles(), turn=angles())
+
+
 def main():
     image, out = sys.argv[1], sys.argv[2]
     per = int(sys.argv[3]) if len(sys.argv) > 3 else 500
     box = CollisionSandbox(image); rng = random.Random(20261111); cases = []; failures = 0
-    for kind in ('step', 'talk', 'follow', 'record'):
+    for kind in ('step', 'talk', 'follow', 'record', 'surface'):
         made = 0
         while made < per:
             entities = [base.random_entity(rng) for _ in range(ACTOR_COUNT)]
@@ -153,7 +253,7 @@ def main():
                 for actor, (e, w) in enumerate(zip(entities, words)):
                     if actor != controlled and rng.random() < 0.8:
                         e['flags0'] |= 0x1000000; w['object_flags'] &= ~0x20; w['character'] = rng.choice([0, 1, 2, 3])
-            if kind == 'step':
+            if kind in ('step', 'surface'):
                 # Most others within reach of the controlled actor's circle.
                 for actor, w in enumerate(words):
                     if actor != controlled and rng.random() < 0.7:
@@ -161,11 +261,12 @@ def main():
                         w['position'] = [v - (1 << 32) if v & 0x80000000 else v for v in w['position']]
                         w['bounds'][3] = rng.choice([0x10, 0x20]); w['bounds'][1] = rng.choice([0x10, 0x30])
             entities[controlled]['flags0'] &= ~1
-            if kind == 'step': entities[controlled]['flags0'] &= ~0x10000 if rng.random() < 0.8 else ~0
+            if kind in ('step', 'surface'): entities[controlled]['flags0'] &= ~0x10000 if rng.random() < 0.8 else ~0
+            surface = surface_case(rng, entities, words, controlled) if kind == 'surface' else None
             trail = dict(records=[record(rng) for _ in range(32)], index=[rng.randrange(32) for _ in range(3)], recorded=rng.choice([-1, 0]), stand=rng.choice([0, 0, 1]), keep_up=rng.choice([0, 0, 0, 1]))
             if rng.random() < 0.5: trail['index'][1] = (trail['index'][0] + rng.choice([10, 10, 0, 3])) & 0x1f
             if rng.random() < 0.5: trail['index'][2] = (trail['index'][0] + rng.choice([20, 20, 0, 5])) & 0x1f
-            collision = dict(kind=kind, pressed=rng.choice([0, 0x20, 0x20, rng.randrange(0x10000)]), latch=rng.choice([0, 1]), suspended=rng.choice([0, 0, 0, 1]), trail=trail, actor=controlled)
+            collision = dict(surface=surface, kind=kind, pressed=rng.choice([0, 0x20, 0x20, rng.randrange(0x10000)]), latch=rng.choice([0, 1]), suspended=rng.choice([0, 0, 0, 1]), trail=trail, actor=controlled)
             case = dict(code='a7', bitmap=bytes(0x80).hex(), entries=[[rng.randrange(0x400) for _ in range(32)] for _ in range(ACTOR_COUNT)], party=[0xff, 0xff, 0xff],
                         characters=rng.choice([[0, 1, 2], [1, 0xff, 0xff], [2, 3, 0xff], [3, 2, 1]]), ended=0, gears=0, controlled=controlled, change=0, idle_marks=0, held=0, field=0,
                         windows=[(0, 0, 0)] * 4, pad=0, alternate=0, view_heading=0, dialogues=[1, 1, 1, 1], in_gear=[0, 0, 0], vars=bytes(0x800).hex(), entities=entities, actors=words,
@@ -175,6 +276,8 @@ def main():
             for w in words: w['model82'] = 0; w['model2c'] = 0
             try: case['after'] = box.run_case(case)
             except Exception as error:   # a state the routine cannot run (unicorn fault): not a case
+                failures += 1
+                if failures > 50 * per: raise RuntimeError(f'{kind}: no case runs ({error!r})')
                 continue
             cases.append(case); made += 1
     Path(out).write_text(json.dumps(cases))

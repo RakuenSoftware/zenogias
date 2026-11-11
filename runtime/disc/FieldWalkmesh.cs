@@ -34,15 +34,19 @@ public sealed class WalkmeshLayer
 
     /// <summary>8007b07c's plane normal of a triangle (what 8007b1c4 hands back and 800815f0 / 8009e574 keep in script entity
     /// +0x50..+0x58): OuterProduct12 (8004a480) of VectorNormal (80048d7c) of B - A and of C - A.</summary>
-    public (int X, int Y, int Z) Normal(int triangle)
+    public (int X, int Y, int Z) Normal(int triangle) { var t = Triangles[triangle]; return PlaneNormal(Vertices, t.A, t.B, t.C); }
+
+    /// <summary>8007b07c's plane normal of the triangle (a, b, c) of a vertex array (s16 x, y, z per vertex):
+    /// OuterProduct12 (8004a480) of VectorNormal (80048d7c) of B - A and of C - A. One implementation for the walk layers and
+    /// the model surfaces (80083288).</summary>
+    public static (int X, int Y, int Z) PlaneNormal(short[] vertices, int a, int b, int c)
     {
-        var t = Triangles[triangle];
         Xeno.Battling.BattlingVector Edge(int to)
         {
-            Xeno.Battling.BattlingMath.Normalize(Vertices[to * 3] - Vertices[t.A * 3], Vertices[to * 3 + 1] - Vertices[t.A * 3 + 1], Vertices[to * 3 + 2] - Vertices[t.A * 3 + 2], out var n);
+            Xeno.Battling.BattlingMath.Normalize(vertices[to * 3] - vertices[a * 3], vertices[to * 3 + 1] - vertices[a * 3 + 1], vertices[to * 3 + 2] - vertices[a * 3 + 2], out var n);
             return new(n.X, n.Y, n.Z);
         }
-        var normal = Xeno.Battling.BattlingMath.OuterProduct12(Edge(t.B), Edge(t.C));
+        var normal = Xeno.Battling.BattlingMath.OuterProduct12(Edge(b), Edge(c));
         return (normal.X, normal.Y, normal.Z);
     }
 
@@ -71,11 +75,14 @@ public sealed class WalkmeshLayer
     /// <summary>8007b07c: the height of the triangle's plane at (x, z) (s16 x and z): with the plane normal n
     /// (<see cref="Normal"/>), A.y + (-(n.x * (x - A.x)) - n.z * (z - A.z)) / n.y in 32-bit products and a truncating
     /// division, kept to 16 bits; 0 when n.y is 0.</summary>
-    public int Height(int triangle, int x, int z)
+    public int Height(int triangle, int x, int z) { var t = Triangles[triangle]; return PlaneHeight(Vertices, t.A, t.B, t.C, x, z); }
+
+    /// <summary>8007b07c on the triangle (a, b, c) of a vertex array: the plane's height at (x, z) (<see cref="Height"/>).</summary>
+    public static int PlaneHeight(short[] vertices, int a, int b, int c, int x, int z)
     {
-        var t = Triangles[triangle]; var n = Normal(triangle);
+        var n = PlaneNormal(vertices, a, b, c);
         if (n.Y == 0) return 0;
-        int ax = Vertices[t.A * 3], ay = Vertices[t.A * 3 + 1], az = Vertices[t.A * 3 + 2];
+        int ax = vertices[a * 3], ay = vertices[a * 3 + 1], az = vertices[a * 3 + 2];
         int sum = unchecked(-(n.X * ((short)x - ax)) - n.Z * ((short)z - az));
         return (short)(ay + (sum == int.MinValue && n.Y == -1 ? sum : sum / n.Y));
     }

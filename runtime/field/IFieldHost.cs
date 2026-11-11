@@ -141,9 +141,13 @@ public interface IFieldHost
     bool IdleMarksSuppressed { get; set; }
     /// <summary>800b2176: the player's control is held.</summary>
     bool PlayerControlHeld { get; }
-    /// <summary>a7's free path, the part the player's scene owns: 800adb68 = 1 (the player moved this frame) and the idle
-    /// counter / talk check on circle (8009f6a8..8009f90c, 80081f5c).</summary>
-    void PlayerControlStep(int actor);
+    /// <summary>800b2340 (fe ae): the frames between launches; 800b2342 the frames until the next (a7 sets it from 800b2340 at a
+    /// launch and counts it down).</summary>
+    int LaunchTicks { get; }
+    int LaunchCounter { get; set; }
+    /// <summary>fe ae (80096af4): 800b2344 = enabled, 800b2346 = the jump animation, 800b2340 = the frames between launches,
+    /// 800b2342 = 0.</summary>
+    void SetLaunch(int enabled, int animation, int ticks);
     /// <summary>The field's random encounters (800b2294..800b22e0, weights 80065adc): f7 arms them, a7 steps them (80079288).</summary>
     FieldEncounters Encounters { get; }
     /// <summary>800adb2c == 1: a music bank streams from the disc (80085560 sets it, 80085548 clears it).</summary>
@@ -177,6 +181,9 @@ public interface IFieldHost
     void SetActorLayer(int actor, int layer);
     /// <summary>80080968: the material word of the actor's triangle on its layer (0 when +4 marks the layer free).</summary>
     int SurfaceMaterial(int actor);
+    /// <summary>The material index (byte +0xc) of the triangle the actor stands on in its walk layer (script entity +8 + 2*layer
+    /// into the layer's table 800afb24), read by fe 06 (80095d6c).</summary>
+    int SurfaceMaterialIndex(int actor);
     /// <summary>8007b814 / 8007bac0: the step <paramref name="step"/> (16.16, y down) one frame of the actor's walk takes on
     /// its walk surface, handed back along the surface (to the surface's height, or with an <paramref name="elevation"/>,
     /// +0 bit 0x40000 / 8007b9f4, to that height); false when it cannot be taken (no triangle, blocked). The actor does
@@ -191,6 +198,8 @@ public interface IFieldHost
     /// <summary>Script entity +0x50..+0x58: the plane normal (8007b07c) of the triangle under the actor on its walk layer, as
     /// the frame's commit (800815f0) left it.</summary>
     (int X, int Y, int Z) SurfaceNormal(int actor);
+    /// <summary>80084338: standing on a model surface again writes that polygon's plane normal into the actor's +0x50..+0x58.</summary>
+    void SetSurfaceNormal(int actor, (int X, int Y, int Z) normal);
     /// <summary>Model (field entity +4) +0x84: the walk surface's height under the actor (y down, whole units) as the frame's
     /// commit (80081bc4) and the placement (8009e71c) keep it.</summary>
     int ActorGround(int actor);
@@ -462,7 +471,9 @@ public class UnboundFieldHost : IFieldHost
     public bool IdleMarksSuppressed { get; set; }
     /// <summary>800b2176 in <see cref="Control"/>.</summary>
     public bool PlayerControlHeld { get => Control.PlayerHold != 0; set => Control.PlayerHold = value ? -1 : 0; }
-    public virtual void PlayerControlStep(int actor) => Calls.Add($"control({actor})");
+    public int LaunchTicks { get; set; }
+    public int LaunchCounter { get; set; }
+    public virtual void SetLaunch(int enabled, int animation, int ticks) { LaunchEnabled = enabled; LaunchAnimation = animation; LaunchTicks = ticks; LaunchCounter = 0; }
     public FieldEncounters Encounters { get; set; } = new();
     public bool MusicStreaming { get; set; }
     public bool FieldLoopRunning { get; set; } = true;
@@ -500,10 +511,13 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.Dictionary<int, bool> Visible = new();
     public readonly System.Collections.Generic.Dictionary<int, int> Materials = new();
     public virtual int SurfaceMaterial(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Materials, actor);
+    public readonly System.Collections.Generic.Dictionary<int, int> MaterialIndexes = new();
+    public virtual int SurfaceMaterialIndex(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(MaterialIndexes, actor);
     /// <summary>Walks recorded as "walk(actor,x,y,z)"; <see cref="Blocked"/> actors cannot move.</summary>
     public readonly System.Collections.Generic.HashSet<int> Blocked = new();
     public readonly System.Collections.Generic.Dictionary<int, (int X, int Y, int Z)> Normals = new();
     public virtual (int X, int Y, int Z) SurfaceNormal(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Normals, actor);
+    public virtual void SetSurfaceNormal(int actor, (int X, int Y, int Z) normal) => Normals[actor] = normal;
     public readonly System.Collections.Generic.Dictionary<int, int> Grounds = new();
     public virtual int ActorGround(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Grounds, actor);
     public int LaunchEnabled { get; set; }
