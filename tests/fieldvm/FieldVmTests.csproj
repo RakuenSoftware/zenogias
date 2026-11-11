@@ -12,6 +12,11 @@
   <ItemGroup>
     <Compile Include="../../runtime/disc/*.cs" />
     <Compile Include="../../runtime/ScriptVariables.cs" />
+    <Compile Include="../../runtime/field/*.cs" />
     <Compile Include="*.cs" />
   </ItemGroup>
+  <!-- The architecture rules fail the build when interpreter/decoder code conditions on field, actor or battle numbers. -->
+  <Target Name="FieldArchitectureRules" AfterTargets="Build">
+    <Exec Command="dotnet &quot;$(TargetPath)&quot; architecture --root=&quot;$(MSBuildProjectDirectory)/../..&quot;" />
+  </Target>
 </Project>

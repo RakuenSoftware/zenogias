@@ -1,0 +1,224 @@
+namespace Xeno.Field;
+
+/// <summary>
+/// The interpreter's own opcodes: control flow, calls, requests between actors, waits and variable arithmetic.
+/// Each handler follows the retail handler named in its comment.
+/// </summary>
+public sealed partial class FieldInterpreter
+{
+    private void RegisterLogic()
+    {
+        Register(0x00, static vm => vm.EndSlot());                                  // 800a1b70
+        Register(0x01, static vm => vm.JumpTo(vm.U16(1)));                         // 800a1e74
+        Register(0x02, static vm => vm.If());                                      // 800a1bd0
+        Register(0x04, static vm => vm.RestartMainScripts());                      // 800a1a8c
+        Register(0x05, static vm => vm.Call(3));                                   // 800a17f4
+        Register(0x06, static vm => vm.Call(5));                                   // 800a1730
+        Register(0x07, static vm => vm.Request(RequestMode.Start));                // 8009eb78
+        Register(0x08, static vm => vm.Request(RequestMode.UntilRunning));         // 8009ed68
+        Register(0x09, static vm => vm.Request(RequestMode.UntilDone));            // 8009f0a0
+        Register(0x0d, static vm => vm.Return());                                  // 800a18b8
+        foreach (int nop in new[] { 0x13, 0xfd, 0xff }) Register(nop, static vm => vm.Advance(1)); // 800a2fc0
+        Register(0x26, static vm => vm.Wait());                                    // 8009dd34
+        Register(0x35, static vm => vm.Store(vm.Operand(3, vm.U8(5), 0x40), 6));  // 8009d9a4
+        Register(0x36, static vm => vm.Store(1, 3));                               // 8009d960
+        Register(0x37, static vm => vm.Store(0, 3));                               // 8009d91c
+        Register(0x38, static vm => vm.Store(vm.Get(vm.U16(1)) + vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d890
+        Register(0x39, static vm => vm.Store(vm.Get(vm.U16(1)) - vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d804
+        Register(0x3a, static vm => vm.Store(vm.Get(vm.U16(1)) | 1 << vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d644
+        Register(0x3b, static vm => vm.Store(vm.Get(vm.U16(1)) & ~(1 << vm.Operand(3, vm.U8(5), 0x40)), 6)); // 8009d408
+        Register(0x3c, static vm => vm.Store(vm.Get(vm.U16(1)) + 1, 3));         // 8009d340
+        Register(0x3d, static vm => vm.Store(vm.Get(vm.U16(1)) - 1, 3));         // 8009d3a4
+        Register(0x3e, static vm => vm.Store(vm.Get(vm.U16(1)) & vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d5b8
+        Register(0x3f, static vm => vm.Store(vm.Get(vm.U16(1)) | vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d52c
+        Register(0x40, static vm => vm.Store(vm.Get(vm.U16(1)) ^ vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d4a0
+        Register(0x41, static vm => vm.Store(vm.Get(vm.U16(1)) << vm.ImmediateOrVariable(3), 5)); // 8009d2d0 (sllv)
+        Register(0x42, static vm => vm.Store(vm.Get(vm.U16(1)) >> vm.ImmediateOrVariable(3), 5)); // 8009d260 (srav)
+        Register(0x84, static vm => vm.Branch(vm.Get(0) < vm.ImmediateOrVariable(1), 5, 3));  // 80096644
+        Register(0x85, static vm => vm.Branch(vm.ImmediateOrVariable(1) < vm.Get(0), 5, 3));  // 800966b4
+        Register(0x86, static vm => vm.Branch(vm.Get(0) == vm.ImmediateOrVariable(1), 5, 3)); // 80096724
+    }
+
+    /// <summary>Stores into the variable named by u16 at +1 and advances.</summary>
+    private void Store(int value, int length)
+    {
+        Set(U16(1), value);
+        Advance(length);
+    }
+
+    /// <summary>True: PC += length; false: PC = u16 at +targetOffset (the retail branch form).</summary>
+    private void Branch(bool condition, int length, int targetOffset)
+    {
+        if (condition) Advance(length);
+        else JumpTo(U16(targetOffset));
+    }
+
+    /// <summary>
+    /// 02 (800a1bd0): control byte +5. High nibble: 0x00 variable/variable, 0x40 variable/literal, 0x80
+    /// literal/variable, 0xc0 literal/literal; any other high nibble compares 0 with 0. A literal compared with a
+    /// variable takes that variable's signedness (800a2fe0). Low nibble: 0 ==, 1 !=, 2 &gt;, 3 &lt;, 4 &gt;=, 5 &lt;=,
+    /// 6 and 9 a&amp;b, 7 !=, 8 a|b, 10 ~a&amp;b, other false. True falls through 8 bytes, false jumps to u16 +6.
+    /// </summary>
+    private void If()
+    {
+        int control = U8(5);
+        int a = 0, b = 0;
+        switch (control & 0xf0)
+        {
+            case 0x00:
+                a = Get(U16(1)); b = Get(U16(3));
+                b = Script.IsUnsigned(U16(1)) ? b & 0xffff : (short)b;
+                break;
+            case 0x40:
+                a = Get(U16(1)); b = S16(3);
+                b = Script.IsUnsigned(U16(1)) ? b & 0xffff : (short)b;
+                break;
+            case 0x80:
+                a = S16(1); b = Get(U16(3));
+                a = Script.IsUnsigned(U16(3)) ? a & 0xffff : (short)a;
+                break;
+            case 0xc0:
+                a = S16(1); b = S16(3);
+                break;
+        }
+        bool result = (control & 0xf) switch
+        {
+            0 => a == b,
+            1 => a != b,
+            2 => a > b,
+            3 => a < b,
+            4 => a >= b,
+            5 => a <= b,
+            6 or 9 => (a & b) != 0,
+            7 => a != b,
+            8 => (a | b) != 0,
+            10 => (~a & b) != 0,
+            _ => false,
+        };
+        Branch(result, 8, 6);
+    }
+
+    /// <summary>04 (800a1a8c): every slot at priority 7 restarts at entry 1; the running slot ends and the frame yields.</summary>
+    private void RestartMainScripts()
+    {
+        var entity = Entity;
+        for (int slot = 0; slot < FieldScriptEntity.SlotCount; slot++)
+            if (entity.Slots[slot].Priority == 7) entity.Slots[slot].Pc = (ushort)Script.Entry(Actor, 1);
+        var current = entity.Current;
+        current.Flags |= 0x3c0000;
+        current.Script = 0xff;
+        Yielded = true;
+    }
+
+    /// <summary>05/06 (800a17f4/800a1730): push PC+length at the call depth (+0x12c bits 6..8, 4 deep), jump to u16 +1.</summary>
+    private void Call(int length)
+    {
+        var entity = Entity;
+        if (entity.Depth == FieldScriptEntity.StackDepth)
+            throw Error("call stack overflow: retail prints a debug message and parks the script here (800a1870)");
+        entity.Stack[entity.Depth] = (ushort)(entity.Pc + length);
+        entity.Pc = (ushort)U16(1);
+        entity.Depth = entity.Depth + 1;
+    }
+
+    /// <summary>0d (800a18b8): pop the call stack; with an empty stack the slot ends as with 00.</summary>
+    private void Return()
+    {
+        var entity = Entity;
+        if (entity.Depth == 0) { EndSlot(); return; }
+        entity.Depth = entity.Depth - 1;
+        entity.Pc = entity.Stack[entity.Depth];
+    }
+
+    /// <summary>
+    /// 26 (8009dd34): the slot counter (+0x8e) is loaded with the operand (800acdec +1) when zero, otherwise counts
+    /// down; the instruction completes when the counter is zero. Always ends the frame.
+    /// </summary>
+    private void Wait()
+    {
+        var slot = Entity.Current;
+        slot.Counter = slot.Counter == 0 ? (byte)ImmediateOrVariable(1) : (byte)(slot.Counter - 1);
+        if (slot.Counter == 0) Advance(3);
+        Yielded = true;
+    }
+
+    private enum RequestMode { Start, UntilRunning, UntilDone }
+
+    /// <summary>
+    /// 07/08/09: request script (byte +2 &amp; 0x1f) of actor (byte +1, 8009cdb4) at priority byte+2 &gt;&gt; 5.
+    /// 07 (8009eb78) only starts it. 08 (8009ed68) waits until the target runs that slot or the slot is free again;
+    /// 09 (8009f0a0) waits until the slot is free again. A script the target already holds (8009eb48) is not started;
+    /// with no free slot (priority 0xf and not reserved) the instruction repeats. An empty party slot (0xff) or a
+    /// target with +4 bit 0x100000 skips the request (the latter also clears the waiting state).
+    /// </summary>
+    private void Request(RequestMode mode)
+    {
+        int target = ActorOperand(1);
+        if (target == 0xff) { Advance(3); return; }
+        if ((uint)target >= (uint)Entities.Length) throw Error($"request names actor {target} of {Entities.Length}");
+        var other = Entities[target];
+        var self = Entity;
+        if ((other.Flags4 & 0x100000) != 0)
+        {
+            self.Current.Status = 0;
+            other.Slots[self.WaitedSlot].Reserved = false;
+            Advance(3);
+            return;
+        }
+        int script = U8(2) & 0x1f, priority = U8(2) >> 5;
+        int status = mode == RequestMode.Start ? 0 : self.Current.Status;
+        if (status == 0)
+        {
+            if (Holds(other, script)) { Advance(3); return; }
+            int free = -1;
+            for (int slot = 0; slot < FieldScriptEntity.SlotCount; slot++)
+                if (other.Slots[slot].IsFree && !other.Slots[slot].Reserved) { free = slot; break; }
+            if (free < 0) return; // repeats (8009eca4, 8009eedc, 8009f230)
+            var started = other.Slots[free];
+            started.Pc = (ushort)Script.Entry(target, script);
+            started.Priority = priority;
+            if (mode == RequestMode.Start)
+            {
+                started.Script = (byte)script;
+                Advance(3);
+                return;
+            }
+            // Retail marks the slot the requester waited on before (the old +0xcf), then records the new one.
+            other.Slots[self.WaitedSlot].Reserved = true;
+            started.Script = (byte)script;
+            self.WaitedSlot = (byte)free;
+            self.Current.Status = 1;
+            return;
+        }
+        bool reached = other.CurrentSlot == self.WaitedSlot || other.Slots[self.WaitedSlot].IsFree;
+        if (mode == RequestMode.UntilRunning)
+        {
+            if (status != 1) return; // 8009ee64: other states repeat
+            if (!reached) { Yielded = true; return; }
+            Advance(3);
+            self.Current.Status = 0;
+            other.Slots[self.WaitedSlot].Reserved = false;
+            return;
+        }
+        if (status == 1)
+        {
+            if (reached) self.Current.Status = 2; // 8009f268: checked again by the next execution
+            else Yielded = true;
+            return;
+        }
+        if (status == 2)
+        {
+            if (!other.Slots[self.WaitedSlot].IsFree) { Yielded = true; return; }
+            self.Current.Status = 0;
+            other.Slots[self.WaitedSlot].Reserved = false;
+            Advance(3);
+        }
+    }
+
+    /// <summary>8009eb48: whether any slot of the entity runs script <paramref name="script"/>.</summary>
+    private static bool Holds(FieldScriptEntity entity, int script)
+    {
+        foreach (var slot in entity.Slots) if (slot.Script == script) return true;
+        return false;
+    }
+}
