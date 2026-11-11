@@ -79,5 +79,58 @@ public static class GearRigSource
         };
     }
 
+    /// <summary>Battle overlay: directory 1 file 0x10 (LZSS), loaded at 8006faf0.</summary>
+    public const int BattleOverlayDirectory = 1, BattleOverlayFile = 0x10 - 2;
+    /// <summary>800c3508: per party Gear, the directory 41 file number of its battle control data (model = number - 1).</summary>
+    public const uint PartyGearTable = 0x800c3508, BattleOverlayBase = 0x8006faf0;
+    public const int PartyGearDirectory = 41, EnemyDirectory = 13;
+
+    /// <summary>A party Gear's battle rig (800c3508 table of the battle overlay).</summary>
+    public static GearRigData PartyGear(XenoDisc disc, byte[] battleOverlay, int gear)
+    {
+        int at = checked((int)(PartyGearTable - BattleOverlayBase)) + gear * 2;
+        if (gear < 0 || at >= battleOverlay.Length) throw new InvalidDataException($"Party Gear {gear} is outside the battle overlay's table at 800c3508.");
+        int start = battleOverlay[at];
+        if (start == 0) throw new InvalidDataException($"Party Gear {gear} has no battle model bank (800c3508 entry 0).");
+        return Load(gear, disc.DirectoryFile(PartyGearDirectory, start - 1), disc.DirectoryFile(PartyGearDirectory, start));
+    }
+
+    /// <summary>
+    /// The roster entry whose model and control data each Gear entry of an enemy set uses, as 801e6314 resolves it:
+    /// twelve-byte entries from +8 (control offset, model offset, Gear byte at +8). A model word of 8 or more is a model;
+    /// a smaller one names the entry it shares (801e64a8), and the walk ends there (801e66c8).
+    /// </summary>
+    public static Dictionary<int, int> EnemyGearModels(byte[] roster)
+    {
+        if (roster.Length < 8 || roster[0] is < 1 or > 8 || 8 + roster[0] * 12 > roster.Length) throw new InvalidDataException("Enemy roster header is invalid.");
+        var models = new Dictionary<int, int>(); bool ended = false;
+        for (int index = 0; index < roster[0]; index++)
+        {
+            int control = BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(8 + index * 12)), model = BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(12 + index * 12));
+            bool gear = roster[16 + index * 12] != 0;
+            if (!gear) { if (ended && model >= 8) throw new InvalidDataException($"Enemy roster entry {index} follows a shared Gear entry and is never loaded."); continue; }
+            if (model >= 8)
+            {
+                if (ended) throw new InvalidDataException($"Enemy roster entry {index} follows a shared Gear entry and is never loaded.");
+                if (!(8 + roster[0] * 12 <= control && control < model && model < roster.Length)) throw new InvalidDataException($"Enemy roster entry {index} has control {control:#x} and model {model:#x} outside its roster.");
+                models[index] = index;
+            }
+            else
+            {
+                if (!models.TryGetValue(model, out int owner) || owner != model) throw new InvalidDataException($"Shared enemy Gear entry {index} names entry {model}, which loads no model.");
+                models[index] = model; ended = true;
+            }
+        }
+        return models;
+    }
+
+    /// <summary>An enemy Gear's rig: entry <paramref name="entry"/> of enemy set <paramref name="set"/> (directory 13 file 2s+1).</summary>
+    public static GearRigData EnemyGear(XenoDisc disc, int set, int entry)
+    {
+        var roster = disc.DirectoryFile(EnemyDirectory, set * 2 + 1);
+        int control = BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(8 + entry * 12)), model = BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(12 + entry * 12));
+        return Load(entry, roster[model..], roster[control..]);
+    }
+
     private static short S(byte[] data, int at) => at + 2 <= data.Length ? BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(at)) : throw new InvalidDataException($"Rig pose read at {at:#x} leaves its {data.Length} bytes.");
 }

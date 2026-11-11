@@ -46,6 +46,27 @@ internal static class Program
                 }
                 return 0;
             }
+            case "battlerigs":
+            {
+                // battlerigs FIELD.BATTLE: the party Gear 0 rig and every Gear entry of the formation's enemy set.
+                using var disc = XenoDisc.OpenImage(image); string output = Option("--out", ".");
+                var overlay = XenoDisc.Unpack(disc.DirectoryFile(GearRigSource.BattleOverlayDirectory, GearRigSource.BattleOverlayFile));
+                foreach (string spec in positional.Skip(1))
+                {
+                    var parts = spec.Split('.'); int field = int.Parse(parts[0], CultureInfo.InvariantCulture), battle = int.Parse(parts[1], CultureInfo.InvariantCulture);
+                    var formation = BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, battle);
+                    var rigs = new List<(string, GearRigData)>();
+                    for (int gear = 0; gear < 16; gear++) { try { rigs.Add(($"party-gear{gear}", GearRigSource.PartyGear(disc, overlay, gear))); } catch (System.IO.InvalidDataException) { } }
+                    foreach (var (entry, owner) in GearRigSource.EnemyGearModels(disc.DirectoryFile(GearRigSource.EnemyDirectory, formation[0] * 2 + 1)))
+                        if (entry == owner) rigs.Add(($"enemy{entry}", GearRigSource.EnemyGear(disc, formation[0], entry)));
+                    foreach (var (name, data) in rigs)
+                    {
+                        RigDump.Write(data, System.IO.Path.Combine(output, spec + "-" + name));
+                        Console.WriteLine($"DECODE3D_BATTLE_RIG battle={spec} rig={name} blocks={data.Geometry.Blocks.Count} bones={data.Bones.Length} relocated={data.Relocated}");
+                    }
+                }
+                return 0;
+            }
             case "rigs":
             {
                 // Every rig resource pair of directory 4 from 0x6ba: decode or name the failing feature.
