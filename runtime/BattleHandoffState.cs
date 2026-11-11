@@ -26,8 +26,15 @@ public sealed class BattleEntryRegisters
 /// 800a5600 receives falling from 0x80 to 0 in steps of 4 per frame (80078f44..80078fd4).</summary>
 public enum BattleReturnMode : byte { Reveal=0, BrightnessRamp=1 }
 
-public readonly record struct BattleHandoff(int Field, int Formation, bool Resume, FieldDestination? Return, BattleEntryMode Entry=BattleEntryMode.Encounter)
+/// <param name="Encounters">The formation buffer 800658dc as the starter filled it, when it is not the field archive's
+/// encounter section (80071054..80071068): the world map copies the chosen region's 0x260-byte block there (80075e7c).
+/// Null for a field's battle.</param>
+public readonly record struct BattleHandoff(int Field, int Formation, bool Resume, FieldDestination? Return, BattleEntryMode Entry=BattleEntryMode.Encounter, byte[]? Encounters=null)
 {
+    /// <summary>The block the battle reads its formation from (800658dc): <see cref="Encounters"/>, else the archive's
+    /// encounter section of <see cref="Field"/>.</summary>
+    public byte[] EncounterBlock(Xeno.Disc.XenoDisc disc)=>Encounters??Xeno.Disc.FieldArchive.Load(disc,Field&0x3fff).Encounters;
+
     /// <summary>Once the entry phase ends the battle program frees the sound-effect set it was handed (800595d0, a
     /// "seds" set: 8003852c checks that magic) and, in every mode but Fade, first silences the voices playing from it
     /// (80071290, 8003a094). The music is a separate handle (80062528) that this code does not touch.</summary>

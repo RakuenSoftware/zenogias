@@ -15,6 +15,10 @@ public partial class TitleLoop
     public BattleHandoff? DiscBattleRequest { get; private set; }
     public int DiscBattleFormation => DiscBattleRequest?.Formation ?? -1;
     private (DiscFieldView View, int Field, int Entry, int Hz, double Accumulator)? _discSuspendedField;
+    /// <summary>The world map retained beneath its random battle: the map keeps its owner (timers, fade, party place) as
+    /// retail keeps them in the block 80075460 saves to 8005a4e4 when the battle starts (80072a58) and 8007565c restores
+    /// on the return (80072424).</summary>
+    private (FieldView View, int Field, int Entry, int Hz, double Accumulator)? _discSuspendedMap;
 
     /// <summary>
     /// The one entry point for a battle on the disc path: the field's battle requests (71 / fe 84, through the field's
@@ -26,10 +30,13 @@ public partial class TitleLoop
     public void StartDiscBattle(in BattleHandoff request)
     {
         if (!DiscFields) throw new InvalidOperationException("Disc battles run only on the disc path (--disc-fields).");
-        if (DiscBattleRequest != null || _discSuspendedField != null) throw new InvalidOperationException("A disc battle is already active.");
-        bool retain = request.Resume && IsInstanceValid(DiscField);
+        if (DiscBattleRequest != null || _discSuspendedField != null || _discSuspendedMap != null) throw new InvalidOperationException("A disc battle is already active.");
+        // The world map's random battle (80071774) resumes the map scene it was chosen in.
+        bool map = request.Resume && IsInstanceValid(FieldView) && FieldId == WorldMapField && FieldView!.WorldMapTasks != null;
+        bool retain = request.Resume && (map || IsInstanceValid(DiscField));
         if (request.Resume && !retain) throw new InvalidOperationException($"Battle {request.Field}.{request.Formation} resumes its field, but no disc field is running.");
-        if (retain) _discSuspendedField = (DiscField!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
+        if (map) _discSuspendedMap = (FieldView!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
+        else if (retain) _discSuspendedField = (DiscField!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
         RetireTitle(); DiscField = null; DiscBattle = null; DiscBattleRequest = request; FieldId = request.Field & 0x3fff; FieldView = null; SceneTickAccumulator = 0; Paused = true;
         _ = _scenes.ChangeScene("res://scenes/field/disc_battle.tscn", 0, mode: retain ? SceneManager.SceneChangeMode.Suspend : SceneManager.SceneChangeMode.Replace);
     }
@@ -49,8 +56,8 @@ public partial class TitleLoop
         var request = DiscBattleRequest ?? throw new InvalidOperationException("A disc battle returned without its request.");
         (Campaign ?? throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(BattleEncounter.FieldResultVariable, (int)exit);
         DiscBattle = null; DiscBattleRequest = null; Paused = true;
-        if (exit == BattleExit.GameOver) { _discSuspendedField = null; _startupAction = "title.return"; _titleAfterDefeat = true; ReturnToTitle(); return; }
-        if (request.Resume) { _ = ResumeDiscField(); return; }
+        if (exit == BattleExit.GameOver) { _discSuspendedField = null; _discSuspendedMap = null; _startupAction = "title.return"; _titleAfterDefeat = true; ReturnToTitle(); return; }
+        if (request.Resume) { _ = _discSuspendedMap != null ? ResumeDiscMap() : ResumeDiscField(); return; }
         var destination = request.Return ?? throw new InvalidOperationException($"Battle {request.Field}.{request.Formation} has no field to return to.");
         ChangeField(destination.Field, destination.Entry, destination.WorldMap);
     }
@@ -72,5 +79,24 @@ public partial class TitleLoop
             Audio.PresentationHz = SceneTickHz; Paused = false;
         }
         catch (Exception error) { FieldFailed("Disc battle return failed: " + error); }
+    }
+
+    /// <summary>The map scene comes back from beneath its battle: the owner's request is finished (encounters enabled again,
+    /// the fade restarts, the held map piece resumes: 800723dc, 800723a4..800726bc) and the map ticks again.</summary>
+    private async Task ResumeDiscMap()
+    {
+        try
+        {
+            var saved = _discSuspendedMap ?? throw new InvalidOperationException("The battle has no retained map.");
+            while (_scenes.IsTransitioning) await ToSignal(_scenes, SceneManager.SignalName.TransitionFinished);
+            _discSuspendedMap = null;
+            await _scenes.ChangeScene("", 0, mode: SceneManager.SceneChangeMode.Resume);
+            if (Failure != "") return;
+            var state = saved.View.ScriptState ?? throw new InvalidOperationException("The retained map has no scene state.");
+            if (!state.BattleHandoff.Finish(saved.View.ScriptEvents!, state.BattleHandoff.Receipt)) throw new InvalidOperationException("The retained map rejected its battle return.");
+            FieldView = saved.View; FieldId = saved.Field; FieldEntry = saved.Entry; SceneTickHz = saved.Hz; SceneTickAccumulator = saved.Accumulator;
+            Audio.PresentationHz = SceneTickHz; Paused = false;
+        }
+        catch (Exception error) { FieldFailed("Disc battle return to the world map failed: " + error); }
     }
 }

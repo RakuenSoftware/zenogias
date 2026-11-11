@@ -90,12 +90,14 @@ public partial class DiscBattleView : Node3D
             FieldId = request.Field & 0x3fff; Formation = request.Formation;
             var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
             var world = loop.Campaign ??= XenoNewGame.Create(disc);
-            var row = BattleArenaSource.Formation(FieldArchive.Load(disc, FieldId).Encounters, Formation);
+            // The formation buffer 800658dc: the field's encounter section, or the world-map region the map chose (80075e7c).
+            var encounters = request.EncounterBlock(disc);
+            var row = BattleArenaSource.Formation(encounters, Formation);
             // The battle's one VRAM (one word store, one live picture owner): the arena's textures, then the enemy roster's
             // atlas strips, then each ability resource's picture stream as the action loads it.
             Vram = new PsxVram();
             var arena = BattleArenaSource.Load(disc, row, Vram);
-            Encounter = BattleEncounter.FromDisc(world, disc, FieldId, Formation);
+            Encounter = BattleEncounter.FromDisc(world, disc, FieldId, encounters, Formation);
             // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
             Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom, request.Entry);
             var state = Encounter.State;
