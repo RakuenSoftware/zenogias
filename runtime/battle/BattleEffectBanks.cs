@@ -64,6 +64,9 @@ public static class BattleEffectBanks
         return new SpriteBank(XenoDisc.Unpack(parts[asset]));
     }
     public const int ChoreographyDirectory = 32;
+    /// <summary>The battle modules 800beb04 loads at 801fc000: retail directory 0x0c file module + 2, the engine's directory 14
+    /// file module (the ability banks follow at 2a + 20h).</summary>
+    public const int ModuleDirectory = AbilityDirectory;
     public static SpriteBank GearBundle(XenoDisc disc, int file) => new(ResourceContainer.Split(ResourceContainer.Split(disc.DirectoryFile(GearBundleDirectory, file))[1])[0]);
 
     /// <summary>Every effect bank of the disc (enemy rosters of <paramref name="enemySets"/>, the sets battles load); a slot that holds no bank is reported through <paramref name="refused"/>.</summary>

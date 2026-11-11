@@ -51,6 +51,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         BattlePoint Point(int at) => new((short)(arenaConfiguration[at] | arenaConfiguration[at + 1] << 8), (short)(arenaConfiguration[at + 2] | arenaConfiguration[at + 3] << 8), (short)(arenaConfiguration[at + 4] | arenaConfiguration[at + 5] << 8));
         Camera.Start(Point(0x482), Point(0x47c));
         Vm.Camera = Camera;
+        Vm.ModuleFile = module => disc.DirectoryFile(BattleEffectBanks.ModuleDirectory, module);
         var state = encounter.State;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
             if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; break; }
@@ -226,6 +227,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             Begin(state, playback.Current);
         }
         ReadBodies();
+        Vm.LoadModule();   // 800bea48: the battle frame loads the module the sets name (800beb04)
         if (Vm.CastRequest != null) { Vm.CastRequest = null; Cast(); }
         Vm.Frame();
         Gears?.Frame();
@@ -252,6 +254,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// set object the tasks name (+50). 800c1140: its release. 800b8b68..800b8c04: the voice bank load. Null when headless.</summary>
     public Func<int, object>? RegisterBundle;
     public Action? ReleaseBundle, LoadVoiceBank;
+    /// <summary>800bf9ec: directory 0x2c file 1's waves are uploaded again (8002dde4); the sound owner's routine.</summary>
+    public Action? ReloadResidentWaves;
     private object? _bundleSet;
 
     /// <summary>800b89fc: the camera's restore mode becomes 0 (800bc3f8), the signal 800c3624 clears; for an actor on foot
@@ -292,6 +296,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// <summary>800b8d04: the bundle's set is released (800bf3a4) and the bundle freed (800c3618 = 0).</summary>
     private void FreeBundle()
     {
+        // 800b8d14 -> 800bf9ec: with 800c3621 set (sub 37) directory 0x2c file 1 is loaded and its waves uploaded (8002dde4).
+        if (Vm.ResidentWavesDue) { ReloadResidentWaves?.Invoke(); Vm.ResidentWavesDue = false; }
         if (_bundleRegistered) { ReleaseBundle?.Invoke(); _bundleRegistered = false; }
         if (_bundleSet != null) foreach (var sprite in Sprites) if (sprite != null && ReferenceEquals(sprite.SoundSet, _bundleSet)) sprite.SoundSet = null;
         _bundleSet = null; _bundleSlot = -1;
@@ -478,6 +484,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         if (LoadedAbility < 0) throw new BattleEffectException($"{actor.Name} casts (sub 2f) but no ability resource is loaded (800b7c34).");
         var bank = _abilityBank is { } loaded && _abilityBankNumber == LoadedAbility ? loaded : BattleEffectBanks.Ability(_disc, LoadedAbility);
         _abilityBank = bank; _abilityBankNumber = LoadedAbility;
+        // 800b7f28 / 800b7f30: the ability resource is attached (80022224 notes its module) and its module loaded (800beb04).
+        Vm.NoteAttach(bank); Vm.LoadModule();
         if (bank.SheetPictures)
         {
             var child = Vm.Spawn(actor, bank.Data, bank.AnimationHeader(PreparedVariant));

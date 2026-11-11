@@ -149,6 +149,10 @@ public sealed partial class BattleEffectVm
             foreach (var task in Tasks.ToArray())
             {
                 if (task.Released) continue;
+                if (task.Ticker == BattleEffectTicker.ModuleDrawing) { task.ModuleDrawing!.Tick(); continue; }
+                // 800bac50 / 800bab0c do nothing while 800c3664 is set (sub 11).
+                if (task.Ticker == BattleEffectTicker.Sprite && CombatantsFrozen) continue;
+                if (task.Ticker == BattleEffectTicker.Orbit) { Orbit(task); if (task.Cursor < 0) EndTask(task); continue; }
                 if (task.Ticker == BattleEffectTicker.Sprite) { for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { Countdown(task); Motion(task); } continue; }
                 // 80022df4 / 800bc018: countdown and motion (a controller publishes its position); at the program's end the
                 // task's end callback runs (the default release, or the controller's 800bbee0); with +ac bit 6 a second pass.
