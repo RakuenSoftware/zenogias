@@ -42,6 +42,13 @@ public sealed partial class FieldInterpreter
             entity.Flags12C = (entity.Flags12C & 0xffff1fffu) | (uint)(slot & 7) << 13;
             rigs.Count = slot + 1;
         });
+        // fe 46 (8008ae5c): byte +2 zero sets the running entity's +4 bit 20000h, otherwise clears it; 3 bytes. With the bit
+        // a rig actor's Gear turns the actor (80076300..) and its motion comes from its slot's root motion (80082158).
+        Register(0x146, static vm =>
+        {
+            if (vm.U8(2) == 0) vm.Entity.Flags4 |= 0x20000; else vm.Entity.Flags4 &= ~0x20000u;
+            vm.Advance(3);
+        });
         // fe 3c 8008b180: once the startup scripts have run (800adb1c) slot (+2) starts animation (+4) (801e8330: +35 = 0,
         // target 0, 801e35d0 = the field copy of 800aa934) and 800b21e4[slot] keeps it.
         Register(0x13c, static vm =>

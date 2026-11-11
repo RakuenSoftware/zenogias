@@ -178,6 +178,8 @@ internal static class RetailCases
         if (camera) CameraRegisters.Load(host, Convert.FromHexString(cameraHex.GetString()!), item.GetProperty("release").GetInt32());
         if (item.TryGetProperty("stuck", out var stuck))
             for (int actor = 0; actor < ActorCount; actor++) { var w = host.Actor(actor); w.Previous = new Fixed3(stuck[actor][0].GetInt32(), stuck[actor][1].GetInt32(), stuck[actor][2].GetInt32()); w.StuckFrames = (short)stuck[actor][3].GetInt32(); }
+        if (item.TryGetProperty("actor_colours", out var actorColours))   // script entity +fc..+101 (fe 9a)
+            for (int actor = 0; actor < ActorCount; actor++) for (int i = 0; i < 6; i++) host.Actor(actor).Colours[i] = (byte)actorColours[actor][i].GetInt32();
         if (item.TryGetProperty("rotation", out var rotation))
             for (int actor = 0; actor < ActorCount; actor++) host.Actor(actor).RotationY = (ushort)rotation[actor].GetInt32();
         if (item.TryGetProperty("positions", out var positions))
@@ -327,6 +329,9 @@ internal static class RetailCases
             string? difference = Diff(vm.Entities[actor], afterEntities[actor]);
             if (difference is not null) return $"actor {actor}: {difference}";
         }
+        if (after.TryGetProperty("actor_colours", out var coloursAfter))
+            for (int actor = 0; actor < ActorCount; actor++) for (int i = 0; i < 6; i++)
+                if (coloursAfter[actor][i].GetInt32() != host.Actor(actor).Colours[i]) return $"actor {actor} script entity +{0xfc + i:x}: retail {coloursAfter[actor][i].GetInt32():x}, runtime {host.Actor(actor).Colours[i]:x}";
         if (after.TryGetProperty("lights", out var lightsAfter))
         {
             var words = Convert.FromHexString(lightsAfter.GetString()!); var others = Convert.FromHexString(after.GetProperty("words21a0").GetString()!);
