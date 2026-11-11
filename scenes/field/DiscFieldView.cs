@@ -160,6 +160,7 @@ public partial class DiscFieldView : Node3D
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
         State.Screen.Warp.Frame(); // 80075638 -> 800a4dac: the distortion's parameters and phases (the engine draws it)
         Field.AdvancePresentation(); // the frame's draw (800756f0): the scene's jobs (camera moves, fader, windows) step once
+        if (State.Control.DrawHeld && Field.Visible) Field.Visible = false; // 800adb05: 800752c8 draws nothing more of this field
         State.Input.Pressed = 0; // 80074754 builds the pressed word per frame: this frame's edges are spent
         // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.
         // 80078494..80078520: it also waits for the music step (8004f308 == 0) and the fader's frames (800b2118 == 0).

@@ -53,10 +53,16 @@ public static class FieldMenuDispatch
         {
             // 8001b044 / 8001b3a8 reload the party's banks (drawings are decoded per field here); 800adbec = 0 leaves for
             // 8004f34c, 800adb05 = 1 holds the field's drawing until it goes.
-            host.Control.Exit = 0;
+            host.Control.Exit = 0; host.Control.DrawHeld = true;                                       // 800adbec = 0, 800adb05 = 1
             host.FieldChangeRequested();
         }
-        else vm.Rerun();                                                                                // 8007a3ec (the party slots' sprites 8007a370 are decoded live)
+        else
+        {
+            // 8007a370: the three party slots' sprite files (8006fabc[slot] + 5) are read back into their buffers
+            // (8005a414[slot], 80032eb4): the menu module's load overwrote them. The disc path decodes the party's drawings
+            // from the field's own files and the menu never evicts them, so they are already what the reload restores.
+            vm.Rerun();                                                                                 // 8007a3ec
+        }
         menus.Served();                                                                                 // 8007a400..8007a414
     }
 }
