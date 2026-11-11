@@ -127,8 +127,12 @@ internal static class DiscBattleContracts
             }
             else if (encounter.PlayerCanAct)
             {
-                int target = state.Cycle.Enemies.First(slot => state[slot].Hp > 0);
-                if (encounter.Attack(1, target)) attacks++; else if (!encounter.EndAttack()) { stop = "the player has no accepted input"; break; }
+                // A player attacks an enemy the targeting policy offers (the cursor skips the others: rows out of reach,
+                // hidden or untargetable ones), closes a committed turn when the attack is refused, or defends when no
+                // enemy can be targeted (the ring's Defend).
+                int target = state.Cycle.Enemies.Where(slot => state[slot].Hp > 0).DefaultIfEmpty(-1).FirstOrDefault(encounter.IsPlayerTarget, -1);
+                if (target >= 0 && encounter.Attack(1, target)) attacks++;
+                else if (!encounter.EndAttack() && !encounter.Defend()) { stop = "the player has no accepted input"; break; }
             }
             var result = encounter.AdvanceTick();
             if (!result.Succeeded) { stop = result.Error ?? ""; break; }
