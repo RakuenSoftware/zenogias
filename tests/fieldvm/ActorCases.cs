@@ -83,8 +83,10 @@ internal static class ActorCases
         for (int index = 0; index < windows.Length; index++) { var record = host.DialogueWindows[index]; record.Owner = (short)windows[index].Owner; record.Closing = (short)windows[index].Busy; record.State = (short)windows[index].State; }
         if (item.TryGetProperty("layers", out var layerCount)) host.WalkLayers = layerCount.GetInt32();
         if (item.TryGetProperty("surfaces", out var surfaces)) { int index = 0; foreach (var surface in surfaces.EnumerateArray()) { if (surface.ValueKind != JsonValueKind.Null) host.Surfaces[index] = (surface[0].GetInt32(), surface[1].GetInt32()); index++; } }
+        if (item.TryGetProperty("seed", out var seed)) host.Random = new(seed.GetUInt32());
         prepare?.Invoke(item, host);
         var vm = new FieldInterpreter(new FieldScript(file), bank, host) { Started = item.GetProperty("change").GetInt32() != 0 };   // 800adb1c
+        if (item.TryGetProperty("turn_rate", out var turnRate)) vm.TurnRate = (short)turnRate.GetInt32();
         var entities = item.GetProperty("entities"); var actors = item.GetProperty("actors");
         for (int actor = 0; actor < ActorCount; actor++)
         {
@@ -232,6 +234,8 @@ internal static class ActorCases
         }
         if (extra?.Invoke(item, host) is { } different) return different;
         if (after.TryGetProperty("push", out var pushAfter) && (pushAfter[0].GetInt32() != (short)host.SurfacePushScale || pushAfter[1].GetInt32() != (ushort)host.SurfacePushHeading)) return $"800b218c / 800b2178 retail {pushAfter[0].GetInt32():x} {pushAfter[1].GetInt32():x}, runtime {host.SurfacePushScale:x} {host.SurfacePushHeading:x}";
+        if (after.TryGetProperty("seed", out var seedAfter) && seedAfter.GetUInt32() != host.Random.Seed) return $"8005a1fc retail {seedAfter.GetUInt32():x8}, runtime {host.Random.Seed:x8}";
+        if (after.TryGetProperty("turn_rate", out var turnAfter) && turnAfter.GetInt32() != vm.TurnRate) return $"800b21b4 retail {turnAfter.GetInt32():x}, runtime {vm.TurnRate:x}";
         if (after.TryGetProperty("field", out var fieldAfter) && fieldAfter.GetInt32() != host.CurrentField) return $"8004f34c retail {fieldAfter.GetInt32():x}, runtime {host.CurrentField:x}";
         if (after.TryGetProperty("gears", out var gearsAfter) && (gearsAfter.GetInt32() != 0) != host.PartyGearGraphics) return $"800b2268 retail {gearsAfter.GetInt32()}, runtime {host.PartyGearGraphics}";
         if (motion)

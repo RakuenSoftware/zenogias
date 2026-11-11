@@ -20,6 +20,9 @@ public sealed partial class FieldInterpreter
     {
         Register(0x16, static vm => vm.BindPartyMember());                                   // 800a08b8
         Register(0x121, static vm => vm.DrawPartyMember());                                  // fe 21, 800a06e8
+        Register(0x59, static vm => vm.Wander(true));                                         // 8009f4cc
+        Register(0x101, static vm => vm.Wander(false));                                       // fe 01, 8009f424
+        Register(0x147, static vm => { vm.TurnRate = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });   // fe 47, 8008b144: 800b21b4
         Register(0x23, static vm => { vm.Entity.ObjectFlags |= 0x20; vm.Host.ActorVisible(vm.Actor, false); vm.Advance(1); }); // 8009e040: field entity +0x58 |= 0x20
         Register(0xa7, static vm => { vm.PlayerControl(); vm.Advance(1); });                 // 8009f5f4
         Register(0x0c, static vm =>                                                          // 8009f5a8: a7, then the frame ends on the same PC
@@ -576,6 +579,33 @@ public sealed partial class FieldInterpreter
         entity.Flags0 |= 0x20000;
         entity.Flags4 |= 0x400;
         Advance(3);
+    }
+
+    /// <summary>800b21b4 (fe 47; 0x80 at field init 800709d4): the turn rate of the facing pass (80073d20) for actors with
+    /// +4 bit 0x2000 (others turn at their +0x11e).</summary>
+    public short TurnRate = 0x80;
+
+    /// <summary>
+    /// 59 (8009f4cc) / fe 01 (8009f424): a wander step. +0x102 counts the frames; every 16th draws the kernel random
+    /// (8003fa38): 59 stands the actor (+0x106 | 0x8000) when the draw has a bit of 0x30, otherwise (and fe 01 always) the
+    /// walk direction turns by 0x200 (minus on an odd draw) from +0x106. +0x104 takes that (or +0x106 as it is); the frame
+    /// yields.
+    /// </summary>
+    private void Wander(bool stands)
+    {
+        var actor = Host.Actor(Actor);
+        actor.Frames = (short)(actor.Frames + 1);
+        int direction = (short)actor.Direction106;
+        if ((actor.Frames & 0xf) == 0)
+        {
+            int draw = Host.KernelRandom();
+            if (stands && (draw & 0x30) != 0) { actor.Direction106 |= 0x8000; direction = (short)actor.Direction106; }
+            else direction = ((short)actor.Direction106 + ((draw & 1) != 0 ? -0x200 : 0x200)) & 0xfff;
+        }
+        actor.Direction = (ushort)direction;
+        Host.ActorChanged(Actor, ActorChange.Direction);
+        Yielded = true;
+        Advance(stands ? 1 : 2);
     }
 
     /// <summary>

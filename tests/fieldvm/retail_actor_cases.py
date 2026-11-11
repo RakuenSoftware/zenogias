@@ -100,6 +100,7 @@ class ActorSandbox(base.Sandbox):
         self.w(CAMPAIGN + 0x22b1, bytes(case['in_gear']))
         self.w(BANKS, struct.pack('<65I', 0x40, *(0x200 + member * 0x40 for member in range(0x40))))
         self.w(VARS, bytes.fromhex(case['vars']))
+        self.w(0x8005a1fc, struct.pack('<I', case.get('seed', 0))); self.w(0x800b21b4, struct.pack('<h', case.get('turn_rate', 0x80)))
         for actor, entity in enumerate(case['entities']):
             field = ACTORS + actor * 0x5c; script = ENTITIES + actor * 0x200
             self.w(field + 0x4c, struct.pack('<I', ENTITIES + actor * 0x200)); self.w(field + 4, struct.pack('<I', 0x80110000 + actor * 0x100))
@@ -157,6 +158,7 @@ class ActorSandbox(base.Sandbox):
                     calls=[call for call in self.calls if call['name'] not in ('sync', 'talk')],
                     yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
         after['push'] = [struct.unpack('<h', self.r(0x800b218c, 2))[0], struct.unpack('<H', self.r(0x800b2178, 2))[0]]
+        after['seed'] = struct.unpack('<I', self.r(0x8005a1fc, 4))[0]; after['turn_rate'] = struct.unpack('<h', self.r(0x800b21b4, 2))[0]
         after['field'] = struct.unpack('<I', self.r(CURRENT_FIELD, 4))[0]; after['gears'] = struct.unpack('<I', self.r(GEAR_GRAPHICS, 4))[0]
         self.collect(case, after)
         return after
@@ -167,6 +169,9 @@ def instruction(rng, op):
     def u16(v): return struct.pack('<H', v & 0xffff)
     def literal_or_variable(values): return u16(0x8000 | rng.choice(values)) if rng.random() < 0.7 else u16(base.variable(rng))
     if op == 0x16: return bytes([op]) + literal_or_variable([0, 1, 2, 3, 5, 0xfc, 0xfd, 0xfe, 0xff, 11, 0x40])
+    if op in (0x59,): return bytes([op])
+    if op == 0x101: return bytes([0xfe, 0x01])
+    if op == 0x147: return bytes([0xfe, 0x47]) + literal_or_variable([0x80, 0x40, 0x100, 0, 0x7fff])
     if op == 0x121: return bytes([0xfe, 0x21]) + literal_or_variable([0, 1, 2, 3, 5, 0xfc, 0xfd, 0xfe, 0xff, 11, 0x40])
     if op in (0x23, 0xa7, 0x0c, 0x46): return bytes([op])
     if op == 0x19:
@@ -256,7 +261,7 @@ def instruction(rng, op):
 
 WALK_TO = 0x100000  # pseudo opcode: 80099ac0 called directly with each slot mode
 WALK3D = (0x4c, 0x4d, 0x50, 0x51, 0x45, 0x54, 0x55)
-OPCODES = [0x121, 0xf8, 0xf9, 0xf6, *WALK3D, 0x103, 0x108, 0x104, 0x109, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
+OPCODES = [0x59, 0x101, 0x147, 0x121, 0xf8, 0xf9, 0xf6, *WALK3D, 0x103, 0x108, 0x104, 0x109, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
 
 
 def actor_words(rng):
@@ -295,6 +300,8 @@ def main():
                         gears=rng.choice([0, 1]), controlled=rng.randrange(4), change=rng.choice([0, 0, 1]), idle_marks=rng.choice([0, 0, 1]),
                         held=held_word, field=rng.randrange(0x10000), windows=windows, pad=rng.choice([0, rng.randrange(0x10000), (rng.randrange(16) << 12) | rng.randrange(0x1000)]), alternate=rng.choice([0, 0, 1]), view_heading=rng.randrange(-0x800, 0x1000), dialogues=dialogues, in_gear=[rng.randrange(2) for _ in range(3)],
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=entities, actors=[actor_words(rng) for _ in range(ACTOR_COUNT)])
+            case['seed'] = rng.randrange(1 << 32); case['turn_rate'] = rng.randrange(-0x8000, 0x8000)
+            if op in (0x59, 0x101): case['actors'][0]['frames'] = rng.choice([15, 31, 47, -1, 0, 14])
             if op in (0xc4, 0xc5, 0xe8, 0xe9):
                 for entity in entities: entity['flags12c'] = (entity['flags12c'] & ~0x20) | rng.choice([0, 0x20, 0x20])
             if op == 0x57:
