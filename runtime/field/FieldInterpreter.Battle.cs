@@ -1,0 +1,49 @@
+namespace Xeno.Field;
+
+/// <summary>
+/// Battle requests: 71 (80093568) and fe 84 (800933f8) launch formation n of the field's encounter block with the
+/// scripted entry mode. In the fe table the retail handler sees the PC on the second byte, so its operand offsets and
+/// advances are one less than written here.
+/// </summary>
+public sealed partial class FieldInterpreter
+{
+    private void RegisterBattle()
+    {
+        Register(0x71, static vm =>                                                                                          // 80093568
+        {
+            if (!vm.BattleLaunchReady()) { vm.Yielded = true; return; }                                                       // 800935e0: retry next frame
+            vm.LaunchBattle(vm.ImmediateOrVariable(1), null);
+            vm.Yielded = true; vm.Advance(3);                                                                                // 80093644..80093650
+        });
+        Register(0x184, static vm =>                                                                                         // 800933f8
+        {
+            if (!vm.BattleLaunchReady()) { vm.Yielded = true; return; }                                                       // 8009347c: PC back on fe, retry
+            int formation = vm.ImmediateOrVariable(2), destination = vm.ImmediateOrVariable(6);                              // 800934b4, 800934e8
+            FieldBattleReturn? leave = null;
+            if (destination != 0x7fff)
+            {
+                // 80093500..80093528: the entry (operand +7), the field-change bookkeeping, variable 2 = entry,
+                // 8004f34c = destination and 800adb18 = 1: the battle returns to that field instead of resuming this one.
+                int entry = vm.ImmediateOrVariable(8);
+                vm.FieldChangeBookkeeping();
+                vm.Set(2, entry);
+                vm.Host.Control.Field = destination;
+                leave = new(destination, entry);
+            }
+            vm.LaunchBattle(formation, leave);
+            vm.Yielded = true; vm.Advance(10);                                                                               // 8009353c..80093548
+        });
+    }
+
+    /// <summary>The launch guard of 71 / fe 84 (80093574..800935d8): 800adbdc, 800adbe4 and 800adbec set and the field not
+    /// busy (800adb2c clear, [8004f308] != -1, 800adb90 clear).</summary>
+    private bool BattleLaunchReady() => Host.Control is { Running: not 0, Ready: not 0, Exit: not 0 } && !Host.FieldBusy;
+
+    /// <summary>800935f4..80093640 / 800934a4..800934e4: 800adbdc = 800adbe0 = 0, and the request (8005954c = 800b2356,
+    /// 80059508 = the formation byte, 800594f8 = 0, 800adb88 = 1) goes to the host.</summary>
+    private void LaunchBattle(int formation, FieldBattleReturn? leave)
+    {
+        Host.Control.Running = 0; Host.Control.Prepared = 0;
+        Host.RequestBattle(formation & 0xff, leave);
+    }
+}

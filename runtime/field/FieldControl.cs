@@ -14,6 +14,8 @@ public sealed class FieldControl
     public int PlayerHold;
     /// <summary>800adbdc: the field runs (cleared when it changes or exits).</summary>
     public int Running = -1;
+    /// <summary>800adbe0: cleared, with 800adbdc, by the battle launches 71 (80093638) and fe 84 (800934dc).</summary>
+    public int Prepared = -1;
     /// <summary>800adbe4: cleared by 56 (800930b8) while it hands over to the next field.</summary>
     public int Ready = -1;
     /// <summary>800adbec: -1 while the field stays; 98 / 12 clear it to leave for <see cref="Field"/>.</summary>

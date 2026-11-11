@@ -26,8 +26,10 @@ public sealed class XenoFieldHost : IFieldHost
 
     /// <summary>800adb1c: a field change is in progress (the transition owner has a request).</summary>
     public bool ScriptsSuspended => Field.Transition.Phase != FieldTransitionPhase.Idle;
-    /// <summary>800adb74 == 1: a field movie plays (the movie owner is active).</summary>
-    public bool FirstActorOnly => Field.Movie.Active != null;
+    /// <summary>800adb74 == 1: a full-screen field movie runs actor 0's scripts (800a2054).</summary>
+    public bool FirstActorOnly => Field.ScriptMovie.State == 1;
+    /// <summary>The field's movie words (<see cref="XenoFieldState.ScriptMovie"/>).</summary>
+    public FieldMovie Movie => Field.ScriptMovie;
     /// <summary>800b21cc; no script sets it yet on the disc path.</summary>
     public bool PartyActorsSuspended => false;
     public int PartyActor(int slot) => Field.PartyActors[slot];
@@ -40,9 +42,7 @@ public sealed class XenoFieldHost : IFieldHost
     public required IFieldSound Sound { get; init; }
     /// <summary>8008a558: disc reads complete synchronously at runtime, so the reader is never busy.</summary>
     public bool DiscBusy => false;
-    /// <summary>800adbdc: set at field start (80077fe4), cleared when the field is left (80079514): the transition owner's
-    /// committed handoff (phase Ready) is that exit.</summary>
-    /// <summary>800adbdc: the field control word (set at field start, cleared when the field leaves).</summary>
+    /// <summary>800adbdc: the field control word (set at field start, cleared when the field leaves or a battle is requested).</summary>
     public bool FieldRunning => Control.Running != 0;
 
     // ---- actor family -------------------------------------------------------------------------------------------
@@ -62,6 +62,8 @@ public sealed class XenoFieldHost : IFieldHost
     {
         if (change == ActorChange.Direction) { Walk(actor); return; }
         if (change == ActorChange.Animation) { Animate(actor); return; }
+        // +0xea and the collision sizes are read by the per-frame actor update (80081184..80081394), not on the disc path yet.
+        if (change is ActorChange.WalkAnimation or ActorChange.Bounds) return;
         if (change != ActorChange.Rotation || !Scene.Actors.TryGetValue(Id(actor), out var node)) return;
         var words = Actor(actor);
         node.Rotation = new(-(short)words.RotationX * Mathf.Tau / 4096, (short)words.RotationY * Mathf.Tau / 4096, -(short)words.RotationZ * Mathf.Tau / 4096);
@@ -159,13 +161,19 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>a7's scene part: 800adb68 = 1 (the player had its control step). Talking is the scene's interaction
     /// owner (InteractionRequested), the retail talk check 80081f5c's equivalent.</summary>
     public void PlayerControlStep(int actor) => Field.PlayerControlTick = true;
-    /// <summary>The field archive's encounter section (80079288 steps it).</summary>
-    public byte[] EncounterTable { get; init; } = [];
-    /// <summary>80079288: field random encounters are not on the disc path yet; a field that has an encounter table stops
-    /// here with the routine's address, one without has nothing to step.</summary>
-    public void EncounterStep()
+    /// <summary>The field's one random-encounter owner (XenoFieldState.RandomEncounters).</summary>
+    public FieldEncounters Encounters => Field.RandomEncounters;
+    /// <summary>800adb04: set by the field view once the field's startup scripts have run (the field loop runs).</summary>
+    public bool FieldLoopRunning { get; set; }
+    /// <summary>80079288's battle request through the field's one battle owner: the encounter entry mode register (800b2355)
+    /// is the launch's mode (800783a4) and the field resumes beneath the battle; the title loop starts it after the frame
+    /// (<see cref="TitleLoop.StartDiscBattle"/>).</summary>
+    public void StartEncounter(int formation)
     {
-        if (EncounterTable.Length != 0) throw new NotSupportedException("Field random encounters (80079288, called by a7 while a direction is held) are not on the disc path yet.");
+        Control.Running = 0;                                                         // 800adbdc = 0 (80079514)
+        var entry = Field.BattleEntry; entry.Selected = entry.Encounter;
+        if (!Field.BattleHandoff.Request(new BattleHandoff(CurrentField, formation, true, null, entry.Selected)))
+            throw new InvalidOperationException($"Field {CurrentField} encounter formation {formation} while another battle is pending.");
     }
     /// <summary>800b2354 (fe d9).</summary>
     public bool AlternatePadDirections => Field.ControlsReversed != 0;
@@ -178,6 +186,22 @@ public sealed class XenoFieldHost : IFieldHost
     {
         if (World.PartyRecord(slot) is { } member) member.Mounted = true;
     }
+    public void LeaveGear(int slot)
+    {
+        if (World.PartyRecord(slot) is { } member) member.Mounted = false;
+    }
+
+    // ---- battle requests ----------------------------------------------------------------------------------------
+
+    /// <summary>71 / fe 84: the scripted entry mode becomes the selected one (8005954c = 800b2356) and the battle is
+    /// handed to the field's battle owner; the title loop starts it after the frame (<see cref="TitleLoop.StartDiscBattle"/>).
+    /// fe 84 with a destination returns to that field; otherwise this field resumes.</summary>
+    public void RequestBattle(int formation, FieldBattleReturn? destination)
+    {
+        var entry = Field.BattleEntry; entry.Selected = entry.Scripted;
+        var handoff = new BattleHandoff(CurrentField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected);
+        if (!Field.BattleHandoff.Request(handoff)) throw new InvalidOperationException($"Field {CurrentField} requested battle {formation} while another is pending.");
+    }
     /// <summary>8004f34c: the field control word (the disc field view starts it at the loaded field).</summary>
     public int CurrentField => Control.Field;
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
@@ -185,7 +209,7 @@ public sealed class XenoFieldHost : IFieldHost
     public void ActorSprite(int actor, in FieldSpriteSetup setup) { Sprites.Add((actor, setup)); Drawings?.Bind(Scene, actor, setup); }
     /// <summary>d6: the engine's dialogue transition length (FieldScene.SetDialogueTransition); the mode word has no other reader yet.</summary>
     public int DialogueTransitionMode { get; private set; }
-    public void DialogueTransition(int mode, int ticks) { DialogueTransitionMode = mode; if (ticks >= 0) Scene.SetDialogueTransition(ticks); }
+    public void DialogueTransition(int mode, int ticks) { DialogueTransitionMode = mode; if (ticks >= 0) { TransitionTicks = ticks; Scene.SetDialogueTransition(ticks); } }
     // ---- dialogue windows: the retail records (FieldDialogueWindows) bound to the engine's dialogue presenter ----
 
     public FieldDialogueWindows DialogueWindows { get; } = new();
@@ -193,13 +217,34 @@ public sealed class XenoFieldHost : IFieldHost
     public byte[] DialogueBlock { get; set; } = [];
     /// <summary>Kernel name slots (directory 16 file 1) for name controls; entered names come from XenoWorld.Names.</summary>
     public string[] KernelNames { get; set; } = [];
-    /// <summary>Decoded message to engine message (the one text decoder, the dialogue loader); set by the field view.</summary>
-    public System.Func<Xeno.Disc.TextMessage, DialogueMessage>? Messages { get; set; }
-    /// <summary>800adb2c / 800afd04 / 800adb64: their owners (field change, menus) do not hold dialogue on the disc path yet.</summary>
-    public bool DialogueSuppressed => false;
-    /// <summary>800adb70: no owner sets it on the disc path yet; the opener runs the disc check (<see cref="DiscBusy"/>).</summary>
-    /// <summary>8009c154: portraits are not loaded asynchronously here; the window opens with the portrait id in its request.</summary>
-    public bool DialoguePortraitReady(int portrait) => true;
+    /// <summary>
+    /// 8009c5a8's gates, each from its owner: 800afd04, a field change loads and fades (map jump 800a5c40 types 2..5; the
+    /// transition owner's request); 800adb64 != 0xff, a menu module is pending (Triangle at 80078aa0, fe55..fe5a, fecf,
+    /// feda; the field menu owner); 800adb2c, a music bank streams (80085580 until its poll 800854d0 clears it), see
+    /// <see cref="MusicStreaming"/>.
+    /// </summary>
+    public bool DialogueSuppressed => MusicStreaming || Field.Transition.Phase != FieldTransitionPhase.Idle || Field.MainMenuRequested || Field.MenuOpen;
+    /// <summary>800adb2c: the sound service (<see cref="XenogearsAssets.Sound"/>) reads a music bank whole when it is
+    /// requested, so no stream is ever pending (as <see cref="DiscBusy"/>).</summary>
+    public bool MusicStreaming => false;
+    /// <summary>Overlay table 800ae1e0 (two portrait file numbers per id).</summary>
+    public byte[] PortraitFiles => _portraitFiles ??= Overlay[(int)(0x800ae1e0u - Xeno.Disc.FieldVram.OverlayBase)..];
+    private byte[]? _portraitFiles;
+    /// <summary>Reads the portrait files (directory 4) for <see cref="UploadPortrait"/>; set by the field view.</summary>
+    public System.Func<int, byte[]>? PortraitFile { get; set; }
+    /// <summary>The cache slots' pictures as uploaded (80070340): picture and mirrored picture per slot.</summary>
+    private readonly (int Portrait, Texture2D Picture, Texture2D Mirrored)?[] _portraitSlots = new (int, Texture2D, Texture2D)?[3];
+    public void UploadPortrait(int slot, int portrait, int file, int second)
+    {
+        if (PortraitFile == null) throw new InvalidOperationException("Portrait upload without a disc reader.");
+        Texture2D Load(int number)
+        {
+            var picture = Xeno.Disc.DialoguePortraitPictures.Picture(PortraitFile(number));
+            using var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels);
+            return ImageTexture.CreateFromImage(image);
+        }
+        _portraitSlots[slot] = (portrait, Load(file), Load(second));
+    }
     /// <summary>8007f814 / 80086200 through the one field projection: the view matrix from the drawn camera points, the
     /// actor matrix from its position (the model rotation of field entity +0xc is not applied; sprites stand upright),
     /// H from a0's projection distance.</summary>
@@ -211,36 +256,79 @@ public sealed class XenoFieldHost : IFieldHost
         return FieldProjection.ActorPoint(view, model, lift, Math.Max(1, Camera.Projection));
     }
 
-    /// <summary>8007f8dc: the record takes owner and anchor (8007fda8/8007fdb8) and the engine shows the message.</summary>
+    /// <summary>
+    /// 8007f8dc, the record's part (window record 800c26b0 + 0x498*i): the text renderer starts (80032f54: origin x + 8,
+    /// + 0x44 beside a portrait, y + 8, width, lines; rate 1 after an 8-frame transition, else 2 at 8007fd10), the number
+    /// registers take variables 0x16/0x18/0x1a/0x1c and the item selector the low half of 0x1c (8007f9c8..8007fa3c), the
+    /// message (8007fd40), frameless bit 2, owner, anchor, transition 800b21d6, the 0x800 independent input and 0x400 right
+    /// portrait (+0x3f4 |= 0x20); an anchor off screen (+4 bit 0x200) closes it at once unless the flags keep it (bit 0).
+    /// The presenter shows the window at the request's rectangle (8007e114: w*4 + 16 by h*14 + 16), without its frame when
+    /// the record's flags have 0x40 (the drawer 8007e1c0 skips the frame parts at 8007e47c, 8007e7f8 and 8007ed30).
+    /// </summary>
     public void OpenDialogueWindow(in FieldDialogueRequest request)
     {
-        var window = DialogueWindows[request.Window];
-        window.Owner = (short)request.Owner; window.Actor = (short)request.Anchor; window.Closing = 0; window.State = 1; window.Shown = 1;
-        var text = Xeno.Disc.XenoText.Message(DialogueBlock, request.Message, XenogearsAssets.NameResolver(World, KernelNames));
-        var message = Messages?.Invoke(text) ?? XenogearsAssets.Dialogue(text);
-        var style = new DialogueStyle(new(request.X, request.Y), new(request.Width * 4 + 16, request.Height * 14 + 8), new(8, 8));
-        var opened = Scene.OpenDialogue(request.Owner.ToString(), message, style);
+        var window = DialogueWindows[request.Window]; var owner = Interpreter!.Entities[request.Owner];
+        // 8007faf4..8007fbe4: a portrait shows unless the flags have bit 2; the text moves right of it unless 0x400 puts it
+        // on the right (8007fc90). Slot (+0x12c bits 2..4, 8009c37c) and side pick the picture (8007f5ac: k = slot*2 + 1,
+        // or slot*2 with 0x400, the mirrored second file).
+        bool shown = owner.DialoguePortrait != 0xff && (request.Flags & 2) == 0, right = (request.Flags & 0x400) != 0;
+        window.PortraitShown = (byte)(shown ? 1 : 0); window.Portrait = (byte)(shown ? owner.DialoguePortrait : 0x80);
+        window.Choice = -1;
+        window.Text.Initialise(0, request.X + 8 + (shown && !right ? 0x44 : 0), request.Y + 8, request.Width, request.Height);
+        if (right) window.Flags |= 0x20;
+        window.Text.Speed = (byte)(TransitionTicks == 8 ? 1 : 2);
+        for (int index = 0; index < 4; index++) window.Text.Numbers[index] = Interpreter.Get(0x16 + 2 * index);
+        window.Text.Selector = (short)window.Text.Numbers[3];
+        window.Message = new TextCursor(DialogueBlock, 0).Message(request.Message);
+        window.Closing = 0; window.Text.Flags |= 2;
+        window.Owner = (short)request.Owner; window.Actor = (short)request.Anchor; window.Transition = (short)TransitionTicks;
+        window.Independent = (short)((request.Flags & 0x800) != 0 ? 1 : 0);
+        if ((Interpreter.Entities[request.Anchor].Flags4 & 0x200) != 0 && (request.Flags & 1) == 0) window.State = 0;
+        string channel = WindowChannel(request.Window);
+        if (shown)
+        {
+            int slot = (int)(owner.Flags12C >> 2) & 7;
+            if (slot >= 3 || _portraitSlots[slot] is not { } picture || picture.Portrait != owner.DialoguePortrait)
+                throw new InvalidOperationException($"Dialogue window {request.Window}: portrait {owner.DialoguePortrait} is not resident in cache slot {slot} (8009c154).");
+            Scene.SetDialoguePortrait(channel, new DialoguePortrait(null, picture.Picture, picture.Mirrored, false, true));
+        }
+        else Scene.SetDialoguePortrait(channel, default);
+        var style = new DialogueStyle(new(request.X, request.Y), new(request.Width * 4 + 16, request.Height * 14 + 16), new(shown && !right ? 8 + 0x44 - 64 : 8, 8),
+            Frameless: (window.Flags & 0x40) != 0, ShowPortrait: shown, PortraitRight: right, DismissOnConfirm: false, Wrap: false);
+        var opened = Scene.OpenDialogue(channel, new DialogueMessage(" "), style);
         if (opened != Godot.Error.Ok) throw new System.InvalidOperationException($"Dialogue window {request.Window} for actor {request.Owner} did not open: {opened}");
+        _shown[request.Window] = null;
     }
 
-    /// <summary>A handler set the record's state to 0: the presenter closes it and the record is free again.</summary>
-    public void DialogueWindowClosing(int index)
+    /// <summary>The interpreter whose entities the window model reads (+0x80 portrait, +4 off screen) and writes (+0x81).</summary>
+    public FieldInterpreter? Interpreter { get; set; }
+    /// <summary>The dialogue font and the system text (directory 1 files 4 and 5: 80033558 / 800335f4 at 800197d0 / 80019828).</summary>
+    public FieldTextSource? Text { get; set; }
+    /// <summary>800b21d6: the window transition length d6 sets (8 at field entry).</summary>
+    public int TransitionTicks { get; private set; } = 8;
+    private readonly string?[] _shown = new string?[FieldDialogueWindows.Count];
+    private static string WindowChannel(int window) => "window" + window;
+
+    /// <summary>
+    /// After the scripts: the windows' frame (800805f4 then 8008004c) with the field's pressed (800c2694) and repeat
+    /// (800c3900) words, then the presenter shows each record as it stands: closed records close, open ones show the lines
+    /// the text renderer drew from the top line on.
+    /// </summary>
+    public void DialogueFrame()
     {
-        var window = DialogueWindows[index];
-        Scene.CloseDialogue(window.Owner.ToString());
-        Free(window);
+        if (Text == null) throw new InvalidOperationException("The field's dialogue text source (font, system text) is not set.");
+        DialogueWindows.Frame(Field.Input.Pressed, Field.Input.Pressed, Text, (owner, choice) => Interpreter!.Entities[owner].DialogueChoice = choice);
+        for (int index = 0; index < FieldDialogueWindows.Count; index++)
+        {
+            var window = DialogueWindows[index]; string channel = WindowChannel(index);
+            if (window.Closing != 0) { if (Scene.Dialogues.ContainsKey(channel)) Scene.CloseDialogue(channel); _shown[index] = null; continue; }
+            string text = window.Text.Shown();
+            if (text == _shown[index]) continue;
+            _shown[index] = text;
+            var error = Scene.SetDialogueText(channel, text);
+            if (error != Godot.Error.Ok) throw new InvalidOperationException($"Dialogue window {index}: the presenter did not take its text ({error}).");
+        }
     }
-
-    /// <summary>Once per field frame before the scripts: records whose engine window the player closed are freed.</summary>
-    public void SyncDialogueWindows()
-    {
-        // The window frame reads the field's pressed word (800c2694, d5-masked): confirm advances the presenter.
-        if ((Field.Input.Pressed & 0x20) != 0 && Scene.Dialogues.Count > 0) Scene.AdvanceDialogue();
-        foreach (var window in DialogueWindows.Windows)
-            if (window.Age != 0xffff && !Scene.Dialogues.ContainsKey(window.Owner.ToString())) Free(window);
-    }
-
-    private static void Free(FieldDialogueWindow window) { window.Age = 0xffff; window.Owner = -1; window.Actor = -1; window.State = 0; window.Flags = 0; window.Shown = 0; }
 
     // ---- field camera (FieldCamera registers -> the engine's field camera) ----------------------------------------
     // Retail field units are 16.16 words with y down; the scene keeps (x, -y, z) / 64 and draws it through the mirrored
@@ -266,6 +354,24 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>The frame update's mode bookkeeping (80073230) before the scripts run; rate changes reach the engine.</summary>
     /// <summary>Kernel ratan2 (8004b32c) over the boot executable's octant.</summary>
     public Xeno.Battling.BattlingArctangent Arctangent { get; set; } = null!;
+    /// <summary>
+    /// The actor draw pass's screen test (80075b44, 80075e84..80075ecc): every sprite actor (+0x58 bit 0x40) whose script
+    /// entity lacks +4 bit 0x2000 projects its local (0, -2 * (h / 3), 0), h = (s16)800af9fc, and +4 bit 0x200 says the
+    /// point is off screen (x + 9 or y + 0x27 outside 0x143 / 0x18f, unsigned). 9c and the initialiser (8007ff70) read it.
+    /// </summary>
+    public void ScreenBounds()
+    {
+        if (Drawings == null || Interpreter == null) return;
+        int lift = -2 * ((short)Camera.Pitch / 3);
+        for (int actor = 0; actor < Interpreter.Entities.Length; actor++)
+        {
+            var entity = Interpreter.Entities[actor];
+            if (!Drawings.IsSprite(actor) || (entity.Flags4 & 0x2000) != 0 || !Scene.Actors.ContainsKey(actor.ToString())) continue;
+            var (x, y) = ActorScreenPoint(actor, lift);
+            entity.Flags4 = (uint)(x + 9) >= 0x143 || (uint)(y + 0x27) >= 0x18f ? entity.Flags4 | 0x200 : entity.Flags4 & ~0x200u;
+        }
+    }
+
     public void CameraFrame()
     {
         if (Camera.Frame(this)) CameraChanged(CameraChange.Response);
@@ -427,6 +533,21 @@ public sealed class XenoFieldHost : IFieldHost
     }
     /// <summary>Kernel ratan2 8004b32c over the executable's octant (BattlingArctangent.FromExecutable).</summary>
     public int Ratan2(int a, int b) => (Arctangent ?? throw new InvalidOperationException("The field host has no ratan2 table.")).Atan2(a, b);
+    /// <summary>8007b1c4: the scene's walk layer <paramref name="layer"/> under (x, z): its triangle and height (field units,
+    /// y down). Retail finds the triangle by the point's x/z alone; the scene projects from above the highest walk height.</summary>
+    public int SurfaceAt(int layer, int x, int z, out int height)
+    {
+        height = 0;
+        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length) return -1;
+        var hit = Scene.SurfacePosition(new Vector3(x / 64f, 0, z / 64f), -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
+        if (!hit.Ok) return -1;
+        height = (int)MathF.Round(-hit.Position.Y * 64); return hit.Triangle;
+    }
+    public int WalkLayers => Scene.WalkmeshLayers.Length;
+    /// <summary>Field entity +0x58 bit 0x20: the scene draws the actor or not.</summary>
+    public void ActorVisible(int actor, bool visible) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = visible; }
+    /// <summary>Entity +0x10: the actor's walk layer in the scene (as 8009fa54's entrance layer).</summary>
+    public void SetActorLayer(int actor, int layer) => Scene.ActorWalkmeshes[Id(actor)] = layer;
     /// <summary>e8/e9: the drawn position of the given axes (whole field units; y grows downward).</summary>
     public void SetDrawnPosition(int actor, int? x, int? y, int? z)
     {

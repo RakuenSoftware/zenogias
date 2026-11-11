@@ -69,12 +69,12 @@ public sealed partial class FieldInterpreter
     private void ChangeField()
     {
         var control = Host.Control;
-        if (control.Running == 0 || control.Ready == 0 || Host.FieldBusy || Host.MovieRequested) { Yielded = true; return; }
+        if (control.Running == 0 || control.Ready == 0 || Host.FieldBusy || Host.Movie.Request != 0) { Yielded = true; return; }
         control.PlayerHold = -1;
         if (control.Exit != 0)
         {
             int entry = ImmediateOrVariable(3), field = ImmediateOrVariable(1);
-            RecordFieldChange();
+            FieldChangeBookkeeping();                                                    // 80092f44
             control.Exit = 0;
             Set(2, entry);
             control.Field = field;
@@ -82,6 +82,19 @@ public sealed partial class FieldInterpreter
         }
         Yielded = true;
         Advance(5);
+    }
+
+    /// <summary>
+    /// 80092f44, run before a field is left (98, fe 84): variable 4 = the current field (8004f34c &amp; 0x3fff), variable 6
+    /// = the controlled actor's facing octant (8009744c: ((+0x106 + 0x100) &gt;&gt; 9) + 2 &amp; 7 of actor 800b226c), variable
+    /// 8 = the camera octant (8009a514: 7 - ((800af98c - 0x100) &gt;&gt; 9) &amp; 7), variable 0x12 += 1.
+    /// </summary>
+    public void FieldChangeBookkeeping()
+    {
+        Set(4, Host.Control.Field & 0x3fff);
+        Set(6, ((((short)Host.Actor(Host.ControlledActor).Direction106 + 0x100) >> 9) + 2) & 7);
+        Set(8, (7 - (((short)Host.Camera.ViewHeading - 0x100) >> 9)) & 7);
+        Set(0x12, (short)(Get(0x12) + 1));
     }
 
     /// <summary>5b (80095284): stops the running actor and ends its frame (yield): script entity +0x30..+0x38 and

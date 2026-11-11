@@ -22,6 +22,11 @@ public partial class XenoSoundPlayer : Node
     /// <summary>Wall-clock seconds spent in the driver and DSP, and audio seconds produced (for the CPU-cost report).</summary>
     public double DriverSeconds { get; private set; }
     public double AudioSeconds { get; private set; }
+    /// <summary>Sum of squared samples (-1..1) and their count since the last <see cref="ResetLevel"/> (loudness checks).</summary>
+    public double LevelSquares { get; private set; }
+    public long LevelSamples { get; private set; }
+    public void ResetLevel() { LevelSquares = 0; LevelSamples = 0; }
+    public double Rms => LevelSamples == 0 ? 0 : System.Math.Sqrt(LevelSquares / LevelSamples);
 
     public override void _Ready()
     {
@@ -44,7 +49,11 @@ public partial class XenoSoundPlayer : Node
             int frames = pcm.Length / 4;
             if (_buffer.Length != frames) _buffer = new Vector2[frames];
             for (int i = 0; i < frames; i++)
-                _buffer[i] = new Vector2(BinaryPrimitives.ReadInt16LittleEndian(pcm.AsSpan(i * 4)) / 32768f, BinaryPrimitives.ReadInt16LittleEndian(pcm.AsSpan(i * 4 + 2)) / 32768f);
+            {
+                var sample = new Vector2(BinaryPrimitives.ReadInt16LittleEndian(pcm.AsSpan(i * 4)) / 32768f, BinaryPrimitives.ReadInt16LittleEndian(pcm.AsSpan(i * 4 + 2)) / 32768f);
+                _buffer[i] = sample; LevelSquares += sample.X * sample.X + sample.Y * sample.Y;
+            }
+            LevelSamples += 2 * frames;
             _playback.PushBuffer(_buffer);
             AudioSeconds += (double)frames / XenoSoundDriver.SampleRate;
         }

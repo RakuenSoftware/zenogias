@@ -33,6 +33,10 @@ public sealed partial class FieldInterpreter
         RegisterCamera();
         RegisterControl();
         RegisterDialogue();
+        RegisterEncounters();
+        RegisterJump();
+        RegisterBattle();
+        RegisterMovies();
         RegisterExits();
     }
 

@@ -12,7 +12,9 @@ namespace Xeno.Tests;
 /// <c>--walk</c> are pressed while none is. Prints the windows, field changes, a summary of where every actor's script
 /// waits when nothing changes for a while, and the first stop (an opcode not yet implemented names itself).
 /// Args: --disc-root=PATH --ticks=N [--capture=PATH (a .png per window, field and stop: PATH-NN.png)]
-/// [--walk=DIR:TICKS,... (DIR up/down/left/right/none; the schedule runs while no window is up, the last entry repeats)].
+/// [--walk=DIR:TICKS,... (DIR up/down/left/right/none; the schedule runs while no window is up, the last entry repeats)]
+/// [--play (no --walk: hold up/right/down/left in turn, three seconds each, repeating)]. A battle the field starts (an
+/// encounter, 71 / fe 84) is reported and ends the run. Presses go through Input.ParseInputEvent (events and held state).
 /// </summary>
 public partial class ValidateDiscOpening : Node
 {
@@ -40,6 +42,9 @@ public partial class ValidateDiscOpening : Node
                         walk.Add((parts[0] == "none" ? null : Directions[parts[0]], count));
                     }
             }
+            bool cycle = false;
+            if (walk.Count == 0 && Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--play")) { cycle = true; foreach (var d in new[] { "ui_up", "ui_right", "ui_down", "ui_left" }) walk.Add((d, 90)); }
+            static void Press(string action, bool pressed) => Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = pressed });
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             loop.ReturnToTitle(); bool selected = false;
@@ -58,6 +63,11 @@ public partial class ValidateDiscOpening : Node
             string? held = null; long lastSignature = 0;
             for (int tick = 0; tick < ticks; tick++)
             {
+                if (loop.DiscBattle != null || loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField))
+                {
+                    GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}");
+                    break;
+                }
                 if (loop.Failure != "")
                 {
                     GD.Print("DISC_OPENING stop field=" + loop.FieldId + " executed=" + (IsInstanceValid(loop.DiscField) ? loop.DiscField!.Interpreter.Executed : 0) + " reason=" + loop.Failure.Split('\n')[0]);
@@ -98,13 +108,13 @@ public partial class ValidateDiscOpening : Node
                 if (walking)
                 {
                     confirmAge = 0; want = walk[walkStep].Action;
-                    if (--walkLeft <= 0 && walkStep < walk.Count - 1) { walkStep++; walkLeft = walk[walkStep].Ticks; GD.Print($"DISC_OPENING walk step={walkStep} {walk[walkStep].Action ?? "none"} tick={tick}"); }
+                    if (--walkLeft <= 0 && (walkStep < walk.Count - 1 || cycle)) { walkStep = (walkStep + 1) % walk.Count; walkLeft = walk[walkStep].Ticks; GD.Print($"DISC_OPENING walk step={walkStep} {walk[walkStep].Action ?? "none"} tick={tick}"); }
                 }
                 else { confirmAge++; if (confirmAge % 12 < 2) want = "ui_accept"; }
-                if (want != held) { if (held != null) Input.ActionRelease(held); if (want != null) Input.ActionPress(want); held = want; }
+                if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
-            if (held != null) Input.ActionRelease(held);
+            if (held != null) Press(held, false);
             if (IsInstanceValid(loop.DiscField)) GD.Print($"DISC_OPENING end field={loop.DiscField!.FieldId} {Waits(loop.DiscField)}");
             await Capture("end");
             code = 0;

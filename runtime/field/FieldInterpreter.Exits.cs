@@ -48,7 +48,7 @@ public sealed partial class FieldInterpreter
         if (control.Exit != 0)                                                               // 80092968: record once
         {
             int entry = ImmediateOrVariable(4), field = ImmediateOrVariable(2);
-            RecordFieldChange();
+            FieldChangeBookkeeping();                                                   // 80092f44
             control.Exit = 0;
             Set(2, entry);
             control.Field = field;
@@ -85,16 +85,5 @@ public sealed partial class FieldInterpreter
         ushort heading = (ushort)(-Host.Ratan2(dz, dx) & 0xfff);                             // 8007b694
         walker.Direction = heading; walker.Direction106 = heading;
         Host.ActorChanged(controlled, ActorChange.Direction);
-    }
-
-    /// <summary>80092f44: the record of a field change, shared by 98 and the exit walk: variable 4 the field left, 6 the
-    /// controlled actor's direction sector ((((+0x106 + 0x100) &gt;&gt; 9) + 2) &amp; 7), 8 the camera sector
-    /// ((7 - ((800af98c - 0x100) &gt;&gt; 9)) &amp; 7), variable 0x12 + 1.</summary>
-    private void RecordFieldChange()
-    {
-        Set(4, Host.Control.Field & 0x3fff);
-        Set(6, ((((short)Host.Actor(Host.ControlledActor).Direction106 + 0x100) >> 9) + 2) & 7);   // 8009744c: 800b226c's +0x106
-        Set(8, (7 - (((short)Host.Camera.ViewHeading - 0x100) >> 9)) & 7);          // 8009a514
-        Set(0x12, (short)(Get(0x12) + 1));
     }
 }
