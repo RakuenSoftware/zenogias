@@ -50,9 +50,9 @@ internal static class BuildCases
             var queue = new List<SpriteUpload>();
             var origin = Pair("origin");
             // A packed frame of drawing type 0eh is placed by 8001f530 (the interpreter's rotating slots) instead.
-            bool rotating = item.GetProperty("rotating").GetBoolean(); var slotVm = new Xeno.Battle.BattleEffectVm(new Host()) { SlotRow = item.GetProperty("slot")[0].GetInt32(), SlotColumn = item.GetProperty("slot")[1].GetInt32() };
+            bool rotating = item.GetProperty("rotating").GetBoolean(); var slots = new Xeno.RotatingPictureSlots { Row = item.GetProperty("slot")[0].GetInt32(), Column = item.GetProperty("slot")[1].GetInt32() };
             int frameNumber = item.GetProperty("frame").GetInt32();
-            if (rotating && frameNumber <= (bank.U16(bank.FrameTable) & 0x1ff)) origin = slotVm.RotatingSlot(bank.U8(bank.FrameTable + bank.U16(bank.FrameTable + frameNumber * 2) + 4));
+            if (rotating && frameNumber <= (bank.U16(bank.FrameTable) & 0x1ff)) origin = slots.Take(bank.U8(bank.FrameTable + bank.U16(bank.FrameTable + frameNumber * 2) + 4));
             string? problem = null; int height, extent;
             int count;
             try { count = bank.BuildParts(item.GetProperty("frame").GetInt32(), buffer, new SpritePlace(origin, Pair("clut")), item.GetProperty("semi").GetInt32(), item.GetProperty("colour").GetUInt32(), item.GetProperty("scale").GetInt32(),
@@ -96,7 +96,7 @@ internal static class BuildCases
                     if (shifted[at] != task.Parts[at]) problem = $"f9 27: part {at / SpriteBank.PartSize} byte +{at % SpriteBank.PartSize:x2}: {task.Parts[at]:x2} retail {shifted[at]:x2}";
                 if (problem == null) { captures++; shifts += task.PartCount; }
             }
-            if (problem == null && (slotVm.SlotRow, slotVm.SlotColumn) != (item.GetProperty("slot_after")[0].GetInt32(), item.GetProperty("slot_after")[1].GetInt32())) problem = $"8001f530 slots ({slotVm.SlotRow},{slotVm.SlotColumn}) retail {item.GetProperty("slot_after")}";
+            if (problem == null && (slots.Row, slots.Column) != (item.GetProperty("slot_after")[0].GetInt32(), item.GetProperty("slot_after")[1].GetInt32())) problem = $"8001f530 slots ({slots.Row},{slots.Column}) retail {item.GetProperty("slot_after")}";
             if (problem == null && rotating) rotated++;
             if (problem != null) { failed++; if (failed <= 12) Console.WriteLine($"case {total - 1} ({item.GetProperty("set").GetString()} frame {item.GetProperty("frame").GetInt32()}): {problem}"); }
         }

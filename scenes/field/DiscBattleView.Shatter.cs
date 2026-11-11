@@ -43,7 +43,11 @@ public partial class DiscBattleView
                 _screenPolygons.Insert(first, ShatterPolygon(p, screen, rate)); fragments++;
             }
         }
-        if (fragments > 0 && ShatterFragmentsDrawing == 0) GD.Print($"XENO_BATTLE_SHATTER fragments={fragments} frame={Engine.GetProcessFrames()}");
+        if (fragments > 0 && ShatterFragmentsDrawing == 0)
+        {
+            var box = new Rect2(_screenPolygons[^1].Corners[0], Vector2.Zero); foreach (var p in _screenPolygons) foreach (var c in p.Corners) box = box.Expand(c);
+            GD.Print($"XENO_BATTLE_SHATTER fragments={fragments} screen={box} frame={Engine.GetProcessFrames()}");
+        }
         ShatterFragmentsDrawing = fragments;
     }
 

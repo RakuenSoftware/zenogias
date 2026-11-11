@@ -102,6 +102,7 @@ public partial class DiscBattleView : Node3D
             Encounter = BattleEncounter.FromDisc(world, disc, FieldId, Formation);
             // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
             Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom, request.Entry);
+            Playback.Vm.PictureSlots = world.PictureSlots;
             var state = Encounter.State;
             var (document, textures) = FieldDiscDocument.BuildArena(arena);
             var objects = document["objects"].AsGodotArray();

@@ -82,6 +82,45 @@ public sealed class BattleShatterDrawing : BattleModuleDrawing
 
 public sealed partial class BattleEffectVm
 {
+    /// <summary>The model draws of the frame (80025718 / 800257f0, a model task: +3c mode 2, drawing type 2, 7 or 15): the
+    /// object's matrix +0c as they leave it, which the shatter keeps. 80022038 rebuilds its rotation when +3c bit 28 is set
+    /// (then clears it): 80022090, RotMatrix of the object's angles +00..+04 (8003f738) with row i scaled by +06 / +08 / +0a
+    /// (ScaleMatrixL 8004974c), or with +40 bit 0 column j (MulMatrix0 8004920c with the identity at 80018644 rows-scaled);
+    /// the draw then puts the place's whole parts in its translation (80049d9c). Not modelled (the matrix is left as it was):
+    /// the motion scale +3a (800221c4), which the shatter refuses.</summary>
+    private void DrawModelMatrices()
+    {
+        foreach (var task in Tasks)
+        {
+            if (task.Released || task.Model == null || (task.U32(0x3c) & 3) != 2 || task.DrawRoutine != 0) continue;
+            int type = (int)((task.U32(0x40) >> 13) & 0xf);
+            if (type is not (2 or 7 or 15)) continue;
+            var o = task.Object;
+            void S16(int at, int v) => BinaryPrimitives.WriteInt16LittleEndian(o.AsSpan(at), unchecked((short)v));
+            if ((task.U32(0x3c) & 0x10000000u) != 0 && task.U16(0x3a) == 0) { ObjectRotation(task); task.Set32(0x3c, task.U32(0x3c) & ~0x10000000u); }
+            BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x20), task.S16(2)); BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x24), task.S16(6)); BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x28), task.S16(0xa));
+        }
+    }
+
+    /// <summary>80022090 without the motion scale: the object's matrix +0c rotation (see <see cref="DrawModelMatrices"/>).</summary>
+    public static void ObjectRotation(BattleEffectTask task)
+    {
+        var o = task.Object;
+        void S16(int at, int v) => BinaryPrimitives.WriteInt16LittleEndian(o.AsSpan(at), unchecked((short)v));
+        var m = new Xeno.Battling.BattlingMatrix();
+        Xeno.Battling.BattlingMath.RotMatrix(task.ObjectS16(0), task.ObjectS16(2), task.ObjectS16(4), ref m);
+        Xeno.Field.GteMatrix g;
+        if ((task.U32(0x40) & 1) == 0) { Xeno.Battling.BattlingMath.ScaleMatrixRows(ref m, task.ObjectS16(6), task.ObjectS16(8), task.ObjectS16(0xa)); g = new(m.M00, m.M01, m.M02, m.M10, m.M11, m.M12, m.M20, m.M21, m.M22, 0, 0, 0); }
+        else
+        {
+            // 80018644 holds the identity: its rows scaled (8004974c) make diag(+06, +08, +0a), and MulMatrix0
+            // (8004920c) puts the rotation before it.
+            var scaled = new Xeno.Field.GteMatrix(task.ObjectS16(6), 0, 0, 0, task.ObjectS16(8), 0, 0, 0, task.ObjectS16(0xa), 0, 0, 0);
+            g = Xeno.Field.PsxGte.MulMatrix(new(m.M00, m.M01, m.M02, m.M10, m.M11, m.M12, m.M20, m.M21, m.M22, 0, 0, 0), scaled);
+        }
+        S16(0xc, g.M11); S16(0xe, g.M12); S16(0x10, g.M13); S16(0x12, g.M21); S16(0x14, g.M22); S16(0x16, g.M23); S16(0x18, g.M31); S16(0x1a, g.M32); S16(0x1c, g.M33);
+    }
+
     /// <summary>The module 3 file, matched whole (3612 bytes: the shatter's entry, tick and draw 801fc000..801fce1c).</summary>
     private const string ShatterModule = "8c303aab8a88012d916e8d033f2e4cda36f388ecbb3d684a8d4729c1af3a78a3";
 

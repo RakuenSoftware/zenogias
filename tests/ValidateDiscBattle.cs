@@ -102,7 +102,7 @@ public partial class ValidateDiscBattle : Node
                 if (IsInstanceValid(view))
                 {
                     // The effect drawings this view presents beyond sprites: reported whenever their counts change.
-                    string fx = $"primitives={view.PrimitivesDrawn} arena_hidden={view.Playback.Vm.ArenaHidden} tint={view.Playback.Vm.ArenaTint?.Shown ?? 0} models={view.ModelsDrawing} waves={view.WavesDrawing}";
+                    string fx = $"primitives={view.PrimitivesDrawn} arena_hidden={view.Playback.Vm.ArenaHidden} tint={view.Playback.Vm.ArenaTint?.Shown ?? 0} models={view.ModelsDrawing} waves={view.WavesDrawing} shatter={view.ShatterFragmentsDrawing} stretches={view.StretchesDrawing} warp={view.WarpFramesDrawn}";
                     if (fx != lastFx) { GD.Print($"DISC_BATTLE_FX tick={tick} {fx}"); lastFx = fx; }
                 }
                 if (shots.Contains(tick) && IsInstanceValid(view) && capture != "")

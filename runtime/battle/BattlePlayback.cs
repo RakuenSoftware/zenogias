@@ -51,6 +51,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         _encounter = encounter; _random = random; _disc = disc; _enemySet = enemySet; _arenaConfiguration = arenaConfiguration;
         Array.Fill(EventResults, 0xff);
         Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
+        // Loader file 2615's callback 801e6e48 after the common bank's load: 80022224 binds it to the set record 8006be10 with
+        // origin (380h, 0) and CLUT (0, 1d1h).
+        Vm.CommonSetRecord.Origin = (0x380, 0); Vm.CommonSetRecord.Clut = (0, 0x1d1);
         // The battle's one camera (800b81fc..800b8260: eye from the arena configuration +0x482, target +0x47c; 800bb7f8),
         // whose effect controllers (drawing types 0a..0d) the interpreter runs.
         BattlePoint Point(int at) => new((short)(arenaConfiguration[at] | arenaConfiguration[at + 1] << 8), (short)(arenaConfiguration[at + 2] | arenaConfiguration[at + 3] << 8), (short)(arenaConfiguration[at + 4] | arenaConfiguration[at + 5] << 8));
