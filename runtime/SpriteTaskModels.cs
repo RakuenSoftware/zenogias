@@ -14,7 +14,8 @@ namespace Xeno;
 /// <see cref="PsxTmd"/>) as one field model block through the one model mesh builder, its textures read from the scene's
 /// one VRAM and bound live to it (<see cref="XenoVramPictures"/>); the packets take the task's semi-transparency rate
 /// ((+3c &gt;&gt; 5) &amp; 7) - 1 as 800b1720 builds them. Each frame the model actor shows the task's place and the object
-/// matrix 80022038 builds (RotMatrix of the object angles +00..+04, scaled by +06 / +08 / +0a, 4096 = 1). A model task
+/// matrix +0c the frame's model draw keeps (80022038: RotMatrix of the object angles +00..+04 with rows or columns scaled by
+/// +06 / +08 / +0a, 4096 = 1, and the motion scale +3a). A model task
 /// takes an actor from a pool laid into the scene's document.
 /// </summary>
 public sealed class SpriteTaskModels(FieldScene scene, PsxVram vram, XenoVramPictures pictures, Func<BattleEffectTask, Vector3> place, Action<string, string> report, int actorBase, int actorCount)
@@ -100,13 +101,13 @@ public sealed class SpriteTaskModels(FieldScene scene, PsxVram vram, XenoVramPic
             }
             var node = scene.Actors[actor]; node.Visible = true;
             scene.SetActorPosition(actor, place(task));
-            // 80022038: RotMatrix(object angles) scaled per column by the object's scale (4096 = 1); y down to the engine's y up.
-            var m = BattleCamera.RotMatrix(task.ObjectS16(0), task.ObjectS16(2), task.ObjectS16(4));
-            float sx = task.ObjectS16(6) / 4096f, sy = task.ObjectS16(8) / 4096f, sz = task.ObjectS16(0xa) / 4096f;
+            // The object's matrix +0c as the frame's model draw keeps it (80022038, BattleEffectVm.ObjectRotation: rows scaled
+            // by +06..+0a, or columns with +40 bit 0, then the motion scale); y down to the engine's y up.
+            var m = BattleEffectVm.ObjectMatrix(task);
             var basis = new Basis(
-                new Vector3(m.M11 / 4096f * sx, -m.M21 / 4096f * sx, m.M31 / 4096f * sx),
-                new Vector3(-m.M12 / 4096f * sy, m.M22 / 4096f * sy, -m.M32 / 4096f * sy),
-                new Vector3(m.M13 / 4096f * sz, -m.M23 / 4096f * sz, m.M33 / 4096f * sz));
+                new Vector3(m.M11 / 4096f, -m.M21 / 4096f, m.M31 / 4096f),
+                new Vector3(-m.M12 / 4096f, m.M22 / 4096f, -m.M32 / 4096f),
+                new Vector3(m.M13 / 4096f, -m.M23 / 4096f, m.M33 / 4096f));
             // The engine's model rotation marks the pose for its presentation; the full matrix then replaces it.
             if (scene.SetActorModelRotation(actor, Vector3.Axis.X, 0) != Error.Ok) throw new InvalidOperationException($"Model actor {actor} has no model view.");
             if (node.GetNodeOrNull<ModelInstance>("Model") is { } view) view.Basis = basis;

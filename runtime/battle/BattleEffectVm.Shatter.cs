@@ -86,8 +86,8 @@ public sealed partial class BattleEffectVm
     /// object's matrix +0c as they leave it, which the shatter keeps. 80022038 rebuilds its rotation when +3c bit 28 is set
     /// (then clears it): 80022090, RotMatrix of the object's angles +00..+04 (8003f738) with row i scaled by +06 / +08 / +0a
     /// (ScaleMatrixL 8004974c), or with +40 bit 0 column j (MulMatrix0 8004920c with the identity at 80018644 rows-scaled);
-    /// the draw then puts the place's whole parts in its translation (80049d9c). Not modelled (the matrix is left as it was):
-    /// the motion scale +3a (800221c4), which the shatter refuses.</summary>
+    /// then a non-zero motion scale +3a scales every column by +3a &gt;&gt; 1 (800221c4: ScaleMatrix 80049dcc); the draw then puts
+    /// the place's whole parts in its translation (80049d9c).</summary>
     private void DrawModelMatrices()
     {
         foreach (var task in Tasks)
@@ -97,16 +97,27 @@ public sealed partial class BattleEffectVm
             if (type is not (2 or 7 or 15)) continue;
             var o = task.Object;
             void S16(int at, int v) => BinaryPrimitives.WriteInt16LittleEndian(o.AsSpan(at), unchecked((short)v));
-            if ((task.U32(0x3c) & 0x10000000u) != 0 && task.U16(0x3a) == 0) { ObjectRotation(task); task.Set32(0x3c, task.U32(0x3c) & ~0x10000000u); }
+            if ((task.U32(0x3c) & 0x10000000u) != 0) { ObjectRotation(task); task.Set32(0x3c, task.U32(0x3c) & ~0x10000000u); }
             BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x20), task.S16(2)); BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x24), task.S16(6)); BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x28), task.S16(0xa));
         }
     }
 
-    /// <summary>80022090 without the motion scale: the object's matrix +0c rotation (see <see cref="DrawModelMatrices"/>).</summary>
+    /// <summary>80022090: the object's matrix +0c rotation (see <see cref="DrawModelMatrices"/>).</summary>
     public static void ObjectRotation(BattleEffectTask task)
     {
         var o = task.Object;
         void S16(int at, int v) => BinaryPrimitives.WriteInt16LittleEndian(o.AsSpan(at), unchecked((short)v));
+        var g = ObjectRotationMatrix(task);
+        S16(0xc, g.M11); S16(0xe, g.M12); S16(0x10, g.M13); S16(0x12, g.M21); S16(0x14, g.M22); S16(0x16, g.M23); S16(0x18, g.M31); S16(0x1a, g.M32); S16(0x1c, g.M33);
+    }
+
+    /// <summary>The object's matrix +0c as the model draws keep it (written by <see cref="ObjectRotation"/>), no translation.</summary>
+    public static Xeno.Field.GteMatrix ObjectMatrix(BattleEffectTask task) => new(task.ObjectS16(0xc), task.ObjectS16(0xe), task.ObjectS16(0x10),
+        task.ObjectS16(0x12), task.ObjectS16(0x14), task.ObjectS16(0x16), task.ObjectS16(0x18), task.ObjectS16(0x1a), task.ObjectS16(0x1c), 0, 0, 0);
+
+    /// <summary>80022090's rotation: RotMatrix of the angles, rows (or with +40 bit 0 columns) scaled, then the motion scale.</summary>
+    private static Xeno.Field.GteMatrix ObjectRotationMatrix(BattleEffectTask task)
+    {
         var m = new Xeno.Battling.BattlingMatrix();
         Xeno.Battling.BattlingMath.RotMatrix(task.ObjectS16(0), task.ObjectS16(2), task.ObjectS16(4), ref m);
         Xeno.Field.GteMatrix g;
@@ -118,7 +129,14 @@ public sealed partial class BattleEffectVm
             var scaled = new Xeno.Field.GteMatrix(task.ObjectS16(6), 0, 0, 0, task.ObjectS16(8), 0, 0, 0, task.ObjectS16(0xa), 0, 0, 0);
             g = Xeno.Field.PsxGte.MulMatrix(new(m.M00, m.M01, m.M02, m.M10, m.M11, m.M12, m.M20, m.M21, m.M22, 0, 0, 0), scaled);
         }
-        S16(0xc, g.M11); S16(0xe, g.M12); S16(0x10, g.M13); S16(0x12, g.M21); S16(0x14, g.M22); S16(0x16, g.M23); S16(0x18, g.M31); S16(0x1a, g.M32); S16(0x1c, g.M33);
+        int motion = task.U16(0x3a) >> 1;
+        if (motion != 0)
+        {
+            var b = new Xeno.Battling.BattlingMatrix { M00 = g.M11, M01 = g.M12, M02 = g.M13, M10 = g.M21, M11 = g.M22, M12 = g.M23, M20 = g.M31, M21 = g.M32, M22 = g.M33 };
+            Xeno.Battling.BattlingMath.ScaleMatrix(ref b, motion, motion, motion);
+            g = new(b.M00, b.M01, b.M02, b.M10, b.M11, b.M12, b.M20, b.M21, b.M22, 0, 0, 0);
+        }
+        return g;
     }
 
     /// <summary>The module 3 file, matched whole (3612 bytes: the shatter's entry, tick and draw 801fc000..801fce1c).</summary>
