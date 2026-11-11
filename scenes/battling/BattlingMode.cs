@@ -96,7 +96,7 @@ public sealed partial class BattlingMode : Node3D
         Match.State.ClearEvents();
     }
 
-    static ushort Pad()=>(ushort)TitleLoop.BattlingButtons();
+    static ushort Pad()=>(ushort)TitleLoop.SourceButtons();
 
     /// <summary>One retail main-loop frame of the bout.</summary>
     public void Step()
