@@ -78,7 +78,7 @@ public partial class ValidateTransport:Node
         var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
         try
         {
-            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");FieldChangeProbe? changeProbe=null;string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;int storyField=-1,storyGraphics=0,storyEntry=0,storyProgress=-1,storyNext=-1;var storyRoute=new System.Collections.Generic.Dictionary<int,string[]>();string[] traceActors=[];bool skipMovies=false,fromShelter=false,repairReturn=false,trace=false,poseCheck=false,sensorRetreat=false,sensorsReturn=false;
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");FieldChangeProbe? changeProbe=null;string? mapDrive=null;int mapExpect=-1;string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;int storyField=-1,storyGraphics=0,storyEntry=0,storyProgress=-1,storyNext=-1;var storyRoute=new System.Collections.Generic.Dictionary<int,string[]>();string[] traceActors=[];bool skipMovies=false,fromShelter=false,repairReturn=false,trace=false,poseCheck=false,sensorRetreat=false,sensorsReturn=false;
             foreach(string argument in OS.GetCmdlineUserArgs())
             {
                 if(argument=="--dream")stage=Stage.Dream;
@@ -112,6 +112,8 @@ public partial class ValidateTransport:Node
                     stage=Stage.Story;var parts=argument[8..].Split(':');storyField=int.Parse(parts[0]);storyGraphics=storyField&0xc000;storyField&=0x3fff;storyEntry=int.Parse(parts[1]);storyProgress=int.Parse(parts[2]);
                 }
                 else if(argument.StartsWith("--expect="))storyNext=int.Parse(argument[9..]);
+                else if(argument.StartsWith("--map-drive="))mapDrive=argument[12..];
+                else if(argument.StartsWith("--map-expect="))mapExpect=int.Parse(argument[13..]);
                 // --gear-shop=<Kind>:<part>[,<Kind>:<part>]: when a Gear workshop opens, upgrade (Frame/Engine/Armour) or buy
                 // (Accessory/Weapon) each named part through its buttons like a player, then leave.
                 else if(argument.StartsWith("--gear-shop="))gearPurchases=argument[12..].Split(',');
@@ -635,6 +637,7 @@ public partial class ValidateTransport:Node
                 GD.Print("FIELD_CHANGE_PROBE_SUMMARY "+changeProbe.Summary);
                 if(changeProbe.Failures.Count!=0 || changeProbe.Changes==0)throw new InvalidOperationException("The field change styling differs from the retail loops: "+string.Join("; ",changeProbe.Failures));
             }
+            if(mapDrive!=null)await DriveWorldMap(loop,world,mapDrive,mapExpect);
             if(output!=null){using var stream=System.IO.File.Create(output);using var writer=new Utf8JsonWriter(stream);world.WriteSave(writer);}
             GD.Print($"XENO_TRANSPORT_{stage.ToString().ToUpperInvariant()}_PASS original_field={initial} original_next_field={destination} observer_visible={(observer?1:0)} speakers={speakers:x} source_progress={world.Variables.Read(0,false)} canonical_roster=1 battles={victories} escapes={escapes} combat_inputs={combatInputs} commanded_party={commandedParty:x} party_follow={(followed?1:0)} gear_pose={(poseSeen?1:0)} route_maneuvers={maneuvers} route_jumps={jumps} slope_hops={slopeHops}");GetTree().Quit();
         }

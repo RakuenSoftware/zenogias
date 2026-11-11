@@ -6,7 +6,7 @@ namespace Xeno;
 /// loop (80071774..80071868) and the weighted selection (80075e7c), over the campaign's retail random seed
 /// (8003fa38). One instance lives as long as its map scene, so a battle returns to the same timers, as retail
 /// does by saving and restoring them (80075460, 80075780).</summary>
-public sealed class WorldMapEncounters
+public sealed partial class WorldMapEncounters
 {
     public readonly WorldMapPackage Package;
     /// <summary>8009c854: step numbers on which an encounter falls due.</summary>
@@ -91,9 +91,9 @@ public sealed class WorldMapEncounters
     /// exit and message region, encounters enabled and a timer due, the selection runs; a chosen formation
     /// disables encounters, which ends the map loop (800719c0). The field scene carries the party on foot, so the
     /// regions are those of exit group 0 (8008ab10).</summary>
-    public bool Check(int x, int z, int progress, bool busy, ref uint seed)
+    public bool Check(int x, int z, int progress, bool busy, ref uint seed, int group = 0)
     {
-        if (FadeFrames != 0 || busy || !Enabled || Due == 0 || Package.ExitAt(0, x, z) >= 0) return false;
+        if (FadeFrames != 0 || busy || !Enabled || Due == 0 || group >= 0 && Package.ExitAt(group, x, z) >= 0) return false;
         if (!Select(x, z, progress, ref seed, out int region, out int formation)) return false;
         Region = region; Formation = formation; Source = Package.Regions[region].Source; Enabled = false;
         return true;

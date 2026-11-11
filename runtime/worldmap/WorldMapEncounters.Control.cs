@@ -1,0 +1,72 @@
+using System;
+
+namespace Xeno;
+
+/// <summary>The map's player-controlled movers: the Yggdrasil under player control (task 7, state 3) and, after the
+/// disembark, the leader's Gear (task 4). One owner per map scene beside the encounter timers it feeds.</summary>
+public sealed partial class WorldMapEncounters
+{
+    public WorldMapShip? Ship { get; private set; }
+    public WorldMapGear? Gear { get; private set; }
+    /// <summary>The exit group the active mover tests (8008cc48 Gear: 1, 8008f16c ship: 2), 0 on foot, -1 while a
+    /// scripted part (descent, walk-out) owns the party.</summary>
+    public int ExitGroup => Gear is { State: 1 } ? 1 : Gear != null ? -1 : Ship is { State: 3 } ? 2 : Ship != null ? -1 : 0;
+    /// <summary>The record of the exit group the mover stands in (800ad7d8), or -1.</summary>
+    public int ShownRecord => Gear is { State: 1 } gear ? gear.Record : Gear == null && Ship is { State: 3 } ship ? ship.Record : -1;
+    /// <summary>1 on the frame circle asks to enter the shown exit (8008c9b4 / 8008faac hand it to the exit prompt).</summary>
+    public int Confirmed { get; private set; }
+    /// <summary>1 once the party sits in its Gears on the map (8008f918..8008f980).</summary>
+    public int Mounted => Gear != null ? 1 : 0;
+
+    /// <summary>80073448 + 8008e2b0: an aboard arrival in mode 1 starts the ship in state 3 at the saved position and
+    /// heading when travel flag 0x2000 is set (cleared), else at the entry point with the arrival heading (+0x231c).</summary>
+    public void BeginShip(XenoWorld world, int entryX, int entryZ, int arrivalHeading)
+    {
+        var travel = world.WorldMap; var rules = Package.Controls ?? throw new InvalidOperationException("The installed map predates the converted Yggdrasil control.");
+        if (!travel.Aboard) throw new InvalidOperationException("A mode-1 Yggdrasil arrival needs the party aboard (travel flag 0x4000).");
+        int x = entryX, z = entryZ, heading = arrivalHeading;
+        if (travel.ArrivesAtSavedPosition) { x = (short)travel.YggdrasilX; z = (short)travel.YggdrasilZ; heading = travel.YggdrasilHeading; travel.Flags = (ushort)(travel.Flags & ~0x2000); }
+        Ship = new WorldMapShip(Package, rules, travel.TravelMode(false), travel.YggdrasilType, x << 12, z << 12, heading);
+        // 8008e460..8008e470: the init stores the heading as the saved one before the first frame turns from it.
+        travel.YggdrasilHeading = (ushort)Ship.Heading;
+    }
+
+    /// <summary>One map frame of the controlled mover, then the map loop's encounter check over its exit group.
+    /// Returns what the ship asked for (exit, dock, bridge); a Gear's circle in an exit sets Confirmed.</summary>
+    public WorldMapShipEvent AdvanceControl(XenoWorld world, int held, int pressed, int camera, bool busy)
+    {
+        var ship = Ship ?? throw new InvalidOperationException("No Yggdrasil is under player control.");
+        Confirmed = 0;
+        if (Formation >= 0) return WorldMapShipEvent.None;
+        if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _entered = true; }
+        if (FadeFrames > 0) FadeFrames--;
+        bool stepped = false; var happened = WorldMapShipEvent.None;
+        if (Gear is { } gear)
+        {
+            stepped = gear.Frame(held, pressed, camera, world.WorldMap, out bool confirm);
+            if (confirm) Confirmed = 1;
+            _partyX = gear.X; _partyZ = gear.Z;
+        }
+        else
+        {
+            happened = ship.Frame(held, pressed, camera, world.WorldMap);
+            _partyX = ship.X; _partyZ = ship.Z;
+            if (happened == WorldMapShipEvent.Disembarked)
+            {
+                // 8008f918..8008f980: each present slot sits in its Gear; 80075228 resets the timers (now the foot period).
+                for (int slot = 0; slot < 3; slot++) if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { } member) member.Mounted = true;
+                Reset(world.WorldMap.Flags);
+                Gear = new WorldMapGear(Package, Package.Controls!, ship);
+            }
+            else if (happened == WorldMapShipEvent.Exit) Confirmed = 1;
+            else if (happened == WorldMapShipEvent.Dock) throw new InvalidOperationException("The Yggdrasil docking sequence (exit kind 2, 8008f2a4, states 0x20..0x22) is not converted.");
+            else if (happened == WorldMapShipEvent.Bridge) throw new InvalidOperationException("The return to the Yggdrasil bridge (triangle, 8007193c -> 290:3) is not converted.");
+        }
+        if (!Armed) return happened;
+        uint seed = world.RandomSeed;
+        if (stepped) Step(ref seed);
+        Check(_partyX, _partyZ, world.Variables.Read(0, false), busy, ref seed, ExitGroup);
+        Due = 0; world.RandomSeed = seed;
+        return happened;
+    }
+}
