@@ -75,7 +75,8 @@ public sealed partial class BattleEffectVm
             task.Cursor = at + o.S16(1); return Exit.Continue;
         }, 0xfa);
         // f8 800c1924: branch on the action (table 80070e04): kinds 0..3, 5, 6 result byte equals the kind, 4 result 4 or 7,
-        // 8 the Combo flag; bit 7 inverts.
+        // 7 the next target, 8 the Combo flag, 9 the target is the actor; bit 7 inverts. The result byte is read for every
+        // kind below 10 (800c196c) from the target's slot; kinds 0..6 use it.
         Register(static (vm, task, at, o) =>
         {
             int kind = o[2] & 0x7f; bool taken;
@@ -84,6 +85,18 @@ public sealed partial class BattleEffectVm
                 case 0: case 1: case 2: case 3: case 5: case 6: taken = vm.Host.ActionResult(task) == kind; break;
                 case 4: { int result = vm.Host.ActionResult(task); taken = result is 4 or 7; break; }
                 case 8: taken = vm.Host.ComboActive; break;
+                // 7 (800c1a2c): another target follows the task's (800bf954: its index in 800d363c + 1 < 800d3678); the
+                // task's target becomes the next one, after the last the first (800bf8cc).
+                case 7:
+                {
+                    var targets = vm.Targets; int index = 0;
+                    while (index < targets.Count && !ReferenceEquals(targets[index], task.Target)) index++;
+                    taken = index + 1 < targets.Count;
+                    if (targets.Count > 0) task.Target = index + 1 < targets.Count ? targets[index + 1] : targets[0];
+                    break;
+                }
+                // 9 (800c19ac): the task's target is the actor (800c3e1c).
+                case 9: taken = ReferenceEquals(task.Target, vm.Actor); break;
                 default: throw new BattleEffectException($"Battle effect f8 kind {kind} (800c1924 table 80070e04) not implemented; task {task.Name} at bank offset 0x{at:x}.");
             }
             if ((o[2] & 0x80) != 0) taken = !taken;
@@ -95,12 +108,13 @@ public sealed partial class BattleEffectVm
         Register(static (vm, task, at, o) => { vm.WatchApproach(task, o[2] << 1, at + o.S16(0)); return Exit.Advance; }, 0xfb);
 
         // bc 800202f4: below 80h the task is placed at its parent's (+70) frame subgroup anchor n (object +34 table: x, y
-        // bytes, scaled by the parent's +2c, x negated when the parent is mirrored, +3c bit 3), at the parent's z; the
-        // 39-entry positioning switch (table 800185a8) of 80h.. is not ported.
+        // bytes, scaled by the parent's +2c, x negated when the parent is mirrored, +3c bit 3), at the parent's z; from 80h
+        // a point of the positioning switch (table 800185a8, case n &amp; 3f) becomes the position, or with bit 6 the
+        // destination +a0..+a4 (80020a74).
         Register(static (vm, task, at, o) =>
         {
             int n = o[0];
-            if ((n & 0x80) != 0) throw new BattleEffectException($"Battle effect bc {n:x2} (positioning switch 800185a8 entry {n & 0x3f:x}) not implemented; task {task.Name} at bank offset 0x{at:x}.");
+            if ((n & 0x80) != 0) { vm.Place(task, at, n); return Exit.Advance; }
             var parent = task.Parent; if (parent == null || (parent.U32(0x3c) & 3) != 1) return Exit.Advance;
             var groups = parent.FrameSet?.Subgroups(parent.Frame) ?? new (int, int, int)[8];
             int x = (uint)n < groups.Length ? groups[n].X : 0, y = (uint)n < groups.Length ? groups[n].Y : 0;
@@ -289,12 +303,12 @@ public sealed partial class BattleEffectVm
         // 96 8001feec -> 8001ce74: release the tasks the task spawned.
         Register(static (vm, task, at, o) => { vm.ReleaseChildren(task); return Exit.Advance; }, 0x96);
 
-        // a4 800c181c: the target task (+74) plays reaction animation s8: a sprite (+48 set) through 800245d8; a body
-        // without a sprite set (a Gear) through 800aa454 (the Gear controller), not modelled here.
+        // a4 800c181c: the target (+74) plays reaction animation s8: a sprite (+48 set) through 800245d8; a body without a
+        // sprite set (a Gear) through its Gear controller, 800aa454(target slot, 1 << the task's slot, animation).
         Register(static (vm, task, at, o) =>
         {
             var target = task.Target ?? throw new BattleEffectException($"Battle effect a4 at 0x{at:x} (task {task.Name}) has no target task (+74).");
-            if (target.Animations == null) throw new BattleEffectException($"Battle effect a4 at 0x{at:x} (task {task.Name}): the target slot {target.Slot} has no sprite set; 800aa454 drives its Gear controller, which is not modelled.");
+            if (target.Animations == null) { vm.Host.GearAnimation(target.Slot, 1 << task.Slot, (sbyte)o[0]); return Exit.Advance; }
             vm.StartAnimation(target, (sbyte)o[0]); return Exit.Advance;
         }, 0xa4);
 
@@ -431,31 +445,80 @@ public sealed partial class BattleEffectVm
         return Exit.Advance;
     }
 
-    /// <summary>80023b84: a child task of <paramref name="parent"/> running the program of <paramref name="header"/>.</summary>
+    /// <summary>80023440: a header's drawing type (flags &gt;&gt; 8 &amp; 7, + 8 with bit 14); 80023468 (table 80018664): the drawing
+    /// mode (+3c bits 0..1) of a type: 0 5 6 a..e a sprite (1), 1 4 8 9 none (0), 2 7 f a model (2); 3 keeps the parent's type.</summary>
+    public static int HeaderType(byte[] bank, int header) => ((bank[header + 1] >> 0) & 7) + ((bank[header + 1] & 0x40) != 0 ? 8 : 0);
+    public static int DrawingMode(int type) => type switch { 1 or 4 or 8 or 9 => 0, 2 or 7 or 15 => 2, _ => 1 };
+
+    /// <summary>80023b84: a child task of <paramref name="parent"/> running the program of <paramref name="header"/>: the
+    /// header's drawing type and mode; the parent's drawing bits (+40 8..12 and 18, +3c bits 3, 4 and 8..15), position,
+    /// velocity, speed, heading, scale, frame counter, motion scale +3a (with +b0 bit 9), slot, time factor (+ac 7..18),
+    /// +ac bits 2 and 6, +b0 bits 8 and 9, parent (+70), owner (+74), sets (+44/+48;
+    /// +4c stays empty), speed scale +82, sound set +50, animation (+8d), ground triangle +78, and for a drawn child the
+    /// object's rotation and scale; then the program starts (80023538) and the type's start (80024730).</summary>
     public BattleEffectTask Spawn(BattleEffectTask parent, byte[] bank, int header)
     {
-        var child = new BattleEffectTask { Name = $"{parent.Name}/{header:x}", Parent = parent, Target = parent.Target, Animations = parent.Animations, Primary = parent.Primary, Alternate = parent.Alternate, OnAlternate = parent.OnAlternate, AliasTable = parent.AliasTable, SoundSet = parent.SoundSet };
-        foreach (int field in new[] { 0x0, 0x4, 0x8, 0xc, 0x10, 0x14, 0x18 }) child.Set32(field, parent.S32(field));
-        child.Set16(0x32, parent.S16(0x32)); child.Set16(0x2c, parent.S16(0x2c)); child.Set16(0x34, parent.U16(0x34)); child.Set16(0x82, parent.S16(0x82));
-        child.Set8(0x8d, parent.U8(0xaf));
-        child.SpeedWord = parent.SpeedWord & 0x7ff80u | (parent.SpeedWord & 0x44u);
-        int type = ((bank[header + 1] >> 0) & 7) + ((bank[header + 1] & 0x40) != 0 ? 8 : 0);
-        // 80023440: the header's type (flags >> 8 & 7, +8 with bit 14); type 3 keeps the parent's drawing type. Sprite
-        // children (+3c mode 1) are what the battle sprites spawn; other types need their own drawing objects.
+        parent.Set32(0xb0, parent.U32(0xb0) | 0x800);
+        var child = new BattleEffectTask { Name = $"{parent.Name}/{header:x}", Parent = parent, Target = parent.Target, Animations = parent.Animations, Primary = parent.Primary, Alternate = parent.Alternate, OnAlternate = parent.OnAlternate, AliasTable = parent.AliasTable, SoundSet = parent.SoundSet, Ticker = BattleEffectTicker.EndsWithProgram };
+        child.Initialize();
+        int type = HeaderType(bank, header);
         if (type == 3) type = (int)((parent.U32(0x40) >> 13) & 0xf);
-        child.Set32(0x40, (uint)type << 13);
-        child.Set32(0x3c, (parent.U32(0x3c) & 0x18u) | 0x04000000u | 1u);
-        child.Set8(0xb0, 0xff);
+        int mode = DrawingMode(type);
+        uint drawing = (uint)(type & 0xf) << 13 | (parent.U32(0x40) & 0x1f00u) | (parent.U32(0x40) & 0x40000u);
+        uint word = (uint)(mode & 3) | (parent.U32(0x3c) & 8u) | (parent.U32(0x3c) & 0x10u) | (parent.U32(0x3c) & 0xff00u);
+        child.Set32(0x3c, (word | 0x04000000u) & ~4u);
+        child.Set32(0x18, parent.S32(0x18)); child.Set16(0x32, parent.S16(0x32)); child.Set16(0x2c, parent.S16(0x2c)); child.Set16(0x34, parent.U16(0x34));
+        uint b0 = parent.U32(0xb0) & 0x200u;
+        if ((parent.U32(0xb0) & 0x200u) != 0) { drawing = (drawing & ~0x1f00u) | 0x300u; child.Set16(0x3a, parent.U16(0x3a)); }
+        child.Set32(0x40, drawing);
+        child.Slot = parent.Slot;
+        child.Set32(0xb0, (b0 & ~0x100u) | (parent.U32(0xb0) & 0x100u));
+        child.SpeedWord = (child.SpeedWord & ~0x40u) | (parent.SpeedWord & 0x40u);
+        child.SpeedWord = (child.SpeedWord & 0xfff8007fu) | (parent.SpeedWord & 0x7ff80u);
+        child.SpeedWord = (child.SpeedWord & ~4u) | (parent.SpeedWord & 4u);
+        child.VmWord &= ~1u;
+        child.Set16(0x82, parent.S16(0x82)); child.Set8(0x8d, parent.U8(0xaf)); child.Set32(0x78, parent.S32(0x78));
+        foreach (int field in new[] { 0x0, 0x4, 0x8, 0xc, 0x10, 0x14 }) child.Set32(field, parent.S32(field));
+        if (mode != 0) Array.Copy(parent.Object, child.Object, 0xc);
         Start(child, bank, header);
-        parent.Children.Add(child); Tasks.Add(child); Host.Spawned(child);
+        parent.Children.Add(child); Tasks.Add(child);
+        TypeStart(child, type);
+        Spawns++; if (child.Ticker == BattleEffectTicker.CameraController) ControllersStarted++;
+        Host.Spawned(child);
         return child;
     }
 
-    /// <summary>8001ce74: release every task <paramref name="parent"/> spawned.</summary>
+    /// <summary>80024730: the start of a drawing type. 0c / 0d: frame counter +34 = 1 and the type becomes 0a / 0b; 0a / 0b:
+    /// +34 = 0; then the camera takes the controller (800bc158) and the task starts at the eye controller's position
+    /// (8006f99c; type 0b from 0b itself: the target controller's 8006f9ac) and is ticked by 800bc018. 07: a counted tick
+    /// (80022e8c -> 80022df4, the default's). 08: +2b = 68h. 09: +36 = 3, +2b = 60h.</summary>
+    private void TypeStart(BattleEffectTask task, int type)
+    {
+        switch (type)
+        {
+            case 0xa: case 0xb: case 0xc: case 0xd:
+            {
+                var camera = Camera ?? throw new BattleEffectException($"Battle effect task {task.Name} is a camera controller (drawing type {type:x}, 80024730 -> 800bc158) but the interpreter has no battle camera.");
+                bool target = type == 0xb;
+                if (type >= 0xc) { task.Set16(0x34, 1); task.Set32(0x40, (task.U32(0x40) & 0xfffe1fffu) | (uint)(type - 2) << 13); }
+                else task.Set16(0x34, 0);
+                camera.AttachController(task);
+                var position = target ? camera.TargetController : camera.EyeController;
+                task.Set32(0, position.X); task.Set32(4, position.Y); task.Set32(8, position.Z);
+                task.Ticker = BattleEffectTicker.CameraController;
+                break;
+            }
+            case 8: task.Set8(0x2b, 0x68); break;
+            case 9: task.Set16(0x36, 3); task.Set8(0x2b, 0x60); break;
+        }
+    }
+
+    /// <summary>8001ce74: release every task <paramref name="parent"/> spawned (their end callbacks run).</summary>
     public void ReleaseChildren(BattleEffectTask parent)
     {
-        foreach (var child in parent.Children) { child.Released = true; child.Cursor = -1; Host.Released(child); }
-        parent.Children.Clear();
+        // 8001ce74: each child leaves the task list and its end callback runs (a camera controller's is 800bbee0).
+        foreach (var child in parent.Children.ToArray()) if (!child.KeepOnRelease) EndTask(child);
+        parent.Children.RemoveAll(child => !child.KeepOnRelease);
     }
 
     /// <summary>800ba768.</summary>

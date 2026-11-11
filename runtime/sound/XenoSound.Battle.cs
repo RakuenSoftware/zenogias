@@ -98,6 +98,9 @@ public sealed partial class XenoSound
     /// </summary>
     public void EnterBattle()
     {
+        // 800b81e4: the battle frees the boot slot 3 bank (800595ac): its SPU region (68000h) is where the battle's effect
+        // banks (attack bundles, the voice bank) load.
+        if (_bootSlot3 != 0) { Driver.FreeBank(_bootSlot3); if (FieldSlots[3] == _bootSlot3) FieldSlots[3] = 0; _bootSlot3 = 0; }
         if (_eventSet != 0) return;
         byte[] set = File(BattleEventDirectory, 4);
         _eventSet = Driver.RegisterSoundSet(set); _eventIdentifier = BinaryPrimitives.ReadUInt16LittleEndian(set.AsSpan(0x14));
@@ -132,10 +135,49 @@ public sealed partial class XenoSound
     /// <summary>The resident battle event set's identifier (after <see cref="EnterBattle"/>), for OP31/OP41 with a nonzero bank operand.</summary>
     public int BattleSetIdentifier => _eventSet != 0 ? _eventIdentifier : throw new InvalidOperationException("No battle set registered (EnterBattle).");
 
+    private const int VoiceDirectory = 0x2c, VoiceFile = 7;   // directory 0x2c: battle sound banks
+    /// <summary>800c3a6c: the battle's effect bank (an attack bundle's wds or the voice bank), 0 = none.</summary>
+    private int _effectBank;
+    /// <summary>The attack bundle's registered sound set (800c0fac's seds), 0 = none, and its identifier.</summary>
+    private uint _bundleSet;
+    private int _bundleIdentifier;
+
+    /// <summary>800c0fac: an attack bundle's parts from 3 on: its seds is registered (80038428; every bundle's set is named
+    /// 7, so one bundle is registered at a time), its wds replaces the battle's effect bank (800c0f70 frees the previous,
+    /// 80037fd8 loads it). Returns the set's identifier.</summary>
+    public int LoadBattleBundle(System.Collections.Generic.IReadOnlyList<byte[]> parts)
+    {
+        if (_bundleSet != 0) throw new InvalidOperationException("An attack bundle's sound set is already registered (800d3350); 800bf354 registers one at a time.");
+        for (int part = 3; part < parts.Count; part++)
+        {
+            var data = parts[part];
+            if (data.AsSpan().StartsWith("seds"u8)) { _bundleSet = Driver.RegisterSoundSet(data); _bundleIdentifier = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(0x14)); }
+            else if (data.AsSpan().StartsWith("wds "u8)) { FreeEffectBank(); _effectBank = Driver.LoadBank(data); }
+        }
+        if (_bundleSet == 0) throw new InvalidOperationException("The attack bundle has no sound set (seds) from part 3 on.");
+        return _bundleIdentifier;
+    }
+
+    /// <summary>800c1140: the attack bundle's sound set is unregistered (8003852c); its wds stays the effect bank.</summary>
+    public void ReleaseBattleBundle()
+    {
+        if (_bundleSet == 0) return;
+        Driver.UnregisterSoundSet(_bundleSet); _bundleSet = 0;
+    }
+
+    /// <summary>800b8b68..800b8c04: the battle voice bank (directory 0x2c file 7) becomes the effect bank (800c0f70, 80037fd8).</summary>
+    public void LoadVoiceBank() { FreeEffectBank(); _effectBank = Driver.LoadBank(File(VoiceDirectory, VoiceFile)); }
+
+    /// <summary>800c0f70: the effect bank is freed (80038310).</summary>
+    private void FreeEffectBank() { if (_effectBank != 0) Driver.FreeBank(_effectBank); _effectBank = 0; }
+
     /// <summary>Battle end: the battle's sets are unregistered (8003852c) after every sound stops (80039ff8).</summary>
     public void LeaveBattle()
     {
         Driver.StopAllSounds();
+        ReleaseBattleBundle(); FreeEffectBank();
+        // 800b86b0..800b8700: the boot slot 3 bank returns (directory 0x2c file 5).
+        if (_bootSlot3 == 0) _bootSlot3 = Driver.LoadBank(File(VoiceDirectory, 5));
         if (_eventSet != 0) { Driver.UnregisterSoundSet(_eventSet); _eventSet = 0; }
         if (_entrySet != 0) { Driver.UnregisterSoundSet(_entrySet); _entrySet = 0; }
     }

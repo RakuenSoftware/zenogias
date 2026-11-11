@@ -15,19 +15,18 @@ namespace Xeno;
 /// </summary>
 public partial class DiscBattleView
 {
-    /// <summary>The one battle camera of this battle.</summary>
-    public BattleCamera Camera { get; } = new();
+    /// <summary>The one battle camera of this battle (held by the action playback, whose effect controllers drive it).</summary>
+    public BattleCamera Camera => Playback.Camera;
     private readonly BattleCameraSubject[] _cameraSubjects = new BattleCameraSubject[BattleState.SlotCount];
     private int _cameraTicks, _framedMask = int.MinValue;
     private bool _endFramed;
 
-    /// <summary>800b81fc..800b8260 (eye = arena configuration +0x482, target +0x47c) and 800bb7f8; then the battle start's
+    /// <summary>The battle start's
     /// framing 80071230: 800bc404(800d39dc), the combatants 80072538 counts in (filled, not dead (status 7c &amp; c000),
     /// not hidden).</summary>
     private void StartCamera(BattleArenaData arena)
     {
-        BattlePoint Point(int at) => new(BinaryPrimitives.ReadInt16LittleEndian(arena.Configuration.AsSpan(at)), BinaryPrimitives.ReadInt16LittleEndian(arena.Configuration.AsSpan(at + 2)), BinaryPrimitives.ReadInt16LittleEndian(arena.Configuration.AsSpan(at + 4)));
-        Camera.Start(Point(0x482), Point(0x47c));
+        // The playback started the camera from the arena configuration (800b81fc..800b8260, 800bb7f8).
         // The engine camera follows the battle camera alone, with the battle's projection: H 0x200 and the draw context's GTE
         // origin (0xa0, 0xa4), 0xa4 - 112 = 52 lines below the 224-line centre.
         Field.SetCameraScriptMode(true);

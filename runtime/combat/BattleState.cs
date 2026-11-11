@@ -126,6 +126,9 @@ public sealed class BattleState
 {
     public const int SlotCount = 11;
     public int DrawingRecipient=-1;
+    /// <summary>Retail 800c4928: a Combo is being played. Set only by the Combo command handler 8008c4a8 (8008c570) and
+    /// cleared at the end of the command phase (80080ac0); the battle effect programs branch on it (f8 kind 8).</summary>
+    public bool Combo;
     /// <summary>Retail 800d39e4: the ability effect resource a queued context 13 loaded (800b9eac..800b9f00 stores entry
     /// +172h &amp; 1ffh) and Gear OP73 (800ade38) plays. Battle-wide, kept until the next preparation; -1 before any.</summary>
     public int PreparedAbility=-1;

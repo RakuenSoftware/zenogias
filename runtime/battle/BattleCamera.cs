@@ -60,7 +60,7 @@ public sealed partial class BattleCamera
     }
 
     /// <summary>800bc2f0: mode 2 seeds the controller positions from the goals; mode 4 stops the smoothing (5); the other
-    /// modes retire the eye and target controller effects (their owner does that, <see cref="ControllersRetired"/>).</summary>
+    /// modes end the running eye and target controller effects (800bc398..800bc3e0, <see cref="EndController"/>).</summary>
     public void SetMode(int mode)
     {
         Mode = mode; Smoothing = 1;
@@ -70,10 +70,8 @@ public sealed partial class BattleCamera
             TargetController = (TargetGoal.X << 16, TargetGoal.Y << 16, TargetGoal.Z << 16);
         }
         else if (mode == 4) Smoothing = 5;
-        else ControllersRetired?.Invoke();
+        else RetireControllers();
     }
-    /// <summary>800bc398..800bc3e0: the camera kills the running eye/target controller effects (800c3680/800c3684).</summary>
-    public Action? ControllersRetired;
 
     /// <summary>800bc404(mask): unless locked, mode 1 framing the masked slots; then 80059454 = the framing distance.</summary>
     public void Frame(int mask, ReadOnlySpan<BattleCameraSubject> subjects)

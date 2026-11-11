@@ -20,8 +20,14 @@ namespace Xeno.Battle;
 /// animation.</item>
 /// </list>
 /// </summary>
+/// <summary>The kernel tick a task runs: the battle sprite tick (800bac50, the combatants' sprites), the tick a new task
+/// gets (800233a4: 80022df4, which ends the task with its program; drawing type 7 counts it, 80022e8c), or a camera
+/// controller's (800bc018).</summary>
+public enum BattleEffectTicker : byte { Sprite, EndsWithProgram, CameraController }
+
 public sealed class BattleEffectTask
 {
+    public BattleEffectTicker Ticker;
     public const int RecordSize = 0xb4;
     public readonly byte[] Record = new byte[RecordSize];
     /// <summary>The bank whose code the cursor points into, and the cursor as a bank offset (+64); -1 = no program.</summary>
@@ -42,6 +48,8 @@ public sealed class BattleEffectTask
     /// <summary>Approach callback (fb): the bank offset the task jumps to when it comes within <see cref="CallbackRadius"/>.</summary>
     public int Callback = -1, CallbackRadius;
     public bool Released;
+    /// <summary>Kernel task +14 bit 30 (bc a4 / a5): the parent's release of its children (8001ce74) passes this task over.</summary>
+    public bool KeepOnRelease;
     /// <summary>+48 / +4c: the task's animation sets; animation n (negative: the alternate set, ~n) -> its bank and header.</summary>
     public Func<int, (byte[] Bank, int Header)>? Animations;
     /// <summary>+48 / +4c as sprite banks (the frames a task draws come from the set its animation started from, +44).</summary>
@@ -81,4 +89,11 @@ public sealed class BattleEffectTask
     public int TimeFactor => (int)((SpeedWord >> 7) & 0xfff);
     public int LocalStack { get => S8(0x8c); set => Set8(0x8c, value); }
     public int Animation { get => S8(0xaf); set => Set8(0xaf, value); }
+
+    /// <summary>80023804, a new task record: drawing code +2b = 2dh (a textured sprite with raw texture), drawing words
+    /// cleared, time factor 100h (+ac), local stack byte 10h; the rest is zero.</summary>
+    public void Initialize()
+    {
+        Set8(0x2b, 0x2d); SpeedWord = 0x100u << 7; LocalStack = 0x10;
+    }
 }

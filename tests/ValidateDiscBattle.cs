@@ -24,7 +24,7 @@ public partial class ValidateDiscBattle : Node
         try
         {
             TitleLoop.DiscFields = true;
-            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false;
+            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false; System.Collections.Generic.HashSet<int> shots = new();
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--battle=", StringComparison.Ordinal)) battle = arg[9..];
@@ -38,6 +38,8 @@ public partial class ValidateDiscBattle : Node
                 else if (arg == "--fight") fight = true;
                 // --acknowledge: action receipts are acknowledged without drawings (DiscBattleView.AcknowledgePlayback).
                 else if (arg == "--acknowledge") acknowledge = true;
+                // --shots=T1,T2..: captures at those ticks (PNG with -tN), with the effect tasks drawn then.
+                else if (arg.StartsWith("--shots=", StringComparison.Ordinal)) shots = arg[8..].Split(',').Select(int.Parse).ToHashSet();
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
@@ -80,6 +82,12 @@ public partial class ValidateDiscBattle : Node
             {
                 for (; reported < host.Calls.Count; reported++) GD.Print($"DISC_BATTLE_EVENT tick={tick} {host.Calls[reported]}");
                 if (IsInstanceValid(view) && view.Encounter.Event is { Calling: true }) eventFrames++;
+                if (shots.Contains(tick) && IsInstanceValid(view) && capture != "")
+                {
+                    await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                    GetViewport().GetTexture().GetImage().SavePng(capture.Replace(".png", $"-t{tick}.png"));
+                    GD.Print($"DISC_BATTLE_SHOT tick={tick} tasks={view.Playback.Vm.Tasks.Count} effect_actors={view.EffectActorsDrawing} camera_mode={view.Camera.Mode} controllers={view.Camera.ControllerCount} playback=\"{view.Playback.Describe()}\"");
+                }
                 if (IsInstanceValid(view) && view.Field.Dialogues.TryGetValue(DiscBattleEventHost.DialogueChannel, out var window))
                 {
                     if (window.Label.VisibleCharacters < 0 || window.Label.VisibleCharacters >= window.Label.GetTotalCharacterCount())
