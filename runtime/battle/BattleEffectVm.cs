@@ -161,7 +161,7 @@ public sealed partial class BattleEffectVm
                 // task's end callback runs (the default release, or the controller's 800bbee0); with +ac bit 6 a second pass.
                 for (int pass = 0; pass < 2; pass++)
                 {
-                    Countdown(task); Motion(task);
+                    Tick(task); Motion(task);
                     if (task.Ticker == BattleEffectTicker.CameraController) Camera!.PublishController(task);
                     if (task.Cursor < 0) { EndTask(task); break; }
                     if ((task.SpeedWord & 0x40) == 0) break;

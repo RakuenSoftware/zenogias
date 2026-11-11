@@ -96,6 +96,9 @@ public sealed partial class XenoFieldHost
     public void SpriteFrame()
     {
         if (Interpreter is not { } vm) return;
+        // 80075328 -> 8001c964: the kernel task list first: the children the actors' programs spawned (e0) run their own
+        // tick (80022df4: 80023210, then the motion 80022cdc). They are not drawn yet.
+        if (_spriteVm != null && _spriteVm.Tasks.Count > 0) _spriteVm.Frame();
         foreach (var (actor, task) in _spriteTasks)
         {
             if ((uint)actor >= (uint)vm.Entities.Length) continue;

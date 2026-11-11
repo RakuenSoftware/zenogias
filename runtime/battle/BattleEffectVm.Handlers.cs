@@ -253,6 +253,15 @@ public sealed partial class BattleEffectVm
             }
             return Exit.Advance;
         }, 0xfc);
+        // f5 80021140: a model child's TMD at operand + s24 (8002c59c) becomes the drawing object's model: its packets are
+        // built (8002cb54 / 8002c8cc into object +2c / +30, the old ones freed) and object +34 = the TMD (8002130c). The
+        // packets are the presentation's; the record words do not change.
+        Register(static (vm, task, at, o) =>
+        {
+            int model = at + 1 + (o[0] | o[1] << 8 | (sbyte)o[2] << 16);
+            if (model < 0 || model + 0x10 > task.Code.Length) throw new BattleEffectException($"Sprite program f5 at 0x{at:x} (task {task.Name}) names a model at 0x{model:x}, outside its bank.");
+            task.Model = task.Code; task.ModelAt = model; vm.Host.Drew(task); return Exit.Advance;
+        }, 0xf5);
         // Kernel a4 80020d9c (the battle's is 800c181c): the task's owner (+74) starts animation s8 n (800245d8).
         KernelOnly[0xa4] = static (vm, task, at, o) =>
         {
