@@ -37,6 +37,9 @@ public sealed class XenoWalkLayers
         return new(materials);
     }
 
+    /// <summary>The triangle's material word has the step-on bit 0x4 (80084e4c).</summary>
+    public bool StepsUp(int layer, int triangle) => (uint)layer < (uint)_materials.Length && (uint)triangle < (uint)_materials[layer].Length && (_materials[layer][triangle] & 4) != 0;
+
     /// <summary>Applies the selection to the controlled body after its move; returns the layer it stands on.</summary>
     public int Select(FieldScene scene, string actor, bool airborne)
     {
