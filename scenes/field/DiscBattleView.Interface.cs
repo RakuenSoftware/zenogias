@@ -88,6 +88,7 @@ public partial class DiscBattleView
         if (_hud == null) return;
         var state = Encounter.State;
         if (state.Queue.Playback.Requested != _impactRequest) { _impactRequest = state.Queue.Playback.Requested; _impactShown = false; }
+        if (_result != null) { _hud.Hide(state); return; }
         if (state.Cycle.Stage == TurnStage.Finished || state.Queue.Playback.AwaitingPlayback) _hud.HideCommands();
         else _hud.PresentCommands(Encounter);
         if (state.Queue.NameNext && state.Queue.Actor is { Slot: >= 3 } named) { _interface!.DrawAttackName(named.Slot - 2, 0, false); state.Queue.NameNext = false; }

@@ -61,7 +61,7 @@ public partial class ValidateDiscBattle : Node
             if (loop.DiscBattle == null) throw new InvalidOperationException("The disc battle did not start.");
             var view = loop.DiscBattle ?? throw new InvalidOperationException("The disc battle did not start.");
             var state = view.Encounter.State; var world = loop.Campaign!;
-            view.AcknowledgePlayback = acknowledge; int resultShown = -1;
+            view.AcknowledgePlayback = acknowledge; int resultShown = -1, resultTick = -1;
             GD.Print($"DISC_BATTLE_VIEW battle={battle} arena_actors={view.Field.Actors.Count} sprites={view.Field.SpriteStates.Count} hz={DiscBattleView.BattleHz}");
             for (int slot = 0; slot < BattleState.SlotCount; slot++)
             {
@@ -104,14 +104,18 @@ public partial class ValidateDiscBattle : Node
                 if (fight && captured)
                 {
                     if (loop.Failure != "" && IsInstanceValid(view) && loop.DiscBattle != null) break;
-                    if (IsInstanceValid(view) && view.ResultStage != resultShown && view.ResultStage >= 0 && (view.ResultStage != 1 || tick % 64 == 0))
+                    if (IsInstanceValid(view) && view.ResultStage >= 0 && resultTick < 0) resultTick = tick;
+                    // The player first watches the EXP count for 40 ticks (captured at 30), then confirms through the windows.
+                    bool watching = resultTick >= 0 && tick - resultTick < 40;
+                    if (IsInstanceValid(view) && view.ResultStage >= 0 && (view.ResultStage != resultShown && !watching || tick == resultTick + 30))
                     {
                         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                         string shot = capture.Replace(".png", $"-result{view.ResultStage}.png"); if (capture != "") GetViewport().GetTexture().GetImage().SavePng(shot);
                         GD.Print($"DISC_BATTLE_RESULT tick={tick} stage={view.ResultStage} gold={world.Gold} fei_exp={world.Roster.Get(0).PhysicalExp} fei_level={world.Roster.Get(0).Level} captured={shot}");
                         resultShown = view.ResultStage;
                     }
-                    if (tick % 4 == 0) Input.ActionPress("ui_accept"); else if (tick % 4 == 2) Input.ActionRelease("ui_accept");
+                    if (watching) Input.ActionRelease("ui_accept");
+                    else if (tick % 4 == 0) Input.ActionPress("ui_accept"); else if (tick % 4 == 2) Input.ActionRelease("ui_accept");
                     if (!IsInstanceValid(view) || loop.DiscBattle == null)
                     {
                         for (int frame = 0; frame < 240 && !IsInstanceValid(loop.DiscField) && loop.Failure == ""; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);

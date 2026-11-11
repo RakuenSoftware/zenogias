@@ -34,6 +34,16 @@ public sealed class BattleHud
 
     public void HideCommands() { _field.HideScreenQuads("battle.menu"); _field.HideScreenQuads("battle.items"); }
 
+    /// <summary>Everything of the battle frame's HUD (80076418): once the battle loop has ended, the result program draws alone.</summary>
+    public void Hide(BattleState state)
+    {
+        HideCommands(); _field.HideScreenQuads("battle.party"); _field.HideScreenQuads("battle.fuel");
+        foreach (string key in DamageKeys) _field.HideScreenQuads(key);
+        for (int slot = 1; slot <= 8; slot++) _field.HideScreenQuads("battle.attack_name." + slot);
+        for (int slot = 0; slot < _markers.Length; slot++) if (_markers[slot] is { } marker) _field.Actors[marker].Visible = false;
+        _popupMask = 0;
+    }
+
     /// <summary>The command phase: the open list (items 80090a18, techniques, Special Options 8008cfb8) or, while the member may
     /// act and nothing is selected, the command ring of its menu page.</summary>
     public void PresentCommands(BattleEncounter encounter)
