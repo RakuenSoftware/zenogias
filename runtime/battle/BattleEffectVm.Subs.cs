@@ -61,9 +61,6 @@ public sealed partial class BattleEffectVm
         }, 0x03);
         // sub 04 800b4d4c: every pin ends (8001d164 with tick 800b5b3c).
         RegisterSub(static (vm, task, at, o) => vm._pins.Clear(), 0x04);
-        // sub 02 800b4d04: the task's trail (its child with tick 800b5588, made by 800b572c) ends (8001d0a4, its +0c);
-        // trails are drawn by 800b572c's tasks, which this interpreter does not make, so the task has none.
-        RegisterSub(static (vm, task, at, o) => { }, 0x02);
 
         // c2 800c1674: y = ground (+84) - 1; destination = the target's x + s8 * +2c / 4096 (on the far side unless the task
         // faces mirrored, +ac bit 2), y 0, the target's z; then the jump aim 800ba768.

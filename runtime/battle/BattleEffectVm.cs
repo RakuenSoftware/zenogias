@@ -154,7 +154,7 @@ public sealed partial class BattleEffectVm
             {
                 if (task.Released) continue;
                 task.Follow?.Invoke(task);
-                if (task.Ticker == BattleEffectTicker.ModuleDrawing) { task.ModuleDrawing!.Tick(); continue; }
+                if (task.Ticker == BattleEffectTicker.ModuleDrawing) { if (task.ModuleDrawing!.Tick()) EndTask(task); continue; }
                 // 800bac50 / 800bab0c do nothing while 800c3664 is set (sub 11).
                 if (task.Ticker == BattleEffectTicker.Sprite && CombatantsFrozen) continue;
                 if (task.Ticker == BattleEffectTicker.Orbit) { Orbit(task); if (task.Cursor < 0) EndTask(task); continue; }
