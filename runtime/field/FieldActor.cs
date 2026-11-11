@@ -13,7 +13,9 @@ public sealed class FieldActor
     /// name a model / object offset read and write it, and the host runs the actor's sprite program (the one sprite
     /// interpreter, kernel step) over these same bytes. Until a setup makes the object: rate 0x100 (+0xac bits 7..18) and
     /// gravity 0x10000 (+0x1c), as a new sprite has them.</summary>
-    public readonly byte[] Model = new byte[ModelSize];
+    public byte[] Model { get; private set; } = new byte[ModelSize];
+    /// <summary>16 (800a0a3c..800a0ac0): this actor and <paramref name="other"/> exchange their drawn objects (field entity +4).</summary>
+    public void SwapDrawnObject(FieldActor other) => (Model, other.Model) = (other.Model, Model);
     public const int ModelSize = 0xb4;
     public FieldActor() { ModelRate = 0x100; Gravity = 0x10000; }
     private int ModelS32(int at) => System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(System.MemoryExtensions.AsSpan(Model, at));

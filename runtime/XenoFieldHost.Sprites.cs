@@ -201,6 +201,32 @@ public sealed partial class XenoFieldHost
     public int SpriteSignal(int actor) => (SpriteTask(actor) ?? throw new InvalidOperationException($"Field actor {actor}: fe c1 reads its drawn object's travel record (+0x7c, +0x0c), and the actor has no sprite object.")).Signal;
     public void ClearSpriteSignal(int actor) => SpriteTask(actor)!.Signal = 0;
 
+    /// <summary>16's Gear exchange (800a0a3c..800a0ac0): the two actors swap drawn objects (field entity +4): the records, the
+    /// sprite tasks over them (whose travel records keep the actor that set them up, +0x14), and the drawings shown.</summary>
+    public void SwapDrawnObjects(int actor, int other)
+    {
+        if (actor == other) return;
+        Actor(actor).SwapDrawnObject(Actor(other));
+        static void Swap<T>(Dictionary<int, T> map, int a, int b)
+        {
+            bool hasA = map.Remove(a, out var valueA), hasB = map.Remove(b, out var valueB);
+            if (hasA) map[b] = valueA!;
+            if (hasB) map[a] = valueB!;
+        }
+        bool drewA = _spriteAssets.ContainsKey(actor), drewB = _spriteAssets.ContainsKey(other);
+        if (drewA != drewB) throw new InvalidOperationException($"16: actors {actor} and {other} exchange drawn objects and only one of them has a sprite drawing (the other's model object is not exchanged on the disc path).");
+        Swap(_spriteTasks, actor, other); Swap(_spriteAssets, actor, other); Swap(_spriteSetups, actor, other);
+        foreach (int which in new[] { actor, other })
+        {
+            if (_spriteTasks.TryGetValue(which, out var task)) _spriteActors[task] = which;
+            _shownFrames.Remove(which);
+            if (!_spriteAssets.TryGetValue(which, out var asset)) continue;
+            var error = Scene.SetCharacter(Id(which), asset, preservePresentation: true);
+            if (error != Error.Ok) throw new InvalidOperationException($"16: actor {which} cannot take the exchanged drawing: {error}");
+            _spritesDrew.Add(which);
+        }
+    }
+
     /// <summary>A byte of the field overlay (loaded at 8006faf0).</summary>
     private int OverlayByte(uint address)
     {

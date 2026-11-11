@@ -104,6 +104,7 @@ internal static class ActorCases
             host.Menus.Request = jumpSetup.GetProperty("menu").GetInt32(); host.Actor(0).Material = (int)jumpSetup.GetProperty("material").GetUInt32(); vm.JumpTrailIndex = 0x5a5a;
         }
         machine?.Invoke(vm);
+        if (item.TryGetProperty("gear_actors", out var gearActors)) for (int slot = 0; slot < 3; slot++) vm.GearActors[slot] = gearActors[slot].GetInt32();
         if (item.TryGetProperty("turn_rate", out var turnRate)) vm.TurnRate = (short)turnRate.GetInt32();
         if (item.TryGetProperty("stand", out var stand)) vm.Trail.FollowersStand = (short)stand.GetInt32();
         if (item.TryGetProperty("party_words", out var keepUp)) vm.Trail.KeepUp = (byte)keepUp[3].GetInt32();
@@ -286,6 +287,9 @@ internal static class ActorCases
                 default: return $"unexpected retail call {call.GetProperty("name").GetString()} from {ra:x}";
             }
         }
+        if (after.TryGetProperty("drawn_objects", out var drawnObjects))
+            for (int actor = 0; actor < ActorCount; actor++)
+                if (drawnObjects[actor].GetInt32() != host.DrawnObjects[actor]) return $"actor {actor} drawn object (field entity +4) retail {drawnObjects[actor].GetInt32()}, runtime {host.DrawnObjects[actor]}";
         if (after.TryGetProperty("sprites", out var spritesAfter))
             for (int actor = 0; actor < ActorCount; actor++)
             {

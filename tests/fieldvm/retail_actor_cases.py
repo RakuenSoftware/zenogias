@@ -151,6 +151,7 @@ class ActorSandbox(base.Sandbox):
             self.w(0x800adb02, struct.pack('<h', j['still'])); self.w(0x800c2694, struct.pack('<H', j['pressed']))
             self.w(0x800b2340, struct.pack('<Hhhh', j['ticks'], j['counter'], j['enabled'], 3)); self.w(0x800adb64, struct.pack('<I', j['menu']))
             self.w(ENTITIES + 0x14, struct.pack('<I', j['material'])); self.w(0x800adb28, struct.pack('<I', 0x5a5a))
+        if 'gear_actors' in case: self.w(0x8006f990, struct.pack('<3I', *case['gear_actors']))
         if 'walk' in case:
             # fe 06: each actor's triangle per layer (script entity +8), layer l's triangle table 800afb24[l] (14-byte rows,
             # material index byte +0xc).
@@ -190,6 +191,7 @@ class ActorSandbox(base.Sandbox):
                     party=list(struct.unpack('<3I', self.r(PARTY_ACTORS, 12))), in_gear=list(self.r(CAMPAIGN + 0x22b1, 3)), controlled=struct.unpack('<I', self.r(CONTROLLED, 4))[0],
                     calls=[call for call in self.calls if call['name'] not in ('sync', 'talk')],
                     yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
+        if 'gear_actors' in case: after['drawn_objects'] = [(struct.unpack('<I', self.r(ACTORS + actor * 0x5c + 4, 4))[0] - 0x80110000) // 0x100 for actor in range(ACTOR_COUNT)]
         after['push'] = [struct.unpack('<h', self.r(0x800b218c, 2))[0], struct.unpack('<H', self.r(0x800b2178, 2))[0]]
         if any('sprite' in words for words in case['actors']):
             sprites = []
@@ -449,6 +451,7 @@ def main():
             for words in case['actors']: words['scales'] = [rng.randrange(-0x8000, 0x8000) for _ in range(3)]; words['model2c'] = rng.randrange(0x10000); words['model82'] = rng.randrange(0x10000)
             for words in case['actors']: words['drawn40'] = [rng.randrange(-0x8000, 0x8000) for _ in range(3)]
             for words in case['actors']: words['bounds'] = [rng.randrange(0x10000) for _ in range(4)]; words['layer'] = rng.randrange(4)
+            if op == 0x16: case['gear_actors'] = [rng.randrange(ACTOR_COUNT) for _ in range(3)]
             if op in SPRITE_OPS:
                 for words in case['actors']:
                     words['sprite'] = dict(signal=rng.choice([0, 1, 1, 2, 0xff, rng.randrange(0x10000)]), origin=[rng.randrange(0x400), rng.randrange(0x200)],

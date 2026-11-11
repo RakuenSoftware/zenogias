@@ -59,6 +59,10 @@ public interface IFieldHost
     /// origin (+0x24 +4 / +6), then each (x, y) given; the sprite's pieces choose their page through it (8001d8b8).</summary>
     void SpritePages(int actor, (int X, int Y)[] pages);
 
+    /// <summary>16 (800a0a3c..800a0ac0): two actors exchange their drawn objects (field entity +4) with everything the
+    /// objects carry (their records, programs and drawings).</summary>
+    void SwapDrawnObjects(int actor, int other);
+
     /// <summary>The drawn object's travel record word +0x0c (+0x7c, +0x0c), the signal the actor's sprite program writes with
     /// c6 / c9 (fec1 reads it, 80088578).</summary>
     int SpriteSignal(int actor);
@@ -417,6 +421,9 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.Dictionary<int, FieldActor> Actors = new();
     public virtual FieldActor Actor(int actor) => Actors.TryGetValue(actor, out var found) ? found : Actors[actor] = new FieldActor();
     public virtual void ActorChanged(int actor, ActorChange change) { }
+    /// <summary>The drawn object each actor holds (field entity +4), by the actor that held it first.</summary>
+    public readonly int[] DrawnObjects = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Range(0, 64));
+    public virtual void SwapDrawnObjects(int actor, int other) => (DrawnObjects[actor], DrawnObjects[other]) = (DrawnObjects[other], DrawnObjects[actor]);
     public virtual void SpriteBlend(int actor, int mode) => Calls.Add($"blend({actor},{mode})");
     public virtual void SpritePages(int actor, (int X, int Y)[] pages) => Calls.Add($"pages({actor}{string.Concat(System.Linq.Enumerable.Select(pages, page => $",{page.X},{page.Y}"))})");
     /// <summary>The travel record word +0x0c of each actor's drawn object.</summary>
