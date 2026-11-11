@@ -63,16 +63,37 @@ public partial class ValidateDiscOpening : Node
                 };
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             loop.ReturnToTitle(); bool selected = false;
-            for (int tick = 0; tick < 400 && !selected; tick++)
+            for (int tick = 0; tick < 3600 && !selected; tick++)
             {
                 if (GetTree().Paused) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
                 if (loop.Title?.Movie != null && GetTree().CurrentScene is MovieView movie && !movie.Leaving) movie.OnFinished();
                 else if (loop.MenuVisible && GetTree().CurrentScene is TitleScreen title) { title.Menu.GetNode<Button>("NewGame").EmitSignal(BaseButton.SignalName.Pressed); selected = true; break; }
+                else if (loop.DiscLoadScreenOpen)
+                {
+                    // The disc title (field 490) raised the load screen (menu request 2): the cursor up to New Game, confirm.
+                    Input.ActionRelease("ui_accept");
+                    foreach (string action in new[] { "ui_up", "ui_accept" })
+                    {
+                        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true });
+                        for (int frame = 0; frame < 6; frame++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+                        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false });
+                        for (int frame = 0; frame < 12; frame++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+                    }
+                    selected = true; break;
+                }
                 if (tick % 16 < 2) Input.ActionPress("ui_accept"); else Input.ActionRelease("ui_accept");
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             Input.ActionRelease("ui_accept");
             if (!selected) throw new InvalidOperationException("New Game was not reached on the title.");
+            // The title field (490) plays the opening movie after New Game (fe 60 / fe 61) and leaves through fe 83: confirm
+            // taps skip the movie, as a player does.
+            for (int tick = 0; tick < 36000 && loop.FieldId == TitleLoop.TitleField && loop.Failure == ""; tick++)
+            {
+                if (tick % 16 < 2) Input.ActionPress("ui_accept"); else Input.ActionRelease("ui_accept");
+                loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+            Input.ActionRelease("ui_accept");
             GD.Print("DISC_OPENING new_game selected");
             DiscFieldView? lastView = null; string shown = "", pending = ""; int settled = 0; int confirmAge = 0, walkStep = 0, walkLeft = walk.Count > 0 ? walk[0].Ticks : 0, quiet = 0;
             string? held = null; long lastSignature = 0;
@@ -107,7 +128,7 @@ public partial class ValidateDiscOpening : Node
                         lastView = view; shown = ""; quiet = 0;
                         GD.Print($"DISC_OPENING field={view.FieldId} entry={loop.FieldEntry} actors={view.Interpreter.Entities.Length} startup_executed={view.Interpreter.Executed} tick={tick}");
                     }
-                    if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} field={view.FieldId} executed={view.Interpreter.Executed} hold={view.State.Control.PlayerHold} held=0x{view.State.Input.Buttons:x} camera mode={view.State.Camera.Mode} actor={view.State.Camera.Actor} eye={view.State.Camera.EyeDrawn.Integer} target={view.State.Camera.TargetDrawn.Integer} goal={view.State.Camera.TargetGoal.Integer} pitch={view.State.Camera.Pitch} distance={view.State.Camera.Distance} heading={view.State.Camera.Heading} area=({view.State.Camera.AreaX},{view.State.Camera.AreaZ},{view.State.Camera.AreaWidth},{view.State.Camera.AreaDepth})");
+                    if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} field={view.FieldId} executed={view.Interpreter.Executed} paused={loop.Paused}/{GetTree().Paused} menu={loop.DiscMenuOpen} hold={view.State.Control.PlayerHold} held=0x{view.State.Input.Buttons:x} camera mode={view.State.Camera.Mode} actor={view.State.Camera.Actor} eye={view.State.Camera.EyeDrawn.Integer} target={view.State.Camera.TargetDrawn.Integer} goal={view.State.Camera.TargetGoal.Integer} pitch={view.State.Camera.Pitch} distance={view.State.Camera.Distance} heading={view.State.Camera.Heading} area=({view.State.Camera.AreaX},{view.State.Camera.AreaZ},{view.State.Camera.AreaWidth},{view.State.Camera.AreaDepth})");
                     window = view.Field.Dialogues.Count > 0;
                     // The dialogue windows (8009c5a8 -> the window model -> the presenter): once their text has stood still for 20
                     // frames (typed out, waiting for the player), what they show, with a capture.

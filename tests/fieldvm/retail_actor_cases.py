@@ -27,6 +27,7 @@ PAD, ALTERNATE, VIEW_HEADING, WINDOWS = 0x800afe9c, 0x800b2354, 0x800af98c, 0x80
 STUBS = {0x80085634: 'sound', 0x800821f4: 'animate', 0x80081f80: 'face', 0x80079288: 'encounter', 0x80081f5c: 'talk', 0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn', 0x8007b1c4: 'surface', 0x80080968: 'material', 0x80031bdc: 'alloc', 0x8001ad1c: 'graphics', 0x8001b044: 'graphics', 0x8001b3a8: 'graphics'}
 LAYER_COUNT = 0x800afb54
 ZONES = 0x80140000   # script entity +0x114 of actor a: ZONES + 0x10 * a (the zone 17 writes)
+PARTS = 0x80144000   # script entity +0x118 of actor a: PARTS + 0x80 * a (db's 32 part words)
 RECORDED_LIVE = frozenset([0x8009e810, 0x8009e574])
 PLACE_OPS = (0x19, 0x1a, 0x1b, 0x1d)
 
@@ -98,6 +99,7 @@ class ActorSandbox(base.Sandbox):
             self.w(WINDOWS + window * 0x498 + 0x06, struct.pack('<h', busy)); self.w(WINDOWS + window * 0x498 + 0x0c, struct.pack('<h', state)); self.w(WINDOWS + window * 0x498 + 0x0e, struct.pack('<h', owner))
         self.w(PAD, struct.pack('<H', case['pad'])); self.w(ALTERNATE, bytes([case['alternate']])); self.w(VIEW_HEADING, struct.pack('<h', case['view_heading']))
         self.w(CAMPAIGN + 0x22b1, bytes(case['in_gear']))
+        for character, gear in enumerate(case.get('gear_bytes', [])): self.w(CAMPAIGN + 0x30c + 0xa4 * character, bytes([gear]))
         self.w(BANKS, struct.pack('<65I', 0x40, *(0x200 + member * 0x40 for member in range(0x40))))
         self.w(VARS, bytes.fromhex(case['vars']))
         self.w(0x800afb20, struct.pack('<I', 0x80141000)); self.w(0x80141000, struct.pack('<4I', *case.get('material_table', [0] * 4)))
@@ -126,6 +128,8 @@ class ActorSandbox(base.Sandbox):
             self.w(script + 0x75, bytes([words.get('linked', 0xff)])); self.w(script + 0x11c, struct.pack('<H', words.get('direction11c', 0)))
             self.w(0x80110000 + actor * 0x100 + 0xc, struct.pack('<i', words.get('object_c', 0))); self.w(0x80110000 + actor * 0x100 + 0x14, struct.pack('<i', words.get('object_14', 0)))
             self.w(script + 0xec, struct.pack('<h', words.get('elevation', 0)))
+            self.w(script + 0x118, struct.pack('<I', PARTS + 0x80 * actor)); self.w(PARTS + 0x80 * actor, struct.pack('<32i', *words.get('parts', [0] * 32)))
+            self.w(script + 0x70, struct.pack('<H', words.get('tilt', 0)))
             self.w(script + 0x114, struct.pack('<I', ZONES + 0x10 * actor)); self.w(ZONES + 0x10 * actor, struct.pack('<8h', *words.get('zone', [0] * 8)))
             self.w(script + 0xe6, struct.pack('<h', words['idle'])); self.w(script + 0xe8, struct.pack('<H', words['partner'])); self.w(script + 0xea, struct.pack('<h', words['walk']))
         self.prepare(case)
@@ -142,10 +146,11 @@ class ActorSandbox(base.Sandbox):
             model = 0x80110000 + actor * 0x100
             motion.update(model_speed=struct.unpack('<i', self.r(model + 0x18, 4))[0], walk=struct.unpack('<h', self.r(script + 0xea, 2))[0], bounds=list(struct.unpack('<4H', self.r(script + 0x18, 8))), jump_frames=struct.unpack('<h', self.r(script + 0xe0, 2))[0], layer=struct.unpack('<h', self.r(script + 0x10, 2))[0],
                           lift=struct.unpack('<i', self.r(model + 0x10, 4))[0], gravity=struct.unpack('<i', self.r(model + 0x1c, 4))[0])
-            motion['elevation'] = struct.unpack('<h', self.r(script + 0xec, 2))[0]
+            motion['elevation'] = struct.unpack('<h', self.r(script + 0xec, 2))[0]; motion['idle'] = struct.unpack('<h', self.r(script + 0xe6, 2))[0]
             motion['linked'] = self.r(script + 0x75, 1)[0]; motion['direction11c'], = struct.unpack('<H', self.r(script + 0x11c, 2))
             motion['object_c'], = struct.unpack('<i', self.r(model + 0xc, 4)); motion['object_14'], = struct.unpack('<i', self.r(model + 0x14, 4))
             motion['scales'] = list(struct.unpack('<3h', self.r(script + 0xf4, 6)))
+            motion['parts'] = list(struct.unpack('<32i', self.r(PARTS + 0x80 * actor, 0x80))); motion['tilt'], = struct.unpack('<H', self.r(script + 0x70, 2))
             motion['model2c'], = struct.unpack('<H', self.r(model + 0x2c, 2)); motion['model82'], = struct.unpack('<H', self.r(model + 0x82, 2))
             motion['zone'] = list(struct.unpack('<8h', self.r(struct.unpack('<I', self.r(script + 0x114, 4))[0], 16)))
             motion['drawn'] = list(struct.unpack('<3i', self.r(field + 0x20, 12))); motion['counter'] = self.r(script + 0xe2, 1)[0]
@@ -263,12 +268,23 @@ def instruction(rng, op):
         return start + bytes([op, rng.choice([3, 3, 7])])
     if op == 0x115: return bytes([0xfe, 0x15]) + literal_or_variable([0, 1, 2, 5]) + literal_or_variable([0, 1, 3, 0x10])
     if op == 0x141: return bytes([0xfe, 0x41]) + u16(0x8000 | rng.choice([0, 1, 2, 3, 7]))
+    if op == 0x5d: return bytes([op, rng.choice([0, 1, 2, 5, 0xff, rng.randrange(256)])])
+    if op == 0x5e: return bytes([op])
+    if op == 0x2e: return bytes([op]) + u16(base.variable(rng))
+    if op == 0x70: return bytes([op, rng.choice([0, 1, 2])])
+    if op in (0xd7, 0xd8, 0xd9): return bytes([op]) + literal_or_variable([0, 1, 0x400, 0x800, 0xfff, 0x7fff])
+    if op == 0xfa: return bytes([op, rng.choice([0, 1, 2, 3, 4, 5, 6, 9]), rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])]) + literal_or_variable([0, 1, 0x80, 0x400, 0x7ff])
+    if op == 0x89: return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])]) + literal_or_variable([0, 1, 10, 100, 1000, 0x7fff]) + u16(rng.randrange(0x400))
+    if op == 0xdb: return bytes([op]) + u16(0x8000 | rng.choice([0, 1, 5, 31])) + literal_or_variable([0, 1, 0xfff, 0x1000, 0x7fff, 0x8000 & 0x7fff])
+    if op == 0x58: return bytes([op]) + literal_or_variable([0, 1, 0x400, 0x800, 0xfff, 0x7fff]) + bytes([rng.choice([0, 1, 2, 2, 3])])
+    if op == 0x5c: return bytes([op]) + u16(0x8000 | rng.choice([0, 1, 2, 3, 5]))
+    if op in (0x145, 0x14d, 0x14c): return bytes([0xfe, op & 0xff, rng.choice([0, 1, 2, 5, 0xff, rng.randrange(256)])])
     raise ValueError(op)
 
 
 WALK_TO = 0x100000  # pseudo opcode: 80099ac0 called directly with each slot mode
 WALK3D = (0x4c, 0x4d, 0x50, 0x51, 0x45, 0x54, 0x55)
-OPCODES = [0x80, 0x1b6, 0x1b8, 0x59, 0x101, 0x147, 0x121, 0xf8, 0xf9, 0xf6, *WALK3D, 0x103, 0x108, 0x104, 0x109, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
+OPCODES = [0x80, 0x1b6, 0x1b8, 0x59, 0x101, 0x147, 0x121, 0xf8, 0xf9, 0xf6, *WALK3D, 0x103, 0x108, 0x104, 0x109, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x58, 0x5c, 0x5d, 0x5e, 0x145, 0x14d, 0x14c, 0x2e, 0x70, 0xd7, 0xd8, 0xd9, 0xfa, 0x89, 0xdb, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
 
 
 def actor_words(rng):
@@ -309,6 +325,16 @@ def main():
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=entities, actors=[actor_words(rng) for _ in range(ACTOR_COUNT)])
             case['material_table'] = [rng.randrange(1 << 32) for _ in range(4)]
             case['seed'] = rng.randrange(1 << 32); case['turn_rate'] = rng.randrange(-0x8000, 0x8000); case['stand'] = rng.choice([0, 1])
+            if op == 0x5e and rng.random() < 0.5: entities[0]['flags4'] |= 0x10000
+            if op == 0x5c:
+                # The slots' Gear records (variables 0x2a + 6*slot: field | layer << 14, x, z), often this field; Gear bytes.
+                case['gear_bytes'] = [rng.choice([0, 3, 0xff]) for _ in range(11)]
+                case['characters'] = [5 if member == 11 else member for member in case['characters']]   # the guest has no Gear byte
+                vars = bytearray.fromhex(case['vars'])
+                for slot in range(3):
+                    field = case['field'] & 0xfff if rng.random() < 0.7 else rng.randrange(0x1000)
+                    struct.pack_into('<Hhh', vars, 0x2a + 6 * slot, field | rng.randrange(4) << 14, rng.randrange(-1500, 1500), rng.randrange(-1500, 1500))
+                case['vars'] = vars.hex(); case['layers'] = rng.choice([1, 2, 3, 5]); case['surfaces'] = [(rng.randrange(0x400), rng.randrange(-1500, 1500)) for _ in range(4)]
             if op in (0x59, 0x101): case['actors'][0]['frames'] = rng.choice([15, 31, 47, -1, 0, 14])
             if op in (0xc4, 0xc5, 0xe8, 0xe9):
                 for entity in entities: entity['flags12c'] = (entity['flags12c'] & ~0x20) | rng.choice([0, 0x20, 0x20])

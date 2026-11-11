@@ -73,6 +73,20 @@ public sealed partial class XenoFieldHost : IFieldHost
         if (change != ActorChange.Rotation || !Scene.Actors.TryGetValue(Id(actor), out var node)) return;
         var words = Actor(actor);
         node.Rotation = new(-(short)words.RotationX * Mathf.Tau / 4096, (short)words.RotationY * Mathf.Tau / 4096, -(short)words.RotationZ * Mathf.Tau / 4096);
+        // d7 / d8 / d9: the draw pass turns the model matrix by +0x70 about the +0x12c axis after its rotation (80049bdc).
+        if (_tiltAxes.TryGetValue(actor, out int axis) && axis != 0)
+        {
+            float angle = (short)words.Tilt * Mathf.Tau / 4096;
+            var turn = axis switch { 1 => new Basis(Vector3.Right, -angle), 2 => new Basis(Vector3.Up, angle), _ => new Basis(Vector3.Back, -angle) };
+            node.Basis = new Basis(node.Basis.GetRotationQuaternion()).Scaled(node.Scale) * turn;
+        }
+    }
+    private readonly Dictionary<int, int> _tiltAxes = new();
+    /// <summary>d7 / d8 / d9: +0x70 and the +0x12c axis; the model turns again (80072254 after the draw's matrix).</summary>
+    public void ActorTilt(int actor, int axis, int angle)
+    {
+        Actor(actor).Tilt = (ushort)angle; _tiltAxes[actor] = axis;
+        ActorChanged(actor, ActorChange.Rotation);
     }
 
     /// <summary>800821f4: the actor's drawing plays animation +0xe8 through the engine's character owner (the sprite bank's

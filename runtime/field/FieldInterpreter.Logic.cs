@@ -68,12 +68,7 @@ public sealed partial class FieldInterpreter
         Register(0xe2, static vm => vm.Branch(vm.U16(1) == (vm.Host.Buttons & 0xffff), 5, 3));                // 80096150 -> 800960e4
         Register(0xe3, static vm => vm.Branch(vm.U16(1) == (vm.Host.AccumulatedButtons & 0xffff), 5, 3));     // 80096178
         Register(0x107, static vm => vm.Flag4Switch(0x400));                       // 8008d604
-        Register(0xbc, static vm =>                                                 // 800a0d3c
-        {
-            vm.Host.ActorSprite(vm.Actor, new FieldSpriteSetup(0, 0, 0, 0, 0x80, 1));
-            vm.Entity.Flags0 |= 0x100; vm.Entity.Flags4 |= 0x800;
-            vm.Advance(1);
-        });
+        Register(0xbc, static vm => { vm.DefaultDrawing(); vm.Advance(1); });      // 800a0d3c
     }
 
     /// <summary>Sets or clears bits of entity +0 and advances.</summary>
@@ -309,5 +304,14 @@ public sealed partial class FieldInterpreter
     {
         foreach (var slot in entity.Slots) if (slot.Script == script) return true;
         return false;
+    }
+
+    /// <summary>bc (800a0d3c): the default drawing (bank member 0 of the field's sprite banks, 80076ac0(actor, 0, .., 0, 0,
+    /// 0x80, 1)); +0 |= 0x100, +4 |= 0x800.</summary>
+    private void DefaultDrawing()
+    {
+        var setup = new FieldSpriteSetup(0, 0, 0, 0, 0x80, 1);
+        Host.ActorSprite(Actor, setup); Host.Actor(Actor).Drawing = setup; Host.Actor(Actor).DrawnAsMember = false;
+        Entity.Flags0 |= 0x100; Entity.Flags4 |= 0x800;
     }
 }

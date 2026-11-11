@@ -30,6 +30,7 @@ internal static class Program
             case "encounters": return EncounterCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/actors2-work/encounters.json"), disc1);
             case "text": return TextCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/dialogue2-work/text.json"));
             case "actors": return ActorCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/worldmapdisc-work/fvm/actors.json"), disc1);
+            case "party": return PartyCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/actors5-work/party.json"), disc1);
             case "vram": return VramRun.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "378")), int.Parse(Option("--frames", "120")));
             case "lighting": return LightingCheck.Run(disc1);
             case "sprite-parity": return SpriteParity.Run(Option("--disc", "1") == "2" ? disc2 : disc1, Option("--field", "70"));

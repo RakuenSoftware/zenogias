@@ -1,3 +1,4 @@
+using System;
 namespace Xeno.Field;
 
 /// <summary>
@@ -96,6 +97,112 @@ public sealed partial class FieldInterpreter
             vm.Entity.Flags4 &= ~0x1000000u;
             vm.Host.Actor(vm.Actor).WalkAnimation = (ushort)vm.U8(1);                        // +0xea
             vm.Host.ActorChanged(vm.Actor, ActorChange.WalkAnimation);
+            vm.Advance(2);
+        });
+        Register(0x5d, static vm =>                                                          // 8009a174: 2c, then +4 loses 0x10000
+        {
+            vm.Entity.Flags4 &= ~0x1000000u;
+            vm.Host.Actor(vm.Actor).WalkAnimation = (ushort)vm.U8(1);
+            vm.Host.ActorChanged(vm.Actor, ActorChange.WalkAnimation);
+            vm.Entity.Flags4 &= ~0x10000u;
+            vm.Advance(2);
+        });
+        Register(0x5e, static vm =>                                                          // 8009a1ac
+        {
+            // Waits (without ending the frame) until the drawing's animation cycle ends (+4 0x10000, set by the sprite
+            // object's cycle callback 80076a74); then +0xea = 0xff.
+            if ((vm.Entity.Flags4 & 0x10000) == 0) return;
+            vm.Host.Actor(vm.Actor).WalkAnimation = 0xff;
+            vm.Host.ActorChanged(vm.Actor, ActorChange.WalkAnimation);
+            vm.Advance(1);
+        });
+        Register(0x14c, static vm =>                                                         // fe 4c, 8008a974: fe 4d, then +4 loses 0x10000
+        {
+            vm.Host.Actor(vm.Actor).WalkAnimation = (ushort)~vm.U8(2);
+            vm.Host.ActorChanged(vm.Actor, ActorChange.WalkAnimation);
+            vm.Entity.Flags4 &= ~0x10000u;
+            vm.Advance(3);
+        });
+        Register(0x2e, static vm => { vm.Set(vm.U16(1), vm.Octant()); vm.Advance(3); });   // 80099fc4: variable = octant of +0x106 (800a3074)
+        Register(0x70, static vm =>                                                          // 8009a1e4: face party slot byte's actor
+        {
+            int slot = vm.U8(1);
+            if (slot >= 3) throw vm.Error($"70 names party slot {slot}: retail reads 8005a444 + 4*{slot} past the three slots");
+            int target = vm.Host.PartyActor(slot);
+            if (target != 0xff)
+            {
+                vm.Target(target, "70");
+                var self = vm.Host.ActorPosition(vm.Actor); var other = vm.Host.ActorPosition(target);
+                ushort direction = (ushort)(-vm.Host.Ratan2(unchecked(other.Z - self.Z), unchecked(other.X - self.X)) | 0x8000);
+                var actor = vm.Host.Actor(vm.Actor); actor.Direction = direction; actor.Direction106 = direction;
+                vm.Host.ActorChanged(vm.Actor, ActorChange.Direction);
+            }
+            vm.Advance(2);
+        });
+        Register(0x58, static vm =>                                                          // 80094918: rotation (byte +3: 0 x, 1 y, 2 z) = operand
+        {
+            int axis = vm.U8(3), value = vm.ImmediateOrVariable(1);
+            var actor = vm.Host.Actor(vm.Actor);
+            if (axis == 0) actor.RotationX = (ushort)value; else if (axis == 1) actor.RotationY = (ushort)value; else if (axis == 2) actor.RotationZ = (ushort)value;
+            vm.Advance(4);
+            vm.Host.ActorChanged(vm.Actor, ActorChange.Rotation);                             // 80072254
+        });
+        Register(0xd7, static vm => vm.Tilt(1, false));                                     // 800946bc
+        Register(0xd8, static vm => vm.Tilt(2, false));                                     // 80094710
+        Register(0xd9, static vm => vm.Tilt(3, true));                                      // 80094764
+        Register(0xfa, static vm =>                                                          // 800947b0: turn another actor
+        {
+            int target = vm.ActorOperand(2);
+            if (target != 0xff)
+            {
+                vm.Target(target, "fa");
+                int mode = vm.U8(1);
+                if (mode < 6) vm.Turn(target, mode >> 1, (mode & 1) == 0 ? vm.ImmediateOrVariable(3) : -vm.ImmediateOrVariable(3)); // table 8006fca8
+                else vm.Host.ActorChanged(target, ActorChange.Rotation);
+            }
+            vm.Advance(5);
+        });
+        Register(0x89, static vm =>                                                          // 80095e48: branch unless near another actor
+        {
+            int target = vm.ActorOperand(1);
+            if (target != 0xff)
+            {
+                vm.Target(target, "89");
+                var self = vm.Host.ActorPosition(vm.Actor); var other = vm.Host.ActorPosition(target);
+                int dx = (short)(self.X >> 16) - (short)(other.X >> 16), dy = (short)(self.Y >> 16) - (short)(other.Y >> 16), dz = (short)(self.Z >> 16) - (short)(other.Z >> 16);
+                int distance = Xeno.Battling.BattlingMath.SquareRoot0(unchecked(dx * dx + dy * dy + dz * dz));   // 80099a04
+                if (distance < vm.ImmediateOrVariable(2)) { vm.Advance(6); return; }
+            }
+            vm.Entity.Pc = (ushort)vm.U16(4);                                                 // 800acdb8(4)
+        });
+        Register(0xdb, static vm =>                                                          // 80091f84: a model part's word
+        {
+            int part = vm.ImmediateOrVariable(1), value = vm.ImmediateOrVariable(3);
+            if (value >= 0x1000) value = 0xfff;
+            if ((vm.Entity.ObjectFlags & 0x2000) != 0)
+            {
+                var words = vm.Host.Actor(vm.Actor).PartWords;
+                if ((uint)part >= (uint)words.Length) throw vm.Error($"db writes part word {part} of the 32 at +0x118 (80081028 gives 0x80 bytes)");
+                words[part] = value;
+            }
+            vm.Advance(5);
+        });
+        Register(0x145, static vm =>                                                         // fe 45, 8009a0fc: +0xe6 = byte
+        {
+            vm.Host.Actor(vm.Actor).IdleAnimation = (ushort)vm.U8(2);
+            vm.Advance(3);
+        });
+        Register(0x14d, static vm =>                                                         // fe 4d, 8008a93c: +0xea = ~byte (special animation)
+        {
+            vm.Host.Actor(vm.Actor).WalkAnimation = (ushort)~vm.U8(2);
+            vm.Host.ActorChanged(vm.Actor, ActorChange.WalkAnimation);
+            vm.Advance(3);
+        });
+        Register(0x14e, static vm =>                                                         // fe 4e, 8008aa60: free the fe 4a file, yield
+        {
+            var actor = vm.Host.Actor(vm.Actor);
+            if (actor.File != -1) { vm.Host.FreeActorFile(vm.Actor); actor.File = -1; }        // 800320e8(+0x120), +0x124 = -1
+            vm.Yielded = true;
             vm.Advance(2);
         });
         Register(0x6f, static vm =>                                                          // 8009a2a8: face another actor
@@ -491,18 +598,19 @@ public sealed partial class FieldInterpreter
     }
 
     /// <summary>Turns rotation <paramref name="axis"/> (field entity +0x50 + 2*axis) by the operand (800acdec +1).</summary>
-    private void Rotate(int axis, int sign)
+    private void Rotate(int axis, int sign) { Turn(Actor, axis, sign * ImmediateOrVariable(1)); Advance(3); }
+
+    /// <summary>Field entity +0x50 + 2*axis of <paramref name="target"/> += turn (u16), then 80072254.</summary>
+    private void Turn(int target, int axis, int turn)
     {
-        var actor = Host.Actor(Actor);
-        int turn = sign * ImmediateOrVariable(1);
+        var actor = Host.Actor(target);
         switch (axis)
         {
             case 0: actor.RotationX = (ushort)(actor.RotationX + turn); break;
             case 1: actor.RotationY = (ushort)(actor.RotationY + turn); break;
             default: actor.RotationZ = (ushort)(actor.RotationZ + turn); break;
         }
-        Advance(3);
-        Host.ActorChanged(Actor, ActorChange.Rotation);                       // 80072254
+        Host.ActorChanged(target, ActorChange.Rotation);                       // 80072254
     }
 
     /// <summary>0b / fe 15 (800a1624 / 800a14f0): the object flags take 0x200 (0xf07f kept), the actor draws bank member
@@ -513,6 +621,7 @@ public sealed partial class FieldInterpreter
         var entity = Entity;
         entity.ObjectFlags = (ushort)((entity.ObjectFlags & 0xf07f) | 0x200);
         Host.ActorSprite(Actor, setup);
+        var words = Host.Actor(Actor); words.Drawing = setup; words.DrawnAsMember = false;
         entity.Flags0 = (entity.Flags0 | 0x100) & ~0x80u;
         entity.Flags4 &= ~0x800u;
         entity.ObjectFlags &= 0xffdf;
@@ -560,6 +669,7 @@ public sealed partial class FieldInterpreter
         if (slot < 0)
         {
             Host.AbsentPartyMember(Actor);                                    // 80076ac0(actor, 0, [8005a414], 1, 0, 0, 1)
+            actor.Drawing = new FieldSpriteSetup(0, 0, 1, 0, 0, 1); actor.DrawnAsMember = false;
             entity.Flags0 |= 1;
             SlotEnded = true; Yielded = true;                                 // 800affec, 800b00c0
             entity.Flags4 |= 0x100000;
@@ -575,6 +685,7 @@ public sealed partial class FieldInterpreter
             Host.SetPartyActor(slot, Actor);                                  // 8005a444 + 4*slot
             bool gears = Host.PartyGearGraphics;                              // 800b2268
             Host.PartyMemberSprite(Actor, character, slot);                   // 80076ac0 (800a09fc / 800a0afc)
+            actor.Drawing = new FieldSpriteSetup(slot, slot, 1, 0, gears ? 0x80 : slot, 1); actor.DrawnAsMember = gears;
             entity.Flags0 = (entity.Flags0 | 0x400) & ~0x301u;
             if (gears && Host.PartySlotInGear(slot)) entity.Flags0 = (entity.Flags0 | 0x200) & ~0x501u; // +0x22b1 + slot
             entity.ObjectFlags &= 0xffdf;
@@ -679,6 +790,7 @@ public sealed partial class FieldInterpreter
         if (slot < 0)
         {
             Host.AbsentPartyMember(Actor);
+            Host.Actor(Actor).Drawing = new FieldSpriteSetup(0, 0, 1, 0, 0, 1); Host.Actor(Actor).DrawnAsMember = false;
             entity.Flags0 |= 1;
             SlotEnded = true; Yielded = true;                                 // 800affec, 800b00c0
             entity.Flags4 |= 0x100000;
@@ -686,6 +798,7 @@ public sealed partial class FieldInterpreter
         else
         {
             Host.PartyMemberSprite(Actor, character, slot, 2);
+            Host.Actor(Actor).Drawing = new FieldSpriteSetup(slot, slot, 2, 0, slot, 1); Host.Actor(Actor).DrawnAsMember = false;
             entity.ObjectFlags &= 0xffdf;
             entity.Flags0 = (entity.Flags0 | 0x100) & ~0x80u;
         }
@@ -733,5 +846,16 @@ public sealed partial class FieldInterpreter
         if (boarded) Host.BoardGear(slot); else Host.LeaveGear(slot);
         Set(0x2a + slot * 6, Host.CurrentField & 0xfff); Set(0x2c + slot * 6, 0); Set(0x2e + slot * 6, 0);
         Advance(4);
+    }
+
+    /// <summary>d7 / d8 / d9 (800946bc / 80094710 / 80094764): +0x12c bits 0..1 = the drawn model's extra rotation axis (1 x,
+    /// 2 y, 3 z; d9 ors 3 in), +0x70 = the angle (operand 800acdec +1); the draw pass (80074b04..80074ba4) turns the model
+    /// matrix by it (8003f738, 80049bdc).</summary>
+    private void Tilt(int axis, bool or)
+    {
+        Entity.Flags12C = or ? Entity.Flags12C | 3 : (Entity.Flags12C & ~3u) | (uint)axis;
+        int angle = (ushort)ImmediateOrVariable(1);
+        Host.ActorTilt(Actor, (int)(Entity.Flags12C & 3), angle);
+        Advance(3);
     }
 }
