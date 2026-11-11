@@ -292,6 +292,27 @@ public sealed partial class BattleEffectVm
         }
         RegisterSub(static (vm, task, at, o) => SetAgain(vm, task, (task.U32(0xb0) & 0x400u) != 0), 0x69);
         RegisterSub(static (vm, task, at, o) => SetAgain(vm, task, task.S8(0xaf) < 0), 0x68);
+        // sub 40 800b4874 -> 800b65b0: homing: the velocity's direction (yaw -ratan2(vz, vx), pitch ratan2(vy, planar) of
+        // velocity &gt;&gt; 7) turns toward the destination's (+a0..+a4) by at most operand * 4 per angle (12-bit
+        // differences); the velocity keeps its length (SquareRoot0 of Square0) along RotMatrix(0, yaw, pitch), &lt;&lt; 7.
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            var arctangent = vm.Arctangent ?? throw new BattleEffectException("The battle effect interpreter needs the kernel arctangent (8004b32c).");
+            static int Sq(int v) => (short)v * (short)v;
+            int dx = task.S16(0xa0) - task.S16(2), dy = task.S16(0xa2) - task.S16(6), dz = task.S16(0xa4) - task.S16(0xa);
+            int flat = Xeno.Battling.BattlingMath.SquareRoot0(unchecked(Sq(dx) + Sq(dz)));
+            short goalYaw = (short)-arctangent.Atan2(dz, dx), goalPitch = (short)arctangent.Atan2(dy, flat);
+            int vx = task.S32(0xc) >> 7, vy = task.S32(0x10) >> 7, vz = task.S32(0x14) >> 7;
+            int speed = Xeno.Battling.BattlingMath.SquareRoot0(unchecked(Sq(vy) + Sq(vx) + Sq(vz)));
+            int flatV = Xeno.Battling.BattlingMath.SquareRoot0(unchecked(Sq(vx) + Sq(vz)));
+            short yaw = (short)-arctangent.Atan2(vz, vx), pitch = (short)arctangent.Atan2(vy, flatV);
+            int limit = o[0] << 2;
+            static int Turn(int goal, int current, int limit) { int d = (goal - current) << 20 >> 20; return Math.Abs(d) > limit ? (d < 0 ? -limit : limit) : d; }
+            yaw = (short)(yaw + Turn(goalYaw, yaw, limit)); pitch = (short)(pitch + Turn(goalPitch, pitch, limit));
+            var matrix = new Xeno.Battling.BattlingMatrix(); Xeno.Battling.BattlingMath.RotMatrix(0, yaw, pitch, ref matrix);
+            short s = (short)speed;
+            task.Set32(0xc, (int)(((long)matrix.M00 * s) >> 12) << 7); task.Set32(0x10, (int)(((long)matrix.M10 * s) >> 12) << 7); task.Set32(0x14, (int)(((long)matrix.M20 * s) >> 12) << 7);
+        }, 0x40);
         // sub 23 800b4860 -> 800b6518: the task faces its destination (+a0, +a4): heading 80021fe0 and view 800223b0.
         RegisterSub(static (vm, task, at, o) =>
         {
