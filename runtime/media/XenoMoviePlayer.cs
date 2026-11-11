@@ -24,6 +24,8 @@ public partial class XenoMoviePlayer : Node
     private double _clock;
 
     public ImageTexture Texture { get; } = new();
+    /// <summary>Raised with each frame shown: its width, height and 24-bit RGB rows (valid only during the call).</summary>
+    public event Action<int, int, byte[]>? FramePresented;
     /// <summary>Number (from the STR header) of the frame on screen; -1 before the first.</summary>
     public int CurrentFrame { get; private set; } = -1;
     public bool Playing => _stream != null;
@@ -96,6 +98,7 @@ public partial class XenoMoviePlayer : Node
         if (_image == null) { _image = Image.CreateFromData(w, h, false, Image.Format.Rgb8, _rgb); Texture.SetImage(_image); }
         else { _image.SetData(w, h, false, Image.Format.Rgb8, _rgb); Texture.Update(_image); }
         CurrentFrame = shown.Number; FramesShown++;
+        FramePresented?.Invoke(w, h, _rgb);
     }
 
     public override void _ExitTree() => Stop();

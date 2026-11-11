@@ -1,0 +1,92 @@
+using System;
+using System.Linq;
+using System.Text.Json;
+using Xeno.Field;
+
+namespace Xeno.Tests.FieldVm;
+
+/// <summary>The retail picture words as retail_field_picture_cases.py writes them, loaded into and compared with
+/// <see cref="FieldPictures"/> and the host's recorded VRAM calls.</summary>
+internal static class PictureWords
+{
+    public static void Load(UnboundFieldHost host, JsonElement e)
+    {
+        var p = host.Pictures;
+        var rect = e.GetProperty("palette_rect");
+        p.PaletteX = (short)rect[0].GetInt32(); p.PaletteY = (short)rect[1].GetInt32(); p.PaletteWidth = (short)rect[2].GetInt32(); p.PaletteHeight = (short)rect[3].GetInt32();
+        p.Capture = Words(e.GetProperty("capture")); p.Scaled = Words(e.GetProperty("scaled"));
+        p.PaletteUpload = e.GetProperty("upload").GetInt32() != 0;
+        foreach (var s in e.GetProperty("strips").EnumerateArray())
+            p.Strips.Add(new TextureStrip
+            {
+                X = (short)s.GetProperty("x").GetInt32(), Y = (short)s.GetProperty("y").GetInt32(), Width = (short)s.GetProperty("width").GetInt32(), Height = (short)s.GetProperty("height").GetInt32(),
+                Rows = (short)s.GetProperty("rows").GetInt32(), Strips = (short)s.GetProperty("strips").GetInt32(), TargetX = (short)s.GetProperty("tx").GetInt32(), TargetY = (short)s.GetProperty("ty").GetInt32(),
+                Velocities = s.GetProperty("velocities").EnumerateArray().Select(v => (byte)v.GetInt32()).ToArray(), Accumulators = s.GetProperty("accumulators").EnumerateArray().Select(v => (short)v.GetInt32()).ToArray(),
+            });
+        p.ScriptRerun = e.GetProperty("rerun").GetInt32() != 0;
+        p.ScreenMode = e.GetProperty("mode").GetInt32(); p.ScreenTicks = e.GetProperty("ticks").GetInt32();
+        p.ParticlePageSaved = e.GetProperty("saved").GetInt32() != 0; if (p.ParticlePageSaved) p.ParticlePage = new ushort[FieldPictures.ParticleWidth * FieldPictures.ParticleHeight];
+        p.TextureFile = BitConverter.GetBytes(e.GetProperty("file").GetUInt32());
+        Background(p, Convert.FromHexString(e.GetProperty("background").GetString()!));
+    }
+
+    private static ushort[]? Words(JsonElement hex)
+    {
+        if (hex.ValueKind == JsonValueKind.Null) return null;
+        var bytes = Convert.FromHexString(hex.GetString()!); var words = new ushort[bytes.Length / 2];
+        Buffer.BlockCopy(bytes, 0, words, 0, bytes.Length); return words;
+    }
+
+    private static void Background(FieldPictures p, byte[] b)
+    {
+        ushort H(int at) => BitConverter.ToUInt16(b, at);
+        p.PanoramaX = H(0); p.PanoramaY = H(2); p.PanoramaWidth = H(4); p.PanoramaHeight = H(6); p.Panorama88 = H(8); p.PanoramaPalette = H(0xa); p.PanoramaDepth = H(0xc); p.PanoramaTurns = H(0xe);
+        p.Anchor90 = BitConverter.ToInt32(b, 0x10); p.Anchor94 = BitConverter.ToInt32(b, 0x14); p.Anchor98 = BitConverter.ToInt32(b, 0x18);
+        b.AsSpan(0x20, 12).CopyTo(p.Gradient); p.GradientAc = H(0x2c); p.GradientAe = H(0x2e); p.GradientB0 = H(0x30); p.GradientSet = H(0x32);
+    }
+
+    private static byte[] BackgroundBytes(FieldPictures p, byte[] before)
+    {
+        var b = (byte[])before.Clone();
+        void H(int at, ushort v) => BitConverter.TryWriteBytes(b.AsSpan(at), v);
+        H(0, p.PanoramaX); H(2, p.PanoramaY); H(4, p.PanoramaWidth); H(6, p.PanoramaHeight); H(8, p.Panorama88); H(0xa, p.PanoramaPalette); H(0xc, p.PanoramaDepth); H(0xe, p.PanoramaTurns);
+        BitConverter.TryWriteBytes(b.AsSpan(0x10), p.Anchor90); BitConverter.TryWriteBytes(b.AsSpan(0x14), p.Anchor94); BitConverter.TryWriteBytes(b.AsSpan(0x18), p.Anchor98);
+        p.Gradient.CopyTo(b, 0x20); H(0x2c, p.GradientAc); H(0x2e, p.GradientAe); H(0x30, p.GradientB0); H(0x32, p.GradientSet);
+        return b;
+    }
+
+    public static string? Diff(UnboundFieldHost host, JsonElement before, JsonElement e)
+    {
+        var p = host.Pictures;
+        var calls = e.GetProperty("calls").EnumerateArray().Select(c => c.GetString()!).ToArray();
+        if (!calls.SequenceEqual(host.VramCalls)) return $"VRAM calls retail [{string.Join("; ", calls)}], runtime [{string.Join("; ", host.VramCalls)}]";
+        var rect = e.GetProperty("palette_rect").EnumerateArray().Select(v => v.GetInt32()).ToArray();
+        if (!rect.SequenceEqual(new int[] { p.PaletteX, p.PaletteY, p.PaletteWidth, p.PaletteHeight })) return $"palette rectangle 800afc58 retail [{string.Join(",", rect)}], runtime [{p.PaletteX},{p.PaletteY},{p.PaletteWidth},{p.PaletteHeight}]";
+        if ((e.GetProperty("upload").GetInt32() != 0) != p.PaletteUpload) return $"palette upload 800adbb4 retail {e.GetProperty("upload").GetInt32()}, runtime {p.PaletteUpload}";
+        if (Words(e.GetProperty("scaled")) is { } scaled)
+        {
+            if (p.Scaled is null || !scaled.SequenceEqual(p.Scaled))
+            {
+                int at = p.Scaled is null ? -1 : Enumerable.Range(0, scaled.Length).First(i => i >= p.Scaled.Length || scaled[i] != p.Scaled[i]);
+                return at < 0 ? "scaled palette freed" : $"scaled palette word {at}: retail {scaled[at]:x4}, runtime {(at < p.Scaled!.Length ? p.Scaled[at] : -1):x4} (captured {(p.Capture is { } c && at < c.Length ? c[at] : -1):x4})";
+            }
+        }
+        var strips = e.GetProperty("strips");
+        if (strips.GetArrayLength() != p.Strips.Count) return $"strip animations 800afea8 retail {strips.GetArrayLength()}, runtime {p.Strips.Count}";
+        for (int index = 0; index < p.Strips.Count; index++)
+        {
+            var s = strips[index]; var r = p.Strips[index];
+            var expected = (s.GetProperty("x").GetInt32(), s.GetProperty("y").GetInt32(), s.GetProperty("width").GetInt32(), s.GetProperty("height").GetInt32(), s.GetProperty("rows").GetInt32(), s.GetProperty("strips").GetInt32(), s.GetProperty("tx").GetInt32(), s.GetProperty("ty").GetInt32(), s.GetProperty("count").GetInt32());
+            var actual = ((int)r.X, (int)r.Y, (int)r.Width, (int)r.Height, (int)r.Rows, (int)r.Strips, (int)r.TargetX, (int)r.TargetY, (int)r.Strips);
+            if (expected != actual) return $"strip record {index} retail {expected}, runtime {actual}";
+            if (!s.GetProperty("velocities").EnumerateArray().Select(v => (byte)v.GetInt32()).SequenceEqual(r.Velocities)) return $"strip {index} velocities";
+            if (!s.GetProperty("accumulators").EnumerateArray().Select(v => (short)v.GetInt32()).SequenceEqual(r.Accumulators)) return $"strip {index} accumulators";
+        }
+        if (e.GetProperty("mode").GetInt32() != p.ScreenMode || e.GetProperty("ticks").GetInt32() != p.ScreenTicks) return $"screen picture 800adb38/800adb3c retail {e.GetProperty("mode").GetInt32()}/{e.GetProperty("ticks").GetInt32()}, runtime {p.ScreenMode}/{p.ScreenTicks}";
+        if ((e.GetProperty("saved").GetInt32() != 0) != p.ParticlePageSaved) return $"particle page 800adb34 retail {e.GetProperty("saved").GetInt32()}, runtime {p.ParticlePageSaved}";
+        var background = Convert.FromHexString(e.GetProperty("background").GetString()!);
+        var mine = BackgroundBytes(p, Convert.FromHexString(before.GetProperty("background").GetString()!));
+        for (int at = 0; at < background.Length; at++) if (background[at] != mine[at]) return $"background word 800b{0x80 + at:x4}: retail {background[at]:x2}, runtime {mine[at]:x2}";
+        return null;
+    }
+}

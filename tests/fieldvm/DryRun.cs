@@ -44,6 +44,7 @@ internal static class DryRun
                     continue;
                 }
                 vm.Host.Camera.Frame(vm.Host); vm.Frame();   // 80073230 then 800a2030, as the field loop
+                host.Pictures.Frame(host);                   // 800757f0 / 800757f8
                 if (host.Calls.Find(call => call.StartsWith("encounter(", StringComparison.Ordinal)) is { } started)
                 {
                     var owner = host.Encounters;
@@ -53,6 +54,8 @@ internal static class DryRun
                 if (movies.Begin(1)) { screen.Shown = -1; Console.WriteLine($"field {field}: frame {frame}: movie file {screen.File} sector {screen.Sector} frames {host.Movie.FirstFrame}..{host.Movie.LastFrame} state {host.Movie.State} xa channel {screen.Audio} cues {host.Movie.CueList}"); }
             }
             Console.WriteLine($"field {field}: {frames} frames, {vm.Executed} instructions; encounters period {host.Encounters.Period} count {host.Encounters.Count} countdown {host.Encounters.Countdown}, controlled {host.ControlledActor}");
+            var pictures = host.Pictures;
+            Console.WriteLine($"  pictures: vram calls {host.VramCalls.Count} [{string.Join(" ", System.Linq.Enumerable.Take(host.VramCalls, 6))}] strips {pictures.Strips.Count} palette rows {(pictures.Capture?.Length ?? 0) / 256} screen mode {pictures.ScreenMode}");
             for (int actor = 0; actor < vm.Entities.Length; actor++)
             {
                 var entity = vm.Entities[actor];

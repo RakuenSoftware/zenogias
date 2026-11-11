@@ -44,7 +44,15 @@ public sealed class FieldMovieLoop
     private readonly IFieldSound _sound;
     private readonly IFieldMovieScreen _screen;
 
-    public FieldMovieLoop(FieldMovie movie, IFieldSound sound, IFieldMovieScreen screen) { _movie = movie; _sound = sound; _screen = screen; }
+    private readonly FieldPictures? _pictures;
+    private readonly System.Action? _reloadTextures;
+
+    /// <param name="pictures">The field's picture words: after a full-screen movie the loop requests the screen picture.</param>
+    /// <param name="reloadTextures">80070488 / 80070508: the field's texture stream read into VRAM again after a full-screen movie.</param>
+    public FieldMovieLoop(FieldMovie movie, IFieldSound sound, IFieldMovieScreen screen, FieldPictures? pictures = null, System.Action? reloadTextures = null)
+    {
+        _movie = movie; _sound = sound; _screen = screen; _pictures = pictures; _reloadTextures = reloadTextures;
+    }
 
     public bool Running { get; private set; }
     /// <summary>The XA channel the stream was started with (-2: none).</summary>
@@ -112,12 +120,19 @@ public sealed class FieldMovieLoop
         return true;
     }
 
-    /// <summary>800a80b4..800a82f0: the decoder stops, the cue set is released (80085738), the cue list and the state are
-    /// cleared (800c3a38 = 0xff, 800adb74 = 0) and the request is taken (800789b4).</summary>
+    /// <summary>800a80b4..800a82f0: the decoder stops; after a full-screen movie (state other than 2) the field's texture
+    /// stream is read into VRAM again (80070488 / 80070508) and the screen picture dissolves from the frame on screen over
+    /// 0x20 frames (800adb3c = 0x20, 800adb38 = 1, 800a82b8..800a82cc); the cue set is released (80085738), the cue list
+    /// and the state are cleared (800c3a38 = 0xff, 800adb74 = 0) and the request is taken (800789b4).</summary>
     public void End()
     {
         if (!Running) return;
         _screen.Stop();
+        if (_movie.State != 2)
+        {
+            _reloadTextures?.Invoke();
+            if (_pictures != null) { _pictures.ScreenTicks = 0x20; _pictures.ScreenMode = 1; }
+        }
         if (_movie.CueList != 0xff) _sound.EndMovieCues();
         _movie.CueList = 0xff; _movie.State = 0; _movie.Request = 0;
         Running = false;

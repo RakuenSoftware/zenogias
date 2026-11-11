@@ -90,6 +90,10 @@ public sealed class FieldDialogueWindows
     /// </summary>
     public void Frame(int pressed, int repeated, IFieldTextSource source, System.Action<int, byte> setChoice, int transitionTicks)
     {
+        // The continue marker is a primitive of the frame's buffer: 8007e1c0 writes and links it only when it shows, and a
+        // later draw of the same window in the frame (an independent window that is not the last one is drawn again in the
+        // age pass) leaves it linked. So it is cleared once per frame, not per draw.
+        foreach (var window in Windows) window.Marker = null;
         for (int index = 0; index < Count; index++)
         {
             var window = Windows[index];
@@ -159,7 +163,6 @@ public sealed class FieldDialogueWindows
             x += (short)(window.OffsetX >> 16); y += window.OffsetY >> 16;
         }
         window.Drawn = (x, y, width, height);
-        window.Marker = null;
         if (window.Prompt != 0 || window.Age != 0 || window.Transition != 0 || (window.Flags & 0x40) != 0 || window.Choice == 0) { window.PromptDelay = 2; return; }
         if (window.PromptDelay != 0) { window.PromptDelay--; return; }
         var text = window.Text; int row = text.Line - text.Top; if (row < 0) row = text.Lines - 1;
