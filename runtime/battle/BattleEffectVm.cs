@@ -139,8 +139,8 @@ public sealed partial class BattleEffectVm
     /// <summary>80022cac: a motion term scaled by +3a (1/1024; 0 = unscaled).</summary>
     private static int MotionScale(BattleEffectTask task, int value)
     {
-        int factor = task.U16(0x3a); if (factor == 0) return value;
-        int scaled = value * factor; if (scaled < 0) scaled += 0x3ff; return scaled >> 10;
+        int scale = task.U16(0x3a); if (scale == 0) return value;
+        int scaled = value * scale; if (scaled < 0) scaled += 0x3ff; return scaled >> 10;
     }
 
     /// <summary>80022cdc: x and z advance by their velocities, then the vertical motion 80022b2c.</summary>
