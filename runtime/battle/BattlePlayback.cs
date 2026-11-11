@@ -57,8 +57,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         // The item command's drawing (f5, 800b93ac) runs on this playback: the command ring offers Items (the converter
         // path's view enabled it only with installed item drawings).
         state.Controls.ItemsEnabled = true;
-        // The turn routine's end poses (800bfe48) are drawn here: the battle loop waits for them.
-        state.TurnEnd.Presented = true;
+        // The turn routine's end poses (800bfe48) are drawn here when enabled: the battle loop then waits for them.
+        state.TurnEnd.Presented = DrawsTurnEnd;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
             if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; Gears.Results = GearResult; Gears.HitDisplay = GearHits; Gears.Effects = Vm; Gears.CommonSet = Vm.CommonBank; break; }
         EnemySpriteRoster? roster = null;

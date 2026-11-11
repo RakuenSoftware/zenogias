@@ -23,6 +23,11 @@ namespace Xeno.Battle;
 /// </summary>
 public sealed partial class BattlePlayback
 {
+    /// <summary>Whether the battle loop waits for the end poses (TurnEnd.Presented). Off until the party sprites' battle stance
+    /// (+b0, which the views set to animation 0 from the converter's opening) is traced: with it, 800c0564's settle test never
+    /// passes in the story battles (a party sprite holds animation 4, neither its class pose nor its stance; story-1.txt).
+    /// XENO_TURN_END_POSES=1 turns it on.</summary>
+    public static bool DrawsTurnEnd = Environment.GetEnvironmentVariable("XENO_TURN_END_POSES") == "1";
     /// <summary>800c3608: the defeated mask (pose 15h at the turn's end).</summary>
     public int DefeatedPoses;
     /// <summary>800d2e54: the slots whose bit the stand-up clears.</summary>
