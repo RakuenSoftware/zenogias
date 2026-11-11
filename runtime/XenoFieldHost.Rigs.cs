@@ -15,7 +15,7 @@ public sealed partial class XenoFieldHost
 {
     private readonly Dictionary<int, (int Actor, GearController Controller, Node3D Body)> _rigs = new();
     private GearVm? _gearVm;
-    private GearVm Gears => _gearVm ??= new GearVm(new FieldGearHost(slot => _rigs.TryGetValue(slot, out var rig) ? rig.Controller : null)) { Arctangent = Arctangent, ConditionValue = GearVm.Distance };
+    private GearVm Gears => _gearVm ??= new GearVm(new FieldGearHost(slot => _rigs.TryGetValue(slot, out var rig) ? rig.Controller : null, MoveImage)) { Arctangent = Arctangent, ConditionValue = GearVm.Distance };
 
     public void ActorRig(int actor, int slot, int resource)
     {
@@ -97,8 +97,10 @@ public sealed partial class XenoFieldHost
     }
 
     /// <summary>The field's answers to the Gear interpreter.</summary>
-    private sealed class FieldGearHost(Func<int, GearController?> slots) : IGearHost
+    private sealed class FieldGearHost(Func<int, GearController?> slots, Action<int, int, int, int, int, int> move) : IGearHost
     {
+        /// <summary>1a (field copy 801e44e4, the battle's 800abc08): MoveImage 8004495c on the field's one VRAM.</summary>
+        public void MoveImage(int x, int y, int width, int height, int toX, int toY) => move(x, y, width, height, toX, toY);
         public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => throw new GearProgramException("A field Gear's ground follow / goal height needs the mecha module's ground lookup, not yet traced.");
         /// <summary>801e3c6c / 801e7298: the field copy stands on the controller's own s16 +60, which the actor draw pass writes
         /// from the rig's actor each frame (80076418..80076424).</summary>
