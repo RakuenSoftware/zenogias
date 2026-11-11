@@ -84,7 +84,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
             int actor = int.Parse(interaction.Name, System.Globalization.CultureInfo.InvariantCulture);
             bool contact = interaction.Value.TryGetProperty("contact", out var touch) && touch.GetBoolean(), interact = interaction.Value.TryGetProperty("interact", out var confirm) && confirm.GetBoolean();
             var state = ScriptState;
-            Field.InteractionTargets.Add(interaction.Name, new(contact, interact, () => state.Entities[actor].Enabled, () => (state.Entities[actor].Flags0&0x2000)==0 || (state.Entities[actor].Flags4&0x40000)!=0 ? 699*Mathf.Tau/4096 : null));
+            Field.InteractionTargets.Add(interaction.Name, new(contact, interact, () => state.Entities[actor].Enabled && XenoInteractionReach.Reaches(Field, state.Entities[actor].Flags0, interaction.Name), () => (state.Entities[actor].Flags0&0x2000)==0 || (state.Entities[actor].Flags4&0x40000)!=0 ? 699*Mathf.Tau/4096 : null));
         }
         _loop.Audio.CommandCompleted += TypedAudioCompleted;
         Field.InteractionRequested += RequestScriptInteraction;
