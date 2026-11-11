@@ -103,7 +103,22 @@ public sealed partial class XenoFieldHost : IFieldHost
         int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
         if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length || layer >= Walkmesh.Layers.Length) return 0;
         var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
-        return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? (int)Walkmesh.Layers[layer].Triangles[hit.Triangle].MaterialFlags : 0;
+        return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? (int)Walkmesh.Materials[Walkmesh.Layers[layer].Triangles[hit.Triangle].Material] : 0;
+    }
+    /// <summary>80: the material table word changes (the one walkmesh's <see cref="Xeno.Disc.FieldWalkmesh.Materials"/>), and
+    /// every scene triangle of that material takes its walk rules again (as FieldDiscDocument made them).</summary>
+    public void SetSurfaceMaterial(int material, int part, int value)
+    {
+        if (Walkmesh == null || (uint)material >= (uint)Walkmesh.Materials.Length) throw new InvalidOperationException($"80 changes material {material} of a walk surface with {Walkmesh?.Materials.Length ?? 0}.");
+        uint word = UnboundFieldHost.MaterialWord(Walkmesh.Materials[material], part, value);
+        Walkmesh.Materials[material] = word;
+        for (int layer = 0; layer < Math.Min(Walkmesh.Layers.Length, Scene.WalkmeshLayers.Length); layer++)
+        {
+            var source = Walkmesh.Layers[layer].Triangles; var target = Scene.WalkmeshLayers[layer].Triangles;
+            for (int index = 0; index < Math.Min(source.Length, target.Length); index++)
+                if (source[index].Material == material)
+                    target[index] = target[index] with { Walkable = (word & 0x800000) == 0, BlockedClasses = (int)(word >> 5 & 7), JumpBlockedClasses = (int)(word >> 3 & 3), JumpUpHill = (word & 0x400000) != 0 };
+        }
     }
     public (int X, int Y, int Z) SurfaceNormal(int actor)
     {

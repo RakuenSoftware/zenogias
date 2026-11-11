@@ -135,6 +135,9 @@ public interface IFieldHost
     /// height there (point +2, y down). Off the layer the host returns -1 (retail returns triangle 0 with the point and
     /// normal zeroed, 8007b444; callers that use the height take 0).</summary>
     int SurfaceAt(int layer, int x, int z, out int height);
+    /// <summary>80 (800924d4): byte <paramref name="part"/> (0..3) of material word <paramref name="material"/> of the walk
+    /// surface's table (800afb20) takes <paramref name="value"/> (byte 0: the word's low byte cleared, the value ORed in).</summary>
+    void SetSurfaceMaterial(int material, int part, int value);
     /// <summary>800afb54: the field's walk layer count.</summary>
     int WalkLayers { get; }
     /// <summary>Script entity +0x10: the walk layer the actor stands on.</summary>
@@ -378,6 +381,18 @@ public class UnboundFieldHost : IFieldHost
         height = found.Item2; return found.Item1;
     }
     public int WalkLayers { get; set; } = 1;
+    /// <summary>The walk surface's material table (800afb20).</summary>
+    public readonly System.Collections.Generic.Dictionary<int, uint> MaterialTable = new();
+    public virtual void SetSurfaceMaterial(int material, int part, int value) => MaterialTable[material] = MaterialWord(System.Collections.Generic.CollectionExtensions.GetValueOrDefault(MaterialTable, material), part, value);
+    /// <summary>800924d4's change of one word.</summary>
+    public static uint MaterialWord(uint word, int part, int value) => part switch
+    {
+        0 => (word & 0xffffff00) | (uint)value,
+        1 => (word & 0xffff00ff) | (uint)(value << 8),
+        2 => (word & 0xff00ffff) | (uint)(value << 16),
+        3 => (word & 0x00ffffff) | (uint)(value << 24),
+        _ => word,
+    };
     public readonly System.Collections.Generic.Dictionary<int, int> Layers = new();
     public virtual void SetActorLayer(int actor, int layer) => Layers[actor] = layer;
     public readonly System.Collections.Generic.Dictionary<int, bool> Visible = new();
