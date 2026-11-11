@@ -48,7 +48,9 @@ public partial class DiscBattleView : Node3D
         var made = CharacterAsset.Load(definition, images, BattleHz, out var asset);
         if (made != Error.Ok) { asset.Dispose(); throw new InvalidOperationException($"Battle drawing of slot {slot} did not load: {made}"); }
         _assets.Add(asset);
-        if (Field.SetCharacter(Encounter.State[slot].ActorId, asset, preservePresentation: true) != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its battle drawing.");
+        string id = Encounter.State[slot].ActorId;
+        var set = Field.SetCharacter(id, asset, preservePresentation: Field.SpriteStates.ContainsKey(id));
+        if (set != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its battle drawing ({set}).");
     }
 
     /// <summary>A sprite animation a program asks for (801e9430 -> 800245d8 plays any animation of the bank): decoded into
@@ -130,6 +132,9 @@ public partial class DiscBattleView : Node3D
     {
         int pressed = buttons & ~_buttons; _buttons = buttons;
         Encounter.SetButtons(buttons);
+        // The battle's drawn frame (800716d8 draws before each event slice and in every loop pass): the scene's
+        // presentation clock steps once per battle frame (sprite animations, screen effect, dialogue reveal, shake).
+        Field.AdvancePresentation();
         Host.Frame(pressed);
         // The event program has the frame while the battle loop called it (opening, call sites, closing run).
         if (Encounter.AdvanceEvent()) return;

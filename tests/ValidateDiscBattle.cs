@@ -71,6 +71,7 @@ public partial class ValidateDiscBattle : Node
                     loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     continue;
                 }
+                if (!captured) Input.ActionRelease("ui_accept"); // a reader's confirm ends with its window
                 if (!captured && view.Encounter.PlayerCanAct)
                 {
                     await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
