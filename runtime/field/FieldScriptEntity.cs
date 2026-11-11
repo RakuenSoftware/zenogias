@@ -65,6 +65,14 @@ public sealed class FieldScriptEntity
     /// <summary>+0xcf: the slot of another actor this one waits on (opcodes 08/09).</summary>
     public byte WaitedSlot;
 
+    /// <summary>+0x81: the choice the actor's last dialogue window returned (9c copies it to variable 0x14, 8009bb44).</summary>
+    public byte DialogueChoice;
+    /// <summary>The actor's dialogue window style (cf 8009ce48, d0 8009cee0; cleared by f4 8009bf3c): +0x88 x (s16),
+    /// +0x8a y (s16), +0x82 width byte (three times the operand), +0x83 height byte, +0x84 flags word.</summary>
+    public short WindowX, WindowY;
+    public byte WindowWidth, WindowHeight;
+    public uint WindowFlags;
+
     public int Depth { get => (int)(Flags12C >> 6) & 7; set => Flags12C = (Flags12C & ~0x1c0u) | ((uint)(value & 7) << 6); }
     public FieldScriptSlot Current => Slots[CurrentSlot];
 }
