@@ -108,7 +108,7 @@ public sealed partial class FieldInterpreter
     {
         var windows = Host.DialogueWindows; var entity = Entity;
         Budget += 0x20;
-        if (Host.DialogueSuppressed || DialoguesOpened != 0 || !Host.DialogueSkipsDiscCheck && Host.DiscBusy
+        if (Host.DialogueSuppressed || DialoguesOpened != 0 || !Host.MovieRequested && Host.DiscBusy
             || entity.DialoguePortrait != 0xff && !Host.DialoguePortraitReady(entity.DialoguePortrait))
         { Yielded = true; return -1; }
         DialoguesOpened++;

@@ -66,6 +66,7 @@ public sealed partial class FieldInterpreter
             vm.Host.BackgroundChanged();
             vm.Advance(7);
         });
+        Register(0xf3, static vm => vm.CameraAim());                                             // 80090e70
         Register(0x9d, static vm => vm.CameraZoom());                                            // 8009a34c
         Register(0xf2, static vm => vm.CameraShake());                                           // 8008f90c
         Register(0xa1, static vm =>                                                                  // 8009a670
@@ -324,6 +325,25 @@ public sealed partial class FieldInterpreter
         camera.ShakeEnds = ends ? 1 : 0;
         Host.CameraChanged(CameraChange.Shake);
         Advance(9);
+    }
+
+    /// <summary>
+    /// f3 (80090e70): the follow camera that looks from the eye end at the target end, into three variables named by
+    /// raw words: heading ((-ratan2(dz, dx)) - 0x400) &amp; 0xfff from the 16.16 differences target - eye; pitch
+    /// ((-ratan2(xz length, dy) * 360) &gt;&gt; 12) + 91 degrees; distance half the length (80099a04 / 80099a4c on the
+    /// integer differences eye - target). 800af93a = 0x1000.
+    /// </summary>
+    private void CameraAim()
+    {
+        var camera = Host.Camera; var target = camera.TargetEnd; var eye = camera.EyeEnd;
+        int length = BattlingMath.Length(new BattlingVector(unchecked(eye.X - target.X) >> 16, unchecked(eye.Y - target.Y) >> 16, unchecked(eye.Z - target.Z) >> 16));
+        camera.SnapshotScale = 0x1000;
+        int heading = ((-Host.Ratan2(unchecked(target.Z - eye.Z), unchecked(target.X - eye.X)) & 0xffff) - 0x400) & 0xfff;
+        int horizontal = BattlingMath.Length(new BattlingVector(unchecked(eye.X - target.X) >> 16, unchecked(eye.Z - target.Z) >> 16, 0));
+        int pitch = (unchecked(-Host.Ratan2(horizontal, unchecked(target.Y - eye.Y) >> 16) * 360) >> 12) + 0x5b;
+        Set(U16(1), heading); Set(U16(3), pitch); Set(U16(5), length / 2);
+        Budget++;
+        Advance(7);
     }
 
     /// <summary>76 / 77: clear / set the manual rotation lock 0x8000 of 800af9d8 (76 keeps only the low 15 bits).</summary>

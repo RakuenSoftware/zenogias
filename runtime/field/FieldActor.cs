@@ -20,8 +20,20 @@ public sealed class FieldActor
     /// <summary>Field entity +0x50 / +0x52 / +0x54: the model rotation about x, y, z (4096 per turn): bd/be turn x, bf/c0
     /// y (the facing 46 reads), c1/c2 z; 80072254 rebuilds the model matrix after each.</summary>
     public ushort RotationX, RotationY, RotationZ;
-    /// <summary>Script entity +0xe8: set to 0xff by 22 (and by a7's talk check, 8009f8c8).</summary>
-    public ushort Partner;
+    /// <summary>Script entity +0xe8: the animation the model plays (800821f4); 22 and a7's talk check write 0xff so the next
+    /// motion sets it again. +0xea: the walk animation of 10/11 (0xff = animation 1); +0xe6: the one they end with.</summary>
+    public ushort Animation, WalkAnimation = 0xff, IdleAnimation;
+    /// <summary>Script entity +0xd0/+0xd4/+0xd8: the per-frame step of a 10/11 move (16.16); +0x30/+0x34/+0x38 the last
+    /// frame's movement; +0x102 the frames left.</summary>
+    public Fixed3 Step, Velocity;
+    /// <summary>Script entity +0x40/+0x44/+0x48: motion words 27 clears with the velocity (their writers are the motion
+    /// opcodes not yet ported).</summary>
+    public Fixed3 Motion40;
+    public short Frames;
+    /// <summary>Script entity +0xe2: the frame counter of c4/c5/e8/e9.</summary>
+    public byte Counter;
+    /// <summary>The drawn object's (field entity +4) +0x0c / +0x14, cleared by 5b (80095284).</summary>
+    public int ObjectC, Object14;
 }
 
 /// <summary>Which actor words an opcode changed, so the host can present them.</summary>
@@ -35,4 +47,6 @@ public enum ActorChange
     AnimationSpeed,
     /// <summary>Field entity +0x50..+0x54 (bd..c2, then 80072254).</summary>
     Rotation,
+    /// <summary>+0xe8: the model plays animation <see cref="FieldActor.Animation"/> (800821f4).</summary>
+    Animation,
 }

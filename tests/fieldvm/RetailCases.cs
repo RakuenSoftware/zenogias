@@ -23,6 +23,9 @@ internal static class RetailCases
         public override void DialogueWindowClosing(int index) { }
     }
 
+    /// <summary>ratan2 over the disc's boot executable (set by the caller).</summary>
+    public static Xeno.Battling.BattlingArctangent? Arctangent;
+
     public static int Run(string path)
     {
         using var document = JsonDocument.Parse(File.ReadAllBytes(path));
@@ -66,6 +69,7 @@ internal static class RetailCases
         for (int offset = 0; offset < 0x800; offset += 2) bank.Write(offset, BinaryPrimitives.ReadUInt16LittleEndian(vars.AsSpan(offset)));
         var party = item.GetProperty("party").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var host = new Host(party) { Buttons = item.GetProperty("pad").GetInt32(), AccumulatedButtons = item.GetProperty("accumulated").GetInt32() };
+        if (Arctangent is { } table) host.Atan2 = table.Atan2;
         var windows = item.GetProperty("windows");
         for (int index = 0; index < 4; index++)
         {
@@ -76,7 +80,7 @@ internal static class RetailCases
         host.DialogueWindows.OpenMask = (ushort)item.GetProperty("mask").GetInt32();
         var gates = item.GetProperty("gates").EnumerateArray().Select(e => e.GetInt64()).ToArray();
         host.DialogueSuppressed = gates[0] != 0 || gates[1] != 0 || gates[3] != 0xff;
-        host.DialogueSkipsDiscCheck = gates[4] != 0;
+        host.MovieRequested = gates[4] != 0;
         host.DiscBusy = gates[0] != 0 || item.GetProperty("disc").GetInt64() != 0; // 8008a558
         host.PortraitReady = item.GetProperty("portrait_load").GetInt64() != 0xffffffff;
         host.ScreenPoint = (item.GetProperty("screen_point")[0].GetInt32(), item.GetProperty("screen_point")[1].GetInt32());
@@ -100,19 +104,36 @@ internal static class RetailCases
             }
         }
         bool camera = item.TryGetProperty("camera", out var cameraHex);
-        if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!));
+        bool lifecycle = item.TryGetProperty("lifecycle", out var lifecycleHex);
+        if (lifecycle)
+        {
+            var words = Convert.FromHexString(lifecycleHex.GetString()!);
+            host.Control.Running = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(4)); host.Control.Ready = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0xc)); host.Control.Prepared = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(8));
+            host.Control.PlayerHold = item.GetProperty("hold").GetInt32();
+            host.Control.Exit = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0x14));
+            var busy = item.GetProperty("busy");
+            host.FieldBusy = gates[0] != 0 || busy[0].GetInt32() == -1 || busy[1].GetInt32() != 0;   // 800adb2c (the gates), 8004f308, 800adb90
+            host.Control.Field = item.GetProperty("field").GetInt32();
+            host.Control.TransitionMode = item.GetProperty("style")[0].GetInt32(); host.Control.TransitionTicks = item.GetProperty("style")[1].GetInt32();
+            host.ControlledActor = item.GetProperty("controlled").GetInt32();
+            for (int actor = 0; actor < ActorCount; actor++)
+            {
+                var m = item.GetProperty("motion")[actor]; var o = item.GetProperty("object")[actor]; var motion = host.Actor(actor);
+                motion.Velocity = new Fixed3(m[0].GetInt32(), m[1].GetInt32(), m[2].GetInt32()); motion.Motion40 = new Fixed3(m[4].GetInt32(), m[5].GetInt32(), m[6].GetInt32());
+                motion.ObjectC = o[0].GetInt32(); motion.Object14 = o[2].GetInt32();
+            }
+            var ambient = item.GetProperty("ambient");
+            host.Lighting.AmbientRed = (byte)ambient[0].GetInt32(); host.Lighting.AmbientGreen = (byte)ambient[1].GetInt32(); host.Lighting.AmbientBlue = (byte)ambient[2].GetInt32();
+            host.Camera.TrackHeight = item.GetProperty("track_height").GetInt32();
+            host.MenuDisabled = item.GetProperty("switches")[0].GetInt32() != 0; host.CompassHidden = item.GetProperty("switches")[1].GetInt32() != 0;
+        }
+        if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, host.Lighting, Convert.FromHexString(screenHex.GetString()!));
         if (camera) CameraRegisters.Load(host, Convert.FromHexString(cameraHex.GetString()!), item.GetProperty("release").GetInt32());
         if (item.TryGetProperty("positions", out var positions))
             for (int actor = 0; actor < ActorCount; actor++)
                 host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
         if (item.TryGetProperty("battle", out var battle))
-        {
-            // 80093574..800935d8: 800adbdc, 800adbe4, 800adbec set, 800adb2c clear, [8004f308] != -1, 800adb90 clear.
-            var guard = battle.GetProperty("guard").EnumerateArray().Select(e => e.GetInt64()).ToArray();
-            host.BattleLaunchBlocked = guard[0] == 0 || guard[1] == 0 || guard[2] == 0 || guard[3] != 0 || guard[4] == -1 || guard[5] != 0;
-            host.CurrentField = battle.GetProperty("field").GetInt32(); host.ControlledActor = battle.GetProperty("controlled").GetInt32();
             for (int slot = 0; slot < 3; slot++) host.InGear[slot] = battle.GetProperty("mounts")[slot].GetInt32() != 0;
-        }
         var vm = new FieldInterpreter(script, bank, host);
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
@@ -143,7 +164,31 @@ internal static class RetailCases
         {
             string? difference = CameraRegisters.Diff(host, Convert.FromHexString(cameraHex.GetString()!), Convert.FromHexString(after.GetProperty("camera").GetString()!), after.GetProperty("release").GetInt32());
             if (difference is not null) return "camera " + difference;
-            difference = CameraRegisters.DiffScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!), Convert.FromHexString(after.GetProperty("screen").GetString()!));
+            if (lifecycle && after.GetProperty("hold").GetInt32() != (short)host.Control.PlayerHold) return $"800b2176 retail {after.GetProperty("hold").GetInt32()}, runtime {host.Control.PlayerHold}";
+            if (lifecycle && ((after.GetProperty("switches")[0].GetInt32() != 0) != host.MenuDisabled || (after.GetProperty("switches")[1].GetInt32() != 0) != host.CompassHidden)) return "menu / compass switch";
+            if (lifecycle) {
+            if (after.GetProperty("switches")[0].GetInt32() > 1 || after.GetProperty("switches")[1].GetInt32() > 1) return "menu / compass byte is not 0/1";
+            var lifecycleAfter = Convert.FromHexString(after.GetProperty("lifecycle").GetString()!); var lifecycleBefore = Convert.FromHexString(lifecycleHex.GetString()!);
+            // 800adbd8 and 800adbe8 stay; 800adbdc (+4), 800adbe0 (+8) and 800adbe4 (+0xc) are FieldControl's.
+            if (!lifecycleAfter.AsSpan(0, 4).SequenceEqual(lifecycleBefore.AsSpan(0, 4)) || !lifecycleAfter.AsSpan(0x10, 4).SequenceEqual(lifecycleBefore.AsSpan(0x10, 4))) return "retail changed a lifecycle word";
+            if (BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(4)) != host.Control.Running || BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(8)) != host.Control.Prepared || BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0xc)) != host.Control.Ready)
+                return $"800adbdc/800adbe0/800adbe4 retail {BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(4))}/{BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(8))}/{BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0xc))}, runtime {host.Control.Running}/{host.Control.Prepared}/{host.Control.Ready}";
+            if (BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0x14)) != host.Control.Exit) return $"800adbec retail {BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0x14))}, runtime {host.Control.Exit}";
+            if (after.GetProperty("field").GetInt32() != host.Control.Field) return $"8004f34c retail {after.GetProperty("field").GetInt32():x}, runtime {host.Control.Field:x}";
+            if (after.GetProperty("style")[0].GetInt32() != host.Control.TransitionMode || after.GetProperty("style")[1].GetInt32() != host.Control.TransitionTicks) return "leaving style 800b0048 / 800afd14";
+            var ambientAfter = after.GetProperty("ambient");
+            if (ambientAfter[0].GetInt32() != host.Lighting.AmbientRed || ambientAfter[1].GetInt32() != host.Lighting.AmbientGreen || ambientAfter[2].GetInt32() != host.Lighting.AmbientBlue) return "back colour 800b225c";
+            if (after.GetProperty("track_height").GetInt32() != host.Camera.TrackHeight) return "follow height 800b21cd";
+            for (int actor = 0; actor < ActorCount; actor++)
+            {
+                var m = after.GetProperty("motion")[actor]; var o = after.GetProperty("object")[actor]; var w = host.Actor(actor);
+                if (w.Velocity != new Fixed3(m[0].GetInt32(), m[1].GetInt32(), m[2].GetInt32()) || w.Motion40 != new Fixed3(m[4].GetInt32(), m[5].GetInt32(), m[6].GetInt32()))
+                    return $"actor {actor} motion words +0x30..+0x48";
+                if (m[3].GetInt32() != item.GetProperty("motion")[actor][3].GetInt32()) return $"actor {actor} +0x3c changed";
+                if (o[0].GetInt32() != w.ObjectC || o[2].GetInt32() != w.Object14 || o[1].GetInt32() != item.GetProperty("object")[actor][1].GetInt32()) return $"actor {actor} drawn object +0x0c / +0x14";
+            }
+            }
+            difference = CameraRegisters.DiffScreen(host.Screen, host.Lighting, Convert.FromHexString(screenHex.GetString()!), Convert.FromHexString(after.GetProperty("screen").GetString()!));
             if (difference is not null) return "screen " + difference;
             if (after.GetProperty("projection").ValueKind == JsonValueKind.Number && (uint)after.GetProperty("projection").GetInt64() != (uint)host.Camera.Projection)
                 return $"projection retail {after.GetProperty("projection").GetInt64():x}, runtime {host.Camera.Projection:x}";
@@ -223,9 +268,9 @@ internal static class RetailCases
                 var (formation, destination) = host.Battles[0];
                 if (formation != launch.GetProperty("formation").GetInt32()) return $"formation retail {launch.GetProperty("formation").GetInt32()}, runtime {formation}";
                 // 8005954c = 800b2356 (the host copies the scripted mode); 800594f8 = 0; 800adbdc cleared.
-                if (launch.GetProperty("mode").GetInt32() != item.GetProperty("battle").GetProperty("scripted").GetInt32() || launch.GetProperty("music").GetInt32() != 0 || launch.GetProperty("running").GetInt32() != 0) return "launch words";
+                if (launch.GetProperty("mode").GetInt32() != item.GetProperty("battle").GetProperty("scripted").GetInt32() || launch.GetProperty("music").GetInt32() != 0) return "launch words";
                 if (change != destination.HasValue) return $"destination retail {change}, runtime {destination}";
-                if (destination is { } d && (d.Field != launch.GetProperty("field").GetInt32() || (d.Entry & 0xffff) != bank.Read(2, true))) return $"destination retail {launch.GetProperty("field").GetInt32()}/{bank.Read(2, true)}, runtime {d}";
+                if (destination is { } d && (d.Field != after.GetProperty("field").GetInt32() || (d.Entry & 0xffff) != bank.Read(2, true))) return $"destination retail {after.GetProperty("field").GetInt32()}/{bank.Read(2, true)}, runtime {d}";
             }
             for (int slot = 0; slot < 3; slot++)
                 if ((launch.GetProperty("mounts")[slot].GetInt32() != 0) != host.InGear[slot]) return $"mount byte {slot} retail {launch.GetProperty("mounts")[slot].GetInt32()}, runtime {host.InGear[slot]}";

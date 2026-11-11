@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using Wol.Engine.Flow;
 using Wol.Engine.World;
 using Xeno.Field;
 
@@ -41,7 +42,8 @@ public sealed class XenoFieldHost : IFieldHost
     public bool DiscBusy => false;
     /// <summary>800adbdc: set at field start (80077fe4), cleared when the field is left (80079514): the transition owner's
     /// committed handoff (phase Ready) is that exit.</summary>
-    public bool FieldRunning => Field.Transition.Phase != FieldTransitionPhase.Ready;
+    /// <summary>800adbdc: the field control word (set at field start, cleared when the field leaves).</summary>
+    public bool FieldRunning => Control.Running != 0;
 
     // ---- actor family -------------------------------------------------------------------------------------------
 
@@ -58,9 +60,35 @@ public sealed class XenoFieldHost : IFieldHost
     /// by the actor motion owner (not yet on the disc path).</summary>
     public void ActorChanged(int actor, ActorChange change)
     {
+        if (change == ActorChange.Direction) { Walk(actor); return; }
+        if (change == ActorChange.Animation) { Animate(actor); return; }
         if (change != ActorChange.Rotation || !Scene.Actors.TryGetValue(Id(actor), out var node)) return;
         var words = Actor(actor);
         node.Rotation = new(-(short)words.RotationX * Mathf.Tau / 4096, (short)words.RotationY * Mathf.Tau / 4096, -(short)words.RotationZ * Mathf.Tau / 4096);
+    }
+
+    /// <summary>800821f4: the actor's drawing plays animation +0xe8 through the engine's character owner (the sprite bank's
+    /// clip "animation.N"). An actor without a sprite drawing (a model, nothing bound yet) has no clip to change; a bank
+    /// without the clip stops with the actor, animation and bank.</summary>
+    private void Animate(int actor)
+    {
+        int animation = (short)Actor(actor).Animation;
+        var result = Scene.SetActorAnimation(Id(actor), "animation." + animation.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (result is Error.Ok or Error.DoesNotExist) return;
+        throw new InvalidOperationException($"Field actor {actor}: its sprite bank has no animation {animation} (800821f4): {result}.");
+    }
+
+    /// <summary>The one actor mover is the scene's (MoveActor, walk surface and collision): the controlled actor walks one
+    /// 30 Hz frame along its walk direction +0x104 unless bit 15 (stand) is set. The direction's axes (x += sin, z -= cos,
+    /// 4096 per turn) follow the kernel convention the world-map movers use; not yet checked against a field capture.</summary>
+    private void Walk(int actor)
+    {
+        if (actor != Field.ControlledEntity || !Scene.Actors.ContainsKey(Id(actor))) return;
+        int direction = Actor(actor).Direction;
+        Scene.EventControlledInput = true;
+        if ((direction & 0x8000) != 0) return;
+        float angle = (direction & 0xfff) * Mathf.Tau / 4096;
+        Scene.MoveActor(new Vector3(Mathf.Sin(angle), 0, -Mathf.Cos(angle)), 1.0 / 30, Id(actor));
     }
 
     /// <summary>8009e574: the actor stands at (x, z) on the walk surface (height from the surface under it, 0 off it).</summary>
@@ -124,15 +152,25 @@ public sealed class XenoFieldHost : IFieldHost
         PlaceActor(actor, row.X, row.Z);
     }
 
-    /// <summary>800b21ce / 800b2176: set by opcodes not yet on the disc path; clear.</summary>
+    /// <summary>800b21ce: set by opcodes not yet on the disc path; clear.</summary>
     public bool IdleMarksSuppressed => false;
-    public bool PlayerControlHeld => false;
-    /// <summary>a7's free path: the scene's player control runs from the pad this frame (800adb68 = 1).</summary>
-    public void ControlPlayer(int actor)
+    /// <summary>800b2176: the control hold in FieldControl (fe 54 / 98 set it, fe 53 releases).</summary>
+    public bool PlayerControlHeld => Control.PlayerHold != 0;
+    /// <summary>a7's scene part: 800adb68 = 1 (the player had its control step). Talking is the scene's interaction
+    /// owner (InteractionRequested), the retail talk check 80081f5c's equivalent.</summary>
+    public void PlayerControlStep(int actor) => Field.PlayerControlTick = true;
+    /// <summary>The field archive's encounter section (80079288 steps it).</summary>
+    public byte[] EncounterTable { get; init; } = [];
+    /// <summary>80079288: field random encounters are not on the disc path yet; a field that has an encounter table stops
+    /// here with the routine's address, one without has nothing to step.</summary>
+    public void EncounterStep()
     {
-        Field.PlayerControlTick = true;
-        if (!Scene.ControlEnabled) Scene.ControlEnabled = true;
+        if (EncounterTable.Length != 0) throw new NotSupportedException("Field random encounters (80079288, called by a7 while a direction is held) are not on the disc path yet.");
     }
+    /// <summary>800b2354 (fe d9).</summary>
+    public bool AlternatePadDirections => Field.ControlsReversed != 0;
+    /// <summary>27: the actor stops: its integrator state in the scene (velocity, acceleration, destination) is cleared.</summary>
+    public void StopMotion(int actor) { if (Scene.ActorMotion.TryGetValue(Id(actor), out var motion)) motion.Reset(); }
     /// <summary>fe 41: the slot's in-Gear byte (campaign +0x22b1 + slot) is set. The campaign keeps that byte on the slot's
     /// roster record; an empty slot or the guest's slot has none, and a member who joins later starts on foot
     /// (XenoWorld.JoinParty clears it), so retail's write to an empty slot leaves nothing to observe.</summary>
@@ -144,14 +182,9 @@ public sealed class XenoFieldHost : IFieldHost
     {
         if (World.PartyRecord(slot) is { } member) member.Mounted = false;
     }
-    public int CurrentField => Field.FieldId;
 
     // ---- battle requests ----------------------------------------------------------------------------------------
 
-    /// <summary>The launch guard of 71 / fe 84. The words it tests are the field's running state (800adbdc, cleared when
-    /// a launch or a field change commits), its load stages (800adbe4/800adbec: set once the field runs; here the
-    /// transition owner idle), the disc reader (800adb2c) and a pending launch; each maps onto the owner that holds it.</summary>
-    public bool BattleLaunchBlocked => !FieldRunning || ScriptsSuspended || DiscBusy || Field.BattleHandoff.Active.HasValue;
     /// <summary>71 / fe 84: the scripted entry mode becomes the selected one (8005954c = 800b2356) and the battle is
     /// handed to the field's battle owner; the title loop starts it after the frame (<see cref="TitleLoop.StartDiscBattle"/>).
     /// fe 84 with a destination returns to that field; otherwise this field resumes.</summary>
@@ -161,6 +194,8 @@ public sealed class XenoFieldHost : IFieldHost
         var handoff = new BattleHandoff(CurrentField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected);
         if (!Field.BattleHandoff.Request(handoff)) throw new InvalidOperationException($"Field {CurrentField} requested battle {formation} while another is pending.");
     }
+    /// <summary>8004f34c: the field control word (the disc field view starts it at the loaded field).</summary>
+    public int CurrentField => Control.Field;
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
     public FieldSpriteDrawings? Drawings { get; set; }
     public void ActorSprite(int actor, in FieldSpriteSetup setup) { Sprites.Add((actor, setup)); Drawings?.Bind(Scene, actor, setup); }
@@ -179,7 +214,6 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>800adb2c / 800afd04 / 800adb64: their owners (field change, menus) do not hold dialogue on the disc path yet.</summary>
     public bool DialogueSuppressed => false;
     /// <summary>800adb70: no owner sets it on the disc path yet; the opener runs the disc check (<see cref="DiscBusy"/>).</summary>
-    public bool DialogueSkipsDiscCheck => false;
     /// <summary>8009c154: portraits are not loaded asynchronously here; the window opens with the portrait id in its request.</summary>
     public bool DialoguePortraitReady(int portrait) => true;
     /// <summary>8007f814 / 80086200 through the one field projection: the view matrix from the drawn camera points, the
@@ -232,7 +266,8 @@ public sealed class XenoFieldHost : IFieldHost
     public FieldCamera Camera => Field.Camera;
     public Fixed3 CameraGoal(CameraFocus focus) => FromScene(focus == CameraFocus.Target ? Scene.CameraTargetGoal : Scene.CameraEyeGoal);
     public Fixed3 CameraDrawn(CameraFocus focus) => FromScene(focus == CameraFocus.Target ? Scene.CameraTarget : Scene.CameraEye);
-    public bool CameraMoving(CameraFocus focus) => Scene.CameraTracks[(int)Part(focus)].Active;
+    /// <summary>800af93e / 800af960 as the frame update counts them (FieldCamera.Frame); the engine track only draws.</summary>
+    public bool CameraMoving(CameraFocus focus) => Camera.Ticks(focus) != 0;
     /// <summary>The engine's follow camera in retail units: heading 4096 per turn (unwrapped, as 800af9e6 accumulates),
     /// pitch in degrees, distance (scene distance * 32, see a0) and the 4096-based zoom.</summary>
     public CameraFollow CameraFollow => new((short)Math.Round(Scene.OrbitHeading * 4096 / Math.Tau), (short)Math.Round(Mathf.RadToDeg(Scene.OrbitPitch)),
@@ -244,7 +279,7 @@ public sealed class XenoFieldHost : IFieldHost
 
     /// <summary>The frame update's mode bookkeeping (80073230) before the scripts run; rate changes reach the engine.</summary>
     /// <summary>Kernel ratan2 (8004b32c) over the boot executable's octant.</summary>
-    public Xeno.Battling.BattlingArctangent? Arctangent { get; set; }
+    public Xeno.Battling.BattlingArctangent Arctangent { get; set; } = null!;
     public void CameraFrame()
     {
         if (Camera.Frame(this)) CameraChanged(CameraChange.Response);
@@ -260,6 +295,39 @@ public sealed class XenoFieldHost : IFieldHost
     }
 
     public FieldScreen Screen => Field.Screen;
+    public FieldControl Control => Field.Control;
+    /// <summary>8003fa38 on the campaign's one kernel seed (XenoWorld.NextRandom).</summary>
+    public int KernelRandom() => World.NextRandom();
+    /// <summary>800adb2c / 8004f308 / 800adb90 have no owner on the disc path yet (sound load, CD and the fe 4a family
+    /// set them in retail); none of them is raised, so the field is never busy.</summary>
+    public bool FieldBusy => false;
+    /// <summary>800adb70: the movie owner has a movie starting or running (98 waits; the dialogue opener skips its disc check).</summary>
+    public bool MovieRequested => Field.Movie.Active != null;
+    /// <summary>98 / 12: the one transition owner takes the change (scripts stop while it is pending, 800adb1c) and
+    /// the disc field view hands it to the title loop.</summary>
+    public void FieldChangeRequested()
+    {
+        var control = Control;
+        if (!Field.Transition.Request(new FieldDestination(control.Field, World.Variables.Read(2, false), control.TransitionMode, control.TransitionTicks), new PresentationReceipt(0, 0, 0), approach: false))
+            throw new InvalidOperationException($"Field change to {control.Field}: the transition owner already has one ({Field.Transition.Phase}).");
+    }
+    public FieldLighting Lighting => Field.Lighting;
+    /// <summary>fe 3f: the back colour lights every model (the scene's ambient light, in the document's linear space);
+    /// e5: the depth cue colour as ambient and the fog colour between near and far (field units / 64), as the
+    /// converter's environment.fog lowering did (minimum span 100 units).</summary>
+    public void LightingChanged(bool fog)
+    {
+        var lighting = Lighting; var error = Error.Ok;
+        if (!fog) error = Scene.SetAmbientLight(Color.Color8(lighting.AmbientRed, lighting.AmbientGreen, lighting.AmbientBlue), true);
+        else
+        {
+            error = Scene.SetAmbientLight(Color.Color8(lighting.CueRed, lighting.CueGreen, lighting.CueBlue), true);
+            if (error == Error.Ok) error = Scene.SetDepthFog(Color.Color8(lighting.FogRed, lighting.FogGreen, lighting.FogBlue), lighting.FogNear / 64f, lighting.FogFar / 64f, 100 / 64f);
+        }
+        if (error != Error.Ok) throw new InvalidOperationException($"Field lighting: the engine refused {(fog ? "e5" : "fe 3f")} ({error}).");
+    }
+    public bool MenuDisabled { get => Field.MenuDisabled; set => Field.MenuDisabled = value; }
+    public bool CompassHidden { get => Field.CompassHidden; set => Field.CompassHidden = value; }
     /// <summary>f1 started a screen colour layer: the engine's screen effect moves to the colour the layer reaches
     /// (current + step * frames) over the same frames. Modes 0 mix at half opacity, 1 add, 2 subtract, 3 add at a
     /// quarter: the PSX semi-transparency rates, as the converter's screen.color_effect lowering mapped them.</summary>
@@ -334,10 +402,36 @@ public sealed class XenoFieldHost : IFieldHost
                 error = Scene.ShakeCamera(new Vector3(amplitude.X, -amplitude.Y, amplitude.Z), Math.Max(1, camera.ShakeTicks));
                 break;
             }
+            case CameraChange.TrackHeight:
+                Scene.CameraFollowHeightHold = camera.TrackHeight == 0;
+                break;
             case CameraChange.RotationStops:
                 Scene.SetCameraOrbitStops((byte)camera.RotationStops);
                 break;
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused {change} ({error}).");
+    }
+    /// <summary>The actor stands at the 16.16 point (the scene node takes it; the engine keeps the position).</summary>
+    public void MoveActorTo(int actor, Fixed3 position)
+    {
+        var placed = Scene.SetActorPosition(Id(actor), ToScene(position));
+        if (placed != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot move: {placed}.");
+    }
+    /// <summary>80081f80: the model faces the walk direction (as rotation y, 4096 per turn).</summary>
+    public void FaceDirection(int actor, int direction)
+    {
+        if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Rotation = node.Rotation with { Y = (short)direction * Mathf.Tau / 4096 };
+    }
+    /// <summary>Kernel ratan2 8004b32c over the executable's octant (BattlingArctangent.FromExecutable).</summary>
+    public int Ratan2(int a, int b) => (Arctangent ?? throw new InvalidOperationException("The field host has no ratan2 table.")).Atan2(a, b);
+    /// <summary>e8/e9: the drawn position of the given axes (whole field units; y grows downward).</summary>
+    public void SetDrawnPosition(int actor, int? x, int? y, int? z)
+    {
+        if (!Scene.Actors.TryGetValue(Id(actor), out var node)) throw new InvalidOperationException($"Field actor {actor} has no scene node.");
+        var at = node.Position;
+        if (x is int px) at.X = px / 64f;
+        if (y is int py) at.Y = -py / 64f;
+        if (z is int pz) at.Z = pz / 64f;
+        Scene.SetActorPosition(Id(actor), at);
     }
 }

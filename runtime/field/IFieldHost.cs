@@ -56,8 +56,6 @@ public interface IFieldHost
     void DialogueWindowClosing(int index);
     /// <summary>8009c5a8 gates: 800adb2c, 800afd04 set or 800adb64 != 0xff (scene changes and menus that hold dialogue).</summary>
     bool DialogueSuppressed { get; }
-    /// <summary>800adb70 != 0: the dialogue opener skips its disc check (8008a558 / <see cref="DiscBusy"/>).</summary>
-    bool DialogueSkipsDiscCheck { get; }
     /// <summary>8009c154(portrait): false while the portrait is still loading (retail returns -1 and the opener retries).</summary>
     bool DialoguePortraitReady(int portrait);
     /// <summary>8007f814(actor, &amp;x, &amp;y, lift) and 80086200 (lift 0): the actor's local point (0, lift, 0) on the 320x224
@@ -112,8 +110,25 @@ public interface IFieldHost
     bool IdleMarksSuppressed { get; }
     /// <summary>800b2176: the player's control is held.</summary>
     bool PlayerControlHeld { get; }
-    /// <summary>a7's free path (8009f674..8009f9a4): one frame of the player's control from the pad.</summary>
-    void ControlPlayer(int actor);
+    /// <summary>a7's free path, the part the player's scene owns: 800adb68 = 1 (the player moved this frame) and the idle
+    /// counter / talk check on circle (8009f6a8..8009f90c, 80081f5c).</summary>
+    void PlayerControlStep(int actor);
+    /// <summary>80079288: one step of the field's random encounters (a7 with a direction held).</summary>
+    void EncounterStep();
+    /// <summary>800b2354: the pad uses the second direction table (800adf88).</summary>
+    bool AlternatePadDirections { get; }
+    /// <summary>27: the actor's motion words (+0x30..+0x38, +0x40..+0x48) are cleared.</summary>
+    void StopMotion(int actor);
+    /// <summary>The actor stands at <paramref name="position"/> (script entity +0x20/+0x24/+0x28, 16.16; the field entity
+    /// and model take it, 800990e8..80099174).</summary>
+    void MoveActorTo(int actor, Fixed3 position);
+    /// <summary>80081f80: the model faces <paramref name="direction"/> (+0x104).</summary>
+    void FaceDirection(int actor, int direction);
+    /// <summary>Kernel ratan2 8004b32c(a, b).</summary>
+    int Ratan2(int a, int b);
+    /// <summary>e8/e9: the drawn position (field entity +0x20/+0x24/+0x28, whole units) of the axes given; the script
+    /// position (entity +0x20..) is left as it is.</summary>
+    void SetDrawnPosition(int actor, int? x, int? y, int? z);
     /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
     void BoardGear(int slot);
     /// <summary>fe 42: the slot's member leaves its Gear (campaign +0x22b1 + slot = 0).</summary>
@@ -139,17 +154,30 @@ public interface IFieldHost
     void ScreenChanged(int layer);
     /// <summary>e7 changed the clear colour (<see cref="FieldScreen.BackgroundRed"/>..).</summary>
     void BackgroundChanged();
+    /// <summary>Light and depth-cue words (<see cref="FieldLighting"/>); <see cref="LightingChanged"/> hands them to the engine.</summary>
+    FieldLighting Lighting { get; }
+    void LightingChanged(bool fog);
+    /// <summary>98 / 12 wait while one of 800adb2c (set), 8004f308 (-1) or 800adb90 (set) says the field is busy.</summary>
+    bool FieldBusy { get; }
+    /// <summary>800adb70: a movie start is requested (98 waits for it; the dialogue opener 8009c5a8 then skips its disc check).</summary>
+    bool MovieRequested { get; }
+    /// <summary>98 / 12 cleared 800adbec: the field leaves for <see cref="FieldControl.Field"/> at entry variable 2.</summary>
+    void FieldChangeRequested();
+    /// <summary>Kernel rand() 8003fa38 (seed 8005a1fc): 0..0x7fff.</summary>
+    int KernelRandom();
+    /// <summary>Field lifecycle and control words (<see cref="FieldControl"/>).</summary>
+    FieldControl Control { get; }
+    /// <summary>800b21d0: the menu button does not open the main menu (fe 4f clears, fe 50 / fe 54 set, fe 53 clears).</summary>
+    bool MenuDisabled { get; set; }
+    /// <summary>800b21d1: the compass is not drawn (fe 51 clears, fe 52 / fe 54 set, fe 53 clears).</summary>
+    bool CompassHidden { get; set; }
     /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
     Fixed3 ActorPosition(int actor);
 
     // ---- battle requests (FieldInterpreter.Battle.cs) ---------------------------------------------------------------
 
-    /// <summary>71 / fe 84 wait (yield, PC kept) unless the field may launch a battle: 800adbdc, 800adbe4, 800adbec set,
-    /// 800adb2c clear, [8004f308] != -1 and 800adb90 clear (80093574..800935d8).</summary>
-    bool BattleLaunchBlocked { get; }
-    /// <summary>The launch (800935f4..80093640 / 800934a4..800934e4): 8005954c = the scripted entry mode (800b2356),
-    /// 80059508 = <paramref name="formation"/>, 800594f8 = 0, 800adbdc = 800adbe0 = 0, 800adb88 = 1. With
-    /// <paramref name="destination"/> (fe 84) 8004f34c = its field and 800adb18 = 1: the battle returns there.</summary>
+    /// <summary>A battle launch (71 / fe 84): 8005954c = the scripted entry mode (800b2356), 80059508 = <paramref name="formation"/>,
+    /// 800594f8 = 0, 800adb88 = 1; with <paramref name="destination"/> (fe 84, 800adb18 = 1) the battle returns to that field.</summary>
     void RequestBattle(int formation, FieldBattleReturn? destination);
 }
 
@@ -177,7 +205,6 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.List<int> ClosedWindows = new();
     public virtual void DialogueWindowClosing(int index) => ClosedWindows.Add(index);
     public bool DialogueSuppressed { get; set; }
-    public bool DialogueSkipsDiscCheck { get; set; }
     public bool PortraitReady = true;
     public virtual bool DialoguePortraitReady(int portrait) => PortraitReady;
     public (int X, int Y) ScreenPoint;
@@ -192,7 +219,8 @@ public class UnboundFieldHost : IFieldHost
     public bool DiscBusy { get; set; }
     /// <summary>Per-actor screen x for lift 0 (the positional-sound oracle supplies it).</summary>
     public readonly System.Collections.Generic.Dictionary<int, int> ScreenX = new();
-    public bool FieldRunning { get; set; } = true;
+    /// <summary>800adbdc in <see cref="Control"/> (one word for every family).</summary>
+    public bool FieldRunning { get => Control.Running != 0; set => Control.Running = value ? -1 : 0; }
 
     /// <summary>Host calls in order, as "name(arguments)" (tests compare them with the retail routines' calls).</summary>
     public readonly System.Collections.Generic.List<string> Calls = new();
@@ -215,11 +243,21 @@ public class UnboundFieldHost : IFieldHost
     public virtual void AbsentPartyMember(int actor) => Calls.Add($"absent({actor})");
     public virtual void PlaceAtEntry(int actor, int entry) => Calls.Add($"entry({actor},{entry})");
     public bool IdleMarksSuppressed { get; set; }
-    public bool PlayerControlHeld { get; set; }
-    public virtual void ControlPlayer(int actor) => Calls.Add($"control({actor})");
+    /// <summary>800b2176 in <see cref="Control"/>.</summary>
+    public bool PlayerControlHeld { get => Control.PlayerHold != 0; set => Control.PlayerHold = value ? -1 : 0; }
+    public virtual void PlayerControlStep(int actor) => Calls.Add($"control({actor})");
+    public virtual void EncounterStep() => Calls.Add("encounter()");
+    public bool AlternatePadDirections { get; set; }
+    public virtual void StopMotion(int actor) => Calls.Add($"stop({actor})");
+    public virtual void MoveActorTo(int actor, Fixed3 position) => Positions[actor] = position;
+    public virtual void FaceDirection(int actor, int direction) => Calls.Add($"face({actor},{direction})");
+    public System.Func<int, int, int> Atan2 = static (_, _) => throw new System.InvalidOperationException("The test host has no ratan2 table.");
+    public virtual int Ratan2(int a, int b) => Atan2(a, b);
+    public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     public virtual void LeaveGear(int slot) { InGear[slot] = false; Calls.Add($"leave({slot})"); }
-    public int CurrentField { get; set; }
+    /// <summary>8004f34c in <see cref="Control"/>.</summary>
+    public int CurrentField { get => Control.Field; set => Control.Field = value; }
     public FieldCamera Camera { get; } = new();
     public readonly System.Collections.Generic.List<CameraChange> CameraChanges = new();
     /// <summary>Records the change; a snap puts the drawn point on the track start, as ac does (800af890 / 800af880).</summary>
@@ -236,11 +274,22 @@ public class UnboundFieldHost : IFieldHost
     public virtual bool CameraMoving(CameraFocus focus) => Camera.Ticks(focus) != 0;
     public virtual CameraFollow CameraFollow => new(Camera.Heading, Camera.Pitch, Camera.Distance, Zoom);
     public FieldScreen Screen { get; } = new();
+    public FieldControl Control { get; } = new();
+    /// <summary>The kernel generator's seed (8005a1fc).</summary>
+    public Xeno.Battling.BattlingRandom Random;
+    public virtual int KernelRandom() => Random.Next();
+    public bool FieldBusy { get; set; }
+    public bool MovieRequested { get; set; }
+    public int FieldChanges;
+    public virtual void FieldChangeRequested() => FieldChanges++;
+    public FieldLighting Lighting { get; } = new();
+    public virtual void LightingChanged(bool fog) { }
+    public bool MenuDisabled { get; set; }
+    public bool CompassHidden { get; set; }
     public virtual void ScreenChanged(int layer) { }
     public virtual void BackgroundChanged() { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
     public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
-    public bool BattleLaunchBlocked { get; set; }
     public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
     public virtual void RequestBattle(int formation, FieldBattleReturn? destination) { Battles.Add((formation, destination)); Calls.Add($"battle({formation},{destination?.Field ?? -1},{destination?.Entry ?? -1})"); }
 }

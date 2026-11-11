@@ -11,13 +11,13 @@ public sealed partial class FieldInterpreter
     {
         Register(0x71, static vm =>                                                                                          // 80093568
         {
-            if (vm.Host.BattleLaunchBlocked) { vm.Yielded = true; return; }                                                  // 800935e0: retry next frame
-            vm.Host.RequestBattle(vm.ImmediateOrVariable(1) & 0xff, null);                                                 // 80059508 is a byte
+            if (!vm.BattleLaunchReady()) { vm.Yielded = true; return; }                                                       // 800935e0: retry next frame
+            vm.LaunchBattle(vm.ImmediateOrVariable(1), null);
             vm.Yielded = true; vm.Advance(3);                                                                                // 80093644..80093650
         });
         Register(0x184, static vm =>                                                                                         // 800933f8
         {
-            if (vm.Host.BattleLaunchBlocked) { vm.Yielded = true; return; }                                                  // 8009347c: PC back on fe, retry
+            if (!vm.BattleLaunchReady()) { vm.Yielded = true; return; }                                                       // 8009347c: PC back on fe, retry
             int formation = vm.ImmediateOrVariable(2), destination = vm.ImmediateOrVariable(6);                              // 800934b4, 800934e8
             FieldBattleReturn? leave = null;
             if (destination != 0x7fff)
@@ -27,23 +27,23 @@ public sealed partial class FieldInterpreter
                 int entry = vm.ImmediateOrVariable(8);
                 vm.FieldChangeBookkeeping();
                 vm.Set(2, entry);
+                vm.Host.Control.Field = destination;
                 leave = new(destination, entry);
             }
-            vm.Host.RequestBattle(formation & 0xff, leave);
+            vm.LaunchBattle(formation, leave);
             vm.Yielded = true; vm.Advance(10);                                                                               // 8009353c..80093548
         });
     }
 
-    /// <summary>
-    /// 80092f44, run before a field is left: variable 4 = the current field (8004f34c &amp; 0x3fff), variable 6 = the
-    /// controlled actor's facing octant (8009744c: ((+0x106 + 0x100) &gt;&gt; 9) + 2 &amp; 7 of actor 800b226c), variable 8 =
-    /// the camera octant (8009a514: 7 - ((800af98c - 0x100) &gt;&gt; 9) &amp; 7), variable 0x12 += 1.
-    /// </summary>
-    public void FieldChangeBookkeeping()
+    /// <summary>The launch guard of 71 / fe 84 (80093574..800935d8): 800adbdc, 800adbe4 and 800adbec set and the field not
+    /// busy (800adb2c clear, [8004f308] != -1, 800adb90 clear).</summary>
+    private bool BattleLaunchReady() => Host.Control is { Running: not 0, Ready: not 0, Exit: not 0 } && !Host.FieldBusy;
+
+    /// <summary>800935f4..80093640 / 800934a4..800934e4: 800adbdc = 800adbe0 = 0, and the request (8005954c = 800b2356,
+    /// 80059508 = the formation byte, 800594f8 = 0, 800adb88 = 1) goes to the host.</summary>
+    private void LaunchBattle(int formation, FieldBattleReturn? leave)
     {
-        Set(4, Host.CurrentField & 0x3fff);
-        Set(6, ((((short)Host.Actor(Host.ControlledActor).Direction106 + 0x100) >> 9) + 2) & 7);
-        Set(8, (7 - (((short)Host.Camera.ViewHeading - 0x100) >> 9)) & 7);
-        Set(0x12, (short)(Get(0x12) + 1));
+        Host.Control.Running = 0; Host.Control.Prepared = 0;
+        Host.RequestBattle(formation & 0xff, leave);
     }
 }

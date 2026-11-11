@@ -1,0 +1,126 @@
+namespace Xeno.Field;
+
+/// <summary>
+/// Scene and control opcodes: the menu / compass switches and the control lock (fe 4f..fe 54). Each writes the retail
+/// words of <see cref="FieldControl"/> or the host's switches, as the handler in its comment does.
+/// </summary>
+public sealed partial class FieldInterpreter
+{
+    private void RegisterControl()
+    {
+        Register(0x14f, static vm => { vm.Host.MenuDisabled = false; vm.Advance(2); });    // fe 4f, 80093bb0
+        Register(0x150, static vm => { vm.Host.MenuDisabled = true; vm.Advance(2); });     // fe 50, 80093bd4
+        Register(0x151, static vm => { vm.Host.CompassHidden = false; vm.Advance(2); });   // fe 51, 80093bfc
+        Register(0x152, static vm => { vm.Host.CompassHidden = true; vm.Advance(2); });    // fe 52, 80093c20
+        Register(0x153, static vm =>                                                        // fe 53, 80093ac8
+        {
+            vm.Host.Control.PlayerHold = 0; vm.Host.MenuDisabled = false; vm.Host.CompassHidden = false;
+            vm.Host.Camera.FollowFlags &= 0x3fff;
+            vm.Host.CameraChanged(CameraChange.Mode);
+            vm.Advance(2);
+        });
+        Register(0x154, static vm => vm.LockControl());                                     // fe 54, 80093b10
+        Register(0x5b, static vm => vm.Halt());                                       // 80095284: the PC stays (parks)
+        Register(0x5a, static vm => { vm.Halt(); vm.Advance(1); });                   // 8009524c
+        Register(0x98, static vm => vm.ChangeField());                                      // 800932d0
+        Register(0x12, static vm =>                                                         // 80093200
+        {
+            var control = vm.Host.Control;
+            if (control.Running == 0 || control.Ready == 0 || vm.Host.FieldBusy) { vm.Yielded = true; return; }
+            vm.ChangeField();
+            // 800acdec(0) / (2) after 98's handler: the operands behind its five bytes (or, when it waited, the
+            // instruction's own first bytes; retail reads them either way).
+            control.TransitionMode = vm.ImmediateOrVariable(0);
+            control.TransitionTicks = vm.ImmediateOrVariable(2);
+            vm.Advance(4);
+        });
+        Register(0x13f, static vm =>                                                        // fe 3f, 8008b0e8: low bytes of three 800acdec operands
+        {
+            var lighting = vm.Host.Lighting;
+            lighting.AmbientRed = (byte)vm.ImmediateOrVariable(2); lighting.AmbientGreen = (byte)vm.ImmediateOrVariable(4); lighting.AmbientBlue = (byte)vm.ImmediateOrVariable(6);
+            vm.Host.LightingChanged(fog: false);
+            vm.Advance(8);
+        });
+        Register(0xe5, static vm =>                                                         // 80091944
+        {
+            var lighting = vm.Host.Lighting;
+            lighting.CueRed = (byte)vm.ImmediateOrVariable(1); lighting.CueGreen = (byte)vm.ImmediateOrVariable(3); lighting.CueBlue = (byte)vm.ImmediateOrVariable(5);
+            lighting.FogRed = (byte)vm.ImmediateOrVariable(7); lighting.FogGreen = (byte)vm.ImmediateOrVariable(9); lighting.FogBlue = (byte)vm.ImmediateOrVariable(11);
+            lighting.FogNear = (short)vm.ImmediateOrVariable(13); lighting.FogFar = (short)vm.ImmediateOrVariable(15);
+            lighting.Fog = 1;
+            vm.Host.LightingChanged(fog: true);   // 80073e38: every model draws depth-cued
+            vm.Advance(17);
+        });
+        Register(0x125, static vm =>                                                        // fe 25, 8008d5c8
+        {
+            vm.Host.Camera.TrackHeight = vm.U8(2);
+            vm.Host.CameraChanged(CameraChange.TrackHeight);
+            vm.Advance(3);
+        });
+    }
+
+    /// <summary>
+    /// 98 (800932d0): waits (yield, PC kept) until the field runs and is idle, then holds the player (800b2176 = -1)
+    /// and, unless a change is already pending (800adbec 0), records it as 80092f44 does: variable 4 the field it
+    /// leaves, 6 the controlled actor's direction sector (((+0x106 + 0x100) &gt;&gt; 9) + 2) &amp; 7, 8 the camera sector
+    /// (7 - ((800af98c - 0x100) &gt;&gt; 9)) &amp; 7, variable 0x12 + 1; then 800adbec = 0, variable 2 = entry (operand 3),
+    /// 8004f34c = field (operand 1). Yields and advances 5.
+    /// </summary>
+    private void ChangeField()
+    {
+        var control = Host.Control;
+        if (control.Running == 0 || control.Ready == 0 || Host.FieldBusy || Host.MovieRequested) { Yielded = true; return; }
+        control.PlayerHold = -1;
+        if (control.Exit != 0)
+        {
+            int entry = ImmediateOrVariable(3), field = ImmediateOrVariable(1);
+            FieldChangeBookkeeping();                                                    // 80092f44
+            control.Exit = 0;
+            Set(2, entry);
+            control.Field = field;
+            Host.FieldChangeRequested();
+        }
+        Yielded = true;
+        Advance(5);
+    }
+
+    /// <summary>
+    /// 80092f44, run before a field is left (98, fe 84): variable 4 = the current field (8004f34c &amp; 0x3fff), variable 6
+    /// = the controlled actor's facing octant (8009744c: ((+0x106 + 0x100) &gt;&gt; 9) + 2 &amp; 7 of actor 800b226c), variable
+    /// 8 = the camera octant (8009a514: 7 - ((800af98c - 0x100) &gt;&gt; 9) &amp; 7), variable 0x12 += 1.
+    /// </summary>
+    public void FieldChangeBookkeeping()
+    {
+        Set(4, Host.Control.Field & 0x3fff);
+        Set(6, ((((short)Host.Actor(Host.ControlledActor).Direction106 + 0x100) >> 9) + 2) & 7);
+        Set(8, (7 - (((short)Host.Camera.ViewHeading - 0x100) >> 9)) & 7);
+        Set(0x12, (short)(Get(0x12) + 1));
+    }
+
+    /// <summary>5b (80095284): stops the running actor and ends its frame (yield): script entity +0x30..+0x38 and
+    /// +0x40..+0x48 = 0, +0x104 |= 0x8000 and copied to +0x106, the drawn object's +0x0c / +0x14 = 0. 5b leaves the PC on
+    /// itself, so the slot parks there; 5a (8009524c) runs it and advances.</summary>
+    private void Halt()
+    {
+        var actor = Host.Actor(Actor);
+        Yielded = true;
+        actor.Velocity = default; actor.Motion40 = default;
+        ushort direction = (ushort)(actor.Direction | 0x8000);
+        actor.Direction106 = direction; actor.Direction = direction;
+        actor.ObjectC = 0; actor.Object14 = 0;
+        Host.ActorChanged(Actor, ActorChange.Direction);
+        Host.StopMotion(Actor);
+    }
+
+    /// <summary>fe 54 (80093b10): holds the player (800b2176 = -1), disables the menu and hides the compass, sets 0xc000
+    /// in the camera follow flags; then waits (yielding, PC kept) until the field runs (800adbdc and 800adbe4 set).</summary>
+    private void LockControl()
+    {
+        var control = Host.Control;
+        control.PlayerHold = -1; Host.MenuDisabled = true; Host.CompassHidden = true;
+        Host.Camera.FollowFlags |= 0xc000;
+        Host.CameraChanged(CameraChange.Mode);
+        if (control.Running != 0 && control.Ready != 0) Advance(2);
+        else Yielded = true;
+    }
+}

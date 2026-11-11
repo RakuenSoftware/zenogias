@@ -243,7 +243,7 @@ public partial class PlayerControlContracts : Node, IFlowPresentation<XenoPresen
             .Replace("TRACK", Flow("track", """ "effects":[{"op":"set","path":["presentation","camera","follow","track_height"],"value":1}] """))
             .Replace("HOLD", Flow("hold", """ "effects":[{"op":"set","path":["presentation","camera","follow","track_height"],"value":0}] """)), field, world);
         var state = bindings.Field;
-        if (state.CameraTrackHeight != 0 || !field.CameraFollowHeightHold) throw new Exception("A new field did not start holding the stopped follow height.");
+        if (state.Camera.TrackHeight != 0 || !field.CameraFollowHeightHold) throw new Exception("A new field did not start holding the stopped follow height.");
         if (field.AttachPlayer("0", field.WalkmeshLayers[0], 0) != Error.Ok) throw new Exception("The controller could not attach its body.");
         field.ControlEnabled = true; field.EventControlledInput = true; Run(0);
         Vector3 Target(float x)
@@ -256,10 +256,10 @@ public partial class PlayerControlContracts : Node, IFlowPresentation<XenoPresen
         var lower = Target(3); if (!Near(lower.Y, 2.5f)) throw new Exception("The held height moved while the target stayed stopped: " + lower);
         var released = Target(1); if (!Near(released.X, 1) || !Near(released.Y, 1)) throw new Exception("A released follow target did not return to the body: " + released);
         var again = Target(-6); if (!Near(again.X, -2) || !Near(again.Y, -3)) throw new Exception("A second stop did not take a new height: " + again);
-        Run(1); if (state.CameraTrackHeight != 1 || field.CameraFollowHeightHold) throw new Exception("fe 25 01 did not reach the follow camera.");
+        Run(1); if (state.Camera.TrackHeight != 1 || field.CameraFollowHeightHold) throw new Exception("fe 25 01 did not reach the follow camera.");
         var tracked = Target(8); if (!Near(tracked.X, 2) || !Near(tracked.Y, 4.5f)) throw new Exception("A tracking follow target did not follow the lifted body height: " + tracked);
         Run(2); Target(1); var fixedAgain = Target(6); var kept = Target(8);
-        if (state.CameraTrackHeight != 0 || !Near(fixedAgain.Y, 3) || !Near(kept.Y, 3)) throw new Exception("fe 25 00 did not restore the held height: " + fixedAgain + " " + kept);
+        if (state.Camera.TrackHeight != 0 || !Near(fixedAgain.Y, 3) || !Near(kept.Y, 3)) throw new Exception("fe 25 00 did not restore the held height: " + fixedAgain + " " + kept);
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int repeat = 0; repeat < 1024; repeat++) { field.SetActorPosition("0", new(repeat % 2 == 0 ? 5 : 1, 0, 0)); field.PlayerTriangle = -1; field.AdvancePresentation(); }
         long bytes = GC.GetAllocatedBytesForCurrentThread() - before; if (bytes != 0) throw new Exception("The held follow height allocates: " + bytes);

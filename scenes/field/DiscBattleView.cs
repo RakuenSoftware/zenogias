@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using Wol.Engine.World;
 using Xeno.Combat;
+using System.IO;
 using Xeno.Disc;
 
 namespace Xeno;
@@ -55,11 +56,33 @@ public partial class DiscBattleView : Node3D
             Field.PrepareEnvironment();
             if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc arena.");
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
-            var roster = EnemySpriteRoster.Load(disc, new BattleFormation(row).EnemySet);
+            int enemySet = new BattleFormation(row).EnemySet;
+            var roster = EnemySpriteRoster.Load(disc, enemySet);
+            byte[]? battleOverlay = null; System.Collections.Generic.Dictionary<int, int>? enemyGears = null;
             for (int slot = 0; slot < BattleState.SlotCount; slot++)
             {
                 var participant = state[slot]; if (!participant.Filled) continue;
-                if (participant.Mounted) throw new NotSupportedException($"Battle {FieldId}.{Formation} slot {slot}: a Gear body needs a rig scene built from GearRigData (GearRigSource.{(slot < 3 ? "PartyGear" : "EnemyGear")}); the disc path has no rig scene builder yet.");
+                if (participant.Mounted)
+                {
+                    // A Gear body: the party Gear's battle bank (800c3508) or the enemy set's Gear entry (801e6314 sharing), built
+                    // by the one rig builder and shown in its base pose; the Gear action interpreter plays its programs.
+                    GearRigData data;
+                    if (slot < 3) data = GearRigSource.PartyGear(disc, battleOverlay ??= XenoDisc.Unpack(disc.DirectoryFile(GearRigSource.BattleOverlayDirectory, GearRigSource.BattleOverlayFile)), participant.Character.Gear.Id);
+                    else
+                    {
+                        enemyGears ??= GearRigSource.EnemyGearModels(disc.DirectoryFile(GearRigSource.EnemyDirectory, enemySet * 2 + 1));
+                        if (!enemyGears.TryGetValue(participant.EnemyType, out int owner)) throw new InvalidDataException($"Enemy type {participant.EnemyType} of set {enemySet} is mounted but its roster entry is not a Gear.");
+                        data = GearRigSource.EnemyGear(disc, enemySet, owner);
+                    }
+                    string actorId = participant.ActorId;
+                    if (Field.PrepareRigBank(actorId, "gear", GearRigScene.Build(data, Field)) != Error.Ok || Field.ActivateRig(Field.RigBanks[(actorId, "gear")]) != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its Gear rig.");
+                    Field.Rigs[actorId].Visible = true;
+                    var gearBody = Field.Actors[actorId];
+                    participant.ReadPosition = () => new(gearBody.Position.X, gearBody.Position.Y, gearBody.Position.Z);
+                    participant.WritePosition = value => Field.SetActorPosition(actorId, new(value.X, value.Y, value.Z));
+                    _stances[slot] = -1;
+                    continue;
+                }
                 SpriteBank bank; SpriteSheet? sheet = null; int stance;
                 // Enemies stand in their roster entry's default animation (+11); the party in animation 0 (the converter's opening; not yet traced).
                 if (slot < 3) { bank = BattleSprites.Party(disc, participant.Character.Id); stance = 0; }

@@ -21,17 +21,30 @@ public partial class ValidateDiscBattle : Node
         try
         {
             TitleLoop.DiscFields = true;
-            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false;
+            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = "";
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--battle=", StringComparison.Ordinal)) battle = arg[9..];
                 else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) capture = arg[10..];
                 else if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
                 else if (arg == "--escape") escape = true;
+                else if (arg.StartsWith("--party=", StringComparison.Ordinal)) party = arg[8..];
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             loop.Campaign = null;
+            if (party != "")
+            {
+                // --party=OPS: the launching field's party instructions, which the disc path does not reach yet (fe 19 -id leaves,
+                // fe 18 id joins, an m suffix boards the member's Gear like fe 41), on the New Game campaign.
+                var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1); var campaign = loop.Campaign = XenoNewGame.Create(disc);
+                foreach (string op in party.Split('+'))
+                {
+                    if (op.StartsWith('-')) { campaign.LeaveParty(int.Parse(op[1..])); continue; }
+                    int id = int.Parse(op.TrimEnd('m')); campaign.JoinParty(id); campaign.Roster.Get(id).Available = true;
+                    if (op.EndsWith('m')) campaign.Roster.Get(id).Mounted = true;
+                }
+            }
             int fieldId = int.Parse(battle.Split('.')[0]), formation = int.Parse(battle.Split('.')[1]);
             // --escape: the battle hands back to a field when it ends (a fe 84 / random-encounter request with a return field:
             // the field of the formation, entry 0); the player escapes and the field must be loaded.
@@ -48,7 +61,7 @@ public partial class ValidateDiscBattle : Node
                 var actor = state[slot]; if (!actor.Filled) continue;
                 bool live = slot < 3 && ReferenceEquals(actor.Character, world.Roster.Get(actor.Character.Id));
                 var body = view.Field.Actors[actor.ActorId];
-                GD.Print($"  slot={slot} {(slot < 3 ? $"character={actor.Character.Id} live_record={live}" : $"enemy_type={actor.EnemyType}")} hp={actor.Hp}/{actor.MaxHp} drawing={view.Field.SpriteStates.ContainsKey(actor.ActorId)} stance={view.Stances[slot]} at=({body.Position.X:0.##},{body.Position.Y:0.##},{body.Position.Z:0.##})");
+                GD.Print($"  slot={slot} {(slot < 3 ? $"character={actor.Character.Id} live_record={live}" : $"enemy_type={actor.EnemyType}")} hp={actor.Hp}/{actor.MaxHp} drawing={view.Field.SpriteStates.ContainsKey(actor.ActorId)} rig={view.Field.Rigs.ContainsKey(actor.ActorId)} mounted={actor.Mounted} stance={view.Stances[slot]} at=({body.Position.X:0.##},{body.Position.Y:0.##},{body.Position.Z:0.##})");
             }
             int tick = 0, stage = 0; bool captured = false, pressed = false, returned = false;
             for (; tick < ticks && (loop.Failure == "" || escape && pressed); tick++)

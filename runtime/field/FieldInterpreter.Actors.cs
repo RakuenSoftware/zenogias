@@ -8,6 +8,9 @@ public sealed partial class FieldInterpreter
 {
     /// <summary>800aea54: the eight compass directions 5f stands an actor in (overlay halfwords, bit 15 = stand still).</summary>
     public const int StandDirections = unchecked((int)0x800aea54);
+    /// <summary>800adf68 / 800adf88: the pad's direction nibble (held word 800afe9c &gt;&gt; 12, xor 0xf) as a walk direction
+    /// (bit 15 = no direction), the second table while 800b2354 is set (a7, 8009f910..8009f978).</summary>
+    public const int PadDirections = unchecked((int)0x800adf68), AlternatePadDirections = unchecked((int)0x800adf88);
     /// <summary>800aea34: the sixteen directions 69 / 6a stand an actor in.</summary>
     public const int WalkDirections = unchecked((int)0x800aea34);
 
@@ -75,14 +78,199 @@ public sealed partial class FieldInterpreter
         Register(0xc0, static vm => vm.Rotate(1, -1));
         Register(0xc1, static vm => vm.Rotate(2, 1));
         Register(0xc2, static vm => vm.Rotate(2, -1));
+        Register(0x6a, static vm =>                                                          // 8009acb4 -> 8009ab08: against the camera
+            vm.Stand((vm.Host.OverlayHalf(WalkDirections + 2 * vm.ImmediateOrVariable(1)) - vm.Host.Camera.ViewHeading) & 0xfff, 3));
+        Register(0x27, static vm => vm.StopActor());
+        Register(0xc4, static vm => vm.Rise(false));                                       // 80093e30
+        Register(0xc5, static vm => vm.Rise(true));                                        // 80093fc0
+        Register(0xe8, static vm => vm.Slide(false));                                      // 80094158
+        Register(0xe9, static vm => vm.Slide(true));                                       // 800943ac
+        Register(0x10, static vm => { vm.Entity.Current.State = 0xffff; vm.MoveTo(false); });      // 80098c00
+        Register(0x11, static vm =>                                                                  // 80098c3c
+        {
+            if (vm.Entity.Current.State == 0xffff) vm.Entity.Current.State = (ushort)vm.ImmediateOrVariable(0xb);
+            vm.MoveTo(true);
+        });                                        // 8009dc4c
         Register(0x69, static vm => vm.Stand(vm.Host.OverlayHalf(WalkDirections + 2 * vm.ImmediateOrVariable(1)), 3)); // 8009ac7c -> 8009a904
         Register(0x22, static vm =>                                                          // 8009df10
         {
             vm.Entity.ObjectFlags &= 0xffdf;
-            vm.Host.Actor(vm.Actor).Partner = 0xff;
+            vm.Host.Actor(vm.Actor).Animation = 0xff;
             vm.Entity.Flags4 &= ~0x2000000u;
             vm.Advance(1);
         });
+    }
+
+    /// <summary>
+    /// 80098cac: a straight move to a point. The start form (byte +1 = 0: x, z, y operands at +2/+4/+6 with literal flags
+    /// 0x80/0x40/0x20 at +8) aims the actor: frames = distance (80099a04: SquareRoot0 of the squared delta) / speed (0x4000000,
+    /// or 0x8000000 with +4 bit 0x2000, divided by +0x76, &gt;&gt; 16, at least 1), a per-frame step, the walk direction
+    /// -ratan2(step z, step x) unless the point is the current x/z cell, and continues with the next instruction. The
+    /// continuation (byte +1 nonzero, 10 two bytes, 11 four with its frame count) steps once a frame and yields until
+    /// the frames run out (or 11's count, the slot's state word), then the start form's point is set exactly (unless 11's
+    /// count ran out first) and the script goes on past the continuation. Every form ends with the walk / end animation
+    /// (+0xea if set, else 1 / +0xe6) and the model facing +0x104.
+    /// </summary>
+    private void MoveTo(bool counted)
+    {
+        var entity = Entity; var actor = Host.Actor(Actor); var slot = entity.Current;
+        if (actor.AnimationSpeed == 0) throw Error("10/11 divide by the animation speed +0x76, which is 0");
+        int speed = (((entity.Flags4 & 0x2000) != 0 ? 0x8000000 : 0x4000000) / actor.AnimationSpeed) >> 16;
+        if (speed == 0) speed = 1;
+        entity.Flags0 |= 0x10000;
+        int animation = 1;
+        var position = Host.ActorPosition(Actor);
+        if (U8(1) == 0)
+        {
+            int flags = U8(8);
+            int x = Operand(2, flags, 0x80), z = Operand(4, flags, 0x40), y = Operand(6, flags, 0x20);
+            int dx = unchecked((x << 16) - position.X) >> 16, dy = unchecked((y << 16) - position.Y) >> 16, dz = unchecked((z << 16) - position.Z) >> 16;
+            int distance = Xeno.Battling.BattlingMath.SquareRoot0(unchecked(dx * dx + dy * dy + dz * dz));
+            actor.Frames = (short)(distance / speed);
+            if (actor.Frames == 0) actor.Frames = (short)(distance / speed + 1);
+            actor.Step = new(unchecked((x << 16) - position.X) / actor.Frames, unchecked((y << 16) - position.Y) / actor.Frames, unchecked((z << 16) - position.Z) / actor.Frames);
+            if ((short)x != (short)(position.X >> 16) || (short)z != (short)(position.Z >> 16))
+            {
+                ushort direction = (ushort)-Host.Ratan2(actor.Step.Z >> 16, (short)(actor.Step.X >> 16));
+                actor.Direction = direction; actor.Direction106 = direction;
+            }
+            Advance(9);
+        }
+        else
+        {
+            if (actor.Frames <= 0 || slot.State == 0)
+            {
+                Entity.Pc = (ushort)(Entity.Pc - 9);
+                if (slot.State != 0)
+                {
+                    int flags = U8(8);
+                    var exact = new Fixed3(Operand(2, flags, 0x80) << 16, Operand(6, flags, 0x20) << 16, Operand(4, flags, 0x40) << 16);
+                    actor.Velocity = new(unchecked(exact.X - position.X), unchecked(exact.Y - position.Y), unchecked(exact.Z - position.Z));
+                    position = exact;
+                }
+                animation = (short)actor.IdleAnimation;
+                Advance(counted ? 0xd : 0xb);
+                slot.State = 0xffff;
+            }
+            else
+            {
+                position = new(unchecked(position.X + actor.Step.X), unchecked(position.Y + actor.Step.Y), unchecked(position.Z + actor.Step.Z));
+                actor.Velocity = actor.Step;
+                Yielded = true;
+                slot.State = (ushort)(slot.State - 1);
+            }
+            actor.Frames--;
+            Host.MoveActorTo(Actor, position);
+        }
+        // 80099178: the walk animation +0xea overrides; the model takes it unless +0 bit 0x2000000 holds it.
+        if ((short)actor.WalkAnimation != 0xff) animation = (short)actor.WalkAnimation;
+        if ((short)actor.Animation != animation && (entity.Flags0 & 0x2000000) == 0)
+        {
+            actor.Animation = (ushort)animation;
+            Host.ActorChanged(Actor, ActorChange.Animation);              // 800821f4
+        }
+        Host.FaceDirection(Actor, (short)actor.Direction);                   // 80081f80
+    }
+
+    /// <summary>
+    /// c4 / c5 (80093e30 / 80093fc0): a 31-step turn of rotation y (field entity +0x52) by 0x20 (c4: + for byte +1 = 0, else
+    /// -; c5 the other way). c4 runs while +0 bit 0x100000 is clear and sets it when done, c5 runs while it is set and
+    /// clears it. The first execution marks +0x12c bit 0x20, zeroes the counter +0xe2 and plays sound 8 on channel 3
+    /// (80085634); each later one counts and turns; the 31st ends (counter 0, mark cleared) and moves on two bytes.
+    /// None yields, so a run repeats it within its instruction budget. Every execution rebuilds the model (80072254).
+    /// </summary>
+    private void Rise(bool back)
+    {
+        var entity = Entity; var actor = Host.Actor(Actor);
+        if (((entity.Flags0 & 0x100000) != 0) != back) Advance(2);
+        else if ((entity.Flags12C & 0x20) == 0)
+        {
+            entity.Flags12C |= 0x20; actor.Counter = 0;
+            Host.Sound.PlayOrStopSound(8, 3);
+        }
+        else if (++actor.Counter < 0x1f)
+        {
+            int turn = (U8(1) == 0) != back ? 0x20 : -0x20;
+            actor.RotationY = (ushort)(actor.RotationY + turn);
+        }
+        else
+        {
+            actor.Counter = 0;
+            entity.Flags0 = back ? entity.Flags0 & ~0x100000u : entity.Flags0 | 0x100000;
+            entity.Flags12C &= ~0x20u;
+            Advance(2);
+        }
+        Host.ActorChanged(Actor, ActorChange.Rotation);                      // 80072254
+    }
+
+    /// <summary>
+    /// e8 / e9 (80094158 / 800943ac): a slide of the drawn position for operand +3 executions at operand +1 * 16 (16.16)
+    /// a step, gated on +0 bit 0x100000 as c4 / c5. Mode +5: 0x1000 / 0x1001 move y (+0xd4) up / down in both (the drawn y takes
+    /// the whole part of +0xd8), any other value moves x/z along rotation y + mode - 0x400 (e8 +cos/-sin, e9 the opposite).
+    /// e8's first execution starts the slide at the script position (+0xd0 = +0x20 ...); e9 continues from where it is.
+    /// </summary>
+    private void Slide(bool back)
+    {
+        var entity = Entity; var actor = Host.Actor(Actor);
+        if (((entity.Flags0 & 0x100000) != 0) != back) Advance(7);
+        else if ((entity.Flags12C & 0x20) == 0)
+        {
+            entity.Flags12C |= 0x20; actor.Counter = 0;
+            Host.Sound.PlayOrStopSound(8, 3);
+            if (!back) actor.Step = Host.ActorPosition(Actor);
+        }
+        else if (++actor.Counter < ImmediateOrVariable(3))
+        {
+            int mode = ImmediateOrVariable(5);
+            var at = actor.Step;
+            if (mode is 0x1000 or 0x1001)
+            {
+                int shift = ImmediateOrVariable(1) << 4;
+                at = at with { Y = unchecked(mode == 0x1000 ? at.Y - shift : at.Y + shift) };
+                actor.Step = at;
+                Host.SetDrawnPosition(Actor, null, (short)(at.Z >> 16), null);
+            }
+            else
+            {
+                int angle = (short)actor.RotationY + mode - 0x400;
+                int cos = Xeno.Battling.BattlingMath.Cos(angle) * ImmediateOrVariable(1);
+                int sin = Xeno.Battling.BattlingMath.Sin(angle) * ImmediateOrVariable(1);
+                at = back ? at with { X = unchecked(at.X - cos), Z = unchecked(at.Z + sin) } : at with { X = unchecked(at.X + cos), Z = unchecked(at.Z - sin) };
+                actor.Step = at;
+                Host.SetDrawnPosition(Actor, (short)(at.X >> 16), null, (short)(at.Z >> 16));
+            }
+        }
+        else
+        {
+            actor.Counter = 0;
+            entity.Flags0 = back ? entity.Flags0 & ~0x100000u : entity.Flags0 | 0x100000;
+            entity.Flags12C &= ~0x20u;
+            Advance(7);
+        }
+        Host.ActorChanged(Actor, ActorChange.Rotation);                      // 80072254
+    }
+
+    /// <summary>
+    /// 27 (8009dc4c): stops the actor named by byte +1 (8009cdb4; none for 0xff): its motion words are cleared, it stops
+    /// running (+0 bit 0), and it stands in its walk direction (+0x104 and +0x106 = +0x104 | 0x8000). If the running actor
+    /// has an open dialogue window (8009cd18), the window starts closing.
+    /// </summary>
+    private void StopActor()
+    {
+        int target = ActorOperand(1);
+        if (target != 0xff)
+        {
+            if ((uint)target >= (uint)Entities.Length) throw Error($"27 stops actor {target} of {Entities.Length}");
+            var other = Host.Actor(target);
+            other.Velocity = default; other.Motion40 = default;             // +0x30/+0x34/+0x38, +0x40/+0x44/+0x48 = 0
+            Host.StopMotion(target);
+            Entities[target].Flags0 |= 1;
+            ushort direction = (ushort)(other.Direction | 0x8000);
+            other.Direction = direction; other.Direction106 = direction;
+            Host.ActorChanged(target, ActorChange.Direction);
+            if (Host.DialogueWindows.Find(Actor) is int window and >= 0) CloseWindow(window);  // 8009cd18, window +0x0c = 0
+        }
+        Advance(2);
     }
 
     /// <summary>5f / 69 (8009ad6c, 8009a904): the actor stands still facing <paramref name="direction"/>: +0x104 and +0x106
@@ -207,13 +395,20 @@ public sealed partial class FieldInterpreter
             if (!Host.IdleMarksSuppressed) entity.Flags0 |= 0x1000000;
             return;
         }
+        var actor = Host.Actor(Actor);
         if (Host.DialogueWindows.AnyShown() || Host.PlayerControlHeld)
         {
-            Host.Actor(Actor).Direction = 0x8000;
+            actor.Direction = 0x8000;
             Host.ActorChanged(Actor, ActorChange.Direction);
             return;
         }
-        Host.ControlPlayer(Actor);
+        int pad = Host.Buttons & 0xffff;
+        if (pad >> 12 != 0) Host.EncounterStep();                           // 80079288
+        Host.PlayerControlStep(Actor);                                       // 800adb68 = 1; 8009f6a8..8009f90c
+        int direction = Host.OverlayHalf((Host.AlternatePadDirections ? AlternatePadDirections : PadDirections) + 2 * ((pad >> 12) ^ 0xf));
+        if ((direction & 0x8000) == 0) direction = (direction - Host.Camera.ViewHeading) & 0xfff; // 800af98c
+        actor.Direction = (ushort)direction;
+        Host.ActorChanged(Actor, ActorChange.Direction);
     }
     /// <summary>fe 41 / fe 42 (8009fc48 / 8009fcac): the party slot's member sits in (1) or leaves (0) its Gear (campaign
     /// +0x22b1 + slot; operands of 3 or more name slot 2), then 8009fd10 restarts the slot's Gear record {field, x, z}

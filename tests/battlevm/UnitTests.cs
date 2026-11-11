@@ -23,6 +23,7 @@ internal static partial class UnitTests
         Table();
         Unimplemented();
         Decision();
+        Events();
         foreach (var test in Extra) test();
         Console.WriteLine($"battlevm unit: {_checks} checks, {_failures} failures");
         return _failures == 0 ? 0 : 1;
@@ -37,6 +38,67 @@ internal static partial class UnitTests
         for (int index = 0; index < 4; index++) BitConverter.TryWriteBytes(file.AsSpan(0x10 + index * 2), programs[index]);
         code.CopyTo(file, 0x20);
         return new EnemyAiScript(file);
+    }
+
+    private sealed class SilentHost : Xeno.Battle.IBattleEventHost
+    {
+        public int Faders;
+        public bool Dialogue(int actor, int message, int portrait, int flags) => true;
+        public void Fader(int frames, int mode, int red, int green, int blue) => Faders++;
+        public void GearAction(int gear, int targetMask, int action) { }
+        public void GearActionRetire() { }
+        public void GearAnimation(int gear, int targetMask, int animation) { }
+        public void ReturnDestination(int field, int yaw, int entry, int mode) { }
+        public void Movie(int mode, int file, int fade, int frames) { }
+        public void SceneShake(int x, int y, int z, int ticks) { }
+        public void Choreography(int handle, int clip) { }
+        public (int Resource, int Handle) BindChoreography(int participant, int asset) => (0, 0);
+        public void RemoveChoreography(int handle, int resource) { }
+        public void ResetCamera() { }
+        public void MusicFade(int volume, int ticks) { }
+        public void Sound(bool resident, int sound, int volume, int pan) { }
+        public void SoundVolume(bool resident, int sound, int volume) { }
+        public void Mount() { }
+        public void SpriteAnimation(int participant, int animation) { }
+        public void SpriteAnimationRestart(int participant) { }
+        public void SpritePlaybackReset(int participant) { }
+        public void SpriteTravel(int participant, int x, int y, int z, bool turn) { }
+        public void PrepareScriptedDamage(int target, int damageType) { }
+        public void SpriteAttack(int attacker, int target, int animation) { }
+        public void AbilityCast(int caster, int target, int ability) { }
+        public void PartyStatus(bool open) { }
+        public void ClearSpriteHighlights() { }
+        public void Voice(int set, int clip) { }
+        public void BattleRoutine9c0e0() { }
+    }
+
+    /// <summary>Scheduling: a call runs passes until OP22; OP2B waits its ticks; OP20 halts and a halted event refuses
+    /// the next call; an unimplemented opcode names itself.</summary>
+    private static void Events()
+    {
+        // One actor. Entry 0: 1f 8001 (fade in), 2b 8002 (wait 2 -> 4 ticks), 20 (halt), 22, 00. Entry 1: 06 var1 = 7, 22, 00.
+        byte[] code = [0x1f, 0x01, 0x80, 0x2b, 0x02, 0x80, 0x20, 0x22, 0x00, 0x06, 0x02, 0x00, 0x07, 0x00, 0x40, 0x22, 0x00];
+        var file = new byte[0x44 + 16 + code.Length];
+        BitConverter.TryWriteBytes(file.AsSpan(0x40), 1);
+        BitConverter.TryWriteBytes(file.AsSpan(0x44), (ushort)0); BitConverter.TryWriteBytes(file.AsSpan(0x46), (ushort)9);
+        code.CopyTo(file, 0x44 + 16);
+        var state = new BattleCinematicState(); var host = new SilentHost();
+        var ev = new Xeno.Battle.BattleEventInterpreter(new Xeno.Battle.BattleEventProgram(file), state, host);
+        Check(ev.BeginCall() && !state.CombatActive, "a call takes the frame");
+        int frames = 0; while (ev.Frame()) frames++;
+        Check(host.Faders == 1 && state.Halted && state.HaltedByScript && state.CombatActive, "opening ran to its OP22 and halted");
+        Check(frames >= 4, $"OP2B waited its ticks ({frames} frames)");
+        Check(!ev.BeginCall(), "a halted event refuses a call");
+        state.BeginClosingRun();
+        Check(ev.BeginCall(), "battle end clears the halt");
+        while (ev.Frame()) { }
+        Check(state.Variables[1] == 7 && state.CombatActive, "after OP00 the actor restarts at entry 1");
+        // Unimplemented opcode.
+        file[0x44 + 16 + 9] = 0x04;
+        var broken = new Xeno.Battle.BattleEventInterpreter(new Xeno.Battle.BattleEventProgram(file), new BattleCinematicState(), host);
+        broken.Actors[0].Pc[0] = 9;
+        try { broken.Step(0); Check(false, "event opcode 04 ran without a handler"); }
+        catch (Xeno.Battle.BattleEventException error) { Check(error.Code == 4 && error.Pc == 9 && error.Message.Contains("801e88f8"), "event unimplemented error: " + error.Message); }
     }
 
     private static (XenoWorld World, BattleState Battle, CommandExecutor<XenoWorld, CombatCommand> Commands) Encounter()
