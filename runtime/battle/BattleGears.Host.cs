@@ -103,4 +103,16 @@ public sealed partial class BattleGears
         if ((uint)index >= (uint)formations.Length) throw new GearProgramException($"Gear 61: slot {slot}'s row byte names formation row {index:x}, past 800d301c's {formations.Length}.");
         return formations[index].Count & 0xff;
     }
+
+    /// <summary>800d2d4c: the programs that ended through 74 this battle (800bf998).</summary>
+    public int ProgramsEnded { get; private set; }
+    /// <summary>74 -> 800bf998: 800d2d4c and the effect interpreter's Gear signals 800d36bc count up (effect sub 50 takes
+    /// one); when 800d2d4c reaches 2 slot 0bh's controller is released (800a9ff0).</summary>
+    public void ProgramEnded()
+    {
+        ProgramsEnded = (short)(ProgramsEnded + 1);
+        if (Effects != null) Effects.GearSignals = (short)(Effects.GearSignals + 1);
+        else throw new GearProgramException("Gear 74 (800bf998): the effect interpreter (800d36bc) is not connected.");
+        if (ProgramsEnded == 2) Vm.Release(0xb);
+    }
 }

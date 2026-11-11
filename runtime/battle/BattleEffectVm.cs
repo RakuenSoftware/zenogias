@@ -38,6 +38,8 @@ public interface IBattleEffectHost
     /// <summary>8b (800c1b90 -> 800bd2e4): the hit cue: every slot with a result in the current action shows it (800bd1fc),
     /// the attacker's own suppressed after a type-7 result.</summary>
     void HitCue(BattleEffectTask task);
+    /// <summary>The sprite table 800ccb3c: the drawing record of a combatant slot (null: none).</summary>
+    BattleEffectTask? SlotSprite(int slot);
     /// <summary>A spawn (e0) made <paramref name="child"/>.</summary>
     void Spawned(BattleEffectTask child);
     /// <summary>The task's program ended or the task was released (96, 8e on a child).</summary>
@@ -150,6 +152,10 @@ public sealed partial class BattleEffectVm
             {
                 if (task.Released) continue;
                 task.Follow?.Invoke(task);
+                if (task.Ticker == BattleEffectTicker.ModuleDrawing) { task.ModuleDrawing!.Tick(); continue; }
+                // 800bac50 / 800bab0c do nothing while 800c3664 is set (sub 11).
+                if (task.Ticker == BattleEffectTicker.Sprite && CombatantsFrozen) continue;
+                if (task.Ticker == BattleEffectTicker.Orbit) { Orbit(task); if (task.Cursor < 0) EndTask(task); continue; }
                 if (task.Ticker == BattleEffectTicker.Sprite) { for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { Countdown(task); Motion(task); } continue; }
                 // 80022df4 / 800bc018: countdown and motion (a controller publishes its position); at the program's end the
                 // task's end callback runs (the default release, or the controller's 800bbee0); with +ac bit 6 a second pass.
@@ -163,6 +169,7 @@ public sealed partial class BattleEffectVm
             }
         TickWatches();
         TickPins();
+        TickArenaTint();
         Tasks.RemoveAll(task => task.Released);
         foreach (var task in Tasks) Compose(task);
         if (Tasks.Count > MostTasks)
@@ -432,6 +439,7 @@ public sealed partial class BattleEffectVm
         int length = Math.Min(BattleEffectOpcodes.Length(op), task.Code.Length - at);
         string operands = Convert.ToHexString(task.Code, at + 1, Math.Max(0, length - 1)).ToLowerInvariant();
         string handler = sub >= 0 ? $"sub {sub:x2} handler {BattleEffectOpcodes.SubHandler(sub):x8}" : $"handler {BattleEffectOpcodes.BattleHandler(op):x8}" + (BattleEffectOpcodes.KernelHandler(op) != 0 && BattleEffectOpcodes.BattleHandler(op) == BattleEffectOpcodes.DefaultHandler ? $" -> kernel {BattleEffectOpcodes.KernelHandler(op):x8}" : "");
+        if (Environment.GetEnvironmentVariable("BATTLEFX_DUMP") is { } dump) System.IO.File.WriteAllBytes(dump, task.Code);
         return new BattleEffectException($"Battle effect interpreter: opcode {op:x2}{(sub >= 0 ? $" {sub:x2}" : "")} ({handler}) not implemented; operands {operands}; task {task.Name} at bank offset 0x{at:x}.");
     }
 

@@ -30,6 +30,9 @@ def case(box, rng, code):
     if code[0] in (0xe5, 0xfa, 0xe8, 0xc8, 0xdf):   # a local operand inside the 16 locals, or a window byte
         sp = record[0x8c]; selector = rng.choice([rng.randrange(-sp, 16 - sp) & 0xff, 0x80 | rng.randrange(0x40)])
         bank[AT + (2 if code[0] in (0xe8, 0xc8) else 1)] = selector
+    if code[0] == 0xd0:                       # two local operands (80020d68: 8001fba4 on each)
+        sp = record[0x8c]
+        for k in (1, 2): bank[AT + k] = rng.choice([rng.randrange(-sp, 16 - sp) & 0xff, 0x80 | rng.randrange(0x40)])
     if code[0] == 0x85:                       # a return address an e2 pushed (low 24 bits of a pointer into the bank)
         record[0x8c] = min(record[0x8c], 0x0c); sp = record[0x8c]; target = (BANK + 0x900) & 0xffffff
         record[0x8e + sp:0x8e + sp + 3] = bytes([target & 0xff, (target >> 8) & 0xff, target >> 16])

@@ -1,0 +1,59 @@
+namespace Xeno.Field;
+
+/// <summary>
+/// The field's menu request words. A script opcode or the menu button raises a request; the field main loop serves it
+/// (800789b8 -> 800799d4), which loads menu module (request &amp; 0x7f) + 5 of the menu directory, runs it to its end and
+/// clears the words (8007a400..8007a414). Requests: 0x80 the menu button (80078a90) and 0 fe 55 = the main menu (module
+/// 5), 1 fe 56 / fe cf = party organisation, 2 fe 57 = the load screen, 3 fe 58 = name entry, 4 fe 59 = a merchant,
+/// 5 fe 5a = a Gear merchant, 6 fe da = the save prompt (module 11).
+/// </summary>
+public sealed class FieldMenus
+{
+    public const int None = 0xff, MainMenu = 0x80;
+    public const int ScriptedMainMenu = 0, PartyOrganization = 1, Load = 2, NameEntry = 3, Shop = 4, GearShop = 5, SavePrompt = 6;
+    /// <summary>800adb64: the request; 0xff none (field start 80070930, after the menu 8007a404).</summary>
+    public int Request = None;
+    /// <summary>8004f350: requests raised by scripts since the last menu ended; fe 87 waits until it is 0 (8007a414 clears it).</summary>
+    public int Pending;
+    /// <summary>80059171: the menu's parameter byte (fe 58 name slot, fe 59 / fe 5a merchant, fe 55 / the button the fe 99 word).</summary>
+    public int Parameter;
+    /// <summary>800b236c: the fe 99 word (operand byte ^ 1), handed to the main menu as its parameter.</summary>
+    public int Mode;
+    /// <summary>800b234c: fe b7's override of the main menu's body variant (800798bc); 0xff none.</summary>
+    public int Override = None;
+    /// <summary>[8005a39c]+0x2320: the entry a save resumes at (fe 56 writes it with variable 2; 98 / 12 / the save record too).</summary>
+    public int ResumeEntry = -1;
+    /// <summary>[8005a39c]+0x231a: the field a save resumes in (98 / 12 and the load screen write it).</summary>
+    public int ResumeField = -1;
+    /// <summary>8006be2c: the party's in-Gear bytes (+0x22b1 + slot) when the menu opened (80079e4c); 800ace24 turns them
+    /// into "changed" flags when it closes.</summary>
+    public readonly int[] SeatsAtOpen = new int[3];
+    /// <summary>800594d0: the load screen's result (0 New Game, 2 a save was loaded); read by 800799d4 after module 7.</summary>
+    public int LoadResult;
+
+    /// <summary>The script opcodes' common tail (80093740..80093a64): the request, 8004f350 + 1.</summary>
+    public void Raise(int request) { Request = request; Pending++; }
+
+    /// <summary>800789b8: a pending request is served on a frame whose draw buffer (800adb08) is 0 while the controlled body
+    /// (800b226c) neither jumps nor falls (+0 bits 0x1800).</summary>
+    public bool Dispatchable(int drawBuffer, uint bodyFlags0) => Request != None && drawBuffer == 0 && (bodyFlags0 & 0x1800) == 0;
+
+    /// <summary>80078a40: the menu button (800c3900 bit 0x10) requests the main menu (0x80, parameter = the fe 99 word's low
+    /// byte) unless fe 50 disabled it (800b21d0), a request is pending, or the controlled body's update did not own the
+    /// frame (800adb68).</summary>
+    public bool Button(int repeat, bool disabled, bool controlTicked)
+    {
+        if ((repeat & 0x10) == 0 || disabled || Request != None || !controlTicked) return false;
+        Request = MainMenu; Parameter = Mode & 0xff;
+        return true;
+    }
+
+    /// <summary>800799d4 at entry: the button's request is dropped when fe 50 disabled the menu meanwhile (80079a14).</summary>
+    public bool Serves(bool disabled) => !(Request == MainMenu && disabled);
+
+    /// <summary>The menu module the request loads (800799d4: 800288ec((request &amp; 0x7f) + 5)).</summary>
+    public static int Module(int request) => (request & 0x7f) + 5;
+
+    /// <summary>8007a3fc..8007a414: the request and 8004f350 are cleared after the module ran.</summary>
+    public void Served() { Request = None; Pending = 0; }
+}

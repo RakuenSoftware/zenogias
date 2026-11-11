@@ -31,7 +31,15 @@ public static class BattleEffectBanks
     public const int PartyDirectory = 45, EnemyDirectory = 13, CommonDirectory = 44, AbilityDirectory = 14, GearBundleDirectory = 42;
     private static readonly int[] PartyFiles = [1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 11];
 
-    public static int DirectorySize(XenoDisc disc, int directory) => disc.Directories[directory + 1] - disc.Directories[directory];
+    /// <summary>The files of a directory: up to the next directory start above its own (the table is not in disc order:
+    /// directory 14 starts after 32..35, so the next entry in the table is no bound).</summary>
+    public static int DirectorySize(XenoDisc disc, int directory)
+    {
+        int start = disc.Directories[directory], end = int.MaxValue;
+        if (start < 0) throw new System.ArgumentException($"Directory {directory} is not on the disc.");
+        foreach (int other in disc.Directories) if (other > start && other < end) end = other;
+        return end == int.MaxValue ? throw new System.ArgumentException($"Directory {directory} is the last one; its size is not bounded by the table.") : end - start;
+    }
 
     /// <summary>The directory 45 file number of a character's attack bundle (the loader table entry + 17).</summary>
     public static int PartyAttackFile(int character) => PartyFiles[character] + 15;
@@ -56,6 +64,9 @@ public static class BattleEffectBanks
         return new SpriteBank(XenoDisc.Unpack(parts[asset]));
     }
     public const int ChoreographyDirectory = 32;
+    /// <summary>The battle modules 800beb04 loads at 801fc000: retail directory 0x0c file module + 2, the engine's directory 14
+    /// file module (the ability banks follow at 2a + 20h).</summary>
+    public const int ModuleDirectory = AbilityDirectory;
     public static SpriteBank GearBundle(XenoDisc disc, int file) => new(ResourceContainer.Split(ResourceContainer.Split(disc.DirectoryFile(GearBundleDirectory, file))[1])[0]);
 
     /// <summary>Every effect bank of the disc (enemy rosters of <paramref name="enemySets"/>, the sets battles load); a slot that holds no bank is reported through <paramref name="refused"/>.</summary>

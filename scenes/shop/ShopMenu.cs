@@ -14,6 +14,11 @@ public partial class ShopMenu : Node
     private ShopGraphics? _graphics;
     private long _graphicsRevision=-1;
     private FieldView? _owner;
+    /// <summary>The scene the merchant draws over and its owner (an installed field's, or a disc field's shop owner).</summary>
+    private FieldScene? _scene;
+    private ShopState? _shop;
+    /// <summary>A disc field's completion (the menu service's tail); the installed field completes through its events.</summary>
+    private Action? _closed;
     private PresentationReceipt _receipt;
     private TitleLoop _loop=null!;
     private bool _fieldProcessing;
@@ -25,8 +30,8 @@ public partial class ShopMenu : Node
     private readonly List<ScreenQuad>[] _layers=[new(256),new(256),new(256),new(256)];
     private readonly List<ScreenQuad> _drawings=new(256);
     private readonly ScreenQuad[] _backdrop=[new(null,Vector2.Zero,new(320,224),Colors.Black)];
-    public bool IsOpen => _owner!=null;
-    public ShopState? State => _owner?.ScriptState?.Shop;
+    public bool IsOpen => _scene!=null;
+    public ShopState? State => _scene!=null?_shop:null;
     public int SourceTick => _sourceTick;
 
     public void Prepare(FieldScene field)
@@ -43,38 +48,56 @@ public partial class ShopMenu : Node
     public Error Open(FieldView owner)
     {
         if (IsOpen || owner.ScriptState?.Shop is not { Receipt:{ } receipt,Campaign:not null } state) return Error.InvalidParameter;
-        Prepare(owner.Field);_owner=owner;_receipt=receipt;_fieldProcessing=owner.Field.IsPhysicsProcessing();
+        Prepare(owner.Field);_owner=owner;_scene=owner.Field;_shop=state;_closed=null;_receipt=receipt;_fieldProcessing=owner.Field.IsPhysicsProcessing();
         _sourceTick=_renderedCursorFrame=0;_accumulator=0;_loop.Paused=true;owner.Field.SetPhysicsProcess(false);
         var backdrop=owner.Field.ShowScreenQuads("shop.backdrop",_backdrop,Vector2.Zero);
         return backdrop==Error.Ok?Show(owner.Field,state):backdrop;
     }
+    /// <summary>A disc field's merchant (menu request 4): <paramref name="shop"/> already holds the request; <paramref name="closed"/>
+    /// runs once the player leaves. The graphics come from the disc (<see cref="ShopGraphics.FromDisc"/>).</summary>
+    public Error OpenDisc(FieldScene field,ShopState shop,in PresentationReceipt receipt,Action closed)
+    {
+        if (IsOpen || shop.Receipt!=receipt || shop.Campaign==null) return Error.InvalidParameter;
+        _loop=GetNode<TitleLoop>("/root/TitleLoop");
+        if (_graphics==null || _graphicsRevision!=-2)
+        {
+            var graphics=ShopGraphics.FromDisc(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
+            _graphics?.Dispose();_graphics=graphics;_graphicsRevision=-2;
+        }
+        if (field.PrepareScreenQuads("shop.backdrop",1)!=Error.Ok || field.PrepareScreenQuads("shop.menu",256)!=Error.Ok) return Error.CantCreate;
+        _owner=null;_scene=field;_shop=shop;_closed=closed;_receipt=receipt;_fieldProcessing=field.IsPhysicsProcessing();
+        _sourceTick=_renderedCursorFrame=0;_accumulator=0;
+        var backdrop=field.ShowScreenQuads("shop.backdrop",_backdrop,Vector2.Zero);
+        return backdrop==Error.Ok?Show(field,shop):backdrop;
+    }
     public Error Press(int button)
     {
-        if (_owner?.ScriptState is not { Shop:{ } state } fieldState || (uint)button>5) return Error.InvalidParameter;
+        if (_scene is not { } scene || _shop is not { } state || (uint)button>5) return Error.InvalidParameter;
         state.Press(button,state.Campaign!.PartyFrameMask);
         if (state.Page==ShopPage.Closed) { Close();return Error.Ok; }
-        var result=Show(_owner.Field,state,_sourceTick);_renderedCursorFrame=(_sourceTick+1)/6%5;return result;
+        var result=Show(scene,state,_sourceTick);_renderedCursorFrame=(_sourceTick+1)/6%5;return result;
     }
     public void Close()
     {
-        var owner=_owner;if (owner==null) return;var receipt=_receipt;
-        _owner=null;owner.Field.HideScreenQuads("shop.menu");owner.Field.HideScreenQuads("shop.backdrop");
+        var scene=_scene;if (scene==null) return;var owner=_owner;var receipt=_receipt;var closed=_closed;var shop=_shop;
+        _owner=null;_scene=null;_shop=null;_closed=null;scene.HideScreenQuads("shop.menu");scene.HideScreenQuads("shop.backdrop");
+        if (owner==null) { shop?.Cancel(receipt);closed?.Invoke();return; }
         if (owner.ScriptEvents!=null) owner.Field.SetPhysicsProcess(_fieldProcessing);
         _loop.FieldShopFinished(owner,receipt);
     }
     public void Cancel(FieldView owner,in PresentationReceipt receipt)
     {
         if (_owner!=owner || _receipt!=receipt) return;
-        _owner=null;owner.Field.HideScreenQuads("shop.menu");owner.Field.HideScreenQuads("shop.backdrop");
+        _owner=null;_scene=null;_shop=null;owner.Field.HideScreenQuads("shop.menu");owner.Field.HideScreenQuads("shop.backdrop");
         if (owner.ScriptEvents!=null) owner.Field.SetPhysicsProcess(_fieldProcessing);
     }
     public override void _PhysicsProcess(double delta)
     {
-        if (State is not { } state || _owner==null || _loop.Failure!="" || state.Page is not (ShopPage.Buy or ShopPage.Sell)) return;
+        if (State is not { } state || _scene==null || _loop.Failure!="" || state.Page is not (ShopPage.Buy or ShopPage.Sell)) return;
         _accumulator+=delta*60;
         while (_accumulator>=1-.000001) { _accumulator-=1;_sourceTick++; }
         int frame=(_sourceTick+1)/6%5;if (frame==_renderedCursorFrame) return;_renderedCursorFrame=frame;
-        var result=Show(_owner.Field,state,_sourceTick);if (result!=Error.Ok) _loop.FieldFailed("Original shop presentation failed: "+result);
+        var result=Show(_scene,state,_sourceTick);if (result!=Error.Ok) _loop.FieldFailed("Original shop presentation failed: "+result);
     }
     public override void _Input(InputEvent @event)
     {
