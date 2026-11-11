@@ -1,0 +1,36 @@
+using System;
+using System.Collections.Generic;
+using Wol.Engine.Combat;
+using Xeno.Disc;
+
+namespace Xeno.Combat;
+
+public sealed partial class BattleEncounter
+{
+    /// <summary>The fighters the battle loader seats from the live campaign: the packed party (801e53dc,
+    /// <see cref="XenoWorld.BattlePartyMember"/>), each in the body its party slot's mount byte gives (801e40d4, as
+    /// <see cref="BattleState"/> seats them); formation flag 10h seats party slot 0 alone, mounted (801e5384).</summary>
+    public static List<BattleFighter> LiveFighters(XenoWorld world,bool escort)
+    {
+        var fighters=new List<BattleFighter>();
+        if (escort)
+        {
+            var leader=world.PartyRecord(0)??throw new InvalidOperationException("A guest-Gear formation needs a member in party slot 0.");
+            fighters.Add(new(leader.Id,leader.Gear.Id,true));return fighters;
+        }
+        for (int slot=0;slot<3;slot++) if (world.BattlePartyMember(slot) is { } member) fighters.Add(new(member.Id,member.Gear.Id,world.PartyRecord(slot) is { Mounted:true }));
+        if (fighters.Count==0) throw new InvalidOperationException("The live party has no fighter for the battle.");
+        return fighters;
+    }
+
+    /// <summary>An encounter decoded from the disc at load time: formation, enemies, arena layout and every battle table
+    /// (<see cref="BattleEncounterSource"/>) with the live campaign's party; enemies decide by running their set's AI
+    /// programs (directory 13 file 2s) in <see cref="EnemyAiInterpreter"/>.</summary>
+    public static BattleEncounter FromDisc(XenoWorld world,XenoDisc disc,int field,int formation,CommandExecutor<XenoWorld,CombatCommand>? commands=null)
+    {
+        var row=BattleArenaSource.Formation(FieldArchive.Load(disc,field).Encounters,formation);var source=new BattleFormation(row);
+        using var document=BattleEncounterSource.Build(disc,field,formation,LiveFighters(world,(source.Flags&BattleEncounterSource.EscortFlag)!=0));
+        var script=new EnemyAiScript(disc.DirectoryFile(BattleSource.EnemyDirectory,source.EnemySet*2));
+        return new BattleEncounter(world,document.RootElement,commands??new(new XenogearsCombatRules()),script);
+    }
+}

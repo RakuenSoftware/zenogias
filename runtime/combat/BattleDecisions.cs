@@ -82,6 +82,9 @@ public sealed class EnemyDecisions
     public int ReadySlot = -1, TurnSlot = -1, ReactionSlot = -1, EndTurnSlot = -1;
     public uint Quotient;
     public BattleProgram ReadyProgram;
+    /// <summary>Entity 11 (800ccce8 + 11*0x170): the zeroed record after the eleven combatants that 80079e7c returns for
+    /// an empty mask. Enemy AI property reads and stores through an empty mask reach it.</summary>
+    public CharacterState Sentinel { get; } = new(-1);
     /// <summary>Retail 80079ab0 returns 1 when its reaction program executed opcode 62 (80079bb0).</summary>
     public bool ReactionEndsTurn;
 }
