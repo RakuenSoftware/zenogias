@@ -138,7 +138,8 @@ public sealed partial class FieldInterpreter
         {
             if ((direction & 0x8000) == 0)
             {
-                var velocity = ModelVelocity(index, direction);                         // 80081f80
+                var velocity = ModelVelocity(index, direction);                         // 80081f80 -> model +0x0c / +0x14
+                actor.ObjectC = velocity.X; actor.Object14 = velocity.Z;
                 Host.FaceDirection(index, direction);
                 step = new(unchecked(velocity.X + actor.Motion40.X), unchecked(actor.Lift + actor.Motion40.Y), unchecked(velocity.Z + actor.Motion40.Z)); // model +0xc/+0x10/+0x14
                 actor.Direction106 = (ushort)direction;
@@ -157,7 +158,8 @@ public sealed partial class FieldInterpreter
         {
             actor.Fall = 0x10000;                                                      // +0xf0
             actor.Motion40 = default; step = default;
-            actor.Direction106 |= 0x8000;                                              // model +0xc / +0x14 = 0
+            actor.ObjectC = 0; actor.Object14 = 0;                                     // model +0xc / +0x14 (80082f8c)
+            actor.Direction106 |= 0x8000;
         }
         entity.Flags4 &= ~0x1000u;
         if ((entity.Flags0 & 0x800) != 0)
