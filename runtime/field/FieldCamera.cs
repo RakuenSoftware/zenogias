@@ -33,6 +33,8 @@ public enum CameraChange
     Heading,
     /// <summary>a1: the sectors manual rotation may not stop at (800af9f5).</summary>
     RotationStops,
+    /// <summary>fe 25: the follow height switch 800b21cd.</summary>
+    TrackHeight,
     /// <summary>9d: the zoom 800af9fe moves to a new value over frames.</summary>
     Zoom,
     /// <summary>f2: the shake amplitude 800afa30 moves to a new value over frames.</summary>
@@ -74,6 +76,9 @@ public sealed class FieldCamera
     /// amplitude here is the value f2 read, not the advanced one.</summary>
     public int ShakeActive, ShakeTicks, ShakeEnds;
     public Fixed3 Shake, ShakeStep;
+    /// <summary>800b21cd (fe 25, 0 on field entry): zero holds the follow camera's height while the camera layer
+    /// stops its target (80072a38).</summary>
+    public int TrackHeight;
     /// <summary>800af9f5: one bit per heading sector where manual rotation may not stop (a1).</summary>
     public int RotationStops;
     /// <summary>800b21d8: set to 2 by 9a when it hands the camera straight back to the follow update (80072df4 reads it).</summary>

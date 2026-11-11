@@ -69,6 +69,21 @@ public sealed class XenoFieldHost : IFieldHost
 
     public FieldScreen Screen => Field.Screen;
     public FieldControl Control => Field.Control;
+    public FieldLighting Lighting => Field.Lighting;
+    /// <summary>fe 3f: the back colour lights every model (the scene's ambient light, in the document's linear space);
+    /// e5: the depth cue colour as ambient and the fog colour between near and far (field units / 64), as the
+    /// converter's environment.fog lowering did (minimum span 100 units).</summary>
+    public void LightingChanged(bool fog)
+    {
+        var lighting = Lighting; var error = Error.Ok;
+        if (!fog) error = Scene.SetAmbientLight(Color.Color8(lighting.AmbientRed, lighting.AmbientGreen, lighting.AmbientBlue), true);
+        else
+        {
+            error = Scene.SetAmbientLight(Color.Color8(lighting.CueRed, lighting.CueGreen, lighting.CueBlue), true);
+            if (error == Error.Ok) error = Scene.SetDepthFog(Color.Color8(lighting.FogRed, lighting.FogGreen, lighting.FogBlue), lighting.FogNear / 64f, lighting.FogFar / 64f, 100 / 64f);
+        }
+        if (error != Error.Ok) throw new InvalidOperationException($"Field lighting: the engine refused {(fog ? "e5" : "fe 3f")} ({error}).");
+    }
     public bool MenuDisabled { get => Field.MenuDisabled; set => Field.MenuDisabled = value; }
     public bool CompassHidden { get => Field.CompassHidden; set => Field.CompassHidden = value; }
     /// <summary>f1 started a screen colour layer: the engine's screen effect moves to the colour the layer reaches
@@ -145,6 +160,9 @@ public sealed class XenoFieldHost : IFieldHost
                 error = Scene.ShakeCamera(new Vector3(amplitude.X, -amplitude.Y, amplitude.Z), Math.Max(1, camera.ShakeTicks));
                 break;
             }
+            case CameraChange.TrackHeight:
+                Scene.CameraFollowHeightHold = camera.TrackHeight == 0;
+                break;
             case CameraChange.RotationStops:
                 Scene.SetCameraOrbitStops((byte)camera.RotationStops);
                 break;

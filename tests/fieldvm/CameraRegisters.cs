@@ -113,16 +113,32 @@ internal static class CameraRegisters
 
     private static int ReadScreen(byte[] block, int offset, int size) => size == 4 ? BinaryPrimitives.ReadInt32LittleEndian(block.AsSpan(offset)) : BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(offset));
 
-    public static void LoadScreen(FieldScreen screen, byte[] block)
+    /// <summary>The depth cue words of <see cref="FieldLighting"/> inside the screen block (offset from 800b20fc, size).</summary>
+    private static readonly (int Offset, int Size, Func<FieldLighting, int> Get, Action<FieldLighting, int> Set)[] CueWords =
+    [
+        (0x92, 2, l => l.Fog, (l, v) => l.Fog = v), (0x94, 1, l => l.CueRed, (l, v) => l.CueRed = (byte)v), (0x95, 1, l => l.CueGreen, (l, v) => l.CueGreen = (byte)v),
+        (0x96, 1, l => l.CueBlue, (l, v) => l.CueBlue = (byte)v), (0x98, 1, l => l.FogRed, (l, v) => l.FogRed = (byte)v), (0x99, 1, l => l.FogGreen, (l, v) => l.FogGreen = (byte)v),
+        (0x9a, 1, l => l.FogBlue, (l, v) => l.FogBlue = (byte)v), (0x9c, 2, l => l.FogNear, (l, v) => l.FogNear = v), (0x9e, 2, l => l.FogFar, (l, v) => l.FogFar = v),
+    ];
+    private static int ReadCue(byte[] block, int offset, int size) => size == 2 ? BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(offset)) : block[offset];
+
+    public static void LoadScreen(FieldScreen screen, FieldLighting lighting, byte[] block)
     {
         for (int layer = 0; layer < FieldScreen.Layers; layer++)
             foreach (var (offset, size, name) in ScreenFields) Field(screen.Effects[layer], name) = ReadScreen(block, layer * 0x58 + offset, size);
+        foreach (var (offset, size, _, set) in CueWords) set(lighting, ReadCue(block, offset, size));
         screen.BackgroundRed = block[0xa0]; screen.BackgroundGreen = block[0xa1]; screen.BackgroundBlue = block[0xa2];
     }
 
-    public static string? DiffScreen(FieldScreen screen, byte[] before, byte[] after)
+    public static string? DiffScreen(FieldScreen screen, FieldLighting lighting, byte[] before, byte[] after)
     {
         var covered = new bool[before.Length];
+        foreach (var (offset, size, get, _) in CueWords)
+        {
+            int expected = ReadCue(after, offset, size), actual = size == 2 ? (short)get(lighting) : get(lighting);
+            if (expected != actual) return $"depth cue {0x800b20fc + offset:x8}: retail {expected:x}, runtime {actual:x}";
+            for (int i = 0; i < size; i++) covered[offset + i] = true;
+        }
         for (int layer = 0; layer < FieldScreen.Layers; layer++)
             foreach (var (offset, size, name) in ScreenFields)
             {

@@ -197,8 +197,6 @@ public sealed class XenoFieldState
     public int SurfacePushHeading;
     /// <summary>fe d9 byte (800b2354): nonzero turns every d-pad walk heading by half a turn.</summary>
     public int ControlsReversed;
-    /// <summary>fe 25 byte (800b21cd): zero holds the follow camera's height while its target is stopped by the camera layer.</summary>
-    public int CameraTrackHeight;
     /// <summary>fe 9e draw-environment clip rectangle in source pixels; the whole 320x224 frame on field entry.</summary>
     public int ClipX, ClipY, ClipWidth = 320, ClipHeight = 224;
     /// <summary>Positional-sound attenuation radius in source units once a script issues fe 98.
@@ -239,6 +237,8 @@ public sealed class XenoFieldState
     public readonly Xeno.Field.FieldScreen Screen = new();
     /// <summary>Field lifecycle and control words (800b2176, 800adbdc, 800adbe4); -1 lifecycle words on field start.</summary>
     public readonly Xeno.Field.FieldControl Control = new();
+    /// <summary>Back colour and depth cue words (fe 3f, e5).</summary>
+    public readonly Xeno.Field.FieldLighting Lighting = new();
     public readonly FieldCameraOrbitControl CameraOrbitControl = new();
     public readonly FieldCheckpointState Checkpoint;
     public readonly FieldMenuState Menu = new();

@@ -75,9 +75,12 @@ internal static class RetailCases
             var words = Convert.FromHexString(lifecycleHex.GetString()!);
             host.Control.Running = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(4)); host.Control.Ready = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0xc));
             host.Control.PlayerHold = item.GetProperty("hold").GetInt32();
+            var ambient = item.GetProperty("ambient");
+            host.Lighting.AmbientRed = (byte)ambient[0].GetInt32(); host.Lighting.AmbientGreen = (byte)ambient[1].GetInt32(); host.Lighting.AmbientBlue = (byte)ambient[2].GetInt32();
+            host.Camera.TrackHeight = item.GetProperty("track_height").GetInt32();
             host.MenuDisabled = item.GetProperty("switches")[0].GetInt32() != 0; host.CompassHidden = item.GetProperty("switches")[1].GetInt32() != 0;
         }
-        if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!));
+        if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, host.Lighting, Convert.FromHexString(screenHex.GetString()!));
         if (camera) CameraRegisters.Load(host, Convert.FromHexString(cameraHex.GetString()!), item.GetProperty("release").GetInt32());
         if (item.TryGetProperty("positions", out var positions))
             for (int actor = 0; actor < ActorCount; actor++)
@@ -103,7 +106,10 @@ internal static class RetailCases
             if ((after.GetProperty("switches")[0].GetInt32() != 0) != host.MenuDisabled || (after.GetProperty("switches")[1].GetInt32() != 0) != host.CompassHidden) return "menu / compass switch";
             if (after.GetProperty("switches")[0].GetInt32() > 1 || after.GetProperty("switches")[1].GetInt32() > 1) return "menu / compass byte is not 0/1";
             if (after.GetProperty("lifecycle").GetString() != lifecycleHex.GetString()) return "retail changed a lifecycle word";
-            difference = CameraRegisters.DiffScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!), Convert.FromHexString(after.GetProperty("screen").GetString()!));
+            var ambientAfter = after.GetProperty("ambient");
+            if (ambientAfter[0].GetInt32() != host.Lighting.AmbientRed || ambientAfter[1].GetInt32() != host.Lighting.AmbientGreen || ambientAfter[2].GetInt32() != host.Lighting.AmbientBlue) return "back colour 800b225c";
+            if (after.GetProperty("track_height").GetInt32() != host.Camera.TrackHeight) return "follow height 800b21cd";
+            difference = CameraRegisters.DiffScreen(host.Screen, host.Lighting, Convert.FromHexString(screenHex.GetString()!), Convert.FromHexString(after.GetProperty("screen").GetString()!));
             if (difference is not null) return "screen " + difference;
             if (after.GetProperty("projection").ValueKind == JsonValueKind.Number && (uint)after.GetProperty("projection").GetInt64() != (uint)host.Camera.Projection)
                 return $"projection retail {after.GetProperty("projection").GetInt64():x}, runtime {host.Camera.Projection:x}";

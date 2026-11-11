@@ -20,6 +20,29 @@ public sealed partial class FieldInterpreter
             vm.Advance(2);
         });
         Register(0x154, static vm => vm.LockControl());                                     // fe 54, 80093b10
+        Register(0x13f, static vm =>                                                        // fe 3f, 8008b0e8: low bytes of three 800acdec operands
+        {
+            var lighting = vm.Host.Lighting;
+            lighting.AmbientRed = (byte)vm.ImmediateOrVariable(2); lighting.AmbientGreen = (byte)vm.ImmediateOrVariable(4); lighting.AmbientBlue = (byte)vm.ImmediateOrVariable(6);
+            vm.Host.LightingChanged(fog: false);
+            vm.Advance(8);
+        });
+        Register(0xe5, static vm =>                                                         // 80091944
+        {
+            var lighting = vm.Host.Lighting;
+            lighting.CueRed = (byte)vm.ImmediateOrVariable(1); lighting.CueGreen = (byte)vm.ImmediateOrVariable(3); lighting.CueBlue = (byte)vm.ImmediateOrVariable(5);
+            lighting.FogRed = (byte)vm.ImmediateOrVariable(7); lighting.FogGreen = (byte)vm.ImmediateOrVariable(9); lighting.FogBlue = (byte)vm.ImmediateOrVariable(11);
+            lighting.FogNear = (short)vm.ImmediateOrVariable(13); lighting.FogFar = (short)vm.ImmediateOrVariable(15);
+            lighting.Fog = 1;
+            vm.Host.LightingChanged(fog: true);   // 80073e38: every model draws depth-cued
+            vm.Advance(17);
+        });
+        Register(0x125, static vm =>                                                        // fe 25, 8008d5c8
+        {
+            vm.Host.Camera.TrackHeight = vm.U8(2);
+            vm.Host.CameraChanged(CameraChange.TrackHeight);
+            vm.Advance(3);
+        });
     }
 
     /// <summary>fe 54 (80093b10): holds the player (800b2176 = -1), disables the menu and hides the compass, sets 0xc000
