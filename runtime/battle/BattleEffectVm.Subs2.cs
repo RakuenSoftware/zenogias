@@ -60,6 +60,15 @@ public sealed partial class BattleEffectVm
 
     private static void RegisterAbilitySubs()
     {
+        // d0 (default handler -> kernel 80020d68): local a += local b (8001fba4 for each selector), bytes.
+        Register(static (vm, task, at, o) =>
+        {
+            var a = Local(task, o[0]); var b = Local(task, o[1]);
+            WriteLocal(task, a, ReadLocal(task, a) + ReadLocal(task, b)); return Exit.Advance;
+        }, 0xd0);
+        // 95 (800c18c0): a tick's wait (+9e = 1), then on unless a file read is still running (800286cc); the battle's
+        // files are read whole before they are used, so none is.
+        Register(static (vm, task, at, o) => { task.Wait = 1; return Exit.Advance; }, 0x95);
         // Sub 50 (800b443c): a tick's wait (+9e + 1); with a signal pending (800d36bc) one is taken and the program goes
         // on, otherwise the instruction runs again (cursor - 2).
         RegisterSub(static (vm, task, at, o) =>
