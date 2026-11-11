@@ -44,7 +44,7 @@ public partial class DiscDecoderRender : Node
             for (int side = 0; side < 2; side++)
             {
                 var half = halves[side] = new SubViewport { Size = new(Half, Height), TransparentBg = false, OwnWorld3D = true, RenderTargetUpdateMode = SubViewport.UpdateMode.Always }; AddChild(half);
-                var field = new FieldScene(); half.AddChild(field); field.SetPhysicsProcess(false);
+                var field = new FieldScene(); half.AddChild(field); field.SetPhysicsProcess(false); field.SetProcess(false);
                 using var document = Json.ParseString("""{"schema":1,"models":[],"objects":[{"id":0,"model":-1,"sprite":true,"position":[0,0,0]}],"walkmeshes":[]}""").AsGodotDictionary();
                 if (field.LoadField(document, new()) != Error.Ok) throw new InvalidOperationException("Cannot load the empty field.");
                 var error = side == 0 ? field.SetCharacter("0", decoded["definition"].AsGodotDictionary(), decoded["images"].AsGodotDictionary()) : field.SetCharacter("0", installedDefinition, installedImages);
