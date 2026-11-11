@@ -22,7 +22,7 @@ public sealed class FieldSpriteDrawings : IDisposable
     private readonly XenoVramPictures _vram;
     private readonly XenogearsAssets _assets;
     private readonly IReadOnlyList<ReadOnlyMemory<byte>> _members;
-    private readonly Dictionary<(FieldSpritePlacement, SpriteBank?), CharacterAsset> _decoded = new();
+    private readonly Dictionary<(FieldSpritePlacement, SpriteBank?, string), CharacterAsset> _decoded = new();
     /// <summary>The alternate set's frames are numbered from here in a drawing.</summary>
     public const int AlternateFrames = 512;
     private readonly Dictionary<int, SpriteBank> _banks = new();
@@ -42,15 +42,25 @@ public sealed class FieldSpriteDrawings : IDisposable
     /// <param name="alternate">The actor's alternate set (+4c, fe 4a / fe 4b's file): its frames join the drawing as
     /// "alternate.N" clips (numbered from <see cref="AlternateFrames"/>), drawn under the same placement (80022224 keeps the
     /// picture origin when it attaches a set).</param>
-    public (CharacterAsset Asset, SpriteBank Bank) Bank(in FieldSpritePlacement placement, double hz, SpriteBank? alternate = null)
+    /// <param name="pages">The actor's page table (travel record +0x18, fe a6 / fe a7): entries 1 and up; each piece's page
+    /// bits choose its entry, entry 0 being the picture origin (8001d8b8). Null = none.</param>
+    public (CharacterAsset Asset, SpriteBank Bank) Bank(in FieldSpritePlacement placement, double hz, SpriteBank? alternate = null, (int X, int Y)[]? pages = null)
     {
         int member = placement.Member;
         if ((uint)member >= (uint)_members.Count) throw new InvalidOperationException($"Sprite bank member {member} is outside the field's {_members.Count} banks.");
         if (!_banks.TryGetValue(member, out var bank)) _banks[member] = bank = new SpriteBank(_members[member].ToArray());
         placement.UploadPalettes(bank, _vram.Words);
-        if (_decoded.TryGetValue((placement, alternate), out var asset)) return (asset, bank);
-        string name = $"sprite-{member}-{placement.Slot}-{placement.Clut.X}-{placement.Clut.Y}{(alternate == null ? "" : $"-alt{_decoded.Count}")}";
-        var sheet = placement.Sheet(_vram.Words); int variant = placement.Variant;
+        string pageKey = pages == null ? "" : string.Concat(System.Linq.Enumerable.Select(pages, page => $"-p{page.X:x}.{page.Y:x}"));
+        if (_decoded.TryGetValue((placement, alternate, pageKey), out var asset)) return (asset, bank);
+        string name = $"sprite-{member}-{placement.Slot}-{placement.Clut.X}-{placement.Clut.Y}{(alternate == null ? "" : $"-alt{_decoded.Count}")}{pageKey}";
+        var sheet = placement.Sheet(_vram.Words);
+        if (pages != null)
+        {
+            var table = new Dictionary<int, (int X, int Y)>();
+            for (int entry = 0; entry < pages.Length; entry++) table[entry + 1] = pages[entry];
+            sheet = sheet with { Pages = table };
+        }
+        int variant = placement.Variant;
         using var content = _assets.CharacterContent(bank, SpriteHost.Field, [], sheet, placement.Variant, live: _vram, name: name,
             extend: built =>
             {
@@ -65,7 +75,7 @@ public sealed class FieldSpriteDrawings : IDisposable
         using var definition = content["definition"].AsGodotDictionary(); using var images = content["images"].AsGodotDictionary();
         var loaded = CharacterAsset.Load(definition, images, hz, out asset);
         if (loaded != Error.Ok) { asset.Dispose(); throw new InvalidOperationException($"Sprite bank member {member} did not load into the engine: {loaded}"); }
-        _decoded.Add((placement, alternate), asset);
+        _decoded.Add((placement, alternate, pageKey), asset);
         return (asset, bank);
     }
 

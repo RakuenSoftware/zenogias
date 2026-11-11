@@ -35,6 +35,14 @@ public sealed class FieldControl
     /// draw pass 800750cc) still counts a model's projected corners as on screen; fe 8e writes them, field init 800706a8 /
     /// 800706b0 clears them. (800aaa74 is not ported yet: no reader on the disc path.)</summary>
     public int ScreenMarginX, ScreenMarginY;
+    /// <summary>800b21d4 (s16): the ordering-table boundary of the draw (0x720 at field entry, 80070984; fe 6a writes it).
+    /// 80075864..800758b4 link the slots below it into the drawn list; the slots past it are linked into the second list
+    /// (+0x40d0) only while 800adb4c is set (a field with an object of flag 0x8000, 8007469c), otherwise they are not
+    /// drawn.</summary>
+    public int DrawBoundary = 0x720;
+    /// <summary>The view distance (scene units of 64 field units) up to which <see cref="DrawBoundary"/>'s slots reach: the
+    /// ordering-table slot is the view depth / 16, so slot N ends at (N + 1) / 4; the whole table (4095) has no limit.</summary>
+    public static float? DrawDistance(int boundary) => boundary == 4095 ? null : (boundary + 1) / 4f;
 
     /// <summary>80078b98..80078bb4: the frame's countdown of <see cref="StartFrames"/>.</summary>
     public void CountStartFrame() { if (StartFrames != 0) StartFrames--; }

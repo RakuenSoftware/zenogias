@@ -567,4 +567,17 @@ public sealed partial class BattleEffectVm
     }
     internal static void WriteLocal(BattleEffectTask task, (bool Local, int Address) at, int value) { if (at.Local) task.Record[at.Address] = (byte)value; else task.Code[at.Address] = (byte)value; }
     internal static byte ReadLocal(BattleEffectTask task, (bool Local, int Address) at) => at.Local ? task.Record[at.Address] : task.Code[at.Address];
+
+    /// <summary>80023290(object, n), the kernel blend routine (ba, and the field's fe 5e on an actor's drawn object): blend
+    /// mode +3c bits 5..7 = n &amp; 7, +2b bit 1 = (n &amp; 7) != 0; a drawing of type 8 or 9 (+40 bits 13..16) steps the
+    /// mode down by one (when not 0). Returns whether the drawing applies it (8001f6b0, every other type).</summary>
+    public static bool Blend(BattleEffectTask task, int n)
+    {
+        n &= 7; uint mode = (task.U32(0x3c) & ~0xe0u) | (uint)n << 5; task.Set32(0x3c, mode);
+        task.Set8(0x2b, n != 0 ? task.U8(0x2b) | 2 : task.U8(0x2b) & 0xfd);
+        int drawing = (int)((task.U32(0x40) >> 13) & 0xf);
+        if (drawing is not (8 or 9)) return true;
+        int bits = (int)((mode >> 5) & 7); if (bits != 0) task.Set32(0x3c, (mode & ~0xe0u) | (uint)((bits - 1) & 7) << 5);
+        return false;
+    }
 }

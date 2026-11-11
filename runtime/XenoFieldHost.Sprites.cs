@@ -122,7 +122,7 @@ public sealed partial class XenoFieldHost
         task.Set16(0x2c, 0x1000); task.SetObject16(6, 0x1000); task.SetObject16(8, 0x1000); task.SetObject16(0xa, 0x1000);   // 80022000
         task.Set32(0x3c, (task.U32(0x3c) & ~3u) | 1u);
         task.Set32(0x40, task.U32(0x40) & 0xfffe1fffu);
-        task.Travel = new byte[BattleEffectTask.TravelSize]; task.VmWord |= 1u;                         // 8002440c: outside a battle
+        task.Travel = new byte[BattleEffectTask.TravelSize]; task.VmWord |= 1u;                         // 8002440c: outside a battle (+18 clear: no page table)
         _spriteTasks[actor] = task; _spriteActors[task] = actor;
         task.Set32(0x3c, task.U32(0x3c) | 0x40000000u);                                                 // 800244bc: 800222bc attaches +48
         AlternateSet(actor);
@@ -165,12 +165,41 @@ public sealed partial class XenoFieldHost
         // fe 4e drops the file: +4c goes, but the attached set (+44) stays until the next 800245d8 attaches another, so the
         // drawing keeps the frames it may still show.
         if (alternate == null) return;
-        var (asset, _) = Drawings.Bank(setup.Placement, Scene.PresentationHz, alternate);
+        Redraw(actor, task, setup.Placement);
+    }
+
+    /// <summary>The actor's drawing again from its placement, alternate set and page table (fe 4b, fe a6 / fe a7).</summary>
+    private void Redraw(int actor, BattleEffectTask task, FieldSpritePlacement placement)
+    {
+        var (asset, _) = Drawings!.Bank(placement, Scene.PresentationHz, task.Alternate, task.Pages);
         _spriteAssets[actor] = asset;
         var error = Scene.SetCharacter(Id(actor), asset, preservePresentation: true);
         if (error != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot take its drawing with the alternate set: {error}");
         _shownFrames.Remove(actor); _spritesDrew.Add(actor);
     }
+
+    /// <summary>fe 5e: 80023290 on the actor's drawn object (the one kernel routine, <see cref="BattleEffectVm.Blend"/>). A sprite
+    /// applies it to its drawing (8001f6b0); the blend is not presented yet (reported). A model object takes the words.</summary>
+    public void SpriteBlend(int actor, int mode)
+    {
+        var task = SpriteTask(actor) ?? new BattleEffectTask(Actor(actor).Model) { Name = $"field actor {actor} (model object)" };
+        if (!BattleEffectVm.Blend(task, mode) || !_spriteActors.ContainsKey(task)) return;
+        _spritesDrew.Add(actor);
+        if ((task.U32(0x3c) & 0xe0) != 0) Report($"blend{actor}", $"blend actor={actor} mode={(task.U32(0x3c) >> 5) & 7} reason=\"the semi-transparency of a field sprite (8001f6b0) is not presented\"");
+    }
+
+    /// <summary>fe a6 / fe a7: 8002303c gives the actor's sprite a page table (travel record +0x18): entry 0 its picture
+    /// origin, then <paramref name="pages"/>; the drawing is decoded again through it (8001d8b8).</summary>
+    public void SpritePages(int actor, (int X, int Y)[] pages)
+    {
+        var task = SpriteTask(actor) ?? throw new InvalidOperationException($"Field actor {actor}: fe a6 / fe a7 give a page table to its drawn object's travel record (+0x7c), and the actor has no sprite object.");
+        task.Pages = pages;
+        if (_spriteSetups.TryGetValue(actor, out var setup) && Drawings != null) Redraw(actor, task, setup.Placement);
+    }
+
+    /// <summary>fe c1: the travel record's signal of the actor's sprite (+0x7c, +0x0c).</summary>
+    public int SpriteSignal(int actor) => (SpriteTask(actor) ?? throw new InvalidOperationException($"Field actor {actor}: fe c1 reads its drawn object's travel record (+0x7c, +0x0c), and the actor has no sprite object.")).Signal;
+    public void ClearSpriteSignal(int actor) => SpriteTask(actor)!.Signal = 0;
 
     /// <summary>A byte of the field overlay (loaded at 8006faf0).</summary>
     private int OverlayByte(uint address)

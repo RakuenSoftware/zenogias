@@ -115,6 +115,12 @@ internal static class ActorCases
             vm.Entities[actor].ObjectFlags = (ushort)words.GetProperty("object_flags").GetInt32();
             if (words.TryGetProperty("parts", out var parts)) for (int part = 0; part < 32; part++) state.PartWords[part] = parts[part].GetInt32();
             if (words.TryGetProperty("tilt", out var tilt)) state.Tilt = (ushort)tilt.GetInt32();
+            if (words.TryGetProperty("sprite", out var sprite))
+            {
+                host.Signals[actor] = sprite.GetProperty("signal").GetInt32();
+                for (int channel = 0; channel < 6; channel++) state.Colours[channel] = (byte)sprite.GetProperty("colours")[channel].GetInt32();
+                vm.Entities[actor].Flags130 = sprite.GetProperty("flags130").GetUInt32();
+            }
             if (words.TryGetProperty("previous", out var previous)) { state.Previous = new(previous[0].GetInt32(), previous[1].GetInt32(), previous[2].GetInt32()); state.StuckFrames = (short)words.GetProperty("stuck").GetInt32(); }
             var rotation = words.GetProperty("rotation"); state.RotationX = (ushort)rotation[0].GetInt32(); state.RotationY = (ushort)rotation[1].GetInt32(); state.RotationZ = (ushort)rotation[2].GetInt32();
             state.Animation = (ushort)words.GetProperty("partner").GetInt32();
@@ -274,10 +280,21 @@ internal static class ActorCases
                 case "sound": retailCalls.Add($"sound-or-stop {a[0]} {a[1]}"); break;
                 case "face": retailCalls.Add($"face(0,{(short)a[1]})"); break;
                 case "animate": break; // +0xe8 is compared
+                case "blend": retailCalls.Add($"blend({((a[0] & 0xffffffffL) - 0x80110000L) / 0x100},{a[1]})"); break;   // 80023290 on the actor's drawn object
+                case "pages": retailCalls.Add($"pages({string.Join(',', a)})"); break;                     // 8002303c's table, entries 1..
                 case "speed" or "turn": break; // presented through ActorChanged
                 default: return $"unexpected retail call {call.GetProperty("name").GetString()} from {ra:x}";
             }
         }
+        if (after.TryGetProperty("sprites", out var spritesAfter))
+            for (int actor = 0; actor < ActorCount; actor++)
+            {
+                var sprite = spritesAfter[actor]; var words = host.Actor(actor);
+                if (sprite.GetProperty("signal").GetInt32() != (host.SpriteSignal(actor) & 0xffff)) return $"actor {actor} travel +0x0c retail {sprite.GetProperty("signal").GetInt32():x}, runtime {host.SpriteSignal(actor):x}";
+                for (int channel = 0; channel < 6; channel++)
+                    if (sprite.GetProperty("colours")[channel].GetInt32() != words.Colours[channel]) return $"actor {actor} +0x{0xfc + channel:x} retail {sprite.GetProperty("colours")[channel].GetInt32():x}, runtime {words.Colours[channel]:x}";
+                if (sprite.GetProperty("flags130").GetUInt32() != vm.Entities[actor].Flags130) return $"actor {actor} +0x130 retail {sprite.GetProperty("flags130").GetUInt32():x}, runtime {vm.Entities[actor].Flags130:x}";
+            }
         if (extra?.Invoke(item, host) is { } different) return different;
         if (after.TryGetProperty("push", out var pushAfter) && (pushAfter[0].GetInt32() != (short)host.SurfacePushScale || pushAfter[1].GetInt32() != (ushort)host.SurfacePushHeading)) return $"800b218c / 800b2178 retail {pushAfter[0].GetInt32():x} {pushAfter[1].GetInt32():x}, runtime {host.SurfacePushScale:x} {host.SurfacePushHeading:x}";
         if (after.TryGetProperty("stand", out var standAfter) && (standAfter.GetInt32() != vm.Trail.FollowersStand || after.GetProperty("ground_byte").GetInt32() != (short)host.Menus.Override

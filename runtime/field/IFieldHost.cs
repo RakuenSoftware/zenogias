@@ -50,6 +50,21 @@ public interface IFieldHost
     /// (800223b0 with the drawn view heading 800af98e added).</summary>
     void ObjectFacing(int actor, int facing, bool model) { }
 
+    /// <summary>80023290(drawn object, mode) on the actor's drawn object (field entity +4; fe 5e): the kernel sprite routine
+    /// the sprite interpreter's ba runs (blend mode +0x3c bits 5..7, +0x2b bit 1, then the drawing applies it).</summary>
+    void SpriteBlend(int actor, int mode);
+
+    /// <summary>8002303c(drawn object, count, 0) and the entries after it (fea6 / fea7): the drawn object's page table
+    /// (travel record +0x7c, its +0x18) of <paramref name="pages"/>.Length + 1 entries: entry 0 the set record's picture
+    /// origin (+0x24 +4 / +6), then each (x, y) given; the sprite's pieces choose their page through it (8001d8b8).</summary>
+    void SpritePages(int actor, (int X, int Y)[] pages);
+
+    /// <summary>The drawn object's travel record word +0x0c (+0x7c, +0x0c), the signal the actor's sprite program writes with
+    /// c6 / c9 (fec1 reads it, 80088578).</summary>
+    int SpriteSignal(int actor);
+    /// <summary>fec1 (800885b8): the signal word cleared.</summary>
+    void ClearSpriteSignal(int actor);
+
     /// <summary>Pad-1 words as the field reads them: the held buttons (800afe9c, read by 31/e2 at 800961a4) and the
     /// buttons pressed since the last 33 (800afc6c, read by 32/e3, cleared by 33 at 80096204).</summary>
     int Buttons { get; }
@@ -402,6 +417,12 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.Dictionary<int, FieldActor> Actors = new();
     public virtual FieldActor Actor(int actor) => Actors.TryGetValue(actor, out var found) ? found : Actors[actor] = new FieldActor();
     public virtual void ActorChanged(int actor, ActorChange change) { }
+    public virtual void SpriteBlend(int actor, int mode) => Calls.Add($"blend({actor},{mode})");
+    public virtual void SpritePages(int actor, (int X, int Y)[] pages) => Calls.Add($"pages({actor}{string.Concat(System.Linq.Enumerable.Select(pages, page => $",{page.X},{page.Y}"))})");
+    /// <summary>The travel record word +0x0c of each actor's drawn object.</summary>
+    public readonly System.Collections.Generic.Dictionary<int, int> Signals = new();
+    public virtual int SpriteSignal(int actor) => Signals.TryGetValue(actor, out int signal) ? signal : 0;
+    public virtual void ClearSpriteSignal(int actor) => Signals[actor] = 0;
     /// <summary>8009e574's placement: recorded, and the position becomes (x, the height of the actor's layer, z) from <see cref="Surfaces"/>.</summary>
     public virtual void PlaceActor(int actor, int x, int z)
     {

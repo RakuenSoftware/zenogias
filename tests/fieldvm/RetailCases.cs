@@ -237,6 +237,7 @@ internal static class RetailCases
             int index = 0; foreach (var word in item.GetProperty("directories").EnumerateArray()) host.Directories[index++] = (short)word.GetInt32();
         }
         var vm = new FieldInterpreter(script, bank, host);
+        if (item.TryGetProperty("draw", out var draw)) { host.Control.DrawBoundary = draw[0].GetInt32(); vm.ObjectTurnX = (short)draw[1].GetInt32(); vm.ObjectTurnY = (short)draw[2].GetInt32(); vm.ObjectTurnZ = (short)draw[3].GetInt32(); }
         vm.Started = item.TryGetProperty("sound", out var soundWords) && soundWords.GetProperty("field_change").GetBoolean() || item.TryGetProperty("started", out var started) && started.GetInt32() != 0;   // 800adb1c (the snapshot's 0 otherwise)
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
@@ -343,6 +344,8 @@ internal static class RetailCases
                 || !expected.DistanceRange.AsSpan().SequenceEqual(l.DistanceRange) || !expected.DistanceActor.AsSpan().SequenceEqual(l.DistanceActor))
                 return $"distance lights 800b22e2..800b2339 differ: retail {distanceAfter.GetString()}";
         }
+        if (after.TryGetProperty("draw", out var drawAfter) && (drawAfter[0].GetInt32() != (short)host.Control.DrawBoundary || drawAfter[1].GetInt32() != vm.ObjectTurnX || drawAfter[2].GetInt32() != vm.ObjectTurnY || drawAfter[3].GetInt32() != vm.ObjectTurnZ))
+            return $"800b21d4 / 800b2184..88 retail {drawAfter}, runtime {host.Control.DrawBoundary} {vm.ObjectTurnX} {vm.ObjectTurnY} {vm.ObjectTurnZ}";
         if (after.TryGetProperty("margins", out var marginsAfter) && (marginsAfter[0].GetInt32() != host.Control.ScreenMarginX || marginsAfter[1].GetInt32() != host.Control.ScreenMarginY))
             return $"800c3a5c / 800c3a60 retail {marginsAfter}, runtime {host.Control.ScreenMarginX} {host.Control.ScreenMarginY}";
         if (after.TryGetProperty("resume", out var resumeAfter))

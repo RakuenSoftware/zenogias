@@ -64,6 +64,25 @@ public sealed partial class FieldInterpreter
         // is set); 1 byte.
         Register(0xb7, static vm => { vm.Host.Camera.FollowFlags |= 0x4000; vm.Advance(1); });
         Register(0xb8, static vm => { vm.Host.Camera.FollowFlags &= 0xbfff; vm.Advance(1); });
+        // b6 distance frames (8009b6ac; operands +1 and +3 through 800acdec): 8009ae3c(distance, frames): with frames the
+        // distance 800af9f8 moves to the goal: 800afa10 = frames, 800afa14 = distance &lt;&lt; 16, 800afa18 =
+        // -((distance - goal) &lt;&lt; 16) / frames, follow flag 0x10; with none it becomes the goal at once (800afa10 = 0,
+        // 800b21d8 + 2). Either way the follow flags keep their low 16 bits less 0x2000. 5 bytes.
+        Register(0xb6, static vm =>
+        {
+            var camera = vm.Host.Camera;
+            int goal = vm.ImmediateOrVariable(1), frames = vm.ImmediateOrVariable(3);
+            if (frames != 0)
+            {
+                camera.DistanceStep = Divide(unchecked(-((camera.Distance - goal) << 16)), frames);
+                camera.FollowFlags |= 0x10;
+                camera.DistanceTicks = (short)frames;
+                camera.DistanceFixed = camera.Distance << 16;
+            }
+            else { camera.Distance = goal; camera.DistanceTicks = 0; camera.Release += 2; }
+            camera.FollowFlags &= 0xdfff;
+            vm.Advance(5);
+        });
         // ee from to (80091720): camera track point "to" = point "from" (0 target start 800af8f0, 1 target end 800af900,
         // 2 eye start 800af910, 3 eye end 800af920); 800afc7c + 1; 3 bytes.
         Register(0xee, static vm =>

@@ -174,6 +174,8 @@ internal static class CameraRegisters
         // Words inside the block owned by the dialogue windows and compared there: open mask 800b2174, transition mode 800b217c.
         for (int i = 0x78; i < 0x7a; i++) covered[i] = true;
         for (int i = 0x80; i < 0x84; i++) covered[i] = true;
+        // The model turn 800b2184..800b2189 (FieldInterpreter.ObjectTurn*, fe 6f), compared with the draw words.
+        for (int i = 0x88; i < 0x8e; i++) covered[i] = true;
         for (int i = 0; i < before.Length; i++) if (!covered[i] && before[i] != after[i]) return $"retail changed unmodelled byte {0x800b20fc + i:x8}";
         return null;
     }

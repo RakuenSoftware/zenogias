@@ -62,6 +62,9 @@ public sealed class FieldScriptEntity
     public byte SoundVolume, SoundMode = 0xff;
     /// <summary>+0x12c: bits 6..8 call depth (800a17f4, 800a18b8).</summary>
     public uint Flags12C;
+    /// <summary>+0x130 bits 0..27: the page-table words fe a6 / fe a7 keep (rows bits 0..8 and 19..27, second page 15..18).
+    /// Bits 28..29 (the drawing's CLUT bank) are <see cref="FieldActor.Drawing"/>'s.</summary>
+    public uint Flags130;
     /// <summary>+0xcc: the PC of the running slot.</summary>
     public ushort Pc;
     /// <summary>+0xce: the slot that runs (lowest priority value, 800a2198).</summary>
@@ -89,7 +92,7 @@ public sealed class FieldScriptEntity
         for (int slot = 0; slot < SlotCount; slot++) { var to = Slots[slot]; var from = other.Slots[slot]; to.Pc = from.Pc; to.Counter = from.Counter; to.Script = from.Script; to.Flags = from.Flags; }
         other.Stack.CopyTo(Stack, 0);
         Flags0 = other.Flags0; Flags4 = other.Flags4; SoundId = other.SoundId; SoundVolume = other.SoundVolume; SoundMode = other.SoundMode;
-        Flags12C = other.Flags12C; Pc = other.Pc; CurrentSlot = other.CurrentSlot; WaitedSlot = other.WaitedSlot; DialoguePortrait = other.DialoguePortrait; DialogueChoice = other.DialogueChoice;
+        Flags12C = other.Flags12C; Flags130 = other.Flags130; Pc = other.Pc; CurrentSlot = other.CurrentSlot; WaitedSlot = other.WaitedSlot; DialoguePortrait = other.DialoguePortrait; DialogueChoice = other.DialogueChoice;
         WindowX = other.WindowX; WindowY = other.WindowY; WindowWidth = other.WindowWidth; WindowHeight = other.WindowHeight; WindowFlags = other.WindowFlags;
     }
 }

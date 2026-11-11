@@ -623,9 +623,30 @@ public sealed partial class XenoFieldHost : IFieldHost
         // 80071cb4 -> 80071a8c: the layers advance while the field loop's screen state is 2; the 800adc08 hold (b4 sets
         // it, b3 and the field entry clear it) keeps a finished layer active.
         if (Screen.Loop == 2) for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: Screen.Hold == 1);
+        DrawBoundaryFrame();
         Scene.SetCameraScriptMode(true);
         var placed = Scene.SetCameraView(ToScene(Camera.EyeDrawn), ToScene(Camera.TargetDrawn));
         if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.EyeDrawn}, target {Camera.TargetDrawn}): {placed}.");
+    }
+
+    private float? _unlimitedFar;
+    private int _drawnBoundary = -1;
+    private bool? _secondList;
+    /// <summary>
+    /// The ordering-table boundary (800b21d4, <see cref="FieldControl.DrawBoundary"/>): without the second list 800adb4c the
+    /// slots past it are not drawn (80075864..800758b4), a far cull at <see cref="FieldControl.DrawDistance"/>. 800adb4c is
+    /// set at field load (80071970..80071990) when the background gradient was set (800b00b2, fe 82) or an object that is
+    /// not a sprite has object flag 0x8000 (8007469c); then every slot is drawn.
+    /// </summary>
+    private void DrawBoundaryFrame()
+    {
+        if (Interpreter is not { } vm) return;
+        _secondList ??= Pictures.GradientSet != 0 || System.Array.Exists(vm.Entities, entity => (entity.ObjectFlags & 0x40) == 0 && (entity.ObjectFlags & 0x8000) != 0);
+        int boundary = Control.DrawBoundary;
+        if (boundary == _drawnBoundary) return;
+        _drawnBoundary = boundary;
+        float unlimited = _unlimitedFar ??= Scene.Camera.Far;
+        Scene.Camera.Far = !_secondList.Value && FieldControl.DrawDistance(boundary) is { } far ? Math.Max(Scene.Camera.Near * 2, far) : unlimited;
     }
 
     /// <summary>Script entity +0x72 (the y its last move or placement left): the integer part of the actor's y.</summary>

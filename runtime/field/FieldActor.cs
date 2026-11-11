@@ -124,6 +124,11 @@ public sealed class FieldActor
     /// <summary>Script entity +0x110 (12 bytes from 80031bdc, +0x134 bit 0x80 once given): the carrier's model rotation (its
     /// field entity +0x50 / +0x52 / +0x54) when the actor boarded it and the whole distance between them (800825ac).</summary>
     public (ushort X, ushort Y, ushort Z, short Distance)? CarrierRecord;
+    /// <summary>Script entity +0xfc..+0xfe and +0xff..+0x101: two colour triples (0x80 = 1.0; entity creation 80080bb8..80080bcc
+    /// sets all six to 0x80). fe 5f (8008f1c8, the running actor) and fe 9a (8008f0b4, a named one) write the first when their
+    /// flags byte has bit 0, the second when it has bit 1. The draw pass hands them to 80021b98 for an actor whose
+    /// animation +0xe8 is 0xffde / 0xffdf (80076148, 800761a4).</summary>
+    public readonly byte[] Colours = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80];
 }
 
 /// <summary>Which actor words an opcode changed, so the host can present them.</summary>
