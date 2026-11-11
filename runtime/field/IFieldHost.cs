@@ -17,12 +17,6 @@ namespace Xeno.Field;
 public interface IFieldHost
 {
     /// <summary>
-    /// Whether the actor's field entity takes part in script scheduling this frame: field entity +0x58 &amp; 0xf00
-    /// non-zero (800a20a4). Actors outside that state keep their slots but do not run.
-    /// </summary>
-    bool ActorScheduled(int actor);
-
-    /// <summary>
     /// Field change in progress (800adb1c set) with one of 800adbe0/800adbe4/800adbec still clear: the frame's
     /// script loop stops before the next actor (800a20d4) and a running script stops after its instruction (800a1f94).
     /// </summary>
@@ -54,7 +48,6 @@ public class UnboundFieldHost : IFieldHost
 {
     private readonly int[] _party;
     public UnboundFieldHost(params int[] party) { _party = party.Length == 3 ? party : [0xff, 0xff, 0xff]; }
-    public virtual bool ActorScheduled(int actor) => true;
     public virtual bool ScriptsSuspended => false;
     public virtual bool FirstActorOnly => false;
     public virtual bool PartyActorsSuspended => false;

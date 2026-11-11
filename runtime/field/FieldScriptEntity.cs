@@ -43,6 +43,10 @@ public sealed class FieldScriptEntity
     /// <summary>+0x78: return addresses of 05/06 calls, indexed by the depth in <see cref="Flags12C"/> bits 6..8.</summary>
     public readonly ushort[] Stack = new ushort[StackDepth];
 
+    /// <summary>Field entity +0x58: the object-table flags (archive +0x190 row +0, copied at 800713a0). Bits 0xf00 make the
+    /// actor take part in script scheduling (800a20a4); opcodes rewrite them.</summary>
+    public ushort ObjectFlags;
+
     public FieldScriptEntity()
     {
         for (int slot = 0; slot < SlotCount; slot++) Slots[slot] = new FieldScriptSlot();
