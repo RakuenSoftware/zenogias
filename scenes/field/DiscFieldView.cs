@@ -14,7 +14,6 @@ namespace Xeno;
 public partial class DiscFieldView : Node3D
 {
     private static XenoDiscSet? _discs;
-    private static Xeno.Battling.BattlingArctangent? Arctangent;
     public FieldScene Field = null!;
     public FieldInterpreter Interpreter = null!;
     public XenoFieldHost Host = null!;
@@ -45,10 +44,15 @@ public partial class DiscFieldView : Node3D
             State = new XenoFieldState(program.RootElement);
             // New Game starts from the kernel's initial game state on the disc (XenoNewGame).
             var world = loop.Campaign ??= XenoNewGame.Create(disc);
-            var sound = _sound = GetNode<XenogearsAssets>("/root/XenogearsAssets").Sound(disc);
+            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
+            var sound = _sound = assets.Sound(disc);
             sound.EnterField(); // 80077f18/80077f20 slots, 80085890 common field set
-            Host = new XenoFieldHost(Field, world, State) { Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, GetNode<XenogearsAssets>("/root/XenogearsAssets")), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)), Entrances = FieldSceneSource.Entrances(archive.Script) };
-            Host.Arctangent = Arctangent ??= Xeno.Battling.BattlingArctangent.FromExecutable(Discs(TitleLoop.DiscRoot).Executable(1));
+            Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
+            Host = new XenoFieldHost(Field, world, State)
+            {
+                Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
+                Entrances = FieldSceneSource.Entrances(archive.Script), DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
+            };
             State.Control.Field = loop.FieldId;
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
@@ -65,6 +69,7 @@ public partial class DiscFieldView : Node3D
     public void Tick()
     {
         Host.CameraFrame();
+        Host.SyncDialogueWindows();
         Interpreter.Frame();
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step

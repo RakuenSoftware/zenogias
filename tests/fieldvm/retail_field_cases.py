@@ -6,8 +6,12 @@ sandbox (unicorn) over generated states and writes the before/after states as JS
 
 Retail globals used: 800b0078 script entity, 800b06b8 field entity, 800afd1c actor, 800adc00 code, 800adbf8
 script file (signedness bitmap), 800adbfc actor count, 800afb10 actor array (0x5c stride, +0x4c script entity),
-800c3a68 variable bank, 8005a444 party actors, 800b00c0 yield, 800affec slot ended, 800c2aa0 dialogue windows
-(four, stride 0x498: +0x06, +0x0c, +0x0e owner, as 8009cd18 and f4 read them).
+800c3a68 variable bank, 8005a444 party actors, 800b00c0 yield, 800affec slot ended, 800afc7c run budget, dialogue
+windows (four records at 800c26b0, stride 0x498: +0x3f4 flags, +0x3f6 closing, +0x3f8 age, +0x3fc state, +0x3fe owner,
++0x400 window actor), 800b2174 open mask, 80062590 party characters, 800b217c / 800b21d6 dialogue transition, dialogue
+opener gates 800adb2c 800afd04 800c4268 800adb64 800adb70, 800af98c camera angle, 800adbf0 dialogue block.
+Stubbed (the oracle supplies their results): 800286cc disc busy, 8009c154 portrait load, 8007f814 actor screen point
+(GTE), 8007f8dc window initialiser (its arguments are recorded).
 
 usage: retail_field_cases.py disc1.bin out.json
 """
@@ -29,13 +33,30 @@ CAMERA, CAMERA_SIZE, RELEASE, BUDGET = 0x800af880, 0x1c8, 0x800b21d8, 0x800afc7c
 SCREEN, SCREEN_SIZE = 0x800b20fc, 0xa4   # screen colour effect layers and the clear colour 800b219c (FieldScreen)
 # Control words: player hold 800b2176, menu / compass 800b21d0 / 800b21d1, lifecycle 800adbd8..800adbec (FieldControl).
 HOLD, SWITCHES, LIFECYCLE, LIFECYCLE_SIZE = 0x800b2176, 0x800b21d0, 0x800adbd8, 0x18
-# Field change: busy words 800adb2c / 8004f308 / 800adb90, movie request 800adb70, field 8004f34c, leaving style
+# Field change: busy words 8004f308 / 800adb90 (800adb2c and the movie request 800adb70 are the dialogue gates), field 8004f34c, leaving style
 # 800b0048 / 800afd14, controlled actor 800b226c (its entity +0x106 is the direction).
-BUSY, MOVIE, FIELD, STYLE, CONTROLLED = (0x800adb2c, 0x8004f308, 0x800adb90), 0x800adb70, 0x8004f34c, (0x800b0048, 0x800afd14), 0x800b226c
+BUSY, FIELD, STYLE, CONTROLLED = (0x8004f308, 0x800adb90), 0x8004f34c, (0x800b0048, 0x800afd14), 0x800b226c
 AMBIENT, TRACK_HEIGHT = 0x800b225c, 0x800b21cd   # fe 3f back colour, fe 25 follow height byte
 # COP2 code the camera handlers reach: SquareRoot0 / VectorNormal (80048c4c..), Square0 (8004a414), SetGeomScreen (8004a14c).
 GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a14c, 0x8004a150))
-WINDOWS = 0x800c2aa0
+WINDOWS, STUB, BLOCK = 0x800c26b0, 0x80170000, 0x80171000
+WINDOW_FIELDS = (('flags', 0x3f4, 'H'), ('closing', 0x3f6, 'h'), ('age', 0x3f8, 'H'), ('state', 0x3fc, 'h'), ('owner', 0x3fe, 'h'), ('actor', 0x400, 'h'))
+GATES = ((0x800adb2c, 'I'), (0x800afd04, 'I'), (0x800c4268, 'I'), (0x800adb64, 'I'), (0x800adb70, 'I'))
+
+
+# Dialogue state for cases made by other generators (sound): every window free, no gate set, the disc check skipped.
+DIALOGUE_DEFAULTS = dict(windows=[dict(flags=0, closing=0, age=0xffff, state=0, owner=-1, actor=0) for _ in range(4)], mask=0, gates=[0, 0, 0, 0xff, 1],
+                         disc=0, portrait_load=0, screen_point=[0, 0], block=(struct.pack('<I', 0) + bytes(8)).hex(), characters=[0xff, 0xff, 0xff], transition=[0, 8], directions=[[0, 0]] * 4)
+
+
+def words(*values): return b''.join(struct.pack('<I', v & 0xffffffff) for v in values)
+# lui v0,0x8017; jr ra; lw v0,off(v0)
+def returning(offset): return words(0x3c028017, 0x03e00008, 0x8c420000 | offset)
+# 8007f814: *a1 = [STUB+8], *a2 = [STUB+12]
+SCREEN_STUB = words(0x3c088017, 0x8d090008, 0xaca90000, 0x8d09000c, 0x03e00008, 0xacc90000)
+# 8007f8dc: record a0..a3 and the seven stack arguments at STUB+0x20.., flag STUB+0x60 = 1
+RECORD = words(0x3c088017, 0xad040020, 0xad050024, 0xad060028, 0xad07002c,
+               *[w for k in range(7) for w in (0x8fa90010 + 4 * k, 0xad090030 + 4 * k)], 0x24090001, 0xad090060, 0x03e00008, 0)
 
 
 class Sandbox:
@@ -97,30 +118,41 @@ class Sandbox:
         self.w(0x800afe9c, struct.pack('<H', case['pad'])); self.w(0x800afc6c, struct.pack('<H', case['accumulated']))
         self.w(VARS, bytes.fromhex(case['vars']))
         self.w(CAMERA, bytes.fromhex(case['camera'])); self.w(RELEASE, struct.pack('<I', case['release'])); self.w(BUDGET, struct.pack('<I', 8))
+        for key, value in DIALOGUE_DEFAULTS.items(): case.setdefault(key, value)
+        # The open mask 800b2174 and transition mode 800b217c lie inside the screen block: the case's block carries them.
+        screen = bytearray.fromhex(case['screen']); struct.pack_into('<H', screen, 0x78, case['mask']); struct.pack_into('<I', screen, 0x80, case['transition'][0] & 0xffffffff)
+        case['screen'] = screen.hex()
         self.w(SCREEN, bytes.fromhex(case['screen']))
         if 'lifecycle' in case:   # control words (FieldControl); oracles without them leave the snapshot
             self.w(HOLD, struct.pack('<h', case['hold'])); self.w(SWITCHES, bytes(case['switches'])); self.w(LIFECYCLE, bytes.fromhex(case['lifecycle']))
             for address, value in zip(BUSY, case['busy']): self.w(address, struct.pack('<i', value))
-            self.w(MOVIE, struct.pack('<i', case['movie'])); self.w(FIELD, struct.pack('<i', case['field']))
+            self.w(FIELD, struct.pack('<i', case['field']))
             for address, value in zip(STYLE, case['style']): self.w(address, struct.pack('<i', value))
             self.w(CONTROLLED, struct.pack('<i', case['controlled']))
             self.w(AMBIENT, bytes(case['ambient'])); self.w(TRACK_HEIGHT, bytes([case['track_height']]))
         self.gte = Gte(); self.projection = None
-        for index, window in enumerate(case.get('windows', [])):
-            base = WINDOWS + index * 0x498
-            self.w(base + 0x06, struct.pack('<h', window['w6'])); self.w(base + 0x0c, struct.pack('<h', window['wc'])); self.w(base + 0x0e, struct.pack('<h', window['owner']))
+        for index, window in enumerate(case['windows']):
+            for name, offset, kind in WINDOW_FIELDS: self.w(WINDOWS + index * 0x498 + offset, struct.pack('<' + kind, window[name]))
+        for (address, kind), value in zip(GATES, case['gates']): self.w(address, struct.pack('<' + kind, value))
+        self.w(STUB, words(case['disc'], case['portrait_load'], case['screen_point'][0], case['screen_point'][1]) + bytes(0x60))
+        self.w(BLOCK, bytes.fromhex(case['block'])); self.w(0x800adbf0, struct.pack('<I', BLOCK))
+        self.w(0x800286cc, returning(0)); self.w(0x8009c154, returning(4)); self.w(0x8007f814, SCREEN_STUB); self.w(0x8007f8dc, RECORD)
+        self.w(0x80062590, struct.pack('<3I', *case['characters'])); self.w(0x800b21d6, struct.pack('<H', case['transition'][1]))
         for actor, entity in enumerate(case['entities']):
             self.w(ACTORS + actor * 0x5c + 0x4c, struct.pack('<I', ENTITIES + actor * 0x200))
             self.write_entity(ENTITIES + actor * 0x200, entity)
             self.w(ENTITIES + actor * 0x200 + 0x20, struct.pack('<3i', *case['positions'][actor]))
-            if 'directions' in case: self.w(ENTITIES + actor * 0x200 + 0x106, struct.pack('<h', case['directions'][actor]))
+            self.w(ENTITIES + actor * 0x200 + 0x104, struct.pack('<2H', *case['directions'][actor]))
         cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
         cpu.emu_start(self.table[code[0]], RETURN, count=200000)
         if cpu.reg_read(UC_MIPS_REG_PC) != RETURN: raise RuntimeError(f"handler for {code[0]:02x} did not return")
-        return dict(vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
-                    windows=[dict(w6=struct.unpack('<h', self.r(WINDOWS + i * 0x498 + 6, 2))[0], wc=struct.unpack('<h', self.r(WINDOWS + i * 0x498 + 0xc, 2))[0], owner=struct.unpack('<h', self.r(WINDOWS + i * 0x498 + 0xe, 2))[0]) for i in range(4)],
-                    accumulated=struct.unpack('<H', self.r(0x800afc6c, 2))[0],
-                    camera=self.r(CAMERA, CAMERA_SIZE).hex(), screen=self.r(SCREEN, SCREEN_SIZE).hex(), release=struct.unpack('<I', self.r(RELEASE, 4))[0], budget=struct.unpack('<I', self.r(BUDGET, 4))[0], projection=self.projection, hold=struct.unpack('<h', self.r(HOLD, 2))[0], switches=list(self.r(SWITCHES, 2)), lifecycle=self.r(LIFECYCLE, LIFECYCLE_SIZE).hex(), ambient=list(self.r(AMBIENT, 3)), field=struct.unpack('<i', self.r(FIELD, 4))[0], style=[struct.unpack('<i', self.r(a, 4))[0] for a in STYLE], track_height=self.r(TRACK_HEIGHT, 1)[0], yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
+        return dict(directions=[list(struct.unpack('<2H', self.r(ENTITIES + a * 0x200 + 0x104, 4))) for a in range(ACTOR_COUNT)], vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
+                    windows=[{name: struct.unpack('<' + kind, self.r(WINDOWS + i * 0x498 + offset, struct.calcsize(kind)))[0] for name, offset, kind in WINDOW_FIELDS} for i in range(4)],
+                    mask=struct.unpack('<H', self.r(0x800b2174, 2))[0], opened=struct.unpack('<I', self.r(0x800c4268, 4))[0],
+                    request=list(struct.unpack('<11i', self.r(STUB + 0x20, 44))) if struct.unpack('<I', self.r(STUB + 0x60, 4))[0] else None,
+                    transition=[struct.unpack('<I', self.r(0x800b217c, 4))[0], struct.unpack('<H', self.r(0x800b21d6, 2))[0]], 
+                    accumulated=struct.unpack('<H', self.r(0x800afc6c, 2))[0], yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0],
+                    camera=self.r(CAMERA, CAMERA_SIZE).hex(), screen=self.r(SCREEN, SCREEN_SIZE).hex(), release=struct.unpack('<I', self.r(RELEASE, 4))[0], budget=struct.unpack('<I', self.r(BUDGET, 4))[0], projection=self.projection, hold=struct.unpack('<h', self.r(HOLD, 2))[0], switches=list(self.r(SWITCHES, 2)), lifecycle=self.r(LIFECYCLE, LIFECYCLE_SIZE).hex(), ambient=list(self.r(AMBIENT, 3)), field=struct.unpack('<i', self.r(FIELD, 4))[0], style=[struct.unpack('<i', self.r(a, 4))[0] for a in STYLE], track_height=self.r(TRACK_HEIGHT, 1)[0])
 
     def write_entity(self, base, e):
         self.w(base, struct.pack('<I', e['flags0'])); self.w(base + 4, struct.pack('<I', e['flags4']))
@@ -129,7 +161,7 @@ class Sandbox:
             self.w(base + 0x8c + 8 * i, struct.pack('<HBBI', s['pc'], s['counter'], s['script'], s['flags']))
         self.w(base + 0xcc, struct.pack('<HBB', e['pc'], e['current'], e['waited']))
         self.w(base + 0x12c, struct.pack('<I', e['flags12c']))
-        self.w(base + 0x81, struct.pack('<3B', e['choice'], e['ww'], e['wh'])); self.w(base + 0x84, struct.pack('<I', e['wflags'])); self.w(base + 0x88, struct.pack('<hh', e['wx'], e['wy']))
+        self.w(base + 0x80, struct.pack('<4B', e['portrait'], e['choice'], e['ww'], e['wh'])); self.w(base + 0x84, struct.pack('<I', e['wflags'])); self.w(base + 0x88, struct.pack('<hh', e['wx'], e['wy']))
 
     def read_entity(self, base):
         flags0, flags4 = struct.unpack('<2I', self.r(base, 8))
@@ -140,8 +172,27 @@ class Sandbox:
             slots.append(dict(pc=pc, counter=counter, script=script, flags=flags))
         pc, current, waited = struct.unpack('<HBB', self.r(base + 0xcc, 4))
         flags12c, = struct.unpack('<I', self.r(base + 0x12c, 4))
-        choice, ww, wh = struct.unpack('<3B', self.r(base + 0x81, 3)); wflags, = struct.unpack('<I', self.r(base + 0x84, 4)); wx, wy = struct.unpack('<hh', self.r(base + 0x88, 4))
-        return dict(flags0=flags0, flags4=flags4, stack=stack, slots=slots, pc=pc, current=current, waited=waited, flags12c=flags12c, choice=choice, ww=ww, wh=wh, wflags=wflags, wx=wx, wy=wy)
+        portrait, choice, ww, wh = struct.unpack('<4B', self.r(base + 0x80, 4)); wflags, = struct.unpack('<I', self.r(base + 0x84, 4)); wx, wy = struct.unpack('<hh', self.r(base + 0x88, 4))
+        return dict(flags0=flags0, flags4=flags4, stack=stack, slots=slots, pc=pc, current=current, waited=waited, flags12c=flags12c, portrait=portrait, choice=choice, ww=ww, wh=wh, wflags=wflags, wx=wx, wy=wy)
+
+
+def no_placement3(value):
+    # Placement 3 ((flags >> 4) & 3) makes 8009c5a8 read an unset stack word for x (8009ca64); the runtime rejects it.
+    return value & ~0x10 if (value >> 4) & 3 == 3 else value
+
+
+def random_window(rng):
+    used = rng.random() < 0.5
+    return dict(flags=rng.choice([0, 1, 0x81, 0xc1, rng.randrange(0x10000)]), closing=rng.choice([0, 0, 1]), age=rng.randrange(0, 20) if used else 0xffff,
+                state=rng.randrange(1, 0x8000), owner=rng.choice([0, 1, 2, 3, -1]) if used else rng.choice([-1, 0]), actor=rng.randrange(ACTOR_COUNT))
+
+
+def random_block(rng):
+    # u32 last index, u16 offsets, then a (width, height) pair per message (8003373c / 80033760 read only those).
+    count = 12
+    block = bytearray(struct.pack('<I', count - 1)) + bytes(count * 2)
+    for _ in range(count): block += bytes([rng.choice([1, 8, 0x14, 0x20, 0x30, rng.randrange(256)]), rng.choice([1, 2, 3, 4, rng.randrange(256)])])
+    return bytes(block) + bytes(16)
 
 
 def variable(rng):
@@ -157,7 +208,7 @@ def random_slot(rng, free_bias=0.5):
 def random_entity(rng):
     return dict(flags0=rng.randrange(1 << 32) & ~1, flags4=(0x100000 if rng.random() < 0.1 else 0) | rng.randrange(0, 0x800), stack=[rng.randrange(0x400) for _ in range(4)],
                 slots=[random_slot(rng) for _ in range(8)], pc=START, current=rng.randrange(8), waited=rng.randrange(8),
-                flags12c=rng.randrange(0, 4) << 6, choice=rng.randrange(256), ww=rng.randrange(256), wh=rng.randrange(256), wflags=rng.randrange(1 << 32), wx=rng.randrange(-0x8000, 0x8000), wy=rng.randrange(-0x8000, 0x8000))
+                flags12c=rng.randrange(0, 4) << 6, portrait=rng.choice([0xff, 0xff, rng.randrange(256)]), choice=rng.randrange(256), ww=rng.choice([0, 0, rng.randrange(256)]), wh=rng.choice([0, 0, rng.randrange(256)]), wflags=no_placement3(rng.choice([0, rng.randrange(0x100), rng.randrange(1 << 32)])), wx=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]), wy=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]))
 
 
 def instruction(rng, op):
@@ -187,6 +238,11 @@ def instruction(rng, op):
     if op == 0xcf: return bytes([op] + [rng.randrange(256) for _ in range(4)])
     if op == 0xd0: return bytes([op]) + b''.join(u16(0x8000 | rng.randrange(0, 0x8000)) if rng.random() < 0.6 else u16(variable(rng)) for _ in range(5))
     if op == 0xf4: return bytes([op, rng.choice([0, 0, 1, rng.randrange(256)])])
+    if op == 0x9c: return bytes([op])
+    if op in (0xd2, 0xf5): return bytes([op]) + u16(rng.randrange(0, 12)) + bytes([no_placement3(rng.choice([0, 0, rng.randrange(256), rng.choice([0x10, 0x20, 0x40, 0x04, 0x08, 0x02, 0x12, 0x22])]))])
+    if op in (0xd4, 0xfc): return bytes([op, rng.choice([0, 1, 2, 3, 0xff, 0xfb])]) + u16(rng.randrange(0, 12)) + bytes([no_placement3(rng.choice([0, 0, rng.randrange(256), rng.choice([0x10, 0x20, 0x40, 0x04, 0x08, 0x02])]))])
+    if op == 0x10d: return bytes([0xfe, 0x0d]) + (u16(0x8000 | rng.choice([0xfc, 0xfd, 0xfe, 0xff, rng.randrange(0x100), rng.randrange(0x8000)])) if rng.random() < 0.7 else u16(variable(rng)))
+    if op == 0xd6: return bytes([op]) + (u16(0x8000 | rng.choice([0, 1, 2, 3, rng.randrange(0x8000)])) if rng.random() < 0.7 else u16(variable(rng)))
     if op == 0x107: return bytes([0xfe, 0x07, rng.choice([0, 1, 2, rng.randrange(256)])])
     if op in CAMERA_OPS or op in CONTROL_OPS: return camera_instruction(rng, op)
     raise ValueError(op)
@@ -258,7 +314,7 @@ def camera_block(rng):
 
 
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4] + CAMERA_OPS + CONTROL_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0x10d, 0xd6, 0xd2, 0xf5, 0xd4, 0xfc] + CAMERA_OPS + CONTROL_OPS
 
 
 def main():
@@ -271,13 +327,16 @@ def main():
                         entries=[[rng.randrange(0x400) for _ in range(32)] for _ in range(ACTOR_COUNT)],
                         party=[rng.choice([0, 1, 2, 3, 0xff]) for _ in range(3)], pad=rng.choice([0, 1 << rng.randrange(16), rng.randrange(0x10000)]), accumulated=rng.choice([0, rng.randrange(0x10000)]), ended=rng.randrange(2),
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=[random_entity(rng) for _ in range(ACTOR_COUNT)],
-                        windows=[dict(owner=rng.choice([0, 0, 1, 2, -1]), w6=rng.choice([0, 0, 1]), wc=rng.randrange(1, 0x8000)) for _ in range(4)],
-                        camera=camera_block(rng), screen=screen_block(rng), hold=rng.choice([0, -1, 5]), switches=[rng.choice([0, 1]), rng.choice([0, 1])],
-                        ambient=[rng.randrange(256) for _ in range(3)],
-                        busy=[rng.choice([0, 0, 0, 1]), rng.choice([0, 0, 0, -1]), rng.choice([0, 0, 0, 1])], movie=rng.choice([0, 0, 0, 1]), field=rng.randrange(0x10000), style=[rng.randrange(8), rng.randrange(60)],
-                        controlled=rng.randrange(ACTOR_COUNT), directions=[rng.randrange(-0x8000, 0x8000) for _ in range(ACTOR_COUNT)], track_height=rng.randrange(256),
-                        lifecycle=b''.join(struct.pack('<i', rng.choice([0, -1, -1, 1])) for _ in range(6)).hex(), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(ACTOR_COUNT)])
-            if op == 0x12: case['movie'] = 0   # with a movie request 98 waits and 12 reads its own opcode bytes as operands (the runtime refuses)
+                        windows=[random_window(rng) for _ in range(4)], mask=rng.randrange(0x10000),
+                        gates=[rng.choice([0] * 6 + [1]), rng.choice([0] * 6 + [1]), rng.choice([0] * 5 + [1]), rng.choice([0xff] * 6 + [0]), rng.choice([0, 1])],
+                        disc=rng.choice([0] * 5 + [1]), portrait_load=rng.choice([0] * 4 + [0xffffffff]),
+                        screen_point=[rng.randrange(-40, 360), rng.randrange(-40, 260)], block=random_block(rng).hex(),
+                        characters=[rng.choice([0, 1, 2, 5, 0xff, rng.randrange(256)]) for _ in range(3)], transition=[rng.randrange(4), rng.randrange(1, 16)],
+                        hold=rng.choice([0, -1, 5]), switches=[rng.choice([0, 1]), rng.choice([0, 1])], ambient=[rng.randrange(256) for _ in range(3)],
+                        busy=[rng.choice([0, 0, 0, -1]), rng.choice([0, 0, 0, 1])], field=rng.randrange(0x10000), style=[rng.randrange(8), rng.randrange(60)],
+                        controlled=rng.randrange(ACTOR_COUNT), track_height=rng.randrange(256), lifecycle=b''.join(struct.pack('<i', rng.choice([0, -1, -1, 1])) for _ in range(6)).hex(),
+                        camera=camera_block(rng), screen=screen_block(rng), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(ACTOR_COUNT)])
+            if op == 0x12: case['gates'][4] = 0   # with a movie request (800adb70) 98 waits and 12 reads its own opcode bytes as operands (the runtime refuses)
             if op in (0x62, 0x66):  # 8009cd7c: an operand that resolves to no actor reads memory past the actor table
                 case['party'][0] = rng.randrange(ACTOR_COUNT)
             case['after'] = box.run(case)

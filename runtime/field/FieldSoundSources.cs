@@ -96,7 +96,7 @@ public sealed class FieldSoundSources
                 for (int voice = 0; voice < Voices; voice++)
                 {
                     if (Actor[voice] != (ushort)actor[bin]) continue;
-                    int level = Volume(distance[bin], volume[bin]), pan = Pan(host.ActorScreenX(actor[bin]));
+                    int level = Volume(distance[bin], volume[bin]), pan = Pan(host.ActorScreenPoint(actor[bin], 0).X);
                     sound.SetChannelVolume(voice * 2, level); sound.PanChannel(voice * 2, pan);
                 }
             }
@@ -106,7 +106,7 @@ public sealed class FieldSoundSources
                 {
                     if (Sound[voice] != 0xffff) continue;
                     Sound[voice] = (ushort)source[bin]; Actor[voice] = (ushort)actor[bin];
-                    int level = Volume(distance[bin], volume[bin]), pan = Pan(host.ActorScreenX(actor[bin]));
+                    int level = Volume(distance[bin], volume[bin]), pan = Pan(host.ActorScreenPoint(actor[bin], 0).X);
                     sound.StopChannel(voice * 2); sound.PlayOnChannel(source[bin], voice * 2, (short)level, pan);
                     break;
                 }

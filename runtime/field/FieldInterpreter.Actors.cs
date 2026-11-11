@@ -215,7 +215,7 @@ public sealed partial class FieldInterpreter
             if (!Host.IdleMarksSuppressed) entity.Flags0 |= 0x1000000;
             return;
         }
-        if (Host.DialogueOpen || Host.PlayerControlHeld)
+        if (Host.DialogueWindows.AnyShown() || Host.PlayerControlHeld)
         {
             Host.Actor(Actor).Direction = 0x8000;
             Host.ActorChanged(Actor, ActorChange.Direction);
