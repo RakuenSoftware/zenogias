@@ -54,7 +54,8 @@ public sealed partial class XenogearsCombatRules
         int target=attacker.CurrentTarget;if(target is <3 or >10)return CommandResult.Success;
         Publish(battle,attacker,target);
         var enemy=battle[target];
-        if(reactions==null || reactions[target] is not { } reaction || !enemy.Filled)return CommandResult.Success;
+        if(reactions==null || !enemy.Filled || !enemy.ReactionProgram)return CommandResult.Success;
+        if(reactions[target] is not { } reaction)return new(false,$"Enemy slot {target} has a reaction program (800c3d18) but no decision is bound to it.");
         if((enemy.Character.Status7c&0x8000)!=0 && (enemy.Character.Status34&0x800)==0)return CommandResult.Success;
         var ai=battle.Decisions;ai.ReadySlot=-1;ai.ReadyProgram=BattleProgram.None;ai.ReactionSlot=target;
         return reaction(world);

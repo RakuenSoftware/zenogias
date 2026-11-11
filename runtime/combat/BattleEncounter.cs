@@ -187,18 +187,22 @@ public sealed partial class BattleEncounter
                 }
                 bindings.Seal();bindings.ReleaseAuthoring();
             }
-            for(int slot=3;slot<BattleState.SlotCount;slot++)_reactions[slot]=_decisions[1,slot];
-            int partyCount=0,enemyCount=0,endCount=0;
+            for(int slot=3;slot<BattleState.SlotCount;slot++)
+            {
+                _reactions[slot]=_decisions[1,slot];
+                if (enemyScript==null && State[slot].Filled) { State[slot].ReactionProgram=_decisions[1,slot]!=null;State[slot].EndTurnProgram=_decisions[2,slot]!=null; }
+            }
+            int partyCount=0,enemyCount=0;
             while(partyCount<3 && State[partyCount].Filled)partyCount++;
-            for (int slot=3;slot<11;slot++) if (State[slot].Filled) { enemyCount++;if (_decisions[2,slot]!=null) endCount++; }
-            var party=new BattleParticipant[partyCount];var enemies=new BattleParticipant[enemyCount];var endTurns=new int[endCount];
-            int next=0,last=0;for (int slot=3;slot<11;slot++) if (State[slot].Filled) { enemies[next++]=State[slot];if (_decisions[2,slot]!=null) endTurns[last++]=slot; }
+            for (int slot=3;slot<11;slot++) if (State[slot].Filled) enemyCount++;
+            var party=new BattleParticipant[partyCount];var enemies=new BattleParticipant[enemyCount];
+            int next=0;for (int slot=3;slot<11;slot++) if (State[slot].Filled) enemies[next++]=State[slot];
             for (int slot=0;slot<partyCount;slot++) party[slot]=State[slot];
             var recipients=new BattleParticipant[partyCount+enemyCount];
             for(int index=0;index<partyCount;index++)recipients[index]=party[index];
             for(int index=0;index<enemyCount;index++)recipients[partyCount+index]=enemies[index];
             var partySlots=new int[partyCount];var enemySlots=new int[enemyCount];for (int index=0;index<partyCount;index++) partySlots[index]=party[index].Slot;for (int index=0;index<enemyCount;index++) enemySlots[index]=enemies[index].Slot;
-            State.Cycle=new() { Party=partySlots,Enemies=enemySlots,EndTurn=endTurns };
+            State.Cycle=new() { Party=partySlots,Enemies=enemySlots };
             var partyProfiles=source.GetProperty("party_attacks");
             for (int slot=0;slot<11;slot++)
             {
@@ -299,10 +303,12 @@ public sealed partial class BattleEncounter
         for (int slot=3;slot<BattleState.SlotCount;slot++)
         {
             var enemy=State[slot];if (!enemy.Filled) continue;
+            // 801e4994 / 801e49c0: the flags say whether the type has the program; the program run is the one of the
+            // slot's type when it runs (a CopyEnemy changes the type and the flags, 80078e24).
+            enemy.ReactionProgram=script.Start(enemy.EnemyType,EnemyAiScript.Reaction)>=0;enemy.EndTurnProgram=script.Start(enemy.EnemyType,EnemyAiScript.EndTurn)>=0;
             for (int index=0;index<phases.Length;index++)
             {
-                var phase=phases[index];if (script.Start(enemy.EnemyType,EnemyAiScript.ProgramOf(phase))<0) continue;
-                int selected=slot;var commands=Commands;
+                var phase=phases[index];int selected=slot;var commands=Commands;
                 _decisions[index,slot]=world=>EnemyAiInterpreter.Decide(world,commands,script,selected,phase);
             }
         }

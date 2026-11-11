@@ -707,8 +707,10 @@ public sealed partial class BattleEffectVm
     public void StartAnimation(BattleEffectTask task, int animation)
     {
         if (task.Animations == null) throw new BattleEffectException($"Sprite task {task.Name} starts animation {animation} but has no animation set (+48/+4c).");
-        var attached = task.FrameSet;
+        var attached = task.Attached;
         task.Set32(0xb0, attached != null && !ReferenceEquals(attached, task.Primary) ? task.U32(0xb0) | 0x400u : task.U32(0xb0) & ~0x400u);
+        if (task.SetRecordOf != null && !ReferenceEquals(animation < 0 ? task.Alternate : task.Primary, attached))
+            throw new BattleEffectException($"Sprite task {task.Name} attaches another set (animation {animation}) while its +24 is the set record of {task.SetRecordOf.Name} (fb, 800b9814): 800222bc would rebuild that shared record; not modelled.");
         var (bank, header) = task.Animations(animation);
         task.Animation = animation; task.OnAlternate = animation < 0;
         NoteAttach(task.FrameSet);   // 80024638 / 80024690: 800222bc attaches the set (80022224)
