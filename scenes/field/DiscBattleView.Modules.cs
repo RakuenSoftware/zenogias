@@ -210,15 +210,14 @@ public partial class DiscBattleView
     /// <summary>Semi-transparent (code bit 1) with the page's rate (bits 5..6): 0 half, 1 add, 2 subtract, 3 add a quarter.</summary>
     private static CanvasItemMaterial.BlendModeEnum PartBlend(byte[] p, int at) => (p[at + 0x13] & 2) == 0 ? CanvasItemMaterial.BlendModeEnum.Mix : ((p[at + 0xa] >> 5) & 3) switch { 1 or 3 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub, _ => CanvasItemMaterial.BlendModeEnum.Mix };
 
-    /// <summary>The sprite's primitive colour and blend (8001f6b0: texel × colour / 128 unless raw; semi-transparency rate).</summary>
+    /// <summary>The sprite's primitive look (<see cref="SpritePrimitiveLook"/>, 8001f6b0) as a screen quad's colour and blend.</summary>
     private static (Color Tint, CanvasItemMaterial.BlendModeEnum Blend) SpriteLookOf(BattleEffectTask sprite)
     {
-        bool raw = (sprite.U8(0x2b) & 1) != 0;
-        float r = raw ? 1 : Math.Min(2f, sprite.U8(0x28) / 128f), g = raw ? 1 : Math.Min(2f, sprite.U8(0x29) / 128f), b = raw ? 1 : Math.Min(2f, sprite.U8(0x2a) / 128f);
-        if ((sprite.U8(0x2b) & 2) == 0) return (new Color(r, g, b, 1), CanvasItemMaterial.BlendModeEnum.Mix);
-        int bits = (int)((sprite.U32(0x3c) >> 5) & 7), rate = bits == 0 ? 0 : bits - 1;
-        return rate switch
+        var look = SpritePrimitiveLook.Of(sprite);
+        float r = look.Raw ? 1 : Math.Min(2f, look.Red / 128f), g = look.Raw ? 1 : Math.Min(2f, look.Green / 128f), b = look.Raw ? 1 : Math.Min(2f, look.Blue / 128f);
+        return look.Rate switch
         {
+            -1 => (new Color(r, g, b, 1), CanvasItemMaterial.BlendModeEnum.Mix),
             1 => (new Color(r, g, b, 1), CanvasItemMaterial.BlendModeEnum.Add),
             2 => (new Color(r, g, b, 1), CanvasItemMaterial.BlendModeEnum.Sub),
             3 => (new Color(r * .25f, g * .25f, b * .25f, 1), CanvasItemMaterial.BlendModeEnum.Add),
