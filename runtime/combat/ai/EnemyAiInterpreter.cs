@@ -76,8 +76,7 @@ public sealed partial class EnemyAiInterpreter
         if (start < 0) return new(false, $"Enemy type {type} has no {phase} program.");
         var begun = commands.ExecuteChild(world, new CombatCommand(CombatOperation.BeginDecision));
         if (!begun.Succeeded) return begun;
-        var run = new EnemyAiInterpreter(world, commands, script, slot, phase);
-        run.Run(start);
+        var run = Execute(world, commands, script, slot, phase, start);
         var ai = battle.Decisions;
         if (phase == BattleProgram.Reaction) ai.ReactionEndsTurn = run.EndsTurn;
         var planned = run.PublishPlan();
@@ -85,6 +84,15 @@ public sealed partial class EnemyAiInterpreter
         switch (phase) { case BattleProgram.Turn: ai.TurnSlot = -1; break; case BattleProgram.Reaction: ai.ReactionSlot = -1; break; default: ai.EndTurnSlot = -1; break; }
         ai.ReadySlot = slot; ai.ReadyProgram = phase;
         return CommandResult.Success;
+    }
+
+    /// <summary>Runs one routine from <paramref name="start"/> and returns the finished run (contexts in
+    /// <see cref="EnemyDecisions.Contexts"/>, the cursor, the opcode-62 result); no plan is published.</summary>
+    public static EnemyAiInterpreter Execute(XenoWorld world, CommandExecutor<XenoWorld, CombatCommand> commands, EnemyAiScript script, int slot, BattleProgram phase, int start)
+    {
+        var run = new EnemyAiInterpreter(world, commands, script, slot, phase);
+        run.Run(start);
+        return run;
     }
 
     /// <summary>The routine loop (800799c8..80079a98): contexts zeroed, cursor 0, run to FD/FF.</summary>
@@ -241,8 +249,8 @@ public sealed partial class EnemyAiInterpreter
         return allowProtected || (record.Status84 & 0x20) == 0;
     }
 
-    /// <summary>The entity record of a slot (11 = the sentinel, an empty slot: both read as zero).</summary>
-    public CharacterState? Entity(int slot) => slot < BattleState.SlotCount && Battle[slot].Filled ? Battle[slot].Character : null;
+    /// <summary>The entity record of a slot: the combatant's, the sentinel for 11, null for an empty slot (reads zero).</summary>
+    public CharacterState? Entity(int slot) => slot >= BattleState.SlotCount ? Battle.Decisions.Sentinel : Battle[slot].Filled ? Battle[slot].Character : null;
 
     public CommandResult Execute(in CombatCommand command)
     {
