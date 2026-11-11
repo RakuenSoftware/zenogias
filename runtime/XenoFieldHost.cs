@@ -69,6 +69,8 @@ public sealed class XenoFieldHost : IFieldHost
 
     public FieldScreen Screen => Field.Screen;
     public FieldControl Control => Field.Control;
+    /// <summary>ratan2 over the installed boot executable's table (set by the disc field view).</summary>
+    public Xeno.Battling.BattlingArctangent Arctangent { get; set; } = null!;
     public FieldLighting Lighting => Field.Lighting;
     /// <summary>fe 3f: the back colour lights every model (the scene's ambient light, in the document's linear space);
     /// e5: the depth cue colour as ambient and the fog colour between near and far (field units / 64), as the

@@ -14,6 +14,7 @@ namespace Xeno;
 public partial class DiscFieldView : Node3D
 {
     private static XenoDiscSet? _discs;
+    private static Xeno.Battling.BattlingArctangent? Arctangent;
     public FieldScene Field = null!;
     public FieldInterpreter Interpreter = null!;
     public XenoFieldHost Host = null!;
@@ -43,6 +44,7 @@ public partial class DiscFieldView : Node3D
             State = new XenoFieldState(program.RootElement);
             var world = loop.Campaign ??= new XenoWorld();
             Host = new XenoFieldHost(Field, world, State) { Drawings = new FieldSpriteDrawings(archive, data.Vram, GetNode<XenogearsAssets>("/root/XenogearsAssets")) };
+            Host.Arctangent = Arctangent ??= Xeno.Battling.BattlingArctangent.FromExecutable(Discs(TitleLoop.DiscRoot).Executable(1));
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();

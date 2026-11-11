@@ -26,6 +26,9 @@ internal static class RetailCases
         public override void CloseDialogueWindow(int actor) { int index = Find(actor); Windows[index].WC = 0; }
     }
 
+    /// <summary>ratan2 over the disc's boot executable (set by the caller).</summary>
+    public static Xeno.Battling.BattlingArctangent? Arctangent;
+
     public static int Run(string path)
     {
         using var document = JsonDocument.Parse(File.ReadAllBytes(path));
@@ -69,6 +72,7 @@ internal static class RetailCases
         for (int offset = 0; offset < 0x800; offset += 2) bank.Write(offset, BinaryPrimitives.ReadUInt16LittleEndian(vars.AsSpan(offset)));
         var party = item.GetProperty("party").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var host = new Host(party) { Buttons = item.GetProperty("pad").GetInt32(), AccumulatedButtons = item.GetProperty("accumulated").GetInt32() };
+        host.Ratan2 = Arctangent;
         bool camera = item.TryGetProperty("camera", out var cameraHex);
         if (item.TryGetProperty("lifecycle", out var lifecycleHex))
         {

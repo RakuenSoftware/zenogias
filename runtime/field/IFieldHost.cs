@@ -71,6 +71,8 @@ public interface IFieldHost
     /// <summary>Light and depth-cue words (<see cref="FieldLighting"/>); <see cref="LightingChanged"/> hands them to the engine.</summary>
     FieldLighting Lighting { get; }
     void LightingChanged(bool fog);
+    /// <summary>Kernel ratan2 8004b32c over the boot executable's octant table (f3).</summary>
+    Xeno.Battling.BattlingArctangent Arctangent { get; }
     /// <summary>Field lifecycle and control words (<see cref="FieldControl"/>).</summary>
     FieldControl Control { get; }
     /// <summary>800b21d0: the menu button does not open the main menu (fe 4f clears, fe 50 / fe 54 set, fe 53 clears).</summary>
@@ -120,6 +122,8 @@ public class UnboundFieldHost : IFieldHost
     public virtual CameraFollow CameraFollow => new(Camera.Heading, Camera.Pitch, Camera.Distance, Zoom);
     public FieldScreen Screen { get; } = new();
     public FieldControl Control { get; } = new();
+    public Xeno.Battling.BattlingArctangent? Ratan2;
+    public Xeno.Battling.BattlingArctangent Arctangent => Ratan2 ?? throw new System.InvalidOperationException("The test host has no ratan2 table.");
     public FieldLighting Lighting { get; } = new();
     public virtual void LightingChanged(bool fog) { }
     public bool MenuDisabled { get; set; }
