@@ -130,6 +130,10 @@ internal static class RetailCases
         }
         if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, host.Lighting, Convert.FromHexString(screenHex.GetString()!));
         if (camera) CameraRegisters.Load(host, Convert.FromHexString(cameraHex.GetString()!), item.GetProperty("release").GetInt32());
+        if (item.TryGetProperty("stuck", out var stuck))
+            for (int actor = 0; actor < ActorCount; actor++) { var w = host.Actor(actor); w.Previous = new Fixed3(stuck[actor][0].GetInt32(), stuck[actor][1].GetInt32(), stuck[actor][2].GetInt32()); w.StuckFrames = (short)stuck[actor][3].GetInt32(); }
+        if (item.TryGetProperty("rotation", out var rotation))
+            for (int actor = 0; actor < ActorCount; actor++) host.Actor(actor).RotationY = (ushort)rotation[actor].GetInt32();
         if (item.TryGetProperty("positions", out var positions))
             for (int actor = 0; actor < ActorCount; actor++)
                 host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
@@ -175,6 +179,9 @@ internal static class RetailCases
             var ambientAfter = after.GetProperty("ambient");
             if (ambientAfter[0].GetInt32() != host.Lighting.AmbientRed || ambientAfter[1].GetInt32() != host.Lighting.AmbientGreen || ambientAfter[2].GetInt32() != host.Lighting.AmbientBlue) return "back colour 800b225c";
             if (after.GetProperty("track_height").GetInt32() != host.Camera.TrackHeight) return "follow height 800b21cd";
+            if (item.TryGetProperty("stuck", out _))
+                for (int actor = 0; actor < ActorCount; actor++)
+                    if (after.GetProperty("stuck")[actor][3].GetInt32() != host.Actor(actor).StuckFrames) return $"actor {actor} +0x6e retail {after.GetProperty("stuck")[actor][3].GetInt32()}, runtime {host.Actor(actor).StuckFrames}";
             if (item.TryGetProperty("fade", out var fadeBefore))
             {
                 var fadeAfter = after.GetProperty("fade");
