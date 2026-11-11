@@ -219,8 +219,10 @@ class Sandbox:
             for actor in range(ACTOR_COUNT): self.w(ENTITIES + actor * 0x200 + 0xfc, bytes(case['actor_colours'][actor]))
         if 'margins' in case: self.w(0x800c3a5c, struct.pack('<2i', *case['margins']))
         if 'words' in case:
-            self.w(0x800b233c, struct.pack('<h', case['words']['w233c'])); self.w(CAMPAIGN + 0x1834, struct.pack('<H', case['words']['travel']))
+            self.w(0x800b233c, struct.pack('<h', case['words']['w233c'])); self.w(CAMPAIGN + 0x1834, struct.pack('<H', case['words']['travel'])); self.w(CAMPAIGN + 0x182c, struct.pack('<4H', *case['words']['yggdrasil']))
             wd = case['words']; self.w(CAMPAIGN + 0x2318, struct.pack('<H', wd['lock'])); self.w(0x800b21ae, struct.pack('<3h', *wd['steps'])); self.w(0x800b21d2, bytes([wd['flags']]))
+        if 'commands' in case:
+            for id, word in enumerate(case['commands']): self.w(CAMPAIGN + 0x16da + id * 0x20, struct.pack('<H', word))
         if 'draw' in case: self.w(0x800b21d4, struct.pack('<h', case['draw'][0])); self.w(0x800b2184, struct.pack('<3h', *case['draw'][1:]))
         if 'resume' in case: self.w(CAMPAIGN + 0x231a, struct.pack('<5H', *case['resume'])); self.w(0x800b02c8, bytes([case['frozen']]))
         if 'start_frames' in case:   # fe 02: 800adc18, and 80095a7c returns the case's screen point (its GTE projection is the projection oracle's)
@@ -291,7 +293,8 @@ class Sandbox:
         if 'distance' in case: result |= dict(distance=self.r(0x800b22e2, 0x58).hex())
         if 'actor_colours' in case: result |= dict(actor_colours=[list(self.r(ENTITIES + a * 0x200 + 0xfc, 6)) for a in range(ACTOR_COUNT)])
         if 'margins' in case: result |= dict(margins=list(struct.unpack('<2i', self.r(0x800c3a5c, 8))))
-        if 'words' in case: result |= dict(words=dict(lock=struct.unpack('<H', self.r(CAMPAIGN + 0x2318, 2))[0], steps=list(struct.unpack('<3h', self.r(0x800b21ae, 6))), flags=self.r(0x800b21d2, 1)[0], w233c=struct.unpack('<h', self.r(0x800b233c, 2))[0], travel=struct.unpack('<H', self.r(CAMPAIGN + 0x1834, 2))[0]))
+        if 'words' in case: result |= dict(words=dict(lock=struct.unpack('<H', self.r(CAMPAIGN + 0x2318, 2))[0], steps=list(struct.unpack('<3h', self.r(0x800b21ae, 6))), flags=self.r(0x800b21d2, 1)[0], w233c=struct.unpack('<h', self.r(0x800b233c, 2))[0], travel=struct.unpack('<H', self.r(CAMPAIGN + 0x1834, 2))[0], yggdrasil=list(struct.unpack('<4H', self.r(CAMPAIGN + 0x182c, 8)))))
+        if 'commands' in case: result |= dict(commands=[struct.unpack('<H', self.r(CAMPAIGN + 0x16da + id * 0x20, 2))[0] for id in range(11)])
         if 'draw' in case: result |= dict(draw=list(struct.unpack('<h', self.r(0x800b21d4, 2))) + list(struct.unpack('<3h', self.r(0x800b2184, 6))))
         if 'resume' in case: result |= dict(resume=list(struct.unpack('<5H', self.r(CAMPAIGN + 0x231a, 10))), frozen=self.r(0x800b02c8, 1)[0])
         if 'campaign' in case:
@@ -480,6 +483,10 @@ def instruction(rng, op):
     if op == 0x1bc:
         flags = rng.choice([0x80, 0, rng.randrange(256)])
         return bytes([0xfe, 0xbc]) + (struct.pack('<h', rng.choice([0, 0x4000, 1, -1, 0x7fff])) if flags & 0x80 else struct.pack('<H', variable(rng))) + bytes([flags])
+    if op == 0x1ba:
+        flags = rng.choice([0xf0, 0, rng.randrange(256)])
+        return bytes([0xfe, 0xba]) + b''.join(struct.pack('<h', rng.randrange(-0x8000, 0x8000)) if flags & mask else struct.pack('<H', variable(rng)) for mask in (0x80, 0x40, 0x20, 0x10)) + bytes([flags])
+    if op == 0x1de: return bytes([0xfe, 0xde]) + literal_or_variable(rng, list(range(11))) + literal_or_variable(rng, [0, 1, 0x8000 - 1, 0x10, rng.randrange(0x8000)])
     if op == 0x1d2: return bytes([0xfe, 0xd2]) + struct.pack('<H', rng.randrange(0x10000))
     if op == 0xa5: return bytes([op]) + struct.pack('<H', variable(rng))
     if op == 0x18d: return bytes([0xfe, 0x8d]) + literal_or_variable(rng, [0, 1, 4, 12, 0x7fff])
@@ -639,7 +646,7 @@ MENU_OPS = [0x155, 0x1da, 0x157, 0x158, 0x159, 0x15a, 0x156, 0x1cf, 0x187, 0x199
 # The title field's words: fe e0, fe 86, fe cd, fe 83.
 TITLE_OPS = [0x1e0, 0x186, 0x1cd, 0x183]
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb, 0xde, 0xdf, 0x6d, 0x6e, 0x10a, 0x10b, 0x102, 0x56, 0x130, 0x131, 0x132, 0x133, 0x134, 0x135, 0x136, 0x137, 0x18e, 0x16a, 0x16f, 0xa6, 0x11d, 0x170, 0x19f, 0xd5, 0x148, 0x8a, 0x122, 0xca, 0xa5, 0x18d, 0x1bc, 0x1d2, 0x188, 0x189, 0x174, 0x146, 0x19a, 0x15f] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS + TITLE_OPS + TRIGGER_OPS + CAMPAIGN_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb, 0xde, 0xdf, 0x6d, 0x6e, 0x10a, 0x10b, 0x102, 0x56, 0x130, 0x131, 0x132, 0x133, 0x134, 0x135, 0x136, 0x137, 0x18e, 0x16a, 0x16f, 0xa6, 0x11d, 0x170, 0x19f, 0xd5, 0x148, 0x8a, 0x122, 0xca, 0xa5, 0x18d, 0x1bc, 0x1ba, 0x1de, 0x1d2, 0x188, 0x189, 0x174, 0x146, 0x19a, 0x15f] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS + TITLE_OPS + TRIGGER_OPS + CAMPAIGN_OPS
 
 
 def main():
@@ -699,7 +706,12 @@ def main():
             if op in (0x188, 0x189): case['distance'] = bytes(rng.randrange(256) for _ in range(0x58)).hex()
             if op in (0x19a, 0x15f): case['actor_colours'] = [list(bytes(rng.randrange(256) for _ in range(6))) for _ in range(ACTOR_COUNT)]   # script entity +fc..+101
             if op == 0x18e: case['margins'] = [rng.randrange(-100, 100), rng.randrange(-100, 100)]
-            if op in (0x11d, 0x170, 0x19f, 0x18d, 0x1bc): case['words'] = dict(lock=rng.randrange(0x800), steps=[rng.randrange(-0x8000, 0x8000) for _ in range(3)], flags=rng.randrange(256), w233c=rng.randrange(-0x8000, 0x8000), travel=rng.randrange(0x10000))
+            if op in (0x11d, 0x170, 0x19f, 0x18d, 0x1bc, 0x1ba): case['words'] = dict(lock=rng.randrange(0x800), steps=[rng.randrange(-0x8000, 0x8000) for _ in range(3)], flags=rng.randrange(256), w233c=rng.randrange(-0x8000, 0x8000), travel=rng.randrange(0x10000), yggdrasil=[rng.randrange(0x10000) for _ in range(4)])
+            if op == 0x1de:   # the eleven Gear command words; a variable character names one of them (retail has no bound)
+                case['commands'] = [rng.randrange(0x10000) for _ in range(11)]
+                if not int(case['code'][6:8], 16) & 0x80:
+                    offset = struct.unpack('<H', bytes.fromhex(case['code'][4:8]))[0]; vars_ = bytearray.fromhex(case['vars'])
+                    vars_[offset:offset + 2] = struct.pack('<H', rng.randrange(11)); case['vars'] = vars_.hex()
             if op in (0x16a, 0x16f): case['draw'] = [rng.randrange(-0x8000, 0x8000) for _ in range(4)]
             if op == 0x56:   # a frozen record: 800a31e8 returns at once (its variable writes are not modelled, SaveRecordResume)
                 case['resume'] = [rng.randrange(0x10000) for _ in range(5)]; case['frozen'] = 1

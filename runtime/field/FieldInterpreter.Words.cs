@@ -67,6 +67,25 @@ public sealed partial class FieldInterpreter
         Register(0x18d, static vm => { vm.Host.Control.Word233C = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });
         // fe bc flags (80087d80): campaign +0x1834 = s16 at +1 (flags +3 bit 0x80) or the variable; 5 bytes.
         Register(0x1bc, static vm => { vm.Host.TravelFlags = vm.Operand(2, vm.U8(4), 0x80) & 0xffff; vm.Advance(5); });
+        // fe ba x y z heading flags (80087c34): campaign +0x182c, +0x182e, +0x1830, +0x1832 = the s16 at +1, +3, +5, +7
+        // (8009cf78 / 8009cfbc / 8009d000 / 8009d044: flags +9 bits 0x80 / 0x40 / 0x20 / 0x10) or the variable, each
+        // stored before the next is read; 11 bytes.
+        Register(0x1ba, static vm =>
+        {
+            int flags = vm.U8(10);
+            for (int index = 0; index < 4; index++) vm.Host.SetSavedYggdrasil(index, vm.Operand(2 + 2 * index, flags, 0x80 >> index));
+            vm.Advance(11);
+        });
+        // fe de character bits (80087148): campaign +0x16da + 0x20 * character |= bits (both 800acdec, +1 and +3), the
+        // character's Gear command flags. Retail has no bound: a character past the eleven records ORs into the cells
+        // after them (+0x1820..), which this runtime refuses; 6 bytes.
+        Register(0x1de, static vm =>
+        {
+            int character = vm.ImmediateOrVariable(2), bits = vm.ImmediateOrVariable(4);
+            if ((uint)character > 10) throw vm.Error($"fe de: character {character} lies past the eleven ability records (campaign +0x16da + 0x20 * {character})");
+            vm.Host.SetGearCommandFlags(character, vm.Host.GearCommandFlags(character) | bits);
+            vm.Advance(6);
+        });
         // fe d2 (8008752c): nothing but the PC; 4 bytes.
         Register(0x1d2, static vm => vm.Advance(4));
         // d5 mask (80092628): 800b217a = the u16 at +1 (800acdb8, raw); 3 bytes.

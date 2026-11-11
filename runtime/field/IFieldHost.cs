@@ -370,6 +370,14 @@ public interface IFieldHost
     int ButtonMask { get; set; }
     /// <summary>Campaign +0x1834 (u16): the world map's travel flags (fe bc writes them; XenoWorld.WorldMap.Flags).</summary>
     int TravelFlags { get; set; }
+    /// <summary>Campaign +0x182c + 2 * index (u16, index 0..3): the saved Yggdrasil x, y, z and heading the world map
+    /// arrives at (fe ba writes them; XenoWorld.WorldMap.YggdrasilX..YggdrasilHeading).</summary>
+    int SavedYggdrasil(int index);
+    void SetSavedYggdrasil(int index, int value);
+    /// <summary>Campaign +0x16da + 0x20 * character (u16): the character's Gear command flags (fe de sets bits; the battle
+    /// command menu reads them; CharacterState.GearCommandFlags).</summary>
+    int GearCommandFlags(int character);
+    void SetGearCommandFlags(int character, int flags);
     /// <summary>fe a1: character record +0xa0 (s8), the character's Gear.</summary>
     void AssignGear(int character, int gear);
     /// <summary>The inventory banks (category 0..4: ids / counts at +0x2026 / +0x1f90 (150), +0x1d9c / +0x1d38 (100), +0x1ec8 /
@@ -471,7 +479,13 @@ public class UnboundFieldHost : IFieldHost
     public int PartyLockBits { get; set; }
     public int ButtonMask { get; set; } = 0xffff;
     public int TravelFlags { get; set; }
+    public readonly int[] Yggdrasil = new int[4];
+    public int SavedYggdrasil(int index) => Yggdrasil[index];
+    public virtual void SetSavedYggdrasil(int index, int value) => Yggdrasil[index] = value & 0xffff;
     public virtual void AssignGear(int character, int gear) => Gears[character] = (sbyte)gear;
+    public readonly int[] CommandFlags = new int[11];
+    public int GearCommandFlags(int character) => CommandFlags[character];
+    public virtual void SetGearCommandFlags(int character, int flags) => CommandFlags[character] = flags & 0xffff;
     public static readonly int[] BankSizes = [150, 100, 200, 100, 150];
     public readonly (int Item, int Count)[][] Items = System.Array.ConvertAll(BankSizes, size => new (int, int)[size]);
     public int ItemSlots(int category) => Items[category].Length;
