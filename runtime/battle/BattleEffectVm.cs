@@ -27,6 +27,8 @@ public interface IBattleEffectHost
     /// <summary>800aa454(slot, source mask, animation): a Gear plays an animation program on its controller (the Gear
     /// interpreter's), as an effect's a4 makes a mounted target react.</summary>
     void GearAnimation(int slot, int sourceMask, int animation);
+    /// <summary>800bc404(mask): the battle camera frames the masked slots.</summary>
+    void FrameCamera(int mask);
     /// <summary>The home of a combatant slot: x and z of its battle record (800c3eb0 + slot * 1ch + 0eh / 10h).</summary>
     (int X, int Z) Home(int slot);
     /// <summary>The character id of a combatant slot (800c3eb0 + slot * 1ch + 6).</summary>
@@ -153,6 +155,7 @@ public sealed partial class BattleEffectVm
                 }
             }
         TickWatches();
+        TickPins();
         Tasks.RemoveAll(task => task.Released);
         foreach (var task in Tasks) Compose(task);
         if (Tasks.Count > MostTasks)

@@ -40,6 +40,7 @@ public sealed class BattlePlayback : IBattleEffectHost
     public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, byte[] arenaConfiguration, Func<int> random)
     {
         _encounter = encounter; _random = random;
+        Array.Fill(EventResults, 0xff);
         Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
         // The battle's one camera (800b81fc..800b8260: eye from the arena configuration +0x482, target +0x47c; 800bb7f8),
         // whose effect controllers (drawing types 0a..0d) the interpreter runs.
@@ -107,6 +108,15 @@ public sealed class BattlePlayback : IBattleEffectHost
     public void HitCue(BattleEffectTask task)
     {
         var state = _encounter.State; var playback = state.Queue.Playback;
+        if (_eventDrawings.Contains(Root(task)))
+        {
+            // A battle event's drawing (800c360c = 1): record 0's results, which OP45 prepared (80085388 + the type byte).
+            Span<DamagePacket> packets = stackalloc DamagePacket[BattleState.SlotCount];
+            for (int slot = 0; slot < packets.Length; slot++) packets[slot] = new DamagePacket { Type = EventResults[slot] == 0xff ? -1 : EventResults[slot], Amount = EventAmounts[slot] };
+            int attacker = Array.IndexOf(Sprites, Root(task));
+            state.Displays.Dispatch(state, attacker, packets); Hits++;
+            return;
+        }
         if (!playback.AwaitingPlayback) throw new BattleEffectException($"Battle effect 8b on {task.Name} shows results outside an action.");
         var actor = state.Queue.Actor ?? throw new BattleEffectException("A hit cue has no acting combatant.");
         state.Displays.Dispatch(state, actor.Slot, playback.Current.Impact); Hits++;
@@ -128,6 +138,8 @@ public sealed class BattlePlayback : IBattleEffectHost
     /// <summary>800c4000 + slot: the result byte of action record 0 a battle event's scripted attack reads (OP45 stores the
     /// damage type there every execution, after 80085388 cleared the pending records).</summary>
     public readonly int[] EventResults = new int[BattleState.SlotCount];
+    /// <summary>800c3fe8 + 2 * slot: record 0's damage amounts (80085388 clears them).</summary>
+    public readonly int[] EventAmounts = new int[BattleState.SlotCount];
     private readonly HashSet<BattleEffectTask> _eventDrawings = new();
     private static BattleEffectTask Root(BattleEffectTask task) { while (task.Parent is { } up) task = up; return task; }
     private BattleEffectTask EventSprite(int slot, string routine) =>
@@ -159,6 +171,8 @@ public sealed class BattlePlayback : IBattleEffectHost
     {
         if (_encounter.State.Queue.Playback.AwaitingPlayback) throw new BattleEffectException("Battle event OP45 clears the pending damage records (80085388) while an action still awaits its drawing.");
         if ((uint)target >= (uint)EventResults.Length) throw new BattleEffectException($"Battle event OP45 names target {target}, outside the eleven result bytes 800c4000.");
+        // 80085388: record 0's amounts (800c3fe8) 0 and result types (800c4000) ffh, then the target's type.
+        Array.Fill(EventResults, 0xff); Array.Fill(EventAmounts, 0);
         EventResults[target] = damageType & 0xff;
     }
 
@@ -373,6 +387,26 @@ public sealed class BattlePlayback : IBattleEffectHost
     /// <summary>A Gear's drawing height (+36) from the presentation's rig, null when headless (then 0).</summary>
     public Func<int, int>? GearHeight;
 
+    /// <summary>What the battle camera reads of each slot (800bc460): the sprite table entry's 16.16 place and, for a Gear,
+    /// its drawing height +36, with the battle record's hidden (+7) and mounted (+8) bytes.</summary>
+    public void CameraSubjects(Span<BattleCameraSubject> subjects)
+    {
+        ReadBodies();
+        var state = _encounter.State;
+        for (int slot = 0; slot < BattleState.SlotCount && slot < subjects.Length; slot++)
+        {
+            var body = Bodies[slot]; var actor = state[slot];
+            subjects[slot] = body == null || !actor.Filled ? default : new(true, actor.Hidden, actor.Mounted, body.S32(0), body.S32(4), body.S32(8), actor.Mounted ? body.S16(0x36) : (short)0);
+        }
+    }
+
+    /// <summary>800bc404(mask) from an effect program (sub 41): the camera frames the masked slots as drawn now.</summary>
+    public void FrameCamera(int mask)
+    {
+        Span<BattleCameraSubject> subjects = stackalloc BattleCameraSubject[BattleState.SlotCount];
+        CameraSubjects(subjects); Camera.Frame(mask, subjects);
+    }
+
     /// <summary>The sprites' places are the combatants' positions (engine units).</summary>
     private void Publish()
     {
@@ -384,12 +418,18 @@ public sealed class BattlePlayback : IBattleEffectHost
         }
     }
 
+    /// <summary>800c3df0 and the ability resource 800b7c34 loaded (word &amp; 1ffh, directory 14) by a PrepareAbility.</summary>
+    public int PreparedVariant, LoadedAbility = -1;
+
     private void Begin(BattleState state, in BattleAction action)
     {
         var actor = state.Queue.Actor ?? throw new InvalidOperationException("A playback action has no acting combatant.");
         switch (action.Kind)
         {
+            // An action record's kind byte below f3h is the animation the actor plays (800b9564 -> 800b98f4): an enemy
+            // context's attack (1) or animation (4) alike.
             case BattleActionKind.Attack:
+            case BattleActionKind.Animation:
             {
                 var task = Sprites[actor.Slot] ?? throw new BattleEffectException($"Slot {actor.Slot} has no battle sprite task (a mounted body runs the Gear program interpreter).");
                 // 800b9a7c: a party attack below 16 starts negated, drawn from the attack bundle (+4c); an enemy attack is
@@ -406,6 +446,19 @@ public sealed class BattlePlayback : IBattleEffectHost
                 break;
             }
             case BattleActionKind.Delay: _delay = action.Delay; break;
+            case BattleActionKind.PrepareAbility:
+            {
+                // 800b9420: the actor (800b8048); 800c3df0 = (word >> 9) &amp; 3f; +af = 11h; 800bf600 plays animation 11h of
+                // the sprite's own set with the cycle callback 800bf5e8 and loads the ability resource word &amp; 1ffh
+                // (800b7c34), stepping battle frames until the program cycles.
+                var task = Sprites[actor.Slot] ?? throw new BattleEffectException($"Battle playback PrepareAbility of slot {actor.Slot}: a mounted body loads the resource for its Gear (800b9eac), which the Gear interpreter owns.");
+                Vm.Actor = task;
+                PreparedVariant = (action.Argument >> 9) & 0x3f; LoadedAbility = action.Argument & 0x1ff;
+                task.Set8(0xaf, 0x11);
+                task.Cycle = ended => { if (ReferenceEquals(ended, _drawing)) _cycled = true; };
+                Vm.StartAnimation(task, 0x11); _drawing = task; Drawings++;
+                break;
+            }
             // The calculation already moved the formation membership; the action draws nothing.
             case BattleActionKind.Relocate: break;
             // The attack name, its removal and the queued camera selection belong to the battle interface and camera,

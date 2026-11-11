@@ -79,19 +79,11 @@ public partial class DiscBattleView
         Field.SnapCamera(CameraPart.Target, World(Camera.Target) + shake); Field.SnapCamera(CameraPart.Eye, World(Camera.Eye) + shake);
     }
 
-    /// <summary>The sprite table 800ccb3c and battle records as the camera reads them: a drawn slot's position in 16.16 world
-    /// units (y down) and, for a Gear, its drawing height (+0x36).</summary>
+    /// <summary>The sprite table 800ccb3c and battle records as the camera reads them (the playback holds the table; a
+    /// Gear's drawing height +36 comes from its rig).</summary>
     private void ReadCameraSubjects()
     {
-        var state = Encounter.State;
-        for (int slot = 0; slot < BattleState.SlotCount; slot++)
-        {
-            var actor = state[slot];
-            if (!actor.Filled || !Field.Actors.TryGetValue(actor.ActorId, out var body)) { _cameraSubjects[slot] = default; continue; }
-            var p = body.Position;
-            static int Fixed(float value) => (int)Math.Round(value * 64 * 65536);
-            short height = actor.Mounted ? (short)Math.Round(Field.GetRigDrawingHeight(actor.ActorId) * 64) : (short)0;
-            _cameraSubjects[slot] = new(true, actor.Hidden, actor.Mounted, Fixed(p.X), Fixed(-p.Y), Fixed(p.Z), height);
-        }
+        Playback.GearHeight ??= slot => (short)Math.Round(Field.GetRigDrawingHeight(Encounter.State[slot].ActorId) * 64);
+        Playback.CameraSubjects(_cameraSubjects);
     }
 }

@@ -24,6 +24,7 @@ internal static class MotionCases
         public void HitCue(BattleEffectTask task) { }
         public int Character(int slot) => 0; public void Released(BattleEffectTask task) { }
         public (int X, int Z) Home(int slot) => (0, 0);
+        public void FrameCamera(int mask) { }
         public void GearAnimation(int slot, int sourceMask, int animation) => throw new InvalidOperationException("no Gear in a retail case");
     }
 
