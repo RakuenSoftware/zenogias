@@ -117,6 +117,7 @@ internal static class CameraRegisters
     {
         for (int layer = 0; layer < FieldScreen.Layers; layer++)
             foreach (var (offset, size, name) in ScreenFields) Field(screen.Effects[layer], name) = ReadScreen(block, layer * 0x58 + offset, size);
+        screen.BackgroundRed = block[0xa0]; screen.BackgroundGreen = block[0xa1]; screen.BackgroundBlue = block[0xa2];
     }
 
     public static string? DiffScreen(FieldScreen screen, byte[] before, byte[] after)
@@ -130,6 +131,12 @@ internal static class CameraRegisters
                 if (expected != actual) return $"layer {layer} {name}: retail {expected:x}, runtime {actual:x}";
                 for (int i = 0; i < size; i++) covered[layer * 0x58 + offset + i] = true;
             }
+        byte[] background = [screen.BackgroundRed, screen.BackgroundGreen, screen.BackgroundBlue];
+        for (int i = 0; i < 3; i++)
+        {
+            if (after[0xa0 + i] != background[i]) return $"clear colour {i}: retail {after[0xa0 + i]:x}, runtime {background[i]:x}";
+            covered[0xa0 + i] = true;
+        }
         for (int i = 0; i < before.Length; i++) if (!covered[i] && before[i] != after[i]) return $"retail changed unmodelled byte {0x800b20fc + i:x8}";
         return null;
     }

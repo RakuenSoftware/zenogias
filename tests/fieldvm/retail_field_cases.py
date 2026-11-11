@@ -25,7 +25,7 @@ SCRIPT_FILE, ACTORS, ENTITIES, VARS = 0x80180000, 0x80190000, 0x801a0000, 0x800c
 ACTOR_COUNT, START = 4, 0x200
 # Field camera block 800af880..800afa10 (FieldCamera), 800b21d8, the run budget 800afc7c.
 CAMERA, CAMERA_SIZE, RELEASE, BUDGET = 0x800af880, 0x1c8, 0x800b21d8, 0x800afc7c
-SCREEN, SCREEN_SIZE = 0x800b20fc, 2 * 0x58   # screen colour effect layers (FieldScreen)
+SCREEN, SCREEN_SIZE = 0x800b20fc, 0xa4   # screen colour effect layers and the clear colour 800b219c (FieldScreen)   # screen colour effect layers (FieldScreen)
 # COP2 code the camera handlers reach: SquareRoot0 / VectorNormal (80048c4c..), Square0 (8004a414), SetGeomScreen (8004a14c).
 GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a14c, 0x8004a150))
 
@@ -195,6 +195,7 @@ def camera_instruction(rng, op):
     if op == 0x16d: return bytes([0xfe, 0x6d])
     if op == 0x16e: return bytes([0xfe, 0x6e]) + (struct.pack('<h', rng.randrange(-0x1000, 0x1000)) + bytes([0x80]) if rng.random() < 0.6 else struct.pack('<H', variable(rng)) + bytes([0]))
     if op == 0xf1: return bytes([op]) + literal_or_variable(rng, [0, 1, 2, 3]) + b''.join(literal_or_variable(rng, [0, 0x40, 0xff]) for _ in range(3)) + struct.pack('<H', 0x8000 | rng.randrange(1, 60))
+    if op == 0xe7: return bytes([op]) + b''.join(literal_or_variable(rng, [0, 0x40, 0xff, 0x1ff]) for _ in range(3))
     if op == 0x9d: return bytes([op]) + literal_or_variable(rng, [0x1000, 0x800, 0x2000, 0]) + bytes([rng.choice([0, 1, 30, 255])])
     if op == 0xf2: return bytes([op]) + b''.join(literal_or_variable(rng, [0, 1, 8, 100]) for _ in range(3)) + literal_or_variable(rng, [0, 1, 30])
     if op == 0xa1: return bytes([op]) + literal_or_variable(rng, [0, 1, 0x81, 0xff])
@@ -202,7 +203,7 @@ def camera_instruction(rng, op):
 
 
 CAMERA_OPS = [0xa0, 0x63, 0xa3, 0x9b, 0x99, 0x60, 0x64, 0xac, 0x61, 0x62, 0x65, 0x66, 0xab, 0x9a, 0xef, 0xad, 0xae, 0x1a8, 0x1a9,
-              0xaf, 0xb0, 0xb1, 0xf0, 0x16d, 0x16e, 0x76, 0x77, 0xa1, 0xf1, 0x9d, 0xf2]
+              0xaf, 0xb0, 0xb1, 0xf0, 0x16d, 0x16e, 0x76, 0x77, 0xa1, 0xf1, 0x9d, 0xf2, 0xe7]
 
 
 def screen_block(rng):

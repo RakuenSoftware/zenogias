@@ -16,6 +16,8 @@ public sealed class FieldScreen
 {
     public const int Layers = 2;
     public readonly ScreenEffect[] Effects = [new(), new()];
+    /// <summary>800b219c..800b219e: the clear colour of the frame (e7; the draw 800756f0 clears to it), black on field entry (80070770).</summary>
+    public byte BackgroundRed, BackgroundGreen, BackgroundBlue;
 
     /// <summary>
     /// 80071d08(layer, frames, r, g, b, mode): the step of each channel is ((value &lt;&lt; 8) - current) / frames,

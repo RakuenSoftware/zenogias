@@ -66,6 +66,8 @@ public interface IFieldHost
     /// <summary>The screen colour effects (800b20fc, f1); <see cref="ScreenChanged"/> hands a started layer to the engine.</summary>
     FieldScreen Screen { get; }
     void ScreenChanged(int layer);
+    /// <summary>e7 changed the clear colour (<see cref="FieldScreen.BackgroundRed"/>..).</summary>
+    void BackgroundChanged();
     /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
     Fixed3 ActorPosition(int actor);
 }
@@ -104,6 +106,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual CameraFollow CameraFollow => new(Camera.Heading, Camera.Pitch, Camera.Distance, Zoom);
     public FieldScreen Screen { get; } = new();
     public virtual void ScreenChanged(int layer) { }
+    public virtual void BackgroundChanged() { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
     public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
 }

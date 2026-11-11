@@ -84,6 +84,11 @@ public sealed class XenoFieldHost : IFieldHost
         if (error != Error.Ok) throw new InvalidOperationException($"Screen effect: the engine refused layer {layer} ({error}).");
     }
 
+    public void BackgroundChanged()
+    {
+        if (Scene.SetScreenBackground(Color.Color8(Screen.BackgroundRed, Screen.BackgroundGreen, Screen.BackgroundBlue)) != Error.Ok) throw new InvalidOperationException("Screen background: the engine refused the e7 colour.");
+    }
+
     public void CameraChanged(CameraChange change)
     {
         var camera = Camera; Error error = Error.Ok;

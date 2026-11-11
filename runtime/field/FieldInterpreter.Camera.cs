@@ -59,6 +59,13 @@ public sealed partial class FieldInterpreter
             vm.Host.ScreenChanged(1);
             vm.Advance(11);
         });
+        Register(0xe7, static vm =>                                                                  // 80091a78
+        {
+            var screen = vm.Host.Screen;   // low bytes of three 800acdec operands
+            screen.BackgroundRed = (byte)vm.ImmediateOrVariable(1); screen.BackgroundGreen = (byte)vm.ImmediateOrVariable(3); screen.BackgroundBlue = (byte)vm.ImmediateOrVariable(5);
+            vm.Host.BackgroundChanged();
+            vm.Advance(7);
+        });
         Register(0x9d, static vm => vm.CameraZoom());                                            // 8009a34c
         Register(0xf2, static vm => vm.CameraShake());                                           // 8008f90c
         Register(0xa1, static vm =>                                                                  // 8009a670
