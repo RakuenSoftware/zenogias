@@ -100,6 +100,47 @@ public sealed partial class BattleEffectVm
             target.Set8(0xaf, 0x3f);
             vm.Start(target, task.Code, at + o.S16(0)); return Exit.Advance;
         }, 0xe3);
+        // f3 800c1a84: the drawing object's model: a TMD at operand address + s24 (0: none, object +2c / +34 cleared); its
+        // first object's packets are built (800b1720 with the blend rate +3c bits 5..7 and the raw bit +2b bit 0; with a
+        // motion scale +3a the model is scaled first, 800b1ea0), the object's +2c/+30 the packets and +34 the TMD object.
+        Register(static (vm, task, at, o) =>
+        {
+            int offset = o[0] | o[1] << 8 | (sbyte)o[2] << 16;
+            if (offset == 0) { task.Model = null; task.ModelAt = -1; }
+            else
+            {
+                int model = at + 1 + offset;
+                if (model < 0 || model + 0x10 > task.Code.Length) throw new BattleEffectException($"Battle effect f3 at 0x{at:x} (task {task.Name}) names a model at 0x{model:x}, outside its bank.");
+                task.Model = task.Code; task.ModelAt = model;
+            }
+            vm.Host.Drew(task); return Exit.Advance;
+        }, 0xf3);
+        // sub 2f 800b4674 -> 800bf730: the task asks for the loaded ability's cast (800c3628), which the action driver
+        // starts on its next frame (800b9fb4 -> 800b7e94).
+        RegisterSub(static (vm, task, at, o) => vm.CastRequest = task, 0x2f);
+        // sub 17 800b4988: the velocity +0c/+10/+14 is scaled by (s8 * 4) / 256 (each rounded toward zero).
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            int factor = (sbyte)o[0] << 2;
+            for (int axis = 0; axis < 3; axis++) { long v = (long)task.S32(0xc + axis * 4) * factor; if (v < 0) v += 0xff; task.Set32(0xc + axis * 4, (int)(v >> 8)); }
+        }, 0x17);
+        // 9b 800c154c: scale +2c = (the framing distance 80059454 &lt;&lt; 12) / the view range 800d30b8.
+        Register(static (vm, task, at, o) =>
+        {
+            var camera = vm.Camera ?? throw new BattleEffectException($"Battle effect 9b at 0x{at:x} (task {task.Name}) reads the battle camera, which the interpreter does not have.");
+            if (camera.ViewRange == 0) throw new BattleEffectException($"Battle effect 9b at 0x{at:x} (task {task.Name}): the view range 800d30b8 is 0 (a division by zero).");
+            task.Set16(0x2c, (camera.SharedDistance << 12) / camera.ViewRange); return Exit.Advance;
+        }, 0x9b);
+        // c0 80020158: a random step in the ground plane: distance ((rand &amp; ff) * n &gt;&gt; 8) * +2c / 4096, direction rand;
+        // x += (cos scaled by +3a, 80022cac) * distance &lt;&lt; 4, z -= (sin scaled) * distance &lt;&lt; 4.
+        Register(static (vm, task, at, o) =>
+        {
+            int distance = ((vm.Host.Random() & 0xff) * o[0]) >> 8; distance *= task.S16(0x2c); if (distance < 0) distance += 0xfff; distance >>= 12;
+            int angle = vm.Host.Random();
+            int cos = MotionScale(task, Xeno.Battling.BattlingMath.Cos((short)angle)), sin = MotionScale(task, Xeno.Battling.BattlingMath.Sin((short)angle));
+            task.Set32(0, task.S32(0) + ((cos * distance) << 4)); task.Set32(8, task.S32(8) - ((sin * distance) << 4));
+            return Exit.Advance;
+        }, 0xc0);
         // sub 23 800b4860 -> 800b6518: the task faces its destination (+a0, +a4): heading 80021fe0 and view 800223b0.
         RegisterSub(static (vm, task, at, o) =>
         {

@@ -15,6 +15,7 @@ public sealed class BattlePlayback : IBattleEffectHost
 {
     private readonly BattleEncounter _encounter;
     private readonly Func<int> _random;
+    private readonly XenoDisc _disc;
     public BattleEffectVm Vm { get; }
     /// <summary>The battle camera (the one owner of the battle view).</summary>
     public BattleCamera Camera { get; } = new();
@@ -39,7 +40,7 @@ public sealed class BattlePlayback : IBattleEffectHost
 
     public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, byte[] arenaConfiguration, Func<int> random)
     {
-        _encounter = encounter; _random = random;
+        _encounter = encounter; _random = random; _disc = disc;
         Array.Fill(EventResults, 0xff);
         Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
         // The battle's one camera (800b81fc..800b8260: eye from the arena configuration +0x482, target +0x47c; 800bb7f8),
@@ -62,7 +63,7 @@ public sealed class BattlePlayback : IBattleEffectHost
             else { roster ??= EnemySpriteRoster.Load(disc, enemySet); primary = alternate = roster.Drawing(participant.EnemyType).Bank; }
             var task = new BattleEffectTask { Name = $"slot {slot}", Primary = primary, Alternate = alternate }; task.Initialize(); task.Slot = slot;
             // 800245d8: animation n from the primary set (+48), ~n from the alternate set (+4c).
-            task.Animations = animation => animation >= 0 ? (primary.Data, primary.AnimationHeader(animation)) : (alternate.Data, alternate.AnimationHeader(~animation));
+            task.Animations = animation => animation >= 0 ? (task.Primary!.Data, task.Primary.AnimationHeader(animation)) : (task.Alternate!.Data, task.Alternate.AnimationHeader(~animation));
             task.AliasTable = primary.AnimationTable + (primary.AnimationCount + 1) * 2;
             task.Set32(0x3c, 1);                    // a sprite drawing (+3c mode 1)
             task.SpeedWord = 0x100u << 7;            // time factor 1
@@ -76,6 +77,7 @@ public sealed class BattlePlayback : IBattleEffectHost
             task.Set32(0, (int)Math.Round(participant.Position.X * 64) << 16); task.Set32(4, (int)Math.Round(-participant.Position.Y * 64) << 16); task.Set32(8, (int)Math.Round(participant.Position.Z * 64) << 16);
             task.Set32(0x78, -1);
             Sprites[slot] = Bodies[slot] = task; Vm.Tasks.Add(task);
+            if (slot < 3) _attackSets[slot] = alternate;
         }
     }
 
@@ -195,6 +197,7 @@ public sealed class BattlePlayback : IBattleEffectHost
             Begin(state, playback.Current);
         }
         ReadBodies();
+        if (Vm.CastRequest != null) { Vm.CastRequest = null; Cast(); }
         Vm.Frame();
         AdvanceTravel();
         if (Trace && _travel is { } traced && !traced.Arrived) Console.WriteLine($"TRACE frame {Frames} pos ({traced.Task.S32(0) >> 16},{traced.Task.S32(4) >> 16},{traced.Task.S32(8) >> 16}) v ({traced.Task.S32(0xc)},{traced.Task.S32(0x10)},{traced.Task.S32(0x14)}) g {traced.Task.S32(0x1c)} speed {traced.Task.S32(0x18)} anim {traced.Task.Animation} cursor 0x{traced.Task.Cursor:x} wait {traced.Task.Wait} ground {traced.Task.S16(0x84)}");
@@ -427,6 +430,30 @@ public sealed class BattlePlayback : IBattleEffectHost
     /// <summary>800c3df0 and the ability resource 800b7c34 loaded (word &amp; 1ffh, directory 14) by a PrepareAbility.</summary>
     public int PreparedVariant, LoadedAbility = -1;
 
+    /// <summary>800b9fb4 -> 800b7e94: the loaded ability (directory 14, <see cref="LoadedAbility"/>) is cast on the actor
+    /// (800c3e1c). A bank whose pictures lie in VRAM (8001ee68 of its frame table) runs its animation 800c3df0 as a child of
+    /// the actor (80023b84), drawing from the ability's own frames; otherwise the bank becomes the actor's alternate set
+    /// (+4c, 80021bf0) and the actor plays its animation 0 (800245d8 with -1).</summary>
+    private void Cast()
+    {
+        var actor = Vm.Actor ?? throw new BattleEffectException("A cast (800c3628) without an actor (800c3e1c).");
+        if (LoadedAbility < 0) throw new BattleEffectException($"{actor.Name} casts (sub 2f) but no ability resource is loaded (800b7c34).");
+        var bank = _abilityBank is { } loaded && _abilityBankNumber == LoadedAbility ? loaded : BattleEffectBanks.Ability(_disc, LoadedAbility);
+        _abilityBank = bank; _abilityBankNumber = LoadedAbility;
+        if (bank.SheetPictures)
+        {
+            var child = Vm.Spawn(actor, bank.Data, bank.AnimationHeader(PreparedVariant));
+            child.Primary = child.Alternate = bank; child.OnAlternate = false; child.AliasTable = bank.AnimationTable + (bank.AnimationCount + 1) * 2;
+            return;
+        }
+        actor.Alternate = bank;
+        Vm.StartAnimation(actor, -1);
+    }
+    /// <summary>The party members' attack bundles (800c3618 once loaded), which an attack makes the alternate set (+4c).</summary>
+    private readonly SpriteBank?[] _attackSets = new SpriteBank?[3];
+    private SpriteBank? _abilityBank;
+    private int _abilityBankNumber = -1;
+
     private void Begin(BattleState state, in BattleAction action)
     {
         var actor = state.Queue.Actor ?? throw new InvalidOperationException("A playback action has no acting combatant.");
@@ -447,7 +474,8 @@ public sealed class BattlePlayback : IBattleEffectHost
                 // 800b98f4..800b9900: the attacking sprite becomes the actor (800b8048); its target (+74) is the first of the
                 // action's targets (800bf3e8).
                 Vm.Actor = task;
-                if (actor.Slot < 3) RegisterAttackSounds(task);
+                // 800b9a40..800b9a48: a party attack's sprite takes the loaded attack bundle as its alternate set (+4c).
+                if (actor.Slot < 3) { task.Alternate = _attackSets[actor.Slot]; RegisterAttackSounds(task); }
                 Vm.StartAnimation(task, animation); _drawing = task; Drawings++;
                 break;
             }

@@ -55,6 +55,8 @@ public partial class DiscBattleView : Node3D
         {
             SpriteCharacterDefinition.AddFrameClips(built, bank, "frame", 0, sheet);
             if (attacks != null) SpriteCharacterDefinition.AddFrameClips(built, attacks, "alternate", AlternateFrames);
+            if (_extraSets.TryGetValue(slot, out var extra))
+                for (int k = 0; k < extra.Count; k++) SpriteCharacterDefinition.AddFrameClips(built, extra[k], $"set{k}", AlternateFrames * (k + 2));
         });
         using var definition = content["definition"].AsGodotDictionary(); using var images = content["images"].AsGodotDictionary();
         var made = CharacterAsset.Load(definition, images, BattleHz, out var asset);

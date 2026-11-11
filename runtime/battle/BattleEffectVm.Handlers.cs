@@ -381,21 +381,25 @@ public sealed partial class BattleEffectVm
         // 91 80020de8 / 92 80020df8: +2b bit 0 (raw texture) clear / set, then the colour applies (8001f6b0).
         Register(static (vm, task, at, o) => { task.Set8(0x2b, task.U8(0x2b) & 0xfe); vm.Host.Drew(task); return Exit.Advance; }, 0x91);
         Register(static (vm, task, at, o) => { task.Set8(0x2b, task.U8(0x2b) | 1); vm.Host.Drew(task); return Exit.Advance; }, 0x92);
-        // f1 80020f4c: colour +28..+2a; a model task (+3c mode 2) copies it into its object, a sprite (mode 1) applies it.
+        // f1 80020f4c: colour +28..+2a; a model task (+3c mode 2) also takes it as its object colour words (+38/+3a/+3c);
+        // a sprite (mode 1) applies it to its primitives (8001f6b0).
         Register(static (vm, task, at, o) =>
         {
             for (int i = 0; i < 3; i++) task.Set8(0x28 + i, o[i]);
-            if ((task.U32(0x3c) & 3) == 2) throw new BattleEffectException($"Battle effect f1 on a model task (+3c mode 2) needs its object record; task {task.Name} at 0x{at:x}.");
-            if ((task.U32(0x3c) & 3) == 1) vm.Host.Drew(task);
+            uint mode = task.U32(0x3c) & 3;
+            if (mode == 2) for (int i = 0; i < 3; i++) task.SetObject16(0x38 + i * 2, o[i]);
+            if (mode is 1 or 2) vm.Host.Drew(task);
             return Exit.Advance;
         }, 0xf1);
-        // f2 80020fc8: colour += signed bytes, each clamped to 0..ff (80021ad8).
+        // f2 80020fc8: colour += signed bytes, each clamped to 0..ff (80021ad8); a model task's object colour words += the
+        // signed bytes (unclamped); a sprite applies it (8001f6b0); a drawing of type 15 whose object has a model (+34)
+        // and +40 bit 1 clear recolours the model's primitives with the object colour (800b2aec), the presentation's.
         Register(static (vm, task, at, o) =>
         {
             for (int i = 0; i < 3; i++) task.Set8(0x28 + i, Math.Clamp(task.U8(0x28 + i) + (sbyte)o[i], 0, 0xff));
-            if ((task.U32(0x3c) & 3) == 2) throw new BattleEffectException($"Battle effect f2 on a model task (+3c mode 2) needs its object record; task {task.Name} at 0x{at:x}.");
-            if ((task.U32(0x3c) & 3) == 1) vm.Host.Drew(task);
-            if (((task.U32(0x40) >> 13) & 0xf) == 0xf) throw new BattleEffectException($"Battle effect f2 on a mode-15 model task (80021080..800210e0) not implemented; task {task.Name} at 0x{at:x}.");
+            uint mode = task.U32(0x3c) & 3;
+            if (mode == 2) for (int i = 0; i < 3; i++) task.SetObject16(0x38 + i * 2, task.ObjectS16(0x38 + i * 2) + (sbyte)o[i]);
+            if (mode is 1 or 2) vm.Host.Drew(task);
             return Exit.Advance;
         }, 0xf2);
         // ba 80020f38 -> 80023290: blend mode +3c bits 5..7 = n &amp; 7, +2b bit 1 = (n &amp; 7) != 0; drawing modes 8/9 step the

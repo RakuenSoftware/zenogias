@@ -72,9 +72,34 @@ public partial class DiscBattleView
             Field.SetCharacterVisibility(actor, true);
             shown = (asset, "", default);
         }
-        string clip = $"{(task.OnAlternate ? "alternate" : "frame")}.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
+        string? prefix = Prefix(slot, task.FrameSet);
+        if (prefix == null) return;
+        string clip = $"{prefix}.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
         if (clip != shown.Clip && Field.SetActorAnimation(actor, clip) != Error.Ok) throw new InvalidOperationException($"Battle sprite {task.Name} has no frame {clip}.");
         _shownEffects[actor] = (shown.Asset, clip, shown.Look);
+    }
+
+    /// <summary>Sets a slot's drawing carries besides its own and its attack bundle (an ability bank a cast draws from).</summary>
+    private readonly Dictionary<int, List<Xeno.Disc.SpriteBank>> _extraSets = new();
+    private readonly HashSet<Xeno.Disc.SpriteBank> _undrawableSets = new();
+
+    /// <summary>The clip prefix of the set a task draws from in the slot's drawing; a set not yet in it is added (the drawing
+    /// is rebuilt); a set whose pictures lie in VRAM the battle did not load is reported once and not drawn.</summary>
+    private string? Prefix(int slot, Xeno.Disc.SpriteBank? set)
+    {
+        if (set == null || !_drawings.TryGetValue(slot, out var drawing)) return null;
+        if (ReferenceEquals(set, drawing.Bank)) return "frame";
+        if (_attackBanks.TryGetValue(slot, out var attacks) && ReferenceEquals(set, attacks)) return "alternate";
+        if (!_extraSets.TryGetValue(slot, out var extra)) _extraSets[slot] = extra = new();
+        int index = extra.IndexOf(set);
+        if (index >= 0) return $"set{index}";
+        if (set.SheetPictures)
+        {
+            if (_undrawableSets.Add(set)) GD.Print($"XENO_BATTLE_FX undrawn_set slot={slot} reason=\"the set's pictures lie in VRAM loaded by its bundle (80022224), which the disc view does not load\"");
+            return null;
+        }
+        extra.Add(set); Draw(slot, GetNode<XenogearsAssets>("/root/XenogearsAssets"));
+        return $"set{extra.Count - 1}";
     }
 
     private void RetireEffect(BattleEffectTask task)

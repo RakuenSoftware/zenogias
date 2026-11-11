@@ -65,6 +65,10 @@ public sealed class BattleEffectTask
     /// <summary>The drawing object's subgroup table (object +34, eight bytes per subgroup): rotations x/y/z at +2/+4/+6;
     /// the x/y offsets at +0/+1 come from the current frame (<see cref="Xeno.Disc.SpriteBank.Subgroups"/>).</summary>
     public readonly short[] SubgroupRotations = new short[8 * 3];
+    /// <summary>f3: the TMD the drawing object draws (object +34 = its first object, packets +2c..+30 built from it), as
+    /// the bank and offset of the TMD; null = none.</summary>
+    public byte[]? Model;
+    public int ModelAt = -1;
     /// <summary>+50: the task's sound set (the drawing bundle's seds/wds), null = none (sounds of the set are skipped).</summary>
     public object? SoundSet;
 

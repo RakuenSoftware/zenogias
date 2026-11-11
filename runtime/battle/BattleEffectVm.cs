@@ -73,6 +73,8 @@ public sealed partial class BattleEffectVm
     private static readonly SubHandler?[] Subs = new SubHandler?[BattleEffectOpcodes.SubCount + 1];
     public IBattleEffectHost Host { get; }
     public readonly List<BattleEffectTask> Tasks = new();
+    /// <summary>800c3628: the task that asked for the loaded ability's cast (sub 2f), until the action driver casts it.</summary>
+    public BattleEffectTask? CastRequest;
     /// <summary>800c3e1c: the acting combatant's sprite (800b8048, set as an action's drawing starts).</summary>
     public BattleEffectTask? Actor;
     /// <summary>800d363c / 800d3678: the action's target sprites in slot order (800beeb4 over the action's target mask),
