@@ -166,7 +166,7 @@ public partial class ValidateDesert : Node
                             else if(!fei.Mounted && encounter.State.Controls.ItemsEnabled && fei.Hp<=fei.MaxHp/2 && world.Inventory.Quantity(1)>0 && !encounter.State.Controls.AttackPage)
                             {buttons=encounter.State.Controls.ItemCommand?0x20:0x4000;healingInputs++;}
                             else if(deathblows && !fei.Mounted && encounter.State.Controls.AttackPage && DeathblowButton(encounter,fei,deathblowsPlayed) is int strike and >0){buttons=strike;deathblowInputs++;}
-                            else buttons=encounter.State.Controls.AttackPage && fei.Mounted?0x20:encounter.State.Controls.AttackPage?(encounter.State.RemainingAp>=3?0x20:encounter.State.RemainingAp>=2?0x10:0x80):0x20;
+                            else buttons=encounter.State.Controls.AttackPage && fei.Mounted?0x20:encounter.State.Controls.AttackPage?AttackStrings.Button(encounter.State):0x20;
                             inputs++;if(battle.Field is 54 or 55)gearInputs++;
                         }
                         else if(tick%10==0 && encounter.State.Phase==Xeno.Combat.BattlePhase.Victory)buttons=0x20;

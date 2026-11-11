@@ -178,7 +178,7 @@ public partial class ValidateMountain : Node
                             if (!loop.Paused && loop.FieldView?.Encounter is { } encounter)
                             {
                                 int buttons=0;
-                                if((tick&1)==0 && encounter.PlayerCanAct)buttons=encounter.State.Controls.AttackPage?0x80:0x20;
+                                if((tick&1)==0 && encounter.PlayerCanAct)buttons=encounter.State.Controls.AttackPage?(encounter.State[encounter.State.Cycle.Slot].Mounted?0x80:AttackStrings.Button(encounter.State)):0x20;
                                 else if(encounter.State.Phase==Xeno.Combat.BattlePhase.Victory && tick%10==0)buttons=0x20;
                                 loop.FieldView.SetSourceInput(buttons);
                             }

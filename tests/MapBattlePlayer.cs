@@ -45,7 +45,7 @@ internal sealed class MapBattlePlayer
             bool weak = !actor.Mounted && actor.Hp * 3 <= actor.MaxHp;
             if (state.Selection.Stage is Combat.BattleSelectionStage.List or Combat.BattleSelectionStage.Targeting) buttons = 0x20;
             else if (weak && !controls.AttackPage) { _escaping = true; buttons = controls.EscapeCommand ? 0x20 : 0x8000; if (controls.EscapeCommand) Escapes++; }
-            else if (controls.AttackPage) buttons = actor.Mounted ? 0x20 : state.RemainingAp >= 3 ? 0x20 : state.RemainingAp >= 2 ? 0x10 : 0x80;
+            else if (controls.AttackPage) buttons = actor.Mounted ? 0x20 : AttackStrings.Button(state);
             else buttons = 0x20; // each turn opens the ring on Attack (80080508), so circle approaches
             Inputs++;
         }

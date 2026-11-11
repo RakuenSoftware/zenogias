@@ -364,7 +364,7 @@ public partial class ValidateTransport:Node
                             else if(battle.Formation==5 && actor.Mounted && actor.Character.Id==0 && encounter.TechniqueAvailable(0) && !state.Controls.AttackPage)buttons=state.Controls.TechniqueCommand?0x20:0x1000;
                             else if(battle.Formation==5 && actor.Mounted && actor.Character.Id==3 && !state.Controls.AttackPage)buttons=state.Controls.GuardCommand?0x20:0x8000;
                             else if(!actor.Mounted && state.Controls.ItemsEnabled && actor.Hp<=actor.MaxHp/3 && world.Inventory.Quantity(1)>0 && !state.Controls.AttackPage)buttons=state.Controls.ItemCommand?0x20:0x4000;
-                            else buttons=state.Controls.AttackPage && !actor.Mounted?(state.RemainingAp>=3?0x20:state.RemainingAp>=2?0x10:0x80):0x20;
+                            else buttons=state.Controls.AttackPage && !actor.Mounted?AttackStrings.Button(state):0x20;
                             combatInputs++;commandedParty|=1<<actor.Slot;
                         }
                         else if(tick%10==0 && encounter.State.Phase==Xeno.Combat.BattlePhase.Victory)buttons=0x20;
