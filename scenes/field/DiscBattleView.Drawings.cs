@@ -41,7 +41,7 @@ public partial class DiscBattleView
     private bool _arenaShownHidden;
     private Color _arenaClear = Colors.Black;
     private bool _tintPrepared;
-    private (GeometryTintTarget Target, int Weight) _shownTint = (GeometryTintTarget.Own, 0);
+    private (GeometryTintTarget Target, int Weight, GeometryTintOffset? Offset) _shownTint = (GeometryTintTarget.Own, 0, null);
     private readonly HashSet<string> _reportedDrawings = new();
 
     private void Report(string key, string message) { if (_reportedDrawings.Add(key)) GD.Print($"XENO_BATTLE_FX undrawn {message}"); }
@@ -172,30 +172,30 @@ public partial class DiscBattleView
             var clear = vm.Backdrop.Enabled != 0 ? new Color(vm.Backdrop.Red / 255f, vm.Backdrop.Green / 255f, vm.Backdrop.Blue / 255f) : _arenaClear;
             if (Field.SetScreenBackground(vm.ArenaHidden ? clear : _arenaClear) != Error.Ok) throw new InvalidOperationException("Cannot set the battle backdrop.");
         }
-        // The tint's slot: mode A, weight 20h - level, offsets C..E (s8 << 3).
+        // The tint's slot 0 (800a6ae8): mode A, kept weight B = 20h - level, s8 offsets C..E. Modes 0..3 rewrite the arena's
+        // palette words (80025d4c: target own / half / quarter / mean colour plus the offsets in 5-bit levels, read back
+        // through the 16-bit word, step floored by GPF, borrows into the next field), mode 4 scales them (80026f44, a word
+        // never becomes the transparent 0), and every mode moves the 8-bit background colours (800a6884: the same targets
+        // with the offsets << 3, step truncated, clamped to 0..255). The engine's offset target carries both: texels in 32
+        // packed levels, untextured colours and gradient bands in 8-bit units (unit 255, the arena's untextured primitive
+        // colour scale; textured arena materials are white and keep it). Textured backdrop layers follow the target.
         var slot = vm.ArenaTint?.Slot ?? default;
-        int level = vm.ArenaTint is { } tint ? tint.Shown : 0;
-        GeometryTintTarget target = GeometryTintTarget.Own; int weight = 0;
-        if (vm.ArenaTint != null && slot.Enabled && level != 0)
+        GeometryTintTarget target = GeometryTintTarget.Own; int weight = 0; GeometryTintOffset? offset = null;
+        if (vm.ArenaTint != null && slot.Enabled && slot.A <= 4)
         {
-            bool offsets = slot.C != 0 || slot.D != 0 || slot.E != 0;
-            // c/2 and c/4 are black at three quarters / half the weight: t + (c - t)(32 - w)/32 with t = c/k is c(32 - w')/32.
-            (target, weight) = slot.A switch
-            {
-                4 => (GeometryTintTarget.Black, level),
-                3 when !offsets => (GeometryTintTarget.Grey, level),
-                2 when !offsets => (GeometryTintTarget.Black, level * 3 / 4),
-                1 when !offsets => (GeometryTintTarget.Black, level / 2),
-                0 when !offsets => (GeometryTintTarget.Own, 0),
-                _ => (GeometryTintTarget.Own, -1),
-            };
-            if (weight < 0) { Report($"tint{slot.A}", $"arena_tint mode={slot.A} offsets={(sbyte)slot.C},{(sbyte)slot.D},{(sbyte)slot.E} reason=\"800a6884's offset target has no engine geometry tint\""); weight = 0; }
-            weight = Math.Clamp(weight, 0, 32);
+            int keep = slot.B;
+            if (keep > 32) { Report($"tintkeep{keep}", $"arena_tint mode={slot.A} kept={keep} reason=\"800a6884 extrapolates past the colour (weight above 20h); the engine tint keeps at most 32/32\""); keep = 32; }
+            weight = 32 - keep;
+            var colourBase = slot.A switch { 0 => GeometryTintBase.Own, 1 => GeometryTintBase.Half, 2 => GeometryTintBase.Quarter, 3 => GeometryTintBase.Mean, _ => GeometryTintBase.Black };
+            target = slot.A switch { 4 => GeometryTintTarget.Black, 3 => GeometryTintTarget.Grey, _ => GeometryTintTarget.Own };
+            offset = new GeometryTintOffset(colourBase, (sbyte)slot.C << 3, (sbyte)slot.D << 3, (sbyte)slot.E << 3, 255, 255);
         }
-        if ((target, weight) == _shownTint) return;
+        else if (vm.ArenaTint != null && slot.Enabled) Report($"tint{slot.A}", $"arena_tint mode={slot.A} reason=\"800a6ae8 leaves the palette for modes above 4 while 800a6884 moves the colours toward the offsets alone\"");
+        if ((target, weight, offset) == _shownTint) return;
         if (!_tintPrepared) { if (Field.PrepareGeometryTint(_arenaModelCount) != Error.Ok) throw new InvalidOperationException("Cannot prepare the arena tint."); _tintPrepared = true; }
-        if (Field.SetGeometryTint(weight, 0, target, 256) != Error.Ok) throw new InvalidOperationException($"Cannot tint the arena ({target} {weight}).");
-        _shownTint = (target, weight);
+        if (Field.SetGeometryTintOffset(offset) != Error.Ok) throw new InvalidOperationException($"Cannot set the arena tint target ({offset}).");
+        if (Field.SetGeometryTint(weight, 0, target, 32, packedBorrow: true) != Error.Ok) throw new InvalidOperationException($"Cannot tint the arena ({target} {weight}).");
+        _shownTint = (target, weight, offset);
     }
     private int _arenaModelCount;
 }
