@@ -10,7 +10,7 @@ namespace Xeno.Sound;
 /// </summary>
 public sealed partial class XenoSound
 {
-    private const int BattleEntryDirectory = 0xc, BattleEventDirectory = 0x20;
+    private const int BattleEntryDirectory = 0xc, ResidentBattleDirectory = 0x2c;
     /// <summary>800b2290's field-start value (80070a28): the field's battle piece unless a script changes it.</summary>
     public const int DefaultBattleMusic = 0x1d;
 
@@ -92,14 +92,17 @@ public sealed partial class XenoSound
     }
 
     /// <summary>
-    /// The battle event sound set (directory 0x20 file 4, on the resident bank 0; the battle overlay's sound helper
-    /// 8008aa40 plays its sound n through 80039db8). The set's loader lies outside the disassembled overlays: its file is
-    /// the one the converter documented (audio_assets.py, battle_sound).
+    /// The resident battle sound set 8005919c: the battle loader overlay (directory 0xc file 4, run at 801e4000) selects
+    /// directory 0x2c (80028470(0x2c, 0), 801e6f20) and loads its files 1..3 (801e6f38..801e6fbc); once loaded, 801e6ebc
+    /// registers file 3 (80038428) and stores it at 8005919c (801e6ee0). The battle overlay's sound helper 8008aa40, the
+    /// effect programs' resident sounds (800b4248 / 800b42fc) and the event's nonzero-bank sounds (801e7fb8 / 801e803c) play
+    /// from it; battle end unregisters and frees it (800b87e0..800b87f0). The battle event's own set (directory 0x20 file 4,
+    /// 801e5588..801e55dc) is a different set (identifier 0x7ff against this one's 1), registered by the event start.
     /// </summary>
     public void EnterBattle()
     {
         if (_eventSet != 0) return;
-        byte[] set = File(BattleEventDirectory, 4);
+        byte[] set = File(ResidentBattleDirectory, 3);
         _eventSet = Driver.RegisterSoundSet(set); _eventIdentifier = BinaryPrimitives.ReadUInt16LittleEndian(set.AsSpan(0x14));
     }
 
@@ -117,6 +120,8 @@ public sealed partial class XenoSound
     public (uint Handle, int Identifier) RegisterSet(byte[] seds) => (Driver.RegisterSoundSet(seds), BinaryPrimitives.ReadUInt16LittleEndian(seds.AsSpan(0x14)));
     /// <summary>8003852c: releases a set from <see cref="RegisterSet"/>.</summary>
     public void UnregisterSet(uint handle) => Driver.UnregisterSoundSet(handle);
+    /// <summary>8003a094: stops the channels playing any sound of a set from <see cref="RegisterSet"/>.</summary>
+    public void StopSetSounds(uint handle) => Driver.StopSetSounds(handle);
     /// <summary>800b4260 / 801cb038: a set sound on a free channel (80039e60), as the battle effect programs and the menu play them.</summary>
     public void PlaySetSound(int identifier, int sound) => Driver.PlaySetSound(identifier << 16 | sound & 0xffff);
     /// <summary>801e7f70 (battle event OP31): 80039f18(identifier &lt;&lt; 16 | sound, volume, pan) on a free channel.</summary>
@@ -129,7 +134,7 @@ public sealed partial class XenoSound
     public void StopSetSound(int identifier, int sound) => Driver.StopSound(identifier << 16 | sound & 0xffff);
     /// <summary>801e7ff4 (battle event OP41): 8003a2e4(identifier &lt;&lt; 16 | sound, value) on the channels playing it.</summary>
     public void SetSetSoundLevel(int identifier, int sound, int value) => Driver.SetSoundLevel(identifier << 16 | sound & 0xffff, value);
-    /// <summary>The resident battle event set's identifier (after <see cref="EnterBattle"/>), for OP31/OP41 with a nonzero bank operand.</summary>
+    /// <summary>The resident battle set's (8005919c) identifier (after <see cref="EnterBattle"/>), for OP31/OP41 with a nonzero bank operand.</summary>
     public int BattleSetIdentifier => _eventSet != 0 ? _eventIdentifier : throw new InvalidOperationException("No battle set registered (EnterBattle).");
 
     /// <summary>Battle end: the battle's sets are unregistered (8003852c) after every sound stops (80039ff8).</summary>

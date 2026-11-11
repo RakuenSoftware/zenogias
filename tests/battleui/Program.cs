@@ -6,7 +6,8 @@ namespace Xeno.Tests.BattleUi;
 
 /// <summary>
 /// Battle presentation from the disc. cameracases --cases=FILE: replays the retail camera cases
-/// (retail_camera_cases.py: 800bc404 / 800bbab8 in the MIPS sandbox) through <see cref="Xeno.Battle.BattleCamera"/>.
+/// (retail_camera_cases.py: 800bc404 / 800bbab8 in the MIPS sandbox) through <see cref="Xeno.Battle.BattleCamera"/>;
+/// shakecases --cases=FILE the retail scene shake cases (retail_shake_cases.py: 800b3658 / 800b3358).
 /// </summary>
 internal static class Program
 {
@@ -22,6 +23,7 @@ internal static class Program
                 using var disc = XenoDisc.OpenImage(image);
                 return CameraCases.Run(Option("--cases", "../battleui-work/camera_cases.json"), disc.Executable());
             }
+            case "shakecases": return ShakeCases.Run(Option("--cases", "../battlehost2-work/shake_cases.json"));
             case "interface":
             {
                 using var disc = XenoDisc.OpenImage(image);
@@ -56,7 +58,7 @@ internal static class Program
                 return 0;
             }
             default:
-                Console.Error.WriteLine("usage: BattleUiTests cameracases [--cases=FILE] [--disc=IMAGE]");
+                Console.Error.WriteLine("usage: BattleUiTests cameracases|shakecases [--cases=FILE] [--disc=IMAGE]");
                 return 2;
         }
     }
