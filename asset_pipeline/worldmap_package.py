@@ -66,6 +66,9 @@ class WorldMapRules:
         # 0x80093f18: per split shape, origin {x,z} at 0x8009b464 and normal {x,z} at 0x8009b364 (16-byte records).
         self.split_origins=tuple((word(0x8009b464+shape*16,1)[0],word(0x8009b464+shape*16+8,1)[0]) for shape in range(16))
         self.split_normals=tuple((word(0x8009b364+shape*16,1)[0],word(0x8009b364+shape*16+8,1)[0]) for shape in range(16))
+        # 0x80094088: the slide normal {x, z} of a split shape at 0x8009b264 (16-byte records), the retry direction of a
+        # step the terrain refuses (0x800951a8).
+        self.slide_normals=tuple((word(0x8009b264+shape*16,1)[0],word(0x8009b26c+shape*16,1)[0]) for shape in range(16))
         # 0x80094060: halfword [travel mode*8 + terrain] at 0x8009bac8, 1 = may enter.
         self.passability=tuple(half(0x8009bac8+mode*16,8) for mode in range(8))
         if any(value not in (0,1) for row in self.passability for value in row):raise ValueError('Invalid world-map passability table.')
@@ -121,6 +124,34 @@ class WorldMapRules:
         if [code(address) for address in (0x8008e4c0,0x8008fcc8,0x8008fcec,0x8008fd44,0x8008fd58,0x8008fef8,0x8008ff0c,0x8008fe0c,0x8008fe1c,0x8008fdc0,0x8008fdec,0x8008bef8,0x8008bf58,0x8008e240,0x8008e244)]!=[0x24020028,0x8422b1ac,0x8422b1b0,0x24020004,0x24030040,0x24020050,0x24020001,0x2442fff0,0x24420010,0x28420801,0x28420011,0x28420005,0x28420005,0x2402000c,0x24020020]:raise ValueError('Unverified Yggdrasil departure.')
         speeds={0x8008e234:None,0x8008e23c:0xc,0x8008e244:0x20};types=struct.unpack_from('<5I',program,0x800709f8-PROGRAM_BASE)
         self.yggdrasil=dict(speeds=[speeds[target] for target in types],arrive=5,turn=0x10,departures={'3':dict(waypoints=[list(half(0x8009b1ac+index*8,1)+half(0x8009b1b0+index*8,1)) for index in range(4)],wait=0x40,field=0x50,entry=1)})
+        # Player control of the Yggdrasil (task 7 state 3, 8008ee78) and the map Gear (task 4 state 1, 8008c95c). The pad's
+        # direction nibble (held >> 12) jumps through 80070bb4 (ship, 80090e14) and 80070b84 (Gear, 80090c68): each target
+        # loads the camera heading 8009bd3a and either stores it (up) or adds the immediate of the addiu at target + 0xc;
+        # targets 80090ee0 / 80090d34 keep the heading. The ship's drawn heading turns at most 0x80 a frame toward the pad's
+        # (8008efcc..8008effc); the disembark search (8008e0f0, called at 8008eecc) tries headings 0..0xf00 by 0x100 at
+        # distance 0x68000 for mover row 2; state 0x14 sinks the hull 0x800 a frame (8008f8d8); a step leaves the hull
+        # 0x18000 below the ground's y (8008f0bc), the arrival 0x40000 above it (8008e2dc); the type-1 ship keeps state 3 on
+        # terrain 3 (8008f23c). The Gear moves at 0xc (8008c57c), walks out of the ship sin/cos * 0x60 (8008d1c4..8008d1d0:
+        # (s << 1) + s, << 5) and becomes travel mode 2 (8008d340); disembarking clears flags 0xc000 (8008f9a4).
+        if [code(address) for address in (0x8008efcc,0x8008efec,0x8008effc,0x8008eec8,0x8008eed0,0x8008e15c,0x8008e160,0x8008e110,0x8008f8d8,0x8008f0bc,0x8008f0c0,0x8008e2dc,0x8008f23c,0x8008c57c,0x8008d1c4,0x8008d1d0,0x8008d340,0x8008f9a4)]!=[0x28420081,0x2442ff80,0x24420080,0x3c060006,0x34c68000,0x26100100,0x2a021000,0x24140002,0x2442f800,0x3c030001,0x34638000,0x3c03fffc,0x24030003,0x2403000c,0x21840,0x31940,0x24020002,0x30423fff]:raise ValueError('Unverified world-map player control.')
+        def directions(table,keep):
+            values=[]
+            for index in range(12):
+                target=struct.unpack_from('<I',program,table+index*4-PROGRAM_BASE)[0]
+                if target==keep:values.append(None);continue
+                if code(target)>>16!=0x3c02 or code(target+4)>>16!=0x9442:raise ValueError('Unverified pad direction target.')
+                last=code(target+0xc)
+                if last>>26==9:values.append(struct.unpack('<h',struct.pack('<H',last&0xffff))[0])
+                elif last>>26==0x29:values.append(0)
+                else:raise ValueError('Unverified pad direction target.')
+            return values
+        ship_directions=directions(0x80070bb4,0x80090ee0)
+        if directions(0x80070b84,0x80090d34)!=ship_directions:raise ValueError('The Gear and Yggdrasil pad tables differ.')
+        # Party Gears (tasks 5 and 6, update 8008d678): they walk out of the ship like the leader (8008dbb8..8008dc58, the
+        # same 0x60) and then stand on the leader's trail of 32 records (8008cbc0..8008cc18, filled at 8008d2c4) 0xf and
+        # 0x1f records behind its cursor (+0x58: 8008d438, 8008ddb4; read at 8008d794).
+        if [code(address) for address in (0x8008d438,0x8008ddb4,0x8008dbe8,0x8008dbf4,0x8008dc20,0x8008dc2c,0x8008d2f4)]!=[0x2403000f,0x2403001f,0x21840,0x31940,0x21840,0x31940,0x2406001f]:raise ValueError('Unverified world-map party Gears.')
+        self.controls=dict(follower_spacing=[0xf,0x1f],trail=32,directions=ship_directions,ship_turn=0x80,disembark_distance=0x68000,disembark_step=0x100,disembark_mover=2,descent=0x800,driving_lift=0x18000,arrival_lift=-0x40000,ship_terrain=3,gear_speed=0xc,gear_walk_out=0x60,arrive=5)
         shape=half(0x8009a340,48)
         self.minimap=dict(rect=[0xd0,0x78,0x137-0xd0+1,0xd7-0x78+1],texture=dict(page=0x1e,clut=(0x1fe<<6)|(0x100>>4),uv=[0,0x80,0x80,0x80]),grey=0x80,
             radar=dict(triangles=[[[shape[triangle*12+corner*4],shape[triangle*12+corner*4+1]] for corner in range(3)] for triangle in range(4)],origin=[0xd0,0x78],divisors=[315,341],color=[0xff,0x40,0x40]),
@@ -314,11 +345,11 @@ class WorldMapPackage:
             source=dict(program_sha256=PROGRAM_SHA256,metadata_sha256=hashlib.sha256(self.metadata).hexdigest(),terrain_sha256=self.terrain_sha256),
             entries=self.entries,exit_groups=[dict(travel=name,exits=exits) for name,exits in zip(EXIT_GROUPS,self.exit_groups)],names=self.names,
             cells=dict(asset=f'worldmap.{self.configuration}.cells',width=256,depth=256,layout=['split','positive_terrain','negative_terrain','region']),
-            splits=dict(origins=[list(value) for value in rules.split_origins],normals=[list(value) for value in rules.split_normals]),
+            splits=dict(origins=[list(value) for value in rules.split_origins],normals=[list(value) for value in rules.split_normals],slides=[list(value) for value in rules.slide_normals]),
             passability=[list(row) for row in rules.passability],
             encounters=dict(foot_period=rules.foot_period,aboard_period=rules.aboard_period,stages=list(rules.encounter_stages),fade_frames=rules.fade_frames,
                 remapped_terrain=rules.remapped_terrain,region_remap=list(rules.region_remap),regions=regions),
-            yggdrasil=getattr(self.rules,'yggdrasil',None),landmark_collision=self.landmark_collision,unconverted_sections=sorted(UNCONVERTED))
+            yggdrasil=getattr(self.rules,'yggdrasil',None),controls=getattr(self.rules,'controls',None),landmark_collision=self.landmark_collision,unconverted_sections=sorted(UNCONVERTED))
 
     def install(self,destination):
         destination=Path(destination);assets={}

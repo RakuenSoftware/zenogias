@@ -178,6 +178,10 @@ STORY_ROSTERS=(
     # Fei and Citan on foot (15, 53, 57, 58 below; the earned forest exit and Dazil saves hold exactly them),
     # and Elly only travels inside the forest (22..24).
     (tuple(range(0x800,0x820)),None,BattleRoster((0,2))),
+    # Configuration 2 (54..134) from the Yggdrasil launch at progress 60: field 290 hands Fei, Bart and Citan to the map
+    # aboard (flags 0x4001), and leaving the ship puts every present slot in its Gear (8008f918..8008f980; 0x800711b0
+    # copies those mount bytes to the battle). Citan holds Heimdal since 84 entry 7.
+    (tuple(range(0x820,0x830)),None,BattleRoster((0,3,2),True)),
     # Mountain path and desert: Fei and Citan on foot.
     ((15,53,57,58),None,BattleRoster((0,2))),
     # Blackmoon Forest: Fei, Elly and Citan on foot. Formation 15 is the Rankar fight, where Fei boards

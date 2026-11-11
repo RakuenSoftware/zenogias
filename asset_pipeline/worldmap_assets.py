@@ -109,6 +109,11 @@ class WorldMapAssetImporter(FieldAssetImporter):
                                 else:edges[edge]=(index,side)
         models=[dict(blocks=[dict(groups=list(groups.values()))])]
         objects=[dict(id=0,model=0,position=[0,0,0],sprite=False),dict(id=1,model=-1,position=[0,0,0],sprite=True)]
+        # Configurations with the Yggdrasil under player control also draw the party Gears of slots 1 and 2 (tasks 5 and 6)
+        # once the party leaves the ship; their sprites are the members' (file character + 2, 80071d6c's neighbour table)
+        # with the Gear banks below.
+        followers=configuration>=2
+        if followers:objects+=[dict(id=2,model=-1,position=[0,0,0],sprite=True),dict(id=3,model=-1,position=[0,0,0],sprite=True)]
         # Town/mountain landmarks use the original model placements.
         model_offset,model_end=struct.unpack_from('<2I',metadata,8)
         landmarks=self.model(metadata[model_offset:model_end])
@@ -129,15 +134,23 @@ class WorldMapAssetImporter(FieldAssetImporter):
         kinds=dict(confirm=0,contact=1,message=4)
         if any(exit['kind'] not in kinds for exit in package.exit_groups[0]):raise ValueError('Untranslated opening world map exit type.')
         exits=[dict(x=exit['x']/64,z=-(exit['z']+exit['depth'])/64,width=exit['width']/64,depth=exit['depth']/64,field=exit['field']|exit['field_flags'],entry=exit['entry'],mode=exit['name'],kind=kinds[exit['kind']]) for exit in package.exit_groups[0]]
-        document=dict(schema=1,presentation_hz=30,models=models,objects=objects,walkmeshes=[dict(vertices=vertices,triangles=triangles)],entries=entries,textures={},character_assets={'0':'worldmap-fei'},movement_classes=dict(player=4),source=dict(worldmap=configuration,metadata_sha256=hashlib.sha256(metadata).hexdigest()),worldmap_exits=exits)
+        # 80071d6c..80071d80: a party member's map Gear sprite is file Gear + 0x13 of the map directory (record +0xa0). The
+        # sprite files are 19..35 (Gears 0..16); file 37, which Gear 18 would name, is code-like, so that Gear gets none.
+        gear_ids=sorted(gear for gear in set(self.disc.initial_campaign_state()['assigned_gears'].values()) if 0<=gear<=35-0x13 and self.disc.file(directory+gear+0x13-2))
+        document=dict(schema=1,presentation_hz=30,models=models,objects=objects,walkmeshes=[dict(vertices=vertices,triangles=triangles)],entries=entries,textures={},character_assets={'0':'worldmap-fei',**({str(character):f'worldmap-char-{character}' for character in range(1,11) if self.disc.file(directory+character)} if followers else {})},movement_classes=dict(player=4),gear_assets={str(gear):f'worldmap-gear-{gear}' for gear in gear_ids},source=dict(worldmap=configuration,metadata_sha256=hashlib.sha256(metadata).hexdigest()),worldmap_exits=exits)
         # 80073e30/800740b8: the minimap, drawn while campaign word +0x1842 is 0 (select toggles it).
         minimap=dict(rules.minimap);minimap['background']=self.minimap_texture(minimap['texture'])
         document['worldmap_minimap']=minimap
         for name,image in self.textures.items():
             filename=prefix+'-'+name+'.png';image.save(destination/filename);key=f'graphics/worldmap.{configuration}.'+name;raw=(destination/filename).read_bytes();assets[key]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest());document['textures'][name]=key
         assets.update(CharacterAssetImporter(self.disc.file(directory),motion_hz=60).install(destination,'worldmap-fei',(0,1)))
+        if followers:
+            for character in range(1,11):
+                if self.disc.file(directory+character):assets.update(CharacterAssetImporter(self.disc.file(directory+character),motion_hz=60).install(destination,f'worldmap-char-{character}',(0,1)))
+        for gear in gear_ids:assets.update(CharacterAssetImporter(self.disc.file(directory+gear+0x13-2),motion_hz=60).install(destination,f'worldmap-gear-{gear}',(0,1)))
         initial=self.disc.initial_campaign_state()
-        commands=[dict(type='actor.character',args=dict(actor='1',asset=0)),dict(type='camera.geometry',args=dict(distance=rules.camera_distance/64,vertical_fov=math.degrees(2*math.atan(112/rules.projection)),azimuth=0,pitch=rules.camera_pitch*360/4096)),dict(type='camera.follow',args=dict(actor='1')),dict(type='screen.fade',args=dict(direction='in',ticks=15))]
+        # 8008c364 -> 8008c28c: the map draws a party member whose in-Gear byte (+0x22b1 + slot) is set with its Gear sprite.
+        commands=[dict(type='party.graphics',args=dict(gears=True,shadow_scale=0)),dict(type='actor.character',args=dict(actor='1',asset=0)),dict(type='camera.geometry',args=dict(distance=rules.camera_distance/64,vertical_fov=math.degrees(2*math.atan(112/rules.projection)),azimuth=0,pitch=rules.camera_pitch*360/4096)),dict(type='camera.follow',args=dict(actor='1')),dict(type='screen.fade',args=dict(direction='in',ticks=15))]
         # 800725d8..80072628: an arrival from a field plays the map piece b+5 from its start at full volume; travel
         # mode 7 (Yggdrasil types 3 and 4, never in configurations 0 and 1) takes b+7 instead. b+5 is byte for byte
         # field music 40 with its bank 46 (b+4), in all nine story maps.
@@ -158,11 +171,33 @@ class WorldMapAssetImporter(FieldAssetImporter):
             'battle':dict(transitions=[dict(automatic=True,effects=[dict(op='set',path=['battle_entry','selected'],value=0)],commands=[dict(type='music.play',args=dict(asset=str(MAP_BATTLE_MUSIC),suspend=True)),dict(type='battle.play',args=dict(resume=True),args_from=dict(asset=['world_map_encounter','formation'],source=['world_map_encounter','source']),**{'await':True})],to='returned')]),
             'returned':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.encounter']),commands=[dict(type='worldmap.returned',args={}),dict(type='music.resume',args=dict(volume=1,ticks=0xf0))],end='complete')])}))
         for index,exit in enumerate(exits):
-            inside={'all':[dict(path=['entities','1','position','x'],op='gte',value=exit['x']),dict(path=['entities','1','position','x'],op='lte',value=exit['x']+exit['width']),dict(path=['entities','1','position','z'],op='gte',value=exit['z']),dict(path=['entities','1','position','z'],op='lte',value=exit['z']+exit['depth'])]}
+            inside={'all':[dict(path=['world_map_control','group'],op='eq',value=0),dict(path=['entities','1','position','x'],op='gte',value=exit['x']),dict(path=['entities','1','position','x'],op='lte',value=exit['x']+exit['width']),dict(path=['entities','1','position','z'],op='gte',value=exit['z']),dict(path=['entities','1','position','z'],op='lte',value=exit['z']+exit['depth'])]}
             title=package.names[exit['mode']]
             leave=[dict(automatic=True,when={'not':inside},commands=[dict(type='screen.prompt',args=dict(visible=False))],end='left')]
             if exit['kind']!=4:leave.append(dict(automatic=True,when=dict(path=['input','buttons'],op='mask',value=32) if exit['kind']==0 else {},commands=[dict(type='field.change',args=dict(field=exit['field'],entry=exit['entry']),**{'await':True})],to='depart'))
             catalog.append(dict(id='worldmap.exit.'+str(index),auto_start=True,repeatable=True,when=inside,entry='prompt',enter_commands=[dict(type='screen.prompt',args=dict(text=title,visible=True))] if exit['kind'] in (0,4) else [],nodes={'prompt':dict(transitions=leave),**({} if exit['kind']==4 else {'depart':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending','worldmap.exit.'+str(index)]),end='departed')])})}))
+        # Groups 1 (Gears, 8008cc48) and 2 (Yggdrasil, 8008f16c): the typed mover runs the exit test 80094238 and reports the
+        # record it stands in and the circle that confirms it (8008c9b4, 8008faac); a message region (kind 4) shows its
+        # text; a dock (kind 2) is the ship's own sequence (the owner refuses it).
+        kind_names=dict(confirm=0,contact=1,dock=2,message=4)
+        for group in (1,2):
+            for index,exit in enumerate(package.exit_groups[group]):
+                if exit['kind'] not in kind_names:raise ValueError(f'Untranslated world-map exit kind {exit["kind"]} in group {group}.')
+                kind=kind_names[exit['kind']];flow=f'worldmap.exit.{group}.{index}'
+                inside={'all':[dict(path=['world_map_control','group'],op='eq',value=group),dict(path=['world_map_control','record' if kind!=4 else 'group'],op='eq',value=index if kind!=4 else group)]}
+                if kind==4:
+                    # 80094300: the message shows while the mover stands in the region; the typed owner keeps no record for it.
+                    inside={'all':[dict(path=['world_map_control','group'],op='eq',value=group)]+[dict(path=['entities','1','position',axis],op=op,value=value) for axis,op,value in (('x','gte',exit['x']/64),('x','lte',(exit['x']+exit['width'])/64),('z','gte',-(exit['z']+exit['depth'])/64),('z','lte',-exit['z']/64))]}
+                leave=[dict(automatic=True,when={'not':inside},commands=[dict(type='screen.prompt',args=dict(visible=False))],end='left')]
+                if kind in (0,1):leave.append(dict(automatic=True,when=dict(path=['world_map_control','confirmed'],op='eq',value=1) if kind==0 else {},commands=[dict(type='field.change',args=dict(field=exit['field']|exit['field_flags'],entry=exit['entry']),**{'await':True})],to='depart'))
+                catalog.append(dict(id=flow,auto_start=True,repeatable=True,when=inside,entry='prompt',enter_commands=[dict(type='screen.prompt',args=dict(text=package.names[exit['name']],visible=True))] if kind in (0,2,4) else [],nodes={'prompt':dict(transitions=leave),**({} if kind not in (0,1) else {'depart':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',flow]),end='departed')])})}))
+        # 8008f918..8008f980: once the party sits in its Gears the leader is drawn as its Gear (8008c28c).
+        if followers:
+            for slot in (1,2):
+                for character in range(11):
+                    if character and not self.disc.file(directory+character):continue
+                    catalog.append(dict(id=f'worldmap.follower.{slot}.{character}',auto_start=True,when={'all':[dict(path=['world_map_control','mounted'],op='eq',value=1),dict(path=['party',str(slot)],op='eq',value=character)]},entry='mount',nodes={'mount':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.character',args=dict(actor=str(slot+1),asset=character))],end='mounted')])}))
+        catalog.append(dict(id='worldmap.mounted',auto_start=True,when=dict(path=['world_map_control','mounted'],op='eq',value=1),entry='mount',nodes={'mount':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.character',args=dict(actor='1',asset=0))],end='mounted')])}))
         # 8008fef8..8008ff38: a scripted Yggdrasil departure names its field when it is done.
         for mode,departure in rules.yggdrasil['departures'].items():
             catalog.append(dict(id='worldmap.departure.'+mode,auto_start=True,when=dict(path=['world_map_departure','finished'],op='eq',value=int(mode)),entry='leave',nodes={
@@ -219,6 +254,15 @@ class WorldMapAssetImporter(FieldAssetImporter):
         for region,formation in self.selectable_formations(package):regions.setdefault(region,[]).append(formation)
         for region,formations in sorted(regions.items()):
             source=WORLD_MAP_ENCOUNTER_SOURCE+package.configuration*16+region;usable=[]
+            roster=getattr(BattleAssetImporter(self.disc,source,formations[0]),'roster',None)
+            if roster is not None and getattr(roster,'mounted',False):
+                # A mounted party (configuration 2: the party leaves the Yggdrasil in its Gears) installs one formation
+                # at a time, each its own complete battle; a failure leaves that formation out and the map unarmed.
+                for formation in formations:
+                    try:assets.update(BattleAssetImporter(self.disc,source,formation).install(destination,audio_cache=audio_cache));usable.append(formation)
+                    except Exception as error:missing.append(dict(source=source,region=region,formation=formation,error=(type(error).__name__+': '+str(error)).splitlines()[0]))
+                installed.extend(dict(source=source,region=region,formation=formation) for formation in usable)
+                continue
             with tempfile.TemporaryDirectory(prefix='xeno-worldmap-battle-') as temporary:
                 for formation in formations:
                     try:BattleAssetImporter(self.disc,source,formation).install(Path(temporary)/str(formation),audio_cache=audio_cache,encounters=(formation,));usable.append(formation)
