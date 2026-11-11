@@ -325,18 +325,30 @@ public partial class TitleLoop
         catch (Exception error) { FieldFailed("Native battle return failed: "+error); }
     }
     private bool _mainMenuMissing;
+    /// <summary>80059171 as the world map leaves it for the kernel menu (80071904..80071908).</summary>
+    public const int WorldMapMenuMode=1;
+    /// <summary>The main menu's one catalogue: on the disc path the disc's (<see cref="DiscMenuCatalogs"/>, the same tables
+    /// the disc fields' owners read), on the converted reference its installed document.</summary>
+    private bool PrepareMainMenu()
+    {
+        if (!DiscFields) return MainMenu.Prepare(_assets);
+        MainMenu.Prepare(DiscMenuCatalogs.For(DiscFieldView.Discs(DiscRoot).Disc(1)).MainMenu); return true;
+    }
     private void OpenFieldMainMenu(FieldView view,XenoFieldState state)
     {
         if (MainMenu.IsOpen) return;
-        if (!MainMenu.Prepare(_assets))
+        if (!PrepareMainMenu())
         {
             state.MainMenuRequested=false;
             if (!_mainMenuMissing) { _mainMenuMissing=true; GD.PushWarning("This installation predates the main menu; reinstall the discs to use it."); }
             return;
         }
         bool processing=view.Field.IsPhysicsProcessing();
-        // 80078a98 hands the fe 99 word's low byte to the menu program; 800798bc chooses the body variant.
-        if (MainMenu.Present(view.ScriptEvents!.World,MainMenuState.Variant(state),state.MenuMode&0xff,()=>FieldMainMenuClosed(view,processing))!=Error.Ok) { state.MainMenuRequested=false; return; }
+        // 80078a98 hands the fe 99 word's low byte to the menu program (80059171); 800798bc chooses the body variant. The
+        // world map's loop (80071904..80071914) writes 80059171 = 1 before the kernel menu 8001c634: saving is offered there.
+        int mode=state.WorldMap!=null?WorldMapMenuMode:state.MenuMode&0xff;
+        if (MainMenu.Present(view.ScriptEvents!.World,MainMenuState.Variant(state),mode,()=>FieldMainMenuClosed(view,processing))!=Error.Ok) { state.MainMenuRequested=false; return; }
+        if (DiscFields) GD.Print($"DISC_MENUS main_menu open map={state.WorldMap!=null} request_mode={mode} members={MainMenu.State.Members} leader={MainMenu.Catalog!.Names[MainMenu.State.Party[MainMenu.State.Member]]}");
         Paused=true; view.Field.SetPhysicsProcess(false);
     }
     /// <summary>8007a3fc: the request is cleared and the field loop continues with the frame after the button.</summary>

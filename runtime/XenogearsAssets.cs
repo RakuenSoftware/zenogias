@@ -57,8 +57,27 @@ public partial class XenogearsAssets : Node
         _characterImages.Clear(); _portraitImages.Clear(); Revision = unchecked(Revision + 1);
         if (Failure == "") try { LoadTitleTextures(); } catch (FormatException error) { Failure = error.Message; }
     }
+    /// <summary>Whether the copy install (disc1/, disc2/ with disc.json) is at <see cref="TitleLoop.DiscRoot"/>.</summary>
+    public static bool CopiedDiscsInstalled => Xeno.Disc.XenoDiscSet.IsInstalled(ProjectSettings.GlobalizePath(TitleLoop.DiscRoot));
     private void LoadTitleTextures()
     {
+        if (CopiedDiscsInstalled)
+        {
+            // One source for the load screen's pictures: the disc's menu bundle (the converted PNGs are its old copies).
+            foreach (var (key, picture) in Xeno.Disc.TitleMenuSource.Load(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1)))
+            {
+                using var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels);
+                MenuTextures[key] = ScaledTexture(image, SpriteScaling); MenuSizes[key] = new(picture.Width, picture.Height);
+            }
+            // The converted reference still shows its title picture; on the disc path field 490 draws it.
+            if (ResolvedAssets.TryGetValue("title", out var titlePath))
+            {
+                using var title = new Image();
+                if (title.LoadPngFromBuffer(FileAccess.GetFileAsBytes(titlePath)) != Error.Ok || title.IsEmpty()) throw new FormatException("Cannot decode installed image: title");
+                TitleTexture = ScaledTexture(title, SpriteScaling);
+            }
+            return;
+        }
         foreach (string key in new[] { "title", "menu_new_game", "menu_continue", "menu_sound", "menu_settings", "menu_cursor", "menu_orb", "menu_orb_selected" })
         {
             using var image = new Image();
@@ -78,7 +97,15 @@ public partial class XenogearsAssets : Node
         Revision=unchecked(Revision+1);
         if (RootPath.Length > 0 && !RootPath.EndsWith('/')) RootPath += "/";
         _characterImages.Clear(); _portraitImages.Clear(); Failure = "";
-        if (!FileAccess.FileExists(RootPath + "manifest.json")) { Failure = "Provide your US Xenogears Disc1 and Disc2 images to install the game content."; return; }
+        if (!FileAccess.FileExists(RootPath + "manifest.json"))
+        {
+            // The copy install alone runs the game: the disc path reads every scene from the copied discs and the load
+            // screen's pictures from the menu bundle (TitleMenuSource). No converted content is needed.
+            if (!CopiedDiscsInstalled) { Failure = "Provide your US Xenogears Disc1 and Disc2 images to install the game content."; return; }
+            ResolvedAssets.Clear(); AssetMetadata.Clear(); TitleTexture = null;
+            try { LoadTitleTextures(); } catch (Exception error) when (error is System.IO.IOException or System.IO.InvalidDataException or InvalidOperationException or FormatException) { Failure = "The copied discs did not load: " + error.Message; }
+            return;
+        }
         try
         {
             using var manifestSource = JsonDocument.Parse(FileAccess.GetFileAsBytes(RootPath + "manifest.json"));

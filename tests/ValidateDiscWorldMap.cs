@@ -15,7 +15,7 @@ namespace Xeno.Tests;
 /// battle (8007528c / 80075e7c) starts through TitleLoop.StartDiscBattle, is fought and returns to the map at the same
 /// place; then --exit-walk leads to a map exit, entered with confirm (or by contact), which must arrive in a field through
 /// the map's entry table. Args: --disc-root=PATH --field=F --entry=E --walk=... [--map --map-walk=... --exit-walk=...
-/// --exit-field=N] [--capture=PREFIX] [--ticks=N] [--field-battles=N].
+/// --exit-field=N] [--capture=PREFIX] [--ticks=N] [--field-battles=N] [--map-menu (ValidateDiscWorldMap.Menu.cs)].
 /// </summary>
 public partial class ValidateDiscWorldMap : Node
 {
@@ -125,6 +125,7 @@ public partial class ValidateDiscWorldMap : Node
                 else if (arg.StartsWith("--exit-route=", StringComparison.Ordinal)) exitRoute = new Steering(Points(arg[13..]), "exit route");
                 else if (arg == "--map") map = true;
                 else if (arg == "--cycle") cycle = true;
+                else if (arg == "--map-menu") _mapMenu = true;
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
@@ -168,6 +169,7 @@ public partial class ValidateDiscWorldMap : Node
                         summary += $" map_battle=won gold+{world.Gold - goldBefore} exp+{expBefore - exp}";
                         if (owner.X != mapX || owner.Z != mapZ) throw new InvalidOperationException($"The map did not resume where its battle started: ({owner.X >> 12},{owner.Z >> 12}) after, ({mapX >> 12},{mapZ >> 12}) before.");
                         await Capture("map-after-battle");
+                        if (_mapMenu && !_mapMenuDone) { await MapMenu(loop); summary += " map_menu=ok"; }
                         stage = 2; schedule = exitWalk.Count > 0 ? exitWalk : mapWalk; step = 0; left = schedule[0].Item2;
                         GD.Print($"DISC_WORLDMAP map resumed at ({owner.X >> 12},{owner.Z >> 12}) battle at ({mapX >> 12},{mapZ >> 12}) enabled={owner.Enabled}");
                     }

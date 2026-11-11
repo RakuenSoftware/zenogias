@@ -34,7 +34,8 @@ public sealed class DiscMenuCatalogs
         var tables = new MenuTables(disc);
         MainMenu = new(tables.MainMenu());
         Merchants = Enumerable.Range(0, MenuTables.Merchants).Select(m => new ShopCatalog(tables.Merchant(m))).ToArray();
-        GearEquipment = new(tables.GearEquipment());
+        // One Gear parts table: the menu's Gear entry and the Gear merchants share it.
+        GearEquipment = (MainMenu.Gear ?? throw new InvalidOperationException("The disc's main-menu catalogue has no Gear tables.")).Equipment;
         GearMerchants = Enumerable.Range(0, MenuTables.GearMerchants).Select(m =>
         {
             try { return new GearMerchantCatalog(tables.GearMerchant(m)); }

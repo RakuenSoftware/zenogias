@@ -59,7 +59,11 @@ public partial class ValidateDiscTitle : Node
             TitleLoop.ChooseStartupPath();
             GD.Print($"DISC_TITLE startup disc_path={TitleLoop.DiscFields} disc_root={TitleLoop.DiscRoot}");
             if (!TitleLoop.DiscFields) throw new Exception("The normal startup did not choose the disc path for the installed discs.");
-            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); if (assets.Failure != "") throw new Exception(assets.Failure);
+            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
+            // --assets-root=DIR: the content root the game would find (the copy install has no converted manifest).
+            if (Array.Find(OS.GetCmdlineUserArgs(), a => a.StartsWith("--assets-root=", StringComparison.Ordinal)) is { } root) { assets.RootPath = root[14..].TrimEnd('/') + "/"; assets.ReloadAssets(); }
+            if (assets.Failure != "") throw new Exception(assets.Failure);
+            GD.Print($"DISC_TITLE content root={assets.RootPath} converted_manifest={FileAccess.FileExists(assets.RootPath + "manifest.json")} menu_pictures={string.Join(",", assets.MenuTextures.Keys)}");
 
             if (menuField >= 0)
             {
