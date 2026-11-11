@@ -34,7 +34,8 @@ public partial class DiscFieldView : Node3D
             var archive = FieldArchive.Load(disc, FieldId);
             var data = FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc));
             var (document, textures) = FieldDiscDocument.Build(data);
-            Field = new FieldScene(); AddChild(Field);
+            // Retail's views are proper rotations of its y-down coordinates (look-at 80073750): draw mirrored.
+            Field = new FieldScene { MirrorView = XenoHandedness.MirrorView }; AddChild(Field);
             var loaded = Field.LoadField(document, textures);
             if (loaded != Error.Ok) throw new InvalidOperationException($"Field {FieldId} from the disc did not load: {loaded}");
             Field.PrepareEnvironment();
@@ -59,6 +60,7 @@ public partial class DiscFieldView : Node3D
     /// <summary>One field frame of scripts (800a2030).</summary>
     public void Tick()
     {
+        Host.CameraFrame();
         Interpreter.Frame();
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
     }

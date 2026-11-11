@@ -151,6 +151,7 @@ def main():
                         entries=[[rng.randrange(0x400) for _ in range(32)] for _ in range(base.ACTOR_COUNT)],
                         party=[rng.choice([0, 1, 2, 3, 0xff]) for _ in range(3)], pad=0, accumulated=0, ended=rng.randrange(2),
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=[base.random_entity(rng) for _ in range(base.ACTOR_COUNT)],
+                        camera=base.camera_block(rng), screen=base.screen_block(rng), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(base.ACTOR_COUNT)],
                         sound=dict(music_active=rng.random() < 0.5, requested=rng.choice([0xff, rng.randrange(0, 0x60)]), field_change=rng.random() < 0.5,
                                    busy=rng.random() < 0.2, pending=rng.choice([-1, 0, 0]), start_volume=rng.choice([-1, 0]), bank_loading=rng.random() < 0.2, running=rng.random() < 0.8, tracks=rng.choice([0, rng.randrange(1 << 24)]), phase_slot=rng.randrange(4)))
             case['after'] = box.run(case)

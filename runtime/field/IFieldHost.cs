@@ -58,6 +58,27 @@ public interface IFieldHost
     bool FieldRunning { get; }
     /// <summary>8008a558: the disc reader is busy (800adb2c set or 800286cc reading); fe b0 waits (8008aadc).</summary>
     bool DiscBusy { get; }
+    /// <summary>The script-written field camera registers (800af880..800afa10). Camera opcodes change them and then
+    /// call <see cref="CameraChanged"/>, which hands the change to the engine's field camera.</summary>
+    FieldCamera Camera { get; }
+    /// <summary>A camera opcode changed <paramref name="change"/> in <see cref="Camera"/>.</summary>
+    void CameraChanged(CameraChange change);
+    /// <summary>The goal the drawn point eases toward: target 800af8c0, eye 800af8b0 (read by 60/64/ab, ad/ae).</summary>
+    Fixed3 CameraGoal(CameraFocus focus);
+    /// <summary>The drawn point: target 800af890, eye 800af880 (read by fe a8 / fe a9; ac's snap writes them).</summary>
+    Fixed3 CameraDrawn(CameraFocus focus);
+    /// <summary>A track of the part still runs: target 800af93e, eye 800af960 nonzero (read by ef, 8008fa38).</summary>
+    bool CameraMoving(CameraFocus focus);
+    /// <summary>The follow camera the frame update keeps (heading 800af9e6, pitch 800af9fc, distance 800af9f8,
+    /// zoom 800af9fe), read by 99 and fe 6d into the snapshot.</summary>
+    CameraFollow CameraFollow { get; }
+    /// <summary>The screen colour effects (800b20fc, f1); <see cref="ScreenChanged"/> hands a started layer to the engine.</summary>
+    FieldScreen Screen { get; }
+    void ScreenChanged(int layer);
+    /// <summary>e7 changed the clear colour (<see cref="FieldScreen.BackgroundRed"/>..).</summary>
+    void BackgroundChanged();
+    /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
+    Fixed3 ActorPosition(int actor);
     /// <summary>8009cd18: the actor has an open dialogue window (one of the four windows at 800c2aa0, stride 0x498,
     /// whose owner +0x0e is the actor and whose +0x06 is 0).</summary>
     bool DialogueWindowOpen(int actor);
@@ -87,6 +108,26 @@ public class UnboundFieldHost : IFieldHost
     public bool FieldChangeRequested { get; set; }
     public bool DiscBusy { get; set; }
     public bool FieldRunning { get; set; } = true;
+    public FieldCamera Camera { get; } = new();
+    public readonly System.Collections.Generic.List<CameraChange> CameraChanges = new();
+    /// <summary>Records the change; a snap puts the drawn point on the track start, as ac does (800af890 / 800af880).</summary>
+    public virtual void CameraChanged(CameraChange change)
+    {
+        CameraChanges.Add(change);
+        if (change == CameraChange.TargetSnap) TargetDrawn = Camera.TargetStart;
+        if (change == CameraChange.EyeSnap) EyeDrawn = Camera.EyeStart;
+    }
+    public Fixed3 TargetGoal, EyeGoal, TargetDrawn, EyeDrawn;
+    public int Zoom = 0x1000;
+    public virtual Fixed3 CameraGoal(CameraFocus focus) => focus == CameraFocus.Target ? TargetGoal : EyeGoal;
+    public virtual Fixed3 CameraDrawn(CameraFocus focus) => focus == CameraFocus.Target ? TargetDrawn : EyeDrawn;
+    public virtual bool CameraMoving(CameraFocus focus) => Camera.Ticks(focus) != 0;
+    public virtual CameraFollow CameraFollow => new(Camera.Heading, Camera.Pitch, Camera.Distance, Zoom);
+    public FieldScreen Screen { get; } = new();
+    public virtual void ScreenChanged(int layer) { }
+    public virtual void BackgroundChanged() { }
+    public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
+    public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
     public readonly System.Collections.Generic.HashSet<int> OpenWindows = new();
     public virtual bool DialogueWindowOpen(int actor) => OpenWindows.Contains(actor);
     public virtual void CloseDialogueWindow(int actor) => OpenWindows.Remove(actor);

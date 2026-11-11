@@ -82,6 +82,12 @@ internal static class RetailCases
                 host.RecordedSound.MusicBankLoading = sound.GetProperty("bank_loading").GetBoolean(); host.FieldRunning = sound.GetProperty("running").GetBoolean();
             }
         }
+        bool camera = item.TryGetProperty("camera", out var cameraHex);
+        if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!));
+        if (camera) CameraRegisters.Load(host, Convert.FromHexString(cameraHex.GetString()!), item.GetProperty("release").GetInt32());
+        if (item.TryGetProperty("positions", out var positions))
+            for (int actor = 0; actor < ActorCount; actor++)
+                host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
         if (item.TryGetProperty("windows", out var windows))
             for (int index = 0; index < 4; index++) host.Windows[index] = (windows[index].GetProperty("w6").GetInt32(), windows[index].GetProperty("wc").GetInt32(), windows[index].GetProperty("owner").GetInt32());
         var vm = new FieldInterpreter(script, bank, host);
@@ -94,6 +100,16 @@ internal static class RetailCases
         vm.Step();
         if (instruction[0] == 0xc6 && vm.Budget != 8 + 0x20) return $"budget {vm.Budget}";
         var after = item.GetProperty("after");
+        if (after.TryGetProperty("budget", out var budget) && budget.GetInt32() != vm.Budget) return $"budget retail {budget.GetInt32()}, runtime {vm.Budget}";
+        if (camera)
+        {
+            string? difference = CameraRegisters.Diff(host, Convert.FromHexString(cameraHex.GetString()!), Convert.FromHexString(after.GetProperty("camera").GetString()!), after.GetProperty("release").GetInt32());
+            if (difference is not null) return "camera " + difference;
+            difference = CameraRegisters.DiffScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!), Convert.FromHexString(after.GetProperty("screen").GetString()!));
+            if (difference is not null) return "screen " + difference;
+            if (after.GetProperty("projection").ValueKind == JsonValueKind.Number && (uint)after.GetProperty("projection").GetInt64() != (uint)host.Camera.Projection)
+                return $"projection retail {after.GetProperty("projection").GetInt64():x}, runtime {host.Camera.Projection:x}";
+        }
         var expectedVars = Convert.FromHexString(after.GetProperty("vars").GetString()!);
         for (int offset = 0; offset < 0x800; offset += 2)
         {
