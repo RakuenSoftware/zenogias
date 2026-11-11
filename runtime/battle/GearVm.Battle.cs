@@ -71,11 +71,12 @@ public sealed partial class GearVm
         Set(0x33, (_, f) => { int offset = f.S16(); if (Host.JumpFlag) f.Cursor = f.Start + offset; });
         // 3a 800ac984: unless the next action record (800aa7dc(2)) is feh, +22 is set and +35 clear (then on), waits while
         // the battle is pending.
-        // Both ways end in going on when nothing is pending, so the record is read only when it decides.
+        // Both ways end in going on when nothing is pending, and the record only decides with +22 set and +35 clear, so
+        // it is read only then (800aa7dc only reads).
         Set(0x3a, (c, f) =>
         {
             if (Host.Pending() == 0) return;
-            if ((Host.NextActionKind(2) & 0xff) != 0xfe && c.U8(0x22) != 0 && c.U8(0x35) == 0) return;
+            if (c.U8(0x22) != 0 && c.U8(0x35) == 0 && (Host.NextActionKind(2) & 0xff) != 0xfe) return;
             f.Wait();
         });
         // 3b 800ac9d4: jump to the instruction + s16 when the Gear's slot bit of 800c48e8 is set.

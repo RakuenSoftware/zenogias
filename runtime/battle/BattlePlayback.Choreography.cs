@@ -34,7 +34,7 @@ public sealed partial class BattlePlayback
         task.Set8(0xb0, 0); task.Set16(0x32, 0);
         Vm.SetScale(task, 0x2000);
         task.Set16(0x82, 0x2000); task.Wait = 0;
-        Vm.Tasks.Add(task);
+        Vm.Add(task);
         Camera.RestoreMode = 0; Camera.SetMode(0); Camera.Locked = true;
         int handle = _nextChoreography++;
         _choreographies[handle] = task;

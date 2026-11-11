@@ -28,7 +28,8 @@ public sealed partial class XenoFieldHost
         Scene.Rigs[id].Visible = true;
         var controller = new GearController { Skeleton = GearSkeleton.FromRig(rig), Name = $"field rig slot {slot} (actor {actor}, rig {resource} with {rig.Programs.Length} animations)", Slot = slot };
         controller.Programs = rig.Program;
-        controller.MotionScale = (int)Math.Round(rig.Scale * 4096);
+        controller.Configure(rig.Configuration);   // 801e75c4..801e7948: +1c is the configuration's +8 itself
+        controller.Initialize();   // 801e3534
         controller.Set8(0x34, 1);
         controller.Skeleton.Set8(0, 6, 1);   // 8009ec4c: the root's rotation order
         _rigs[slot] = (actor, controller, Scene.Rigs[id]);
@@ -70,11 +71,21 @@ public sealed partial class XenoFieldHost
     public IEnumerable<(int Slot, int Actor, GearController Controller)> RigSlots { get { foreach (var (slot, rig) in _rigs) yield return (slot, rig.Actor, rig.Controller); } }
     public long GearInstructions => _gearVm?.Executed ?? 0;
 
-    /// <summary>One field frame of the rigs: each controller's update and run, then its pose on the bones.</summary>
+    /// <summary>One field frame of the rigs. The actor draw pass (80075b44, at 80076418..80076454 for an actor whose +58 has
+    /// bit 40h, the rigged ones) hands each rig its actor's place: the controller's ground +60 = the actor's y (+26), the
+    /// root's x / z (+5c / +64) = the actor's (+22 / +2a); later in the frame (8007554c -> 8007520c -> 801e7d14) each
+    /// controller updates (801e36bc: 801e7298 stands the root on +60 unless +36, the tracks, the program 801e39f0), and
+    /// its pose shows on the bones.</summary>
     public void RigFrame()
     {
-        foreach (var (slot, (_, controller, body)) in _rigs)
+        foreach (var (slot, (actor, controller, body)) in _rigs)
         {
+            if (TryActorPosition(actor, out var place))
+            {
+                controller.Set16(0x60, (short)(place.Y >> 16));
+                controller.Skeleton.Set32(0, GearSkeleton.Translation, (short)(place.X >> 16));
+                controller.Skeleton.Set32(0, GearSkeleton.Translation + 8, (short)(place.Z >> 16));
+            }
             // 801e7e24..801e7e70 / 801e7f0c..801e7f60: the root's translation before the run (+0x11c..+0x124) less the one
             // after it is the frame's root motion (+0x128 / +0x12c / +0x130).
             int Root(int axis) => controller.Skeleton.S32(0, GearSkeleton.Translation + 4 * axis);
@@ -89,9 +100,40 @@ public sealed partial class XenoFieldHost
     private sealed class FieldGearHost : IGearHost
     {
         public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => throw new GearProgramException("A field Gear's ground follow / goal height needs the mecha module's ground lookup, not yet traced.");
-        /// <summary>801e3c6c: the field copy lands on the controller's own s16 +60 (its writer is not yet traced).</summary>
+        /// <summary>801e3c6c / 801e7298: the field copy stands on the controller's own s16 +60, which the actor draw pass writes
+        /// from the rig's actor each frame (80076418..80076424).</summary>
         public int LandingGround(GearController controller, int x, int z) => controller.S16(0x60);
         public int FollowGround(GearController controller, int x, int y, int z) => controller.S16(0x60);
         public int Random() => throw new GearProgramException("A field Gear's random branch (35) needs the field's kernel random, not yet wired.");
+        /// <summary>801dc040: 1b and 1c are the loop's continuation 801e5974 in the field copy.</summary>
+        public bool HasScreenSlots => false;
+        /// <summary>801e5fd0 / 801e5974: the field copy passes record 6 and 3f (no hit display).</summary>
+        public void HitCue() { }
+        /// <summary>801e5fa8: the field copy stops the emitter and passes an enabled record 3/4 (no start).</summary>
+        public void StartEmitter(GearController controller, int index, int mode, byte[] data, int offset) { }
+        /// <summary>The field copy's timeline records (801e5d44, table 801dc208): 1 (801e5de4) and 5 (801e5fc4) only pass their
+        /// records (no effect spawn, no sound); 2 (801e5df0) sets one of the field's two ribbons (801e864e..); 8 (801e6004)
+        /// starts reactions on the other mecha slots (801e8330 / 801e8394 over 801f8670 by the +10a mask).</summary>
+        public void TimelineEvent(GearController controller, int type, byte[] data, int offset)
+        {
+            switch (type)
+            {
+                case 1 or 5: return;
+                case 2:
+                {
+                    int n = data[offset + 3];
+                    if (data[offset + 4] == 0) { if (n >= Ribbons.Length) throw new GearProgramException($"Field rig {controller.Name}: ribbon {n} switched off past the field's two (801e5f74 writes outside them)."); Ribbons[n].Width = 0; return; }
+                    if (n >= Ribbons.Length) return;
+                    var r = Ribbons[n];
+                    r.Owner = data[offset + 5] != 0 ? -1 : controller.Slot; r.Bone = data[offset + 6];
+                    for (int i = 0; i < 3; i++) { r.Colour[i] = data[offset + 7 + i] << 4; r.Offset[i] = (short)(data[offset + 0xa + i * 2] | data[offset + 0xb + i * 2] << 8); }
+                    r.Width = data[offset + 0x10] | data[offset + 0x11] << 8;
+                    return;
+                }
+                default: throw new GearProgramException($"Field rig {controller.Name}: timeline record type {type} at 0x{offset:x} (field copy 801e5d44 table 801dc208{(type == 8 ? ": reactions 801e6004 on the mecha slots 801f8670" : "")}) is not modelled yet.");
+            }
+        }
+        /// <summary>The field's two ribbons (801e864e.., the field copy of 800d330a).</summary>
+        public readonly GearRibbon[] Ribbons = [new(), new()];
     }
 }

@@ -88,7 +88,7 @@ public partial class DiscBattleView : Node3D
             var arena = BattleArenaSource.Load(disc, row, Vram);
             Encounter = BattleEncounter.FromDisc(world, disc, FieldId, Formation);
             // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
-            Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom);
+            Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom, request.Entry);
             var state = Encounter.State;
             var (document, textures) = FieldDiscDocument.BuildArena(arena);
             var objects = document["objects"].AsGodotArray();
@@ -98,7 +98,7 @@ public partial class DiscBattleView : Node3D
                 objects.Add(new Godot.Collections.Dictionary { ["id"] = slot, ["model"] = -1, ["position"] = new Godot.Collections.Array { actor.Home.X, actor.Home.Y, actor.Home.Z }, ["sprite"] = true, ["grounded"] = true });
             }
             AddTargetMarkers(document, state, disc);
-            AddEffectActors(document); AddModelActors(document);
+            AddEffectActors(document); AddModelActors(document); AddCloneActors(document);
             Field = new FieldScene(); AddChild(Field);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
@@ -142,15 +142,16 @@ public partial class DiscBattleView : Node3D
                     continue;
                 }
                 SpriteBank bank; SpriteSheet? sheet = null; int stance;
-                // Enemies stand in their roster entry's default animation (+11); the party in animation 0 (the converter's opening; not yet traced).
-                if (slot < 3) { bank = BattleSprites.Party(disc, participant.Character.Id); stance = 0; }
+                // Enemies stand in their roster entry's default animation (+11); the party in animation 1 (801e67a4 -> 800ba984:
+                // stance and first animation 1).
+                if (slot < 3) { bank = BattleSprites.Party(disc, participant.Character.Id); stance = 1; }
                 else { (bank, var enemySheet) = roster.Drawing(participant.EnemyType); sheet = enemySheet; stance = roster.Entries[participant.EnemyType].DefaultAnimation; }
-                _drawings[slot] = (bank, bank.SheetPictures ? sheet : null, new SortedSet<int> { stance });
+                _drawings[slot] = (bank, bank.SheetPictures ? sheet : null, new SortedSet<int> { 0, stance });   // the drawing's default clip is animation 0 (idle)
                 // The party member's attack bundle (the alternate set +4c): its frames join the drawing from AlternateFrames.
                 if (slot < 3) _attackBanks[slot] = Xeno.Battle.BattleEffectBanks.PartyAttacks(disc, participant.Character.Id);
                 Draw(slot, assets);
                 string id = participant.ActorId;
-                if (Field.SetActorAnimation(id, stance == 0 ? "idle" : "animation." + stance) != Error.Ok) throw new InvalidOperationException($"Slot {slot} has no animation {stance}.");
+                if (Field.SetActorAnimation(id, stance switch { 0 => "idle", 1 => "walk", _ => "animation." + stance }) != Error.Ok) throw new InvalidOperationException($"Slot {slot} has no animation {stance}.");
                 var body = Field.Actors[id];
                 participant.ReadPosition = () => new(body.Position.X, body.Position.Y, body.Position.Z);
                 participant.WritePosition = value => Field.SetActorPosition(id, new(value.X, value.Y, value.Z));
@@ -222,6 +223,12 @@ public partial class DiscBattleView : Node3D
             var file = disc.DirectoryFile(Xeno.Battle.BattleEffectBanks.AbilityDirectory, ability * 2 + 0x21);
             if (file.Length <= 0x10) return;
             FieldVram.UploadStream(Pictures.Words, file);
+            foreach (var slot in _sheetSetSlots) _staleSheetSlots.Add(slot);
+        };
+        // MoveImage (8004495c) from the effects (c3 6b) and the ability load (resource e3h) on the battle's one VRAM.
+        Playback.VramMove = (x, y, width, height, toX, toY) =>
+        {
+            Pictures.Words.Move(x, y, width, height, toX, toY);
             foreach (var slot in _sheetSetSlots) _staleSheetSlots.Add(slot);
         };
         Playback.ReloadResidentWaves = () => throw new NotSupportedException("800bf9ec: directory 0x2c file 1's waves are uploaded again through 8002dde4, which the sound host does not model.");

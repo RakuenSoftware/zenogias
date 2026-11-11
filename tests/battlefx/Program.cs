@@ -26,9 +26,19 @@ internal static class Program
             "fieldsprites" => FieldSpriteScan.Run(discs),
             "pictures" => AbilityPictures.Run(discs),
             "models" => AbilityPictures.Models(discs),
+            // `file D N OUT`: writes engine directory D file N of disc 1 (e.g. the battle modules: 14 N) for disassembly.
+            "file" => WriteFile(discs[0], int.Parse(args[1]), int.Parse(args[2]), args[3]),
             "scan" => Scanner.Run(discs, Option("--report", "/home/virant/dev/wol/xeno-agents/OPCODES_BATTLE.md")),
             _ => Fail(mode),
         };
+    }
+
+    private static int WriteFile(string image, int directory, int number, string path)
+    {
+        using var disc = Xeno.Disc.XenoDisc.OpenImage(image);
+        var data = disc.DirectoryFile(directory, number); System.IO.File.WriteAllBytes(path, data);
+        Console.WriteLine($"directory {directory} file {number}: {data.Length} bytes -> {path}");
+        return 0;
     }
 
     private static int Fail(string mode) { Console.Error.WriteLine($"Unknown mode {mode}."); return 2; }

@@ -37,7 +37,9 @@ public sealed partial class BattleGears : IGearHost
         _encounter = encounter; _terrain = terrain; _random = random; _arena = arenaConfiguration; Camera = camera;
         Vm = new GearVm(this) { Arctangent = arctangent };
         Vm.ConditionValue = GearVm.Distance;
-        Vm.ActionEnd = controller => { if (controller.Slot == Acting) ActionEnded = true; };
+        // 800b9258: any controller's run that ended through 02 without +35 counts the action driver's +34 up (while a
+        // driver exists, 800c3610), which plays the driver's next record (800ba060..800ba08c -> 800b9c78).
+        Vm.ActionEnd = _ => { if (Acting >= 0) ActionEnded = true; };
         var state = encounter.State;
         _disc = disc;
         byte[]? overlay = null; System.Collections.Generic.Dictionary<int, int>? enemyGears = null;
@@ -56,9 +58,10 @@ public sealed partial class BattleGears : IGearHost
             var skeleton = GearSkeleton.FromRig(rig);
             var controller = new GearController { Skeleton = skeleton, Name = $"slot {slot}", Slot = slot };
             controller.Programs = animation => animation < 0x50 ? rig.Program(animation) : BundleProgram(controller, animation);
-            // 800a9124: +1c = the rig configuration's scale (+8) when the setup flag 40h is set; else that scale times
-            // the s16 at [800658c8]+344 (not yet traced: taken as 4096).
-            controller.MotionScale = (int)Math.Round(rig.Scale * 4096);
+            // 800a8bf0 from 800bb540 -> 800a979c (setup flags 0): the configuration record, the motion scale times the
+            // arena configuration's s16 +344 ([800658c8]+344, 800a90f8..800a9118).
+            controller.Configure(rig.Configuration, (short)ArenaWord(0x344));
+            controller.Initialize();   // 800aa898
             controller.Set8(0x34, 1);
             skeleton.Set8(0, 6, 1);   // 8009ec4c: the root's rotation order
             // The root: the combatant's home in retail units (x, -y, z), its heading towards its current target.
@@ -70,10 +73,16 @@ public sealed partial class BattleGears : IGearHost
         }
     }
 
+    /// <summary>800a9458..800a9468: once set up, each combatant's Gear starts animation 0 of its own programs (800aa934).</summary>
+    public void StartPrograms()
+    {
+        for (int slot = 0; slot < BattleState.SlotCount; slot++) if (Controllers[slot] is { } controller) Vm.Start(controller, 0);
+    }
+
     /// <summary>Animation 50h.. of the loaded Gear effect bundle (+0c +4, word n-4eh); refused without a bundle (retail
     /// reads through a null +0c).</summary>
     private static byte[]? BundleProgram(GearController controller, int animation) =>
-        controller.Bundle is GearBundle bundle ? bundle.Program(animation) : throw new GearProgramException($"Gear {controller.Name}: animation {animation:x} comes from the Gear effect bundle (+0c), none loaded.");
+        controller.Bundle is GearBundle bundle ? bundle.Program(animation) ?? throw new GearProgramException($"Gear {controller.Name}: animation {animation:x} has no program in bundle file {bundle.File} (part 0 holds {bundle.Animation.Length} entries: {string.Join(",", System.Linq.Enumerable.Select(bundle.Animation, a => a.Length))}; 800aa9b8 reads entry n - 4eh of +0c +4).") : throw new GearProgramException($"Gear {controller.Name}: animation {animation:x} comes from the Gear effect bundle (+0c), none loaded.");
 
     /// <summary>800bee2c -> 800aa320: the slot's Gear plays <paramref name="animation"/> for its action against <paramref name="target"/>
     /// (+35 = 0, 800c3d40 = slot, 800c3e30 = target).</summary>
@@ -103,6 +112,7 @@ public sealed partial class BattleGears : IGearHost
         ActingGear = slot & 0xffff; Target = mask & 0xffff;
         if (Gear(slot & 0xffff) is not { } controller) throw new GearProgramException($"800aa384: slot {slot} has no Gear controller (800d3368).");
         controller.Set8(0x35, 1);
+        (Effects ?? throw new GearProgramException("800aa384: the effect interpreter's task count (80059464) is not connected.")).OpenTaskCount();   // 800aa3d4..800aa3e0
         _eventEnds[slot & 0xffff] = ended;
         Vm.Start(controller, action, Target);
     }
@@ -138,6 +148,8 @@ public sealed partial class BattleGears : IGearHost
         _buffer = 1 - _buffer;
         // 800a9dc8: the camera tracks after the controllers while 800c3df8.
         if (Camera.TracksRunning) Camera.UpdateTracks(Vm.TrackPool, 1, _buffer, this, _terrain);
+        // 800a9df4..800a9e30: the attached Gears (+5c below ffh) follow their bones (800aab34).
+        for (int slot = 0; slot < Controllers.Length; slot++) if (Controllers[slot] is { } attached && attached.U8(0x5c) < 0xff) Vm.Attach(attached);
         Publish();
     }
 

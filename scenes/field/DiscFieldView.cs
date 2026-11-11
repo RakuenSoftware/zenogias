@@ -152,11 +152,11 @@ public partial class DiscFieldView : Node3D
         Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
         Host.DrawnViewHeading(); // 800739c0 -> 80073a4c after 8008110c: 800af98e
         Interpreter.FacingPass(); // 800739c0 -> 80073c84: facing +0x108 eases; the drawn objects face it
-        Host.RigFrame(); // the mecha module's controllers (801e39f0 per slot; its place in the frame order is not yet traced)
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
         Host.SpriteFrame(); // 800752c8 -> 80075360: each sprite object's program runs (80023210), the drawings show its frame
         Interpreter.DrawPass(); // 80075c54: field entity +0x40..+0x48 = the drawn position
+        Host.RigFrame(); // 8007554c: after the draw pass 800752c8 (80075b44 hands each rig its actor's place), 8007520c -> 801e7d14 runs the mecha slots
         State.Pictures.Frame(Host); // the draw (800757f0 / 800757f8): texture strips, then the palette upload
         var flushed = Vram.Flush(); if (flushed != Error.Ok) throw new InvalidOperationException($"The field's VRAM pictures did not update: {flushed}.");
         ScreenPicture.EndTick(); // 800782e4 -> 800a5924 after the frame's scripts and draw
