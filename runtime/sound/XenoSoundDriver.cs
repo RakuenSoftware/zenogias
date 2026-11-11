@@ -49,6 +49,7 @@ public sealed class XenoSoundDriver : IDisposable
     private const uint SoundPlayCue = 0x80039ec4;       // (set id << 16 | sound, channel): movie cue, driver channel (channel & 0xfe) ^ 8 at 0x6000
     private const uint SoundStopChannel = 0x8003a20c;   // (channel)
     private const uint SoundStopAll = 0x80039ff8;       // ()
+    private const uint SoundStopSet = 0x8003a094;       // (set): stops every channel playing a sound of the set (identifier +0x14)
     private const uint SoundChannelVolume = 0x8003a450; // (channel, volume, ticks)
     private const uint SoundChannelPan = 0x8003a55c;    // (channel, pan)
     private const uint SoundChannelLevel = 0x8003a344;  // (channel, volume): at once
@@ -175,6 +176,8 @@ public sealed class XenoSoundDriver : IDisposable
     public void PlayCue(int sound, int channel) => Call(SoundPlayCue, sound, channel);
     public void StopSoundChannel(int channel) => Call(SoundStopChannel, channel);
     public void StopAllSounds() => Call(SoundStopAll);
+    /// <summary>8003a094(set): every active channel whose set identifier is the set's (+0x14) stops.</summary>
+    public void StopSetSounds(uint set) => Call(SoundStopSet, unchecked((int)set));
     public void SetSoundChannelVolume(int channel, int volume, int ticks) => Call(SoundChannelVolume, channel, volume, ticks);
     public void SetSoundChannelPan(int channel, int pan) => Call(SoundChannelPan, channel, pan);
     public void SetSoundChannelLevel(int channel, int volume) => Call(SoundChannelLevel, channel, volume);
