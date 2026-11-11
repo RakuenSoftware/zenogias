@@ -1,8 +1,7 @@
 namespace Xeno.Field;
 
 /// <summary>
-/// Opcodes on the actors' drawn objects and the draw pass's words: the sprite blend fe 5e (8008f2d8), the colour triples
-/// fe 5f / fe 9a (8008f1c8 / 8008f0b4), the page tables fe a6 / fe a7 (800888a4 / 800889bc), the party sprite's signal
+/// Opcodes on the actors' drawn objects and the draw pass's words: the sprite blend fe 5e (8008f2d8), the page tables fe a6 / fe a7 (800888a4 / 800889bc), the party sprite's signal
 /// fe c1 (80088508), the ordering-table boundary fe 6a (8008a604) and the model turn fe 6f (8008b45c). The drawn object
 /// is the sprite owner's (the host's sprite task over <see cref="FieldActor.Model"/>); the script entity words are this
 /// interpreter's.
@@ -13,17 +12,7 @@ public sealed partial class FieldInterpreter
     {
         // fe 5e mode (8008f2d8): 80023290(the running actor's drawn object, mode); 4 bytes.
         Register(0x15e, static vm => { vm.Host.SpriteBlend(vm.Actor, vm.ImmediateOrVariable(2)); vm.Advance(4); });
-        // fe 5f flags r g b (8008f1c8): the running actor's colour triples (+0xfc.. with flags bit 0, +0xff.. with bit 1)
-        // take the three operands (800acdec, low bytes); 9 bytes.
-        Register(0x15f, static vm => { vm.SetColours(vm.Host.Actor(vm.Actor), vm.U8(2), 3); vm.Host.ActorChanged(vm.Actor, ActorChange.SpriteLook); vm.Advance(9); });
-        // fe 9a flags actor r g b (8008f0b4): the same for the named actor (8009cdb4; 0xff, an empty party slot, none);
-        // 10 bytes.
-        Register(0x19a, static vm =>
-        {
-            int target = vm.ActorOperand(3);
-            if (target != 0xff) { vm.Target(target, "fe 9a"); vm.SetColours(vm.Host.Actor(target), vm.U8(2), 4); vm.Host.ActorChanged(target, ActorChange.SpriteLook); }
-            vm.Advance(10);
-        });
+        // fe 5f / fe 9a (the colour triples) and fe 46 are FieldInterpreter.Actors.cs / Rigs.cs's.
         // fe a6 page (800888a4): the running actor's drawn object gets a page table of two entries (8002303c(object, 2, 0)),
         // entry 1 = (page &amp; 0xf) &lt;&lt; 6 and ((page &gt;&gt; 4) &lt;&lt; 8) + row; the script entity keeps the page in +0x12c bits 24..27,
         // the row word's low 9 bits in +0x130 bits 0..8, the table kind 1 in +0x12c bits 16..17 (bits 18..23 cleared); 6 bytes.
@@ -103,8 +92,6 @@ public sealed partial class FieldInterpreter
         Register(0x170, static vm => { vm.Host.Control.TurnFlags = (byte)(vm.ImmediateOrVariable(2) - 0x80); vm.Advance(4); });
         // fe ce n (800a0dc0): 800b234a = n (800acdec +1), the mecha module's frame word; 4 bytes.
         Register(0x1ce, static vm => { vm.Rigs.FrameWord = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });
-        // fe 46 mode (8008ae5c): +4 bit 0x20000 set for mode 0, cleared for any other; 3 bytes.
-        Register(0x146, static vm => { if (vm.U8(2) == 0) vm.Entity.Flags4 |= 0x20000; else vm.Entity.Flags4 &= ~0x20000u; vm.Advance(3); });
         // fe 6a boundary (8008a604): the ordering-table boundary 800b21d4 (s16); 4 bytes.
         Register(0x16a, static vm => { vm.Host.Control.DrawBoundary = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });
         // fe 6f x z y flags (8008b45c): the model turn angles 800b2184 (8009cf78, flags 0x80), 800b2188 (8009cfbc, 0x40) and
@@ -117,14 +104,6 @@ public sealed partial class FieldInterpreter
             vm.ObjectTurnY = (short)vm.Operand(6, flags, 0x20);
             vm.Advance(9);
         });
-    }
-
-    /// <summary>fe 5f / fe 9a: the three operands at <paramref name="at"/> (800acdec, stored as bytes) into the first colour
-    /// triple when <paramref name="flags"/> has bit 0, into the second when it has bit 1 (read again).</summary>
-    private void SetColours(FieldActor words, int flags, int at)
-    {
-        if ((flags & 1) != 0) for (int channel = 0; channel < 3; channel++) words.Colours[channel] = (byte)ImmediateOrVariable(at + 2 * channel);
-        if ((flags & 2) != 0) for (int channel = 0; channel < 3; channel++) words.Colours[3 + channel] = (byte)ImmediateOrVariable(at + 2 * channel);
     }
 
     /// <summary>fe a6 / fe a7's operand pair at <paramref name="at"/>: the page (low four bits of the first, 800acdec) and

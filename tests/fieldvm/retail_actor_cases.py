@@ -33,9 +33,9 @@ PLACE_OPS = (0x19, 0x1a, 0x1b, 0x1d)
 # The drawn object's travel record (+0x7c) of actor a: TRAVEL + 0x40 * a (+0x0c the signal, +0x18 the page table); its set
 # record (+0x24) SET_RECORDS + 0x10 * a (+4 / +6 the picture origin 8002303c copies into entry 0).
 TRAVEL, SET_RECORDS, RIGS = 0x80148000, 0x80149000, 0x8014a000
-SPRITE_OPS = (0x15e, 0x15f, 0x19a, 0x1a6, 0x1a7, 0x1c1)
+SPRITE_OPS = (0x15e, 0x1a6, 0x1a7, 0x1c1)   # fe 5f / fe 9a: the field oracle (actor_colours)
 # Drawing words of the script entity: +0x128 (fe c5), +0x11e (fe 5b), +0x134 / +0xee (dd); fe 38 reads the positions.
-LOOK_OPS = (0x1c5, 0x15b, 0xdd, 0x138, 0x18b, 0x146, 0x1ce, 0x105, 0x1ca)
+LOOK_OPS = (0x1c5, 0x15b, 0xdd, 0x138, 0x18b, 0x1ce, 0x105, 0x1ca)   # fe 46: the field oracle
 
 
 class ActorSandbox(base.Sandbox):
@@ -244,7 +244,6 @@ def instruction(rng, op):
     if op == 0x1ca: return bytes([0xfe, 0xca, rng.choice([0, 0, 1, 1, 2, 5])])
     if op == 0x105: return bytes([0xfe, 0x05, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe, 0xfd])]) + literal_or_variable([0, 1, 2, 3]) + u16(rng.randrange(0x400))
     if op == 0x18b: return bytes([0xfe, 0x8b]) + u16(base.variable(rng))
-    if op == 0x146: return bytes([0xfe, 0x46, rng.choice([0, 0, 1, 2, 0xff])])
     if op == 0x1ce: return bytes([0xfe, 0xce]) + literal_or_variable([0, 0x40, 0x20, 0x7fff])
     if op == 0x1c5: return bytes([0xfe, 0xc5]) + literal_or_variable([0, 1, 2, 3, 0xf]) + literal_or_variable([0, 1, 5, 0x20, 0xfff])
     if op == 0x15b: return bytes([0xfe, 0x5b]) + literal_or_variable([0, 0x10, 0x40, 0x5b, 0x200, 0x7fff])
@@ -253,8 +252,6 @@ def instruction(rng, op):
         return bytes([op]) + (struct.pack('<h', rng.choice([0, 1, 2, 3, 4, -1])) if flags & 0x80 else u16(base.variable(rng))) + (struct.pack('<h', rng.randrange(-0x8000, 0x8000)) if flags & 0x40 else u16(base.variable(rng))) + bytes([flags])
     if op == 0x138: return bytes([0xfe, 0x38]) + u16(base.variable(rng)) + bytes([rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe, 0xfd]), rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe, 0xfd])])
     if op == 0x15e: return bytes([0xfe, 0x5e]) + literal_or_variable([0, 1, 2, 3, 4, 7, 8, 0x7fff])
-    if op == 0x15f: return bytes([0xfe, 0x5f, rng.randrange(4) | rng.choice([0, 0, 0x80, 0x40])]) + b''.join(literal_or_variable([0, 0x14, 0x80, 0xc8, 0xff, 0x7fff]) for _ in range(3))
-    if op == 0x19a: return bytes([0xfe, 0x9a, rng.randrange(4) | rng.choice([0, 0, 0x80]), rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe, 0xfd])]) + b''.join(literal_or_variable([0, 0x14, 0x80, 0xc8, 0xff, 0x7fff]) for _ in range(3))
     if op == 0x1a6: return bytes([0xfe, 0xa6]) + literal_or_variable([0x0e, 0x0f, 0x16, 0x18, 0x19, 0x123, 0]) + literal_or_variable([0, 0x80, 0xff, 1])
     if op == 0x1a7: return bytes([0xfe, 0xa7]) + b''.join(literal_or_variable([0x0e, 0x0f, 0x16, 0x18, 0x19, 0x123, 0]) + literal_or_variable([0, 0x80, 0xff, 1]) for _ in range(2))
     if op == 0x1c1: return bytes([0xfe, 0xc1]) + u16(base.variable(rng)) + u16(base.variable(rng)) + u16(0x8000 | rng.randrange(3))

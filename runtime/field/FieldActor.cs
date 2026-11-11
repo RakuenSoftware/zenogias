@@ -58,6 +58,11 @@ public sealed class FieldActor
     /// or party slot (bit 0x80 = from the field's sprite-bank section), +0x130 bits 28..29 the CLUT bank, +0x134 bits 0..3 /
     /// bit 4 the CLUT x and mode. 8008bf38 draws a moved party actor again from it.</summary>
     public FieldSpriteSetup Drawing;
+    /// <summary>Script entity +0xfc..+0xfe and +0xff..+0x101: two RGB colours fe 9a writes (8008f0b4). The actor draw pass
+    /// hands them to the actor's sprite (80021b98) when its animation +0xe8 is ffdeh or ffdfh and +4 lacks 2000000h
+    /// (80076118..800761d4: the first with sprite +3d = efh, the second with f7h). Entity creation sets all six to 0x80
+    /// (80080bb8..80080bcc).</summary>
+    public readonly byte[] Colours = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80];
     /// <summary>Script entity +0x118: a model object's (object flags 0x2000) 32 part words (80081028 allocates 0x80 bytes,
     /// zeroed; db writes them); the model draw reads one per part through 80080a18.</summary>
     public readonly int[] PartWords = new int[32];
@@ -126,11 +131,6 @@ public sealed class FieldActor
     /// <summary>Script entity +0x110 (12 bytes from 80031bdc, +0x134 bit 0x80 once given): the carrier's model rotation (its
     /// field entity +0x50 / +0x52 / +0x54) when the actor boarded it and the whole distance between them (800825ac).</summary>
     public (ushort X, ushort Y, ushort Z, short Distance)? CarrierRecord;
-    /// <summary>Script entity +0xfc..+0xfe and +0xff..+0x101: two colour triples (0x80 = 1.0; entity creation 80080bb8..80080bcc
-    /// sets all six to 0x80). fe 5f (8008f1c8, the running actor) and fe 9a (8008f0b4, a named one) write the first when their
-    /// flags byte has bit 0, the second when it has bit 1. The draw pass hands them to 80021b98 for an actor whose
-    /// animation +0xe8 is 0xffde / 0xffdf (80076148, 800761a4).</summary>
-    public readonly byte[] Colours = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80];
     /// <summary>Script entity +0x128 (u16): the rig record the actor's model is drawn on, rig slot &lt;&lt; 12 | record (0xffff none,
     /// entity creation 80080bd4; fe c5 writes it). The draw pass (80074bf4..80074c68) composes the record's world frame
     /// (801e72cc) with the actor's own matrix.</summary>

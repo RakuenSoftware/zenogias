@@ -38,6 +38,12 @@ public sealed partial class BattleEffectVm
     public Func<int, byte[]>? ModuleFile;
     private byte[]? _module;
 
+    /// <summary>Frame set record 8005a474, the one the kernel binder 80022224 fills for these callers: a Gear bundle's drawing
+    /// bank when 05 prepares it (800ab3e4..800ab414), the ability resource when it is cast (800b7f28), and a part of a
+    /// resource 800c0fac registers that is neither "seds" nor "wds " (800c10b4). A Gear timeline effect whose +12 is set
+    /// draws from it (800ae634).</summary>
+    public Xeno.Disc.SpriteBank? BoundSet;
+
     /// <summary>80022224's module note for a set a task attaches (800222bc).</summary>
     public void NoteAttach(Xeno.Disc.SpriteBank? set)
     {

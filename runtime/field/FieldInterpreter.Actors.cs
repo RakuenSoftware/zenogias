@@ -17,6 +17,15 @@ public sealed partial class FieldInterpreter
     /// <summary>800aea44: the eight directions aa turns against the camera heading (8009ad1c).</summary>
     public const int CameraDirections = unchecked((int)0x800aea44);
 
+    /// <summary>fe 9a / fe 5f: flags byte +2 bit 0 sets the actor's script entity +fc..+fe, bit 1 +ff..+101, each from the
+    /// low bytes of the three 800acdec operands from <paramref name="operands"/>.</summary>
+    private void SetColours(int actor, int operands)
+    {
+        int flags = U8(2); var colours = Host.Actor(actor).Colours;
+        for (int set = 0; set < 2; set++)
+            if ((flags >> set & 1) != 0) for (int i = 0; i < 3; i++) colours[set * 3 + i] = (byte)ImmediateOrVariable(operands + 2 * i);
+    }
+
     private void RegisterActors()
     {
         Register(0x16, static vm => vm.BindPartyMember());                                   // 800a08b8
@@ -26,6 +35,16 @@ public sealed partial class FieldInterpreter
         Register(0x1b6, static vm => vm.TakeControl());                                       // fe b6, 80087e98
         Register(0x14a, static vm => vm.LoadActorFile());                                    // fe 4a, 8008ace8
         Register(0x14b, static vm => vm.BindActorFile());                                    // fe 4b, 8008a9ac
+        // fe 9a (8008f0b4): the actor operand (8009cdb4, +3); unless it is absent (ffh) flags byte +2 bit 0 writes its script
+        // entity +fc..+fe and bit 1 +ff..+101 from the low bytes of three 800acdec operands (+4, +6, +8); 10 bytes.
+        // fe 5f (8008f1c8): the same for the running actor, operands +3, +5, +7; 9 bytes.
+        Register(0x19a, static vm =>
+        {
+            int actor = vm.ActorOperand(3);
+            if (actor != 0xff) vm.SetColours(actor, 4);
+            vm.Advance(10);
+        });
+        Register(0x15f, static vm => { vm.SetColours(vm.Actor, 3); vm.Advance(9); });
         Register(0x147, static vm => { vm.TurnRate = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });   // fe 47, 8008b144: 800b21b4
         Register(0x23, static vm => { vm.Entity.ObjectFlags |= 0x20; vm.Host.ActorVisible(vm.Actor, false); vm.Advance(1); }); // 8009e040: field entity +0x58 |= 0x20
         Register(0xa7, static vm => { vm.PlayerControl(); vm.Advance(1); });                 // 8009f5f4

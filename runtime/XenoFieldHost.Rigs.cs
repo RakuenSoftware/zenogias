@@ -72,6 +72,18 @@ public sealed partial class XenoFieldHost
         return (actor, anchor);
     }
 
+    /// <summary>801e72cc(matrix, slot, record): record 0's +0c (the root's drawing matrix), or it composed with record n's +2c
+    /// (8004931c). An empty slot leaves the caller's matrix unwritten (801e72e8), which is refused.</summary>
+    public Xeno.Field.GteMatrix RigRecordFrame(int slot, int record)
+    {
+        if (!_rigs.TryGetValue(slot, out var rig)) throw new GearProgramException($"801e72cc: rig slot {slot} is empty (801f8670[{slot}]); retail leaves the caller's matrix unwritten.");
+        var s = rig.Controller.Skeleton;
+        if ((uint)record >= (uint)s.Count) throw new GearProgramException($"801e72cc: rig slot {slot} has {s.Count} skeleton records; record {record} asked.");
+        var m = s.Matrix(0, 0x0c);
+        if (record != 0) Xeno.Battling.BattlingMath.Compose(m, s.Matrix(record, 0x2c), out m);
+        return new(m.M00, m.M01, m.M02, m.M10, m.M11, m.M12, m.M20, m.M21, m.M22, m.Tx, m.Ty, m.Tz);
+    }
+
     /// <summary>The bound slots for reports: slot, actor, controller.</summary>
     public IEnumerable<(int Slot, int Actor, GearController Controller)> RigSlots { get { foreach (var (slot, rig) in _rigs) yield return (slot, rig.Actor, rig.Controller); } }
     public long GearInstructions => _gearVm?.Executed ?? 0;
@@ -165,9 +177,13 @@ public sealed partial class XenoFieldHost
                     // 801e6004: for each of the eight mecha slots (801f8670) whose bit is set in the program's mask +10a, that
                     // holds a controller, with record +5 (the animation) above 0, a reaction starts: 801e8394 (the source's
                     // animation, unless the slot is the first of the mask) or 801e8330 (its own). The choice reads the
-                    // halfword at 0x50($sp) of 801e5d44's frame (801e6014), which that routine never writes: stack left over
-                    // from earlier calls, not modelled. The mask is the target mask 801f863c at the program's start
-                    // (801e36a0), written only by these reactions, so a program fe 3c started has none and the record passes.
+                    // halfword at 0x50($sp) of 801e5d44's frame (801e6014), which nothing in the frame's call tree writes
+                    // (801e36bc's 801e7298, 801dc848 / 801dc5c0, 801ddbf8 and 801e39f0 leave that word alone, and 801e7d14
+                    // calls only the leaf 8003f8cc before them): what earlier calls of 8007520c left there. It never
+                    // matters: the mask is 801f863c at the program's start (801e36a0), which only 801e8330 (801e835c, = a1)
+                    // and 801e8394 (801e83d4) write, and every caller outside case 8 passes a1 = 0 (fe 3c 8008b1b0, the Gear
+                    // actor animation 800822dc, the rig load 800a2520), so no field program has a mask bit and no reaction
+                    // starts. A set bit would be a state retail never reaches; it is refused.
                     int mask = controller.U16(0x10a);
                     for (int slot = 0; slot < 8; slot++)
                         if ((mask >> slot & 1) != 0 && slots(slot) != null && data[offset + 5] > 0)
