@@ -57,6 +57,41 @@ public sealed partial class XenoFieldHost
     public IEnumerable<(int Slot, int Actor, GearController Controller)> RigSlots => GearRigs.Slots;
     public long GearInstructions => _gearRigs?.Instructions ?? 0;
 
-    /// <summary>One field frame of the rigs (<see cref="FieldGearRigs.Frame"/>); each slot's pose shows on its bones.</summary>
-    public void RigFrame() => GearRigs.Frame(Interpreter, this, (slot, _, controller) => { if (_rigBodies.TryGetValue(slot, out var body)) GearRigScene.Pose(body, controller.Skeleton); });
+    /// <summary>One field frame of the rigs (<see cref="FieldGearRigs.Frame"/>); each slot's pose shows on its bones, and the
+    /// models drawn on a rig record follow it.</summary>
+    public void RigFrame()
+    {
+        GearRigs.Frame(Interpreter, this, (slot, _, controller) => { if (_rigBodies.TryGetValue(slot, out var body)) GearRigScene.Pose(body, controller.Skeleton); });
+        PresentRigRecords();
+    }
+
+    private readonly HashSet<int> _rigRecordsPending = new(), _onRigRecords = new();
+
+    /// <summary>
+    /// fe c5's rig record (script entity +0x128 = slot &lt;&lt; 12 | record): the draw pass (80074bf4..80074c68) makes the actor's
+    /// model matrix the record's world frame (801e72cc) composed with the actor's own matrix (8004931c), so the actor's
+    /// place and turn are taken in the record's frame: the actor node goes under the record's anchor (its own transform kept
+    /// as the local one); 0xffff puts it back in the field. A record of an empty slot (retail composes the matrix 801e72cc
+    /// left unwritten) waits for its rig and is reported.
+    /// </summary>
+    private void PresentRigRecords()
+    {
+        if (_rigRecordsPending.Count == 0) return;
+        foreach (int actor in new List<int>(_rigRecordsPending))
+        {
+            ushort record = Actor(actor).RigRecord; string id = Id(actor);
+            if (record == 0xffff)
+            {
+                if (_onRigRecords.Remove(actor) && Scene.ParentActor(id, "") != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot return to the field from its rig record.");
+                _rigRecordsPending.Remove(actor); continue;
+            }
+            int slot = record >> 12;
+            if (!GearRigs.Has(slot)) { Report($"rigrecord{actor}", $"rig_record actor={actor} record={record:x4} reason=\"its rig slot {slot} is empty (801e72cc leaves the matrix unwritten)\""); continue; }
+            var (parent, anchor) = RigRecordAnchor(slot, record & 0xfff);
+            var placed = Scene.ParentActor(id, parent, anchor);
+            if (placed != Error.Ok) throw new InvalidOperationException($"Field actor {actor}: the engine cannot draw it on rig record {record:x4} ({placed}).");
+            _onRigRecords.Add(actor); _rigRecordsPending.Remove(actor);
+            GD.Print($"XENO_FIELD_DRAWING rig_record actor={actor} record={record:x4} on={parent}/{anchor}");
+        }
+    }
 }

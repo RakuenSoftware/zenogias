@@ -151,6 +151,7 @@ public sealed partial class XenoFieldHost
         }
         _spritesDrew.Add(actor); _shownFrames.Remove(actor);
         PresentSprites();
+        PresentLooks();
     }
 
     private readonly Dictionary<int, (SpriteBank Bank, FieldSpritePlacement Placement)> _spriteSetups = new();
@@ -179,13 +180,12 @@ public sealed partial class XenoFieldHost
     }
 
     /// <summary>fe 5e: 80023290 on the actor's drawn object (the one kernel routine, <see cref="BattleEffectVm.Blend"/>). A sprite
-    /// applies it to its drawing (8001f6b0); the blend is not presented yet (reported). A model object takes the words.</summary>
+    /// applies it to its drawing (8001f6b0; presented by <see cref="PresentLooks"/>). A model object takes the words.</summary>
     public void SpriteBlend(int actor, int mode)
     {
         var task = SpriteTask(actor) ?? new BattleEffectTask(Actor(actor).Model) { Name = $"field actor {actor} (model object)" };
         if (!BattleEffectVm.Blend(task, mode) || !_spriteActors.ContainsKey(task)) return;
-        _spritesDrew.Add(actor);
-        if ((task.U32(0x3c) & 0xe0) != 0) Report($"blend{actor}", $"blend actor={actor} mode={(task.U32(0x3c) >> 5) & 7} reason=\"the semi-transparency of a field sprite (8001f6b0) is not presented\"");
+        _spritesDrew.Add(actor);   // the look goes to the drawing in the frame's draw pass (PresentLooks)
     }
 
     /// <summary>fe a6 / fe a7: 8002303c gives the actor's sprite a page table (travel record +0x18): entry 0 its picture

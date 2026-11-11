@@ -27,7 +27,7 @@ public partial class DiscBattleView
     private readonly Dictionary<string, (CharacterAsset? Asset, string Clip, SpriteLook Look)> _shownEffects = new();
 
     /// <summary>What 8001f6b0 puts into a sprite's primitives, plus the drawing object's scale and rotation.</summary>
-    private readonly record struct SpriteLook(int Red, int Green, int Blue, bool Raw, int Rate, int ScaleX, int ScaleY, int RotationX, int RotationY, int RotationZ);
+    private readonly record struct SpriteLook(SpritePrimitiveLook Primitive, int ScaleX, int ScaleY, int RotationX, int RotationY, int RotationZ);
 
     /// <summary>Effect actors drawing a task now.</summary>
     public int EffectActorsDrawing => _effectActors.Count;
@@ -170,25 +170,18 @@ public partial class DiscBattleView
 
     private void ApplyLook(string actor, BattleEffectTask task)
     {
-        int bits = (int)((task.U32(0x3c) >> 5) & 7);
-        var look = new SpriteLook(task.U8(0x28), task.U8(0x29), task.U8(0x2a), (task.U8(0x2b) & 1) != 0, (task.U8(0x2b) & 2) == 0 ? -1 : bits == 0 ? 0 : bits - 1,
-            task.ObjectS16(6), task.ObjectS16(8), task.ObjectS16(0), task.ObjectS16(2), task.ObjectS16(4) + task.S16(0x30));
+        var look = new SpriteLook(SpritePrimitiveLook.Of(task), task.ObjectS16(6), task.ObjectS16(8), task.ObjectS16(0), task.ObjectS16(2), task.ObjectS16(4) + task.S16(0x30));
         _shownEffects.TryGetValue(actor, out var shown);
         if (shown.Look == look && shown.Clip != null && _lookApplied.Contains(actor)) return;
         _shownEffects[actor] = (shown.Asset, shown.Clip ?? "", look); _lookApplied.Add(actor);
-        // PSX texture modulation: texel × colour / 128 per channel; semi-transparency rate 0 averages (half opacity),
-        // 1 adds, 2 subtracts, 3 adds a quarter.
-        double gain = look.Rate == 3 ? .25 : 1;
+        // The colour, opacity and blend of the primitives (SpritePrimitiveLook), then the object's scale and turns.
         float Angle(int units) => -units * Mathf.Tau / 4096f;
         var style = new SpriteStyle
         {
-            TintBypass = look.Raw && look.Rate != 3,
-            Red = look.Raw ? gain : look.Red / 128.0 * gain, Green = look.Raw ? gain : look.Green / 128.0 * gain, Blue = look.Raw ? gain : look.Blue / 128.0 * gain,
-            Opacity = look.Rate == 0 ? .5 : 1,
-            Blend = look.Rate switch { 1 or 3 => "add", 2 => "subtract", _ => "mix" },
             Scale = look.ScaleX / 4096f, ScaleYDelta = (look.ScaleY - look.ScaleX) / 4096f,
             Angle = Angle(look.RotationZ), AngleX = Angle(look.RotationX), AngleY = Angle(look.RotationY),
         };
+        look.Primitive.Apply(style);
         if (Field.ApplySpriteStyle(actor, style) != Error.Ok) throw new InvalidOperationException($"Battle sprite {task.Name} cannot take its primitive state on actor {actor}.");
     }
     private readonly HashSet<string> _lookApplied = new();

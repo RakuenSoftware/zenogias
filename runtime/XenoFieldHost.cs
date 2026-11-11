@@ -64,18 +64,8 @@ public sealed partial class XenoFieldHost : IFieldHost
         if (change == ActorChange.Animation) { if (!AnimateSprite(actor)) Animate(actor); return; }
         // +0xea and the collision sizes are read by the per-frame actor update (80081184..80081394), not on the disc path yet.
         if (change is ActorChange.WalkAnimation or ActorChange.Bounds) return;
-        if (change == ActorChange.RigRecord)
-        {
-            if (Actor(actor).RigRecord != 0xffff) GD.Print($"XENO_FIELD_DRAWING unpresented actor={actor} rig_record={Actor(actor).RigRecord:x4} reason=\"a model drawn on a rig record (80074bf4, 801e72cc) is not presented\"");
-            return;
-        }
-        if (change == ActorChange.SpriteLook)
-        {
-            var look = Actor(actor);
-            if (look.SpriteDrawMode != 0 || System.Array.Exists(look.Colours, channel => channel != 0x80))
-                GD.Print($"XENO_FIELD_DRAWING unpresented actor={actor} form={look.SpriteDrawMode} lift={look.SpriteLift} colours={System.Convert.ToHexString(look.Colours)} reason=\"the sprite tint (80075b08, 80021b98) and drawing forms (800761f8) are not presented\"");
-            return;
-        }
+        if (change == ActorChange.RigRecord) { _rigRecordsPending.Add(actor); return; }   // placed by the frame's draw pass (PresentRigRecords)
+        if (change == ActorChange.SpriteLook) return;   // colours and forms: the frame's draw pass (PresentLooks)
         if (change == ActorChange.Scale)
         {
             // 80072254: ScaleMatrix (80049dcc) of the model's rotation by +0xf4 / +0xf6 / +0xf8 (4096 = 1).
