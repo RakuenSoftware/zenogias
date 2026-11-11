@@ -86,6 +86,18 @@ public sealed partial class FieldInterpreter
             vm.Host.SetGearCommandFlags(character, vm.Host.GearCommandFlags(character) | bits);
             vm.Advance(6);
         });
+        // fe 76 var x1 y1 z1 x2 y2 z2 flags (80098738): the variable at +1 (800acdb8, 800a3074) takes the length (80099a04:
+        // SQR of the s16-truncated differences, square root) of (x2 - x1, y2 - y1, z2 - z1). The operands at +3 .. +0xd read
+        // the flags at +0xf through 8009cfbc, 8009d000, 8009d000, 8009d044, 8009d088, 8009d088: bits 0x40, 0x20, 0x20, 0x10,
+        // 8, 8 (z1 shares y1's bit, z2 y2's); 17 bytes.
+        Register(0x176, static vm =>
+        {
+            int flags = vm.U8(16);
+            int x1 = vm.Operand(4, flags, 0x40), y1 = vm.Operand(6, flags, 0x20), z1 = vm.Operand(8, flags, 0x20);
+            int x2 = vm.Operand(10, flags, 0x10), y2 = vm.Operand(12, flags, 8), z2 = vm.Operand(14, flags, 8);
+            vm.Set(vm.U16(2), Xeno.Battling.BattlingMath.Length(new Xeno.Battling.BattlingVector(x2 - x1, z2 - z1, y2 - y1)));
+            vm.Advance(17);
+        });
         // fe d2 (8008752c): nothing but the PC; 4 bytes.
         Register(0x1d2, static vm => vm.Advance(4));
         // d5 mask (80092628): 800b217a = the u16 at +1 (800acdb8, raw); 3 bytes.
