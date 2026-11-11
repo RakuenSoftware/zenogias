@@ -35,6 +35,34 @@ internal static class Program
                 }
                 return 0;
             }
+            case "rig":
+            {
+                using var disc = XenoDisc.OpenImage(image); string output = Option("--out", ".");
+                foreach (string spec in positional.Skip(1))
+                {
+                    var data = GearRigSource.Load(disc, int.Parse(spec, CultureInfo.InvariantCulture));
+                    RigDump.Write(data, System.IO.Path.Combine(output, spec));
+                    Console.WriteLine($"DECODE3D_RIG rig={spec} blocks={data.Geometry.Blocks.Count} bones={data.Bones.Length} relocated={data.Relocated} pictures={data.Textures.Order.Count}");
+                }
+                return 0;
+            }
+            case "rigs":
+            {
+                // Every rig resource pair of directory 4 from 0x6ba: decode or name the failing feature.
+                using var disc = XenoDisc.OpenImage(image); int ok = 0, fail = 0, empty = 0; var failures = new SortedDictionary<string, List<int>>(StringComparer.Ordinal);
+                for (int resource = 0; resource < GearRigSource.Count; resource++)
+                {
+                    int index = disc.Directories[XenoDisc.FileTableDirectory] + GearRigSource.ModelFile + resource * 2;
+                    if (index + 1 >= disc.Entries.Count) break;
+                    byte[] model = disc.File(index), animation = disc.File(index - 1);
+                    if (model.Length == 0 || animation.Length == 0) { empty++; continue; }
+                    try { GearRigSource.Load(resource, model, animation); ok++; }
+                    catch (Exception error) { fail++; if (!failures.TryGetValue(error.Message, out var list)) failures[error.Message] = list = new(); list.Add(resource); }
+                }
+                Console.WriteLine($"DECODE3D_RIGS disc={disc.DiscNumber} decoded={ok} failed={fail} empty={empty}");
+                foreach (var (message, list) in failures) Console.WriteLine($"  FAIL {list.Count,3} {message} [{string.Join(' ', list.Take(10))}]");
+                return 0;
+            }
             case "arena":
             {
                 using var disc = XenoDisc.OpenImage(image); string output = Option("--out", ".");

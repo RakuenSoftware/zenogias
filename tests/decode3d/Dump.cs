@@ -162,3 +162,21 @@ internal static class ArenaDump
         w.WriteEndObject();
     }
 }
+
+internal static class RigDump
+{
+    public static void Write(GearRigData data, string folder)
+    {
+        Directory.CreateDirectory(folder);
+        foreach (string key in data.Textures.Order) Png.Write(Path.Combine(folder, key + ".png"), data.Textures.Pictures[key]);
+        using var stream = File.Create(Path.Combine(folder, "rig.json"));
+        using var w = new Utf8JsonWriter(stream);
+        w.WriteStartObject();
+        Dump.WriteModels(w, [data.Geometry], null);
+        w.WriteStartArray("bones");
+        foreach (var b in data.Bones) { w.WriteStartArray(); foreach (int v in new[] { b.Model, b.Parent, b.RotationX, b.RotationY, b.RotationZ, b.X, b.Y, b.Z }) w.WriteNumberValue(v); w.WriteEndArray(); }
+        w.WriteEndArray();
+        w.WriteNumber("scale", data.Scale); w.WriteBoolean("relocated", data.Relocated); w.WriteNumber("default_pose", data.DefaultPose);
+        w.WriteEndObject();
+    }
+}
