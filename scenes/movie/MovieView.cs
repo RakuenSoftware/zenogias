@@ -2,14 +2,27 @@ using System;
 using Godot;
 using System.Collections.Generic;
 using Wol.Engine.Flow;
+using Xeno.Media;
 
 namespace Xeno;
 
+/// <summary>
+/// The movie view. On the disc path (<see cref="TitleLoop.DiscFields"/>) every movie - title movies and the field movie
+/// loop's - plays from the copied disc through the one movie player, <see cref="XenoMoviePlayer"/> (MDEC + XA in C#).
+/// The installed OGV streams (<see cref="Player"/>) remain only for the converted pipeline until it is removed.
+/// </summary>
 public partial class MovieView : Control
 {
+    /// <summary>Title movies on the disc: (disc, directory 0x19 file) as the import named them.</summary>
+    private static readonly Dictionary<string, (int Disc, int File)> TitleMovies = new() { ["boot_movie"] = (1, 18), ["opening_movie"] = (1, 15), ["stars_movie"] = (2, 8) };
+
     public VideoStreamPlayer Player = null!;
+    /// <summary>The one movie player (disc path); null until a disc movie plays.</summary>
+    public XenoMoviePlayer? Disc { get; private set; }
+    private TextureRect? _picture;
     public bool Leaving, Skippable = true;
     public int FrameLimit;
+    private int _finalFrame;
     private PresentationReceipt? _titleReceipt, _fieldReceipt;
     private FieldMovieState? _fieldMovie;
     private TitleLoop _loop = null!;
@@ -17,6 +30,14 @@ public partial class MovieView : Control
     public override void _Ready()
     {
         _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); Player = GetNode<VideoStreamPlayer>("Frame/Aspect/Player");
+        if (TitleLoop.DiscFields && _loop.Title?.Movie is { } discMovie)
+        {
+            _titleReceipt = _loop.Title.MovieReceipt;
+            if (!TitleMovies.TryGetValue(discMovie.Asset, out var source)) { _loop.FieldFailed("No disc movie for title movie " + discMovie.Asset); return; }
+            Skippable = discMovie.Skippable; _finalFrame = discMovie.FinalFrame;
+            PlayDisc(new StrStream(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(source.Disc).Movie(source.File)));
+            Disc!.Finished += OnFinished; return;
+        }
         if (_assets.Failure != "") { var message = GetNode<Label>("Message"); message.Text = _assets.Failure; message.Show(); return; }
         if (_loop.Title?.Movie is { } titleMovie)
         {
@@ -36,9 +57,28 @@ public partial class MovieView : Control
         FrameLimit=movie.FinalFrame==0?0:movie.FinalFrame-movie.FirstFrame+1;
         Skippable=movie.Skippable; Player.Finished+=OnFinished; Player.Play();
     }
+
+    /// <summary>Shows <paramref name="stream"/> full screen through the one movie player (title movies and the field movie loop).</summary>
+    public void PlayDisc(StrStream stream)
+    {
+        Player.Hide(); Player.Stop();
+        if (Disc == null)
+        {
+            Disc = new XenoMoviePlayer { Name = "Disc" }; AddChild(Disc);
+            _picture = new TextureRect { Texture = Disc.Texture, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale, MouseFilter = MouseFilterEnum.Ignore };
+            GetNode<AspectRatioContainer>("Frame/Aspect").AddChild(_picture);
+        }
+        Disc.Play(stream);
+    }
+
     public override void _PhysicsProcess(double delta)
     {
         if (Leaving) return;
+        if (Disc != null)
+        {
+            if (_titleReceipt != null && _finalFrame > 0 && Disc.CurrentFrame >= _finalFrame) OnFinished();
+            return;
+        }
         if (_fieldMovie?.Active is { } movie && _fieldReceipt is { } receipt)
         {
             int frame=movie.FirstFrame+(int)Math.Floor(Player.StreamPosition*15);
@@ -53,8 +93,13 @@ public partial class MovieView : Control
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (!Skippable || Leaving || @event.IsEcho() || _assets.Failure != "") return;
+        if (!Skippable || Leaving || @event.IsEcho() || Disc == null && _assets.Failure != "") return;
         if (@event.IsActionPressed("ui_accept") || @event is InputEventJoypadButton { Pressed: true, ButtonIndex: JoyButton.Start }) { GetViewport().SetInputAsHandled(); OnFinished(); }
     }
-    public void OnFinished() { if (Leaving) return; Leaving = true; Player.Stop(); if (_titleReceipt is { } receipt) _loop.TitleMovieFinished(receipt); else if (_fieldReceipt is { } fieldReceipt) _loop.FieldMovieFinished(fieldReceipt); }
+    public void OnFinished()
+    {
+        if (Leaving) return;
+        Leaving = true; Player.Stop(); Disc?.Stop();
+        if (_titleReceipt is { } receipt) _loop.TitleMovieFinished(receipt); else if (_fieldReceipt is { } fieldReceipt) _loop.FieldMovieFinished(fieldReceipt);
+    }
 }

@@ -30,10 +30,13 @@ public partial class XenoMoviePlayer : Node
     public string Bus { get; set; } = "Master";
     public float VolumeLinear { get; set; } = 1;
 
-    public void Play(byte[] rawSectors)
+    public void Play(byte[] rawSectors) => Play(new StrStream(rawSectors));
+
+    /// <summary>Plays a stream prepared with its read range (<see cref="StrStream(byte[], int, int, int)"/>).</summary>
+    public void Play(StrStream stream)
     {
         Stop();
-        _stream = new StrStream(rawSectors); _clock = 0; CurrentFrame = -1; _audio.Clear(); _audioRead = 0;
+        _stream = stream; _clock = 0; CurrentFrame = -1; _audio.Clear(); _audioRead = 0;
         Fill();
         if (_stream.AudioRate != 0)
         {
@@ -55,7 +58,7 @@ public partial class XenoMoviePlayer : Node
         if (_stream == null) return;
         _clock += delta;
         Fill(); PushAudio(); Present();
-        if (_stream.Finished && _frames.Count == 0 && _clock * StrStream.SectorsPerSecond >= _stream.Sectors)
+        if (_stream.Finished && _frames.Count == 0 && _clock * StrStream.SectorsPerSecond >= _stream.Length)
         {
             Stop(); EmitSignal(SignalName.Finished);
         }

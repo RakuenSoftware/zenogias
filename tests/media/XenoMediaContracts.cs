@@ -22,6 +22,14 @@ try
     string digest = Convert.ToHexStringLower(SHA256.HashData(raw));
     switch (command)
     {
+        case "channels":
+        {
+            // XA audio sectors per (file, channel) byte pair (sector +16 / +17).
+            var seen = new SortedDictionary<int, int>();
+            for (int at = 0; at < raw.Length; at += 2352) if ((raw[at + 18] & 0x0e) == 0x04) { int key = raw[at + 16] << 8 | raw[at + 17]; seen[key] = seen.GetValueOrDefault(key) + 1; }
+            Console.WriteLine($"movie {movie} sectors={raw.Length / 2352} xa: " + string.Join(" ", System.Linq.Enumerable.Select(seen, kv => $"file{kv.Key >> 8}/ch{kv.Key & 0xff}={kv.Value}")));
+            return 0;
+        }
         case "dump":
             File.WriteAllBytes(args[3], raw); Console.WriteLine($"dumped movie {movie} sectors={raw.Length / 2352} sha256={digest}"); return 0;
         case "mdec":

@@ -42,6 +42,7 @@ public sealed class XenoSoundDriver : IDisposable
     private const uint MusicTempo = 0x8003a948;         // (handle, semitones, ticks)
     private const uint SoundPlay = 0x80039f18;          // (sound, volume, pan): free channel
     private const uint SoundPlayOn = 0x80039f9c;        // (sound, channel, volume, pan)
+    private const uint SoundPlayCue = 0x80039ec4;       // (set id << 16 | sound, channel): movie cue, driver channel (channel & 0xfe) ^ 8 at 0x6000
     private const uint SoundStopChannel = 0x8003a20c;   // (channel)
     private const uint SoundStopAll = 0x80039ff8;       // ()
     private const uint SoundChannelVolume = 0x8003a450; // (channel, volume, ticks)
@@ -163,6 +164,7 @@ public sealed class XenoSoundDriver : IDisposable
 
     public void PlaySound(int sound, int volume, int pan) => Call(SoundPlay, sound, volume, pan);
     public void PlaySoundOn(int sound, int channel, int volume, int pan) => Call(SoundPlayOn, sound, channel, volume, pan);
+    public void PlayCue(int sound, int channel) => Call(SoundPlayCue, sound, channel);
     public void StopSoundChannel(int channel) => Call(SoundStopChannel, channel);
     public void StopAllSounds() => Call(SoundStopAll);
     public void SetSoundChannelVolume(int channel, int volume, int ticks) => Call(SoundChannelVolume, channel, volume, ticks);

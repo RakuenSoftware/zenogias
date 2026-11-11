@@ -21,16 +21,33 @@ public sealed class StrStream
     private readonly XaAdpcm _audio = new();
     private int _audioChannel = -1;
 
-    public StrStream(byte[] rawSectors)
+    private readonly int _firstFrame;
+    private readonly bool _withAudio, _filtered;
+
+    public StrStream(byte[] rawSectors) : this(rawSectors, 0, 0, -1) { }
+
+    /// <summary>
+    /// A stream read the way the field movie decoder starts it (800a7218 -> 801d37cc): from sector
+    /// <paramref name="startSector"/>; video sectors of frames before <paramref name="firstFrame"/> are dropped (the sector
+    /// filter 801d6040) but still take their read time; XA audio of channel <paramref name="audioChannel"/> is decoded
+    /// (the CD filter 801d3928: file 1, that channel), none when it is -2, the first channel met when -1.
+    /// Times and <see cref="Position"/> count from the start sector.
+    /// </summary>
+    public StrStream(byte[] rawSectors, int startSector, int firstFrame, int audioChannel)
     {
         if (rawSectors.Length == 0 || rawSectors.Length % RawSector != 0) throw new InvalidDataException("An STR stream is a whole number of raw 2352-byte sectors.");
         _raw = rawSectors;
         Sectors = rawSectors.Length / RawSector;
+        if (startSector < 0 || startSector >= Sectors) throw new InvalidDataException($"STR start sector {startSector} is outside the stream's {Sectors} sectors.");
+        Start = _sector = startSector; _firstFrame = firstFrame; _withAudio = audioChannel != -2; _filtered = audioChannel >= 0; _audioChannel = _filtered ? audioChannel : -1;
     }
 
+    /// <summary>Total sectors of the file; <see cref="Start"/> is the first one read.</summary>
     public int Sectors { get; }
-    /// <summary>Next sector to read; <see cref="Sectors"/> at the end.</summary>
-    public int Position => _sector;
+    public int Start { get; }
+    /// <summary>Sectors read since <see cref="Start"/>; <see cref="Length"/> at the end.</summary>
+    public int Position => _sector - Start;
+    public int Length => Sectors - Start;
     public bool Finished => _sector >= Sectors;
     /// <summary>Sample rate of the stream's XA audio (37800 or 18900); 0 before the first audio sector.</summary>
     public int AudioRate { get; private set; }
@@ -53,6 +70,7 @@ public sealed class StrStream
             {
                 // XA audio: only one channel (the first one met) belongs to the movie.
                 int channel = sector[17];
+                if (!_withAudio || _filtered && sector[16] != 1) continue;
                 if (_audioChannel < 0) _audioChannel = channel;
                 if (channel != _audioChannel) continue;
                 byte coding = sector[19];
@@ -70,6 +88,7 @@ public sealed class StrStream
             int width = BinaryPrimitives.ReadUInt16LittleEndian(sector[40..]), height = BinaryPrimitives.ReadUInt16LittleEndian(sector[42..]);
             if (chunks <= 0 || chunk >= chunks || size <= 0 || size > chunks * ChunkData || width <= 0 || height <= 0 || width > 1024 || height > 512)
                 throw new InvalidDataException($"STR sector {index}: invalid video chunk header.");
+            if (number < _firstFrame) continue;
             if (number != _frameNumber)
             {
                 _frame = new byte[chunks * ChunkData]; _frameNumber = number; _frameSize = size; _chunks = chunks; _received = 0;
@@ -81,7 +100,7 @@ public sealed class StrStream
             if (_received == chunks)
             {
                 var data = _frame!.AsSpan(0, size).ToArray(); _frame = null;
-                return new StrFrame(number, Width, Height, data, index);
+                return new StrFrame(number, Width, Height, data, index - Start);
             }
         }
         return null;
@@ -91,7 +110,7 @@ public sealed class StrStream
     public int Height { get; private set; }
 }
 
-/// <summary>One assembled MDEC frame; <see cref="LastSector"/> is the sector that completed it (its presentation time).</summary>
+/// <summary>One assembled MDEC frame; <see cref="LastSector"/> is the sector (counted from the stream's start sector) that completed it (its presentation time).</summary>
 public sealed record StrFrame(int Number, int Width, int Height, byte[] Bitstream, int LastSector)
 {
     public double Time => (double)(LastSector + 1) / StrStream.SectorsPerSecond;

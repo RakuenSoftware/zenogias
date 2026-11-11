@@ -20,6 +20,8 @@ public partial class DiscFieldView : Node3D
     public XenoFieldState State = null!;
     public int FieldId { get; private set; }
     private Xeno.Sound.XenoSound _sound = null!;
+    /// <summary>The field movie loop (800a7c58) over the field's movie words and the movie screen.</summary>
+    public FieldMovieLoop Movies = null!;
 
     /// <summary>The installed discs (copy install), opened once per process.</summary>
     public static XenoDiscSet Discs(string root) => _discs ??= XenoDiscSet.Open(root);
@@ -47,6 +49,7 @@ public partial class DiscFieldView : Node3D
             var sound = _sound = GetNode<XenogearsAssets>("/root/XenogearsAssets").Sound(disc);
             sound.EnterField(); // 80077f18/80077f20 slots, 80085890 common field set
             Host = new XenoFieldHost(Field, world, State) { Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, GetNode<XenogearsAssets>("/root/XenogearsAssets")), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)), Entrances = FieldSceneSource.Entrances(archive.Script) };
+            Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, disc));
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();
@@ -58,8 +61,29 @@ public partial class DiscFieldView : Node3D
         catch (Exception error) { loop.FieldFailed($"Cannot run field {FieldId} from the disc: {error}"); }
     }
 
-    /// <summary>One field frame of scripts (800a2030).</summary>
+    /// <summary>
+    /// One field frame (80078aac): camera, scripts (800a2030), the music step (80078b5c); then a requested movie starts
+    /// the movie loop (800789a8). While the loop runs, each frame runs what its state allows (<see cref="FieldMovieFrame"/>)
+    /// and one pass of the loop.
+    /// </summary>
     public void Tick()
+    {
+        if (Movies.Running)
+        {
+            switch (Movies.FieldWork)
+            {
+                case FieldMovieFrame.Scripts: Interpreter.Frame(); break;   // 80075910: actor 0 only (800a2054)
+                case FieldMovieFrame.Field: FieldFrame(); break;            // 80077dac + 8007554c
+            }
+            int pressed = State.Input.Pressed; State.Input.Pressed = 0;
+            Movies.Frame(pressed);
+            return;
+        }
+        FieldFrame();
+        Movies.Begin();
+    }
+
+    private void FieldFrame()
     {
         Host.CameraFrame();
         Interpreter.Frame();

@@ -55,6 +55,7 @@ internal static class UnitTests
         UnimplementedOpcodeNamesItself();
         VariablesRouteToTheirOwners();
         SuspendedHostStopsTheFrame();
+        MovieLoopPlaysTheRequest();
         Console.WriteLine($"unit tests: {_passes} passed, {_failures} failed");
         return _failures == 0 ? 0 : 1;
     }
@@ -192,5 +193,49 @@ internal static class UnitTests
         host.Suspended = true;
         vm.Frame();
         Check(field.Read(0x412, false) == 0, "a pending field change stops the frame's scripts (800a20d4)");
+    }
+
+    private sealed class MovieScreen : IFieldMovieScreen
+    {
+        public int File = -1, Sector, First, Channel, Shown = -1; public bool Stopped, EndOfStream;
+        public void Play(int file, int sector, int firstFrame, int audioChannel, FieldMovie request) { File = file; Sector = sector; First = firstFrame; Channel = audioChannel; Shown = -1; Stopped = false; }
+        public int ShownFrame => Shown;
+        public bool Ended => EndOfStream;
+        public void Stop() => Stopped = true;
+    }
+
+    // fe a0 / fe 60 through the movie loop (800a7c58) as DiscFieldView drives it, with a screen that shows given frames.
+    private static void MovieLoopPlaysTheRequest()
+    {
+        // entry 1: fe a0 (file 4, sector 100, frames 10..20, cue list 3, all literal), fe 61, var 0x414 += 1, stop.
+        var host = new UnboundFieldHost();
+        var code = Code(0x00, 0xfe, 0xa0, W(4), W(100), W(10), W(20), W(3), 0xf8, 0xfe, 0x61, 0x3c, W(0x414), 0x00);
+        var (vm, _, field) = Build(1, new() { [(0, 1)] = 1 }, code, host);
+        var screen = new MovieScreen(); var loop = new FieldMovieLoop(host.Movie, host.RecordedSound, screen);
+        vm.Start(); vm.Frame();
+        Check(host.Movie.Request == 1 && host.Movie.State == 0 && host.Movie.CueList == 3, "fe a0 requests a full-screen movie with its cue list");
+        Check(loop.Begin() && screen.File == 6 && screen.Sector == 100 && screen.First == 10 && screen.Channel == -2, "the loop starts directory 0x19 file 6 at sector 100 from frame 10, XA off (decoder flags 3)");
+        Check(host.RecordedSound.Calls.Contains("cues-start 3") && host.Movie.Started == 1, "80085788 loads cue list 3; 800adb7c set");
+        Check(loop.FieldWork == FieldMovieFrame.None && !loop.Frame(0), "before the first frame nothing of the field runs");
+        int frames = 0;
+        for (screen.Shown = 10; frames < 30 && !loop.Frame(0); frames++) { Check(loop.FieldWork == FieldMovieFrame.None, "state 0 runs no scripts"); screen.Shown++; }
+        Check(host.Movie.Frame == 20 && frames == 10 && screen.Stopped, $"the loop ends on the last frame (800a8098), after {frames} passes");
+        Check(host.RecordedSound.Calls.Contains("cues 10 15") && host.RecordedSound.Calls[^1] == "cues-end", "80085678 steps the cues each pass; 80085738 releases them");
+        Check(host.Movie.State == 0 && host.Movie.Request == 0 && host.Movie.CueList == 0xff, "the loop clears 800adb74, 800adb70 and 800c3a38");
+        vm.Frame(); vm.Frame();
+        Check(field.Read(0x414, false) == 1 && host.Movie.Started == 0, "fe 61 consumes 800adb7c and the script continues");
+
+        // fe 60 mode 0x80 (skippable, buffers at x 320): actor 0's scripts run during the movie; a pad 0x20 press skips.
+        var host2 = new UnboundFieldHost();
+        var (vm2, _, field2) = Build(2, new() { [(0, 1)] = 1, [(1, 1)] = 17 },
+            Code(0x00, 0xfe, 0x60, W(0x8005), W(0x8000), W(0x8000 | 300), W(0x8080), 0x3c, W(0x416), 0x01, W(11), 0x3c, W(0x418), 0x01, W(17)), host2);
+        var screen2 = new MovieScreen(); var loop2 = new FieldMovieLoop(host2.Movie, host2.RecordedSound, screen2);
+        vm2.Start(); vm2.Frame();
+        Check(host2.Movie.State == 1 && host2.FirstActorOnly && loop2.Begin() && screen2.Channel == 1 && screen2.File == 7, "fe 60 mode 0: state 1, XA channel 1 (decoder flags 1)");
+        screen2.Shown = 1;
+        int before0 = field2.Read(0x416, false), before1 = field2.Read(0x418, false);
+        if (loop2.FieldWork == FieldMovieFrame.Scripts) vm2.Frame();
+        Check(field2.Read(0x416, false) > before0 && field2.Read(0x418, false) == before1, "state 1 runs actor 0 only (800a2054)");
+        Check(!loop2.Frame(0) && loop2.Frame(0x20) && loop2.Skipped && host2.Movie.State == 0, "mode bit 0x80: a pad 0x20 press leaves the loop (800a7ffc)");
     }
 }
