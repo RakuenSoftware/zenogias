@@ -1,0 +1,86 @@
+using System;
+using System.Buffers.Binary;
+using System.IO;
+
+namespace Xeno.Disc;
+
+/// <summary>One walkmesh triangle (14 bytes): vertex indices, the neighbour across each edge (-1 none), material, flags.</summary>
+public readonly record struct WalkmeshTriangle(short A, short B, short C, short AB, short BC, short CA, byte Material, byte Flags, uint MaterialFlags)
+{
+    /// <summary>Material bit 0x800000: a body on layer 0 stops at the triangle (8007c9ec).</summary>
+    public bool Walkable => (MaterialFlags & 0x800000) == 0;
+    /// <summary>Bits 5-7: movement classes the triangle blocks.</summary>
+    public int BlockedClasses => (int)(MaterialFlags >> 5 & 7);
+    /// <summary>Bits 3-4: jump classes the triangle blocks.</summary>
+    public int JumpBlockedClasses => (int)(MaterialFlags >> 3 & 3);
+    /// <summary>Bit 0x400000: steep (jump uphill, slide at 12 units a frame, 80082620).</summary>
+    public bool Steep => (MaterialFlags & 0x400000) != 0;
+    /// <summary>Bit 0x20000: slip (slide at 6 units a frame, 80082620).</summary>
+    public bool Slip => (MaterialFlags & 0x20000) != 0;
+    /// <summary>Bits 0x8000 (grounded) / 0x4000 (airborne): the triangle pushes a body (800826cc -> 8007b614).</summary>
+    public bool Pushes => (MaterialFlags & 0xc000) != 0;
+    /// <summary>Push speed index (bits 9-10): 4 &lt;&lt; index source units per 30 Hz frame (800adfc4).</summary>
+    public int PushSpeed => 4 << (int)(MaterialFlags >> 9 & 3);
+    /// <summary>Push direction (bits 11-13): 12-bit heading (index * 0x200 + 0xc00) &amp; 0xfff (800adfa8).</summary>
+    public int PushHeading => (int)(((MaterialFlags >> 11 & 7) * 0x200 + 0xc00) & 0xfff);
+}
+
+public sealed class WalkmeshLayer
+{
+    public required WalkmeshTriangle[] Triangles { get; init; }
+    /// <summary>Source (x, y, z) per vertex, retail units (64 = one engine unit), y down.</summary>
+    public required short[] Vertices { get; init; }
+    public int VertexCount => Vertices.Length / 3;
+}
+
+/// <summary>
+/// Field archive section 1 (read at 80071198..80071280): u32 layer count (at most 4), u32 triangle bytes per layer,
+/// u32 material table offset at +20, then (triangles, vertices) offset pairs at +24. Vertices are 8 bytes (3 x s16, pad);
+/// the table holds as many as the triangles index. One reader for every field.
+/// </summary>
+public sealed class FieldWalkmesh
+{
+    public const int MaxLayers = 4, TriangleSize = 14, VertexSize = 8;
+    public WalkmeshLayer[] Layers { get; }
+    public uint[] Materials { get; }
+
+    public FieldWalkmesh(byte[] data)
+    {
+        if (data.Length < 24) throw new InvalidDataException("Walkmesh: header shorter than 24 bytes.");
+        int count = BinaryPrimitives.ReadInt32LittleEndian(data);
+        if (count is < 0 or > MaxLayers) throw new InvalidDataException($"Walkmesh: {count} layers (at most {MaxLayers}).");
+        int materials = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(20));
+        if (materials < 0 || materials > data.Length) throw new InvalidDataException($"Walkmesh: material table at {materials:#x} is outside the section.");
+        Layers = new WalkmeshLayer[count];
+        int highestMaterial = -1;
+        for (int layer = 0; layer < count; layer++)
+        {
+            int size = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4 + layer * 4));
+            if (24 + layer * 8 + 8 > data.Length) throw new InvalidDataException($"Walkmesh: layer {layer} offsets are outside the section.");
+            int triangles = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(24 + layer * 8)), vertices = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(28 + layer * 8));
+            if (size < 0 || triangles < 0 || triangles + size / TriangleSize * TriangleSize > data.Length) throw new InvalidDataException($"Walkmesh: layer {layer} triangles ({size} bytes at {triangles:#x}) leave the section.");
+            var faces = new WalkmeshTriangle[size / TriangleSize]; int maximum = -1;
+            for (int index = 0; index < faces.Length; index++)
+            {
+                int row = triangles + index * TriangleSize;
+                short S(int at) => BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(row + at));
+                byte material = data[row + 12];
+                int materialAt = materials + material * 4;
+                if (materialAt + 4 > data.Length) throw new InvalidDataException($"Walkmesh: layer {layer} triangle {index} material {material} is outside the section.");
+                faces[index] = new(S(0), S(2), S(4), S(6), S(8), S(10), material, data[row + 13], BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(materialAt)));
+                if (faces[index].A < 0 || faces[index].B < 0 || faces[index].C < 0) throw new InvalidDataException($"Walkmesh: layer {layer} triangle {index} has a negative vertex index.");
+                foreach (short neighbour in new[] { faces[index].AB, faces[index].BC, faces[index].CA })
+                    if (neighbour < -1 || neighbour >= faces.Length) throw new InvalidDataException($"Walkmesh: layer {layer} triangle {index} neighbour {neighbour} is outside the layer's {faces.Length} triangles.");
+                maximum = Math.Max(maximum, Math.Max(faces[index].A, Math.Max(faces[index].B, faces[index].C)));
+                highestMaterial = Math.Max(highestMaterial, material);
+            }
+            if (vertices < 0 || vertices + (maximum + 1) * VertexSize > data.Length) throw new InvalidDataException($"Walkmesh: layer {layer} vertex table ({maximum + 1} vertices at {vertices:#x}) leaves the section.");
+            var points = new short[(maximum + 1) * 3];
+            for (int index = 0; index <= maximum; index++)
+                for (int axis = 0; axis < 3; axis++) points[index * 3 + axis] = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(vertices + index * VertexSize + axis * 2));
+            Layers[layer] = new() { Triangles = faces, Vertices = points };
+        }
+        Materials = new uint[highestMaterial + 1];
+        for (int index = 0; index < Materials.Length; index++) Materials[index] = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(materials + index * 4));
+    }
+}

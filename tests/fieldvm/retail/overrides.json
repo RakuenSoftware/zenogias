@@ -1,0 +1,272 @@
+{
+ "00": {
+  "length": 1,
+  "flow": "stop",
+  "note": "800a1b70: frees the running slot (flags |= 0x3c0000, slot+0x8f = 0xff), sets 800affec/800b00c0"
+ },
+ "01": {
+  "length": 3,
+  "flow": "jump",
+  "target": 1,
+  "note": "800a1e74: PC = u16 at +1 (800acdb8)"
+ },
+ "02": {
+  "length": 8,
+  "flow": "branch",
+  "target": 6,
+  "note": "800a1bd0: control byte +5; true -> PC+8, false -> PC = u16 at +6"
+ },
+ "04": {
+  "length": 1,
+  "flow": "stop",
+  "note": "800a1a8c: restarts priority-7 slots at their entry 1 (800a3090) and frees the running slot"
+ },
+ "05": {
+  "length": 3,
+  "flow": "call",
+  "target": 1,
+  "note": "800a17f4: pushes PC+3 on the entity stack (+0x78, depth at +0x12c bits 6..8), PC = u16 at +1"
+ },
+ "0c": {
+  "length": 1,
+  "flow": "stop",
+  "note": "8009f5a8: runs player control 8009f5f4 and restores PC; the slot repeats this instruction forever"
+ },
+ "0d": {
+  "length": 1,
+  "flow": "return",
+  "note": "800a18b8: depth (+0x12c bits 6..8) > 0 pops +0x78[depth-1]; else ends the slot like 00"
+ },
+ "31": {
+  "length": 5,
+  "flow": "branch",
+  "target": 3,
+  "note": "800961a0 -> 80096078: (u16 +1 & pad 800afe9c) != 0 -> PC+5 else PC = u16 +3"
+ },
+ "32": {
+  "length": 5,
+  "flow": "branch",
+  "target": 3,
+  "note": "800961c8 -> 80096078 with the accumulated mask 800afc6c"
+ },
+ "e2": {
+  "length": 5,
+  "flow": "branch",
+  "target": 3,
+  "note": "80096150 -> 800960e4: u16 +1 == pad -> PC+5 else PC = u16 +3"
+ },
+ "e3": {
+  "length": 5,
+  "flow": "branch",
+  "target": 3,
+  "note": "80096178 -> 800960e4 with the accumulated mask"
+ },
+ "8e": {
+  "length": 7,
+  "flow": "branch",
+  "target": 5,
+  "note": "80095f24: u32 at +1 <= [8005a39c]+0x1924 -> PC+7 else PC = u16 +5"
+ },
+ "84": {
+  "length": 5,
+  "flow": "branch",
+  "target": 3,
+  "note": "80096644: var 0 < operand(+1) -> PC+5 else PC = u16 +3"
+ },
+ "91": {
+  "length": 4,
+  "flow": "branch",
+  "target": 2,
+  "note": "800964b0: byte +1 in party 80062590[0..2] -> PC+4 else PC = u16 +2"
+ },
+ "b9": {
+  "length": 4,
+  "flow": "branch",
+  "target": 2,
+  "note": "80096534: bit (byte +1) of [8005a39c]+0x1d30 set -> PC+4 else PC = u16 +2"
+ },
+ "fe30": {
+  "length": 6,
+  "flow": "branch",
+  "target": 4,
+  "note": "8008e3e8 -> 8008e148 (after fe: mask +1, target +3, length 5)"
+ },
+ "fe31": {
+  "length": 6,
+  "flow": "branch",
+  "target": 4,
+  "note": "8008e414 -> 8008e148"
+ },
+ "fe32": {
+  "length": 6,
+  "flow": "branch",
+  "target": 4,
+  "note": "8008e440 -> 8008e148"
+ },
+ "fe33": {
+  "length": 6,
+  "flow": "branch",
+  "target": 4,
+  "note": "8008e46c -> 8008e148"
+ },
+ "fe34": {
+  "length": 7,
+  "flow": "branch",
+  "target": 5,
+  "note": "8008e298 -> 8008e0dc (after fe: mask +1, actor +3, target +4, length 6)"
+ },
+ "fe35": {
+  "length": 7,
+  "flow": "branch",
+  "target": 5,
+  "note": "8008e2ec -> 8008e0dc"
+ },
+ "fe36": {
+  "length": 7,
+  "flow": "branch",
+  "target": 5,
+  "note": "8008e340 -> 8008e0dc"
+ },
+ "fe37": {
+  "length": 7,
+  "flow": "branch",
+  "target": 5,
+  "note": "8008e394 -> 8008e0dc"
+ },
+ "10": {
+  "length": 0,
+  "flow": "dynamic",
+  "note": "80098c00 -> 80098cac: byte +1 == 0 starts the move (operands +2,+4,+6, flags +8; 9 bytes, 80098d84), otherwise the 2-byte continuation (sandbox: 9 with byte1 0, 2 otherwise)"
+ },
+ "11": {
+  "length": 0,
+  "flow": "dynamic",
+  "note": "80098c3c -> 80098cac: byte +1 == 0 starts the move (9 bytes); otherwise the continuation with its tick count u16 at +2 (4 bytes; read as +0xb from the start, 80098c6c)"
+ },
+ "57": {
+  "length": 0,
+  "flow": "dynamic",
+  "note": "80099214: mode byte +1 & 3: 0..2 read operands to the flags byte +0xa and add 11 (80099460); 3 (800995fc) adds 2 (sandbox: 11 / 2)"
+ },
+ "fe77": {
+  "length": 0,
+  "flow": "dynamic",
+  "note": "8008a2e8: phase byte +2: 0 and 2 are 3 bytes, 1 (file +3, x +5, y +7, clut +9, flags +0xb) is 12; waits re-run the instruction (8008a324)"
+ },
+ "fedd": {
+  "length": 0,
+  "flow": "dynamic",
+  "note": "800871b0: mode byte +2: 0 and 1 add 6 after the fe byte (80087348, 800872d8: 7 bytes), 2 adds 2 (8008738c: 3 bytes), 3 is 3 bytes"
+ },
+ "fe5c": {
+  "length": 0,
+  "flow": "dynamic",
+  "note": "800a0fd8: mode byte +2: 0 and 1 add 2 after the fe byte (800a10e4, 800a11d0: 3 bytes), 2 adds 4 (800a12b0: 5 bytes)"
+ },
+ "fe68": {
+  "length": 7,
+  "flow": "next",
+  "note": "80092c20: x +2, z +4 with flags byte +6 (80092cd4 reads ex+5); waits by undoing the fe advance (80092cac)"
+ },
+ "fe27": {
+  "length": 0,
+  "flow": "dynamic",
+  "note": "8008b328: mode byte +2: 0 reads u16 +3 and adds 4 after the fe byte (8008b3d4: 5 bytes); 1 waits on 800b2078 then adds 2 (8008b3ec); 2, 3 add 2 (8008b410, 8008b438): 3 bytes"
+ },
+ "fed4": {
+  "length": 0,
+  "flow": "dynamic",
+  "note": "80086fd0: mode byte +2: 0, 2 add 2 after the fe byte (80087064, 80087084: 3 bytes); 1, 3 read u16 +3..+9 and add 10 (80087124: 11 bytes)"
+ },
+ "fea0": {
+  "length": 13,
+  "flow": "next",
+  "note": "8008ea58: operands +2,+4,+6,+8,+10 with flags +0xc (8008eab0 reads ex+0xb), adds 0xc after the fe byte (8008ec18); waits by undoing the fe advance (8008ea8c)"
+ },
+ "feaf": {
+  "length": 19,
+  "flow": "next",
+  "note": "8008800c: operands +2..+0x10 (flags byte ex+0xb, result variable u16 at ex+0x10 written by 800a3074), adds 0x12 after the fe byte (8008817c)"
+ },
+ "feb0": {
+  "length": 0,
+  "flow": "dynamic",
+  "note": "8008aacc: mode byte +2: 1 adds 2 after the fe byte (8008ab90: 3 bytes); otherwise operands +3,+5 and 6 (8008aca8: 7 bytes); waits re-run the instruction (8008acc0)"
+ },
+ "fc": {
+  "length": 5,
+  "flow": "next",
+  "note": "8009bf8c: actor +1; present: the d4 dialogue path (8009c01c: +1, then 8009c5a8 adds 4 at 8009cc7c); absent (0xff) adds 6, also skipping the 1-byte 9c that follows (8009c004)"
+ },
+ "06": {
+  "length": 5,
+  "flow": "call",
+  "target": 1,
+  "note": "800a1730: like 05 but pushes PC+5 (two operand bytes after the target are not read here)"
+ },
+ "d4": {
+  "length": 5,
+  "flow": "next",
+  "note": "8009c01c: actor +1, PC+1 (8009c054), then 8009c5a8 adds 4 (8009cc7c); absent actor adds 6, skipping the following 1-byte 9c (8009c09c)"
+ },
+ "d2": {
+  "length": 4,
+  "flow": "next",
+  "note": "8009c0b4 -> 8009c5a8, which adds 4 (8009cc7c)"
+ },
+ "f5": {
+  "length": 4,
+  "flow": "next",
+  "note": "8009c12c -> 8009c5a8(.., 3), which adds 4 (8009cc7c)"
+ },
+ "03": {
+  "length": 4,
+  "flow": "next",
+  "note": "8009c104 -> 8009c5a8(.., 2), which adds 4 (8009cc7c)"
+ },
+ "72": {
+  "length": 3,
+  "flow": "next",
+  "note": "8008f724: waits for 800adbdc, then 8008f7b8 reads 800acdec +1 and adds 3 (8008f830/8008f8e0)"
+ },
+ "75": {
+  "length": 3,
+  "flow": "next",
+  "note": "8008f76c: as 72 with 80053340 = -1; 8008f7b8 adds 3"
+ },
+ "47": {
+  "length": 6,
+  "flow": "next",
+  "note": "80092ea0 -> 80092894, which adds 6 (80092b34); waiting paths undo the advance (80092be0)"
+ },
+ "5c": {
+  "length": 3,
+  "flow": "next",
+  "note": "800a0228: runs bc (800a0d3c, +1) then adds 2 (800a0490); other path adds 3 (800a04f4)"
+ },
+ "da": {
+  "length": 17,
+  "flow": "next",
+  "note": "800921e8: adds 0x11 (800923b4)"
+ },
+ "5b": {
+  "length": 1,
+  "flow": "stop",
+  "note": "80095284: clears the motion vectors and yields without moving the PC: the slot stays on this instruction"
+ },
+ "92": {
+  "length": 1,
+  "flow": "stop",
+  "note": "800a19b0: resets all eight slots (as 800a2364), the call depth and +0x84, yields; entry 1 restarts on the next frame"
+ },
+ "fe4a": {
+  "length": 4,
+  "flow": "next",
+  "note": "8008ace8: waits by undoing the fe advance (8008ad3c, 8008ae34); operand 800acdec ex+1; adds 3 after the fe byte (8008ae14)"
+ },
+ "fe64": {
+  "length": 4,
+  "flow": "next",
+  "note": "8008f5e4: operand 800acdec ex+1; adds 3 after the fe byte (8008f628) or undoes the fe advance (8008f640); yields"
+ }
+}

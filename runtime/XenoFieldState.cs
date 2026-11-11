@@ -229,6 +229,9 @@ public sealed class XenoFieldState
         return (int)((uint)(_squareRoots[normalized-64]<<((31-leading)/2))>>12);
     }
     public readonly ScriptVariables Variables = new(0x400,0x400);
+    /// <summary>8005a444..8005a44c: the field actor standing for party slot 0..2 (0xff while empty); set by 16 (800a08b8)
+    /// and read by actor operands 0xff/0xfe/0xfd (8009cdb4).</summary>
+    public readonly int[] PartyActors = [0xff, 0xff, 0xff];
     public readonly ScriptEntityState[] Entities;
     public readonly ScriptRequestState[] Requests;
     public readonly FieldParticleOperands ParticleOperands = new();
@@ -375,6 +378,15 @@ public sealed class XenoFieldState
         int separator = address.IndexOf('.');
         if (separator < 1 || !int.TryParse(address.AsSpan(0, separator), NumberStyles.None, CultureInfo.InvariantCulture, out int actor) || !int.TryParse(address.AsSpan(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out int script) || (uint)actor >= Entities.Length || (uint)script >= 32) throw new ArgumentException("Invalid source request address.");
         return actor * 32 + script;
+    }
+    /// <summary>A battle from this scene: the formation of a block owner (this field, or a world-map encounter region
+    /// 0x800 + configuration*16 + region), resumed here or returning to a destination. <paramref name="returned"/> is a
+    /// typed owner's resume (its request has no flow receipt). Null for operands out of range, false while busy.</summary>
+    public bool? RequestBattle(XenoWorld world, long owner, long formation, bool resume, long returnField, long entry, in PresentationReceipt receipt, Action? returned = null)
+    {
+        if (formation is < 0 or > 32767 || returnField is < 0 or > 65535 || entry is < 0 or > 65535 || owner is < 0 or > 65535) return null;
+        if (Transition.Phase!=FieldTransitionPhase.Idle || Movie.Active!=null || world.Battle!=null) return false;
+        return BattleHandoff.Request(new((int)owner,(int)formation,resume,resume?null:new((int)returnField,(int)entry),BattleEntry.Selected),receipt,returned);
     }
     public bool RequestTransition(XenoWorld world, in FieldDestination destination, in PresentationReceipt receipt,
         int playerDirection, int cameraDirection, bool approach, ScriptEntityState? body = null)

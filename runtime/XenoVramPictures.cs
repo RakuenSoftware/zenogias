@@ -22,7 +22,7 @@ namespace Xeno;
 /// </list></summary>
 public sealed class XenoVramPictures
 {
-    public const int Width = 1024, Height = 512;
+    public const int Width = Xeno.Disc.PsxVram.Width, Height = Xeno.Disc.PsxVram.Height;
     private sealed class Picture
     {
         public required string Name; public required ImageTexture Texture; public required int[] Map; public required int Depth, Palette, PictureWidth, PictureHeight;
@@ -31,7 +31,9 @@ public sealed class XenoVramPictures
     private sealed class Movie { public required string Data; public required Rect2I Rectangle; public required int[] Ticks; public ushort[]? Frames; }
     public enum MovieWait : byte { Started, Stopped }
     private readonly FieldScene _scene;
-    private readonly ushort[] _words = new ushort[Width * Height];
+    /// <summary>The one VRAM word store (<see cref="Xeno.Disc.PsxVram"/>): the field's load-time VRAM, then every write a script makes.</summary>
+    public Xeno.Disc.PsxVram Words { get; }
+    private ushort[] _words => Words.Words;
     private readonly List<Picture> _pictures = new();
     private readonly Dictionary<string, Rect2I> _copySources = new();
     private readonly Dictionary<string, Vector2I> _copyTargets = new();
@@ -54,7 +56,7 @@ public sealed class XenoVramPictures
     /// <summary>Reads the displayed 320x224 frame as RGBA8 (draw-buffer copies, mode-5 field change); null when no frame is drawn.</summary>
     public Func<Image?>? Display;
 
-    private XenoVramPictures(FieldScene scene, Func<string, byte[]?> data) { _scene = scene; _data = data; }
+    private XenoVramPictures(FieldScene scene, Func<string, byte[]?> data, Xeno.Disc.PsxVram? words = null) { _scene = scene; _data = data; Words = words ?? new Xeno.Disc.PsxVram(); }
 
     private static byte[] Inflate(byte[] packed)
     {
@@ -138,7 +140,7 @@ public sealed class XenoVramPictures
             int texel = picture.Map[index], at = index * 4;
             if (texel < 0) { pixels[at] = pixels[at + 1] = pixels[at + 2] = pixels[at + 3] = 0; continue; }
             int word = _words[texel >> 2], colour = picture.Depth == 2 ? word : _words[picture.Palette + ((word >> ((texel & 3) * bits)) & mask)];
-            pixels[at] = (byte)((colour & 31) * 255 / 31); pixels[at + 1] = (byte)(((colour >> 5) & 31) * 255 / 31); pixels[at + 2] = (byte)(((colour >> 10) & 31) * 255 / 31); pixels[at + 3] = (byte)(colour == 0 ? 0 : 255);
+            Xeno.Disc.PsxVram.Color((ushort)colour, pixels.AsSpan(at, 4));
         }
         picture.Pixels = pixels;
     }
@@ -167,9 +169,7 @@ public sealed class XenoVramPictures
     public Error MoveImage(Rect2I source, Vector2I target)
     {
         if (source.Position.X < 0 || source.Position.Y < 0 || source.End.X > Width || source.End.Y > Height || target.X < 0 || target.Y < 0 || target.X + source.Size.X > Width || target.Y + source.Size.Y > Height) return Error.InvalidParameter;
-        var copied = new ushort[source.Size.X * source.Size.Y];
-        for (int row = 0; row < source.Size.Y; row++) Array.Copy(_words, (source.Position.Y + row) * Width + source.Position.X, copied, row * source.Size.X, source.Size.X);
-        for (int row = 0; row < source.Size.Y; row++) Array.Copy(copied, row * source.Size.X, _words, (target.Y + row) * Width + target.X, source.Size.X);
+        Words.Copy(source.Position.X, source.Position.Y, source.Size.X, source.Size.Y, target.X, target.Y);
         return Written(new Rect2I(target, source.Size));
     }
     /// <summary>LoadImage of 16-bit words, row by row.</summary>

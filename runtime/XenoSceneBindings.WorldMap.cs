@@ -24,96 +24,88 @@ public sealed partial class XenoSceneBindings
         ReadOnlyInteger("world_map_control/mounted", _ => encounters.Mounted); ReadDependency("world_map_control/mounted", "_event_clock");
     }
 
-    /// <summary>worldmap.step: one map frame of the encounter owner, after the party's own update.
-    /// The scene's z axis is the negated map z; 64 map units are one scene unit.</summary>
-    private Func<XenoWorld, XenoPresentation> BindWorldMapStep(JsonElement command)
+    /// <summary>One map frame of the party's movers and the encounter owner, after the party's own update (task list
+    /// 80099e8c: player 4..7 movers, then the map loop's encounter check 80071774). The scene's z axis is the negated map
+    /// z; 64 map units are one scene unit.</summary>
+    private Error WorldMapStep(XenoWorld world, WorldMapEncounters encounters)
     {
-        foreach (var _ in command.GetProperty("args").EnumerateObject()) throw new ArgumentException("A world-map step takes no arguments.");
-        if (command.TryGetProperty("args_from", out _) || command.TryGetProperty("await", out var awaited) && awaited.GetBoolean()) throw new ArgumentException("A world-map step is an immediate command.");
-        var encounters = _worldMap ?? throw new ArgumentException("The scene has no installed world-map package."); var scene = _scene; var field = Field;
-        var prepared = new XenoPresentation((XenoWorld world, in PresentationReceipt _) =>
+        var scene = _scene; var field = Field;
+        if (!scene.Actors.TryGetValue(scene.PlayerId, out var player)) return Error.DoesNotExist;
+        // Arrival modes 2..5 hand the map to a scripted Yggdrasil (8008e474); the party rides it.
+        if (encounters.Departure == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } arrival && (arrival.Mode & 0x7fff) is >= 2 and <= 5)
         {
-            if (!scene.Actors.TryGetValue(scene.PlayerId, out var player)) return Error.DoesNotExist;
-            // Arrival modes 2..5 hand the map to a scripted Yggdrasil (8008e474); the party rides it.
-            if (encounters.Departure == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } arrival && (arrival.Mode & 0x7fff) is >= 2 and <= 5)
+            var start = player.Position; encounters.BeginDeparture(world, arrival.Mode & 0x7fff, (int)Math.Floor(start.X * 64), (int)Math.Floor(-start.Z * 64));
+        }
+        // Arrival mode 1 aboard (290 actor 12 script 2 pc 0d1f..0d37 writes travel flags 0x4001 at progress 60): the map hands
+        // the party the Yggdrasil under player control (8008e2b0: task 7 state 3 at the entry, heading +0x231c).
+        if (encounters.Departure == null && encounters.Ship == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } normal && (normal.Mode & 0x7fff) == 1 && world.WorldMap.TravelMode(false) >= 4)
+        {
+            var start = player.Position; encounters.BeginShip(world, (int)Math.Floor(start.X * 64), (int)Math.Floor(-start.Z * 64), normal.CameraYaw);
+        }
+        if (encounters.Ship is { } controlled)
+        {
+            // 8009bd3a: the camera heading; up on the pad moves along the camera's view (80090e14).
+            var forward = -scene.Camera.GlobalBasis.Z; int camera = (int)Math.Round(Math.Atan2(forward.X, forward.Z) * 4096 / Math.Tau) & 0xfff;
+            if (scene.ControlEnabled) scene.SetControlEnabled(false);
+            bool wasGear = encounters.Gear != null;
+            encounters.AdvanceControl(world, field.Input.Buttons, field.Input.Pressed, camera, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+            var hull = new Vector3((controlled.X >> 12) / 64f, 0, -(controlled.Z >> 12) / 64f); var hullGround = scene.SurfacePosition(hull);
+            if (hullGround.Ok) hull.Y = hullGround.Position.Y;
+            // y grows downward on the map: a positive lift sinks the hull (8008f0bc), a negative one raises it.
+            hull.Y -= controlled.Lift / 4096f / 64f;
+            foreach (string part in new[] { "100", "101" })
+                if (scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Rotation = new(0, controlled.Heading * Mathf.Tau / 4096, 0); model.Visible = true; }
+            if (encounters.Gear is { } gear)
             {
-                var start = player.Position; encounters.BeginDeparture(world, arrival.Mode & 0x7fff, (int)Math.Floor(start.X * 64), (int)Math.Floor(-start.Z * 64));
-            }
-            // Arrival mode 1 aboard (290 actor 12 script 2 pc 0d1f..0d37 writes travel flags 0x4001 at progress 60): the map hands
-            // the party the Yggdrasil under player control (8008e2b0: task 7 state 3 at the entry, heading +0x231c).
-            if (encounters.Departure == null && encounters.Ship == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } normal && (normal.Mode & 0x7fff) == 1 && world.WorldMap.TravelMode(false) >= 4)
-            {
-                var start = player.Position; encounters.BeginShip(world, (int)Math.Floor(start.X * 64), (int)Math.Floor(-start.Z * 64), normal.CameraYaw);
-            }
-            if (encounters.Ship is { } controlled)
-            {
-                // 8009bd3a: the camera heading; up on the pad moves along the camera's view (80090e14).
-                var forward = -scene.Camera.GlobalBasis.Z; int camera = (int)Math.Round(Math.Atan2(forward.X, forward.Z) * 4096 / Math.Tau) & 0xfff;
-                if (scene.ControlEnabled) scene.SetControlEnabled(false);
-                bool wasGear = encounters.Gear != null;
-                encounters.AdvanceControl(world, field.Input.Buttons, field.Input.Pressed, camera, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
-                var hull = new Vector3((controlled.X >> 12) / 64f, 0, -(controlled.Z >> 12) / 64f); var hullGround = scene.SurfacePosition(hull);
-                if (hullGround.Ok) hull.Y = hullGround.Position.Y;
-                // y grows downward on the map: a positive lift sinks the hull (8008f0bc), a negative one raises it.
-                hull.Y -= controlled.Lift / 4096f / 64f;
-                foreach (string part in new[] { "100", "101" })
-                    if (scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Rotation = new(0, controlled.Heading * Mathf.Tau / 4096, 0); model.Visible = true; }
-                if (encounters.Gear is { } gear)
-                {
-                    var at = new Vector3(gear.X / 4096f / 64f, 0, -gear.Z / 4096f / 64f); var ground = scene.SurfacePosition(at);
-                    if (ground.Ok) at.Y = ground.Position.Y;
-                    bool walking = player.Position.DistanceSquaredTo(at) > 1e-8f;
-                    player.Position = at; player.Visible = true;
-                    scene.UpdateCharacterDirection(scene.PlayerId, walking, gear.Heading * Mathf.Tau / 4096);
-                    // Tasks 5 and 6: the party Gears of slots 1 and 2 (actors 2 and 3).
-                    for (int slot = 1; slot < 3; slot++)
-                    {
-                        string key = (slot + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                        if (!scene.Actors.TryGetValue(key, out var body)) continue;
-                        if (encounters.Followers[slot - 1] is not { } follower) { body.Visible = false; continue; }
-                        var place = new Vector3(follower.X / 4096f / 64f, 0, -follower.Z / 4096f / 64f); var floor = scene.SurfacePosition(place);
-                        if (floor.Ok) place.Y = floor.Position.Y;
-                        bool moving = body.Position.DistanceSquaredTo(place) > 1e-8f; body.Position = place; body.Visible = true;
-                        scene.UpdateCharacterDirection(key, moving, follower.Heading * Mathf.Tau / 4096);
-                    }
-                }
-                else
-                {
-                    // The party rides inside the hull (task 1 draws nothing while aboard); the camera keeps following actor 1.
-                    player.Position = hull with { Y = hullGround.Ok ? hullGround.Position.Y : 0 }; player.Visible = false;
-                    foreach (string idle in new[] { "2", "3" }) if (scene.Actors.TryGetValue(idle, out var hidden)) hidden.Visible = false;
-                }
-                return Error.Ok;
-            }
-            if (encounters.Departure is { } ship)
-            {
-                encounters.AdvanceDeparture(world);
-                var at = new Vector3((ship.X >> 12) / 64f, 0, -(ship.Z >> 12) / 64f); var ground = scene.SurfacePosition(at);
+                var at = new Vector3(gear.X / 4096f / 64f, 0, -gear.Z / 4096f / 64f); var ground = scene.SurfacePosition(at);
                 if (ground.Ok) at.Y = ground.Position.Y;
-                player.Position = at; if (player.GetNodeOrNull<Node3D>("Sprite") is { } sprite) sprite.Visible = false;
-                // Placements 0 and 1 are the Yggdrasil's two models (8008e534..8008e554 place instance 0; 80090620 both).
-                foreach (string part in new[] { "100", "101" })
-                    if (scene.Actors.TryGetValue(part, out var model)) { model.Position = at; model.Rotation = new(0, ship.Heading * Mathf.Tau / 4096, 0); model.Visible = true; }
-                return Error.Ok;
+                bool walking = player.Position.DistanceSquaredTo(at) > 1e-8f;
+                player.Position = at; player.Visible = true;
+                scene.UpdateCharacterDirection(scene.PlayerId, walking, gear.Heading * Mathf.Tau / 4096);
+                // Tasks 5 and 6: the party Gears of slots 1 and 2 (actors 2 and 3).
+                for (int slot = 1; slot < 3; slot++)
+                {
+                    string key = (slot + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (!scene.Actors.TryGetValue(key, out var body)) continue;
+                    if (encounters.Followers[slot - 1] is not { } follower) { body.Visible = false; continue; }
+                    var place = new Vector3(follower.X / 4096f / 64f, 0, -follower.Z / 4096f / 64f); var floor = scene.SurfacePosition(place);
+                    if (floor.Ok) place.Y = floor.Position.Y;
+                    bool moving = body.Position.DistanceSquaredTo(place) > 1e-8f; body.Position = place; body.Visible = true;
+                    scene.UpdateCharacterDirection(key, moving, follower.Heading * Mathf.Tau / 4096);
+                }
             }
-            var position = player.Position;
-            int x = (int)Math.Floor(position.X * 64.0 * 4096.0), z = (int)Math.Floor(-position.Z * 64.0 * 4096.0);
-            encounters.Advance(world, x, z, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+            else
+            {
+                // The party rides inside the hull (task 1 draws nothing while aboard); the camera keeps following actor 1.
+                player.Position = hull with { Y = hullGround.Ok ? hullGround.Position.Y : 0 }; player.Visible = false;
+                foreach (string idle in new[] { "2", "3" }) if (scene.Actors.TryGetValue(idle, out var hidden)) hidden.Visible = false;
+            }
             return Error.Ok;
-        });
-        return _ => prepared;
+        }
+        if (encounters.Departure is { } ship)
+        {
+            encounters.AdvanceDeparture(world);
+            var at = new Vector3((ship.X >> 12) / 64f, 0, -(ship.Z >> 12) / 64f); var ground = scene.SurfacePosition(at);
+            if (ground.Ok) at.Y = ground.Position.Y;
+            player.Position = at; if (player.GetNodeOrNull<Node3D>("Sprite") is { } sprite) sprite.Visible = false;
+            // Placements 0 and 1 are the Yggdrasil's two models (8008e534..8008e554 place instance 0; 80090620 both).
+            foreach (string part in new[] { "100", "101" })
+                if (scene.Actors.TryGetValue(part, out var model)) { model.Position = at; model.Rotation = new(0, ship.Heading * Mathf.Tau / 4096, 0); model.Visible = true; }
+            return Error.Ok;
+        }
+        var position = player.Position;
+        int x = (int)Math.Floor(position.X * 64.0 * 4096.0), z = (int)Math.Floor(-position.Z * 64.0 * 4096.0);
+        encounters.Advance(world, x, z, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+        return Error.Ok;
     }
 
-    /// <summary>worldmap.returned: the map resumes after its battle (the 0x8000 arrival of 80070f64).</summary>
-    private Func<XenoWorld, XenoPresentation> BindWorldMapReturned(JsonElement command)
+    /// <summary>The map scene's task owner (<see cref="WorldMapTasks"/>), with the engine calls it makes bound through
+    /// the one binder of each call path before the bindings seal.</summary>
+    public WorldMapTasks BindWorldMapTasks(WorldMapEncounters encounters, int[] characterBanks)
     {
-        foreach (var _ in command.GetProperty("args").EnumerateObject()) throw new ArgumentException("A world-map battle return takes no arguments.");
-        var encounters = _worldMap ?? throw new ArgumentException("The scene has no installed world-map package.");
-        var prepared = new XenoPresentation((XenoWorld _, in PresentationReceipt __) =>
-        {
-            if (encounters.Formation < 0) return Error.Unavailable;
-            encounters.Enter(); return Error.Ok;
-        });
-        return _ => prepared;
+        if (_worldMap != encounters) throw new InvalidOperationException("Bind the world-map owner before its tasks.");
+        var documents = new System.Collections.Generic.List<JsonDocument>();
+        Func<XenoWorld, XenoPresentation> Command(string json) { var document = JsonDocument.Parse(json); documents.Add(document); return BindPresentation(document.RootElement); }
+        return new WorldMapTasks(this, Field, _scene, encounters, characterBanks, Command, world => WorldMapStep(world, encounters), documents);
     }
 }

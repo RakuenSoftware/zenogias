@@ -16,7 +16,13 @@ public partial class ValidateNativeWorldMap : Node
         try
         {
             var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");
-            foreach (string argument in OS.GetCmdlineUserArgs()) if (argument.StartsWith("--installation=",StringComparison.Ordinal)) { assets.RootPath=argument[15..]; assets.ReloadAssets(); }
+            string capture="";
+            foreach (string argument in OS.GetCmdlineUserArgs())
+            {
+                if (argument.StartsWith("--installation=",StringComparison.Ordinal)) { assets.RootPath=argument[15..]; assets.ReloadAssets(); }
+                else if (argument.StartsWith("--discs=",StringComparison.Ordinal)) assets.DiscRoot=argument[8..];
+                else if (argument.StartsWith("--capture=",StringComparison.Ordinal)) capture=argument[10..];
+            }
             if (assets.Failure!="") throw new InvalidOperationException(assets.Failure);
             foreach (string argument in OS.GetCmdlineUserArgs())
             {
@@ -55,6 +61,9 @@ public partial class ValidateNativeWorldMap : Node
                 {
                     sawMap=true;
                     if (view.ScriptState!.WorldMapArrival is not { Mode:1 } || field.PlayerId!="1" || !field.ControlEnabled || !field.EventControlledInput) throw new InvalidOperationException("The map lost source arrival data or its native controller.");
+                    // The map is the one decoded from the installed discs (WorldMapSceneDocument), not the converted document.
+                    if (mapTicks==0 && view.Minimap is null) throw new InvalidOperationException("The decoded map has no minimap.");
+                    if (mapTicks==30 && capture!="") { await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw); GetViewport().GetTexture().GetImage().SavePng(capture); }
                     if (++mapTicks<=55) field.MoveActor(Vector3.Back,1d/30);
                     else if (field.InputPrompt.Visible && field.InputPrompt.Text=="Lahan Village") Input.ActionPress("ui_accept");
                     else if (mapTicks>120) throw new InvalidOperationException("The original town region has no native entry prompt.");
@@ -65,7 +74,7 @@ public partial class ValidateNativeWorldMap : Node
                     if (loop.FieldEntry!=9 || fei!.Hp!=7 || fei.Ep!=3 || campaign.Gold!=123 || campaign.Inventory.Quantity(61)!=expectedItemCount) throw new InvalidOperationException("Town return changed source entry, resources or inventory.");
                     if (++stable==120)
                     {
-                        GD.Print("XENO_NATIVE_WORLDMAP_PASS authored_village_exit=1 original_terrain=1 source_hz=30 arrival_mode=1 movement=1 town_return=9 same_campaign=1 same_fei=1 resources_persist=1 state_copies=0");
+                        GD.Print("XENO_NATIVE_WORLDMAP_PASS map_from_disc=1 authored_village_exit=1 original_terrain=1 source_hz=30 arrival_mode=1 movement=1 town_return=9 same_campaign=1 same_fei=1 resources_persist=1 state_copies=0");
                         loop.Paused=true; view.RetireTypedEvents(); GetNode<SceneManager>("/root/SceneManager")._Notification((int)NotificationWMCloseRequest); return;
                     }
                 }

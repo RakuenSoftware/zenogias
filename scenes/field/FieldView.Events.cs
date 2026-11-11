@@ -9,6 +9,39 @@ namespace Xeno;
 public partial class FieldView : IFlowPresentation<XenoPresentation>
 {
     public FlowRuntime<XenoWorld, XenoPresentation>? ScriptEvents { get; private set; }
+    /// <summary>The world map's task owner while this view hosts the map.</summary>
+    public WorldMapTasks? WorldMapTasks { get; private set; }
+
+    /// <summary>
+    /// Hosts the world map: no converted program and no flows. The scene state carries the party leader's entity (actor
+    /// 1); the map's own owner runs every frame (<see cref="WorldMapTasks"/>). The campaign is the live one.
+    /// </summary>
+    public void LoadWorldMap(XenoWorld campaign, int disc, int configuration)
+    {
+        string host=System.FormattableString.Invariant($"{{\"schema\":1,\"presentation_hz\":30,\"catalog\":[],\"errors\":[],\"source\":{{\"field\":1024,\"worldmap\":{configuration},\"variable_signed\":{{}}}},\"worldmap_host\":{{\"disc\":{disc},\"configuration\":{configuration}}},")+
+            "\"world\":{\"entities\":{\"1\":{\"enabled\":true,\"initialized\":true,\"update_tick\":0,\"flags0\":16384,\"flags4\":0,\"destination\":{\"x\":0,\"z\":0},\"dialogue_style\":{\"x\":0,\"y\":0,\"width\":0,\"height\":0,\"flags\":0}}},\"initialized_count\":1,\"requests\":{},\"input\":{\"buttons\":0,\"accumulated\":0,\"pressed\":0,\"serial\":0}}}";
+        using var document=JsonDocument.Parse(host);
+        LoadTypedEvents(document.RootElement,campaign);
+    }
+
+    /// <summary>Encounters are armed only when every formation the map can select here (the regions a party on foot
+    /// reaches, the weight row of the current progress, 80075ecc) has an installed battle; a partial table would change
+    /// the retail odds. Map battles still come from the converted battle content.</summary>
+    private bool WorldMapArmed(WorldMapPackage package,XenoWorld campaign)
+    {
+        int row=package.EncounterRow(campaign.Variables.Read(0,false));
+        foreach(int region in package.FootRegions())
+        {
+            int source=package.Regions[region].Source;
+            for(int formation=0;formation<16;formation++)
+            {
+                if(package.Regions[region].Weights[row*16+formation]==0)continue;
+                string key=$"battle.{source}.{formation}";
+                if(!_assets.ResolvedAssets.ContainsKey(key) && !_assets.ResolvedAssets.ContainsKey(key+".parties"))return false;
+            }
+        }
+        return true;
+    }
     public XenoFieldState? ScriptState { get; private set; }
     private string[] _scriptProgramNames=[];
     private Wol.Engine.SceneManager _sceneManager=null!;
@@ -31,20 +64,19 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign,GearSlotActors) { PaletteFades=PaletteFades, WalkLayers=WalkLayers, ScreenPicture=ScreenPicture, TextureRegions=TextureRegions, Vram=Vram };
         if(Vram!=null){Vram.Complete=receipt=>ScriptEvents?.Complete(receipt)==true;Vram.Display=()=>XenoVramPictures.CaptureDisplay(Field);}
         if(Encounter==null)bindings.Field.GearGraphics=_loop.FieldGearGraphics;
-        if(program.TryGetProperty("worldmap_encounters",out var mapEncounters))
+        WorldMapTasks? worldMapTasks=null;
+        if(program.TryGetProperty("worldmap_host",out var mapHost))
         {
-            // The map's typed tables and its encounter owner; the program names the installed package.
-            string packageKey=mapEncounters.GetProperty("package").GetString()!;
-            if(!_assets.ResolvedAssets.TryGetValue(packageKey,out string? packagePath))throw new InvalidOperationException("Missing installed world-map package: "+packageKey);
-            using var packageDocument=JsonDocument.Parse(FileAccess.GetFileAsBytes(packagePath));
-            string cellsKey=packageDocument.RootElement.GetProperty("cells").GetProperty("asset").GetString()!;
-            if(!_assets.ResolvedAssets.TryGetValue(cellsKey,out string? cellsPath))throw new InvalidOperationException("Missing installed world-map cells: "+cellsKey);
-            var package=WorldMapPackage.Load(packageDocument.RootElement,FileAccess.GetFileAsBytes(cellsPath));
-            if(package.Configuration!=program.GetProperty("source").GetProperty("worldmap").GetInt32())throw new InvalidOperationException("The installed world-map package belongs to another map.");
-            bindings.BindWorldMap(new WorldMapEncounters(package,mapEncounters.GetProperty("armed").GetBoolean()));
+            // The map's typed tables decoded from the installed disc, its owner and its tasks (no flows run on the map).
+            var package=_assets.WorldMap(mapHost.GetProperty("disc").GetInt32(),mapHost.GetProperty("configuration").GetInt32());
+            var owner=new WorldMapEncounters(package,WorldMapArmed(package,campaign??throw new InvalidOperationException("The world map runs on the live campaign; none is loaded.")));
+            bindings.BindWorldMap(owner);
+            // The map party leader walks at the retail speed (map units per 30 Hz frame, 0x8008a384), 64 map units to the metre.
+            Field.MovementSpeed=package.Program.FootSpeed*30f/64f;
+            var banks=new System.Collections.Generic.List<int>();
+            for(int bank=0;bank<Definition.CharacterAssets.Length;bank++)if(!string.IsNullOrEmpty(Definition.CharacterAssets[bank]))banks.Add(bank);
+            worldMapTasks=bindings.BindWorldMapTasks(owner,banks.ToArray());
         }
-        // The map party leader walks at the retail speed (8 map units per frame at 30 Hz, 0x8008a384).
-        if(program.TryGetProperty("worldmap_travel",out var mapTravel))Field.MovementSpeed=mapTravel.GetProperty("foot_speed").GetSingle();
         var catalog = program.GetProperty("catalog"); var programs = new FlowProgram<XenoWorld, XenoPresentation>[programSlots.IsEmpty?catalog.GetArrayLength():programSlots.Length]; int slot = 0;
         _scriptProgramNames=new string[programs.Length];
         while(slot<programs.Length)
@@ -76,6 +108,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         if (campaign==null) campaign=bindings.CreateCampaign(program);
         bindings.ReleaseAuthoring();
         ScriptEvents = new(campaign, programs, this, bindings.ClockObservers); ScriptState = bindings.Field; ScriptState.Events = ScriptEvents;
+        if (worldMapTasks!=null) { WorldMapTasks=worldMapTasks; worldMapTasks.Start(campaign); }
         if(Encounter!=null)Encounter.State.Script=ScriptState.Cinematic;
         if (ScriptState.Shop!=null) _loop.Shop.Prepare(Field);
         Field.InteractionTargets.Clear();
@@ -106,6 +139,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
             Field.InteractionRequested -= RequestScriptInteraction; _interactionPrograms.Clear();
             Field.InteractionTargets.Clear();
             RetireBattle();
+            WorldMapTasks?.Retire(); WorldMapTasks=null;
             _scriptProgramNames=[];ScriptState!.Events = null; ScriptEvents = null; _screenSprites = null; ScriptState = null; _inputButtons=null; _clearInputEdges=null; _writeMenuOpen=null; _advanceClock=null; _writePartyRevision=null;
         }
         if (failure != null) throw new InvalidOperationException("Field retirement completed with a presentation cancellation failure.", failure);
@@ -132,7 +166,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         _advanceClock!(events.World);
         // 800a2070: the script runner clears the player's frame mark before the frame's scripts.
         ScriptState!.PlayerControlTick=false;
-        events.AdvanceTick(); _screenSprites?.EndTick(); ScreenPicture?.EndTick(); if (Vram?.EndTick() is { } served && served!=Error.Ok) throw new InvalidOperationException("The live-composed VRAM pictures failed: "+served); Field.AdvancePresentation();
+        events.AdvanceTick(); WorldMapTasks?.Frame(events.World); _screenSprites?.EndTick(); ScreenPicture?.EndTick(); if (Vram?.EndTick() is { } served && served!=Error.Ok) throw new InvalidOperationException("The live-composed VRAM pictures failed: "+served); Field.AdvancePresentation();
         if (Encounter!=null) PresentBattleHits();
         // 80078a40: the menu button is read after the frame's scripts, before its press edge is dropped.
         // 8007186c: the map loop flips the minimap word on select every frame it runs.

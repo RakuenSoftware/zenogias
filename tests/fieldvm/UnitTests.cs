@@ -1,0 +1,196 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using Xeno.Field;
+
+namespace Xeno.Tests.FieldVm;
+
+/// <summary>Interpreter core: scheduling (800a2030), synchronous startup (800a2e00), budgets, requests, variables, errors.</summary>
+internal static class UnitTests
+{
+    private static int _failures, _passes;
+
+    private static void Check(bool condition, string what)
+    {
+        if (condition) _passes++;
+        else { _failures++; Console.WriteLine($"FAIL {what}"); }
+    }
+
+    /// <summary>A script file: bitmap (all signed unless listed), actors with entry tables, then code.</summary>
+    private static (FieldInterpreter Vm, ScriptVariables Campaign, ScriptVariables Field) Build(int actors, Dictionary<(int Actor, int Slot), int> entries, byte[] code, IFieldHost? host = null, int[]? unsignedVars = null)
+    {
+        var file = new byte[FieldScript.EntryTable + actors * 64 + code.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(FieldScript.ActorCountOffset), (uint)actors);
+        foreach (var ((actor, slot), pc) in entries) BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(FieldScript.EntryTable + (actor * 32 + slot) * 2), (ushort)pc);
+        foreach (int variable in unsignedVars ?? []) file[(variable >> 6) * 4 + ((variable >> 1) & 31) / 8] |= (byte)(1 << (((variable >> 1) & 31) % 8));
+        code.CopyTo(file, FieldScript.EntryTable + actors * 64);
+        var campaign = new ScriptVariables(0, 0x400); var field = new ScriptVariables(0x400, 0x400);
+        return (new FieldInterpreter(new FieldScript(file), new FieldVariableBank(campaign, field), host ?? new UnboundFieldHost()), campaign, field);
+    }
+
+    private static byte[] Code(params object[] parts)
+    {
+        var bytes = new List<byte>();
+        foreach (var part in parts)
+            switch (part)
+            {
+                case byte b: bytes.Add(b); break;
+                case int i: bytes.Add((byte)i); break;
+                case ushort w: bytes.Add((byte)w); bytes.Add((byte)(w >> 8)); break;
+                default: throw new ArgumentException(part.ToString());
+            }
+        return bytes.ToArray();
+    }
+    private static ushort W(int value) => (ushort)value;
+
+    public static int Run()
+    {
+        StartupRunsSynchronously();
+        FrameBudgetIsEightInstructions();
+        WaitEndsTheFrame();
+        PriorityPreemptsAndResumes();
+        BlockingRequestWaitsForCompletion();
+        CallsNestAndReturn();
+        RunawayStopsAt0x401();
+        UnimplementedOpcodeNamesItself();
+        VariablesRouteToTheirOwners();
+        SuspendedHostStopsTheFrame();
+        Console.WriteLine($"unit tests: {_passes} passed, {_failures} failed");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    // 800a2f2c: entry 0 runs with budget 0xffff and the slot-ended flag clear: past 8 instructions and through yields.
+    private static void StartupRunsSynchronously()
+    {
+        var code = new List<byte>();
+        for (int i = 0; i < 20; i++) code.AddRange(Code(0x3c, W(0x400)));   // var 0x400 += 1
+        code.AddRange(Code(0x26, W(0x8000)));                                  // WAIT 0 (yields, ignored at startup)
+        code.AddRange(Code(0x3c, W(0x400), 0x00));
+        var (vm, _, field) = Build(1, new() { [(0, 0)] = 0, [(0, 1)] = code.Count - 1 }, code.ToArray());
+        vm.Start();
+        Check(field.Read(0x400, false) == 21, "startup runs entry 0 to its end (21 increments across a yield)");
+        Check(vm.Entities[0].Slots[0].IsFree, "startup leaves the slots free");
+    }
+
+    // 800a2250: 800a1ec8(8) per actor per frame; entry 1 starts in slot 0 at priority 7.
+    private static void FrameBudgetIsEightInstructions()
+    {
+        var code = Code(0x00, 0x3c, W(0x402), 0x01, W(1));                   // 0: STOP; 1: loop { var 0x402 += 1 }
+        var (vm, _, field) = Build(1, new() { [(0, 0)] = 0, [(0, 1)] = 1 }, code);
+        vm.Start();
+        vm.Frame();
+        Check(field.Read(0x402, false) == 4, $"8 instructions per frame (4 inc + 4 jump), got {field.Read(0x402, false)}");
+        Check(vm.Entities[0].Slots[0].Priority == 7 && vm.Entities[0].CurrentSlot == 0, "main script runs in slot 0 at priority 7");
+        vm.Frame();
+        Check(field.Read(0x402, false) == 8, "second frame continues where the first stopped");
+    }
+
+    // 8009dd34: WAIT n loads the counter and yields; the instruction completes when the counter reaches zero.
+    private static void WaitEndsTheFrame()
+    {
+        var code = Code(0x00, 0x26, W(0x8002), 0x3c, W(0x404), 0x00);
+        var (vm, _, field) = Build(1, new() { [(0, 0)] = 0, [(0, 1)] = 1 }, code);
+        vm.Start();
+        int frames = 0;
+        while (field.Read(0x404, false) == 0 && frames < 10) { vm.Frame(); frames++; }
+        Check(frames == 4, $"WAIT 2 holds three frames (counter 2, 1, 0); the next instruction runs on the fourth, took {frames}");
+        Check(vm.Entities[0].Slots[0].IsFree, "STOP frees the slot");
+    }
+
+    // 800a2198: the lowest priority value runs; a preempted slot keeps its PC (800a2274).
+    private static void PriorityPreemptsAndResumes()
+    {
+        // actor 0: entry 1 = loop inc 0x406; actor 1: entry 1 requests actor 0 script 5 at priority 1 then stops.
+        // actor 0 script 5: var 0x408 = 1, stop.
+        var code = new List<byte>(Code(0x00));                                // 0: STOP (entry 0s)
+        int loop = code.Count; code.AddRange(Code(0x3c, W(0x406), 0x26, W(0x8000), 0x01, W(loop)));
+        int requester = code.Count; code.AddRange(Code(0x07, 0, (1 << 5) | 5));
+        int idle = code.Count; code.AddRange(Code(0x26, W(0x8000), 0x01, W(idle)));   // an ended entry 1 would restart and request again
+        int five = code.Count; code.AddRange(Code(0x36, W(0x408), 0x00));
+        var (vm, _, field) = Build(2, new() { [(0, 1)] = loop, [(0, 5)] = five, [(1, 1)] = requester }, code.ToArray());
+        vm.Start();
+        vm.Frame();                                                            // actor 0 inc (1), actor 1 requests
+        Check(vm.Entities[0].Slots[1].Priority == 1 && vm.Entities[0].Slots[1].Script == 5, "07 starts script 5 in the first free slot at priority 1");
+        vm.Frame();                                                            // actor 0 runs slot 1 (priority 1)
+        Check(field.Read(0x408, false) == 1 && field.Read(0x406, false) == 1, "the priority-1 request preempts the priority-7 loop");
+        vm.Frame();
+        Check(field.Read(0x406, false) == 2, "the preempted loop resumes at its saved PC");
+    }
+
+    // 8009f0a0: 09 waits until the requested slot is free again.
+    private static void BlockingRequestWaitsForCompletion()
+    {
+        var code = new List<byte>(Code(0x00));
+        int main0 = code.Count; code.AddRange(Code(0x09, 1, (2 << 5) | 4, 0x36, W(0x40a), 0x00));
+        int idle1 = code.Count; code.AddRange(Code(0x26, W(0x8000), 0x01, W(idle1)));
+        int four = code.Count; code.AddRange(Code(0x26, W(0x8002), 0x36, W(0x40c), 0x00));
+        var (vm, _, field) = Build(2, new() { [(0, 1)] = main0, [(1, 1)] = idle1, [(1, 4)] = four }, code.ToArray());
+        vm.Start();
+        int frames = 0;
+        while (field.Read(0x40a, false) == 0 && frames < 20) { vm.Frame(); frames++; if (field.Read(0x40a, false) != 0) Check(field.Read(0x40c, false) == 1, "the requester continues only after the requested script ended"); }
+        Check(field.Read(0x40a, false) == 1, $"09 completes ({frames} frames)");
+    }
+
+    // 800a17f4 / 800a18b8: calls push PC+3 on the 4-deep stack; RETURN pops; RETURN on an empty stack ends the slot.
+    private static void CallsNestAndReturn()
+    {
+        var code = new List<byte>(Code(0x00));
+        int main = code.Count; code.AddRange(Code(0x05, W(0), 0x36, W(0x40e), 0x0d));
+        int sub = code.Count; code.AddRange(Code(0x05, W(0), 0x3c, W(0x410), 0x0d));
+        int subsub = code.Count; code.AddRange(Code(0x3c, W(0x410), 0x0d));
+        var bytes = code.ToArray();
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(main + 1), (ushort)sub);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(sub + 1), (ushort)subsub);
+        var (vm, _, field) = Build(1, new() { [(0, 1)] = main }, bytes);
+        vm.Start();
+        vm.Frame();
+        Check(field.Read(0x410, false) == 2 && field.Read(0x40e, false) == 1, "nested calls return to their callers");
+        Check(vm.Entities[0].Depth == 0 && vm.Entities[0].Slots[0].IsFree, "RETURN with an empty stack ends the slot");
+    }
+
+    // 800a1ef8: a run reaching 0x401 instructions is an error.
+    private static void RunawayStopsAt0x401()
+    {
+        var (vm, _, _) = Build(1, new() { [(0, 0)] = 0 }, Code(0x01, W(0)));
+        try { vm.Start(); Check(false, "an endless startup script must stop"); }
+        catch (FieldScriptException error) { Check(error.Message.Contains("0x401") && error.Pc == 0, "runaway names the limit and address"); }
+    }
+
+    private static void UnimplementedOpcodeNamesItself()
+    {
+        var (vm, _, _) = Build(1, new() { [(0, 0)] = 0 }, Code(0x16, W(0x8000), 0x00));
+        try { vm.Start(); Check(false, "unimplemented opcode must throw"); }
+        catch (FieldScriptException error)
+        {
+            Check(error.Code == 0x16 && error.Pc == 0 && error.Operands == "160080" && error.Message.Contains("field interpreter") && error.Message.Contains("800a08b8"),
+                $"unimplemented opcode names interpreter, opcode, operands, address and handler: {error.Message}");
+        }
+    }
+
+    // 800a3018 / 800a3074: words below 0x400 are the campaign owner's, from 0x400 the field's; bitmap signedness.
+    private static void VariablesRouteToTheirOwners()
+    {
+        var (vm, campaign, field) = Build(1, new() { [(0, 0)] = 0 }, Code(0x00), unsignedVars: [0x10]);
+        vm.Set(0x10, -1); vm.Set(0x12, -1); vm.Set(0x7fe, 0x1234);
+        Check(campaign.Read(0x10, false) == 0xffff && field.Read(0x7fe, false) == 0x1234, "variables land in their owners");
+        Check(vm.Get(0x10) == 0xffff && vm.Get(0x12) == -1, "signedness from the script bitmap");
+        Check(vm.Get(0x11) == 0xffff, "an odd offset names the word below it (sra 1)");
+        try { vm.Get(0x800); Check(false, "past the bank"); } catch (ArgumentOutOfRangeException) { Check(true, ""); }
+    }
+
+    private sealed class SuspendingHost : UnboundFieldHost
+    {
+        public bool Suspended;
+        public override bool ScriptsSuspended => Suspended;
+    }
+
+    private static void SuspendedHostStopsTheFrame()
+    {
+        var host = new SuspendingHost();
+        var (vm, _, field) = Build(1, new() { [(0, 1)] = 1 }, Code(0x00, 0x3c, W(0x412), 0x01, W(1)), host);
+        vm.Start();
+        host.Suspended = true;
+        vm.Frame();
+        Check(field.Read(0x412, false) == 0, "a pending field change stops the frame's scripts (800a20d4)");
+    }
+}

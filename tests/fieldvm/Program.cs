@@ -1,0 +1,30 @@
+using System;
+using System.Linq;
+using Xeno.Field;
+
+namespace Xeno.Tests.FieldVm;
+
+internal static class Program
+{
+    /// <summary>The repository root (this file lives in tests/fieldvm).</summary>
+    private static string Root([System.Runtime.CompilerServices.CallerFilePath] string self = "") => System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(self)!, "..", ".."));
+
+    public static int Main(string[] args)
+    {
+        string disc1 = "/home/virant/dev/wol/xeno/disc1.bin", disc2 = "/home/virant/dev/wol/xeno/disc2.bin";
+        string Option(string name, string fallback) => args.FirstOrDefault(a => a.StartsWith(name + "=", StringComparison.Ordinal))?[(name.Length + 1)..] ?? fallback;
+        disc1 = Option("--disc1", disc1); disc2 = Option("--disc2", disc2);
+        string mode = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal)) ?? "unit";
+        switch (mode)
+        {
+            case "unit": return Math.Max(ArchitectureRules.Run(Root()), UnitTests.Run());
+            case "architecture": return ArchitectureRules.Run(Option("--root", Root()));
+            case "archives": return ArchiveChecks.Run(new[] { disc1, disc2 });
+            case "dump": return Dump.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "0")), Convert.ToInt32(Option("--pc", "0"), 16), int.Parse(Option("--count", "40")));
+            case "cases": return RetailCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/fieldvm-work/retail_cases.json"));
+            case "run": return DryRun.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "4")), int.Parse(Option("--frames", "300")));
+            case "scan": return OpcodeScanner.Run(new[] { disc1, disc2 }, Option("--report", "/home/virant/dev/wol/xeno-agents/OPCODES_FIELD.md"), FieldInterpreter.ImplementedSet());
+            default: Console.Error.WriteLine($"Unknown mode {mode}."); return 2;
+        }
+    }
+}

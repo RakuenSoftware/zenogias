@@ -17,10 +17,10 @@ public partial class TitleLoop : Node
     public bool Paused, TitleConfirmConsumed, PresentationPrepared;
     public int SoundMode, FieldId = -1, FieldEntry, SceneTickHz = 60;
     public bool FieldGearGraphics { get; private set; }
-    // Retail world-map configuration changes when the exile scene sets progress24.
-    /// <summary>0x80071b9c: the story map for arrival modes below 8 is chosen by progress against 0x8009b566.</summary>
-    private static readonly int[] WorldMapThresholds=[24,54,135,149,186,198,204,237];
-    public int WorldMapConfiguration { get { int progress=Campaign?.Variables.Read(0,false)??0,configuration=0; foreach(int threshold in WorldMapThresholds) if(progress>=threshold) configuration++; return configuration; } }
+    /// <summary>0x80071b9c: the story map for arrival modes below 8 is chosen by progress against the program's thresholds
+    /// (0x8009b566). Disc 1 and Disc 2 carry the same world-map program and map files, so the map reads Disc 1.</summary>
+    public const int WorldMapDisc = 1;
+    public int WorldMapConfiguration => _assets.WorldMapProgram(WorldMapDisc).Configuration(Campaign?.Variables.Read(0,false)??0);
     public float Volume = 1;
     public bool Stereo => SoundMode != 2;
     public readonly AudioEffectStereoEnhance SoundWidth = new();
@@ -65,12 +65,35 @@ public partial class TitleLoop : Node
         for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
         // 800790a8: a field that starts with battle result 1 frees the piece an encounter kept (80085eec).
         Audio.StopMusic(); Audio.DiscardSuspendedMusic();
-        FieldId = -1; FieldGearGraphics=false; FieldEntry = 0; FieldView = null; Failure = ""; Paused = false; TitleConfirmConsumed = false; SceneTickAccumulator = 0;
+        FieldId = -1; FieldGearGraphics=false; FieldEntry = 0; FieldView = null; DiscField = null; Failure = ""; Paused = false; TitleConfirmConsumed = false; SceneTickAccumulator = 0;
         if (MovieOverlay != null) { MovieOverlay.QueueFree(); MovieOverlay = null; }
         _ = _scenes.ChangeScene("res://scenes/startup.tscn", 0);
     }
+    /// <summary>
+    /// The single switch for the disc path: fields load from the copied disc and run their original scripts
+    /// (<see cref="DiscFieldView"/>) instead of installed converted events. On with XENO_DISC_FIELDS=1 or the user
+    /// argument --disc-fields; the copy install's root is <see cref="DiscRoot"/> (--disc-root=PATH).
+    /// </summary>
+    public static bool DiscFields = OS.GetEnvironment("XENO_DISC_FIELDS") == "1" || Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--disc-fields");
+    public static string DiscRoot = Array.Find(OS.GetCmdlineUserArgs(), a => a.StartsWith("--disc-root=", StringComparison.Ordinal))?[12..] ?? ProjectSettings.GlobalizePath("user://xenogears/");
+    /// <summary>Field frames per second on the disc path: the field loop runs every second vertical blank (30 Hz),
+    /// the rate the converter also used (presentation_hz 30).</summary>
+    public const int DiscFieldHz = 30;
+    public DiscFieldView? DiscField;
+
+    public void DiscFieldReady(DiscFieldView view)
+    {
+        DiscField = view; SceneTickHz = DiscFieldHz; SceneTickAccumulator = 0; Audio.PresentationHz = SceneTickHz; Paused = false;
+    }
+
     public void ChangeField(int id, int entry = 0, WorldMapArrival? worldMap = null)
     {
+        if (DiscFields)
+        {
+            RetireTitle(); DiscField = null; FieldId = id & 0x3fff; FieldEntry = entry; FieldView = null; SceneTickAccumulator = 0; Paused = true;
+            _ = _scenes.ChangeScene("res://scenes/field/disc_field.tscn", 0);
+            return;
+        }
         RetireTitle();
         if (IsInstanceValid(FieldView)) FieldView!.RetireTypedEvents();
         if(_nativeSuspendedField is { } retained) {retained.View.RetireTypedEvents();_nativeSuspendedField=null;}
@@ -84,23 +107,32 @@ public partial class TitleLoop : Node
         try
         {
             int progress=Campaign?.Variables.Read(0,false)??0;
-            string key=NativeBattle.HasValue?NativeBattleKey+".cinematic":$"field.{FieldId}.events";
-            if(NativeBattle==null && FieldId==1024 && WorldMapConfiguration!=0)key+="."+WorldMapConfiguration;
-            string selected=_assets.ResolvedAssets.ContainsKey(key+"."+progress)?key+"."+progress:key;
-            if (!_assets.ResolvedAssets.TryGetValue(selected,out string? path)) throw new InvalidOperationException("Missing installed native event catalog: "+selected);
-            using var program=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(path));
-            var source=program.RootElement;
-            if (source.TryGetProperty("errors",out var errors) && errors.GetArrayLength()!=0) throw new InvalidOperationException("The installed field event catalog is incomplete.");
-            SceneTickHz=source.GetProperty("presentation_hz").GetInt32();
-            if (SceneTickHz is not (30 or 60) || !Mathf.IsEqualApprox(view.Field.PresentationHz,SceneTickHz)) throw new InvalidOperationException("Installed event/presentation clocks disagree.");
-            if (Campaign!=null && source.GetProperty("source").TryGetProperty("initial_progress",out var expected) && expected.ValueKind==System.Text.Json.JsonValueKind.Number && expected.GetInt32()!=progress) throw new InvalidOperationException("The installed scene does not match the current story progress.");
-            if (source.GetProperty("source").TryGetProperty("native_combat",out var nativeCombat) && nativeCombat.GetBoolean())
+            if (NativeBattle==null && FieldId==1024)
             {
-                var request=NativeBattle??throw new InvalidOperationException("Native combat has no campaign handoff.");
-                using var combat=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[NativeBattleKey+".combat"]));
-                view.LoadBattle(source,combat.RootElement,Campaign??throw new InvalidOperationException("Native combat has no campaign."),request.RunsPartyEntry);
+                // The world map runs its own tasks over the live campaign (WorldMapTasks); there is no event program.
+                SceneTickHz=30;
+                if (!Mathf.IsEqualApprox(view.Field.PresentationHz,SceneTickHz)) throw new InvalidOperationException("The world map is not a 30 Hz scene.");
+                view.LoadWorldMap(Campaign??throw new InvalidOperationException("The world map needs the live campaign."),WorldMapDisc,WorldMapConfiguration);
             }
-            else view.LoadTypedEvents(source,Campaign,_loadedCheckpoint);
+            else
+            {
+                string key=NativeBattle.HasValue?NativeBattleKey+".cinematic":$"field.{FieldId}.events";
+                string selected=_assets.ResolvedAssets.ContainsKey(key+"."+progress)?key+"."+progress:key;
+                if (!_assets.ResolvedAssets.TryGetValue(selected,out string? path)) throw new InvalidOperationException("Missing installed native event catalog: "+selected);
+                using var program=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(path));
+                var source=program.RootElement;
+                if (source.TryGetProperty("errors",out var errors) && errors.GetArrayLength()!=0) throw new InvalidOperationException("The installed field event catalog is incomplete.");
+                SceneTickHz=source.GetProperty("presentation_hz").GetInt32();
+                if (SceneTickHz is not (30 or 60) || !Mathf.IsEqualApprox(view.Field.PresentationHz,SceneTickHz)) throw new InvalidOperationException("Installed event/presentation clocks disagree.");
+                if (Campaign!=null && source.GetProperty("source").TryGetProperty("initial_progress",out var expected) && expected.ValueKind==System.Text.Json.JsonValueKind.Number && expected.GetInt32()!=progress) throw new InvalidOperationException("The installed scene does not match the current story progress.");
+                if (source.GetProperty("source").TryGetProperty("native_combat",out var nativeCombat) && nativeCombat.GetBoolean())
+                {
+                    var request=NativeBattle??throw new InvalidOperationException("Native combat has no campaign handoff.");
+                    using var combat=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[NativeBattleKey+".combat"]));
+                    view.LoadBattle(source,combat.RootElement,Campaign??throw new InvalidOperationException("Native combat has no campaign."),request.RunsPartyEntry);
+                }
+                else view.LoadTypedEvents(source,Campaign,_loadedCheckpoint);
+            }
             _loadedCheckpoint=null; Campaign=view.ScriptEvents!.World;
             if (NativeBattle==null) Campaign.Variables.Write(2,FieldEntry);
             FieldView=view; SceneTickAccumulator=0; Audio.PresentationHz=SceneTickHz;
@@ -181,6 +213,16 @@ public partial class TitleLoop : Node
                 Title.SetInput((Input.IsActionPressed(AcceptAction) ? 0x20 : 0) | (Input.IsActionPressed(CancelAction) ? 0x40 : 0) | (Input.IsActionPressed(UpAction) ? 0x1000 : 0) | (Input.IsActionPressed(RightAction) ? 0x2000 : 0) | (Input.IsActionPressed(DownAction) ? 0x4000 : 0) | (Input.IsActionPressed(LeftAction) ? 0x8000 : 0));
                 Title.AdvanceTick(); ApplyTitleHandoff();
             }
+            return;
+        }
+        if (DiscFields && IsInstanceValid(DiscField))
+        {
+            try
+            {
+                SceneTickAccumulator += delta * SceneTickHz;
+                while (SceneTickAccumulator >= 1 - .000001 && !Paused && !GetTree().Paused && IsInstanceValid(DiscField)) { SceneTickAccumulator -= 1; DiscField!.Tick(); }
+            }
+            catch (Exception error) { FieldFailed("Disc field tick failed: " + error.Message); }
             return;
         }
         if (!IsInstanceValid(FieldView) || FieldView!.ScriptEvents==null) return;
