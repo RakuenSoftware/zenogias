@@ -20,6 +20,7 @@ internal static class DryRun
         for (int slot = 0; slot < 3; slot++) host.Characters[slot] = state[0x1d34 + slot];
         var arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()); host.Atan2 = arctangent.Atan2;
         host.Encounters = FieldEncounters.ForSection(archive.Encounters); host.Buttons = pad;
+        host.ControlledActor = 0;   // 80070ac8: field init
         for (int actor = 0; actor < script.ActorCount; actor++) host.Positions[actor] = default;
         // The field load's interpreter: object flags from the archive and the entity-creation draws (ForArchive).
         var vm = FieldInterpreter.ForArchive(archive, new FieldVariableBank(new ScriptVariables(0, 0x400), new ScriptVariables(0x400, 0x400)), host);
@@ -63,11 +64,12 @@ internal static class DryRun
             var walks = new SortedDictionary<int, int>();
             foreach (var call in host.Calls)
                 if (call.StartsWith("walk(", StringComparison.Ordinal) && !call.EndsWith(",0,0,0)", StringComparison.Ordinal)) { int actor = int.Parse(call[5..call.IndexOf(',')]); walks[actor] = walks.GetValueOrDefault(actor) + 1; }
+            Console.WriteLine($"  actor flags: surfaces (+4 0x80) [{string.Join(",", System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0, vm.Entities.Length), a => (vm.Entities[a].Flags4 & 0x80) != 0))}] boxes (+0 0x2000) [{string.Join(",", System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0, vm.Entities.Length), a => (vm.Entities[a].Flags0 & 0x2000) != 0))}] talk (+4 0x180) [{string.Join(",", System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0, vm.Entities.Length), a => (vm.Entities[a].Flags4 & 0x180) != 0))}]");
             Console.WriteLine($"  walking frames per actor: {string.Join(" ", System.Linq.Enumerable.Select(walks, kv => $"{kv.Key}:{kv.Value}"))}");
             for (int actor = 0; actor < vm.Entities.Length; actor++)
             {
                 var entity = vm.Entities[actor];
-                Console.WriteLine($"  actor {actor}: slot {entity.CurrentSlot} pc {entity.Pc:x4} op {FieldOpcodes.Bytes(vm.Code, entity.Pc, 6)}");
+                Console.WriteLine($"  actor {actor}: slot {entity.CurrentSlot} pc {entity.Pc:x4} op {FieldOpcodes.Bytes(vm.Code, entity.Pc, 6)} +0 {entity.Flags0:x8} +4 {entity.Flags4:x8} objflags {entity.ObjectFlags:x4} dir {vm.Host.Actor(actor).Direction:x4}");
             }
             if (missing.Count > 0) Console.WriteLine("skipped (analysis only): " + string.Join(" ", System.Linq.Enumerable.Select(missing, kv => $"{kv.Key}x{kv.Value}")));
             return 0;

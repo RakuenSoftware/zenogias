@@ -61,14 +61,16 @@ public sealed partial class FieldInterpreter
     }
 
     /// <summary>The start form's point: x, z and y, or with byte +1 bit 0x80 the surface height of layer +6 under (x, z)
-    /// (8007b1c4); the start form makes that the actor's walk layer (+0x10, 800993d4), the landing does not.</summary>
+    /// (8007b1c4; off the layer it reports triangle 0 and height 0, 8007b444); the start form makes that the actor's walk
+    /// layer (+0x10, 800993d4), the landing does not.</summary>
     private (int X, int Y, int Z) JumpTarget(bool start)
     {
         int flags = U8(0xa);
         int x = Operand(2, flags, 0x80), z = Operand(4, flags, 0x40);
         if ((U8(1) & 0x80) == 0) return (x, Operand(6, flags, 0x20), z);
         int layer = Operand(6, flags, 0x20);
-        if (Host.SurfaceAt(layer, (short)x, (short)z, out int height) < 0) throw Error($"57 lands at ({x}, {z}) outside walk layer {layer} (8007b1c4 finds no triangle; retail reads an unset height)");
+        // 8007b1c4 finding no triangle (8007b444) returns triangle 0 with the point zeroed: the height is 0.
+        if (Host.SurfaceAt(layer, (short)x, (short)z, out int height) < 0) height = 0;
         if (start) Host.SetActorLayer(Actor, (short)layer);                           // entity +0x10
         return (x, height, z);
     }

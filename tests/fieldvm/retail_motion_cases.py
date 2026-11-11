@@ -71,6 +71,10 @@ class MotionSandbox(actors.ActorSandbox):
         self.w(0x800b2344, struct.pack('<hH', m['launch'], m['jump_animation']))
         model = 0x80110000; self.w(model + 4, struct.pack('<i', case['actors'][0]['position'][1])); self.w(model + 0x84, struct.pack('<h', m['ground'])); self.w(model + 0x82, struct.pack('<H', case['actors'][0]['model82']))
         self.w(script + 0x50, struct.pack('<3i', *m['normal'])); self.w(PUSH_SCALE, struct.pack('<h', m['push_scale'])); self.w(PUSH_HEADING, struct.pack('<H', m['push_heading'])); self.w(PARTY_SUSPENDED, bytes([m['suspended']]))
+        # The field mecha module's slots (801e8670[n] = lui 801f - 0x7990; earlier handoffs wrote 801e8670): their root-motion words +0x128 / +0x130; 800af858 = 0 (frame start).
+        self.w(0x800af858, struct.pack('<I', 0))
+        for slot, (x, z) in enumerate(m.get('rig_words', [(0, 0)] * 8)):
+            self.w(0x801e8670 + 4 * slot, struct.pack('<I', 0x80148000 + 0x200 * slot)); self.w(0x80148000 + 0x200 * slot + 0x128, struct.pack('<iii', x, 0, z))
         self.w(script + 0xf0, struct.pack('<i', m['fall'])); self.w(script + 0xf4, struct.pack('<hhh', m['scale'][0], 0x1000, m['scale'][1]))
 
     def collect(self, case, after):
@@ -91,7 +95,8 @@ def main():
             e['flags0'] = (e['flags0'] | bit) if rng.random() < 0.3 else (e['flags0'] & ~bit)
         e['flags0'] = (e['flags0'] | 0x800) if rng.random() < 0.25 else (e['flags0'] & ~0x800)   # jumping: the 800b2344 / 800b2346 pair
         if rng.random() < 0.25: e['flags0'] |= rng.choice([1, 0x10000, 0x10001])   # stopped: the +0xea animation branch
-        e['flags4'] = rng.choice([0, 0, 0x8, 0x10, 0x1, 0x2, 0x4, 0x1000, 0x400, 0x200]) | rng.choice([0, 0x200000, 0x1000000]) | rng.choice([0, 0, 0x2000, 0x80000])
+        e['flags4'] = rng.choice([0, 0, 0x8, 0x10, 0x1, 0x2, 0x4, 0x1000, 0x400, 0x200]) | rng.choice([0, 0x200000, 0x1000000]) | rng.choice([0, 0, 0x2000, 0x80000, 0x22000, 0x20000])
+        e['flags12c'] = (e['flags12c'] & ~0xe000) | rng.randrange(8) << 13
         words = [actors.actor_words(rng) for _ in range(actors.ACTOR_COUNT)]
         for index, w in enumerate(words):
             w['object_flags'] = (0x200 | (rng.randrange(0x10000) & ~0xfc0) | (0x40 if rng.random() < 0.4 else 0)) if index == 0 else 0
@@ -122,6 +127,7 @@ def main():
                                 normal=rng.choice([[0, -4096, 0], [rng.randrange(-4096, 4097), rng.randrange(-4096, 1), rng.randrange(-4096, 4097)], [rng.randrange(-300, 300), -4000, rng.randrange(-300, 300)]]),
                                 launch=rng.choice([0, 0, 1]), jump_animation=rng.choice([3, 3, 7, 0xff]), ground=rng.choice([words[0]['position'][1] >> 16, rng.randrange(-2000, 2000)]),
                                 push_scale=rng.choice([0x1000, 0x1000, 0x800, -0x1000, 0]), push_heading=rng.choice([0, 0, 0x400, rng.randrange(0x10000)]), suspended=rng.choice([0, 0, 0, 1]),
+                                rig_words=[(rng.randrange(-0x200, 0x200), rng.randrange(-0x200, 0x200)) for _ in range(8)],
                                 material=rng.randrange(1 << 32), counter3=rng.choice([0, 8, 9, 10, 0xff]), fall=rng.randrange(-0x10000, 0x10000), scale=[rng.choice([0x1000, 0x800, 0x2000]), rng.choice([0x1000, 0x800])]))
         case['after'] = box.run_case(case)
         cases.append(case)
