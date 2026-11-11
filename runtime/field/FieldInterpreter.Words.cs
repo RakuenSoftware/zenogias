@@ -55,6 +55,14 @@ public sealed partial class FieldInterpreter
             }
             vm.JumpTo(vm.U16(5));
         });
+        // ca var y x flags (8009a824): the variable at +1 (800acdb8, 800a3074) takes ratan2(y, x) (8004b32c, s16) of y +3
+        // (8009cfbc, flags +7 bit 0x40) and x +5 (8009d000, 0x20); 8 bytes.
+        Register(0xca, static vm =>
+        {
+            int flags = vm.U8(7);
+            vm.Set(vm.U16(1), (short)vm.Host.Ratan2(vm.Operand(3, flags, 0x40), vm.Operand(5, flags, 0x20)));
+            vm.Advance(8);
+        });
         // d5 mask (80092628): 800b217a = the u16 at +1 (800acdb8, raw); 3 bytes.
         Register(0xd5, static vm => { vm.Host.ButtonMask = vm.U16(1); vm.Advance(3); });
     }

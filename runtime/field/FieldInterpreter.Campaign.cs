@@ -24,6 +24,13 @@ public sealed partial class FieldInterpreter
             vm.Advance(3);
         });
         // 8c item (8009631c -> 8009635c): one more of the item (800acdec; category = item >> 8, id = its low byte).
+        // 8b item target (800962c0): 80095124(item, 800acdec +1) is not -1 -> PC + 5, else PC = target. 80095124 returns 0
+        // for an item past the five banks (item &gt;&gt; 8 unsigned 5 or more) and the bank's slot or -1 otherwise.
+        Register(0x8b, static vm =>
+        {
+            int item = vm.ImmediateOrVariable(1);
+            if ((uint)(item >> 8) >= 5 || vm.ItemSlotOf(item) != -1) vm.Advance(5); else vm.JumpTo(vm.U16(3));
+        });
         Register(0x8c, static vm => { vm.GiveItem(vm.ImmediateOrVariable(1)); vm.Advance(3); });
         // 8e amount target (80095f24): gold (u32) at least the u32 at +1: PC + 7, else PC = u16 at +5.
         Register(0x8e, static vm =>
