@@ -52,6 +52,10 @@ class BattleEffectCompiler:
         self.interruptions={}
         self.next_actor=1000
         self.actor_pool={} if serial_actor_pool else None
+        # (scope, group) of the effect being compiled, or None. Effects linked for mutually exclusive Gear assignments of
+        # the same player-filled slots (same scope, different group) never run in one battle, so they share actors: the
+        # n-th actor of a sprite bank in one group is the n-th of that bank in every other group of the scope.
+        self.exclusive=None;self._exclusive_ordinals={};self._exclusive_actors={}
         self.pool_ordinals={}
         self.action_roots={}
         self.shared_locals={}
@@ -365,8 +369,13 @@ class BattleEffectCompiler:
             ordinal=self.pool_ordinals.get(sprite_bank,0);self.pool_ordinals[sprite_bank]=ordinal+1
             key=(context.get('pool_group','main'),sprite_bank,mode==15,ordinal)
             actor=self.actor_pool.setdefault(key,str(1000+len(self.actor_pool)))
+        elif self.exclusive is not None:
+            scope,group=self.exclusive;ordinals=self._exclusive_ordinals.setdefault((scope,group),{})
+            slot=(sprite_bank,mode==15);ordinal=ordinals.get(slot,0);ordinals[slot]=ordinal+1
+            actor=self._exclusive_actors.get((scope,slot,ordinal))
+            if actor is None:actor=self._exclusive_actors[(scope,slot,ordinal)]=str(self.next_actor);self.next_actor+=1
         else:actor=str(self.next_actor)
-        self.next_actor+=1
+        if self.actor_pool is not None or self.exclusive is None:self.next_actor+=1
         origin=context.get('context',{}).get('origin')
         owner=self.owner_by_actor[parent] if parent is not None else task_owner or ('actor.'+str(origin) if origin is not None else 'root.'+identifier)
         self.owner_by_actor[actor]=owner;self.owner_by_identifier[identifier]=owner

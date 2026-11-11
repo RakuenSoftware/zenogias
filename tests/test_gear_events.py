@@ -483,3 +483,42 @@ class GearEventsTests(unittest.TestCase):
         self.assertNotIn('cancelled',program['world']['callback_instances'][observer['id']])
         self.assertNotIn('cancelled_wait',program['world']['rig_resources']['4'])
         self.assertTrue(all(not edge.get('cancel_wait') for node in main['nodes'].values() for edge in node['transitions']))
+
+
+class GearSoundFadeTests(unittest.TestCase):
+    def test_fade_argument_past_the_set_selectors_fades_resident_handle_sound_plus_three(self):
+        # Traffic Jam (set 26) action 32 ends with 3c 22 00 78: 800ae220 returns the constant 3 for argument 0x22.
+        compiler=GearEventsTests.compiler(None,bytes.fromhex('3c 22 00 78 02 00'))
+        program=compiler.compile()
+        command=program['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command,dict(type='sound.volume',args=dict(asset='resident.3',volume=0,ticks=120)))
+        self.assertIn(['sound',3,'sound/resident.3'],[list(request) for request in program['audio_requests']])
+        with self.assertRaisesRegex(ValueError,'sound fade bank'):GearEventsTests.compiler(None,bytes.fromhex('3c 03 00 78 02 00')).compile()
+
+
+class GearInlineStreamTests(unittest.TestCase):
+    def test_inline_stream_reads_only_its_counted_records_and_skips_to_the_destination(self):
+        # 491:5 action 32 is 63 01 14 00 followed by two records before the destination; the count is 1 (800ad6dc).
+        code=bytes.fromhex('63 01 10 00 00 00 07 00 01 01 1c 00 07 00 01 00 02 00')
+        compiler=GearEventsTests.compiler(None,code);compiler.context=dict(actors={'4':dict(position=dict(x=0,y=0,z=0))})
+        program=compiler.compile()
+        timeline=program['timelines']['gear.4.action.85.inline.0']
+        self.assertIn('pc.0010',program['catalog'][-1]['nodes'])
+        self.assertNotIn('pc.000a',program['catalog'][-1]['nodes'])
+        self.assertEqual(sum(1 for flow in timeline['catalog'] for node in flow['nodes'] if node.startswith('record.') and not node.endswith('.emit')),1)
+        with self.assertRaisesRegex(ValueError,'timed-stream boundary'):
+            GearEventsTests.compiler(None,bytes.fromhex('63 02 0a 00 00 00 07 00 01 01 1c 00 07 00 01 00 02 00')).compile()
+
+
+class GearCameraAnchorTests(unittest.TestCase):
+    def test_point_index_byte_is_ignored_for_actor_selectors(self):
+        # 495:1 action 32: 66 01 00 f9 08 0c 00 08; 800ad724 reads the byte after the selector only for f4/f5.
+        geometry={key:dict(position=dict(x=0,y=0,z=0),height=2.0,radius=1.0) for key in ('4','0')}
+        commands=[]
+        for flags in (0,8):
+            compiler=GearEventsTests.compiler(None,bytes.fromhex(f'66 01 00 f9 {flags:02x} 0c 00 08 02 00'));compiler.target='0';compiler.context=dict(actors=geometry)
+            commands.append(compiler.compile()['catalog'][-1]['nodes']['pc.0000']['transitions'][0]['commands'])
+        self.assertEqual(commands[0],commands[1])
+        self.assertEqual(commands[0][0]['args']['other_actor'],'0')
+        compiler=GearEventsTests.compiler(None,bytes.fromhex('66 01 00 f4 08 0c 00 08 02 00'));compiler.target='0';compiler.context=dict(actors=geometry)
+        with self.assertRaisesRegex(ValueError,'camera anchor mode'):compiler.compile()

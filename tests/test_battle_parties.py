@@ -311,3 +311,42 @@ class MountedPartyChoiceTests(unittest.TestCase):
         subject=importer(roster=MountedPartyChoice((0,2),sizes=(2,)))
         with self.assertRaisesRegex(ValueError,'linked once per ordering'):subject.declared_roster()
         with self.assertRaisesRegex(ValueError,'one formation at a time'):subject.install_party_choice('/nonexistent',encounters=(0,))
+
+
+class SlotLinkingTests(unittest.TestCase):
+    def test_slot_pilots_list_every_body_each_slot_can_hold(self):
+        from asset_pipeline.battle_parties import MountedPartyChoice
+        choice=MountedPartyChoice((0,2,5),locked={0:0},gears={0:0,2:3,5:6})
+        self.assertEqual(choice.slot_pilots(None),{0:((0,0),),1:((2,3),(5,6)),2:((2,3),(5,6))})
+        self.assertEqual(MountedPartyChoice((0,5),sizes=(2,),gears={0:0,5:6}).slot_pilots(None),{0:((0,0),(5,6)),1:((0,0),(5,6))})
+        self.assertTrue(choice.mounted);self.assertEqual(choice.both_forms,());self.assertIsNone(choice.scene)
+        with self.assertRaisesRegex(ValueError,'party sizes'):MountedPartyChoice((0,2),sizes=(1,2),gears={0:0,2:3}).slot_pilots(None)
+        with self.assertRaisesRegex(ValueError,'one Gear'):MountedPartyChoice((0,2),sizes=(1,),gears={0:3,2:3}).slot_pilots(None)
+
+    def test_a_link_reads_only_the_party_slots_it_names(self):
+        from copy import deepcopy
+        from asset_pipeline.battle_cinematic import SlotBodies
+        bodies=SlotBodies({'0':dict(rig='a',position=1),'1':dict(rig='b',position=2),'3':dict(rig='e',position=3)},blocked={'1'})
+        self.assertEqual(bodies['0']['rig'],'a');self.assertIn('1',bodies)
+        self.assertEqual({key:value['position'] for key,value in bodies.items()},{'0':1,'1':2,'3':3})
+        for read in (lambda:bodies['1'],lambda:bodies.get('1'),lambda:deepcopy(bodies).get('1',{})):
+            with self.assertRaisesRegex(ValueError,'does not name'):read()
+
+    def test_requests_resolve_unfixed_player_filled_slots_by_the_live_gear(self):
+        from asset_pipeline.battle_cinematic import BattleCinematicCompiler
+        compiler=BattleCinematicCompiler.__new__(BattleCinematicCompiler)
+        compiler.gear_choices={'0':{0:dict(rig='weltall'),6:dict(rig='gear6')}}
+        compiler.context=dict(actors={'0':dict(rig='weltall'),'3':dict(rig='enemy')})
+        compiler.rigs={name:type('Rig',(),dict(basic_attack_bank=None))() for name in ('weltall','gear6','enemy')}
+        compiler.variants={};compiler.pending=[];compiler._gears={};compiler.program=dict(world={})
+        flow=dict(id='battle.drawing.attack.3.0.32.0',nodes=dict(start=dict(transitions=[dict(automatic=True,commands=[dict(type='battle.rig_action',args=dict(actor='3',origin='3',target='0',action=33,damage_type=0))],to='finished')]),finished=dict(transitions=[dict(action='event.complete',end='complete')])))
+        compiler.request(flow,'start',flow['nodes']['start']['transitions'][0],0,flow['nodes']['start']['transitions'][0]['commands'][0]['args'],True)
+        dispatch=flow['nodes']['start.invoke.0']['transitions']
+        self.assertEqual([edge['when'] for edge in dispatch],[{'all':[dict(path=['battle_slots','0','gear_id'],value=gear)]} for gear in (0,6)])
+        self.assertEqual(sorted(compiler.variants),['gear.3.from.3.to.0.action.33.damage.0.gear.0.0','gear.3.from.3.to.0.action.33.damage.0.gear.0.6'])
+        # Under a link that fixes slot 0 (a drawing of one Gear, or a variant naming it) no dispatch is made.
+        compiler._gears={'0':6};flow['nodes']['again']=dict(transitions=[dict(automatic=True,commands=[dict(type='battle.rig_action',args=dict(actor='0',origin='0',target='3',action=32,damage_type=0))],to='finished')])
+        compiler.request(flow,'again',flow['nodes']['again']['transitions'][0],0,flow['nodes']['again']['transitions'][0]['commands'][0]['args'])
+        self.assertEqual(flow['nodes']['again.invoke.0']['transitions'][0]['effects'][0]['value'],'gear.0.from.0.to.3.action.32.damage.0.gear.0.6')
+        with self.assertRaisesRegex(ValueError,'exactly the player-filled slots'):compiler.variant('3','3','0',33,0)
+        with self.assertRaisesRegex(ValueError,'does not name'):compiler.body('0',{})

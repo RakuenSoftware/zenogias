@@ -101,7 +101,10 @@ public partial class ValidateGearEncounter:Node
                     sawBattle=true;final=encounter.State;
                     if(expectOrder!=null && !orderChecked && encounter.PlayerCanAct)
                     {
-                        orderChecked=true;string expectedKey="battle.15.0.party."+string.Join('-',expectOrder);
+                        orderChecked=true;
+                        // A per-ordering install opens the ordering's own key; a per-(slot, Gear) install opens the one battle,
+                        // whose slots activate the live pilots' Gear banks.
+                        string expectedKey=assets.ResolvedAssets.ContainsKey("battle.15.0.parties")?"battle.15.0.party."+string.Join('-',expectOrder):"battle.15.0";
                         if(loop.NativeBattleKey!=expectedKey)throw new InvalidOperationException($"The live party opened {loop.NativeBattleKey}, not {expectedKey}.");
                         for(int slot=0;slot<3;slot++)
                         {
@@ -110,7 +113,7 @@ public partial class ValidateGearEncounter:Node
                             int gearId=seated.Character.Gear.Id;string rig=$"battle-{battle.Replace('.','-')}-"+(gearId==0?"weltall":"gear"+gearId);
                             if(!view.Field.Rigs.TryGetValue(slot.ToString(System.Globalization.CultureInfo.InvariantCulture),out var active) || active.Bank!=rig)throw new InvalidOperationException($"Slot {slot} shows {(active==null?"no rig":active.Bank)}, not {rig}.");
                         }
-                        GD.Print($"XENO_PARTY_ORDER_SEATED key={loop.NativeBattleKey} order={string.Join(',',expectOrder)} gears={string.Join(',',System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0,expectOrder.Length),slot=>final[slot].Character.Gear.Id))}");
+                        GD.Print($"XENO_PARTY_ORDER_SEATED key={loop.NativeBattleKey} linking={(loop.NativeBattleKey.Contains(".party.")?"ordering":"slot")} order={string.Join(',',expectOrder)} gears={string.Join(',',System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0,expectOrder.Length),slot=>final[slot].Character.Gear.Id))}");
                     }
                     if(expectOrder!=null && orderCaptureTick<0 && (partyAttacked&1)!=0)orderCaptureTick=tick+deathblowDelay;
                     if(expectOrder!=null && orderCaptureTick>=0 && tick>=orderCaptureTick && tick%4==0)

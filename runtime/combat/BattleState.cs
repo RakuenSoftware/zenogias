@@ -126,6 +126,9 @@ public sealed class BattleState
 {
     public const int SlotCount = 11;
     public int DrawingRecipient=-1;
+    /// <summary>Retail 800d39e4: the ability effect resource a queued context 13 loaded (800b9eac..800b9f00 stores entry
+    /// +172h &amp; 1ffh) and Gear OP73 (800ade38) plays. Battle-wide, kept until the next preparation; -1 before any.</summary>
+    public int PreparedAbility=-1;
     /// <summary>Retail battle message byte 800d2caf (calculation block 800c34b0 + 5fc7h): the condition notice that the
     /// status handlers (80097964, 8009b684) leave for the message window (drawn by 80071964). Zero when none.</summary>
     public int ConditionMessage;
