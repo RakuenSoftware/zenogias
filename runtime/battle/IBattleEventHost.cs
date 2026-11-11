@@ -44,8 +44,10 @@ public interface IBattleEventHost
     void Sound(bool resident, int sound, int volume, int pan);
     /// <summary>8003a2e4(bank &lt;&lt; 16 | sound, volume): changes a playing sound's volume.</summary>
     void SoundVolume(bool resident, int sound, int volume);
-    /// <summary>801e80f0: party slot 0 boards its Gear in the middle of the battle (entity, row and drawing state).</summary>
-    void Mount();
+    /// <summary>801e80f0: party slot 0 boards its Gear in the middle of the battle (<see cref="Xeno.Combat.BattleEncounter.Mount"/>:
+    /// entity, row and drawing state). Retail returns once the boarding's drawing (800baf48) is over, stepping battle frames
+    /// itself; false while it still runs (the interpreter holds on the instruction).</summary>
+    bool Mount();
     /// <summary>801e9430(participant, animation): plays a sprite animation (negative = ~index in the attack bank).</summary>
     void SpriteAnimation(int participant, int animation);
     /// <summary>801e950c: restarts the sprite's current animation.</summary>

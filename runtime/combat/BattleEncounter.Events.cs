@@ -70,4 +70,32 @@ public sealed partial class BattleEncounter
         }
         return true;
     }
+
+    private bool _mounting;
+    /// <summary>
+    /// Battle event 39 (801e80f0): party slot 0 boards its Gear. Battle record 0's entity Gear byte (800ccd88 = entity +a0)
+    /// and character 0's record +a0 (80069940) become Gear 0; 80088490(0) places it on a Gear row
+    /// (<see cref="BattleState.PlaceGear"/>); 800baf48(0) draws the boarding (<see cref="BattlePlayback.Board"/>, none
+    /// headless); then +15a |= 80h, 800883ac(0) and 800c3eb8 = 1 (<see cref="BattleState.Boarded"/>), with [800c3eac]+2eb = 1
+    /// (the loader's mount byte of slot 0, read only at battle start) and 800d32a1 / work+853dh = 2 (the party window's
+    /// fuel selector, which the body gives). Unlike the command 800826cc it does not clear the on-foot conditions (8009aefc)
+    /// nor write the field's mount byte. Returns false while the drawing runs.
+    /// </summary>
+    public bool Mount(BattlePlayback? drawing)
+    {
+        if (!_mounting)
+        {
+            var actor = State[0];
+            if (!actor.Filled) throw new InvalidOperationException("Battle event 39 (801e80f0): battle slot 0 holds no party member to board.");
+            World.AssignGear(actor.Character, 0);
+            World.AssignGear(World.Roster.Get(0), 0);
+            var placed = State.PlaceGear(0);
+            if (!placed.Succeeded) throw new InvalidOperationException("Battle event 39 (801e80f0): " + placed.Error);
+            _mounting = true;
+        }
+        if (drawing != null && !drawing.Board(0)) return false;
+        _mounting = false;
+        State.Boarded(0);
+        return true;
+    }
 }

@@ -31,7 +31,7 @@ internal static class MenuSites
                             if (instruction.Opcode.Code == opcode)
                             {
                                 string operand = instruction.Next - pc >= 4 ? $" operand={BinaryPrimitives.ReadUInt16LittleEndian(code[(pc + 2)..]):x4}" : "";
-                                Console.WriteLine($"MENU_SITE {disc.DiscNumber}:{index} actor={actor} slot={slot} pc={pc:x4}{operand}");
+                                Console.WriteLine($"MENU_SITE {disc.DiscNumber}:{index} actor={actor} slot={slot} pc={pc:x4}{operand} bytes={FieldOpcodes.Bytes(code, pc, instruction.Next - pc)}");
                             }
                             var flow = instruction.Opcode.Flow;
                             if (flow is OpcodeFlow.Jump or OpcodeFlow.Branch or OpcodeFlow.Call) pending.Push(FieldOpcodes.Target(code, instruction));

@@ -56,7 +56,8 @@ internal static class DiscBattleContracts
         public void MusicFade(int volume, int ticks) => Note("MusicFade");
         public void Sound(bool resident, int sound, int volume, int pan) => Note("Sound");
         public void SoundVolume(bool resident, int sound, int volume) => Note("SoundVolume");
-        public void Mount() => Note("Mount");
+        public BattleEncounter? Encounter;
+        public bool Mount() { if (!Encounter!.Mount(Playback)) return false; Note("Mount"); return true; }
         public void SpriteAnimation(int participant, int animation) { Note("SpriteAnimation"); Playback?.StartEventAnimation(participant, animation, -1, () => Interpreter!.SpriteFinished(participant)); }
         public void SpriteAnimationRestart(int participant) { Note("SpriteAnimationRestart"); Playback?.RestartEventAnimation(participant); }
         public void SpritePlaybackReset(int participant) { Note("SpritePlaybackReset"); Playback?.ResetEventPlayback(participant); }
@@ -139,7 +140,7 @@ internal static class DiscBattleContracts
         // acknowledged at once; the run stops at the first opcode or state the interpreter does not have.
         var drawing = drawn ? new Xeno.Battle.BattlePlayback(encounter, disc, new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).EnemySet, arena.Configuration, world.NextRandom, entry) : null;
         Host? host = null;
-        if (encounter.EventProgram != null) { host = new Host { State = state.Script, Playback = drawing }; host.Interpreter = encounter.AttachEvent(host); }
+        if (encounter.EventProgram != null) { host = new Host { State = state.Script, Playback = drawing, Encounter = encounter }; host.Interpreter = encounter.AttachEvent(host); }
         for (; ticks < 36000; ticks++)
         {
             if (host != null)

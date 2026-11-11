@@ -184,7 +184,13 @@ public sealed class DiscBattleEventHost : IBattleEventHost
         _sound.SetSetSoundLevel(SetIdentifier(resident), sound, volume);
         Calls.Add($"SoundVolume {(resident ? "resident" : "event")} sound={sound} volume={volume}");
     }
-    public void Mount() => throw Missing("801e80f0 (party slot 0 boards its Gear)");
+    /// <summary>801e80f0 on the battle's one combat state and drawing (<see cref="BattleEncounter.Mount"/>).</summary>
+    public bool Mount()
+    {
+        if (!_encounter.Mount(_playback)) return false;
+        Calls.Add("Mount slot=0");
+        return true;
+    }
 
     /// <summary>801e9430: the sprite task plays <paramref name="animation"/> on the battle effect interpreter (800245d8;
     /// negative = ~n from the alternate set, the party's attack bundle) with the end callback 801e93e8 (80021bf8), which

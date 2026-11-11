@@ -132,6 +132,14 @@ internal static class ProgramTables
             try { data = GearRigSource.PartyGear(disc, overlay, gear); } catch (Exception) { break; }
             party++;
             try { foreach (var (_, i) in GearProgramDecoder.Reachable(data.Programs[0])) if (i.Opcode == 0x4a && i.Argument == 0xfd) { partyHomes++; break; } } catch (System.IO.InvalidDataException) { }
+            // Each 04 (800ab1fc: bundle file 800c3530[index] + argument) the Gear's programs reach.
+            var bundles = new SortedSet<string>();
+            for (int animation = 0; animation < data.Programs.Length; animation++)
+            {
+                var program = data.Programs[animation];
+                try { foreach (var (at, i) in GearProgramDecoder.Reachable(program)) if (i.Opcode == 0x04) bundles.Add($"{(short)(program[at + 2] | program[at + 3] << 8)}+{i.Argument}"); } catch (System.IO.InvalidDataException) { }
+            }
+            Console.WriteLine($"GEARVM_PARTY_GEAR gear={gear} bundles={string.Join(',', bundles)}");
         }
         Console.WriteLine($"GEARVM_PROGRAM_TABLES rigs={rigs} end_entry={ends} null_slots={nulls} field_rig_home_4a_fd={homes} party_gears={party} party_home_4a_fd={partyHomes}");
         return 0;

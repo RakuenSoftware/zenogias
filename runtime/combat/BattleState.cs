@@ -211,32 +211,70 @@ public sealed class BattleState
     public int DefeatedMask;
     public BattleParticipant this[int slot] => _participants[slot];
 
-    /// <summary>Change a party participant's body without replacing its roster record or resources.</summary>
+    /// <summary>Change a party participant's body without replacing its roster record or resources. Boarding is the battle
+    /// command 800826cc: <see cref="PlaceGear"/> (80088490), the drawing (800baf48), <see cref="Boarded"/>, and the field
+    /// mount byte of the party slot holding the character (80082788..80082808).</summary>
     public CommandResult SetMounted(int slot,bool mounted)
     {
         if((uint)slot>=3 || !_participants[slot].Filled)return new(false,"No active party participant owns the form change.");
         var actor=_participants[slot];if(actor.Mounted==mounted)return CommandResult.Success;
         if(!PlayerForms[slot,mounted?1:0] || mounted && actor.Character.Gear.Id<0)return new(false,"The participant has no installed attack profile for that body.");
         if(Queue.Requested!=Queue.Completed || Queue.Playback.AwaitingPlayback || PlayerPlan.Count!=0)return new(false,"A body change must wait for the current action to retire.");
-        int row=mounted?actor.Row:actor.FootRow,member=0;
         if(mounted)
         {
-            if((uint)row>=8 || Formations[row+16].Count!=0)
-            {for(row=0;row<8 && Formations[row+16].Count!=0;row++){}if(row==8)return new(false,"No party Gear position is available.");}
+            var placed=PlaceGear(slot);if(!placed.Succeeded)return placed;
+            Boarded(slot);actor.Character.Mounted=true;actor.Position=actor.Home;return CommandResult.Success;
         }
-        else
-        {
-            if((uint)row>=4)return new(false,"The participant has no on-foot row.");
-            while(member<3 && (Formations[row].MemberMask&(1<<member))!=0)member++;
-            if(member==3)return new(false,"No on-foot formation position is available.");
-        }
-        ref var previous=ref Formations[actor.Row+(actor.Mounted?16:0)];
+        int row=actor.FootRow,member=0;
+        if((uint)row>=4)return new(false,"The participant has no on-foot row.");
+        while(member<3 && (Formations[row].MemberMask&(1<<member))!=0)member++;
+        if(member==3)return new(false,"No on-foot formation position is available.");
+        ref var previous=ref Formations[actor.Row+16];
         if(previous.Count<=0 || (previous.MemberMask&(1<<actor.Member))==0)return new(false,"The participant has no current formation membership.");
-        var home=mounted?GearPositions[row,0]:RowPositions[row][member];
+        var home=RowPositions[row][member];
         previous.Count--;previous.MemberMask&=~(1<<actor.Member);
-        ref var destination=ref Formations[row+(mounted?16:0)];destination.Count++;destination.MemberMask|=1<<member;
-        // 80082788..80082808 sets the entity byte and writes the field byte of the party slot holding this character.
-        actor.SetBody(mounted);actor.Character.Mounted=mounted;actor.Row=row;actor.Member=member;actor.Home=home;actor.Position=home;return CommandResult.Success;
+        ref var destination=ref Formations[row];destination.Count++;destination.MemberMask|=1<<member;
+        actor.SetBody(false);actor.Character.Mounted=false;actor.Row=row;actor.Member=member;actor.Home=home;actor.Position=home;return CommandResult.Success;
+    }
+
+    /// <summary>80088490(slot): a boarding party slot takes the Gear row of its row byte (800c3eb4) when that row's count
+    /// (800d301c + (row + 10h)*4) is zero, else the first free one of the eight; the row's count and member bytes become 1,
+    /// the member byte 800c3eb5 0 and the home (800c3ebe/c0) the row's party Gear spot (arena configuration +100h + row*8).</summary>
+    public CommandResult PlaceGear(int slot)
+    {
+        if((uint)slot>=3 || !_participants[slot].Filled)return new(false,$"80088490: battle slot {slot} holds no party member to board.");
+        var actor=_participants[slot];int row=actor.Row;
+        if((uint)row>=8 || Formations[row+16].Count!=0)
+        {for(row=0;row<8 && Formations[row+16].Count!=0;row++){}if(row==8)return new(false,"80088490: all eight party Gear rows (800d301c + 40h..5ch) are taken.");}
+        actor.Row=row;actor.Member=0;
+        Formations[row+16].Count=1;Formations[row+16].MemberMask=1;
+        actor.Home=GearPositions[row,0];
+        return CommandResult.Success;
+    }
+
+    /// <summary>The end of a boarding, after its drawing (800826cc and battle event 39 801e80f0 alike): entity +15a |= 80h
+    /// (no status takes, 800979a4); 800883ac(slot) while the mounted byte 800d32a1 is still 0 leaves the on-foot row at
+    /// the row byte <see cref="PlaceGear"/> wrote (count - 1 as a byte, the member bit 800c3eb5 cleared); then the battle
+    /// record's mounted byte 800c3eb8 = 1. (800d32a1 = 2 and the party window's selector are read from the body.)</summary>
+    public void Boarded(int slot)
+    {
+        var actor=_participants[slot];
+        actor.Character.EntityFlags|=0x80;
+        LeaveRow(actor,false);
+        actor.SetBody(true);
+    }
+
+    /// <summary>800883ac(slot): the participant leaves its formation row, 800d301c + (row byte + 8 for an enemy + 10h when
+    /// the mounted byte 800d32a1 + slot*8 is set)*4: the count byte is decremented without a guard and the member bit
+    /// (800c3eb5, 80089c48) cleared. False when the row lies outside the 32 rows.</summary>
+    public bool LeaveRow(BattleParticipant participant,bool mounted)
+    {
+        int row=participant.Row+(participant.Slot>=3?8:0)+(mounted?16:0);
+        if((uint)row>=(uint)Formations.Length || (uint)participant.Member>=16)return false;
+        ref var formation=ref Formations[row];
+        formation.Count=(formation.Count-1)&0xff;
+        formation.MemberMask=formation.MemberMask&~(1<<participant.Member)&0xff;
+        return true;
     }
 
     /// <summary>Formation flag 10h (loader 801e5384..801e54ac) replaces the packed party: battle slot 0 is party slot 0

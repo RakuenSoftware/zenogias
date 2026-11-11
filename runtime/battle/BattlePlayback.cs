@@ -39,7 +39,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     public Action<BattleEffectTask>? Presentation;
 
     /// <summary>The mounted combatants' Gear controllers, run by the Gear action interpreter; null when no one is mounted.</summary>
-    public BattleGears? Gears { get; }
+    public BattleGears? Gears { get; private set; }
 
     /// <summary>800d36b8: the battle-entry mode the launch handed over (8005954c, stored by 800b8098 as the battle starts;
     /// Gear 33 jumps while it is nonzero).</summary>
@@ -48,7 +48,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, byte[] arenaConfiguration, Func<int> random, BattleEntryMode entryMode)
     {
         EntryMode = entryMode;
-        _encounter = encounter; _random = random; _disc = disc;
+        _encounter = encounter; _random = random; _disc = disc; _enemySet = enemySet; _arenaConfiguration = arenaConfiguration;
         Array.Fill(EventResults, 0xff);
         Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
         // The battle's one camera (800b81fc..800b8260: eye from the arena configuration +0x482, target +0x47c; 800bb7f8),
@@ -65,16 +65,12 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         // The turn routine's end poses (800bfe48) are drawn here: the battle loop waits for them.
         state.TurnEnd.Presented = true;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
-            if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; Gears.Results = GearResult; Gears.RecordKind = RecordKind; Gears.HitDisplay = GearHits; Gears.Effects = Vm; Gears.CommonSet = Vm.CommonBank; Gears.EntryMode = (int)entryMode; Gears.StartPrograms(); break; }
+            if (state[slot].Filled && state[slot].Mounted) { CreateGears(); Gears!.StartPrograms(); break; }
         EnemySpriteRoster? roster = null;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
             var participant = state[slot]; if (!participant.Filled) continue;
-            if (participant.Mounted)
-            {
-                var body = new BattleEffectTask { Name = $"gear slot {slot}" }; body.Initialize(); body.Slot = slot; body.Set16(0x2c, 0x1000);
-                Bodies[slot] = body; continue;
-            }
+            if (participant.Mounted) { GearBody(slot); continue; }
             SpriteBank primary, alternate;
             if (slot < 3) { primary = BattleSprites.Party(disc, participant.Character.Id); alternate = BattleEffectBanks.PartyAttacks(disc, participant.Character.Id); }
             else { roster ??= EnemySpriteRoster.Load(disc, enemySet); primary = alternate = roster.Drawing(participant.EnemyType).Bank; }
@@ -816,9 +812,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             case BattleActionKind.Relocate: break;
             case BattleActionKind.CopyEnemy:
             {
-                // Record fb (80078e24 wrote +1a = the source). Mounted, 800b9e50 -> 800aa79c(actor, source): the two Gear
-                // controllers (800d3368) trade places, which the Gear interpreter owns.
-                if (actor.Mounted) throw new BattleEffectException($"Battle playback CopyEnemy of mounted slot {actor.Slot}: record fb runs 800b9e50 -> 800aa79c({actor.Slot}, {action.Target}), the Gear controllers' trade (800d3368), which the Gear interpreter owns.");
+                // Record fb (80078e24 wrote +1a = the source). Mounted, 800b9e50: driver state 9 (800bf0b4), 800aa79c(actor,
+                // source) (BattleGears.Trade); the next record follows.
+                if (actor.Mounted) { (Gears ?? throw new BattleEffectException($"Battle playback CopyEnemy of mounted slot {actor.Slot}: the battle has no Gear controllers (800d3368).")).Trade(actor.Slot, action.Target); break; }
                 // On foot, 800b9814: the cycle callback clears (80021bf8(actor, 0)), driver +48 = 1; the actor's +24 becomes
                 // the source's set record and +7c bytes e..11 (the picture origin 800222bc reads in a battle) the source's;
                 // +3c bit 30 (the set changed) is set; the frame buffer is made again for the source's frames

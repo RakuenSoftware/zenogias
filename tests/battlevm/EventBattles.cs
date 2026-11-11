@@ -37,7 +37,7 @@ internal static class EventBattles
         public void MusicFade(int volume, int ticks) => Note("MusicFade");
         public void Sound(bool resident, int sound, int volume, int pan) => Note("Sound");
         public void SoundVolume(bool resident, int sound, int volume) => Note("SoundVolume");
-        public void Mount() => Note("Mount");
+        public bool Mount() { Note("Mount"); return true; }
         public void SpriteAnimation(int participant, int animation) => Note("SpriteAnimation");
         public void SpriteAnimationRestart(int participant) => Note("SpriteAnimationRestart");
         public void SpritePlaybackReset(int participant) => Note("SpritePlaybackReset");
