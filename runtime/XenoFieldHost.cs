@@ -325,6 +325,41 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// load, 80071060), which every battle request of this field reads, also after fe 84 has set 8004f34c to the field
     /// the battle returns to.</summary>
     public int ArchiveField { get; init; }
+    // ---- campaign words: XenoWorld ----
+    /// <summary>[8005a39c]+0x1924: XenoWorld.Gold (retail an s32).</summary>
+    public int Gold { get => unchecked((int)World.Gold); set => World.Gold = unchecked((uint)value); }
+    /// <summary>79 / 7a (80097264 / 800972ac): records 0..10 get HP = max HP (+0x4c = +0x4e) or EP = max EP (+0x50 = +0x52).</summary>
+    public void RestoreCharacters(bool ether)
+    {
+        for (int id = 0; id < 11; id++)
+        {
+            if (!World.Roster.TryGet(id, out var member)) throw new InvalidOperationException($"Character record {id} has no roster entry.");
+            if (ether) member.Ep = member.MaxEp; else member.Hp = member.MaxHp;
+        }
+    }
+    /// <summary>[8005a39c]+0x1d30: bits 0..10 are the roster's Available flags, bit 11 the field guest (XenoWorld.GuestRecruited).
+    /// Bits 12..15 have no owner yet: a write that sets one is refused.</summary>
+    public int RecruitedBits
+    {
+        get
+        {
+            int bits = World.GuestRecruited ? 1 << XenoWorld.FieldGuest : 0;
+            for (int id = 0; id < 11; id++) if (World.Roster.TryGet(id, out var member) && member.Available) bits |= 1 << id;
+            return bits;
+        }
+        set
+        {
+            if ((value & 0xf000) != 0) throw new InvalidOperationException($"Recruited bits {value:x4}: bits 12..15 have no campaign owner.");
+            for (int id = 0; id < 11; id++) World.Roster.Get(id).Available = (value & 1 << id) != 0;
+            World.GuestRecruited = (value & 1 << XenoWorld.FieldGuest) != 0;
+        }
+    }
+    /// <summary>fe a1 (80088360): character record +0xa0 = the Gear byte (s8).</summary>
+    public void AssignGear(int character, int gear)
+    {
+        if ((uint)character >= 11) throw new InvalidOperationException($"fe a1: character {character} has no record (retail writes past the eleven).");
+        World.Roster.Get(character).Gear.Id = (sbyte)gear;
+    }
     /// <summary>8004f34c: the field control word (the disc field view starts it at the loaded field).</summary>
     public int CurrentField => Control.Field;
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>

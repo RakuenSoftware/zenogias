@@ -283,6 +283,15 @@ public interface IFieldHost
     void RequestBattle(int formation, FieldBattleReturn? destination);
     /// <summary>fe b8: the encounter (800b2355) or scripted (800b2356) battle entry mode.</summary>
     void SetBattleEntryMode(bool scripted, int mode);
+    // ---- campaign words ([8005a39c] + offset), the one campaign state ----
+    /// <summary>+0x1924 (s32): the gold 8f / 90 change.</summary>
+    int Gold { get; set; }
+    /// <summary>79 / 7a: each of the eleven character records gets its HP (+0x4c = +0x4e) or EP (+0x50 = +0x52) back.</summary>
+    void RestoreCharacters(bool ether);
+    /// <summary>+0x1d30 (u16): the recruited bits (bits 0..10 the characters, 11 the field guest) ba / bb set and clear.</summary>
+    int RecruitedBits { get; set; }
+    /// <summary>fe a1: character record +0xa0 (s8), the character's Gear.</summary>
+    void AssignGear(int character, int gear);
 }
 
 /// <summary>Which background words an opcode changed: the panorama (fe 80), its anchor (fe 81) or the gradient (fe 82).</summary>
@@ -347,6 +356,12 @@ public class UnboundFieldHost : IFieldHost
     }
     public System.Func<int, int> Overlay = static _ => throw new System.InvalidOperationException("The test host has no field overlay.");
     public virtual int OverlayHalf(int address) => Overlay(address);
+    // The campaign words as plain memory (the retail oracle compares them).
+    public int Gold { get; set; }
+    public readonly int[] Hp = new int[11], MaxHp = new int[11], Ep = new int[11], MaxEp = new int[11], Gears = new int[11];
+    public virtual void RestoreCharacters(bool ether) { for (int id = 0; id < 11; id++) if (ether) Ep[id] = MaxEp[id]; else Hp[id] = MaxHp[id]; }
+    public int RecruitedBits { get; set; }
+    public virtual void AssignGear(int character, int gear) => Gears[character] = (sbyte)gear;
     public readonly int[] Characters = [0xff, 0xff, 0xff];
     public virtual int PartyCharacter(int slot) => Characters[slot];
     public virtual void SetPartyActor(int slot, int actor) { _party[slot] = actor; Calls.Add($"party({slot},{actor})"); }
