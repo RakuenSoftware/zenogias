@@ -10,6 +10,22 @@ Decided by the project owner on 2026-11-11. This replaces install-time conversio
   (actors, motion, camera, dialogue, sound, scene lifecycle) or to Xeno's typed game state (party, items, combat rules).
 - Everything is C#. Python stays only for disassembly tools and retail oracles (the MIPS sandbox checks).
 
+## Shape: a script executor
+
+Xeno is fundamentally a script executor. Each interpreter reads the original bytecode from the disc, decodes the
+opcode once, and runs the one Xeno handler for it; the handler interprets the opcode into wol-engine calls (or into
+Xeno's typed game state). There is no intermediate converted program, no per-script code and no second path.
+
+## One of everything
+
+- One campaign state (`XenoWorld`) owns the party, characters, Gears, inventory, gold, variables and flags. Battles,
+  menus, shops, the world map and field scripts all read and change that same state. There is one roster: no battle
+  "declared party", no menu-only or map-only copy. A battle's party is the live party, set up the way retail does it.
+- One implementation of each rule, decoder, opcode and engine call path. Before writing something, find the existing
+  implementation and use or extend it; a second implementation of anything is a defect.
+- Reuse the existing C# (typed rules, engine features, state owners) wherever it fits; replace only its data source or
+  its caller.
+
 ## Implement once
 
 - Each script language has exactly one interpreter with one opcode table: field scripts, enemy AI programs, battle
