@@ -27,7 +27,7 @@ internal static class WorldMapDiscContracts
             var source = set?.Disc(1) ?? disc!;
             var program = WorldMapProgram.Load(source);
             var assets = new SortedDictionary<string, object>(StringComparer.Ordinal);
-            int cells = 0, exits = 0, entries = 0;
+            int cells = 0, exits = 0, entries = 0, triangles = 0, landmarks = 0, pictureCount = 0;
             for (int configuration = 0; configuration < program.Configurations.Length; configuration++)
             {
                 var map = set != null ? WorldMapPackage.Load(set, 1, configuration, program) : WorldMapPackage.Load(disc!, configuration, program);
@@ -37,9 +37,20 @@ internal static class WorldMapDiscContracts
                 assets[$"worldmap.{configuration}.cells"] = new Dictionary<string, string> { ["file"] = cellsFile, ["sha256"] = Hash(table) };
                 assets[$"worldmap.{configuration}.package"] = new Dictionary<string, string> { ["file"] = packageFile, ["sha256"] = Hash(document) };
                 cells += table.Length / 4; exits += map.ExitGroups.Sum(group => group.Length); entries += map.Entries.Length;
+                // The drawable map: document and pictures (raw RGBA) for tests/compare_worldmap_scenes.py.
+                var scene = WorldMapScene.Load(source, map); var (sceneDocument, pictures) = WorldMapSceneDocument.Build(scene);
+                File.WriteAllBytes(Path.Combine(output, $"worldmap-{configuration}-scene.json"), JsonSerializer.SerializeToUtf8Bytes(sceneDocument));
+                var manifest = new SortedDictionary<string, object>(StringComparer.Ordinal);
+                foreach (var (name, picture) in pictures)
+                {
+                    string file = $"worldmap-{configuration}-{name}.rgba"; File.WriteAllBytes(Path.Combine(output, file), picture.Pixels);
+                    manifest[name] = new Dictionary<string, object> { ["file"] = file, ["width"] = picture.Width, ["height"] = picture.Height };
+                }
+                File.WriteAllBytes(Path.Combine(output, $"worldmap-{configuration}-pictures.json"), JsonSerializer.SerializeToUtf8Bytes(manifest));
+                triangles += scene.WalkTriangles.Count; landmarks += scene.Landmarks.Count; pictureCount += pictures.Count;
             }
             File.WriteAllBytes(Path.Combine(output, "assets.json"), JsonSerializer.SerializeToUtf8Bytes(assets));
-            Console.WriteLine($"XENO_WORLDMAP_DISC_EXPORT configurations={program.Configurations.Length} cells={cells} entries={entries} exits={exits} source={(set != null ? "install" : "image")} output={output}");
+            Console.WriteLine($"XENO_WORLDMAP_DISC_EXPORT configurations={program.Configurations.Length} cells={cells} entries={entries} exits={exits} walk_triangles={triangles} landmarks={landmarks} pictures={pictureCount} source={(set != null ? "install" : "image")} output={output}");
         }
         finally { set?.Dispose(); disc?.Dispose(); }
     }

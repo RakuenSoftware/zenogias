@@ -22,6 +22,11 @@
     <Compile Include="../../runtime/worldmap/*.cs" />
     <Compile Include="../../runtime/disc/XenoDisc*.cs" />
     <Compile Include="../../runtime/disc/XenoText.cs" />
+    <Compile Include="../../runtime/disc/PsxVram.cs" />
+    <Compile Include="../../runtime/disc/RgbaImage.cs" />
+    <Compile Include="../../runtime/disc/VramPictureSet.cs" />
+    <Compile Include="../../runtime/disc/FieldModel.cs" />
+    <Compile Include="../../runtime/disc/FieldModelMeshes.cs" />
     <Compile Include="../../runtime/FieldTransitionState.cs" />
     <Compile Include="../../runtime/FieldMovieState.cs" />
     <Compile Include="../../runtime/BattleHandoffState.cs" />

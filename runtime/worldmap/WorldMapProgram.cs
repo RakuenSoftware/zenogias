@@ -48,6 +48,10 @@ public sealed class WorldMapProgram
     public int CameraPitch { get; }
     public int Projection { get; }
     public int LandmarkCollisionFlag { get; }
+    /// <summary>The landmark instance the map's init hides: 800847f0..800847f4 store 1 into instance +0 at offset
+    /// imm / 0x54 (instances are 0x54 bytes, 800847a8), and the draw loop 800848f4 skips an instance whose +0 is set
+    /// (800849bc..800849c4).</summary>
+    public int HiddenPlacement { get; }
     public WorldMapYggdrasilRules Yggdrasil { get; }
     public WorldMapControlRules Controls { get; }
     public WorldMapMinimapRules Minimap { get; }
@@ -111,6 +115,10 @@ public sealed class WorldMapProgram
         // whose instance flags (+4, copied from placement +2 at 0x80084698) have bit 0 set.
         Expect("landmark collision gate", (0x80084d38, 0x96220004), (0x80084d40, 0x30420001), (0x800955f4, 0x0c021340));
         LandmarkCollisionFlag = 1;
+        Expect("landmark instance init and draw", (0x800847a8, 0x26310054), (0x800847f0, 0x24020001), (0x800849bc, 0x84e20000), (0x800849c4, 0x144000bc));
+        uint hide = Code(0x800847f4);
+        if (hide >> 16 != 0xa462 || (hide & 0xffff) % 0x54 != 0) throw new InvalidDataException($"Unverified landmark hiding: 800847f4 holds {hide:x8}, not sh $v0, n*0x54($v1).");
+        HiddenPlacement = (int)(hide & 0xffff) / 0x54;
         Minimap = ReadMinimap();
         Yggdrasil = ReadYggdrasil(executable);
         Controls = ReadControls(Yggdrasil.Arctangent);
