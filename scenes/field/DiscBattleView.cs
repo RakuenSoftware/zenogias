@@ -190,8 +190,19 @@ public partial class DiscBattleView : Node3D
             bundleIdentifier = sound.LoadBattleBundle(parts); bundle = new object();
             return bundle;
         };
+        // 800c0fac on the cast ability's resource: its sound set when it carries one from part 3 on.
+        Playback.RegisterAbilitySounds = ability =>
+        {
+            var parts = ResourceContainer.Split(disc.DirectoryFile(Xeno.Battle.BattleEffectBanks.AbilityDirectory, ability * 2 + 0x20));
+            bool sounds = false; for (int part = 3; part < parts.Length; part++) sounds |= parts[part].AsSpan().StartsWith("seds"u8);
+            if (!sounds) return new object();
+            bundleIdentifier = sound.LoadBattleBundle(parts); bundle = new object();
+            return bundle;
+        };
+        Playback.MusicFade = sound.FadeMusic;
         Playback.ReleaseBundle = () => { sound.ReleaseBattleBundle(); bundle = null; bundleIdentifier = -1; };
         Playback.LoadVoiceBank = sound.LoadVoiceBank;
+        Playback.ReloadResidentWaves = () => throw new NotSupportedException("800bf9ec: directory 0x2c file 1's waves are uploaded again through 8002dde4, which the sound host does not model.");
         Playback.LoadGearBank = sound.LoadGearBank;
         Playback.Vm.CommonSounds = SoundResident;
         Playback.Sounds = (task, set, number, routine) =>

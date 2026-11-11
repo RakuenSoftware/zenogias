@@ -8,7 +8,7 @@ public sealed partial class BattleEffectVm
 {
     static BattleEffectVm()
     {
-        RegisterAimAndPins(); RegisterFacingAndMotion();
+        RegisterAimAndPins(); RegisterFacingAndMotion(); RegisterModules(); RegisterAbilitySubs();
         // ---- program flow ----
         // 80 800c1dbc: clear the end state (+a8 &= cfffffff); the cycle callback +68, or else the default animation +b0.
         Register(static (vm, task, at, o) =>
@@ -257,7 +257,7 @@ public sealed partial class BattleEffectVm
         {
             int record = at + 1 + o.S16(0); var c = task.Code;
             int mode = c[record + 4] == 0 ? vm.FaderMode ?? 1 : c[record + 4] - 1;
-            vm.FaderMode = mode; vm.Host.Fade(mode, c[record], c[record + 1], c[record + 2], c[record + 3] >> 1);
+            vm.FaderMode = mode; if (!vm.FaderHeld) vm.Host.Fade(mode, c[record], c[record + 1], c[record + 2], c[record + 3] >> 1);
             return Exit.Advance;
         }, 0xca);
         // cb 800c13e4: tremor record at instruction + 1 + s16: x, y, z, duration (800b3658).
@@ -584,6 +584,7 @@ public sealed partial class BattleEffectVm
         if (task.Animations == null) throw new BattleEffectException($"Battle effect task {task.Name} restarts animation {animation} but has no animation set (+48/+4c).");
         var (bank, header) = task.Animations(animation);
         task.Animation = animation; task.OnAlternate = animation < 0;
+        NoteAttach(task.FrameSet);   // 80024638 / 80024690: 800222bc attaches the set (80022224)
         Start(task, bank, header);
     }
 }
