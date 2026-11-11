@@ -1596,3 +1596,11 @@ original data and tests rather than assuming every implementation is complete.
   death drawing of battle 79:0 (resident bank 0x77d), where the byte is the dying Gear's drift speed. Each assumed
   read is recorded in `BattleEffectCompiler.assumed_residue`. Decided by the project owner on 2026-11-11 in place
   of an emulator measurement.
+- A Gear effect record placed on its recipient (placement bit 80h) whose bone lies past the recipient's node table is
+  placed at the owner's (attacker's) same node, moved to the recipient: the converter's owner-model branch
+  (`asset_pipeline/battle_effects.py`, `BattleEffectCompiler.compile`). Retail 800ae3b0..800ae448 takes the node of the
+  recipient's model (800d3368[first target], +4) at model +2c + bone * 7ch with no bound against its node count, so
+  it reads memory after the table, which the disc does not determine. The known case is battle 79:0, enemy Gear
+  action 33 (bank 199 pose 65 record 4, bone 66) against Weltall (51 nodes) and the guest Gears (43); the attacker has
+  78. A bone inside the recipient's table keeps the recipient's node. Each use is recorded in
+  `BattleEffectCompiler.assumed_recipient_bones`. Decided by the project owner on 2026-11-11.

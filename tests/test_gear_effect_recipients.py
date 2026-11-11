@@ -55,17 +55,23 @@ class GearEffectRecipientTests(unittest.TestCase):
 
 
 class RecipientBoneTests(unittest.TestCase):
-    def test_a_recipient_bone_past_its_node_table_is_rejected(self):
-        # 800ae41c reads the recipient's node model+2c+bone*7ch without a bound (placement bit 80h).
+    def test_a_recipient_bone_past_its_node_table_takes_the_owner_node(self):
+        # 800ae41c reads the recipient's node model+2c+bone*7ch without a bound (placement bit 80h); documented
+        # assumption: the owner's same node, placed at the recipient, recorded on the compiler.
         effects=compiler('8e');effects.rig_nodes={'0':51,'3':78}
-        with self.assertRaisesRegex(ValueError,'reads node 66 past the recipient.s 51-node table'):
-            effects.compile('gear.effect',dict(actor='3',record=record(bone=66,placement=128),context=dict(origin='3',target='0',damage_type=0)),SimpleNamespace(scale=1,model_yaw=math.pi))
+        effects.compile('gear.effect',dict(actor='3',record=record(bone=66,placement=128),context=dict(origin='3',target='0',damage_type=0)),SimpleNamespace(scale=1,model_yaw=math.pi))
+        transitions=effects.catalog[0]['nodes']['placement']['transitions']
+        self.assertEqual(len(transitions),1)
+        placed=transitions[0]['commands'][0]['args']
+        self.assertEqual((placed['target'],placed['node'],placed['position_actor']),('3','Bone65','0'))
+        self.assertEqual(effects.assumed_recipient_bones,{('gear.effect',66,'0',51)})
 
     def test_a_recipient_bone_inside_its_table_attaches_to_it(self):
         effects=compiler('8e');effects.rig_nodes={'0':51,'3':78}
         effects.compile('gear.effect',dict(actor='3',record=record(bone=51,placement=128),context=dict(origin='3',target='0',damage_type=0)),SimpleNamespace(scale=1,model_yaw=math.pi))
         mounted=effects.catalog[0]['nodes']['placement']['transitions'][0]['commands'][0]['args']
         self.assertEqual((mounted['target'],mounted['node']),('0','Bone50'))
+        self.assertEqual(effects.assumed_recipient_bones,set())
 
 
 class ModelFragmentTests(unittest.TestCase):

@@ -55,6 +55,9 @@ class BattleEffectCompiler:
         self.target_animations={}
         # (owner, program, local) reads of heap-residue task locals compiled as 0 (documented assumption).
         self.assumed_residue=set()
+        # Recipient-placed Gear effect records whose bone lies past the recipient's node table: (identifier, bone,
+        # recipient, node count), placed at the owner's node (documented assumption, docs/BOOT_RUNTIME.md).
+        self.assumed_recipient_bones=set()
         self.interruptions={}
         self.next_actor=1000
         self.actor_pool={} if serial_actor_pool else None
@@ -269,12 +272,17 @@ class BattleEffectCompiler:
             recipient=str(args['context']['target']);flow=root['flow'];entry=flow['entry'];flow['entry']='placement'
             # 800ae3b0..800ae448: with placement bit 80h the record's bone selects a node of the recipient's model
             # (800d3368[first target], +4), read at model +2c + bone * 7ch with no bound against the node count. A bone
-            # past the recipient's node table reads memory after it: no retail value to convert.
+            # past the recipient's node table reads memory after it, which the disc does not determine. Documented
+            # assumption (docs/BOOT_RUNTIME.md, project owner 2026-11-11): such a record is placed as the owner-model
+            # branch places it (800ae400..800ae4f0: the owner's same node, at the recipient), recorded in
+            # assumed_recipient_bones. A bone inside the table keeps the recipient's node.
             nodes=getattr(self,'rig_nodes',{}).get(recipient)
-            if record['bone'] and nodes is not None and record['bone']-1>=nodes:raise ValueError(f'A Gear effect placed on its recipient reads node {record["bone"]} past the recipient\'s {nodes}-node table (800ae41c, unbounded): actor={args["actor"]} recipient={recipient}.')
             mounted=dict(attachment,target=recipient)
             fallback=dict(attachment,position_actor=recipient)
-            flow['nodes']['placement']=dict(transitions=[dict(automatic=True,when=dict(path=['battle_slots',recipient,'mounted'],value=True),commands=[dict(type='actor.attach',args=mounted)],to=entry),dict(automatic=True,commands=[dict(type='actor.attach',args=fallback)],to=entry)])
+            if record['bone'] and nodes is not None and record['bone']-1>=nodes:
+                self.assumed_recipient_bones.add((identifier,record['bone'],recipient,nodes))
+                flow['nodes']['placement']=dict(transitions=[dict(automatic=True,commands=[dict(type='actor.attach',args=fallback)],to=entry)])
+            else:flow['nodes']['placement']=dict(transitions=[dict(automatic=True,when=dict(path=['battle_slots',recipient,'mounted'],value=True),commands=[dict(type='actor.attach',args=mounted)],to=entry),dict(automatic=True,commands=[dict(type='actor.attach',args=fallback)],to=entry)])
             self.dynamic_controllers.add(identifier)
         else:root['enter_commands'].insert(0,dict(type='actor.attach',args=attachment))
         if record['placement']&127==1:root['enter_commands'].insert(1,dict(type='actor.ground',args=dict(actor=root['actor'])))
@@ -313,7 +321,7 @@ class BattleEffectCompiler:
         probe=BattleEffectCompiler.__new__(BattleEffectCompiler);probe.__dict__.update(self.__dict__)
         for name in ('models','actors','catalog','roots','live_sounds'):setattr(probe,name,list(getattr(self,name)) if name=='models' else [])
         for name in ('owner_by_actor','owner_by_identifier','target_animations','interruptions','pool_ordinals','action_roots','model_offsets','model_textures'):setattr(probe,name,dict(getattr(self,name)) if name in ('model_offsets','model_textures') else {})
-        for name in ('audio_requests','dynamic_controllers','cancellable_owners','casting_roots','assumed_residue'):setattr(probe,name,set())
+        for name in ('audio_requests','dynamic_controllers','cancellable_owners','casting_roots','assumed_residue','assumed_recipient_bones'):setattr(probe,name,set())
         probe.actor_pool={} if self.actor_pool is not None else None
         probe.world={name:deepcopy(self.world[name]) for name in ('_shared','_voices') if name in self.world}
         for name in ('frame_styles','frame_view_counts','directional_banks','shared_locals','constant_locals','pause_locals','stored_locals','_exclusive_ordinals','_exclusive_actors'):setattr(probe,name,deepcopy(getattr(self,name)))
@@ -372,7 +380,7 @@ class BattleEffectCompiler:
         probe=BattleEffectCompiler.__new__(BattleEffectCompiler);probe.__dict__.update(self.__dict__)
         for name in ('models','actors','catalog','roots','live_sounds'):setattr(probe,name,[])
         for name in ('owner_by_actor','owner_by_identifier','target_animations','interruptions','pool_ordinals','action_roots','model_offsets','model_textures'):setattr(probe,name,{})
-        for name in ('audio_requests','dynamic_controllers','cancellable_owners','casting_roots','assumed_residue'):setattr(probe,name,set())
+        for name in ('audio_requests','dynamic_controllers','cancellable_owners','casting_roots','assumed_residue','assumed_recipient_bones'):setattr(probe,name,set())
         probe.actor_pool={} if self.actor_pool is not None else None
         probe.world={name:deepcopy(self.world[name]) for name in ('_shared','_voices') if name in self.world}
         for name in ('frame_styles','frame_view_counts','directional_banks','shared_locals','constant_locals','pause_locals','stored_locals'):setattr(probe,name,deepcopy(getattr(self,name)))
