@@ -28,6 +28,7 @@ public sealed partial class FieldInterpreter
         });
         Register(0x11b, static vm => { vm.Host.ShiftModelTexture(vm.Actor, (short)vm.S16(2), (short)vm.S16(4)); vm.Advance(6); }); // 8008b5d4
         Register(0x1d4, static vm => vm.ScreenSprites());                                                          // 80086fd0
+        Register(0x1b1, static vm => vm.ObserverScreen());                                                         // 80087fd4                                                          // 80086fd0
         Register(0x19b, static vm => vm.ScreenPicture(1));                                                         // 8008ef5c
         Register(0x19c, static vm => vm.ScreenPicture(2));                                                         // 8008efa0
         Register(0x19d, static vm => vm.ScreenPicture(3));                                                         // 8008f070
@@ -219,6 +220,19 @@ public sealed partial class FieldInterpreter
         var p = Host.Pictures;
         p.ScreenTicks = ImmediateOrVariable(2); p.ScreenMode = mode;
         Advance(4);
+    }
+
+    /// <summary>
+    /// fe b1 (80087fd4 -> 800a8ba4): 800a8314 reads directory-4 file 0xaa (800295d8, waited for by 80028a60) and uploads
+    /// its TIM to (0x380, 0) with the CLUT at (0, 0xe8) (80070340), then the 109 observer tiles are built and 800af278 set;
+    /// the frame counter 800aeb60 is left as it is; 2 bytes.
+    /// </summary>
+    private void ObserverScreen()
+    {
+        var p = Host.Pictures;
+        Host.UploadTim(Host.ReadFieldFile(FieldObserverHud.File), FieldObserverHud.PageX, FieldObserverHud.PageY, FieldObserverHud.ClutX, FieldObserverHud.ClutY, 0, 0);
+        p.Observer = FieldObserverHud.Build(Host.OverlayHalf);
+        Advance(2);
     }
 
     /// <summary>

@@ -278,6 +278,13 @@ internal static class RetailCases
         if (soundFrame) vm.SoundSources.Frame(vm);
         else if (item.TryGetProperty("frame", out var pictureFrame) && pictureFrame.GetBoolean()) host.Pictures.Frame(host);   // 800920d8, 800757f8
         else vm.Step();
+        if (item.TryGetProperty("observer_frame", out var observerFrame) && observerFrame.GetBoolean())   // fe b1, then 800a84c0 with the case's counter, blink row and drawn view heading
+        {
+            var hud = host.Pictures.Observer ?? throw new InvalidOperationException("fe b1 built no observer tiles.");
+            var words = picturesBefore.GetProperty("observer"); host.Pictures.ObserverCounter = words.GetProperty("counter").GetInt32(); hud.Blink = words.GetProperty("blink").GetInt32();
+            host.Camera.DrawnViewHeading = BinaryPrimitives.ReadInt16LittleEndian(Convert.FromHexString(cameraHex.GetString()!).AsSpan(0x10e));
+            hud.Frame(ref host.Pictures.ObserverCounter, host.Camera.DrawnViewHeading, host.Camera.EyeDrawn, host.Camera.TargetDrawn, host.Ratan2);
+        }
         if (instruction[0] == 0xc6 && vm.Budget != 8 + 0x20) return $"budget {vm.Budget}";
         var after = item.GetProperty("after");
         if (after.TryGetProperty("budget", out var budget) && budget.GetInt32() != vm.Budget) return $"budget retail {budget.GetInt32()}, runtime {vm.Budget}";

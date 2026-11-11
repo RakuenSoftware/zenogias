@@ -147,6 +147,7 @@ public sealed partial class XenoScreenPicture : Control
     {
         StepWide();
         StepSprites();
+        StepObserver();
         switch (_stage)
         {
             case Stage.Idle:

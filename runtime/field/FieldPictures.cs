@@ -98,6 +98,13 @@ public sealed class FieldPictures
     /// <summary>The frame's ordering tables are cleared at the buffer swap (80073f50): no sprite is linked yet.</summary>
     public void BeginFrame() => ScreenSpritesDrawn.Clear();
 
+    // ---- fe b1 observer screen (80087fd4 -> 800a8ba4; frame 800a84c0) ------------------------------------------------
+
+    /// <summary>800af278 set: the observer tiles (null while 800af278 is clear).</summary>
+    public FieldObserverHud? Observer;
+    /// <summary>800aeb60: the observer frames drawn. Overlay data (0 in the field overlay's file); no setup resets it.</summary>
+    public int ObserverCounter;
+
     // ---- fe 77 texture file (8008a2e8) -----------------------------------------------------------------------------
 
     /// <summary>800b1f74: the directory-4 file the phase-0 instruction read (80028470(4) / 800295d8), freed by phase 2.</summary>
@@ -161,11 +168,12 @@ public sealed class FieldPictures
     }
 
     /// <summary>
-    /// The picture part of the field frame's draw (800757f0 -> 800920d8, then 800757f8): every strip animation steps
-    /// (80027eac), then a pending palette upload is written over the captured rectangle.
+    /// The picture part of the field frame's draw: the observer tiles' frame (80075648 -> 800a84c0), every strip animation
+    /// steps (800757f0 -> 800920d8 -> 80027eac), then a pending palette upload is written over the captured rectangle (800757f8).
     /// </summary>
     public void Frame(IFieldHost host)
     {
+        Observer?.Frame(ref ObserverCounter, host.Camera.DrawnViewHeading, host.Camera.EyeDrawn, host.Camera.TargetDrawn, host.Ratan2);   // 80075648 -> 800a84c0
         foreach (var strip in Strips) Step(strip, host);
         if (PaletteUpload)
         {

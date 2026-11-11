@@ -30,6 +30,7 @@ internal static class PictureWords
         Background(p, Convert.FromHexString(e.GetProperty("background").GetString()!));
         var display = e.GetProperty("display");
         p.WideColumns = display.GetProperty("wide").GetInt32() != 0;
+        if (e.TryGetProperty("observer", out var observer)) p.ObserverCounter = observer.GetProperty("counter").GetInt32();
         if (e.TryGetProperty("sprites", out var sprites))
         {
             var records = sprites.GetProperty("records"); int buffer = sprites.GetProperty("buffer").GetInt32();
@@ -70,6 +71,28 @@ internal static class PictureWords
         var chain = after.GetProperty("chain").EnumerateArray().Select(v => v.ToString()).ToArray();
         var linked = Enumerable.Reverse(p.ScreenSpritesDrawn).Select(n => n.ToString()).ToArray();
         return chain.SequenceEqual(linked) ? null : $"ordering-table slot retail [{string.Join(",", chain)}], runtime [{string.Join(",", linked)}]";
+    }
+
+    /// <summary>fe b1 / 800a84c0: 800af278, the counter and blink row, every tile of the drawn buffer as a POLY_FT4 (colour
+    /// 0x80, code 0x2e: textured, semi-transparent), both buffers equal after the setup, and the slot's chain (last linked first).</summary>
+    private static string? ObserverDiff(FieldPictures p, JsonElement after)
+    {
+        var hud = p.Observer;
+        if ((after.GetProperty("set").GetInt32() != 0) != (hud != null)) return $"observer 800af278 retail {after.GetProperty("set").GetInt32()}, runtime {(hud != null ? 1 : 0)}";
+        if (hud == null) return null;
+        if (after.GetProperty("counter").GetInt32() != p.ObserverCounter || after.GetProperty("blink").GetInt32() != hud.Blink) return $"observer counter / blink retail {after.GetProperty("counter")} / {after.GetProperty("blink")}, runtime {p.ObserverCounter} / {hud.Blink}";
+        var tiles = after.GetProperty("tiles");
+        for (int n = 0; n < FieldObserverHud.TileCount; n++)
+        {
+            var t = hud.Tiles[n]; int x0 = t.X, y0 = t.Y, x1 = t.X + t.Width, y1 = t.Y + t.Height;
+            int[] model = [0x80, 0x80, 0x80, 0x2e, x0, y0, t.U[0], t.V[0], FieldObserverHud.Clut, x1, y0, t.U[1], t.V[1], 0xe | t.Rate << 5, x0, y1, t.U[2], t.V[2], x1, y1, t.U[3], t.V[3]];
+            var retail = tiles[n].EnumerateArray().Select(v => v.GetInt32()).ToArray();
+            if (!retail.SequenceEqual(model)) return $"observer tile {n} retail [{string.Join(",", retail)}], runtime [{string.Join(",", model)}]";
+        }
+        var chain = after.GetProperty("chain").EnumerateArray().Select(v => v.ToString()).ToArray();
+        var linked = Enumerable.Reverse(hud.Linked).Select(n => n.ToString()).ToArray();
+        if (!chain.SequenceEqual(linked)) return $"observer slot retail [{string.Join(",", chain)}], runtime [{string.Join(",", linked)}]";
+        return null;
     }
 
     private static short[] Shorts(JsonElement list) => list.EnumerateArray().Select(v => (short)v.GetInt32()).ToArray();
@@ -132,6 +155,7 @@ internal static class PictureWords
         if ((display.GetProperty("wide").GetInt32() != 0) != p.WideColumns) return $"wide picture 800adb54 retail {display.GetProperty("wide").GetInt32()}, runtime {p.WideColumns}";
         foreach (var (name, words) in new[] { ("draw", p.DrawAreas), ("display", p.Displays), ("screen", p.Screens) })
             if (!Shorts(display.GetProperty(name)).SequenceEqual(words)) return $"{name} environments retail [{string.Join(",", Shorts(display.GetProperty(name)))}], runtime [{string.Join(",", words)}]";
+        if (e.TryGetProperty("observer", out var observerAfter) && ObserverDiff(p, observerAfter) is { } observerDifference) return observerDifference;
         if (e.TryGetProperty("sprites", out var spritesAfter) && SpritesDiff(p, before.GetProperty("sprites"), spritesAfter, mode) is { } spriteDifference) return spriteDifference;
         var background = Convert.FromHexString(e.GetProperty("background").GetString()!);
         var mine = BackgroundBytes(p, Convert.FromHexString(before.GetProperty("background").GetString()!));

@@ -30,6 +30,9 @@ DRAW_ENVS, DISP_ENVS, WIDE = (0x800b249c, 0x800ba590), (0x800b2554, 0x800ba648),
 FRAME = 0x1ff   # pseudo opcode of the frame cases
 # fe d4: the screen sprite block 800afc68 (33 DR_MODE pairs of 0xc, then from +0x318 33 SPRT pairs of 0x14), the draw buffer
 # 800adb08 and the ordering table 800c426c (fe d4 links into its slot +0x80d4); OT_END marks the slot's first word.
+# fe b1: the observer blocks 800afc60 / 800afc64 (109 POLY_FT4 of 0x28 per draw buffer), 800af278 set, the counter 800aeb60 and
+# blink row 800aeb64; the frame 800a84c0 links them into slot +0x80e4. OBSERVER_FRAME is the pseudo opcode of the frame cases.
+OBSERVER_BLOCKS, OBSERVER_SET, OBSERVER_COUNTER, OBSERVER_BLINK, OBSERVER_SLOT, OBSERVER_FRAME = 0x800afc60, 0x800af278, 0x800aeb60, 0x800aeb64, 0x80e4, 0x1fe
 SPRITES, DRAW_BUFFER, OT_POINTER, OT, OT_SLOT, OT_END = 0x800afc68, 0x800adb08, 0x800c426c, 0x80168000, 0x80d4, 0x00fffff0
 
 
@@ -65,7 +68,8 @@ ALLOCATE = code(lui(T0, HEAP_POINTER >> 16), lw(V0, HEAP_POINTER & 0xffff, T0), 
 RETURN0 = code(jr(RA), ori(V0, ZERO, 0))
 STUBS = {0x8004495c: recorder(1, True), 0x80044764: recorder(2, True), 0x800448f8: recorder(3, True), 0x80044894: recorder(4, True),
          0x80070340: recorder(5, False), 0x800295d8: recorder(7, False), 0x80031bdc: ALLOCATE,
-         0x800445d0: RETURN0, 0x8004b54c: RETURN0, 0x80032498: RETURN0, 0x800320e8: RETURN0, 0x80028470: RETURN0}
+         0x800445d0: RETURN0, 0x8004b54c: RETURN0, 0x80032498: RETURN0, 0x800320e8: RETURN0, 0x80028470: RETURN0,
+         0x800288ec: code(jr(RA), ori(V0, ZERO, 0x800)), 0x80028a60: RETURN0}
 
 
 def call_text(entry):
@@ -124,6 +128,13 @@ class PictureSandbox(base.Sandbox):
         start = self.cpu.emu_start
         def emu_start(begin, until, **kwargs):
             prepare()
+            if 'observer' in p:
+                ob = p['observer']; original(DRAW_BUFFER, struct.pack('<I', ob['buffer'])); original(OT_POINTER, struct.pack('<I', OT)); original(OT + OBSERVER_SLOT, struct.pack('<I', OT_END))
+                original(OBSERVER_COUNTER, struct.pack('<i', ob['counter'])); original(OBSERVER_BLINK, struct.pack('<i', ob['blink']))
+                if case.get('observer_frame'):   # fe b1 as the instruction, then the case's counter and blink row, then one frame
+                    start(begin, until, **kwargs)
+                    original(OBSERVER_COUNTER, struct.pack('<i', ob['counter'])); original(OBSERVER_BLINK, struct.pack('<i', ob['blink']))
+                    return start(0x800a84c0, until, **kwargs) or self.cpu.reg_write(base.UC_MIPS_REG_PC, until)
             if not case.get('frame'): return start(begin, until, **kwargs)
             start(0x800920d8, until, **kwargs)      # 800757f0: the strip animations
             return start(0x800757f8, 0x8007582c, **kwargs) or self.cpu.reg_write(base.UC_MIPS_REG_PC, until)   # 800757f8: the palette upload
@@ -131,7 +142,12 @@ class PictureSandbox(base.Sandbox):
         try: after = super().run(case)
         finally: self.cpu.emu_start = start
         count = struct.unpack('<I', self.r(LOG, 4))[0]
-        calls = [call_text(struct.unpack('<8I', self.r(LOG + 4 + 32 * i, 32))) for i in range(count)]
+        entries = [list(struct.unpack('<8I', self.r(LOG + 4 + 32 * i, 32))) for i in range(count)]
+        reads = {}
+        for entry in entries:   # a TIM uploaded from a buffer this case read names the file (as the runtime's file bytes do)
+            if entry[0] == 7: reads[entry[2]] = entry[1]
+            elif entry[0] == 5 and entry[1] in reads: entry[1] = reads[entry[1]]
+        calls = [call_text(entry) for entry in entries]
         strips = []
         for index in range(struct.unpack('<h', self.r(STRIPS, 2))[0]):
             record = struct.unpack('<I', self.r(RECORDS + 4 * index, 4))[0]
@@ -172,6 +188,16 @@ class PictureSandbox(base.Sandbox):
                                  display=dict(wide=struct.unpack('<h', self.r(WIDE, 2))[0], draw=[v for e in DRAW_ENVS for v in struct.unpack('<4h', self.r(e, 8))],
                                               display=[v for e in DISP_ENVS for v in struct.unpack('<4h', self.r(e, 8))], screen=[v for e in DISP_ENVS for v in struct.unpack('<4h', self.r(e + 8, 8))]))
         if 'sprites' in p: after['pictures']['sprites'] = sprites_after
+        if 'observer' in p:
+            buffer = p['observer']['buffer']; blocks = struct.unpack('<2I', self.r(OBSERVER_BLOCKS, 8))
+            def tiles(block): return [list(self.r(block + 0x28 * n + 4, 4)) + list(struct.unpack('<hhBBHhhBBHhhBBxxhhBBxx', self.r(block + 0x28 * n + 8, 0x20))) for n in range(109)]
+            drawn = tiles(blocks[buffer]); chain = []
+            link = struct.unpack('<I', self.r(OT + OBSERVER_SLOT, 4))[0] & 0xffffff
+            while link != OT_END & 0xffffff and len(chain) < 300:
+                n, rest = divmod((0x80000000 | link) - blocks[buffer], 0x28); chain.append(n if rest == 0 else f'stray {link:x}')
+                link = struct.unpack('<I', self.r(0x80000000 | link, 4))[0] & 0xffffff
+            after['pictures']['observer'] = dict(set=struct.unpack('<I', self.r(OBSERVER_SET, 4))[0], counter=struct.unpack('<i', self.r(OBSERVER_COUNTER, 4))[0], blink=struct.unpack('<i', self.r(OBSERVER_BLINK, 4))[0],
+                                                 tiles=drawn, same=drawn == tiles(blocks[buffer ^ 1]), chain=chain)
         return after
 
 
@@ -211,7 +237,7 @@ def pictures_state(rng, op):
     rows = rng.choice([1, 2, 4])
     capture = bytes(rng.randrange(256) for _ in range(rows * 512))
     have = op != 0x1dd or rng.random() < 0.9
-    extra = dict(sprites=sprite_state(rng)) if op == 0x1d4 else {}
+    extra = dict(sprites=sprite_state(rng)) if op == 0x1d4 else dict(observer=dict(buffer=rng.randrange(2), counter=rng.choice([0, 15, 16, rng.randrange(-0x100, 0x10000)]), blink=rng.choice([0, 1, 2, 3, rng.randrange(-5, 10)]))) if op in (0x1b1, OBSERVER_FRAME) else {}
     return extra | dict(palette_rect=[0, rng.randrange(0, 480), 256, rows], capture=capture.hex() if have else None, scaled=bytes(rng.randrange(256) for _ in range(rows * 512)).hex() if have else None,
                 upload=rng.choice([0, 1]), strips=[random_strip(rng) for _ in range(rng.choice([0, 1, 2, 3, 0x20] if op == 0xda else [1, 2, 3]))], rerun=1 if rng.random() < 0.1 else 0,
                 mode=rng.choice([0, 1, 2, 3]), ticks=rng.randrange(0x100), saved=rng.choice([0, 1]), file=0x80190000 + rng.randrange(0x1000) * 4,
@@ -262,11 +288,13 @@ def instruction(rng, op, state):
         if mode in (0, 2): return bytes([0xfe, 0xd4, mode])
         values = [rng.choice([0, 1, 32, rng.randrange(33)])] + ([rng.randrange(-0x4000, 0x4000) for _ in range(2)] + [rng.choice([0, 1, 2, 5])] if mode == 1 else [rng.choice([0, 0x80, 0xff, rng.randrange(0x7fff)]) for _ in range(3)])
         return bytes([0xfe, 0xd4, mode]) + u16(0x8000 | values[0]) + b''.join(literal_or_variable(rng, [v & 0x7fff]) for v in values[1:])
+    if op == 0x1b1: return bytes([0xfe, 0xb1])
+    if op == OBSERVER_FRAME: return bytes([0xfe, 0xb1])
     if op == FRAME: return bytes([0x00])
     raise ValueError(op)
 
 
-OPCODES = [0x11b, 0xe1, 0x177, 0x1dd, 0xda, 0x140, 0x19b, 0x19c, 0x19d, 0x1a3, 0x180, 0x181, 0x182, 0x1df, 0x1d4, FRAME]
+OPCODES = [0x11b, 0xe1, 0x177, 0x1dd, 0xda, 0x140, 0x19b, 0x19c, 0x19d, 0x1a3, 0x180, 0x181, 0x182, 0x1df, 0x1d4, 0x1b1, OBSERVER_FRAME, FRAME]
 
 
 def main():
@@ -285,6 +313,7 @@ def main():
                         camera=base.camera_block(rng), screen=base.screen_block(rng), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(base.ACTOR_COUNT)],
                         disc=1 if op == 0x177 and rng.random() < 0.1 else 0, pictures=state)
             if op == FRAME: case['frame'] = True
+            if op == OBSERVER_FRAME: case['observer_frame'] = True
             if op == 0x11b:
                 records = [rng.choice([0x20, 0x24, 0x28, 0x2c]) | rng.randrange(1, 4) << 16 for _ in range(rng.randrange(1, 4))]
                 records.insert(rng.randrange(len(records) + 1), rng.choice([0xc4, 0xc8]) | 5 << 16)
