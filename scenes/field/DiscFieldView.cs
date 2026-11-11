@@ -41,7 +41,9 @@ public partial class DiscFieldView : Node3D
             using var program = System.Text.Json.JsonDocument.Parse($"{{\"source\":{{\"field\":{FieldId}}},\"world\":{{}}}}");
             State = new XenoFieldState(program.RootElement);
             var world = loop.Campaign ??= new XenoWorld();
-            Host = new XenoFieldHost(Field, world, State) { Drawings = new FieldSpriteDrawings(archive, data.Vram, GetNode<XenogearsAssets>("/root/XenogearsAssets")) };
+            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
+            Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
+            Host = new XenoFieldHost(Field, world, State) { Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc) };
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();
@@ -51,5 +53,5 @@ public partial class DiscFieldView : Node3D
     }
 
     /// <summary>One field frame of scripts (800a2030).</summary>
-    public void Tick() => Interpreter.Frame();
+    public void Tick() { Host.SyncDialogueWindows(); Interpreter.Frame(); }
 }

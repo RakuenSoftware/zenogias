@@ -65,6 +65,16 @@ public static class XenoText
         return (int)last + 1;
     }
 
+    /// <summary>8003373c / 80033760: message <paramref name="index"/>'s window size pair (width, height) at block + u16[block]*2
+    /// + 6 + index*2. Like retail, the index is not compared with the count; a read outside the block throws.</summary>
+    public static (int Width, int Height) WindowCells(ReadOnlySpan<byte> block, int index)
+    {
+        if (block.Length < 2) throw new InvalidDataException("The dialogue block has no count.");
+        int at = BinaryPrimitives.ReadUInt16LittleEndian(block) * 2 + 6 + index * 2;
+        if (at < 0 || at + 2 > block.Length) throw new InvalidDataException($"Message {index}'s window size at 0x{at:x} lies outside the {block.Length}-byte dialogue block.");
+        return (block[at], block[at + 1]);
+    }
+
     /// <summary>Every message's plain text (names, prompts): glyphs and line breaks, a page break as a blank line; timing controls
     /// add nothing. Controls that print live campaign text (0f 04 item, 0f 05 name, 0f 09/0a/0c number) and bytes that are no
     /// glyph throw: their text comes from the campaign, not the block.</summary>

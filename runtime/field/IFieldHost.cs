@@ -49,12 +49,25 @@ public interface IFieldHost
     int Buttons { get; }
     int AccumulatedButtons { get; set; }
 
-    /// <summary>8009cd18: the actor's open dialogue window (one of the four window records at 800c26b0, stride 0x498, whose
-    /// owner +0x3fe is the actor and whose +0x3f6 is 0); returns the window's actor field (+0x400, the field actor whose
-    /// script entity +4 bit 0x200 9c waits on), or -1 when the actor has none.</summary>
-    int DialogueWindow(int actor);
-    /// <summary>f4 0 (8009bf14), 9c (8009bc78): starts closing the actor's open dialogue window (window +0x3fc = 0).</summary>
-    void CloseDialogueWindow(int actor);
+    /// <summary>The dialogue window records (800c26b0) the handlers allocate, find and close.</summary>
+    FieldDialogueWindows DialogueWindows { get; }
+    /// <summary>A handler set window <paramref name="index"/>'s state to 0 (f4 8009bf14, 9c 8009bc78, 8009c5a8): it starts
+    /// closing; the presenter takes it down.</summary>
+    void DialogueWindowClosing(int index);
+    /// <summary>8009c5a8 gates: 800adb2c, 800afd04 set or 800adb64 != 0xff (scene changes and menus that hold dialogue).</summary>
+    bool DialogueSuppressed { get; }
+    /// <summary>8008a558 when 800adb70 is 0: the disc stream is busy (800286cc).</summary>
+    bool DialogueDiscBusy { get; }
+    /// <summary>8009c154(portrait): false while the portrait is still loading (retail returns -1 and the opener retries).</summary>
+    bool DialoguePortraitReady(int portrait);
+    /// <summary>800af98c: the camera angle (4096 per turn) whose octant 8009a514 gives: (7 - ((angle - 0x100) &gt;&gt; 9)) &amp; 7.</summary>
+    int CameraAngle { get; }
+    /// <summary>8007f814(actor, &amp;x, &amp;y, lift): the actor's screen point (320x224) <paramref name="lift"/> units above it.</summary>
+    (int X, int Y) ActorScreenPoint(int actor, int lift);
+    /// <summary>800adbf0: the field's dialogue block (archive section 7) that 8003373c/80033760 size messages from.</summary>
+    byte[] DialogueBlock { get; }
+    /// <summary>8007f8dc: initialise window <see cref="FieldDialogueRequest.Window"/> and show the message.</summary>
+    void OpenDialogueWindow(in FieldDialogueRequest request);
     /// <summary>80062590 + 4*slot: the character identity in party slot 0..2 (0xff empty); fe0d portraits 0xfd..0xff.</summary>
     int PartyCharacter(int slot);
     /// <summary>d6 (800925a0): the dialogue window transition mode (800b217c) and, for modes 0/1/2, its length in frames
@@ -79,10 +92,19 @@ public class UnboundFieldHost : IFieldHost
     public int AccumulatedButtons { get; set; }
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     public virtual void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
-    /// <summary>Open windows: owner actor -> the window's actor field.</summary>
-    public readonly System.Collections.Generic.Dictionary<int, int> OpenWindows = new();
-    public virtual int DialogueWindow(int actor) => OpenWindows.TryGetValue(actor, out int window) ? window : -1;
-    public virtual void CloseDialogueWindow(int actor) => OpenWindows.Remove(actor);
+    public FieldDialogueWindows DialogueWindows { get; } = new();
+    public readonly System.Collections.Generic.List<int> ClosedWindows = new();
+    public virtual void DialogueWindowClosing(int index) => ClosedWindows.Add(index);
+    public bool DialogueSuppressed { get; set; }
+    public bool DialogueDiscBusy { get; set; }
+    public bool PortraitReady = true;
+    public virtual bool DialoguePortraitReady(int portrait) => PortraitReady;
+    public int CameraAngle { get; set; }
+    public (int X, int Y) ScreenPoint;
+    public virtual (int X, int Y) ActorScreenPoint(int actor, int lift) => ScreenPoint;
+    public byte[] DialogueBlock { get; set; } = [];
+    public readonly System.Collections.Generic.List<FieldDialogueRequest> Opened = new();
+    public virtual void OpenDialogueWindow(in FieldDialogueRequest request) => Opened.Add(request);
     public int[] PartyCharacters = [0xff, 0xff, 0xff];
     public virtual int PartyCharacter(int slot) => PartyCharacters[slot];
     public (int Mode, int Ticks) Transition = (0, 8);

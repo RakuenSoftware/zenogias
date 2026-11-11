@@ -75,6 +75,11 @@ public sealed class FieldScriptEntity
     public byte WindowWidth, WindowHeight;
     public uint WindowFlags;
 
+    /// <summary>+0x104: bit 0x8000 set by a dialogue opener (8009cc80).</summary>
+    public ushort Word104;
+    /// <summary>+0x106: bits 9..15 (signed) the actor's facing octant the opener compares with the camera (8009cbe0).</summary>
+    public ushort Word106;
+
     public int Depth { get => (int)(Flags12C >> 6) & 7; set => Flags12C = (Flags12C & ~0x1c0u) | ((uint)(value & 7) << 6); }
     public FieldScriptSlot Current => Slots[CurrentSlot];
 }
