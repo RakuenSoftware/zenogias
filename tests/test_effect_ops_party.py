@@ -178,8 +178,12 @@ class GeometryGreyTests(unittest.TestCase):
     def test_mode_4_stays_the_darkening_tint(self):
         self.assertEqual(self.tints(4),[dict(weight=32,ticks=48)])
 
+    def test_mode_0_without_offsets_keeps_the_colours_on_the_same_clock(self):
+        # 80025dd0 / 800a6910: the target is the colour itself (plus the zero offsets).
+        self.assertEqual(self.tints(0),[dict(weight=32,ticks=48,target='own')])
+
     def test_colour_offsets_and_other_modes_stay_rejected(self):
-        for mode,red in ((3,1),(0,0),(1,0),(2,0)):
+        for mode,red in ((3,1),(0,1),(1,0),(2,0)):
             with self.assertRaisesRegex(ValueError,'palette transform'):self.tints(mode,red)
 
 

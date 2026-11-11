@@ -4,7 +4,8 @@ under Unicorn (its one GTE instruction, GPF at 80025f2c, and the IR0 load at 800
 g = (r + g + b) // 3, level = g + floor((level - g) * W / 32), W = 32 - weight.
 
 Retail also masks a negative step per field (80025f44..80025f70), which ORs a carry into the next field's lowest bit;
-that artefact is counted and checked separately and is not reproduced by the engine.
+that artefact is counted and checked separately and is not reproduced by the engine. Mode 0 with zero offsets (the
+colour itself as the target) is checked to keep every entry.
 
 Usage: validate_geometry_grey.py --executable=SLUS_006.64
 """
@@ -64,7 +65,13 @@ def main():
             word,carry=converted(color&0x7fff,keep);word|=color&0x8000 or 0x8000
             assert retail==word|carry,(hex(color),keep,hex(retail),hex(word),hex(carry))
             cases+=1;carried+=retail!=word
-    print(f'XENO_GEOMETRY_GREY_PASS cases={cases} keeps=33 rule=levels32_floor carry_artifact_entries={carried}')
+    # Mode 0 with zero offsets targets the colour itself: every entry is kept (with the 8000h bit) at every weight.
+    own=0
+    for keep in (0,16,32):
+        colors=list(range(1,32768,7))
+        for retail,color in zip(retail_palette(executable,colors,0,keep),colors):
+            assert retail==color|0x8000,(hex(color),keep,hex(retail));own+=1
+    print(f'XENO_GEOMETRY_GREY_PASS cases={cases} keeps=33 rule=levels32_floor carry_artifact_entries={carried} own_cases={own}')
 
 
 if __name__=='__main__':main()
