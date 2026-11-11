@@ -35,8 +35,9 @@ public partial class TitleLoop
         if (view.BattleReturned)
         {
             if (view.BattleReturnToTitle) { _startupAction="title.return";_titleAfterDefeat=true;ReturnToTitle();return; }
-            BattleReturnMode=state.Cinematic?.FieldReturn??BattleReturnMode.Reveal;
             var battle=NativeBattle??throw new InvalidOperationException("A native combat return has no campaign handoff.");
+            if (ChainedBattle.Next(battle,state.Cinematic?.Chain,view.BattleExit) is { } chained) { EnterChainedBattle(view,chained); return; }
+            BattleReturnMode=state.Cinematic?.FieldReturn??BattleReturnMode.Reveal;
             // 800a3148: the field publishes the battle result byte 800594d0 as script variable 0x46.
             (Campaign??throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(Combat.BattleEncounter.FieldResultVariable,(int)view.BattleExit);
             if (battle.Resume) { Paused=true;_=ResumeCampaignField();return; }
@@ -48,6 +49,7 @@ public partial class TitleLoop
         {
             if (state.Cinematic.ReturnToTitle) { _startupAction="title.return"; _titleAfterDefeat=true; ReturnToTitle(); return; }
             if (NativeBattle is not { } battle) throw new InvalidOperationException("A native battle return has no owning field invocation.");
+            if (ChainedBattle.Next(battle,state.Cinematic.Chain,Combat.BattleExit.Victory) is { } chained) { EnterChainedBattle(view,chained); return; }
             BattleReturnMode=state.Cinematic.FieldReturn;
             // A scripted battle leaves through OP21 (801e74b8: end byte 1), which battle end reports as result 0 (8007148c).
             (Campaign??throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(Combat.BattleEncounter.FieldResultVariable,(int)Combat.BattleExit.Victory);
@@ -186,10 +188,25 @@ public partial class TitleLoop
         catch (Exception error) { FieldFailed("Battling return failed: "+error); }
     }
 
+    /// <summary>The finished battle queued another formation (event OP24): the main loop selects the battle mode again
+    /// instead of the field (8001b75c..8001b7cc). The finished battle scene is replaced; a field retained beneath it
+    /// stays retained for the chained battle's return, which publishes that battle's result.</summary>
+    private void EnterChainedBattle(FieldView view,BattleHandoff request)
+    {
+        string battleKey=request.AssetKey(_assets.ResolvedAssets,Campaign);
+        if (!_assets.ResolvedAssets.ContainsKey(battleKey)) throw new InvalidOperationException($"Missing installed chained battle: field={request.Field}, formation={request.Formation}.");
+        view.RetireTypedEvents();
+        NativeBattleKey=battleKey; NativeBattle=request; FieldView=null; PresentationPrepared=false; SceneTickAccumulator=0; Paused=true;
+        ChainedBattles++;
+        _=EnterBattle(request,chained:true);
+    }
+    /// <summary>Battles started from a queued formation (OP24) since the title loop began.</summary>
+    public int ChainedBattles { get; private set; }
+
     private BattleEntryOverlay? _battleEntry;
     /// <summary>Runs the battle program's entry routine (800b8098) over the scene change. The routine draws the screen
     /// the field last showed, so that frame is read back first; a headless run has no frame and changes scene at once.</summary>
-    private async System.Threading.Tasks.Task EnterBattle(BattleHandoff request)
+    private async System.Threading.Tasks.Task EnterBattle(BattleHandoff request,bool chained=false)
     {
         try
         {
@@ -203,7 +220,9 @@ public partial class TitleLoop
                 using var image=GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb();
                 _battleEntry=new(new(request.Entry,Campaign?.RandomSeed??0),ImageTexture.CreateFromImage(image)); _battleEntry.Completed+=BattleEntryCompleted; AddChild(_battleEntry);
             }
-            await _scenes.ChangeScene("res://scenes/field/field.tscn",0,mode:request.Resume?SceneManager.SceneChangeMode.Suspend:SceneManager.SceneChangeMode.Replace);
+            // A chained battle replaces the finished battle scene and keeps the field retained beneath it.
+            var change=request.Resume?(chained?SceneManager.SceneChangeMode.ReplaceActive:SceneManager.SceneChangeMode.Suspend):SceneManager.SceneChangeMode.Replace;
+            await _scenes.ChangeScene("res://scenes/field/field.tscn",0,mode:change);
             if (_battleEntry!=null) _battleEntry.Loaded=true; else BattleEntryCompleted();
         }
         catch (Exception error) { FieldFailed("Native battle entry failed: "+error); }

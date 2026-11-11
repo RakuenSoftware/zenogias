@@ -46,7 +46,7 @@ public sealed partial class XenoSceneBindings
             if (property.Name is not ("velocity_scale" or "velocity_delta" or "acceleration_delta" or "velocity" or "acceleration" or "angular_velocity" or "angular_acceleration" or
                 "velocity_x" or "velocity_y" or "velocity_z" or "acceleration_x" or "acceleration_y" or "acceleration_z" or
                 "angular_velocity_x" or "angular_velocity_y" or "angular_velocity_z" or "angular_acceleration_x" or "angular_acceleration_y" or "angular_acceleration_z" or
-                "velocity_rotation" or "velocity_from_actor" or "destination_from_actor" or "heading_offset" or "destination" or "destination_y" or "destination_offset_y" or "destination_offset" or "speed_toward_destination" or "ballistic_speed" or "ticks" or "position_quantum"))
+                "velocity_rotation" or "velocity_from_actor" or "destination_from_actor" or "heading_offset" or "destination" or "destination_y" or "destination_offset_y" or "destination_offset" or "speed_toward_destination" or "ballistic_speed" or "ticks" or "position_quantum" or "destination_side_reference"))
                 throw new ArgumentException("Unbound actor motion operand: " + property.Name);
         var vectors = new Func<XenoWorld, MotionComponents>[9]; int vectorSlot = 0;
         foreach (string name in new[] { "velocity", "acceleration", "angular_velocity", "angular_acceleration", "velocity_rotation", "destination", "destination_offset", "velocity_delta", "acceleration_delta" })
@@ -115,6 +115,11 @@ public sealed partial class XenoSceneBindings
             ballistic = args.TryGetProperty("ballistic", out flag) && flag.GetBoolean(),
             ground = args.TryGetProperty("ground_destination", out flag) && flag.GetBoolean(),
             initialStep = args.TryGetProperty("initial_vertical_step", out flag) && flag.GetBoolean();
+        // Battle sprite ec 61 (800b4070): the X offset's side comes from the target's integer source X (+02) against
+        // a reference point's X (its formation home, 800c3eb0 +0e): left of it the authored offset, right of it the
+        // negated one, and only on it the mirror rule (mirror_destination_x).
+        Func<XenoWorld,double>? sideReference=bound && operands.TryGetProperty("destination_side_reference",out var sidePath)?NumberPath(sidePath,component:"x"):null;
+        if(sideReference!=null && (targetActor==null && !(bound && operands.TryGetProperty("destination_from_actor",out _)) || !args.TryGetProperty("destination_offset",out _)))throw new ArgumentException("A destination side reference needs a target actor and an authored offset.");
         // A battle sprite placed on a subgroup of its target's current drawing (kernel 80020620..80020728).
         int drawingAnchor = args.TryGetProperty("destination_drawing_anchor", out var anchorValue) ? anchorValue.GetInt32() : -1;
         if (drawingAnchor is < -1 or > 7 || drawingAnchor >= 0 && targetActor == null && dynamicTarget == null) throw new ArgumentException("A destination drawing anchor needs its target actor.");
@@ -128,12 +133,21 @@ public sealed partial class XenoSceneBindings
                 if (!scene.TryGetDrawingAnchor(anchored, drawingAnchor, out var anchorOffset)) return Error.DoesNotExist;
                 delta = new(anchorOffset.X + (delta.X ?? 0), anchorOffset.Y + (delta.Y ?? 0), anchorOffset.Z + (delta.Z ?? 0));
             }
+            bool mirrored=mirror;
+            if(sideReference!=null && delta.X is { } offsetX)
+            {
+                string referenced=dynamicTarget==null?targetActor!:dynamicTarget(world);
+                if(!scene.Actors.TryGetValue(referenced,out var body))return Error.DoesNotExist;
+                // Source units are 1/64; the source compares the integer half of the 16.16 X with the int16 reference.
+                double sourceX=Math.Floor(body.Position.X*64+1e-4),referenceX=Math.Round(sideReference(world)*64);
+                if(sourceX!=referenceX){mirrored=false;delta=new(sourceX<referenceX?offsetX:-offsetX,delta.Y,delta.Z);}
+            }
             var update = new ActorMotionUpdate(velocity(world), acceleration(world), angularVelocity(world), angularAcceleration(world),
                 dynamicSource==null?sourceActor:dynamicSource(world), angles.X.HasValue ? new Vector3(angles.X.Value, angles.Y!.Value, angles.Z!.Value) : null,
                 local, integration, headingOffset == null ? null : (float)headingOffset(world),
                 point.X.HasValue ? new Vector3(point.X.Value, point.Y!.Value, point.Z!.Value) : null, dynamicTarget==null?targetActor:dynamicTarget(world),
                 destinationY == null ? null : (float)destinationY(world), delta.X.HasValue ? new Vector3(delta.X.Value, delta.Y!.Value, delta.Z!.Value) : null,
-                mirror, capture, checked((int)ticks(world)), ballistic, (float)quantum(world), ground, initialStep,VelocityDelta:velocityDelta(world),SpeedTowardDestination:towardSpeed==null?null:(float)towardSpeed(world),VelocityScale:velocityScale==null?null:(float)velocityScale(world),AccelerationDelta:accelerationDelta(world),BallisticSpeed:launchSpeed==null?null:(float)launchSpeed(world));
+                mirrored, capture, checked((int)ticks(world)), ballistic, (float)quantum(world), ground, initialStep,VelocityDelta:velocityDelta(world),SpeedTowardDestination:towardSpeed==null?null:(float)towardSpeed(world),VelocityScale:velocityScale==null?null:(float)velocityScale(world),AccelerationDelta:accelerationDelta(world),BallisticSpeed:launchSpeed==null?null:(float)launchSpeed(world));
             return scene.SetActorMotion(actor, update);
         });
         return _ => prepared;

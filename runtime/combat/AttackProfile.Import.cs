@@ -27,7 +27,7 @@ public sealed partial class AttackProfile
             var record=records[index];if (record.ValueKind==JsonValueKind.Null) continue;
             string operation=record.GetProperty("operation").GetString()!;
             foreach (var field in record.EnumerateObject())
-                if (field.Name is not ("operation" or "power") && !(operation=="physical" && field.Name is "hit_modifier" or "attack_flags" or "power_components" or "power_mode" or "defence_mode" or "element" or "resist_mask") && !(operation is "status" or "gear_status" && field.Name is "accuracy" or "group" or "mask") && !(operation=="status" && field.Name=="attack_flags") && !(operation=="status_clear" && field.Name is "accuracy" or "mask") && !(operation is "drain" or "resource_damage" or "maximum_hp_damage" && field.Name is "accuracy" or "accuracy_mode" or "stat_selector") && !(operation=="gear_fuel" && field.Name=="stat_selector")) throw new ArgumentException("Unbound native attack field: "+field.Name);
+                if (field.Name is not ("operation" or "power") && !(operation=="physical" && field.Name is "hit_modifier" or "attack_flags" or "power_components" or "power_mode" or "defence_mode" or "element" or "resist_mask" or "post_group" or "post_mask") && !(operation is "status" or "gear_status" && field.Name is "accuracy" or "group" or "mask") && !(operation=="status" && field.Name=="attack_flags") && !(operation=="status_clear" && field.Name is "accuracy" or "mask") && !(operation is "drain" or "resource_damage" or "maximum_hp_damage" && field.Name is "accuracy" or "accuracy_mode" or "stat_selector") && !(operation=="gear_fuel" && field.Name=="stat_selector")) throw new ArgumentException("Unbound native attack field: "+field.Name);
             attacks[index]=new CommandStep<XenoWorld,CombatCommand>[BattleState.SlotCount][];
             foreach (var target in targets)
             {
@@ -46,7 +46,9 @@ public sealed partial class AttackProfile
                     "drain"=>new CombatCommand(CombatOperation.Drain,actor,target,Power:record.GetProperty("power").GetInt32(),Accuracy:record.GetProperty("accuracy").GetInt32(),AccuracyMode:record.GetProperty("accuracy_mode").GetInt32(),StatSelector:record.GetProperty("stat_selector").GetInt32()),
                     _=>throw new ArgumentException("Unconverted native attack operation.")
                 };
-                attacks[index][target.Slot]=[new(command),new(new CombatCommand(CombatOperation.PostAttack,actor,target,Party:actor.Slot<3,Distinct:actor!=target))];
+                // Physical flag 800h's weapon status runs after the post-hit step with the record's duration selector.
+                int postFlags=operation=="physical" && record.TryGetProperty("post_group",out _)?command.AttackFlags&0x800:0;
+                attacks[index][target.Slot]=[new(command),new(new CombatCommand(CombatOperation.PostAttack,actor,target,Party:actor.Slot<3,Distinct:actor!=target,AttackFlags:postFlags,Group:postFlags!=0?record.GetProperty("post_group").GetInt32():0,Mask:postFlags!=0?record.GetProperty("post_mask").GetInt32():0))];
             }
         }
         return new() { Character=character,Gear=gear,Records=attacks,Descriptors=published };

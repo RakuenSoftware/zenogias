@@ -245,6 +245,45 @@ class OnFootEventLinkTests(unittest.TestCase):
         for commands,party,message in ((((0,1),),(0,2),'live party order'),(((0,1),),None,'live party order'),(((0,-1),),(0,),'attack-bank'),(((0x1e,1),),(0,),'participant')):
             with self.assertRaisesRegex(ValueError,message):BattleAssetImporter.link_on_foot_event(self.program(*commands),party)
 
+class EventSpriteTravelLinkTests(unittest.TestCase):
+    def program(self):
+        import struct
+        from asset_pipeline.battle_events import BattleEventCompiler
+        # 131:4 event 16 actor 3 routine 2 in miniature: a literal-variable jump (OP3F) and a walk (OP3E).
+        code=bytes.fromhex('06 00 02 51 ff 40 3f 00 80 34 83 00 02 20 83 3e 10 80 ac 83 00 02 20 83 00')
+        source=bytearray(0x54);struct.pack_into('<I',source,0x40,1);source=bytes(source)+b'\x00'+code
+        source=bytearray(source);struct.pack_into('<H',source,0x44+2*2,1)
+        flow=BattleEventCompiler(bytes(source),131,4,0,2,party=(0,)).compile()
+        return dict(catalog=[flow],source={})
+
+    def test_travels_start_their_drawing_and_wait_for_its_release(self):
+        program=self.program()
+        travels=BattleAssetImporter.event_sprite_travels(program)
+        self.assertEqual([(c['args']['actor'],c['args']['animation'],c['args']['turn']) for c,_,_,_ in travels],[('0',3,False),('3',2,True)])
+        BattleAssetImporter.link_event_sprite_travels(program,[['battle_effects','jump','requested'],['battle_effects','walk','requested']])
+        nodes=program['catalog'][0]['nodes']
+        self.assertFalse(BattleEventCompilerRequests(program))
+        jump=nodes['pc.0007']['transitions'][0]
+        self.assertEqual(jump['commands'],[])
+        self.assertEqual(jump['effects'][-4:],[dict(op='set',path=['battle','movement_goal','x'],value=820/64),dict(op='set',path=['battle','movement_goal','y'],value=175/64),dict(op='set',path=['battle','movement_goal','z'],value=800/64),dict(op='add',path=['battle_effects','jump','requested'],value=1)])
+        self.assertEqual(nodes['pc.0007.waiting']['transitions'][0]['when'],dict(path=['battle_effects','jump','completed'],op='gte',value_path=['battle_effects','jump','requested']))
+        self.assertTrue(nodes['pc.0007.waiting']['transitions'][0]['automatic'])
+        walk=nodes['pc.0010.waiting']['transitions'][0]['when']
+        # The walk releases the routine at its first cycle callback (800c1e5c) or when the drawing ends first.
+        self.assertEqual(walk['any'][1],{'all':[dict(path=['battle_effects','walk','running'],value_path=['battle_effects','walk','requested']),dict(path=['battle_effects','walk','cycles'],op='gt',value=0)]})
+        with self.assertRaisesRegex(ValueError,'needs its drawing'):BattleAssetImporter.link_event_sprite_travels(self.program(),[])
+
+    def test_an_unresolved_participant_is_refused(self):
+        program=self.program()
+        program['catalog'][0]['nodes']['pc.0007']['transitions'][0]['commands'][0]['args'].pop('actor')
+        with self.assertRaisesRegex(ValueError,'live party order'):BattleAssetImporter.event_sprite_travels(program)
+
+
+def BattleEventCompilerRequests(program):
+    from asset_pipeline.battle_events import BattleEventCompiler
+    return BattleEventCompiler.link_requests(program)
+
+
 class MountedPartyChoiceTests(unittest.TestCase):
     def test_orderings_keep_locked_members_in_their_slots(self):
         from asset_pipeline.battle_parties import MountedPartyChoice

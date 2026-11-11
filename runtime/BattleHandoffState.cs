@@ -76,3 +76,25 @@ public sealed class BattleHandoffState
         Active=null; Receipt=default; return true;
     }
 }
+
+/// <summary>A formation a battle event queued with OP24 (801e7700): the byte 8005947c holds the formation plus one and
+/// 8005954c the entry mode. When the battle ends with end byte 1, 0x21 or 0x40 (a victory, an event's end, an OP25
+/// defeat or an escape; only a plain defeat, 0x81, leaves for game over) the main loop selects the battle mode again
+/// (8001b75c..8001b7cc, mode 2) instead of the field, and leaves the battle-program music flag 800594f8 clear
+/// (8001b810..8001b828). The next battle start takes the formation into 80059508 and clears the queue
+/// (80070fd4..8007104c), so the formation runs once, entered with the queued mode (8007115c, 8007128c), and the field
+/// that launched the first battle receives the last battle's result.</summary>
+public readonly record struct ChainedBattle(int Formation, BattleEntryMode Entry)
+{
+    public static ChainedBattle Queue(long formation,long entry)
+    {
+        if (formation is <0 or >=16) throw new System.ArgumentOutOfRangeException(nameof(formation),"Invalid chained battle formation: "+formation);
+        return new((int)formation,BattleEntryRegisters.Mode(entry));
+    }
+    /// <summary>The battle the main loop starts in place of the field, or null when the field returns.</summary>
+    public static BattleHandoff? Next(in BattleHandoff finished, ChainedBattle? queued, Combat.BattleExit exit)
+    {
+        if (queued is not { } chain || exit==Combat.BattleExit.GameOver) return null;
+        return finished with { Formation=chain.Formation, Entry=chain.Entry };
+    }
+}

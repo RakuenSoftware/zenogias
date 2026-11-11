@@ -1494,12 +1494,19 @@ class BattleRulesCompiler:
             if not flags&0x100 and (attack[0x1a]==1 or attack[0x1b] or attack[0x22] and not mounted):raise ValueError('Unverified physical stat or element selector.')
             # Flag 2000h is read only by the counterattack step 800968c0 (8009693c: no counter, as for an ether
             # record), which never changes this record's own result; the physical handler ignores it.
-            if flags&~0xbd01 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
+            # Flag 20h zeroes the attack term (800972f4: Attack x factor/4 on foot, the Gear output mounted) before
+            # the power mode combines it with the selected weapon powers (Billy's guns: weapon power alone).
+            # Flag 800h (on foot): after the post-hit step 800946f4, while the recipient's result is still 0, the
+            # driver (80094544) runs 80095b44: the attacker's weapon status selector (80097964 with entity +02
+            # accuracy, +03 group, +00 mask), then on success 800995a0 with the record's group +1d / mask +1e and
+            # duration 5. The Gear driver 8009c9c4 reads 800h differently (8009dbfc) and is left to its handler.
+            if flags&~0xbd21 or attack[0x10]&~0xf0 or attack[0x1a] not in (0,1,2) or attack[0x1b] not in (0,1) or attack[0x22]&~0x3f:
                 raise ValueError('Physical record requires another weapon, element or damage handler.')
             return dict(operation='physical',power=attack[0x11],hit_modifier=struct.unpack_from('<b',attack,0x15)[0],
                         **(dict(attack_flags=flags) if flags else {}),**(dict(power_components=attack[0x10]) if attack[0x10] else {}),
                         **(dict(power_mode=attack[0x1a]) if attack[0x1a] else {}),**(dict(defence_mode=attack[0x1b]) if attack[0x1b] else {}),**(dict(element=attack[0x22]) if attack[0x22] else {}),
-                        **(dict(resist_mask=struct.unpack_from('<H',attack,8)[0]) if mounted and struct.unpack_from('<H',attack,8)[0] else {}))
+                        **(dict(resist_mask=struct.unpack_from('<H',attack,8)[0]) if mounted and struct.unpack_from('<H',attack,8)[0] else {}),
+                        **(dict(post_group=attack[0x1d],post_mask=struct.unpack_from('<H',attack,0x1e)[0]) if flags&0x800 and not mounted else {}))
         if attack[0x16]==3:
             chance_mode,mode=attack[0x18],attack[0x1a]
             if chance_mode not in (0,1) or mode not in (0,1,2,3,5):
@@ -1584,7 +1591,7 @@ class BattleRulesCompiler:
         own=['battle']
         return dict(id=f'battle.rules.post.{attacker}.{target}.{attack_id}',auto_start=True,repeatable=True,journal_transitions=False,entry='resolve',
                     when={'all':[dict(path=own+['calculation_completed'],op='gt',value_path=own+['attack_completed']),dict(path=own+['attack_actor'],value=attacker),dict(path=own+['attack_target'],value=target),dict(path=own+['attack_id'],value=attack_id)]},
-                    context_path=own,bindings=dict(actor=['battle_slots',str(attacker)],target=['battle_slots',str(target)],actor_damage=own+['damage',str(attacker)],target_damage=own+['damage',str(target)]),parameters=dict(actor=attacker,target=target,party=attacker<3,distinct=attacker!=target),
+                    context_path=own,bindings=dict(actor=['battle_slots',str(attacker)],target=['battle_slots',str(target)],actor_damage=own+['damage',str(attacker)],target_damage=own+['damage',str(target)]),parameters=dict(actor=attacker,target=target,party=attacker<3,distinct=attacker!=target,attack_flags=struct.unpack_from('<H',attack,10)[0],group=attack[0x1d],mask=struct.unpack_from('<H',attack,0x1e)[0]),
                     on_end=[dict(op='copy',path=own+['attack_completed'],value_path=own+['calculation_completed']),dict(op='add',path=own+['damage_request'],value=1)],
                     nodes={'resolve':dict(transitions=[dict(automatic=True,effects=[dict(op='combat',path=own,command='xenogears.post_attack',arguments_path=['_event_context','parameters'])],end='complete')])},
                     source=dict(handler=0x800946f4,on_foot=True))

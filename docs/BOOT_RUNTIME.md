@@ -1246,13 +1246,36 @@ to the field return transition. OP48 plays one clip of a voice set (800b838c, ta
 800c35dc, directory 0x2d) from the `battle_voice` audio family. Gear actions that an event
 starts (OP23/OP38) are separate `.event` variants without hit displays.
 
+Event OP24 (801e7700) queues another formation: it stores its first operand's low byte plus
+one at 8005947c and the second at 8005954c, the battle-entry mode. When the battle ends with
+end byte 1, 0x21 or 0x40 (victory, an event's end or OP25 defeat, escape) the main loop selects
+the battle mode again instead of the field while 8005947c is set (8001b75c..8001b7cc) and
+leaves the battle-program music flag 800594f8 clear (8001b810..8001b828); the next battle
+start takes the formation into 80059508 and clears the queue (80070fd4..8007104c). The event
+compiler lowers it to `battle.chain`, which sets `BattleCinematicState.Chain`
+(`ChainedBattle`); `TitleLoop` then replaces the finished battle scene with the queued
+formation of the same field (`SceneChangeMode.ReplaceActive` keeps a resumed field suspended)
+and only the last battle's result reaches the field. On disc 1 three closing routines use it:
+event 46 (172..177:14 queue formation 13, entry 0), event 41 (79:5 and its copies queue 6,
+entry 4) and event 2 (2:2 queues 0, entry 4). `validate_battle_events.tscn --chain=F:B`
+requires the chain.
+
 The desert duel 62:2 installs its event this way. `BattleAssetImporter.EVENTLESS` names
-the halted events still installed without their program: 2:2 (its closing OP24, 801e7700,
-chains into the scripted formation 2:0, which is not installed, and its opening uses
+the halted events still installed without their program: 2:2 (its opening uses
 OP42/OP43) and Calamity 70:15 (its closing scene plays Calamity's Gear action 22, whose
 bone transform track, Gear opcode 1d, has no rig command). Scripted Gear actions carry the
 auxiliary resource the routine's previous action left bound (`carry_event_banks`), which
-Weltall's action 70 in that scene needs. `BattleEventCompiler.link_requests`
+Weltall's action 70 in that scene needs. On foot, OP3F (801e83c0 -> 801e9694) and OP3E (801e82dc -> 801e95e4)
+store a point in the participant sprite's target registers and start its jump (animation 3)
+or walk (animation 2); the routine waits until the end-of-animation callback 801e93e8 clears
+the participant's busy byte. `link_event_sprite_travels` starts the installed drawing at the
+point (`battle/movement_goal`) and waits for its `completed` register. The walk is a separate
+event drawing (`event_travel`): its distance task stops it when the three-dimensional distance
+is below 8 or grows (800bf7c8, 800bf73c) without a snap to the point, and its `cycles` register
+counts the cycle callbacks drawing op 82 makes (800c1e5c), the first of which releases the
+routine. OP45 (801e84a4) is still a link request: it needs an attack drawing played from the
+event with the pending damage records cleared (80085388) and the target's damage type set
+(800c4000 + slot), which no runtime playback outside a combat action provides. `BattleEventCompiler.link_requests`
 lists the `compiler.*` sprite requests that still have no linker; a program holding one
 does not install.
 
