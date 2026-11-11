@@ -116,6 +116,12 @@ internal static class RetailCases
             host.Control.Field = item.GetProperty("field").GetInt32();
             host.Control.TransitionMode = item.GetProperty("style")[0].GetInt32(); host.Control.TransitionTicks = item.GetProperty("style")[1].GetInt32();
             host.ControlledActor = item.GetProperty("controlled").GetInt32();
+            for (int actor = 0; actor < ActorCount; actor++)
+            {
+                var m = item.GetProperty("motion")[actor]; var o = item.GetProperty("object")[actor]; var motion = host.Actor(actor);
+                motion.Motion30 = m[0].GetInt32(); motion.Motion34 = m[1].GetInt32(); motion.Motion38 = m[2].GetInt32(); motion.Motion40 = m[4].GetInt32(); motion.Motion44 = m[5].GetInt32(); motion.Motion48 = m[6].GetInt32();
+                motion.ObjectC = o[0].GetInt32(); motion.Object14 = o[2].GetInt32();
+            }
             var ambient = item.GetProperty("ambient");
             host.Lighting.AmbientRed = (byte)ambient[0].GetInt32(); host.Lighting.AmbientGreen = (byte)ambient[1].GetInt32(); host.Lighting.AmbientBlue = (byte)ambient[2].GetInt32();
             host.Camera.TrackHeight = item.GetProperty("track_height").GetInt32();
@@ -168,6 +174,14 @@ internal static class RetailCases
             var ambientAfter = after.GetProperty("ambient");
             if (ambientAfter[0].GetInt32() != host.Lighting.AmbientRed || ambientAfter[1].GetInt32() != host.Lighting.AmbientGreen || ambientAfter[2].GetInt32() != host.Lighting.AmbientBlue) return "back colour 800b225c";
             if (after.GetProperty("track_height").GetInt32() != host.Camera.TrackHeight) return "follow height 800b21cd";
+            for (int actor = 0; actor < ActorCount; actor++)
+            {
+                var m = after.GetProperty("motion")[actor]; var o = after.GetProperty("object")[actor]; var w = host.Actor(actor);
+                if (m[0].GetInt32() != w.Motion30 || m[1].GetInt32() != w.Motion34 || m[2].GetInt32() != w.Motion38 || m[4].GetInt32() != w.Motion40 || m[5].GetInt32() != w.Motion44 || m[6].GetInt32() != w.Motion48)
+                    return $"actor {actor} motion words +0x30..+0x48";
+                if (m[3].GetInt32() != item.GetProperty("motion")[actor][3].GetInt32()) return $"actor {actor} +0x3c changed";
+                if (o[0].GetInt32() != w.ObjectC || o[2].GetInt32() != w.Object14 || o[1].GetInt32() != item.GetProperty("object")[actor][1].GetInt32()) return $"actor {actor} drawn object +0x0c / +0x14";
+            }
             }
             difference = CameraRegisters.DiffScreen(host.Screen, host.Lighting, Convert.FromHexString(screenHex.GetString()!), Convert.FromHexString(after.GetProperty("screen").GetString()!));
             if (difference is not null) return "screen " + difference;

@@ -60,6 +60,12 @@ public sealed class XenoFieldHost : IFieldHost
     /// by the actor motion owner (not yet on the disc path).</summary>
     public void ActorChanged(int actor, ActorChange change)
     {
+        if (change == ActorChange.Stop)
+        {
+            // 5a / 5b: the scene's travel and motion for the actor end where it stands.
+            if (Scene.Actors.ContainsKey(Id(actor)) && Scene.StopActor(Id(actor)) is var stopped && stopped != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot stop: {stopped}.");
+            return;
+        }
         if (change != ActorChange.Rotation || !Scene.Actors.TryGetValue(Id(actor), out var node)) return;
         var words = Actor(actor);
         node.Rotation = new(-(short)words.RotationX * Mathf.Tau / 4096, (short)words.RotationY * Mathf.Tau / 4096, -(short)words.RotationZ * Mathf.Tau / 4096);

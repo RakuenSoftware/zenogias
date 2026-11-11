@@ -20,6 +20,9 @@ public sealed class FieldActor
     /// <summary>Field entity +0x50 / +0x52 / +0x54: the model rotation about x, y, z (4096 per turn): bd/be turn x, bf/c0
     /// y (the facing 46 reads), c1/c2 z; 80072254 rebuilds the model matrix after each.</summary>
     public ushort RotationX, RotationY, RotationZ;
+    /// <summary>Script entity +0x30..+0x38 and +0x40..+0x48: the motion words 5b clears when it stops the actor
+    /// (80095284), and the drawn object's (field entity +4) +0x0c / +0x14 that it clears with them.</summary>
+    public int Motion30, Motion34, Motion38, Motion40, Motion44, Motion48, ObjectC, Object14;
     /// <summary>Script entity +0xe8: set to 0xff by 22 (and by a7's talk check, 8009f8c8).</summary>
     public ushort Partner;
 }
@@ -35,4 +38,6 @@ public enum ActorChange
     AnimationSpeed,
     /// <summary>Field entity +0x50..+0x54 (bd..c2, then 80072254).</summary>
     Rotation,
+    /// <summary>5a / 5b: the actor stops (motion words cleared, +0x104 / +0x106 marked standing).</summary>
+    Stop,
 }
