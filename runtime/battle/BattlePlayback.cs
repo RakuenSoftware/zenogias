@@ -57,8 +57,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         // The item command's drawing (f5, 800b93ac) runs on this playback: the command ring offers Items (the converter
         // path's view enabled it only with installed item drawings).
         state.Controls.ItemsEnabled = true;
-        // The turn routine's end poses (800bfe48) are drawn here when enabled: the battle loop then waits for them.
-        state.TurnEnd.Presented = DrawsTurnEnd;
+        // The turn routine's end poses (800bfe48) are drawn here: the battle loop waits for them.
+        state.TurnEnd.Presented = true;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
             if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; Gears.Results = GearResult; Gears.HitDisplay = GearHits; Gears.Effects = Vm; Gears.CommonSet = Vm.CommonBank; break; }
         EnemySpriteRoster? roster = null;
@@ -82,14 +82,15 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             task.Set16(0x82, 0x1000);                // speed scale 1
             // Scale 1 (+2c and the drawing object's x/y/z scale, 80021d9c..80021de0 from the sprite's creation record).
             task.Set16(0x2c, 0x1000); task.SetObject16(6, 0x1000); task.SetObject16(8, 0x1000); task.SetObject16(0xa, 0x1000);
-            // +b0: the stance the sprite returns to (800b9c00 starts it on arrival): the party's animation 0, an enemy's
-            // roster default.
-            task.Set8(0xb0, slot < 3 ? 0 : roster!.Entries[participant.EnemyType].DefaultAnimation);
+            // +b0: the stance the sprite returns to (800b9c00 starts it on arrival). The party's sprites are made by 801e6b6c ->
+            // 801e67a4(slot, entry, 1) -> 800ba984 (stance = its tenth argument, 800baaa4), which also starts animation 1
+            // (800baacc 800245d8); an enemy's is its roster default.
+            task.Set8(0xb0, slot < 3 ? 1 : roster!.Entries[participant.EnemyType].DefaultAnimation);
             // Position in retail units (16.16): the combatant's home.
             task.Set32(0, (int)Math.Round(participant.Position.X * 64) << 16); task.Set32(4, (int)Math.Round(-participant.Position.Y * 64) << 16); task.Set32(8, (int)Math.Round(participant.Position.Z * 64) << 16);
             task.Set32(0x78, -1);
             Sprites[slot] = Bodies[slot] = task; Vm.Tasks.Add(task);
-            if (slot < 3) _attackSets[slot] = alternate;
+            if (slot < 3) { _attackSets[slot] = alternate; Vm.StartAnimation(task, 1); }
         }
     }
 
@@ -291,7 +292,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         Frames++;
         if (playback.AwaitingPlayback && playback.Requested != _receipt)
         {
-            _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null; _gearAction = false;
+            _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null; _gearAction = false; _closeStep = 0;
             StartDriver(state);
             // 800b94ac: the action's defeated record ORs its mask (+172) into 800c3608.
             DefeatedPoses |= playback.Current.DefeatedMask;
@@ -313,6 +314,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         if (_drawing == null && _delay > 0) _delay--;
         if (!finished) return;
         if (_drawing != null) _drawing.Cycle = null;
+        // The list's last action is followed by its ff record and the driver's end waits (800b95c8, 800b8ebc).
+        if (playback.Index == playback.Count - 1 && !CloseSequence(playback.Current.Kind)) return;
         EndDriver();
         if (!_encounter.CompletePlayback(_receipt)) throw new InvalidOperationException("The drawing no longer owns this playback receipt.");
     }

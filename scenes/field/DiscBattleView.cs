@@ -142,8 +142,9 @@ public partial class DiscBattleView : Node3D
                     continue;
                 }
                 SpriteBank bank; SpriteSheet? sheet = null; int stance;
-                // Enemies stand in their roster entry's default animation (+11); the party in animation 0 (the converter's opening; not yet traced).
-                if (slot < 3) { bank = BattleSprites.Party(disc, participant.Character.Id); stance = 0; }
+                // Enemies stand in their roster entry's default animation (+11); the party in animation 1 (801e67a4 -> 800ba984:
+                // stance and first animation 1).
+                if (slot < 3) { bank = BattleSprites.Party(disc, participant.Character.Id); stance = 1; }
                 else { (bank, var enemySheet) = roster.Drawing(participant.EnemyType); sheet = enemySheet; stance = roster.Entries[participant.EnemyType].DefaultAnimation; }
                 _drawings[slot] = (bank, bank.SheetPictures ? sheet : null, new SortedSet<int> { stance });
                 // The party member's attack bundle (the alternate set +4c): its frames join the drawing from AlternateFrames.
