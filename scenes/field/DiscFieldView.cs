@@ -65,7 +65,7 @@ public partial class DiscFieldView : Node3D
             Host = new XenoFieldHost(Field, world, State)
             {
                 Sound = sound, Drawings = new FieldSpriteDrawings(archive, Vram, assets), Vram = Vram, SceneData = data, SceneTextures = textures, FieldFile = number => disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
-                Entrances = FieldSceneSource.Entrances(archive.Script), Walkmesh = new FieldWalkmesh(archive.Walkmesh), DialogueBlock = archive.Dialogue, TriggerBlock = archive.Triggers, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
+                Entrances = FieldSceneSource.Entrances(archive.Script), Walkmesh = new FieldWalkmesh(archive.Walkmesh), DialogueBlock = archive.Dialogue, TriggerBlock = archive.Triggers, ArchiveField = FieldId, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
             State.RandomEncounters = FieldEncounters.ForSection(archive.Encounters);
             ScreenPicture = XenoScreenPicture.ForDisc(Field, Host, Vram);

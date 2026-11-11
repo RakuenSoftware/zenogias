@@ -285,7 +285,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         Control.Running = 0;                                                         // 800adbdc = 0 (80079514)
         var entry = Field.BattleEntry; entry.Selected = entry.Encounter;
-        if (!Field.BattleHandoff.Request(new BattleHandoff(CurrentField, formation, true, null, entry.Selected)))
+        if (!Field.BattleHandoff.Request(new BattleHandoff(ArchiveField, formation, true, null, entry.Selected)))
             throw new InvalidOperationException($"Field {CurrentField} encounter formation {formation} while another battle is pending.");
     }
     /// <summary>fe b8: 800b2355 / 800b2356 in the field's battle entry registers (the byte as a mode).</summary>
@@ -318,9 +318,13 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void RequestBattle(int formation, FieldBattleReturn? destination)
     {
         var entry = Field.BattleEntry; entry.Selected = entry.Scripted;
-        var handoff = new BattleHandoff(CurrentField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected);
+        var handoff = new BattleHandoff(ArchiveField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected);
         if (!Field.BattleHandoff.Request(handoff)) throw new InvalidOperationException($"Field {CurrentField} requested battle {formation} while another is pending.");
     }
+    /// <summary>The field whose archive is loaded: its encounter block is the formation buffer 800658dc (copied at field
+    /// load, 80071060), which every battle request of this field reads, also after fe 84 has set 8004f34c to the field
+    /// the battle returns to.</summary>
+    public int ArchiveField { get; init; }
     /// <summary>8004f34c: the field control word (the disc field view starts it at the loaded field).</summary>
     public int CurrentField => Control.Field;
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
