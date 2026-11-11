@@ -32,6 +32,9 @@ public sealed partial class XenoFieldHost
         controller.Initialize();   // 801e3534
         controller.Set8(0x34, 1);
         controller.Skeleton.Set8(0, 6, 1);   // 8009ec4c: the root's rotation order
+        // 800a1270..800a128c (fe 5c 2 after 801e742c): 800b220c[slot] = the new controller's motion scale +1c (s16 as a word),
+        // which the draw pass scales by the actor's +f4 every frame (SyncRig).
+        _rigScales[slot] = controller.MotionScale;
         _rigs[slot] = (actor, controller, Scene.Rigs[id]);
     }
 
@@ -43,6 +46,8 @@ public sealed partial class XenoFieldHost
         return offset switch { 0x128 => motion.X, 0x12c => motion.Y, 0x130 => motion.Z, < GearController.RecordSize - 3 => rig.Controller.S32(offset), _ => throw new InvalidOperationException($"Gear slot {slot}: controller word +0x{offset:x} is not modelled.") };
     }
     private readonly Dictionary<int, (int X, int Y, int Z)> _rootMotion = new();
+    /// <summary>800b220c: per mecha slot, the motion scale its Gear was set up with (fe 5c 2).</summary>
+    private readonly Dictionary<int, int> _rigScales = new();
     /// <summary>801e8030 (fe 5c 1): the slot's Gear is freed (its controller stops; the body stays until the next rig).</summary>
     public void RemoveRig(int slot) => _rigs.Remove(slot);
     /// <summary>fe 5c 0: the slot's controller byte +0x34 = 0.</summary>
@@ -100,8 +105,10 @@ public sealed partial class XenoFieldHost
     /// <summary>80076300..80076414, the draw pass for an actor whose script entity +4 has bit 2000h (a rig): +4a bit 0 set
     /// when the entity is stopped (+0 bit 10000h), its material +14 has 200002h or +4 has 800h, else clear; +34 = 0 when
     /// the field entity's +58 has bit 20h, else 1; unless +4 has 20000h the root's heading +56 = the entity's +108 + c00h,
-    /// otherwise the entity's +108 and +106 = the root's heading - c00h (the Gear turns its actor); 80076458: +4 bit 200h
-    /// clears. (+1c = entity +f4 * [800b220c + rig ordinal * 4] >> 12 is not modelled: the table's writer is not traced.)</summary>
+    /// otherwise the entity's +108 and +106 = the root's heading - c00h (the Gear turns its actor); 800763f0..80076414: the
+    /// motion scale +1c = entity +f4 * [800b220c + n*4] >> 12, n the rig actor's ordinal, whose controller 801f8670[n] the
+    /// pass also uses (the slot here: rig actors pair with their slots), the table written by fe 5c 2 (800a1280..800a128c);
+    /// 80076458: +4 bit 200h clears.</summary>
     private void SyncRig(int actor, GearController controller)
     {
         if (Interpreter is not { } vm || (uint)actor >= (uint)vm.Entities.Length) return;
@@ -113,6 +120,7 @@ public sealed partial class XenoFieldHost
         controller.Set8(0x34, (entity.ObjectFlags & 0x20) != 0 ? 0 : 1);
         if ((entity.Flags4 & 0x20000) == 0) controller.Skeleton.Set16(0, GearSkeleton.Rotation + 2, state.Direction108 + 0xc00);
         else { ushort heading = (ushort)(controller.Skeleton.U16(0, GearSkeleton.Rotation + 2) - 0xc00); state.Direction108 = heading; state.Direction106 = heading; }
+        controller.MotionScale = (short)(state.ScaleX * _rigScales.GetValueOrDefault(controller.Slot) >> 12);
         entity.Flags4 &= ~0x200u;
     }
 
