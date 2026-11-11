@@ -26,6 +26,7 @@ public sealed partial class FieldInterpreter
         });
         Register(0x11a, static vm => vm.BindStagedMember());                                         // fe 1a, 8008b894
         Register(0x119, static vm => vm.LeaveParty());                                               // fe 19, 8008c334
+        Register(0x5c, static vm => vm.BindGearActor());                                             // 800a0228
     }
 
     /// <summary>The handler parks on its own instruction for the frame (pc back on it, 800b00c0 = 1).</summary>
@@ -263,5 +264,55 @@ public sealed partial class FieldInterpreter
             if (words.DrawnAsMember) throw Error($"8008bf38: actor {actor} shows its party member from the field bank (800b2268); redrawing it from VRAM slot {drawing.VramSlot} is not ported");
             Host.ActorSprite(actor, new FieldSpriteSetup(drawing.VramSlot, drawing.Scale & 0x7f, drawing.ClutBank, drawing.ClutX, drawing.Scale, drawing.Mode));
         }
+    }
+
+    /// <summary>8006f990 + 4*slot: the actor that shows each party slot's Gear in the field (5c writes it; 16 swaps the drawn
+    /// objects of a boarded member with it, 8008b978 re-creates it in a Gear field).</summary>
+    public readonly int[] GearActors = [0xff, 0xff, 0xff];
+
+    /// <summary>
+    /// 5c (800a0228): this actor shows party slot <c>operand</c>'s Gear (800acdec +1, 3 or more = slot 2; 8006f990 + 4*slot =
+    /// the actor). An empty slot or a member without a Gear (8001acf0 = 0xff) gets the default drawing (bc, 800a0d3c) and +4
+    /// 0x800. Otherwise the slot's Gear record (variables 0x2a + 6*slot: field | layer &lt;&lt; 14, x, z; 800a0158) places it:
+    /// in another field (8004f34c &amp; 0xfff) at (0, 0) on layer 0 and hidden; it is hidden too while the member sits in it
+    /// (+0x22b1 + slot) or the member is character 7. The object flags take 0x200 (0xf07f kept), it is drawn from the slot's
+    /// bank (80076ac0(actor, slot, [8005a414 + 4*slot], 1, 0, slot, 1)) and shown, stands at (x, z) (8009e574, 800a0c94),
+    /// +0 = (+0 | 0x400) &amp; ~0x301, hidden ones get object flag 0x20; a layer past the walkmesh's becomes 0; +0 |= 0x20000,
+    /// +4 |= 0xc00.
+    /// </summary>
+    private void BindGearActor()
+    {
+        int slot = ImmediateOrVariable(1);
+        if (slot >= 3) slot = 2;
+        if (slot < 0) throw Error($"5c names party slot {slot}: retail writes 8006f990 + 4*{slot}");
+        GearActors[slot] = Actor;
+        int character = Host.PartyCharacter(slot);
+        if (character == 0xff || Host.CharacterGear(character) == 0xff)
+        {
+            DefaultDrawing();                                                                        // 800a0d3c (bc)
+            Entity.Flags4 |= 0x800;
+            Advance(3);
+            return;
+        }
+        int record = Get(0x2a + slot * 6); int x = Get(0x2c + slot * 6), z = Get(0x2e + slot * 6);
+        bool here = (record & 0x3fff) == (Host.CurrentField & 0xfff);
+        bool shown = here;
+        int layer = here ? (record >> 14) & 3 : 0;
+        if (!here) { x = 0; z = 0; }
+        if (Host.PartySlotInGear(slot) || character == 7) shown = false;
+        var entity = Entity;
+        entity.ObjectFlags = (ushort)((entity.ObjectFlags & 0xf07f) | 0x200);
+        Host.PartyMemberSprite(Actor, character, slot);
+        var words = Host.Actor(Actor); words.Drawing = new FieldSpriteSetup(slot, slot, 1, 0, slot, 1); words.DrawnAsMember = false;
+        entity.ObjectFlags &= 0xffdf;
+        Host.SetActorLayer(Actor, layer);
+        Place(x, z);                                                                                 // 8009e574, 800a0c94
+        entity.Flags0 = (entity.Flags0 | 0x400) & ~0x301u;
+        if (!shown) entity.ObjectFlags |= 0x20;
+        Host.ActorVisible(Actor, shown);
+        if (layer > Host.WalkLayers - 1) Host.SetActorLayer(Actor, 0);
+        entity.Flags0 |= 0x20000;
+        entity.Flags4 |= 0xc00;
+        Advance(3);
     }
 }

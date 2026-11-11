@@ -20,7 +20,7 @@ internal static class ActorCases
     // 80076ac0's callers in 16: 800a09fc / 800a0afc draw a present member, 800a0bb8 an absent one.
     private const long PresentA = 0x800a0a04, PresentB = 0x800a0b04, Absent = 0x800a0bc0;
     // 0b (800a16a0) and fe 15 (800a1588) draw a bank member; the member index is the VRAM slot argument (a1).
-    private const long BankA = 0x800a16a8, BankB = 0x800a1590;
+    private const long BankA = 0x800a16a8, BankB = 0x800a1590, DefaultDrawing = 0x800a0d7c, GearActor = 0x800a0390;
     // fe 21 (800a06e8): a present member drawn with CLUT bank 2 (800a0780), an absent one (800a084c).
     private const long DrawnMember = 0x800a0780, DrawnAbsent = 0x800a084c;
 
@@ -86,6 +86,7 @@ internal static class ActorCases
         if (item.TryGetProperty("layers", out var layerCount)) host.WalkLayers = layerCount.GetInt32();
         if (item.TryGetProperty("surfaces", out var surfaces)) { int index = 0; foreach (var surface in surfaces.EnumerateArray()) { if (surface.ValueKind != JsonValueKind.Null) host.Surfaces[index] = (surface[0].GetInt32(), surface[1].GetInt32()); index++; } }
         if (item.TryGetProperty("seed", out var seed)) host.Random = new(seed.GetUInt32());
+        if (item.TryGetProperty("gear_bytes", out var gearBytes)) for (int character = 0; character < gearBytes.GetArrayLength(); character++) host.Gears[character] = (sbyte)gearBytes[character].GetInt32();
         if (item.TryGetProperty("material_table", out var table)) for (int index = 0; index < table.GetArrayLength(); index++) host.MaterialTable[index] = table[index].GetUInt32();
         prepare?.Invoke(item, host);
         var vm = new FieldInterpreter(new FieldScript(file), bank, host) { Started = item.GetProperty("change").GetInt32() != 0 };   // 800adb1c
@@ -237,7 +238,8 @@ internal static class ActorCases
                 case "recreate": retailCalls.Add($"recreate({a[0]})"); break;
                 case "placeat": retailCalls.Add($"place-at({a[0]},{a[1]})"); break;
                 case "surface" when ra == 0x80080d80: break;   // 80080a74's per-layer triangles: the host's RecreateActor
-                case "sprite" when ra is BankA or BankB:
+                case "sprite" when ra == GearActor: retailCalls.Add($"member({a[0]},{charactersAfter[a[1]]},{a[1]})"); break;   // 5c
+                case "sprite" when ra is BankA or BankB or DefaultDrawing:
                     if (host.Sprites.Count != 1) return $"{host.Sprites.Count} runtime sprite setups";
                     var setup = host.Sprites[0].Setup;
                     if (host.Sprites[0].Actor != a[0] || setup.VramSlot != a[1] || setup.BankMember != a[1] || setup.ClutBank != a[3] || setup.ClutX != a[4] || setup.Scale != a[5] || setup.Mode != a[6])

@@ -384,7 +384,8 @@ public class UnboundFieldHost : IFieldHost
     public virtual void PlaceActor(int actor, int x, int z)
     {
         Calls.Add($"place({actor},{x},{z})");
-        if (Surfaces.TryGetValue(ActorLayer(actor), out var surface)) Positions[actor] = new(x << 16, surface.Height << 16, z << 16);
+        // 8009e574 looks up layers 0..count-2 (800afb54 - 1); an actor on a later layer stands at height 0.
+        Positions[actor] = ActorLayer(actor) < WalkLayers - 1 && Surfaces.TryGetValue(ActorLayer(actor), out var surface) ? new(x << 16, surface.Height << 16, z << 16) : new(x << 16, 0, z << 16);
     }
     public virtual void SetActorHeight(int actor, int y)
     {
