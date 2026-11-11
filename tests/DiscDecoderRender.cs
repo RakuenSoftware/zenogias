@@ -31,12 +31,14 @@ public partial class DiscDecoderRender : Node
             var installedImages = new GDictionary();
             foreach (var key in installedDefinition["frames"].AsGodotDictionary().Keys)
             {
-                using var image = Image.LoadFromFile($"{reference}/fei-frame-{int.Parse(key.AsString()):D3}.png"); installedImages[key] = ImageTexture.CreateFromImage(image);
+                // The same enlargement the installed path applies (XenogearsAssets.CharacterContent -> ScaledTexture).
+                using var image = Image.LoadFromFile($"{reference}/fei-frame-{int.Parse(key.AsString()):D3}.png");
+                var scaling = assets.SpriteScaling; using var scaled = scaling.Enlarges ? scaling.Apply(image) : (Image)image.Duplicate(); installedImages[key] = ImageTexture.CreateFromImage(scaled);
             }
             var font = assets.FontAsset(XenoFont.Load(disc));
             Font installedFont;
             using (var fontDocument = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(reference + "/dialogue-font.json")))
-            using (var fontImage = Image.LoadFromFile(reference + "/dialogue-font.png")) installedFont = Wol.Engine.Ui.BitmapFontAsset.Load(fontDocument.RootElement, fontImage, 1);
+            using (var fontImage = Image.LoadFromFile(reference + "/dialogue-font.png")) installedFont = Wol.Engine.Ui.BitmapFontAsset.Load(fontDocument.RootElement, fontImage, assets.TextScaling.Factor);
             var names = XenoNames.Load(disc);
             var message = XenoText.Messages(new FieldArchive(disc.Field(2)).Dialogue, slot => slot < names.Length ? names[slot] : null)[1];
             var dialogue = XenogearsAssets.Dialogue(message);
