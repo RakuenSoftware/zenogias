@@ -55,3 +55,4 @@ build/
 /bin/
 /obj/
 /tests/domain/obj/
+/tests/media/obj/
