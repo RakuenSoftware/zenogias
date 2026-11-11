@@ -161,6 +161,20 @@ public sealed class XenoVramPictures
     public ushort Word(int x, int y) => _words[y * Width + x];
     /// <summary>The RGBA8 pixels of a composed picture as last flushed, or null.</summary>
     public byte[]? Pixels(string texture) { foreach (var picture in _pictures) if (picture.Name == texture) return picture.Pixels; return null; }
+    /// <summary>Names of the live pictures that sample a word of <paramref name="area"/> (diagnostics).</summary>
+    public List<string> PicturesReading(Rect2I area)
+    {
+        var names = new List<string>();
+        foreach (var picture in _pictures)
+        {
+            bool reads = picture.Words.Intersects(area) || picture.Colours.Size.X > 0 && picture.Colours.Intersects(area);
+            foreach (var read in picture.Reads) reads |= read.Intersects(area);
+            if (reads) names.Add(picture.Name);
+        }
+        return names;
+    }
+    /// <summary>The texture a live picture updates.</summary>
+    public ImageTexture? Texture(string name) { foreach (var picture in _pictures) if (picture.Name == name) return picture.Texture; return null; }
     public IEnumerable<string> PictureNames { get { foreach (var picture in _pictures) yield return picture.Name; } }
 
     private void Decode(Picture picture)

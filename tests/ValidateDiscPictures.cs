@@ -82,6 +82,11 @@ public partial class ValidateDiscPictures : Node
                         var picture = words.DecodeDirect(r.Position.X, r.Position.Y, r.Size.X, r.Size.Y);
                         using var vramImage = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels); vramImage.SavePng(name + "-vram.png");
                         ulong hash = 1469598103934665603; for (int y = r.Position.Y; y < r.End.Y; y++) for (int x = r.Position.X; x < r.End.X; x++) hash = (hash ^ words[x, y]) * 1099511628211;
+                        var readers = view.Vram.PicturesReading(r);
+                        // the largest picture that samples the rectangle, as the material shows it
+                        string? shown = readers.OrderByDescending(n => view.Vram.Texture(n)!.GetWidth() * view.Vram.Texture(n)!.GetHeight()).FirstOrDefault(n => !n.StartsWith("screen-picture", StringComparison.Ordinal)) ?? readers.FirstOrDefault();
+                        if (shown != null) { using var live = view.Vram.Texture(shown)!.GetImage(); live.SavePng(name + "-texture.png"); }
+                        GD.Print($"DISC_PICTURES picture {next} readers={readers.Count} saved={shown ?? "none"}");
                         GD.Print($"DISC_PICTURES capture {next} t={t:0.0} vram_hash={hash:x16} redecoded={view.Vram.Redecoded - redecodedAtStart} movie_frame={movie.Frame}");
                     }
                     else GD.Print($"DISC_PICTURES capture {next} t={t:0.0} redecoded={view.Vram.Redecoded - redecodedAtStart}");
