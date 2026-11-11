@@ -145,6 +145,7 @@ public sealed partial class XenoScreenPicture : Control
     /// <summary>Step the picture once a tick's scripts have run, or for a frame in which retail runs none.</summary>
     public void EndTick()
     {
+        StepWide();
         switch (_stage)
         {
             case Stage.Idle:

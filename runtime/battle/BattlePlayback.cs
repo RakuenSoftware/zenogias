@@ -31,11 +31,16 @@ public sealed class BattlePlayback : IBattleEffectHost
     /// <summary>The presentation (renderer) the drawings report to; null when headless.</summary>
     public Action<BattleEffectTask>? Presentation;
 
+    /// <summary>The mounted combatants' Gear controllers, run by the Gear action interpreter; null when no one is mounted.</summary>
+    public BattleGears? Gears { get; }
+
     public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, byte[] arenaConfiguration, Func<int> random)
     {
         _encounter = encounter; _random = random;
         Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
         var state = encounter.State;
+        for (int slot = 0; slot < BattleState.SlotCount; slot++)
+            if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, Vm.Terrain!, Vm.Arctangent!, random); break; }
         EnemySpriteRoster? roster = null;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
@@ -187,17 +192,18 @@ public sealed class BattlePlayback : IBattleEffectHost
         Frames++;
         if (playback.AwaitingPlayback && playback.Requested != _receipt)
         {
-            _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null;
+            _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null; _gearAction = false;
             Begin(state, playback.Current);
         }
         Vm.Frame();
+        Gears?.Frame();
         AdvanceTravel();
         if (Trace && _travel is { } traced && !traced.Arrived) Console.WriteLine($"TRACE frame {Frames} pos ({traced.Task.S32(0) >> 16},{traced.Task.S32(4) >> 16},{traced.Task.S32(8) >> 16}) v ({traced.Task.S32(0xc)},{traced.Task.S32(0x10)},{traced.Task.S32(0x14)}) g {traced.Task.S32(0x1c)} speed {traced.Task.S32(0x18)} anim {traced.Task.Animation} cursor 0x{traced.Task.Cursor:x} wait {traced.Task.Wait} ground {traced.Task.S16(0x84)}");
         Publish();
         _eventDrawings.RemoveWhere(task => task.Released || task.Cursor < 0);
         if (!playback.AwaitingPlayback && _bundle) { AttackBundleRelease?.Invoke(); _bundle = false; }
         if (!playback.AwaitingPlayback || _receipt != playback.Requested) return;
-        bool finished = _travel != null ? _travel.Arrived : _drawing == null ? _delay <= 0 : _cycled || _drawing.Cursor < 0;
+        bool finished = _gearAction ? Gears!.ActionEnded : _travel != null ? _travel.Arrived : _drawing == null ? _delay <= 0 : _cycled || _drawing.Cursor < 0;
         if (_drawing == null && _delay > 0) _delay--;
         if (!finished) return;
         if (_drawing != null) _drawing.Cycle = null;
@@ -320,9 +326,26 @@ public sealed class BattlePlayback : IBattleEffectHost
         }
     }
 
+    /// <summary>The current action is a Gear program (it ends when the program's 02/03 end the action, 800b9258).</summary>
+    private bool _gearAction;
+
     private void Begin(BattleState state, in BattleAction action)
     {
         var actor = state.Queue.Actor ?? throw new InvalidOperationException("A playback action has no acting combatant.");
+        if (actor.Mounted && Gears != null && action.Kind is BattleActionKind.Attack or BattleActionKind.Animation or BattleActionKind.Approach or BattleActionKind.Return)
+        {
+            // The Gear action player 800b9c84: an action record's kind byte below f3h is the Gear animation it plays
+            // (800b9f04: 800bee2c(slot, target +14e, kind)); fe returns (800b9d8c: 800bee2c(slot, target, 4)).
+            int animation = action.Kind switch
+            {
+                BattleActionKind.Attack or BattleActionKind.Animation => action.Animation,
+                BattleActionKind.Return => 4,
+                _ => throw new BattleEffectException($"Battle playback {action.Kind} of mounted slot {actor.Slot}: the Gear action player's record kind for it is not traced."),
+            };
+            Gears.StartAction(actor.Slot, animation, action.Target);
+            _gearAction = true; Drawings++;
+            return;
+        }
         switch (action.Kind)
         {
             case BattleActionKind.Attack:

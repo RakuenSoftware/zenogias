@@ -148,8 +148,23 @@ public interface IFieldHost
     /// <summary>80080968: the material word of the actor's triangle on its layer (0 when +4 marks the layer free).</summary>
     int SurfaceMaterial(int actor);
     /// <summary>8007b814 / 8007bac0: the actor walks one frame by <paramref name="step"/> (16.16, y down) on its walk layer
-    /// through the one mover; false when it cannot (no triangle under it, or the walk is blocked).</summary>
-    bool WalkActor(int actor, Fixed3 step);
+    /// through the one mover; false when it cannot (no triangle under it, or the walk is blocked). With an
+    /// <paramref name="elevation"/> (+0 bit 0x40000, 8007b9f4) the actor ends at that height instead of the surface's.</summary>
+    bool WalkActor(int actor, Fixed3 step, int? elevation = null);
+    /// <summary>Script entity +0x50..+0x58: the plane normal (8007b07c) of the triangle under the actor on its walk layer, as
+    /// the frame's commit (800815f0) left it.</summary>
+    (int X, int Y, int Z) SurfaceNormal(int actor);
+    /// <summary>Model (field entity +4) +0x84: the walk surface's height under the actor (y down, whole units) as the frame's
+    /// commit (80081bc4) and the placement (8009e71c) keep it.</summary>
+    int ActorGround(int actor);
+    /// <summary>800b2344 (fe ae; 0 on field entry): nonzero replaces the jump with the launch.</summary>
+    int LaunchEnabled { get; }
+    /// <summary>800b2346 (fe ae; 3 on field entry): the animation a jumping actor (+0 bit 0x800) plays.</summary>
+    int LaunchAnimation { get; }
+    /// <summary>800b218c (fe 39; 0x1000 on field entry): the surface push's speed scale (4096 = 1).</summary>
+    int SurfacePushScale { get; set; }
+    /// <summary>800b2178 (7f; 0 on field entry): the angle added to every pushing material's heading.</summary>
+    int SurfacePushHeading { get; set; }
     /// <summary>Script entity +0x10: the actor's walk layer.</summary>
     int ActorLayer(int actor);
     /// <summary>800adb68: the controlled actor had its control step this frame (a7).</summary>
@@ -159,6 +174,11 @@ public interface IFieldHost
     /// <summary>e8/e9: the drawn position (field entity +0x20/+0x24/+0x28, whole units) of the axes given; the script
     /// position (entity +0x20..) is left as it is.</summary>
     void SetDrawnPosition(int actor, int? x, int? y, int? z);
+    /// <summary>93 (80076ac0 / 800a0c94 with the field's model data): the actor is drawn as rig <paramref name="resource"/>
+    /// (directory 4 files 0x6ba+2r / 0x6bb+2r) in mecha slot <paramref name="slot"/>.</summary>
+    void ActorRig(int actor, int slot, int resource);
+    /// <summary>801e8330(slot, 0, animation): the slot's Gear controller starts the program (the one Gear interpreter).</summary>
+    void StartRigAnimation(int slot, int animation);
     /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
     void BoardGear(int slot);
     /// <summary>fe 42: the slot's member leaves its Gear (campaign +0x22b1 + slot = 0).</summary>
@@ -254,7 +274,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual bool ScriptsSuspended => false;
     public FieldMovie Movie { get; } = new();
     public virtual bool FirstActorOnly => Movie.State == 1;
-    public virtual bool PartyActorsSuspended => false;
+    public virtual bool PartyActorsSuspended { get; set; }
     public virtual int PartyActor(int slot) => _party[slot];
     public int Buttons { get; set; }
     public int AccumulatedButtons { get; set; }
@@ -285,8 +305,17 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.Dictionary<int, FieldActor> Actors = new();
     public virtual FieldActor Actor(int actor) => Actors.TryGetValue(actor, out var found) ? found : Actors[actor] = new FieldActor();
     public virtual void ActorChanged(int actor, ActorChange change) { }
-    public virtual void PlaceActor(int actor, int x, int z) => Calls.Add($"place({actor},{x},{z})");
-    public virtual void SetActorHeight(int actor, int y) => Calls.Add($"height({actor},{y})");
+    /// <summary>8009e574's placement: recorded, and the position becomes (x, the height of the actor's layer, z) from <see cref="Surfaces"/>.</summary>
+    public virtual void PlaceActor(int actor, int x, int z)
+    {
+        Calls.Add($"place({actor},{x},{z})");
+        if (Surfaces.TryGetValue(ActorLayer(actor), out var surface)) Positions[actor] = new(x << 16, surface.Height << 16, z << 16);
+    }
+    public virtual void SetActorHeight(int actor, int y)
+    {
+        Calls.Add($"height({actor},{y})");
+        if (Positions.TryGetValue(actor, out var at)) Positions[actor] = at with { Y = y << 16 };   // 8009e810: +0x24 = y << 16
+    }
     public System.Func<int, int> Overlay = static _ => throw new System.InvalidOperationException("The test host has no field overlay.");
     public virtual int OverlayHalf(int address) => Overlay(address);
     public bool FieldChangePending { get; set; }
@@ -331,11 +360,21 @@ public class UnboundFieldHost : IFieldHost
     public virtual int SurfaceMaterial(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Materials, actor);
     /// <summary>Walks recorded as "walk(actor,x,y,z)"; <see cref="Blocked"/> actors cannot move.</summary>
     public readonly System.Collections.Generic.HashSet<int> Blocked = new();
-    public virtual bool WalkActor(int actor, Fixed3 step) { Calls.Add($"walk({actor},{step.X},{step.Y},{step.Z})"); return !Blocked.Contains(actor); }
+    public readonly System.Collections.Generic.Dictionary<int, (int X, int Y, int Z)> Normals = new();
+    public virtual (int X, int Y, int Z) SurfaceNormal(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Normals, actor);
+    public readonly System.Collections.Generic.Dictionary<int, int> Grounds = new();
+    public virtual int ActorGround(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Grounds, actor);
+    public int LaunchEnabled { get; set; }
+    public int LaunchAnimation { get; set; } = 3;
+    public int SurfacePushScale { get; set; } = 0x1000;
+    public int SurfacePushHeading { get; set; }
+    public virtual bool WalkActor(int actor, Fixed3 step, int? elevation = null) { Calls.Add($"walk({actor},{step.X},{step.Y},{step.Z})"); return !Blocked.Contains(actor); }
     public virtual int ActorLayer(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Layers, actor);
     public bool PlayerControlTicked { get; set; }
     public virtual void ActorVisible(int actor, bool visible) => Visible[actor] = visible;
     public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
+    public virtual void ActorRig(int actor, int slot, int resource) => Calls.Add($"rig({actor},{slot},{resource})");
+    public virtual void StartRigAnimation(int slot, int animation) => Calls.Add($"rig_animation({slot},{animation})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     public virtual void LeaveGear(int slot) { InGear[slot] = false; Calls.Add($"leave({slot})"); }
     /// <summary>8004f34c in <see cref="Control"/>.</summary>

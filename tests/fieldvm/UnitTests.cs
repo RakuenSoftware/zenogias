@@ -56,6 +56,7 @@ internal static class UnitTests
         VariablesRouteToTheirOwners();
         SuspendedHostStopsTheFrame();
         MovieLoopPlaysTheRequest();
+        MenuRerunSetsTheRerunWord();
         Console.WriteLine($"unit tests: {_passes} passed, {_failures} failed");
         return _failures == 0 ? 0 : 1;
     }
@@ -71,6 +72,23 @@ internal static class UnitTests
         vm.Start();
         Check(field.Read(0x400, false) == 21, "startup runs entry 0 to its end (21 increments across a yield)");
         Check(vm.Entities[0].Slots[0].IsFree, "startup leaves the slots free");
+    }
+
+    // 800a2488: actor 0's entry 3 runs again with 800adb8c set (da sets up no strips), then its record is put back.
+    private static void MenuRerunSetsTheRerunWord()
+    {
+        var code = new List<byte>(Code(0x00));                                                    // entry 0: STOP
+        int rerun = code.Count;
+        code.AddRange(Code(0xda, W(576), W(128), W(32), W(64), W(4), W(576), W(0), W(0x0101)));   // da: a strip animation
+        code.AddRange(Code(0x3c, W(0x400), 0x00));                                                // var 0x400 += 1, STOP
+        var host = new UnboundFieldHost();
+        var (vm, _, field) = Build(1, new() { [(0, 0)] = 0, [(0, 1)] = 0, [(0, 3)] = rerun }, code.ToArray(), host);
+        vm.Start();
+        vm.Entities[0].Slots[2].Priority = 3; vm.Entities[0].Pc = 0x1234;
+        vm.Rerun();
+        Check(field.Read(0x400, false) == 1, "the rerun runs actor 0's entry 3 to its end");
+        Check(host.Pictures.Strips.Count == 0 && !host.Pictures.ScriptRerun, "da sets nothing up while 800adb8c is set, and the word is clear afterwards");
+        Check(vm.Entities[0].Slots[2].Priority == 3 && vm.Entities[0].Pc == 0x1234, "actor 0's script record is put back (800a242c)");
     }
 
     // 800a2250: 800a1ec8(8) per actor per frame; entry 1 starts in slot 0 at priority 7.

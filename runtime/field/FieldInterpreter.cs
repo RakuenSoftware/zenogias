@@ -36,8 +36,10 @@ public sealed partial class FieldInterpreter
         RegisterEncounters();
         RegisterJump();
         RegisterWalkTo();
+        RegisterWalkTo3D();
         RegisterBattle();
         RegisterMovies();
+        RegisterRigs();
         RegisterPictures();
         RegisterExits();
     }
@@ -47,7 +49,19 @@ public sealed partial class FieldInterpreter
     {
         var flags = new ushort[archive.ObjectsCount];
         for (int index = 0; index < flags.Length; index++) flags[index] = archive.Object(index).Flags;
-        return new FieldInterpreter(new FieldScript(archive.Script), variables, host, flags);
+        var interpreter = new FieldInterpreter(new FieldScript(archive.Script), variables, host, flags);
+        interpreter.CreateEntities(flags.Length);
+        return interpreter;
+    }
+
+    /// <summary>
+    /// The field load's object loop (8007138c..80071598) hands every object to 80080f44, which creates the script entity of
+    /// each one below the script's actor count (800afbfc); its initialiser 80080a74 draws the kernel random (8003fa38 at
+    /// 80080cb8) once into +0x102. The draws come in object order, before the startup scripts, and advance the one seed.
+    /// </summary>
+    public void CreateEntities(int objects)
+    {
+        for (int actor = 0; actor < Math.Min(objects, Entities.Length); actor++) Host.Actor(actor).Frames = (short)Host.KernelRandom();
     }
 
     public FieldScript Script { get; }
@@ -170,7 +184,14 @@ public sealed partial class FieldInterpreter
                 Entity.Flags4 |= 0x800;
             }
         }
+        Started = true;
+        // 800a24c4: with the rigs loaded, each slot starts its animation 800b21e4[slot] (801e8330(slot, 0, animation)).
+        for (int slot = 0; slot < Rigs.Count; slot++) Host.StartRigAnimation(slot, Rigs.Animation[slot]);
     }
+
+    /// <summary>800adb1c: 0 while the startup scripts run (800a23e4 .. 800a2424), 1 after (fe 3c starts rig programs only
+    /// then).</summary>
+    public bool Started { get; private set; }
 
     /// <summary>
     /// One frame of scripts (800a2030): each scheduled actor runs its slot with the lowest priority value (ties go to

@@ -20,7 +20,8 @@ internal static class DryRun
         for (int slot = 0; slot < 3; slot++) host.Characters[slot] = state[0x1d34 + slot];
         host.Encounters = FieldEncounters.ForSection(archive.Encounters); host.Buttons = pad;
         for (int actor = 0; actor < script.ActorCount; actor++) host.Positions[actor] = default;
-        var vm = new FieldInterpreter(script, new FieldVariableBank(new ScriptVariables(0, 0x400), new ScriptVariables(0x400, 0x400)), host);
+        // The field load's interpreter: object flags from the archive and the entity-creation draws (ForArchive).
+        var vm = FieldInterpreter.ForArchive(archive, new FieldVariableBank(new ScriptVariables(0, 0x400), new ScriptVariables(0x400, 0x400)), host);
         var missing = new System.Collections.Generic.SortedDictionary<string, int>();
         if (Environment.GetEnvironmentVariable("FIELDVM_SKIP") == "1")
             foreach (var info in FieldOpcodes.All)
@@ -44,6 +45,7 @@ internal static class DryRun
                     continue;
                 }
                 vm.Host.Camera.Frame(vm.Host); vm.Frame();   // 80073230 then 800a2030, as the field loop
+                vm.ActorFrame();                             // 8008110c: walks recorded as host calls (no surface: the step only)
                 host.Pictures.Frame(host);                   // 800757f0 / 800757f8
                 if (host.Calls.Find(call => call.StartsWith("encounter(", StringComparison.Ordinal)) is { } started)
                 {
@@ -54,8 +56,13 @@ internal static class DryRun
                 if (movies.Begin(1)) { screen.Shown = -1; Console.WriteLine($"field {field}: frame {frame}: movie file {screen.File} sector {screen.Sector} frames {host.Movie.FirstFrame}..{host.Movie.LastFrame} state {host.Movie.State} xa channel {screen.Audio} cues {host.Movie.CueList}"); }
             }
             Console.WriteLine($"field {field}: {frames} frames, {vm.Executed} instructions; encounters period {host.Encounters.Period} count {host.Encounters.Count} countdown {host.Encounters.Countdown}, controlled {host.ControlledActor}");
+            foreach (string call in host.Calls) if (call.StartsWith("rig", StringComparison.Ordinal)) Console.WriteLine($"  {call}");
             var pictures = host.Pictures;
             Console.WriteLine($"  pictures: vram calls {host.VramCalls.Count} [{string.Join(" ", System.Linq.Enumerable.Take(host.VramCalls, 6))}] strips {pictures.Strips.Count} palette rows {(pictures.Capture?.Length ?? 0) / 256} screen mode {pictures.ScreenMode}");
+            var walks = new SortedDictionary<int, int>();
+            foreach (var call in host.Calls)
+                if (call.StartsWith("walk(", StringComparison.Ordinal) && !call.EndsWith(",0,0,0)", StringComparison.Ordinal)) { int actor = int.Parse(call[5..call.IndexOf(',')]); walks[actor] = walks.GetValueOrDefault(actor) + 1; }
+            Console.WriteLine($"  walking frames per actor: {string.Join(" ", System.Linq.Enumerable.Select(walks, kv => $"{kv.Key}:{kv.Value}"))}");
             for (int actor = 0; actor < vm.Entities.Length; actor++)
             {
                 var entity = vm.Entities[actor];
@@ -67,6 +74,7 @@ internal static class DryRun
         catch (FieldScriptException error)
         {
             Console.WriteLine($"field {field}: stopped after {vm.Executed} instructions: {error.Message}");
+            foreach (string call in host.Calls) if (call.StartsWith("rig", StringComparison.Ordinal)) Console.WriteLine($"  {call}");
             if (missing.Count > 0) Console.WriteLine("skipped (analysis only): " + string.Join(" ", System.Linq.Enumerable.Select(missing, kv => $"{kv.Key}x{kv.Value}")));
             return 1;
         }
