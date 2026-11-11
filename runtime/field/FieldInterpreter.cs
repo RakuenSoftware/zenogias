@@ -152,7 +152,7 @@ public sealed partial class FieldInterpreter
             Run(Unlimited);
             if (!ActorInitialized)
             {
-                Host.DefaultActorGraphics(actor);
+                Host.ActorSprite(actor, new FieldSpriteSetup(0, 0, 0, 0, 0x80, 0)); // 800a2f68
                 Entity.Flags4 |= 0x800;
             }
         }

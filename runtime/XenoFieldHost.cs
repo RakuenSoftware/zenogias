@@ -27,8 +27,11 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>800b21cc; no script sets it yet on the disc path.</summary>
     public bool PartyActorsSuspended => false;
     public int PartyActor(int slot) => Field.PartyActors[slot];
-    /// <summary>Actors that asked for 80076ac0's default graphics (sprite bank 0 model 0). The sprite lane draws them; until
-    /// its bank decoder is merged they are listed here and have no picture.</summary>
-    public readonly System.Collections.Generic.List<int> DefaultGraphics = new();
-    public void DefaultActorGraphics(int actor) => DefaultGraphics.Add(actor);
+    /// <summary>The field's input owner: held (masked by d5's enable mask) and accumulated words.</summary>
+    public int Buttons => Field.Input.Buttons;
+    public int AccumulatedButtons { get => Field.Input.Accumulated; set => Field.Input.Accumulated = value; }
+    /// <summary>Sprite setups requested by scripts (80076ac0). Drawing them is the sprite lane's (its bank decoder feeds
+    /// FieldScene's character binding); until it is merged they are kept here and the actor has no picture.</summary>
+    public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
+    public void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
 }

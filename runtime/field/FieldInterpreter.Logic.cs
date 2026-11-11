@@ -44,7 +44,18 @@ public sealed partial class FieldInterpreter
         Register(0xcd, static vm => vm.Flag0(0x800000, true, 1));                 // 8009da70
         Register(0xce, static vm => vm.Flag0(0x800000, false, 1));                // 8009da98
         Register(0xc6, static vm => { vm.Budget += 0x20; vm.Advance(1); });        // 800a1e9c: 0x20 more instructions this run
+        Register(0x31, static vm => vm.Branch((vm.U16(1) & vm.Host.Buttons & 0xffff) != 0, 5, 3));            // 800961a0 -> 80096078
+        Register(0x32, static vm => vm.Branch((vm.U16(1) & vm.Host.AccumulatedButtons & 0xffff) != 0, 5, 3)); // 800961c8
+        Register(0x33, static vm => { vm.Host.AccumulatedButtons = 0; vm.Advance(1); });                       // 800961f0
+        Register(0xe2, static vm => vm.Branch(vm.U16(1) == (vm.Host.Buttons & 0xffff), 5, 3));                // 80096150 -> 800960e4
+        Register(0xe3, static vm => vm.Branch(vm.U16(1) == (vm.Host.AccumulatedButtons & 0xffff), 5, 3));     // 80096178
         Register(0x107, static vm => vm.Flag4Switch(0x400));                       // 8008d604
+        Register(0xbc, static vm =>                                                 // 800a0d3c
+        {
+            vm.Host.ActorSprite(vm.Actor, new FieldSpriteSetup(0, 0, 0, 0, 0x80, 1));
+            vm.Entity.Flags0 |= 0x100; vm.Entity.Flags4 |= 0x800;
+            vm.Advance(1);
+        });
     }
 
     /// <summary>Sets or clears bits of entity +0 and advances.</summary>
