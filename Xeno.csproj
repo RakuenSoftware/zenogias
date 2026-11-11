@@ -8,7 +8,7 @@
     <AssemblyName>Xeno</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="tests/domain/**/*.cs;tests/fieldvm/**/*.cs;addons/wol_engine/scripts/**/*.cs;addons/wol_engine/tests/**/*.cs;addons/wol_engine/.godot/**/*.cs;addons/wol_engine/.dependencies/**/*.cs;addons/wol_engine/obj/**/*.cs;addons/wol_engine/bin/**/*.cs" />
+    <Compile Remove="tests/domain/**/*.cs;tests/fieldvm/**/*.cs;tests/decode3d/**/*.cs;addons/wol_engine/scripts/**/*.cs;addons/wol_engine/tests/**/*.cs;addons/wol_engine/.godot/**/*.cs;addons/wol_engine/.dependencies/**/*.cs;addons/wol_engine/obj/**/*.cs;addons/wol_engine/bin/**/*.cs" />
     <Using Include="System.Collections.Generic" />
   </ItemGroup>
   <Import Project="addons/wol_engine/GodotApi.props" />
