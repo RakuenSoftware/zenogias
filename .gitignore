@@ -55,3 +55,6 @@ build/
 /bin/
 /obj/
 /tests/domain/obj/
+/tests/*/obj/
+/tests/*/bin/
+/tests/domain/*/obj/
