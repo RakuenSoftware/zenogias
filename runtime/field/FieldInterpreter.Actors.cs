@@ -87,7 +87,7 @@ public sealed partial class FieldInterpreter
         Register(0xc1, static vm => vm.Rotate(2, 1));
         Register(0xc2, static vm => vm.Rotate(2, -1));
         Register(0x6a, static vm =>                                                          // 8009acb4 -> 8009ab08: against the camera
-            vm.Stand((vm.Host.OverlayHalf(WalkDirections + 2 * vm.ImmediateOrVariable(1)) - vm.Host.CameraViewHeading) & 0xfff, 3));
+            vm.Stand((vm.Host.OverlayHalf(WalkDirections + 2 * vm.ImmediateOrVariable(1)) - vm.Host.Camera.ViewHeading) & 0xfff, 3));
         Register(0x27, static vm => vm.StopActor());
         Register(0xc4, static vm => vm.Rise(false));                                       // 80093e30
         Register(0xc5, static vm => vm.Rise(true));                                        // 80093fc0
@@ -139,7 +139,7 @@ public sealed partial class FieldInterpreter
             actor.Step = new(unchecked((x << 16) - position.X) / actor.Frames, unchecked((y << 16) - position.Y) / actor.Frames, unchecked((z << 16) - position.Z) / actor.Frames);
             if ((short)x != (short)(position.X >> 16) || (short)z != (short)(position.Z >> 16))
             {
-                ushort direction = (ushort)-Host.Arctangent(actor.Step.Z >> 16, (short)(actor.Step.X >> 16));
+                ushort direction = (ushort)-Host.Ratan2(actor.Step.Z >> 16, (short)(actor.Step.X >> 16));
                 actor.Direction = direction; actor.Direction106 = direction;
             }
             Advance(9);
@@ -276,7 +276,7 @@ public sealed partial class FieldInterpreter
             ushort direction = (ushort)(other.Direction | 0x8000);
             other.Direction = direction; other.Direction106 = direction;
             Host.ActorChanged(target, ActorChange.Direction);
-            if (Host.DialogueWindowOpen(Actor)) Host.CloseDialogueWindow(Actor);
+            if (Host.DialogueWindows.Find(Actor) is int window and >= 0) CloseWindow(window);  // 8009cd18, window +0x0c = 0
         }
         Advance(2);
     }
@@ -404,7 +404,7 @@ public sealed partial class FieldInterpreter
             return;
         }
         var actor = Host.Actor(Actor);
-        if (Host.DialogueOpen || Host.PlayerControlHeld)
+        if (Host.DialogueWindows.AnyShown() || Host.PlayerControlHeld)
         {
             actor.Direction = 0x8000;
             Host.ActorChanged(Actor, ActorChange.Direction);
@@ -414,7 +414,7 @@ public sealed partial class FieldInterpreter
         if (pad >> 12 != 0) Host.EncounterStep();                           // 80079288
         Host.PlayerControlStep(Actor);                                       // 800adb68 = 1; 8009f6a8..8009f90c
         int direction = Host.OverlayHalf((Host.AlternatePadDirections ? AlternatePadDirections : PadDirections) + 2 * ((pad >> 12) ^ 0xf));
-        if ((direction & 0x8000) == 0) direction = (direction - Host.CameraViewHeading) & 0xfff; // 800af98c
+        if ((direction & 0x8000) == 0) direction = (direction - Host.Camera.ViewHeading) & 0xfff; // 800af98c
         actor.Direction = (ushort)direction;
         Host.ActorChanged(Actor, ActorChange.Direction);
     }

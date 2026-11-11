@@ -215,11 +215,11 @@ public sealed class WorldMapProgram
             };
         var waypoints = new (int X, int Z)[4];
         for (int index = 0; index < 4; index++) waypoints[index] = (Half(0x8009b1ac + index * 8), Half(0x8009b1b0 + index * 8));
-        // The kernel ratan2 octant that 800941c4 aims with.
-        var octant = KernelTables.Ratan2Octant(executable);
+        // The kernel ratan2 octant (8004b32c reads 80057030, 1025 halfwords) that 800941c4 aims with.
+        var arctangent = BattlingArctangent.FromExecutable(executable);
         return new()
         {
-            Speeds = speeds, Arrive = 5, Turn = 0x10, Arctangent = new BattlingArctangent(octant), Octant = octant,
+            Speeds = speeds, Arrive = 5, Turn = 0x10, Arctangent = arctangent, Octant = arctangent.Octant,
             Departures = new() { [3] = new(waypoints, 0x40, 0x50, 1) },
         };
     }

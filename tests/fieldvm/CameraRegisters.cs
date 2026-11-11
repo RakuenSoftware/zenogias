@@ -48,6 +48,7 @@ internal static class CameraRegisters
         Point("eye step 800af974", 0xf4, h => h.Camera.EyeStep, (h, v) => h.Camera.EyeStep = v);
         Word("target rate 800af984", 0x104, 4, c => c.TargetRate, (c, v) => c.TargetRate = v);
         Word("eye rate 800af988", 0x108, 4, c => c.EyeRate, (c, v) => c.EyeRate = v);
+        Word("view heading 800af98c", 0x10c, 2, c => c.ViewHeading, (c, v) => c.ViewHeading = v);
         Word("follow flags 800af9d8", 0x158, 4, c => c.FollowFlags, (c, v) => c.FollowFlags = v);
         Word("heading 800af9e6", 0x166, 2, c => c.Heading, (c, v) => c.Heading = v);
         Word("heading fixed 800af9f0", 0x170, 4, c => c.HeadingFixed, (c, v) => c.HeadingFixed = v);
@@ -137,6 +138,9 @@ internal static class CameraRegisters
             if (after[0xa0 + i] != background[i]) return $"clear colour {i}: retail {after[0xa0 + i]:x}, runtime {background[i]:x}";
             covered[0xa0 + i] = true;
         }
+        // Words inside the block owned by the dialogue windows and compared there: open mask 800b2174, transition mode 800b217c.
+        for (int i = 0x78; i < 0x7a; i++) covered[i] = true;
+        for (int i = 0x80; i < 0x84; i++) covered[i] = true;
         for (int i = 0; i < before.Length; i++) if (!covered[i] && before[i] != after[i]) return $"retail changed unmodelled byte {0x800b20fc + i:x8}";
         return null;
     }

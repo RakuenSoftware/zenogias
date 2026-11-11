@@ -49,14 +49,35 @@ public interface IFieldHost
     int Buttons { get; }
     int AccumulatedButtons { get; set; }
 
+    /// <summary>The dialogue window records (800c26b0) the handlers allocate, find and close.</summary>
+    FieldDialogueWindows DialogueWindows { get; }
+    /// <summary>A handler set window <paramref name="index"/>'s state to 0 (f4 8009bf14, 9c 8009bc78, 8009c5a8): it starts
+    /// closing; the presenter takes it down.</summary>
+    void DialogueWindowClosing(int index);
+    /// <summary>8009c5a8 gates: 800adb2c, 800afd04 set or 800adb64 != 0xff (scene changes and menus that hold dialogue).</summary>
+    bool DialogueSuppressed { get; }
+    /// <summary>800adb70 != 0: the dialogue opener skips its disc check (8008a558 / <see cref="DiscBusy"/>).</summary>
+    bool DialogueSkipsDiscCheck { get; }
+    /// <summary>8009c154(portrait): false while the portrait is still loading (retail returns -1 and the opener retries).</summary>
+    bool DialoguePortraitReady(int portrait);
+    /// <summary>8007f814(actor, &amp;x, &amp;y, lift) and 80086200 (lift 0): the actor's local point (0, lift, 0) on the 320x224
+    /// screen, through the one field projection (<see cref="FieldProjection"/>).</summary>
+    (int X, int Y) ActorScreenPoint(int actor, int lift);
+    /// <summary>800adbf0: the field's dialogue block (archive section 7) that 8003373c/80033760 size messages from.</summary>
+    byte[] DialogueBlock { get; }
+    /// <summary>8007f8dc: initialise window <see cref="FieldDialogueRequest.Window"/> and show the message.</summary>
+    void OpenDialogueWindow(in FieldDialogueRequest request);
+    /// <summary>80062590 + 4*slot: the character identity in party slot 0..2 (0xff empty); fe0d portraits 0xfd..0xff.</summary>
+    int PartyCharacter(int slot);
+    /// <summary>d6 (800925a0): the dialogue window transition mode (800b217c) and, for modes 0/1/2, its length in frames
+    /// (800b21d6 = 8/6/4); <paramref name="ticks"/> is -1 when the mode leaves the length.</summary>
+    void DialogueTransition(int mode, int ticks);
+
     /// <summary>The one sound service (sound opcodes: 74, fe0e, fe0f, fe5d, fe62..fe66, fe8c, feb0).</summary>
     IFieldSound Sound { get; }
     /// <summary>800adbdc != 0: the field is running (set -1 at field start 80077fe4, cleared on leaving 80079514); the music
     /// opcodes 72/75 wait for it (8008f728).</summary>
     bool FieldRunning { get; }
-    /// <summary>80086200: the actor's screen x through the field camera (its drawn position, RotTransPers), for the pan of
-    /// its positional sound.</summary>
-    int ActorScreenX(int actor);
     /// <summary>8008a558: the disc reader is busy (800adb2c set or 800286cc reading); fe b0 waits (8008aadc).</summary>
     bool DiscBusy { get; }
     // ---- actor family (FieldInterpreter.Actors.cs) ------------------------------------------------------------------
@@ -73,8 +94,6 @@ public interface IFieldHost
     int OverlayHalf(int address);
     /// <summary>800adb1c: a field change is pending (5f leaves +0x108 then; the music opcodes 72/75, fe0e/fe0f read it).</summary>
     bool FieldChangePending { get; }
-    /// <summary>The character in party slot 0..2 (80062590 + 4*slot), 0xff when empty.</summary>
-    int PartyCharacter(int slot);
     /// <summary>Makes an actor party slot's actor (8005a444 + 4*slot).</summary>
     void SetPartyActor(int slot, int actor);
     /// <summary>The controlled actor (800b226c / 800b233e).</summary>
@@ -91,9 +110,6 @@ public interface IFieldHost
     void PlaceAtEntry(int actor, int entry);
     /// <summary>800b21ce: actors that are not controlled do not mark themselves idle (a7).</summary>
     bool IdleMarksSuppressed { get; }
-    /// <summary>a7 (8009f618..8009f658): a dialogue window is in use, i.e. one of the four window words 800c2a14 + 0x498*i
-    /// is 0 (all four nonzero lets the player move).</summary>
-    bool DialogueOpen { get; }
     /// <summary>800b2176: the player's control is held.</summary>
     bool PlayerControlHeld { get; }
     /// <summary>a7's free path, the part the player's scene owns: 800adb68 = 1 (the player moved this frame) and the idle
@@ -101,8 +117,6 @@ public interface IFieldHost
     void PlayerControlStep(int actor);
     /// <summary>80079288: one step of the field's random encounters (a7 with a direction held).</summary>
     void EncounterStep();
-    /// <summary>800af98c: the camera's view heading (ratan2 of target goal minus eye goal, - 0x400; 80073a2c..80073a80).</summary>
-    int CameraViewHeading { get; }
     /// <summary>800b2354: the pad uses the second direction table (800adf88).</summary>
     bool AlternatePadDirections { get; }
     /// <summary>27: the actor's motion words (+0x30..+0x38, +0x40..+0x48) are cleared.</summary>
@@ -113,7 +127,7 @@ public interface IFieldHost
     /// <summary>80081f80: the model faces <paramref name="direction"/> (+0x104).</summary>
     void FaceDirection(int actor, int direction);
     /// <summary>Kernel ratan2 8004b32c(a, b).</summary>
-    int Arctangent(int a, int b);
+    int Ratan2(int a, int b);
     /// <summary>e8/e9: the drawn position (field entity +0x20/+0x24/+0x28, whole units) of the axes given; the script
     /// position (entity +0x20..) is left as it is.</summary>
     void SetDrawnPosition(int actor, int? x, int? y, int? z);
@@ -142,11 +156,6 @@ public interface IFieldHost
     void BackgroundChanged();
     /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
     Fixed3 ActorPosition(int actor);
-    /// <summary>8009cd18: the actor has an open dialogue window (one of the four windows at 800c2aa0, stride 0x498,
-    /// whose owner +0x0e is the actor and whose +0x06 is 0).</summary>
-    bool DialogueWindowOpen(int actor);
-    /// <summary>f4 with operand 0 (8009bf14): starts closing the actor's open dialogue window (window +0x0c = 0).</summary>
-    void CloseDialogueWindow(int actor);
 }
 
 /// <summary>The arguments of 80076ac0 after the actor: VRAM slot, sprite-bank member, CLUT bank, CLUT x, and the two
@@ -166,11 +175,25 @@ public class UnboundFieldHost : IFieldHost
     public int AccumulatedButtons { get; set; }
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     public virtual void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
+    public FieldDialogueWindows DialogueWindows { get; } = new();
+    public readonly System.Collections.Generic.List<int> ClosedWindows = new();
+    public virtual void DialogueWindowClosing(int index) => ClosedWindows.Add(index);
+    public bool DialogueSuppressed { get; set; }
+    public bool DialogueSkipsDiscCheck { get; set; }
+    public bool PortraitReady = true;
+    public virtual bool DialoguePortraitReady(int portrait) => PortraitReady;
+    public (int X, int Y) ScreenPoint;
+    public virtual (int X, int Y) ActorScreenPoint(int actor, int lift) => lift == 0 && ScreenX.TryGetValue(actor, out int x) ? (x, 0) : ScreenPoint;
+    public byte[] DialogueBlock { get; set; } = [];
+    public readonly System.Collections.Generic.List<FieldDialogueRequest> Opened = new();
+    public virtual void OpenDialogueWindow(in FieldDialogueRequest request) => Opened.Add(request);
+    public (int Mode, int Ticks) Transition = (0, 8);
+    public virtual void DialogueTransition(int mode, int ticks) => Transition = (mode, ticks < 0 ? Transition.Ticks : ticks);
     public RecordingFieldSound RecordedSound { get; } = new();
     public virtual IFieldSound Sound => RecordedSound;
     public bool DiscBusy { get; set; }
+    /// <summary>Per-actor screen x for lift 0 (the positional-sound oracle supplies it).</summary>
     public readonly System.Collections.Generic.Dictionary<int, int> ScreenX = new();
-    public virtual int ActorScreenX(int actor) => ScreenX.TryGetValue(actor, out int x) ? x : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no screen position.");
     public bool FieldRunning { get; set; } = true;
 
     /// <summary>Host calls in order, as "name(arguments)" (tests compare them with the retail routines' calls).</summary>
@@ -194,17 +217,15 @@ public class UnboundFieldHost : IFieldHost
     public virtual void AbsentPartyMember(int actor) => Calls.Add($"absent({actor})");
     public virtual void PlaceAtEntry(int actor, int entry) => Calls.Add($"entry({actor},{entry})");
     public bool IdleMarksSuppressed { get; set; }
-    public bool DialogueOpen { get; set; }
     public bool PlayerControlHeld { get; set; }
     public virtual void PlayerControlStep(int actor) => Calls.Add($"control({actor})");
     public virtual void EncounterStep() => Calls.Add("encounter()");
-    public int CameraViewHeading { get; set; }
     public bool AlternatePadDirections { get; set; }
     public virtual void StopMotion(int actor) => Calls.Add($"stop({actor})");
     public virtual void MoveActorTo(int actor, Fixed3 position) => Positions[actor] = position;
     public virtual void FaceDirection(int actor, int direction) => Calls.Add($"face({actor},{direction})");
     public System.Func<int, int, int> Atan2 = static (_, _) => throw new System.InvalidOperationException("The test host has no ratan2 table.");
-    public virtual int Arctangent(int a, int b) => Atan2(a, b);
+    public virtual int Ratan2(int a, int b) => Atan2(a, b);
     public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     public int CurrentField { get; set; }
@@ -228,7 +249,4 @@ public class UnboundFieldHost : IFieldHost
     public virtual void BackgroundChanged() { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
     public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
-    public readonly System.Collections.Generic.HashSet<int> OpenWindows = new();
-    public virtual bool DialogueWindowOpen(int actor) => OpenWindows.Contains(actor);
-    public virtual void CloseDialogueWindow(int actor) => OpenWindows.Remove(actor);
 }

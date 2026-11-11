@@ -30,7 +30,7 @@ internal static class ActorCases
         using (var disc = XenoDisc.OpenImage(disc1))
         {
             overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
-            Arctangent = new Xeno.Battling.BattlingArctangent(KernelTables.Ratan2Octant(disc.Executable()));
+            Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable());
         }
         using var document = JsonDocument.Parse(File.ReadAllBytes(path));
         int passed = 0, failed = 0; var per = new SortedDictionary<string, (int Pass, int Fail)>();
@@ -67,16 +67,18 @@ internal static class ActorCases
             Overlay = address => BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))),
             FieldChangePending = item.GetProperty("change").GetInt32() != 0, ControlledActor = item.GetProperty("controlled").GetInt32(),
             PartyGearGraphics = item.GetProperty("gears").GetInt32() != 0, IdleMarksSuppressed = item.GetProperty("idle_marks").GetInt32() != 0,
-            PlayerControlHeld = item.GetProperty("held").GetInt32() != 0, DialogueOpen = Ints("dialogues").Any(word => word == 0),
+            PlayerControlHeld = item.GetProperty("held").GetInt32() != 0,
             CurrentField = item.GetProperty("field").GetInt32(), Buttons = item.GetProperty("pad").GetInt32(),
-            AlternatePadDirections = item.GetProperty("alternate").GetInt32() != 0, CameraViewHeading = item.GetProperty("view_heading").GetInt32(),
+            AlternatePadDirections = item.GetProperty("alternate").GetInt32() != 0,
         };
+        host.Camera.ViewHeading = item.GetProperty("view_heading").GetInt32();
         var characters = Ints("characters"); var inGear = Ints("in_gear");
         for (int slot = 0; slot < 3; slot++) { host.Characters[slot] = characters[slot]; host.InGear[slot] = inGear[slot] != 0; }
-        // 8009cd18: an actor's window is the first of the four whose owner (+0x0e) is the actor and whose +0x06 is 0.
+        // a7 holds the player while one of the four words 800c2a14 + 0x498*i is 0 (the record's Shown flag).
+        var words800c2a14 = Ints("dialogues"); for (int index = 0; index < words800c2a14.Length; index++) host.DialogueWindows[index].Shown = words800c2a14[index] == 0 ? 1 : 0;
+        // 8009cd18 / 27: the window records' closing (+0x06), state (+0x0c) and owner (+0x0e) words.
         var windows = item.GetProperty("windows").EnumerateArray().Select(w => (Owner: w[0].GetInt32(), Busy: w[1].GetInt32(), State: w[2].GetInt32())).ToArray();
-        int ownWindow = Array.FindIndex(windows, w => w.Owner == 0 && w.Busy == 0);
-        if (ownWindow >= 0) host.OpenWindows.Add(0);
+        for (int index = 0; index < windows.Length; index++) { var record = host.DialogueWindows[index]; record.Owner = (short)windows[index].Owner; record.Closing = (short)windows[index].Busy; record.State = (short)windows[index].State; }
         var vm = new FieldInterpreter(new FieldScript(file), bank, host);
         var entities = item.GetProperty("entities"); var actors = item.GetProperty("actors");
         for (int actor = 0; actor < ActorCount; actor++)
@@ -137,9 +139,8 @@ internal static class ActorCases
         for (int slot = 0; slot < 3; slot++) if (party[slot].GetInt32() != host.PartyActor(slot)) return $"party actor {slot} retail {party[slot].GetInt32():x}, runtime {host.PartyActor(slot):x}";
         var gear = after.GetProperty("in_gear");
         for (int slot = 0; slot < 3; slot++) if ((gear[slot].GetInt32() != 0) != host.InGear[slot]) return $"slot {slot} in Gear retail {gear[slot].GetInt32()}, runtime {host.InGear[slot]}";
-        bool retailClosed = ownWindow >= 0 && windows[ownWindow].State != 0 && after.GetProperty("windows")[ownWindow].GetInt32() == 0;
-        bool runtimeClosed = ownWindow >= 0 && !host.OpenWindows.Contains(0);
-        if (windows.Length > 0 && ownWindow >= 0 && windows[ownWindow].State != 0 && retailClosed != runtimeClosed) return $"window close retail {retailClosed}, runtime {runtimeClosed}";
+        for (int index = 0; index < windows.Length; index++)
+            if (after.GetProperty("windows")[index].GetInt32() != host.DialogueWindows[index].State) return $"window {index} state retail {after.GetProperty("windows")[index].GetInt32()}, runtime {host.DialogueWindows[index].State}";
         if (after.GetProperty("controlled").GetInt32() != host.ControlledActor) return $"controlled actor retail {after.GetProperty("controlled").GetInt32()}, runtime {host.ControlledActor}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
         if ((after.GetProperty("ended").GetInt32() != 0) != vm.SlotEnded) return $"slot ended retail {after.GetProperty("ended").GetInt32()}, runtime {vm.SlotEnded}";

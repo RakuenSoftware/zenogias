@@ -37,13 +37,6 @@ public sealed class XenoFieldHost : IFieldHost
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     /// <summary>The game's one sound service (<see cref="XenogearsAssets.Sound"/>).</summary>
     public required IFieldSound Sound { get; init; }
-    /// <summary>80086200: the actor's drawn position projected by the scene camera, in the 320-pixel retail screen.</summary>
-    public int ActorScreenX(int actor)
-    {
-        if (!Scene.Actors.TryGetValue(actor.ToString(System.Globalization.CultureInfo.InvariantCulture), out var node) || Scene.Camera == null) return 160;
-        float x = Scene.Camera.UnprojectPosition(node.GlobalPosition).X, width = Scene.GetViewport().GetVisibleRect().Size.X;
-        return (int)(x * 320 / width);
-    }
     /// <summary>8008a558: disc reads complete synchronously at runtime, so the reader is never busy.</summary>
     public bool DiscBusy => false;
     /// <summary>800adbdc: set at field start (80077fe4), cleared when the field is left (80079514): the transition owner's
@@ -149,7 +142,6 @@ public sealed class XenoFieldHost : IFieldHost
     public bool IdleMarksSuppressed => false;
     /// <summary>800b2176: the control-lock word (XenoFieldState.EncountersEnabled mirrors it being 0).</summary>
     public bool PlayerControlHeld => !Field.EncountersEnabled;
-    public bool DialogueOpen => Scene.Dialogues.Count != 0;
     /// <summary>a7's scene part: 800adb68 = 1 (the player had its control step). Talking is the scene's interaction
     /// owner (InteractionRequested), the retail talk check 80081f5c's equivalent.</summary>
     public void PlayerControlStep(int actor) => Field.PlayerControlTick = true;
@@ -161,17 +153,6 @@ public sealed class XenoFieldHost : IFieldHost
     {
         if (EncounterTable.Length != 0) throw new NotSupportedException("Field random encounters (80079288, called by a7 while a direction is held) are not on the disc path yet.");
     }
-    /// <summary>800af98c: ratan2(target goal z - eye goal z, target goal x - eye goal x) - 0x400 (80073a2c..80073a80).</summary>
-    public int CameraViewHeading
-    {
-        get
-        {
-            var target = CameraGoal(CameraFocus.Target); var eye = CameraGoal(CameraFocus.Eye);
-            return (short)(Ratan2.Atan2(target.Z - eye.Z, target.X - eye.X) - 0x400);
-        }
-    }
-    /// <summary>The kernel ratan2 (8004b32c over the executable's octant 80057030).</summary>
-    public Xeno.Battling.BattlingArctangent Ratan2 { get; init; } = null!;
     /// <summary>800b2354 (fe d9).</summary>
     public bool AlternatePadDirections => Field.ControlsReversed != 0;
     /// <summary>27: the actor stops: its integrator state in the scene (velocity, acceleration, destination) is cleared.</summary>
@@ -187,6 +168,63 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
     public FieldSpriteDrawings? Drawings { get; set; }
     public void ActorSprite(int actor, in FieldSpriteSetup setup) { Sprites.Add((actor, setup)); Drawings?.Bind(Scene, actor, setup); }
+    /// <summary>d6: the engine's dialogue transition length (FieldScene.SetDialogueTransition); the mode word has no other reader yet.</summary>
+    public int DialogueTransitionMode { get; private set; }
+    public void DialogueTransition(int mode, int ticks) { DialogueTransitionMode = mode; if (ticks >= 0) Scene.SetDialogueTransition(ticks); }
+    // ---- dialogue windows: the retail records (FieldDialogueWindows) bound to the engine's dialogue presenter ----
+
+    public FieldDialogueWindows DialogueWindows { get; } = new();
+    /// <summary>The field's dialogue block (archive section 7, 800adbf0).</summary>
+    public byte[] DialogueBlock { get; set; } = [];
+    /// <summary>Kernel name slots (directory 16 file 1) for name controls; entered names come from XenoWorld.Names.</summary>
+    public string[] KernelNames { get; set; } = [];
+    /// <summary>Decoded message to engine message (the one text decoder, the dialogue loader); set by the field view.</summary>
+    public System.Func<Xeno.Disc.TextMessage, DialogueMessage>? Messages { get; set; }
+    /// <summary>800adb2c / 800afd04 / 800adb64: their owners (field change, menus) do not hold dialogue on the disc path yet.</summary>
+    public bool DialogueSuppressed => false;
+    /// <summary>800adb70: no owner sets it on the disc path yet; the opener runs the disc check (<see cref="DiscBusy"/>).</summary>
+    public bool DialogueSkipsDiscCheck => false;
+    /// <summary>8009c154: portraits are not loaded asynchronously here; the window opens with the portrait id in its request.</summary>
+    public bool DialoguePortraitReady(int portrait) => true;
+    /// <summary>8007f814 / 80086200 through the one field projection: the view matrix from the drawn camera points, the
+    /// actor matrix from its position (the model rotation of field entity +0xc is not applied; sprites stand upright),
+    /// H from a0's projection distance.</summary>
+    public (int X, int Y) ActorScreenPoint(int actor, int lift)
+    {
+        Fixed3 eye = CameraDrawn(CameraFocus.Eye).Integer, target = CameraDrawn(CameraFocus.Target).Integer, position = ActorPosition(actor).Integer;
+        var view = FieldProjection.LookAt((eye.X, eye.Y, eye.Z), (target.X, target.Y, target.Z));
+        var model = GteMatrix.Identity with { TX = position.X, TY = position.Y, TZ = position.Z };
+        return FieldProjection.ActorPoint(view, model, lift, Math.Max(1, Camera.Projection));
+    }
+
+    /// <summary>8007f8dc: the record takes owner and anchor (8007fda8/8007fdb8) and the engine shows the message.</summary>
+    public void OpenDialogueWindow(in FieldDialogueRequest request)
+    {
+        var window = DialogueWindows[request.Window];
+        window.Owner = (short)request.Owner; window.Actor = (short)request.Anchor; window.Closing = 0; window.State = 1; window.Shown = 1;
+        var text = Xeno.Disc.XenoText.Message(DialogueBlock, request.Message, XenogearsAssets.NameResolver(World, KernelNames));
+        var message = Messages?.Invoke(text) ?? XenogearsAssets.Dialogue(text);
+        var style = new DialogueStyle(new(request.X, request.Y), new(request.Width * 4 + 16, request.Height * 14 + 8), new(8, 8));
+        var opened = Scene.OpenDialogue(request.Owner.ToString(), message, style);
+        if (opened != Godot.Error.Ok) throw new System.InvalidOperationException($"Dialogue window {request.Window} for actor {request.Owner} did not open: {opened}");
+    }
+
+    /// <summary>A handler set the record's state to 0: the presenter closes it and the record is free again.</summary>
+    public void DialogueWindowClosing(int index)
+    {
+        var window = DialogueWindows[index];
+        Scene.CloseDialogue(window.Owner.ToString());
+        Free(window);
+    }
+
+    /// <summary>Once per field frame before the scripts: records whose engine window the player closed are freed.</summary>
+    public void SyncDialogueWindows()
+    {
+        foreach (var window in DialogueWindows.Windows)
+            if (window.Age != 0xffff && !Scene.Dialogues.ContainsKey(window.Owner.ToString())) Free(window);
+    }
+
+    private static void Free(FieldDialogueWindow window) { window.Age = 0xffff; window.Owner = -1; window.Actor = -1; window.State = 0; window.Flags = 0; window.Shown = 0; }
 
     // ---- field camera (FieldCamera registers -> the engine's field camera) ----------------------------------------
     // Retail field units are 16.16 words with y down; the scene keeps (x, -y, z) / 64 and draws it through the mirrored
@@ -209,9 +247,17 @@ public sealed class XenoFieldHost : IFieldHost
     private static CameraPart Part(CameraFocus focus) => focus == CameraFocus.Target ? CameraPart.Target : CameraPart.Eye;
 
     /// <summary>The frame update's mode bookkeeping (80073230) before the scripts run; rate changes reach the engine.</summary>
+    /// <summary>Kernel ratan2 (8004b32c) over the boot executable's octant.</summary>
+    public Xeno.Battling.BattlingArctangent? Arctangent { get; set; }
     public void CameraFrame()
     {
         if (Camera.Frame(this)) CameraChanged(CameraChange.Response);
+        // 80073a80: the view heading from the goals, as the frame update stores it (the opener's camera octant reads it).
+        if (Arctangent != null)
+        {
+            Fixed3 target = CameraGoal(CameraFocus.Target), eye = CameraGoal(CameraFocus.Eye);
+            Camera.ViewHeading = (short)(Arctangent.Atan2(target.Z - eye.Z, target.X - eye.X) - 0x400);
+        }
         // 800adc08 (the hold that keeps a finished black layer active) has no established writer yet: clear.
         for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: false);
         Scene.SetCameraScriptMode(Camera.Mode == 1);
@@ -298,11 +344,6 @@ public sealed class XenoFieldHost : IFieldHost
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused {change} ({error}).");
     }
-    /// <summary>8009cd18 over the engine's dialogue owner: the actor's window is open while the scene shows it.</summary>
-    public bool DialogueWindowOpen(int actor) => Scene.Dialogues.ContainsKey(actor.ToString());
-    /// <summary>f4 0 (8009bf14): the window closes (the scene's close records the answer and releases waits).</summary>
-    public void CloseDialogueWindow(int actor) => Scene.CloseDialogue(actor.ToString());
-
     /// <summary>The actor stands at the 16.16 point (the scene node takes it; the engine keeps the position).</summary>
     public void MoveActorTo(int actor, Fixed3 position)
     {
@@ -314,7 +355,8 @@ public sealed class XenoFieldHost : IFieldHost
     {
         if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Rotation = node.Rotation with { Y = (short)direction * Mathf.Tau / 4096 };
     }
-    public int Arctangent(int a, int b) => Ratan2.Atan2(a, b);
+    /// <summary>Kernel ratan2 8004b32c over the executable's octant (BattlingArctangent.FromExecutable).</summary>
+    public int Ratan2(int a, int b) => (Arctangent ?? throw new InvalidOperationException("The field host has no ratan2 table.")).Atan2(a, b);
     /// <summary>e8/e9: the drawn position of the given axes (whole field units; y grows downward).</summary>
     public void SetDrawnPosition(int actor, int? x, int? y, int? z)
     {
