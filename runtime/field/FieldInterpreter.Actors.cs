@@ -13,11 +13,13 @@ public sealed partial class FieldInterpreter
     public const int PadDirections = unchecked((int)0x800adf68), AlternatePadDirections = unchecked((int)0x800adf88);
     /// <summary>800aea34: the sixteen directions 69 / 6a stand an actor in.</summary>
     public const int WalkDirections = unchecked((int)0x800aea34);
+    /// <summary>800aea44: the eight directions aa turns against the camera heading (8009ad1c).</summary>
+    public const int CameraDirections = unchecked((int)0x800aea44);
 
     private void RegisterActors()
     {
         Register(0x16, static vm => vm.BindPartyMember());                                   // 800a08b8
-        Register(0x23, static vm => { vm.Entity.ObjectFlags |= 0x20; vm.Advance(1); });     // 8009e040: field entity +0x58 |= 0x20
+        Register(0x23, static vm => { vm.Entity.ObjectFlags |= 0x20; vm.Host.ActorVisible(vm.Actor, false); vm.Advance(1); }); // 8009e040: field entity +0x58 |= 0x20
         Register(0xa7, static vm => { vm.PlayerControl(); vm.Advance(1); });                 // 8009f5f4
         Register(0x0c, static vm =>                                                          // 8009f5a8: a7, then the frame ends on the same PC
         {
@@ -141,6 +143,50 @@ public sealed partial class FieldInterpreter
             vm.Host.ActorChanged(vm.Actor, ActorChange.Bounds);
             vm.Advance(5);
         });
+        Register(0x24, static vm =>                                                          // 8009ddec: shows an actor still scheduled
+        {
+            int target = vm.ActorOperand(1);
+            if (target != 0xff && (vm.Target(target, "24").Flags4 & 0x100000) == 0)
+            {
+                var other = vm.Entities[target];
+                other.ObjectFlags &= 0xffdf; other.Flags4 &= ~0x2000000u;
+                vm.Host.ActorVisible(target, true);
+            }
+            vm.Advance(2);
+        });
+        Register(0x25, static vm =>                                                          // 8009de94: hides an actor
+        {
+            int target = vm.ActorOperand(1);
+            if (target != 0xff) { vm.Target(target, "25").ObjectFlags |= 0x20; vm.Host.ActorVisible(target, false); }
+            vm.Advance(2);
+        });
+        Register(0x1b, static vm =>                                                          // 8009e35c: layer +5, stand at x, z
+        {
+            int flags = vm.U8(6);
+            vm.Host.SetActorLayer(vm.Actor, vm.U8(5));                                       // +0x10
+            vm.Host.PlaceActor(vm.Actor, vm.Operand(1, flags, 0x80), vm.Operand(3, flags, 0x40)); // 8009cf78, 8009cfbc, 8009e574
+            vm.Entity.Flags4 &= ~0x200000u; vm.Entity.Flags0 &= ~0x10000u;
+            vm.Advance(7);
+        });
+        Register(0x1c, static vm =>                                                          // 8009e2c8: height only
+        {
+            vm.Host.SetActorHeight(vm.Actor, vm.Operand(1, vm.U8(3), 0x80));                 // 8009e810
+            vm.Entity.Flags0 |= 0x40000;
+            vm.Advance(4);
+        });
+        Register(0x11c, static vm =>                                                         // fe 1c, 80098a7c: an exact point off the surface
+        {
+            int flags = vm.U8(8);
+            vm.Entity.Flags0 |= 0x10000; vm.Entity.Flags4 |= 0x200000;
+            int x = vm.Operand(2, flags, 0x80), z = vm.Operand(4, flags, 0x40), y = vm.Operand(6, flags, 0x20);
+            vm.Host.MoveActorTo(vm.Actor, new Fixed3(x << 16, y << 16, z << 16));            // +0x20/+0x24/+0x28, field entity and model
+            vm.Advance(9);
+        });
+        Register(0x67, static vm => vm.FaceOther(vm.Host.OverlayHalf(WalkDirections + 2 * vm.ImmediateOrVariable(2))));                                    // 8009abfc -> 8009a958
+        Register(0x68, static vm => vm.FaceOther((vm.Host.OverlayHalf(WalkDirections + 2 * vm.ImmediateOrVariable(2)) - vm.Host.Camera.ViewHeading) & 0xfff)); // 8009ac34
+        Register(0x6b, static vm => vm.Stand(vm.Host.OverlayHalf(WalkDirections + 2 * ((vm.ImmediateOrVariable(1) + vm.Octant()) & 7)), 3)); // 8009ab5c
+        Register(0x6c, static vm => vm.Stand(vm.Host.OverlayHalf(WalkDirections + 2 * ((vm.Octant() - vm.ImmediateOrVariable(1)) & 7)), 3)); // 8009abac
+        Register(0xaa, static vm => vm.Stand((vm.Host.OverlayHalf(CameraDirections + 2 * vm.U8(1)) - vm.Host.Camera.ViewHeading) & 0xfff, 2)); // 8009acec
         Register(0x28, static vm =>                                                          // 8009dbc8: the actor runs again
         {
             int target = vm.ActorOperand(1);
@@ -154,6 +200,7 @@ public sealed partial class FieldInterpreter
             {
                 var other = vm.Target(target, "29");
                 other.Flags0 |= 1; other.Flags4 |= 0x100000; other.ObjectFlags |= 0x20;   // stops running, leaves scheduling, hidden
+                vm.Host.ActorVisible(target, false);
                 if (vm.Host.DialogueWindows.Find(vm.Actor) is int window and >= 0) vm.CloseWindow(window); // 8009cd18, window +0x0c = 0
             }
             vm.Advance(2);
@@ -172,6 +219,7 @@ public sealed partial class FieldInterpreter
         Register(0x22, static vm =>                                                          // 8009df10
         {
             vm.Entity.ObjectFlags &= 0xffdf;
+            vm.Host.ActorVisible(vm.Actor, true);
             vm.Host.Actor(vm.Actor).Animation = 0xff;
             vm.Entity.Flags4 &= ~0x2000000u;
             vm.Advance(1);
@@ -359,6 +407,24 @@ public sealed partial class FieldInterpreter
 
     /// <summary>5f / 69 (8009ad6c, 8009a904): the actor stands still facing <paramref name="direction"/>: +0x104 and +0x106
     /// take it with bit 15, +0x108 too unless a field change is pending (800adb1c).</summary>
+    /// <summary>8009a8dc: the octant of +0x106 ((+0x106 + 0x100) &gt;&gt; 9) + 2, wrapped to 0..7.</summary>
+    private int Octant() => ((((short)Host.Actor(Actor).Direction106 + 0x100) >> 9) + 2) & 7;
+
+    /// <summary>8009a958: the actor of operand +1 (none for 0xff) stands facing <paramref name="direction"/>, as 5f does; 4 bytes.</summary>
+    private void FaceOther(int direction)
+    {
+        int target = ActorOperand(1);
+        if (target != 0xff)
+        {
+            Target(target, $"{U8(0):x2}");
+            var actor = Host.Actor(target); ushort word = (ushort)(direction | 0x8000);
+            if (!Host.FieldChangePending) actor.Direction108 = word;                // 800adb1c
+            actor.Direction = word; actor.Direction106 = word;
+            Host.ActorChanged(target, ActorChange.Direction);
+        }
+        Advance(4);
+    }
+
     private void Stand(int direction, int length)
     {
         var actor = Host.Actor(Actor);

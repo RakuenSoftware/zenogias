@@ -140,6 +140,8 @@ public interface IFieldHost
     int WalkLayers { get; }
     /// <summary>Script entity +0x10: the walk layer the actor stands on.</summary>
     void SetActorLayer(int actor, int layer);
+    /// <summary>Field entity +0x58 bit 0x20 changed (22/24 clear it, 23/25/29 set it): the actor is drawn or not.</summary>
+    void ActorVisible(int actor, bool visible);
     /// <summary>e8/e9: the drawn position (field entity +0x20/+0x24/+0x28, whole units) of the axes given; the script
     /// position (entity +0x20..) is left as it is.</summary>
     void SetDrawnPosition(int actor, int? x, int? y, int? z);
@@ -271,6 +273,8 @@ public class UnboundFieldHost : IFieldHost
     public int WalkLayers { get; set; } = 1;
     public readonly System.Collections.Generic.Dictionary<int, int> Layers = new();
     public virtual void SetActorLayer(int actor, int layer) => Layers[actor] = layer;
+    public readonly System.Collections.Generic.Dictionary<int, bool> Visible = new();
+    public virtual void ActorVisible(int actor, bool visible) => Visible[actor] = visible;
     public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     /// <summary>8004f34c in <see cref="Control"/>.</summary>

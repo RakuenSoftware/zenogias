@@ -427,6 +427,8 @@ public sealed class XenoFieldHost : IFieldHost
         height = (int)MathF.Round(-hit.Position.Y * 64); return hit.Triangle;
     }
     public int WalkLayers => Scene.WalkmeshLayers.Length;
+    /// <summary>Field entity +0x58 bit 0x20: the scene draws the actor or not.</summary>
+    public void ActorVisible(int actor, bool visible) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = visible; }
     /// <summary>Entity +0x10: the actor's walk layer in the scene (as 8009fa54's entrance layer).</summary>
     public void SetActorLayer(int actor, int layer) => Scene.ActorWalkmeshes[Id(actor)] = layer;
     /// <summary>e8/e9: the drawn position of the given axes (whole field units; y grows downward).</summary>
