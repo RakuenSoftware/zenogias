@@ -183,20 +183,26 @@ public partial class DiscBattleView : Node3D
             string name = $"{(task.OnAlternate ? "alternate" : "frame")}.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
             if (Field.SetActorAnimation(Encounter.State[slot].ActorId, name) != Error.Ok) throw new InvalidOperationException($"Battle sprite of slot {slot} has no frame {name}.");
         };
-        var sets = new Dictionary<object, int>();
-        for (int slot = 0; slot < 3; slot++)
-            if (sprites[slot]?.SoundSet is { } set && !sets.ContainsKey(set))
-            {
-                var parts = ResourceContainer.Split(disc.DirectoryFile(Xeno.Battle.BattleEffectBanks.PartyDirectory, Xeno.Battle.BattleEffectBanks.PartyAttackFile(Encounter.State[slot].Character.Id)));
-                // The driver refuses some attack bundle sets (its error hook, code 15h); the bundle's sounds then stay silent
-                // and the refusal is printed with the set (open question for the sound lane: 800c0fac's order / slots).
-                try { var (handle, identifier) = sound.RegisterSet(parts[3]); _soundSets.Add(handle); sets[set] = identifier; }
-                catch (Xeno.Sound.XenoSoundDriverException error) { GD.Print($"XENO_BATTLE_SOUND set_refused slot={slot} character={Encounter.State[slot].Character.Id} reason=\"{error.Message}\""); sets[set] = -1; }
-            }
+        // The acting member's attack bundle set (800c3618) is registered when its attack drawing starts (800b9a38 -> 800bf354,
+        // 800c0fac: the bundle's seds through 80038428; 800d3350 = 1) and unregistered when the action retires (800b8d04 ->
+        // 800bf3a4 -> 800c1140). Every bundle and voice set carries identifier 7, so only one may be registered at a time.
+        var sets = new Dictionary<object, int>(); uint bundle = 0; object? bundleSet = null;
+        Playback.AttackBundleRegister = slot =>
+        {
+            if (bundle != 0 || sprites[slot]?.SoundSet is not { } set) return;
+            var parts = ResourceContainer.Split(disc.DirectoryFile(Xeno.Battle.BattleEffectBanks.PartyDirectory, Xeno.Battle.BattleEffectBanks.PartyAttackFile(Encounter.State[slot].Character.Id)));
+            (bundle, sets[set]) = sound.RegisterSet(parts[3]); bundleSet = set;
+        };
+        Playback.AttackBundleRelease = () =>
+        {
+            if (bundle == 0) return;
+            sound.UnregisterSet(bundle); bundle = 0; sets.Remove(bundleSet!); bundleSet = null;
+        };
         Playback.Vm.CommonSounds = SoundResident;
         Playback.Sounds = (task, set, number, routine) =>
         {
-            int identifier = ReferenceEquals(set, SoundResident) ? sound.BattleSetIdentifier : sets.TryGetValue(set, out int known) ? known : throw new InvalidOperationException($"Battle sound set of {task.Name} is not registered.");
+            // A bundle sound while no bundle set is registered names no registered set: the driver finds no sound (80039e60).
+            int identifier = ReferenceEquals(set, SoundResident) ? sound.BattleSetIdentifier : sets.TryGetValue(set, out int known) ? known : -1;
             if (identifier < 0) return;
             if (routine == 0x80039db8) sound.PlayReservedSetSound(identifier, number); else sound.PlaySetSound(identifier, number);
         };
@@ -204,7 +210,6 @@ public partial class DiscBattleView : Node3D
         Playback.Fader = (mode, red, green, blue, duration) => Host.Fader(duration, mode, red, green, blue);
     }
     private static readonly object SoundResident = new();
-    private readonly List<uint> _soundSets = new();
 
     /// <summary>One battle frame, in one order: the player's buttons (one edge variable, <see cref="_pressed"/>), the scene's
     /// presentation clock, the event host's frame (a confirm press drives the event dialogue), then the event slice while the
@@ -297,6 +302,7 @@ public partial class DiscBattleView : Node3D
         _assets.Clear();
         // Battle end: the sets are released and the field piece returns (800790b0).
         Host?.ReleaseEventSet();
-        if (_sound != null) { foreach (uint handle in _soundSets) _sound.UnregisterSet(handle); _soundSets.Clear(); _sound.LeaveBattle(); _sound.EndBattleMusic(); _sound = null; }
+        Playback?.AttackBundleRelease?.Invoke();
+        if (_sound != null) { _sound.LeaveBattle(); _sound.EndBattleMusic(); _sound = null; }
     }
 }

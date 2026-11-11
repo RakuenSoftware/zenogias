@@ -107,6 +107,11 @@ public sealed class BattlePlayback : IBattleEffectHost
     public void Shake(int x, int y, int z, int duration) => Tremor?.Invoke(x, y, z, duration);
     /// <summary>Sounds the drawings asked for (set, number), for the presentation's sound player.</summary>
     public Action<BattleEffectTask, object, int, uint>? Sounds;
+    /// <summary>800b9a38 -> 800bf354: a party attack drawing starts and registers its member's attack bundle set (once until
+    /// released); 800b8d04 -> 800bf3a4: the action retires and unregisters it (here: when no drawing awaits playback).</summary>
+    public Action<int>? AttackBundleRegister;
+    public Action? AttackBundleRelease;
+    private bool _bundle;
     public void Sound(BattleEffectTask task, object soundSet, int sound, uint routine) => Sounds?.Invoke(task, soundSet, sound, routine);
     public void Spawned(BattleEffectTask child) => Presentation?.Invoke(child);
     public void Released(BattleEffectTask task) => Presentation?.Invoke(task);
@@ -190,6 +195,7 @@ public sealed class BattlePlayback : IBattleEffectHost
         if (Trace && _travel is { } traced && !traced.Arrived) Console.WriteLine($"TRACE frame {Frames} pos ({traced.Task.S32(0) >> 16},{traced.Task.S32(4) >> 16},{traced.Task.S32(8) >> 16}) v ({traced.Task.S32(0xc)},{traced.Task.S32(0x10)},{traced.Task.S32(0x14)}) g {traced.Task.S32(0x1c)} speed {traced.Task.S32(0x18)} anim {traced.Task.Animation} cursor 0x{traced.Task.Cursor:x} wait {traced.Task.Wait} ground {traced.Task.S16(0x84)}");
         Publish();
         _eventDrawings.RemoveWhere(task => task.Released || task.Cursor < 0);
+        if (!playback.AwaitingPlayback && _bundle) { AttackBundleRelease?.Invoke(); _bundle = false; }
         if (!playback.AwaitingPlayback || _receipt != playback.Requested) return;
         bool finished = _travel != null ? _travel.Arrived : _drawing == null ? _delay <= 0 : _cycled || _drawing.Cursor < 0;
         if (_drawing == null && _delay > 0) _delay--;
@@ -325,6 +331,7 @@ public sealed class BattlePlayback : IBattleEffectHost
                 // 800b9a7c: a party attack below 16 starts negated, drawn from the attack bundle (+4c); an enemy attack is
                 // its bank's animation (80078998 -> 800aa7dc).
                 int animation = actor.Slot < 3 ? ~action.Animation : action.Animation;
+                if (actor.Slot < 3) { AttackBundleRegister?.Invoke(actor.Slot); _bundle = true; }
                 Vm.VoicedMask = 0;   // 800b9904
                 _eventDrawings.Remove(task); // the action's record (800c360c) is read from here on
                 task.Cycle = ended => { if (ReferenceEquals(ended, _drawing)) _cycled = true; };
