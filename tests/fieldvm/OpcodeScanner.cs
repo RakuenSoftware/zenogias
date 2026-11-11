@@ -124,6 +124,8 @@ internal static class OpcodeScanner
         text.AppendLine();
         text.AppendLine("Evidence: Sandbox = retail handler run in the MIPS sandbox (consistent PC advance); Static = the handler's own PC update read from the overlay; Manual = handler read by hand (note cites addresses); Unconfirmed = outside table only.");
         text.AppendLine();
+        text.AppendLine($"Fields are written disc:field; the full field list of every opcode is in {Path.GetFileName(Path.ChangeExtension(report, ".json"))}.");
+        text.AppendLine();
         text.AppendLine("| opcode | handler | length | flow | evidence | count | fields | implemented | example fields |");
         text.AppendLine("|---|---|---|---|---|---|---|---|---|");
         foreach (var (info, use) in rows.OrderByDescending(r => r.use?.Count ?? 0).ThenBy(r => r.info.Code))
@@ -141,6 +143,9 @@ internal static class OpcodeScanner
         text.AppendLine();
         foreach (var line in errors.Take(300)) text.AppendLine($"- {line}");
         File.WriteAllText(report, text.ToString());
+        // Full field lists per opcode next to the report.
+        var full = rows.Where(r => r.use is not null).ToDictionary(r => r.info.Name, r => new { count = r.use!.Count, implemented = implemented(r.info.Code), fields = r.use.Fields.ToArray() });
+        File.WriteAllText(Path.ChangeExtension(report, ".json"), System.Text.Json.JsonSerializer.Serialize(full));
         return errors.Count == 0 ? 0 : 1;
     }
 }
