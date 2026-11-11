@@ -37,6 +37,67 @@ public sealed partial class FieldInterpreter
         Register(0x84, static vm => vm.Branch(vm.Get(0) < vm.ImmediateOrVariable(1), 5, 3));  // 80096644
         Register(0x85, static vm => vm.Branch(vm.ImmediateOrVariable(1) < vm.Get(0), 5, 3));  // 800966b4
         Register(0x86, static vm => vm.Branch(vm.Get(0) == vm.ImmediateOrVariable(1), 5, 3)); // 80096724
+        Register(0x1f, static vm => vm.MovementClasses());                         // 8009e1a0
+        Register(0x20, static vm => vm.ScriptFlags());                             // 8009e10c
+        Register(0x2a, static vm => vm.Flag0(0x20000, true, 1));                  // 8009da1c
+        Register(0x2b, static vm => vm.Flag0(0x20000, false, 1));                 // 8009da44
+        Register(0xcd, static vm => vm.Flag0(0x800000, true, 1));                 // 8009da70
+        Register(0xce, static vm => vm.Flag0(0x800000, false, 1));                // 8009da98
+        Register(0xc6, static vm => { vm.Budget += 0x20; vm.Advance(1); });        // 800a1e9c: 0x20 more instructions this run
+        Register(0x31, static vm => vm.Branch((vm.U16(1) & vm.Host.Buttons & 0xffff) != 0, 5, 3));            // 800961a0 -> 80096078
+        Register(0x32, static vm => vm.Branch((vm.U16(1) & vm.Host.AccumulatedButtons & 0xffff) != 0, 5, 3)); // 800961c8
+        Register(0x33, static vm => { vm.Host.AccumulatedButtons = 0; vm.Advance(1); });                       // 800961f0
+        Register(0xe2, static vm => vm.Branch(vm.U16(1) == (vm.Host.Buttons & 0xffff), 5, 3));                // 80096150 -> 800960e4
+        Register(0xe3, static vm => vm.Branch(vm.U16(1) == (vm.Host.AccumulatedButtons & 0xffff), 5, 3));     // 80096178
+        Register(0x107, static vm => vm.Flag4Switch(0x400));                       // 8008d604
+        Register(0xbc, static vm =>                                                 // 800a0d3c
+        {
+            vm.Host.ActorSprite(vm.Actor, new FieldSpriteSetup(0, 0, 0, 0, 0x80, 1));
+            vm.Entity.Flags0 |= 0x100; vm.Entity.Flags4 |= 0x800;
+            vm.Advance(1);
+        });
+    }
+
+    /// <summary>Sets or clears bits of entity +0 and advances.</summary>
+    private void Flag0(uint bits, bool set, int length)
+    {
+        Entity.Flags0 = set ? Entity.Flags0 | bits : Entity.Flags0 & ~bits;
+        Advance(length);
+    }
+
+    /// <summary>fe 07-style switch (8008d604): byte after the fe opcode 0 clears, 1 sets entity +4 bits; other values leave them.</summary>
+    private void Flag4Switch(uint bits)
+    {
+        int mode = U8(2);
+        if (mode == 0) Entity.Flags4 &= ~bits;
+        else if (mode == 1) Entity.Flags4 |= bits;
+        Advance(3);
+    }
+
+    /// <summary>1f (8009e1a0): byte +1 bits 0..2 into +4 bits 0..2, bits 4..6 into +4 bits 3..5 (the actor's movement classes).</summary>
+    private void MovementClasses()
+    {
+        int value = U8(1);
+        uint flags = (Entity.Flags4 & ~7u) | (uint)(value & 7);
+        Entity.Flags4 = (flags & ~0x38u) | (uint)((value >> 1) & 0x38);
+        Advance(2);
+    }
+
+    /// <summary>
+    /// 20 (8009e10c): operand 800acdec +1 mapped into entity +0 (mask 0xf7ffff43 cleared first): bit 0 -> 0x80,
+    /// 2 -> 0x20, 3 -> 0x10, 4 -> 8, 5 -> 4, 6 -> 0x8000000.
+    /// </summary>
+    private void ScriptFlags()
+    {
+        int value = ImmediateOrVariable(1);
+        uint bits = (uint)(value & 1) << 7;
+        if ((value & 4) != 0) bits |= 0x20;
+        if ((value & 8) != 0) bits |= 0x10;
+        if ((value & 0x10) != 0) bits |= 8;
+        if ((value & 0x20) != 0) bits |= 4;
+        if ((value & 0x40) != 0) bits |= 0x8000000;
+        Entity.Flags0 = (Entity.Flags0 & 0xf7ffff43) | bits;
+        Advance(3);
     }
 
     /// <summary>Stores into the variable named by u16 at +1 and advances.</summary>
