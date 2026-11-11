@@ -24,11 +24,10 @@ LAIR_FIELDS=(74,75,76,77,78,79,80,81,82,83,84)
 
 # Segment S03 (Bledavik, festival and tournament) fields whose scripts and assets convert and that load and run
 # idle from an earned campaign (tests/validate_field_load.tscn). See field_events.VERIFIED_FIELDS for the rest.
-# 147 (assault planning) converts and loads idle too but is left out: entered at 1 from 130, actor 23 script 1 polls
-# actor 8's surface material in a loop with no yield (pc 0794..0839, back-jump 01 9407). The retail runner 800a1ec8
-# stops an entity after 0x400 instructions in a frame (800a1ef8) and resumes it the next; the flow runtime instead
-# fails its shared drain budget ('Event instruction budget exceeded').
-S03_FIELDS=(103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,130,131,148,149,305,306,307)
+# 147 (assault planning, entered at 1 from 130): actor 23 script 1 polls actor 8's surface material in a loop with no
+# yielding instruction (pc 0794..0839, back-jump 01 9407); like retail (800a2030 -> 800a1ec8 with limit 8) it runs
+# 8 instructions a frame under the per-actor instruction budget (FieldEventCompiler.meter_instructions).
+S03_FIELDS=(103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,130,131,147,148,149,305,306,307)
 
 
 # Disc 1 after the Thames, route segments S10 to S17 of the disc 1 route, whose event scripts compile with no
