@@ -214,7 +214,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// collision is the controlled actor's step (FieldInterpreter.ControlledStep, 80084158).</summary>
     private bool Move(string id, Node3D node, Fixed3 step, int? elevation)
     {
-        RetireSceneCollision(); Relocate(id, node);
+        RetireSceneCollision(); Relocate(id, node); MovementClasses(id);
         var move = new Vector3((float)(step.X / FieldUnit), 0, (float)(step.Z / FieldUnit));
         var before = node.Position;
         if (move.LengthSquared() >= 1e-12f)
@@ -240,6 +240,15 @@ public sealed partial class XenoFieldHost : IFieldHost
         _located[id] = node.Position;
     }
     /// <summary>Every scene actor's body takes no part in the scene's own actor collision (ActorPhysicsState.Collision).</summary>
+    /// <summary>The walk surface blocks an actor by its movement classes, +0 bits 8..10 (16 gives a party body 0x400 on
+    /// foot, 0x200 in a Gear): a triangle whose material bits 5..7 share one stops it (8007c9d4..8007c9e4). The mover takes
+    /// the actor's live classes, not the scene's default for its player or actors.</summary>
+    private void MovementClasses(string id)
+    {
+        if (Interpreter == null || !int.TryParse(id, out int actor) || (uint)actor >= (uint)Interpreter.Entities.Length) return;
+        if (!Scene.ActorPhysics.TryGetValue(id, out var body)) Scene.ActorPhysics[id] = body = new ActorPhysicsState();
+        body.MovementClass = (int)(Interpreter.Entities[actor].Flags0 >> 8 & 7);
+    }
     private void RetireSceneCollision()
     {
         foreach (var id in Scene.Actors.Keys)

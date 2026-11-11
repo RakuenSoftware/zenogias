@@ -62,6 +62,13 @@ public sealed partial class FieldInterpreter
         var flags = new ushort[archive.ObjectsCount];
         for (int index = 0; index < flags.Length; index++) flags[index] = archive.Object(index).Flags;
         var interpreter = new FieldInterpreter(new FieldScript(archive.Script), variables, host, flags);
+        // 800713a0..800713e0: the field load gives every actor record its object row's flags (+0x58) and rotation
+        // (+0x50 / +0x52 / +0x54); 46's talk point and the turn opcodes start from that rotation.
+        for (int index = 0; index < flags.Length; index++)
+        {
+            var row = archive.Object(index); var words = host.Actor(index);
+            words.RotationX = (ushort)row.RotationX; words.RotationY = (ushort)row.RotationY; words.RotationZ = (ushort)row.RotationZ;
+        }
         Xeno.Disc.FieldModel[]? models = null;
         interpreter.ObjectModel = actor =>
         {
