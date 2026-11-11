@@ -15,12 +15,12 @@
     <Compile Include="../../runtime/TitleSequence.cs" />
     <Compile Include="../TitleSequenceContracts.cs" />
     <Compile Include="../../runtime/ScriptVariables.cs" />
+    <Compile Include="../../runtime/disc/*.cs" />
     <Compile Include="../../runtime/CharacterState.Disc.cs" />
     <Compile Include="../../runtime/XenoFieldBindings*.cs" />
     <Compile Include="../../runtime/XenoFieldState.cs" />
     <Compile Include="../../runtime/FieldLaunchState.cs" />
     <Compile Include="../../runtime/worldmap/*.cs" />
-    <Compile Include="../../runtime/disc/*.cs" />
     <Compile Include="../../runtime/FieldTransitionState.cs" />
     <Compile Include="../../runtime/FieldMovieState.cs" />
     <Compile Include="../../runtime/BattleHandoffState.cs" />

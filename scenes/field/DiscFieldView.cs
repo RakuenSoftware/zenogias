@@ -31,7 +31,8 @@ public partial class DiscFieldView : Node3D
             FieldId = loop.FieldId;
             var disc = Discs(TitleLoop.DiscRoot).Disc(1);
             var archive = FieldArchive.Load(disc, FieldId);
-            var (document, textures) = FieldDiscDocument.Build(FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc)));
+            var data = FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc));
+            var (document, textures) = FieldDiscDocument.Build(data);
             Field = new FieldScene(); AddChild(Field);
             var loaded = Field.LoadField(document, textures);
             if (loaded != Error.Ok) throw new InvalidOperationException($"Field {FieldId} from the disc did not load: {loaded}");
@@ -41,7 +42,7 @@ public partial class DiscFieldView : Node3D
             State = new XenoFieldState(program.RootElement);
             // New Game starts from the kernel's initial game state on the disc (XenoNewGame).
             var world = loop.Campaign ??= XenoNewGame.Create(disc);
-            Host = new XenoFieldHost(Field, world, State) { Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)), Entrances = FieldSceneSource.Entrances(archive.Script) };
+            Host = new XenoFieldHost(Field, world, State) { Drawings = new FieldSpriteDrawings(archive, data.Vram, GetNode<XenogearsAssets>("/root/XenogearsAssets")), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)), Entrances = FieldSceneSource.Entrances(archive.Script) };
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();

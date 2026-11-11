@@ -1,0 +1,258 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+
+namespace Xeno.Disc;
+
+/// <summary>Where a bank's sheet pictures live when its frames are pre-placed in VRAM (frame table bit 0x8000).</summary>
+/// <param name="Vram">The field's VRAM words after its texture uploads.</param>
+/// <param name="Origin">The bank origin (x, y) in VRAM words: the field archive's per-bank placement, page-table entry 0 (8002303c).</param>
+/// <param name="Pages">Script page table (fe a6/a7 -> [obj+7c]+18) for pages 1 and 2; null when the actor has none.</param>
+public sealed record SpriteSheet(PsxVram Vram, (int X, int Y) Origin, IReadOnlyDictionary<int, (int X, int Y)>? Pages = null);
+
+/// <summary>One piece of a composed frame, at its position in source pixels relative to the sprite origin.</summary>
+public sealed record SpritePiece(int X, int Y, RgbaImage Image, int Subgroup);
+
+/// <summary>A composed frame: every piece placed, subgroup translations and rotations applied.</summary>
+public sealed class SpriteFrame
+{
+    public required int Number { get; init; }
+    public required int Left { get; init; }
+    public required int Top { get; init; }
+    public required RgbaImage Image { get; init; }
+    public required IReadOnlyList<SpritePiece> Pieces { get; init; }
+    /// <summary>Frame header bytes +1 and +3.</summary>
+    public int SourceExtent { get; init; }
+    public int SourceHeight { get; init; }
+    /// <summary>Subgroup 0..7 translation (x, y) and angle (1/256 turn) after the frame's controls.</summary>
+    public required (int X, int Y, int Angle)[] Subgroups { get; init; }
+    public bool Empty => Pieces.Count == 0;
+
+    /// <summary>Only the pieces whose subgroup bit is in <paramref name="mask"/>, on this frame's canvas (kernel 8001e3d8 part mask test).</summary>
+    public RgbaImage Layer(int mask)
+    {
+        var result = new RgbaImage(Image.Width, Image.Height);
+        foreach (var piece in Pieces) if ((mask & 1 << piece.Subgroup) != 0) result.PaintOpaque(piece.Image, piece.X - Left, piece.Y - Top);
+        return result;
+    }
+}
+
+/// <summary>
+/// The one sprite-bank decoder: party, NPC, Gear, special-animation, battle and world-map drawings all use this format.
+/// Layout: u32 section count (&gt;= 3), u32 offsets of the animation table, the frame table and the palettes.
+/// Animation table: u16 count (low 6 bits), u16 offset per animation (relative to the table), then the frame alias bytes.
+/// Frame table: u16 count (low 9 bits; bit 15 = sheet pictures already in VRAM), u16 offset per frame (1-based).
+/// Palettes: u16 palette count, u16 variant count, then 16-colour (32-byte) palettes.
+/// </summary>
+public sealed class SpriteBank
+{
+    public byte[] Data { get; }
+    public int AnimationTable { get; }
+    public int FrameTable { get; }
+    public int PaletteTable { get; }
+    public int AnimationCount { get; }
+    public int FrameCount { get; }
+    /// <summary>Frame table bit 0x8000: pieces are rectangles of pictures already in VRAM.</summary>
+    public bool SheetPictures { get; }
+    public byte[] FrameAliases { get; }
+    public int PaletteCount { get; }
+    public int PaletteVariants { get; }
+
+    public SpriteBank(byte[] data)
+    {
+        Data = data ?? throw new ArgumentNullException(nameof(data));
+        if (data.Length < 16) throw new InvalidDataException("Sprite bank is shorter than its header.");
+        uint count = U32(0);
+        if (count < 3 || count > 64) throw new InvalidDataException($"Invalid sprite bank section count {count}.");
+        AnimationTable = (int)U32(4); FrameTable = (int)U32(8); PaletteTable = (int)U32(12);
+        foreach (int offset in new[] { AnimationTable, FrameTable, PaletteTable })
+            if (offset < 16 || offset + 4 > data.Length) throw new InvalidDataException($"Sprite bank section offset 0x{offset:x} is outside the bank (0x{data.Length:x} bytes).");
+        AnimationCount = U16(AnimationTable) & 63;
+        int firstHeader = AnimationCount == 0 ? 2 : int.MaxValue;
+        for (int index = 0; index < AnimationCount; index++) firstHeader = Math.Min(firstHeader, U16(AnimationTable + 2 + index * 2));
+        int aliasStart = AnimationTable + (AnimationCount + 1) * 2, aliasEnd = AnimationTable + firstHeader;
+        FrameAliases = aliasEnd > aliasStart ? data.AsSpan(aliasStart, Math.Min(aliasEnd, data.Length) - aliasStart).ToArray() : [];
+        int frames = U16(FrameTable);
+        FrameCount = frames & 0x1ff; SheetPictures = (frames & 0x8000) != 0;
+        PaletteCount = U16(PaletteTable); PaletteVariants = U16(PaletteTable + 2);
+    }
+
+    internal uint U32(int at) => at >= 0 && at + 4 <= Data.Length ? BinaryPrimitives.ReadUInt32LittleEndian(Data.AsSpan(at)) : throw Outside(at, 4);
+    internal ushort U16(int at) => at >= 0 && at + 2 <= Data.Length ? BinaryPrimitives.ReadUInt16LittleEndian(Data.AsSpan(at)) : throw Outside(at, 2);
+    internal short S16(int at) => (short)U16(at);
+    internal byte U8(int at) => at >= 0 && at < Data.Length ? Data[at] : throw Outside(at, 1);
+    internal sbyte S8(int at) => (sbyte)U8(at);
+    private InvalidDataException Outside(int at, int size) => new($"Sprite bank read of {size} bytes at 0x{at:x} is outside the bank (0x{Data.Length:x} bytes).");
+
+    /// <summary>Offset of animation <paramref name="animation"/>'s header.</summary>
+    public int AnimationHeader(int animation)
+    {
+        if ((uint)animation >= (uint)AnimationCount) throw new ArgumentOutOfRangeException(nameof(animation), $"Sprite animation {animation} is outside the bank's {AnimationCount}.");
+        return AnimationTable + U16(AnimationTable + 2 + animation * 2);
+    }
+
+    /// <summary>Colour <paramref name="index"/> of palette <paramref name="palette"/> in variant <paramref name="variant"/> (a variant is PaletteCount palettes further).</summary>
+    public ushort Color(int palette, int variant, int index) => U16(PaletteTable + 4 + (palette + variant * PaletteCount) * 32 + index * 2);
+
+    /// <summary>
+    /// Compose frame <paramref name="number"/> (1-based; 0 and frames with no pieces draw nothing). Sheet-picture banks need
+    /// <paramref name="sheet"/>; <paramref name="variant"/> selects a palette variant (fe palette commands).
+    /// </summary>
+    public SpriteFrame Frame(int number, SpriteSheet? sheet = null, int variant = 0)
+    {
+        var none = new (int, int, int)[8];
+        if (number == 0) return new() { Number = 0, Left = 0, Top = 0, Image = new RgbaImage(1, 1), Pieces = [], Subgroups = none };
+        if (number < 1 || number > FrameCount) throw new InvalidDataException($"Sprite frame {number} is outside the bank's {FrameCount} frames.");
+        if (variant < 0 || variant > PaletteVariants) throw new InvalidDataException($"Sprite palette variant {variant} is outside the bank's {PaletteVariants}.");
+        if (SheetPictures && sheet == null) throw new InvalidDataException("This sprite bank's pictures are already in VRAM: its field VRAM and bank origin are required.");
+        int frames = FrameTable, data = frames + U16(frames + number * 2);
+        int header = U8(data), count = header & 63;
+        if (count == 0) return new() { Number = number, Left = 0, Top = 0, Image = new RgbaImage(1, 1), Pieces = [], Subgroups = none };
+        int cursor = data + (SheetPictures ? 4 + count * 2 : 6 + count * 4);
+        var groups = new (int X, int Y, int Angle)[8];
+        var placed = new List<(int X, int Y, RgbaImage Image, int Group)>();
+        int group = 4;
+        for (int piece = 0; piece < count; piece++)
+        {
+            bool flipY = false;
+            while ((U8(cursor) & 0x80) != 0)
+            {
+                int control = U8(cursor++);
+                if ((control & 0x40) != 0)
+                {
+                    group = control & 7;
+                    if ((control & 0x20) != 0) { groups[group].X = S8(cursor); groups[group].Y = S8(cursor + 1); cursor += 2; }
+                    groups[group].Angle = (control & 0x10) != 0 ? U8(cursor++) : 0;
+                    continue;
+                }
+                flipY = (control & 4) != 0;
+                if ((control & 1) != 0) cursor++;
+                if ((control & 2) != 0) cursor++;
+            }
+            int flags = U8(cursor);
+            var image = SheetPictures ? SheetPiece(data, piece, flags, sheet!, variant) : PackedPiece(data, piece, flags, variant);
+            if ((flags & 64) != 0) image = image.FlippedX();
+            if (flipY) image = image.FlippedY();
+            int x, y;
+            if ((header & 0x80) != 0) { x = S16(cursor + 1); y = S16(cursor + 3); cursor += 5; }
+            else { x = S8(cursor + 1); y = S8(cursor + 2); cursor += 3; }
+            placed.Add((x, y, image, group));
+        }
+        // Subgroup transforms apply after the whole frame is parsed: a later control can move a group already used.
+        var pieces = new List<SpritePiece>(placed.Count);
+        foreach (var (x0, y0, picture, g) in placed)
+        {
+            int x = x0, y = y0; var image = picture;
+            var (tx, ty, angle) = groups[g];
+            if (angle != 0) (image, x, y) = Rotate(image, x, y, angle);
+            pieces.Add(new(x + tx, y + ty, image, g));
+        }
+        int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
+        foreach (var piece in pieces)
+        {
+            left = Math.Min(left, piece.X); top = Math.Min(top, piece.Y);
+            right = Math.Max(right, piece.X + piece.Image.Width); bottom = Math.Max(bottom, piece.Y + piece.Image.Height);
+        }
+        var composed = new RgbaImage(right - left, bottom - top);
+        foreach (var piece in pieces) composed.PaintOpaque(piece.Image, piece.X - left, piece.Y - top);
+        return new() { Number = number, Left = left, Top = top, Image = composed, Pieces = pieces, SourceExtent = U8(data + 1), SourceHeight = U8(data + 3), Subgroups = groups };
+    }
+
+    /// <summary>A piece stored in the bank: u8 width, u8 height, u16 depth (bit 0: 8-bit), then 4- or 8-bit indices.</summary>
+    private RgbaImage PackedPiece(int frame, int piece, int flags, int variant)
+    {
+        int tile = FrameTable + U16(frame + 6 + piece * 4) * 4;
+        int width = U8(tile), height = U8(tile + 1), depth = U16(tile + 2) & 1;
+        var image = new RgbaImage(width, height);
+        int pixels = tile + 4;
+        if (pixels + (depth == 1 ? width * height : (width * height + 1) / 2) > Data.Length) throw Outside(pixels, width * height);
+        for (int index = 0; index < width * height; index++)
+        {
+            int value = depth == 1 ? Data[pixels + index] : (Data[pixels + index / 2] >> (index % 2 * 4)) & 15;
+            PsxVram.Color(Color(flags & 15, variant, value), image.Pixels.AsSpan(index * 4, 4));
+        }
+        return image;
+    }
+
+    /// <summary>
+    /// A piece already in VRAM: format byte (bit 0 8-bit, bits 1..3 page, bit 4 = 16-bit format with its own CLUT), then u, v,
+    /// width, height. Kernel 8001d8b8..8001d97c places the page from the bank origin or the actor's page table.
+    /// </summary>
+    private RgbaImage SheetPiece(int frame, int piece, int flags, SpriteSheet sheet, int variant)
+    {
+        int tile = FrameTable + U16(frame + 4 + piece * 2);
+        int format = U8(tile);
+        bool embedded = (format & 16) != 0;
+        if (embedded) { format = U8(tile) | U8(tile + 1) << 8; tile++; }
+        int u = U8(tile + 1), v = U8(tile + 2), width = U8(tile + 3), height = U8(tile + 4);
+        int depth = format & 1, packing = depth == 1 ? 2 : 4, bits = depth == 1 ? 8 : 4;
+        int tx, ty; Func<int, ushort> color;
+        if (embedded)
+        {
+            int page = (format >> 1) & 7;
+            tx = 768 + (page & 3) * 64; ty = (page >> 2) * 256;
+            int cx = (format >> 1) & 240, cy = ((format >> 9) & 15) + 460;
+            color = index => Word(sheet.Vram, cx + index, cy);
+        }
+        else if (sheet.Pages != null)
+        {
+            int page = (format & 14) >> 1;
+            (int X, int Y) place;
+            if (page == 0) place = sheet.Origin;
+            else if (!sheet.Pages.TryGetValue(page, out place)) throw new InvalidDataException($"Sprite sheet page {page} has no entry in its actor page table.");
+            if ((place.Y & ~0x1ff) != 0) throw new InvalidDataException("Sprite page table row is outside VRAM.");
+            tx = (place.X & 0x3ff) & ~63; ty = place.Y & 0x100;
+            u = (u + ((place.X & 63) >> 2)) & 255; v = (v + (place.Y & 255)) & 255;
+            int palette = flags & 15;
+            color = index => Color(palette, variant, index);
+        }
+        else
+        {
+            tx = (sheet.Origin.X + (format & 14) * 32) & ~63; ty = sheet.Origin.Y & ~255;
+            // 8001d934..8001d97c wrap the page to x & 0x3ff; a sheet there comes from the actor's page table.
+            if (tx >= 1024) throw new InvalidDataException($"Sprite sheet page {(format & 14) >> 1} lies past VRAM x=1024 and its actor page table is not known.");
+            u = (u + ((sheet.Origin.X & 63) >> (depth == 1 ? 1 : 2))) & 255; v = (v + (sheet.Origin.Y & 255)) & 255;
+            int palette = flags & 15;
+            color = index => Color(palette, variant, index);
+        }
+        var image = new RgbaImage(width, height);
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                int xs = (u + x) & 255, ys = (v + y) & 255;
+                ushort word = Word(sheet.Vram, tx + xs / packing, ty + ys);
+                int index = (word >> (xs % packing * bits)) & ((1 << bits) - 1);
+                PsxVram.Color(color(index), image.Pixels.AsSpan((y * width + x) * 4, 4));
+            }
+        return image;
+    }
+
+    private static ushort Word(PsxVram vram, int x, int y) => (uint)x < PsxVram.Width && (uint)y < PsxVram.Height ? vram[x, y] : throw new InvalidDataException($"Sprite sheet read of VRAM word ({x}, {y}) is outside the frame buffer.");
+
+    /// <summary>Rotates a piece about the sprite origin by angle/256 turn, nearest sampling at pixel centres.</summary>
+    private static (RgbaImage, int, int) Rotate(RgbaImage image, int x, int y, int angle)
+    {
+        double radians = angle * Math.Tau / 256, c = Math.Cos(radians), s = Math.Sin(radians);
+        double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+        foreach (int px in new[] { x, x + image.Width })
+            foreach (int py in new[] { y, y + image.Height })
+            {
+                double rx = c * px - s * py, ry = s * px + c * py;
+                minX = Math.Min(minX, rx); maxX = Math.Max(maxX, rx); minY = Math.Min(minY, ry); maxY = Math.Max(maxY, ry);
+            }
+        int left = (int)Math.Floor(minX + 1e-8), top = (int)Math.Floor(minY + 1e-8), right = (int)Math.Ceiling(maxX - 1e-8), bottom = (int)Math.Ceiling(maxY - 1e-8);
+        var result = new RgbaImage(right - left, bottom - top);
+        for (int oy = 0; oy < result.Height; oy++)
+            for (int ox = 0; ox < result.Width; ox++)
+            {
+                double px = ox + .5 + left, py = oy + .5 + top;
+                // Inverse rotation back into the piece.
+                double sx = c * px + s * py - x, sy = -s * px + c * py - y;
+                int ix = (int)Math.Floor(sx), iy = (int)Math.Floor(sy);
+                if (ix < 0 || iy < 0 || ix >= image.Width || iy >= image.Height) continue;
+                Buffer.BlockCopy(image.Pixels, (iy * image.Width + ix) * 4, result.Pixels, (oy * result.Width + ox) * 4, 4);
+            }
+        return (result, left, top);
+    }
+}

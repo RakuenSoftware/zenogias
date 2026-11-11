@@ -91,6 +91,11 @@ public interface IFieldHost
     void BoardGear(int slot);
     /// <summary>8004f34c: the current field number (fe 41 restarts a Gear record at it).</summary>
     int CurrentField { get; }
+    /// <summary>8009cd18: the actor has an open dialogue window (one of the four windows at 800c2aa0, stride 0x498,
+    /// whose owner +0x0e is the actor and whose +0x06 is 0).</summary>
+    bool DialogueWindowOpen(int actor);
+    /// <summary>f4 with operand 0 (8009bf14): starts closing the actor's open dialogue window (window +0x0c = 0).</summary>
+    void CloseDialogueWindow(int actor);
 }
 
 /// <summary>The arguments of 80076ac0 after the actor: VRAM slot, sprite-bank member, CLUT bank, CLUT x, and the two
@@ -137,4 +142,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual void ControlPlayer(int actor) => Calls.Add($"control({actor})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     public int CurrentField { get; set; }
+    public readonly System.Collections.Generic.HashSet<int> OpenWindows = new();
+    public virtual bool DialogueWindowOpen(int actor) => OpenWindows.Contains(actor);
+    public virtual void CloseDialogueWindow(int actor) => OpenWindows.Remove(actor);
 }
