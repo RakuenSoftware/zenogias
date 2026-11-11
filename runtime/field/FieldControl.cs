@@ -16,4 +16,10 @@ public sealed class FieldControl
     public int Running = -1;
     /// <summary>800adbe4: cleared by 56 (800930b8) while it hands over to the next field.</summary>
     public int Ready = -1;
+    /// <summary>800adbec: -1 while the field stays; 98 / 12 clear it to leave for <see cref="Field"/>.</summary>
+    public int Exit = -1;
+    /// <summary>8004f34c: the field number (with its 0x4000 / 0x8000 graphics flags); 98 writes the destination.</summary>
+    public int Field;
+    /// <summary>800b0048 / 800afd14: the leaving style 12 selects (800a5c40 serves modes 0..6) and its frames.</summary>
+    public int TransitionMode, TransitionTicks;
 }

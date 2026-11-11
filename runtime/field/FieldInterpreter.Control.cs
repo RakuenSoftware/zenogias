@@ -20,6 +20,18 @@ public sealed partial class FieldInterpreter
             vm.Advance(2);
         });
         Register(0x154, static vm => vm.LockControl());                                     // fe 54, 80093b10
+        Register(0x98, static vm => vm.ChangeField());                                      // 800932d0
+        Register(0x12, static vm =>                                                         // 80093200
+        {
+            var control = vm.Host.Control;
+            if (control.Running == 0 || control.Ready == 0 || vm.Host.FieldBusy) { vm.Yielded = true; return; }
+            vm.ChangeField();
+            // 800acdec(0) / (2) after 98's handler: the operands behind its five bytes (or, when it waited, the
+            // instruction's own first bytes; retail reads them either way).
+            control.TransitionMode = vm.ImmediateOrVariable(0);
+            control.TransitionTicks = vm.ImmediateOrVariable(2);
+            vm.Advance(4);
+        });
         Register(0x13f, static vm =>                                                        // fe 3f, 8008b0e8: low bytes of three 800acdec operands
         {
             var lighting = vm.Host.Lighting;
@@ -43,6 +55,34 @@ public sealed partial class FieldInterpreter
             vm.Host.CameraChanged(CameraChange.TrackHeight);
             vm.Advance(3);
         });
+    }
+
+    /// <summary>
+    /// 98 (800932d0): waits (yield, PC kept) until the field runs and is idle, then holds the player (800b2176 = -1)
+    /// and, unless a change is already pending (800adbec 0), records it as 80092f44 does: variable 4 the field it
+    /// leaves, 6 the controlled actor's direction sector (((+0x106 + 0x100) &gt;&gt; 9) + 2) &amp; 7, 8 the camera sector
+    /// (7 - ((800af98c - 0x100) &gt;&gt; 9)) &amp; 7, variable 0x12 + 1; then 800adbec = 0, variable 2 = entry (operand 3),
+    /// 8004f34c = field (operand 1). Yields and advances 5.
+    /// </summary>
+    private void ChangeField()
+    {
+        var control = Host.Control;
+        if (control.Running == 0 || control.Ready == 0 || Host.FieldBusy || Host.MovieRequested) { Yielded = true; return; }
+        control.PlayerHold = -1;
+        if (control.Exit != 0)
+        {
+            int entry = ImmediateOrVariable(3), field = ImmediateOrVariable(1);
+            Set(4, control.Field & 0x3fff);
+            Set(6, ((((short)Host.ControlledDirection + 0x100) >> 9) + 2) & 7);        // 8009744c
+            Set(8, (7 - (((short)Host.CameraViewHeading - 0x100) >> 9)) & 7);          // 8009a514
+            Set(0x12, (short)(Get(0x12) + 1));
+            control.Exit = 0;
+            Set(2, entry);
+            control.Field = field;
+            Host.FieldChangeRequested();
+        }
+        Yielded = true;
+        Advance(5);
     }
 
     /// <summary>fe 54 (80093b10): holds the player (800b2176 = -1), disables the menu and hides the compass, sets 0xc000

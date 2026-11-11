@@ -54,6 +54,7 @@ internal static class CameraRegisters
         Word("rotation stops 800af9f5", 0x175, 1, c => c.RotationStops, (c, v) => c.RotationStops = v);
         Word("distance 800af9f8", 0x178, 4, c => c.Distance, (c, v) => c.Distance = v);
         Word("pitch 800af9fc", 0x17c, 2, c => c.Pitch, (c, v) => c.Pitch = v);
+        list.Add(new("view heading 800af98c", 0x10c, 2, h => h.CameraViewHeading, (h, v) => h.CameraViewHeading = v));
         list.Add(new("zoom 800af9fe", 0x17e, 2, h => h.Zoom, (h, v) => h.Zoom = v));
         Word("heading goal 800afa0c", 0x18c, 4, c => c.HeadingGoal, (c, v) => c.HeadingGoal = v);
         Word("zoom ticks 800afa1c", 0x19c, 2, c => c.ZoomTicks, (c, v) => c.ZoomTicks = v);

@@ -28,7 +28,10 @@ ACTOR_COUNT, START = 4, 0x200
 CAMERA, CAMERA_SIZE, RELEASE, BUDGET = 0x800af880, 0x1c8, 0x800b21d8, 0x800afc7c
 SCREEN, SCREEN_SIZE = 0x800b20fc, 0xa4   # screen colour effect layers and the clear colour 800b219c (FieldScreen)
 # Control words: player hold 800b2176, menu / compass 800b21d0 / 800b21d1, lifecycle 800adbd8..800adbec (FieldControl).
-HOLD, SWITCHES, LIFECYCLE, LIFECYCLE_SIZE = 0x800b2176, 0x800b21d0, 0x800adbd8, 0x14
+HOLD, SWITCHES, LIFECYCLE, LIFECYCLE_SIZE = 0x800b2176, 0x800b21d0, 0x800adbd8, 0x18
+# Field change: busy words 800adb2c / 8004f308 / 800adb90, movie request 800adb70, field 8004f34c, leaving style
+# 800b0048 / 800afd14, controlled actor 800b226c (its entity +0x106 is the direction).
+BUSY, MOVIE, FIELD, STYLE, CONTROLLED = (0x800adb2c, 0x8004f308, 0x800adb90), 0x800adb70, 0x8004f34c, (0x800b0048, 0x800afd14), 0x800b226c
 AMBIENT, TRACK_HEIGHT = 0x800b225c, 0x800b21cd   # fe 3f back colour, fe 25 follow height byte
 # COP2 code the camera handlers reach: SquareRoot0 / VectorNormal (80048c4c..), Square0 (8004a414), SetGeomScreen (8004a14c).
 GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a14c, 0x8004a150))
@@ -96,6 +99,10 @@ class Sandbox:
         self.w(CAMERA, bytes.fromhex(case['camera'])); self.w(RELEASE, struct.pack('<I', case['release'])); self.w(BUDGET, struct.pack('<I', 8))
         self.w(SCREEN, bytes.fromhex(case['screen']))
         self.w(HOLD, struct.pack('<h', case['hold'])); self.w(SWITCHES, bytes(case['switches'])); self.w(LIFECYCLE, bytes.fromhex(case['lifecycle']))
+        for address, value in zip(BUSY, case['busy']): self.w(address, struct.pack('<i', value))
+        self.w(MOVIE, struct.pack('<i', case['movie'])); self.w(FIELD, struct.pack('<i', case['field']))
+        for address, value in zip(STYLE, case['style']): self.w(address, struct.pack('<i', value))
+        self.w(CONTROLLED, struct.pack('<i', case['controlled']))
         self.w(AMBIENT, bytes(case['ambient'])); self.w(TRACK_HEIGHT, bytes([case['track_height']]))
         self.gte = Gte(); self.projection = None
         for index, window in enumerate(case.get('windows', [])):
@@ -105,13 +112,14 @@ class Sandbox:
             self.w(ACTORS + actor * 0x5c + 0x4c, struct.pack('<I', ENTITIES + actor * 0x200))
             self.write_entity(ENTITIES + actor * 0x200, entity)
             self.w(ENTITIES + actor * 0x200 + 0x20, struct.pack('<3i', *case['positions'][actor]))
+            self.w(ENTITIES + actor * 0x200 + 0x106, struct.pack('<h', case['directions'][actor]))
         cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
         cpu.emu_start(self.table[code[0]], RETURN, count=200000)
         if cpu.reg_read(UC_MIPS_REG_PC) != RETURN: raise RuntimeError(f"handler for {code[0]:02x} did not return")
         return dict(vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
                     windows=[dict(w6=struct.unpack('<h', self.r(WINDOWS + i * 0x498 + 6, 2))[0], wc=struct.unpack('<h', self.r(WINDOWS + i * 0x498 + 0xc, 2))[0], owner=struct.unpack('<h', self.r(WINDOWS + i * 0x498 + 0xe, 2))[0]) for i in range(4)],
                     accumulated=struct.unpack('<H', self.r(0x800afc6c, 2))[0],
-                    camera=self.r(CAMERA, CAMERA_SIZE).hex(), screen=self.r(SCREEN, SCREEN_SIZE).hex(), release=struct.unpack('<I', self.r(RELEASE, 4))[0], budget=struct.unpack('<I', self.r(BUDGET, 4))[0], projection=self.projection, hold=struct.unpack('<h', self.r(HOLD, 2))[0], switches=list(self.r(SWITCHES, 2)), lifecycle=self.r(LIFECYCLE, LIFECYCLE_SIZE).hex(), ambient=list(self.r(AMBIENT, 3)), track_height=self.r(TRACK_HEIGHT, 1)[0], yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
+                    camera=self.r(CAMERA, CAMERA_SIZE).hex(), screen=self.r(SCREEN, SCREEN_SIZE).hex(), release=struct.unpack('<I', self.r(RELEASE, 4))[0], budget=struct.unpack('<I', self.r(BUDGET, 4))[0], projection=self.projection, hold=struct.unpack('<h', self.r(HOLD, 2))[0], switches=list(self.r(SWITCHES, 2)), lifecycle=self.r(LIFECYCLE, LIFECYCLE_SIZE).hex(), ambient=list(self.r(AMBIENT, 3)), field=struct.unpack('<i', self.r(FIELD, 4))[0], style=[struct.unpack('<i', self.r(a, 4))[0] for a in STYLE], track_height=self.r(TRACK_HEIGHT, 1)[0], yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
 
     def write_entity(self, base, e):
         self.w(base, struct.pack('<I', e['flags0'])); self.w(base + 4, struct.pack('<I', e['flags4']))
@@ -217,12 +225,14 @@ def camera_instruction(rng, op):
     if op == 0x13f: return bytes([0xfe, 0x3f]) + b''.join(literal_or_variable(rng, [0, 0x1e, 0xff, 0x17f]) for _ in range(3))
     if op == 0x125: return bytes([0xfe, 0x25, rng.choice([0, 1, rng.randrange(256)])])
     if op == 0xe5: return bytes([op]) + b''.join(literal_or_variable(rng, [0, 0x40, 0xff]) for _ in range(6)) + literal_or_variable(rng, [0, 100, 0x800]) + literal_or_variable(rng, [0x1000, 0x2000])
+    if op == 0x98: return bytes([op]) + literal_or_variable(rng, [1, 4, 200]) + literal_or_variable(rng, [0, 3])
+    if op == 0x12: return bytes([op]) + literal_or_variable(rng, [1, 4, 200]) + literal_or_variable(rng, [0, 3]) + literal_or_variable(rng, [0, 1, 6]) + literal_or_variable(rng, [1, 30])
     if op in CONTROL_OPS: return bytes([0xfe, op & 0xff])
     if op == 0xa1: return bytes([op]) + literal_or_variable(rng, [0, 1, 0x81, 0xff])
     raise ValueError(op)
 
 
-CONTROL_OPS = [0x14f, 0x150, 0x151, 0x152, 0x153, 0x154, 0x13f, 0x125, 0xe5]
+CONTROL_OPS = [0x14f, 0x150, 0x151, 0x152, 0x153, 0x154, 0x13f, 0x125, 0xe5, 0x98, 0x12]
 CAMERA_OPS = [0xa0, 0x63, 0xa3, 0x9b, 0x99, 0x60, 0x64, 0xac, 0x61, 0x62, 0x65, 0x66, 0xab, 0x9a, 0xef, 0xad, 0xae, 0x1a8, 0x1a9,
               0xaf, 0xb0, 0xb1, 0xf0, 0x16d, 0x16e, 0x76, 0x77, 0xa1, 0xf1, 0x9d, 0xf2, 0xe7, 0xf3]
 
@@ -262,8 +272,11 @@ def main():
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=[random_entity(rng) for _ in range(ACTOR_COUNT)],
                         windows=[dict(owner=rng.choice([0, 0, 1, 2, -1]), w6=rng.choice([0, 0, 1]), wc=rng.randrange(1, 0x8000)) for _ in range(4)],
                         camera=camera_block(rng), screen=screen_block(rng), hold=rng.choice([0, -1, 5]), switches=[rng.choice([0, 1]), rng.choice([0, 1])],
-                        ambient=[rng.randrange(256) for _ in range(3)], track_height=rng.randrange(256),
-                        lifecycle=b''.join(struct.pack('<i', rng.choice([0, -1, -1, 1])) for _ in range(5)).hex(), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(ACTOR_COUNT)])
+                        ambient=[rng.randrange(256) for _ in range(3)],
+                        busy=[rng.choice([0, 0, 0, 1]), rng.choice([0, 0, 0, -1]), rng.choice([0, 0, 0, 1])], movie=rng.choice([0, 0, 0, 1]), field=rng.randrange(0x10000), style=[rng.randrange(8), rng.randrange(60)],
+                        controlled=rng.randrange(ACTOR_COUNT), directions=[rng.randrange(-0x8000, 0x8000) for _ in range(ACTOR_COUNT)], track_height=rng.randrange(256),
+                        lifecycle=b''.join(struct.pack('<i', rng.choice([0, -1, -1, 1])) for _ in range(6)).hex(), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(ACTOR_COUNT)])
+            if op == 0x12: case['movie'] = 0   # with a movie request 98 waits and 12 reads its own opcode bytes as operands (the runtime refuses)
             if op in (0x62, 0x66):  # 8009cd7c: an operand that resolves to no actor reads memory past the actor table
                 case['party'][0] = rng.randrange(ACTOR_COUNT)
             case['after'] = box.run(case)

@@ -1,5 +1,6 @@
 using System;
 using Godot;
+using Wol.Engine.Flow;
 using Wol.Engine.World;
 using Xeno.Field;
 
@@ -69,6 +70,31 @@ public sealed class XenoFieldHost : IFieldHost
 
     public FieldScreen Screen => Field.Screen;
     public FieldControl Control => Field.Control;
+    /// <summary>800adb2c / 8004f308 / 800adb90 have no owner on the disc path yet (sound load, CD and the fe 4a family
+    /// set them in retail); none of them is raised, so the field is never busy.</summary>
+    public bool FieldBusy => false;
+    /// <summary>800adb70: the movie owner has a movie starting or running.</summary>
+    public bool MovieRequested => Field.Movie.Active != null;
+    /// <summary>800af98c as the frame update forms it from the goals (80073a64): ratan2(target - eye) - 0x400.</summary>
+    public int CameraViewHeading
+    {
+        get
+        {
+            var target = CameraGoal(CameraFocus.Target); var eye = CameraGoal(CameraFocus.Eye);
+            return (short)(Arctangent.Atan2(unchecked(target.Z - eye.Z), unchecked(target.X - eye.X)) - 0x400);
+        }
+    }
+    /// <summary>The controlled actor's +0x106 direction. The actor words are the actor lane's (FieldActor); until
+    /// that lands on this branch the disc path has no controlled actor and reads 0.</summary>
+    public int ControlledDirection => 0;
+    /// <summary>98 / 12: the one transition owner takes the change (scripts stop while it is pending, 800adb1c) and
+    /// the disc field view hands it to the title loop.</summary>
+    public void FieldChangeRequested()
+    {
+        var control = Control;
+        if (!Field.Transition.Request(new FieldDestination(control.Field, World.Variables.Read(2, false), control.TransitionMode, control.TransitionTicks), new PresentationReceipt(0, 0, 0), approach: false))
+            throw new InvalidOperationException($"Field change to {control.Field}: the transition owner already has one ({Field.Transition.Phase}).");
+    }
     /// <summary>ratan2 over the installed boot executable's table (set by the disc field view).</summary>
     public Xeno.Battling.BattlingArctangent Arctangent { get; set; } = null!;
     public FieldLighting Lighting => Field.Lighting;

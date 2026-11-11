@@ -73,6 +73,16 @@ public interface IFieldHost
     void LightingChanged(bool fog);
     /// <summary>Kernel ratan2 8004b32c over the boot executable's octant table (f3).</summary>
     Xeno.Battling.BattlingArctangent Arctangent { get; }
+    /// <summary>98 / 12 wait while one of 800adb2c (set), 8004f308 (-1) or 800adb90 (set) says the field is busy.</summary>
+    bool FieldBusy { get; }
+    /// <summary>800adb70: a movie start is requested (98 waits for it).</summary>
+    bool MovieRequested { get; }
+    /// <summary>800af98c: the view heading the frame update derives from the goals (ratan2(target - eye) - 0x400, 80073a64).</summary>
+    int CameraViewHeading { get; }
+    /// <summary>The controlled actor's (800b226c) script entity +0x106 direction (4096 per turn).</summary>
+    int ControlledDirection { get; }
+    /// <summary>98 / 12 cleared 800adbec: the field leaves for <see cref="FieldControl.Field"/> at entry variable 2.</summary>
+    void FieldChangeRequested();
     /// <summary>Field lifecycle and control words (<see cref="FieldControl"/>).</summary>
     FieldControl Control { get; }
     /// <summary>800b21d0: the menu button does not open the main menu (fe 4f clears, fe 50 / fe 54 set, fe 53 clears).</summary>
@@ -122,6 +132,12 @@ public class UnboundFieldHost : IFieldHost
     public virtual CameraFollow CameraFollow => new(Camera.Heading, Camera.Pitch, Camera.Distance, Zoom);
     public FieldScreen Screen { get; } = new();
     public FieldControl Control { get; } = new();
+    public bool FieldBusy { get; set; }
+    public bool MovieRequested { get; set; }
+    public int CameraViewHeading { get; set; }
+    public int ControlledDirection { get; set; }
+    public int FieldChanges;
+    public virtual void FieldChangeRequested() => FieldChanges++;
     public Xeno.Battling.BattlingArctangent? Ratan2;
     public Xeno.Battling.BattlingArctangent Arctangent => Ratan2 ?? throw new System.InvalidOperationException("The test host has no ratan2 table.");
     public FieldLighting Lighting { get; } = new();

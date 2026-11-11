@@ -45,6 +45,7 @@ public partial class DiscFieldView : Node3D
             var world = loop.Campaign ??= new XenoWorld();
             Host = new XenoFieldHost(Field, world, State) { Drawings = new FieldSpriteDrawings(archive, data.Vram, GetNode<XenogearsAssets>("/root/XenogearsAssets")) };
             Host.Arctangent = Arctangent ??= Xeno.Battling.BattlingArctangent.FromExecutable(Discs(TitleLoop.DiscRoot).Executable(1));
+            State.Control.Field = loop.FieldId;
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();
@@ -58,5 +59,11 @@ public partial class DiscFieldView : Node3D
     {
         Host.CameraFrame();
         Interpreter.Frame();
+        // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.
+        if (State.Transition.Phase == FieldTransitionPhase.Ready)
+        {
+            var destination = State.Transition.Destination;
+            GetNode<TitleLoop>("/root/TitleLoop").ChangeField(destination.Field, destination.Entry);
+        }
     }
 }

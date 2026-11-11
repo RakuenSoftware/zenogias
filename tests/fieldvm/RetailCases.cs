@@ -79,6 +79,13 @@ internal static class RetailCases
             var words = Convert.FromHexString(lifecycleHex.GetString()!);
             host.Control.Running = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(4)); host.Control.Ready = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0xc));
             host.Control.PlayerHold = item.GetProperty("hold").GetInt32();
+            host.Control.Exit = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0x14));
+            var busy = item.GetProperty("busy");
+            host.FieldBusy = busy[0].GetInt32() != 0 || busy[1].GetInt32() == -1 || busy[2].GetInt32() != 0;
+            host.MovieRequested = item.GetProperty("movie").GetInt32() != 0;
+            host.Control.Field = item.GetProperty("field").GetInt32();
+            host.Control.TransitionMode = item.GetProperty("style")[0].GetInt32(); host.Control.TransitionTicks = item.GetProperty("style")[1].GetInt32();
+            host.ControlledDirection = item.GetProperty("directions")[item.GetProperty("controlled").GetInt32()].GetInt32();
             var ambient = item.GetProperty("ambient");
             host.Lighting.AmbientRed = (byte)ambient[0].GetInt32(); host.Lighting.AmbientGreen = (byte)ambient[1].GetInt32(); host.Lighting.AmbientBlue = (byte)ambient[2].GetInt32();
             host.Camera.TrackHeight = item.GetProperty("track_height").GetInt32();
@@ -109,7 +116,11 @@ internal static class RetailCases
             if (after.GetProperty("hold").GetInt32() != (short)host.Control.PlayerHold) return $"800b2176 retail {after.GetProperty("hold").GetInt32()}, runtime {host.Control.PlayerHold}";
             if ((after.GetProperty("switches")[0].GetInt32() != 0) != host.MenuDisabled || (after.GetProperty("switches")[1].GetInt32() != 0) != host.CompassHidden) return "menu / compass switch";
             if (after.GetProperty("switches")[0].GetInt32() > 1 || after.GetProperty("switches")[1].GetInt32() > 1) return "menu / compass byte is not 0/1";
-            if (after.GetProperty("lifecycle").GetString() != lifecycleHex.GetString()) return "retail changed a lifecycle word";
+            var lifecycleAfter = Convert.FromHexString(after.GetProperty("lifecycle").GetString()!); var lifecycleBefore = Convert.FromHexString(lifecycleHex.GetString()!);
+            if (!lifecycleAfter.AsSpan(0, 0x14).SequenceEqual(lifecycleBefore.AsSpan(0, 0x14))) return "retail changed a lifecycle word";
+            if (BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0x14)) != host.Control.Exit) return $"800adbec retail {BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0x14))}, runtime {host.Control.Exit}";
+            if (after.GetProperty("field").GetInt32() != host.Control.Field) return $"8004f34c retail {after.GetProperty("field").GetInt32():x}, runtime {host.Control.Field:x}";
+            if (after.GetProperty("style")[0].GetInt32() != host.Control.TransitionMode || after.GetProperty("style")[1].GetInt32() != host.Control.TransitionTicks) return "leaving style 800b0048 / 800afd14";
             var ambientAfter = after.GetProperty("ambient");
             if (ambientAfter[0].GetInt32() != host.Lighting.AmbientRed || ambientAfter[1].GetInt32() != host.Lighting.AmbientGreen || ambientAfter[2].GetInt32() != host.Lighting.AmbientBlue) return "back colour 800b225c";
             if (after.GetProperty("track_height").GetInt32() != host.Camera.TrackHeight) return "follow height 800b21cd";
