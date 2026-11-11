@@ -68,6 +68,14 @@ public partial interface IGearHost
     /// 8 (0ah, target reactions 800aa564/800aa454), 9 (1ch, 800a3640; 6 disabled). The record starts at
     /// <paramref name="offset"/> of <paramref name="data"/>: s16 frame, type byte, then its fields.</summary>
     void TimelineEvent(GearController controller, int type, byte[] data, int offset) => throw new GearProgramException("The Gear host does not model TimelineEvent (800ae2a4).");
+    /// <summary>1b / 1c act on the screen slots (battle 800abccc / 800abefc); the field copy's table maps both to 801e5974,
+    /// the loop's continuation (two-byte no-ops).</summary>
+    bool HasScreenSlots => throw new GearProgramException("The Gear host does not say whether 1b/1c have screen slots (800abccc).");
+    /// <summary>Timeline records 3/4, enabled: the emitter starts (battle 800ae854..800ae928: below +10c, 800a32d8 with the
+    /// record's bytes; the field copy 801e5fa8 only passes the record).</summary>
+    void StartEmitter(GearController controller, int index, int mode, byte[] data, int offset) => throw new GearProgramException("The Gear host does not model StartEmitter (800a32d8).");
+    /// <summary>1a 800abc08 -> 8004495c MoveImage: the VRAM rectangle (x, y, width, height) is copied to (toX, toY).</summary>
+    void MoveImage(int x, int y, int width, int height, int toX, int toY) => throw new GearProgramException("The Gear host does not model MoveImage (8004495c).");
     /// <summary>3c 800aca04: 8003a3b8(800ae220(controller, set) + sound, volume 0, ticks): the sound of the Gear's set fades
     /// out (set 0 the resident battle set 8005919c, 1 the Gear's own (+b0 entry 1), 2 the bundle's (+b4 entry 1), 3
     /// 800c4924's).</summary>

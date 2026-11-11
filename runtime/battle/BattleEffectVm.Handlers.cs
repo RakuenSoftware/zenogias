@@ -565,7 +565,7 @@ public sealed partial class BattleEffectVm
         foreach (int field in new[] { 0x0, 0x4, 0x8, 0xc, 0x10, 0x14 }) child.Set32(field, parent.S32(field));
         if (mode != 0) Array.Copy(parent.Object, child.Object, 0xc);
         Start(child, bank, header);
-        parent.Children.Add(child); Tasks.Add(child);
+        parent.Children.Add(child); Add(child);
         TypeStart(child, type);
         Spawns++; if (child.Ticker == BattleEffectTicker.CameraController) ControllersStarted++;
         Host.Spawned(child);
@@ -606,7 +606,7 @@ public sealed partial class BattleEffectVm
         task.Set16(0x82, 0x2000);
         task.Set32(0, x << 16); task.Set32(4, y << 16); task.Set32(8, z << 16);
         Start(task, set.Data, header);
-        Tasks.Add(task);
+        Add(task);
         TypeStart(task, type);
         Spawns++; if (task.Ticker == BattleEffectTicker.CameraController) ControllersStarted++;
         Host.Spawned(task);

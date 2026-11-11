@@ -60,6 +60,10 @@ public sealed class BattleEffectTask
     public bool Released;
     /// <summary>Kernel task +14 bit 30 (bc a4 / a5): the parent's release of its children (8001ce74) passes this task over.</summary>
     public bool KeepOnRelease;
+    /// <summary>Kernel task +14 bit 31: allocated while the action counted its tasks (800591ac); its free counts 80059464 down.</summary>
+    public bool Counted;
+    /// <summary>The count window (<see cref="BattleEffectVm.OpenTaskCount"/>) the mark belongs to.</summary>
+    public int CountWindow;
     /// <summary>A battle module's drawing task (<see cref="BattleEffectTicker.ModuleDrawing"/>): its tick and state.</summary>
     public BattleModuleDrawing? ModuleDrawing;
     /// <summary>+48 / +4c: the task's animation sets; animation n (negative: the alternate set, ~n) -> its bank and header.</summary>

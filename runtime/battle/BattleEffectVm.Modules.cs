@@ -82,7 +82,7 @@ public sealed partial class BattleEffectVm
     private void StartModuleDrawing(BattleEffectTask parent, BattleModuleDrawing drawing, string name)
     {
         var child = new BattleEffectTask { Name = $"{parent.Name}/module {ModuleLoaded} {name}", Parent = parent, Ticker = BattleEffectTicker.ModuleDrawing, ModuleDrawing = drawing };
-        parent.Children.Add(child); Tasks.Add(child);
+        parent.Children.Add(child); Add(child);
         Host.Spawned(child);
     }
 }

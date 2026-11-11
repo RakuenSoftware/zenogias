@@ -88,7 +88,7 @@ public partial class DiscBattleView : Node3D
             var arena = BattleArenaSource.Load(disc, row, Vram);
             Encounter = BattleEncounter.FromDisc(world, disc, FieldId, Formation);
             // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
-            Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom);
+            Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom, request.Entry);
             var state = Encounter.State;
             var (document, textures) = FieldDiscDocument.BuildArena(arena);
             var objects = document["objects"].AsGodotArray();
@@ -98,7 +98,7 @@ public partial class DiscBattleView : Node3D
                 objects.Add(new Godot.Collections.Dictionary { ["id"] = slot, ["model"] = -1, ["position"] = new Godot.Collections.Array { actor.Home.X, actor.Home.Y, actor.Home.Z }, ["sprite"] = true, ["grounded"] = true });
             }
             AddTargetMarkers(document, state, disc);
-            AddEffectActors(document); AddModelActors(document);
+            AddEffectActors(document); AddModelActors(document); AddCloneActors(document);
             Field = new FieldScene(); AddChild(Field);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
