@@ -27,13 +27,19 @@ public partial class ValidateDiscTitle : Node
         int code = 1;
         try
         {
-            int saveField = -1, talk = -1; string[] skips = []; string saveRoot = "";
+            int saveField = -1, talk = -1, menuField = -1; bool saveWord = false; string[] skips = []; string saveRoot = ""; var requests = new System.Collections.Generic.List<(int Request, int Parameter)>();
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 string Value() => arg[(arg.IndexOf('=') + 1)..];
                 if (arg.StartsWith("--save=", StringComparison.Ordinal)) saveField = int.Parse(Value());
                 else if (arg.StartsWith("--save-root=", StringComparison.Ordinal)) saveRoot = Value();
                 else if (arg.StartsWith("--talk=", StringComparison.Ordinal)) talk = int.Parse(Value());
+                else if (arg == "--save-word") saveWord = true;
+                else if (arg.StartsWith("--menus=", StringComparison.Ordinal))
+                {
+                    var parts = Value().Split(':'); menuField = int.Parse(parts[0]);
+                    foreach (string item in parts[1].Split(',')) { var rp = item.Split('/'); requests.Add((int.Parse(rp[0]), int.Parse(rp[1]))); }
+                }
                 else if (arg.StartsWith("--capture-prefix=", StringComparison.Ordinal)) _prefix = Value();
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = Value().Split(',');
             }
@@ -55,7 +61,11 @@ public partial class ValidateDiscTitle : Node
             if (!TitleLoop.DiscFields) throw new Exception("The normal startup did not choose the disc path for the installed discs.");
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); if (assets.Failure != "") throw new Exception(assets.Failure);
 
-            if (saveField < 0)
+            if (menuField >= 0)
+            {
+                await MenuScreens(loop, menuField, requests);
+            }
+            else if (saveField < 0)
             {
                 await Title(loop);
                 await Tap("ui_up"); await Seconds(0.2); await Capture("new-game-cursor"); await Tap("ui_accept");
@@ -84,7 +94,13 @@ public partial class ValidateDiscTitle : Node
                     slot.Pc = (ushort)view.Interpreter.Script.Entry(talk, 2); slot.Priority = 3; slot.Script = 2;
                     GD.Print($"DISC_TITLE talk (analysis only) actor={talk} entry=2 pc={slot.Pc:x4}");
                 }
-                else await Tap("battle_medium");
+                else
+                {
+                    // --save-word (analysis only): the save point's fe 99 00 (800b236c = 1), so the menu button's main menu
+                    // allows File / Save; the fields that hold a save point do not load on the disc path yet.
+                    if (saveWord) { view.State.Menus.Mode = 1; GD.Print("DISC_TITLE save word (analysis only) 800b236c=1"); }
+                    await Tap("battle_medium");
+                }
                 for (int frame = 0; frame < 120 && !loop.MainMenu.IsOpen; frame++) { await Frame(); Fail(loop); }
                 if (!loop.MainMenu.IsOpen) throw new Exception("The main menu did not open.");
                 GD.Print($"DISC_TITLE main_menu open parameter={view.State.Menus.Parameter:x2} time=\"{loop.MainMenu.TimeText}\" play_time={loop.Campaign!.PlayTime}");
@@ -97,7 +113,9 @@ public partial class ValidateDiscTitle : Node
                 if (!loop.Occupied(0)) throw new Exception("The save was not written: " + loop.MainMenu.Status);
                 await Capture("saved");
                 var world = loop.Campaign!;
-                uint gold = world.Gold, time = world.PlayTime; int field = world.Resume.Field, entry = world.Resume.Entry, saved54 = world.Variables.Read(0x54, false);
+                // The play time the save holds (the counter runs on while the menu is open, as in retail).
+                using var saveFile = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(System.IO.Path.Combine(ProjectSettings.GlobalizePath(saveRoot), "slot-01.json")));
+                uint gold = world.Gold, time = saveFile.RootElement.GetProperty("payload").GetProperty("world").GetProperty("play_time").GetUInt32(); int field = world.Resume.Field, entry = world.Resume.Entry, saved54 = world.Variables.Read(0x54, false);
                 string words = string.Join(",", world.Variables.Words.ToArray().Take(0x200).Select(w => w.ToString("x")));
                 GD.Print($"DISC_TITLE saved field={field} entry={entry} var54={saved54} gold={gold} play_time={time}");
                 while (loop.MainMenu.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
@@ -117,6 +135,73 @@ public partial class ValidateDiscTitle : Node
         }
         catch (Exception error) { GD.PrintErr("DISC_TITLE error " + error); }
         GetTree().Quit(code);
+    }
+
+    /// <summary>
+    /// --menus=FIELD:R/P,... (analysis only): in FIELD the validator raises menu request R with parameter P as its opcode
+    /// does (80059171 = P, 800adb64 = R, 8004f350 + 1: fe 56 / fe 58 / fe 5a / fe da), because the fields whose scripts
+    /// raise them do not load on the disc path yet; the field loop serves it (800789b8), the typed screen opens over the one
+    /// campaign, the player leaves it with real input and the service's tail runs.
+    /// </summary>
+    private async Task MenuScreens(TitleLoop loop, int field, System.Collections.Generic.List<(int Request, int Parameter)> requests)
+    {
+        loop.ChangeField(field);
+        while (!IsInstanceValid(loop.DiscField) || loop.DiscField!.Interpreter == null) { await Frame(); Fail(loop); }
+        var view = loop.DiscField!; var menus = view.State.Menus;
+        ulong waitEnd = Time.GetTicksMsec() + 90000;
+        while (Time.GetTicksMsec() < waitEnd && !(view.Host.PlayerControlTicked && view.Host.Control.PlayerHold == 0 && !view.State.MenuDisabled))
+        {
+            if (view.Host.DialogueWindows.Windows.Any(w => w.Closing == 0)) await Tap("ui_accept"); else await Seconds(0.2);
+            Fail(loop);
+        }
+        await Seconds(1);
+        foreach (var (request, parameter) in requests)
+        {
+            menus.Parameter = parameter; menus.Raise(request);
+            GD.Print($"DISC_TITLE raise (analysis only) request={request:x2} parameter={parameter} module={FieldMenus.Module(request)}");
+            for (int frame = 0; frame < 120 && !loop.DiscMenuOpen; frame++) { await Frame(); Fail(loop); }
+            if (!loop.DiscMenuOpen) throw new Exception($"Request {request:x2} was not served.");
+            await Seconds(0.4); await Capture($"request-{request:x2}");
+            var world = loop.Campaign!;
+            switch (request)
+            {
+                case FieldMenus.PartyOrganization:
+                {
+                    var state = loop.PartyOrganization.State!;
+                    GD.Print($"DISC_TITLE party status=\"{loop.PartyOrganization.Status}\" party={string.Join(",", state.Party.ToArray())}");
+                    await Tap("ui_cancel");
+                    break;
+                }
+                case FieldMenus.NameEntry:
+                {
+                    var state = loop.NameEntry.State!;
+                    GD.Print($"DISC_TITLE name_entry slot={state.Target.Index} name=\"{new string(state.Text)}\"");
+                    for (int i = 0; i < 20 && loop.NameEntry.IsOpen; i++) { await Tap("ui_accept"); Fail(loop); }
+                    GD.Print($"DISC_TITLE name_entry entered name=\"{world.Names.Resolve(parameter, "?")}\"");
+                    break;
+                }
+                case FieldMenus.GearShop:
+                {
+                    var state = loop.GearShop.State!;
+                    GD.Print($"DISC_TITLE gear_shop merchant={state.Merchant.Merchant} stock={state.Merchant.Stock.Length} pilot={state.Pilot!.Id} gold={world.Gold}");
+                    for (int i = 0; i < 6 && loop.GearShop.IsOpen; i++) { await Tap("ui_cancel"); Fail(loop); }
+                    break;
+                }
+                case FieldMenus.SavePrompt:
+                {
+                    GD.Print($"DISC_TITLE save_prompt text=\"{loop.SavePromptText.Replace('\n', ' ')}\"");
+                    await Tap("ui_accept"); await Seconds(0.4); await Capture("save-slots");
+                    await Tap("ui_accept"); await Seconds(0.4);
+                    GD.Print($"DISC_TITLE save_prompt saved occupied={loop.Occupied(0)}");
+                    break;
+                }
+            }
+            for (int frame = 0; frame < 120 && loop.DiscMenuOpen; frame++) { await Frame(); Fail(loop); }
+            await Seconds(0.3); Fail(loop);
+            GD.Print($"DISC_TITLE request {request:x2} closed open={loop.DiscMenuOpen} request_word={menus.Request:x2} pending={menus.Pending} paused={loop.Paused} field={loop.FieldId}");
+            await Capture($"after-{request:x2}");
+            if (loop.DiscMenuOpen) throw new Exception($"Request {request:x2} did not close.");
+        }
     }
 
     /// <summary>The save's words and the loaded campaign's, apart from the words the title's load writes (0x46, 4).</summary>
