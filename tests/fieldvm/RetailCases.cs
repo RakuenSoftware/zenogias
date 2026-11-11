@@ -180,6 +180,7 @@ internal static class RetailCases
                 for (int index = 0; index < host.Items[category].Length; index++)
                 { var slot = campaignWords.GetProperty("items")[category][index]; host.Items[category][index] = (slot[0].GetInt32(), slot[1].GetInt32()); }
         }
+        if (item.TryGetProperty("start_frames", out var startFrames)) host.Control.StartFrames = startFrames.GetInt32();
         if (item.TryGetProperty("triggers", out var triggers))
         {
             host.TriggerBlock = Convert.FromHexString(triggers.GetString()!);

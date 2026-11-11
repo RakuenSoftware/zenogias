@@ -28,4 +28,10 @@ public sealed class FieldControl
     /// <summary>800adb88: a battle was requested (71 / fe 84 store 1, the only value written besides 0); cleared only by field init (800707e8). fe 7f waits
     /// while it is set.</summary>
     public bool BattleRequested;
+    /// <summary>800adc18: 4 at field init (8007088c), lowered once a frame to 0 by the music step 80078b5c (80078b9c..80078bb4);
+    /// while it is not 0, fe 02 takes every actor as on screen.</summary>
+    public int StartFrames = 4;
+
+    /// <summary>80078b98..80078bb4: the frame's countdown of <see cref="StartFrames"/>.</summary>
+    public void CountStartFrame() { if (StartFrames != 0) StartFrames--; }
 }

@@ -155,6 +155,7 @@ public partial class DiscFieldView : Node3D
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         MenuFrame();
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
+        Host.Control.CountStartFrame(); // 80078b5c's tail: 800adc18
         State.Screen.Warp.Frame(); // 80075638 -> 800a4dac: the distortion's parameters and phases (the engine draws it)
         Field.AdvancePresentation(); // the frame's draw (800756f0): the scene's jobs (camera moves, fader, windows) step once
         State.Input.Pressed = 0; // 80074754 builds the pressed word per frame: this frame's edges are spent
