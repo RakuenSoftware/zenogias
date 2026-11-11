@@ -383,7 +383,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void ActorSprite(int actor, in FieldSpriteSetup setup)
     {
         Sprites.Add((actor, setup));
-        if (Drawings?.Bind(Scene, actor, setup) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement);
+        if (Drawings?.Bind(Scene, actor, setup) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement, bound.Asset);
     }
     /// <summary>d6: the engine's dialogue transition length (FieldScene.SetDialogueTransition); the mode word has no other reader yet.</summary>
     public int DialogueTransitionMode { get; private set; }

@@ -119,7 +119,7 @@ public sealed partial class BattleEffectVm
             {
                 int model = at + 1 + offset;
                 if (model < 0 || model + 0x10 > task.Code.Length) throw new BattleEffectException($"Battle effect f3 at 0x{at:x} (task {task.Name}) names a model at 0x{model:x}, outside its bank.");
-                task.Model = task.Code; task.ModelAt = model;
+                task.Model = task.Code; task.ModelAt = model; task.ModelKind = SpriteModelKind.Tmd;
             }
             vm.Host.Drew(task); return Exit.Advance;
         }, 0xf3);

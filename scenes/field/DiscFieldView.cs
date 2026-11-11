@@ -44,6 +44,7 @@ public partial class DiscFieldView : Node3D
             var archive = FieldArchive.Load(disc, FieldId);
             var data = FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc));
             var (document, textures) = FieldDiscDocument.Build(data);
+            XenoFieldHost.AddChildActors(document); // the actors the sprite programs' spawned children draw on
             // Retail's views are proper rotations of its y-down coordinates (look-at 80073750): draw mirrored.
             // The player is held by the scripts' own rule (a7: a choice waits or 800b2176), not by an open window.
             Field = new FieldScene { MirrorView = XenoHandedness.MirrorView, DialoguesHoldPlayer = false }; AddChild(Field);

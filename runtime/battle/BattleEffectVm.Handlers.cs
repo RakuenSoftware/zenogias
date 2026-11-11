@@ -260,14 +260,14 @@ public sealed partial class BattleEffectVm
         {
             int model = at + 1 + (o[0] | o[1] << 8 | (sbyte)o[2] << 16);
             if (model < 0 || model + 0x10 > task.Code.Length) throw new BattleEffectException($"Sprite program f5 at 0x{at:x} (task {task.Name}) names a model at 0x{model:x}, outside its bank.");
-            task.Model = task.Code; task.ModelAt = model; vm.Host.Drew(task); return Exit.Advance;
+            task.Model = task.Code; task.ModelAt = model; task.ModelKind = SpriteModelKind.FieldModelBlock; vm.Host.Drew(task); return Exit.Advance;
         }, 0xf5);
         // f6 800211dc: as f5 with the TMD prepared by 8002c3e8 and its header skipped: object +34 = model + 10h.
         Register(static (vm, task, at, o) =>
         {
             int model = at + 1 + (o[0] | o[1] << 8 | (sbyte)o[2] << 16) + 0x10;
             if (model < 0x10 || model > task.Code.Length) throw new BattleEffectException($"Sprite program f6 at 0x{at:x} (task {task.Name}) names a model at 0x{model - 0x10:x}, outside its bank.");
-            task.Model = task.Code; task.ModelAt = model; vm.Host.Drew(task); return Exit.Advance;
+            task.Model = task.Code; task.ModelAt = model; task.ModelKind = SpriteModelKind.FieldModel; vm.Host.Drew(task); return Exit.Advance;
         }, 0xf6);
         // f7 80021278: the f6 build, then its tail (80021300) clears the word at [s2 + 10h] + 4 with the caller's s2: on the
         // kernel step the opcode byte (800248d4), so it reads 107h, an unaligned address (an address error on the console); on
