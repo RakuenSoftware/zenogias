@@ -238,6 +238,10 @@ public partial class DiscBattleView : Node3D
             Pictures.Words.Move(x, y, width, height, toX, toY);
             foreach (var slot in _sheetSetSlots) _staleSheetSlots.Add(slot);
         };
+        // The frame builds' VRAM writes (8001dae8 queue, applied by 80025044) and sprite program fc's uploads on the same VRAM:
+        // a packed set's pictures and palettes. Sheet sets composed from VRAM are not composed again for them.
+        Playback.Vm.UploadVram = (x, y, width, height, words) => Pictures.Words.Write(x, y, width, height, words);
+        Playback.Vm.ClearVram = (x, y, width, height) => Pictures.Words.Fill(x, y, width, height, 0, 0, 0);
         Playback.ReloadResidentWaves = () => throw new NotSupportedException("800bf9ec: directory 0x2c file 1's waves are uploaded again through 8002dde4, which the sound host does not model.");
         Playback.LoadGearBank = sound.LoadGearBank;
         // The Gears' sounds (800ae220 sets resolved): play 80039e60, level 8003a2e4, volume 8003a3b8.

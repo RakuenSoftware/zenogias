@@ -46,6 +46,15 @@ public sealed class BattleOverlayTables
     public short Half(uint address) => BinaryPrimitives.ReadInt16LittleEndian(Image.AsSpan(At(address)));
     public ReadOnlySpan<byte> Bytes(uint address, int count) => Image.AsSpan(At(address), count);
 
+    /// <summary>The spline weights 800c0d18 reads (pointer 800c3a68 -> 800c37e8): five kinds of eight steps of four s32
+    /// weights (4096 = 1; each row sums to 16384).</summary>
+    public int[] SplineWeights()
+    {
+        uint table = Word(0x800c3a68); var weights = new int[5 * 8 * 4];
+        for (int i = 0; i < weights.Length; i++) weights[i] = (int)Word(table + (uint)i * 4);
+        return weights;
+    }
+
     /// <summary>The 8-by-3 basic-attack chain at 800c34b4: entry step*3+input is the next chain row, one-based record.</summary>
     public byte[] BasicChain() => Bytes(0x800c34b4, 24).ToArray();
 
