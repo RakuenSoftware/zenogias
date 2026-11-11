@@ -60,7 +60,6 @@ public partial class FieldView : Node3D, IScenePresentation
         ScreenPicture = XenoScreenPicture.Load(Field, Document, Textures);
         TextureRegions = XenoTextureRegions.Load(Field, Document, Textures);
         Vram = XenoVramPictures.Load(Field, Document, Textures, _assets.FieldData(Document));
-        if (!battle && (_loop.FieldId == 1 || _loop.FieldId is >= 5 and <= 14) && SetRoundedArchitecture(true) != Error.Ok) { _loop.FieldFailed("Cannot prepare rounded Lahan architecture."); return; }
         var lighting = Document.GetValueOrDefault("lighting", new GDictionary()).AsGodotDictionary();
         bool linearLighting = lighting.GetValueOrDefault("color_space", "").AsString() == "linear";
         if (lighting.TryGetValue("ambient", out var ambientValue))
@@ -177,35 +176,6 @@ public partial class FieldView : Node3D, IScenePresentation
         Field.PresentationFailed += _loop.FieldFailed;
         foreach (var material in Field.Materials) material.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
         GetNode<DisplaySettings>("/root/DisplaySettings").ApplyGraphics(); _loop.FieldReady(this);
-    }
-    /// <summary>Xeno's architecture policy; the shared field owns display-mesh subdivision.</summary>
-    public Error SetRoundedArchitecture(bool enabled)
-    {
-        if (_loop.NativeBattle != null) return Error.Unavailable;
-        int[] architecture = _loop.FieldId switch
-        {
-            1 => [46,47,48,49,51,52,54,56,57,58,60],
-            5 => [0,3,20], 6 => [0,4,12,14,15], 7 => [12,13,16], 8 => [6,8],
-            9 => [12,13,14,19], 10 => [0,4,11], 11 => [8,9,15,17,18],
-            12 => [0,10,15], 13 => [10,11,12,15], 14 => [16,17,18,19],
-            _ => []
-        };
-        if (architecture.Length == 0) return Error.Unavailable;
-        foreach (int model in architecture)
-        {
-            var result = Field.RoundModel(model, subdivisions: enabled ? 2 : 0, maxDisplacement: _loop.FieldId == 1 ? .35f : .12f, creaseAngleDegrees: 75);
-            if (result != Error.Ok) return result;
-        }
-        for (int model=0;model<Field.ModelMeshes.Count;model++)
-        {
-            if (Array.IndexOf(architecture,model)>=0 || Field.ModelMeshes[model].GetBlendShapeCount()!=0) continue;
-            if (_loop.FieldId==1 && model is 71 or 72 or 74) continue; // Terrain, distant backdrop and hidden transition plane.
-            var size=Field.ModelMeshes[model].GetAabb().Size;
-            if(size.Y<.001f && Math.Max(size.X,size.Z)>2)continue; // Authored floor footprints stay exact.
-            var result=Field.RoundModel(model,subdivisions:enabled?3:0,strength:0,roundCircles:true);
-            if(result!=Error.Ok){GD.PushError($"Circular model {model} in field {_loop.FieldId}: {result}");return result;}
-        }
-        return Error.Ok;
     }
     public async Task PrepareForPresentation()
     {

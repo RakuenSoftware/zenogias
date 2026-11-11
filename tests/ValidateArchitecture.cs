@@ -37,7 +37,7 @@ public partial class ValidateArchitecture : Node
             field.SetCameraScriptMode(true);field.SetProcess(false);
             foreach(bool rounded in new[] {false,true})
             {
-                if(view.SetRoundedArchitecture(rounded)!=Error.Ok)throw new InvalidOperationException("Architecture policy failed.");
+                field.RoundCurvedModels=rounded;
                 var displayed=(ArrayMesh)field.Actors["125"].GetChild<MeshInstance3D>(0).Mesh;
                 if(rounded ? displayed==source : displayed!=source)throw new InvalidOperationException("The display did not swap independently of its source.");
                 if(rounded)
@@ -45,7 +45,7 @@ public partial class ValidateArchitecture : Node
                     using var rendered=displayed.SurfaceGetArrays(0);
                     if(rendered[(int)Mesh.ArrayType.Vertex].AsVector3Array().Length!=sourceVertices.Length*16)throw new InvalidOperationException("Two subdivision levels did not refine each source triangle.");
                     if(displayed.SurfaceGetMaterial(0)!=source.SurfaceGetMaterial(0))throw new InvalidOperationException("Rounding replaced the source material.");
-                    ulong mesh=displayed.GetInstanceId();view.SetRoundedArchitecture(true);
+                    ulong mesh=displayed.GetInstanceId();field.RoundCurvedModels=true;
                     if(field.Actors["125"].GetChild<MeshInstance3D>(0).Mesh.GetInstanceId()!=mesh)throw new InvalidOperationException("Repeated policy rebuilt a prepared mesh.");
                 }
                 if(output!="" && DisplayServer.GetName()!="headless")

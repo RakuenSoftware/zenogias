@@ -78,7 +78,7 @@ public partial class ValidateLahanDetails : Node
                 loop.Paused=true;view=loop.FieldView;field=view.Field;var collision=field.WalkVertices;var entrances=view.Definition.Entries.AsSpan().ToArray();
                 foreach(bool enabled in new[] {false,true})
                 {
-                    if(view.SetRoundedArchitecture(enabled)!=Error.Ok)throw new Exception("Interior display enhancement failed: "+room);
+                    field.RoundCurvedModels=enabled;
                     if(output!=""&&DisplayServer.GetName()!="headless")
                     {
                         for(int frame=0;frame<4;frame++)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
