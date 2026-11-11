@@ -449,6 +449,12 @@ def main():
                     add(f'billy_{index}_{seed}_{label}',record,state,expected,actor=0,target=3,index=index,post=True)
                     cases[-1]['expected'] += [dict(path=['battle_slots','3',field],value=expected['battle_slots']['3'][field]) for field in ('status84','status88','status8c')]
                     cases[-1]['expected'] += [dict(path=['battle_slots','3','status_timers',str(timer)],value=expected['battle_slots']['3']['status_timers'][str(timer)]) for timer in range(13)]
+            # A guarding target (entity +15a bit 1, the graze roll at 80094ee4) against the sure-hit flag 8000h.
+            for seed in (0,7):
+                state=battle_world();state['random_seed']=seed;state['battle_slots']['3']['entity_flags']=1
+                expected=retail_physical(overlay,record,state,0,3)
+                assert expected['battle']['damage']['3']['type']==0,(index,seed,expected['battle']['damage']['3'])
+                add(f'billy_{index}_{seed}_guard',record,state,expected,actor=0,target=3,index=index)
         record=records[3*40:4*40]
         for label,changes in (('minimum',{'t.defence':255,'t.armour':255}),('low_damage',{'a.attack':12,'t.defence':14,'t.armour':0}),('cap',{'a.attack':255,'a.hp':1,'a.status84':0x400,'a.status88':10,'a.status8c':0x1000,'a.status32':16,'t.defence':0,'t.armour':0,'t.status38':0x41})):
             state=battle_world()
