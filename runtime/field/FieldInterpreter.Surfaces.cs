@@ -68,12 +68,12 @@ public sealed partial class FieldInterpreter
             if (quad)
             {
                 int p3 = Packed(3);
-                if (PsxGte.NormalClip(p0, p1, point) < 0 || PsxGte.NormalClip(p1, p3, point) < 0 || PsxGte.NormalClip(p3, p2, point) < 0 || PsxGte.NormalClip(p2, p0, point) < 0) continue;
-                (a, b, c) = PsxGte.NormalClip(p1, p2, point) >= 0 ? (0, 1, 2) : (1, 3, 2);
+                if (Xeno.Battling.BattlingMath.NormalClip(p0, p1, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(p1, p3, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(p3, p2, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(p2, p0, point) < 0) continue;
+                (a, b, c) = Xeno.Battling.BattlingMath.NormalClip(p1, p2, point) >= 0 ? (0, 1, 2) : (1, 3, 2);
             }
             else
             {
-                if (PsxGte.NormalClip(p0, p1, point) < 0 || PsxGte.NormalClip(p1, p2, point) < 0 || PsxGte.NormalClip(p2, p0, point) < 0 || PsxGte.NormalClip(p0, p1, p2) < 0) continue;
+                if (Xeno.Battling.BattlingMath.NormalClip(p0, p1, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(p1, p2, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(p2, p0, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(p0, p1, p2) < 0) continue;
                 (a, b, c) = (0, 1, 2);
             }
             normal = WalkmeshLayer.PlaneNormal(corners, a, b, c);

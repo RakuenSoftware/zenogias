@@ -1,3 +1,4 @@
+using Xeno.Battling;
 using System;
 namespace Xeno.Field;
 
@@ -64,7 +65,7 @@ public sealed partial class FieldInterpreter
         int Corner(int corner) => unchecked((Word(corner * 6 + 4) << 16) + Word(corner * 6));
         int point = unchecked((z << 16) + x);
         for (int edge = 0; edge < 4; edge++)
-            if (PsxGte.NormalClip(Corner(edge), Corner((edge + 1) & 3), point) < 0) return false;
+            if (BattlingMath.NormalClip(Corner(edge), Corner((edge + 1) & 3), point) < 0) return false;
         return true;
     }
 }

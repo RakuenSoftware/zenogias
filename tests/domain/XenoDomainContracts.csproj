@@ -110,6 +110,8 @@
     <Compile Include="EnemyDecisionContracts.cs" />
     <Compile Include="EncounterContracts.cs" />
     <Compile Include="DiscBattleContracts.cs" />
+    <Compile Include="DiscBattleInputContracts.cs" />
+    <Compile Include="../GearPlayer.cs" />
     <Compile Include="MixedEncounterContracts.cs" />
     <Compile Include="EscapeContracts.cs" />
     <Compile Include="MenuContracts.cs" />

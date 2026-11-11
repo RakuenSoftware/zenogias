@@ -72,9 +72,9 @@ internal sealed partial class GearCaseHost
     public int SlotMask => Read(0x800c48e8, 2);
     public void HitCue() { if (Read(0x800c3610, 4) != 0) throw new GearProgramException("case: 800bd2e4 is not modelled"); }
     public int ArenaWord(int offset) => Read((uint)(Arena + offset), 2);
-    public int MessageId { get => Read(0x800d39e4, 2); set => Expect("800d39e4", value & 0xffff, Written(0x800d39e4, 2)); }
-    public void ShowMessage(int id) { Expect("800591b4", id & 0xffff, Written(0x800591b4, 2)); Expect("800591b1", 0, Written(0x800591b1, 1)); }
-    public bool MessageDone => Read(0x800591b1, 1) != 0;
+    public int AbilityResource { get => Read(0x800d39e4, 2); set => Expect("800d39e4", value & 0xffff, Written(0x800d39e4, 2)); }
+    public void RequestAbility(int id) { Expect("800591b4", id & 0xffff, Written(0x800591b4, 2)); Expect("800591b1", 0, Written(0x800591b1, 1)); }
+    public bool AbilityCast => Read(0x800591b1, 1) != 0;
     public void ProgramEnded()
     {
         Expect("800d2d4c", (Read(0x800d2d4c, 2) + 1) & 0xffff, Written(0x800d2d4c, 2));

@@ -49,10 +49,10 @@ public sealed class GearBundle
     public byte[] Pose(int pose)
     {
         if (!Prepared) throw new GearProgramException($"Gear bundle {File}: pose {pose:x2} before 05 prepared it (+18 is 0).");
-        var poses = Animation[0].Length >= 4 ? ResourceContainer.Split(Animation[0]) : [];
+        // 800af638: word [+18 + 4 + (pose - 40h)*4], the relocated pointer (slots sharing an offset name the same record).
         int entry = pose - 0x40;
-        if ((uint)entry >= (uint)poses.Length || poses[entry].Length == 0) throw new GearProgramException($"Gear bundle {File} has no pose {pose:x2} ({poses.Length} poses).");
-        return poses[entry];
+        return (Animation[0].Length >= 4 ? ResourceContainer.At(Animation[0], entry) : null) is { Length: > 0 } record ? record
+            : throw new GearProgramException($"Gear bundle {File} has no pose {pose:x2}.");
     }
 
     /// <summary>Animation n (50h..) of the bundle: part 1 entry n-4fh; null for an empty or missing entry.</summary>

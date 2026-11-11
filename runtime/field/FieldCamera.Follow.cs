@@ -145,16 +145,16 @@ public sealed partial class FieldCamera
             current = next;
             var t = layer.Triangles[current];
             int a = layer.Packed(t.A), b = layer.Packed(t.B), c = layer.Packed(t.C);
-            side = (PsxGte.NormalClip(a, b, point) < 0 ? 1 : 0) | (PsxGte.NormalClip(b, c, point) < 0 ? 2 : 0) | (PsxGte.NormalClip(c, a, point) < 0 ? 4 : 0);
+            side = (BattlingMath.NormalClip(a, b, point) < 0 ? 1 : 0) | (BattlingMath.NormalClip(b, c, point) < 0 ? 2 : 0) | (BattlingMath.NormalClip(c, a, point) < 0 ? 4 : 0);
             switch (side)
             {
                 case 0: steps = 0xff; break;
                 case 1: next = t.AB; break;
                 case 2: next = t.BC; break;
-                case 3: if (PsxGte.NormalClip(b, point, seed) < 0) { next = t.AB; side = 1; } else { next = t.BC; side = 2; } break;
+                case 3: if (BattlingMath.NormalClip(b, point, seed) < 0) { next = t.AB; side = 1; } else { next = t.BC; side = 2; } break;
                 case 4: next = t.CA; break;
-                case 5: if (PsxGte.NormalClip(a, point, seed) < 0) { next = t.CA; side = 4; } else { next = t.AB; side = 1; } break;
-                case 6: if (PsxGte.NormalClip(c, point, seed) >= 0) { next = t.CA; side = 4; } else { next = t.BC; side = 2; } break;
+                case 5: if (BattlingMath.NormalClip(a, point, seed) < 0) { next = t.CA; side = 4; } else { next = t.AB; side = 1; } break;
+                case 6: if (BattlingMath.NormalClip(c, point, seed) >= 0) { next = t.CA; side = 4; } else { next = t.BC; side = 2; } break;
                 default: next = -1; break;
             }
             // 8007d0f4: the next triangle's material must have 0x800000 to go on (a missing neighbour ends the walk).
