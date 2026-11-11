@@ -120,6 +120,20 @@ class SubgroupOrderTests(unittest.TestCase):
         with self.assertRaises(ValueError):compiler.controller('t','character.0',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3',origin='0')))
 
 
+class PrimarySetBoundTests(unittest.TestCase):
+    def test_a_child_on_the_primary_set_draws_nothing_past_it_until_a_frame_in_range(self):
+        # Root: op 90 (primary set, 30 frames), E0 child header 3 bytes past its operand. Child: BE 64 (bank has it, the primary set not),
+        # hold 31, BE 5, end. 8001db50..8001db68: no composition past the set, so the new child shows nothing.
+        body=[0x90, 0xe0,0x03,0x00, 0x8e]+[0x00,0x00,0x02,0x00]+[0xbe,64,0, 0x31, 0xbe,5,0, 0x8e]
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        compiler.sources['character.0']=struct.pack('<2H',0,2)+bytes(body)
+        compiler.sprites['character.0']=FakeSprite(100);compiler.primary_sprites[0]=FakeSprite(30)
+        compiler.controller('t','character.0',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3',origin='0')))
+        # The child's literal run becomes one drawing clip: nothing for BE and the hold, then primary frame 5.
+        (clip,),=[list(styles.values()) for styles in compiler.frame_styles.values()]
+        self.assertEqual(clip[0]['sequence'],[dict(frame=0,ticks=1),dict(frame=0,ticks=2),dict(frame=517,ticks=1)])
+
+
 class CameraClimbAdditionTests(unittest.TestCase):
     def test_a6_adds_to_the_linked_camera_vertical_velocity(self):
         from asset_pipeline.battle_choreography import BattleChoreographyCompiler

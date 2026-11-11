@@ -461,6 +461,7 @@ class BattleEffectCompiler:
         stack_values=[None]*16;call_slots=set()
         stack_maximum=[None]*16
         frame=0;table_index=63;frame_views=None
+        composed=False  # whether this task has composed a drawing yet
         frame_flip_x=False;frame_flip_y=False
         blend='mix'
         pc_nodes={};approach=None
@@ -610,12 +611,17 @@ class BattleEffectCompiler:
                     name=f'frame.views{flags&3}.'+'.'.join(str(sample['frame'])+('f' if sample['flip_x'] else '')+('v' if sample['flip_y'] else '') for sample in drawn)
                     self.frame_styles.setdefault(sprite_bank,{})[name]=[dict(sample) for sample in drawn]
                     self.frame_view_counts.setdefault(sprite_bank,{})[name]={0:2,1:4,2:8}[flags&3]
-                    commands.append(dict(type='actor.animation',args=dict(actor=actor,name=name)))
-                elif op<0x30 and frame&0xffff>self.sprites[sprite_bank].frame_count:
+                    commands.append(dict(type='actor.animation',args=dict(actor=actor,name=name)));composed=True
+                elif (op<0x40 or op==0xbe) and hasattr(self.sprites[sprite_bank],'frame_count') and frame&0xffff>(self.primary_frame_count(sprite_bank) if state.get('primary_frames') else self.sprites[sprite_bank].frame_count):
                     # The battle sprite VM steps the entity's u16 frame through 8001d2b0 without a bound
-                    # (800c122c / 800c128c) and the composer 8001dae8 builds nothing past the bank
-                    # (8001db50..8001db68), so the last composed picture stays: no drawing change.
+                    # (800c122c / 800c128c) and BE stores it as given; the composers build nothing past the
+                    # current set (8001db50..8001db68, uploads 8001f91c..8001f928), so the last composed picture
+                    # stays: no drawing change. A new child task has composed none and draws nothing; its pooled
+                    # actor's earlier drawing must not show (Emeralda's Deathblow row 0 spawns a child after op 90
+                    # put the set on the 99-frame primary bundle, whose BE asks for frame 201).
                     frame&=0xffff
+                    if parent is not None and not composed:
+                        self.sprites[sprite_bank].frame(0);commands.append(dict(type='actor.animation',args=dict(actor=actor,name='frame.0')))
                 elif frame or op==0xbe:
                     drawn=self.primary_frame(sprite_bank,frame) if state.get('primary_frames') else frame
                     if state.get('subgroup_depth'):drawn=self.layered_frame(sprite_bank,drawn)
@@ -624,7 +630,7 @@ class BattleEffectCompiler:
                     if frame_flip_x or frame_flip_y:
                         name+=f'.flip{int(frame_flip_x)+2*int(frame_flip_y)}'
                         self.frame_styles.setdefault(sprite_bank,{})[name]=dict(frame=drawn,ticks=1,flip_x=frame_flip_x,flip_y=frame_flip_y)
-                    commands.append(dict(type='actor.animation',args=dict(actor=actor,name=name)))
+                    commands.append(dict(type='actor.animation',args=dict(actor=actor,name=name)));composed=True
                 emit(commands,ticks=delay)
             elif op in (0xe0,0xbd):
                 if op==0xbd:
@@ -707,7 +713,7 @@ class BattleEffectCompiler:
                     name='fade.'+hashlib.sha256(json.dumps(samples,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:20]
                     self.frame_styles.setdefault(sprite_bank,{})[name]=samples if frame_views is not None else samples[0]
                     if frame_views is not None:self.frame_view_counts.setdefault(sprite_bank,{})[name]={0:2,1:4,2:8}[flags&3]
-                    emit([dict(type='actor.animation',args=dict(actor=actor,name=name))],ticks=count*hold)
+                    emit([dict(type='actor.animation',args=dict(actor=actor,name=name))],ticks=count*hold);composed=True
                     # A cancelled clip must not run later visibility/style cues.
                     reset=dict(type='actor.animation',args=dict(actor=actor,name='idle'))
                     if reset not in flow['end_commands']:flow['end_commands'].append(reset)
