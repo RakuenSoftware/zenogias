@@ -259,6 +259,8 @@ public sealed class XenoFieldState
     /// <summary>Advances when the party organisation screen moved roster records, so party views are observed again.</summary>
     public int PartyRevision;
     public readonly FieldEncounterState Encounters = new();
+    /// <summary>The disc path's random encounters (f7 / a7, 80079288): the field's weights from its encounter section.</summary>
+    public Xeno.Field.FieldEncounters RandomEncounters { get; set; } = new();
     public readonly FieldTransitionState Transition = new();
     public readonly FieldMovieState Movie = new();
     public WorldMapArrival? WorldMapArrival { get; internal set; }

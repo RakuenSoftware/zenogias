@@ -248,7 +248,12 @@ public partial class TitleLoop : Node
             try
             {
                 SceneTickAccumulator += delta * SceneTickHz;
-                while (SceneTickAccumulator >= 1 - .000001 && !Paused && !GetTree().Paused && IsInstanceValid(DiscField)) { SceneTickAccumulator -= 1; DiscField!.Tick(); }
+                while (SceneTickAccumulator >= 1 - .000001 && !Paused && !GetTree().Paused && IsInstanceValid(DiscField))
+                {
+                    SceneTickAccumulator -= 1; DiscField!.Tick(SourceButtons());
+                    // The field's battle request (an encounter, 80079288) leaves the field for the one disc battle entry.
+                    if (DiscField.State.BattleHandoff.Active is { } battle) { StartDiscBattle(battle.Field, battle.Formation); break; }
+                }
             }
             catch (Exception error) { FieldFailed("Disc field tick failed: " + error.Message); }
             return;

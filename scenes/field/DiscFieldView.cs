@@ -51,11 +51,13 @@ public partial class DiscFieldView : Node3D
             Host = new XenoFieldHost(Field, world, State)
             {
                 Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
-                Entrances = FieldSceneSource.Entrances(archive.Script), EncounterTable = archive.Encounters, DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
+                Entrances = FieldSceneSource.Entrances(archive.Script), DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
+            State.RandomEncounters = FieldEncounters.ForSection(archive.Encounters);
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();
+            Host.FieldLoopRunning = true; // 80078164: the field loop runs after init
             // 800a5ed0: after field init (80070cc8 runs the startup scripts, 800a28d4 -> 800a1ec8) a pending music change
             // is requested (80085b20); 75 in a startup script names the field's music this way.
             if (sound.PendingMusic == -1) sound.RequestMusic(sound.RequestedMusic);
@@ -64,9 +66,10 @@ public partial class DiscFieldView : Node3D
         catch (Exception error) { loop.FieldFailed($"Cannot run field {FieldId} from the disc: {error}"); }
     }
 
-    /// <summary>One field frame of scripts (800a2030).</summary>
-    public void Tick()
+    /// <summary>One field frame of scripts (800a2030) with the held pad word (800afe9c, original layout).</summary>
+    public void Tick(int buttons)
     {
+        State.Input.SetButtons(buttons);
         Host.CameraFrame();
         Host.SyncDialogueWindows();
         Interpreter.Frame();

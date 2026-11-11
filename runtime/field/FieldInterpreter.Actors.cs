@@ -411,7 +411,7 @@ public sealed partial class FieldInterpreter
             return;
         }
         int pad = Host.Buttons & 0xffff;
-        if (pad >> 12 != 0) Host.EncounterStep();                           // 80079288
+        if (pad >> 12 != 0) RandomEncounter();                              // 80079288
         Host.PlayerControlStep(Actor);                                       // 800adb68 = 1; 8009f6a8..8009f90c
         int direction = Host.OverlayHalf((Host.AlternatePadDirections ? AlternatePadDirections : PadDirections) + 2 * ((pad >> 12) ^ 0xf));
         if ((direction & 0x8000) == 0) direction = (direction - Host.Camera.ViewHeading) & 0xfff; // 800af98c

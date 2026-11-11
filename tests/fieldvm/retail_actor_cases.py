@@ -33,7 +33,15 @@ class ActorSandbox(base.Sandbox):
         self.calls = []
         for address in STUBS: self.cpu.hook_add(UC_HOOK_CODE, self.stub, begin=address, end=address, user_data=address)
 
+    # Stubs a subclass runs live instead (the encounter oracle runs 80079288 itself).
+    live = frozenset()
+
+    def prepare(self, case): pass
+
+    def collect(self, case, after): pass
+
     def stub(self, cpu, address, size, user):
+        if address in self.live: return
         sp = cpu.reg_read(UC_MIPS_REG_SP)
         args = [cpu.reg_read(r) for r in (UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)] + list(struct.unpack('<3I', self.r(sp + 0x10, 12)))
         ra = cpu.reg_read(UC_MIPS_REG_RA)
@@ -76,6 +84,7 @@ class ActorSandbox(base.Sandbox):
             self.w(script + 0x20, struct.pack('<3i', *words['position'])); self.w(script + 0x30, struct.pack('<3i', *words['velocity'])); self.w(script + 0x40, struct.pack('<3i', *words['motion40']))
             self.w(script + 0xd0, struct.pack('<3i', *words['step'])); self.w(script + 0x102, struct.pack('<h', words['frames']))
             self.w(script + 0xe6, struct.pack('<h', words['idle'])); self.w(script + 0xe8, struct.pack('<H', words['partner'])); self.w(script + 0xea, struct.pack('<h', words['walk']))
+        self.prepare(case)
         cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
         op = code[case['entities'][0]['pc'] - START]
         cpu.emu_start(self.table[op], RETURN, count=400000)
@@ -90,11 +99,13 @@ class ActorSandbox(base.Sandbox):
                                forward_x=struct.unpack('<h', self.r(script + 0x60, 2))[0], forward_z=struct.unpack('<h', self.r(script + 0x64, 2))[0],
                                speed=struct.unpack('<H', self.r(script + 0x76, 2))[0], character=struct.unpack('<H', self.r(script + 0xe4, 2))[0],
                                direction=list(struct.unpack('<3H', self.r(script + 0x104, 6)))))
-        return dict(vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)], actors=actors,
+        after = dict(vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)], actors=actors,
                     windows=[struct.unpack('<h', self.r(WINDOWS + window * 0x498 + 0x0c, 2))[0] for window in range(4)],
                     party=list(struct.unpack('<3I', self.r(PARTY_ACTORS, 12))), in_gear=list(self.r(CAMPAIGN + 0x22b1, 3)), controlled=struct.unpack('<I', self.r(CONTROLLED, 4))[0],
                     calls=[call for call in self.calls if call['name'] not in ('sync', 'talk')],
                     yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
+        self.collect(case, after)
+        return after
 
 
 def instruction(rng, op):

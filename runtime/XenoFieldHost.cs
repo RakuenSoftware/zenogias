@@ -39,9 +39,9 @@ public sealed class XenoFieldHost : IFieldHost
     public required IFieldSound Sound { get; init; }
     /// <summary>8008a558: disc reads complete synchronously at runtime, so the reader is never busy.</summary>
     public bool DiscBusy => false;
-    /// <summary>800adbdc: set at field start (80077fe4), cleared when the field is left (80079514): the transition owner's
-    /// committed handoff (phase Ready) is that exit.</summary>
-    public bool FieldRunning => Field.Transition.Phase != FieldTransitionPhase.Ready;
+    /// <summary>800adbdc: set at field start (80077fe4), cleared by a battle request (80079514, 800934d4, 80093630): the
+    /// battle handoff holds a request; the transition owner's committed handoff (phase Ready) also leaves the field.</summary>
+    public bool FieldRunning => Field.Transition.Phase != FieldTransitionPhase.Ready && !Field.BattleHandoff.Active.HasValue;
 
     // ---- actor family -------------------------------------------------------------------------------------------
 
@@ -157,14 +157,27 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>a7's scene part: 800adb68 = 1 (the player had its control step). Talking is the scene's interaction
     /// owner (InteractionRequested), the retail talk check 80081f5c's equivalent.</summary>
     public void PlayerControlStep(int actor) => Field.PlayerControlTick = true;
-    /// <summary>The field archive's encounter section (80079288 steps it).</summary>
-    public byte[] EncounterTable { get; init; } = [];
-    /// <summary>80079288: field random encounters are not on the disc path yet; a field that has an encounter table stops
-    /// here with the routine's address, one without has nothing to step.</summary>
-    public void EncounterStep()
+    /// <summary>The field's one random-encounter owner (XenoFieldState.RandomEncounters).</summary>
+    public FieldEncounters Encounters => Field.RandomEncounters;
+    /// <summary>8005a1fc: the campaign's one seed.</summary>
+    public uint RandomSeed { get => World.RandomSeed; set => World.RandomSeed = value; }
+    /// <summary>800adbe4: only 56 (world-map exit) clears it, and 56 is not on the disc path yet.</summary>
+    public bool WorldMapExitPending => false;
+    /// <summary>800adbec: the transition owner has a field change.</summary>
+    public bool FieldExitStarted => Field.Transition.Phase != FieldTransitionPhase.Idle;
+    /// <summary>800adb2c: music banks load at once here (XenoSound), so none is streaming at a script step.</summary>
+    public bool MusicStreaming => false;
+    /// <summary>800adb04: set by the field view once the field's startup scripts have run (the field loop runs).</summary>
+    public bool FieldLoopRunning { get; set; }
+    /// <summary>80079288's battle request through the field's one battle handoff: the encounter entry mode register
+    /// (800b2355) is the launch's mode (800783a4), the battle returns to this field. TitleLoop starts it on the disc path.</summary>
+    public void StartEncounter(int formation)
     {
-        if (EncounterTable.Length != 0) throw new NotSupportedException("Field random encounters (80079288, called by a7 while a direction is held) are not on the disc path yet.");
+        Field.BattleEntry.Selected = Field.BattleEntry.Encounter;
+        var requested = Field.RequestBattle(World, Field.FieldId, formation, true, 0, 0, new Wol.Engine.Flow.PresentationReceipt(-1, -1, ++_encounterSequence, 0), () => { });
+        if (requested != true) throw new InvalidOperationException($"Field {Field.FieldId} encounter formation {formation} could not be requested ({(requested == null ? "invalid" : "busy")}).");
     }
+    private long _encounterSequence;
     /// <summary>800b2354 (fe d9).</summary>
     public bool AlternatePadDirections => Field.ControlsReversed != 0;
     /// <summary>27: the actor stops: its integrator state in the scene (velocity, acceleration, destination) is cleared.</summary>

@@ -24,7 +24,7 @@ internal static class ActorCases
 
     private static Xeno.Battling.BattlingArctangent Arctangent = null!;
 
-    public static int Run(string path, string disc1)
+    public static int Run(string path, string disc1, string label = "actor", Action<JsonElement, UnboundFieldHost>? setup = null, Func<JsonElement, UnboundFieldHost, string?>? extra = null)
     {
         byte[] overlay;
         using (var disc = XenoDisc.OpenImage(disc1))
@@ -39,16 +39,16 @@ internal static class ActorCases
             var code = Convert.FromHexString(item.GetProperty("code").GetString()!);
             int at = item.GetProperty("entities")[0].GetProperty("pc").GetInt32() - Start;
             string name = (code[at] == 0xfe ? $"fe{code[at + 1]:x2}" : $"{code[at]:x2}") + (at > 0 ? "+" : ""); string? mismatch;
-            try { mismatch = Compare(item, code, overlay); } catch (Exception error) { mismatch = "threw " + error.Message; }
+            try { mismatch = Compare(item, code, overlay, setup, extra); } catch (Exception error) { mismatch = "threw " + error.Message; }
             var tally = per.GetValueOrDefault(name);
             if (mismatch is null) { passed++; tally.Pass++; } else { failed++; tally.Fail++; if (tally.Fail <= 3) Console.WriteLine($"MISMATCH {name} {Convert.ToHexStringLower(code)}: {mismatch}"); }
             per[name] = tally;
         }
-        Console.WriteLine($"retail actor cases: {passed} match, {failed} differ over {per.Count} opcodes ({string.Join(" ", per.Select(kv => $"{kv.Key}:{kv.Value.Pass}/{kv.Value.Pass + kv.Value.Fail}"))})");
+        Console.WriteLine($"retail {label} cases: {passed} match, {failed} differ over {per.Count} opcodes ({string.Join(" ", per.Select(kv => $"{kv.Key}:{kv.Value.Pass}/{kv.Value.Pass + kv.Value.Fail}"))})");
         return failed == 0 ? 0 : 1;
     }
 
-    private static string? Compare(JsonElement item, byte[] instruction, byte[] overlay)
+    private static string? Compare(JsonElement item, byte[] instruction, byte[] overlay, Action<JsonElement, UnboundFieldHost>? prepare, Func<JsonElement, UnboundFieldHost, string?>? extra)
     {
         var file = new byte[FieldScript.EntryTable + ActorCount * 64 + 0x400];
         Convert.FromHexString(item.GetProperty("bitmap").GetString()!).CopyTo(file, 0);
@@ -79,6 +79,7 @@ internal static class ActorCases
         // 8009cd18 / 27: the window records' closing (+0x06), state (+0x0c) and owner (+0x0e) words.
         var windows = item.GetProperty("windows").EnumerateArray().Select(w => (Owner: w[0].GetInt32(), Busy: w[1].GetInt32(), State: w[2].GetInt32())).ToArray();
         for (int index = 0; index < windows.Length; index++) { var record = host.DialogueWindows[index]; record.Owner = (short)windows[index].Owner; record.Closing = (short)windows[index].Busy; record.State = (short)windows[index].State; }
+        prepare?.Invoke(item, host);
         var vm = new FieldInterpreter(new FieldScript(file), bank, host);
         var entities = item.GetProperty("entities"); var actors = item.GetProperty("actors");
         for (int actor = 0; actor < ActorCount; actor++)
@@ -162,7 +163,8 @@ internal static class ActorCases
                     if (host.Sprites[0].Actor != a[0] || setup.VramSlot != a[1] || setup.BankMember != a[1] || setup.ClutBank != a[3] || setup.ClutX != a[4] || setup.Scale != a[5] || setup.Mode != a[6])
                         return $"sprite retail ({string.Join(',', a)}), runtime {host.Sprites[0]}";
                     break;
-                case "encounter": retailCalls.Add("encounter()"); break;
+                case "encounter": break; // stubbed here; retail_encounter_cases.py runs 80079288 live (EncounterCases)
+                case "module" or "preload": break; // battle preloads; the encounter cases compare the request
                 case "sound": retailCalls.Add($"sound-or-stop {a[0]} {a[1]}"); break;
                 case "face": retailCalls.Add($"face(0,{(short)a[1]})"); break;
                 case "animate": break; // +0xe8 is compared
@@ -170,7 +172,8 @@ internal static class ActorCases
                 default: return $"unexpected retail call {call.GetProperty("name").GetString()} from {ra:x}";
             }
         }
-        var runtimeCalls = host.Calls.Where(call => !call.StartsWith("party(", StringComparison.Ordinal) && !call.StartsWith("control(", StringComparison.Ordinal) && !call.StartsWith("board(", StringComparison.Ordinal) && !call.StartsWith("stop(", StringComparison.Ordinal) && !call.StartsWith("face(", StringComparison.Ordinal)).ToList();
+        if (extra?.Invoke(item, host) is { } different) return different;
+        var runtimeCalls = host.Calls.Where(call => !call.StartsWith("encounter(", StringComparison.Ordinal) && !call.StartsWith("party(", StringComparison.Ordinal) && !call.StartsWith("control(", StringComparison.Ordinal) && !call.StartsWith("board(", StringComparison.Ordinal) && !call.StartsWith("stop(", StringComparison.Ordinal) && !call.StartsWith("face(", StringComparison.Ordinal)).ToList();
         runtimeCalls.RemoveAll(call => call.StartsWith("drawn(", StringComparison.Ordinal));
         runtimeCalls.InsertRange(0, host.RecordedSound.Calls);
         foreach (var call in host.Calls) if (call.StartsWith("face(", StringComparison.Ordinal)) runtimeCalls.Add(call);

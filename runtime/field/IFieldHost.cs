@@ -115,8 +115,22 @@ public interface IFieldHost
     /// <summary>a7's free path, the part the player's scene owns: 800adb68 = 1 (the player moved this frame) and the idle
     /// counter / talk check on circle (8009f6a8..8009f90c, 80081f5c).</summary>
     void PlayerControlStep(int actor);
-    /// <summary>80079288: one step of the field's random encounters (a7 with a direction held).</summary>
-    void EncounterStep();
+    /// <summary>The field's random encounters (800b2294..800b22e0, weights 80065adc): f7 arms them, a7 steps them (80079288).</summary>
+    FieldEncounters Encounters { get; }
+    /// <summary>8005a1fc: the seed of the kernel generator 8003fa38 (the campaign's one seed).</summary>
+    uint RandomSeed { get; set; }
+    /// <summary>800adbe4 == 0: a world-map exit started (cleared by 56, 800930b8; set -1 at field start 80077fd4).</summary>
+    bool WorldMapExitPending { get; }
+    /// <summary>800adbec == 0: a field change started (cleared where 800a3074(2, ..) starts one: 80078804, 8007a35c,
+    /// 800929a0, 800933a0; set -1 on field load 80070a3c).</summary>
+    bool FieldExitStarted { get; }
+    /// <summary>800adb2c == 1: a music bank streams from the disc (80085560 sets it, 80085548 clears it).</summary>
+    bool MusicStreaming { get; }
+    /// <summary>Byte 800adb04: the field loop runs (set after field init 80078164; clear while the field loads 800708d8).</summary>
+    bool FieldLoopRunning { get; }
+    /// <summary>80079288 chose <paramref name="formation"/> of the field's encounter section: the battle is requested
+    /// (80059508 = formation, 800594f8 = 0, 800adbdc = 0, 800adbd0 = 1; 800199cc(2) and 80281204 preload the battle).</summary>
+    void StartEncounter(int formation);
     /// <summary>800b2354: the pad uses the second direction table (800adf88).</summary>
     bool AlternatePadDirections { get; }
     /// <summary>27: the actor's motion words (+0x30..+0x38, +0x40..+0x48) are cleared.</summary>
@@ -219,7 +233,14 @@ public class UnboundFieldHost : IFieldHost
     public bool IdleMarksSuppressed { get; set; }
     public bool PlayerControlHeld { get; set; }
     public virtual void PlayerControlStep(int actor) => Calls.Add($"control({actor})");
-    public virtual void EncounterStep() => Calls.Add("encounter()");
+    public FieldEncounters Encounters { get; set; } = new();
+    public uint RandomSeed { get; set; }
+    public bool WorldMapExitPending { get; set; }
+    public bool FieldExitStarted { get; set; }
+    public bool MusicStreaming { get; set; }
+    public bool FieldLoopRunning { get; set; } = true;
+    /// <summary>Records the request; the field no longer runs (800adbdc = 0).</summary>
+    public virtual void StartEncounter(int formation) { FieldRunning = false; Calls.Add($"encounter({formation})"); }
     public bool AlternatePadDirections { get; set; }
     public virtual void StopMotion(int actor) => Calls.Add($"stop({actor})");
     public virtual void MoveActorTo(int actor, Fixed3 position) => Positions[actor] = position;
