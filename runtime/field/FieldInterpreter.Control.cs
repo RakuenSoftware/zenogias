@@ -77,6 +77,10 @@ public sealed partial class FieldInterpreter
             light.DistanceActor[row] = (short)(actor == 0xff ? -1 : actor);
             vm.Advance(12);
         });
+        // fe 74 variable (800985bc): a debug print. Unless 800c268c is set it formats "DEB=%xh %d \n" (8006fd1c) with the
+        // variable's number and value through the executable's printf 800379c8 -> 8003700c (the TTY); nothing else changes.
+        // 4 bytes.
+        Register(0x174, static vm => vm.Advance(4));
         Register(0x5b, static vm => vm.Halt());                                       // 80095284: the PC stays (parks)
         Register(0x5a, static vm => { vm.Halt(); vm.Advance(1); });                   // 8009524c
         Register(0x98, static vm => vm.ChangeField());                                      // 800932d0
