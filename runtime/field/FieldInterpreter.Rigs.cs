@@ -1,7 +1,7 @@
 namespace Xeno.Field;
 
 /// <summary>
-/// The field's Gear rig slots (the mecha module's controllers 801f8670[slot]): 93 makes an actor a rig body in the next
+/// The field's Gear rig slots (the mecha module's controllers 801e8670[slot]): 93 makes an actor a rig body in the next
 /// slot, fe 3c starts a slot's Gear program. The programs run on the one Gear interpreter (<c>Xeno.Battle.GearVm</c>)
 /// through the host.
 /// </summary>

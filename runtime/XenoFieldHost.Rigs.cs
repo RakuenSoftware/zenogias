@@ -34,6 +34,14 @@ public sealed partial class XenoFieldHost
         _rigs[slot] = (actor, controller, Scene.Rigs[id]);
     }
 
+    /// <summary>801e8670[slot] +offset: the slot's controller word (a slot without a Gear is a null controller in retail).</summary>
+    public int RigWord(int slot, int offset)
+    {
+        if (!_rigs.TryGetValue(slot, out var rig)) throw new InvalidOperationException($"Gear slot {slot} has no controller (801e8670[{slot}] is empty) for its word +0x{offset:x}.");
+        var motion = _rootMotion.GetValueOrDefault(slot);
+        return offset switch { 0x128 => motion.X, 0x12c => motion.Y, 0x130 => motion.Z, < GearController.RecordSize - 3 => rig.Controller.S32(offset), _ => throw new InvalidOperationException($"Gear slot {slot}: controller word +0x{offset:x} is not modelled.") };
+    }
+    private readonly Dictionary<int, (int X, int Y, int Z)> _rootMotion = new();
     /// <summary>801e8030 (fe 5c 1): the slot's Gear is freed (its controller stops; the body stays until the next rig).</summary>
     public void RemoveRig(int slot) => _rigs.Remove(slot);
     /// <summary>fe 5c 0: the slot's controller byte +0x34 = 0.</summary>
@@ -53,9 +61,14 @@ public sealed partial class XenoFieldHost
     /// <summary>One field frame of the rigs: each controller's update and run, then its pose on the bones.</summary>
     public void RigFrame()
     {
-        foreach (var (_, (_, controller, body)) in _rigs)
+        foreach (var (slot, (_, controller, body)) in _rigs)
         {
+            // 801e7e24..801e7e70 / 801e7f0c..801e7f60: the root's translation before the run (+0x11c..+0x124) less the one
+            // after it is the frame's root motion (+0x128 / +0x12c / +0x130).
+            int Root(int axis) => controller.Skeleton.S32(0, GearSkeleton.Translation + 4 * axis);
+            int x = Root(0), y = Root(1), z = Root(2);
             Gears.Frame(controller, 1, 0);
+            _rootMotion[slot] = (unchecked(x - Root(0)), unchecked(y - Root(1)), unchecked(z - Root(2)));
             GearRigScene.Pose(body, controller.Skeleton);
         }
     }

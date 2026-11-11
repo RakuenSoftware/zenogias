@@ -135,6 +135,7 @@ internal static class ActorCases
                 if (words.TryGetProperty("model82", out var model82)) state.Model82 = (ushort)model82.GetInt32();
             }
             if (moving.TryGetProperty("push_scale", out var pushScale)) { host.SurfacePushScale = pushScale.GetInt32(); host.SurfacePushHeading = moving.GetProperty("push_heading").GetInt32(); host.PartyActorsSuspended = moving.GetProperty("suspended").GetInt32() != 0; }
+            if (moving.TryGetProperty("rig_words", out var rigWords)) { int slot = 0; foreach (var pair in rigWords.EnumerateArray()) { host.RigWords[(slot, 0x128)] = pair[0].GetInt32(); host.RigWords[(slot, 0x130)] = pair[1].GetInt32(); slot++; } }
             host.PlayerControlTicked = moving.GetProperty("tick").GetInt32() == 1; vm.ActorsSettled = moving.GetProperty("settled").GetInt32() == 1;
             if (moving.GetProperty("blocked").GetBoolean()) host.Blocked.Add(0);
             vm.WalkPass();

@@ -38,6 +38,7 @@ public sealed partial class FieldInterpreter
     /// triangle's material (80080968), the surface's motion (80082620) and walks (80082bb8); a stopped one shows +0xea.</summary>
     public void WalkPass()
     {
+        GearMotionIndex = 0;                                                                   // 800811fc
         for (int index = 0; index < Entities.Length; index++)
         {
             var entity = Entities[index];

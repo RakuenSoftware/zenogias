@@ -142,7 +142,7 @@ def main():
                 e['flags0'] = (e['flags0'] & ~1) | (1 if rng.random() < 0.1 else 0)
                 for bit in (0x2000, 0x80, 0x10, 0x40800, 0x10000, 0x220000, 0xa20000, 0x8000000, 0x1000000):
                     e['flags0'] = (e['flags0'] | bit) if rng.random() < 0.25 else (e['flags0'] & ~bit)
-                e['flags4'] = rng.randrange(1 << 32) & ~0x80 & ~0x22000   # no model surfaces (80083288) and no Gear carriers (801f8670)
+                e['flags4'] = rng.randrange(1 << 32) & ~0x80 & ~0x22000   # no model surfaces (80083288) and no Gear carriers (801e8670)
                 if kind == 'talk' and rng.random() < 0.3: e['flags4'] |= rng.choice([0x80, 0x100, 0x180])
                 if rng.random() < 0.5: e['flags4'] &= ~0x4000000
                 for slot in e['slots']:

@@ -19,7 +19,7 @@ public sealed partial class FieldInterpreter
     /// stands the actor, +0x104 | 0x8000); then, standing on no actor (+0x74 = 0xff, the controlled actor's step 80084158
     /// sets it), a slip slides it again and the grounded push (0x8000) is added. An actor standing on a turning model
     /// surface turns with it (<see cref="CarrierTurn"/>).
-    /// +4 bits 0x22000 (a Gear of the field mecha module) subtract the 801f8670 table's velocity: not on the disc path.
+    /// +4 bits 0x22000 (a Gear of the field mecha module) subtract the 801e8670 table's velocity: not on the disc path.
     /// The one push: the scene's walk triangles carry no push or slide of their own.
     /// </summary>
     private void SurfaceMotion(int index)
@@ -62,7 +62,14 @@ public sealed partial class FieldInterpreter
             }
         }
         if (actor.Carrier != 0xff) CarrierTurn(index);                                 // 800828e0
-        if ((entity.Flags4 & 0x22000) == 0x22000) throw Error($"actor {index} has +4 bits 0x22000 (80082af4: the field mecha module's 801f8670 velocity table), not on the disc path");
+        if ((entity.Flags4 & 0x22000) == 0x22000)
+        {
+            // 80082af4: the next Gear slot of the frame (800af858, 0 at the frame start 800811fc) carries the actor: its
+            // controller's velocity words +0x128 / +0x130 (801e8670[n]) leave +0x40 / +0x48 ((v << 16) / +0x76 << 8).
+            int slot = GearMotionIndex++; int rate = Speed(actor);
+            actor.Motion40 = new(unchecked(actor.Motion40.X - ((Host.RigWord(slot, 0x128) << 16) / rate << 8)), actor.Motion40.Y,
+                unchecked(actor.Motion40.Z - ((Host.RigWord(slot, 0x130) << 16) / rate << 8)));
+        }
     }
 
     /// <summary>
@@ -97,6 +104,9 @@ public sealed partial class FieldInterpreter
 
     /// <summary>80080968: 0 when +4 bit (layer + 3) frees the actor of its layer, else its triangle's material word.</summary>
     private int Material(int index) => ((Entities[index].Flags4 >> (Host.ActorLayer(index) + 3)) & 1) != 0 ? 0 : Host.SurfaceMaterial(index);
+
+    /// <summary>800af858: the Gear slots whose velocity the frame's actors took so far (0 at the frame start, 800811fc).</summary>
+    public int GearMotionIndex;
 
     /// <summary>800adc0c: cleared on field load (80070ab8), set once the frame's actor update has run (8008159c).</summary>
     public bool ActorsSettled;
@@ -219,7 +229,12 @@ public sealed partial class FieldInterpreter
         if ((entity.ObjectFlags & 0x40) == 0) rate = 0x40000;
         else if ((entity.Flags4 & 0x2000) != 0)
         {
-            if ((entity.Flags4 & 0x20000) != 0) throw Error($"actor {index} walks with +4 bits 0x2000 | 0x20000 (80082158: the 801f8670 carrier table), not on the disc path");
+            if ((entity.Flags4 & 0x20000) != 0)
+            {
+                // 80082158: the actor's own Gear slot (+0x12c bits 13..15) gives the velocity: -(+0x128 / +0x130) << 16.
+                int slot = (int)(entity.Flags12C >> 13) & 7;
+                return new(unchecked(-Host.RigWord(slot, 0x128) << 16) & ~0xfff, 0, unchecked(-Host.RigWord(slot, 0x130) << 16) & ~0xfff);
+            }
             rate = 0x80000;
         }
         else if ((entity.Flags4 & 0x80000) != 0) { rate = 0x40000; actor.ModelSpeed = 0x4000000 / Speed(actor); }

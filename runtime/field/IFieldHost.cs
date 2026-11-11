@@ -187,7 +187,9 @@ public interface IFieldHost
     void ReadActorFile(int actor, int file);
     /// <summary>fe 4b (80021bf0): the file read for the actor becomes its drawn object's +0x4c.</summary>
     void BindActorFile(int actor);
-    /// <summary>801e8030: the slot's Gear (801f8670[slot]) is freed.</summary>
+    /// <summary>The s32 at <paramref name="offset"/> of Gear slot <paramref name="slot"/>'s controller (801e8670[slot]).</summary>
+    int RigWord(int slot, int offset);
+    /// <summary>801e8030: the slot's Gear (801e8670[slot]) is freed.</summary>
     void RemoveRig(int slot);
     /// <summary>fe 5c 0: the slot's controller +0x34 = 0.</summary>
     void PauseRig(int slot);
@@ -425,6 +427,8 @@ public class UnboundFieldHost : IFieldHost
     public virtual void ActorRig(int actor, int slot, int resource) => Calls.Add($"rig({actor},{slot},{resource})");
     public virtual void StartRigAnimation(int slot, int animation) => Calls.Add($"rig_animation({slot},{animation})");
     public virtual void RemoveRig(int slot) => Calls.Add($"rig_remove({slot})");
+    public readonly System.Collections.Generic.Dictionary<(int Slot, int Offset), int> RigWords = new();
+    public virtual int RigWord(int slot, int offset) => RigWords.TryGetValue((slot, offset), out int word) ? word : throw new System.InvalidOperationException($"Gear slot {slot} has no controller word +0x{offset:x}.");
     public virtual void ReadActorFile(int actor, int file) => Calls.Add($"read_file({actor},{file})");
     public virtual void BindActorFile(int actor) => Calls.Add($"bind_file({actor})");
     public virtual void PauseRig(int slot) => Calls.Add($"rig_pause({slot})");
