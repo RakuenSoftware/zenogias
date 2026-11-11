@@ -27,6 +27,16 @@ public sealed class FieldDialogueWindow
     public short ChoiceFirst, ChoiceCount, ChoiceCursor;
     /// <summary>+0x90: the window's message (8007fd78); queued again whenever the text queue is empty (80080274).</summary>
     public TextCursor Message;
+    /// <summary>+0x94..+0x9a: the window rectangle (8007e114: x, y - 8, width*4 + 16, height*14 + 16).</summary>
+    public short BoxX, BoxY, BoxWidth, BoxHeight;
+    /// <summary>+0x404 / +0x408: the opening offset from the anchor point (16.16), +0x40c / +0x410 its per-frame step
+    /// (8007fe38..8007ff38).</summary>
+    public int OffsetX, OffsetY, StepX, StepY;
+    /// <summary>+0x3f2: frames before the continue marker shows (2 whenever it may not, 8007e664).</summary>
+    public short PromptDelay;
+    /// <summary>The rectangle 8007e1c0 drew this frame and the continue marker's point (screen units), for the presenter.</summary>
+    public (int X, int Y, int Width, int Height) Drawn;
+    public (int X, int Y)? Marker;
     /// <summary>+0x47c: 1 while the window shows a portrait, +0x47d the portrait (0x80 without one; 8007fb98 / 8007fbd8).</summary>
     public byte PortraitShown, Portrait = 0x80;
     /// <summary>+0x00..+0x90: the text renderer's part of the record.</summary>
@@ -78,7 +88,7 @@ public sealed class FieldDialogueWindows
     /// the owner's +0x81 = cursor + first line, 800345e0), the message is queued again while the queue is empty and the text
     /// runs (80034888); 8007dcf8 moves the choice cursor (800c3900 0x4000 down, 0x1000 up) on the newest window; ages close up.
     /// </summary>
-    public void Frame(int pressed, int repeated, IFieldTextSource source, System.Action<int, byte> setChoice)
+    public void Frame(int pressed, int repeated, IFieldTextSource source, System.Action<int, byte> setChoice, int transitionTicks)
     {
         for (int index = 0; index < Count; index++)
         {
@@ -102,6 +112,7 @@ public sealed class FieldDialogueWindows
                 if (window.Text.Queue.Count == 0) window.Text.Enqueue(window.Message);
                 window.Text.Frame(source);
             }
+            Draw(window, transitionTicks);
             Cursor(index, repeated);
         }
         var ages = new ushort[Count]; System.Array.Fill(ages, (ushort)0xffff); ushort next = 0;
@@ -120,9 +131,39 @@ public sealed class FieldDialogueWindows
                     window.Text.Frame(source);
                     if (window.Text.Stopped != 0 && window.Choice != 0) window.Prompt = 0;
                 }
+                Draw(window, transitionTicks);
                 Cursor(index, repeated);
             }
         for (int index = 0; index < Count; index++) Windows[index].Age = ages[index];
+    }
+
+    /// <summary>
+    /// 8007e1c0's geometry: while the opening transition runs (t frames left of T = 800b21d6) the rectangle grows from its
+    /// centre (half-size step (size &lt;&lt; 16) / 2T times T - t, at least 16) and the offset from the anchor point closes by
+    /// its step; the continue marker (+0x3ac 0, newest, no transition, framed, no choice) shows after +0x3f2 frames at
+    /// the text cursor (800347ac: x + column*4; 800347c0: y + row*14, + 4).
+    /// </summary>
+    private static void Draw(FieldDialogueWindow window, int transitionTicks)
+    {
+        int x = window.BoxX, y = window.BoxY, width = window.BoxWidth, height = window.BoxHeight, left = window.Transition;
+        if (left != 0)
+        {
+            int total = (short)transitionTicks, steps = total - left;
+            int halfWidth = (width << 16) / (total * 2), halfHeight = (height << 16) / (total * 2);
+            int spanWidth = halfWidth * steps, spanHeight = halfHeight * steps;
+            x = x + width / 2 - (spanWidth >> 16); width = (spanWidth << 1) >> 16;
+            y = y + height / 2 - (spanHeight >> 16); height = (spanHeight << 1) >> 16;
+            if (width < 0x10) { x -= (0x10 - width) / 2; width = 0x10; }
+            if (height < 0x10) { y -= (0x10 - height) / 2; height = 0x10; }
+            window.OffsetX += window.StepX; window.OffsetY += window.StepY;
+            x += (short)(window.OffsetX >> 16); y += window.OffsetY >> 16;
+        }
+        window.Drawn = (x, y, width, height);
+        window.Marker = null;
+        if (window.Prompt != 0 || window.Age != 0 || window.Transition != 0 || (window.Flags & 0x40) != 0 || window.Choice == 0) { window.PromptDelay = 2; return; }
+        if (window.PromptDelay != 0) { window.PromptDelay--; return; }
+        var text = window.Text; int row = text.Line - text.Top; if (row < 0) row = text.Lines - 1;
+        window.Marker = (text.X + text.Column * 4, text.Y + row * 14 + 4);
     }
 
     private static void Confirm(FieldDialogueWindow window, System.Action<int, byte> setChoice)
