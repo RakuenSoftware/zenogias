@@ -19,6 +19,15 @@ public sealed partial class FieldInterpreter
             vm.Advance(2);
         });
         Register(0x154, static vm => vm.LockControl());                                     // fe 54, 80093b10
+        // 14 (80093c48): the player has control: 800b2176 = 0; 1 byte. 15 (80093c6c): once 800adbdc and 800adbe4 are both set
+        // (else it waits, PC kept, the frame ends), control is taken: 800b2176 = -1; 1 byte.
+        Register(0x14, static vm => { vm.Host.Control.PlayerHold = 0; vm.Advance(1); });
+        Register(0x15, static vm =>
+        {
+            var control = vm.Host.Control;
+            if (control.Running == 0 || control.Ready == 0) { vm.Yielded = true; return; }
+            control.PlayerHold = -1; vm.Advance(1);
+        });
         Register(0x5b, static vm => vm.Halt());                                       // 80095284: the PC stays (parks)
         Register(0x5a, static vm => { vm.Halt(); vm.Advance(1); });                   // 8009524c
         Register(0x98, static vm => vm.ChangeField());                                      // 800932d0
