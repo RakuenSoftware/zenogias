@@ -370,6 +370,12 @@ public sealed class XenoFieldHost : IFieldHost
     /// pitch in degrees, distance (scene distance * 32, see a0) and the 4096-based zoom.</summary>
     public CameraFollow CameraFollow => new((short)Math.Round(Scene.OrbitHeading * 4096 / Math.Tau), (short)Math.Round(Mathf.RadToDeg(Scene.OrbitPitch)),
         (int)Math.Round(Scene.CameraDistance * 32), (short)Math.Round(Scene.CameraScale * 4096));
+    public bool TryActorPosition(int actor, out Fixed3 position)
+    {
+        position = default;
+        if (!Scene.Actors.TryGetValue(actor.ToString(), out var node)) return false;
+        position = FromScene(node.Position); return true;
+    }
     public Fixed3 ActorPosition(int actor) => Scene.Actors.TryGetValue(actor.ToString(), out var node) ? FromScene(node.Position)
         : throw new InvalidOperationException($"Field camera: actor {actor} has no scene actor (8009cd7c operand).");
 

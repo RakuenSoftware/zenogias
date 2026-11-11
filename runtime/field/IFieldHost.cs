@@ -201,6 +201,8 @@ public interface IFieldHost
     bool CompassHidden { get; set; }
     /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
     Fixed3 ActorPosition(int actor);
+    /// <summary>The position of an actor that has one in the scene.</summary>
+    bool TryActorPosition(int actor, out Fixed3 position);
 
     // ---- battle requests (FieldInterpreter.Battle.cs) ---------------------------------------------------------------
 
@@ -340,6 +342,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual void ScreenChanged(int layer) { }
     public virtual void BackgroundChanged() { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
+    public virtual bool TryActorPosition(int actor, out Fixed3 position) => Positions.TryGetValue(actor, out position);
     public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
     public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
     public virtual void RequestBattle(int formation, FieldBattleReturn? destination) { Battles.Add((formation, destination)); Calls.Add($"battle({formation},{destination?.Field ?? -1},{destination?.Entry ?? -1})"); }

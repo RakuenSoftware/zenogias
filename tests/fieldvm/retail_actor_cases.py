@@ -98,6 +98,7 @@ class ActorSandbox(base.Sandbox):
             script = ENTITIES + actor * 0x200
             self.w(script + 0x18, struct.pack('<4H', *words.get('bounds', [0, 0, 0, 0])))
             self.w(script + 0xe0, struct.pack('<h', words.get('jump_frames', 0))); self.w(script + 0x10, struct.pack('<h', words.get('layer', 0)))
+            self.w(field + 0x40, struct.pack('<3i', *words.get('drawn40', [0, 0, 0])))
             self.w(0x80110000 + actor * 0x100 + 0x18, struct.pack('<i', words.get('model_speed', 0)))
             self.w(0x80110000 + actor * 0x100 + 0x10, struct.pack('<i', words.get('lift', 0))); self.w(0x80110000 + actor * 0x100 + 0x1c, struct.pack('<i', words.get('gravity', 0x10000)))
             self.w(script + 0x60, struct.pack('<h', words['forward_x'])); self.w(script + 0x64, struct.pack('<h', words['forward_z']))
@@ -172,6 +173,7 @@ def instruction(rng, op):
     if op in (0x67, 0x68): return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])]) + u16(0x8000 | rng.randrange(8))
     if op in (0x6b, 0x6c): return bytes([op]) + literal_or_variable([0, 1, 2, 3, 7, 9])
     if op == 0xaa: return bytes([op, rng.randrange(8)])
+    if op == 0x2d: return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])]) + b''.join(u16(base.variable(rng)) for _ in range(3))
     if op in (0x4a, 0x4b):
         flags = rng.randrange(256)
         start = bytes([op]) + b''.join(struct.pack('<h', rng.randrange(-1500, 1500)) if flags & mask else u16(base.variable(rng)) for mask in (0x80, 0x40)) + bytes([flags])
@@ -198,7 +200,7 @@ def instruction(rng, op):
 
 
 WALK_TO = 0x100000  # pseudo opcode: 80099ac0 called directly with each slot mode
-OPCODES = [0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
+OPCODES = [0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
 
 
 def actor_words(rng):
@@ -249,6 +251,7 @@ def main():
                 words = case['actors'][0]; words['jump_frames'] = rng.choice([0, 1, 5, 30]); words['frames'] = rng.choice([0, 1, 4, 5, 29, 30, 31])
                 words['lift'] = rng.randrange(-0x400000, 0x400000); words['gravity'] = rng.choice([0x10000, 0x8000, 0x20000, rng.randrange(-0x40000, 0x40000)]); words['layer'] = rng.randrange(4)
                 words['position'] = [rng.randrange(-1500, 1500) << 16 | rng.randrange(0x10000) for _ in range(3)]
+            for words in case['actors']: words['drawn40'] = [rng.randrange(-0x8000, 0x8000) for _ in range(3)]
             for words in case['actors']: words['bounds'] = [rng.randrange(0x10000) for _ in range(4)]; words['layer'] = rng.randrange(4)
             if op in (0x4a, 0x4b, WALK_TO):
                 vars = bytearray.fromhex(case['vars'])

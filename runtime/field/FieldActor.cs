@@ -42,6 +42,10 @@ public sealed class FieldActor
     public short ScaleX = 0x1000, ScaleZ = 0x1000;
     /// <summary>Model (field entity +4) +0x18: the walk speed word the walk-to family sets from +0x76 (80099b7c).</summary>
     public int ModelSpeed;
+    /// <summary>Field entity +0x40 / +0x44 / +0x48: the whole drawn position as the last draw pass left it (80075c54 copies
+    /// +0x20..+0x28 there each frame; the placement sync 800a0cd0 and the field load 800713f8 write both). Null until the
+    /// actor's first frame: the drawn position itself.</summary>
+    public (int X, int Y, int Z)? Drawn;
     /// <summary>Script entity +0x11c: the stand direction a walk-to ends in when +0 bit 0x8000 is set.</summary>
     public ushort Direction11C;
     /// <summary>Script entity +0xe0: the frames of a 57 jump (+0x102 counts them up).</summary>

@@ -135,6 +135,21 @@ public sealed partial class FieldInterpreter
             vm.Host.ActorChanged(vm.Actor, ActorChange.Bounds);
             vm.Advance(5);
         });
+        Register(0x2d, static vm =>                                                          // 8009a024: an actor's drawn position into variables
+        {
+            int target = vm.ActorOperand(1);
+            if (target != 0xff)
+            {
+                vm.Target(target, "2d");
+                var drawn = vm.Host.Actor(target).Drawn;
+                if (drawn == null)
+                {
+                    var at = vm.Host.ActorPosition(target); drawn = ((short)(at.X >> 16), (short)(at.Y >> 16), (short)(at.Z >> 16));
+                }
+                vm.Set(vm.U16(2), drawn.Value.X); vm.Set(vm.U16(4), drawn.Value.Z); vm.Set(vm.U16(6), drawn.Value.Y); // +0x40, +0x48, +0x44 (800a3074)
+            }
+            vm.Advance(8);
+        });
         Register(0x24, static vm =>                                                          // 8009ddec: shows an actor still scheduled
         {
             int target = vm.ActorOperand(1);

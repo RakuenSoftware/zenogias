@@ -27,6 +27,13 @@ public sealed partial class FieldInterpreter
         ActorsSettled = true;                                                          // 8008159c: 800adc0c = 1 after the first frame
     }
 
+    /// <summary>The frame's draw pass (80075c54): every actor's field entity +0x40..+0x48 takes its whole drawn position.</summary>
+    public void DrawPass()
+    {
+        for (int index = 0; index < Entities.Length; index++)
+            if (Host.TryActorPosition(index, out var at)) Host.Actor(index).Drawn = ((short)(at.X >> 16), (short)(at.Y >> 16), (short)(at.Z >> 16));
+    }
+
     /// <summary>80080968: 0 when +4 bit (layer + 3) frees the actor of its layer, else its triangle's material word.</summary>
     private int Material(int index) => ((Entities[index].Flags4 >> (Host.ActorLayer(index) + 3)) & 1) != 0 ? 0 : Host.SurfaceMaterial(index);
 

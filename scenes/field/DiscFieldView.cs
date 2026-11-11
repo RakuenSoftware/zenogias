@@ -115,6 +115,7 @@ public partial class DiscFieldView : Node3D
         Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
+        Interpreter.DrawPass(); // 80075c54: field entity +0x40..+0x48 = the drawn position
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
         // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.
