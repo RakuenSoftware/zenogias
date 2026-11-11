@@ -167,6 +167,24 @@ public sealed partial class BattleEffectVm
             int record = o.At + o.S16(0); var d = o.Data;
             for (int axis = 0; axis < 3; axis++) task.Set32(axis * 4, (short)(d[record + axis * 2] | d[record + axis * 2 + 1] << 8) << 16);
         }, 0x2d);
+        // sub 2e 800b48d8 -> 800b6990: the destination +a0/+a2/+a4 = the three s16 at operand + s16.
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            int record = o.At + o.S16(0); var d = o.Data;
+            for (int axis = 0; axis < 3; axis++) task.Set16(0xa0 + axis * 2, d[record + axis * 2] | d[record + axis * 2 + 1] << 8);
+        }, 0x2e);
+        // subs 31 / 32 (800b45dc / 800b45f0): SetGeomOffset (8004a12c) 0xa0, 0x70 / 0xa0, 0xa4.
+        RegisterSub(static (vm, task, at, o) => vm.SetGeomOffset(0xa0, 0x70), 0x31);
+        RegisterSub(static (vm, task, at, o) => vm.SetGeomOffset(0xa0, 0xa4), 0x32);
+        // 9d 800c14a0: an eye controller (drawing type 0a) puts the drawn eye 800d3354, any other task the drawn target
+        // 800d335c, on its place (whole units).
+        Register(static (vm, task, at, o) =>
+        {
+            var camera = vm.Camera ?? throw new BattleEffectException($"Battle effect 9d on {task.Name} moves the drawn camera, and the interpreter has no camera.");
+            var point = new BattlePoint(task.S16(2), task.S16(6), task.S16(0xa));
+            if ((task.U32(0x40) >> 13 & 15) == 0xa) camera.Eye = point; else camera.Target = point;
+            return Exit.Advance;
+        }, 0x9d);
         // eb 800213dc: the object's z scale (+0a) += s16 * 2 (with an object), then +3c bit 28 (800215a4).
         Register(static (vm, task, at, o) => { task.SetObject16(0xa, task.ObjectS16(0xa) + (o.S16(0) << 1)); task.Set32(0x3c, task.U32(0x3c) | 0x10000000u); vm.Host.Drew(task); return Exit.Advance; }, 0xeb);
         // ed 80021a44: x = s16 (whole units); ee 80021a60: y = ground +84 + s16 * +2c / 4096.

@@ -168,7 +168,7 @@ public sealed partial class FieldInterpreter
         int left = unchecked((ax - actor.Width - margin) << 16), right = unchecked((ax + actor.Width + margin) << 16);
         int far = az + actor.Depth + margin, near = az - actor.Depth - margin;
         int a = unchecked(left + far), b = unchecked(right + far), c = unchecked(right + near), d = unchecked(left + near);
-        return NormalClip(a, b, point) >= 0 && NormalClip(b, c, point) >= 0 && NormalClip(c, d, point) >= 0 && NormalClip(d, a, point) >= 0;
+        return PsxGte.NormalClip(a, b, point) >= 0 && PsxGte.NormalClip(b, c, point) >= 0 && PsxGte.NormalClip(c, d, point) >= 0 && PsxGte.NormalClip(d, a, point) >= 0;
     }
 
     /// <summary>

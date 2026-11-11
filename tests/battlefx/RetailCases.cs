@@ -31,6 +31,7 @@ internal static class RetailCases
         public void Shake(int x, int y, int z, int duration) { }
         public void Sound(BattleEffectTask task, object soundSet, int sound, uint routine) { }
         public void Released(BattleEffectTask task) { }
+        public BattleEffectTask? SlotSprite(int slot) => null;
     }
 
     public static int Run(string path)

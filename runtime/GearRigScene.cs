@@ -22,6 +22,10 @@ public static class GearRigScene
     /// <summary>The yaw every Gear model is drawn with (the converter's model_yaw, pi).</summary>
     public const double ModelYaw = Math.PI;
 
+    public const string RootAnchor = "Record0";
+    /// <summary>The node of skeleton record <paramref name="record"/> (0 the root, n bone n-1), as the rig's anchors name it.</summary>
+    public static string RecordAnchor(int record) => record == 0 ? RootAnchor : $"Bone{record - 1}";
+
     public static Node3D Build(GearRigData rig, FieldScene scene)
     {
         int blocks = rig.Geometry.Blocks.Count;
@@ -54,6 +58,8 @@ public static class GearRigScene
             if (model >= blocks) throw new InvalidOperationException($"Rig {rig.Resource}: bone {index} draws model block {model} of {blocks}.");
             bones[index].AddChild(new MeshInstance3D { Name = $"Part{index}", Mesh = scene.ModelMeshes[first + model] });
         }
+        // Skeleton record 0's frame (the root's drawing matrix +0c), an anchor like the bones' (record n = Bone{n-1}).
+        root.AddChild(new Node3D { Name = RootAnchor });
         root.AddChild(new AnimationPlayer { Name = "AnimationPlayer" });
         return root;
     }

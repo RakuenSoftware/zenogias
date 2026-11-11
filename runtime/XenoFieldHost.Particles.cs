@@ -43,12 +43,15 @@ public sealed partial class XenoFieldHost
         var (space, startOrigin) = first.Space switch
         {
             0 => (ParticleSpace.Heading, false),
+            1 => (ParticleSpace.Anchor, false),
             2 => (ParticleSpace.Model, true),
             3 => (ParticleSpace.Sprite, false),
-            _ => throw new InvalidOperationException($"Particle emission from rig {first.Rig} bone {first.Bone} (fe 8f mode 1) has no rig owner on the disc path."),
+            _ => throw new InvalidOperationException($"Particle emission space {first.Space} (fe 8f mode) is not one of 800aa1c0's four."),
         };
+        // Mode 1 (800aa1c0 -> 801e72cc): the frame of rig slot +72's skeleton record +74.
+        var (attachment, anchor) = space == ParticleSpace.Anchor ? RigRecordAnchor(first.Rig, first.Bone) : (Id(first.Actor), "");
         float headingOffset = space is ParticleSpace.Heading or ParticleSpace.Sprite ? -Mathf.Pi / 2 : 0;
-        var reset = Scene.ResetParticles(Id(first.Actor), space, "", headingOffset, startOrigin);
+        var reset = Scene.ResetParticles(attachment, space, anchor, headingOffset, startOrigin);
         if (reset != Error.Ok) throw new InvalidOperationException($"Particles of actor {first.Actor}: the engine refused the emitter ({reset}).");
         for (int index = 0; index < FieldParticles.Banks; index++)
         {

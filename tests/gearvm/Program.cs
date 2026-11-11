@@ -15,6 +15,8 @@ internal static class Program
         {
             "dryrun" => DryRun.Run(["/home/virant/dev/wol/xeno/disc1.bin", "/home/virant/dev/wol/xeno/disc2.bin"], args.Length > 1 ? int.Parse(args[1]) : 300),
             "rig" => DryRun.Rig("/home/virant/dev/wol/xeno/disc1.bin", int.Parse(args[1]), int.Parse(args[2]), args.Length > 3 ? int.Parse(args[3]) : 120),
+            "programs" => ProgramTables.Run(args.Length > 1 ? args[1] : "/home/virant/dev/wol/xeno/disc1.bin"),
+            "disasm" => Disassembly.Run("/home/virant/dev/wol/xeno/disc1.bin", args[1], int.Parse(args[2]), args.Length > 3 ? int.Parse(args[3]) : -1),
             "cases" => GearCases.Run(args[1]),
             "updates" => UpdateCases.Run(args[1]),
             "arch" => Xeno.Tests.BattleVm.ArchitectureRules.Run(args.Length > 1 ? args[1] : root),

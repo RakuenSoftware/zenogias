@@ -13,9 +13,6 @@ public sealed partial class FieldInterpreter
         // fe b8 (80087de0): byte +2 0 sets the encounter entry mode 800b2355, otherwise the scripted one 800b2356, to the
         // operand (800acdec ex +2).
         Register(0x1b8, static vm => { vm.Host.SetBattleEntryMode(vm.U8(2) != 0, vm.ImmediateOrVariable(3)); vm.Advance(5); });
-        // fe b7 (80087e5c): 800b234c (0xff at field start 80070694) = the operand: the battle request (80079938) takes it,
-        // unless 0xff, instead of the controlled actor's material bits 0xc0 as the battle's 80059179.
-        Register(0x1b7, static vm => { vm.Host.BattleGround = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });
         Register(0x71, static vm =>                                                                                          // 80093568
         {
             if (!vm.BattleLaunchReady()) { vm.Yielded = true; return; }                                                       // 800935e0: retry next frame

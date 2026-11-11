@@ -23,7 +23,7 @@ namespace Xeno.Battle;
 /// <summary>The kernel tick a task runs: the battle sprite tick (800bac50, the combatants' sprites), the tick a new task
 /// gets (800233a4: 80022df4, which ends the task with its program; drawing type 7 counts it, 80022e8c), or a camera
 /// controller's (800bc018).</summary>
-public enum BattleEffectTicker : byte { Sprite, EndsWithProgram, CameraController }
+public enum BattleEffectTicker : byte { Sprite, EndsWithProgram, CameraController, ModuleDrawing, Orbit }
 
 public sealed class BattleEffectTask
 {
@@ -50,6 +50,8 @@ public sealed class BattleEffectTask
     public bool Released;
     /// <summary>Kernel task +14 bit 30 (bc a4 / a5): the parent's release of its children (8001ce74) passes this task over.</summary>
     public bool KeepOnRelease;
+    /// <summary>A battle module's drawing task (<see cref="BattleEffectTicker.ModuleDrawing"/>): its tick and state.</summary>
+    public BattleModuleDrawing? ModuleDrawing;
     /// <summary>+48 / +4c: the task's animation sets; animation n (negative: the alternate set, ~n) -> its bank and header.</summary>
     public Func<int, (byte[] Bank, int Header)>? Animations;
     /// <summary>+48 / +4c as sprite banks (the frames a task draws come from the set its animation started from, +44).</summary>

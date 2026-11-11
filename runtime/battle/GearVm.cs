@@ -52,13 +52,14 @@ public sealed partial class GearVm
     public GearVm(IGearHost host)
     {
         Host = host;
-        RegisterFlow(); RegisterMotion(); RegisterTracks(); RegisterBattle();
+        RegisterFlow(); RegisterMotion(); RegisterTracks(); RegisterBattle(); RegisterCamera();
     }
 
     partial void RegisterFlow();
     partial void RegisterMotion();
     partial void RegisterTracks();
     partial void RegisterBattle();
+    partial void RegisterCamera();
 
     private void Set(int opcode, Handler handler)
     {
@@ -72,18 +73,21 @@ public sealed partial class GearVm
     /// 800aa934: start animation <paramref name="animation"/> on the controller: below 50h from the rig's program table
     /// (+08), from 50h the loaded bundle's (+0c +4, entry n-4eh); the counters (+40 +42), resume cursors (+4c +50 +54)
     /// and +23 clear, +10a = 800c3e30 (the target), then the program runs at once with flags -1 and one update.
-    /// While +2b is set the request queues instead (up to five: slot +2a+n, animation +2e+n).
+    /// While +2b is set the request queues instead (up to five: slot +2a+n, animation +2e+n). <paramref name="source"/> (a1)
+    /// is the Gear whose program tables are used (the controller itself unless named).
     /// </summary>
-    public void Start(GearController controller, int animation, int target = 0)
+    public void Start(GearController controller, int animation, int target = 0, GearController? source = null)
     {
+        source ??= controller;
         if (controller.U8(0x2b) != 0)
         {
+            // The queue keeps the requesting Gear's slot (the program source's +20) and the animation.
             int count = controller.U8(0x2b);
             if (count < 5) controller.Set8(0x2b, ++count);
-            controller.Set8(0x2a + count, controller.Slot); controller.Set8(0x2e + count, animation);
+            controller.Set8(0x2a + count, source.Slot); controller.Set8(0x2e + count, animation);
             return;
         }
-        var program = controller.Programs(animation) ?? throw new GearProgramException($"Gear {controller.Name}: animation {animation} has no program.");
+        var program = source.Programs(animation) ?? throw new GearProgramException($"Gear {controller.Name}: animation {animation} of {(ReferenceEquals(source, controller) ? "its" : source.Name + "'s")} programs has no program.");
         controller.Program = program; controller.Cursor = 0; controller.Animation = animation;
         controller.Set16(0x42, 0); controller.Set16(0x40, 0);
         controller.TimerResume = controller.LandingResume = controller.ConditionResume = -1;

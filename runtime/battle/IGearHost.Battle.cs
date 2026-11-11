@@ -27,9 +27,9 @@ public partial interface IGearHost
     void ReleaseBundle(GearController controller) => throw new GearProgramException("The Gear host does not model ReleaseBundle (800b0060).");
     /// <summary>07 800ab45c: 8002a498(0) (the sound driver's stop of the effect channels).</summary>
     void StopEffectSounds() => throw new GearProgramException("The Gear host does not model StopEffectSounds (8002a498).");
-    /// <summary>0f 800ab58c: the battle camera back to mode 1 unless locked (800bcad0 -> 800bc2f0(1), lock 800c37c8), the
-    /// effect emitter slots 800c3bac[9] released (800b00f4 -> 800a23e8, 800b00d0) and 800c3df8 = 0.</summary>
-    void ResetEffects() => throw new GearProgramException("The Gear host does not model ResetEffects (800ab58c).");
+    /// <summary>The battle camera (800bb7f8..800bcaf8 and the camera tracks 800c3b84..800c3bcc, 800d3354..800d3361) that
+    /// 0f and 65..6a drive; the field mecha module's table maps those opcodes to its loop continuation (801e5974).</summary>
+    BattleCamera Camera => throw new GearProgramException("The Gear host has no battle camera (0f, 65..6a: 800c3b84.., 800d3354..).");
     /// <summary>800c3e30 (u16): the current action's target mask (bit n = slot n).</summary>
     int Targets => throw new GearProgramException("The Gear host does not model Targets (800c3e30).");
     /// <summary>800c3d40: the slot of the Gear whose action runs.</summary>
@@ -68,4 +68,8 @@ public partial interface IGearHost
     /// 8 (0ah, target reactions 800aa564/800aa454), 9 (1ch, 800a3640; 6 disabled). The record starts at
     /// <paramref name="offset"/> of <paramref name="data"/>: s16 frame, type byte, then its fields.</summary>
     void TimelineEvent(GearController controller, int type, byte[] data, int offset) => throw new GearProgramException("The Gear host does not model TimelineEvent (800ae2a4).");
+    /// <summary>3c 800aca04: 8003a3b8(800ae220(controller, set) + sound, volume 0, ticks): the sound of the Gear's set fades
+    /// out (set 0 the resident battle set 8005919c, 1 the Gear's own (+b0 entry 1), 2 the bundle's (+b4 entry 1), 3
+    /// 800c4924's).</summary>
+    void FadeSound(GearController controller, int set, int sound, int ticks) => throw new GearProgramException("The Gear host does not model FadeSound (800aca04 -> 8003a3b8).");
 }

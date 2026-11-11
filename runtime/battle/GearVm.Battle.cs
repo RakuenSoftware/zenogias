@@ -43,8 +43,6 @@ public sealed partial class GearVm
         Set(0x06, (c, f) => { if (c.Bundle == null) return; Host.ReleaseBundle(c); c.Set8(0x63, 0); c.Bundle = null; });
         // 07 800ab45c: 8002a498(0).
         Set(0x07, (_, _) => Host.StopEffectSounds());
-        // 0f 800ab58c: camera mode 1 (800bcad0), emitter slots released (800b00f4), 800c3df8 = 0.
-        Set(0x0f, (_, _) => Host.ResetEffects());
         // 14 800ab778: operand low byte selects the Gear whose programs are used (800af438), the high byte the animation;
         // the argument selects the Gear that starts it (800aa934); with argument fd the own queue (+2b) is off for the
         // start and the run leaves without storing its cursor (800adee8). +2b is restored after.
@@ -60,14 +58,18 @@ public sealed partial class GearVm
             c.Set8(0x2b, held);
             if (f.Argument == 0xfd) f.Left = true;
         });
+        // 2f 800ac794: waits while the battle is pending (800bf6f8).
+        Set(0x2f, (_, f) => { if (Host.Pending() != 0) f.Wait(); });
         // 33 800ac818: jump to the instruction + s16 while 800d36b8 is set.
         Set(0x33, (_, f) => { int offset = f.S16(); if (Host.JumpFlag) f.Cursor = f.Start + offset; });
         // 3a 800ac984: unless the next action record (800aa7dc(2)) is feh, +22 is set and +35 clear (then on), waits while
         // the battle is pending.
+        // Both ways end in going on when nothing is pending, so the record is read only when it decides.
         Set(0x3a, (c, f) =>
         {
+            if (Host.Pending() == 0) return;
             if ((Host.NextActionKind(2) & 0xff) != 0xfe && c.U8(0x22) != 0 && c.U8(0x35) == 0) return;
-            if (Host.Pending() != 0) f.Wait();
+            f.Wait();
         });
         // 3b 800ac9d4: jump to the instruction + s16 when the Gear's slot bit of 800c48e8 is set.
         Set(0x3b, (c, f) => { int offset = f.S16(); if (((Host.SlotMask >> c.Slot) & 1) != 0) f.Cursor = f.Start + offset; });
@@ -88,6 +90,8 @@ public sealed partial class GearVm
             int offset = f.S16();
             if (all) f.Cursor = f.Start + offset;
         });
+        // 3c 800aca04: word = ticks << 8 | sound; the argument names the set (800ae220).
+        Set(0x3c, (c, f) => { int word = f.U16(); Host.FadeSound(c, f.Argument, word & 0xff, word >> 8); });
         // 3f 800acbcc: 800bf6cc (the running action's hit publication).
         Set(0x3f, (_, _) => Host.HitCue());
         // 4a 800ace70: argument fb: the root moves toward the goal to +8e from it (each axis goal + d*+8e/(distance+1));
@@ -210,13 +214,8 @@ public sealed partial class GearVm
     private void EndAction(GearController c) { c.Set8(0x35, 0); Host.EndAction(c.Slot); }
 
     /// <summary>800aa934 with a program source: <paramref name="target"/> runs <paramref name="animation"/> of
-    /// <paramref name="source"/>'s tables. The one start routine is <see cref="Start"/>; a source other than the target
-    /// is not modelled there.</summary>
-    private void StartFrom(GearController target, GearController source, int animation)
-    {
-        if (!ReferenceEquals(target, source)) throw new GearProgramException($"Gear {target.Name}: 800aa934 with the programs of another Gear ({source.Name}) is not modelled.");
-        Start(target, animation, Host.Targets);
-    }
+    /// <paramref name="source"/>'s tables.</summary>
+    private void StartFrom(GearController target, GearController source, int animation) => Start(target, animation, Host.Targets, source);
 
     /// <summary>800af438: a Gear selector: ff the first target (800c3e30), fe the acting Gear (800c3d40), fd/f9 this
     /// Gear's slot (+20), fc its owner (+21), fa 1fh, f8/f7 slot*2 + 0dh/0eh, else the byte itself.</summary>
@@ -235,15 +234,8 @@ public sealed partial class GearVm
         }
     }
 
-    /// <summary>800aa650: a Gear's radius: +26 times root scale x when +4a bit 3, else +28 times root scale z, in its
-    /// motion scale (+1c); 0 without a Gear.</summary>
-    private int Radius(int slot)
-    {
-        if (Host.Gear(slot) is not { } gear) return 0;
-        bool wide = (gear.U16(0x4a) & 8) != 0;
-        int size = gear.S16(wide ? 0x26 : 0x28), scale = gear.Skeleton.S16(0, GearSkeleton.Scale + (wide ? 0 : 4));
-        return size * (gear.MotionScale * scale >> 12) >> 12;
-    }
+    /// <summary>800aa650 of a slot: its Gear's radius, 0 without a Gear.</summary>
+    private int Radius(int slot) => Host.Gear(slot)?.Radius() ?? 0;
 
     private static int Reach(GearController c, int value) => value * (c.MotionScale * c.Skeleton.S16(0, GearSkeleton.Scale + 4) >> 12) >> 12;
 

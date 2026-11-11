@@ -149,6 +149,7 @@ internal static class RetailCases
             var ambient = item.GetProperty("ambient");
             host.Lighting.AmbientRed = (byte)ambient[0].GetInt32(); host.Lighting.AmbientGreen = (byte)ambient[1].GetInt32(); host.Lighting.AmbientBlue = (byte)ambient[2].GetInt32();
             host.Camera.TrackHeight = item.GetProperty("track_height").GetInt32();
+            if (item.TryGetProperty("camera_actor", out var cameraActor)) host.Camera.Actor = cameraActor.GetInt32();
             host.MenuDisabled = item.GetProperty("switches")[0].GetInt32() != 0; host.CompassHidden = item.GetProperty("switches")[1].GetInt32() != 0;
             if (item.TryGetProperty("warp", out var warpHex)) LoadWarp(host.Screen.Warp, Convert.FromHexString(warpHex.GetString()!));
             if (item.TryGetProperty("fade", out var fade)) { host.Screen.Loop = fade[0].GetInt32(); host.Screen.Hold = (short)fade[1].GetInt32(); }
@@ -175,6 +176,10 @@ internal static class RetailCases
         if (item.TryGetProperty("seed", out var seed)) host.Random = new(seed.GetUInt32());
         bool particles = item.TryGetProperty("particles", out _);
         if (particles) { ParticleWords.Load(host.Particles, item); host.Pictures.ScriptRerun = item.GetProperty("rerun").GetInt32() != 0; }
+        // Menu words (FieldMenus): the request 800adb64 is gates[3]; 8004f350, 80059171, 800b236c, 800b234c, campaign +0x2320.
+        host.Menus.Request = (int)gates[3];
+        int[] menuWords = item.TryGetProperty("menus", out var menuCase) ? menuCase.EnumerateArray().Select(e => e.GetInt32()).ToArray() : [0, 0, 0, 0xff, 0];
+        host.Menus.Pending = menuWords[0]; host.Menus.Parameter = menuWords[1]; host.Menus.Mode = menuWords[2]; host.Menus.Override = menuWords[3]; host.Menus.ResumeEntry = menuWords[4];
         var vm = new FieldInterpreter(script, bank, host);
         vm.Started = item.TryGetProperty("sound", out var soundWords) && soundWords.GetProperty("field_change").GetBoolean();   // 800adb1c (the snapshot's 0 otherwise)
         var entities = item.GetProperty("entities");
@@ -223,6 +228,7 @@ internal static class RetailCases
             var ambientAfter = after.GetProperty("ambient");
             if (ambientAfter[0].GetInt32() != host.Lighting.AmbientRed || ambientAfter[1].GetInt32() != host.Lighting.AmbientGreen || ambientAfter[2].GetInt32() != host.Lighting.AmbientBlue) return "back colour 800b225c";
             if (after.GetProperty("track_height").GetInt32() != host.Camera.TrackHeight) return "follow height 800b21cd";
+            if (after.TryGetProperty("camera_actor", out var cameraActorAfter) && cameraActorAfter.GetInt32() != (host.Camera.Actor & 0xffff)) return $"camera actor 800b233e retail {cameraActorAfter.GetInt32()}, runtime {host.Camera.Actor}";
             if (item.TryGetProperty("stuck", out _))
                 for (int actor = 0; actor < ActorCount; actor++)
                     if (after.GetProperty("stuck")[actor][3].GetInt32() != host.Actor(actor).StuckFrames) return $"actor {actor} +0x6e retail {after.GetProperty("stuck")[actor][3].GetInt32()}, runtime {host.Actor(actor).StuckFrames}";
@@ -354,6 +360,13 @@ internal static class RetailCases
                     return $"music state retail {requested}/{pendingAfter}/{start}, runtime {r.RequestedMusic}/{r.PendingMusic}/{r.MusicStartVolume}";
             }
             if (!expected.SequenceEqual(host.RecordedSound.Calls)) return $"sound calls retail [{string.Join("; ", expected)}], runtime [{string.Join("; ", host.RecordedSound.Calls)}]";
+        }
+        if (after.TryGetProperty("menus", out var menusAfter))
+        {
+            var m = menusAfter.EnumerateArray().Select(e => e.GetInt32()).ToArray();
+            var r = host.Menus;
+            int[] runtime = [r.Request, r.Pending, r.Parameter & 0xff, r.Mode & 0xffff, r.Override & 0xffff, r.ResumeEntry & 0xffff];
+            if (!m.SequenceEqual(runtime)) return $"menu words (800adb64 8004f350 80059171 800b236c 800b234c +0x2320) retail [{string.Join(' ', m)}], runtime [{string.Join(' ', runtime)}]";
         }
         if (after.TryGetProperty("battle", out var launch))
         {

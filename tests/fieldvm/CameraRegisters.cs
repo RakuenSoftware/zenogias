@@ -26,10 +26,10 @@ internal static class CameraRegisters
             list.Add(new(name + ".y", offset + 4, 4, h => get(h).Y, (h, v) => set(h, get(h) with { Y = v })));
             list.Add(new(name + ".z", offset + 8, 4, h => get(h).Z, (h, v) => set(h, get(h) with { Z = v })));
         }
-        Point("eye drawn 800af880", 0x00, h => h.EyeDrawn, (h, v) => h.EyeDrawn = v);
-        Point("target drawn 800af890", 0x10, h => h.TargetDrawn, (h, v) => h.TargetDrawn = v);
-        Point("eye goal 800af8b0", 0x30, h => h.EyeGoal, (h, v) => h.EyeGoal = v);
-        Point("target goal 800af8c0", 0x40, h => h.TargetGoal, (h, v) => h.TargetGoal = v);
+        Point("eye drawn 800af880", 0x00, h => h.Camera.EyeDrawn, (h, v) => h.Camera.EyeDrawn = v);
+        Point("target drawn 800af890", 0x10, h => h.Camera.TargetDrawn, (h, v) => h.Camera.TargetDrawn = v);
+        Point("eye goal 800af8b0", 0x30, h => h.Camera.EyeGoal, (h, v) => h.Camera.EyeGoal = v);
+        Point("target goal 800af8c0", 0x40, h => h.Camera.TargetGoal, (h, v) => h.Camera.TargetGoal = v);
         Point("target start 800af8f0", 0x70, h => h.Camera.TargetStart, (h, v) => h.Camera.TargetStart = v);
         Point("target end 800af900", 0x80, h => h.Camera.TargetEnd, (h, v) => h.Camera.TargetEnd = v);
         Point("eye start 800af910", 0x90, h => h.Camera.EyeStart, (h, v) => h.Camera.EyeStart = v);
@@ -58,7 +58,16 @@ internal static class CameraRegisters
         Word("rotation frames 800af9f6", 0x176, 2, c => c.RotationFrames, (c, v) => c.RotationFrames = v);
         Word("distance 800af9f8", 0x178, 4, c => c.Distance, (c, v) => c.Distance = v);
         Word("pitch 800af9fc", 0x17c, 2, c => c.Pitch, (c, v) => c.Pitch = v);
-        list.Add(new("zoom 800af9fe", 0x17e, 2, h => h.Zoom, (h, v) => h.Zoom = v));
+        Word("zoom 800af9fe", 0x17e, 2, c => c.Zoom, (c, v) => c.Zoom = v);
+        Word("area x 800af9dc", 0x15c, 2, c => c.AreaX, (c, v) => c.AreaX = (short)v);
+        Word("area z 800af9de", 0x15e, 2, c => c.AreaZ, (c, v) => c.AreaZ = (short)v);
+        Word("area width 800af9e0", 0x160, 2, c => c.AreaWidth, (c, v) => c.AreaWidth = (short)v);
+        Word("area depth 800af9e2", 0x162, 2, c => c.AreaDepth, (c, v) => c.AreaDepth = (short)v);
+        Word("angle x 800af9e4", 0x164, 2, c => c.AngleX, (c, v) => c.AngleX = (short)v);
+        Word("angle z 800af9e8", 0x168, 2, c => c.AngleZ, (c, v) => c.AngleZ = (short)v);
+        Word("pitch ticks 800afa00", 0x180, 2, c => (short)c.PitchTicks, (c, v) => c.PitchTicks = v & 0xffff);
+        Word("pitch 800afa04", 0x184, 4, c => c.PitchFixed, (c, v) => c.PitchFixed = v);
+        Word("pitch step 800afa08", 0x188, 4, c => c.PitchStep, (c, v) => c.PitchStep = v);
         Word("heading goal 800afa0c", 0x18c, 4, c => c.HeadingGoal, (c, v) => c.HeadingGoal = v);
         Word("distance ticks 800afa10", 0x190, 2, c => c.DistanceTicks, (c, v) => c.DistanceTicks = v);
         Word("distance 800afa14", 0x194, 4, c => c.DistanceFixed, (c, v) => c.DistanceFixed = v);
@@ -169,28 +178,52 @@ internal static class CameraRegisters
         return null;
     }
 
-    /// <summary>camera-frame cases (retail_camera_frame_cases.py): FieldCamera.Frame against the frame update 80073230.
-    /// The drawn points (800af880..), goals (800af8b0..) and the shake offset (800af8e0..) are the engine's presentation.</summary>
+    /// <summary>camera-frame cases (retail_camera_frame_cases.py): FieldCamera.Frame against the frame update 80073230 (and
+    /// the rotation 800726e8 alone), every register compared; only the shake offset 800af8e0 is the engine's. Follow
+    /// frames carry a walkmesh key, the camera actor's position and walk height, 800b21cd and 800adba8; a stale one
+    /// (retail reads a wall edge nothing wrote) must be rejected.</summary>
     public static int RunFrames(string path)
     {
         using var document = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(path));
-        int passed = 0, failed = 0;
-        static bool Engine(int offset) => offset < 0x20 || offset is >= 0x30 and < 0x50 || offset is >= 0x60 and < 0x6c;
-        foreach (var item in document.RootElement.EnumerateArray())
+        var meshes = new Dictionary<string, Xeno.Disc.FieldWalkmesh>();
+        foreach (var mesh in document.RootElement.GetProperty("walkmeshes").EnumerateObject()) meshes[mesh.Name] = new Xeno.Disc.FieldWalkmesh(Convert.FromHexString(mesh.Value.GetString()!));
+        int passed = 0, failed = 0, follow = 0, stale = 0;
+        static bool Engine(int offset) => offset is >= 0x60 and < 0x6c;
+        foreach (var item in document.RootElement.GetProperty("cases").EnumerateArray())
         {
             var host = new UnboundFieldHost();
             host.Random = new Xeno.Battling.BattlingRandom(item.GetProperty("seed").GetUInt32());
             var before = Convert.FromHexString(item.GetProperty("camera").GetString()!);
             Load(host, before, item.GetProperty("release").GetInt32());
             host.Camera.FollowFrames = item.GetProperty("counters")[0].GetInt32(); host.Camera.ReturnFrames = item.GetProperty("counters")[1].GetInt32();
-            if (item.TryGetProperty("rotate", out var pad)) host.Camera.Rotate(pad.GetInt32()); else host.Camera.Frame(host);
+            bool expectStale = false;
+            if (item.TryGetProperty("walkmesh", out var key))
+            {
+                follow++;
+                int actor = item.GetProperty("actor").GetInt32(); var p = item.GetProperty("position");
+                host.Walkmesh = meshes[key.GetString()!];
+                host.Positions[actor] = new Fixed3(p[0].GetInt32(), p[1].GetInt32(), p[2].GetInt32());
+                host.WalkHeights[actor] = item.GetProperty("height").GetInt32();
+                host.Camera.Actor = actor; host.Camera.TrackHeight = item.GetProperty("track_height").GetInt32(); host.Camera.HeightHeld = item.GetProperty("held").GetInt32();
+                host.Buttons = item.GetProperty("pad").GetInt32();
+                expectStale = item.GetProperty("stale").GetBoolean();
+            }
+            string? mismatch = null;
+            try
+            {
+                if (item.TryGetProperty("rotate", out var pad)) host.Camera.Rotate(pad.GetInt32()); else host.Camera.Frame(host);
+                if (expectStale) mismatch = "retail reads a stale wall edge (8007cd80 wrote none), the runtime went on";
+            }
+            catch (InvalidOperationException error) when (expectStale && error.Message.Contains("8007cd80")) { stale++; passed++; continue; }
+            catch (Exception error) { mismatch = $"threw {error.Message}"; }
             var after = item.GetProperty("after");
-            string? mismatch = Diff(host, before, Convert.FromHexString(after.GetProperty("camera").GetString()!), after.GetProperty("release").GetInt32(), Engine);
+            mismatch ??= Diff(host, before, Convert.FromHexString(after.GetProperty("camera").GetString()!), after.GetProperty("release").GetInt32(), Engine);
             if (mismatch is null && (after.GetProperty("counters")[0].GetInt32() != host.Camera.FollowFrames || after.GetProperty("counters")[1].GetInt32() != host.Camera.ReturnFrames)) mismatch = "mode counters 800adbac / 800adbb0";
+            if (mismatch is null && after.TryGetProperty("held", out var held) && held.GetInt32() != host.Camera.HeightHeld) mismatch = $"800adba8 retail {held.GetInt32()}, runtime {host.Camera.HeightHeld}";
             if (mismatch is null) passed++;
-            else if (++failed <= 5) Console.WriteLine("MISMATCH frame: " + mismatch);
+            else if (++failed <= 8) Console.WriteLine($"MISMATCH frame{(item.TryGetProperty("walkmesh", out var k) ? " follow " + k.GetString() : "")}: " + mismatch);
         }
-        Console.WriteLine($"retail camera frame cases: {passed} match, {failed} differ");
+        Console.WriteLine($"retail camera frame cases: {passed} match, {failed} differ ({follow} follow frames, {stale} stale walls rejected)");
         return failed == 0 ? 0 : 1;
     }
 }

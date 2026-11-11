@@ -57,6 +57,9 @@ internal static class UnitTests
         SuspendedHostStopsTheFrame();
         MovieLoopPlaysTheRequest();
         MenuRerunSetsTheRerunWord();
+        MenuRequestIsServedOnce();
+        MenuRidingFlagsMarkChangedSeats();
+        PartyOrganizationLeavesTheField();
         Console.WriteLine($"unit tests: {_passes} passed, {_failures} failed");
         return _failures == 0 ? 0 : 1;
     }
@@ -89,6 +92,70 @@ internal static class UnitTests
         Check(field.Read(0x400, false) == 1, "the rerun runs actor 0's entry 3 to its end");
         Check(host.Pictures.Strips.Count == 0 && !host.Pictures.ScriptRerun, "da sets nothing up while 800adb8c is set, and the word is clear afterwards");
         Check(vm.Entities[0].Slots[2].Priority == 3 && vm.Entities[0].Pc == 0x1234, "actor 0's script record is put back (800a242c)");
+    }
+
+    // fe 59 raises request 4 and yields; fe 87 waits while 8004f350 is set; the service (800799d4) frees the windows in use,
+    // reruns entry 3 and clears the words, after which fe 87 continues.
+    private static void MenuRequestIsServedOnce()
+    {
+        var code = new List<byte>(Code(0x00));                                                    // entry 0: STOP
+        int main = code.Count;
+        code.AddRange(Code(0xfe, 0x59, W(0x8000 | 7), 0xfe, 0x87, 0x3c, W(0x400), 0x00));          // merchant 7, wait, var 0x400 += 1
+        int rerun = code.Count;
+        code.AddRange(Code(0x3c, W(0x402), 0x00));                                                 // entry 3: var 0x402 += 1
+        var host = new UnboundFieldHost();
+        var (vm, _, field) = Build(1, new() { [(0, 0)] = 0, [(0, 1)] = main, [(0, 3)] = rerun }, code.ToArray(), host);
+        vm.Start();
+        vm.Frame();
+        Check(host.Menus.Request == FieldMenus.Shop && host.Menus.Pending == 1 && host.Menus.Parameter == 7, "fe 59 raises request 4 with merchant 7 (800adb64, 8004f350, 80059171)");
+        vm.Frame(); vm.Frame();
+        Check(field.Read(0x400, false) == 0, "fe 87 waits while 8004f350 is set");
+        host.DialogueWindows[1].Closing = 0;
+        Check(FieldMenuDispatch.Begin(vm) && host.DialogueWindows[1].Closing == -1, "the service frees the dialogue windows in use (8007ffe8)");
+        FieldMenuDispatch.End(vm);
+        Check(field.Read(0x402, false) == 1 && host.Menus.Request == FieldMenus.None && host.Menus.Pending == 0, "after the merchant entry 3 reruns and the words are cleared (8007a3ec..8007a414)");
+        vm.Frame();
+        Check(field.Read(0x400, false) == 0, "fe 87 advances and still ends the frame (800b00c0 = 1)");
+        vm.Frame();
+        Check(field.Read(0x400, false) == 1, "fe 87 continues once the menu ended");
+        host.Menus.Mode = 1; host.MenuDisabled = true;
+        Check(!host.Menus.Button(0x10, host.MenuDisabled, true), "fe 50's switch refuses the menu button (800b21d0)");
+        host.MenuDisabled = false;
+        Check(host.Menus.Button(0x10, false, true) && host.Menus.Parameter == 1, "the button requests 0x80 with the fe 99 word as parameter (80078a90)");
+        host.MenuDisabled = true;
+        Check(!FieldMenuDispatch.Begin(vm) && host.Menus.Request == FieldMenus.None, "a button request is dropped when fe 50 disabled the menu meanwhile (80079a14)");
+    }
+
+    // 800ace24: the in-Gear bytes against the snapshot taken when the menu opened; a change in a field with party Gear
+    // graphics needs the actor swap (800ad4d4 / 800acfd0), which stops with its address.
+    private static void MenuRidingFlagsMarkChangedSeats()
+    {
+        var code = Code(0x00, 0x00);
+        var host = new UnboundFieldHost();
+        var (vm, _, _) = Build(1, new() { [(0, 0)] = 0, [(0, 3)] = 1 }, code, host);
+        vm.Start();
+        host.Menus.Request = FieldMenus.MainMenu; FieldMenuDispatch.Begin(vm);
+        host.InGear[1] = true;
+        FieldMenuDispatch.End(vm);
+        Check(host.Menus.SeatsAtOpen[0] == 0 && host.Menus.SeatsAtOpen[1] == 1, "800ace24 marks the slot whose in-Gear byte changed");
+        host.PartyGearGraphics = true; host.SetPartyActor(1, 0);
+        host.Menus.Request = FieldMenus.MainMenu; FieldMenuDispatch.Begin(vm); host.InGear[1] = false;
+        bool stopped = false; try { FieldMenuDispatch.End(vm); } catch (NotSupportedException error) { stopped = error.Message.Contains("800acfd0"); }
+        Check(stopped, "a Gear field's swap of a changed slot stops with 800acfd0");
+    }
+
+    // Request 1 (fe 56): no rerun; the field is left for 8004f350's field at the entry fe 56 wrote (800adbec = 0).
+    private static void PartyOrganizationLeavesTheField()
+    {
+        var code = new List<byte>(Code(0x00));
+        int main = code.Count;
+        code.AddRange(Code(0xfe, 0x56, W(0x8000 | 3), 0x00));
+        var host = new UnboundFieldHost();
+        var (vm, _, _) = Build(1, new() { [(0, 0)] = 0, [(0, 1)] = main, [(0, 3)] = 0 }, code.ToArray(), host);
+        vm.Start(); vm.Frame();
+        Check(host.Menus.Request == FieldMenus.PartyOrganization && host.Menus.ResumeEntry == 3 && vm.Get(2) == 3, "fe 56 raises request 1 with entry 3 (variable 2, +0x2320)");
+        FieldMenuDispatch.Begin(vm); FieldMenuDispatch.End(vm);
+        Check(host.Control.Exit == 0 && host.FieldChanges == 1 && host.Menus.Request == FieldMenus.None, "after party organisation the field leaves (800adbec = 0)");
     }
 
     // 800a2250: 800a1ec8(8) per actor per frame; entry 1 starts in slot 0 at priority 7.

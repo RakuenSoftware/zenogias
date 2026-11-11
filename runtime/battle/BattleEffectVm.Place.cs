@@ -51,7 +51,7 @@ public sealed partial class BattleEffectVm
             // 8002044c: the parent's place, untransformed.
             case 0x16: point = Whole(Need(task.Parent, "its parent (+70)")); transform = false; break;
             // 800203e8: the screen centre against the GTE offset ((a0h - OFX) * 2, (70h - OFY) * 2) at the task's z.
-            case 0x17: point = ((0xa0 - BattleCamera.OffsetX) * 2, (0x70 - BattleCamera.OffsetY) * 2, task.S16(0xa)); transform = false; break;
+            case 0x17: point = ((0xa0 - GeomOffset.X) * 2, (0x70 - GeomOffset.Y) * 2, task.S16(0xa)); transform = false; break;
             // 80020428: the task's own place, untransformed; 800203b0 / 800203cc first set / clear the kernel task's
             // bit 30 (+14), which keeps it from its parent's release (8001ce74).
             case 0x18: point = Whole(task); transform = false; break;

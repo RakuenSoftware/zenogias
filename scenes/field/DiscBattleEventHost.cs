@@ -129,15 +129,20 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     /// removed. Mode 2 (subtract) with white is black, the battle's fade.</summary>
     public void Fader(int frames, int mode, int red, int green, int blue)
     {
+        if (_playback.Vm.FaderHeld) { Calls.Add("Fader held (800d3638)"); return; }   // 800b39c4: 800d3638 set, the request is ignored
         var (blend, gain, alpha) = XenoFieldHost.SemiTransparency(mode, "800b39c0");
         var error = _scene.SetScreenColorEffect(new Color(red / 255f, green / 255f, blue / 255f, alpha), Math.Max(1, frames * 2), blend, false, gain, releaseWhenZero: true);
         if (error != Error.Ok) throw new InvalidOperationException($"Battle fader (800b39c0): the engine refused the screen effect ({error}).");
         Calls.Add($"Fader frames={frames} mode={mode} colour={red:x2}{green:x2}{blue:x2}");
     }
 
-    public void GearAction(int gear, int targetMask, int action) => throw Missing($"800aa384 (Gear action {action} of actor state {gear}: the Gear action interpreter and Gear bodies)");
-    public void GearActionRetire() => throw Missing("800b8d04/800bfba0 (Gear action retire)");
-    public void GearAnimation(int gear, int targetMask, int animation) => throw Missing($"800aa320 (Gear animation {animation} of actor state {gear})");
+    /// <summary>OP23 -> 800aa384 on the battle's Gear controllers; the action's 02/03 end reports back (Gear phase 1).</summary>
+    public void GearAction(int gear, int targetMask, int action) => _playback.StartEventGearAction(gear, targetMask, action, () => Interpreter.GearActionFinished(gear));
+    /// <summary>800b8d04 + 800bfba0.</summary>
+    public void GearActionRetire() => _playback.RetireEventGearAction();
+    /// <summary>OP38 -> 800aa320 on the battle's Gear controllers.</summary>
+    public void GearAnimation(int gear, int targetMask, int animation) =>
+        (_playback.Gears ?? throw Missing($"800aa320 (Gear animation {animation} of actor state {gear}) in a battle without Gears"))!.Animate(gear, targetMask, animation);
     /// <summary>OP26 stored the destination on <see cref="BattleCinematicState.ReturnDestination"/>, which the battle's return reads.</summary>
     public void ReturnDestination(int field, int yaw, int entry, int mode) => Calls.Add($"ReturnDestination field={field} entry={entry}");
     public void Movie(int mode, int file, int fade, int frames) => throw Missing($"8004fe44/80062514 (movie {file} from a battle)");
@@ -150,9 +155,11 @@ public sealed class DiscBattleEventHost : IBattleEventHost
         Calls.Add($"SceneShake {x},{y},{z} ticks={ticks}");
     }
 
-    public void Choreography(int handle, int clip) => throw Missing($"801e9958 (choreography clip {clip})");
-    public (int Resource, int Handle) BindChoreography(int participant, int asset) => throw Missing($"80032e88/801e9978 (choreography asset {asset} for participant state {participant})");
-    public void RemoveChoreography(int handle, int resource) => throw Missing("801e9ad4/800320e8 (choreography removal)");
+    /// <summary>801e9958 / 801e7914 (80032e88 + 801e9978) / 801e9ad4: the event's choreography task on the battle effect
+    /// interpreter (<see cref="Xeno.Battle.BattlePlayback.BindChoreography"/>).</summary>
+    public void Choreography(int handle, int clip) { _playback.PlayChoreography(handle, clip); Calls.Add($"Choreography handle={handle} clip={clip}"); }
+    public (int Resource, int Handle) BindChoreography(int participant, int asset) { Calls.Add($"BindChoreography participant={participant} asset={asset}"); return _playback.BindChoreography(participant, asset); }
+    public void RemoveChoreography(int handle, int resource) { _playback.RemoveChoreography(handle); Calls.Add($"RemoveChoreography handle={handle}"); }
 
     /// <summary>801e9b2c: 800bc3f8(0) (restore mode 800c367c = 0), 800bc2f0(0) (camera mode 0) and the camera lock 800c37c8 = 1:
     /// the battle camera holds its goals, and framing requests (800bc404) leave it alone.</summary>

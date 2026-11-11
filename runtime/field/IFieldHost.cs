@@ -171,8 +171,11 @@ public interface IFieldHost
     int SurfacePushHeading { get; set; }
     /// <summary>Script entity +0x10: the actor's walk layer.</summary>
     int ActorLayer(int actor);
-    /// <summary>800adb68: the controlled actor had its control step this frame (a7).</summary>
-    bool PlayerControlTicked { get; }
+    /// <summary>800adb68: the controlled actor had its control step this frame (a7); the script frame clears it first (800a2070).</summary>
+    bool PlayerControlTicked { get; set; }
+    /// <summary>The menu request words (800adb64, 8004f350, 80059171, 800b236c, 800b234c) the menu opcodes write and the
+    /// field main loop serves.</summary>
+    FieldMenus Menus { get; }
     /// <summary>Field entity +0x58 bit 0x20 changed (22/24 clear it, 23/25/29 set it): the actor is drawn or not.</summary>
     void ActorVisible(int actor, bool visible);
     /// <summary>e8/e9: the drawn position (field entity +0x20/+0x24/+0x28, whole units) of the axes given; the script
@@ -199,20 +202,17 @@ public interface IFieldHost
     void LeaveGear(int slot);
     /// <summary>8004f34c: the current field number (fe 41 restarts a Gear record at it).</summary>
     int CurrentField { get; }
-    /// <summary>The script-written field camera registers (800af880..800afa10). Camera opcodes change them and then
-    /// call <see cref="CameraChanged"/>, which hands the change to the engine's field camera.</summary>
+    /// <summary>The field camera block (800af880..800afa48, FieldCamera): the one owner of its goals and drawn points.
+    /// Camera opcodes change it; <see cref="CameraChanged"/> hands the projection and the shake to the engine, which
+    /// draws the drawn eye and target every frame.</summary>
     FieldCamera Camera { get; }
     /// <summary>A camera opcode changed <paramref name="change"/> in <see cref="Camera"/>.</summary>
     void CameraChanged(CameraChange change);
-    /// <summary>The goal the drawn point eases toward: target 800af8c0, eye 800af8b0 (read by 60/64/ab, ad/ae).</summary>
-    Fixed3 CameraGoal(CameraFocus focus);
-    /// <summary>The drawn point: target 800af890, eye 800af880 (read by fe a8 / fe a9; ac's snap writes them).</summary>
-    Fixed3 CameraDrawn(CameraFocus focus);
-    /// <summary>A track of the part still runs: target 800af93e, eye 800af960 nonzero (read by ef, 8008fa38).</summary>
-    bool CameraMoving(CameraFocus focus);
-    /// <summary>The follow camera the frame update keeps (heading 800af9e6, pitch 800af9fc, distance 800af9f8,
-    /// zoom 800af9fe), read by 99 and fe 6d into the snapshot.</summary>
-    CameraFollow CameraFollow { get; }
+    /// <summary>The field's walkmesh (800afb18..800afb54), read by the follow camera (8007cd80, 8007b1c4).</summary>
+    Xeno.Disc.FieldWalkmesh? Walkmesh { get; }
+    /// <summary>Script entity +0x72: the integer y the actor's last move or placement left (8007ba8c / 8007bebc store
+    /// (+0x24 + step y) &gt;&gt; 16, 8009e82c the placed y); 80072a38 holds the follow height there at a wall.</summary>
+    int ActorWalkHeight(int actor);
     /// <summary>The screen colour effects (800b20fc, f1); <see cref="ScreenChanged"/> hands a started layer to the engine.</summary>
     FieldScreen Screen { get; }
     void ScreenChanged(int layer);
@@ -223,8 +223,6 @@ public interface IFieldHost
     /// <summary>Light and depth-cue words (<see cref="FieldLighting"/>); <see cref="LightingChanged"/> hands them to the engine.</summary>
     FieldLighting Lighting { get; }
     void LightingChanged(bool fog);
-    /// <summary>fe 3d / fe 3e changed light <paramref name="row"/>'s direction or colour (<see cref="FieldLighting.Matrices"/>).</summary>
-    void LightRowChanged(int row);
     /// <summary>98 / 12 wait while one of 800adb2c (set), 8004f308 (-1) or 800adb90 (set) says the field is busy.</summary>
     bool FieldBusy { get; }
     /// <summary>98 / 12 cleared 800adbec: the field leaves for <see cref="FieldControl.Field"/> at entry variable 2.</summary>
@@ -283,9 +281,7 @@ public interface IFieldHost
     void RequestBattle(int formation, FieldBattleReturn? destination);
     /// <summary>fe b8: the encounter (800b2355) or scripted (800b2356) battle entry mode.</summary>
     void SetBattleEntryMode(bool scripted, int mode);
-    /// <summary>800b234c (fe b7; 0xff at field start): the battle ground byte a battle request uses instead of the
-    /// controlled actor's material (80079938).</summary>
-    short BattleGround { get; set; }
+
 }
 
 /// <summary>Which background words an opcode changed: the panorama (fe 80), its anchor (fe 81) or the gradient (fe 82).</summary>
@@ -422,6 +418,7 @@ public class UnboundFieldHost : IFieldHost
     public int PressedButtons { get; set; }
     public virtual int ActorLayer(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Layers, actor);
     public bool PlayerControlTicked { get; set; }
+    public FieldMenus Menus { get; } = new();
     public virtual void ActorVisible(int actor, bool visible) => Visible[actor] = visible;
     public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void ActorRig(int actor, int slot, int resource) => Calls.Add($"rig({actor},{slot},{resource})");
@@ -438,19 +435,11 @@ public class UnboundFieldHost : IFieldHost
     public int CurrentField { get => Control.Field; set => Control.Field = value; }
     public FieldCamera Camera { get; } = new();
     public readonly System.Collections.Generic.List<CameraChange> CameraChanges = new();
-    /// <summary>Records the change; a snap puts the drawn point on the track start, as ac does (800af890 / 800af880).</summary>
-    public virtual void CameraChanged(CameraChange change)
-    {
-        CameraChanges.Add(change);
-        if (change == CameraChange.TargetSnap) TargetDrawn = Camera.TargetStart;
-        if (change == CameraChange.EyeSnap) EyeDrawn = Camera.EyeStart;
-    }
-    public Fixed3 TargetGoal, EyeGoal, TargetDrawn, EyeDrawn;
-    public int Zoom = 0x1000;
-    public virtual Fixed3 CameraGoal(CameraFocus focus) => focus == CameraFocus.Target ? TargetGoal : EyeGoal;
-    public virtual Fixed3 CameraDrawn(CameraFocus focus) => focus == CameraFocus.Target ? TargetDrawn : EyeDrawn;
-    public virtual bool CameraMoving(CameraFocus focus) => Camera.Ticks(focus) != 0;
-    public virtual CameraFollow CameraFollow => new(Camera.Heading, Camera.Pitch, Camera.Distance, Zoom);
+    public virtual void CameraChanged(CameraChange change) => CameraChanges.Add(change);
+    public Xeno.Disc.FieldWalkmesh? Walkmesh { get; set; }
+    /// <summary>Entity +0x72 per actor; an actor without one reads its position's integer y.</summary>
+    public readonly System.Collections.Generic.Dictionary<int, int> WalkHeights = new();
+    public virtual int ActorWalkHeight(int actor) => WalkHeights.TryGetValue(actor, out int height) ? height : ActorPosition(actor).Y >> 16;
     public FieldScreen Screen { get; } = new();
     public FieldControl Control { get; } = new();
     /// <summary>The kernel generator's seed (8005a1fc).</summary>
@@ -461,7 +450,6 @@ public class UnboundFieldHost : IFieldHost
     public virtual void FieldChangeRequested() => FieldChanges++;
     public FieldLighting Lighting { get; } = new();
     public virtual void LightingChanged(bool fog) { }
-    public virtual void LightRowChanged(int row) { }
     public bool MenuDisabled { get; set; }
     public bool CompassHidden { get; set; }
     public virtual void ScreenChanged(int layer) { }
@@ -490,7 +478,6 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
     public (int Encounter, int Scripted) EntryModes = (0, 5);
     public virtual void SetBattleEntryMode(bool scripted, int mode) { if (scripted) EntryModes.Scripted = mode & 0xff; else EntryModes.Encounter = mode & 0xff; }
-    public short BattleGround { get; set; } = 0xff;
     public virtual void RequestBattle(int formation, FieldBattleReturn? destination) { Battles.Add((formation, destination)); Calls.Add($"battle({formation},{destination?.Field ?? -1},{destination?.Entry ?? -1})"); }
 }
 
