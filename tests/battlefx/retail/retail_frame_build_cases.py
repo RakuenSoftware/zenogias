@@ -89,12 +89,21 @@ def main():
             queue.append([src - BANK if src else -1, sx(x), sx(y), sx(w), sx(h)])
         state = box.run(0x8001dae8, regs={UC_MIPS_REG_A0: TASK, UC_MIPS_REG_A1: frame, UC_MIPS_REG_A2: SETREC}, limit=2000000,
                         calls={0x800251c8: upload, 0x800234ac: lambda b: None})
-        after = box.read(TASK, 0xb4)
+        after = box.read(TASK, 0xb4); built = box.read(PARTS, 64 * 0x18).hex()
+        # f9 3d (800b4edc) on the built parts: its two MoveImage calls (8004495c); then f9 27 (800b6464) on them.
+        moves = []
+        def move(b):
+            rect = b.cpu.reg_read(UC_MIPS_REG_A0)
+            moves.append([b.s16(rect), b.s16(rect + 2), b.s16(rect + 4), b.s16(rect + 6), b.cpu.reg_read(UC_MIPS_REG_A1), b.cpu.reg_read(UC_MIPS_REG_A2)])
+        capture = box.run(0x800b4edc, regs={UC_MIPS_REG_A0: TASK}, limit=10000, calls={0x8004495c: move})
+        shift = [rng.randrange(256), rng.randrange(256)]; box.write(0x801a3000, bytes(shift))
+        shifted = box.run(0x800b6464, regs={UC_MIPS_REG_A0: TASK, UC_MIPS_REG_A1: 0x801a3000}, limit=100000)
+        extra = dict(moves=moves, shift=shift, parts_shifted=box.read(PARTS, 64 * 0x18).hex(), error2=capture['error'] or shifted['error'])
         cases.append(dict(set=name, frame=frame, origin=origin, clut=clut, semi=semi, palettes=bit30,
                           variant=variant, colour=colour, scale=scale, pages=page_table if paged else None, parts=parts.hex(),
-                          error=state['error'], parts_after=box.read(PARTS, 64 * 0x18).hex(), h36=struct.unpack_from('<h', after, 0x36)[0],
+                          error=state['error'], parts_after=built, h36=struct.unpack_from('<h', after, 0x36)[0],
                           e38=struct.unpack_from('<h', after, 0x38)[0], w40=struct.unpack_from('<I', after, 0x40)[0], w40_before=struct.unpack_from('<I', record, 0x40)[0],
-                          w3c=struct.unpack_from('<I', after, 0x3c)[0], queue=queue))
+                          w3c=struct.unpack_from('<I', after, 0x3c)[0], queue=queue, **extra))
     used = {c['set'] for c in cases}
     json.dump(dict(banks={n: d.hex() for n, d in sets if n in used}, cases=cases), open(out, 'w'))
     print(f'{len(cases)} cases over {len(sets)} sets ({sum(1 for c in cases if c["queue"])} with uploads), errors {sum(1 for c in cases if c["error"])}')

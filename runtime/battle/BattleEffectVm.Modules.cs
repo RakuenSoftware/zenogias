@@ -34,6 +34,9 @@ public sealed partial class BattleEffectVm
     /// <summary>800591b3: the module the last attached set names (80022224: bits 6..11 of its animation table's first
     /// halfword, when not 0, while 800591ad marks a battle); 800591b2: the module loaded at 801fc000.</summary>
     public int ModuleWanted, ModuleLoaded;
+    /// <summary>8005a474: the set record a cast's ability set (800b7f28) and a prepared Gear bundle's drawing (800ab414)
+    /// take; 8006be10: the common effect bank's record (its place is not traced; the Gears' timeline effects draw through it).</summary>
+    public readonly SpriteSetRecord FrameSetRecord = new(), CommonSetRecord = new();
     /// <summary>The battle module files (retail directory 0x0c, file module + 2; the engine's directory 14, file module).</summary>
     public Func<int, byte[]>? ModuleFile;
     private byte[]? _module;

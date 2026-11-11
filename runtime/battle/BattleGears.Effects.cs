@@ -53,7 +53,7 @@ public sealed partial class BattleGears
         if (!Passes(FirstTarget(), data[at + 4])) return;
         var effects = Effects ?? throw new GearProgramException("The Gears have no effect interpreter (80023fd8).");
         // 800afb4c: the task, its heading (80021fe0), view (800223b0) and scale (80022000).
-        var task = effects.SpawnFree(set, effect, x, y, z, $"gear {c.Name} effect {effect}");
+        var task = effects.SpawnFree(set, effect, x, y, z, $"gear {c.Name} effect {effect}", data[at + 0x12] != 0 ? effects.FrameSetRecord : effects.CommonSetRecord);
         effects.SetHeading(task, (short)heading); effects.Direction(task, (short)heading); effects.SetScale(task, (short)scale);
         if (data[at + 0x13] == 0) return;
         // 800afc68 (installed by 8001cd6c before the task's own tick): each frame the point of the bone, its y the

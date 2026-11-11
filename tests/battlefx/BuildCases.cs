@@ -12,11 +12,33 @@ namespace Xeno.Tests.BattleFx;
 /// 2..7), and the VRAM writes (place, size, words) in the order the queue applies them must match.</summary>
 internal static class BuildCases
 {
+    private sealed class Host : Xeno.Battle.IBattleEffectHost
+    {
+        public readonly List<(int, int, int, int, int, int)> Moves = new();
+        public void MoveImage(int x, int y, int width, int height, int toX, int toY) => Moves.Add((x, y, width, height, toX, toY));
+        public int Random() => 0;
+        public int ActionResult(Xeno.Battle.BattleEffectTask task) => throw new InvalidOperationException("no action in a build case");
+        public bool ComboActive => false;
+        public void Drew(Xeno.Battle.BattleEffectTask task) { }
+        public void Spawned(Xeno.Battle.BattleEffectTask child) { }
+        public void HitCue(Xeno.Battle.BattleEffectTask task) { }
+        public int Character(int slot) => 0;
+        public (int X, int Z) Home(int slot) => (0, 0);
+        public void FrameCamera(int mask) { }
+        public void StopSound(Xeno.Battle.BattleEffectTask task, object soundSet, int sound) { }
+        public void GearAnimation(int slot, int sourceMask, int animation) { }
+        public void Fade(int mode, int red, int green, int blue, int duration) { }
+        public void Shake(int x, int y, int z, int duration) { }
+        public void Sound(Xeno.Battle.BattleEffectTask task, object soundSet, int sound, uint routine) { }
+        public void Released(Xeno.Battle.BattleEffectTask task) { }
+        public Xeno.Battle.BattleEffectTask? SlotSprite(int slot) => null;
+    }
+
     public static int Run(string path)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         var banks = document.RootElement.GetProperty("banks").EnumerateObject().ToDictionary(p => p.Name, p => new SpriteBank(Convert.FromHexString(p.Value.GetString()!)));
-        int total = 0, failed = 0, uploads = 0, parts = 0;
+        int total = 0, failed = 0, uploads = 0, parts = 0, captures = 0, shifts = 0;
         foreach (var item in document.RootElement.GetProperty("cases").EnumerateArray())
         {
             total++;
@@ -54,9 +76,24 @@ internal static class BuildCases
                         if (q.Words[i] != bank.U16(r[0].GetInt32() + i * 2)) problem = $"write {k} word {i} differs";
                 uploads++;
             }
+            // f9 3d (800b4edc) and f9 27 (800b6464) on the parts the build left, as instructions of the interpreter.
+            if (problem == null)
+            {
+                var host = new Host(); var vm = new Xeno.Battle.BattleEffectVm(host);
+                var shift = item.GetProperty("shift");
+                var task = new Xeno.Battle.BattleEffectTask { Name = "case", Code = [0xf9, 0x3d, 0, 0, 0xf9, 0x27, (byte)shift[0].GetInt32(), (byte)shift[1].GetInt32(), 0, 0], Cursor = 0, PartsBuilt = true };
+                buffer.CopyTo(task.Parts, 0); task.Set32(0x40, w40); task.Set8(0x8c, 0x10); vm.Add(task);
+                vm.Execute(task); vm.Execute(task);
+                var moves = item.GetProperty("moves").EnumerateArray().Select(m => (m[0].GetInt32(), m[1].GetInt32(), m[2].GetInt32(), m[3].GetInt32(), m[4].GetInt32(), m[5].GetInt32())).ToList();
+                if (!moves.SequenceEqual(host.Moves)) problem = $"f9 3d moves {string.Join(" ", host.Moves)} retail {string.Join(" ", moves)}";
+                var shifted = Convert.FromHexString(item.GetProperty("parts_shifted").GetString()!);
+                for (int at = 0; at < shifted.Length && problem == null; at++)
+                    if (shifted[at] != task.Parts[at]) problem = $"f9 27: part {at / SpriteBank.PartSize} byte +{at % SpriteBank.PartSize:x2}: {task.Parts[at]:x2} retail {shifted[at]:x2}";
+                if (problem == null) { captures++; shifts += task.PartCount; }
+            }
             if (problem != null) { failed++; if (failed <= 12) Console.WriteLine($"case {total - 1} ({item.GetProperty("set").GetString()} frame {item.GetProperty("frame").GetInt32()}): {problem}"); }
         }
-        Console.WriteLine($"BATTLEFX_BUILD cases={total} failed={failed} parts={parts} vram_writes={uploads}");
+        Console.WriteLine($"BATTLEFX_BUILD cases={total} failed={failed} parts={parts} vram_writes={uploads} f93d_captures={captures} f927_parts={shifts}");
         return failed == 0 ? 0 : 1;
     }
 }

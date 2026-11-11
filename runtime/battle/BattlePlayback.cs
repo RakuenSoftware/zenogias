@@ -67,6 +67,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
             if (state[slot].Filled && state[slot].Mounted) { CreateGears(); Gears!.StartPrograms(); break; }
         EnemySpriteRoster? roster = null;
+        int partyColumns = 0;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
             var participant = state[slot]; if (!participant.Filled) continue;
@@ -91,9 +92,32 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             task.Set32(0, (int)Math.Round(participant.Position.X * 64) << 16); task.Set32(4, (int)Math.Round(-participant.Position.Y * 64) << 16); task.Set32(8, (int)Math.Round(participant.Position.Z * 64) << 16);
             task.Set32(0x78, -1);
             Sprites[slot] = Bodies[slot] = task; Vm.Add(task);
+            // 8002435c: the record +7c exists in a battle too (800239a0) with its travel bit clear; 800244bc attaches the set
+            // (+3c bit 30: its palettes go up with the first frame build).
+            task.Travel = new byte[BattleEffectTask.TravelSize]; task.Set32(0x3c, task.U32(0x3c) | 0x40000000u);
             if (slot < 3) { _attackSets[slot] = alternate; Vm.StartAnimation(task, 1); }
+            // 801e67a4 -> 800ba984(set, CLUT (0, 1c0h + slot), origin): the party's pictures at (100h + the widths of the
+            // on-foot members before, 1c0h) (801e6b44..801e6b68, widths per character at 801e962c of the loader file),
+            // an enemy's at its roster origin; after the sprite is made (and its first animations started) 801e683c..
+            // 801e6878 write the origin into the set record +4/+6 and the record +7c bytes 0eh..11h.
+            (int X, int Y) origin = slot < 3 ? (0x100 + partyColumns, 0x1c0) : roster!.Entries[participant.EnemyType].Origin;
+            if (slot < 3) partyColumns += PartyWidth(disc, participant.Character.Id);
+            task.SetRecord.Origin = origin; task.SetRecord.Clut = (0, 0x1c0 + slot);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(task.Travel.AsSpan(0xe), (short)origin.X);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(task.Travel.AsSpan(0x10), (short)origin.Y);
         }
     }
+
+    /// <summary>801e962c (battle loader, disc file 2615 at 801e4000): the VRAM width in words a character's battle pictures
+    /// take, which moves the next on-foot party member's picture origin (801e6b58).</summary>
+    private static int PartyWidth(XenoDisc disc, int character)
+    {
+        var loader = disc.File(BattleLoaderFile);
+        int at = 0x562c + character;   // 801e962c - 801e4000
+        return (uint)at < (uint)loader.Length ? loader[at] : throw new BattleEffectException($"The battle loader (disc file {BattleLoaderFile}) has no picture width for character {character} (801e962c).");
+    }
+    /// <summary>The battle loader overlay (801e4000) on the disc.</summary>
+    public const int BattleLoaderFile = 2615;
 
     public int Random() => _random();
     public BattleEffectTask? SlotSprite(int slot) => (uint)slot < (uint)Bodies.Length ? Bodies[slot] : null;
@@ -647,10 +671,13 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         var bank = _abilityBank is { } loaded && _abilityBankNumber == LoadedAbility ? loaded : BattleEffectBanks.Ability(_disc, LoadedAbility);
         _abilityBank = bank; _abilityBankNumber = LoadedAbility;
         // 800b7f28 / 800b7f30: the ability resource is attached (80022224 notes its module) and its module loaded (800beb04).
+        // 800b7ed4..800b7f28: the record 8005a474 takes the set with origin (380h, 100h) and CLUT (0, 1f4h).
         Vm.NoteAttach(bank); Vm.LoadModule();
+        Vm.FrameSetRecord.Origin = (0x380, 0x100); Vm.FrameSetRecord.Clut = (0, 0x1f4);
         if (bank.SheetPictures)
         {
-            var child = Vm.Spawn(actor, bank.Data, bank.AnimationHeader(PreparedVariant));
+            // 800b7fa4: 80023b84 with the record 8005a474 as the child's +24.
+            var child = Vm.Spawn(actor, bank.Data, bank.AnimationHeader(PreparedVariant), Vm.FrameSetRecord);
             child.Primary = child.Alternate = bank; child.OnAlternate = false; child.AliasTable = bank.AnimationTable + (bank.AnimationCount + 1) * 2;
             CastSounds(actor, child);
             return false;

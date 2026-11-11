@@ -176,7 +176,7 @@ public sealed partial class BattleEffectVm
         TickPins();
         TickArenaTint();
         Tasks.RemoveAll(task => task.Released);
-        foreach (var task in Tasks) Compose(task);
+        BuildFrames();
         if (Tasks.Count > MostTasks)
         {
             MostTasks = Tasks.Count;
@@ -526,21 +526,58 @@ public sealed partial class BattleEffectVm
     internal void SetFrame(BattleEffectTask task, int frame)
     {
         if ((task.U32(0x3c) & 3) != 1) { task.Frame = 0; return; }
+        if ((task.U32(0x40) & 0x20000u) == 0) task.BuildOrder = ++_buildSequence;
         task.Set32(0x40, (task.U32(0x40) & ~0x100000u) | 0x20000u);
         task.Frame = frame; Host.Drew(task);
     }
 
-    /// <summary>The frame composer for a queued sprite (+40 bit 17, the list 8001f8e8 walks when the frame is drawn):
-    /// +36 = the frame's header byte 3 and +38 = byte 1, each scaled by +2c (8001d5e0..8001d608 / 8001dcdc..8001dd08).</summary>
-    private static void Compose(BattleEffectTask task)
+    private long _buildSequence;
+    /// <summary>The VRAM writes the last frame build queued (800251c8), applied at the end of the next battle frame
+    /// (80025044 after its VSync): the effects' MoveImage calls of a frame see the builds of the frame before.</summary>
+    private readonly List<Xeno.Disc.SpriteUpload> _queuedVram = new();
+    /// <summary>ClearImage (80044764) of a rectangle to black on the battle's one VRAM; null = no VRAM kept (headless).</summary>
+    public Action<int, int, int, int>? ClearVram;
+    /// <summary>Frame builds made, and VRAM writes they queued.</summary>
+    public int FrameBuilds { get; private set; }
+    public int FrameVramWrites { get; private set; }
+
+    /// <summary>The battle frame's build step: the writes the last build queued reach VRAM (80025044), then 8001d468 builds
+    /// every queued sprite (+40 bit 17) in the order it was queued.</summary>
+    private void BuildFrames()
     {
-        if ((task.U32(0x40) & 0x20000u) == 0) return;
-        task.Set32(0x40, task.U32(0x40) & ~0x20000u);
+        foreach (var write in _queuedVram)
+        {
+            FrameVramWrites++;
+            if (write.Words is { } words) UploadVram?.Invoke(write.X, write.Y, write.Width, write.Height, words);
+            else ClearVram?.Invoke(write.X, write.Y, write.Width, write.Height);
+        }
+        _queuedVram.Clear();
+        foreach (var task in Tasks.Where(t => (t.U32(0x40) & 0x20000u) != 0).OrderBy(t => t.BuildOrder).ToArray()) Compose(task);
+    }
+
+    /// <summary>8001d468 for a queued sprite (+40 bit 17): frame 0 clears the part count (+40 bits 2..7); otherwise 8001dae8
+    /// clears bits 17 and 19 and, for a frame of its set, builds the parts (object +30) through the set record +24 (picture
+    /// origin, CLUT), +36 = the frame's header byte 3 and +38 = byte 1 scaled by +2c, the part count, and with +3c bit 30
+    /// (cleared) the palettes of variant +3c bits 20..23; a packed set's pictures are queued for VRAM.</summary>
+    private void Compose(BattleEffectTask task)
+    {
+        uint word40 = task.U32(0x40) & ~0x20000u;
         int frame = task.Frame;
-        if ((task.U32(0x3c) & 3) != 1 || frame <= 0 || task.FrameSet is not { } set || frame > set.FrameCount) return;
-        var (byte1, byte3) = set.FrameExtent(frame); int scale = task.S16(0x2c);
-        int h = byte3 * scale; if (h < 0) h += 0xfff; int e = byte1 * scale; if (e < 0) e += 0xfff;
-        task.Set16(0x36, h >> 12); task.Set16(0x38, e >> 12);
+        if (frame == 0 || (task.U32(0x3c) & 3) != 1) { task.Set32(0x40, word40 & ~0xfcu); return; }
+        task.Set32(0x40, word40 & ~0x80000u);
+        if (task.FrameSet is not { } set) return;
+        if (((word40 >> 13) & 0xf) == 0xe) throw new BattleEffectException($"Sprite task {task.Name} builds frame {frame} with drawing type 0eh, whose picture place comes from 8001f530's rotating slots, which are not modelled.");
+        if (task.Travelling) throw new BattleEffectException($"Sprite task {task.Name} builds frame {frame} with a travel record (+a8 bit 0), whose actor page table (+7c +18) the battle build does not keep.");
+        uint mode = task.U32(0x3c); bool palettes = frame <= set.FrameCount && (mode & 0x40000000u) != 0;
+        if (frame > (set.U16(set.FrameTable) & 0x1ff)) return;
+        if ((mode & 0x40000000u) != 0) task.Set32(0x3c, mode & ~0x40000000u);
+        var place = task.Place;
+        int count = set.BuildParts(frame, task.Parts, new Xeno.Disc.SpritePlace(place.Origin, place.Clut), task.U8(0x3c) >> 5, task.U32(0x28), task.S16(0x2c),
+            palettes, (int)((mode >> 20) & 0xf), null, _queuedVram, out int height, out int extent);
+        task.Set16(0x36, height); task.Set16(0x38, extent);
+        task.PartsBuilt = true;
+        task.Set32(0x40, (task.U32(0x40) & ~0xfcu) | (uint)(count & 0x3f) << 2);
+        FrameBuilds++;
     }
 
     /// <summary>80022d44: the view-table entry at the task's index: frame (low nine bits) and mirror (200h -> +ac bit 3,

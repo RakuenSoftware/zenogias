@@ -59,7 +59,7 @@ public sealed partial class BattleGears
         bundle.Prepared = true;
         // 800ab3e4..800ab414: the bundle's drawing bank (+b4 entry 0) becomes frame set 8005a474.
         // 80022224 also notes the module the set names (800591b3), which the battle frame loads (800beb04).
-        if (bundle.Drawing is { Length: > 0 } drawing && drawing[0].Length > 0) { BundleSet = new Xeno.Disc.SpriteBank(drawing[0]); Effects?.NoteAttach(BundleSet); }
+        if (bundle.Drawing is { Length: > 0 } drawing && drawing[0].Length > 0) { BundleSet = new Xeno.Disc.SpriteBank(drawing[0]); if (Effects is { } effects) { effects.NoteAttach(BundleSet); effects.FrameSetRecord.Origin = (0x380, 0x100); effects.FrameSetRecord.Clut = (0, 0x1d0); } }
         bundle.SoundsRegistered = BundlePresentation?.Invoke(controller.Slot, bundle) ?? false;
         controller.Set8(0x63, bundle.SoundsRegistered ? 1 : 0);
     }
