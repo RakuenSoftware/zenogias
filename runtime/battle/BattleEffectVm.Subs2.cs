@@ -79,7 +79,33 @@ public sealed partial class BattleEffectVm
         {
             var a = Local(task, o[0]); var b = Local(task, o[1]);
             WriteLocal(task, a, ReadLocal(task, a) + ReadLocal(task, b)); return Exit.Advance;
-        }, 0xd0);
+        }, 0xd0, 0xd3, 0xdd, 0xde);   // d3 / dd / de: the same kernel entry 80020d68
+        // Local arithmetic (kernel 80020bb0..80020d64; a local is a byte named by a selector through 8001fba4): d1 a *= b,
+        // d2 / d5 a /= b (divu; MIPS leaves lo all ones for a zero divisor), d7 a *= s8 n, d8 a /= s8 n (div), d9 a &lt;&lt;= n,
+        // da (s8) a &gt;&gt;= n, dc the u16 at a (two bytes) &gt;&gt;= n (db is its pair, above); shift counts use their low five bits.
+        static int Divide(int a, int b, bool signed) => b == 0 ? (signed && a < 0 ? 1 : -1) : a / b;
+        static Exit Pair(BattleEffectTask task, Operands o, Func<int, int, int> op)
+        {
+            var a = Local(task, o[0]); var b = Local(task, o[1]);
+            WriteLocal(task, a, op(ReadLocal(task, a), ReadLocal(task, b))); return Exit.Advance;
+        }
+        static Exit Immediate(BattleEffectTask task, Operands o, Func<int, int, int> op)
+        {
+            var a = Local(task, o[0]); WriteLocal(task, a, op(ReadLocal(task, a), (sbyte)o[1])); return Exit.Advance;
+        }
+        static Exit Word(BattleEffectTask task, Operands o, Func<int, int, int> op)
+        {
+            var a = Local(task, o[0]); var high = (a.Local, a.Address + 1);
+            int value = op(ReadLocal(task, a) | ReadLocal(task, high) << 8, (sbyte)o[1] & 31);
+            WriteLocal(task, a, value); WriteLocal(task, high, value >> 8); return Exit.Advance;
+        }
+        Register(static (vm, task, at, o) => Pair(task, o, static (a, b) => a * b), 0xd1);
+        Register(static (vm, task, at, o) => Pair(task, o, static (a, b) => Divide(a, b, false)), 0xd2, 0xd5);
+        Register(static (vm, task, at, o) => Immediate(task, o, static (a, n) => a * n), 0xd7);
+        Register(static (vm, task, at, o) => Immediate(task, o, static (a, n) => Divide(a, n, true)), 0xd8);
+        Register(static (vm, task, at, o) => Immediate(task, o, static (a, n) => a << (n & 31)), 0xd9);
+        Register(static (vm, task, at, o) => { var a = Local(task, o[0]); WriteLocal(task, a, (sbyte)ReadLocal(task, a) >> ((sbyte)o[1] & 31)); return Exit.Advance; }, 0xda);
+        Register(static (vm, task, at, o) => Word(task, o, static (a, n) => a >> n), 0xdc);
         // 95 (800c18c0): a tick's wait (+9e = 1), then on unless a file read is still running (800286cc); the battle's
         // files are read whole before they are used, so none is.
         Register(static (vm, task, at, o) => { task.Wait = 1; return Exit.Advance; }, 0x95);

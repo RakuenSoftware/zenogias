@@ -22,6 +22,7 @@ internal static class Program
             "find" => Dis.Find(discs[0], args[1]),
             "uses" => BattleUses.Run(discs[0], args[1], args[2]),
             "sets" => EnemySets.Run(discs),
+            "fieldsprites" => FieldSpriteScan.Run(discs),
             "scan" => Scanner.Run(discs, Option("--report", "/home/virant/dev/wol/xeno-agents/OPCODES_BATTLE.md")),
             _ => Fail(mode),
         };

@@ -200,14 +200,39 @@ public sealed partial class BattleEffectVm
         Register(static (vm, task, at, o) =>
         {
             int op = o[0];
-            if (op < 0x8a || BattleEffectOpcodes.KernelHandler(op) == 0) throw new BattleEffectException($"Battle effect c8 at 0x{at:x} (task {task.Name}) names opcode {op:x2}, which 8001fbe4 does not dispatch.");
-            var handler = BattleEffectOpcodes.BattleHandler(op) == BattleEffectOpcodes.DefaultHandler ? Main[op] ?? throw vm.Unimplemented(task, at, op, -1)
-                : KernelOnly[op] ?? throw new BattleEffectException($"Battle effect c8 at 0x{at:x} (task {task.Name}) runs the kernel handler {BattleEffectOpcodes.KernelHandler(op):x8} of opcode {op:x2}, which this interpreter only has as the battle's {BattleEffectOpcodes.BattleHandler(op):x8}.");
+            var handler = KernelHandlerOf(op) ?? (BattleEffectOpcodes.BattleHandler(op) == BattleEffectOpcodes.DefaultHandler ? throw vm.Unimplemented(task, at, op, -1)
+                : throw new BattleEffectException($"Sprite program c8 at 0x{at:x} (task {task.Name}) runs the kernel handler {BattleEffectOpcodes.KernelHandler(op):x8} of opcode {op:x2}, which this interpreter only has as the battle's {BattleEffectOpcodes.BattleHandler(op):x8}."));
             var local = Local(task, o[1]);
             var exit = handler(vm, task, at, local.Local ? new Operands(task.Record, local.Address) : new Operands(task.Code, local.Address));
             if (exit != Exit.Advance) throw new BattleEffectException($"Battle effect c8 at 0x{at:x} (task {task.Name}): opcode {op:x2} moves the cursor, which 800c1ff8 would overwrite.");
             return Exit.Advance;
         }, 0xc8);
+        // b3 800214ac: the view-table index (+a8 bits 11..16) = s8 operand &amp; 3f.
+        Register(static (vm, task, at, o) => { task.VmWord = (task.VmWord & 0xfffe07ffu) | (uint)((sbyte)o[0] & 0x3f) << 11; return Exit.Advance; }, 0xb3);
+        // c6 8001fc54 / c9 8001fc78: with a travel record (+a8 bit 0) its +0c = the byte / the s16.
+        Register(static (vm, task, at, o) => { if (task.Travelling) task.SetTravel16(0xc, o[0]); return Exit.Advance; }, 0xc6);
+        Register(static (vm, task, at, o) => { if (task.Travelling) task.SetTravel16(0xc, o.S16(0)); return Exit.Advance; }, 0xc9);
+        // 8d 8001fc34 -> 8002cc10: the model drawing's texture page 80059310 = GetTPage(0, 0, x, y) &amp; 1f of the set's
+        // picture origin (+24 +4 / +6), mode 80050108 = 1.
+        Register(static (vm, task, at, o) =>
+        {
+            var (x, y) = task.SetOrigin;
+            vm.ModelTexturePage = ((x & 0x3ff) >> 6 | (y & 0x100) >> 4) & 0x1f; vm.ModelTextureMode = 1; return Exit.Advance;
+        }, 0x8d);
+        // 94 8001fdc8: a model task (+3c mode 2) turns its object (+20 +2) to the parent's heading (+70 +32) and redraws
+        // (800215a4: +3c bit 28); a sprite does nothing.
+        Register(static (vm, task, at, o) =>
+        {
+            if ((task.U32(0x3c) & 3) != 2) return Exit.Advance;
+            var parent = task.Parent ?? throw new BattleEffectException($"Sprite program 94 at 0x{at:x} (task {task.Name}) turns to its parent's heading (+70), and the task has none.");
+            task.SetObject16(2, parent.S16(0x32)); task.Set32(0x3c, task.U32(0x3c) | 0x10000000u); vm.Host.Drew(task); return Exit.Advance;
+        }, 0x94);
+        // Kernel a4 80020d9c (the battle's is 800c181c): the task's owner (+74) starts animation s8 n (800245d8).
+        KernelOnly[0xa4] = static (vm, task, at, o) =>
+        {
+            vm.StartAnimation(task.Target ?? throw new BattleEffectException($"Sprite program a4 at 0x{at:x} (task {task.Name}): kernel 80020d9c starts an animation on the owner (+74), which the task does not have."), (sbyte)o[0]);
+            return Exit.Advance;
+        };
         // Kernel a7 8001fdf0 (reached through c8 only; the battle's is 800c1f2c): bit 7 a global pause of (n &amp; 7f) + 1
         // frames; else wait += (n + 1) ticks time-scaled, at least one.
         KernelOnly[0xa7] = static (vm, task, at, o) =>
@@ -348,8 +373,8 @@ public sealed partial class BattleEffectVm
         // no task here carries a travel record).
         Register(static (vm, task, at, o) =>
         {
-            RequireNoTravel(task, at);
-            int v = vm.Speed(task, o[0]); task.Set32(0x10, (v << 8) / Math.Max(1, task.TimeFactor)); return Exit.Advance;
+            int v = task.Travelling && task.TravelS32(0) != 0 ? task.TravelS32(0) : vm.Speed(task, o[0]);
+            task.Set32(0x10, (v << 8) / Math.Max(1, task.TimeFactor)); return Exit.Advance;
         }, 0xa1);
         // a6 800218dc: +10 += (((s8 << 4) * (skip+1) * +82) >> 12 << 16) / time factor, unless travelling (+a8 bit 0).
         Register(static (vm, task, at, o) =>
@@ -361,7 +386,7 @@ public sealed partial class BattleEffectVm
         // a3 800217a4: gravity +1c from the operand (scaled by +82, the inverse time factor squared and (skip+1)^2).
         Register(static (vm, task, at, o) =>
         {
-            RequireNoTravel(task, at);
+            if (task.Travelling && task.TravelS32(4) != 0) { task.Set32(0x1c, task.TravelS32(4)); return Exit.Advance; }
             int a0 = ((sbyte)o[0] << 6) * task.S16(0x82); if (a0 < 0) a0 += 0xfff; a0 = (a0 >> 12) << 5;
             int inverse = 0x10000 / Math.Max(1, task.TimeFactor), square = inverse * inverse; if (square < 0) square += 0xff;
             int g = a0 * (square >> 8); if (g < 0) g += 0xff; g >>= 8;
@@ -607,11 +632,6 @@ public sealed partial class BattleEffectVm
         Motion(task, verticalOnly: true);
     }
 
-    private static void RequireNoTravel(BattleEffectTask task, int at)
-    {
-        if ((task.VmWord & 1) != 0) throw new BattleEffectException($"Battle effect task {task.Name} at 0x{at:x}: a travelling task (+a8 bit 0) reads its travel record +7c, which is not modelled.");
-    }
-
     /// <summary>The a0/a1/a5 speed term: ((s8 operand &lt;&lt; 4) * (skip + 1) * +82) &gt;&gt; 12 &lt;&lt; 8, rounded toward zero.</summary>
     private int Speed(BattleEffectTask task, byte operand)
     {
@@ -635,13 +655,19 @@ public sealed partial class BattleEffectVm
     }
 
     /// <summary>800245d8 for a sprite task: animation n of its set (negative: the alternate set), via
-    /// <see cref="BattleEffectTask.Animations"/>, started at its header (80023538).</summary>
+    /// <see cref="BattleEffectTask.Animations"/>: +b0 bit 400h records whether the set attached so far (+44) was not the
+    /// primary (+48); the set is attached (800222bc), +af = n, +40 bit 20 set, the program starts at its header (+58,
+    /// 80023538) and the drawing takes its direction again (800223b0 with +80).</summary>
     public void StartAnimation(BattleEffectTask task, int animation)
     {
-        if (task.Animations == null) throw new BattleEffectException($"Battle effect task {task.Name} restarts animation {animation} but has no animation set (+48/+4c).");
+        if (task.Animations == null) throw new BattleEffectException($"Sprite task {task.Name} starts animation {animation} but has no animation set (+48/+4c).");
+        var attached = task.FrameSet;
+        task.Set32(0xb0, attached != null && !ReferenceEquals(attached, task.Primary) ? task.U32(0xb0) | 0x400u : task.U32(0xb0) & ~0x400u);
         var (bank, header) = task.Animations(animation);
         task.Animation = animation; task.OnAlternate = animation < 0;
         NoteAttach(task.FrameSet);   // 80024638 / 80024690: 800222bc attaches the set (80022224)
+        task.Set32(0x40, task.U32(0x40) | 0x100000u);
         Start(task, bank, header);
+        Direction(task, task.S16(0x80));
     }
 }

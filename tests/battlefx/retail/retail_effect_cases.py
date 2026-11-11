@@ -15,7 +15,7 @@ POINTERS = (0x20, 0x24, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x60, 0x64, 0x68, 0x
 AT, WINDOW, VIEW, ALIASES = 0x800, 0x400, 0x200, 0x300
 
 
-def case(box, rng, code):
+def case(box, rng, code, step=STEP, head=HEAD, setup=None, prepare=None, finish=None):
     record = bytearray(rng.randrange(256) for _ in range(SIZE))
     for p in POINTERS: struct.pack_into('<I', record, p, 0)
     struct.pack_into('<h', record, 0x9e, 0)                       # the step runs
@@ -36,17 +36,20 @@ def case(box, rng, code):
     if code[0] == 0x85:                       # a return address an e2 pushed (low 24 bits of a pointer into the bank)
         record[0x8c] = min(record[0x8c], 0x0c); sp = record[0x8c]; target = (BANK + 0x900) & 0xffffff
         record[0x8e + sp:0x8e + sp + 3] = bytes([target & 0xff, (target >> 8) & 0xff, target >> 16])
+    if prepare: prepare(record, bank, rng)
     box.reset()
     full = bytearray(record); struct.pack_into('<I', full, 0x64, BANK + AT); struct.pack_into('<I', full, 0x88, BANK + WINDOW)
     struct.pack_into('<I', full, 0x20, OBJECT); struct.pack_into('<I', full, 0x54, BANK + VIEW); struct.pack_into('<I', full, 0x60, BANK + ALIASES)
     box.write(TASK, full); box.write(BANK, bank); box.write(OBJECT, bytes(0x40))
+    if setup: setup(box)
     value = rng.randrange(0x8000)
     def rand(b): b.cpu.reg_write(UC_MIPS_REG_V0, value)
-    state = box.run(STEP, stop=lambda pc, n: pc == HEAD and n >= 2, regs={UC_MIPS_REG_A0: TASK}, limit=200000, calls={0x8003fa38: rand})
+    state = box.run(step, stop=lambda pc, n: pc == head and n >= 2, regs={UC_MIPS_REG_A0: TASK}, limit=200000, calls={0x8003fa38: rand})
     after = bytearray(box.read(TASK, SIZE)); cursor = struct.unpack_from('<I', after, 0x64)[0]
     for p in POINTERS: struct.pack_into('<I', after, p, 0)
     object_after = box.read(OBJECT, 0x10).hex()
-    return dict(object_after=object_after, record=record.hex(), bank=bank.hex(), at=AT, window=WINDOW, view=VIEW, aliases=ALIASES, base=BANK & 0xffffff, random=value, error=state['error'],
+    more = finish(box) if finish else {}
+    return dict(**more, object_after=object_after, record=record.hex(), bank=bank.hex(), at=AT, window=WINDOW, view=VIEW, aliases=ALIASES, base=BANK & 0xffffff, random=value, error=state['error'],
                 after=after.hex(), cursor=(cursor - BANK) if cursor else -1, global_pause=box.r32(0x80059428), signal=box.r8(0x800c3624))
 
 

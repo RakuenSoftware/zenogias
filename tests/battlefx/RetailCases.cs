@@ -37,7 +37,7 @@ internal static class RetailCases
     public static int Run(string path)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));
-        int total = 0, failed = 0; var perOp = new SortedDictionary<int, (int Pass, int Fail)>();
+        int total = 0, failed = 0, errors = 0; var perOp = new SortedDictionary<int, (int Pass, int Fail)>();
         foreach (var item in document.RootElement.EnumerateArray())
         {
             int op = item.GetProperty("op").GetInt32(); total++;
@@ -49,7 +49,13 @@ internal static class RetailCases
             int popped = task.LocalStack;
             void Shift(int delta, int? at = null) { int sp = 0x8e + (at ?? task.LocalStack); int value = task.Record[sp] | task.Record[sp + 1] << 8 | task.Record[sp + 2] << 16; value += delta; task.Record[sp] = (byte)value; task.Record[sp + 1] = (byte)(value >> 8); task.Record[sp + 2] = (byte)(value >> 16); }
             if (op == 0x85) Shift(-bankBase);
-            var vm = new BattleEffectVm(new Host(item.GetProperty("random").GetInt32()));
+            // A kernel-step case (retail_kernel_step_cases.py: 800248d4 with 800591ad clear) runs on the same interpreter with
+            // the overlay step off and the frame skip it ran with; a case retail could not finish (pointers it lacks) is
+            // counted apart.
+            bool kernel = item.TryGetProperty("step", out var step) && step.GetString() == "kernel";
+            if (item.TryGetProperty("error", out var fault) && fault.ValueKind == JsonValueKind.String) { errors++; continue; }
+            var vm = new BattleEffectVm(new Host(item.GetProperty("random").GetInt32())) { OverlayStep = !kernel, FrameSkip = item.TryGetProperty("skip", out var skip) ? skip.GetInt32() : 0 };
+            if (item.TryGetProperty("travel", out var travel)) task.Travel = Convert.FromHexString(travel.GetString()!);
             string problem = "";
             try { vm.Execute(task); }
             catch (BattleEffectException error) { problem = error.Message; }
@@ -64,6 +70,8 @@ internal static class RetailCases
                 if (cursor != task.Cursor) differences.Add($"cursor {task.Cursor:x}!={cursor:x}");
                 if (op == 0x8f && vm.SignalRaised != (item.GetProperty("signal").GetInt32() != 0)) differences.Add("800c3624");
                 if (op == 0xa7 && (task.Code[item.GetProperty("at").GetInt32() + 1] & 0x80) != 0 && vm.GlobalPause != item.GetProperty("global_pause").GetInt32()) differences.Add("80059428");
+                if (item.TryGetProperty("travel_after", out var travelAfter) && !Convert.FromHexString(travelAfter.GetString()!).AsSpan().SequenceEqual(task.Travel)) differences.Add("travel record +7c");
+                if (op == 0x8d && (vm.ModelTexturePage != item.GetProperty("model_page").GetInt32() || vm.ModelTextureMode != item.GetProperty("model_mode").GetInt32())) differences.Add($"80059310/80050108 {vm.ModelTexturePage:x}/{vm.ModelTextureMode}");
                 var objectAfter = Convert.FromHexString(item.GetProperty("object_after").GetString()!);
                 for (int i = 0; i < 0xc; i++) if (objectAfter[i] != task.Object[i]) { differences.Add($"object+{i:x} {task.Object[i]:x2}!={objectAfter[i]:x2}"); break; }
                 if (differences.Count > 0) problem = string.Join(' ', differences.Take(8));
@@ -72,7 +80,7 @@ internal static class RetailCases
             if (problem == "") perOp[op] = (pass + 1, fail);
             else { perOp[op] = (pass, fail + 1); failed++; if (fail < 2) Console.WriteLine($"CASE op {op:x2}: {problem}"); }
         }
-        Console.WriteLine($"BATTLEFX_CASES cases={total} failed={failed} opcodes={perOp.Count} " + string.Join(' ', perOp.Select(kv => $"{kv.Key:x2}:{kv.Value.Pass}/{kv.Value.Pass + kv.Value.Fail}")));
+        Console.WriteLine($"BATTLEFX_CASES cases={total - errors} failed={failed} retail_unfinished={errors} opcodes={perOp.Count} " + string.Join(' ', perOp.Select(kv => $"{kv.Key:x2}:{kv.Value.Pass}/{kv.Value.Pass + kv.Value.Fail}")));
         return failed == 0 ? 0 : 1;
     }
 }
