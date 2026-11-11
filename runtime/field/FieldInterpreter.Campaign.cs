@@ -67,6 +67,10 @@ public sealed partial class FieldInterpreter
             }
             vm.Advance(4);
         });
+        // fe 3a / fe 3b character (8008ced0 / 8008ce64): bit (8008cf3c character, unless 0xff) set / cleared in the party
+        // frame word +0x1d32; 4 bytes.
+        Register(0x13a, static vm => { int c = vm.CharacterOperand(vm.ImmediateOrVariable(2)); if (c != 0xff) vm.Host.PartyFrameBits = (vm.Host.PartyFrameBits | 1 << (c & 31)) & 0xffff; vm.Advance(4); });
+        Register(0x13b, static vm => { int c = vm.CharacterOperand(vm.ImmediateOrVariable(2)); if (c != 0xff) vm.Host.PartyFrameBits = vm.Host.PartyFrameBits & ~(1 << (c & 31)) & 0xffff; vm.Advance(4); });
         Register(0x79, static vm => { vm.Host.RestoreCharacters(ether: false); vm.Advance(1); });   // 80097264
         Register(0x7a, static vm => { vm.Host.RestoreCharacters(ether: true); vm.Advance(1); });    // 800972ac
         // ba / bb bit (800965a8 / 800965f4): recruited bit (operand byte) set / cleared in the u16 at +0x1d30; 2 bytes.

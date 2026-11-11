@@ -290,6 +290,8 @@ public interface IFieldHost
     void RestoreCharacters(bool ether);
     /// <summary>+0x1d30 (u16): the recruited bits (bits 0..10 the characters, 11 the field guest) ba / bb set and clear.</summary>
     int RecruitedBits { get; set; }
+    /// <summary>+0x1d32 (u16): the party frame bits fe 3a / fe 3b set and clear (XenoWorld.PartyFrameMask).</summary>
+    int PartyFrameBits { get; set; }
     /// <summary>fe a1: character record +0xa0 (s8), the character's Gear.</summary>
     void AssignGear(int character, int gear);
     /// <summary>The inventory banks (category 0..4: ids / counts at +0x2026 / +0x1f90 (150), +0x1d9c / +0x1d38 (100), +0x1ec8 /
@@ -369,6 +371,7 @@ public class UnboundFieldHost : IFieldHost
     public readonly int[] Hp = new int[11], MaxHp = new int[11], Ep = new int[11], MaxEp = new int[11], Gears = new int[11];
     public virtual void RestoreCharacters(bool ether) { for (int id = 0; id < 11; id++) if (ether) Ep[id] = MaxEp[id]; else Hp[id] = MaxHp[id]; }
     public int RecruitedBits { get; set; }
+    public int PartyFrameBits { get; set; }
     public virtual void AssignGear(int character, int gear) => Gears[character] = (sbyte)gear;
     public static readonly int[] BankSizes = [150, 100, 200, 100, 150];
     public readonly (int Item, int Count)[][] Items = System.Array.ConvertAll(BankSizes, size => new (int, int)[size]);

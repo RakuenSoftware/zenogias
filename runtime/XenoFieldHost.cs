@@ -354,6 +354,8 @@ public sealed partial class XenoFieldHost : IFieldHost
             World.GuestRecruited = (value & 1 << XenoWorld.FieldGuest) != 0;
         }
     }
+    /// <summary>[8005a39c]+0x1d32: XenoWorld.PartyFrameMask (u16).</summary>
+    public int PartyFrameBits { get => (int)(World.PartyFrameMask & 0xffff); set => World.PartyFrameMask = (uint)(value & 0xffff); }
     /// <summary>fe a1 (80088360): character record +0xa0 = the Gear byte (s8).</summary>
     public void AssignGear(int character, int gear)
     {

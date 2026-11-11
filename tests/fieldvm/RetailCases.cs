@@ -169,7 +169,7 @@ internal static class RetailCases
                 host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
         if (item.TryGetProperty("campaign", out var campaignWords))
         {
-            host.Gold = campaignWords.GetProperty("gold").GetInt32(); host.RecruitedBits = campaignWords.GetProperty("recruited").GetInt32();
+            host.Gold = campaignWords.GetProperty("gold").GetInt32(); host.RecruitedBits = campaignWords.GetProperty("recruited").GetInt32(); host.PartyFrameBits = campaignWords.GetProperty("frame").GetInt32();
             host.RecordedSound.PendingMusic = campaignWords.GetProperty("music_step").GetInt32();
             for (int id = 0; id < 11; id++)
             {
@@ -302,7 +302,7 @@ internal static class RetailCases
         }
         if (after.TryGetProperty("campaign", out var campaignAfter))
         {
-            if (campaignAfter.GetProperty("gold").GetInt32() != host.Gold || campaignAfter.GetProperty("recruited").GetInt32() != host.RecruitedBits)
+            if (campaignAfter.GetProperty("gold").GetInt32() != host.Gold || campaignAfter.GetProperty("recruited").GetInt32() != host.RecruitedBits || campaignAfter.GetProperty("frame").GetInt32() != host.PartyFrameBits)
                 return $"gold / recruited retail {campaignAfter.GetProperty("gold")} / {campaignAfter.GetProperty("recruited")}, runtime {host.Gold} / {host.RecruitedBits}";
             for (int id = 0; id < 11; id++)
             {

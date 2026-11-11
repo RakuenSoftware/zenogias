@@ -40,7 +40,7 @@ OBJECTS = 0x801b0000   # drawn objects the actor records point at (+4)
 TRIGGERS, TRIGGER_QUADS = 0x801b8000, 4   # the field's trigger quads (800adbf4, 24 bytes each) for c9 / cb / 0a / cc
 TRIGGER_OPS = [0xc9, 0xcb, 0x0a, 0xcc]
 ITEM_BANKS = ((0x2026, 0x1f90, 150), (0x1d9c, 0x1d38, 100), (0x1ec8, 0x1e00, 200), (0x2120, 0x20bc, 100), (0x221a, 0x2184, 150))   # ids, counts, slots
-CAMPAIGN_OPS = [0x8e, 0x34, 0x8d, 0x7b, 0x8c, 0x8f, 0x90, 0x79, 0x7a, 0xba, 0xbb, 0x1a1, 0x1a2]   # gold, HP / EP, recruited bits, assigned Gear, the music-step wait
+CAMPAIGN_OPS = [0x13a, 0x13b, 0x8e, 0x34, 0x8d, 0x7b, 0x8c, 0x8f, 0x90, 0x79, 0x7a, 0xba, 0xbb, 0x1a1, 0x1a2]   # gold, HP / EP, recruited bits, assigned Gear, the music-step wait
 AMBIENT, TRACK_HEIGHT, CAMERA_ACTOR = 0x800b225c, 0x800b21cd, 0x800b233e   # fe 3f back colour, fe 25 follow height byte, fe aa camera actor
 WARP, WARP_SIZE, WARP_BUFFERS = 0x800b2078, 0x3c, 0x800adb24   # fe 26 / fe 27 distortion words (FieldScreenWarp), its buffers flag
 # Particle templates 800b02cc (eight banks of 0x78), the selection words 800b2374..800b2384, 800adb40, 800b0044 and the
@@ -212,7 +212,7 @@ class Sandbox:
         if 'started' in case: self.w(0x800adb1c, struct.pack('<I', case['started']))
         if 'campaign' in case:
             c = case['campaign']
-            self.w(CAMPAIGN + 0x1924, struct.pack('<i', c['gold'])); self.w(CAMPAIGN + 0x1d30, struct.pack('<H', c['recruited'])); self.w(0x8004f308, struct.pack('<i', c['music_step']))
+            self.w(CAMPAIGN + 0x1924, struct.pack('<i', c['gold'])); self.w(CAMPAIGN + 0x1d30, struct.pack('<2H', c['recruited'], c['frame'])); self.w(0x8004f308, struct.pack('<i', c['music_step']))
             for id, (hp, max_hp, ep, max_ep, gear) in enumerate(c['records']):
                 base = CAMPAIGN + 0x26c + id * 0xa4
                 self.w(base + 0x4c, struct.pack('<4H', hp, max_hp, ep, max_ep)); self.w(base + 0xa0, struct.pack('<b', gear))
@@ -268,7 +268,7 @@ class Sandbox:
         if 'seed' in case: result |= dict(seed=struct.unpack('<I', self.r(SEED, 4))[0])
         if 'campaign' in case:
             records = [list(struct.unpack('<4H', self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0x4c, 8))) + [struct.unpack('<b', self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0xa0, 1))[0]] for id in range(11)]
-            result |= dict(campaign=dict(gold=struct.unpack('<i', self.r(CAMPAIGN + 0x1924, 4))[0], recruited=struct.unpack('<H', self.r(CAMPAIGN + 0x1d30, 2))[0],
+            result |= dict(campaign=dict(gold=struct.unpack('<i', self.r(CAMPAIGN + 0x1924, 4))[0], recruited=struct.unpack('<H', self.r(CAMPAIGN + 0x1d30, 2))[0], frame=struct.unpack('<H', self.r(CAMPAIGN + 0x1d32, 2))[0],
                                          music_step=struct.unpack('<i', self.r(0x8004f308, 4))[0], records=records,
                                          items=[[list(pair) for pair in zip(self.r(CAMPAIGN + ids, size), self.r(CAMPAIGN + counts, size))] for ids, counts, size in ITEM_BANKS]))
         if 'particles' in case:
@@ -419,6 +419,8 @@ def instruction(rng, op):
     if op == 0x199: return bytes([0xfe, 0x99, rng.choice([0, 1, rng.randrange(256)])])
     if op == 0x1cf: return bytes([0xfe, 0xcf]) + literal_or_variable(rng, [2, 70, 0x200, 0x4046]) + literal_or_variable(rng, [0, 1, 3])
     if op in TRIGGER_OPS: return bytes([op, 0]) + u16(rng.randrange(0x10000))   # quad index set by the case
+    if op in (0x13a, 0x13b): return bytes([0xfe, op & 0xff]) + literal_or_variable(rng, [0, 1, 5, 10, 11, 0xfc, 0xfd, 0xfe, 0xff])
+    if op in (0x10a, 0x10b): return bytes([0xfe, op & 0xff]) + u16(variable(rng) << 4 | rng.randrange(16))
     if op == 0x8e: return bytes([op]) + struct.pack('<I', rng.choice([0, 1, 50, 9999999, rng.randrange(1 << 32)])) + u16(rng.randrange(0x10000))
     if op in (0x34, 0x8d): return bytes([op]) + literal_or_variable(rng, [1, 5, 0x105, 0x1ff, 0x210, 0x301, 0x4ff, 0x500]) + (u16(variable(rng)) if op == 0x34 else b'')
     if op == 0x7b:
@@ -547,7 +549,7 @@ def camera_block(rng):
 # Menu requests and their wait: fe 55, fe da, fe 57, fe 58, fe 59, fe 5a, fe 56, fe cf, fe 87, fe 99, fe b7.
 MENU_OPS = [0x155, 0x1da, 0x157, 0x158, 0x159, 0x15a, 0x156, 0x1cf, 0x187, 0x199, 0x1b7]
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb, 0xde, 0x6d, 0x6e] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS + TRIGGER_OPS + CAMPAIGN_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb, 0xde, 0x6d, 0x6e, 0x10a, 0x10b] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS + TRIGGER_OPS + CAMPAIGN_OPS
 
 
 def main():
@@ -615,7 +617,7 @@ def main():
                 case['party'][0] = rng.randrange(ACTOR_COUNT)
             if op in CAMPAIGN_OPS:
                 case['characters'] = [rng.choice([0, 1, 2, 5, 10, 0xff]) for _ in range(3)]
-                case['campaign'] = dict(gold=rng.choice([0, 50, 9999999, 9999990, rng.randrange(10000000)]), recruited=rng.randrange(0x1000), music_step=rng.choice([0, -1, 1, -1]),
+                case['campaign'] = dict(gold=rng.choice([0, 50, 9999999, 9999990, rng.randrange(10000000)]), recruited=rng.randrange(0x1000), frame=rng.randrange(0x10000), music_step=rng.choice([0, -1, 1, -1]),
                                         records=[[rng.randrange(1000), rng.randrange(1000), rng.randrange(200), rng.randrange(200), rng.choice([-1, 0, 3, 19])] for _ in range(11)],
                                         items=[item_bank(rng, size) for _, _, size in ITEM_BANKS])
             if op in TRIGGER_OPS:   # quads around the controlled actor (either winding, some degenerate), heights around its y
