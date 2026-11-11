@@ -63,7 +63,7 @@ internal static class DiscBattleContracts
         public void BattleRoutine9c0e0() => Note("BattleRoutine9c0e0");
     }
 
-    public static void Run(string spec, string image)
+    public static void Run(string spec, string image, bool drawn = false)
     {
         var parts = spec.Split(':'); int field = int.Parse(parts[0].Split('.')[0], CultureInfo.InvariantCulture), formation = int.Parse(parts[0].Split('.')[1], CultureInfo.InvariantCulture);
         using var disc = XenoDisc.OpenImage(image);
@@ -89,6 +89,9 @@ internal static class DiscBattleContracts
         Host? host = null;
         if (encounter.EventProgram != null) { host = new Host { State = state.Script }; host.Interpreter = encounter.AttachEvent(host); }
         int ticks = 0, attacks = 0, receipts = 0, eventFrames = 0, calls = 0; string stop = ""; bool calling = false;
+        // --disc-battle-drawn: every action plays its drawing on the battle effect interpreter instead of being
+        // acknowledged at once; the run stops at the first opcode or state the interpreter does not have.
+        var drawing = drawn ? new Xeno.Battle.BattlePlayback(encounter, disc, new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).EnemySet, world.NextRandom) : null;
         for (; ticks < 36000; ticks++)
         {
             if (host != null)
@@ -114,9 +117,15 @@ internal static class DiscBattleContracts
             var result = encounter.AdvanceTick();
             if (!result.Succeeded) { stop = result.Error ?? ""; break; }
             var playback = state.Queue.Playback;
-            if (playback.AwaitingPlayback && encounter.CompletePlayback(playback.Requested)) receipts++;
+            if (drawing != null)
+            {
+                long before = playback.Completed;
+                try { drawing.Frame(); } catch (Xeno.Battle.BattleEffectException error) { stop = error.Message; break; }
+                if (playback.Completed != before) receipts++;
+            }
+            else if (playback.AwaitingPlayback && encounter.CompletePlayback(playback.Requested)) receipts++;
         }
-        Console.WriteLine($"DISC_BATTLE_RUN battle={field}.{formation} ticks={ticks} player_attacks={attacks} receipts={receipts} stop=\"{stop}\"");
+        Console.WriteLine($"DISC_BATTLE_RUN battle={field}.{formation}{(drawn ? $" drawn drawings={drawing!.Drawings} frames={drawing.Frames}" : "")} ticks={ticks} player_attacks={attacks} receipts={receipts} stop=\"{stop}\"");
         if (host != null) Console.WriteLine($"DISC_BATTLE_EVENT battle={field}.{formation} event={new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).Event} calls={calls} event_frames={eventFrames} executed={encounter.Event!.Executed} halted={(state.Script!.Halted ? 1 : 0)} camera_mode={state.Script.CameraMode} routines={string.Join(',', host.Calls.Select(p => $"{p.Key}:{p.Value}"))}");
         world.EndBattle();
     }

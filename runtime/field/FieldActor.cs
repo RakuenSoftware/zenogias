@@ -30,6 +30,13 @@ public sealed class FieldActor
     /// opcodes not yet ported).</summary>
     public Fixed3 Motion40;
     public short Frames;
+    /// <summary>Script entity +0x18 / +0x1a / +0x1c / +0x1e: the collision sizes 18 writes (twice its bytes).</summary>
+    public ushort Width, Height, Depth, Radius;
+    /// <summary>Script entity +0xe0: the frames of a 57 jump (+0x102 counts them up).</summary>
+    public short JumpFrames;
+    /// <summary>Model (field entity +4) +0x10: the vertical speed a 57 jump adds to y each frame (16.16, y down); +0x1c the
+    /// gravity added to it each frame, 0x10000 from the sprite setup (80076ac0, 80076ec8).</summary>
+    public int Lift, Gravity = 0x10000;
     /// <summary>Script entity +0xe2: the frame counter of c4/c5/e8/e9.</summary>
     public byte Counter;
     /// <summary>The drawn object's (field entity +4) +0x0c / +0x14, cleared by 5b (80095284).</summary>
@@ -49,4 +56,8 @@ public enum ActorChange
     Rotation,
     /// <summary>+0xe8: the model plays animation <see cref="FieldActor.Animation"/> (800821f4).</summary>
     Animation,
+    /// <summary>+0xea (2c): the animation the actor update (80081290..80081370) plays when it differs from +0xe8.</summary>
+    WalkAnimation,
+    /// <summary>+0x18..+0x1e (18): the collision sizes.</summary>
+    Bounds,
 }

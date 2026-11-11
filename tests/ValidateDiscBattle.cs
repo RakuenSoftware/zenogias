@@ -24,19 +24,38 @@ public partial class ValidateDiscBattle : Node
         try
         {
             TitleLoop.DiscFields = true;
-            string battle = "15.0", capture = ""; int ticks = 600;
+            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = "";
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--battle=", StringComparison.Ordinal)) battle = arg[9..];
                 else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) capture = arg[10..];
                 else if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
+                else if (arg == "--escape") escape = true;
+                else if (arg.StartsWith("--party=", StringComparison.Ordinal)) party = arg[8..];
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             loop.Campaign = null;
-            loop.StartDiscBattle(int.Parse(battle.Split('.')[0]), int.Parse(battle.Split('.')[1]));
+            if (party != "")
+            {
+                // --party=OPS: the launching field's party instructions, which the disc path does not reach yet (fe 19 -id leaves,
+                // fe 18 id joins, an m suffix boards the member's Gear like fe 41), on the New Game campaign.
+                var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1); var campaign = loop.Campaign = XenoNewGame.Create(disc);
+                foreach (string op in party.Split('+'))
+                {
+                    if (op.StartsWith('-')) { campaign.LeaveParty(int.Parse(op[1..])); continue; }
+                    int id = int.Parse(op.TrimEnd('m')); campaign.JoinParty(id); campaign.Roster.Get(id).Available = true;
+                    if (op.EndsWith('m')) campaign.Roster.Get(id).Mounted = true;
+                }
+            }
+            int fieldId = int.Parse(battle.Split('.')[0]), formation = int.Parse(battle.Split('.')[1]);
+            // --escape: the battle hands back to a field when it ends (a fe 84 / random-encounter request with a return field:
+            // the field of the formation, entry 0); the player escapes and the field must be loaded.
+            if (escape) loop.StartDiscBattle(new BattleHandoff(fieldId, formation, false, new FieldDestination(fieldId, 0), BattleEntryMode.Encounter));
+            else loop.StartDiscBattle(new BattleHandoff(fieldId, formation, false, null, BattleEntryMode.Scripted));
             for (int frame = 0; frame < 120 && !IsInstanceValid(loop.DiscBattle) && loop.Failure == ""; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+            if (loop.DiscBattle == null) throw new InvalidOperationException("The disc battle did not start.");
             var view = loop.DiscBattle ?? throw new InvalidOperationException("The disc battle did not start.");
             var state = view.Encounter.State; var world = loop.Campaign!;
             GD.Print($"DISC_BATTLE_VIEW battle={battle} arena_actors={view.Field.Actors.Count} sprites={view.Field.SpriteStates.Count} hz={DiscBattleView.BattleHz}");
@@ -45,16 +64,16 @@ public partial class ValidateDiscBattle : Node
                 var actor = state[slot]; if (!actor.Filled) continue;
                 bool live = slot < 3 && ReferenceEquals(actor.Character, world.Roster.Get(actor.Character.Id));
                 var body = view.Field.Actors[actor.ActorId];
-                GD.Print($"  slot={slot} {(slot < 3 ? $"character={actor.Character.Id} live_record={live}" : $"enemy_type={actor.EnemyType}")} hp={actor.Hp}/{actor.MaxHp} drawing={view.Field.SpriteStates.ContainsKey(actor.ActorId)} stance={view.Stances[slot]} at=({body.Position.X:0.##},{body.Position.Y:0.##},{body.Position.Z:0.##})");
+                GD.Print($"  slot={slot} {(slot < 3 ? $"character={actor.Character.Id} live_record={live}" : $"enemy_type={actor.EnemyType}")} hp={actor.Hp}/{actor.MaxHp} drawing={view.Field.SpriteStates.ContainsKey(actor.ActorId)} rig={view.Field.Rigs.ContainsKey(actor.ActorId)} mounted={actor.Mounted} stance={view.Stances[slot]} at=({body.Position.X:0.##},{body.Position.Y:0.##},{body.Position.Z:0.##})");
             }
-            int tick = 0; bool captured = false, pressed = false, dialogueCaptured = false; int reported = 0, eventFrames = 0;
+            int tick = 0, stage = 0; bool captured = false, pressed = false, returned = false, dialogueCaptured = false; int reported = 0, eventFrames = 0;
             var host = view.Host;
             GD.Print($"DISC_BATTLE_EVENT battle={battle} program={(view.Encounter.EventProgram != null ? $"actors={view.Encounter.EventProgram.ActorCount}" : "none")}");
-            for (; tick < ticks && loop.Failure == "" && !view.Closed; tick++)
+            for (; tick < ticks && (loop.Failure == "" || escape && pressed); tick++)
             {
                 for (; reported < host.Calls.Count; reported++) GD.Print($"DISC_BATTLE_EVENT tick={tick} {host.Calls[reported]}");
-                if (view.Encounter.Event is { Calling: true }) eventFrames++;
-                if (view.Field.Dialogues.TryGetValue(DiscBattleEventHost.DialogueChannel, out var window))
+                if (IsInstanceValid(view) && view.Encounter.Event is { Calling: true }) eventFrames++;
+                if (IsInstanceValid(view) && view.Field.Dialogues.TryGetValue(DiscBattleEventHost.DialogueChannel, out var window))
                 {
                     if (window.Label.VisibleCharacters < 0 || window.Label.VisibleCharacters >= window.Label.GetTotalCharacterCount())
                     {
@@ -87,16 +106,28 @@ public partial class ValidateDiscBattle : Node
                     GD.Print($"DISC_BATTLE_VIEW player_turn tick={tick} slot={state.Cycle.Slot} menu={state.Controls.Menu} target={state.SelectedTarget} captured={capture}");
                     captured = true;
                 }
-                // The player confirms the ring's command (circle) once the party may act: the first press and release.
-                if (captured && !pressed) { Input.ActionPress("ui_accept"); pressed = true; }
+                // The player confirms the ring's command (circle) once the party may act: the first press and release. With
+                // --escape the player first turns the ring left to the Escape page (menu 1 -> 3 -> 9), then confirms.
+                if (captured && !pressed)
+                {
+                    if (escape && state.Controls.Menu != 9 && stage < 40) { if (stage++ % 2 == 0) Input.ActionPress("ui_left"); else Input.ActionRelease("ui_left"); }
+                    else { Input.ActionPress("ui_accept"); pressed = true; }
+                }
                 else if (pressed) Input.ActionRelease("ui_accept");
+                if (escape && pressed && loop.DiscBattle == null && !IsInstanceValid(view))
+                {
+                    // The battle scene is gone: wait for the destination field's load (it runs or stops at its first missing opcode).
+                    for (int frame = 0; frame < 240 && !IsInstanceValid(loop.DiscField) && loop.Failure == ""; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    GD.Print($"DISC_BATTLE_VIEW returned tick={tick} exit={view.Exit} field_id={loop.FieldId} field_scene={(IsInstanceValid(loop.DiscField) ? "running" : "stopped")} result_variable={loop.Campaign!.Variables.Read(Xeno.Combat.BattleEncounter.FieldResultVariable, false)} battle_cleared={loop.Campaign.Battle == null} party_record_live={ReferenceEquals(loop.Campaign.PartyRecord(0), world.Roster.Get(0))} field_stop=\"{(loop.Failure == "" ? "" : loop.Failure.Split('\n')[0])}\"");
+                    returned = true; break;
+                }
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             Input.ActionRelease("ui_accept");
             for (; reported < host.Calls.Count; reported++) GD.Print($"DISC_BATTLE_EVENT tick={tick} {host.Calls[reported]}");
-            if (view.Encounter.Event is { } ev) GD.Print($"DISC_BATTLE_EVENT summary executed={ev.Executed} event_frames={eventFrames} calling={ev.Calling} halted={view.Encounter.State.Script!.Halted} camera_mode={view.Encounter.State.Script.CameraMode} closed={view.Closed} phase={view.Encounter.State.Phase}");
+            if (IsInstanceValid(view) && view.Encounter.Event is { } ev) GD.Print($"DISC_BATTLE_EVENT summary executed={ev.Executed} event_frames={eventFrames} calling={ev.Calling} halted={view.Encounter.State.Script!.Halted} camera_mode={view.Encounter.State.Script.CameraMode} closed={view.Closed} phase={view.Encounter.State.Phase}");
             GD.Print($"DISC_BATTLE_VIEW stop tick={tick} reason=\"{(loop.Failure == "" ? "tick budget" : loop.Failure.Split('\n')[0])}\"");
-            code = captured ? 0 : 1;
+            code = captured && (!escape || returned) ? 0 : 1;
         }
         catch (Exception error) { GD.PrintErr("DISC_BATTLE_VIEW error " + error); }
         GetTree().Quit(code);

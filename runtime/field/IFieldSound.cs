@@ -50,6 +50,12 @@ public interface IFieldSound
     void BeginBankChange(int slot, int resource);
     /// <summary>fe b0 phase 1 (8008ab10): loads the read bank (80037fd8) into the slot named in phase 0.</summary>
     void FinishBankChange();
+    /// <summary>80085788: the movie's cue list (fe a0) is loaded and its cursor placed (the movie loop, cue list != 0xff).</summary>
+    void StartMovieCues(int list);
+    /// <summary>80085678: plays the cues the shown frame (800b06a0) has reached, counted from the first frame (800c3a2c).</summary>
+    void StepMovieCues(int firstFrame, int frame);
+    /// <summary>80085738: stops the sounds and releases the cue set when the movie loop ends.</summary>
+    void EndMovieCues();
 }
 
 /// <summary>Records every call (for retail cases and scripts run without a sound service).</summary>
@@ -77,4 +83,7 @@ public sealed class RecordingFieldSound : IFieldSound
     public void ShiftMusic(int semitones, int ticks) => Calls.Add($"shift-music {semitones} {ticks}");
     public void BeginBankChange(int slot, int resource) => Calls.Add($"bank-begin {slot} {resource}");
     public void FinishBankChange() => Calls.Add("bank-finish");
+    public void StartMovieCues(int list) => Calls.Add($"cues-start {list}");
+    public void StepMovieCues(int firstFrame, int frame) => Calls.Add($"cues {firstFrame} {frame}");
+    public void EndMovieCues() => Calls.Add("cues-end");
 }

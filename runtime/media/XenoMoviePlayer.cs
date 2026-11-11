@@ -27,13 +27,19 @@ public partial class XenoMoviePlayer : Node
     /// <summary>Number (from the STR header) of the frame on screen; -1 before the first.</summary>
     public int CurrentFrame { get; private set; } = -1;
     public bool Playing => _stream != null;
+    /// <summary>Frames decoded and shown, and XA stereo sample frames handed to the audio stream, since the last Play.</summary>
+    public int FramesShown { get; private set; }
+    public long AudioFramesPushed { get; private set; }
     public string Bus { get; set; } = "Master";
     public float VolumeLinear { get; set; } = 1;
 
-    public void Play(byte[] rawSectors)
+    public void Play(byte[] rawSectors) => Play(new StrStream(rawSectors));
+
+    /// <summary>Plays a stream prepared with its read range (<see cref="StrStream(byte[], int, int, int)"/>).</summary>
+    public void Play(StrStream stream)
     {
         Stop();
-        _stream = new StrStream(rawSectors); _clock = 0; CurrentFrame = -1; _audio.Clear(); _audioRead = 0;
+        _stream = stream; _clock = 0; FramesShown = 0; AudioFramesPushed = 0; CurrentFrame = -1; _audio.Clear(); _audioRead = 0;
         Fill();
         if (_stream.AudioRate != 0)
         {
@@ -55,7 +61,7 @@ public partial class XenoMoviePlayer : Node
         if (_stream == null) return;
         _clock += delta;
         Fill(); PushAudio(); Present();
-        if (_stream.Finished && _frames.Count == 0 && _clock * StrStream.SectorsPerSecond >= _stream.Sectors)
+        if (_stream.Finished && _frames.Count == 0 && _clock * StrStream.SectorsPerSecond >= _stream.Length)
         {
             Stop(); EmitSignal(SignalName.Finished);
         }
@@ -74,7 +80,7 @@ public partial class XenoMoviePlayer : Node
         if (frames <= 0) return;
         var buffer = new Vector2[frames];
         for (int i = 0; i < frames; i++, _audioRead += 2) buffer[i] = new Vector2(_audio[_audioRead] / 32768f, _audio[_audioRead + 1] / 32768f);
-        _playback.PushBuffer(buffer);
+        _playback.PushBuffer(buffer); AudioFramesPushed += frames;
         if (_audioRead > 1 << 20) { _audio.RemoveRange(0, _audioRead); _audioRead = 0; }
     }
 
@@ -89,7 +95,7 @@ public partial class XenoMoviePlayer : Node
         Mdec.ToRgb(_planes.AsSpan(0, w * h), _planes.AsSpan(w * h, w * h / 4), _planes.AsSpan(w * h * 5 / 4, w * h / 4), w, h, _rgb);
         if (_image == null) { _image = Image.CreateFromData(w, h, false, Image.Format.Rgb8, _rgb); Texture.SetImage(_image); }
         else { _image.SetData(w, h, false, Image.Format.Rgb8, _rgb); Texture.Update(_image); }
-        CurrentFrame = shown.Number;
+        CurrentFrame = shown.Number; FramesShown++;
     }
 
     public override void _ExitTree() => Stop();

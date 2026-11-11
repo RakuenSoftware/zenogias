@@ -65,7 +65,7 @@ public partial class TitleLoop : Node
         for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
         // 800790a8: a field that starts with battle result 1 frees the piece an encounter kept (80085eec).
         Audio.StopMusic(); Audio.DiscardSuspendedMusic();
-        FieldId = -1; FieldGearGraphics=false; FieldEntry = 0; FieldView = null; DiscField = null; DiscBattle = null; DiscBattleFormation = -1; Failure = ""; Paused = false; TitleConfirmConsumed = false; SceneTickAccumulator = 0;
+        FieldId = -1; FieldGearGraphics=false; FieldEntry = 0; FieldView = null; DiscField = null; DiscBattle = null; DiscBattleRequest = null; _discSuspendedField = null; Failure = ""; Paused = false; TitleConfirmConsumed = false; SceneTickAccumulator = 0;
         if (MovieOverlay != null) { MovieOverlay.QueueFree(); MovieOverlay = null; }
         _ = _scenes.ChangeScene("res://scenes/startup.tscn", 0);
     }
@@ -79,25 +79,9 @@ public partial class TitleLoop : Node
     /// <summary>Field frames per second on the disc path: the field loop runs every second vertical blank (30 Hz),
     /// the rate the converter also used (presentation_hz 30).</summary>
     public const int DiscFieldHz = 30;
+    /// <summary>The one sound service on the disc path (the installed OGG streams are not used there).</summary>
+    public Xeno.Sound.XenoSound DiscSound() => _assets.Sound(DiscFieldView.Discs(DiscRoot).Disc(1));
     public DiscFieldView? DiscField;
-
-    /// <summary>The disc path's running battle (<see cref="DiscBattleView"/>) and the formation it was started with.</summary>
-    public DiscBattleView? DiscBattle;
-    public int DiscBattleFormation { get; private set; } = -1;
-
-    /// <summary>Start formation <paramref name="formation"/> of field <paramref name="field"/>'s encounter block on the disc
-    /// path, with the live campaign's party. The field's battle request calls this.</summary>
-    public void StartDiscBattle(int field, int formation)
-    {
-        if (!DiscFields) throw new InvalidOperationException("Disc battles run only on the disc path (--disc-fields).");
-        RetireTitle(); DiscField = null; DiscBattle = null; FieldId = field & 0x3fff; DiscBattleFormation = formation; FieldView = null; SceneTickAccumulator = 0; Paused = true;
-        _ = _scenes.ChangeScene("res://scenes/field/disc_battle.tscn", 0);
-    }
-
-    public void DiscBattleReady(DiscBattleView view)
-    {
-        DiscBattle = view; SceneTickHz = DiscBattleView.BattleHz; SceneTickAccumulator = 0; Audio.PresentationHz = SceneTickHz; Paused = false;
-    }
 
     public void DiscFieldReady(DiscFieldView view)
     {
@@ -212,7 +196,8 @@ public partial class TitleLoop : Node
             // title field has none. It plays until the title script's `75 ff 80` in front of the menu.
             if (returning && lost)
             {
-                if (_assets.AudioAsset("music", GameOverMusic) is { } music) { if (Audio.PlayMusic(music, GameOverMusic) != Error.Ok) throw new InvalidOperationException("Cannot play the music of a lost battle."); }
+                if (DiscFields) DiscSound().PlayMusic(int.Parse(GameOverMusic, System.Globalization.CultureInfo.InvariantCulture));
+                else if (_assets.AudioAsset("music", GameOverMusic) is { } music) { if (Audio.PlayMusic(music, GameOverMusic) != Error.Ok) throw new InvalidOperationException("Cannot play the music of a lost battle."); }
                 else GD.PushWarning("This installation predates the music of a lost battle; reinstall the discs to hear it.");
             }
         }
@@ -248,7 +233,10 @@ public partial class TitleLoop : Node
             try
             {
                 SceneTickAccumulator += delta * SceneTickHz;
-                while (SceneTickAccumulator >= 1 - .000001 && !Paused && !GetTree().Paused && IsInstanceValid(DiscField)) { SceneTickAccumulator -= 1; DiscField!.Tick(); }
+                while (SceneTickAccumulator >= 1 - .000001 && !Paused && !GetTree().Paused && IsInstanceValid(DiscField))
+                {
+                    SceneTickAccumulator -= 1; DiscField!.Tick(SourceButtons());
+                }
             }
             catch (Exception error) { FieldFailed("Disc field tick failed: " + error.Message); }
             return;

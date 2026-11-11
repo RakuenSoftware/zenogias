@@ -20,14 +20,17 @@ internal static class RetailCases
     private sealed class Host : UnboundFieldHost
     {
         public Host(int[] party) : base(party) { }
-        public override void DialogueWindowClosing(int index) { }
     }
 
     /// <summary>ratan2 over the disc's boot executable (set by the caller).</summary>
     public static Xeno.Battling.BattlingArctangent? Arctangent;
 
-    public static int Run(string path)
+    private static byte[] _portraitFiles = [];
+
+    public static int Run(string path, string disc1)
     {
+        using (var disc = Xeno.Disc.XenoDisc.OpenImage(disc1))
+            _portraitFiles = Xeno.Disc.XenoDisc.Unpack(disc.DirectoryFile(Xeno.Disc.FieldVram.OverlayDirectory, Xeno.Disc.FieldVram.OverlayFile))[(int)(0x800ae1e0u - Xeno.Disc.FieldVram.OverlayBase)..];
         using var document = JsonDocument.Parse(File.ReadAllBytes(path));
         int passed = 0, failed = 0;
         var perOpcode = new SortedDictionary<string, (int Pass, int Fail)>();
@@ -76,13 +79,24 @@ internal static class RetailCases
             var record = host.DialogueWindows[index]; var w = windows[index];
             record.Flags = (ushort)w.GetProperty("flags").GetInt32(); record.Closing = (short)w.GetProperty("closing").GetInt32(); record.Age = (ushort)w.GetProperty("age").GetInt32();
             record.State = (short)w.GetProperty("state").GetInt32(); record.Owner = (short)w.GetProperty("owner").GetInt32(); record.Actor = (short)w.GetProperty("actor").GetInt32();
+            int Field(string name, int fallback) => w.TryGetProperty(name, out var value) ? value.GetInt32() : fallback;
+            var text = record.Text; text.Initialise(0, 0, 0, 0, Field("lines", 0));
+            text.Flags = (ushort)Field("text_flags", 0); text.Stop = (byte)Field("stop", 0); text.EndPending = (byte)Field("end", 0); text.Timer = (short)Field("timer", 0);
+            record.PortraitShown = (byte)Field("pshown", 0); record.Portrait = (byte)Field("portrait", 0x80);
+            record.Choice = (short)Field("choice", -1); record.ChoiceFirst = (short)Field("first", 0); record.ChoiceCount = (short)Field("count", 0); record.ChoiceCursor = (short)Field("cursor", 0);
         }
         host.DialogueWindows.OpenMask = (ushort)item.GetProperty("mask").GetInt32();
         var gates = item.GetProperty("gates").EnumerateArray().Select(e => e.GetInt64()).ToArray();
         host.DialogueSuppressed = gates[0] != 0 || gates[1] != 0 || gates[3] != 0xff;
-        host.MovieRequested = gates[4] != 0;
+        host.Movie.Request = (int)gates[4];
         host.DiscBusy = gates[0] != 0 || item.GetProperty("disc").GetInt64() != 0; // 8008a558
-        host.PortraitReady = item.GetProperty("portrait_load").GetInt64() != 0xffffffff;
+        host.PortraitFiles = _portraitFiles;
+        if (item.TryGetProperty("portraits", out var cache))
+        {
+            var portraits = host.DialogueWindows.Portraits;
+            for (int slot = 0; slot < 3; slot++) { portraits.Ids[slot] = (short)cache.GetProperty("ids")[slot].GetInt32(); portraits.States[slot] = (short)cache.GetProperty("states")[slot].GetInt32(); portraits.Seconds[slot] = (short)cache.GetProperty("seconds")[slot].GetInt32(); }
+            portraits.Cursor = cache.GetProperty("cursor").GetInt32();
+        }
         host.ScreenPoint = (item.GetProperty("screen_point")[0].GetInt32(), item.GetProperty("screen_point")[1].GetInt32());
         host.DialogueBlock = Convert.FromHexString(item.GetProperty("block").GetString()!);
         if (item.TryGetProperty("directions", out var directions))
@@ -103,12 +117,13 @@ internal static class RetailCases
                 host.RecordedSound.MusicBankLoading = sound.GetProperty("bank_loading").GetBoolean(); host.FieldRunning = sound.GetProperty("running").GetBoolean();
             }
         }
+        if (item.TryGetProperty("movie", out var movieBefore)) { MovieWords.Load(host.Movie, movieBefore); host.FieldRunning = movieBefore.GetProperty("running").GetBoolean(); }
         bool camera = item.TryGetProperty("camera", out var cameraHex);
         bool lifecycle = item.TryGetProperty("lifecycle", out var lifecycleHex);
         if (lifecycle)
         {
             var words = Convert.FromHexString(lifecycleHex.GetString()!);
-            host.Control.Running = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(4)); host.Control.Ready = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0xc));
+            host.Control.Running = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(4)); host.Control.Ready = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0xc)); host.Control.Prepared = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(8));
             host.Control.PlayerHold = item.GetProperty("hold").GetInt32();
             host.Control.Exit = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0x14));
             var busy = item.GetProperty("busy");
@@ -132,6 +147,8 @@ internal static class RetailCases
         if (item.TryGetProperty("positions", out var positions))
             for (int actor = 0; actor < ActorCount; actor++)
                 host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
+        if (item.TryGetProperty("battle", out var battle))
+            for (int slot = 0; slot < 3; slot++) host.InGear[slot] = battle.GetProperty("mounts")[slot].GetInt32() != 0;
         var vm = new FieldInterpreter(script, bank, host);
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
@@ -167,7 +184,10 @@ internal static class RetailCases
             if (lifecycle) {
             if (after.GetProperty("switches")[0].GetInt32() > 1 || after.GetProperty("switches")[1].GetInt32() > 1) return "menu / compass byte is not 0/1";
             var lifecycleAfter = Convert.FromHexString(after.GetProperty("lifecycle").GetString()!); var lifecycleBefore = Convert.FromHexString(lifecycleHex.GetString()!);
-            if (!lifecycleAfter.AsSpan(0, 0x14).SequenceEqual(lifecycleBefore.AsSpan(0, 0x14))) return "retail changed a lifecycle word";
+            // 800adbd8 and 800adbe8 stay; 800adbdc (+4), 800adbe0 (+8) and 800adbe4 (+0xc) are FieldControl's.
+            if (!lifecycleAfter.AsSpan(0, 4).SequenceEqual(lifecycleBefore.AsSpan(0, 4)) || !lifecycleAfter.AsSpan(0x10, 4).SequenceEqual(lifecycleBefore.AsSpan(0x10, 4))) return "retail changed a lifecycle word";
+            if (BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(4)) != host.Control.Running || BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(8)) != host.Control.Prepared || BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0xc)) != host.Control.Ready)
+                return $"800adbdc/800adbe0/800adbe4 retail {BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(4))}/{BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(8))}/{BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0xc))}, runtime {host.Control.Running}/{host.Control.Prepared}/{host.Control.Ready}";
             if (BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0x14)) != host.Control.Exit) return $"800adbec retail {BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0x14))}, runtime {host.Control.Exit}";
             if (after.GetProperty("field").GetInt32() != host.Control.Field) return $"8004f34c retail {after.GetProperty("field").GetInt32():x}, runtime {host.Control.Field:x}";
             if (after.GetProperty("style")[0].GetInt32() != host.Control.TransitionMode || after.GetProperty("style")[1].GetInt32() != host.Control.TransitionTicks) return "leaving style 800b0048 / 800afd14";
@@ -211,6 +231,31 @@ internal static class RetailCases
             var expected = (w.GetProperty("flags").GetInt32(), w.GetProperty("closing").GetInt32(), w.GetProperty("age").GetInt32(), w.GetProperty("state").GetInt32(), w.GetProperty("owner").GetInt32(), w.GetProperty("actor").GetInt32());
             var actual = ((int)record.Flags, (int)record.Closing, (int)record.Age, (int)record.State, (int)record.Owner, (int)record.Actor);
             if (expected != actual) return $"dialogue window {index}: retail {expected}, runtime {actual}";
+            if (w.TryGetProperty("text_flags", out _))
+            {
+                var text = record.Text;
+                var expectedText = (w.GetProperty("text_flags").GetInt32(), w.GetProperty("stop").GetInt32(), w.GetProperty("end").GetInt32(), w.GetProperty("timer").GetInt32(), w.GetProperty("choice").GetInt32(), w.GetProperty("first").GetInt32(), w.GetProperty("count").GetInt32(), w.GetProperty("cursor").GetInt32());
+                var actualText = ((int)text.Flags, (int)text.Stop, (int)text.EndPending, (int)text.Timer, (int)record.Choice, (int)record.ChoiceFirst, (int)record.ChoiceCount, (int)record.ChoiceCursor);
+                if (expectedText != actualText) return $"dialogue window {index} text/choice: retail {expectedText}, runtime {actualText}";
+            }
+            if (after.TryGetProperty("colours", out var colours))
+            {
+                var lines = colours[index];
+                for (int sprite = 0; sprite < lines.GetArrayLength(); sprite++)
+                {
+                    var c = lines[sprite]; var wanted = (c[0].GetInt32(), c[1].GetInt32(), c[2].GetInt32());
+                    var shown = sprite / 4 < record.Text.Lines && record.Text.LineColour is { } colour ? ((int)colour.R, (int)colour.G, (int)colour.B) : (0, 0, 0);
+                    if (wanted != shown) return $"dialogue window {index} line sprite {sprite} colour: retail {wanted}, runtime {shown}";
+                }
+            }
+        }
+        if (after.TryGetProperty("portraits", out var cacheAfter))
+        {
+            var portraits = host.DialogueWindows.Portraits;
+            var expected = string.Join(",", new[] { "ids", "states", "seconds" }.SelectMany(name => cacheAfter.GetProperty(name).EnumerateArray().Select(v => v.GetInt32()))) + ";" + cacheAfter.GetProperty("cursor").GetInt32();
+            var actual = string.Join(",", portraits.Ids.Concat(portraits.States).Concat(portraits.Seconds)) + ";" + portraits.Cursor;
+            if (expected != actual) return $"portrait cache retail {expected}, runtime {actual}";
+            if (after.GetProperty("uploads").GetInt32() != 2 * host.Uploads.Count) return $"portrait 80070340 calls retail {after.GetProperty("uploads").GetInt32()}, runtime {2 * host.Uploads.Count} (picture and mirrored picture per upload)";
         }
         if (after.GetProperty("mask").GetInt32() != host.DialogueWindows.OpenMask) return $"window open mask retail {after.GetProperty("mask").GetInt32():x}, runtime {host.DialogueWindows.OpenMask:x}";
         if (after.GetProperty("opened").GetInt32() != vm.DialoguesOpened) return $"windows opened this frame retail {after.GetProperty("opened").GetInt32()}, runtime {vm.DialoguesOpened}";
@@ -228,6 +273,7 @@ internal static class RetailCases
         if (after.TryGetProperty("budget", out var budgetAfter) && budgetAfter.GetInt32() != vm.Budget) return $"budget retail {budgetAfter.GetInt32()}, runtime {vm.Budget}";
         if (after.GetProperty("accumulated").GetInt32() != (host.AccumulatedButtons & 0xffff)) return $"accumulated buttons retail {after.GetProperty("accumulated").GetInt32():x}, runtime {host.AccumulatedButtons:x}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield: retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
+        if (after.TryGetProperty("movie", out var movieAfter) && MovieWords.Diff(host.Movie, movieAfter) is { } movieDifference) return "movie " + movieDifference;
         if (after.TryGetProperty("sources", out var sourcesAfter))
         {
             var voices = sourcesAfter.GetProperty("voices");
@@ -253,6 +299,22 @@ internal static class RetailCases
                     return $"music state retail {requested}/{pendingAfter}/{start}, runtime {r.RequestedMusic}/{r.PendingMusic}/{r.MusicStartVolume}";
             }
             if (!expected.SequenceEqual(host.RecordedSound.Calls)) return $"sound calls retail [{string.Join("; ", expected)}], runtime [{string.Join("; ", host.RecordedSound.Calls)}]";
+        }
+        if (after.TryGetProperty("battle", out var launch))
+        {
+            bool requested = launch.GetProperty("requested").GetInt32() != 0, change = launch.GetProperty("change").GetInt32() != 0;
+            if (requested != (host.Battles.Count == 1) || host.Battles.Count > 1) return $"battle launch retail {requested}, runtime {host.Battles.Count} requests";
+            if (requested)
+            {
+                var (formation, destination) = host.Battles[0];
+                if (formation != launch.GetProperty("formation").GetInt32()) return $"formation retail {launch.GetProperty("formation").GetInt32()}, runtime {formation}";
+                // 8005954c = 800b2356 (the host copies the scripted mode); 800594f8 = 0; 800adbdc cleared.
+                if (launch.GetProperty("mode").GetInt32() != item.GetProperty("battle").GetProperty("scripted").GetInt32() || launch.GetProperty("music").GetInt32() != 0) return "launch words";
+                if (change != destination.HasValue) return $"destination retail {change}, runtime {destination}";
+                if (destination is { } d && (d.Field != after.GetProperty("field").GetInt32() || (d.Entry & 0xffff) != bank.Read(2, true))) return $"destination retail {after.GetProperty("field").GetInt32()}/{bank.Read(2, true)}, runtime {d}";
+            }
+            for (int slot = 0; slot < 3; slot++)
+                if ((launch.GetProperty("mounts")[slot].GetInt32() != 0) != host.InGear[slot]) return $"mount byte {slot} retail {launch.GetProperty("mounts")[slot].GetInt32()}, runtime {host.InGear[slot]}";
         }
         if ((after.GetProperty("ended").GetInt32() != 0) != vm.SlotEnded) return $"slot ended: retail {after.GetProperty("ended").GetInt32()}, runtime {vm.SlotEnded}";
         return null;

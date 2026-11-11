@@ -1,0 +1,107 @@
+"""Shared MIPS sandbox for the battle overlay (directory 1 file 0x10, base 8006faf0) over the main executable.
+
+Used by the length probes and the retail case generators of tests/battlefx. Unmapped reads/writes map a zero page
+(recorded), BIOS vectors return, a break/syscall stops the run.
+"""
+import os, struct, sys
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../..')); sys.path.insert(0, ROOT)
+from unicorn import Uc, UcError, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_CODE, UC_HOOK_MEM_UNMAPPED, UC_HOOK_INTR
+from unicorn.mips_const import *
+from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+
+BASE = 0x8006faf0
+RETURN = 0x80001000
+DISCS = {1: os.environ.get('XENO_DISC1', '/home/virant/dev/wol/xeno/disc1.bin'), 2: os.environ.get('XENO_DISC2', '/home/virant/dev/wol/xeno/disc2.bin')}
+
+with XenogearsDisc(DISCS[1]) as _disc:
+    OVERLAY = unpack(_disc.file(38)); EXE = _disc.executable()
+LOAD, SIZE = struct.unpack_from('<II', EXE, 24)
+
+
+def word(address):
+    if BASE <= address < BASE + len(OVERLAY): return struct.unpack_from('<I', OVERLAY, address - BASE)[0]
+    return struct.unpack_from('<I', EXE, 2048 + address - LOAD)[0]
+
+
+def byte(address):
+    if BASE <= address < BASE + len(OVERLAY): return OVERLAY[address - BASE]
+    return EXE[2048 + address - LOAD]
+
+
+def table(address, count): return [word(address + 4 * i) for i in range(count)]
+
+
+class Sandbox:
+    def __init__(self):
+        cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN)
+        cpu.mem_map(0, 0x200000)
+        cpu.mem_map(0x1f800000, 0x10000)
+        cpu.mem_write(LOAD & 0x1fffffff, EXE[2048:2048 + SIZE])
+        cpu.mem_write(BASE & 0x1fffffff, OVERLAY)
+        cpu.mem_write(RETURN & 0x1fffffff, struct.pack('<2I', 0, 0))
+        # BIOS vectors and a null function pointer (a callback slot left 0) return to $ra.
+        for bios in (0x0, 0xa0, 0xb0, 0xc0): cpu.mem_write(bios, struct.pack('<2I', 0x03e00008, 0))
+        self.cpu = cpu
+        self.snapshot = bytes(cpu.mem_read(0, 0x200000))
+        self.scratch = bytes(cpu.mem_read(0x1f800000, 0x10000))
+
+    def reset(self):
+        self.cpu.mem_write(0, self.snapshot); self.cpu.mem_write(0x1f800000, self.scratch)
+
+    def w8(self, a, v): self.cpu.mem_write(a & 0x1fffffff, bytes([v & 0xff]))
+    def w16(self, a, v): self.cpu.mem_write(a & 0x1fffffff, struct.pack('<H', v & 0xffff))
+    def w32(self, a, v): self.cpu.mem_write(a & 0x1fffffff, struct.pack('<I', v & 0xffffffff))
+    def write(self, a, data): self.cpu.mem_write(a & 0x1fffffff, bytes(data))
+    def r8(self, a): return self.cpu.mem_read(a & 0x1fffffff, 1)[0]
+    def r16(self, a): return struct.unpack('<H', self.cpu.mem_read(a & 0x1fffffff, 2))[0]
+    def s16(self, a): return struct.unpack('<h', self.cpu.mem_read(a & 0x1fffffff, 2))[0]
+    def r32(self, a): return struct.unpack('<I', self.cpu.mem_read(a & 0x1fffffff, 4))[0]
+    def read(self, a, n): return bytes(self.cpu.mem_read(a & 0x1fffffff, n))
+
+    HEAP = 0x80100000
+
+    def heap_calls(self):
+        """Stubs for the kernel heap: 80031bdc (allocate a0 bytes) returns zeroed memory from a bump area at 80100000;
+        800320e8 (free) does nothing. Their own bookkeeping lives in boot-time state the sandbox does not have."""
+        def allocate(box):
+            size = (box.cpu.reg_read(UC_MIPS_REG_A0) + 15) & ~15
+            box.write(box.heap, bytes(size)); box.cpu.reg_write(UC_MIPS_REG_V0, box.heap); box.heap += size
+        return {0x80031bdc: allocate, 0x800320e8: lambda box: None}
+
+    def run(self, start, stop=None, regs=None, limit=400000, calls=None):
+        """Run from start until RETURN, or until stop(pc, visits) returns True. calls: {address: fn(sandbox)} stubs that
+        return to $ra (fn may set $v0)."""
+        cpu = self.cpu; self.heap = self.HEAP
+        calls = {**self.heap_calls(), **(calls or {})}
+        cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
+        for reg, value in (regs or {}).items(): cpu.reg_write(reg, value & 0xffffffff)
+        visits = {}; state = dict(steps=0, stopped=None, error=None)
+        def code(uc, address, size, data):
+            state['steps'] += 1
+            if calls and address in calls:
+                calls[address](self)
+                uc.reg_write(UC_MIPS_REG_PC, uc.reg_read(UC_MIPS_REG_RA)); return
+            if stop is not None:
+                visits[address] = visits.get(address, 0) + 1
+                if stop(address, visits[address]): state['stopped'] = address; uc.emu_stop()
+        mapped = []
+        def unmapped(uc, access, address, size, value, data):
+            page = address & ~0xfff
+            try: uc.mem_map(page, 0x1000); mapped.append(page); return True
+            except UcError: return False
+        trap = [None]
+        def interrupt(uc, number, data): trap[0] = uc.reg_read(UC_MIPS_REG_PC); uc.emu_stop()
+        hooks = [cpu.hook_add(UC_HOOK_CODE, code), cpu.hook_add(UC_HOOK_MEM_UNMAPPED, unmapped), cpu.hook_add(UC_HOOK_INTR, interrupt)]
+        address = start
+        for attempt in range(64):
+            trap[0] = None
+            try: cpu.emu_start(address, RETURN, count=max(1, limit - state['steps']))
+            except UcError as failure: state['error'] = f'{failure} at {cpu.reg_read(UC_MIPS_REG_PC):08x}'; break
+            if state['stopped'] is not None or trap[0] is None: break
+            address = trap[0] + 4; state['error'] = f'trap at {trap[0]:08x}'
+        for h in hooks: cpu.hook_del(h)
+        state['mapped'] = [f'{p:08x}' for p in mapped]
+        for page in mapped: cpu.mem_unmap(page, 0x1000)
+        state['pc'] = cpu.reg_read(UC_MIPS_REG_PC); state['returned'] = state['pc'] == RETURN and state['stopped'] is None
+        if state['steps'] >= limit: state['error'] = state['error'] or 'step limit'
+        return state

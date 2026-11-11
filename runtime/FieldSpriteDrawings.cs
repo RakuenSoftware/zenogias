@@ -49,6 +49,9 @@ public sealed class FieldSpriteDrawings : IDisposable
     }
 
     /// <summary>Binds the requested drawing to a sprite actor (object-table flag 0x40). A model object keeps its model.</summary>
+    /// <summary>The actor is a sprite object (object-table flag 0x40, actor record +0x58 bit 0x40).</summary>
+    public bool IsSprite(int actor) => (uint)actor < (uint)_archive.ObjectsCount && _archive.Object(actor).Sprite;
+
     public void Bind(FieldScene scene, int actor, in FieldSpriteSetup setup)
     {
         if ((uint)actor >= (uint)_archive.ObjectsCount || !_archive.Object(actor).Sprite) return;
