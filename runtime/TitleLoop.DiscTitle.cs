@@ -59,6 +59,24 @@ public partial class TitleLoop
         catch (Exception error) { FieldFailed("Leaving the field mode failed: " + error.Message); }
     }
 
+    /// <summary>
+    /// 8007954c reason 1 (after 56): the field mode ends and game mode 3, the world map (80070cfc), starts from the save
+    /// record's resume words: +0x231a the map (0x400), +0x231e the entry point, +0x231c the camera heading, +0x2320 the
+    /// travel mode. The disc path hands this to the one world-map owner (WorldMapTasks through FieldView.LoadWorldMap).
+    /// </summary>
+    public void LeaveForWorldMap(DiscFieldView view)
+    {
+        if (view != DiscField) return;
+        try
+        {
+            var world = Campaign ?? throw new InvalidOperationException("56 left for the world map without a campaign.");
+            var resume = world.Resume;
+            if ((resume.Field & 0x3fff) != WorldMapField) throw new NotSupportedException($"56 named map {resume.Field:x}: only the world map {WorldMapField:x} has a program.");
+            ChangeField(resume.Field, resume.Position, new WorldMapArrival(resume.Camera, resume.Entry));
+        }
+        catch (Exception error) { FieldFailed("Leaving for the world map failed: " + error.Message); }
+    }
+
     /// <summary>Menu request 2 (module 7): the load screen over the title field.</summary>
     private void OpenDiscLoadScreen(DiscFieldView view)
     {

@@ -175,6 +175,8 @@ public partial class DiscFieldView : Node3D
         var loop = GetNode<TitleLoop>("/root/TitleLoop");
         // 80078670..800786ec: fe 83 cleared 800adbd8; on a frame whose draw buffer is 1 with nothing busy (80078bc8: no music
         // change pending, 8004f308) the main loop leaves with reason 3 and 8007954c hands 800b0064 to the next game mode.
+        // 80078558..800785cc: 56 cleared 800adbe4; on such a frame the main loop leaves with reason 1: the world map.
+        if (!_leftMode && State.Control.Ready == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; loop.LeaveForWorldMap(this); return; }
         if (!_leftMode && State.Control.ModuleExit == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; loop.LeaveFieldMode(this, State.Control.NextMode); return; }
         // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
         if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) loop.StartDiscBattle(battle);
