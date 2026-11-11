@@ -10,6 +10,11 @@ public sealed partial class FieldInterpreter
     private void RegisterBattle()
     {
         Register(0x17f, static vm => vm.WaitBattleRequest());                                                  // fe 7f, 8008a244
+        // fe b8 (80087de0): byte +2 0 sets the encounter entry mode 800b2355, otherwise the scripted one 800b2356, to the
+        // operand (800acdec ex +2).
+        Register(0x1b8, static vm => { vm.Host.SetBattleEntryMode(vm.U8(2) != 0, vm.ImmediateOrVariable(3)); vm.Advance(5); });
+        // fe b7 (80087e5c) is the one handler in FieldInterpreter.Menus.cs: 800b234c overrides 800798bc's byte 80059179,
+        // which both the battle request (800788b8) and the menu button (80078abc) take.
         Register(0x71, static vm =>                                                                                          // 80093568
         {
             if (!vm.BattleLaunchReady()) { vm.Yielded = true; return; }                                                       // 800935e0: retry next frame
