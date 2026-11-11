@@ -60,6 +60,25 @@ public partial class DiscBattleView
         var markers = new string?[BattleState.SlotCount];
         for (int slot = 0; slot < BattleState.SlotCount; slot++) if (state[slot].Filled) markers[slot] = (MarkerActorBase + slot).ToString(System.Globalization.CultureInfo.InvariantCulture);
         _hud = new BattleHud(Field, _interface, markers);
+        Playback.Interface = PresentAction;
+    }
+
+    /// <summary>The queued actions that draw on the interface or the camera instead of an effect program: the attack name
+    /// (of the owner, or of the actor) shown at its row or removed, and the queued camera selection (800bc404 over the
+    /// action's target mask) unless the battle event holds the camera (camera mode 2).</summary>
+    private void PresentAction(BattleAction action)
+    {
+        var state = Encounter.State; int actor = state.Queue.Actor?.Slot ?? throw new InvalidOperationException("An interface action has no acting slot.");
+        switch (action.Kind)
+        {
+            case BattleActionKind.ShowName:
+                if (_interface!.DrawAttackName((action.Owner > 0 ? action.Owner - 1 : actor) - 2, action.Name) != Error.Ok) throw new InvalidOperationException("Missing original attack label.");
+                break;
+            case BattleActionKind.HideName: _interface!.DrawAttackName((action.Owner > 0 ? action.Owner - 1 : actor) - 2, 0, false); break;
+            case BattleActionKind.Camera:
+                if (state.Script is { CameraMode: 2 }) break;
+                FrameCamera(action.TargetMask); break;
+        }
     }
 
     /// <summary>One frame of the interface: the command phase (ring, lists) unless an action plays or the battle ended, the
