@@ -17,6 +17,13 @@ public interface IBattleEffectHost
     bool ComboActive { get; }
     /// <summary>The task drew: its frame counter (+34), view index, mirror flags or drawing words changed.</summary>
     void Drew(BattleEffectTask task);
+    /// <summary>A sound of a sound set: set (task +50, or the battle's common set 8005919c), number, and the sound driver
+    /// routine retail calls (80039db8 / 80039e60).</summary>
+    void Sound(BattleEffectTask task, object soundSet, int sound, uint routine);
+    /// <summary>ca (800c1390 -> 800b39c0): the screen fader with blend mode, colour and duration byte (record +3 &gt;&gt; 1).</summary>
+    void Fade(int mode, int red, int green, int blue, int duration);
+    /// <summary>cb (800c13e4 -> 800b3658): the camera tremor with amplitude (80021b04 from three bytes) and duration.</summary>
+    void Shake(int x, int y, int z, int duration);
     /// <summary>A spawn (e0) made <paramref name="child"/>.</summary>
     void Spawned(BattleEffectTask child);
     /// <summary>The task's program ended or the task was released (96, 8e on a child).</summary>
@@ -36,10 +43,17 @@ public sealed partial class BattleEffectVm
     /// <summary>How a handler leaves: 800c1ffc (advance by 8004fc40[op]), 800c11f4 (the handler set the cursor), 800c201c
     /// (stop stepping this frame).</summary>
     public enum Exit : byte { Advance, Continue, Stop }
-    public delegate Exit Handler(BattleEffectVm vm, BattleEffectTask task, int at);
+    public delegate Exit Handler(BattleEffectVm vm, BattleEffectTask task, int at, Operands o);
+    /// <summary>The operand bytes a handler reads (s1 in the retail handlers): the bytes after the opcode, or for c8 the
+    /// resolved local (8001fba4) that 800c1fc8 hands to the kernel handler.</summary>
+    public readonly record struct Operands(byte[] Data, int At)
+    {
+        public byte this[int index] => Data[At + index];
+        public short S16(int index) => (short)(Data[At + index] | Data[At + index + 1] << 8);
+    }
     /// <summary>A sub-opcode handler gets the operand address: the byte after the sub-opcode (c3/ec/f9) or the resolved
     /// local (e8, 8001fba4); <paramref name="local"/> tells which buffer it lies in.</summary>
-    public delegate void SubHandler(BattleEffectVm vm, BattleEffectTask task, int operand, bool local);
+    public delegate void SubHandler(BattleEffectVm vm, BattleEffectTask task, int at, Operands o);
 
     private static readonly Handler?[] Main = new Handler?[256];
     private static readonly SubHandler?[] Subs = new SubHandler?[BattleEffectOpcodes.SubCount + 1];
@@ -51,6 +65,11 @@ public sealed partial class BattleEffectVm
     public int GlobalPause;
     /// <summary>80059198: frames skipped per step (0 in battle; kept for the formulas that scale by it + 1).</summary>
     public int FrameSkip;
+    /// <summary>8005919c: the battle's common sound set (b0), null = none.</summary>
+    public object? CommonSounds;
+    /// <summary>800c3558 +41: the running fader's blend mode, which a ca record with mode byte 0 keeps (800b3b6c: 1 without
+    /// a fader).</summary>
+    public int? FaderMode;
 
     public BattleEffectVm(IBattleEffectHost host) => Host = host;
 
@@ -113,7 +132,7 @@ public sealed partial class BattleEffectVm
         int at = task.Cursor, op = task.Code[at];
         if (op < 0x80) { Draw(task, op); return false; }
         var handler = Main[op] ?? throw Unimplemented(task, at, op, -1);
-        switch (handler(this, task, at))
+        switch (handler(this, task, at, new Operands(task.Code, at + 1)))
         {
             case Exit.Advance: task.Cursor = at + BattleEffectOpcodes.TableLength(op); return true;
             case Exit.Continue: return true;
@@ -188,5 +207,6 @@ public sealed partial class BattleEffectVm
         if (address < 0 || address >= BattleEffectTask.RecordSize) throw new BattleEffectException($"Battle effect task {task.Name}: local {selector:x2} with stack byte {task.LocalStack} lies outside the task record.");
         return (true, address);
     }
+    internal static void WriteLocal(BattleEffectTask task, (bool Local, int Address) at, int value) { if (at.Local) task.Record[at.Address] = (byte)value; else task.Code[at.Address] = (byte)value; }
     internal static byte ReadLocal(BattleEffectTask task, (bool Local, int Address) at) => at.Local ? task.Record[at.Address] : task.Code[at.Address];
 }

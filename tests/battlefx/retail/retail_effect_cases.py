@@ -10,8 +10,8 @@ TASK, BANK, OBJECT = 0x80180000, 0x80190000, 0x801a0000
 STEP, HEAD = 0x800c11cc, 0x800c11f4
 SIZE = 0xb4
 # Pointer fields: object +20, sets +24/+44/+48/+4c, view table +54, header +58, alias table +60, cursor +64, callback +68,
-# children +6c, parent +70, owner +74, travel +7c, window +88.
-POINTERS = (0x20, 0x24, 0x44, 0x48, 0x4c, 0x54, 0x58, 0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, 0x7c, 0x88)
+# children +6c, parent +70, target +74, travel +7c, window +88, sound set +50.
+POINTERS = (0x20, 0x24, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, 0x7c, 0x88)
 AT, WINDOW, VIEW, ALIASES = 0x800, 0x400, 0x200, 0x300
 
 
@@ -27,7 +27,7 @@ def case(box, rng, code):
     struct.pack_into('<I', record, 0x40, struct.unpack_from('<I', record, 0x40)[0] & ~(0xf << 13))
     bank = bytearray(rng.randrange(256) for _ in range(0x1000))
     bank[AT:AT + len(code)] = code
-    if code[0] in (0xe5, 0xfa, 0xe8, 0xc8):   # a local operand inside the 16 locals, or a window byte
+    if code[0] in (0xe5, 0xfa, 0xe8, 0xc8, 0xdf):   # a local operand inside the 16 locals, or a window byte
         sp = record[0x8c]; selector = rng.choice([rng.randrange(-sp, 16 - sp) & 0xff, 0x80 | rng.randrange(0x40)])
         bank[AT + (2 if code[0] in (0xe8, 0xc8) else 1)] = selector
     if code[0] == 0x85:                       # a return address an e2 pushed (low 24 bits of a pointer into the bank)
@@ -53,6 +53,7 @@ def main():
         for k in range(12):
             operands = bytes(rng.randrange(256) for _ in range(3))
             if op in (0xb8,): operands = bytes([rng.choice([1, 2, 3, 0xff, 0xfe])]) + operands[1:]
+            if op == 0xc8: operands = bytes([rng.choice([0xa0, 0xa5, 0xbb, 0xb5, 0xbf, 0xb4])]) + operands[1:]
             cases.append(dict(op=op, **case(box, rng, bytes([op]) + operands)))
     for op in (0x00, 0x05, 0x13, 0x2f, 0x3a):
         for k in range(6): cases.append(dict(op=op, **case(box, rng, bytes([op, 0, 0, 0]))))

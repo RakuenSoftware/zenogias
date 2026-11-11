@@ -33,7 +33,9 @@ public sealed class BattleEffectTask
     public int Header = -1, ViewTable = -1;
     /// <summary>+68: the cycle callback 80/81/82/d4 call (the action playback's, 800bf...); null = none.</summary>
     public Action<BattleEffectTask>? Cycle;
-    public BattleEffectTask? Parent, Owner;
+    /// <summary>+70 the spawning task; +74 the task the drawing acts on (its target's sprite: f8 reads that slot's action
+    /// result, a4 makes it play a reaction animation); a child inherits it.</summary>
+    public BattleEffectTask? Parent, Target;
     public readonly List<BattleEffectTask> Children = new();
     /// <summary>A name for errors and the host (the combatant slot or the spawn path).</summary>
     public string Name = "";
@@ -44,6 +46,12 @@ public sealed class BattleEffectTask
     public Func<int, (byte[] Bank, int Header)>? Animations;
     /// <summary>+60: the bank offset of the frame alias table (be with bit 15), -1 = none.</summary>
     public int AliasTable = -1;
+    /// <summary>+20: the task's drawing object (rotation +00..+04, scale +06/+08/+0a, colour +38..+3c), in retail layout.</summary>
+    public readonly byte[] Object = new byte[0x40];
+    public short ObjectS16(int at) => BinaryPrimitives.ReadInt16LittleEndian(Object.AsSpan(at));
+    public void SetObject16(int at, int value) => BinaryPrimitives.WriteInt16LittleEndian(Object.AsSpan(at), unchecked((short)value));
+    /// <summary>+50: the task's sound set (the drawing bundle's seds/wds), null = none (sounds of the set are skipped).</summary>
+    public object? SoundSet;
 
     public byte U8(int at) => Record[at];
     public sbyte S8(int at) => (sbyte)Record[at];
@@ -56,6 +64,8 @@ public sealed class BattleEffectTask
     public void Set32(int at, int value) => BinaryPrimitives.WriteInt32LittleEndian(Record.AsSpan(at), value);
     public void Set32(int at, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(Record.AsSpan(at), value);
 
+    /// <summary>The combatant slot of a battle sprite: +a8 bits 30..31 and +ac bits 0..1 (high), as 800c1924 reads them.</summary>
+    public int Slot { get => (int)(VmWord >> 30) | (int)(SpeedWord & 3) << 2; set { VmWord = (VmWord & 0x3fffffffu) | (uint)(value & 3) << 30; SpeedWord = (SpeedWord & ~3u) | (uint)(value >> 2) & 3; } }
     public int Wait { get => S16(0x9e); set => Set16(0x9e, value); }
     public int Frame { get => U16(0x34); set => Set16(0x34, value); }
     public uint VmWord { get => U32(0xa8); set => Set32(0xa8, value); }

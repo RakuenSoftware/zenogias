@@ -12,7 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../runtime/disc/*.cs" />
-    <Compile Include="../../runtime/battle/*.cs" />
+    <Compile Include="../../runtime/battle/*.cs" Exclude="../../runtime/battle/BattlePlayback.cs" />
     <Compile Include="../../runtime/battling/BattlingMath.cs" />
     <Compile Include="../../runtime/battling/BattlingRandom.cs" />
     <Compile Include="*.cs" />

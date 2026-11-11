@@ -16,7 +16,7 @@ namespace Xeno.Tests.Domain;
 /// </summary>
 internal static class DiscBattleContracts
 {
-    public static void Run(string spec, string image)
+    public static void Run(string spec, string image, bool drawn = false)
     {
         var parts = spec.Split(':'); int field = int.Parse(parts[0].Split('.')[0], CultureInfo.InvariantCulture), formation = int.Parse(parts[0].Split('.')[1], CultureInfo.InvariantCulture);
         using var disc = XenoDisc.OpenImage(image);
@@ -40,6 +40,9 @@ internal static class DiscBattleContracts
             if (slot < 3 && !live && !actor.Guest) throw new Exception("A party slot does not hold the live roster record.");
         }
         int ticks = 0, attacks = 0, receipts = 0; string stop = "";
+        // --disc-battle-drawn: every action plays its drawing on the battle effect interpreter instead of being
+        // acknowledged at once; the run stops at the first opcode or state the interpreter does not have.
+        var drawing = drawn ? new Xeno.Battle.BattlePlayback(encounter, disc, new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).EnemySet, world.NextRandom) : null;
         for (; ticks < 36000; ticks++)
         {
             if (encounter.PlayerCanAct)
@@ -50,10 +53,16 @@ internal static class DiscBattleContracts
             var result = encounter.AdvanceTick();
             if (!result.Succeeded) { stop = result.Error ?? ""; break; }
             var playback = state.Queue.Playback;
-            if (playback.AwaitingPlayback && encounter.CompletePlayback(playback.Requested)) receipts++;
+            if (drawing != null)
+            {
+                long before = playback.Completed;
+                try { drawing.Frame(); } catch (Xeno.Battle.BattleEffectException error) { stop = error.Message; break; }
+                if (playback.Completed != before) receipts++;
+            }
+            else if (playback.AwaitingPlayback && encounter.CompletePlayback(playback.Requested)) receipts++;
             if (state.Cycle.Stage == TurnStage.Finished) { stop = "finished " + state.Phase; break; }
         }
-        Console.WriteLine($"DISC_BATTLE_RUN battle={field}.{formation} ticks={ticks} player_attacks={attacks} receipts={receipts} stop=\"{stop}\"");
+        Console.WriteLine($"DISC_BATTLE_RUN battle={field}.{formation}{(drawn ? $" drawn drawings={drawing!.Drawings} frames={drawing.Frames}" : "")} ticks={ticks} player_attacks={attacks} receipts={receipts} stop=\"{stop}\"");
         world.EndBattle();
     }
 }

@@ -12,7 +12,7 @@ namespace Xeno.Tests.BattleFx;
 /// cursor must match.</summary>
 internal static class RetailCases
 {
-    private static readonly int[] Pointers = [0x20, 0x24, 0x44, 0x48, 0x4c, 0x54, 0x58, 0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, 0x7c, 0x88];
+    private static readonly int[] Pointers = [0x20, 0x24, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, 0x7c, 0x88];
 
     private sealed class Host(int random) : IBattleEffectHost
     {
@@ -21,6 +21,9 @@ internal static class RetailCases
         public bool ComboActive => false;
         public void Drew(BattleEffectTask task) { }
         public void Spawned(BattleEffectTask child) { }
+        public void Fade(int mode, int red, int green, int blue, int duration) { }
+        public void Shake(int x, int y, int z, int duration) { }
+        public void Sound(BattleEffectTask task, object soundSet, int sound, uint routine) { }
         public void Released(BattleEffectTask task) { }
     }
 
