@@ -40,7 +40,7 @@ class BattleEventCompiler:
     # every thunk adds its handler's returned length to the routine cursor
     # (801e9314). These are the lengths of the instructions converted here.
     LENGTHS={0:1,1:3,2:8,3:3,4:3,5:3,6:6,7:3,8:3,0x0d:3,0x0e:3,0x18:4,0x19:5,0x1a:11,0x1b:2,0x1c:1,0x1d:1,0x1e:3,0x1f:3,
-        0x20:1,0x21:1,0x22:1,0x23:7,0x25:1,0x26:9,0x27:9,0x28:6,0x29:9,0x2a:5,0x2b:3,0x2f:5,0x31:9,0x35:5,0x36:3,0x37:1,0x38:7,
+        0x20:1,0x21:1,0x22:1,0x23:7,0x24:5,0x25:1,0x26:9,0x27:9,0x28:6,0x29:9,0x2a:5,0x2b:3,0x2f:5,0x31:9,0x35:5,0x36:3,0x37:1,0x38:7,
         0x39:1,0x3a:5,0x3b:3,0x3c:3,0x3e:9,0x3f:9,0x40:3,0x41:7,0x44:1,0x45:9,0x48:5,0x49:3,0x4b:3}
 
     @staticmethod
@@ -297,6 +297,23 @@ class BattleEventCompiler:
                 length = 1
                 if self.combat_events:effects.append(dict(op='set',path=['battle_script','combat_active'],value=True))
                 else:command('battle.script_return',{},True)
+            elif op==0x24:
+                length=5
+                # Retail 801e7700 decodes two operands (801e57f8) and stores
+                # the low byte of the first plus one at 8005947c and the low
+                # byte of the second at 8005954c, the battle-entry mode byte.
+                # When the battle ends with end byte 1, 0x21 or 0x40 (victory,
+                # an event's end or OP25 defeat, escape) the main loop
+                # (8001b75c..8001b7cc) selects game mode 2 again instead of the
+                # field while 8005947c is nonzero; 8001b828 leaves the music
+                # flag 800594f8 clear for it. The next battle start
+                # (80070fd4..8007104c) takes formation byte-1 into 80059508
+                # and clears 8005947c, so one queued formation runs once, with
+                # the queued entry mode (8007115c, 8007128c).
+                formation,mode=operand(1)&0xff,operand(3)&0xff
+                if formation>=16:raise ValueError(f'Invalid chained battle formation at {pc:#x}')
+                if mode>5:raise ValueError(f'Unverified chained battle entry mode at {pc:#x}')
+                command('battle.chain',dict(formation=formation,entry=mode))
             elif op==0x25:
                 # Retail 801e775c sets 800c3d5c and returns 1. Its only reader
                 # is battle end (80071428): when a battle with an event ends in

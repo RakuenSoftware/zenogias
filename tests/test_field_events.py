@@ -24,6 +24,26 @@ class FieldEventsTests(unittest.TestCase):
             flow=FieldEventCompiler(bundle(bytes((opcode,0xfb,0))),field=69).compile()['flow']
             self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(actor='0',visible=visible))
 
+    def test_direction_facing_resolves_party_slot_operands(self):
+        # 67 (8009abfc -> 8009a958): actor operand through 8009cdb4.
+        header=bytearray(0x84+3*64);struct.pack_into('<I',header,0x80,3)
+        flow=FieldEventCompiler(bytes(header)+bytes.fromhex('67fd0280 00'),field=69,actor=1).compile()['flow']
+        edges=flow['nodes']['pc.0000']['transitions']
+        self.assertEqual([edge.get('when') for edge in edges],[dict(path=['party_actors','2'],value=target) for target in range(3)]+[None])
+        self.assertEqual(edges[1]['commands'],[dict(type='actor.face',args=dict(actor='1',angle=2,relative_camera=False),**{'await':False})])
+
+    def test_facing_resolves_party_slot_operands(self):
+        # fe 17 (8009aa00): both operands through 8009cdb4; an empty slot skips.
+        header=bytearray(0x84+3*64);struct.pack_into('<I',header,0x80,3)
+        flow=FieldEventCompiler(bytes(header)+bytes((0xfe,0x17,0xfe,0x02,0)),field=69,actor=1).compile()['flow']
+        edges=flow['nodes']['pc.0000']['transitions']
+        self.assertEqual([edge.get('when') for edge in edges],[dict(path=['party_actors','1'],value=target) for target in range(3)]+[None])
+        self.assertEqual(edges[2]['commands'],[dict(type='actor.face_actor',args=dict(actor='2',target='2'),**{'await':False})])
+        self.assertTrue(all(edge['to']=='pc.0004' for edge in edges))
+        flow=FieldEventCompiler(bytes(header)+bytes((0xfe,0x17,0xfb,0xfd,0)),field=69,actor=1).compile()['flow']
+        edges=flow['nodes']['pc.0000']['transitions']
+        self.assertEqual(edges[0],dict(automatic=True,when=dict(path=['party_actors','2'],value=0),commands=[dict(type='actor.face_actor',args=dict(actor='1',target='0'),**{'await':False})],to='pc.0004'))
+
     def test_own_flag_tests_share_the_selected_actor_branches(self):
         # fe 30..33 (8008e3e8..8008e46c -> 8008e148): mask@2, jump@4, length 6.
         for ex,bank,shift in ((0x30,'flags0',0),(0x31,'flags0',16),(0x33,'flags4',16)):
@@ -46,12 +66,26 @@ class FieldEventsTests(unittest.TestCase):
         edge=FieldEventCompiler(bundle(bytes.fromhex('fe5f 03 2880 1480 0404 00')),field=25).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['to'],'pc.0009')
         self.assertEqual(edge['commands'][0]['type'],'sprite.style')
-        self.assertEqual(edge['commands'][0]['args'],dict(actor='0',red=40/128,green=20/128))
-        self.assertEqual(edge['commands'][0]['args_from'],dict(blue=['entities','0','query_color','b']))
+        self.assertEqual(edge['commands'][0]['args'],dict(actor='0',red=40/128,green=20/128,second_red=40/128,second_green=20/128))
+        self.assertEqual(edge['commands'][0]['args_from'],dict(blue=['entities','0','query_color','b'],second_blue=['entities','0','query_color','b']))
         self.assertEqual(edge['effects'][0],dict(op='copy',path=['entities','0','query_coordinate'],value_path=['vars','1028'],bits=8,signed=False))
-        for mode in (1,2):
-            with self.assertRaisesRegex(ValueError,'partial actor colour bank'):
-                FieldEventCompiler(bundle(bytes((0xfe,0x5f,mode))+bytes.fromhex('4080 4080 4080 00')),field=25).compile()
+        # Mode 3 also stores the same triple as the second colour (+ff..101), bound to the same operands.
+
+    def test_colour_bank_modes_select_the_first_and_second_colour(self):
+        # 8008f1c8: byte@2 bit 0 stores +fc..fe (ordinary drawing, upper clip part, layer of subgroup 4), bit 1
+        # +ff..101 (lower clip part, layer of subgroup 3); field 130 actor 4 slot 4: fe 5f 02 4080 4080 4080.
+        commands=lambda code:FieldEventCompiler(bundle(code),field=25).compile()['flow']['nodes']['pc.0000']['transitions'][0].get('commands',[])
+        self.assertEqual(commands(bytes.fromhex('fe5f 02 4080 4080 4080 00'))[0]['args'],dict(actor='0',second_red=.5,second_green=.5,second_blue=.5))
+        self.assertEqual(commands(bytes.fromhex('fe5f 01 4080 2080 1080 00'))[0]['args'],dict(actor='0',red=.5,green=.25,blue=.125))
+        self.assertEqual(commands(bytes.fromhex('fe5f 03 4080 4080 4080 00'))[0]['args'],dict(actor='0',red=.5,green=.5,blue=.5,second_red=.5,second_green=.5,second_blue=.5))
+        self.assertEqual(commands(bytes.fromhex('fe5f 00 4080 4080 4080 00')),[])
+        # Field 125 actor 36: fe 5f 02 7c04 7e04 8004, the second colour from variables 0x47c/0x47e/0x480.
+        edge=FieldEventCompiler(bundle(bytes.fromhex('fe5f 02 7c04 7e04 8004 00')),field=25).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'][0]['args'],dict(actor='0'))
+        self.assertEqual(edge['commands'][0]['args_from'],{'second_'+channel:['entities','0','query_color',channel[0]] for channel in ('red','green','blue')})
+        self.assertEqual(edge['effects'][0],dict(op='copy',path=['entities','0','query_coordinate'],value_path=['vars','1148'],bits=8,signed=False))
+        with self.assertRaisesRegex(ValueError,'Unknown actor colour bank selector'):
+            FieldEventCompiler(bundle(bytes.fromhex('fe5f 04 4080 4080 4080 00')),field=25).compile()
 
     def test_flag_02000800_hides_the_sprite_and_suppresses_the_gear(self):
         hidden=lambda actor:[dict(type='actor.mecha_suppression',args=dict(actor=actor,suppressed=True),**{'await':False}),dict(type='actor.visible',args=dict(actor=actor,visible=False),**{'await':False})]
@@ -259,6 +293,28 @@ class FieldEventsTests(unittest.TestCase):
         for source in ('fe 9d 0400 00','fe 9c 0080 00'):
             with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
 
+    def test_field_change_transition_keeps_its_original_mode_and_duration(self):
+        # Opcode 12 (80093200, 9 bytes) stores the mode and the duration that
+        # 800a5c40 styles the change with; 98 leaves the defaults (2, 0x20).
+        catalog=FieldEventCompiler(bundle(bytes.fromhex('12 8580 0180 0180 1080 00')),field=70).compile()
+        edge=catalog['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'][0]['args'],dict(field=133,entry=1,mode=1,ticks=16))
+        catalog=FieldEventCompiler(bundle(bytes.fromhex('12 8580 0180 0680 0080 00')),field=70).compile()
+        self.assertEqual(catalog['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]['args'],dict(field=133,entry=1,mode=6,ticks=0))
+        for source,message in (('12 8580 0180 0780 1080 00','outside the original table'),('12 8580 0180 0280 0080 00','has no duration')):
+            with self.assertRaisesRegex(ValueError,message):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
+
+    def test_displayed_frame_dissolve_requests_screen_picture_mode_one(self):
+        # fe 9b (8008ef5c, 4 bytes) stores mode 1 and the duration for
+        # 800a5924, which copies the displayed frame to the picture and then
+        # serves it as fe 9c's dissolve; it neither waits nor pauses scripts.
+        catalog=FieldEventCompiler(bundle(bytes.fromhex('fe 9b 1e80 00')),field=70).compile()
+        edge=catalog['flow']['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='screen.picture',args=dict(mode='dissolve',ticks=30),**{'await':False})])
+        self.assertEqual(edge.get('effects',[]),[])
+        for source in ('fe 9b 0400 00','fe 9b 0080 00'):
+            with self.assertRaisesRegex(ValueError,'unimplemented variable command operand'):FieldEventCompiler(bundle(bytes.fromhex(source)),field=70).compile()
+
     def test_palette_row_fade_captures_scales_and_releases(self):
         # fe dd (800871b0): capture and scale are 7 bytes, release and the
         # bare frame end 3; only the scale continues within the frame.
@@ -318,6 +374,43 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(first['when'],dict(path=['entities','0','initialized'],value=False))
         self.assertEqual(second['when'],{'all':[dict(path=['entities','1','initialized'],value=False),dict(path=['entities','0','initialized'],value=True)]})
 
+    def test_startup_pass_spends_no_frame_on_self_contained_yields(self):
+        # 800a28d4 runs script 0 with 800affec clear: 59/5a/26 yields and 10 walk steps end nothing.
+        def waits(code,slot=0):
+            flow=FieldEventCompiler(bundle(bytes.fromhex(code)),field=69,slot=slot).compile()['flow']
+            return flow,[command['args'].get('ticks','bound') for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='wait']
+        self.assertEqual(waits('59 5a 260380 00')[1],[0,0,0])
+        # The same instructions keep their frame in an update script.
+        self.assertEqual(waits('59 5a 260380 00',slot=1)[1],[1,1,4])
+        # A source loop or a count beyond the 0x400-execution budget (800a1ef8) is not a bounded pass.
+        self.assertEqual(waits('260580 010000')[1],[6])
+        self.assertEqual(waits('26ff87 00')[1],[2048])
+        # A wait on a variable is not proven to finish in the pass; the rest of the startup keeps its frames.
+        self.assertEqual(waits('260004 59 00')[1][-1],1)
+        flow,_=waits('10 00 4000 4000 0000 e0 1001 00')
+        snap=flow['nodes']['pc.0000.startup']['transitions']
+        self.assertEqual(snap[0]['when'],{'all':[dict(path=['entities','0','destination',axis],value_path=['entities','0','position',axis]) for axis in ('x','z')]})
+        self.assertEqual([command['type'] for command in snap[0]['commands']],['actor.position'])
+        self.assertEqual(snap[0]['to'],'pc.000b')
+        self.assertEqual(snap[1]['commands'][0]['type'],'actor.move')
+
+    def test_each_source_instruction_counts_against_the_retail_per_frame_budget(self):
+        # 800a2030 runs each actor through 800a1ec8 with limit 8 (800a2250); listed instructions raise the limit.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('59 010000')),field=69,slot=1).compile()['flow']
+        self.assertEqual(flow['instruction_budget'],dict(group=0,per_tick=8,maximum=0x401))
+        meters={name:[edge.get('meter') for edge in node['transitions']] for name,node in flow['nodes'].items()}
+        self.assertEqual(meters['pc.0000'],[0]);self.assertEqual(meters['pc.0001'],[0])
+        # Synthetic completion nodes are not instructions.
+        self.assertTrue(all(value==[None] for name,value in meters.items() if not name.startswith('pc.000') or '.' in name[7:]))
+        # The startup pass runs under its own budget (800a2de0) and an ending edge bounds nothing.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('59 5a 260380 00')),field=69,slot=0).compile()['flow']
+        self.assertFalse([edge for node in flow['nodes'].values() for edge in node['transitions'] if 'meter' in edge])
+        compiler=FieldEventCompiler(bundle(bytes.fromhex('fedd00 fedd02 9c c9000000 fec1 99 d2')),field=69,slot=1)
+        raised=lambda pc,**edge:compiler.budget_raise(pc,edge)
+        self.assertEqual([raised(0),raised(3),raised(6),raised(11),raised(13),raised(14)],[0x20,0,8,4,4,0x28])
+        # C9 raises the limit only when the player is outside the trigger and the jump is taken (80095898).
+        self.assertEqual([raised(7,when=dict(path=['x'],value=1)),raised(7,when={})],[0,1])
+
     def test_disabled_model_parent_is_removed_only_without_future_observers(self):
         from unittest.mock import patch
         from asset_pipeline.field_events import compile_disc_field
@@ -339,6 +432,32 @@ class FieldEventsTests(unittest.TestCase):
                 parents=[command for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.parent']
                 self.assertEqual(len(parents),int(observer))
                 if observer:self.assertEqual(parents[0]['args'],dict(actor='0',target='1',node='Bone0'))
+
+    def test_self_disable_before_release_finishes_its_slice(self):
+        # 29 (8009dac4) sets the disabled bit without a yield flag; 800a1ec8 runs the following 00 (800a1b70) in the
+        # same slice, so the request slot is released even though the entity is now skipped.
+        from unittest.mock import patch
+        from asset_pipeline.field_events import compile_disc_field
+        def program(code):
+            header=bytearray(0x84+64);struct.pack_into('<I',header,0x80,1);struct.pack_into('<3H',header,0x84,0,0,1)
+            script=bytes(header)+bytes.fromhex(code)
+            raw=bytearray(0x200);struct.pack_into('<I',raw,0x144,len(raw));struct.pack_into('<I',raw,0x14c,len(raw)+len(script));struct.pack_into('<I',raw,0x150,len(raw)+len(script));raw.extend(script)
+            class Disc:
+                def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={},ammunition_counters=[100]*96)
+                def field(self,number):return bytes(raw)
+            with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):
+                compiled=compile_disc_field(Disc(),62,party=[0],initial_progress=43,reachable_only=True)
+            return next(flow for flow in compiled['catalog'] if flow['id'].endswith('.actor.0.script.2')),compiled['world']['requests']['0.2']
+        flow,request=program('00 2900 00')
+        edge=flow['nodes']['pc.0001']['transitions'][0]
+        self.assertEqual(edge['effects'],[dict(op='set',path=['requests','0.2','releasing'],value=True),dict(op='set',path=['entities','0','enabled'],value=False)])
+        self.assertEqual(flow['pause_when']['any'][0],{'all':[dict(path=['entities','0','enabled'],value=False),dict(path=['requests','0.2','releasing'],value=False)]})
+        self.assertIn(dict(op='set',path=['requests','0.2','releasing'],value=False),flow['on_end'])
+        self.assertIs(request['releasing'],False)
+        # A slice that goes on after disabling itself keeps the plain own-actor pause.
+        flow,request=program('00 2900 59 00')
+        self.assertEqual(flow['pause_when']['any'][0],dict(path=['entities','0','enabled'],value=False))
+        self.assertNotIn('releasing',request)
 
     def test_dynamic_transport_camera_operands_bind_concrete_components(self):
         edge=FieldEventCompiler(bundle(bytes.fromhex('f2028002801e04058000')),field=56).compile()['flow']['nodes']['pc.0000']['transitions'][0]
@@ -486,7 +605,8 @@ class FieldEventsTests(unittest.TestCase):
         commands=[];effects=[]
         for opcode in (0x10,0x11):
             code=bytes([opcode,0])+struct.pack('<3h',2000,0,-500)+bytes([0xe0,opcode,1])+(struct.pack('<H',0x800a) if opcode==0x11 else b'')+b'\0'
-            edge=FieldEventCompiler(bundle(code),field=50).compile()['flow']['nodes']['pc.0000']['transitions'][0]
+            # An update script: a startup walk runs inside the startup pass (test_startup_pass_...).
+            edge=FieldEventCompiler(bundle(code),field=50,slot=1).compile()['flow']['nodes']['pc.0000']['transitions'][0]
             commands.append(edge['commands'][0]);effects.append(edge['effects'])
         self.assertEqual(effects[0],effects[1])
         self.assertEqual(commands[1]['args'],dict(actor='0',speed=1.875,has_height=True,follow_surface=False,max_ticks=10))
@@ -506,6 +626,12 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(flow['nodes']['pc.0011']['transitions'][0]['commands'][0]['args'],dict(animation='0',strip=31,velocity=-26))
         with self.assertRaisesRegex(ValueError,'Unbound texture strip'):
             FieldEventCompiler(bundle(bytes.fromhex('fe40 0080 0080 e6ff 00')),field=49).compile()
+
+    def test_sprite_page_tables_are_recorded_for_the_installer(self):
+        # fe a7 in field 180 (US800889bc): pages 1 and 2 at (320,256) and (384,256); fe a6 page 1 only.
+        pages=[]
+        FieldEventCompiler(bundle(bytes.fromhex('fea7 1580 0080 1680 0080 fea6 0e80 0080 fea6 1580 2000 00')),field=49,sprite_pages=pages).compile()
+        self.assertEqual(pages,[dict(actor=0,pc=0,pages={'1':[320,256],'2':[384,256]}),dict(actor=0,pc=10,pages={'1':[896,0]}),dict(actor=0,pc=16,pages=None)])
 
     def test_fog_distances_bind_original_variable_words(self):
         code=bytes([0xe5])+struct.pack('<8H',*([0x805a]*3+[0x8082]*3+[1024,1026]))+bytes([0])
@@ -588,11 +714,37 @@ class FieldEventsTests(unittest.TestCase):
         sounds=[c['args']['asset'] for f in program['catalog'] for n in f['nodes'].values() for e in n['transitions'] for c in e.get('commands',[]) if c['type']=='sound.play']
         self.assertEqual(set(sounds),{'field-bank-4.300'})
 
+    def test_variable_bank_load_installs_each_literal_the_variable_receives(self):
+        # Fields 321/725: 35 stores a literal bank in a variable that fe b0
+        # (8008aacc) then names; 0x83 is index 3+0x1f of directory 0x2d.
+        from unittest.mock import patch
+        from asset_pipeline.field_events import compile_disc_field
+        script=bundle(bytes.fromhex('35 b404 8300 40  feb0 00 0380 b404 feb0 01 74 2c81 00'))
+        raw=bytearray(0x160)
+        for offset,value in ((0x144,len(raw)),(0x14c,len(raw)+len(script)),(0x150,len(raw)+len(script))):struct.pack_into('<I',raw,offset,value)
+        raw.extend(script)
+        class Disc:
+            def initial_campaign_state(self):return dict(party=[0],party_frame_mask=65535,available_party=[0],character_stats={},assigned_gears={},gold=0,inventory={},inventory_slots={},ammunition_counters=[100]*96)
+            def field(self,number):return bytes(raw)
+        with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data),patch('asset_pipeline.text.messages',return_value=[]):program=compile_disc_field(Disc(),23,party=[0],reachable_only=True)
+        # The literal stored before the load is the only bank this sound plays from.
+        self.assertEqual(sorted(program['audio_requests']),[('field_sound',(0x83<<16)|300,'sound/field-bank-131.300')])
+        loads=[e for f in program['catalog'] for n in f['nodes'].values() for t in n['transitions'] for e in t.get('effects',[]) if e.get('path')==['audio_bank']]
+        self.assertEqual(loads,[dict(op='copy',path=['audio_bank'],value_path=['vars','1204'])])
+
     def test_field_colour_bytes_narrow_before_normalized_tint_conversion(self):
         edge=FieldEventCompiler(bundle(bytes.fromhex('fe9a 03 00 0404 2880 2880 00')),field=25).compile()['flow']['nodes']['pc.0000']['transitions'][0]
         self.assertEqual(edge['effects'][0],dict(op='copy',path=['entities','0','query_coordinate'],value_path=['vars','1028'],bits=8,signed=False))
         self.assertEqual(edge['effects'][1],dict(op='copy',path=['entities','0','query_color','r'],value_path=['entities','0','query_coordinate'],scale=1/128))
-        self.assertEqual(edge['commands'][0]['args'],dict(actor='0',green=40/128,blue=40/128))
+        self.assertEqual(edge['commands'][0]['args'],dict(actor='0',green=40/128,blue=40/128,second_green=40/128,second_blue=40/128))
+
+    def test_actor_colour_for_a_party_slot_resolves_the_slot_actor(self):
+        for selector,slot in ((0xfe,'1'),(0xfd,'2')):
+            nodes=FieldEventCompiler(bundle(bytes.fromhex('fe9a03')+bytes((selector,))+bytes.fromhex('5080 5080 5080 00')),field=25).compile()['flow']['nodes']
+            edges=nodes['pc.0000']['transitions']
+            self.assertEqual(edges[0]['when'],dict(path=['party_actors',slot],value=0))
+            self.assertEqual(edges[0]['commands'][0]['args'],dict(actor='0',red=80/128,green=80/128,blue=80/128,second_red=80/128,second_green=80/128,second_blue=80/128))
+            self.assertNotIn('commands',edges[-1]);self.assertEqual(edges[-1]['to'],edges[0]['to'])
 
     def test_the_authored_leader_actor_can_follow_three_scene_controllers(self):
         from unittest.mock import patch
@@ -1046,6 +1198,24 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(command['args']['sector_offset'],9800)
         self.assertFalse(command['args']['skippable'])
 
+    def test_movie_cue_list_installs_the_sounds_80085678_plays(self):
+        # fe a0's fifth value 8 names cue list 8 of 800ae060; 0xff names none.
+        command=FieldEventCompiler(bundle(bytes.fromhex('fea0 0600 4826 d503 4704 0800 f8 00')),field=20).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(command['args']['cue_list'],8);self.assertNotIn('mode',command['args'])
+        command=FieldEventCompiler(bundle(bytes.fromhex('fea0 0600 4826 d503 4704 ff00 f8 00')),field=20).compile()['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertNotIn('cue_list',command['args'])
+        from unittest.mock import patch
+        from asset_pipeline.field_events import bind_movie_cues,MOVIE_CUE_VOLUME
+        overlay=bytearray(0x800ae060-0x8006faf0)+struct.pack('<12H',0xffff,0,0,0,0xffff,0,1,0x0301,60,0x0404,0xffff,0)
+        class Disc:
+            def file(self,number):
+                self.assertEqual(number,36) if False else None;return bytes(overlay)
+        catalog=[dict(nodes=dict(a=dict(transitions=[dict(commands=[dict(type='movie.play',args=dict(cue_list=1))])])))]
+        with patch('asset_pipeline.field_events.unpack',side_effect=lambda data:data):requests=bind_movie_cues(Disc(),catalog)
+        args=catalog[0]['nodes']['a']['transitions'][0]['commands'][0]['args']
+        self.assertEqual(args,dict(cues=[[1,'movie-cue-1.1',7],[60,'movie-cue-1.4',0]],cue_volume=MOVIE_CUE_VOLUME))
+        self.assertEqual(requests,{('movie_sound',(1<<16)|1,'sound/movie-cue-1.1'),('movie_sound',(1<<16)|4,'sound/movie-cue-1.4')})
+
     def test_temporary_upload_release_and_debug_print_preserve_the_visible_actor(self):
         flow=FieldEventCompiler(bundle(bytes.fromhex('fe16 fe743e00 00')),field=16).compile()['flow']
         for key,target in (('pc.0000','pc.0002'),('pc.0002','pc.0006')):
@@ -1231,7 +1401,7 @@ class FieldEventsTests(unittest.TestCase):
         flow=FieldEventCompiler(bundle(bytes.fromhex('19 40 00 80 ff c0 00')),field=2).compile()['flow']
         commands=flow['nodes']['pc.0000']['transitions'][0]['commands']
         self.assertEqual([command['type'] for command in commands],['actor.position','actor.ground'])
-        self.assertEqual(commands[1]['args'],dict(actor='0'))
+        self.assertEqual(commands[1]['args'],dict(actor='0',source_search=True))
 
     def test_new_game_uses_the_resident_menu_handoff_before_title_resume(self):
         program = FieldEventCompiler(bundle(bytes.fromhex('fe 57 00'))).compile()
@@ -1343,6 +1513,16 @@ class FieldEventsTests(unittest.TestCase):
         waiting = flow['nodes']['pc.0004']['transitions'][0]
         self.assertEqual(waiting['commands'][0]['type'], 'dialogue.wait')
         self.assertTrue(waiting['commands'][0]['await'])
+
+    def test_dialogue_number_controls_bind_the_window_registers_read_at_open(self):
+        from asset_pipeline.text import messages
+        message=messages(struct.pack('<IHBB',0,8,24,4)+bytes((15,10,1,32,15,12,0,0)))[0]
+        flow = FieldEventCompiler(bundle(bytes.fromhex('d2 00 00 01 00')), field=4, dialogs=[message]).compile()
+        opened = flow['flow']['nodes']['pc.0000']['transitions'][0]['commands'][0]
+        self.assertEqual(opened['args_from']['number0'],['vars','22'])
+        self.assertEqual(opened['args_from']['number1'],['vars','24'])
+        self.assertNotIn('number2',opened['args_from'])
+        self.assertIn('22',flow['variables']);self.assertIn('24',flow['variables'])
 
     def test_polling_cycle_yields_without_delaying_an_acyclic_jump(self):
         loop = FieldEventCompiler(bundle(bytes.fromhex('01 00 00')), field=4).compile()['flow']
@@ -1711,6 +1891,43 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Invalid original name slot'):FieldEventCompiler(bundle(bytes.fromhex('fe581f80 00')),field=71).compile()
         with self.assertRaisesRegex(ValueError,'variable command operand'):FieldEventCompiler(bundle(bytes.fromhex('fe580404 00')),field=71).compile()
 
+    def test_save_prompt_awaits_the_save_point_menu_behind_its_two_questions(self):
+        # 80093790: 80059171 = 1, menu request 6 -> 801c57a4 (texts 0x7d and 0x80).
+        flow=FieldEventCompiler(bundle(bytes.fromhex('feda fe87 00')),field=71).compile()['flow']
+        edge=flow['nodes']['pc.0000']['transitions'][0]
+        self.assertEqual(edge['commands'],[dict(type='game.menu',args=dict(mode=1,save_prompt=dict(question=0x7d,confirmation=0x80)),**{'await':True})])
+        self.assertIn(dict(op='set',path=['menu_open'],value=True),edge['effects'])
+        self.assertEqual(flow['nodes'][edge['to']]['transitions'][0]['effects'],[dict(op='set',path=['menu_open'],value=False)])
+
+    def test_save_prompt_text_takes_three_menu_rows(self):
+        from asset_pipeline.field_events import save_prompt_text
+        def block(rows):
+            encoded=[bytes(ord(c)-ord('A')+32 if c.isupper() else ord(c)-ord('a')+61 if c.islower() else 16 if c==' ' else 96 for c in row)+b'\0' for row in rows]
+            offset=4+2*len(rows);offsets=[]
+            for text in encoded:offsets.append(offset);offset+=len(text)
+            return struct.pack('<I',len(rows)-1)+struct.pack(f'<{len(rows)}H',*offsets)+b''.join(encoded)
+        from asset_pipeline.text import messages
+        text=block(['Save?','  ','    No       Yes'])
+        self.assertEqual([row['text'] for row in messages(text)],['Save?','  ','    No       Yes'])
+        self.assertEqual(save_prompt_text(text,0),dict(lines=['Save?'],choices=['No','Yes']))
+        with self.assertRaisesRegex(ValueError,'outside the menu text'):save_prompt_text(text,1)
+        with self.assertRaisesRegex(ValueError,'two answers'):save_prompt_text(block(['Save?',' ','Yes']),0)
+
+    def test_texture_movie_stop_and_wait(self):
+        # fe cb (800a0eb0) raises the stop request 800adb84 and yields; fe cc
+        # (800a0e54) yields while movie state 800adb74 is nonzero.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fecb fecc 00')),field=71).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'],[dict(type='textures.movie_stop',args={},**{'await':False}),dict(type='wait',args=dict(ticks=1),**{'await':True})])
+        waiting=[edge for node in flow['nodes'].values() for edge in node['transitions'] if edge.get('commands') and edge['commands'][0]['type']=='textures.movie_wait']
+        self.assertEqual([edge['commands'] for edge in waiting],[[dict(type='textures.movie_wait',args=dict(until='stopped'),**{'await':True})]])
+
+    def test_gear_record_copies_stay_rejected_with_their_owner(self):
+        with self.assertRaisesRegex(ValueError,'Gear record bank'):FieldEventCompiler(bundle(bytes.fromhex('fee1 1080 0b80 00')),field=71).compile()
+
+    def test_the_title_program_is_not_a_field_room(self):
+        from asset_pipeline.field_events import compile_disc_field
+        with self.assertRaisesRegex(ValueError,'compile_disc_title'):compile_disc_field(None,490)
+
     def test_name_slots_decode_the_menu_glyphs(self):
         from asset_pipeline.name_entry import NameEntryImporter
         raw=bytes.fromhex('2200440051001a002200440051000f000f000f00')
@@ -1829,6 +2046,15 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(flow['nodes']['pc.0007']['transitions'][0]['commands'],[dict(type='camera.geometry',args=dict(pitch=30,focal=512),args_from=dict(sector=['vars','8']),**{'await':False})])
         self.assertEqual(flow['nodes']['pc.000e']['transitions'][0]['commands'][0]['args'],dict(azimuth=5*math.pi/4,pitch=30,vertical_fov=math.degrees(2*math.atan(112/512)),distance=16.0,sprite_near=4.0))
 
+    def test_variable_sound_omits_values_its_flow_draws_again(self):
+        from asset_pipeline.field_events import bind_variable_sounds
+        # Field 290's sound test: a8 draws var[0x434]; 02 .. 40 jumps past the redraw unless it equals 3
+        # (as 300, 335..350, 408, 409 there); 01 redraws; 74 plays. The play never reads 0 or 3.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('a8 34 04 05 80 02 34 04 03 00 40 10 00 01 00 00 74 34 04 00')),field=14).compile()['flow']
+        flow['id']='field.14.actor.0.script.0'
+        tables=bind_variable_sounds([flow],{})
+        self.assertEqual(tables,{('vars','1076'):{str(value):value for value in (1,2,4,5)}})
+
     def test_variable_sound_selects_from_the_values_its_variable_can_hold(self):
         from asset_pipeline.field_events import bind_variable_sounds
         # a8: var[0x434] = random 0..5; 35: var[0x434] = 9; 74: play var[0x434].
@@ -1838,9 +2064,15 @@ class FieldEventsTests(unittest.TestCase):
         self.assertEqual(play['to'],'pc.000e')
         self.assertEqual(flow['nodes']['pc.000e']['transitions'][0]['commands'],[dict(type='sound.play',args=dict(asset=7,volume=1.0,pan=0.0,channel=3),**{'await':False})])
         tables=bind_variable_sounds([flow],{})
-        # Zero is the voiceless sound; the runtime releases the channel for it.
-        self.assertEqual(tables,{('vars','1076'):{str(value):value for value in (1,2,3,4,5,9)}})
+        # The flow owns every write, so the play reads the 9 stored just before it.
+        self.assertEqual(tables,{('vars','1076'):{'9':9}})
         self.assertEqual(play['commands'][0]['args']['assets'],tables[('vars','1076')])
+        # Another flow's write can land between them: the table keeps every value the variable can hold.
+        # Zero is the voiceless sound; the runtime releases the channel for it.
+        other=FieldEventCompiler(bundle(bytes.fromhex('35 34 04 0b 00 40 00')),field=14).compile()['flow']
+        flow['id'],other['id']='field.14.actor.0.script.0','field.14.actor.1.script.0'
+        tables=bind_variable_sounds([flow,other],{})
+        self.assertEqual(tables,{('vars','1076'):{str(value):value for value in (1,2,3,4,5,9,11)}})
         # A write that is neither a literal nor a bounded draw defeats the proof.
         flow=FieldEventCompiler(bundle(bytes.fromhex('35 34 04 36 04 00 74 34 04 00')),field=14).compile()['flow']
         with self.assertRaisesRegex(ValueError,'unbounded write: copy'):bind_variable_sounds([flow],{})
@@ -1906,10 +2138,19 @@ class FieldEventsTests(unittest.TestCase):
         for source in ('fe 3e 0400 0008 0008 0008 f0','fe 3d 0400 0008 0008 0008 f0'):
             with self.assertRaisesRegex(ValueError,'Invalid light matrix row'):self.edge(bytes.fromhex(source))
 
-    def test_movie_texture_and_wide_display_stay_rejected_by_name(self):
-        # fe 67 (8008ee14) decodes a movie into VRAM while the field runs;
+    def test_movie_texture_requests_the_stream_and_fe61_waits_for_it(self):
+        # fe 67 (8008ee14), field 243: file 0x0f (decoder file 17), frames 1..0x87,
+        # mode 0, into (320,256,320,224); fe 61 (8008e9f8) then waits for 800adb7c.
+        flow=FieldEventCompiler(bundle(bytes.fromhex('fe 67 0f80 0080 0180 8780 0080 4081 0081 4081 e080 fe61 00')),field=71).compile()['flow']
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['commands'],[dict(type='textures.movie',args=dict(movie='17.0.1-135',file_number=17,sector_offset=0,first_frame=1,frames=135,rectangle=[320,256,320,224]),**{'await':False})])
+        self.assertEqual(flow['nodes']['pc.0000']['transitions'][0]['to'],'pc.0014')
+        self.assertEqual(flow['nodes']['pc.0014']['transitions'][0]['commands'],[dict(type='textures.movie_wait',args=dict(until='started'),**{'await':True})])
+        # Field 665's sector offset is var 0x400 (a disc 2 stream); the XA
+        # audio bit 0x40 (loop mode 0xfe carries it) is not converted.
+        with self.assertRaisesRegex(ValueError,'read from a variable'):self.edge(bytes.fromhex('fe 67 0680 0004 5784 df84 fe80 4081 0080 4081 e080'))
+        with self.assertRaisesRegex(ValueError,'XA audio'):self.edge(bytes.fromhex('fe 67 0680 0080 5784 df84 fe80 4081 0080 4081 e080'))
+        with self.assertRaisesRegex(ValueError,'unsupported texture movie'):self.edge(bytes.fromhex('fe 67 0f80 0080 0180 8780 0080 4081 0081 4081 f080'))
         # fe df (80086e1c) switches to the 640-wide picture display.
-        with self.assertRaisesRegex(ValueError,'movie decoded into field textures'):self.edge(bytes.fromhex('fe 67 0f80 0080 0180 8780 0080 4081 0081 4081 e080'))
         with self.assertRaisesRegex(ValueError,'640-wide picture display mode'):self.edge(bytes.fromhex('fe df 0080'))
 
     def test_game_clock_instructions_set_typed_clock_state(self):
@@ -2025,10 +2266,14 @@ class FieldEventsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Untranslated field flag behavior flags0/0x1400'):
             self.edge(bytes.fromhex('f8 04 0014'))
 
-    def test_gear_boost_jump_stays_rejected(self):
-        # fe ae (80096af4): enable@2, animation@4, ticks@6; its Gear-body jump has no converted owner.
-        with self.assertRaisesRegex(ValueError,'Gear boost jump'):
-            self.edge(bytes.fromhex('feae 0180 0480 1080'))
+    def test_gear_launch_stores_its_registers_and_clears_the_counter(self):
+        # fe ae (80096af4): enable@2, animation@4, ticks@6 through 800acdec; the counter is cleared; length 8.
+        edge=self.edge(bytes.fromhex('feae 0180 0480 1080'))
+        self.assertEqual(edge['to'],'pc.0008')
+        self.assertEqual(edge['effects'],[dict(op='set',path=['input','boost',name],value=value) for name,value in (('enabled',1),('animation',4),('ticks',16),('counter',0))])
+        edge=self.edge(bytes.fromhex('feae 0000 0480 0204'))
+        self.assertEqual(edge['effects'][0],dict(op='copy',path=['input','boost','enabled'],value_path=['vars','0']))
+        self.assertEqual(edge['effects'][2],dict(op='copy',path=['input','boost','ticks'],value_path=['vars','1026']))
 
     def test_rig_bone_point_completes_with_source_coordinates(self):
         # fe af (8008800c): slot@2, bone@4, x/y/z@6/8/10, flags@12, outputs @13/15/17; length 19.

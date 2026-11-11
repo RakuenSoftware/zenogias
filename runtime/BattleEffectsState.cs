@@ -23,13 +23,22 @@ public class BattleEffectMotion
     public long[] Locals=[];
     public long[] ColorBytes=[];
     public double[] DisplayColor=[];
-    public Vector3 Position,Rotation;
-    public double Heading,Pitch,Radius,MotionSpeed,AttachmentY;
+    /// <summary>CameraClimb: the goal of a camera controller's vertical velocity (kernel A1) over one wait.</summary>
+    public Vector3 Position,Rotation,CameraClimb,OffsetVector;
+    /// <summary>A scale drawn from a random local at run time (indexed E7): the 4096-based word +2c and its display factor.</summary>
+    public long ScaleWord;
+    public double DisplayScale;
+    public double Heading,Pitch,Radius,MotionSpeed,VelocityScale,VerticalSpeed,AttachmentY;
     public long Random,Scratch,MoveSpeed,MoveOperand,AttachmentExtent,AttachmentHeight,CameraRatio;
+    /// <summary>C3 20's polar placement (800b5cc0): the motion registers +0c/+10/+14 and their >> 13 radius, yaw and roll.</summary>
+    public BattleEffectPolar? Polar;
 }
+public sealed class BattleEffectPolar { public long X,Y,Z,Radius,Yaw,Roll; }
 public sealed class BattleEffectInvocation : BattleEffectMotion
 {
     public long Requested,Running,Completed,Generation,ReactionGeneration,ClockStart,Deadline,VoiceAt,WaitDuration,ApproachWatch,ApproachInterrupt,ApproachTick;
+    /// <summary>Cycle callbacks (+0x68) the drawing made since it started: drawing op 82 (800c1e5c) calls it before it restarts.</summary>
+    public long Cycles;
     public bool Protected;
     public BattleEffectOperands[] Bound=[];
 }

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Wol.Engine.Combat;
 using Xeno.Combat;
@@ -79,6 +80,23 @@ internal static class GearCombatContracts
             world.EndBattle();
         }
         Console.WriteLine($"XENO_GEAR_SIMULATION_SUMMARY runs={runs} victories={wins}");
+    }
+    /// <summary>Native party window rows against retail 800742a0 draws.</summary>
+    public static void RunHud(string file)
+    {
+        using var fixture=JsonDocument.Parse(File.ReadAllText(file));var root=fixture.RootElement;
+        int[] columns=root.GetProperty("columns").EnumerateArray().Select(static value=>value.GetInt32()).ToArray(),offsets=root.GetProperty("offsets").EnumerateArray().Select(static value=>value.GetInt32()).ToArray();
+        var glyphs=new PartyWindowGlyph[27];int cases=0,drawn=0;
+        foreach(var test in root.GetProperty("cases").EnumerateArray())
+        {
+            int count=0,slot=test.GetProperty("slot").GetInt32();
+            if(!GearPartyWindow.Append(glyphs,ref count,columns,offsets,test.GetProperty("size").GetInt32()-1,slot,test.GetProperty("hp").GetInt64(),test.GetProperty("max_hp").GetInt64(),test.GetProperty("fuel").GetInt64()))throw new Exception("Native party window rejected a retail case: "+test);
+            var expected=test.GetProperty("glyphs").EnumerateArray().Select(static row=>new PartyWindowGlyph(row[0].GetInt32(),row[1].GetInt32(),row[2].GetInt32(),row[3].GetInt32())).OrderBy(static glyph=>glyph.Y).ThenBy(static glyph=>glyph.X).ToArray();
+            var native=glyphs.AsSpan(0,count).ToArray().OrderBy(static glyph=>glyph.Y).ThenBy(static glyph=>glyph.X).ToArray();
+            if(!expected.SequenceEqual(native))throw new Exception($"Native party window differs from retail 800742a0: {test} native=[{string.Join(",",native)}]");
+            cases++;drawn+=count;
+        }
+        Console.WriteLine($"XENO_NATIVE_GEAR_HUD_PASS cases={cases} glyphs={drawn}");
     }
     public static void Run(string file)
     {
@@ -169,8 +187,24 @@ internal static class GearCombatContracts
                 throw new Exception($"Native Charge differs from retail 80082d4c: {name} fuel={pilot.Gear.Fuel} flags={pilot.EntityFlags} status={pilot.Status7c:x}/{pilot.Gear.Status7c:x}.");
             pilot.Gear.MaxFuel=1200;pilot.Gear.Status82=0;charges++;
         }
+        int drains=0,drained=0;
+        foreach(var test in root.GetProperty("drains").EnumerateArray())
+        {
+            // Retail 80085b58 at each turn end: 8009ada0 result 10 applied by 80085618, with its hit number.
+            int slot=test.GetProperty("slot").GetInt32();string name=test.GetProperty("name").GetString()!;
+            var encounter=Encounter(slot,0x1ff0);var state=encounter.State;var actor=state[slot];var pilot=actor.Character;
+            Begin(encounter,slot,0,test.GetProperty("fuel").GetInt32(),0);
+            pilot.Gear.MaxFuel=test.GetProperty("capacity").GetInt64();pilot.Status7c=test.GetProperty("status7c").GetInt32();pilot.Gear.Status7c=test.GetProperty("gear_status7c").GetInt32();pilot.Gear.Status80=test.GetProperty("gear_status80").GetInt32();
+            long serial=state.Displays[slot].Serial;state.Cycle.Stage=TurnStage.Finish;
+            var result=encounter.Commands.ExecuteImmediate(encounter.World,new CombatCommand(CombatOperation.AdvanceTurn));var expected=test.GetProperty("expected");long amount=expected.GetProperty("amount").GetInt64();
+            bool shown=state.Displays[slot].Serial!=serial && state.Displays[slot].Active && state.Displays[slot].Kind==10 && state.Displays[slot].Amount==amount;
+            if(!result.Succeeded || pilot.Gear.Fuel!=expected.GetProperty("fuel").GetInt64() || shown!=(amount!=0))
+                throw new Exception($"Native turn-end fuel differs from retail 8009ada0/80085618: {name} fuel={pilot.Gear.Fuel} shown={shown} {result.Error}; expected {expected}.");
+            if(amount!=0)drained++;
+            pilot.Status7c=0;pilot.Gear.Status7c=0;pilot.Gear.Status80=0;pilot.Gear.MaxFuel=1200;state.Cycle.Stage=TurnStage.Active;drains++;
+        }
         campaign?.EndBattle();
         if(bytes!=0)throw new Exception("Native Gear attack input allocated managed memory: "+bytes);
-        Console.WriteLine($"XENO_NATIVE_GEAR_COMBAT_PASS inputs={inputs} steps={steps} entries={entries} charges={charges} runtime_bytes={bytes}");
+        Console.WriteLine($"XENO_NATIVE_GEAR_COMBAT_PASS inputs={inputs} steps={steps} entries={entries} charges={charges} drains={drains} drained={drained} runtime_bytes={bytes}");
     }
 }

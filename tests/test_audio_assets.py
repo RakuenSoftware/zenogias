@@ -19,6 +19,7 @@ class AudioInstallationReuse(unittest.TestCase):
             def file(self,index):
                 reads.append(index)
                 if index==24:return bank(0)
+                if index in (26,27):return bank(index-25)
                 if index in (1018,1020,1022):
                     sequence=bytearray(32);sequence[:4]=b'smds';struct.pack_into('<H',sequence,22,4);return bytes(sequence)
                 if index==1017:return bank(4)
@@ -40,6 +41,32 @@ class AudioInstallationReuse(unittest.TestCase):
         self.assertEqual(records[1]['source']['sample_banks'],[4,0,42])
         self.assertEqual(records[1]['source']['additional_bank_sha256'],records[2]['source']['additional_bank_sha256'])
 
+    def test_field_music_selects_the_resident_common_bank1(self):
+        def bank(identifier):
+            result=bytearray(48);result[:4]=b'wds ';struct.pack_into('<H',result,32,identifier);return bytes(result)
+        reads=[]
+        class Disc:
+            path=Path('/owned/disc.bin');dirs={28:1000}
+            def file(self,index):
+                reads.append(index)
+                if index==24:return bank(0)
+                if index==26:return bank(1)
+                if index==1066:
+                    sequence=bytearray(32);sequence[:4]=b'seds';struct.pack_into('<H',sequence,22,5);return bytes(sequence)
+                if index==1017:return bank(5)
+                raise AssertionError(index)
+        def render(arguments,**_):
+            job=json.loads(Path(arguments[-1].removeprefix('--audio-job=')).read_text());records=[]
+            for request in job['requests']:
+                banks=[struct.unpack_from('<H',Path(p).read_bytes(),32)[0] for p in request['additional_banks']]
+                records.append(dict(source=dict(sample_banks=[5]+banks)) if 1 in banks else dict(required_sample_bank=1))
+            Path(job['result']).write_text(json.dumps(records))
+            return type('Result',(),dict(returncode=0,stdout='',stderr=''))()
+        with tempfile.TemporaryDirectory() as temporary,patch.dict('os.environ',{'GODOT_BIN':'owned-godot'}),patch('asset_pipeline.audio_assets.subprocess.run',side_effect=render):
+            records=AudioAssetImporter(Disc()).render([('music',24,Path(temporary)/'24.wav')])
+        self.assertEqual(records[0]['source']['sample_banks'],[5,0,1])
+        self.assertNotIn(1019,reads)
+
     def test_gear_sound_banks_share_the_overlay_resource_route_and_sequence_layout(self):
         def bank(identifier):
             result=bytearray(48);result[:4]=b'wds ';struct.pack_into('<H',result,32,identifier);return bytes(result)
@@ -56,7 +83,7 @@ class AudioInstallationReuse(unittest.TestCase):
                 reads.append(index)
                 if index==24:return bank(0)
                 if index in (3003,3004):return bank(3005-index)
-                if index in (2002,2003,2006,2106,2171,2192,2196):return resource
+                if index in (2002,2003,2006,2100,2106,2171,2192,2196):return resource
                 raise AssertionError(index)
         jobs=[]
         def render(arguments,**_):
@@ -70,11 +97,11 @@ class AudioInstallationReuse(unittest.TestCase):
             AudioAssetImporter(Disc()).render([('gear_sound',bank_index*256+7,folder/f'{bank_index}.wav') for bank_index in (5,173,194,198)])
             self.assertEqual([index for index in reads if 2000<=index<3000],[2003,2171,2192,2196])
             self.assertEqual(jobs,[(256<<16|7,[1,2])]*4)
-            # Vierge 4, Stier 8 and the second Gigafoot model 108 take the same route.
+            # Vierge 4, Stier 8 and both Gigafoot models (102, 108) take the same route.
             del reads[:],jobs[:]
-            AudioAssetImporter(Disc()).render([('gear_sound',bank_index*256+7,folder/f'{bank_index}.wav') for bank_index in (4,8,108)])
-            self.assertEqual([index for index in reads if 2000<=index<3000],[2002,2006,2106])
-            self.assertEqual(jobs,[(256<<16|7,[1,2])]*3)
+            AudioAssetImporter(Disc()).render([('gear_sound',bank_index*256+7,folder/f'{bank_index}.wav') for bank_index in (4,8,102,108)])
+            self.assertEqual([index for index in reads if 2000<=index<3000],[2002,2006,2100,2106])
+            self.assertEqual(jobs,[(256<<16|7,[1,2])]*4)
             with self.assertRaisesRegex(ValueError,'Unverified Gear sound resource'):
                 AudioAssetImporter(Disc()).render([('gear_sound',7*256+7,folder/'7.wav')])
 

@@ -9,6 +9,8 @@ public partial class TitleLoop
 {
     public XenoWorld? Campaign { get; internal set; }
     public BattleHandoff? NativeBattle { get; private set; }
+    /// <summary>The installed key (document, ".combat", ".cinematic") of the active native battle.</summary>
+    public string NativeBattleKey { get; private set; }="";
     /// <summary>The return mode of the battle that last handed the campaign back to a field (event OP49, 8005942c).
     /// A retained field also receives it on its BattleHandoffState; a destination field reads it here.</summary>
     public BattleReturnMode BattleReturnMode { get; private set; }
@@ -33,8 +35,9 @@ public partial class TitleLoop
         if (view.BattleReturned)
         {
             if (view.BattleReturnToTitle) { _startupAction="title.return";_titleAfterDefeat=true;ReturnToTitle();return; }
-            BattleReturnMode=state.Cinematic?.FieldReturn??BattleReturnMode.Reveal;
             var battle=NativeBattle??throw new InvalidOperationException("A native combat return has no campaign handoff.");
+            if (ChainedBattle.Next(battle,state.Cinematic?.Chain,view.BattleExit) is { } chained) { EnterChainedBattle(view,chained); return; }
+            BattleReturnMode=state.Cinematic?.FieldReturn??BattleReturnMode.Reveal;
             // 800a3148: the field publishes the battle result byte 800594d0 as script variable 0x46.
             (Campaign??throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(Combat.BattleEncounter.FieldResultVariable,(int)view.BattleExit);
             if (battle.Resume) { Paused=true;_=ResumeCampaignField();return; }
@@ -46,6 +49,7 @@ public partial class TitleLoop
         {
             if (state.Cinematic.ReturnToTitle) { _startupAction="title.return"; _titleAfterDefeat=true; ReturnToTitle(); return; }
             if (NativeBattle is not { } battle) throw new InvalidOperationException("A native battle return has no owning field invocation.");
+            if (ChainedBattle.Next(battle,state.Cinematic.Chain,Combat.BattleExit.Victory) is { } chained) { EnterChainedBattle(view,chained); return; }
             BattleReturnMode=state.Cinematic.FieldReturn;
             // A scripted battle leaves through OP21 (801e74b8: end byte 1), which battle end reports as result 0 (8007148c).
             (Campaign??throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(Combat.BattleEncounter.FieldResultVariable,(int)Combat.BattleExit.Victory);
@@ -57,7 +61,9 @@ public partial class TitleLoop
         if (state.BattleHandoff.Active is { } request)
         {
             if (NativeBattle!=null || _nativeSuspendedField!=null) throw new InvalidOperationException("A native battle invocation is already active.");
-            if (!_assets.ResolvedAssets.ContainsKey($"battle.{request.Field}.{request.Formation}")) throw new InvalidOperationException($"Missing installed battle geometry: field={request.Field}, formation={request.Formation}.");
+            string battleKey=request.AssetKey(_assets.ResolvedAssets,Campaign);
+            if (!_assets.ResolvedAssets.ContainsKey(battleKey)) throw new InvalidOperationException($"Missing installed battle geometry: field={request.Field}, formation={request.Formation}.");
+            NativeBattleKey=battleKey;
             if (request.Resume) _nativeSuspendedField=(view,FieldId,FieldEntry,SceneTickHz,SceneTickAccumulator);
             else view.RetireTypedEvents();
             NativeBattle=request; FieldView=null; PresentationPrepared=false; SceneTickAccumulator=0; Paused=true;
@@ -66,8 +72,19 @@ public partial class TitleLoop
         }
         if (state.Battling.Active is { } battling)
         {
-            // The Battling program (kernel module 4) has no native owner yet; see BATTLING_SPEC milestones.
-            FieldFailed($"Battling is not implemented: launch={battling.Launch}, rule={battling.Rule}, Gears {battling.PlayerGear} vs {battling.OpponentGear}, rounds={battling.Rounds}, level={battling.Level}.");
+            if (ActiveBattling!=null) return;
+            // The Battling program (kernel module 4) owns field bouts (launch 0, rule 0); its own menu, practice,
+            // tutorial and the scripted bout are milestone 7 (BATTLING_SPEC).
+            if (battling.Launch!=BattlingLaunch.Bout || battling.Rule!=BattlingRule.Bout)
+            {
+                FieldFailed($"Battling launch={battling.Launch}, rule={battling.Rule} is not implemented (only field bouts are): Gears {battling.PlayerGear} vs {battling.OpponentGear}, rounds={battling.Rounds}, level={battling.Level}.");
+                return;
+            }
+            if (NativeBattle!=null || _nativeSuspendedField!=null) throw new InvalidOperationException("A Battling bout cannot start while a battle is active.");
+            // 80079634: the field snapshot is kept and the program runs in its place; the script resumes behind fe 7f.
+            _battlingSuspendedField=(view,FieldId,FieldEntry,SceneTickHz,SceneTickAccumulator);
+            ActiveBattling=battling; FieldView=null; Paused=true; SceneTickAccumulator=0;
+            _=EnterBattling();
             return;
         }
         if (state.Shop is { IsOpen:true })
@@ -93,20 +110,103 @@ public partial class TitleLoop
         if (state.Menu.Receipt.HasValue)
         {
             if (state.Menu.Mode!=1) throw new InvalidOperationException("Unbound source game menu mode: "+state.Menu.Mode);
-            OpenSaveSlots(true); return;
+            if (state.Menu.SavePrompt is { } prompt) OpenSavePrompt(prompt); else OpenSaveSlots(true);
+            return;
         }
         // 800789b8: the field loop serves the menu button's request and stands still until the menu returns.
+        // 80071890..80071978: the map serves its request on the same frame or drops it (travel on foot: mode 1).
+        if (state.WorldMap is { } map && state.MainMenuRequested && !(map.MenuDispatchable(1) && state.Transition.Phase==FieldTransitionPhase.Idle)) state.MainMenuRequested=false;
         if (MainMenuState.Dispatchable(state) && state.Transition.Phase==FieldTransitionPhase.Idle) { OpenFieldMainMenu(view,state); return; }
         if (state.Transition.Phase==FieldTransitionPhase.Ready)
         {
             var destination=state.Transition.Destination;
-            ChangeField(destination.WorldMap.HasValue?destination.Field&0x3fff:destination.Field,destination.Entry,destination.WorldMap);
+            if (destination.WorldMap.HasValue) ChangeField(destination.Field&0x3fff,destination.Entry,destination.WorldMap);
+            else if (_fieldChange==null) BeginFieldChange(view,destination);
         }
     }
+    private FieldChangeOverlay? _fieldChange;
+    public FieldChangeOverlay? FieldChange=>_fieldChange;
+    /// <summary>80078540 -> 800a5c40: the old field stops, leaves in the requested style, and the scene changes.</summary>
+    private void BeginFieldChange(FieldView view,FieldDestination destination)
+    {
+        if (!FieldChangeOverlay.Valid(destination.Mode,destination.FadeTicks)) { FieldFailed($"Unsupported field change transition {destination.Mode}/{destination.FadeTicks}."); return; }
+        var field=view.Field; var frame=field.DialogueLayer.GetGlobalTransformWithCanvas()*new Rect2(0,0,320,224);
+        Texture2D? picture=destination.Mode switch { 6=>null, 4=>view.ScreenPicture?.Current, _=>CaptureFrame(frame) };
+        Paused=true;
+        var overlay=new FieldChangeOverlay(destination.Mode,destination.FadeTicks,picture,frame); _fieldChange=overlay;
+        overlay.Left+=()=> { if (_fieldChange==overlay && Failure=="") ChangeField(destination.Field,destination.Entry); };
+        overlay.Completed+=()=> { if (_fieldChange==overlay) _fieldChange=null; };
+        AddChild(overlay);
+    }
+    /// <summary>800a4748: MoveImage of the displayed 320x224 frame to (704,256). A display without frames keeps no picture.</summary>
+    private ImageTexture? CaptureFrame(Rect2 frame)
+    {
+        if (DisplayServer.GetName()=="headless") return null;
+        using var image=GetViewport().GetTexture().GetImage(); if (image==null || image.IsEmpty()) return null;
+        image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb();
+        var shown=GetViewport().GetScreenTransform()*frame; var region=new Rect2I((Vector2I)shown.Position.Round(),(Vector2I)shown.Size.Round()).Intersection(new Rect2I(Vector2I.Zero,image.GetSize()));
+        return region.Size.X>0 && region.Size.Y>0 ? ImageTexture.CreateFromImage(image.GetRegion(region)) : null;
+    }
+    private void DropFieldChange()
+    {
+        if (_fieldChange is { } overlay && IsInstanceValid(overlay)) overlay.QueueFree();
+        _fieldChange=null;
+    }
+    /// <summary>The field bout the Battling program runs (fe bf), while it runs.</summary>
+    public BattlingRequest? ActiveBattling { get; private set; }
+    private (FieldView View,int Field,int Entry,int Hz,double Accumulator)? _battlingSuspendedField;
+
+    private async System.Threading.Tasks.Task EnterBattling()
+    {
+        try { await _scenes.ChangeScene("res://scenes/battling/battling.tscn",0,mode:SceneManager.SceneChangeMode.Suspend); }
+        catch (Exception error) { FieldFailed("Battling entry failed: "+error); }
+    }
+
+    /// <summary>The Battling program left (80085d44 -> 800851d4): the field resumes behind its fe 7f with the result byte
+    /// 80050622 for fe c0.</summary>
+    public void FinishBattling(BattlingMode mode, byte result)
+    {
+        if (ActiveBattling==null || _battlingSuspendedField is not { } saved) throw new InvalidOperationException("No Battling bout is active.");
+        _=ResumeFromBattling(saved,result);
+    }
+
+    private async System.Threading.Tasks.Task ResumeFromBattling((FieldView View,int Field,int Entry,int Hz,double Accumulator) saved, byte result)
+    {
+        try
+        {
+            while (_scenes.IsTransitioning) await ToSignal(_scenes,SceneManager.SignalName.TransitionFinished);
+            FieldView=saved.View; FieldId=saved.Field; FieldEntry=saved.Entry; SceneTickHz=saved.Hz; SceneTickAccumulator=saved.Accumulator;
+            ActiveBattling=null; _battlingSuspendedField=null; Audio.PresentationHz=SceneTickHz;
+            var events=saved.View.ScriptEvents??throw new InvalidOperationException("The retained field lost its native program.");
+            var handoff=saved.View.ScriptState!.Battling;
+            if (!handoff.Finish(events,handoff.Receipt,result)) throw new InvalidOperationException("The retained field rejected the Battling result.");
+            await _scenes.ChangeScene("",0,mode:SceneManager.SceneChangeMode.Resume);
+            _scenes.RestorePresentationPoses(); events.Drain();
+            if (Failure!="") return;
+            Paused=false; ApplyCampaignHandoff();
+        }
+        catch (Exception error) { FieldFailed("Battling return failed: "+error); }
+    }
+
+    /// <summary>The finished battle queued another formation (event OP24): the main loop selects the battle mode again
+    /// instead of the field (8001b75c..8001b7cc). The finished battle scene is replaced; a field retained beneath it
+    /// stays retained for the chained battle's return, which publishes that battle's result.</summary>
+    private void EnterChainedBattle(FieldView view,BattleHandoff request)
+    {
+        string battleKey=request.AssetKey(_assets.ResolvedAssets,Campaign);
+        if (!_assets.ResolvedAssets.ContainsKey(battleKey)) throw new InvalidOperationException($"Missing installed chained battle: field={request.Field}, formation={request.Formation}.");
+        view.RetireTypedEvents();
+        NativeBattleKey=battleKey; NativeBattle=request; FieldView=null; PresentationPrepared=false; SceneTickAccumulator=0; Paused=true;
+        ChainedBattles++;
+        _=EnterBattle(request,chained:true);
+    }
+    /// <summary>Battles started from a queued formation (OP24) since the title loop began.</summary>
+    public int ChainedBattles { get; private set; }
+
     private BattleEntryOverlay? _battleEntry;
     /// <summary>Runs the battle program's entry routine (800b8098) over the scene change. The routine draws the screen
     /// the field last showed, so that frame is read back first; a headless run has no frame and changes scene at once.</summary>
-    private async System.Threading.Tasks.Task EnterBattle(BattleHandoff request)
+    private async System.Threading.Tasks.Task EnterBattle(BattleHandoff request,bool chained=false)
     {
         try
         {
@@ -120,7 +220,9 @@ public partial class TitleLoop
                 using var image=GetViewport().GetTexture().GetImage(); image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb();
                 _battleEntry=new(new(request.Entry,Campaign?.RandomSeed??0),ImageTexture.CreateFromImage(image)); _battleEntry.Completed+=BattleEntryCompleted; AddChild(_battleEntry);
             }
-            await _scenes.ChangeScene("res://scenes/field/field.tscn",0,mode:request.Resume?SceneManager.SceneChangeMode.Suspend:SceneManager.SceneChangeMode.Replace);
+            // A chained battle replaces the finished battle scene and keeps the field retained beneath it.
+            var change=request.Resume?(chained?SceneManager.SceneChangeMode.ReplaceActive:SceneManager.SceneChangeMode.Suspend):SceneManager.SceneChangeMode.Replace;
+            await _scenes.ChangeScene("res://scenes/field/field.tscn",0,mode:change);
             if (_battleEntry!=null) _battleEntry.Loaded=true; else BattleEntryCompleted();
         }
         catch (Exception error) { FieldFailed("Native battle entry failed: "+error); }

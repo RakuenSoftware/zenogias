@@ -20,6 +20,28 @@ public sealed partial class XenoSceneBindings
         var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt _) => scene.SetSpriteClip(actor,(int)(side(world)&3),(float)height(world)));return _=>prepared;
     }
 
+    /// <summary>Polar placement around the motion destination (C3 20, 800b5cc0): radius, yaw and roll are integers
+    /// bound from the drawing's registers; the steps, fixed-point one and axis mapping are installed.</summary>
+    private Func<XenoWorld,XenoPresentation> BindActorPolar(JsonElement command)
+    {
+        var args=command.GetProperty("args");string actor=args.GetProperty("actor").GetString()!;var scene=_scene;
+        foreach(var property in args.EnumerateObject())if(property.Name is not ("actor" or "enabled" or "steps" or "fixed_point_one" or "axis_scale"))throw new ArgumentException("Unbound polar placement argument: "+property.Name);
+        if(!args.GetProperty("enabled").GetBoolean())
+        {
+            if(command.TryGetProperty("args_from",out var none) && none.EnumerateObject().MoveNext())throw new ArgumentException("A cleared polar placement takes no operands.");
+            var cleared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>scene.SetActorPolarPlacement(actor,null));return _=>cleared;
+        }
+        int steps=args.GetProperty("steps").GetInt32(),one=args.GetProperty("fixed_point_one").GetInt32();var axes=args.GetProperty("axis_scale");
+        if(axes.GetArrayLength()!=3)throw new ArgumentException("A polar axis mapping needs three scales.");
+        var axisScale=new Vector3(axes[0].GetSingle(),axes[1].GetSingle(),axes[2].GetSingle());
+        Func<XenoWorld,long>? radius=null,yaw=null,roll=null;
+        foreach(var property in command.GetProperty("args_from").EnumerateObject())
+            switch(property.Name){case "radius":radius=IntegerPath(property.Value);break;case "yaw":yaw=IntegerPath(property.Value);break;case "roll":roll=IntegerPath(property.Value);break;default:throw new ArgumentException("Unbound polar placement operand: "+property.Name);}
+        if(radius==null || yaw==null || roll==null)throw new ArgumentException("A polar placement needs its radius, yaw and roll.");
+        var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt _)=>scene.SetActorPolarPlacement(actor,new(radius(world),yaw(world),roll(world),steps,one,axisScale)));
+        return _=>prepared;
+    }
+
     private Func<XenoWorld,XenoPresentation> BindModelTextureShift(JsonElement command)
     {
         var args=command.GetProperty("args");string actor=args.GetProperty("actor").GetString()!;
@@ -51,6 +73,7 @@ public sealed partial class XenoSceneBindings
         Func<XenoWorld,double>? green=null;
         Func<XenoWorld,double>? opacity=null;
         Func<XenoWorld,double>? red=null;
+        Func<XenoWorld,double>? secondRed=null,secondGreen=null,secondBlue=null;
         Func<XenoWorld,double>? scale=null;
         Func<XenoWorld,double>? stripSpeed=null;
         Func<XenoWorld,double>? scaleXDelta=null;
@@ -64,11 +87,15 @@ public sealed partial class XenoSceneBindings
         Func<XenoWorld,string>? blend=null;
         Func<XenoWorld,string>? facingFromActor=null;
         Func<XenoWorld,string>? scaleFromActor=null;
+        Func<XenoWorld,string>? depthFromActor=null;
+        Func<XenoWorld,string>? motionLineToActor=null;
         if (command.TryGetProperty("args_from",out var operands)) foreach (var property in operands.EnumerateObject())
             switch (property.Name)
             {
                 case "facing_from_actor": facingFromActor=TextPath(property.Value); break;
                 case "scale_from_actor": scaleFromActor=TextPath(property.Value); break;
+                case "depth_from_actor": depthFromActor=TextPath(property.Value); break;
+                case "motion_line_to_actor": motionLineToActor=TextPath(property.Value); break;
                 case "angle_from_actor": angleFromActor=TextPath(property.Value); break;
                 case "blend": blend=TextPath(property.Value); break;
                 case "facing_from_heading": facingFromHeading=BooleanPath(property.Value); break;
@@ -78,6 +105,9 @@ public sealed partial class XenoSceneBindings
                 case "red": red=NumberPath(property.Value); break;
                 case "green": green=NumberPath(property.Value); break;
                 case "blue": blue=NumberPath(property.Value); break;
+                case "second_red": secondRed=NumberPath(property.Value); break;
+                case "second_green": secondGreen=NumberPath(property.Value); break;
+                case "second_blue": secondBlue=NumberPath(property.Value); break;
                 case "opacity": opacity=NumberPath(property.Value); break;
                 case "scale": scale=NumberPath(property.Value); break;
                 case "strip_speed":stripSpeed=NumberPath(property.Value);break;
@@ -97,6 +127,8 @@ public sealed partial class XenoSceneBindings
             if(stripSpeed!=null)style.StripSpeed=(float)stripSpeed(world);
             if (facingFromActor!=null) style.FacingFromActor=facingFromActor(world);
             if (scaleFromActor!=null) style.ScaleFromActor=scaleFromActor(world);
+            if (depthFromActor!=null) style.DepthFromActor=depthFromActor(world);
+            if (motionLineToActor!=null) style.MotionLineToActor=motionLineToActor(world);
             if (angleFromActor!=null) style.AngleFromActor=angleFromActor(world);
             if (blend!=null) style.Blend=blend(world);
             if (facingFromHeading!=null) style.FacingFromHeading=facingFromHeading(world);
@@ -106,6 +138,9 @@ public sealed partial class XenoSceneBindings
             if (red!=null) style.Red=red(world);
             if (green!=null) style.Green=green(world);
             if (blue!=null) style.Blue=blue(world);
+            if (secondRed!=null) style.SecondRed=secondRed(world);
+            if (secondGreen!=null) style.SecondGreen=secondGreen(world);
+            if (secondBlue!=null) style.SecondBlue=secondBlue(world);
             if (opacity!=null) style.Opacity=opacity(world);
             if (scale!=null) style.Scale=(float)scale(world);
             if (scaleXDelta!=null) style.ScaleXDelta=(float)scaleXDelta(world);

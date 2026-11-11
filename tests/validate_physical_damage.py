@@ -22,6 +22,7 @@ def battle_world():
     for actor in state['battle_slots'].values():
         actor.update(ether=10,ether_defence=7,attack=21,defence=11,armour=3,hit=85,evade=10,command_loadout=0,entity_flags=0,status32=0,status34=0,status38=0,status80=0,status84=0,status86=0,status8c=0,status8e=0)
         actor.update({f'power_trait{i}':0 for i in range(4)})
+        actor.update(weapon_trait0=0,weapon_trait2=0,weapon_trait3=0)
     return state
 
 
@@ -42,8 +43,10 @@ def retail_physical(overlay,record,state,attacker,target,*,post=False,handler=No
     def read(address,size):return cpu.mem_read(address&0x1fffffff,size)
     write(0x8006faf0,overlay);number(0x800c3dfc,0x80100000);write(0x80100000,record)
     fields=[(int(key[6:],16),key,'H') for key in ('status32','status34','status38','status7c','status80','status84','status86','status88','status8a','status8c','status8e')]
-    fields += [(offset,key,fmt) for offset,key,fmt in ((0x5b,'ether','B'),(0x5c,'ether_defence','B'),(0x60,'special_accuracy','B'),(0x4c,'hp','H'),(0x4e,'max_hp','H'),(0x56,'command_loadout','B'),(0x58,'attack','B'),(0x59,'defence','B'),(0x2d,'armour','B'),(0x5e,'hit','B'),(0x5f,'evade','B'),(0x15a,'entity_flags','B'),(0x36,'status36','H'),(0x3a,'kill_tracker','H'),(0x7a,'commands_enabled','H'))]
+    fields += [(offset,key,fmt) for offset,key,fmt in ((0x5b,'ether','B'),(0x5c,'ether_defence','B'),(0x60,'special_accuracy','B'),(0x4c,'hp','H'),(0x4e,'max_hp','H'),(0x50,'ep','H'),(0x56,'command_loadout','B'),(0x58,'attack','B'),(0x59,'defence','B'),(0x2d,'armour','B'),(0x5e,'hit','B'),(0x5f,'evade','B'),(0x15a,'entity_flags','B'),(0x36,'status36','H'),(0x3a,'kill_tracker','H'),(0x7a,'commands_enabled','H'))]
     fields += [(4+i*8,f'power_trait{i}','B') for i in range(4)]
+    # The weapon status selector 80095b44 reads (entity +00 mask, +02 accuracy, +03 group).
+    fields += [(0,'weapon_trait0','H'),(2,'weapon_trait2','B'),(3,'weapon_trait3','B')]
     for i in range(11):
         for offset,key,fmt in fields:
             number(0x800ccce8+i*0x170+offset,state['battle_slots'][str(i)][key],fmt)
@@ -85,12 +88,17 @@ def retail_physical(overlay,record,state,attacker,target,*,post=False,handler=No
         if read(0x800d2c88+target,1)[0]==0 and flags&0x4800:call(0x8009dbfc,1 if flags&0x800 else 0)
         if post:
             call(0x8009c4b4);call(0x8009cb68,target)
-    elif post:call(0x800946f4)
+    elif post:
+        call(0x800946f4)
+        # On-foot driver 80094510..80094560 after the post step: flag 800h runs 80095b44 while the recipient's
+        # result is 0 (4000h and 4 select 80095a78 / 800958d8, which physical records never carry).
+        flags=struct.unpack_from('<H',record,10)[0]
+        if read(0x800d2c88+target,1)[0]==0 and flags&0x800:call(0x80095b44)
     result=copy.deepcopy(state);result['random_seed']=seed
     kinds=struct.unpack('<11b',read(0x800d2c88,11));amounts=struct.unpack('<11I',read(0x800d2c54,44))
     result['battle']['damage']={str(i):dict(type=kinds[i],amount=amounts[i]) for i in range(11)}
     for slot in range(11):
-        for offset,key in ((0x4e,'max_hp'),(0x80,'status80'),(0x7c,'status7c'),(0x7a,'commands_enabled'),(0x3a,'kill_tracker'),(0x84,'status84')):
+        for offset,key in ((0x4e,'max_hp'),(0x80,'status80'),(0x7c,'status7c'),(0x7a,'commands_enabled'),(0x3a,'kill_tracker'),(0x84,'status84'),(0x88,'status88'),(0x8c,'status8c')):
             result['battle_slots'][str(slot)][key]=struct.unpack('<H',read(0x800ccce8+slot*0x170+offset,2))[0]
         result['battle_slots'][str(slot)]['gear_status7c']=struct.unpack('<H',read(0x800ccce8+slot*0x170+0xa4+0x7c,2))[0]
         result['battle_slots'][str(slot)]['gear_status80']=struct.unpack('<H',read(0x800ccce8+slot*0x170+0xa4+0x80,2))[0]
@@ -198,6 +206,11 @@ def main():
                     record=bytes.fromhex('00000000000000000000001000000000001400000000000000000000000000000200000000000000')
                     state=battle_world();state['random_seed']=seed;state['battle_slots']['0'].update(mounted=mounted,status7c=status)
                     add(f'cave_forced_miss_{mounted}_{seed}_{status}',record,state,retail_physical(overlay,record,state,3,0,post=True),post=True)
+                # Flags a800h (Id, Gebler guards): the physical handler ignores 2000h.
+                record=bytes.fromhex('0000000000000000000000a800000000001400000000000000000000000000000200000000000000')
+                for status in (0,0x2000):
+                    state=battle_world();state['random_seed']=seed;state['battle_slots']['0'].update(mounted=False,status7c=status)
+                    add(f'uncounterable_physical_{mounted}_{seed}_{status}',record,state,retail_physical(overlay,record,state,3,0,post=True),post=True)
                 for divisor in (1,2,3,255):
                     record=bytearray(40);record[0x16]=4;record[0x11]=divisor;record=bytes(record)
                     decoded=BattleRulesCompiler.attack_record(record);state=battle_world();state['random_seed']=seed
@@ -207,6 +220,34 @@ def main():
                     native_application=retail_apply(overlay,expected);reference_application=apply_reference(expected)
                     assert native_application['battle_slots']['0']['gear_hp']==reference_application['battle_slots']['0']['gear_hp']
                     add(f'cave_resource_damage_{mounted}_{seed}_{divisor}',record,state,expected,catalog=catalog)
+        # Result kind 4 (80096018), every selector of its jump table 800703a0, both accuracy sources,
+        # mounted attacker and target, and the boundary values each selector reads. The 131:1 Big Joe
+        # record (selector 4, accuracy 100 from the record) is the first one.
+        big_joe=bytes.fromhex('00000000000000000000000000000000000000000000040001000400640000001200000000000000')
+        resource_cases=0
+        for selector in range(8):
+            for mode,chance in ((1,100),(1,0),(1,50),(0,None)):
+                for mounted_a,mounted_t in ((False,False),(False,True),(True,False),(True,True)):
+                    for seed in (0,1,7):
+                        for hp,max_hp,gear_hp,gear_max,ep in ((399,400,75001,99999,20),(0,9999,0,10000,0),(500,300,90000,80000,65535),(65535,65535,99999,99999,6554)):
+                            record=bytearray(big_joe);record[0x1a]=selector;record[0x18]=mode;record[0x1c]=chance or 0;record[0x11]=3
+                            record=bytes(record);decoded=BattleRulesCompiler.attack_record(record)
+                            assert decoded['operation']=='resource_damage' and decoded['stat_selector']==selector
+                            state=battle_world();state['random_seed']=seed;state['battle_slots']['3']['special_accuracy']=60
+                            for slot,mounted in (('3',mounted_a),('0',mounted_t)):
+                                state['battle_slots'][slot].update(mounted=mounted,hp=hp,max_hp=max_hp,gear_hp=gear_hp,gear_max_hp=gear_max,ep=ep,status7c=0x40,status80=0x1000)
+                            catalog=[dict(id='battle.rules.physical.3.0.1',parameters=dict(decoded,operation='ResourceDamage',party=False,hit_modifier=0))]
+                            expected=retail_physical(overlay,record,state,3,0,handler=0x80096018)
+                            add(f'resource_{selector}_{mode}_{chance}_{int(mounted_a)}{int(mounted_t)}_{seed}_{hp}_{gear_hp}',record,state,expected,catalog=catalog)
+                            resource_cases+=1
+        record=big_joe;decoded=BattleRulesCompiler.attack_record(record);assert decoded==dict(operation='resource_damage',power=0,stat_selector=4,accuracy=100,accuracy_mode=1)
+        for seed in (0,1,7,31):
+            state=battle_world();state['random_seed']=seed
+            catalog=[dict(id='battle.rules.physical.3.0.1',parameters=dict(decoded,operation='ResourceDamage',party=False,hit_modifier=0))]
+            expected=retail_physical(overlay,record,state,3,0,handler=0x80096018)
+            assert expected['battle']['damage']['0']==dict(type=0,amount=1)
+            add(f'big_joe_131_1_{seed}',record,state,expected,catalog=catalog);resource_cases+=1
+        print(f'XENO_RESOURCE_DAMAGE_ORACLE handler=80096018 table=800703a0 selectors=8 cases={resource_cases}')
         for mounted in (False,True):
             for power in (0,1,4,255):
                 for maximum in (1800,99999,0xffffffff):
@@ -395,6 +436,25 @@ def main():
                 if seed==0:
                     state.update(copy.deepcopy(paired['initial_world']))
                     add(f'installed_citan_{index}',record,state,retail_physical(overlay,record,state,1,3,post=True),actor=1,target=3,index=index,catalog=paired['catalog'])
+        # Billy's gun records (character 4): flags 8820h / 8c20h. 20h leaves the gun power alone (800972f4), 800h
+        # rolls the gun's status selector after the post step (80095b44), 8000h is a sure hit.
+        billy_records=unpack(banks[8])
+        for index in (0,1,2,3,6,7,10,13):
+            record=billy_records[index*40:(index+1)*40]
+            for seed in (0,7,31):
+                for label,(accuracy,group,mask) in (('plain',(0,0,0)),('sure_status',(100,5,0x8000)),('half_status',(50,5,0x8000)),('other_group',(100,7,0x4000)),('barrier',(100,5,0x100))):
+                    state=battle_world();state['random_seed']=seed
+                    state['battle_slots']['0'].update(power_trait0=40,weapon_trait2=accuracy,weapon_trait3=group,weapon_trait0=mask)
+                    expected=retail_physical(overlay,record,state,0,3,post=True)
+                    add(f'billy_{index}_{seed}_{label}',record,state,expected,actor=0,target=3,index=index,post=True)
+                    cases[-1]['expected'] += [dict(path=['battle_slots','3',field],value=expected['battle_slots']['3'][field]) for field in ('status84','status88','status8c')]
+                    cases[-1]['expected'] += [dict(path=['battle_slots','3','status_timers',str(timer)],value=expected['battle_slots']['3']['status_timers'][str(timer)]) for timer in range(13)]
+            # A guarding target (entity +15a bit 1, the graze roll at 80094ee4) against the sure-hit flag 8000h.
+            for seed in (0,7):
+                state=battle_world();state['random_seed']=seed;state['battle_slots']['3']['entity_flags']=1
+                expected=retail_physical(overlay,record,state,0,3)
+                assert expected['battle']['damage']['3']['type']==0,(index,seed,expected['battle']['damage']['3'])
+                add(f'billy_{index}_{seed}_guard',record,state,expected,actor=0,target=3,index=index)
         record=records[3*40:4*40]
         for label,changes in (('minimum',{'t.defence':255,'t.armour':255}),('low_damage',{'a.attack':12,'t.defence':14,'t.armour':0}),('cap',{'a.attack':255,'a.hp':1,'a.status84':0x400,'a.status88':10,'a.status8c':0x1000,'a.status32':16,'t.defence':0,'t.armour':0,'t.status38':0x41})):
             state=battle_world()

@@ -50,7 +50,14 @@ internal static class TurnSourceContracts
                     var actual=owner.GetType().GetField(member);
                     if(actual==null && owner==actor) {actual=typeof(BattleParticipant).GetField(member);if(actual!=null)owner=state[slot];}
                     if(actual!=null)actual.SetValue(owner,actual.FieldType==typeof(bool)?(object)field.Value.GetBoolean():actual.FieldType==typeof(long)?(object)field.Value.GetInt64():actual.FieldType==typeof(uint)?(object)field.Value.GetUInt32():field.Value.GetInt32());
-                    else if(typeof(CharacterState).GetProperty(member) is {CanWrite:true} property)property.SetValue(actor,field.Value.GetInt32());
+                    else
+                    {
+                        // Writable properties on the field's own owner first (Gear statuses belong to the Gear),
+                        // then the participant's placement properties (Hidden is the placement byte's view).
+                        var property=owner.GetType().GetProperty(member);
+                        if(property is not {CanWrite:true} && owner==actor) {property=typeof(BattleParticipant).GetProperty(member);if(property is {CanWrite:true})owner=state[slot];}
+                        if(property is {CanWrite:true})property.SetValue(owner,property.PropertyType==typeof(bool)?(object)field.Value.GetBoolean():property.PropertyType==typeof(long)?(object)field.Value.GetInt64():field.Value.GetInt32());
+                    }
                 }
             }
             foreach(var row in input.GetProperty("battle_formations").EnumerateObject())state.Formations[int.Parse(row.Name)]=new() {Count=row.Value.GetProperty("count").GetInt32(),MemberMask=row.Value.GetProperty("member_mask").GetInt32()};

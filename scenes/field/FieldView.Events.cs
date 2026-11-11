@@ -28,7 +28,8 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
         _sceneManager=GetNode<Wol.Engine.SceneManager>("/root/SceneManager"); _interactionPrograms.Clear();
         PrepareRigAssets(program);
-        var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign,GearSlotActors) { PaletteFades=PaletteFades, ScreenPicture=ScreenPicture, TextureRegions=TextureRegions };
+        var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign,GearSlotActors) { PaletteFades=PaletteFades, ScreenPicture=ScreenPicture, TextureRegions=TextureRegions, Vram=Vram };
+        if(Vram!=null){Vram.Complete=receipt=>ScriptEvents?.Complete(receipt)==true;Vram.Display=()=>XenoVramPictures.CaptureDisplay(Field);}
         if(Encounter==null)bindings.Field.GearGraphics=_loop.FieldGearGraphics;
         if(program.TryGetProperty("worldmap_encounters",out var mapEncounters))
         {
@@ -42,6 +43,8 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
             if(package.Configuration!=program.GetProperty("source").GetProperty("worldmap").GetInt32())throw new InvalidOperationException("The installed world-map package belongs to another map.");
             bindings.BindWorldMap(new WorldMapEncounters(package,mapEncounters.GetProperty("armed").GetBoolean()));
         }
+        // The map party leader walks at the retail speed (8 map units per frame at 30 Hz, 0x8008a384).
+        if(program.TryGetProperty("worldmap_travel",out var mapTravel))Field.MovementSpeed=mapTravel.GetProperty("foot_speed").GetSingle();
         var catalog = program.GetProperty("catalog"); var programs = new FlowProgram<XenoWorld, XenoPresentation>[programSlots.IsEmpty?catalog.GetArrayLength():programSlots.Length]; int slot = 0;
         _scriptProgramNames=new string[programs.Length];
         while(slot<programs.Length)
@@ -128,10 +131,12 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         _advanceClock!(events.World);
         // 800a2070: the script runner clears the player's frame mark before the frame's scripts.
         ScriptState!.PlayerControlTick=false;
-        events.AdvanceTick(); _screenSprites?.EndTick(); ScreenPicture?.EndTick(); Field.AdvancePresentation();
+        events.AdvanceTick(); _screenSprites?.EndTick(); ScreenPicture?.EndTick(); if (Vram?.EndTick() is { } served && served!=Error.Ok) throw new InvalidOperationException("The live-composed VRAM pictures failed: "+served); Field.AdvancePresentation();
         if (Encounter!=null) PresentBattleHits();
         // 80078a40: the menu button is read after the frame's scripts, before its press edge is dropped.
-        if (Encounter==null && ScriptState is { } state && MainMenuState.Requested(state)) state.MainMenuRequested=true;
+        // 8007186c: the map loop flips the minimap word on select every frame it runs.
+        if (Encounter==null && ScriptState?.WorldMap!=null) events.World.WorldMap.ToggleMinimap(ScriptState.Input.Pressed);
+        if (Encounter==null && ScriptState is { } state && (state.WorldMap is { } map?map.MenuRequested(state.Input.Pressed,state.MainMenuRequested || state.MenuOpen):MainMenuState.Requested(state))) state.MainMenuRequested=true;
         _clearInputEdges!(events.World);
     }
     public System.Collections.Generic.IReadOnlyList<string> ScriptProgramNames => _scriptProgramNames;
@@ -144,7 +149,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
     }
     public virtual void Cancel(in PresentationReceipt receipt)
     {
-        _loop.Audio.Cancel(receipt); Field.CancelDialogueWait(receipt); Field.CancelActorTravel(receipt); Field.CancelActorAnimationWait(receipt); Field.CancelActorRotation(receipt); Field.CancelCameraTrack(receipt); Field.CancelCameraWait(receipt); Field.CancelActorCondition(receipt); Field.CancelRigWait(receipt); Field.CancelScreenDistortionWait(receipt); ScriptState?.Transition.Cancel(receipt); ScriptState?.Battling.Cancel(receipt); if (ScriptState?.Movie.Cancel(receipt)==true) _loop.CancelFieldMovie(this,receipt); if (ScriptState?.Menu.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.CancelFieldMenu(this,receipt); } if (ScriptState?.Shop?.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.Shop.Cancel(this,receipt); } if(ScriptState?.GearShop?.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.GearShop.Cancel(this,receipt); } if(ScriptState?.PartyOrganization.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.PartyOrganization.Cancel(this,receipt); } if(ScriptState?.NameEntry?.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.NameEntry.Cancel(this,receipt); } ScriptState?.BattleHandoff.Cancel(receipt); ScriptState?.Cinematic?.CancelReturn(receipt);
+        _loop.Audio.Cancel(receipt); Field.CancelDialogueWait(receipt); Field.CancelActorTravel(receipt); Field.CancelActorAnimationWait(receipt); Field.CancelActorRotation(receipt); Field.CancelCameraTrack(receipt); Field.CancelCameraWait(receipt); Field.CancelActorCondition(receipt); Field.CancelRigWait(receipt); Field.CancelScreenDistortionWait(receipt); Vram?.Cancel(receipt); ScriptState?.Transition.Cancel(receipt); ScriptState?.Battling.Cancel(receipt); if (ScriptState?.Movie.Cancel(receipt)==true) _loop.CancelFieldMovie(this,receipt); if (ScriptState?.Menu.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.CancelFieldMenu(this,receipt); } if (ScriptState?.Shop?.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.Shop.Cancel(this,receipt); } if(ScriptState?.GearShop?.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.GearShop.Cancel(this,receipt); } if(ScriptState?.PartyOrganization.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.PartyOrganization.Cancel(this,receipt); } if(ScriptState?.NameEntry?.Cancel(receipt)==true) { _writeMenuOpen!(ScriptEvents!.World,false); _loop.NameEntry.Cancel(this,receipt); } ScriptState?.BattleHandoff.Cancel(receipt); ScriptState?.Cinematic?.CancelReturn(receipt);
     }
     private void TypedAudioCompleted(PresentationReceipt receipt, bool interrupted) => ScriptEvents?.Complete(receipt);
     public void RequestScriptInteraction(string actor,bool contact=false)

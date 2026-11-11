@@ -75,9 +75,10 @@ public sealed partial class XenoSceneBindings
         }
         else
         {
-            bool fadeIn = args.GetProperty("mode").GetString() switch { "in" => true, "out" => false, _ => throw new ArgumentException("Invalid screen picture mode.") };
+            int mode = args.GetProperty("mode").GetString() switch { "in" => 3, "out" => 2, "dissolve" => 1, _ => throw new ArgumentException("Invalid screen picture mode.") };
+            if (mode == 1 && !picture.Captures) throw new ArgumentException("The field does not install the displayed-frame picture.");
             int ticks = args.GetProperty("ticks").GetInt32(); if (ticks <= 0) throw new ArgumentException("A screen picture fade needs a duration.");
-            apply = (XenoWorld _, in PresentationReceipt _) => picture.Request(fadeIn, ticks);
+            apply = (XenoWorld _, in PresentationReceipt _) => picture.Request(mode, ticks);
         }
         var prepared = new XenoPresentation(apply); return _ => prepared;
     }

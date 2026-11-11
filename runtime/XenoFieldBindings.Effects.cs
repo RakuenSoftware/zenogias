@@ -89,7 +89,18 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                     case "pitch":registers.Pitch=field.Value.GetDouble();Number(prefix+"pitch",_=>registers.Pitch,(_,value)=>registers.Pitch=value);break;
                     case "camera_ratio":registers.CameraRatio=field.Value.GetInt64();Integer(prefix+"camera_ratio",_=>registers.CameraRatio,(_,value)=>registers.CameraRatio=value);break;
                     case "radius":registers.Radius=field.Value.GetDouble();Number(prefix+"radius",_=>registers.Radius,(_,value)=>registers.Radius=value);break;
+                    case "scale_word":registers.ScaleWord=field.Value.GetInt64();Integer(prefix+"scale_word",_=>registers.ScaleWord,(_,value)=>registers.ScaleWord=value);break;
+                    case "display_scale":registers.DisplayScale=field.Value.GetDouble();Number(prefix+"display_scale",_=>registers.DisplayScale,(_,value)=>registers.DisplayScale=value);break;
+                    case "offset_vector":
+                        registers.OffsetVector=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
+                        for (int index=0;index<3;index++)
+                        {
+                            int axis=index;Number(prefix+"offset_vector/"+"xyz"[axis],_=>registers.OffsetVector[axis],(_,value)=>{ var point=registers.OffsetVector;point[axis]=(float)value;registers.OffsetVector=point; });
+                        }
+                        Record(prefix+"offset_vector",_=>registers.OffsetVector,(_,value)=>registers.OffsetVector=value,static value=>new Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),prefix+"offset_vector/x",prefix+"offset_vector/y",prefix+"offset_vector/z");break;
                     case "motion_speed":registers.MotionSpeed=field.Value.GetDouble();Number(prefix+"motion_speed",_=>registers.MotionSpeed,(_,value)=>registers.MotionSpeed=value);break;
+                    case "velocity_scale":registers.VelocityScale=field.Value.GetDouble();Number(prefix+"velocity_scale",_=>registers.VelocityScale,(_,value)=>registers.VelocityScale=value);break;
+                    case "vertical_speed":registers.VerticalSpeed=field.Value.GetDouble();Number(prefix+"vertical_speed",_=>registers.VerticalSpeed,(_,value)=>registers.VerticalSpeed=value);break;
                     case "position":
                         registers.Position=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
                         for (int index=0;index<3;index++)
@@ -105,6 +116,13 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                             locals[index]=entry.Value.GetInt64();Integer(prefix+"locals/"+entry.Name,_=>locals[index],(_,value)=>locals[index]=value);
                         }
                         break;
+                    case "camera_climb":
+                        registers.CameraClimb=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
+                        for (int index=0;index<3;index++)
+                        {
+                            int axis=index;Number(prefix+"camera_climb/"+"xyz"[axis],_=>registers.CameraClimb[axis],(_,value)=>{ var point=registers.CameraClimb;point[axis]=(float)value;registers.CameraClimb=point; });
+                        }
+                        Record(prefix+"camera_climb",_=>registers.CameraClimb,(_,value)=>registers.CameraClimb=value,static value=>new Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),prefix+"camera_climb/x",prefix+"camera_climb/y",prefix+"camera_climb/z");break;
                     case "rotation":
                         registers.Rotation=new(field.Value.GetProperty("x").GetSingle(),field.Value.GetProperty("y").GetSingle(),field.Value.GetProperty("z").GetSingle());
                         for (int index=0;index<3;index++)
@@ -118,6 +136,23 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                         {
                             int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if ((uint)index>=integers.Length) throw new ArgumentException("Invalid effect local register.");
                             integers[index]=entry.Value.GetInt64();Integer(prefix+field.Name+"/"+entry.Name,_=>integers[index],(_,value)=>integers[index]=value);
+                        }
+                        break;
+                    case "polar":
+                        var polar=registers.Polar=new();
+                        foreach (var entry in field.Value.EnumerateObject())
+                        {
+                            long value=entry.Value.GetInt64();string address=prefix+"polar/"+entry.Name;
+                            switch (entry.Name)
+                            {
+                                case "x":polar.X=value;Integer(address,_=>polar.X,(_,next)=>polar.X=next);break;
+                                case "y":polar.Y=value;Integer(address,_=>polar.Y,(_,next)=>polar.Y=next);break;
+                                case "z":polar.Z=value;Integer(address,_=>polar.Z,(_,next)=>polar.Z=next);break;
+                                case "radius":polar.Radius=value;Integer(address,_=>polar.Radius,(_,next)=>polar.Radius=next);break;
+                                case "yaw":polar.Yaw=value;Integer(address,_=>polar.Yaw,(_,next)=>polar.Yaw=next);break;
+                                case "roll":polar.Roll=value;Integer(address,_=>polar.Roll,(_,next)=>polar.Roll=next);break;
+                                default:throw new ArgumentException("Unknown polar register: "+entry.Name);
+                            }
                         }
                         break;
                     case "display_color":
@@ -143,6 +178,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                             case "wait_duration":effect.WaitDuration=field.Value.GetInt64();Integer(prefix+"wait_duration",_=>effect.WaitDuration,(_,value)=>effect.WaitDuration=value);break;
                             case "approach_watch":effect.ApproachWatch=field.Value.GetInt64();Integer(prefix+"approach_watch",_=>effect.ApproachWatch,(_,value)=>effect.ApproachWatch=value);break;
                             case "approach_interrupt":effect.ApproachInterrupt=field.Value.GetInt64();Integer(prefix+"approach_interrupt",_=>effect.ApproachInterrupt,(_,value)=>effect.ApproachInterrupt=value);break;
+                            case "cycles":effect.Cycles=field.Value.GetInt64();Integer(prefix+"cycles",_=>effect.Cycles,(_,value)=>effect.Cycles=value);break;
                             case "approach_tick":effect.ApproachTick=field.Value.GetInt64();Integer(prefix+"approach_tick",_=>effect.ApproachTick,(_,value)=>effect.ApproachTick=value);break;
                             case "protected":effect.Protected=field.Value.GetBoolean();Boolean(prefix+"protected",_=>effect.Protected,(_,value)=>effect.Protected=value);break;
                             case "bound":

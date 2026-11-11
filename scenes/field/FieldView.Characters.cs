@@ -135,6 +135,7 @@ public partial class FieldView
             using var images = content["images"].AsGodotDictionary();
             var imported = CharacterAsset.Load(definition, images, Field.PresentationHz, out compiled, prefix);
             if (imported != Error.Ok) { compiled.Dispose(); throw new ArgumentException("Cannot compile installed character bank: " + imported); }
+            CharacterLaunches.Import(compiled, definition);
             Field.CharacterAssets.Add(compiled); _characterAssets.Add(bankKey, compiled);
         }
         return compiled;

@@ -116,14 +116,14 @@ public partial class MainMenu
             var shown=screen.Row(row);
             _skillRows[row].Text=shown.State switch
             {
-                DeathblowRowState.Learned=>shown.Ap>=0?$"{shown.Name}   AP {shown.Ap}":shown.Name,
+                DeathblowRowState.Learned=>(shown.Ap>=0?$"{shown.Name}   AP {shown.Ap}":shown.Name)+$"   {AbilityRules.Buttons(Catalog!.Abilities!,row)}",
                 DeathblowRowState.Learning=>$"{shown.Name}   {shown.Percent}%",
                 _=>""
             };
             _skillRows[row].Modulate=shown.State==DeathblowRowState.Learning?new Color(1,1,1,.6f):Colors.White;
         }
-        // The original also draws each learned row's button sequence (table 801e97ac); its glyphs are not converted.
-        _status.Text="The button sequences of the original list are not shown.";
+        // 801e1544 draws each learned row's buttons (table 801e97ac).
+        _status.Text=Catalog!.Abilities!.Buttons==null?"This installation predates the deathblow buttons; install the disc again.":"";
     }
     private MainMenuResult PressSkills(string input)
     {

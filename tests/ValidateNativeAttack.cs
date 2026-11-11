@@ -15,6 +15,10 @@ public partial class ValidateNativeAttack:FieldView
     private int _voiceSoundTick,_voiceSounds;
     private long _voiceStart;
     private bool _voicePlaying;
+    // --capture-actor=N captures the first case drawn by (or, for a party death, killing) slot N, at --capture-tick (12).
+    private static int CaptureActor=>Argument("--capture-actor=",-1);
+    private static int CaptureTick=>Argument("--capture-tick=",12);
+    private static int Argument(string prefix,int fallback){ foreach (string argument in OS.GetCmdlineUserArgs()) if (argument.StartsWith(prefix,StringComparison.Ordinal)) return int.Parse(argument[prefix.Length..],System.Globalization.CultureInfo.InvariantCulture); return fallback; }
     public override void Present(in Wol.Engine.Flow.PresentationReceipt receipt,in XenoPresentation command)
     {
         try
@@ -79,7 +83,7 @@ public partial class ValidateNativeAttack:FieldView
                 int actor=test.Actor,animation=test.Animation,kind=test.Damage,starter=test.Starter;bool movement=test.Movement,death=test.Death,partyDeath=test.PartyDeath;
                 var owner=state[actor];var recipient=state[test.Target];
                 int voiceMarkerTick=-1,voiceMarkers=0;long voiceStarted=0;
-                FieldScene.AnimationMarkerEventHandler voiceMarker=(body,marker)=>{ if (partyDeath && body==recipient.ActorId && marker==test.VoiceMarker) { voiceMarkerTick=(int)(Field.ActorPresentationTick-voiceStarted);voiceMarkers++; } };
+                FieldScene.AnimationMarkerEventHandler voiceMarker=(body,marker)=>{ if (partyDeath && body==recipient.ActorId && (marker==test.VoiceMarker || test.VoiceMarker.Length==0 && marker.StartsWith("battle.voice.",StringComparison.Ordinal))) { voiceMarkerTick=(int)(Field.ActorPresentationTick-voiceStarted);voiceMarkers++; } };
                 Field.AnimationMarker+=voiceMarker;
                 for (int repeat=0;repeat<6;repeat++)
                 {
@@ -110,11 +114,11 @@ public partial class ValidateNativeAttack:FieldView
                         AdvanceSourceTick();
                         long duration=System.Diagnostics.Stopwatch.GetTimestamp()-started,allocated=GC.GetAllocatedBytesForCurrentThread()-before;
                         if (repeat>=2) { measuredBytes+=allocated;measuredTicks++;maxTick=Math.Max(maxTick,duration);if (state.Displays.Requested!=previousHit) maxHitTick=Math.Max(maxHitTick,duration); }
-                        if (!captured && elapsed==12 && capture!="") { for (int frame=0;frame<3;frame++) await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);using var image=GetViewport().GetTexture().GetImage();image.SavePng(capture);captured=true; }
+                        if (!captured && elapsed==CaptureTick && capture!="" && (CaptureActor<0 || actor==CaptureActor || partyDeath && recipient.Slot==CaptureActor)) { for (int frame=0;frame<3;frame++) await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);using var image=GetViewport().GetTexture().GetImage();image.SavePng(capture);captured=true;GD.Print($"XENO_NATIVE_ATTACK_CAPTURE eye={Field.CameraEye} target={Field.CameraTarget} actor={Field.Actors[owner.ActorId].Position} visible={Field.Actors[owner.ActorId].Visible} recipient={Field.Actors[recipient.ActorId].Position}"); }
                     }
                     if (elapsed>=2400 || ScriptState.Effects.Active!=0 || !movement && !death && !partyDeath && state.Displays.Requested<=initialHit || !encounter.CompletePlayback(state.Queue.Playback.Requested)) throw new Exception($"Original playback did not retire: actor={actor} animation={animation} kind={kind} ticks={elapsed} active={ScriptState.Effects.Active}.");
                     if (death && (recipient.Character.Hp!=0 || Field.Actors[recipient.ActorId].Visible)) throw new Exception("The original enemy death did not follow its calculated lethal impact.");
-                    if (partyDeath && (recipient.Character.Hp!=0 || !Field.Actors[recipient.ActorId].Visible || !Field.AnimationStates[recipient.ActorId].Done || voiceMarkers!=1 || voiceMarkerTick!=test.VoiceTick || _voiceSounds!=1 || _voiceSoundTick!=voiceMarkerTick)) throw new Exception($"Party death pose/voice differs: actor={recipient.ActorId} markers={voiceMarkers} sounds={_voiceSounds} marker_tick={voiceMarkerTick} sound_tick={_voiceSoundTick} expected={test.VoiceTick}.");
+                    if (partyDeath && (recipient.Character.Hp!=0 || !Field.Actors[recipient.ActorId].Visible || !Field.AnimationStates[recipient.ActorId].Done || (test.VoiceTick<0 ? voiceMarkers!=0 || _voiceSounds!=0 : voiceMarkers!=1 || voiceMarkerTick!=test.VoiceTick || _voiceSounds!=1 || _voiceSoundTick!=voiceMarkerTick))) throw new Exception($"Party death pose/voice differs: actor={recipient.ActorId} markers={voiceMarkers} sounds={_voiceSounds} marker_tick={voiceMarkerTick} sound_tick={_voiceSoundTick} expected={test.VoiceTick}.");
                     if (movement)
                     {
                         var arrived=Field.Actors[owner.ActorId].Position;

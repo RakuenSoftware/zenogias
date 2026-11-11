@@ -14,6 +14,8 @@ public static class EnemyDecisionState
             // Retail 8007a628 rejects a candidate whose word +84 holds bit 20 when its filter operand is zero.
             // 8007a628 reads the entity's own word +7c also for a mounted enemy, where the slot's status7c is its Gear's.
             schema.ReadOnlyInteger("battle_slots/"+selected+"/entity_status7c",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Status7c:0);
+            // Row byte 800c3eb4 + slot*0x1c, which 8007c33c compares with the acting enemy's own.
+            schema.ReadOnlyInteger("battle_slots/"+selected+"/row",world=>world.Battle![selected].Row);
             schema.ReadOnlyBoolean("battle_slots/"+selected+"/protected",world=>world.Battle![selected].Filled && (world.Battle[selected].Character.Status84&0x20)!=0);
             // Retail 8007b6c0 reads the word at +104 of any combatant; the enemy slots already bind it for 8007b7b0.
             if (slot<3) schema.ReadOnlyInteger("battle_slots/"+selected+"/gear_hp",world=>world.Battle![selected].Filled?world.Battle[selected].Character.Gear.Hp:0);

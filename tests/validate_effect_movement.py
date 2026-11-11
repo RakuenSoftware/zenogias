@@ -157,15 +157,15 @@ def main():
                 identity=f'prewarm_{prewarm_cases}';catalogs[identity]=compiler.catalog
                 state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world))
                 cases.append(dict(name=identity,catalog_id=identity,world=state,ticks=0,expected=[],motion_step=dict(ticks=ticks,velocity=[velocity[0]*60/(65536*64),-velocity[1]*60/(65536*64),velocity[2]*60/(65536*64)],gravity=-gravity*3600/(65536*64)),expected_actor_position=[expected[0]/(65536*64),-expected[1]/(65536*64),expected[2]/(65536*64)]));prewarm_cases+=1
-    for ticks,weight in ((1,0),(1,18),(120,18),(255,32)):
-        code=bytes.fromhex('f93a03008e')+bytes((0,0,0,ticks,4,weight));observed=[]
+    for ticks,weight,mode in ((1,0,4),(1,18,4),(120,18,4),(255,32,4),(24,32,3),(1,0,3)):
+        code=bytes.fromhex('f93a03008e')+bytes((0,0,0,ticks,mode,weight));observed=[]
         if executable is not None:
             retail_movement(executable,overlay,0,0,False,code,geometry_result=observed)
-            assert observed==[(weight,ticks,4,0,0,0)],observed
+            assert observed==[(weight,ticks,mode,0,0,0)],observed
         compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+code;compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
         compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
         commands=[c for f in compiler.catalog for n in f['nodes'].values() for e in n['transitions'] for c in e.get('commands',[]) if c['type']=='environment.tint']
-        assert commands==[dict(type='environment.tint',args=dict(weight=weight,ticks=ticks*2))]
+        assert commands==[dict(type='environment.tint',args=dict(weight=weight,ticks=ticks*2,**(dict(target='grey',levels=32,packed_borrow=True) if mode==3 else {})))]
     steering_cases=0
     if executable is not None:
         for velocity,target in (((65536,0,0),(0,0,100)),((65536,-32768,0),(100,-50,0)),((-65536,0,65536),(100,100,-100)),((0,65536,65536),(-100,-100,0))):
@@ -210,13 +210,18 @@ def main():
             cases.append(dict(name=f'origin_{opcode}_{origin_positions}',catalog_id=identity,world=state,ticks=1,expected=[],actors=[dict(id=0,position=[source[0]/65536/64,-source[1]/65536/64,source[2]/65536/64],sprite=True),dict(id=3,position=[1,2,3],sprite=True),dict(id=1000,position=[0,0,0],sprite=True)],**{'expected_actor_position' if opcode==0x81 else 'expected_motion_destination':expected}));origin_positions+=1
     radial_cases=0
     if executable is not None:
-        for code in (bytes.fromhex('9be710009c408e'),bytes.fromhex('99cefe019a408e')):
-            actual=[];fields={0x20:struct.pack('<I',0x80120300),0x40:struct.pack('<I',10<<13),0x6f9ac-0x120000:bytes(12),0xd30b0-0x120000:bytes(6),0xd30b8-0x120000:struct.pack('<I',1024),0x59454-0x120000:struct.pack('<h',256)}
+        # Pitched retail camera angles (800d30b0, 4096 per turn): the native pose is the eye retail itself places for
+        # those angles (99 9a), so 99/9c must recover angles that rebuild it through 800c15a4's Rx*Ry product.
+        # Retail keeps the angles; the native camera keeps only the eye in 1/64 units, from which an angle is
+        # recovered to within one unit, so a pitched case may differ by one unit on two axes (2/64).
+        for code,rotation in [(code,rotation) for rotation in ((0,0),(200,300),(-150,1000),(300,-700),(-400,2500)) for code in (bytes.fromhex('9be710009c408e'),bytes.fromhex('99cefe019a408e'))]:
+            actual=[];fields={0x20:struct.pack('<I',0x80120300),0x40:struct.pack('<I',10<<13),0x6f9ac-0x120000:bytes(12),0xd30b0-0x120000:struct.pack('<3h',*rotation,0),0xd30b8-0x120000:struct.pack('<I',1024),0x59454-0x120000:struct.pack('<h',256)}
+            pose=[];retail_movement(executable,overlay,0,0,False,bytes.fromhex('999a408e'),parent_fields=dict(fields),attachment_result=pose,vector_math=True)
             retail_movement(executable,overlay,0,0,False,code,parent_fields=fields,attachment_result=actual,vector_math=True)
             compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick']);compiler.sources[None]=struct.pack('<2H',0x4200,2)+code;compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
             compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(origin='0',target='3')))
             identity=f'radial_camera_{radial_cases}';catalogs[identity]=compiler.catalog;state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world));state['battle_effects']['effect']['requested']=1
-            cases.append(dict(name=identity,catalog_id=identity,world=state,ticks=2,expected=[],camera_pose=dict(eye=[-16,0,0],target=[0,0,0],projection=256),expected_camera_eye=[actual[0]/65536/64,-actual[1]/65536/64,actual[2]/65536/64],configuration=dict(transition_budget=1024)));radial_cases+=1
+            cases.append(dict(name=identity,catalog_id=identity,world=state,ticks=2,expected=[],camera_pose=dict(eye=[pose[0]/65536/64,-pose[1]/65536/64,pose[2]/65536/64],target=[0,0,0],projection=256),expected_camera_eye=[actual[0]/65536/64,-actual[1]/65536/64,actual[2]/65536/64],**({} if rotation==(0,0) else dict(camera_tolerance=2/64)),configuration=dict(transition_budget=1024)));radial_cases+=1
         for test in list(cases[-radial_cases:]):
             shifted=copy.deepcopy(test);shifted['name']+='_frustum';shifted['camera_pose']['frustum']=True;cases.append(shifted)
         radial_cases*=2

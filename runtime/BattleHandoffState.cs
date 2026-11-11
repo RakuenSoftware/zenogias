@@ -33,6 +33,24 @@ public readonly record struct BattleHandoff(int Field, int Formation, bool Resum
     public bool KeepsFieldSounds=>Entry==BattleEntryMode.Fade;
     /// <summary>Only the random-encounter default starts party action 0x17 on entry (801e6be0).</summary>
     public bool RunsPartyEntry=>Entry==BattleEntryMode.Encounter;
+    /// <summary>
+    /// The installed key (document; ".combat" and ".cinematic" follow it) of the battle the live party fights. A formation
+    /// whose mounted party the player picks is linked once per slot order (battle.F.B.parties, battle.F.B.party.c0-c1-c2):
+    /// the loader seats the packed fighters (801e53dc..801e547c) and every converted Gear action is linked against the
+    /// bodies standing in the slots it names, so only the ordering the live packed party matches is valid; any other
+    /// order is refused.
+    /// </summary>
+    public string AssetKey(System.Collections.Generic.IReadOnlyDictionary<string,string> assets,XenoWorld? campaign)
+    {
+        string key=$"battle.{Field}.{Formation}";
+        if(!assets.ContainsKey(key+".parties"))return key;
+        if(campaign==null)throw new System.InvalidOperationException("A battle linked per party order needs the live campaign party.");
+        var order=new System.Collections.Generic.List<int>(3);
+        for(int slot=0;slot<3;slot++)if(campaign.BattlePartyMember(slot) is { } member)order.Add(member.Id);
+        string ordered=key+".party."+string.Join('-',order);
+        if(!assets.ContainsKey(ordered))throw new System.InvalidOperationException($"No battle is installed for this party order: field={Field}, formation={Formation}, party={string.Join(',',order)}.");
+        return ordered;
+    }
 }
 
 /// <summary>One source battle request. Party records remain on the campaign throughout the scene handoff.</summary>
@@ -56,5 +74,27 @@ public sealed class BattleHandoffState
     {
         if (!Active.HasValue || Receipt!=receipt) return false;
         Active=null; Receipt=default; return true;
+    }
+}
+
+/// <summary>A formation a battle event queued with OP24 (801e7700): the byte 8005947c holds the formation plus one and
+/// 8005954c the entry mode. When the battle ends with end byte 1, 0x21 or 0x40 (a victory, an event's end, an OP25
+/// defeat or an escape; only a plain defeat, 0x81, leaves for game over) the main loop selects the battle mode again
+/// (8001b75c..8001b7cc, mode 2) instead of the field, and leaves the battle-program music flag 800594f8 clear
+/// (8001b810..8001b828). The next battle start takes the formation into 80059508 and clears the queue
+/// (80070fd4..8007104c), so the formation runs once, entered with the queued mode (8007115c, 8007128c), and the field
+/// that launched the first battle receives the last battle's result.</summary>
+public readonly record struct ChainedBattle(int Formation, BattleEntryMode Entry)
+{
+    public static ChainedBattle Queue(long formation,long entry)
+    {
+        if (formation is <0 or >=16) throw new System.ArgumentOutOfRangeException(nameof(formation),"Invalid chained battle formation: "+formation);
+        return new((int)formation,BattleEntryRegisters.Mode(entry));
+    }
+    /// <summary>The battle the main loop starts in place of the field, or null when the field returns.</summary>
+    public static BattleHandoff? Next(in BattleHandoff finished, ChainedBattle? queued, Combat.BattleExit exit)
+    {
+        if (queued is not { } chain || exit==Combat.BattleExit.GameOver) return null;
+        return finished with { Formation=chain.Formation, Entry=chain.Entry };
     }
 }

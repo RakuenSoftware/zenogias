@@ -20,6 +20,7 @@ def main():
     parser.add_argument('--all-basic',action='store_true')
     parser.add_argument('--dynamic-reactions',action='store_true')
     parser.add_argument('--movement',action='store_true')
+    parser.add_argument('--deathblows',action='store_true',help='Every on-foot Deathblow row (records and actions 7..13) of Fei and --second whose drawing converts.')
     parser.add_argument('--death',action='store_true')
     parser.add_argument('--party-death',action='store_true')
     parser.add_argument('--enemy-kind',type=int,choices=(0,1))
@@ -33,11 +34,11 @@ def main():
         effects=BattleEffectCompiler(disc,{str(slot):dict(extent_path=['battle_frames',str(slot),'frame_extent'],source_scale_path=['battle_slots',str(slot),'source_scale']) for slot in (0,1,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
         assets=arena.install_party_sprites(folder,pair,(0,1,21) if args.party_death else (0,1),effects=effects,battle_attack_voice_enabled=args.party_death)
         assets.update(arena.install_enemy_sprites(folder,(0,1),effects=effects))
-        origins=(0,) if args.dynamic_reactions else (0,1) if args.all_basic else (0,)
+        origins=(0,) if args.dynamic_reactions else (0,1) if args.all_basic or args.deathblows else (0,)
         if args.movement or args.death or args.party_death:
             reactions=[]
         elif args.enemy_kind is None:
-            reactions=[dict(actor=3,origin=-1 if args.dynamic_reactions else origin,animation=animation,request=effects.on_foot_action(f"enemy.1.{enemy}",3,origin,animation,0,reaction=True,dynamic_target=args.dynamic_reactions)["request"]) for origin in origins for animation in (8,9,10,12)]
+            reactions=[dict(actor=3,origin=-1 if args.dynamic_reactions else origin,animation=animation,request=effects.on_foot_action(f"enemy.1.{enemy}",3,origin,animation,0,reaction=True,dynamic_target=args.dynamic_reactions)["request"]) for origin in origins for animation in ((8,9,10,12,14,15) if args.deathblows or args.all_basic else (8,9,10,12))]
         else:
             reactions=[dict(actor=actor,origin=-1 if args.dynamic_reactions else 3,animation=animation,request=effects.on_foot_action(f'party.base.{character}',actor,3,animation,0,reaction=True,profile=character,dynamic_target=args.dynamic_reactions)["request"]) for character,actor in ((0,0),(2,1)) for animation in (8,9,10,12,15)]
         cases=[]
@@ -45,7 +46,7 @@ def main():
             for character,actor in ((0,0),(args.second,1)):
                 descriptor=assets['character.'+BattleAssetImporter.party_sprite_identifier(character)]['source']['death']
                 clip=effects.party_death(character,actor,descriptor)
-                cases.append(dict(actor=3,target=actor,animation=21,record=next(index for index,record in enumerate(encounter['enemy_attacks']) if record is not None and record['operation']=='physical'),damage=0,party_death=True,voice_tick=descriptor['voice_tick'],voice_marker=f"battle.voice.{descriptor['voice_sample']}",request=clip['request']))
+                cases.append(dict(actor=3,target=actor,animation=21,record=next(index for index,record in enumerate(encounter['enemy_attacks']) if record is not None and record['operation']=='physical'),damage=0,party_death=True,voice_tick=-1 if descriptor['voice_tick'] is None else descriptor['voice_tick'],voice_marker='' if descriptor['voice_sample'] is None else f"battle.voice.{descriptor['voice_sample']}",request=clip['request']))
         elif args.death:
             clip=effects.on_foot_action(f'enemy.1.{enemy}',3,0,21,0,reaction=True)
             cases.append(dict(actor=0,target=3,animation=21,record=0,damage=0,death=True,request=clip['request']))
@@ -54,10 +55,27 @@ def main():
                 for animation in (2,3,4):
                     clip=effects.on_foot_action(bank,actor,target,animation,0,movement=True,destination_path=['battle','movement_goal'],profile=profile)
                     cases.append(dict(actor=actor,target=target,animation=animation,record=0,damage=0,movement=True,request=clip['request']))
+        elif args.deathblows:
+            rows=[]
+            for character,actor in ((0,0),(args.second,1)):
+                kit=next(kit for kit in encounter['party_attacks'] if kit['character']==character and kit['gear']<0)
+                for entry in kit['foot_deathblows']:
+                    if kit['records'][entry['record']] is None or not effects.foot_action_convertible(character,actor,3,entry['animation'],(0,4,5),profile=character):continue
+                    rows.append(f"{character}:{entry['row']}")
+                    # Sure-hit records (8000h) never graze a guarding target (80094ee4): no kind 5.
+                    for damage in (0,4) if kit['records'][entry['record']].get('attack_flags',0)&0x8000 else (0,4,5):
+                        clip=effects.on_foot_action(character,actor,3,entry['animation'],damage,profile=character)
+                        cases.append(dict(actor=actor,target=3,animation=entry['animation'],record=entry['record'],damage=damage,request=clip['request']))
+            if not cases:raise ValueError('No on-foot Deathblow drawing converts for these characters.')
+            print('XENO_NATIVE_DEATHBLOW_ROWS '+' '.join(rows))
         elif args.enemy_kind is None:
             for character,actor in ((0,0),(args.second,1)) if args.all_basic else ((0,0),):
+                kit=next(kit for kit in encounter['party_attacks'] if kit['character']==character and kit['gear']<0)
                 for animation in range(7) if args.all_basic else (0,):
-                    for damage in (0,4,5) if args.all_basic else (0,):
+                    # A record with the sure-hit flag 8000h never grazes a guarding target (80094ee4 tests it before
+                    # the entity +15a guard bit; tests/validate_physical_damage.py billy_*_guard), so kind 5 cannot occur.
+                    sure=(((kit['records'][animation] or {}).get('attack_flags',0))&0x8000)!=0
+                    for damage in ((0,4) if sure else (0,4,5)) if args.all_basic else (0,):
                         clip=effects.on_foot_action(character,actor,3,animation,damage,profile=character)
                         cases.append(dict(actor=actor,target=3,animation=animation,record=animation,damage=damage,request=clip['request']))
         else:
@@ -75,7 +93,14 @@ def main():
         effects.link_timelines();assets.update(effects.install(folder))
         assets.update(AudioAssetImporter.install(disc,folder,sorted(effects.audio_requests)))
         source_world=dict(vars={},entities={},requests={},battle_drawing=[0,1,3],battle_effects=effects.world,presentation=dict(effects_active=0))
-        starters=[dict(id=f'native.attack.request.{index}',repeatable=True,entry='start',nodes=dict(start=dict(transitions=[dict(automatic=True,effects=[dict(op='add',path=case['request'],value=1)],end='complete')])) ) for index,case in enumerate(cases)]
+        # A Deathblow's camera holds the target the encounter framed for the player's command (FieldView: the
+        # battle camera fit to the actor and its target, snapped); give each Deathblow case that same shot.
+        from asset_pipeline.battle_rules import BattleRulesCompiler
+        def framing(case):
+            if not args.deathblows:return []
+            fit=dict(type='camera.fit',args=dict(BattleRulesCompiler.CAMERA_FIT_COMMAND['args'],actors=[str(case['actor']),str(case['target'])],snap=True))
+            return [fit]
+        starters=[dict(id=f'native.attack.request.{index}',repeatable=True,entry='start',nodes=dict(start=dict(transitions=[dict(automatic=True,commands=framing(case),effects=[dict(op='add',path=case['request'],value=1)],end='complete')])) ) for index,case in enumerate(cases)]
         for index,case in enumerate(cases):case['starter']=starters[index]['id']
         for reaction in reactions:reaction['generation']=['battle_effects','_pool','reaction.'+str(reaction['actor']),'generation']
         program=dict(cases=cases,battle_reactions=reactions,world=source_world,catalog=effects.catalog+starters,source=dict(native_combat=True,battle=0,variable_signed={}),interactions={})

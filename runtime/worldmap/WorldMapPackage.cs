@@ -19,6 +19,7 @@ public sealed class WorldMapEncounterRegion
 public sealed class WorldMapPackage
 {
     public int Configuration { get; private set; }
+    public WorldMapYggdrasilRules? Yggdrasil { get; private set; }
     public int Width { get; private set; }
     public int Depth { get; private set; }
     private byte[] _cells = [];
@@ -100,6 +101,8 @@ public sealed class WorldMapPackage
                 for (int formation = 0; formation < 16; formation++) record.Weights[row * 16 + formation] = rows[row][formation].GetByte();
             }
         }
+        // The Yggdrasil task's rules; packages installed before they were converted have none.
+        if (document.TryGetProperty("yggdrasil", out var yggdrasil) && yggdrasil.ValueKind == JsonValueKind.Object) package.Yggdrasil = WorldMapYggdrasilRules.Load(yggdrasil);
         return package;
     }
 

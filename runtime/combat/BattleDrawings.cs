@@ -4,8 +4,11 @@ using System.Text.Json;
 
 namespace Xeno.Combat;
 
-public enum BattleDrawingKind : byte { Attack,Movement,Death,Approach,Return,ItemPrepare,ItemCast,Item,Pose }
+public enum BattleDrawingKind : byte { Attack,Movement,Death,Approach,Return,ItemPrepare,ItemCast,Item,Pose,Opening }
 public readonly record struct BattleDrawing(BattleDrawingKind Kind,int Actor,int Animation,int Damage,int Target,int Program,int Gear=-2);
+/// <summary>Party sprite animations the battle program sets outside an action (800b853c): on a victory and on an
+/// escape, with the frames an escape runs under its fader.</summary>
+public readonly record struct BattlePartyPoses(int Victory,int Escape,int EscapeFrames);
 
 /// <summary>Installed drawing definitions for the encounter's individual participants, independent of the turn executor.</summary>
 public sealed class BattleDrawings
@@ -15,6 +18,12 @@ public sealed class BattleDrawings
     public int[] Controllers { get; }
     public int[] Items { get; }
     public int[] Heights { get; }=new int[BattleState.SlotCount];
+    /// <summary>The installed party end poses; null for an installation that predates them.</summary>
+    public BattlePartyPoses? PartyPoses { get; }
+    /// <summary>The party sprite animation entry mode 0 starts when the battle loads (2615 801e6c28).</summary>
+    public const int OpeningAnimation=0x17;
+    /// <summary>The drawing program of each party slot's opening animation (2615 801e6bdc), or -1.</summary>
+    public int[] OpeningPrograms { get; }=[-1,-1,-1];
     private readonly bool[] _embeddedDeaths=new bool[BattleState.SlotCount];
     public BattleDrawings(JsonElement source,BattleState state)
     {
@@ -27,17 +36,34 @@ public sealed class BattleDrawings
             int actor=clip.GetProperty("actor").GetInt32();
             if((uint)actor>=BattleState.SlotCount)throw new ArgumentException("Invalid drawing owner.");
             if(!MatchesProfile(clip,state,includeMountForms:true))continue;
-            var kind=clip.GetProperty("kind").GetString() switch {"attack"=>BattleDrawingKind.Attack,"movement"=>BattleDrawingKind.Movement,"death"=>BattleDrawingKind.Death,"approach"=>BattleDrawingKind.Approach,"return"=>BattleDrawingKind.Return,"item_prepare"=>BattleDrawingKind.ItemPrepare,"item_cast"=>BattleDrawingKind.ItemCast,"item"=>BattleDrawingKind.Item,"pose"=>BattleDrawingKind.Pose,_=>throw new ArgumentException("Unknown drawing purpose.")};
+            var kind=clip.GetProperty("kind").GetString() switch {"attack"=>BattleDrawingKind.Attack,"movement"=>BattleDrawingKind.Movement,"death"=>BattleDrawingKind.Death,"approach"=>BattleDrawingKind.Approach,"return"=>BattleDrawingKind.Return,"item_prepare"=>BattleDrawingKind.ItemPrepare,"item_cast"=>BattleDrawingKind.ItemCast,"item"=>BattleDrawingKind.Item,"pose"=>BattleDrawingKind.Pose,"opening"=>BattleDrawingKind.Opening,_=>throw new ArgumentException("Unknown drawing purpose.")};
             int animation=clip.GetProperty("animation").GetInt32(),damage=clip.GetProperty("damage").GetInt32(),program=clip.GetProperty("starter").GetInt32(),target=clip.TryGetProperty("target",out var recipient)?recipient.GetInt32():-1;
             if(animation<0 || damage is <-1 or >7 || (uint)program>=count || target is <-1 or >10)throw new ArgumentException("Invalid drawing selector.");
             int gear=clip.TryGetProperty("character",out var character) && character.GetInt32()>=0?(clip.TryGetProperty("gear",out var form)?form.GetInt32():-1):-2;
             foreach(var existing in entries)if(existing.Kind==kind && existing.Actor==actor && existing.Animation==animation && existing.Damage==damage && existing.Target==target && existing.Gear==gear)throw new ArgumentException("Duplicate drawing selector.");
             entries.Add(new(kind,actor,animation,damage,target,program,gear));
+            if(kind==BattleDrawingKind.Opening)
+            {
+                int running=clip.GetProperty("program").GetInt32();
+                if((uint)actor>=3 || (uint)running>=count || OpeningPrograms[actor]>=0)throw new ArgumentException("Invalid party opening drawing.");
+                OpeningPrograms[actor]=running;
+            }
         }
         Entries=entries.ToArray();
         if(source.TryGetProperty("battle_heights",out var heights))foreach(var entry in heights.EnumerateArray())
-        {int actor=entry[0].GetInt32(),height=entry[1].GetInt32();if((uint)actor>=BattleState.SlotCount || (uint)height>65535)throw new ArgumentException("Invalid combatant drawing height.");Heights[actor]=height;}
+        {
+            int actor=entry[0].GetInt32(),height=entry[1].GetInt32();if((uint)actor>=BattleState.SlotCount || (uint)height>65535)throw new ArgumentException("Invalid combatant drawing height.");
+            // A slot with one body per Gear lists [slot, height, Gear, rig]: the live pilot's Gear applies.
+            if(entry.GetArrayLength()>2 && !(state[actor].Filled && state[actor].Mounted && state[actor].Character.Gear.Id==entry[2].GetInt32()))continue;
+            Heights[actor]=height;
+        }
 
+        if(source.TryGetProperty("party_poses",out var poses))
+        {
+            int victory=poses.GetProperty("victory").GetInt32(),escape=poses.GetProperty("escape").GetInt32(),frames=poses.GetProperty("escape_frames").GetInt32();
+            if(victory is <0 or >63 || escape is <0 or >63 || frames is <1 or >255)throw new ArgumentException("Invalid party end poses.");
+            PartyPoses=new(victory,escape,frames);
+        }
         if(source.TryGetProperty("embedded_deaths",out var embedded))foreach(var slot in embedded.EnumerateArray())
         {int actor=slot.GetInt32();if((uint)actor>=BattleState.SlotCount)throw new ArgumentException("Invalid embedded death owner.");_embeddedDeaths[actor]=true;}
         if(source.TryGetProperty("battle_controllers",out var controllers))
@@ -73,5 +99,6 @@ public sealed class BattleDrawings
     public void Remap(ReadOnlySpan<int> addresses)
     {
         for(int index=0;index<Entries.Length;index++)Entries[index]=Entries[index] with {Program=addresses[Entries[index].Program]};
+        for(int slot=0;slot<OpeningPrograms.Length;slot++)if(OpeningPrograms[slot]>=0)OpeningPrograms[slot]=addresses[OpeningPrograms[slot]];
     }
 }

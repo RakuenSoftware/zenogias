@@ -41,6 +41,9 @@ public sealed class BattlingInstallation
     public readonly BattlingArctangent Arctangent;
     public readonly string TerrainMesh, TerrainAtlas;
     readonly int _paletteRule, _paletteGear, _paletteIndex;
+    BattlingContent? _content;
+    /// <summary>The simulation's view of the catalogue (BattlingContent), loaded on first use.</summary>
+    public BattlingContent Content=>_content??=BattlingMode.Content(Directory);
 
     static JsonDocument Read(string path)
     {
@@ -147,7 +150,7 @@ public sealed class BattlingInstallation
     {
         if (!FileAccess.FileExists(path)) throw new ArgumentException("Missing installed Battling file: "+path);
         using var document=new GltfDocument(); using var state=new GltfState();
-        if (document.AppendFromBuffer(FileAccess.GetFileAsBytes(path),path.GetBaseDir(),state)!=Error.Ok) throw new ArgumentException("Invalid installed Battling model: "+path);
+        if (document.AppendFromBuffer(FileAccess.GetFileAsBytes(path),path.GetBaseDir()+"/",state)!=Error.Ok) throw new ArgumentException("Invalid installed Battling model: "+path);
         var generated=document.GenerateScene(state,30,false,false);
         if (generated is not Node3D scene) { generated?.Free(); throw new ArgumentException("Invalid installed Battling model: "+path); }
         return scene;

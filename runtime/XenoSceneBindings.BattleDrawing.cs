@@ -93,6 +93,9 @@ public sealed partial class XenoSceneBindings
         ReadOnlyInteger("battle/attack_origin_camera_actors",static world=>1<<world.Battle!.Queue.Actor!.Slot);
         ReadOnlyText("battle/attack_origin_actor",static world=>world.Battle!.Queue.Actor!.ActorId);
         ReadOnlyText("battle/attack_target_actor",static world=>world.Battle![world.Battle.CurrentDrawingRecipient].ActorId);
+        // The ability resource the last queued context 13 loaded (800d39e4); a Gear drawing whose OP73 plays it selects its variant by it.
+        ReadOnlyInteger("battle/prepared_ability",static world=>world.Battle!.PreparedAbility);
+        ReadDependency("battle/prepared_ability","_event_clock");
         foreach (var entry in program.GetProperty("world").GetProperty("battle_drawing").EnumerateArray())
         {
             int slot=entry.GetInt32();if ((uint)slot>=11) throw new ArgumentException("Invalid battle drawing slot.");
@@ -100,15 +103,22 @@ public sealed partial class XenoSceneBindings
             if (!scene.Actors.ContainsKey(actorId)) throw new ArgumentException("The battle drawing has no installed actor.");
             Integer(prefix+"source_scale",world=>world.Battle![slot].SourceScale,(world,value)=>world.Battle![slot].SourceScale=checked((int)value));
             ReadOnlyInteger(prefix+"character_id",world=>world.Battle![slot].Filled?world.Battle[slot].Character.Id:255);
+            // The Gear a mounted party slot holds: a slot the player fills links one variant per Gear and resolves it
+            // here when an action names the slot (retail 800aefd4 reads the live entity, 800d3368).
+            ReadOnlyInteger(prefix+"gear_id",world=>world.Battle![slot].Filled && world.Battle[slot].Mounted?world.Battle[slot].Character.Gear.Id:255);
             // Event OP4B (801e7684) sets bit 0 of the participant's combat record word +0x36.
             Integer(prefix+"status36",world=>world.Battle![slot].Character.Status36&0xffff,(world,value)=>world.Battle![slot].Character.Status36=unchecked((int)value)&0xffff);
             ReadOnlyBoolean(prefix+"mounted",world=>world.Battle![slot].Mounted);
+            // Effect ec 61 (800b4070) compares its target's X with the formation home (800c3eb0 +0e).
+            Number(prefix+"home/x",world=>world.Battle![slot].Home.X,static (_,_)=>throw new InvalidOperationException("A battle home is owned by the formation."));
             ReadDependency(prefix+"mounted","_event_clock");
-            int gearHeight=0;
-            if(program.TryGetProperty("battle_heights",out var heights))foreach(var height in heights.EnumerateArray())if(height[0].GetInt32()==slot)gearHeight=height[1].GetInt32();
+            int gearHeight=0;var bankHeights=new Dictionary<string,int>();
+            // [slot, height] or, for a slot with one body per Gear, [slot, height, Gear, rig bank].
+            if(program.TryGetProperty("battle_heights",out var heights))foreach(var height in heights.EnumerateArray())if(height[0].GetInt32()==slot)
+            {if(height.GetArrayLength()>3)bankHeights[height[3].GetString()!]=height[1].GetInt32();else gearHeight=height[1].GetInt32();}
             foreach(var installed in scene.RigBanks)if(installed.Key.Actor==actorId)
             {
-                installed.Value.DrawingHeight=gearHeight/64f;
+                installed.Value.DrawingHeight=bankHeights.GetValueOrDefault(installed.Key.Bank,gearHeight)/64f;
                 installed.Value.DrawingScale=installed.Value.FindChild("Bone0",true,false) as Node3D;
             }
             ReadOnlyInteger("battle_frames/"+actorId+"/camera_height",world=>world.Battle![slot].Mounted?(int)(scene.GetRigDrawingHeight(actorId)*64):64);

@@ -298,6 +298,13 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             var mode=args.GetProperty("mode").GetInt32() switch {0=>BattleReturnMode.Reveal,1=>BattleReturnMode.BrightnessRamp,_=>throw new ArgumentException("Unknown field return mode.")};
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{cinematic.FieldReturn=mode;return Error.Ok;});return _=>prepared;
         }
+        if(type=="battle.chain")
+        {
+            var cinematic=Field.Cinematic??throw new ArgumentException("A chained battle needs its battle event owner.");
+            foreach(var property in args.EnumerateObject())if(property.Name is not ("formation" or "entry"))throw new ArgumentException("Unbound chained battle argument: "+property.Name);
+            var chain=ChainedBattle.Queue(args.GetProperty("formation").GetInt64(),args.GetProperty("entry").GetInt64());
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{cinematic.Chain=chain;return Error.Ok;});return _=>prepared;
+        }
         if(type=="light.point")
         {
             foreach(var property in args.EnumerateObject())if(property.Name is not ("actor" or "enabled" or "color" or "radius"))throw new ArgumentException("Unbound point-light argument: "+property.Name);
@@ -385,7 +392,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         }
         if (type=="textures.patch")
         {
-            var scene=_scene; var palettes=PaletteFades; var regions=TextureRegions;
+            var scene=_scene; var palettes=PaletteFades; var regions=TextureRegions; var vram=Vram;
             if (args.TryGetProperty("patches",out var table))
             {
                 // e1 with variable operands: the installer proved the values each operand can hold and installed one
@@ -408,14 +415,15 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                 {
                     long key=0; foreach (var reader in readers) { long value=reader(world); if (value is <0 or >=1024) return Error.InvalidParameter; key=key*1024+value; }
                     if (!installed.TryGetValue(key,out var name)) return Error.InvalidParameter;
-                    var applied=scene.ApplyTexturePatch(name);if(applied!=Error.Ok)return applied;palettes?.Uploaded(name);return regions?.Apply(name)??Error.Ok;
+                    var applied=scene.ApplyTexturePatch(name);if(applied!=Error.Ok)return applied;palettes?.Uploaded(name);applied=regions?.Apply(name)??Error.Ok;return applied!=Error.Ok || vram==null || !vram.HasCopy(name)?applied:vram.Copy(name);
                 }); return _=>selected;
             }
             foreach (var property in args.EnumerateObject()) if (property.Name!="patch") throw new ArgumentException("Unbound texture patch argument: "+property.Name);
             if (command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("Texture resource patches must bind at import.");
             string patch=args.GetProperty("patch").GetString()!;
-            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{var applied=scene.ApplyTexturePatch(patch);if(applied!=Error.Ok)return applied;palettes?.Uploaded(patch);return regions?.Apply(patch)??Error.Ok;}); return _=>prepared;
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{var applied=scene.ApplyTexturePatch(patch);if(applied!=Error.Ok)return applied;palettes?.Uploaded(patch);applied=regions?.Apply(patch)??Error.Ok;return applied!=Error.Ok || vram==null || !vram.HasCopy(patch)?applied:vram.Copy(patch);}); return _=>prepared;
         }
+        if (type is "textures.movie" or "textures.movie_stop" or "textures.movie_wait") return BindTextureMovie(command);
         if(type is "textures.strips.start" or "textures.strips.velocity")
         {
             foreach(var property in args.EnumerateObject())if(property.Name!="animation" && (type!="textures.strips.velocity" || property.Name is not ("strip" or "velocity")))throw new ArgumentException("Unbound texture strip argument.");
@@ -454,15 +462,18 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         }
         if(type=="environment.tint")
         {
-            foreach(var property in args.EnumerateObject())if(property.Name is not ("weight" or "ticks"))throw new ArgumentException("Unbound geometry tint argument.");
-            int weight=args.GetProperty("weight").GetInt32(),ticks=args.GetProperty("ticks").GetInt32();
-            var tint=new XenoPresentation((XenoWorld _,in PresentationReceipt _)=>_scene.SetGeometryTint(weight,ticks));return _=>tint;
+            foreach(var property in args.EnumerateObject())if(property.Name is not ("weight" or "ticks" or "target" or "levels" or "packed_borrow"))throw new ArgumentException("Unbound geometry tint argument.");
+            int weight=args.GetProperty("weight").GetInt32(),ticks=args.GetProperty("ticks").GetInt32(),levels=args.TryGetProperty("levels",out var levelValue)?levelValue.GetInt32():256;bool packedBorrow=args.TryGetProperty("packed_borrow",out var borrowValue) && borrowValue.GetBoolean();
+            // One tint clock: every command names its target (absent: black), as retail's one task stores its mode.
+            var target=(args.TryGetProperty("target",out var targetValue)?targetValue.GetString():"black") switch { "black"=>GeometryTintTarget.Black, "grey"=>GeometryTintTarget.Grey, "own"=>GeometryTintTarget.Own, _=>throw new ArgumentException("Unbound geometry tint target.") };
+            var tint=new XenoPresentation((XenoWorld _,in PresentationReceipt _)=>_scene.SetGeometryTint(weight,ticks,target,levels,packedBorrow));return _=>tint;
         }
         if (type=="shop.open") return BindShop(command);
         if (type=="actor.update") return BindActorControl(command);
         if (type.StartsWith("particles.",StringComparison.Ordinal)) return BindParticles(command);
         if(type=="sprite.clip")return BindSpriteClip(command);
         if(type is "sprite.ribbon" or "sprite.ribbon.layer" or "sprite.ribbon.clear")return BindSpriteRibbon(command);
+        if(type=="actor.polar")return BindActorPolar(command);
         if(type=="model.uv_shift")return BindModelTextureShift(command);
         if (type is "sprite.style" or "model.style") return BindSpriteStyle(command);
         if (type is "screen.distortion" or "screen.distortion_stop" or "screen.distortion_wait") return BindScreenDistortion(command);
@@ -849,10 +860,10 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                 bool accepted = property.Name == "actor" || type switch
                 {
                     "control.enabled" => property.Name == "enabled", "actor.visible" => property.Name == "visible", "actor.turn" => property.Name == "radians",
-                    "actor.face" => property.Name is "angle" or "radians" or "relative_camera", "actor.position" => property.Name is "position" or "anchor" or "radius" or "epsilon" or "relative",
+                    "actor.face" => property.Name is "angle" or "radians" or "relative_camera", "actor.position" => property.Name is "position" or "anchor" or "radius" or "epsilon" or "relative" or "axes",
                     "actor.animation" => property.Name is "name" or "animation" or "special", "actor.animation_release" => property.Name == "animation",
                     "actor.scale" or "actor.sprite_scale" => property.Name == "value" || type == "actor.scale" && property.Name == "axes",
-                    "actor.time_scale" => property.Name is "value" or "source_ticks", _ => false
+                    "actor.time_scale" => property.Name is "value" or "source_ticks", "actor.ground" => property.Name == "source_search", _ => false
                 };
                 if (!accepted) throw new ArgumentException("Unbound " + type + " argument: " + property.Name);
             }
@@ -908,8 +919,24 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
                     if (positionBound == anchored || anchored && radius == null || positionBound && (radius != null || args.TryGetProperty("epsilon", out _))) throw new ArgumentException("An actor position requires either coordinates or an anchor and radius.");
                     apply = anchored
                         ? (XenoWorld world, in PresentationReceipt _) => scene.SetActorPosition(actorId, new((float)x(world), (float)y(world), (float)z(world)), (float)radius!(world), (float)epsilon(world))
-                        : (XenoWorld world, in PresentationReceipt _) => scene.SetActorPosition(actorId, new((float)x(world), (float)y(world), (float)z(world)),relative); break;
-                case "actor.ground": apply = (XenoWorld _, in PresentationReceipt _) => scene.GroundActor(actorId); break;
+                        : (XenoWorld world, in PresentationReceipt _) => scene.SetActorPosition(actorId, new((float)x(world), (float)y(world), (float)z(world)),relative);
+                    if (args.TryGetProperty("axes", out var placedAxes))
+                    {
+                        // Only the named axes are placed; the others keep the actor's current coordinates.
+                        if (anchored || relative) throw new ArgumentException("Axis placement requires a direct absolute position.");
+                        bool[] placed = new bool[3]; foreach (var axis in placedAxes.EnumerateArray()) placed[axis.GetString() switch { "x" => 0, "y" => 1, "z" => 2, _ => throw new ArgumentException("Invalid placement axis.") }] = true;
+                        apply = (XenoWorld world, in PresentationReceipt _) =>
+                        {
+                            if (!scene.Actors.TryGetValue(actorId, out var body)) return Error.DoesNotExist;
+                            var point = body.Position;
+                            if (placed[0]) point.X = (float)x(world); if (placed[1]) point.Y = (float)y(world); if (placed[2]) point.Z = (float)z(world);
+                            return scene.SetActorPosition(actorId, point, false);
+                        };
+                    }
+                    break;
+                case "actor.ground":
+                    bool sourceSearch = args.TryGetProperty("source_search", out var search) && search.GetBoolean();
+                    apply = sourceSearch ? (XenoWorld _, in PresentationReceipt _) => GroundActorOnSource(scene, actorId) : (XenoWorld _, in PresentationReceipt _) => scene.GroundActor(actorId); break;
                 case "actor.animation":
                     string animation = args.TryGetProperty("name", out var name) ? name.GetString()! : (args.TryGetProperty("special", out var special) && special.GetBoolean() ? "special." : "") + "animation." + args.GetProperty("animation").GetInt32().ToString(CultureInfo.InvariantCulture);
                     apply = (XenoWorld _, in PresentationReceipt _) => scene.SetActorAnimation(actorId, animation); break;

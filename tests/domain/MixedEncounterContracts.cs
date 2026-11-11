@@ -74,6 +74,12 @@ internal static class MixedEncounterContracts
         if(drawings.Find(BattleDrawingKind.Attack,0,32,0,3)>=0 || drawings.Find(BattleDrawingKind.Attack,0,2,0,3)!=2 || !ReferenceEquals(state[0].Character,fei))throw new Exception("A live form change did not select the same participant's on-foot drawings.");
         fei.Mounted=true;state[0].SetBody(true);
         if(drawings.Find(BattleDrawingKind.Attack,0,32,0,3)!=0)throw new Exception("A restored Gear form lost its retained native drawing.");
+        // A party slot the player fills carries one body per Gear: clips and drawing heights of the other pilots' Gears stay out.
+        using(var bodies=JsonDocument.Parse($$$"""{"catalog":[{},{}],"battle_clips":[{"actor":0,"character":0,"gear":{{{fei.Gear.Id}}},"kind":"attack","animation":32,"damage":0,"target":3,"starter":0},{"actor":0,"character":5,"gear":{{{fei.Gear.Id+6}}},"kind":"attack","animation":32,"damage":0,"target":3,"starter":1}],"battle_heights":[[0,100,{{{fei.Gear.Id}}},"a"],[0,200,{{{fei.Gear.Id+6}}},"b"]]}"""))
+        {
+            var perGear=new BattleDrawings(bodies.RootElement,state);
+            if(perGear.Entries.Length!=1 || perGear.Find(BattleDrawingKind.Attack,0,32,0,3)!=0 || perGear.Heights[0]!=100)throw new Exception("A per-Gear party body selected another pilot's drawing or height.");
+        }
         // Exercise admission after changing the canonical body's form inside
         // this same encounter. Source light inputs cost one AP on foot, the
         // whole turn plus ten fuel in Weltall, and choose different drawings.

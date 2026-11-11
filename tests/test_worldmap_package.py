@@ -18,10 +18,11 @@ def rules():
     value.passability=((0,)*8,(1,0,0,1,1,0,0,0),(1,0,0,1,0,0,0,0),(1,0,0,1,0,0,0,0),(0,0,0,1,0,0,0,0),(0,0,1,1,0,0,0,0),(1,1,1,1,1,0,0,0),(1,1,1,1,1,0,0,0))
     value.remapped_terrain=4;value.region_remap=(3,)*6+(10,)*10
     value.foot_period,value.aboard_period,value.fade_frames=0x180,0x300,63
+    value.landmark_collision_flag=1
     return value
 
 
-def metadata(entries=((29947,1,11075,0),),groups=(((30095,10342,253,169,15,2,2,0),(29792,10572,365,354,1,9,1,0)),(),(),()),weights=None,count=0x1a,region_size=0x260):
+def metadata(entries=((29947,1,11075,0),),groups=(((30095,10342,253,169,15,2,2,0),(29792,10572,365,354,1,9,1,0)),(),(),()),weights=None,count=0x1a,region_size=0x260,placements=b'\0'*8):
     # Table section: entry list offset, group table offset; four group offsets; the entry list; the groups.
     records=b''.join(struct.pack('<4h',*entry) for entry in entries)+struct.pack('<4h',0,-1,0,0)
     offsets=[];body=bytearray()
@@ -30,7 +31,7 @@ def metadata(entries=((29947,1,11075,0),),groups=(((30095,10342,253,169,15,2,2,0
         for exit in group:body+=struct.pack('<8h',*exit)
         body+=struct.pack('<8h',0,0,0,0,-1,0,0,0)
     tables=struct.pack('<2I',24,8)+struct.pack('<4I',*offsets)+records+bytes(body)
-    sections=[bytes(tables)]+[b'\0'*8]*9
+    sections=[bytes(tables)]+[b'\0'*8]*2+[placements]+[b'\0'*8]*6
     for region in range(16):
         block=bytearray(region_size)
         for formation in range(16):block[formation*32:formation*32+4]=bytes((formation+1,0,0x2c,0))
@@ -95,6 +96,9 @@ class WorldMapPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Duplicate world-map entry'):package(entries=((1,1,1,0),(2,1,2,0)))
         with self.assertRaisesRegex(ValueError,'26 sections'):package(count=0x19)
         with self.assertRaisesRegex(ValueError,'region 0 is not 0x260'):package(region_size=0x240)
+        hidden=struct.pack('<H2H6h2H6h',2,5,4,1,2,3,0,0,0,6,0,1,2,3,0,0,0)
+        self.assertEqual(package(placements=hidden).landmark_collision['enabled_placements'],[])
+        with self.assertRaisesRegex(ValueError,r'placements \[1\] enable landmark collision'):package(placements=struct.pack('<H2H6h2H6h',2,5,4,1,2,3,0,0,0,6,1,1,2,3,0,0,0))
         value=package()
         for name in UNCONVERTED:
             with self.assertRaisesRegex(ValueError,'is not converted'):value.section(name)

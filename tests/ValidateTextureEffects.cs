@@ -46,7 +46,8 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
             foreach (var item in fixture.RootElement.GetProperty("cases").EnumerateArray()) { var (count, bytes) = await Case(assets, item); cases++; pictures += count; pixels += bytes / 4; }
             int lights = await Lights(assets, fixture.RootElement.GetProperty("lights").GetInt32());
             var (frames, samples) = await Picture(assets, fixture.RootElement.GetProperty("picture"));
-            GD.Print($"XENO_TEXTURE_EFFECTS_PASS sprites={sprites} cases={cases} pictures={pictures} exact_pixels={pixels} picture_frames={frames} picture_samples={samples} light_writes={lights}");
+            var (dissolveFrames, dissolveSamples) = await Dissolve(assets, fixture.RootElement.GetProperty("dissolve"));
+            GD.Print($"XENO_TEXTURE_EFFECTS_PASS sprites={sprites} cases={cases} pictures={pictures} exact_pixels={pixels} picture_frames={frames} picture_samples={samples} dissolve_frames={dissolveFrames} dissolve_samples={dissolveSamples} light_writes={lights}");
             GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
@@ -161,6 +162,68 @@ public partial class ValidateTextureEffects : Node, IFlowPresentation<XenoPresen
         if (!refused) throw new Exception("A partial colour of an unknown light was accepted.");
         GD.Print($"XENO_LIGHT_ROWS_PASS writes={writes}");
         field.QueueFree(); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); return writes;
+    }
+    /// <summary>fe 9b in a field that uses it: the picture is the frame on screen when the request is served (800a4748), drawn
+    /// alone for four frames and then dissolved into the returning field, frame by frame as the retail loop draws it.</summary>
+    private async System.Threading.Tasks.Task<(int Frames, int Samples)> Dissolve(XenogearsAssets assets, JsonElement item)
+    {
+        int ticks = item.GetProperty("ticks").GetInt32(), frames = 0, samples = 0;
+        string program = "{\"source\":{\"variable_signed\":{\"1028\":true}},\"world\":{\"vars\":{\"1028\":0}},\"catalog\":["
+            + "{\"id\":\"dissolve\",\"entry\":\"start\",\"nodes\":{\"start\":{\"transitions\":[{\"automatic\":true,\"commands\":[{\"type\":\"screen.picture\",\"args\":{\"mode\":\"dissolve\",\"ticks\":" + ticks + "},\"await\":false}],\"end\":\"complete\"}]}}},"
+            + "{\"id\":\"clock\",\"entry\":\"start\",\"nodes\":{\"start\":{\"transitions\":[{\"automatic\":true,\"effects\":[{\"op\":\"add\",\"path\":[\"vars\",\"1028\"],\"value\":1}],\"commands\":[{\"type\":\"wait\",\"args\":{\"ticks\":1},\"await\":true}],\"to\":\"start\"}]}}}]}";
+        var (field, state, _, _) = Open(assets, item.GetProperty("field").GetInt32(), program); var picture = _picture ?? throw new Exception("The dissolving field has no screen picture.");
+        if (!picture.Captures || picture.Current != null) throw new Exception("The fe 9b field did not install an empty displayed-frame picture.");
+        field.PrepareEnvironment(); if (field.SetAmbientLight(Colors.White) != Error.Ok) throw new Exception("Cannot light the checked field.");
+        Aabb? bounds = null;
+        foreach (var node in field.FindChildren("*", "MeshInstance3D", true, false)) { var mesh = (MeshInstance3D)node; if (mesh.Mesh == null) continue; var box = mesh.GlobalTransform * mesh.GetAabb(); bounds = bounds is { } known ? known.Merge(box) : box; }
+        if (bounds is not { } target) throw new Exception("The dissolving field has no geometry.");
+        float reach = Math.Max(target.Size.X, Math.Max(target.Size.Y, target.Size.Z)) * .8f + 1;
+        field.Camera.Far = reach * 4 + 100; field.Camera.LookAtFromPosition(target.GetCenter() + new Vector3(.4f, .6f, .7f).Normalized() * reach, target.GetCenter(), Vector3.Up);
+        if (field.SetScreenBackground(new Color(.25f, .45f, .35f)) != Error.Ok) throw new Exception("Cannot colour the checked field.");
+        _events.Start(1); _events.Drain();
+        long Clock() => state.Variables.Read(1028, true);
+        void Step() { if (picture.Frozen) { picture.EndTick(); return; } _events.AdvanceTick(); picture.EndTick(); field.AdvancePresentation(); }
+        Step(); var before = await Frame("dissolve-before");
+        int lit = 0; for (int y = 0; y < before.GetHeight(); y += 8) for (int x = 0; x < before.GetWidth(); x += 8) if (before.GetPixel(x, y).V > .1f) lit++;
+        if (lit < 64) throw new Exception("The dissolving field draws nothing.");
+        _events.Start(0); _events.Drain();
+        // The request is served after the frame that stored it: the picture is that drawn frame.
+        Step(); if (picture.Shown || picture.Idle || picture.Current == null) throw new Exception("fe 9b did not take the displayed frame when it was served.");
+        int Compare(Image shown, int brightness, float returned)
+        {
+            var frame = picture.GetViewport().GetScreenTransform() * picture.GetGlobalTransformWithCanvas() * picture.Frame; int checkedPixels = 0; float scale = brightness / 128f;
+            for (int y = (int)frame.Position.Y + 3; y < frame.End.Y - 1; y += 9) for (int x = (int)frame.Position.X + 3; x < frame.End.X - 1; x += 9)
+            {
+                var got = shown.GetPixel(x, y); var was = before.GetPixel(x, y);
+                for (int channel = 0; channel < 3; channel++)
+                {
+                    float value = Math.Min(1, was[channel] * scale + was[channel] * returned);
+                    if (Math.Abs(got[channel] - value) > 2.5f / 255) throw new Exception($"dissolve pixel ({x},{y}) channel {channel} is {got[channel] * 255:0.#}, retail adds to {value * 255:0.#} at brightness {brightness}.");
+                }
+                checkedPixels++;
+            }
+            return checkedPixels;
+        }
+        var sequence = item.GetProperty("frames"); long ran = Clock();
+        for (int index = 0; index < sequence.GetArrayLength(); index++, frames++)
+        {
+            bool alone = picture.Frozen; Step(); int wanted = sequence[index][0].GetInt32(); bool still = sequence[index][1].GetInt32() != 0;
+            if (!picture.Shown || picture.Brightness != wanted || alone != still) throw new Exception($"dissolve frame {index}: brightness {picture.Brightness} shown={picture.Shown} still={alone}, retail draws {wanted} still={still}.");
+            if (Clock() != ran + (still ? 0 : 1)) throw new Exception($"dissolve frame {index}: scripts ran {Clock() - ran} ticks.");
+            ran = Clock();
+            if (index == 2) samples += Compare(await Frame("dissolve-alone"), 0x80, 0);
+            if (index == 4 + ticks / 2 && ticks > 8)
+            {
+                float returned = 1 - field.ScreenFade.Color.A; if (picture.Brightness is <= 0 or >= 0x80 || returned is <= 0 or >= 1) throw new Exception("The dissolving frame is not between its ends.");
+                samples += Compare(await Frame("dissolve-leaving"), picture.Brightness, returned);
+            }
+        }
+        Step(); if (picture.Shown || !picture.Idle) throw new Exception("The dissolved frame outlived its fade.");
+        for (int settle = 0; settle < ticks + 2; settle++) Step();
+        if (field.ScreenFade.Color.A != 0) throw new Exception("The field did not return after the dissolve.");
+        GD.Print($"XENO_SCREEN_DISSOLVE_RUN field={item.GetProperty("field").GetInt32()} ticks={ticks} frames={frames} samples={samples}");
+        field.QueueFree(); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        return (frames, samples);
     }
     /// <summary>fe 9d / fe 9c: every frame's brightness against the retail loop, and the drawn pixels against the picture.</summary>
     private async System.Threading.Tasks.Task<(int Frames, int Samples)> Picture(XenogearsAssets assets, JsonElement item)

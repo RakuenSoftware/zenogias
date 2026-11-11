@@ -98,11 +98,34 @@ public partial class ValidateMainMenuField : Node
             // The cursor is remembered; Exit leaves as well.
             await Key(Godot.Key.Y,4);for(int frame=0;frame<60 && !menu.IsOpen;frame++)await Frames(1);
             if(!menu.IsOpen || menu.State.Entry!=MainMenuEntry.Items)throw new Exception("The menu did not reopen on its remembered entry.");
-            for(int step=0;step<(int)MainMenuEntry.Items;step++)await Key(Godot.Key.Down);
+            // 8003634c keeps counting under the menu; the window and the party's experience to the next levels are shown.
+            uint time=world.PlayTime;await Frames(60);
+            if(world.PlayTime-time<50 || !menu.TimeText.StartsWith("Time ",StringComparison.Ordinal) || !menu.PartyText(0).Contains("Next "+MainMenuPanel.ExperienceToNext(leader).Physical,StringComparison.Ordinal))throw new Exception("The play time or the experience to the next level is not shown.");
+            await Capture(capture,"field-menu-panel");
+            // Gear: the leader's own Gear is recalculated (801e3ecc) and shown; Get on and Get off write the mounted state only.
+            if(leader.Gear.Id<0 || menu.State.GearMembers==0)throw new Exception("The campaign leader has no Gear for the Gear entry.");
+            await Key(Godot.Key.Down);await Key(Godot.Key.Down);await Key(Godot.Key.Enter);
+            var gear=menu.GearScreen??throw new Exception("The Gear entry did not open from the field menu.");
+            if(gear.Character!=leader || gear.Shown.MaxHp!=leader.Gear.MaxHp || gear.Gear.FrameId<0 || gear.Gear.Attribute74<0)throw new Exception("The Gear page did not show the leader's recalculated Gear.");
+            await Capture(capture,"field-gear-page");
+            await Key(Godot.Key.Up);await Key(Godot.Key.Up);await Key(Godot.Key.Up);bool mounted=leader.Mounted;
+            await Key(Godot.Key.Enter);if(leader.Mounted==mounted)throw new Exception("Get on / Get off did not change the leader's mounted state.");
+            await Capture(capture,"field-gear-boarding");
+            await Key(Godot.Key.Enter);if(leader.Mounted!=mounted)throw new Exception("Get on / Get off did not change back.");
+            await Key(Godot.Key.Escape);
+            if(menu.GearScreen!=null || menu.State.Entry!=MainMenuEntry.Gear)throw new Exception("Cancel did not leave the Gear entry.");
+            // File: without the field's fe 99 word only Delete and Copy are offered.
+            await Key(Godot.Key.Down);await Key(Godot.Key.Enter);
+            var file=menu.FileScreen??throw new Exception("File did not open from the field menu.");
+            if(menu.State.RequestMode!=0 || file.Count!=2 || file.Option!=FileOption.Copy)throw new Exception("File in this field is not Delete and Copy.");
+            await Capture(capture,"field-file");
+            await Key(Godot.Key.Escape);
+            if(menu.FileScreen!=null || menu.State.Entry!=MainMenuEntry.File)throw new Exception("Cancel did not leave File.");
+            await Key(Godot.Key.Down);
             await Key(Godot.Key.Enter);await Frames(10);
             if(menu.IsOpen || loop.Paused || field.Dialogues.Count!=0)throw new Exception("Exit did not leave the menu, or its confirm reached the field.");
             await Capture(capture,"field-after-menu");
-            GD.Print($"XENO_MAIN_MENU_FIELD_PASS field={fieldId} walked=1 disabled_refused=1 opened_by_button=1 field_stood_still=1 item_used=1 inventory_canonical=1 resumed=1 walked_after=1 cursor_remembered=1 exit_entry=1");
+            GD.Print($"XENO_MAIN_MENU_FIELD_PASS field={fieldId} walked=1 disabled_refused=1 opened_by_button=1 field_stood_still=1 item_used=1 inventory_canonical=1 resumed=1 walked_after=1 cursor_remembered=1 play_time=1 experience_to_next=1 gear_page=1 gear_boarding=1 file_options=1 exit_entry=1");
             GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}

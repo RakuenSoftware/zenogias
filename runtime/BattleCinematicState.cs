@@ -33,6 +33,8 @@ public sealed class BattleCinematicState
     public FieldDestination? ReturnDestination;
     /// <summary>Event OP49 (801e7424): the field return byte 8005942c.</summary>
     public BattleReturnMode FieldReturn;
+    /// <summary>Event OP24 (801e7700): the formation the main loop starts after this battle instead of the field.</summary>
+    public ChainedBattle? Chain;
     public CinematicActorState[] Actors = [];
     public long Tick, Phase = -1, Quotient, GearTicket;
     public long[] ActorSteps = [], ChoreographyRequests = [];

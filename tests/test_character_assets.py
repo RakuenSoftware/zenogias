@@ -34,6 +34,50 @@ class CharacterAssetsTests(unittest.TestCase):
         image,_=importer.frame(1)
         self.assertEqual([image.getpixel((x,0)) for x in range(2)],[(0,0,255,255),(255,255,0,255)])
 
+    def layered_importer(self,layers):
+        # Animation 0 shows frame 1 for one tick (be 0100, 80). Frame 1 has two pieces: subgroup 3 (control c3) at x=0
+        # with pixels red/green, then subgroup 4 (control c4) at x=2 with pixels red/red.
+        data=bytearray(256)
+        struct.pack_into('<2H',data,0,1,8);struct.pack_into('<3H',data,8,0,10,4);data[20:24]=bytes.fromhex('be010080')
+        frames=64;struct.pack_into('<H',data,frames+2,16);base=frames+16
+        data[base]=2;struct.pack_into('<H',data,base+6,32);struct.pack_into('<H',data,base+10,34)
+        data[base+14:base+22]=bytes([0xc3,0,0,0,0xc4,0,2,0])
+        data[frames+128:frames+133]=bytes([2,1,0,0,0x21]);data[frames+136:frames+141]=bytes([2,1,0,0,0x11])
+        struct.pack_into('<2H',data,206,31,31<<5)
+        importer=CharacterAssetImporter.__new__(CharacterAssetImporter)
+        importer.data,importer.anim,importer.frames,importer.palette=bytes(data),0,frames,200
+        importer.images,importer.frame_count,importer.prebacked,importer.frame_aliases=({},1,False,())
+        importer.drawing_layers=layers
+        return importer
+
+    def test_layered_animation_frames_split_by_subgroup_on_the_frame_canvas(self):
+        # 8001e3d8 draws a piece only when table 8004faf8 (1 << subgroup) and the part mask +3d share no bit.
+        layers=dict(animations=(0,),layers=[dict(subgroups=(4,),tint='primary',depth_anchor=[0,0,0],depth_bias=4.0),dict(subgroups=(3,),tint='secondary',depth_anchor=[0,-3.515625,0],depth_bias=-0.5)])
+        importer=self.layered_importer(layers)
+        image,_=importer.frame(1)
+        red,green,clear=(255,0,0,255),(0,255,0,255),(0,0,0,0)
+        self.assertEqual([image.getpixel((x,0)) for x in range(4)],[red,green,red,red])
+        self.assertEqual([importer.layer_frame(1,(4,)).getpixel((x,0)) for x in range(4)],[clear,clear,red,red])
+        self.assertEqual([importer.layer_frame(1,(3,)).getpixel((x,0)) for x in range(4)],[red,green,clear,clear])
+        with tempfile.TemporaryDirectory() as folder:
+            document=importer.export(folder,[0])
+            self.assertEqual(document['layered_animations'],sorted(f'{name}.{view}' for name in ('animation.0','idle') for view in range(5)))
+            self.assertEqual(document['drawing_layers'],[dict(tint='primary',depth_anchor=[0,0,0],depth_bias=4.0),dict(tint='secondary',depth_anchor=[0,-3.515625,0],depth_bias=-0.5)])
+            self.assertEqual(document['frames']['1']['layer_files'],['frame-001-layer-0.png','frame-001-layer-1.png'])
+        # Without layered animations the document is unchanged.
+        plain=self.layered_importer(None)
+        with tempfile.TemporaryDirectory() as folder:
+            document=plain.export(folder,[0])
+        self.assertNotIn('drawing_layers',document);self.assertNotIn('layer_files',document['frames']['1'])
+
+    def test_special_animation_layers_follow_the_retail_sprite_pass(self):
+        from asset_pipeline.character_assets import SPECIAL_ANIMATION_LAYERS
+        # 80076118: +e8 complemented 0x20/0x21; masks 0xef / 0xf7 keep subgroups 4 / 3; 16 entries of SZ/16 nearer;
+        # the point (0, 0x12c, 0) of the 3/4-scaled model matrix, two entries past an ordinary drawing there.
+        self.assertEqual(SPECIAL_ANIMATION_LAYERS['animations'],(0x20,0x21))
+        self.assertEqual([(layer['subgroups'],layer['tint'],layer['depth_bias']) for layer in SPECIAL_ANIMATION_LAYERS['layers']],[((4,),'primary',16*16/64),((3,),'secondary',-2*16/64)])
+        self.assertEqual(SPECIAL_ANIMATION_LAYERS['layers'][1]['depth_anchor'],[0,-0x12c*3/4/64,0])
+
     def importer(self,code):
         importer=CharacterAssetImporter.__new__(CharacterAssetImporter)
         data=bytearray(20)+code
@@ -42,6 +86,27 @@ class CharacterAssetsTests(unittest.TestCase):
         importer.data,importer.anim,importer.images,importer.frame_count=bytes(data),0,{},10
         importer.frame_aliases=()
         return importer
+
+    def test_launch_animation_exports_takeoff_velocity_gravity_and_speed(self):
+        # Gear bank animation 4 in miniature: a0 70, a5 10 (speed 128), a3 02 (gravity 2), a 6-tick frame, a1 c8
+        # (-56), a5 f6 after each 6-tick frame, 87 until landed. Animation 1 walks at a0 18 (24).
+        importer=CharacterAssetImporter.__new__(CharacterAssetImporter)
+        data=bytearray(20)+bytes.fromhex('a018 05 82')+bytes.fromhex('a070 a510 a302 05 a1c8 a5f6 05 a5f6 05 87 80')
+        struct.pack_into('<4H',data,0,3,8,8,14)
+        struct.pack_into('<3H',data,8,0x40,10,0)
+        struct.pack_into('<3H',data,14,0x40,8,0)
+        importer.data,importer.anim,importer.images,importer.frame_count,importer.frame_aliases=bytes(data),0,{},10,()
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[1,2])
+        launch=document['locomotion']['launches']['animation.2']
+        self.assertEqual((launch['hz'],launch['takeoff_ticks'],launch['velocity_per_tick'],launch['gravity_per_tick']),(30,3,.21875,.0078125))
+        self.assertEqual(launch['speed'],[128,128,128,118,118,118,108])
+        self.assertEqual(launch['speed_scale'],[value/24 for value in launch['speed']])
+        self.assertEqual(document['physics']['animation.2']['gravity_per_tick'],.0078125)
+        self.assertNotIn('jump',document['locomotion'])
+        # Without the walk animation there is no reference speed and no launch.
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            self.assertNotIn('launches',importer.export(folder,[2])['locomotion'])
 
     def test_native_back_edge_retains_the_intro_before_its_repeated_drawing(self):
         importer=self.importer(bytes.fromhex('be010030be020030e1fcff'))
@@ -92,6 +157,44 @@ class CharacterAssetsTests(unittest.TestCase):
             document=importer.export(folder,[0])
         self.assertEqual(document['view_axis'],'x');self.assertTrue(document['mirror_positive'])
         with self.assertRaisesRegex(ValueError,'view axis'):CharacterAssetImporter(b'',view_axis='y')
+
+    def test_prebacked_pages_use_the_actor_page_table(self):
+        # Bank origin (960,0): page 1 would wrap to x=0 (8001d934..8001d97c); fe a7 places it at (320,256).
+        data=bytearray(96)
+        struct.pack_into('<4I',data,0,3,16,24,48)        # anim 16 (no animations), frames 24, palette 48
+        struct.pack_into('<2H',data,24,0x8001,4)          # prebacked, one frame at frames+4
+        data[28]=1;struct.pack_into('<H',data,32,16)     # one piece; its tile at frames+16
+        data[34:37]=bytes([0,0,0])                        # piece: flags 0, x 0, y 0
+        data[40:45]=bytes([2,0,0,1,1])                    # tile: page 1, 4-bit, u0 v0, 1x1
+        struct.pack_into('<4H',data,48,1,0,0,31)          # one palette: colour 1 red
+        vram=np.zeros((512,1024),dtype=np.uint16);vram[256,320]=1
+        importer=CharacterAssetImporter(bytes(data),vram,(960,0),page_origins={'1':(320,256)})
+        self.assertEqual(importer.frame(1)[0].getpixel((0,0)),(255,0,0,255))
+        with self.assertRaisesRegex(ValueError,'past VRAM x=1024'):CharacterAssetImporter(bytes(data),vram,(960,0)).frame(1)
+
+    def test_sprite_colour_shows_while_modulation_is_on(self):
+        # Field 243 bank 3: f1 a0 96 3c stores the colour (80020f4c), 91 turns modulation on (80020de8).
+        importer=self.importer(bytes.fromhex('f1 a0963c 91 01 92 01 81'))
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertEqual([(event['tick'],event['command']['args']) for event in document['events']['idle.0']],
+            [(0,dict(red=1.25,green=150/128,blue=60/128)),(2,dict(red=1.0,green=1.0,blue=1.0))])
+        for code,message in (('91 01 81','before its colour'),('f1 808080 01 81','modulation state is unknown')):
+            importer=self.importer(bytes.fromhex(code))
+            with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'),self.assertRaisesRegex(ValueError,message):importer.export(folder,[0])
+
+    def test_counter_past_the_frame_count_keeps_the_previous_drawing(self):
+        # Retail 8001db54..8001db68: the builder leaves the drawing unchanged when the counter is past the
+        # bank's frames, and the counter is not reset (special 107 steps 1..5 over four frames, then back).
+        importer=self.importer(bytes.fromhex('00 01 02 20 20 81'))
+        importer.frame_count=2
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'):
+            document=importer.export(folder,[0])
+        self.assertEqual([(sample['frame'],sample['ticks']) for sample in document['animations']['idle.0']],[(1,1),(2,2),(2,3),(2,1),(1,1)])
+        importer=self.importer(bytes.fromhex('be 05 00 81'))
+        importer.frame_count=2
+        with tempfile.TemporaryDirectory() as folder,patch.object(importer,'frame'),self.assertRaisesRegex(ValueError,'before any drawing'):
+            importer.export(folder,[0])
 
     def test_packed_frame_wait_and_both_flips_survive_native_conversion(self):
         importer=self.importer(bytes.fromhex('be 03 4e 30 8e'))

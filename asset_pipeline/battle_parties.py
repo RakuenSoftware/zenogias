@@ -18,7 +18,8 @@ nothing in a formation names a character. The live campaign state is at 8006d634
   Gear row n.
 * Formation flag 0x10 (801e5384) replaces all of this: only party slot 0 fights (no mask test), slots 1 and
   2 become character 10 in Gear 0x11 (801e5488, 801e5534), 8009b098 gives those two fixed records (HP 100)
-  and every slot is mounted (801e4120). These are allied guest Gears, which nothing converts yet.
+  and every slot is mounted (801e4120). These are allied guest Gears: encounter-local copies that no roster
+  owns (see `ESCORT_GUEST_*`); the installer links Gear 0x11 for slots 1 and 2 and the runtime builds them.
 
 The runtime does the same: `XenoWorld.BattlePartyMember` packs the party slots that pass the available and
 frame words, and each `BattleParticipant` takes the mount byte of the party slot with its own battle slot
@@ -30,7 +31,8 @@ of the story. `BattleRoster` states that as data:
 * on foot, `members` is a library: every character who can be in the masked party there. Each party slot
   gets every member's drawings and the runtime selects by the live roster, in any order and number.
 * mounted, `members` is the party in slot order, because a Gear's action programs are linked against the
-  rigs standing in the other slots. `gears` names a Gear other than the New Game assignment.
+  rigs standing in the slots they name. `gears` names a Gear other than the New Game assignment.
+* a mounted party the player picks is a `MountedPartyChoice`: one linked battle per ordering it allows.
 """
 from collections import namedtuple
 
@@ -42,6 +44,16 @@ CAVE_FIELDS=(64,67,65,66,68,69,70,73)
 CASTLE_FIELDS=(101,130,131,*range(133,160))
 # Formation flag 0x10: party slot 0 with two guest Gears (801e5384).
 ESCORT_FLAG=0x10
+# The guests: 801e5490..801e54a0 writes character 10 into fighter bytes 1 and 2 (800d2d25/26), so the loader
+# copies that character's live 0xa4 record (801e54f0..801e5518); 801e5534..801e5548 then replaces the copied
+# record's Gear byte (+a0) with 0x11 for battle slots 1 and 2, whose Gear record (8006dfac + 0x11*0xa4) is
+# copied next (801e554c..801e5590). 8009b098 (called from 801e4ae4 when 800d3294 is set) overwrites, in both
+# guest entities: HP and maximum HP (+4c, +4e) = 100, hit (+5e) = 20, evade (+5f) = 15, the enabled commands
+# (+7a) = 0x1fbf and the Gear attack-level ceiling (+149) = 0.
+ESCORT_GUEST_SLOTS=(1,2)
+ESCORT_GUEST_CHARACTER=10
+ESCORT_GUEST_GEAR=0x11
+ESCORT_GUEST_RECORD=dict(hp=100,max_hp=100,hit=20,evade=15,commands_enabled=0x1fbf,max_attack_level=0)
 
 
 class BattleRoster(namedtuple('BattleRoster','members mounted both_forms gears scene')):
@@ -69,6 +81,88 @@ class BattleRoster(namedtuple('BattleRoster','members mounted both_forms gears s
         return gear
 
 
+class MountedPartyChoice(namedtuple('MountedPartyChoice','pool locked sizes gears')):
+    """A mounted party the player picks: every ordering the launching field can field, installed one by one.
+
+    Retail links nothing between the slots. A Gear action names its participants by battle slot (actor
+    selectors FD/FE/FF and literals 0..12, resolved by 800aefd4 through the live entity table 800d3368 at
+    the moment the instruction runs), and the loader seats the packed fighters with their live Gear records
+    (801e53dc..801e55f8). The converter, however, links each Gear action at install time against the
+    model, dimensions and auxiliary banks of the bodies standing in the slots that action names, so an
+    installed mounted battle is valid for one slot order only. A choice is therefore installed as one
+    linked battle per ordering it allows (`orderings`), and the runtime opens the one the live packed
+    party matches at entry; any other order is refused.
+
+    * `pool`: members the field can seat, i.e. recruited (+1d30) and inside the frame mask (+1d32) there.
+    * `locked`: {party slot: member} for members the party screen cannot exchange (+2318, 801cab48), who
+      therefore stay in the slot they arrive in.
+    * `sizes`: fighter counts the field can produce (the party screen exchanges, it never adds or removes).
+    * `gears`: Gear assignments other than the New Game one, as in BattleRoster.
+    """
+    __slots__=()
+
+    def __new__(cls,pool,*,locked=None,sizes=(3,),gears=None):
+        pool=tuple(pool);locked=dict(locked or {});sizes=tuple(sizes);gears=dict(gears or {})
+        if not pool or len(set(pool))!=len(pool) or any(isinstance(member,bool) or not isinstance(member,int) or not 0<=member<11 for member in pool):raise ValueError('Invalid mounted party pool.')
+        if not sizes or any(isinstance(size,bool) or size not in (1,2,3) or size>len(pool) for size in sizes) or len(set(sizes))!=len(sizes):raise ValueError('Invalid mounted party sizes.')
+        if any(slot not in (0,1,2) or member not in pool or slot>=min(sizes) for slot,member in locked.items()) or len(set(locked.values()))!=len(locked):raise ValueError('A locked member must hold a slot every party size has.')
+        if any(character not in pool for character in gears):raise ValueError('Invalid battle roster Gear assignment.')
+        return super().__new__(cls,pool,tuple(sorted(locked.items())),sizes,tuple(sorted(gears.items())))
+
+    def orderings(self):
+        """Every slot order of `sizes` members of the pool with the locked members in their slots."""
+        from itertools import permutations
+        locked=dict(self.locked);free=[member for member in self.pool if member not in locked.values()]
+        result=[]
+        for size in self.sizes:
+            open_slots=[slot for slot in range(size) if slot not in locked]
+            for chosen in permutations(free,len(open_slots)):
+                order=[None]*size
+                for slot,member in locked.items():order[slot]=member
+                for slot,member in zip(open_slots,chosen):order[slot]=member
+                result.append(tuple(order))
+        return tuple(result)
+
+    # A choice is always a mounted party with no scripted scene and no boarding members (BattleRoster fields).
+    mounted=property(lambda self:True)
+    both_forms=property(lambda self:())
+    scene=property(lambda self:None)
+
+    def gear(self,disc,character):
+        """The Gear a pool member pilots here: the declared one, else the New Game assignment."""
+        gears=dict(self.gears)
+        gear=gears[character] if character in gears else disc.initial_campaign_state()['assigned_gears'][str(character)]
+        if gear<0:raise ValueError('Mounted character has no assigned Gear.')
+        return gear
+
+    def slot_pilots(self,disc):
+        """{party slot: ((character, Gear), ...)}: every body a slot can hold over all orderings, in pool order.
+
+        A Gear action links only against the bodies in the slots it names (see BattleCinematicCompiler), so the
+        per-slot install compiles each (slot, Gear) once instead of once per ordering. Bodies are keyed by Gear;
+        two pilots of one Gear in a slot are refused.
+        """
+        if len(self.sizes)!=1:raise ValueError('A choice of party sizes is linked per ordering.')
+        pilots={}
+        for order in self.orderings():
+            for slot,character in enumerate(order):
+                pilot=(character,self.gear(disc,character))
+                if pilot not in pilots.setdefault(slot,[]):pilots[slot].append(pilot)
+        for slot,bodies in pilots.items():
+            if len({gear for _,gear in bodies})!=len(bodies):raise ValueError('Two pilots of one Gear can stand in one party slot.')
+            pilots[slot]=tuple(sorted(bodies,key=lambda pilot:self.pool.index(pilot[0])))
+        return pilots
+
+    def rosters(self):
+        gears=dict(self.gears)
+        return tuple(BattleRoster(order,True,gears={character:gear for character,gear in gears.items() if character in order}) for order in self.orderings())
+
+
+def party_key(order):
+    """The asset key suffix of one installed ordering: '.party.<c0>-<c1>-<c2>' in battle slot order."""
+    return '.party.'+'-'.join(str(member) for member in order)
+
+
 # (fields, formations or None for the whole table, roster). The first matching row wins. The party column
 # is what the launching field script has set up: its party instructions (fe 18 / fe 19), the frame mask
 # (fe 3a / fe 3b) and the mount instruction (fe 41) in front of each launch.
@@ -77,6 +171,13 @@ STORY_ROSTERS=(
     ((2,),(1,),BattleRoster((0,),True,scene='opening')),
     ((2,),(3,),BattleRoster((0,),True,scene='cinematic')),
     ((2,),None,BattleRoster((0,),True)),
+    # World-map regions (source 0x800 + configuration*16 + region, see worldmap_package). The map program
+    # launches with the live party like a field does (0x800711b0 copies the three mount bytes). Configuration
+    # 0 (progress below 24) is walked between Lahan and the Mountain Path, configuration 1 (24..53) between
+    # the Mountain Path, Blackmoon Forest, Dazil and the desert; the parties of the fields on both ends are
+    # Fei and Citan on foot (15, 53, 57, 58 below; the earned forest exit and Dazil saves hold exactly them),
+    # and Elly only travels inside the forest (22..24).
+    (tuple(range(0x800,0x820)),None,BattleRoster((0,2))),
     # Mountain path and desert: Fei and Citan on foot.
     ((15,53,57,58),None,BattleRoster((0,2))),
     # Blackmoon Forest: Fei, Elly and Citan on foot. Formation 15 is the Rankar fight, where Fei boards
@@ -93,6 +194,7 @@ STORY_ROSTERS=(
     ((83,),(4,),BattleRoster((0,2,3),True)),
     ((83,),None,BattleRoster((2,3),True)),
     ((82,),None,BattleRoster((0,),True)),
+    # 79:0 carries formation flag 0x10: Bart, from party slot 0, beside the two guest Gears (ESCORT_GUEST_*).
     ((79,),None,BattleRoster((3,),True)),
     # Tournament rounds: the cutaway adds Fei (fe 18 00) and masks Bart (fe 3b 03), so Fei fights alone.
     (CASTLE_FIELDS,(0,1,2,3,4),BattleRoster((0,))),
@@ -143,6 +245,21 @@ STORY_ROSTERS=(
     # Thames deck: 311 entry 3 and 323 empty the party, add Fei, Elly and Bart and mount all three slots.
     ((311,),(9,10),BattleRoster((0,1,3),True,gears={3:4})),
     ((323,),(8,),BattleRoster((0,1,3),True,gears={3:4})),
+    # Aquvy on foot: the transport ship, Ethos headquarters and the dig site. The party is the player's pick of
+    # the members the route has made available: Fei, Elly, Citan and Bart from the Thames (311 to 323 add them,
+    # fe 18) and Rico (346 and 352 add him beside Elly, Citan and Bart). Billy is left out: his gun records
+    # (flags 8820h) do not convert yet, so a party holding him is refused at battle entry ("no imported attack
+    # records").
+    # Id (383:15): the launching script tests the party for Elly, Bart, Billy, Rico and Chu-Chu and never for
+    # Fei, who is absent from this fight; the library is the Aquvy one without him.
+    ((383,),(15,),BattleRoster((1,2,3,5))),
+    ((333,334,336,337,338,339,341,*range(343,351),353,355,363,*range(368,376),377,379,384,385,387),None,BattleRoster((0,1,2,3,5))),
+    # Shevat dock simulator: every branch of 423 that launches formations 10 to 13 empties the party (fe 19 on
+    # slots 2, 1, 0; 423 pc 0218..021e), adds the one member a variable selects (fe 18 under 726 == member:
+    # Fei, Elly, Citan, Bart, Billy or Rico; pc 0221..02ab, and 728.. for the later branches),
+    # assigns that member's own Gear (fe a1: 0, 2, 3, 4, 5, 6) and mounts slot 0 (fe 41), so the fighter is one
+    # of the six alone in slot 0.
+    ((423,),(10,11,12,13),MountedPartyChoice((0,1,2,3,4,5),sizes=(1,),gears={0:0,1:2,2:3,3:4,4:5,5:6})),
 )
 
 

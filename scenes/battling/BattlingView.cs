@@ -51,6 +51,77 @@ public sealed partial class BattlingView : Node3D
     /// <summary>The root node's Y rotation word (node +0x46) as the exporter's mirrored rotation: 4096 a turn.</summary>
     public static float ToHeading(int angle)=>(short)angle*Mathf.Tau/4096;
     public RigInstance Gear(int player)=>_rigs[player];
+    readonly Node3D[][] _bones=new Node3D[2][];
+    readonly Node3D?[][] _parts=new Node3D?[2][];
+
+    /// <summary>Shows a fighter's model in the pose its node words hold (the simulation's, blending included): each
+    /// bone node takes the exporter's mapping of its rotation (RotMatrix order, mirrored axes) and translation, and a
+    /// part is drawn unless its hidden bit is set (8008aa18).</summary>
+    public void ApplyPose(int player, BattlingBody body)
+    {
+        var bones=_bones[player]; var parts=_parts[player];
+        var words=body.Pose.Bones;
+        for (int index=0;index<bones.Length;index++)
+        {
+            ref readonly var bone=ref words[index];
+            bones[index].Quaternion=Rotation(bone.RotationX,bone.RotationY,bone.RotationZ);
+            bones[index].Position=new(bone.TranslationX/UnitScale,-bone.TranslationY/UnitScale,bone.TranslationZ/UnitScale);
+            if (parts[index] is { } part) part.Visible=!body.Hidden[index];
+        }
+    }
+
+    /// <summary>asset_pipeline.battling_export.quaternions for one bone: Rx * Ry * Rz of 4096ths of a turn on the
+    /// mirrored axes.</summary>
+    public static Quaternion Rotation(int x, int y, int z)
+    {
+        double hx=-x*Math.Tau/8192, hy=y*Math.Tau/8192, hz=-z*Math.Tau/8192;
+        double sx=Math.Sin(hx), sy=Math.Sin(hy), sz=Math.Sin(hz), cx=Math.Cos(hx), cy=Math.Cos(hy), cz=Math.Cos(hz);
+        return new((float)(sx*cy*cz+cx*sy*sz),(float)(cx*sy*cz-sx*cy*sz),(float)(cx*cy*sz+sx*sy*cz),(float)(cx*cy*cz-sx*sy*sz));
+    }
+
+    public const string GaugeKey="battling.gauges", AnnounceKey="battling.announce";
+    Texture2D _ether=null!;
+    readonly Dictionary<char,(AtlasTexture Texture,int Width,int Height)> _glyphs=new();
+    readonly List<ScreenQuad> _gauges=new(2), _announce=new(16);
+
+    /// <summary>
+    /// The ETHER gauges of 80087068 (800873b0..80087494): TIM 22 (12 x 64) at (6, 0x20) and (0x13a - 12, 0x20), its top
+    /// edge at 0x60 - e with the texture following it, e = heat (fighter +0xb6) >> 6. The quad's colour words are
+    /// not traced (the red byte is 0xff, flashing above 0x38); the texture is drawn unmodulated. The HP bars (three
+    /// untextured quads per side, 80086e70) are not drawn: their template vertices (800868e0) are not traced.
+    /// </summary>
+    public void ShowGauges(BattlingFighter first, BattlingFighter second)
+    {
+        _gauges.Clear();
+        for (int player=0;player<2;player++)
+        {
+            int e=(player==0?first:second).Heat>>6; if (e<=0) continue; if (e>0x40) e=0x40;
+            var region=new AtlasTexture { Atlas=_ether,Region=new Rect2(0,64-e,12,e) };
+            _gauges.Add(new(region,new(player==0?6:SecondFrameRight-12,0x60-e),new(12,e),Colors.White));
+        }
+        if (_gauges.Count==0) { Field.HideScreenQuads(GaugeKey); return; }
+        if (Field.ShowScreenQuads(GaugeKey,_gauges,Vector2.Zero)!=Error.Ok) throw new InvalidOperationException("Cannot show the Battling gauges.");
+        Field.ScreenQuads[GaugeKey].Control.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
+    }
+
+    /// <summary>The announcer line (8007ec54): centred on x 0xa0 by its width (8007eb6c: each glyph's width + 2) at y 0x64;
+    /// each glyph a quad (width | 3) x height of the font (TIM 14, glyph table 80091230), advancing width + 2. The colour
+    /// bytes 800926f0.. are not traced; the font is drawn unmodulated.</summary>
+    public void ShowAnnouncement(string? text)
+    {
+        if (text==null) { Field.HideScreenQuads(AnnounceKey); return; }
+        _announce.Clear(); int width=0;
+        foreach (char character in text) if (_glyphs.TryGetValue(character,out var glyph)) width+=glyph.Width+2;
+        int x=0xa0-width/2;
+        foreach (char character in text)
+        {
+            if (!_glyphs.TryGetValue(character,out var glyph)) continue;
+            if (glyph.Height>0) _announce.Add(new(glyph.Texture,new(x,0x64),new(glyph.Width|3,glyph.Height),Colors.White));
+            x+=glyph.Width+2;
+        }
+        if (Field.ShowScreenQuads(AnnounceKey,_announce,Vector2.Zero)!=Error.Ok) throw new InvalidOperationException("Cannot show the Battling announcer.");
+        Field.ScreenQuads[AnnounceKey].Control.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
+    }
 
     /// <summary>Builds the scene for two Gears over the typed scene state, which the caller has started.</summary>
     public void Open(BattlingInstallation installation, BattlingScene scene, int firstGear, int secondGear, int palette)
@@ -182,6 +253,13 @@ public sealed partial class BattlingView : Node3D
         if (Field.ActivateRig(rig)!=Error.Ok) throw new InvalidOperationException("Cannot activate the rig of Battling Gear "+gear.Id+".");
         _rigs[player]=rig;
         Pose(player,gear.StandMotion,0);
+        int count=Installation.Content.Gears[gear.Id].Rest.Length;
+        _bones[player]=new Node3D[count]; _parts[player]=new Node3D?[count];
+        for (int index=0;index<count;index++)
+        {
+            _bones[player][index]=rig.FindChild("Bone"+index,true,false) as Node3D ?? throw new ArgumentException($"The rig of Battling Gear {gear.Id} has no Bone{index}.");
+            _parts[player][index]=rig.FindChild("Part"+index,true,false) as Node3D;
+        }
     }
 
     /// <summary>Shows one retail frame of a distinct motion. The clip has one key per retail frame at 30 a second;
@@ -272,6 +350,19 @@ public sealed partial class BattlingView : Node3D
         foreach (var texture in index.RootElement.GetProperty("textures").EnumerateArray()) if (texture.GetProperty("tim").GetInt32()==21) frameFile=texture.GetProperty("file").GetString();
         if (frameFile==null) throw new ArgumentException("The installed Battling interface has no gauge frame.");
         var frame=Texture(Installation.Directory+"/ui/"+frameFile); var frameSize=Size(frame);
+        _ether=Texture(Installation.Directory+"/ui/ether-gauge.png");
+        using (var font=JsonDocument.Parse(FileAccess.GetFileAsBytes(Installation.Directory+"/ui/font.json")))
+        {
+            var atlas=Texture(Installation.Directory+"/ui/"+font.RootElement.GetProperty("texture").GetString());
+            var glyphs=font.RootElement.GetProperty("glyphs");
+            foreach (var entry in font.RootElement.GetProperty("characters").EnumerateArray())
+            {
+                var glyph=glyphs[entry.GetProperty("glyph").GetInt32()];
+                int w=glyph.GetProperty("width").GetInt32(), h=glyph.GetProperty("height").GetInt32();
+                var region=new AtlasTexture { Atlas=atlas,Region=new Rect2(glyph.GetProperty("u").GetInt32(),glyph.GetProperty("v").GetInt32(),w|3,Math.Max(h,1)) };
+                _glyphs[entry.GetProperty("character").GetString()![0]]=(region,w,h);
+            }
+        }
         var firstIcon=Texture(first.Directory+"/icon.png"); var secondIcon=Texture(second.Directory+"/icon.png");
         var firstPlate=Texture(first.Directory+"/nameplate.png"); var secondPlate=Texture(second.Directory+"/nameplate.png");
         _hud.Add(new(frame,FirstFrame,frameSize,Colors.White));
