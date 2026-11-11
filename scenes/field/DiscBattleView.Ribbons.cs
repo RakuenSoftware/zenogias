@@ -67,6 +67,7 @@ public partial class DiscBattleView
                 previous = (q.C2, q.C3); n++;
             }
         }
+        if (quads.Count > 0 && RibbonQuadsDrawing == 0) GD.Print($"XENO_BATTLE_RIBBON quads={quads.Count} frame={Engine.GetProcessFrames()}");
         RibbonQuadsDrawing = quads.Count;
         if (quads.Count == 0 && _ribbonLayer == null) return;
         if (_ribbonLayer == null)
