@@ -244,7 +244,7 @@ internal static class RetailCases
         var vm = new FieldInterpreter(script, bank, host);
         if (item.TryGetProperty("words", out var stateWords))
         {
-            host.Control.Word233C = (short)stateWords.GetProperty("w233c").GetInt32();
+            host.Control.Word233C = (short)stateWords.GetProperty("w233c").GetInt32(); host.TravelFlags = stateWords.GetProperty("travel").GetInt32();
             host.PartyLockBits = stateWords.GetProperty("lock").GetInt32(); host.Control.TurnFlags = (byte)stateWords.GetProperty("flags").GetInt32();
             for (int word = 0; word < 3; word++) host.Control.TurnSteps[word] = (short)stateWords.GetProperty("steps")[word].GetInt32();
         }
@@ -357,7 +357,7 @@ internal static class RetailCases
                 || !expected.DistanceRange.AsSpan().SequenceEqual(l.DistanceRange) || !expected.DistanceActor.AsSpan().SequenceEqual(l.DistanceActor))
                 return $"distance lights 800b22e2..800b2339 differ: retail {distanceAfter.GetString()}";
         }
-        if (after.TryGetProperty("words", out var wordsAfter) && (wordsAfter.GetProperty("lock").GetInt32() != host.PartyLockBits || wordsAfter.GetProperty("flags").GetInt32() != host.Control.TurnFlags || wordsAfter.GetProperty("w233c").GetInt32() != host.Control.Word233C
+        if (after.TryGetProperty("words", out var wordsAfter) && (wordsAfter.GetProperty("lock").GetInt32() != host.PartyLockBits || wordsAfter.GetProperty("flags").GetInt32() != host.Control.TurnFlags || wordsAfter.GetProperty("w233c").GetInt32() != host.Control.Word233C || wordsAfter.GetProperty("travel").GetInt32() != host.TravelFlags
             || Enumerable.Range(0, 3).Any(word => wordsAfter.GetProperty("steps")[word].GetInt32() != host.Control.TurnSteps[word])))
             return $"+0x2318 / 800b21ae..b2 / 800b21d2 retail {wordsAfter}, runtime {host.PartyLockBits:x} {string.Join(',', host.Control.TurnSteps)} {host.Control.TurnFlags:x}";
         if (after.TryGetProperty("draw", out var drawAfter) && (drawAfter[0].GetInt32() != (short)host.Control.DrawBoundary || drawAfter[1].GetInt32() != vm.ObjectTurnX || drawAfter[2].GetInt32() != vm.ObjectTurnY || drawAfter[3].GetInt32() != vm.ObjectTurnZ))

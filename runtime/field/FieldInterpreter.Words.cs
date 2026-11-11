@@ -65,6 +65,10 @@ public sealed partial class FieldInterpreter
         });
         // fe 8d n (8008f394): 800b233c = n (800acdec +1); 4 bytes.
         Register(0x18d, static vm => { vm.Host.Control.Word233C = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });
+        // fe bc flags (80087d80): campaign +0x1834 = s16 at +1 (flags +3 bit 0x80) or the variable; 5 bytes.
+        Register(0x1bc, static vm => { vm.Host.TravelFlags = vm.Operand(2, vm.U8(4), 0x80) & 0xffff; vm.Advance(5); });
+        // fe d2 (8008752c): nothing but the PC; 4 bytes.
+        Register(0x1d2, static vm => vm.Advance(4));
         // d5 mask (80092628): 800b217a = the u16 at +1 (800acdb8, raw); 3 bytes.
         Register(0xd5, static vm => { vm.Host.ButtonMask = vm.U16(1); vm.Advance(3); });
     }

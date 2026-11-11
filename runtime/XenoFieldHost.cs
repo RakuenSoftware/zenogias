@@ -426,6 +426,8 @@ public sealed partial class XenoFieldHost : IFieldHost
             for (int id = 0; id < 11; id++) World.Roster.Get(id).PartyLocked = (value & 1 << id) != 0;
         }
     }
+    /// <summary>Campaign +0x1834: the world map's travel flags (XenoWorld.WorldMap.Flags).</summary>
+    public int TravelFlags { get => World.WorldMap.Flags; set => World.WorldMap.Flags = (ushort)value; }
     /// <summary>800b217a: the field input's enabled mask (<see cref="FieldInputState.EnabledMask"/>).</summary>
     public int ButtonMask { get => Field.Input.EnabledMask; set => Field.Input.EnabledMask = value & 0xffff; }
     /// <summary>[8005a39c]+0x1d32: XenoWorld.PartyFrameMask (u16).</summary>

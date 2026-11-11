@@ -84,5 +84,20 @@ public sealed partial class FieldInterpreter
             }
             vm.Yielded = true;
         });
+        // fe ca mode (800a0ee8): the running actor's rig slot (+0x12c bits 13..15), +4 loses 0x2000. Mode 0: the slot's
+        // controller +0x34 = 0; mode 1: the slot's Gear is freed (801e8030) and 800b2264 counts one slot fewer; both 3 bytes.
+        // Other modes leave the PC one past the fe byte (the dispatcher's advance). The frame yields.
+        Register(0x1ca, static vm =>
+        {
+            var entity = vm.Entity; int slot = (int)(entity.Flags12C >> 13) & 7;
+            entity.Flags4 &= ~0x2000u;
+            switch (vm.U8(2))
+            {
+                case 0: vm.Host.PauseRig(slot); vm.Advance(3); break;
+                case 1: vm.Host.RemoveRig(slot); vm.Rigs.Count--; vm.Advance(3); break;
+                default: vm.Advance(1); break;   // the fe dispatcher's own advance (800869b8) stays: the PC is on the sub-opcode
+            }
+            vm.Yielded = true;
+        });
     }
 }

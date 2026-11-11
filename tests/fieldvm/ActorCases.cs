@@ -104,6 +104,7 @@ internal static class ActorCases
             host.Menus.Request = jumpSetup.GetProperty("menu").GetInt32(); host.Actor(0).Material = (int)jumpSetup.GetProperty("material").GetUInt32(); vm.JumpTrailIndex = 0x5a5a;
         }
         machine?.Invoke(vm);
+        if (item.TryGetProperty("rigs", out var rigs)) vm.Rigs.Count = rigs.GetInt32();
         if (item.TryGetProperty("rig_word", out var rigWord)) vm.Rigs.FrameWord = (short)rigWord.GetInt32();
         if (item.TryGetProperty("gear_actors", out var gearActors)) for (int slot = 0; slot < 3; slot++) vm.GearActors[slot] = gearActors[slot].GetInt32();
         if (item.TryGetProperty("turn_rate", out var turnRate)) vm.TurnRate = (short)turnRate.GetInt32();
@@ -287,6 +288,8 @@ internal static class ActorCases
                 case "sound": retailCalls.Add($"sound-or-stop {a[0]} {a[1]}"); break;
                 case "face": retailCalls.Add($"face(0,{(short)a[1]})"); break;
                 case "animate": break; // +0xe8 is compared
+                case "rig_remove": retailCalls.Add($"rig_remove({a[0]})"); break;     // 801e8030
+                case "rig_pause": retailCalls.Add($"rig_pause({a[0]})"); break;       // the slot's controller +0x34 = 0
                 case "blend": retailCalls.Add($"blend({((a[0] & 0xffffffffL) - 0x80110000L) / 0x100},{a[1]})"); break;   // 80023290 on the actor's drawn object
                 case "pages": retailCalls.Add($"pages({string.Join(',', a)})"); break;                     // 8002303c's table, entries 1..
                 case "speed" or "turn": break; // presented through ActorChanged
@@ -296,6 +299,7 @@ internal static class ActorCases
         if (after.TryGetProperty("drawn_objects", out var drawnObjects))
             for (int actor = 0; actor < ActorCount; actor++)
                 if (drawnObjects[actor].GetInt32() != host.DrawnObjects[actor]) return $"actor {actor} drawn object (field entity +4) retail {drawnObjects[actor].GetInt32()}, runtime {host.DrawnObjects[actor]}";
+        if (after.TryGetProperty("rigs", out var rigsAfter) && rigsAfter.GetInt32() != vm.Rigs.Count) return $"800b2264 retail {rigsAfter.GetInt32()}, runtime {vm.Rigs.Count}";
         if (after.TryGetProperty("rig_word", out var rigWordAfter) && rigWordAfter.GetInt32() != vm.Rigs.FrameWord) return $"800b234a retail {rigWordAfter.GetInt32():x}, runtime {vm.Rigs.FrameWord:x}";
         if (after.TryGetProperty("looks", out var looksAfter))
             for (int actor = 0; actor < ActorCount; actor++)
