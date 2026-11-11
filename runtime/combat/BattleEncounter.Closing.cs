@@ -16,7 +16,7 @@ public sealed partial class BattleEncounter
     /// event executed OP25 returns 3 with the end byte rewritten to 1, so nothing is awarded (801e2644). After a
     /// victory or such a defeat the event runs once more, unless it ended the battle itself without ever halting
     /// (800714c0..800714d8): variable 0 becomes 0xff, variables 16..18 the knock-out bit of each party member and
-    /// of its Gear, the halt is cleared and the interpreter runs to the next OP22. An OP21 during that run only
+    /// of its Gear, the halt is cleared and the interpreter runs to the next OP22. An OP37 (801e74b8) during that run only
     /// cancels the awards. Returns true once the result program may follow.</summary>
     public bool AdvanceClosing()=>ReferenceEquals(World.Battle,State) && AdvanceClosing(State);
     public static bool AdvanceClosing(BattleState State)

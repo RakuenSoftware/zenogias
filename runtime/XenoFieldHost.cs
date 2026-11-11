@@ -438,15 +438,19 @@ public sealed class XenoFieldHost : IFieldHost
     {
         var effect = Screen.Effects[layer];
         float Channel(int value, int step) => Math.Clamp((value + (long)step * effect.Ticks) / 65280f, 0, 1);
-        var (blend, gain, alpha) = effect.Mode switch
-        {
-            0 => (CanvasItemMaterial.BlendModeEnum.Mix, 1f, .5f), 1 => (CanvasItemMaterial.BlendModeEnum.Add, 1f, 1f),
-            2 => (CanvasItemMaterial.BlendModeEnum.Sub, 1f, 1f), 3 => (CanvasItemMaterial.BlendModeEnum.Add, .25f, 1f),
-            _ => throw new InvalidOperationException($"Screen effect mode {effect.Mode} (f1 8008b248) is not a semi-transparency rate."),
-        };
+        var (blend, gain, alpha) = SemiTransparency(effect.Mode, "f1 8008b248");
         var error = Scene.SetScreenColorEffect(new Color(Channel(effect.Red, effect.RedStep), Channel(effect.Green, effect.GreenStep), Channel(effect.Blue, effect.BlueStep), alpha), Math.Max(1, effect.Ticks), blend, false, gain, releaseWhenZero: true);
         if (error != Error.Ok) throw new InvalidOperationException($"Screen effect: the engine refused layer {layer} ({error}).");
     }
+
+    /// <summary>The PSX semi-transparency rate of a screen tile as the engine's screen effect blend: 0 mixes at half
+    /// opacity, 1 adds, 2 subtracts, 3 adds a quarter. Field layers (f1) and the battle fader (800b39c0) draw the same tile.</summary>
+    public static (CanvasItemMaterial.BlendModeEnum Blend, float Gain, float Alpha) SemiTransparency(int mode, string caller) => mode switch
+    {
+        0 => (CanvasItemMaterial.BlendModeEnum.Mix, 1f, .5f), 1 => (CanvasItemMaterial.BlendModeEnum.Add, 1f, 1f),
+        2 => (CanvasItemMaterial.BlendModeEnum.Sub, 1f, 1f), 3 => (CanvasItemMaterial.BlendModeEnum.Add, .25f, 1f),
+        _ => throw new InvalidOperationException($"Screen effect mode {mode} ({caller}) is not a semi-transparency rate."),
+    };
 
     public void BackgroundChanged()
     {

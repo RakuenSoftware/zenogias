@@ -66,16 +66,17 @@ public sealed partial class BattleEventInterpreter
         On(0x0e, static ev => { ev.Variable(ev.Word(1))--; return 3; });
 
         // ---- dialogue ----------------------------------------------------------------------------------------------
-        // 801e71d4: 801e6ce8(message u16 +1, portrait +0x24, flags +3) -> 4 once the window closed, else 0.
+        // 801e71d4: 801e6ce8(message u16 +1, portrait +0x24, flags +3) -> 4 once the window closed, else 0. The routine
+        // reads the style [800d3278]+0x7f6 (BattleCinematicState.Dialogue) and, closing, copies the defaults back (801e7160).
         On(0x18, static ev => ev.Host.Dialogue(ev.Actor, ev.Word(1), ev.Self.Portrait, ev.Byte(3)) ? 4 : 0);
-        // 801e7278: five operands (mode 1); x, y, width, height = the operand or, when zero, the default (801e9c10:
-        // 7fff 7fff 10 8); flags = the fifth.
+        // 801e7278: five operands (mode 1); x, y, width, height = the operand (unsigned halfword) or, when zero, the
+        // default (801e9c10); flags = the fifth.
         On(0x1a, static ev =>
         {
             ev.Decode(5);
-            short[] defaults = [0x7fff, 0x7fff, 0x10, 0x8];
-            for (int index = 0; index < 4; index++) ev.DialogueStyle[index] = ev.Operands[index] != 0 ? ev.Operands[index] : defaults[index];
-            ev.DialogueStyle[4] = ev.Operands[4];
+            double Pick(int index, double fallback) => ev.Operands[index] != 0 ? ev.OperandU16(index) : fallback;
+            var defaults = DialogueDefaults;
+            ev.State.Dialogue = new() { X = Pick(0, defaults.X), Y = Pick(1, defaults.Y), Width = Pick(2, defaults.Width), Height = Pick(3, defaults.Height), Flags = (uint)ev.OperandU16(4) };
             return 11;
         });
         // 801e7314: portrait (+0x24) = byte +1; f3 and above name a party position (800d2c31 + code = 800d2d24[code - f3]).
@@ -119,13 +120,18 @@ public sealed partial class BattleEventInterpreter
         On(0x37, static ev => { ev.State.RequestEnd(); return 1; });
         // 801e775c: 800c3d5c = 1 (a defeat returns 3 to the field).
         On(0x25, static ev => { ev.State.ScriptedDefeat = true; return 1; });
-        // 801e7700: 8005947c = formation + 1 (zero: none), 8005954c = entry mode.
+        // 801e7700: 8005947c = formation + 1 (zero: none) and 8005954c = entry mode, also when the formation byte is ff
+        // (nothing queued): the entry mode write is unconditional.
         On(0x24, static ev =>
         {
             ev.Decode(2);
             int queued = (ev.OperandU8(0) + 1) & 0xff;
-            try { ev.State.Chain = queued == 0 ? null : ChainedBattle.Queue(queued - 1, ev.OperandU8(1)); }
-            catch (ArgumentException error) { throw ev.Error("chained formation outside the owner's domain: " + error.Message); }
+            try
+            {
+                ev.State.SelectedEntry = BattleEntryRegisters.Mode(ev.OperandU8(1));
+                ev.State.Chain = queued == 0 ? null : ChainedBattle.Queue(queued - 1, ev.OperandU8(1));
+            }
+            catch (ArgumentException error) { throw ev.Error("chained formation or entry mode outside the owner's domain: " + error.Message); }
             return 5;
         });
         // 801e7770: 8006f94e/50/52/54 = field, yaw, entry, mode; 8001ac94.
