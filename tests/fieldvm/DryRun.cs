@@ -5,10 +5,11 @@ using Xeno.Field;
 
 namespace Xeno.Tests.FieldVm;
 
-/// <summary>run --field=N [--frames=K]: field start and K frames on a host with no engine; reports where it stops.</summary>
+/// <summary>run --field=N [--frames=K] [--pad=HEX]: field start and K frames on a host with no engine (the pad word held every
+/// frame); reports where it stops and the first random encounter the field's own scripts request.</summary>
 internal static class DryRun
 {
-    public static int Run(string image, int field, int frames)
+    public static int Run(string image, int field, int frames, int pad = 0)
     {
         using var disc = XenoDisc.OpenImage(image);
         var archive = new FieldArchive(disc.Field(field));
@@ -17,6 +18,8 @@ internal static class DryRun
         var state = disc.DirectoryFile(16, 1); var overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
         var host = new UnboundFieldHost(0xff, 0xff, 0xff) { Overlay = address => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))), DialogueBlock = archive.Dialogue };
         for (int slot = 0; slot < 3; slot++) host.Characters[slot] = state[0x1d34 + slot];
+        host.Encounters = FieldEncounters.ForSection(archive.Encounters); host.Buttons = pad;
+        for (int actor = 0; actor < script.ActorCount; actor++) host.Positions[actor] = default;
         var vm = new FieldInterpreter(script, new FieldVariableBank(new ScriptVariables(0, 0x400), new ScriptVariables(0x400, 0x400)), host);
         var missing = new System.Collections.Generic.SortedDictionary<string, int>();
         if (Environment.GetEnvironmentVariable("FIELDVM_SKIP") == "1")
@@ -42,9 +45,15 @@ internal static class DryRun
                 }
                 vm.Host.Camera.Frame(vm.Host); vm.Frame();   // 80073230 then 800a2030, as the field loop
                 host.Pictures.Frame(host);                   // 800757f0 / 800757f8
+                if (host.Calls.Find(call => call.StartsWith("encounter(", StringComparison.Ordinal)) is { } started)
+                {
+                    var owner = host.Encounters;
+                    Console.WriteLine($"field {field}: frame {frame}: {started} (weights {string.Join(',', owner.Weights)}, period {owner.Period}, count {owner.Count}, music {owner.BattleMusic:x}, seed {host.Random.Seed:x8})");
+                    break;
+                }
                 if (movies.Begin(1)) { screen.Shown = -1; Console.WriteLine($"field {field}: frame {frame}: movie file {screen.File} sector {screen.Sector} frames {host.Movie.FirstFrame}..{host.Movie.LastFrame} state {host.Movie.State} xa channel {screen.Audio} cues {host.Movie.CueList}"); }
             }
-            Console.WriteLine($"field {field}: {frames} frames, {vm.Executed} instructions");
+            Console.WriteLine($"field {field}: {frames} frames, {vm.Executed} instructions; encounters period {host.Encounters.Period} count {host.Encounters.Count} countdown {host.Encounters.Countdown}, controlled {host.ControlledActor}");
             var pictures = host.Pictures;
             Console.WriteLine($"  pictures: vram calls {host.VramCalls.Count} [{string.Join(" ", System.Linq.Enumerable.Take(host.VramCalls, 6))}] strips {pictures.Strips.Count} palette rows {(pictures.Capture?.Length ?? 0) / 256} screen mode {pictures.ScreenMode}");
             for (int actor = 0; actor < vm.Entities.Length; actor++)

@@ -84,6 +84,7 @@
     <Compile Include="../../runtime/combat/GearCommandPanel.cs" />
     <Compile Include="../../runtime/combat/GearCockpitDecoration.cs" />
     <Compile Include="../../runtime/combat/BattleEncounter*.cs" />
+    <Compile Include="../../runtime/battle/*.cs" />
     <Compile Include="../../runtime/combat/AttackProfile.Import.cs" />
     <Compile Include="../../runtime/combat/BattleDecisions.cs" />
     <Compile Include="../../runtime/combat/ai/*.cs" />

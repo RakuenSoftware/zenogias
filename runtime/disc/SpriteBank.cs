@@ -78,11 +78,11 @@ public sealed class SpriteBank
         PaletteCount = U16(PaletteTable); PaletteVariants = U16(PaletteTable + 2);
     }
 
-    internal uint U32(int at) => at >= 0 && at + 4 <= Data.Length ? BinaryPrimitives.ReadUInt32LittleEndian(Data.AsSpan(at)) : throw Outside(at, 4);
-    internal ushort U16(int at) => at >= 0 && at + 2 <= Data.Length ? BinaryPrimitives.ReadUInt16LittleEndian(Data.AsSpan(at)) : throw Outside(at, 2);
-    internal short S16(int at) => (short)U16(at);
-    internal byte U8(int at) => at >= 0 && at < Data.Length ? Data[at] : throw Outside(at, 1);
-    internal sbyte S8(int at) => (sbyte)U8(at);
+    public uint U32(int at) => at >= 0 && at + 4 <= Data.Length ? BinaryPrimitives.ReadUInt32LittleEndian(Data.AsSpan(at)) : throw Outside(at, 4);
+    public ushort U16(int at) => at >= 0 && at + 2 <= Data.Length ? BinaryPrimitives.ReadUInt16LittleEndian(Data.AsSpan(at)) : throw Outside(at, 2);
+    public short S16(int at) => (short)U16(at);
+    public byte U8(int at) => at >= 0 && at < Data.Length ? Data[at] : throw Outside(at, 1);
+    public sbyte S8(int at) => (sbyte)U8(at);
     private InvalidDataException Outside(int at, int size) => new($"Sprite bank read of {size} bytes at 0x{at:x} is outside the bank (0x{Data.Length:x} bytes).");
 
     /// <summary>Offset of animation <paramref name="animation"/>'s header.</summary>

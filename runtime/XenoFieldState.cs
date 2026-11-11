@@ -121,6 +121,28 @@ public sealed class FieldInputState
         Pressed|=raw&~Raw&EnabledMask; Accumulated|=buttons; Raw=raw;
         if (Buttons!=buttons) { Buttons=buttons; Serial++; }
     }
+    /// <summary>The pad driver's vsync step (8003634c -> 800358bc): poll count 80059488 + 1; new presses 8005948c =
+    /// (raw ^ previous) &amp; raw restart the repeat delay 8005022c; the repeat word 800594a4 is the new presses for 0x20
+    /// polls after the last one, then the held buttons on every fourth poll (count &amp; 3 == 0) and the new presses
+    /// otherwise. The field frame (80074700) gathers both, masked by <see cref="EnabledMask"/> (800b217a), into 800c2694
+    /// and 800c3900.</summary>
+    public void Poll(int raw)
+    {
+        PollCount++;
+        int pressed=(raw^_previousPoll)&raw; _previousPoll=raw;
+        if (pressed!=0) _repeatDelay=0;
+        int repeat=raw;
+        if (_repeatDelay<0x20) { _repeatDelay++; repeat=pressed; }
+        else if ((PollCount&3)!=0) repeat=pressed;
+        _framePressed|=pressed&EnabledMask; _frameRepeat|=repeat&EnabledMask;
+        SetButtons(raw);
+    }
+    /// <summary>80074700: the field frame takes the gathered words (800c2694 pressed, 800c3900 repeat) and starts over.</summary>
+    public void BeginFrame() { FramePressed=_framePressed; FrameRepeat=_frameRepeat; _framePressed=_frameRepeat=0; }
+    /// <summary>800c2694 / 800c3900 for the current field frame.</summary>
+    public int FramePressed, FrameRepeat;
+    public int PollCount;
+    private int _previousPoll, _repeatDelay, _framePressed, _frameRepeat;
 }
 public sealed class FieldCheckpointState
 {
@@ -261,6 +283,8 @@ public sealed class XenoFieldState
     /// <summary>Advances when the party organisation screen moved roster records, so party views are observed again.</summary>
     public int PartyRevision;
     public readonly FieldEncounterState Encounters = new();
+    /// <summary>The disc path's random encounters (f7 / a7, 80079288): the field's weights from its encounter section.</summary>
+    public Xeno.Field.FieldEncounters RandomEncounters { get; set; } = new();
     public readonly FieldTransitionState Transition = new();
     public readonly FieldMovieState Movie = new();
     /// <summary>The disc field's movie words (800c3a20.., 800adb70.., 800b06a0): written by the movie opcodes, played by the field movie loop.</summary>
