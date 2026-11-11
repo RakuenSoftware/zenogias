@@ -296,10 +296,11 @@ public sealed partial class BattlePlayback : IBattleEffectHost
 
     /// <summary>801e950c: 800245d8 with the sprite's current animation (+af) again.</summary>
     public void RestartEventAnimation(int slot) { var task = EventSprite(slot, "801e950c"); Vm.StartAnimation(task, task.Animation); }
-    /// <summary>801e9550: +9e (wait) and +34 (frame base) = 0, +40 &amp;= ~fc.</summary>
+    /// <summary>801e9550: the slot's record in the sprite table 800ccb3c (a Gear's body record when mounted): +9e (wait) and
+    /// +34 (frame base) = 0, +40 &amp;= ~fc.</summary>
     public void ResetEventPlayback(int slot)
     {
-        var task = EventSprite(slot, "801e9550");
+        var task = ((uint)slot < (uint)Bodies.Length ? Bodies[slot] : null) ?? throw new BattleEffectException($"Battle event 801e9550: slot {slot} has no record in the sprite table 800ccb3c.");
         task.Wait = 0; task.Frame = 0; task.Set32(0x40, task.S32(0x40) & ~0xfc);
     }
     /// <summary>OP45 every execution: 80085388 clears the pending damage records ([800c3eac]+2da = 0, no action may be
