@@ -928,8 +928,25 @@ class BattleEffectCompiler:
                         address=stack_pointer+selector
                         if selector&128 or not 0<=address<15 or stack_values[address] is None or stack_values[address+1] is None:raise ValueError('Untranslated indexed sprite axis scale operand.')
                         axis=0 if operation==0xe9 else 1
-                        if state['axes_scale'][axis] is None:raise ValueError('A live sprite axis scale needs live conversion.')
                         low,high=stack_values[address],stack_values[address+1]
+                        live=own+['axis_scale',str(axis)]
+                        if state['axes_scale'][axis] is None:
+                            # A scale set from a run-time local before: the axis word lives in axis_scale (16.16
+                            # fixed, 4096 = 1) and this write adds twice the halfword to it, wrapped to 16 bits.
+                            operand=own+['move_operand'];delta=own+['axis_scale_delta'];step_path=own+['axis_scale_step']
+                            self.world[identifier].setdefault('axis_scale_step',0)
+                            effects=[dict(op='copy' if 'value_path' in high else 'set',path=operand,**high),
+                                     dict(op='math',path=operand,operator='bit_and',value=255,bits=8,signed=True),
+                                     dict(op='math',path=operand,operator='mul',value=256,bits=32,signed=True),
+                                     dict(op='math',path=operand,operator='add',**({'value_path':low['value_path']} if 'value_path' in low else {'value':low['value']&255}),bits=32,signed=True),
+                                     dict(op='math',path=operand,operator='mul',value=2,bits=32,signed=True),
+                                     dict(op='copy',path=step_path,value_path=live),
+                                     dict(op='math',path=operand,operator='add',value_path=live,bits=16,signed=True),
+                                     dict(op='copy',path=live,value_path=operand),
+                                     dict(op='math',path=step_path,operator='sub',value_path=operand,bits=32,signed=True),
+                                     dict(op='copy',path=delta,value_path=step_path,scale=-1/4096)]
+                            emit([dict(type='sprite.style',args=dict(actor=actor),args_from={'scale_x_delta' if axis==0 else 'scale_y_delta':delta})],effects)
+                            continue
                         previous=int(round(state['axes_scale'][axis]*4096))
                         if 'value' in low and 'value' in high:
                             value=(low['value']&255)|((((high['value']&255)^128)-128)<<8)
@@ -945,8 +962,10 @@ class BattleEffectCompiler:
                                  dict(op='math',path=operand,operator='add',**({'value_path':low['value_path']} if 'value_path' in low else {'value':low['value']&255}),bits=32,signed=True),
                                  dict(op='math',path=operand,operator='mul',value=2,bits=32,signed=True),
                                  dict(op='math',path=operand,operator='add',value=previous,bits=16,signed=True),
+                                 dict(op='copy',path=live,value_path=operand),
                                  dict(op='copy',path=delta,value_path=operand,scale=1/4096,offset=-previous/4096)]
-                        # The new scale is only known at run time; a later relative write to this axis needs it.
+                        # The new scale is only known at run time; a later relative write to this axis reads it.
+                        self.world[identifier].setdefault('axis_scale',{'0':0,'1':0})
                         state['axes_scale'][axis]=None
                         emit([dict(type='sprite.style',args=dict(actor=actor),args_from={'scale_x_delta' if axis==0 else 'scale_y_delta':delta})],effects)
                         self.dynamic_controllers.add(identifier)

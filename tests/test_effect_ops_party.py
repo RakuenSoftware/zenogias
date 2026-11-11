@@ -134,6 +134,58 @@ class PrimarySetBoundTests(unittest.TestCase):
         self.assertEqual(clip[0]['sequence'],[dict(frame=0,ticks=1),dict(frame=0,ticks=2),dict(frame=517,ticks=1)])
 
 
+def run_effects(compiler,flow_id,randoms):
+    """Apply a linear flow's effects in node order (no branches), with each random draw replaced by `randoms`."""
+    import math as _math
+    world={'battle_effects':compiler.world};draws=iter(randoms);styles=[]
+    def get(path):
+        value=world
+        for part in path:value=value[part]
+        return value
+    def put(path,value):
+        get(path[:-1])[path[-1]]=value
+    def wrap(value,bits,signed):
+        value=int(value)&((1<<bits)-1)
+        return value-(1<<bits) if signed and value>=1<<(bits-1) else value
+    flow=next(item for item in compiler.catalog if item['id']==flow_id)
+    for key in sorted(flow['nodes'],key=lambda name:float(name.split('.')[0])):
+        for edge in flow['nodes'][key]['transitions'][:1]:
+            for effect in edge.get('effects',[]):
+                op=effect['op'];path=effect['path']
+                if op=='random':put(path,next(draws))
+                elif op=='set':put(path,effect['value'])
+                elif op=='copy':
+                    value=get(effect['value_path'])*effect.get('scale',1)+effect.get('offset',0)
+                    put(path,_math.floor(value) if effect.get('rounding')=='floor' else value)
+                elif op=='math':
+                    operand=get(effect['value_path']) if 'value_path' in effect else effect['value']
+                    value={'add':lambda a,b:a+b,'sub':lambda a,b:a-b,'mul':lambda a,b:a*b,'bit_and':lambda a,b:int(a)&int(b)}[effect['operator']](get(path),operand)
+                    put(path,wrap(value,effect.get('bits',32),effect.get('signed',True)))
+                else:raise AssertionError(op)
+            for command in edge.get('commands',[]):
+                if command['type']=='sprite.style' and command.get('args_from',{}).get('scale_x_delta'):styles.append(get(command['args_from']['scale_x_delta']))
+    return styles
+
+
+class LiveAxisScaleTests(unittest.TestCase):
+    def test_a_second_run_time_x_scale_write_adds_to_the_first(self):
+        # B8 2 reserves locals 14/15; E5 0 / E5 1 draw them (x256/256 keeps the byte); C8 E9 00 twice adds
+        # twice the halfword (low local 14, high local 15) to the 4096-based X scale (kernel 80021374).
+        body=[0xb8,2, 0xe5,0,0, 0xe5,1,0, 0xc8,0xe9,0, 0xc8,0xe9,0, 0x8e]
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        compiler.sources['character.0']=struct.pack('<2H',0,2)+bytes(body);compiler.sprites['character.0']=FakeSprite(4)
+        compiler.controller('t','character.0',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3',origin='0')))
+        # E5's maximum 0 scales by 0/256, so both locals read 0: each write adds 0. Use the stored path instead.
+        flow=next(item for item in compiler.catalog if item['id']=='t')
+        for node in flow['nodes'].values():
+            for edge in node['transitions']:
+                edge['effects']=[effect for effect in edge.get('effects',[]) if not (effect['op']=='copy' and effect.get('rounding')=='floor')]
+        # Draws: low 0x00, high 0x02 -> halfword 0x200, twice = 0x400 per write; 8192 -> 9216 -> 10240.
+        steps=run_effects(compiler,'t',[0x00,0x02])
+        self.assertEqual(steps,[1024/4096,1024/4096])
+        self.assertEqual(compiler.world['t']['axis_scale']['0'],10240)
+
+
 class CameraClimbAdditionTests(unittest.TestCase):
     def test_a6_adds_to_the_linked_camera_vertical_velocity(self):
         from asset_pipeline.battle_choreography import BattleChoreographyCompiler
