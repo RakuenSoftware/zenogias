@@ -27,6 +27,16 @@ public sealed partial class FieldInterpreter
         Register(0x11a, static vm => vm.BindStagedMember());                                         // fe 1a, 8008b894
         Register(0x119, static vm => vm.LeaveParty());                                               // fe 19, 8008c334
         Register(0x5c, static vm => vm.BindGearActor());                                             // 800a0228
+        Register(0x1b5, static vm => { vm.Host.PartyPlacing = (ushort)(vm.Host.PartyPlacing + 1); vm.Advance(2); });   // fe b5, 80087fa4
+        Register(0x143, static vm => { vm.Trail.KeepUp = 1; vm.Advance(2); });                       // fe 43, 8009b15c: 800b21cf = 1
+        Register(0x144, static vm =>                                                                 // fe 44, 8009b184
+        {
+            vm.Trail.KeepUp = 0; vm.Host.PartyActorsSuspended = false;                               // 800b21cf, 800b21cc
+            vm.RestartTrail();
+            vm.Advance(2);
+        });
+        Register(0x124, static vm => vm.GatherParty());                                              // fe 24, 8009b210
+        Register(0x123, static vm => vm.PlaceParty());                                               // fe 23, 8009b398
     }
 
     /// <summary>The handler parks on its own instruction for the frame (pc back on it, 800b00c0 = 1).</summary>
@@ -314,5 +324,109 @@ public sealed partial class FieldInterpreter
         entity.Flags0 |= 0x20000;
         entity.Flags4 |= 0xc00;
         Advance(3);
+    }
+
+    /// <summary>8009b338: the trail indexes 800b2360..68 reset, 800b21ce = 0, the controlled actor records 32 trail entries
+    /// (80081c54).</summary>
+    private void RestartTrail()
+    {
+        Trail.Index[0] = Trail.Index[1] = Trail.Index[2] = 0;
+        Host.IdleMarksSuppressed = false;
+        for (int record = 0; record < FieldPartyTrail.Length; record++) RecordTrail(Host.ControlledActor);
+    }
+
+    /// <summary>
+    /// fe 24 (8009b210): every party slot's actor walks to where slot 0's actor stands (8009aee0, stand direction its own);
+    /// the frame yields. Once all three arrived the script continues, 800b21cc and 800b2348 clear and the trail restarts
+    /// (8009b338); otherwise 800b21cc = 1 and the instruction waits.
+    /// </summary>
+    private void GatherParty()
+    {
+        var leader = Host.ActorPosition(Host.PartyActor(0)).Integer;
+        int arrived = 0;
+        for (int slot = 0; slot < 3; slot++) if (WalkSlotTo(slot, (short)leader.X, (short)leader.Z, 0xff)) arrived |= 1 << slot;
+        Yielded = true;
+        if (arrived == 7)
+        {
+            Advance(2);
+            Host.PartyActorsSuspended = false; Host.PartyPlacing = 0;
+            RestartTrail();
+        }
+        else Host.PartyActorsSuspended = true;
+    }
+
+    /// <summary>
+    /// fe 23 (8009b398): each party slot's actor walks to its own point (x / z operands +2.. with flag byte +0xe: masks 0x80 /
+    /// 0x40, 0x20 / 0x10, 0x08 / 0x04; stand directions +0xf / +0x11 / +0x13, 800aea34). Slot 0's x 0x7fff instead stands
+    /// every party actor (+0x104 = +0x106 |= 0x8000) and continues. Otherwise the frame yields; once all three arrived 800b2348
+    /// and 800b21cc clear and the script continues, else 800b21cc = 1 and it waits; 800b21ce = 1 either way.
+    /// </summary>
+    private void PlaceParty()
+    {
+        int flags = U8(0xe);
+        if (Operand(2, flags, 0x80) == 0x7fff)
+        {
+            Advance(0x15);
+            Host.IdleMarksSuppressed = true;
+            for (int slot = 0; slot < 3; slot++)
+            {
+                int actor = Host.PartyActor(slot); if (actor == 0xff) continue;
+                var words = Host.Actor(actor); ushort stand = (ushort)(words.Direction106 | 0x8000);
+                words.Direction = stand; words.Direction106 = stand;
+                Host.ActorChanged(actor, ActorChange.Direction);
+            }
+            return;
+        }
+        int arrived = 0;
+        (int X, int XMask, int Z, int ZMask, int Direction)[] points = [(2, 0x80, 4, 0x40, 0xf), (6, 0x20, 8, 0x10, 0x11), (10, 0x08, 12, 0x04, 0x13)];
+        for (int slot = 0; slot < 3; slot++)
+        {
+            var (x, xMask, z, zMask, direction) = points[slot];
+            if (WalkSlotTo(slot, Operand(x, flags, xMask), Operand(z, flags, zMask), ImmediateOrVariable(direction))) arrived |= 1 << slot;
+        }
+        Yielded = true;
+        if (arrived == 7) { Host.PartyPlacing = 0; Advance(0x15); Host.PartyActorsSuspended = false; }
+        else Host.PartyActorsSuspended = true;
+        Host.IdleMarksSuppressed = true;
+    }
+
+    /// <summary>
+    /// 8009aee0(slot, x, z, direction): party slot <paramref name="slot"/>'s actor (8005a444) walks to (x, z). None, or a
+    /// hidden one (object flag 0x20), has arrived. Its model speed (+0x18) is 0x4000000 / +0x76 when 0; +0 |= 0x400000. Farther
+    /// than its speed (80099a8c(speed &gt;&gt; 15) + 1 &lt; 80099a4c(dx, dz)) it heads there (8007b694: +0x104 = +0x106) and
+    /// counts the frames it stood still (+0x6e against +0x68..+0x6c); after 0x41 of them, or while 800b2348 is set, it is
+    /// placed there (8009e574) and arrives. Arriving stands it (+0x11c while +0 has 0x8000, else +0x106 for direction 0xff,
+    /// else 800aea34[direction]; bit 15), at (x, z) exactly (+0x20 / +0x28), +0x6e = 0, +0 loses 0x2200800.
+    /// </summary>
+    private bool WalkSlotTo(int slot, int x, int z, int direction)
+    {
+        int index = Host.PartyActor(slot);
+        if (index == 0xff || (Entities[index].ObjectFlags & 0x20) != 0) return true;
+        var entity = Entities[index]; var actor = Host.Actor(index);
+        if (actor.ObjectSpeed == 0) actor.ObjectSpeed = 0x4000000 / actor.AnimationSpeed;
+        int steps = Root(actor.ObjectSpeed >> 15) + 1;
+        var at = Host.ActorPosition(index); var here = at.Integer;
+        int dx = x - (short)here.X, dz = z - (short)here.Z;
+        int distance = Root(dx, dz);
+        entity.Flags0 |= 0x400000;
+        if (steps < distance)
+        {
+            if (actor.Previous == here) actor.StuckFrames++; else actor.StuckFrames = 0;
+            ushort heading = (ushort)(-Host.Ratan2(dz, dx) & 0xfff);                                // 8007b694
+            actor.Direction = heading; actor.Direction106 = heading;
+            Host.ActorChanged(index, ActorChange.Direction);
+            if (actor.StuckFrames < 0x41 && Host.PartyPlacing == 0) return false;
+            int running = Actor; Select(index);
+            try { Place(x, z); } finally { Select(running); }                                     // 8009e574
+        }
+        ushort stand = (entity.Flags0 & 0x8000) != 0 ? actor.Direction11C : direction == 0xff ? actor.Direction106 : (ushort)Host.OverlayHalf(WalkDirections + 2 * direction);
+        stand |= 0x8000;
+        actor.Direction = stand; actor.Direction106 = stand;
+        var now = Host.ActorPosition(index);
+        Host.MoveActorTo(index, new Fixed3(x << 16, now.Y, z << 16));
+        actor.StuckFrames = 0;
+        entity.Flags0 &= 0xfddff7ff;
+        Host.ActorChanged(index, ActorChange.Direction);
+        return true;
     }
 }

@@ -216,6 +216,10 @@ public sealed class XenoFieldState
     public int MenuOverride { get => Menus.Override; set => Menus.Override = value; }
     /// <summary>fe b5 request counter (800b2348): while nonzero fe 23 / fe 24 place party members instead of walking them.</summary>
     public int PartyMoveInstant;
+    /// <summary>800b21cc: party actors (8005a444..) are not run (800a215c) while fe 23 / fe 24 walk them into place.</summary>
+    public bool PartyActorsSuspended;
+    /// <summary>800b21ce: a7 does not idle-mark the actors it does not control (fe 23 sets it; 8009b338 / fe 44 clear it).</summary>
+    public bool IdleMarksSuppressed;
     /// <summary>fe 39 surface-push speed scale (800b218c), signed 12-bit fixed; 0x1000 on field entry.</summary>
     public int SurfacePushScale = 0x1000;
     /// <summary>7f surface-push heading offset (800b2178), a 12-bit angle added to each pushing material's direction.</summary>
