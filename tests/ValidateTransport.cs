@@ -637,7 +637,7 @@ public partial class ValidateTransport:Node
                 GD.Print("FIELD_CHANGE_PROBE_SUMMARY "+changeProbe.Summary);
                 if(changeProbe.Failures.Count!=0 || changeProbe.Changes==0)throw new InvalidOperationException("The field change styling differs from the retail loops: "+string.Join("; ",changeProbe.Failures));
             }
-            if(mapDrive!=null)await DriveWorldMap(loop,world,mapDrive,mapExpect);
+            if(mapDrive!=null)await DriveWorldMap(loop,world,mapDrive,mapExpect,capture);
             if(output!=null){using var stream=System.IO.File.Create(output);using var writer=new Utf8JsonWriter(stream);world.WriteSave(writer);}
             GD.Print($"XENO_TRANSPORT_{stage.ToString().ToUpperInvariant()}_PASS original_field={initial} original_next_field={destination} observer_visible={(observer?1:0)} speakers={speakers:x} source_progress={world.Variables.Read(0,false)} canonical_roster=1 battles={victories} escapes={escapes} combat_inputs={combatInputs} commanded_party={commandedParty:x} party_follow={(followed?1:0)} gear_pose={(poseSeen?1:0)} route_maneuvers={maneuvers} route_jumps={jumps} slope_hops={slopeHops}");GetTree().Quit();
         }

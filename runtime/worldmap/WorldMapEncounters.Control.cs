@@ -8,6 +8,8 @@ public sealed partial class WorldMapEncounters
 {
     public WorldMapShip? Ship { get; private set; }
     public WorldMapGear? Gear { get; private set; }
+    /// <summary>Party Gears of slots 1 and 2 (tasks 5 and 6), null for an empty slot.</summary>
+    public readonly WorldMapGearFollower?[] Followers = new WorldMapGearFollower?[2];
     /// <summary>The exit group the active mover tests (8008cc48 Gear: 1, 8008f16c ship: 2), 0 on foot, -1 while a
     /// scripted part (descent, walk-out) owns the party.</summary>
     public int ExitGroup => Gear is { State: 1 } ? 1 : Gear != null ? -1 : Ship is { State: 3 } ? 2 : Ship != null ? -1 : 0;
@@ -45,6 +47,8 @@ public sealed partial class WorldMapEncounters
         {
             stepped = gear.Frame(held, pressed, camera, world.WorldMap, out bool confirm);
             if (confirm) Confirmed = 1;
+            // Tasks 5 and 6 run after task 4 in the same frame (80099e8c).
+            foreach (var follower in Followers) follower?.Frame(world.WorldMap);
             _partyX = gear.X; _partyZ = gear.Z;
         }
         else
@@ -57,6 +61,8 @@ public sealed partial class WorldMapEncounters
                 for (int slot = 0; slot < 3; slot++) if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { } member) member.Mounted = true;
                 Reset(world.WorldMap.Flags);
                 Gear = new WorldMapGear(Package, Package.Controls!, ship);
+                // 8008f918..8008f980: messages 5:3 and 6:3 go to the Gears of the present slots 1 and 2.
+                for (int slot = 1; slot < 3; slot++) Followers[slot - 1] = world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot ? new WorldMapGearFollower(Package.Controls!, ship, Gear, 4 + slot) : null;
             }
             else if (happened == WorldMapShipEvent.Exit) Confirmed = 1;
             else if (happened == WorldMapShipEvent.Dock) throw new InvalidOperationException("The Yggdrasil docking sequence (exit kind 2, 8008f2a4, states 0x20..0x22) is not converted.");

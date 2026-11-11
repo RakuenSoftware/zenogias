@@ -31,6 +31,9 @@ public sealed class WorldMapControlRules
     /// <summary>8008bec8: a scripted walk steps each axis by speed / 2 until it is within this many map units.</summary>
     public required int Arrive { get; init; }
     public required BattlingArctangent Arctangent { get; init; }
+    /// <summary>Records behind the leader's trail cursor each party Gear stands on (tasks 5, 6: +0x58).</summary>
+    public required int[] FollowerSpacing { get; init; }
+    public required int Trail { get; init; }
 
     public static WorldMapControlRules Load(JsonElement source, BattlingArctangent arctangent)
     {
@@ -42,7 +45,8 @@ public sealed class WorldMapControlRules
         {
             Directions = values, ShipTurn = Get("ship_turn"), DisembarkDistance = Get("disembark_distance"), DisembarkStep = Get("disembark_step"), DisembarkMover = Get("disembark_mover"),
             Descent = Get("descent"), DrivingLift = Get("driving_lift"), ArrivalLift = Get("arrival_lift"), ShipTerrain = Get("ship_terrain"), GearSpeed = Get("gear_speed"),
-            GearWalkOut = Get("gear_walk_out"), Arrive = Get("arrive"), Arctangent = arctangent
+            GearWalkOut = Get("gear_walk_out"), Arrive = Get("arrive"), Arctangent = arctangent,
+            FollowerSpacing = source.TryGetProperty("follower_spacing", out var spacing) ? [spacing[0].GetInt32(), spacing[1].GetInt32()] : [], Trail = source.TryGetProperty("trail", out var trail) ? trail.GetInt32() : 0
         };
     }
 
@@ -207,6 +211,10 @@ public sealed class WorldMapGear
     public int Steps { get; private set; }
     private int _vx, _vz, _targetX, _targetZ;
     private readonly WorldMapShip _ship;
+    private (int X, int Z, int Heading)[] _trail = [];
+    private int _cursor;
+    /// <summary>8009cec4 / 8009d154: the record a party Gear <paramref name="behind"/> records back stands on.</summary>
+    public (int X, int Z, int Heading) Trail(int behind) => _trail[(_cursor - behind) & (_trail.Length - 1)];
 
     /// <summary>Message 3 of the parked ship (8008f90c): the Gear starts from the ship's saved cells and its +0x78.</summary>
     public WorldMapGear(WorldMapPackage map, WorldMapControlRules rules, WorldMapShip ship)
@@ -258,7 +266,9 @@ public sealed class WorldMapGear
                 return false;
             }
             case 0x32:
-                // 8008d2c4: the follower trail starts here and the Gear becomes the party's mover.
+                // 8008d2c4: the follower trail starts here, every record at the Gear, and the Gear becomes the party's mover.
+                if (_rules.Trail is <= 0 or > 64 || (_rules.Trail & (_rules.Trail - 1)) != 0) throw new InvalidOperationException("The installed map has no party Gear trail.");
+                _trail = new (int, int, int)[_rules.Trail]; _cursor = 0; Array.Fill(_trail, (X, Z, Heading));
                 State = 1; return false;
             case 1:
             {
@@ -278,12 +288,67 @@ public sealed class WorldMapGear
                 {
                     // 8008cb44..8008cb80: the only cylinder (the parked ship, type 7) never refuses a Gear (8009b180 + 3).
                     X = nx; Z = nz;
-                    if (_vx != 0 || _vz != 0) { stepped = true; Steps++; }
+                    // 8008cbc0..8008cc18: a step with a velocity advances the trail before the encounter step.
+                    if (_vx != 0 || _vz != 0) { stepped = true; Steps++; _cursor = (_cursor + 1) & (_trail.Length - 1); _trail[_cursor] = (X, Z, Heading); }
                 }
                 ExitTest(); _vx = _vz = 0;
                 return stepped;
             }
             default: throw new InvalidOperationException($"Map Gear state {State:x} is not converted.");
+        }
+    }
+}
+
+/// <summary>
+/// A party Gear (tasks 5 and 6, update 8008d678) after the disembark: message 3 starts it in state 0x30 like the leader
+/// (8008dbb8: the saved ship cells, the ship's +0x78, aim 0x60 out) but its first walk step comes on the next frame
+/// (8008dc64); 0x31 walks (8008bec8), 0x32 enters state 1, where it stands on the leader's trail record +0x58 behind the
+/// cursor (8008d794..8008d888).
+/// </summary>
+public sealed class WorldMapGearFollower
+{
+    private readonly WorldMapControlRules _rules;
+    private readonly WorldMapShip _ship;
+    private readonly WorldMapGear _leader;
+    private readonly int _spacing;
+    public int X { get; private set; }
+    public int Z { get; private set; }
+    public int Heading { get; private set; }
+    public int State { get; private set; } = 0x30;
+    private int _vx, _vz, _targetX, _targetZ;
+
+    public WorldMapGearFollower(WorldMapControlRules rules, WorldMapShip ship, WorldMapGear leader, int task)
+    {
+        if (task is not (5 or 6) || rules.FollowerSpacing.Length != 2) throw new InvalidOperationException($"Task {task} is not a converted party Gear.");
+        _rules = rules; _ship = ship; _leader = leader; _spacing = rules.FollowerSpacing[task - 5];
+    }
+
+    public void Frame(WorldMapTravelState travel)
+    {
+        switch (State)
+        {
+            case 0x30:
+            {
+                X = (short)travel.YggdrasilX << 12; Z = (short)travel.YggdrasilZ << 12; int heading = _ship.DisembarkHeading;
+                int tx = X + BattlingMath.Sin((short)heading) * _rules.GearWalkOut, tz = Z - BattlingMath.Cos((short)heading) * _rules.GearWalkOut;
+                Heading = (_rules.Arctangent.Atan2(tz - Z, tx - X) + 0x400) & 0xfff; _vx = BattlingMath.Sin(Heading); _vz = -BattlingMath.Cos(Heading);
+                _targetX = tx >> 12; _targetZ = tz >> 12; State = 0x31; return;
+            }
+            case 0x31:
+            {
+                int half = _rules.GearSpeed / 2, reached = 0;
+                if (Math.Abs(_targetX - (X >> 12)) < _rules.Arrive) reached |= 1; else X = unchecked(X + _vx * half);
+                if (Math.Abs(_targetZ - (Z >> 12)) < _rules.Arrive) reached |= 2; else Z = unchecked(Z + _vz * half);
+                X &= (1 << 27) - 1; Z &= (1 << 27) - 1;
+                if (reached == 3) { _vx = _vz = 0; State = 0x32; }
+                return;
+            }
+            case 0x32: State = 1; return;
+            case 1:
+                // The leader fills its trail when it enters state 1; until then (it is never later than a follower) nothing moves.
+                if (_leader.State != 1) return;
+                (X, Z, Heading) = _leader.Trail(_spacing); return;
+            default: throw new InvalidOperationException($"Party Gear state {State:x} is not converted.");
         }
     }
 }

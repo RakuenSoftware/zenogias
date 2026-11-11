@@ -19,10 +19,10 @@ public partial class ValidateTransport
         (0x4000, ["ui_down"]), (0xc000, ["ui_down", "ui_left"]), (0x8000, ["ui_left"]), (0x9000, ["ui_up", "ui_left"]),
     ];
 
-    private async System.Threading.Tasks.Task DriveWorldMap(TitleLoop loop, XenoWorld world, string plan, int expect)
+    private async System.Threading.Tasks.Task DriveWorldMap(TitleLoop loop, XenoWorld world, string plan, int expect, string? capture)
     {
         var scenes = GetNode<Wol.Engine.SceneManager>("/root/SceneManager"); var steps = plan.Split(';', StringSplitOptions.RemoveEmptyEntries); int step = 0;
-        var battles = new MapBattlePlayer(); int stationary = 0, lastX = 0, lastZ = 0, shipFrames = 0, gearFrames = 0, pressedCross = 0, pressedCircle = 0; bool disembarked = false;
+        var battles = new MapBattlePlayer(); int stationary = 0, lastX = 0, lastZ = 0, shipFrames = 0, gearFrames = 0, pressedCross = 0, pressedCircle = 0; bool disembarked = false, shipShot = false, gearShot = false;
         for (int tick = 0; tick < 40000; tick++)
         {
             foreach (string action in new[] { "ui_up", "ui_down", "ui_left", "ui_right", "ui_accept", "ui_cancel" }) Input.ActionRelease(action);
@@ -80,6 +80,12 @@ public partial class ValidateTransport
                 }
             }
             loop._PhysicsProcess(1d / loop.SceneTickHz);
+            if (capture != null && (shipFrames == 120 && owner.Gear == null && !shipShot || gearFrames == 12 && !gearShot) && DisplayServer.GetName() != "headless")
+            {
+                if (owner.Gear == null) shipShot = true; else gearShot = true;
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                using var picture = GetViewport().GetTexture().GetImage(); picture.SavePng(capture + (owner.Gear == null ? ".ship.png" : ".gear.png"));
+            }
             if ((tick & 7) == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             if (tick % 600 == 0) GD.Print($"YGGMAP_STEP tick={tick} field={loop.FieldId} step={step} ship={owner.Ship?.X >> 12},{owner.Ship?.Z >> 12} state={owner.Ship?.State:x} gear={owner.Gear?.X >> 12},{owner.Gear?.Z >> 12} gear_state={owner.Gear?.State:x} group={owner.ExitGroup} record={owner.ShownRecord} steps={owner.Steps}");
         }

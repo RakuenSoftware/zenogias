@@ -220,6 +220,22 @@ def main():
             gshown,gmessage,grecord=oracle.exit_test(1,gx,gz);gear.append([0x1000,0,gx,gz,gear_heading,1,gshown,gmessage,grecord,stepped])
         assert gshown!=-1 and package.exit_groups[1][grecord]['field']==101,('The Gear did not reach Bledavik',gx>>12,gz>>12)
         result,_,_,_,_=oracle.pad(True,0,0x20,camera,gear_heading,gshown,gmessage);assert result==1
+        # Tasks 5 and 6 (8008d678): the same walk out of the ship one frame later (no step on the 0x30 frame, 8008dc64), then
+        # the leader's trail (filled at 8008d2c4, advanced at 8008cbc0) 0xf and 0x1f records behind its cursor (8008d794).
+        followers=[dict(state=0x30,x=0,z=0,spacing=spacing) for spacing in controls['follower_spacing']];trail=None;cursor=0
+        for row in gear:
+            if row[5]==0x32:trail=[(row[2],row[3],row[4])]*controls['trail'];cursor=0
+            elif row[5]==1 and row[9]:cursor=(cursor+1)%controls['trail'];trail[cursor]=(row[2],row[3],row[4])
+            for follower in followers:
+                if follower['state']==0x30:
+                    follower['x'],follower['z']=x>>12<<12,z>>12<<12;ftx,ftz=follower['x']+sine[found]*controls['gear_walk_out'],follower['z']-cosine[found]*controls['gear_walk_out']
+                    _,follower['vx'],follower['vz']=oracle.aim(follower['x'],follower['z'],ftx,ftz);follower['target']=(ftx>>12,ftz>>12);follower['state']=0x31
+                elif follower['state']==0x31:
+                    result,follower['x'],follower['z']=oracle.walk(follower['x'],follower['z'],follower['vx'],follower['vz'],controls['gear_speed'],*follower['target'])
+                    if result==3:follower['state']=0x32
+                elif follower['state']==0x32:follower['state']=1
+                elif trail is not None:follower['x'],follower['z'],_=trail[(cursor-follower['spacing'])%controls['trail']]
+            row.extend(value for follower in followers for value in (follower['x'],follower['z'],follower['state']))
         drive=dict(start=[package.entries[[entry['id'] for entry in package.entries].index(9)]['x'],package.entries[[entry['id'] for entry in package.entries].index(9)]['z'],0],camera=camera,frames=frames,disembark=found,descent=descent,gear=gear,exit=dict(field=101,entry=0,record=grecord))
         print(f'XENO_WORLDMAP_TRAVEL_ORACLE moves={len(moves)} outcomes={sorted((key[0],int(key[1]),value) for key,value in outcomes.items())} searches={len(searches)} found={sum(1 for case in searches if case[2]>=0)} pads={len(pads)} exits={len(exits)} turns={len(turns)} drive_frames={len(frames)} disembark={found:#x} descent={descent} walk={walk} gear_steps={steps} end={gx>>12},{gz>>12} exit=101:0',flush=True)
         if args.export_cases:

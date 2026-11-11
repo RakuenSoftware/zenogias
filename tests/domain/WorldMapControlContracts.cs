@@ -71,6 +71,7 @@ internal static class WorldMapControlContracts
         if (ended != WorldMapShipEvent.Disembarked || descent != drive.GetProperty("descent").GetInt32() || ship.State != 1 || travel.Flags != 0x0001 || travel.TravelMode(true) != 2)
             throw new Exception($"The disembark ended {ended} after {descent} frames, state {ship.State}, flags {travel.Flags:x4}.");
         var gear = new WorldMapGear(map, rules, ship); int gearFrame = 0, steps = 0; bool confirm = false;
+        var followers = new[] { new WorldMapGearFollower(rules, ship, gear, 5), new WorldMapGearFollower(rules, ship, gear, 6) };
         foreach (var row in drive.GetProperty("gear").EnumerateArray())
         {
             bool stepped = gear.Frame(I(row, 0), I(row, 1), camera, travel, out confirm);
@@ -78,12 +79,18 @@ internal static class WorldMapControlContracts
             if (gear.X != I(row, 2) || gear.Z != I(row, 3) || expected == 0x32 && gear.State != 1 || expected == 1 && (gear.Heading != I(row, 4) || gear.ShownName != I(row, 6) || gear.Message != I(row, 7) || gear.Record != I(row, 8) || stepped != (I(row, 9) != 0)) || confirm)
                 throw new Exception($"Gear frame {gearFrame} {row}: at {gear.X},{gear.Z} heading {gear.Heading} state {gear.State:x} shown {gear.ShownName} stepped {stepped}.");
             if (stepped) steps++;
+            for (int index = 0; index < 2; index++)
+            {
+                var follower = followers[index]; follower.Frame(travel);
+                if (follower.X != I(row, 10 + index * 3) || follower.Z != I(row, 11 + index * 3) || follower.State != I(row, 12 + index * 3))
+                    throw new Exception($"Party Gear {5 + index} frame {gearFrame}: at {follower.X},{follower.Z} state {follower.State:x}, expected {row}.");
+            }
             gearFrame++;
         }
         gear.Frame(0, 0x20, camera, travel, out confirm);
         var exit = drive.GetProperty("exit"); var record = map.ExitGroups[1][gear.Record];
         if (!confirm || gear.Record != exit.GetProperty("record").GetInt32() || record.Field != exit.GetProperty("field").GetInt32() || record.Entry != exit.GetProperty("entry").GetInt32() || gear.TravelMode != 2)
             throw new Exception("The Gear did not confirm the Bledavik exit.");
-        Console.WriteLine($"XENO_WORLDMAP_CONTROL_PASS moves={moves} refused={refused} searches={searches} pads={pads} exits={exits} turns={turns} ship_frames={frame} disembark={ship.DisembarkHeading:x} descent={descent} gear_frames={gearFrame} gear_steps={steps} exit={record.Field}:{record.Entry} flags={travel.Flags:x4} travel_mode={gear.TravelMode}");
+        Console.WriteLine($"XENO_WORLDMAP_CONTROL_PASS moves={moves} refused={refused} searches={searches} pads={pads} exits={exits} turns={turns} ship_frames={frame} disembark={ship.DisembarkHeading:x} descent={descent} gear_frames={gearFrame} gear_steps={steps} followers={followers[0].X >> 12},{followers[0].Z >> 12}/{followers[1].X >> 12},{followers[1].Z >> 12} exit={record.Field}:{record.Entry} flags={travel.Flags:x4} travel_mode={gear.TravelMode}");
     }
 }

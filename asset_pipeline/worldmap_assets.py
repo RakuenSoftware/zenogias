@@ -109,6 +109,11 @@ class WorldMapAssetImporter(FieldAssetImporter):
                                 else:edges[edge]=(index,side)
         models=[dict(blocks=[dict(groups=list(groups.values()))])]
         objects=[dict(id=0,model=0,position=[0,0,0],sprite=False),dict(id=1,model=-1,position=[0,0,0],sprite=True)]
+        # Configurations with the Yggdrasil under player control also draw the party Gears of slots 1 and 2 (tasks 5 and 6)
+        # once the party leaves the ship; their sprites are the members' (file character + 2, 80071d6c's neighbour table)
+        # with the Gear banks below.
+        followers=configuration>=2
+        if followers:objects+=[dict(id=2,model=-1,position=[0,0,0],sprite=True),dict(id=3,model=-1,position=[0,0,0],sprite=True)]
         # Town/mountain landmarks use the original model placements.
         model_offset,model_end=struct.unpack_from('<2I',metadata,8)
         landmarks=self.model(metadata[model_offset:model_end])
@@ -132,13 +137,16 @@ class WorldMapAssetImporter(FieldAssetImporter):
         # 80071d6c..80071d80: a party member's map Gear sprite is file Gear + 0x13 of the map directory (record +0xa0). The
         # sprite files are 19..35 (Gears 0..16); file 37, which Gear 18 would name, is code-like, so that Gear gets none.
         gear_ids=sorted(gear for gear in set(self.disc.initial_campaign_state()['assigned_gears'].values()) if 0<=gear<=35-0x13 and self.disc.file(directory+gear+0x13-2))
-        document=dict(schema=1,presentation_hz=30,models=models,objects=objects,walkmeshes=[dict(vertices=vertices,triangles=triangles)],entries=entries,textures={},character_assets={'0':'worldmap-fei'},movement_classes=dict(player=4),gear_assets={str(gear):f'worldmap-gear-{gear}' for gear in gear_ids},source=dict(worldmap=configuration,metadata_sha256=hashlib.sha256(metadata).hexdigest()),worldmap_exits=exits)
+        document=dict(schema=1,presentation_hz=30,models=models,objects=objects,walkmeshes=[dict(vertices=vertices,triangles=triangles)],entries=entries,textures={},character_assets={'0':'worldmap-fei',**({str(character):f'worldmap-char-{character}' for character in range(1,11) if self.disc.file(directory+character)} if followers else {})},movement_classes=dict(player=4),gear_assets={str(gear):f'worldmap-gear-{gear}' for gear in gear_ids},source=dict(worldmap=configuration,metadata_sha256=hashlib.sha256(metadata).hexdigest()),worldmap_exits=exits)
         # 80073e30/800740b8: the minimap, drawn while campaign word +0x1842 is 0 (select toggles it).
         minimap=dict(rules.minimap);minimap['background']=self.minimap_texture(minimap['texture'])
         document['worldmap_minimap']=minimap
         for name,image in self.textures.items():
             filename=prefix+'-'+name+'.png';image.save(destination/filename);key=f'graphics/worldmap.{configuration}.'+name;raw=(destination/filename).read_bytes();assets[key]=dict(file=filename,sha256=hashlib.sha256(raw).hexdigest());document['textures'][name]=key
         assets.update(CharacterAssetImporter(self.disc.file(directory),motion_hz=60).install(destination,'worldmap-fei',(0,1)))
+        if followers:
+            for character in range(1,11):
+                if self.disc.file(directory+character):assets.update(CharacterAssetImporter(self.disc.file(directory+character),motion_hz=60).install(destination,f'worldmap-char-{character}',(0,1)))
         for gear in gear_ids:assets.update(CharacterAssetImporter(self.disc.file(directory+gear+0x13-2),motion_hz=60).install(destination,f'worldmap-gear-{gear}',(0,1)))
         initial=self.disc.initial_campaign_state()
         # 8008c364 -> 8008c28c: the map draws a party member whose in-Gear byte (+0x22b1 + slot) is set with its Gear sprite.
@@ -184,6 +192,11 @@ class WorldMapAssetImporter(FieldAssetImporter):
                 if kind in (0,1):leave.append(dict(automatic=True,when=dict(path=['world_map_control','confirmed'],op='eq',value=1) if kind==0 else {},commands=[dict(type='field.change',args=dict(field=exit['field']|exit['field_flags'],entry=exit['entry']),**{'await':True})],to='depart'))
                 catalog.append(dict(id=flow,auto_start=True,repeatable=True,when=inside,entry='prompt',enter_commands=[dict(type='screen.prompt',args=dict(text=package.names[exit['name']],visible=True))] if kind in (0,2,4) else [],nodes={'prompt':dict(transitions=leave),**({} if kind not in (0,1) else {'depart':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',flow]),end='departed')])})}))
         # 8008f918..8008f980: once the party sits in its Gears the leader is drawn as its Gear (8008c28c).
+        if followers:
+            for slot in (1,2):
+                for character in range(11):
+                    if character and not self.disc.file(directory+character):continue
+                    catalog.append(dict(id=f'worldmap.follower.{slot}.{character}',auto_start=True,when={'all':[dict(path=['world_map_control','mounted'],op='eq',value=1),dict(path=['party',str(slot)],op='eq',value=character)]},entry='mount',nodes={'mount':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.character',args=dict(actor=str(slot+1),asset=character))],end='mounted')])}))
         catalog.append(dict(id='worldmap.mounted',auto_start=True,when=dict(path=['world_map_control','mounted'],op='eq',value=1),entry='mount',nodes={'mount':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.character',args=dict(actor='1',asset=0))],end='mounted')])}))
         # 8008fef8..8008ff38: a scripted Yggdrasil departure names its field when it is done.
         for mode,departure in rules.yggdrasil['departures'].items():

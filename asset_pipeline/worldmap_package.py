@@ -147,7 +147,11 @@ class WorldMapRules:
             return values
         ship_directions=directions(0x80070bb4,0x80090ee0)
         if directions(0x80070b84,0x80090d34)!=ship_directions:raise ValueError('The Gear and Yggdrasil pad tables differ.')
-        self.controls=dict(directions=ship_directions,ship_turn=0x80,disembark_distance=0x68000,disembark_step=0x100,disembark_mover=2,descent=0x800,driving_lift=0x18000,arrival_lift=-0x40000,ship_terrain=3,gear_speed=0xc,gear_walk_out=0x60,arrive=5)
+        # Party Gears (tasks 5 and 6, update 8008d678): they walk out of the ship like the leader (8008dbb8..8008dc58, the
+        # same 0x60) and then stand on the leader's trail of 32 records (8008cbc0..8008cc18, filled at 8008d2c4) 0xf and
+        # 0x1f records behind its cursor (+0x58: 8008d438, 8008ddb4; read at 8008d794).
+        if [code(address) for address in (0x8008d438,0x8008ddb4,0x8008dbe8,0x8008dbf4,0x8008dc20,0x8008dc2c,0x8008d2f4)]!=[0x2403000f,0x2403001f,0x21840,0x31940,0x21840,0x31940,0x2406001f]:raise ValueError('Unverified world-map party Gears.')
+        self.controls=dict(follower_spacing=[0xf,0x1f],trail=32,directions=ship_directions,ship_turn=0x80,disembark_distance=0x68000,disembark_step=0x100,disembark_mover=2,descent=0x800,driving_lift=0x18000,arrival_lift=-0x40000,ship_terrain=3,gear_speed=0xc,gear_walk_out=0x60,arrive=5)
         shape=half(0x8009a340,48)
         self.minimap=dict(rect=[0xd0,0x78,0x137-0xd0+1,0xd7-0x78+1],texture=dict(page=0x1e,clut=(0x1fe<<6)|(0x100>>4),uv=[0,0x80,0x80,0x80]),grey=0x80,
             radar=dict(triangles=[[[shape[triangle*12+corner*4],shape[triangle*12+corner*4+1]] for corner in range(3)] for triangle in range(4)],origin=[0xd0,0x78],divisors=[315,341],color=[0xff,0x40,0x40]),

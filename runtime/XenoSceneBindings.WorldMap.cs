@@ -65,10 +65,22 @@ public sealed partial class XenoSceneBindings
                     bool walking = player.Position.DistanceSquaredTo(at) > 1e-8f;
                     player.Position = at; if (player.GetNodeOrNull<Node3D>("Sprite") is { } shown) shown.Visible = true;
                     scene.UpdateCharacterDirection(scene.PlayerId, walking, gear.Heading * Mathf.Tau / 4096);
+                    // Tasks 5 and 6: the party Gears of slots 1 and 2 (actors 2 and 3).
+                    for (int slot = 1; slot < 3; slot++)
+                    {
+                        string key = (slot + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        if (!scene.Actors.TryGetValue(key, out var body)) continue;
+                        if (encounters.Followers[slot - 1] is not { } follower) { body.Visible = false; continue; }
+                        var place = new Vector3(follower.X / 4096f / 64f, 0, -follower.Z / 4096f / 64f); var floor = scene.SurfacePosition(place);
+                        if (floor.Ok) place.Y = floor.Position.Y;
+                        bool moving = body.Position.DistanceSquaredTo(place) > 1e-8f; body.Position = place; body.Visible = true;
+                        scene.UpdateCharacterDirection(key, moving, follower.Heading * Mathf.Tau / 4096);
+                    }
                 }
                 else
                 {
                     player.Position = hull with { Y = hullGround.Ok ? hullGround.Position.Y : 0 }; if (player.GetNodeOrNull<Node3D>("Sprite") is { } sprite) sprite.Visible = false;
+                    foreach (string idle in new[] { "2", "3" }) if (scene.Actors.TryGetValue(idle, out var hidden)) hidden.Visible = false;
                 }
                 return Error.Ok;
             }
