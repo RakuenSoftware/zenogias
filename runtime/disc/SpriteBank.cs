@@ -159,6 +159,34 @@ public sealed class SpriteBank
         return new() { Number = number, Left = left, Top = top, Image = composed, Pieces = pieces, SourceExtent = U8(data + 1), SourceHeight = U8(data + 3), Subgroups = groups };
     }
 
+    /// <summary>The subgroup offsets (x, y, angle) frame <paramref name="number"/>'s controls set, without composing its
+    /// pictures: the table a battle sprite's drawing object keeps for its current frame (object +34, read by kernel bc).</summary>
+    public (int X, int Y, int Angle)[] Subgroups(int number)
+    {
+        var groups = new (int X, int Y, int Angle)[8];
+        if (number < 1 || number > FrameCount) return groups;
+        int data = FrameTable + U16(FrameTable + number * 2), header = U8(data), count = header & 63;
+        int cursor = data + (SheetPictures ? 4 + count * 2 : 6 + count * 4);
+        for (int piece = 0; piece < count; piece++)
+        {
+            while ((U8(cursor) & 0x80) != 0)
+            {
+                int control = U8(cursor++);
+                if ((control & 0x40) != 0)
+                {
+                    int group = control & 7;
+                    if ((control & 0x20) != 0) { groups[group].X = S8(cursor); groups[group].Y = S8(cursor + 1); cursor += 2; }
+                    groups[group].Angle = (control & 0x10) != 0 ? U8(cursor++) : 0;
+                    continue;
+                }
+                if ((control & 1) != 0) cursor++;
+                if ((control & 2) != 0) cursor++;
+            }
+            cursor += (header & 0x80) != 0 ? 5 : 3;
+        }
+        return groups;
+    }
+
     /// <summary>A piece stored in the bank: u8 width, u8 height, u16 depth (bit 0: 8-bit), then 4- or 8-bit indices.</summary>
     private RgbaImage PackedPiece(int frame, int piece, int flags, int variant)
     {

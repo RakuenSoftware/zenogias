@@ -27,6 +27,8 @@ public partial class DiscBattleView : Node3D
     public const int BattleHz = 60;
     public FieldScene Field = null!;
     public BattleEncounter Encounter = null!;
+    /// <summary>The attack bundle's frames are numbered from here in a party drawing.</summary>
+    public const int AlternateFrames = 512;
     public Xeno.Battle.BattlePlayback Playback = null!;
     public int FieldId { get; private set; }
     public int Formation { get; private set; }
@@ -40,12 +42,20 @@ public partial class DiscBattleView : Node3D
     public bool Closed => _closed;
     /// <summary>Combatant slot -> its drawing bank, sheet and the animations decoded into its drawing so far.</summary>
     private readonly Dictionary<int, (SpriteBank Bank, SpriteSheet? Sheet, SortedSet<int> Animations)> _drawings = new();
+    private readonly Dictionary<int, SpriteBank> _attackBanks = new();
 
     /// <summary>The slot's drawing with the animations it has needed so far, through the one sprite-bank decoder.</summary>
     private void Draw(int slot, XenogearsAssets assets)
     {
         var (bank, sheet, animations) = _drawings[slot];
-        using var content = assets.CharacterContent(bank, SpriteHost.Battle, animations, sheet);
+        // Every frame of the set (and of the attack bundle, from AlternateFrames) as a held clip: the battle effect interpreter
+        // chooses the frames (Present).
+        _attackBanks.TryGetValue(slot, out var attacks);
+        using var content = assets.CharacterContent(bank, SpriteHost.Battle, animations, sheet, extend: built =>
+        {
+            SpriteCharacterDefinition.AddFrameClips(built, bank, "frame", 0, sheet);
+            if (attacks != null) SpriteCharacterDefinition.AddFrameClips(built, attacks, "alternate", AlternateFrames);
+        });
         using var definition = content["definition"].AsGodotDictionary(); using var images = content["images"].AsGodotDictionary();
         var made = CharacterAsset.Load(definition, images, BattleHz, out var asset);
         if (made != Error.Ok) { asset.Dispose(); throw new InvalidOperationException($"Battle drawing of slot {slot} did not load: {made}"); }
@@ -78,7 +88,7 @@ public partial class DiscBattleView : Node3D
             var arena = BattleArenaSource.Load(disc, row);
             Encounter = BattleEncounter.FromDisc(world, disc, FieldId, Formation);
             // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
-            Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, world.NextRandom);
+            Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom);
             var state = Encounter.State;
             var (document, textures) = FieldDiscDocument.BuildArena(arena);
             var objects = document["objects"].AsGodotArray();
@@ -127,6 +137,8 @@ public partial class DiscBattleView : Node3D
                 if (slot < 3) { bank = BattleSprites.Party(disc, participant.Character.Id); stance = 0; }
                 else { (bank, var enemySheet) = roster.Drawing(participant.EnemyType); sheet = enemySheet; stance = roster.Entries[participant.EnemyType].DefaultAnimation; }
                 _drawings[slot] = (bank, bank.SheetPictures ? sheet : null, new SortedSet<int> { stance });
+                // The party member's attack bundle (the alternate set +4c): its frames join the drawing from AlternateFrames.
+                if (slot < 3) _attackBanks[slot] = Xeno.Battle.BattleEffectBanks.PartyAttacks(disc, participant.Character.Id);
                 Draw(slot, assets);
                 string id = participant.ActorId;
                 if (Field.SetActorAnimation(id, stance == 0 ? "idle" : "animation." + stance) != Error.Ok) throw new InvalidOperationException($"Slot {slot} has no animation {stance}.");
@@ -161,10 +173,47 @@ public partial class DiscBattleView : Node3D
             // over 0x14 frames, with one the event's own fader (an opening OP1F) does.
             Host.Fader(0, 2, 0xff, 0xff, 0xff);
             if (Encounter.EventProgram == null) Host.Fader(0x14, 2, 0, 0, 0);
+            Present(disc);
             loop.DiscBattleReady(this);
         }
         catch (Exception error) { loop.FieldFailed($"Cannot run battle {FieldId}.{Formation} from the disc: {error}"); }
     }
+
+    /// <summary>Connects the action playback to the scene: a combatant sprite's drawn frame (its set, number, mirror +3c bit 3)
+    /// becomes its held frame clip, the sprites' sound sets play through the one sound service (80039e60 PlaySetSound,
+    /// 80039db8 PlayReservedSetSound; b0 the resident battle set), and the fader (800b39c0); the tremor is BattleCamera's shake (set in _Ready).
+    /// Spawned effect tasks are not drawn yet.</summary>
+    private void Present(XenoDisc disc)
+    {
+        var sprites = Playback.Sprites; var sound = _sound!;
+        Playback.Presentation = task =>
+        {
+            int slot = Array.IndexOf(sprites, task); if (slot < 0 || task.Frame == 0) return;
+            string name = $"{(task.OnAlternate ? "alternate" : "frame")}.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
+            if (Field.SetActorAnimation(Encounter.State[slot].ActorId, name) != Error.Ok) throw new InvalidOperationException($"Battle sprite of slot {slot} has no frame {name}.");
+        };
+        var sets = new Dictionary<object, int>();
+        for (int slot = 0; slot < 3; slot++)
+            if (sprites[slot]?.SoundSet is { } set && !sets.ContainsKey(set))
+            {
+                var parts = ResourceContainer.Split(disc.DirectoryFile(Xeno.Battle.BattleEffectBanks.PartyDirectory, Xeno.Battle.BattleEffectBanks.PartyAttackFile(Encounter.State[slot].Character.Id)));
+                // The driver refuses some attack bundle sets (its error hook, code 15h); the bundle's sounds then stay silent
+                // and the refusal is printed with the set (open question for the sound lane: 800c0fac's order / slots).
+                try { var (handle, identifier) = sound.RegisterSet(parts[3]); _soundSets.Add(handle); sets[set] = identifier; }
+                catch (Xeno.Sound.XenoSoundDriverException error) { GD.Print($"XENO_BATTLE_SOUND set_refused slot={slot} character={Encounter.State[slot].Character.Id} reason=\"{error.Message}\""); sets[set] = -1; }
+            }
+        Playback.Vm.CommonSounds = SoundResident;
+        Playback.Sounds = (task, set, number, routine) =>
+        {
+            int identifier = ReferenceEquals(set, SoundResident) ? sound.BattleSetIdentifier : sets.TryGetValue(set, out int known) ? known : throw new InvalidOperationException($"Battle sound set of {task.Name} is not registered.");
+            if (identifier < 0) return;
+            if (routine == 0x80039db8) sound.PlayReservedSetSound(identifier, number); else sound.PlaySetSound(identifier, number);
+        };
+        // 800b39c0 through the one fader of the battle host.
+        Playback.Fader = (mode, red, green, blue, duration) => Host.Fader(duration, mode, red, green, blue);
+    }
+    private static readonly object SoundResident = new();
+    private readonly List<uint> _soundSets = new();
 
     /// <summary>One battle frame, in one order: the player's buttons (one edge variable, <see cref="_pressed"/>), the scene's
     /// presentation clock, the event host's frame (a confirm press drives the event dialogue), then the event slice while the
@@ -257,6 +306,6 @@ public partial class DiscBattleView : Node3D
         _assets.Clear();
         // Battle end: the sets are released and the field piece returns (800790b0).
         Host?.ReleaseEventSet();
-        if (_sound != null) { _sound.LeaveBattle(); _sound.EndBattleMusic(); _sound = null; }
+        if (_sound != null) { foreach (uint handle in _soundSets) _sound.UnregisterSet(handle); _soundSets.Clear(); _sound.LeaveBattle(); _sound.EndBattleMusic(); _sound = null; }
     }
 }

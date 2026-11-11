@@ -33,9 +33,12 @@ public static class BattleEffectBanks
 
     public static int DirectorySize(XenoDisc disc, int directory) => disc.Directories[directory + 1] - disc.Directories[directory];
 
+    /// <summary>The directory 45 file number of a character's attack bundle (the loader table entry + 17).</summary>
+    public static int PartyAttackFile(int character) => PartyFiles[character] + 15;
+
     public static SpriteBank PartyAttacks(XenoDisc disc, int character)
     {
-        var data = disc.DirectoryFile(PartyDirectory, PartyFiles[character] + 15);
+        var data = disc.DirectoryFile(PartyDirectory, PartyAttackFile(character));
         int parts = ResourceContainer.Split(data).Length;
         if (parts != 5) throw new InvalidDataException($"Party attack bundle of character {character} has {parts} parts; five expected (bank sections, seds, wds).");
         return new SpriteBank(data);
