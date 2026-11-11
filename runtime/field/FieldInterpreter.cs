@@ -13,8 +13,12 @@ public sealed partial class FieldInterpreter
 {
     /// <summary>Instructions one actor may run per frame (800a2250: 800a1ec8(8)).</summary>
     public const int FrameInstructions = 8;
-    /// <summary>800a1ef8: a run that reaches 0x401 instructions stops ("EVENTLOOP ERROR").</summary>
+    /// <summary>800a1ef8: a run that reaches 0x401 instructions ends there: 800a1f28 prints "EVENTLOOP ERROR" (unless the
+    /// debug word 800c268c is set) and both paths return (800a2018). The actor keeps its PC and goes on in its next run.</summary>
     public const int RunawayLimit = 0x401;
+    /// <summary>Runs cut at <see cref="RunawayLimit"/> (retail's "EVENTLOOP ERROR" prints), and the last one's actor and PC.</summary>
+    public int Runaways { get; private set; }
+    public (int Actor, int Pc) LastRunaway { get; private set; }
     /// <summary>Budget of a synchronous run (field start 800a2f30, 800a2400): 0xffff.</summary>
     public const int Unlimited = 0xffff;
 
@@ -149,7 +153,8 @@ public sealed partial class FieldInterpreter
     }
 
     /// <summary>
-    /// 800a1ec8(n): runs the current actor until the budget is spent, a yield after an ended slot, or a suspension.
+    /// 800a1ec8(n): runs the current actor until the budget is spent, a yield after an ended slot, a suspension, or 0x401
+    /// instructions (<see cref="RunawayLimit"/>).
     /// While <see cref="SlotEnded"/> is clear the budget is lifted to 0xffff after every instruction (800a1f8c).
     /// </summary>
     public void Run(int budget)
@@ -159,7 +164,7 @@ public sealed partial class FieldInterpreter
         if (budget <= 0) return;
         for (int count = 0; ; )
         {
-            if (count >= RunawayLimit) throw new FieldScriptException($"run of actor {Actor} exceeded 0x{RunawayLimit:x} instructions (retail EVENTLOOP ERROR, 800a1f28)", Entity.Pc, Code[Entity.Pc], FieldOpcodes.Bytes(Code, Entity.Pc, 4));
+            if (count >= RunawayLimit) { Runaways++; LastRunaway = (Actor, Entity.Pc); return; }   // 800a1ef8..800a1f30
             Step();
             if (!SlotEnded) Budget = Unlimited;
             if (Suspended) return;

@@ -260,11 +260,15 @@ internal static class UnitTests
     }
 
     // 800a1ef8: a run reaching 0x401 instructions is an error.
+    // 800a1ef8..800a1f30: at 0x401 instructions the run ends (EVENTLOOP ERROR is printed, 800a2018 returns); the actor keeps
+    // its PC, the startup goes on with the next actor, and the next run continues the loop.
     private static void RunawayStopsAt0x401()
     {
-        var (vm, _, _) = Build(1, new() { [(0, 0)] = 0 }, Code(0x01, W(0)));
-        try { vm.Start(); Check(false, "an endless startup script must stop"); }
-        catch (FieldScriptException error) { Check(error.Message.Contains("0x401") && error.Pc == 0, "runaway names the limit and address"); }
+        var code = Code(0x3c, W(0x400), 0x01, W(0), 0x3c, W(0x402), 0x00);   // actor 0: var 0x400 += 1 forever; actor 1: var 0x402 += 1
+        var (vm, _, field) = Build(2, new() { [(0, 0)] = 0, [(1, 0)] = 6 }, code);
+        vm.Start();
+        Check(vm.Runaways == 1 && vm.LastRunaway.Actor == 0, $"the endless startup run is cut once ({vm.Runaways}, {vm.LastRunaway})");
+        Check(field.Read(0x400, false) == 0x201 && field.Read(0x402, false) == 1, $"0x401 instructions ran (0x201 increments), then actor 1's startup ({field.Read(0x400, false):x}, {field.Read(0x402, false)})");
     }
 
     private static void UnimplementedOpcodeNamesItself()

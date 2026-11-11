@@ -60,6 +60,7 @@ internal static class DryRun
                 if (movies.Begin(1)) { screen.Shown = -1; Console.WriteLine($"field {field}: frame {frame}: movie file {screen.File} sector {screen.Sector} frames {host.Movie.FirstFrame}..{host.Movie.LastFrame} state {host.Movie.State} xa channel {screen.Audio} cues {host.Movie.CueList}"); }
             }
             Console.WriteLine($"field {field}: {frames} frames, {vm.Executed} instructions; encounters period {host.Encounters.Period} count {host.Encounters.Count} countdown {host.Encounters.Countdown}, controlled {host.ControlledActor}");
+            if (vm.Runaways > 0) Console.WriteLine($"  runaway runs (EVENTLOOP ERROR, 800a1f28): {vm.Runaways}, last actor {vm.LastRunaway.Actor} at 0x{vm.LastRunaway.Pc:x4}");
             foreach (string call in host.Calls) if (call.StartsWith("rig", StringComparison.Ordinal)) Console.WriteLine($"  {call}");
             var pictures = host.Pictures;
             Console.WriteLine($"  pictures: vram calls {host.VramCalls.Count} [{string.Join(" ", System.Linq.Enumerable.Take(host.VramCalls, 6))}] strips {pictures.Strips.Count} palette rows {(pictures.Capture?.Length ?? 0) / 256} screen mode {pictures.ScreenMode}");
