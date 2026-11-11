@@ -45,6 +45,9 @@ public partial class TitleLoop
                 if (opened != Error.Ok) throw new InvalidOperationException($"fe 59: the merchant screen did not open: {opened}.");
                 break;
             }
+            case FieldMenus.Load:
+                OpenDiscLoadScreen(view);
+                break;
             default:
                 _discMenuOwner = null;
                 throw new NotSupportedException($"Menu request {request:x2} (module {FieldMenus.Module(request)}, parameter {menus.Parameter}) has no screen on the disc path yet.");

@@ -16,6 +16,7 @@ public sealed partial class XenoWorld
         writer.WriteNumberValue(GeometryRegisters.At21A6); writer.WriteNumberValue(GeometryRegisters.At21AA); writer.WriteNumberValue(GeometryRegisters.At21A8); writer.WriteEndArray();
         writer.WritePropertyName("world_map"); WorldMap.WriteSave(writer);
         writer.WriteNumber("record_overwrites",RecordOverwrites); writer.WriteBoolean("advanced_deathblows",AdvancedDeathblows); WriteMenuState(writer);
+        writer.WritePropertyName("resume"); Resume.WriteSave(writer);
         writer.WriteStartArray("ammunition_counters"); foreach (int counter in AmmunitionCounters) writer.WriteNumberValue(counter); writer.WriteEndArray();
         writer.WriteStartArray("active"); foreach (var member in Roster.Active) writer.WriteNumberValue(member.Id); writer.WriteEndArray();
         // The field guest holds a slot and a recruited bit but no character record.
@@ -51,6 +52,8 @@ public sealed partial class XenoWorld
         }
         if(source.TryGetProperty("advanced_deathblows",out var deathblows))world.AdvancedDeathblows=deathblows.GetBoolean();
         world.ReadMenuState(source);
+        // A save written before the resume words were typed resumes from its field and pose (the converted path).
+        if(source.TryGetProperty("resume",out var resume))world.Resume.ReadSave(resume);
         if(source.TryGetProperty("names",out var names))world.Names.ReadSave(names);
         var variables=source.GetProperty("variables");
         if (variables.GetArrayLength()!=world.Variables.Words.Length) throw new ArgumentException("A save has the wrong campaign word count.");

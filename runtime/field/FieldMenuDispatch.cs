@@ -38,13 +38,16 @@ public static class FieldMenuDispatch
         var host = vm.Host; var menus = host.Menus; int request = menus.Request & 0x7f;
         if (request == FieldMenus.Load && menus.LoadResult == 0)                                     // 80079ec4
         {
+            host.Control.RecordFrozen = true;                                                          // 800b02c8 = 1
             vm.Set(0x46, 0); vm.Set(4, 4); host.Control.Field = 4;
             menus.ResumeEntry = 0; vm.Set(2, 0); menus.ResumeField = 4;
         }
         if (menus.LoadResult == 2)                                                                     // 80079f20
         {
+            host.Control.RecordFrozen = true;                                                          // 800b02c8 = 1
             vm.Set(0x46, 2); vm.Set(4, menus.ResumeField & 0x3fff);
-            if ((menus.ResumeField & 0x3fff) < 0x400) menus.ResumeEntry = vm.Get(0x54) & 0xffff;
+            // 80079f88: +0x2320 = the record's +0x1984 (variable 0x54 of the loaded save).
+            if ((menus.ResumeField & 0x3fff) < 0x400) menus.ResumeEntry = (menus.RecordVariable?.Invoke(0x54) ?? vm.Get(0x54)) & 0xffff;
         }
         if (request == FieldMenus.PartyOrganization)                                                    // 8007a308
         {
