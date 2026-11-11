@@ -40,7 +40,7 @@ OBJECTS = 0x801b0000   # drawn objects the actor records point at (+4)
 TRIGGERS, TRIGGER_QUADS = 0x801b8000, 4   # the field's trigger quads (800adbf4, 24 bytes each) for c9 / cb / 0a / cc
 TRIGGER_OPS = [0xc9, 0xcb, 0x0a, 0xcc]
 ITEM_BANKS = ((0x2026, 0x1f90, 150), (0x1d9c, 0x1d38, 100), (0x1ec8, 0x1e00, 200), (0x2120, 0x20bc, 100), (0x221a, 0x2184, 150))   # ids, counts, slots
-CAMPAIGN_OPS = [0x8b, 0xb9, 0x1a4, 0x169, 0x16b, 0x13a, 0x13b, 0x8e, 0x34, 0x8d, 0x7b, 0x8c, 0x8f, 0x90, 0x79, 0x7a, 0xba, 0xbb, 0x1a1, 0x1a2]   # gold, HP / EP, recruited bits, assigned Gear, the music-step wait
+CAMPAIGN_OPS = [0x1ac, 0x8b, 0xb9, 0x1a4, 0x169, 0x16b, 0x13a, 0x13b, 0x8e, 0x34, 0x8d, 0x7b, 0x8c, 0x8f, 0x90, 0x79, 0x7a, 0xba, 0xbb, 0x1a1, 0x1a2]   # gold, HP / EP, recruited bits, assigned Gear, the music-step wait
 AMBIENT, TRACK_HEIGHT, CAMERA_ACTOR = 0x800b225c, 0x800b21cd, 0x800b233e   # fe 3f back colour, fe 25 follow height byte, fe aa camera actor
 WARP, WARP_SIZE, WARP_BUFFERS = 0x800b2078, 0x3c, 0x800adb24   # fe 26 / fe 27 distortion words (FieldScreenWarp), its buffers flag
 # Particle templates 800b02cc (eight banks of 0x78), the selection words 800b2374..800b2384, 800adb40, 800b0044 and the
@@ -494,6 +494,9 @@ def instruction(rng, op):
         flags = rng.choice([0, 0x80]) | rng.randrange(4)
         return bytes([op]) + (struct.pack('<h', rng.choice([0, 1, 10, 500, -20])) if flags & 0x80 else u16(variable(rng))) + bytes([flags])
     if op == 0x8b: return bytes([op]) + literal_or_variable(rng, [1, 5, 0x105, 0x1ff, 0x210, 0x301, 0x4ff, 0x500, 0x7fff]) + u16(rng.randrange(0x10000))
+    if op == 0x1ac:
+        flags = rng.choice([0x80, 0, 0x81, 0x82, 0x83, rng.randrange(256)])
+        return bytes([0xfe, 0xac]) + (struct.pack('<h', rng.choice([0, 1, 50, 9999, -5])) if flags & 0x80 else struct.pack('<H', variable(rng))) + bytes([flags])
     if op == 0x8c: return bytes([op]) + literal_or_variable(rng, [1, 5, 0x105, 0x1ff, 0x210, 0x301, 0x4ff, 0x500, 0x7fff])
     if op in (0x8f, 0x90): return bytes([op]) + literal_or_variable(rng, [0, 1, 100, 5000, 0x7fff])
     if op in (0x79, 0x7a): return bytes([op])

@@ -352,6 +352,9 @@ public interface IFieldHost
     void RestoreCharacters(bool ether);
     /// <summary>fe a4: each of the 20 Gear records gets its HP (+0x60 = +0x64, u32) and fuel (+0x38 = +0x3a, u16) back.</summary>
     void RestoreGears();
+    /// <summary>Gear record +0x60 (u32): the Gear's HP (feac takes damage from it).</summary>
+    long GearHp(int gear);
+    void SetGearHp(int gear, long hp);
     /// <summary>+0x1d30 (u16): the recruited bits (bits 0..10 the characters, 11 the field guest) ba / bb set and clear.</summary>
     int RecruitedBits { get; set; }
     /// <summary>+0x1d32 (u16): the party frame bits fe 3a / fe 3b set and clear (XenoWorld.PartyFrameMask).</summary>
@@ -454,6 +457,8 @@ public class UnboundFieldHost : IFieldHost
     public int Gold { get; set; }
     public readonly int[] Hp = new int[11], MaxHp = new int[11], Ep = new int[11], MaxEp = new int[11], Gears = new int[11];
     public readonly long[] GearHp = new long[20], GearMaxHp = new long[20]; public readonly int[] GearFuel = new int[20], GearMaxFuel = new int[20];
+    long IFieldHost.GearHp(int gear) => GearHp[gear];
+    public virtual void SetGearHp(int gear, long hp) => GearHp[gear] = hp;
     public virtual void RestoreGears() { for (int id = 0; id < 20; id++) { GearHp[id] = GearMaxHp[id]; GearFuel[id] = GearMaxFuel[id]; } }
     public virtual void RestoreCharacters(bool ether) { for (int id = 0; id < 11; id++) if (ether) Ep[id] = MaxEp[id]; else Hp[id] = MaxHp[id]; }
     public int RecruitedBits { get; set; }

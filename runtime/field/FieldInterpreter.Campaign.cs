@@ -74,6 +74,24 @@ public sealed partial class FieldInterpreter
             }
             vm.Advance(4);
         });
+        // fe ac amount flags (8008dd6c): 7b for the Gears: the party slots of mask 800aea2c[flags &amp; 3] whose character is not
+        // 0xff and whose Gear (8001acf0) is not 0xff: the Gear's HP (+0x60, s32) loses amount, never below 1 (8008dbf0);
+        // amount s16 at +2 (flags +4 bit 0x80) or the variable; 5 bytes.
+        Register(0x1ac, static vm =>
+        {
+            int amount = vm.Operand(2, vm.U8(4), 0x80);
+            int mask = (short)vm.Host.OverlayHalf(PartySlotMasks + 2 * (vm.U8(4) & 3));
+            for (int slot = 0; slot < 3; slot++, mask >>= 1)
+            {
+                int character = vm.Host.PartyCharacter(slot);
+                if (character == 0xff || (mask & 1) == 0) continue;
+                int gear = vm.Host.CharacterGear(character);
+                if (gear == 0xff) continue;
+                int hp = unchecked((int)(uint)vm.Host.GearHp(gear) - amount);
+                vm.Host.SetGearHp(gear, (uint)(hp > 0 ? hp : 1));
+            }
+            vm.Advance(5);
+        });
         // fe 3a / fe 3b character (8008ced0 / 8008ce64): bit (8008cf3c character, unless 0xff) set / cleared in the party
         // frame word +0x1d32; 4 bytes.
         Register(0x13a, static vm => { int c = vm.CharacterOperand(vm.ImmediateOrVariable(2)); if (c != 0xff) vm.Host.PartyFrameBits = (vm.Host.PartyFrameBits | 1 << (c & 31)) & 0xffff; vm.Advance(4); });

@@ -390,6 +390,8 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
     /// <summary>fe a4 (80088198): the 20 Gear records (XenoWorld.Gears, the one table): HP = max HP (+0x60 = +0x64), fuel =
     /// max fuel (+0x38 = +0x3a).</summary>
+    public long GearHp(int gear) => (uint)gear < (uint)World.Gears.Length ? World.Gears[gear].Hp : throw new InvalidOperationException($"Gear record {gear} does not exist (campaign +0x978 + 0xa4 * gear, 20 records).");
+    public void SetGearHp(int gear, long hp) { if ((uint)gear >= (uint)World.Gears.Length) throw new InvalidOperationException($"Gear record {gear} does not exist."); World.Gears[gear].Hp = hp; }
     public void RestoreGears() { foreach (var gear in World.Gears) { gear.Hp = gear.MaxHp; gear.Fuel = gear.MaxFuel & 0xffff; } }
     /// <summary>[8005a39c]+0x1d30: bits 0..10 are the roster's Available flags, bit 11 the field guest (XenoWorld.GuestRecruited).
     /// Bits 12..15 have no owner yet: a write that sets one is refused.</summary>
