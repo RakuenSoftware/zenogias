@@ -37,7 +37,7 @@ public sealed class MenuTables
     {
         _disc = disc;
         _overlay = disc.DirectoryFile(XenoDisc.KernelDirectory, 3);
-        _kernel = disc.DirectoryFile(XenoDisc.KernelDirectory, 1);
+        _kernel = disc.DirectoryFile(XenoDisc.KernelDirectory, 1); GearKernelRecords.Register(_kernel);
         _bundle = disc.DirectoryFile(XenoDisc.KernelDirectory, -1);
         _bundleParts = ResourceContainer.Split(_bundle);
         _tableContainer = disc.DirectoryFile(XenoDisc.KernelDirectory, 0);

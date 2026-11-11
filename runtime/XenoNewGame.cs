@@ -206,6 +206,7 @@ public static class XenoNewGame
     {
         var data = disc.DirectoryFile(KernelDirectory, StateFile);
         if (data.Length < StateSize) throw new InvalidDataException($"The initial game state (directory {KernelDirectory} file {StateFile}) is {data.Length} bytes, shorter than 0x{StateSize:x}.");
+        GearKernelRecords.Register(data);
         return data;
     }
 

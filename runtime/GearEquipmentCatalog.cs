@@ -38,7 +38,9 @@ public sealed partial class GearEquipmentCatalog
         _pilotNames=source.GetProperty("PilotNames").Deserialize<string[]>()!;
         _defaults=source.GetProperty("Defaults").Deserialize<GearEquipmentDefault[]>()!;
         if(Frames.Length!=180 || Engines.Length!=150 || Armour.Length!=150 || Accessories.Length!=150 || Weapons.Length!=100 || _defaults.Length!=20)throw new ArgumentException("Invalid original Gear equipment table capacities.");
+        GearKernelRecords.Register(Array.ConvertAll(_defaults,static row=>row.Attribute74),Array.ConvertAll(_defaults,static row=>row.SecondGun));
     }
+
     public void InitializeEquipment(GearState gear)
     {
         // Saves made before Gear equipment was playable have no part identities.
