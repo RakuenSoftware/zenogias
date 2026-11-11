@@ -216,11 +216,11 @@ public sealed class FieldCamera
     /// (MulMatrix with RotMatrix(800afa54)), the translation RotTrans of the world offset (800afa78), and the rotation
     /// scaled by the world scale (ScaleMatrix 80049dcc).
     /// </summary>
-    public GteMatrix ViewMatrix(PsxGte gte, Fixed3 eye, Fixed3 target)
+    public GteMatrix ViewMatrix(Fixed3 eye, Fixed3 target)
     {
-        var look = PsxGte.CompMatrix(gte.RotMatrix(RollX, RollY, RollZ), gte.LookAt(eye, target, Up));
+        var look = PsxGte.CompMatrix(PsxGte.RotMatrix(RollX, RollY, RollZ), PsxGte.LookAt(eye, target, Up));
         var t = PsxGte.RotTrans(look, WorldOffsetX, WorldOffsetY, WorldOffsetZ);
-        var view = PsxGte.MulMatrix(look, gte.RotMatrix(WorldAngleX, WorldAngleY, WorldAngleZ)) with { TX = t.X, TY = t.Y, TZ = t.Z };
+        var view = PsxGte.MulMatrix(look, PsxGte.RotMatrix(WorldAngleX, WorldAngleY, WorldAngleZ)) with { TX = t.X, TY = t.Y, TZ = t.Z };
         return PsxGte.ScaleMatrix(view, WorldScale, WorldScale, WorldScale);
     }
 

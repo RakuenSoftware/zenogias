@@ -60,6 +60,6 @@ public static class FieldProjection
     /// <summary>The actor's model matrix (field entity +0xc): RotMatrix of its rotation (+0x50/+0x52/+0x54) scaled by the
     /// script entity's scale (+0xf4/+0xf6/+0xf8, 0x1000 at creation 80080cc8; 80072254), translation its position in
     /// field units.</summary>
-    public static GteMatrix ActorMatrix(PsxGte gte, FieldActor actor, Fixed3 position, int scaleX = 0x1000, int scaleY = 0x1000, int scaleZ = 0x1000)
-        => PsxGte.ScaleMatrix(gte.RotMatrix((short)actor.RotationX, (short)actor.RotationY, (short)actor.RotationZ), scaleX, scaleY, scaleZ) with { TX = position.X >> 16, TY = position.Y >> 16, TZ = position.Z >> 16 };
+    public static GteMatrix ActorMatrix(FieldActor actor, Fixed3 position, int scaleX = 0x1000, int scaleY = 0x1000, int scaleZ = 0x1000)
+        => PsxGte.ScaleMatrix(PsxGte.RotMatrix((short)actor.RotationX, (short)actor.RotationY, (short)actor.RotationZ), scaleX, scaleY, scaleZ) with { TX = position.X >> 16, TY = position.Y >> 16, TZ = position.Z >> 16 };
 }

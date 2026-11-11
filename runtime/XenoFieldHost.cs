@@ -244,12 +244,9 @@ public sealed class XenoFieldHost : IFieldHost
     /// position), H from a0's projection distance.</summary>
     public (int X, int Y) ActorScreenPoint(int actor, int lift)
     {
-        if (Gte == null) throw new InvalidOperationException("The field projection needs the executable's geometry tables (PsxGte).");
-        var view = Camera.ViewMatrix(Gte, CameraDrawn(CameraFocus.Eye), CameraDrawn(CameraFocus.Target));
-        return FieldProjection.ActorPoint(view, FieldProjection.ActorMatrix(Gte, Actor(actor), ActorPosition(actor)), lift, Math.Max(1, Camera.Projection));
+        var view = Camera.ViewMatrix(CameraDrawn(CameraFocus.Eye), CameraDrawn(CameraFocus.Target));
+        return FieldProjection.ActorPoint(view, FieldProjection.ActorMatrix(Actor(actor), ActorPosition(actor)), lift, Math.Max(1, Camera.Projection));
     }
-    /// <summary>The kernel geometry library over the boot executable's tables.</summary>
-    public PsxGte? Gte { get; set; }
 
     /// <summary>
     /// 8007f8dc, the record's part (window record 800c26b0 + 0x498*i): the text renderer starts (80032f54: origin x + 8,

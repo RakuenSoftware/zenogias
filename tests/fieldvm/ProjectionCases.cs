@@ -11,8 +11,6 @@ internal static class ProjectionCases
 {
     public static int Run(string path, string disc1)
     {
-        PsxGte gte;
-        using (var disc = Xeno.Disc.XenoDisc.OpenImage(disc1)) gte = PsxGte.FromExecutable(disc.Executable());
         using var document = JsonDocument.Parse(System.IO.File.ReadAllBytes(path));
         int cases = 0, failed = 0;
         static int[] Ints(JsonElement e) => e.EnumerateArray().Select(v => v.GetInt32()).ToArray();
@@ -27,13 +25,13 @@ internal static class ProjectionCases
                 WorldScale = item.GetProperty("scale").GetInt32() };
             Fixed3 eye = F(Ints(item.GetProperty("eye"))), target = F(Ints(item.GetProperty("target")));
             string? error = null;
-            var look = gte.LookAt(eye, target, camera.Up);
+            var look = PsxGte.LookAt(eye, target, camera.Up);
             if (!M(look).SequenceEqual(Ints(item.GetProperty("look")))) error = $"look-at retail [{string.Join(",", Ints(item.GetProperty("look")))}], runtime [{string.Join(",", M(look))}]";
-            var view = camera.ViewMatrix(gte, eye, target);
+            var view = camera.ViewMatrix(eye, target);
             if (error == null && !M(view).SequenceEqual(Ints(item.GetProperty("view")))) error = $"view retail [{string.Join(",", Ints(item.GetProperty("view")))}], runtime [{string.Join(",", M(view))}]";
             var actor = new FieldActor { RotationX = (ushort)angles[0], RotationY = (ushort)angles[1], RotationZ = (ushort)angles[2] };
             int[] position = Ints(item.GetProperty("position"));
-            var model = FieldProjection.ActorMatrix(gte, actor, new Fixed3(position[0] << 16, position[1] << 16, position[2] << 16), scales[0], scales[1], scales[2]);
+            var model = FieldProjection.ActorMatrix(actor, new Fixed3(position[0] << 16, position[1] << 16, position[2] << 16), scales[0], scales[1], scales[2]);
             if (error == null && !M(model).SequenceEqual(Ints(item.GetProperty("model")))) error = $"model retail [{string.Join(",", Ints(item.GetProperty("model")))}], runtime [{string.Join(",", M(model))}]";
             var point = FieldProjection.ActorPoint(view, model, item.GetProperty("lift").GetInt32(), item.GetProperty("h").GetInt32());
             var wanted = Ints(item.GetProperty("point"));
