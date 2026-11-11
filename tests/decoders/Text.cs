@@ -12,7 +12,7 @@ public static partial class Program
     static IEnumerable<(string Name, Func<byte[]> Block)> MessageBlocks(XenoDisc disc)
     {
         int fields = FieldCount(disc);
-        for (int field = 0; field < fields; field++) { int f = field; yield return ($"field-{f}", () => FieldSection(disc.Field(f), 0x14c)); }
+        for (int field = 0; field < fields; field++) { int f = field; if (!HasArchive(disc.Field(f))) continue; yield return ($"field-{f}", () => FieldSection(disc.Field(f), 0x14c)); }
         // System text bundle (directory 1 file 5, packed): names of deathblows 0..10, accessories 17, ethers 20, items 22, weapons 23, ...
         var system = ResourceContainer.Parts(XenoDisc.Unpack(disc.DirectoryFile(1, 5)));
         for (int member = 0; member < system.Length; member++) { int m = member; if (system[m].Length >= 4) yield return ($"system-{m}", () => system[m]); }

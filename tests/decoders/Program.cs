@@ -30,13 +30,16 @@ public static partial class Program
         }
     }
 
-    /// <summary>Field archives present on the disc: directory 4 from entry 182, two entries per field, up to the first empty archive
-    /// (disc 1: 0..729; the entries after the empty run are other directory-4 families). Scan tool only.</summary>
-    public static int FieldCount(XenoDisc disc)
+    /// <summary>Field archive slots: directory 4 from entry 182, two entries per field, below the special-animation family (entry
+    /// 0x778). Scan tool only; <see cref="HasArchive"/> tells a field archive from an empty or stub slot.</summary>
+    public static int FieldCount(XenoDisc disc) => (0x778 - 182) / 2;
+
+    /// <summary>A slot holds a field archive when its header (sections up to 0x150) fits and every section offset lies inside it.</summary>
+    public static bool HasArchive(byte[] archive)
     {
-        int count = 0;
-        while (disc.Entries[disc.Directories[XenoDisc.FileTableDirectory] + 182 + count * 2].Size > 0) count++;
-        return count;
+        if (archive.Length < 0x150) return false;
+        for (int offset = 0x130; offset < 0x150; offset += 4) if (BinaryPrimitives.ReadUInt32LittleEndian(archive.AsSpan(offset)) >= archive.Length) return false;
+        return true;
     }
 
     /// <summary>TEMPORARY until lane fieldvm's FieldArchive lands: field archive section at header offset (LZSS packed).</summary>
@@ -82,7 +85,7 @@ public static partial class Program
         for (int field = 0; field < fields; field++)
         {
             byte[] archive = disc.Field(field);
-            if (archive.Length < 0x150) continue;
+            if (!HasArchive(archive)) continue;
             byte[] banks = []; (int Start, int End)[] members = []; Exception? failure = null;
             try { banks = FieldSection(archive, 0x13c); members = banks.Length == 0 ? [] : Members(banks); }
             catch (Exception error) { failure = error; }
