@@ -55,6 +55,10 @@ public sealed class WorldMapProgram
     /// imm / 0x54 (instances are 0x54 bytes, 800847a8), and the draw loop 800848f4 skips an instance whose +0 is set
     /// (800849bc..800849c4).</summary>
     public int HiddenPlacement { get; }
+    /// <summary>The mode table 0x8009a058: per arrival mode (+0x2320 &amp; 0x7fff) its {init, update, free} routines.</summary>
+    public (uint Init, uint Update, uint Free)[] Modes { get; } = new (uint, uint, uint)[19];
+    /// <summary>The playable map's task list 0x80099e8c: {init, update} per task, ended by a zero record.</summary>
+    public (uint Init, uint Update)[] Tasks { get; }
     public WorldMapYggdrasilRules Yggdrasil { get; }
     public WorldMapControlRules Controls { get; }
     public WorldMapMinimapRules Minimap { get; }
@@ -122,6 +126,24 @@ public sealed class WorldMapProgram
         uint hide = Code(0x800847f4);
         if (hide >> 16 != 0xa462 || (hide & 0xffff) % 0x54 != 0) throw new InvalidDataException($"Unverified landmark hiding: 800847f4 holds {hide:x8}, not sh $v0, n*0x54($v1).");
         HiddenPlacement = (int)(hide & 0xffff) / 0x54;
+        // The map runs native routines, not scripts: the mode table and the task list are code addresses of this program.
+        bool Code_(uint address) => address >= ProgramBase && address < ProgramBase + program.Length && (address & 3) == 0;
+        for (int mode = 0; mode < Modes.Length; mode++)
+        {
+            Modes[mode] = ((uint)Word(0x8009a058 + mode * 12), (uint)Word(0x8009a05c + mode * 12), (uint)Word(0x8009a060 + mode * 12));
+            if (!Code_(Modes[mode].Init) || !Code_(Modes[mode].Update) || !Code_(Modes[mode].Free)) throw new InvalidDataException($"World-map mode {mode} (0x8009a058) names a routine outside the program.");
+            if (mode < 8 && Modes[mode] != (0x80071cdc, 0x80072238, 0x8007299c)) throw new InvalidDataException($"World-map mode {mode} is not the playable map (0x80071cdc / 0x80072238 / 0x8007299c).");
+        }
+        var tasks = new System.Collections.Generic.List<(uint, uint)>();
+        for (int task = 0; ; task++)
+        {
+            uint init = (uint)Word(0x80099e8c + task * 8), update = (uint)Word(0x80099e90 + task * 8);
+            if (init == 0 && update == 0) break;
+            if (!Code_(init) || !Code_(update)) throw new InvalidDataException($"World-map task {task} (0x80099e8c) names a routine outside the program.");
+            tasks.Add((init, update));
+        }
+        Tasks = tasks.ToArray();
+        if (Tasks.Length != 15 || Tasks[7] != (0x8008e190, 0x8008e76c) || Tasks[12] != (0x80092be4, 0x80092c70)) throw new InvalidDataException("Unverified world-map task list (0x80099e8c): 15 tasks with the Yggdrasil at 7 and the exit prompt at 12.");
         Minimap = ReadMinimap();
         Yggdrasil = ReadYggdrasil(executable);
         Controls = ReadControls(Yggdrasil.Arctangent);

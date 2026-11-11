@@ -1,3 +1,4 @@
+using System;
 using Wol.Engine.Flow;
 
 namespace Xeno;
@@ -60,20 +61,25 @@ public sealed class BattleHandoffState
     public PresentationReceipt Receipt { get; private set; }
     /// <summary>How the battle that last returned to this field asked the field to come back (event OP49).</summary>
     public BattleReturnMode ReturnMode { get; private set; }
-    public bool Request(in BattleHandoff battle, in PresentationReceipt receipt)
+    /// <summary>A typed scene owner's request (the world map's encounter, 80071774): its return is handed to the
+    /// owner instead of a flow receipt.</summary>
+    private Action? _returned;
+    public bool Request(in BattleHandoff battle, in PresentationReceipt receipt, Action? returned = null)
     {
         if (Active.HasValue || !receipt.Awaited) return false;
-        Active=battle; Receipt=receipt; return true;
+        Active=battle; Receipt=receipt; _returned=returned; return true;
     }
     public bool Finish(IFlowControl<XenoWorld> events, in PresentationReceipt receipt,BattleReturnMode mode=BattleReturnMode.Reveal)
     {
-        if (Active is not { Resume:true } || Receipt!=receipt || !events.Complete(receipt)) return false;
-        Active=null; Receipt=default; ReturnMode=mode; return true;
+        if (Active is not { Resume:true } || Receipt!=receipt) return false;
+        var returned=_returned;
+        if (returned==null && !events.Complete(receipt)) return false;
+        Active=null; Receipt=default; _returned=null; ReturnMode=mode; returned?.Invoke(); return true;
     }
     public bool Cancel(in PresentationReceipt receipt)
     {
         if (!Active.HasValue || Receipt!=receipt) return false;
-        Active=null; Receipt=default; return true;
+        Active=null; Receipt=default; _returned=null; return true;
     }
 }
 

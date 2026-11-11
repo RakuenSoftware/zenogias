@@ -45,11 +45,11 @@ public partial class FieldView : Node3D, IScenePresentation
         if(!battle && _loop.FieldId==1024 && _loop.WorldMapConfiguration!=0)identifier=$"field.1024.{_loop.WorldMapConfiguration}";
         var content = _assets.FieldContent(identifier); if (content.Count == 0) { _loop.FieldFailed("Missing installed field " + _loop.FieldId); return; }
         // The world map draws from the installed disc files (terrain, walk surface, landmarks, pictures, entries, exits,
-        // minimap); the converted document still supplies the party's sprites. The converted maps are all Disc 1.
+        // minimap); the converted document still supplies the party's sprite banks.
         if (!battle && _loop.FieldId == 1024)
         {
             using var converted = content["document"].AsGodotDictionary(); content.Dispose();
-            try { content = _assets.WorldMapContent(1, _loop.WorldMapConfiguration, converted); }
+            try { content = _assets.WorldMapContent(TitleLoop.WorldMapDisc, _loop.WorldMapConfiguration, converted); }
             catch (Exception error) when (error is InvalidOperationException or System.IO.IOException or System.IO.InvalidDataException or NotSupportedException) { _loop.FieldFailed("Cannot decode the world map from the installed discs: " + error.Message); return; }
         }
         using var _content = content;

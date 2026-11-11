@@ -32,9 +32,7 @@ public sealed partial class XenoSceneBindings
         var prepared=new XenoPresentation((XenoWorld world,in PresentationReceipt receipt)=>
         {
             long formation=asset(world),returnField=target?.Invoke(world)??0,spawn=entry?.Invoke(world)??0,owner=source?.Invoke(world)??field.FieldId;
-            if (formation is < 0 or > 32767 || returnField is < 0 or > 65535 || spawn is < 0 or > 65535 || owner is < 0 or > 65535) return Error.InvalidParameter;
-            if (field.Transition.Phase!=FieldTransitionPhase.Idle || field.Movie.Active!=null || world.Battle!=null) return Error.Busy;
-            return field.BattleHandoff.Request(new((int)owner,(int)formation,resume,resume?null:new((int)returnField,(int)spawn),field.BattleEntry.Selected),receipt)?Error.Ok:Error.Busy;
+            return field.RequestBattle(world,owner,formation,resume,returnField,spawn,receipt) switch { null=>Error.InvalidParameter, true=>Error.Ok, false=>Error.Busy };
         },OwnsCompletion:true);
         return _=>prepared;
     }

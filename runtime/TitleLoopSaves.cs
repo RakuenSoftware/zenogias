@@ -190,13 +190,17 @@ public partial class TitleLoop
             }
             else return "Unsupported save encoding.";
             if ((uint)field>0x3fff || (uint)entry>ushort.MaxValue) return "Save has an invalid field entry.";
-            int progress=restored.Variables.Read(0,false); string key=$"field.{field}.events";
-            if (field==1024 && progress>=24) key+=".1";
+            int progress=restored.Variables.Read(0,false);
+            // The world map has no event program: it runs from the disc files (WorldMapTasks).
+            if (field!=1024)
+            {
+            string key=$"field.{field}.events";
             if (_assets.ResolvedAssets.ContainsKey(key+"."+progress)) key+="."+progress;
             if (!_assets.ResolvedAssets.TryGetValue(key,out var catalogPath)) return "The saved field is not installed.";
             using var catalog=JsonDocument.Parse(Godot.FileAccess.GetFileAsBytes(catalogPath)); var catalogProgram=catalog.RootElement;
             if (catalogProgram.GetProperty("schema").GetInt32()!=1 || catalogProgram.GetProperty("catalog").ValueKind!=JsonValueKind.Array || catalogProgram.TryGetProperty("errors",out var catalogErrors) && catalogErrors.GetArrayLength()!=0) return "The saved field catalog is incomplete.";
             if (catalogProgram.GetProperty("source").TryGetProperty("initial_progress",out var expected) && expected.ValueKind==JsonValueKind.Number && expected.GetInt32()!=progress) return "The saved story progress has no matching installed field catalog.";
+            }
             using var content=_assets.FieldContent(field==1024 && progress>=24?Variant.From("field.1024.1"):Variant.From(field)); if (content.Count==0) return "Could not load the saved field.";
             using var document=content["document"].AsGodotDictionary(); using var entries=document["entries"].AsGodotArray(); using var layers=document["walkmeshes"].AsGodotArray();
             if (entry>=entries.Count || checkpoint.Layer>=layers.Count) return "Save has an invalid field entry.";
