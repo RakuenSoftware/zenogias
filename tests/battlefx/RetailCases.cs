@@ -1,0 +1,66 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using Xeno.Battle;
+
+namespace Xeno.Tests.BattleFx;
+
+/// <summary>`cases FILE`: each retail case (retail/retail_effect_cases.py: one instruction of 800c11cc in the MIPS sandbox)
+/// run through the C# interpreter on the same task record and bank; the record bytes (pointer fields excluded) and the
+/// cursor must match.</summary>
+internal static class RetailCases
+{
+    private static readonly int[] Pointers = [0x20, 0x24, 0x44, 0x48, 0x4c, 0x54, 0x58, 0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, 0x7c, 0x88];
+
+    private sealed class Host(int random) : IBattleEffectHost
+    {
+        public int Random() => random;
+        public int ActionResult(BattleEffectTask task) => throw new InvalidOperationException("no action in a retail case");
+        public bool ComboActive => false;
+        public void Drew(BattleEffectTask task) { }
+        public void Spawned(BattleEffectTask child) { }
+        public void Released(BattleEffectTask task) { }
+    }
+
+    public static int Run(string path)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        int total = 0, failed = 0; var perOp = new SortedDictionary<int, (int Pass, int Fail)>();
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            int op = item.GetProperty("op").GetInt32(); total++;
+            var task = new BattleEffectTask { Name = "case", Code = Convert.FromHexString(item.GetProperty("bank").GetString()!), Cursor = item.GetProperty("at").GetInt32(), Window = item.GetProperty("window").GetInt32(), ViewTable = item.GetProperty("view").GetInt32() };
+            Convert.FromHexString(item.GetProperty("record").GetString()!).CopyTo(task.Record, 0);
+            task.AliasTable = item.GetProperty("aliases").GetInt32();
+            // Return addresses on the local stack are pointers in retail and bank offsets here: 85 pops one e2 pushed.
+            int bankBase = item.GetProperty("base").GetInt32();
+            int popped = task.LocalStack;
+            void Shift(int delta, int? at = null) { int sp = 0x8e + (at ?? task.LocalStack); int value = task.Record[sp] | task.Record[sp + 1] << 8 | task.Record[sp + 2] << 16; value += delta; task.Record[sp] = (byte)value; task.Record[sp + 1] = (byte)(value >> 8); task.Record[sp + 2] = (byte)(value >> 16); }
+            if (op == 0x85) Shift(-bankBase);
+            var vm = new BattleEffectVm(new Host(item.GetProperty("random").GetInt32()));
+            string problem = "";
+            try { vm.Execute(task); }
+            catch (BattleEffectException error) { problem = error.Message; }
+            if (op == 0xe2 && problem == "") Shift(bankBase);
+            if (op == 0x85) Shift(bankBase, popped);
+            var expected = Convert.FromHexString(item.GetProperty("after").GetString()!);
+            foreach (int pointer in Pointers) for (int b = 0; b < 4; b++) task.Record[pointer + b] = 0;
+            if (problem == "")
+            {
+                var differences = Enumerable.Range(0, BattleEffectTask.RecordSize).Where(i => expected[i] != task.Record[i]).Select(i => $"+{i:x2} {task.Record[i]:x2}!={expected[i]:x2}").ToList();
+                int cursor = item.GetProperty("cursor").GetInt32();
+                if (cursor != task.Cursor) differences.Add($"cursor {task.Cursor:x}!={cursor:x}");
+                if (op == 0x8f && vm.SignalRaised != (item.GetProperty("signal").GetInt32() != 0)) differences.Add("800c3624");
+                if (op == 0xa7 && (task.Code[item.GetProperty("at").GetInt32() + 1] & 0x80) != 0 && vm.GlobalPause != item.GetProperty("global_pause").GetInt32()) differences.Add("80059428");
+                if (differences.Count > 0) problem = string.Join(' ', differences.Take(8));
+            }
+            var (pass, fail) = perOp.GetValueOrDefault(op);
+            if (problem == "") perOp[op] = (pass + 1, fail);
+            else { perOp[op] = (pass, fail + 1); failed++; if (fail < 2) Console.WriteLine($"CASE op {op:x2}: {problem}"); }
+        }
+        Console.WriteLine($"BATTLEFX_CASES cases={total} failed={failed} opcodes={perOp.Count} " + string.Join(' ', perOp.Select(kv => $"{kv.Key:x2}:{kv.Value.Pass}/{kv.Value.Pass + kv.Value.Fail}")));
+        return failed == 0 ? 0 : 1;
+    }
+}
