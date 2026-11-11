@@ -33,6 +33,9 @@ public sealed class BattleParticipant
     public long MaxHp => Mounted ? Character.Gear.MaxHp : Character.MaxHp;
     public int Status7c => Mounted ? Character.Gear.Status7c : Character.Status7c;
     public int Row, Member,FootRow,CurrentTarget = -1;
+    /// <summary>Retail side byte 800c3eba + slot*0x1c: 1 when the current target's home x (+0e) is below the participant's own
+    /// (80085310); the turn routine sets it with the target (800721ac) and the sprites face by it (800baeb8: heading 800h).</summary>
+    public bool Side;
     public int SourceScale=8192;
     public string ActorId { get; }
     public int EnemyType = -1;
