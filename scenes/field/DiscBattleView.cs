@@ -132,9 +132,7 @@ public partial class DiscBattleView : Node3D
                         data = GearRigSource.EnemyGear(disc, enemySet, owner);
                     }
                     string actorId = participant.ActorId;
-                    var gearRoot = GearRigScene.Build(data, Field); _gearBodies[slot] = gearRoot;
-                    if (Field.PrepareRigBank(actorId, "gear", gearRoot) != Error.Ok || Field.ActivateRig(Field.RigBanks[(actorId, "gear")]) != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its Gear rig.");
-                    Field.Rigs[actorId].Visible = true;
+                    ShowGear(slot, data);
                     var gearBody = Field.Actors[actorId];
                     participant.ReadPosition = () => new(gearBody.Position.X, gearBody.Position.Y, gearBody.Position.Z);
                     participant.WritePosition = value => Field.SetActorPosition(actorId, new(value.X, value.Y, value.Z));
