@@ -19,6 +19,22 @@ public sealed partial class GearVm
             var s = c.Skeleton;
             Turn(s, 0, f.Argument, (short)(s.U16(0, GearSkeleton.Rotation) + dx), (short)(s.U16(0, GearSkeleton.Rotation + 2) + dy), (short)(s.U16(0, GearSkeleton.Rotation + 4) + dz));
         });
+        // 42/43 800acc98: face the goal (+88..+8c): yaw ratan2(-dx, -dz) of the goal minus the root; 42 also pitches by
+        // ratan2(dy, SquareRoot0(dx*dx + dz*dz)), 43 keeps pitch 0 (and ignores dy); nothing when the goal is the root;
+        // then the root turns over `argument` updates (800adf1c, roll 0) and the frame's flags become -1.
+        Handler face = (c, f) =>
+        {
+            var s = c.Skeleton; var arctangent = Arctangent ?? throw new GearProgramException("Gear 42/43 need the kernel arctangent table (ratan2 8004b32c).");
+            int dx = c.S16(0x88) - s.S32(0, GearSkeleton.Translation), dy = c.S16(0x8a) - s.S32(0, GearSkeleton.Translation + 4), dz = c.S16(0x8c) - s.S32(0, GearSkeleton.Translation + 8);
+            int pitch = 0;
+            if (f.Opcode == 0x43) dy = 0;
+            else pitch = arctangent.Atan2(dy, Root(unchecked(dx * dx + dz * dz)));
+            int yaw = arctangent.Atan2(-dx, -dz);
+            if (dx == 0 && dy == 0 && dz == 0) return;
+            f.Flags = -1;
+            Turn(s, 0, f.Argument, (short)pitch, (short)yaw, 0);
+        };
+        Set(0x42, face); Set(0x43, face);
         // 44 800acd64 / 45 800acd8c: angular velocity +70..+74 = / += the operands; 46 800acdcc: its acceleration +76..+7a.
         Set(0x44, static (c, f) => { for (int axis = 0; axis < 3; axis++) c.Set16(0x70 + axis * 2, f.U16()); });
         Set(0x45, static (c, f) => { for (int axis = 0; axis < 3; axis++) c.Set16(0x70 + axis * 2, c.U16(0x70 + axis * 2) + f.U16()); });
