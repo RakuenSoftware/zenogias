@@ -80,18 +80,42 @@ public sealed partial class XenoFieldHost : IFieldHost
         throw new InvalidOperationException($"Field actor {actor}: its sprite bank has no animation {animation} (800821f4): {result}.");
     }
 
-    /// <summary>The one actor mover is the scene's (MoveActor, walk surface and collision): the controlled actor walks one
-    /// 30 Hz frame along its walk direction +0x104 unless bit 15 (stand) is set. The direction's axes (x += sin, z -= cos,
-    /// 4096 per turn) follow the kernel convention the world-map movers use; not yet checked against a field capture.</summary>
+    /// <summary>The controlled actor's walk direction came from the pad (a7): the scene leaves the body to the scripts' mover
+    /// (<see cref="WalkActor"/>, run by the frame's actor update).</summary>
     private void Walk(int actor)
     {
-        if (actor != Field.ControlledEntity || !Scene.Actors.ContainsKey(Id(actor))) return;
-        int direction = Actor(actor).Direction;
-        Scene.EventControlledInput = true;
-        if ((direction & 0x8000) != 0) return;
-        float angle = (direction & 0xfff) * Mathf.Tau / 4096;
-        Scene.MoveActor(new Vector3(Mathf.Sin(angle), 0, -Mathf.Cos(angle)), 1.0 / 30, Id(actor));
+        if (actor == Field.ControlledEntity && Scene.Actors.ContainsKey(Id(actor))) Scene.EventControlledInput = true;
     }
+
+    /// <summary>The field's walkmesh (the one walkmesh reader); its triangles carry the retail material words.</summary>
+    public Xeno.Disc.FieldWalkmesh? Walkmesh { get; init; }
+    /// <summary>80080968: the material word of the triangle under the actor on its layer (the scene's triangles are the
+    /// walkmesh's, in order).</summary>
+    public int SurfaceMaterial(int actor)
+    {
+        if (Walkmesh == null || !Scene.Actors.TryGetValue(Id(actor), out var node)) return 0;
+        int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
+        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length || layer >= Walkmesh.Layers.Length) return 0;
+        var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
+        return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? (int)Walkmesh.Layers[layer].Triangles[hit.Triangle].MaterialFlags : 0;
+    }
+    /// <summary>8007b814 / 8007bac0 through the scene's one mover (FieldScene.MoveActor: walk surface, slides, collision):
+    /// the retail step (x, z per frame, 16.16 field units) at its own length. False when the actor has no surface under
+    /// it or did not move.</summary>
+    public bool WalkActor(int actor, Fixed3 step)
+    {
+        string id = Id(actor);
+        if (!Scene.Actors.TryGetValue(id, out var node)) return false;
+        var move = new Vector3((float)(step.X / FieldUnit), 0, (float)(step.Z / FieldUnit));
+        if (move.LengthSquared() < 1e-12f) return true;
+        float baseSpeed = id == Scene.PlayerId ? Scene.MovementSpeed : Scene.ActorSpeeds.GetValueOrDefault(id, Scene.DefaultActorSpeed) * Scene.ActorTimeScales.GetValueOrDefault(id, 1);
+        var before = node.Position;
+        Scene.MoveActor(move.Normalized(), 1.0 / 30, id, speedScale: move.Length() * 30 / baseSpeed);
+        return node.Position.DistanceSquaredTo(before) > 1e-12f;
+    }
+    public int ActorLayer(int actor) => Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
+    /// <summary>800adb68 (XenoFieldState.PlayerControlTick).</summary>
+    public bool PlayerControlTicked => Field.PlayerControlTick;
 
     /// <summary>8009e574: the actor stands at (x, z) on the walk surface (height from the surface under it, 0 off it).</summary>
     public void PlaceActor(int actor, int x, int z)
@@ -137,7 +161,8 @@ public sealed partial class XenoFieldHost : IFieldHost
             }
         }
     }
-    public bool PartyGearGraphics => Field.GearGraphics;
+    /// <summary>800b2268 (fe 1e writes it): party members are drawn as their Gears where they sit in them.</summary>
+    public bool PartyGearGraphics { get => Field.GearGraphics; set => Field.GearGraphics = value; }
     public bool PartySlotInGear(int slot) => World.PartyRecord(slot) is { Mounted: true };
     /// <summary>Party drawings requested by 16, kept for the sprite lane's bank decoder (as <see cref="Sprites"/>).</summary>
     public readonly List<(int Actor, int Character, int Slot)> PartySprites = new();
@@ -359,6 +384,12 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// pitch in degrees, distance (scene distance * 32, see a0) and the 4096-based zoom.</summary>
     public CameraFollow CameraFollow => new((short)Math.Round(Scene.OrbitHeading * 4096 / Math.Tau), (short)Math.Round(Mathf.RadToDeg(Scene.OrbitPitch)),
         (int)Math.Round(Scene.CameraDistance * 32), (short)Math.Round(Scene.CameraScale * 4096));
+    public bool TryActorPosition(int actor, out Fixed3 position)
+    {
+        position = default;
+        if (!Scene.Actors.TryGetValue(actor.ToString(), out var node)) return false;
+        position = FromScene(node.Position); return true;
+    }
     public Fixed3 ActorPosition(int actor) => Scene.Actors.TryGetValue(actor.ToString(), out var node) ? FromScene(node.Position)
         : throw new InvalidOperationException($"Field camera: actor {actor} has no scene actor (8009cd7c operand).");
 
@@ -438,15 +469,19 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         var effect = Screen.Effects[layer];
         float Channel(int value, int step) => Math.Clamp((value + (long)step * effect.Ticks) / 65280f, 0, 1);
-        var (blend, gain, alpha) = effect.Mode switch
-        {
-            0 => (CanvasItemMaterial.BlendModeEnum.Mix, 1f, .5f), 1 => (CanvasItemMaterial.BlendModeEnum.Add, 1f, 1f),
-            2 => (CanvasItemMaterial.BlendModeEnum.Sub, 1f, 1f), 3 => (CanvasItemMaterial.BlendModeEnum.Add, .25f, 1f),
-            _ => throw new InvalidOperationException($"Screen effect mode {effect.Mode} (f1 8008b248) is not a semi-transparency rate."),
-        };
+        var (blend, gain, alpha) = SemiTransparency(effect.Mode, "f1 8008b248");
         var error = Scene.SetScreenColorEffect(new Color(Channel(effect.Red, effect.RedStep), Channel(effect.Green, effect.GreenStep), Channel(effect.Blue, effect.BlueStep), alpha), Math.Max(1, effect.Ticks), blend, false, gain, releaseWhenZero: true);
         if (error != Error.Ok) throw new InvalidOperationException($"Screen effect: the engine refused layer {layer} ({error}).");
     }
+
+    /// <summary>The PSX semi-transparency rate of a screen tile as the engine's screen effect blend: 0 mixes at half
+    /// opacity, 1 adds, 2 subtracts, 3 adds a quarter. Field layers (f1) and the battle fader (800b39c0) draw the same tile.</summary>
+    public static (CanvasItemMaterial.BlendModeEnum Blend, float Gain, float Alpha) SemiTransparency(int mode, string caller) => mode switch
+    {
+        0 => (CanvasItemMaterial.BlendModeEnum.Mix, 1f, .5f), 1 => (CanvasItemMaterial.BlendModeEnum.Add, 1f, 1f),
+        2 => (CanvasItemMaterial.BlendModeEnum.Sub, 1f, 1f), 3 => (CanvasItemMaterial.BlendModeEnum.Add, .25f, 1f),
+        _ => throw new InvalidOperationException($"Screen effect mode {mode} ({caller}) is not a semi-transparency rate."),
+    };
 
     public void BackgroundChanged()
     {

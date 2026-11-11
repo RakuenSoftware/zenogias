@@ -37,15 +37,22 @@ public partial class ValidateArchitecture : Node
             field.SetCameraScriptMode(true);field.SetProcess(false);
             foreach(bool rounded in new[] {false,true})
             {
-                if(view.SetRoundedArchitecture(rounded)!=Error.Ok)throw new InvalidOperationException("Architecture policy failed.");
+                field.RoundCurvedModels=rounded;
                 var displayed=(ArrayMesh)field.Actors["125"].GetChild<MeshInstance3D>(0).Mesh;
                 if(rounded ? displayed==source : displayed!=source)throw new InvalidOperationException("The display did not swap independently of its source.");
                 if(rounded)
                 {
+                    // The geometry decides: the house is curved; terrain (ground), the surrounding backdrop shell
+                    // (enclosure) and the flat transition plane keep their source meshes with no list naming them.
+                    var house=field.ModelCurvatureOf(56)!;
                     using var rendered=displayed.SurfaceGetArrays(0);
-                    if(rendered[(int)Mesh.ArrayType.Vertex].AsVector3Array().Length!=sourceVertices.Length*16)throw new InvalidOperationException("Two subdivision levels did not refine each source triangle.");
+                    if(!house.Curved || rendered[(int)Mesh.ArrayType.Vertex].AsVector3Array().Length<=sourceVertices.Length)throw new InvalidOperationException("The house's round walls and roof were not refined.");
+                    var terrain=field.ModelCurvatureOf(71)!;var backdrop=field.ModelCurvatureOf(72)!;var plane=field.ModelCurvatureOf(74)!;
+                    if(terrain.Curved || terrain.GroundFaces!=terrain.EligibleFaces || backdrop.Curved || backdrop.Enclosures.Count==0 || plane.Curved)throw new InvalidOperationException("Terrain, backdrop or transition plane classified as round.");
+                    foreach(int exact in new[]{71,72,74})if(field.DisplayedModelMesh(exact)!=field.ModelMeshes[exact])throw new InvalidOperationException($"Exact model {exact} was replaced.");
+                    GD.Print($"XENO_ARCHITECTURE_CLASSES house_profiles={house.Profiles.Count} house_steps={house.Subdivisions} terrain_ground_faces={terrain.GroundFaces} backdrop_enclosures={backdrop.Enclosures.Count} plane_profiles={plane.Profiles.Count}");
                     if(displayed.SurfaceGetMaterial(0)!=source.SurfaceGetMaterial(0))throw new InvalidOperationException("Rounding replaced the source material.");
-                    ulong mesh=displayed.GetInstanceId();view.SetRoundedArchitecture(true);
+                    ulong mesh=displayed.GetInstanceId();field.RoundCurvedModels=true;
                     if(field.Actors["125"].GetChild<MeshInstance3D>(0).Mesh.GetInstanceId()!=mesh)throw new InvalidOperationException("Repeated policy rebuilt a prepared mesh.");
                 }
                 if(output!="" && DisplayServer.GetName()!="headless")
@@ -64,7 +71,7 @@ public partial class ValidateArchitecture : Node
             using var unchanged=source.SurfaceGetArrays(0);var after=unchanged[(int)Mesh.ArrayType.Vertex].AsVector3Array();
             if(!sourceVertices.AsSpan().SequenceEqual(after) || !original.AsSpan().SequenceEqual(SHA256.HashData(FileAccess.GetFileAsBytes(path))) || !entrances.AsSpan().SequenceEqual(view.Definition.Entries) || scenery!=field.Actors["20"].Transform || !ReferenceEquals(walkmesh,field.WalkVertices) || player!=field.Actors["1"].Position)
                 throw new InvalidOperationException("Rounding changed source assets, authored origins, walkmesh or gameplay positions.");
-            GD.Print("XENO_ARCHITECTURE_PASS original_bytes_unchanged=1 source_mesh_unchanged=1 original_materials=1 subdivision=2 cached=1 entrances=1 moving_scenery=1 collision=1 gameplay_positions=1");
+            GD.Print("XENO_ARCHITECTURE_PASS original_bytes_unchanged=1 source_mesh_unchanged=1 original_materials=1 geometry_classified=1 terrain_backdrop_plane_exact=1 cached=1 entrances=1 moving_scenery=1 collision=1 gameplay_positions=1");
             loop.Paused=true;await GetNode<SceneManager>("/root/SceneManager").RetireRenderedNode(GetTree().CurrentScene);GetTree().Quit();
         }
         catch(Exception error){GD.PushError(error.ToString());GetTree().Quit(1);}

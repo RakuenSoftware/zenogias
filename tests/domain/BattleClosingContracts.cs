@@ -29,7 +29,7 @@ internal static class BattleClosingContracts
             script.CombatActive=true;Require(BattleEncounter.AdvanceClosing(battle) && script.Closing==BattleClosing.Finished && battle.Rewards.ExitMode==0 && !battle.Rewards.Cancelled,"victory result");
             Require(BattleEncounter.AdvanceClosing(battle) && script.CombatActive,"closing runs once");cases++;
         }
-        {   // OP21 inside the closing run cancels the awards (801e2624) but not the run.
+        {   // OP37 (801e74b8) inside the closing run cancels the awards (801e2624) but not the run.
             var battle=Begin(BattlePhase.Victory);var script=battle.Script!;script.Halt();script.CombatActive=true;
             Require(!BattleEncounter.AdvanceClosing(battle),"run");script.RequestEnd();script.CombatActive=true;
             Require(BattleEncounter.AdvanceClosing(battle) && battle.Rewards.Cancelled && battle.Rewards.ExitMode==0,"event end cancels awards");cases++;

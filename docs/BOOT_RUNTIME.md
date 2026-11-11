@@ -1230,17 +1230,31 @@ record overwrite through a save.
 ### Battle events around native combat
 
 A formation with flag 0x20 keeps its event program (disc file 3087, interpreter 801e879c).
+On the disc path `BattleEncounter.FromDisc` installs it from directory 32 file 0 (part 2e, messages
+2e+1) and `BattleEncounter.AdvanceEvent` runs a call one actor slice per frame whenever the battle
+loop handed it the frame: the opening (800712e4, before the first turn; camera mode 800c3e4c goes
+from 2 to 1 afterwards unless the event ended the battle), the call sites as turn transitions in
+`XenogearsCombatRules` (`OfferEvent`: 80071e14 when an enemy's turn played, before its turn end;
+80072110 when a party member's turn played, before the hit enemies' programs; 80079db0 after each
+of those programs) and battle end's closing run (80071548). Enemy AI opcode 70 (8007e7c0) only
+writes the event variable. An event's end (OP37) finishes the battle at the main loop's check
+(800713ac..800713cc) as a victory with end byte 1. `DiscBattleEventHost` implements the engine
+routines (`IBattleEventHost`): the fader 800b39c0 as the subtractive screen colour effect (battle
+start 800711a0 leaves it black; without an event 800711c8 reveals over 0x14 frames), the dialogue
+routine 801e6ce8 on the engine presenter through the one text decoder, sprite animations with the
+end-of-animation callback 801e93e8, the shake, music fades; the rest stop with their routine.
 Battle code calls it before combat (800712e4), from the battle loop (80071e14, 80072110,
 80079db0) and at battle end (80071548); each call runs whole actor passes until an OP22,
 and returns at once while the halt byte (event state +0x800) is set. `BattleCinematicState`
 owns that state: `CombatActive` is false while the event has the frame, `Halted` /
 `HaltedByScript` are OP20 (801e746c), `ScriptedDefeat` is OP25 (801e775c) and
-`EndRequested` is OP21 (801e74b8). A halted event ignores an enemy decision's request for
+`EndRequested` is OP37 (801e74b8: 800d2fc4, the halt byte and the end byte 800c48ea = 1); OP21
+(801e748c) only sets 800d2d50, which makes battle end return 1 (800715a0). A halted event ignores an enemy decision's request for
 a slice, so decision OP70 (8007e7c0) only writes its variable. `BattleEncounter.AdvanceClosing`
 is retail 800713d4..80071558: an escape returns 2 and a defeat 1 without the event; a
 victory (0) or an OP25 defeat (3, end byte rewritten to 1) stores 0xff in variable 0, the
 party's knock-out bits in variables 16..18, clears the halt and lets the event run to its
-next OP22 before the result program. OP21 in that run cancels the awards (801e2624), and
+next OP22 before the result program. OP37 in that run cancels the awards (801e2624), and
 result 3 awards nothing (801e2644). `BattleExit` is the byte 800594d0, which the field
 publishes as script variable 0x46 (800a3148); `TitleLoop` writes it when a battle returns.
 OP49's field return byte (8005942c) is `BattleReturnMode` on the returning field's
@@ -1250,7 +1264,9 @@ to the field return transition. OP48 plays one clip of a voice set (800b838c, ta
 starts (OP23/OP38) are separate `.event` variants without hit displays.
 
 Event OP24 (801e7700) queues another formation: it stores its first operand's low byte plus
-one at 8005947c and the second at 8005954c, the battle-entry mode. When the battle ends with
+one at 8005947c and the second at 8005954c, the battle-entry mode; the entry mode is written
+also when the formation byte is ff (nothing queued), so `BattleCinematicState.SelectedEntry`
+keeps it and the battle's return hands it to `BattleEntryRegisters.Selected`. When the battle ends with
 end byte 1, 0x21 or 0x40 (victory, an event's end or OP25 defeat, escape) the main loop selects
 the battle mode again instead of the field while 8005947c is set (8001b75c..8001b7cc) and
 leaves the battle-program music flag 800594f8 clear (8001b810..8001b828); the next battle

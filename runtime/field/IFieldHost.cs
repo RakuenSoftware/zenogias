@@ -102,7 +102,7 @@ public interface IFieldHost
     /// <summary>The controlled actor (800b226c / 800b233e).</summary>
     int ControlledActor { get; set; }
     /// <summary>800b2268: party members are drawn with their Gear graphics where they sit in their Gears.</summary>
-    bool PartyGearGraphics { get; }
+    bool PartyGearGraphics { get; set; }
     /// <summary>Campaign +0x22b1 + slot: the slot's member sits in its Gear.</summary>
     bool PartySlotInGear(int slot);
     /// <summary>16's drawing of a present member (80076ac0 from the member's bank, or its Gear's).</summary>
@@ -145,6 +145,15 @@ public interface IFieldHost
     int WalkLayers { get; }
     /// <summary>Script entity +0x10: the walk layer the actor stands on.</summary>
     void SetActorLayer(int actor, int layer);
+    /// <summary>80080968: the material word of the actor's triangle on its layer (0 when +4 marks the layer free).</summary>
+    int SurfaceMaterial(int actor);
+    /// <summary>8007b814 / 8007bac0: the actor walks one frame by <paramref name="step"/> (16.16, y down) on its walk layer
+    /// through the one mover; false when it cannot (no triangle under it, or the walk is blocked).</summary>
+    bool WalkActor(int actor, Fixed3 step);
+    /// <summary>Script entity +0x10: the actor's walk layer.</summary>
+    int ActorLayer(int actor);
+    /// <summary>800adb68: the controlled actor had its control step this frame (a7).</summary>
+    bool PlayerControlTicked { get; }
     /// <summary>Field entity +0x58 bit 0x20 changed (22/24 clear it, 23/25/29 set it): the actor is drawn or not.</summary>
     void ActorVisible(int actor, bool visible);
     /// <summary>e8/e9: the drawn position (field entity +0x20/+0x24/+0x28, whole units) of the axes given; the script
@@ -192,6 +201,8 @@ public interface IFieldHost
     bool CompassHidden { get; set; }
     /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
     Fixed3 ActorPosition(int actor);
+    /// <summary>The position of an actor that has one in the scene.</summary>
+    bool TryActorPosition(int actor, out Fixed3 position);
 
     // ---- pictures (FieldInterpreter.Pictures.cs) -------------------------------------------------------------------
 
@@ -314,6 +325,13 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.Dictionary<int, int> Layers = new();
     public virtual void SetActorLayer(int actor, int layer) => Layers[actor] = layer;
     public readonly System.Collections.Generic.Dictionary<int, bool> Visible = new();
+    public readonly System.Collections.Generic.Dictionary<int, int> Materials = new();
+    public virtual int SurfaceMaterial(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Materials, actor);
+    /// <summary>Walks recorded as "walk(actor,x,y,z)"; <see cref="Blocked"/> actors cannot move.</summary>
+    public readonly System.Collections.Generic.HashSet<int> Blocked = new();
+    public virtual bool WalkActor(int actor, Fixed3 step) { Calls.Add($"walk({actor},{step.X},{step.Y},{step.Z})"); return !Blocked.Contains(actor); }
+    public virtual int ActorLayer(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Layers, actor);
+    public bool PlayerControlTicked { get; set; }
     public virtual void ActorVisible(int actor, bool visible) => Visible[actor] = visible;
     public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
@@ -350,6 +368,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual void ScreenChanged(int layer) { }
     public virtual void BackgroundChanged() { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
+    public virtual bool TryActorPosition(int actor, out Fixed3 position) => Positions.TryGetValue(actor, out position);
     public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
     public FieldPictures Pictures { get; } = new();
     /// <summary>VRAM calls in order, as libgpu receives them (rectangles s16, MoveImage targets u16).</summary>

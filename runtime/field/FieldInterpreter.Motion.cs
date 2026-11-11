@@ -1,0 +1,293 @@
+namespace Xeno.Field;
+
+/// <summary>
+/// The per-frame actor update of the field frame (8008110c, after the scripts 800a2030): for every actor whose object
+/// flags &amp; 0xf80 are 0x200, a moving actor (+0 &amp; 0x10001 clear) walks (80082bb8) and a stopped one shows the
+/// animation +0xea (80081290..80081370). The walk itself goes through the host's one mover (<see cref="IFieldHost.WalkActor"/>,
+/// retail 8007b814 / 8007bac0 on the walk surface). Not ported: 80082620 (push, slope and carried-actor motion into
+/// +0x40..+0x48; the engine's mover applies surface pushes) and the controlled actor's extra step 80084158.
+/// </summary>
+public sealed partial class FieldInterpreter
+{
+    /// <summary>One frame of every actor (8008120c..80081394).</summary>
+    public void ActorFrame()
+    {
+        for (int index = 0; index < Entities.Length; index++)
+        {
+            var entity = Entities[index];
+            if ((entity.ObjectFlags & 0xf80) != 0x200) continue;
+            if ((entity.Flags0 & 0x10001) == 0)
+            {
+                if ((entity.Flags4 & 0x600) == 0x200) continue;
+                Host.Actor(index).Material = Material(index);                          // 80080968 -> +0x14
+                Walk(index);
+            }
+            else StoppedAnimation(index);
+        }
+        ActorsSettled = true;                                                          // 8008159c: 800adc0c = 1 after the first frame
+    }
+
+    /// <summary>The frame's draw pass (80075c54): every actor's field entity +0x40..+0x48 takes its whole drawn position.</summary>
+    public void DrawPass()
+    {
+        for (int index = 0; index < Entities.Length; index++)
+            if (Host.TryActorPosition(index, out var at)) Host.Actor(index).Drawn = ((short)(at.X >> 16), (short)(at.Y >> 16), (short)(at.Z >> 16));
+    }
+
+    /// <summary>80080968: 0 when +4 bit (layer + 3) frees the actor of its layer, else its triangle's material word.</summary>
+    private int Material(int index) => ((Entities[index].Flags4 >> (Host.ActorLayer(index) + 3)) & 1) != 0 ? 0 : Host.SurfaceMaterial(index);
+
+    /// <summary>800adc0c: cleared on field load (80070ab8), set once the frame's actor update has run (8008159c).</summary>
+    public bool ActorsSettled;
+
+    /// <summary>80081290..80081370: a model actor (+4 bit 0x1000000, not moved by a script) plays animation 2 once +0xe8 and
+    /// +0xea differ; a sprite actor (+4 bit 0x200000) takes +0xea into +0xe8 and plays it (800821f4).</summary>
+    private void StoppedAnimation(int index)
+    {
+        var entity = Entities[index]; var actor = Host.Actor(index);
+        if ((entity.Flags4 & 0x1000000) != 0 && (entity.Flags0 & 0x10000) == 0)
+        {
+            if ((short)actor.Animation == (short)actor.WalkAnimation) return;
+            actor.WalkAnimation = 2; actor.Animation = 2;                             // 800245d8(model, 2)
+            Host.ActorChanged(index, ActorChange.Animation);
+        }
+        else if ((entity.Flags4 & 0x200000) != 0)
+        {
+            if ((short)actor.Animation == (short)actor.WalkAnimation) return;
+            actor.Animation = actor.WalkAnimation;
+            Host.ActorChanged(index, ActorChange.Animation);
+        }
+    }
+
+    /// <summary>
+    /// 80082bb8: an actor not marked idle (+0 bit 0x1000000) walks along +0x104 (bit 15 = stands). Walk animation 1, or 2
+    /// for the controlled actor with button 0x40 held after its control step; a held 1 or 2 stays while +0 has 0x1800.
+    /// Standing with no motion (+0x40..+0x48 zero, 8008492c) and +0 &amp; 0x40800 clear stops it: idle animation +0xe6,
+    /// motion and velocity cleared. Otherwise the step is the model velocity of the direction (80081f80) plus the motion
+    /// words; a movement zone (+0x12c bit 0x1000, 80082494) or a blocked walk (8007b814 = -1, or no triangle on the
+    /// actor's layer) stops it the same way without changing the animation. +0xea overrides the animation; the step,
+    /// halved on a material with 0x100, becomes the velocity +0x30..+0x38.
+    /// </summary>
+    private void Walk(int index)
+    {
+        var entity = Entities[index]; var actor = Host.Actor(index);
+        if ((entity.Flags0 & 0x1000000) != 0) return;
+        int direction = (short)actor.Direction;
+        int animation = 1;
+        if ((entity.Flags0 & 0x4000) != 0 && (Host.Buttons & 0x40) != 0 && Host.PlayerControlTicked) animation = 2;   // 800afe9c, 800adb68
+        if ((entity.Flags0 & 0x1800) != 0 && (short)actor.Animation != animation && (short)actor.Animation is 1 or 2) animation = (short)actor.Animation;
+        if (actor.Counter3 >= 9) actor.Counter3--;                                   // +0xe3
+        bool moving = actor.Motion40 != default || StillCheck(index) == -1;           // 8008492c
+        Fixed3 step = default; bool stop, blocked = false;
+        stop = (direction & 0x8000) != 0 && !moving && (entity.Flags0 & 0x40800) == 0;
+        if (!stop)
+        {
+            if ((direction & 0x8000) == 0)
+            {
+                var velocity = ModelVelocity(index, direction);                         // 80081f80
+                Host.FaceDirection(index, direction);
+                step = new(unchecked(velocity.X + actor.Motion40.X), unchecked(actor.Lift + actor.Motion40.Y), unchecked(velocity.Z + actor.Motion40.Z)); // model +0xc/+0x10/+0x14
+                actor.Direction106 = (ushort)direction;
+            }
+            else step = actor.Motion40;
+            if ((entity.Flags12C & 0x1000) != 0) throw Error($"actor {index} walks inside a movement zone (+0x12c bit 0x1000, 80082494); the zone opcode 17 is not on the disc path");
+            blocked = !Host.WalkActor(index, step);                                      // 8007b814 / 8007bac0, triangle check
+        }
+        if (stop)
+        {
+            animation = (short)actor.IdleAnimation;                                    // 80082f5c
+            actor.Direction |= 0x8000;
+        }
+        if (stop || blocked)
+        {
+            actor.Fall = 0x10000;                                                      // +0xf0
+            actor.Motion40 = default; step = default;
+            actor.Direction106 |= 0x8000;                                              // model +0xc / +0x14 = 0
+        }
+        entity.Flags4 &= ~0x1000u;
+        if ((entity.Flags0 & 0x800) != 0) throw Error($"actor {index} walks with +0 bit 0x800 (80082fb8: the 800b2344 / 800b2346 animation pair), not on the disc path");
+        if ((actor.Direction & 0x8000) != 0) animation = (short)actor.IdleAnimation;
+        if ((Material(index) & 0x200000) != 0)                            // 8008305c: 80080968 again, after the move
+        {
+            // 80083074..800830a8: animation 6 either way (80083094 sits in the branch's delay slot); a standing actor
+            // already playing it also gets +4 bit 0x1000.
+            if ((actor.Direction & 0x8000) != 0 && (short)actor.Animation == 6) entity.Flags4 |= 0x1000;
+            animation = 6;
+        }
+        if ((short)actor.WalkAnimation != 0xff) animation = (short)actor.WalkAnimation;
+        if ((short)actor.Animation != animation && (entity.Flags0 & 0x2000000) == 0)
+        {
+            actor.Animation = (ushort)animation;
+            Host.ActorChanged(index, ActorChange.Animation);                           // 800821f4
+        }
+        if ((actor.Material & 0x100) != 0) step = step with { X = step.X >> 1, Z = step.Z >> 1 };
+        actor.Velocity = step; actor.Motion40 = default;
+        Host.ActorChanged(index, ActorChange.Direction);
+    }
+
+    /// <summary>
+    /// 80081f80: the walk velocity of the direction (x by cos, z by -sin, low 12 bits cleared). A sprite actor (object flags
+    /// bit 0x40 clear), or a model with +4 bit 0x2000 (rate 0x80000) or 0x80000 (rate 0x40000, and model +0x18 =
+    /// 0x4000000 / +0x76), moves at ((rate / +0x76) &gt;&gt; 8) * 32, scaled by +0xf4 / +0xf8. Any other model turns to the
+    /// direction (model +0x32) and moves at its own speed (80022974): ((model +0x18 &gt;&gt; 4) &lt;&lt; 8) / its rate (model +0xac
+    /// bits 7..18, the +0x76 that 21 hands it through 80021bcc), cos and -sin &gt;&gt; 2, the product &gt;&gt; 6.
+    /// </summary>
+    private Fixed3 ModelVelocity(int index, int direction)
+    {
+        var entity = Entities[index]; var actor = Host.Actor(index);
+        int angle = direction & 0xfff, rate;
+        if ((entity.ObjectFlags & 0x40) == 0) rate = 0x40000;
+        else if ((entity.Flags4 & 0x2000) != 0)
+        {
+            if ((entity.Flags4 & 0x20000) != 0) throw Error($"actor {index} walks with +4 bits 0x2000 | 0x20000 (80082158: the 801f8670 carrier table), not on the disc path");
+            rate = 0x80000;
+        }
+        else if ((entity.Flags4 & 0x80000) != 0) { rate = 0x40000; actor.ModelSpeed = 0x4000000 / Speed(actor); }
+        else
+        {
+            int modelRate = actor.AnimationSpeed & 0xfff;
+            if (modelRate == 0) throw Error($"actor {index}: model walk divides by its rate (model +0xac bits 7..18), which is 0");
+            int speed = (actor.ModelSpeed >> 4 << 8) / modelRate;
+            int mx = unchecked((Xeno.Battling.BattlingMath.Cos(angle) >> 2) * speed) >> 6;
+            int mz = unchecked(-((Xeno.Battling.BattlingMath.Sin(angle) >> 2) * speed)) >> 6;
+            return new(mx & ~0xfff, 0, mz & ~0xfff);
+        }
+        int step = ((rate / Speed(actor)) >> 8) << 5;
+        int x = unchecked((Xeno.Battling.BattlingMath.Cos(angle) * step >> 12) * actor.ScaleX);
+        int z = unchecked((-(Xeno.Battling.BattlingMath.Sin(angle) * step) >> 12) * actor.ScaleZ);
+        return new(x & ~0xfff, 0, z & ~0xfff);
+    }
+
+    /// <summary>8008492c: -1 unless the actor stands still on its own layer: no surface flags 0x420000, 800adb98 clear, no
+    /// velocity, 800adc0c = 1, no carrier (+0x74), +0 &amp; 0x401800 clear; then by +4 bits 1/2/4 and the layer +0x10.</summary>
+    private int StillCheck(int index)
+    {
+        var entity = Entities[index]; var actor = Host.Actor(index);
+        if ((actor.Material & 0x420000) != 0 || actor.Velocity != default || !ActorsSettled || (entity.Flags0 & 0x401800) != 0) return -1;
+        int layer = Host.ActorLayer(index);
+        if ((entity.Flags4 & 1) != 0 && layer == 0) return -1;
+        if ((entity.Flags4 & 2) != 0 && layer == 1) return -1;
+        if ((entity.Flags4 & 4) == 0) return 0;
+        return layer == 2 ? -1 : 0;
+    }
+}
+
+/// <summary>The walk-to family (80099ac0): the actor's +0x104 is aimed at a point each frame and the per-frame actor update
+/// walks it there.</summary>
+public sealed partial class FieldInterpreter
+{
+    private void RegisterWalkTo()
+    {
+        Register(0x4a, static vm =>                                                           // 80099980: walk to x, z
+        {
+            var slot = vm.Entity.Current; slot.Flags &= 0xfe7fffff; slot.State = 0xffff;
+            if (vm.WalkTo(0xffff)) vm.Advance(6);
+        });
+        Register(0x4b, static vm =>                                                           // 80098430: walk to x, z for at most +6 frames
+        {
+            var slot = vm.Entity.Current; slot.Flags &= 0xfe7fffff;
+            if (slot.State == 0xffff) slot.State = (ushort)vm.ImmediateOrVariable(6);
+            if (vm.WalkTo(vm.ImmediateOrVariable(6))) vm.Advance(8);
+        });
+        Register(0x52, static vm =>                                                           // 800980fc: walk to the actor of +1
+        {
+            var slot = vm.Entity.Current; slot.Flags = (slot.Flags & 0xfe7fffff) | 0x1000000; slot.State = 0xffff;
+            if (vm.WalkTo(0xffff)) vm.Advance(2);
+        });
+        Register(0x53, static vm =>                                                           // 80098038: walk to the actor of +1, at most +2 frames
+        {
+            var slot = vm.Entity.Current; slot.Flags = (slot.Flags & 0xfe7fffff) | 0x1000000;
+            if (slot.State == 0xffff) slot.State = (ushort)vm.ImmediateOrVariable(2);
+            if (vm.WalkTo(vm.ImmediateOrVariable(2))) vm.Advance(4);
+        });
+        Register(0x4e, static vm => { vm.WalkFrom(1); vm.Entity.Current.State = 0xffff; if (vm.WalkTo(0xffff)) vm.Advance(6); });   // 80098370: x, z from where the walk began
+        Register(0x4f, static vm =>                                                           // 80098274: the same, at most +6 frames
+        {
+            vm.WalkFrom(1); var slot = vm.Entity.Current;
+            if (slot.State == 0xffff) slot.State = (ushort)vm.ImmediateOrVariable(6);
+            if (vm.WalkTo(vm.ImmediateOrVariable(6))) vm.Advance(8);
+        });
+        Register(0x44, static vm =>                                                           // 80098184: along direction +1 from where the walk began, at most +3 frames
+        {
+            vm.WalkFrom(3); var slot = vm.Entity.Current;
+            if (slot.State == 0xffff) slot.State = (ushort)vm.ImmediateOrVariable(3);
+            if (vm.WalkTo(vm.ImmediateOrVariable(3))) vm.Advance(5);
+        });
+    }
+
+    /// <summary>A walk relative to its start: on its first frame (slot mode 0) the slot takes <paramref name="mode"/> and +0xd0 /
+    /// +0xd4 / +0xd8 the whole position (80098398..800983d0, 800981b4..800981d8).</summary>
+    private void WalkFrom(int mode)
+    {
+        var slot = Entity.Current;
+        if (((slot.Flags >> 23) & 3) != 0) return;
+        slot.Flags = (slot.Flags & 0xfe7fffff) | ((uint)mode << 23);
+        var at = Host.ActorPosition(Actor);
+        Host.Actor(Actor).Step = new((short)(at.X >> 16), (short)(at.Y >> 16), (short)(at.Z >> 16));
+    }
+
+    private static int Root(int a) => Xeno.Battling.BattlingMath.SquareRoot0(unchecked((short)a * (short)a));                   // 80099a8c
+    private static int Root(int a, int b) => Xeno.Battling.BattlingMath.SquareRoot0(unchecked((short)a * (short)a + (short)b * (short)b)); // 80099a4c
+
+    /// <summary>
+    /// 80099ac0(<paramref name="arrival"/>): the model's walk speed word (model +0x18; 0x8000000 / +0x76 with +4 bit 0x2000,
+    /// else 0x4000000 / +0x76 once) gives the arrival radius (|speed &gt;&gt; 15| + 1). The target by the slot's mode (bits
+    /// 23..24): 0 the operands x +1, z +3 (flags +5), 1 the same added to +0xd0 / +0xd8, 2 the actor of operand +1 (radius
+    /// widened by both actors' +0x1e), 3 a step along direction operand +1 from +0xd0 / +0xd8. +0 |= 0x400000. While the
+    /// slot's count (state) is nonzero and the target is beyond the radius, the count falls, +0x104/+0x106 aim at the target
+    /// and the frame yields (false). Otherwise the actor stands (+0x104/+0x106 = +0x106, or +0x11c with +0 bit 0x8000,
+    /// | 0x8000; with <paramref name="arrival"/> 0 it faces the target), the slot's state and mode reset and +0 loses
+    /// 0x2200800 (true).
+    /// </summary>
+    public bool WalkTo(int arrival)
+    {
+        var entity = Entity; var actor = Host.Actor(Actor); var slot = entity.Current;
+        if ((entity.Flags4 & 0x2000) != 0) actor.ModelSpeed = 0x8000000 / Speed(actor);
+        else if (actor.ModelSpeed == 0) actor.ModelSpeed = 0x4000000 / Speed(actor);
+        int radius = Root(actor.ModelSpeed >> 15) + 1, widen = 0;
+        var position = Host.ActorPosition(Actor);
+        int x0 = (short)(position.X >> 16), z0 = (short)(position.Z >> 16), x, z;
+        switch ((slot.Flags >> 23) & 3)
+        {
+            case 0: { int flags = U8(5); x = Operand(1, flags, 0x80); z = Operand(3, flags, 0x40); break; }
+            case 1: { int flags = U8(5); x = unchecked(Operand(1, flags, 0x80) + actor.Step.X); z = unchecked(Operand(3, flags, 0x40) + actor.Step.Z); break; }
+            case 2:
+            {
+                int target = ActorOperand(1);
+                if (target == 0xff) return true;                                    // 80099c54: returns 0 (done) and changes nothing
+                Target(target, "walk to actor");
+                widen = Root(unchecked(Host.Actor(target).Radius + actor.Radius));
+                var at = Host.ActorPosition(target); x = (short)(at.X >> 16); z = (short)(at.Z >> 16);
+                if (U8(1) == Host.ControlledActor) entity.Flags0 |= 0x200000;
+                break;
+            }
+            default:
+            {
+                int angle = ImmediateOrVariable(1) & 0xfff;
+                x = unchecked(actor.Step.X + (Xeno.Battling.BattlingMath.Cos(angle) << 12 >> 12));
+                z = unchecked(actor.Step.Z + (-(Xeno.Battling.BattlingMath.Sin(angle) << 12) >> 12));
+                break;
+            }
+        }
+        int dx = unchecked(x - x0), dz = unchecked(z - z0);
+        int distance = Root(dx, dz);
+        entity.Flags0 |= 0x400000;
+        ushort aim = (ushort)(-Host.Ratan2(dz, dx) & 0xfff);                          // 8007b694 on (dx, 0, dz)
+        if (slot.State != 0 && radius + widen < distance)
+        {
+            slot.State = (ushort)(slot.State - 1);
+            Yielded = true;
+            actor.Direction = aim; actor.Direction106 = aim;
+            Host.ActorChanged(Actor, ActorChange.Direction);
+            return false;
+        }
+        ushort stand = arrival != 0 ? (ushort)(((entity.Flags0 & 0x8000) != 0 ? actor.Direction11C : actor.Direction106) | 0x8000) : aim;
+        actor.Direction = stand; actor.Direction106 = stand;
+        Host.ActorChanged(Actor, ActorChange.Direction);
+        slot.State = 0xffff; slot.Flags &= 0xfe7fffff;
+        entity.Flags0 &= 0xfddff7ff;
+        return true;
+    }
+
+    private int Speed(FieldActor actor) => actor.AnimationSpeed != 0 ? actor.AnimationSpeed : throw Error("walk-to divides by the animation speed +0x76, which is 0");
+}
