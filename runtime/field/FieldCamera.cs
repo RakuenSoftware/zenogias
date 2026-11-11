@@ -1,0 +1,123 @@
+namespace Xeno.Field;
+
+/// <summary>A retail camera vector: three s32 words in memory order x, y, z, 16.16 fixed point in field units
+/// (y grows downward). Scripts give x, z, y in that operand order (61/63/65/a3, ad/ae/fe a8/fe a9).</summary>
+public readonly record struct Fixed3(int X, int Y, int Z)
+{
+    public Fixed3 Integer => new(X >> 16, Y >> 16, Z >> 16);
+}
+
+/// <summary>The two camera points the scripts move: the look-at target and the eye.</summary>
+public enum CameraFocus { Target, Eye }
+
+/// <summary>The follow camera as the frame update leaves it: heading 800af9e6 (4096 per turn), pitch 800af9fc
+/// (degrees), distance 800af9f8 and the 4096-based zoom 800af9fe.</summary>
+public readonly record struct CameraFollow(int Heading, int Pitch, int Distance, int Zoom);
+
+/// <summary>Which part of <see cref="FieldCamera"/> a handler changed, so the host can hand it to the engine.</summary>
+public enum CameraChange
+{
+    /// <summary>a0: heading, pitch, distance and the projection.</summary>
+    Geometry,
+    /// <summary>A track start or end point (60..66, a3, ab).</summary>
+    Points,
+    /// <summary>ac started a target / eye track (count, position, step).</summary>
+    TargetMove, EyeMove,
+    /// <summary>ac with 0x80: the drawn target / eye jumps to the track start (800af890 / 800af880).</summary>
+    TargetSnap, EyeSnap,
+    /// <summary>The response rates 800af984 / 800af988.</summary>
+    Response,
+    /// <summary>The camera mode 800af934 and follow flags (99, 9a).</summary>
+    Mode,
+    /// <summary>fe 6e: the follow heading alone.</summary>
+    Heading,
+    /// <summary>a1: the sectors manual rotation may not stop at (800af9f5).</summary>
+    RotationStops,
+}
+
+/// <summary>
+/// The script-written registers of the retail field camera block (800af880..800afa10, field overlay), in retail
+/// units. The camera opcodes write them; the host hands each change to the engine's field camera
+/// (<see cref="IFieldHost.CameraChanged"/>). Values that the per-frame camera update moves (the drawn eye and target
+/// 800af880 / 800af890, the goals 800af8b0 / 800af8c0, the follow heading under manual rotation, the remaining move
+/// ticks) belong to the engine and are read through the host.
+/// Field entry (8007254c) leaves rates 8, heading 0x800 and the follow flags clear.
+/// </summary>
+public sealed class FieldCamera
+{
+    /// <summary>800af8f0 / 800af900: target track start and end (61/63, 60 copies the target goal, 62 an actor).</summary>
+    public Fixed3 TargetStart, TargetEnd;
+    /// <summary>800af910 / 800af920: eye track start and end (65/a3, 64 copies the eye goal, 66 an actor).</summary>
+    public Fixed3 EyeStart, EyeEnd;
+    /// <summary>800af93c: moving parts (bit 0 target, bit 1 eye), set by ac and cleared by the frame update.</summary>
+    public int Moving;
+    /// <summary>800af93e / 800af960: frames the target / eye track still runs (s16).</summary>
+    public int TargetTicks, EyeTicks;
+    /// <summary>800af940 / 800af964: the track position the frame update advances; 800af950 / 800af974 its per-frame step.</summary>
+    public Fixed3 TargetTrack, TargetStep, EyeTrack, EyeStep;
+    /// <summary>800af984 / 800af988: the response divisors that ease the drawn target / eye toward the goals (9b, 99, 9a).</summary>
+    public int TargetRate = 8, EyeRate = 8;
+    /// <summary>800af934: 0 follow, 1 script (99), 2 returning to follow (9a with a rate); s16.</summary>
+    public int Mode;
+    /// <summary>800af9d8: follow flags; 99 sets 0x8000 and 9a clears it.</summary>
+    public int FollowFlags;
+    /// <summary>800af9f5: one bit per heading sector where manual rotation may not stop (a1).</summary>
+    public int RotationStops;
+    /// <summary>800b21d8: set to 2 by 9a when it hands the camera straight back to the follow update (80072df4 reads it).</summary>
+    public int Release;
+    /// <summary>800af9e6 heading (s16, 4096 per turn), 800af9f0 heading &lt;&lt; 16, 800afa0c the heading the follow
+    /// update turns toward (a0 writes sector &lt;&lt; 9 to all three, fe 6e the first and last).</summary>
+    public int Heading = 0x800, HeadingFixed = 0x800 << 16, HeadingGoal = 0x800;
+    /// <summary>800af9fc pitch in degrees (s16) and 800af9f8 distance (s32), written by a0.</summary>
+    public int Pitch, Distance;
+    /// <summary>GTE H (SetGeomScreen 8004a14c), the projection plane distance; a0 sets it to the distance operand.</summary>
+    public int Projection;
+    /// <summary>Hidden snapshot 800af938 heading, 800af936 pitch (s16), 800af930 distance*zoom&gt;&gt;12 (s32), and
+    /// 800af93a, set to 0x1000 by 99 / fe 6d. f0, af, b0 and b1 read or overwrite them.</summary>
+    public int SnapshotHeading, SnapshotPitch, SnapshotDistance, SnapshotScale;
+
+    /// <summary>800adbac: frames counted in follow mode (rate decay every fourth); 800adbb0: frames spent returning (mode 2).</summary>
+    public int FollowFrames, ReturnFrames;
+
+    /// <summary>
+    /// The mode bookkeeping of the frame update 80073230. Script mode (1) clears both counters. Follow mode (0) eases
+    /// both rates toward 8 every fourth frame (a rate of 9 or more loses 2, a smaller one becomes 8). Returning (2)
+    /// ends after 0x41 frames, or once the drawn target and eye are both within 0x80 (x/z, integer parts; 80099a4c)
+    /// of their goals. Returns true when the rates changed.
+    /// </summary>
+    public bool Frame(IFieldHost host)
+    {
+        int mode = (short)Mode;
+        bool rates = false;
+        if (mode == 1) { FollowFrames = 0; ReturnFrames = 0; return false; }
+        if (mode == 0)
+        {
+            ReturnFrames = 0;
+            if ((FollowFrames & 3) == 0)
+            {
+                int target = TargetRate < 9 ? 8 : TargetRate - 2, eye = EyeRate < 9 ? 8 : EyeRate - 2;
+                rates = target != TargetRate || eye != EyeRate;
+                TargetRate = target; EyeRate = eye;
+            }
+            FollowFrames++;
+            return rates;
+        }
+        if (mode != 2) return false;
+        FollowFrames = 0;
+        if (++ReturnFrames >= 0x41) { Mode = 0; return false; }
+        if (Near(host.CameraGoal(CameraFocus.Target), host.CameraDrawn(CameraFocus.Target)) && Near(host.CameraGoal(CameraFocus.Eye), host.CameraDrawn(CameraFocus.Eye))) Mode = 0;
+        return false;
+    }
+
+    private static bool Near(Fixed3 goal, Fixed3 drawn)
+    {
+        int dx = (short)(goal.X >> 16) - (short)(drawn.X >> 16), dz = (short)(goal.Z >> 16) - (short)(drawn.Z >> 16);
+        return Xeno.Battling.BattlingMath.Length(new Xeno.Battling.BattlingVector(dx, dz, 0)) < 0x80;
+    }
+
+    public Fixed3 Start(CameraFocus focus) => focus == CameraFocus.Target ? TargetStart : EyeStart;
+    public Fixed3 End(CameraFocus focus) => focus == CameraFocus.Target ? TargetEnd : EyeEnd;
+    public void SetStart(CameraFocus focus, Fixed3 value) { if (focus == CameraFocus.Target) TargetStart = value; else EyeStart = value; }
+    public void SetEnd(CameraFocus focus, Fixed3 value) { if (focus == CameraFocus.Target) TargetEnd = value; else EyeEnd = value; }
+    public int Ticks(CameraFocus focus) => focus == CameraFocus.Target ? TargetTicks : EyeTicks;
+}

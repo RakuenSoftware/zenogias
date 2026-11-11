@@ -49,10 +49,10 @@ public sealed partial class XenoSceneBindings
         foreach(string name in new[]{"heading","pitch","distance"})ReadDependency("presentation/camera/follow/"+name,"_event_clock");
         // Hidden snapshot registers 800af938 / 800af936 (halfwords) and 800af930 (word): 99 and fe 6d copy the
         // three values above; f0/af/b0/b1 are their only other readers and writers in the field overlay.
-        var snapshot=Field.CameraSnapshot;
-        Integer("presentation/camera/snapshot/heading",_=>snapshot.Heading,(_,value)=>snapshot.Heading=unchecked((short)value));
-        Integer("presentation/camera/snapshot/pitch",_=>snapshot.Pitch,(_,value)=>snapshot.Pitch=unchecked((short)value));
-        Integer("presentation/camera/snapshot/distance",_=>snapshot.Distance,(_,value)=>snapshot.Distance=unchecked((int)value));
+        var snapshot=Field.Camera;
+        Integer("presentation/camera/snapshot/heading",_=>snapshot.SnapshotHeading,(_,value)=>snapshot.SnapshotHeading=unchecked((short)value));
+        Integer("presentation/camera/snapshot/pitch",_=>snapshot.SnapshotPitch,(_,value)=>snapshot.SnapshotPitch=unchecked((short)value));
+        Integer("presentation/camera/snapshot/distance",_=>snapshot.SnapshotDistance,(_,value)=>snapshot.SnapshotDistance=unchecked((int)value));
         Number("presentation/orbit/heading",_=>orbit.Heading,(_,value)=>orbit.Heading=value);
         Number("presentation/orbit/pitch",_=>orbit.Pitch,(_,value)=>orbit.Pitch=value);
         Number("presentation/orbit/distance",_=>orbit.Distance,(_,value)=>orbit.Distance=value);

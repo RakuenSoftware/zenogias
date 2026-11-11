@@ -1,0 +1,285 @@
+using Xeno.Battling;
+
+namespace Xeno.Field;
+
+/// <summary>
+/// The camera and projection opcodes (field overlay 8008fa38..80090e70, 8009ba7c, 80093a68/98, 8009a670, fe 6d/6e):
+/// each writes the retail registers of <see cref="FieldCamera"/> exactly as its handler does and hands the change to
+/// the engine through <see cref="IFieldHost.CameraChanged"/>. Most of them also add to the run's instruction budget
+/// (800afc7c), so a camera setup does not use up an actor's eight instructions.
+/// </summary>
+public sealed partial class FieldInterpreter
+{
+    private void RegisterCamera()
+    {
+        Register(0xa0, static vm => vm.CameraGeometry());                                        // 8009ba7c
+        Register(0x99, static vm => vm.CameraScript());                                          // 8008fb98
+        Register(0x16d, static vm => { vm.CameraSnapshot(); vm.Advance(2); });                   // fe 6d, 8008fb28
+        Register(0x9a, static vm => vm.CameraRelease());                                         // 8008fc4c
+        Register(0x9b, static vm => vm.CameraResponse());                                        // 8008fd40
+        Register(0x60, static vm => vm.CameraCapture(start: true, end: false, target: true, eye: false));  // 8008fdd0
+        Register(0x64, static vm => vm.CameraCapture(start: true, end: false, target: false, eye: true));  // 80090068
+        Register(0xab, static vm => vm.CameraCapture(start: true, end: true, target: true, eye: true));    // 80090300
+        Register(0x61, static vm => vm.CameraPoint(CameraFocus.Target, end: false));            // 8008fe2c
+        Register(0x63, static vm => vm.CameraPoint(CameraFocus.Target, end: true));             // 8008ff90
+        Register(0x65, static vm => vm.CameraPoint(CameraFocus.Eye, end: false));               // 800900c4
+        Register(0xa3, static vm => vm.CameraPoint(CameraFocus.Eye, end: true));                // 80090228
+        Register(0x62, static vm => vm.CameraActorPoint(CameraFocus.Target));                   // 8008ff04
+        Register(0x66, static vm => vm.CameraActorPoint(CameraFocus.Eye));                      // 8009019c
+        Register(0xac, static vm => vm.CameraMove());                                            // 800903bc
+        Register(0xef, static vm => vm.CameraWait());                                            // 8008fa38
+        Register(0xad, static vm => vm.CameraRead(vm.Host.CameraGoal(CameraFocus.Target), 1, 7));   // 80090b18
+        Register(0xae, static vm => vm.CameraRead(vm.Host.CameraGoal(CameraFocus.Eye), 1, 7));      // 80090b9c
+        Register(0x1a8, static vm => vm.CameraRead(vm.Host.CameraDrawn(CameraFocus.Target), 2, 8)); // fe a8, 80090a10
+        Register(0x1a9, static vm => vm.CameraRead(vm.Host.CameraDrawn(CameraFocus.Eye), 2, 8));    // fe a9, 80090a94
+        Register(0xaf, static vm => vm.SnapshotRegister(ref vm.Host.Camera.SnapshotHeading, word: false)); // 80090c20
+        Register(0xb0, static vm => vm.SnapshotRegister(ref vm.Host.Camera.SnapshotPitch, word: false));   // 80090cb8
+        Register(0xb1, static vm => vm.SnapshotRegister(ref vm.Host.Camera.SnapshotDistance, word: true)); // 80090d50
+        Register(0xf0, static vm =>                                                                  // 80090dec
+        {
+            var camera = vm.Host.Camera;
+            vm.Set(vm.U16(1), (short)camera.SnapshotHeading); vm.Set(vm.U16(3), (short)camera.SnapshotPitch); vm.Set(vm.U16(5), camera.SnapshotDistance);
+            vm.Budget++; vm.Advance(7);
+        });
+        Register(0x16e, static vm =>                                                                 // fe 6e, 8008fabc
+        {
+            var camera = vm.Host.Camera;
+            int heading = vm.Operand(2, vm.U8(4), 0x80);
+            camera.Heading = (short)heading; camera.HeadingGoal = (short)heading;
+            vm.Host.CameraChanged(CameraChange.Heading);
+            vm.Advance(5);
+        });
+        Register(0x76, static vm => vm.CameraRotationLock(false));                              // 80093a68
+        Register(0x77, static vm => vm.CameraRotationLock(true));                               // 80093a98
+        Register(0xa1, static vm =>                                                                  // 8009a670
+        {
+            vm.Host.Camera.RotationStops = (byte)vm.ImmediateOrVariable(1);
+            vm.Host.CameraChanged(CameraChange.RotationStops);
+            vm.Advance(3);
+        });
+    }
+
+    /// <summary>
+    /// a0 (8009ba7c): pitch 800af9fc = operand 3; heading sector (operand 1 + 4) &amp; 7, as sector &lt;&lt; 9 in
+    /// 800afa0c and 800af9e6 and &lt;&lt; 16 more in 800af9f0; distance 800af9f8 = operand 5, which is also the
+    /// projection plane distance (SetGeomScreen 8004a14c). Every operand through 800acdec.
+    /// </summary>
+    private void CameraGeometry()
+    {
+        var camera = Host.Camera;
+        camera.Pitch = (short)ImmediateOrVariable(3);
+        int heading = ((ImmediateOrVariable(1) + 4) & 7) << 9;
+        camera.HeadingGoal = heading; camera.Heading = heading; camera.HeadingFixed = heading << 16;
+        camera.Distance = ImmediateOrVariable(5);
+        camera.Projection = camera.Distance;
+        Host.CameraChanged(CameraChange.Geometry);
+        Advance(7);
+    }
+
+    /// <summary>The snapshot 99 and fe 6d take (8008fb28): 800af93a = 0x1000, 800af936 pitch, 800af938 heading,
+    /// 800af930 = distance * zoom &gt;&gt; 12 (32-bit product).</summary>
+    private void CameraSnapshot()
+    {
+        var camera = Host.Camera; var follow = Host.CameraFollow;
+        camera.SnapshotScale = 0x1000;
+        camera.SnapshotPitch = (short)follow.Pitch;
+        camera.SnapshotHeading = (short)follow.Heading;
+        camera.SnapshotDistance = unchecked(follow.Distance * (short)follow.Zoom) >> 12;
+    }
+
+    /// <summary>99 (8008fb98): script camera. Mode 800af934 = 1, both rates 12, the rotation lock 0x8000 in
+    /// 800af9d8, the snapshot as fe 6d; four more instructions this run.</summary>
+    private void CameraScript()
+    {
+        var camera = Host.Camera;
+        camera.Mode = 1;
+        Budget += 4;
+        CameraSnapshot();
+        camera.TargetRate = 12; camera.EyeRate = 12;
+        camera.FollowFlags |= 0x8000;
+        Host.CameraChanged(CameraChange.Response);
+        Host.CameraChanged(CameraChange.Mode);
+        Advance(1);
+    }
+
+    /// <summary>
+    /// 9a (8008fc4c): hands a script camera back to the follow update. In mode 1 a zero operand (800acdec) returns at
+    /// once (mode 0, 800b21d8 = 2; that path advances the PC twice, 6 bytes) and any other value eases back with that rate for both points (mode 2). Mode 0 only
+    /// drops the rotation lock. Both clear 800af9d8 down to its low 15 bits. Any other mode leaves the PC, so the
+    /// instruction runs again until the frame update has finished the return.
+    /// </summary>
+    private void CameraRelease()
+    {
+        var camera = Host.Camera;
+        int mode = (short)camera.Mode;
+        if (mode == 1)
+        {
+            int rate = ImmediateOrVariable(1);
+            if (rate == 0)
+            {
+                // 8008fcd8 advances by 3 and then joins the common exit 8008fd10, which advances by 3 again.
+                camera.Mode = 0; camera.FollowFlags &= 0x7fff; camera.Release = 2;
+                Advance(3);
+            }
+            else
+            {
+                camera.Mode = 2; camera.TargetRate = rate; camera.EyeRate = rate;
+                Host.CameraChanged(CameraChange.Response);
+            }
+            Host.CameraChanged(CameraChange.Mode);
+            Advance(3);
+        }
+        else if (mode == 0)
+        {
+            camera.FollowFlags &= 0x7fff;
+            Host.CameraChanged(CameraChange.Mode);
+            Advance(3);
+        }
+    }
+
+    /// <summary>9b (8008fd40): target rate 800af984 = operand 1, eye rate 800af988 = operand 3 (800acdec), 0 read as 1.</summary>
+    private void CameraResponse()
+    {
+        var camera = Host.Camera;
+        camera.TargetRate = ImmediateOrVariable(1);
+        camera.EyeRate = ImmediateOrVariable(3);
+        if (camera.TargetRate == 0) camera.TargetRate = 1;
+        if (camera.EyeRate == 0) camera.EyeRate = 1;
+        Host.CameraChanged(CameraChange.Response);
+        Budget++;
+        Advance(5);
+    }
+
+    /// <summary>60 / 64 / ab: the track start (and for ab the end) of the target and/or eye become their goals
+    /// (800af8c0 -> 800af8f0, 800af8b0 -> 800af910).</summary>
+    private void CameraCapture(bool start, bool end, bool target, bool eye)
+    {
+        var camera = Host.Camera;
+        if (target)
+        {
+            var goal = Host.CameraGoal(CameraFocus.Target);
+            if (start) camera.TargetStart = goal;
+            if (end) camera.TargetEnd = goal;
+        }
+        if (eye)
+        {
+            var goal = Host.CameraGoal(CameraFocus.Eye);
+            if (start) camera.EyeStart = goal;
+            if (end) camera.EyeEnd = goal;
+        }
+        Host.CameraChanged(CameraChange.Points);
+        Budget++;
+        Advance(1);
+    }
+
+    /// <summary>61 / 63 / 65 / a3: a track point from three operands x, z, y (flags byte 7: 0x80, 0x40, 0x20 mark
+    /// literals; 8009cf78 / 8009cfbc / 8009d000), each the integer part of a 16.16 word.</summary>
+    private void CameraPoint(CameraFocus focus, bool end)
+    {
+        int flags = U8(7);
+        var point = new Fixed3(Operand(1, flags, 0x80) << 16, Operand(5, flags, 0x20) << 16, Operand(3, flags, 0x40) << 16);
+        if (end) Host.Camera.SetEnd(focus, point); else Host.Camera.SetStart(focus, point);
+        Host.CameraChanged(CameraChange.Points);
+        Budget++;
+        Advance(8);
+    }
+
+    /// <summary>62 / 66: the track end of the target / eye is an actor's position (operand 1 through 8009cd7c).</summary>
+    private void CameraActorPoint(CameraFocus focus)
+    {
+        Host.Camera.SetEnd(focus, Host.ActorPosition(ActorOperandOrLeader(1)));
+        Host.CameraChanged(CameraChange.Points);
+        Budget++;
+        Advance(2);
+    }
+
+    /// <summary>
+    /// ac (800903bc): starts a track. Kind byte 1, low nibble: 0 target / 1 eye in a straight line over operand 2
+    /// frames (800acdec; 0 becomes 1 and sets that point's rate to 1), the step (end - start) / frames; 2 target / 3
+    /// eye at operand 2 units per frame along the normalized direction (VectorNormal 80048d7c, length 80099a04), for
+    /// length / speed frames. The track starts at the start point and sets the part's bit in 800af93c; kind bit 0x80
+    /// also puts the drawn point there. Other kinds only advance.
+    /// </summary>
+    private void CameraMove()
+    {
+        int kind = U8(1);
+        var camera = Host.Camera;
+        int part = kind & 0xf;
+        if (part <= 3)
+        {
+            var focus = (part & 1) == 0 ? CameraFocus.Target : CameraFocus.Eye;
+            var start = camera.Start(focus); var end = camera.End(focus);
+            int ticks; Fixed3 step;
+            if (part < 2)
+            {
+                int frames = ImmediateOrVariable(2);
+                ticks = (short)frames;
+                if ((frames & 0xffff) == 0)
+                {
+                    ticks = (short)(frames + 1);
+                    if (focus == CameraFocus.Target) camera.TargetRate = 1; else camera.EyeRate = 1;
+                    Host.CameraChanged(CameraChange.Response);
+                }
+                step = new Fixed3(Divide(unchecked(end.X - start.X), ticks), Divide(unchecked(end.Y - start.Y), ticks), Divide(unchecked(end.Z - start.Z), ticks));
+            }
+            else
+            {
+                int dx = unchecked(start.X - end.X) >> 16, dy = unchecked(start.Y - end.Y) >> 16, dz = unchecked(start.Z - end.Z) >> 16;
+                BattlingMath.Normalize(dx, dy, dz, out var normal);
+                int length = BattlingMath.Length(new BattlingVector(dx, dy, dz));
+                int speed = ImmediateOrVariable(2);
+                if (speed == 0) throw Error("camera move at speed 0 (ac 800903bc divides the length by it)");
+                ticks = (short)(length / speed);
+                step = new Fixed3(unchecked(-(normal.X * speed) << 4), unchecked(-(normal.Y * speed) << 4), unchecked(-(normal.Z * speed) << 4));
+            }
+            camera.Moving = (camera.Moving | (focus == CameraFocus.Target ? 1 : 2)) & 0xffff;
+            if (focus == CameraFocus.Target) { camera.TargetTicks = ticks; camera.TargetTrack = start; camera.TargetStep = step; }
+            else { camera.EyeTicks = ticks; camera.EyeTrack = start; camera.EyeStep = step; }
+            Host.CameraChanged(focus == CameraFocus.Target ? CameraChange.TargetMove : CameraChange.EyeMove);
+            if ((kind & 0x80) != 0) Host.CameraChanged(focus == CameraFocus.Target ? CameraChange.TargetSnap : CameraChange.EyeSnap);
+        }
+        Advance(4);
+    }
+
+    /// <summary>MIPS div: truncates toward zero; INT_MIN / -1 leaves INT_MIN.</summary>
+    private static int Divide(int dividend, int divisor) => unchecked((int)((long)dividend / divisor));
+
+    /// <summary>ef (8008fa38): yields every frame until no track named by operand 1 (bit 0 target, bit 1 eye) still runs.</summary>
+    private void CameraWait()
+    {
+        int mask = ImmediateOrVariable(1);
+        int moving = (Host.CameraMoving(CameraFocus.Target) ? 1 : 0) | (Host.CameraMoving(CameraFocus.Eye) ? 2 : 0);
+        Yielded = true;
+        if ((moving & mask) == 0) Advance(3);
+    }
+
+    /// <summary>ad / ae / fe a8 / fe a9: the integer halves of a camera point into three variables named by raw
+    /// words (x, z, y).</summary>
+    private void CameraRead(Fixed3 point, int first, int length)
+    {
+        Set(U16(first), point.X >> 16);
+        Set(U16(first + 2), point.Z >> 16);
+        Set(U16(first + 4), point.Y >> 16);
+        Budget++;
+        Advance(length);
+    }
+
+    /// <summary>af / b0 / b1: byte 3 zero copies the snapshot register into the variable named by the raw word 1;
+    /// otherwise the raw word itself replaces the register (halfword for heading and pitch).</summary>
+    private void SnapshotRegister(ref int register, bool word)
+    {
+        if (U8(3) == 0) Set(U16(1), word ? register : (short)register);
+        else register = word ? U16(1) : (short)U16(1);
+        Budget++;
+        Advance(4);
+    }
+
+    /// <summary>76 / 77: clear / set the manual rotation lock 0x8000 of 800af9d8 (76 keeps only the low 15 bits).</summary>
+    private void CameraRotationLock(bool locked)
+    {
+        var camera = Host.Camera;
+        camera.FollowFlags = locked ? camera.FollowFlags | 0x8000 : camera.FollowFlags & 0x7fff;
+        Host.CameraChanged(CameraChange.Mode);
+        Advance(1);
+    }
+}

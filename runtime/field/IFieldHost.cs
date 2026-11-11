@@ -48,6 +48,23 @@ public interface IFieldHost
     /// buttons pressed since the last 33 (800afc6c, read by 32/e3, cleared by 33 at 80096204).</summary>
     int Buttons { get; }
     int AccumulatedButtons { get; set; }
+
+    /// <summary>The script-written field camera registers (800af880..800afa10). Camera opcodes change them and then
+    /// call <see cref="CameraChanged"/>, which hands the change to the engine's field camera.</summary>
+    FieldCamera Camera { get; }
+    /// <summary>A camera opcode changed <paramref name="change"/> in <see cref="Camera"/>.</summary>
+    void CameraChanged(CameraChange change);
+    /// <summary>The goal the drawn point eases toward: target 800af8c0, eye 800af8b0 (read by 60/64/ab, ad/ae).</summary>
+    Fixed3 CameraGoal(CameraFocus focus);
+    /// <summary>The drawn point: target 800af890, eye 800af880 (read by fe a8 / fe a9; ac's snap writes them).</summary>
+    Fixed3 CameraDrawn(CameraFocus focus);
+    /// <summary>A track of the part still runs: target 800af93e, eye 800af960 nonzero (read by ef, 8008fa38).</summary>
+    bool CameraMoving(CameraFocus focus);
+    /// <summary>The follow camera the frame update keeps (heading 800af9e6, pitch 800af9fc, distance 800af9f8,
+    /// zoom 800af9fe), read by 99 and fe 6d into the snapshot.</summary>
+    CameraFollow CameraFollow { get; }
+    /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
+    Fixed3 ActorPosition(int actor);
 }
 
 /// <summary>The arguments of 80076ac0 after the actor: VRAM slot, sprite-bank member, CLUT bank, CLUT x, and the two
@@ -67,4 +84,21 @@ public class UnboundFieldHost : IFieldHost
     public int AccumulatedButtons { get; set; }
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     public virtual void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
+    public FieldCamera Camera { get; } = new();
+    public readonly System.Collections.Generic.List<CameraChange> CameraChanges = new();
+    /// <summary>Records the change; a snap puts the drawn point on the track start, as ac does (800af890 / 800af880).</summary>
+    public virtual void CameraChanged(CameraChange change)
+    {
+        CameraChanges.Add(change);
+        if (change == CameraChange.TargetSnap) TargetDrawn = Camera.TargetStart;
+        if (change == CameraChange.EyeSnap) EyeDrawn = Camera.EyeStart;
+    }
+    public Fixed3 TargetGoal, EyeGoal, TargetDrawn, EyeDrawn;
+    public int Zoom = 0x1000;
+    public virtual Fixed3 CameraGoal(CameraFocus focus) => focus == CameraFocus.Target ? TargetGoal : EyeGoal;
+    public virtual Fixed3 CameraDrawn(CameraFocus focus) => focus == CameraFocus.Target ? TargetDrawn : EyeDrawn;
+    public virtual bool CameraMoving(CameraFocus focus) => Camera.Ticks(focus) != 0;
+    public virtual CameraFollow CameraFollow => new(Camera.Heading, Camera.Pitch, Camera.Distance, Zoom);
+    public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
+    public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
 }

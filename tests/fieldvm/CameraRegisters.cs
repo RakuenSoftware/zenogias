@@ -1,0 +1,91 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using Xeno.Field;
+
+namespace Xeno.Tests.FieldVm;
+
+/// <summary>
+/// The retail field camera block 800af880..800afa10 against <see cref="FieldCamera"/> and the test host's engine-side
+/// points: every register the runtime models, at its retail address. <see cref="Diff"/> also fails when the retail
+/// handler changed a byte that no modelled register covers.
+/// </summary>
+internal static class CameraRegisters
+{
+    private sealed record Register(string Name, int Offset, int Size, Func<UnboundFieldHost, int> Get, Action<UnboundFieldHost, int> Set);
+
+    private static readonly List<Register> Registers = Build();
+
+    private static List<Register> Build()
+    {
+        var list = new List<Register>();
+        void Word(string name, int offset, int size, Func<FieldCamera, int> get, Action<FieldCamera, int> set) => list.Add(new(name, offset, size, h => get(h.Camera), (h, v) => set(h.Camera, v)));
+        void Point(string name, int offset, Func<UnboundFieldHost, Fixed3> get, Action<UnboundFieldHost, Fixed3> set)
+        {
+            list.Add(new(name + ".x", offset, 4, h => get(h).X, (h, v) => set(h, get(h) with { X = v })));
+            list.Add(new(name + ".y", offset + 4, 4, h => get(h).Y, (h, v) => set(h, get(h) with { Y = v })));
+            list.Add(new(name + ".z", offset + 8, 4, h => get(h).Z, (h, v) => set(h, get(h) with { Z = v })));
+        }
+        Point("eye drawn 800af880", 0x00, h => h.EyeDrawn, (h, v) => h.EyeDrawn = v);
+        Point("target drawn 800af890", 0x10, h => h.TargetDrawn, (h, v) => h.TargetDrawn = v);
+        Point("eye goal 800af8b0", 0x30, h => h.EyeGoal, (h, v) => h.EyeGoal = v);
+        Point("target goal 800af8c0", 0x40, h => h.TargetGoal, (h, v) => h.TargetGoal = v);
+        Point("target start 800af8f0", 0x70, h => h.Camera.TargetStart, (h, v) => h.Camera.TargetStart = v);
+        Point("target end 800af900", 0x80, h => h.Camera.TargetEnd, (h, v) => h.Camera.TargetEnd = v);
+        Point("eye start 800af910", 0x90, h => h.Camera.EyeStart, (h, v) => h.Camera.EyeStart = v);
+        Point("eye end 800af920", 0xa0, h => h.Camera.EyeEnd, (h, v) => h.Camera.EyeEnd = v);
+        Word("snapshot distance 800af930", 0xb0, 4, c => c.SnapshotDistance, (c, v) => c.SnapshotDistance = v);
+        Word("mode 800af934", 0xb4, 2, c => c.Mode, (c, v) => c.Mode = v);
+        Word("snapshot pitch 800af936", 0xb6, 2, c => c.SnapshotPitch, (c, v) => c.SnapshotPitch = v);
+        Word("snapshot heading 800af938", 0xb8, 2, c => c.SnapshotHeading, (c, v) => c.SnapshotHeading = v);
+        Word("snapshot scale 800af93a", 0xba, 2, c => c.SnapshotScale, (c, v) => c.SnapshotScale = v);
+        Word("moving 800af93c", 0xbc, 2, c => c.Moving, (c, v) => c.Moving = v);
+        Word("target ticks 800af93e", 0xbe, 2, c => c.TargetTicks, (c, v) => c.TargetTicks = v);
+        Point("target track 800af940", 0xc0, h => h.Camera.TargetTrack, (h, v) => h.Camera.TargetTrack = v);
+        Point("target step 800af950", 0xd0, h => h.Camera.TargetStep, (h, v) => h.Camera.TargetStep = v);
+        Word("eye ticks 800af960", 0xe0, 2, c => c.EyeTicks, (c, v) => c.EyeTicks = v);
+        Point("eye track 800af964", 0xe4, h => h.Camera.EyeTrack, (h, v) => h.Camera.EyeTrack = v);
+        Point("eye step 800af974", 0xf4, h => h.Camera.EyeStep, (h, v) => h.Camera.EyeStep = v);
+        Word("target rate 800af984", 0x104, 4, c => c.TargetRate, (c, v) => c.TargetRate = v);
+        Word("eye rate 800af988", 0x108, 4, c => c.EyeRate, (c, v) => c.EyeRate = v);
+        Word("follow flags 800af9d8", 0x158, 4, c => c.FollowFlags, (c, v) => c.FollowFlags = v);
+        Word("heading 800af9e6", 0x166, 2, c => c.Heading, (c, v) => c.Heading = v);
+        Word("heading fixed 800af9f0", 0x170, 4, c => c.HeadingFixed, (c, v) => c.HeadingFixed = v);
+        Word("rotation stops 800af9f5", 0x175, 1, c => c.RotationStops, (c, v) => c.RotationStops = v);
+        Word("distance 800af9f8", 0x178, 4, c => c.Distance, (c, v) => c.Distance = v);
+        Word("pitch 800af9fc", 0x17c, 2, c => c.Pitch, (c, v) => c.Pitch = v);
+        list.Add(new("zoom 800af9fe", 0x17e, 2, h => h.Zoom, (h, v) => h.Zoom = v));
+        Word("heading goal 800afa0c", 0x18c, 4, c => c.HeadingGoal, (c, v) => c.HeadingGoal = v);
+        return list;
+    }
+
+    private static int Read(byte[] block, Register register) => register.Size switch
+    {
+        4 => BinaryPrimitives.ReadInt32LittleEndian(block.AsSpan(register.Offset)),
+        2 => BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(register.Offset)),
+        _ => block[register.Offset],
+    };
+
+    private static int Mask(Register register, int value) => register.Size switch { 4 => value, 2 => (short)value, _ => value & 0xff };
+
+    public static void Load(UnboundFieldHost host, byte[] block, int release)
+    {
+        foreach (var register in Registers) register.Set(host, Read(block, register));
+        host.Camera.Release = release;
+    }
+
+    public static string? Diff(UnboundFieldHost host, byte[] before, byte[] after, int release)
+    {
+        foreach (var register in Registers)
+        {
+            int expected = Read(after, register), actual = Mask(register, register.Get(host));
+            if (expected != actual) return $"{register.Name}: retail {expected:x}, runtime {actual:x}";
+        }
+        var covered = new bool[before.Length];
+        foreach (var register in Registers) for (int i = 0; i < register.Size; i++) covered[register.Offset + i] = true;
+        for (int i = 0; i < before.Length; i++)
+            if (!covered[i] && before[i] != after[i]) return $"retail changed unmodelled byte 800af{0x880 + i:x3}";
+        if (release != host.Camera.Release) return $"800b21d8 retail {release}, runtime {host.Camera.Release}";
+        return null;
+    }
+}
