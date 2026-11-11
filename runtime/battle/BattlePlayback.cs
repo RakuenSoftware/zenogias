@@ -347,10 +347,18 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         if (!finished) return;
         if (_drawing != null) _drawing.Cycle = null;
         // The list's last action is followed by its ff record and the driver's end waits (800b95c8, 800b8ebc).
-        if (playback.Index == playback.Count - 1 && !CloseSequence(playback.Current.Kind)) return;
-        EndDriver();
-        // 800bede8: the action's last record closes the driver and its task count.
-        if (playback.Index == playback.Count - 1) Vm.CloseTaskCount();
+        bool last = playback.Index == playback.Count - 1;
+        if (!_driverEnded)
+        {
+            if (last && !CloseSequence(playback.Current.Kind)) return;
+            EndDriver();
+            // 800bede8: the action's last record closes the driver and its task count.
+            if (last) Vm.CloseTaskCount();
+            _driverEnded = true;
+        }
+        // 800b8f94 -> 800ba4e0 -> 800b136c: the driver's end waits for the Gears, then gives back every Gear's bundle.
+        if (last && Gears != null && !Gears.ReleaseBundles()) return;
+        _driverEnded = false;
         if (!_encounter.CompletePlayback(_receipt)) throw new InvalidOperationException("The drawing no longer owns this playback receipt.");
     }
 
@@ -359,6 +367,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// <summary>800c361c (with 800c3618 loaded): the slot whose attack bundle is loaded, -1 = none; 800d3350: its sound
     /// set is registered.</summary>
     private int _bundleSlot = -1;
+    /// <summary>800b8ebc ran for the finished action; its 800ba4e0 may still wait (800b136c).</summary>
+    private bool _driverEnded;
     private bool _bundleRegistered;
     /// <summary>800bf354 -> 800c0fac: register the attack bundle of a party slot's character (seds, wds); returns the sound
     /// set object the tasks name (+50). 800c1140: its release. 800b8b68..800b8c04: the voice bank load. Null when headless.</summary>

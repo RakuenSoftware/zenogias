@@ -40,7 +40,7 @@ public sealed partial class GearVm
             f.Wait();
         });
         // 06 800ab44c -> 800b0060: releases the bundle (+63 = 0, +0c = +18 = 0).
-        Set(0x06, (c, f) => { if (c.Bundle == null) return; Host.ReleaseBundle(c); c.Set8(0x63, 0); c.Bundle = null; });
+        Set(0x06, (c, f) => FreeBundle(c));
         // 07 800ab45c: 8002a498(0).
         Set(0x07, (_, _) => Host.StopEffectSounds());
         // 14 800ab778: operand low byte selects the Gear whose programs are used (800af438), the high byte the animation;
@@ -286,5 +286,13 @@ public sealed partial class GearVm
         }
         var home = Host.Home(slot);
         c.Set16(0x88, home.X); c.Set16(0x8a, home.Y); c.Set16(0x8c, home.Z);
+    }
+
+    /// <summary>800b0060: a loaded bundle (+0c) is given back: its sound set unregistered when +63 (8003852c), +63 = 0, the
+    /// buffer freed (800320e8), +0c = +18 = 0. Called by 06, 800a9ff0 and 800b136c.</summary>
+    public void FreeBundle(GearController c)
+    {
+        if (c.Bundle == null) return;
+        Host.ReleaseBundle(c); c.Set8(0x63, 0); c.Bundle = null;
     }
 }

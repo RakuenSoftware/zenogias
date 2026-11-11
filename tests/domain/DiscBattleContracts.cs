@@ -28,7 +28,7 @@ internal static class DiscBattleContracts
         public readonly System.Collections.Generic.SortedDictionary<string, int> Calls = new(StringComparer.Ordinal);
         private readonly System.Collections.Generic.List<(int Due, Action Done)> _pending = new();
         private int _frame, _dialogueOpen = -1;
-        private void Note(string name) => Calls[name] = Calls.GetValueOrDefault(name) + 1;
+        private void Note(string name) { Calls[name] = Calls.GetValueOrDefault(name) + 1; if (Environment.GetEnvironmentVariable("XENO_EVENT_NOTES") == "1") Console.WriteLine($"EVENT_NOTE {_frame} {name}"); }
         private void Later(Action done) => _pending.Add((_frame + 3, done));
         public void Frame() { _frame++; foreach (var (_, done) in _pending.Where(p => p.Due <= _frame).ToList()) done(); _pending.RemoveAll(p => p.Due <= _frame); }
         public bool Dialogue(int actor, int message, int portrait, int flags)

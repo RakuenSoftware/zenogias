@@ -67,6 +67,17 @@ public sealed partial class BattleGears
     {
         if (controller.Bundle is GearBundle bundle && controller.U8(0x63) != 0) BundleRelease?.Invoke(controller.Slot, bundle);
     }
+    /// <summary>800b136c (from 800ba4e0, which the action driver's end 800b8ebc and the turn's end 800721e4 call, and from
+    /// the battle frame once the Gears' models are set up, 800beac8): while a combatant Gear's +38 is set or the action's
+    /// tasks are pending (800bf6f8) the battle frames run (800be790); then every combatant Gear's bundle is given back
+    /// (800b0060, controllers 800d3368[0..0ah]). False while it still waits.</summary>
+    public bool ReleaseBundles()
+    {
+        for (int slot = 0; slot < 0xb; slot++) if (Controllers[slot] is { } c && c.U8(0x38) != 0) return false;
+        if (Pending() != 0) return false;
+        for (int slot = 0; slot < 0xb; slot++) if (Controllers[slot] is { } c) Vm.FreeBundle(c);
+        return true;
+    }
     /// <summary>The presentation's side of 05 (returns whether the sound set was registered) and 06.</summary>
     public Func<int, GearBundle, bool>? BundlePresentation;
     public Action<int, GearBundle>? BundleRelease;

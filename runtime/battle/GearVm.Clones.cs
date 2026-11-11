@@ -81,7 +81,7 @@ public sealed partial class GearVm
             for (int r = 0; r < s.Count; r++)
                 for (int channel = 0; channel < 3; channel++)
                     if (s.Tracks[r, channel] is { } t) { TrackPool.Free(t); s.Tracks[r, channel] = null; }
-            if ((uint)(slot - 0x13) >= 0xc && c.Bundle != null) { Host.ReleaseBundle(c); c.Set8(0x63, 0); c.Bundle = null; }
+            if ((uint)(slot - 0x13) >= 0xc) FreeBundle(c);
             c.Cursor = -1;
             Host.RemoveGear(slot);
         }
