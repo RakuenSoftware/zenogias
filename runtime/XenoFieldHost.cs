@@ -375,6 +375,7 @@ public sealed class XenoFieldHost : IFieldHost
     public void CameraFrame()
     {
         if (Camera.Frame(this)) CameraChanged(CameraChange.Response);
+        if (Camera.HeadingMoved) CameraChanged(CameraChange.Heading);
         // 80073a80: the view heading from the goals, as the frame update stores it (the opener's camera octant reads it).
         if (Arctangent != null)
         {

@@ -53,6 +53,9 @@ internal static class CameraRegisters
         Word("heading 800af9e6", 0x166, 2, c => c.Heading, (c, v) => c.Heading = v);
         Word("heading fixed 800af9f0", 0x170, 4, c => c.HeadingFixed, (c, v) => c.HeadingFixed = v);
         Word("rotation stops 800af9f5", 0x175, 1, c => c.RotationStops, (c, v) => c.RotationStops = v);
+        Word("rotation avoid 800af9f4", 0x174, 1, c => c.RotationAvoid, (c, v) => c.RotationAvoid = v);
+        Word("rotation step 800af9ec", 0x16c, 4, c => c.RotationStep, (c, v) => c.RotationStep = v);
+        Word("rotation frames 800af9f6", 0x176, 2, c => c.RotationFrames, (c, v) => c.RotationFrames = v);
         Word("distance 800af9f8", 0x178, 4, c => c.Distance, (c, v) => c.Distance = v);
         Word("pitch 800af9fc", 0x17c, 2, c => c.Pitch, (c, v) => c.Pitch = v);
         list.Add(new("zoom 800af9fe", 0x17e, 2, h => h.Zoom, (h, v) => h.Zoom = v));
@@ -180,7 +183,7 @@ internal static class CameraRegisters
             var before = Convert.FromHexString(item.GetProperty("camera").GetString()!);
             Load(host, before, item.GetProperty("release").GetInt32());
             host.Camera.FollowFrames = item.GetProperty("counters")[0].GetInt32(); host.Camera.ReturnFrames = item.GetProperty("counters")[1].GetInt32();
-            host.Camera.Frame(host);
+            if (item.TryGetProperty("rotate", out var pad)) host.Camera.Rotate(pad.GetInt32()); else host.Camera.Frame(host);
             var after = item.GetProperty("after");
             string? mismatch = Diff(host, before, Convert.FromHexString(after.GetProperty("camera").GetString()!), after.GetProperty("release").GetInt32(), Engine);
             if (mismatch is null && (after.GetProperty("counters")[0].GetInt32() != host.Camera.FollowFrames || after.GetProperty("counters")[1].GetInt32() != host.Camera.ReturnFrames)) mismatch = "mode counters 800adbac / 800adbb0";
