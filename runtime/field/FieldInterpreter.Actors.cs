@@ -1,0 +1,162 @@
+namespace Xeno.Field;
+
+/// <summary>
+/// Actor family: party binding, placement, direction, heading and the player's control step. Each handler follows the
+/// retail handler named in its comment; engine-facing work goes through the host.
+/// </summary>
+public sealed partial class FieldInterpreter
+{
+    /// <summary>800aea54: the eight compass directions 5f stands an actor in (overlay halfwords, bit 15 = stand still).</summary>
+    public const int StandDirections = unchecked((int)0x800aea54);
+
+    private void RegisterActors()
+    {
+        Register(0x16, static vm => vm.BindPartyMember());                                   // 800a08b8
+        Register(0x23, static vm => { vm.Entity.ObjectFlags |= 0x20; vm.Advance(1); });     // 8009e040: field entity +0x58 |= 0x20
+        Register(0xa7, static vm => { vm.PlayerControl(); vm.Advance(1); });                 // 8009f5f4
+        Register(0x0c, static vm =>                                                          // 8009f5a8: a7, then the frame ends on the same PC
+        {
+            int pc = vm.Entity.Pc;
+            vm.PlayerControl();
+            vm.Yielded = true;
+            vm.Entity.Pc = (ushort)pc;
+        });
+        Register(0x19, static vm =>                                                          // 8009e4bc
+        {
+            int flags = vm.U8(5);
+            vm.Host.PlaceActor(vm.Actor, vm.Operand(1, flags, 0x80), vm.Operand(3, flags, 0x40)); // 8009cf78, 8009cfbc, 8009e574
+            vm.Entity.Flags4 &= ~0x200000u; vm.Entity.Flags0 &= ~0x10000u;
+            vm.Advance(6);
+        });
+        Register(0x1d, static vm =>                                                          // 8009e248
+        {
+            vm.Host.PlaceActor(vm.Actor, vm.S16(1), vm.S16(3));                               // 800acd7c x2, 8009e574
+            vm.Host.SetActorHeight(vm.Actor, vm.S16(5));                                      // 8009e810
+            vm.Entity.Flags0 |= 0x40000;
+            vm.Advance(7);
+        });
+        Register(0x5f, static vm =>                                                          // 8009ad6c
+        {
+            var actor = vm.Host.Actor(vm.Actor);
+            ushort direction = (ushort)(vm.Host.OverlayHalf(StandDirections + 2 * vm.U8(1)) | 0x8000);
+            actor.Direction = direction; actor.Direction106 = direction;
+            if (!vm.Host.FieldChangePending) actor.Direction108 = direction;                  // 800adb1c
+            vm.Host.ActorChanged(vm.Actor, ActorChange.Direction);
+            vm.Advance(2);
+        });
+        Register(0x21, static vm =>                                                          // 8009e094
+        {
+            var actor = vm.Host.Actor(vm.Actor);
+            actor.AnimationSpeed = (ushort)vm.ImmediateOrVariable(1);
+            vm.Host.ActorChanged(vm.Actor, ActorChange.AnimationSpeed);                       // 80021bcc(model, speed)
+            vm.Advance(3);
+        });
+        Register(0x46, static vm =>                                                          // 80092808
+        {
+            var actor = vm.Host.Actor(vm.Actor);
+            actor.ForwardX = (short)((uint)(Xeno.Battling.BattlingMath.Cos((short)actor.Facing) * 9) >> 10);       // 8003f8cc, srl
+            actor.ForwardZ = (short)(-(Xeno.Battling.BattlingMath.Sin((short)actor.Facing) * 36) >> 12);          // 8003f8b0, sra
+            vm.Entity.Flags4 |= 0x800;
+            vm.Host.ActorChanged(vm.Actor, ActorChange.Forward);
+            vm.Advance(1);
+        });
+        Register(0xbe, static vm =>                                                          // 80094acc
+        {
+            var actor = vm.Host.Actor(vm.Actor);
+            actor.Heading = (ushort)(actor.Heading - vm.ImmediateOrVariable(1));
+            vm.Advance(3);
+            vm.Host.ActorChanged(vm.Actor, ActorChange.Heading);                              // 80072254
+        });
+    }
+
+    /// <summary>8008cf3c: a character operand; 0xfd/0xfe/0xff name the characters in party slots 0/1/2 (80062590..98),
+    /// 0xfc nobody (0xff); any other value is the character itself.</summary>
+    private int CharacterOperand(int value) => value switch
+    {
+        0xff => Host.PartyCharacter(2),
+        0xfe => Host.PartyCharacter(1),
+        0xfd => Host.PartyCharacter(0),
+        0xfc => 0xff,
+        _ => value,
+    };
+
+    /// <summary>8009fa00: the party slot holding the character, -1 for 0xff or when an empty slot (0xff) comes first.</summary>
+    private int PartySlotOf(int character)
+    {
+        if (character == 0xff) return -1;
+        for (int slot = 0; slot < 3; slot++)
+        {
+            int member = Host.PartyCharacter(slot);
+            if (member == 0xff) return -1;
+            if (member == character) return slot;
+        }
+        return -1;
+    }
+
+    /// <summary>
+    /// 16 (800a08b8): binds this actor to a party character (operand 800acdec +1, 8008cf3c). The object flags take
+    /// 0x200 (0xf07f kept). A character not in the party (8009fa00 -1) gets the absent drawing, stops (+0 bit 0, +4 bit
+    /// 0x100000) and ends its slot. A present one becomes its slot's actor (8005a444); slot 0 is also the controlled
+    /// actor (800b226c / 800b233e, +0 |= 0x4400, bit 0x80 cleared). Its drawing is the member's (or its Gear's while
+    /// Gear graphics are on and the slot sits in its Gear, +0x22b1), the actor stands at the field entry (variable 2,
+    /// 8009fa54, 800a0c94). Either way +0 |= 0x20000 and +4 |= 0x400.
+    /// </summary>
+    private void BindPartyMember()
+    {
+        int character = CharacterOperand(ImmediateOrVariable(1));
+        int slot = PartySlotOf(character);
+        var entity = Entity; var actor = Host.Actor(Actor);
+        actor.Character = (ushort)character;
+        entity.ObjectFlags = (ushort)((entity.ObjectFlags & 0xf07f) | 0x200);
+        if (slot < 0)
+        {
+            Host.AbsentPartyMember(Actor);                                    // 80076ac0(actor, 0, [8005a414], 1, 0, 0, 1)
+            entity.Flags0 |= 1;
+            SlotEnded = true; Yielded = true;                                 // 800affec, 800b00c0
+            entity.Flags4 |= 0x100000;
+        }
+        else
+        {
+            if (slot == 0)
+            {
+                Host.ControlledActor = Actor;                                 // 800b226c, 800b233e
+                entity.Flags0 = (entity.Flags0 | 0x4400) & ~0x80u;
+            }
+            Host.SetPartyActor(slot, Actor);                                  // 8005a444 + 4*slot
+            bool gears = Host.PartyGearGraphics;                              // 800b2268
+            Host.PartyMemberSprite(Actor, character, slot);                   // 80076ac0 (800a09fc / 800a0afc)
+            entity.Flags0 = (entity.Flags0 | 0x400) & ~0x301u;
+            if (gears && Host.PartySlotInGear(slot)) entity.Flags0 = (entity.Flags0 | 0x200) & ~0x501u; // +0x22b1 + slot
+            entity.ObjectFlags &= 0xffdf;
+            Host.PlaceAtEntry(Actor, Get(2));                                 // 8009fa54(variable 2), 800a0c94
+            entity.Flags4 &= ~0x800u;
+        }
+        entity.Flags0 |= 0x20000;
+        entity.Flags4 |= 0x400;
+        Advance(3);
+    }
+
+    /// <summary>
+    /// a7 (8009f5f4): the player's control step. An actor that is not the controlled one (+0 bit 0x4000 clear) marks
+    /// itself idle (+0 |= 0x1000000) unless 800b21ce is set. The controlled actor stands still (+0x104 = 0x8000) while a
+    /// dialogue window is open (800c2a14, four 0x498-byte windows) or 800b2176 holds control; otherwise the host runs
+    /// the frame's control from the pad (8009f674..8009f9a4: pad direction against the camera into +0x104, the talk
+    /// check 80081f5c, the run counters).
+    /// </summary>
+    private void PlayerControl()
+    {
+        var entity = Entity;
+        if ((entity.Flags0 & 0x4000) == 0)
+        {
+            if (!Host.IdleMarksSuppressed) entity.Flags0 |= 0x1000000;
+            return;
+        }
+        if (Host.DialogueOpen || Host.PlayerControlHeld)
+        {
+            Host.Actor(Actor).Direction = 0x8000;
+            Host.ActorChanged(Actor, ActorChange.Direction);
+            return;
+        }
+        Host.ControlPlayer(Actor);
+    }
+}

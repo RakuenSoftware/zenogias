@@ -92,7 +92,7 @@ internal static class RetailCases
         return null;
     }
 
-    private static void Load(FieldScriptEntity entity, JsonElement e)
+    internal static void Load(FieldScriptEntity entity, JsonElement e)
     {
         entity.Flags0 = e.GetProperty("flags0").GetUInt32();
         entity.Flags4 = e.GetProperty("flags4").GetUInt32();
@@ -109,7 +109,7 @@ internal static class RetailCases
         }
     }
 
-    private static string? Diff(FieldScriptEntity entity, JsonElement e)
+    internal static string? Diff(FieldScriptEntity entity, JsonElement e)
     {
         if (entity.Flags0 != e.GetProperty("flags0").GetUInt32()) return $"flags0 retail {e.GetProperty("flags0").GetUInt32():x}, runtime {entity.Flags0:x}";
         if (entity.Flags4 != e.GetProperty("flags4").GetUInt32()) return $"flags4 retail {e.GetProperty("flags4").GetUInt32():x}, runtime {entity.Flags4:x}";

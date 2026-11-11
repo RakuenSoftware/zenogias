@@ -48,6 +48,45 @@ public interface IFieldHost
     /// buttons pressed since the last 33 (800afc6c, read by 32/e3, cleared by 33 at 80096204).</summary>
     int Buttons { get; }
     int AccumulatedButtons { get; set; }
+
+    // ---- actor family (FieldInterpreter.Actors.cs) ------------------------------------------------------------------
+
+    /// <summary>The script-written words of an actor outside the interpreter (<see cref="FieldActor"/>).</summary>
+    FieldActor Actor(int actor);
+    /// <summary>An actor opcode changed <paramref name="change"/> in <see cref="Actor"/>; the host presents it.</summary>
+    void ActorChanged(int actor, ActorChange change);
+    /// <summary>8009e574(x, z): the actor stands at (x, z) on the walk surface (19, 1d).</summary>
+    void PlaceActor(int actor, int x, int z);
+    /// <summary>8009e810(y): the actor's height (entity +0x24 = y &lt;&lt; 16, +0xec, +0x72) (1d).</summary>
+    void SetActorHeight(int actor, int y);
+    /// <summary>A halfword of the loaded field overlay (constant tables the handlers index).</summary>
+    int OverlayHalf(int address);
+    /// <summary>800adb1c: a field change is pending (5f leaves +0x108 then).</summary>
+    bool FieldChangePending { get; }
+    /// <summary>The character in party slot 0..2 (80062590 + 4*slot), 0xff when empty.</summary>
+    int PartyCharacter(int slot);
+    /// <summary>Makes an actor party slot's actor (8005a444 + 4*slot).</summary>
+    void SetPartyActor(int slot, int actor);
+    /// <summary>The controlled actor (800b226c / 800b233e).</summary>
+    int ControlledActor { get; set; }
+    /// <summary>800b2268: party members are drawn with their Gear graphics where they sit in their Gears.</summary>
+    bool PartyGearGraphics { get; }
+    /// <summary>Campaign +0x22b1 + slot: the slot's member sits in its Gear.</summary>
+    bool PartySlotInGear(int slot);
+    /// <summary>16's drawing of a present member (80076ac0 from the member's bank, or its Gear's).</summary>
+    void PartyMemberSprite(int actor, int character, int slot);
+    /// <summary>16's drawing of an absent member: 80076ac0(actor, 0, [8005a414], 1, 0, 0, 1).</summary>
+    void AbsentPartyMember(int actor);
+    /// <summary>8009fa54(entry) + 800a0c94: the actor stands at the field's entry point <paramref name="entry"/>.</summary>
+    void PlaceAtEntry(int actor, int entry);
+    /// <summary>800b21ce: actors that are not controlled do not mark themselves idle (a7).</summary>
+    bool IdleMarksSuppressed { get; }
+    /// <summary>A dialogue window is open (800c2a14 + 0x498*i, i &lt; 4).</summary>
+    bool DialogueOpen { get; }
+    /// <summary>800b2176: the player's control is held.</summary>
+    bool PlayerControlHeld { get; }
+    /// <summary>a7's free path (8009f674..8009f9a4): one frame of the player's control from the pad.</summary>
+    void ControlPlayer(int actor);
 }
 
 /// <summary>The arguments of 80076ac0 after the actor: VRAM slot, sprite-bank member, CLUT bank, CLUT x, and the two
@@ -67,4 +106,29 @@ public class UnboundFieldHost : IFieldHost
     public int AccumulatedButtons { get; set; }
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     public virtual void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
+
+    /// <summary>Host calls in order, as "name(arguments)" (tests compare them with the retail routines' calls).</summary>
+    public readonly System.Collections.Generic.List<string> Calls = new();
+    public readonly System.Collections.Generic.Dictionary<int, FieldActor> Actors = new();
+    public virtual FieldActor Actor(int actor) => Actors.TryGetValue(actor, out var found) ? found : Actors[actor] = new FieldActor();
+    public virtual void ActorChanged(int actor, ActorChange change) { }
+    public virtual void PlaceActor(int actor, int x, int z) => Calls.Add($"place({actor},{x},{z})");
+    public virtual void SetActorHeight(int actor, int y) => Calls.Add($"height({actor},{y})");
+    public System.Func<int, int> Overlay = static _ => throw new System.InvalidOperationException("The test host has no field overlay.");
+    public virtual int OverlayHalf(int address) => Overlay(address);
+    public bool FieldChangePending { get; set; }
+    public readonly int[] Characters = [0xff, 0xff, 0xff];
+    public virtual int PartyCharacter(int slot) => Characters[slot];
+    public virtual void SetPartyActor(int slot, int actor) { _party[slot] = actor; Calls.Add($"party({slot},{actor})"); }
+    public int ControlledActor { get; set; } = -1;
+    public bool PartyGearGraphics { get; set; }
+    public readonly bool[] InGear = new bool[3];
+    public virtual bool PartySlotInGear(int slot) => InGear[slot];
+    public virtual void PartyMemberSprite(int actor, int character, int slot) => Calls.Add($"member({actor},{character},{slot})");
+    public virtual void AbsentPartyMember(int actor) => Calls.Add($"absent({actor})");
+    public virtual void PlaceAtEntry(int actor, int entry) => Calls.Add($"entry({actor},{entry})");
+    public bool IdleMarksSuppressed { get; set; }
+    public bool DialogueOpen { get; set; }
+    public bool PlayerControlHeld { get; set; }
+    public virtual void ControlPlayer(int actor) => Calls.Add($"control({actor})");
 }
