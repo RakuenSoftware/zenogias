@@ -1707,7 +1707,20 @@ class BattleEffectCompiler:
                 # SUBGROUP_LAYERS). Only the part drawer 8001e3d8 reads it, the draw callback of modes 0 and 14.
                 kind=data[pc];pc+=1
                 if kind==0x35 and mode not in (0,14):raise ValueError('Subgroup drawing order outside a part-drawn sprite task.')
-                state['subgroup_depth']=kind==0x35
+                state['subgroup_depth']=kind==0x35;state['subgroup_at']=(identifier,start)
+            elif op==0xc3 and data[pc] in (0x3b,0x3c):
+                # C3 3B (800b4828) / C3 3C (800b4834) set / clear +3c bit 20000000h. Mode 0's draw callback 80025258
+                # (mode 14 installs the same one) reads it at 800253c0: set, the drawing is linked at its creator's
+                # (+70) ordering-table entry +2e, which the creator stored when it was drawn (800252ec / 800254bc),
+                # instead of at its own depth plus bias (+30); the part drawer 8001e298 -> 8001e3d8 then links the
+                # subgroups relative to that entry. 80023804 zeroes +3c in every new child, so a pooled actor drops
+                # the binding at its end.
+                kind=data[pc];pc+=1
+                if mode not in (0,14):raise ValueError('Creator drawing order outside a part-drawn sprite task.')
+                if parent is None:raise ValueError('Creator drawing order in a root drawing.')
+                emit([dict(type='sprite.style',args=dict(actor=actor,depth_from_actor=parent if kind==0x3b else ''))])
+                reset=dict(type='sprite.style',args=dict(actor=actor,depth_from_actor=''))
+                if kind==0x3b and reset not in flow['end_commands']:flow['end_commands'].append(reset)
             elif op==0xc3 and data[pc]==0x3f:
                 # 800b481c sets +3c bit 04000000h, the bit C3 1F (800b47f8) clears. Its one reader, the vertical
                 # integrator 80022b2c, then skips the floor branch (the clamp at +84 and the bounce, 80022b7c..
@@ -1748,7 +1761,7 @@ class BattleEffectCompiler:
         if polls:raise ValueError('A shared sprite polling loop never reaches its back jump.')
         # The party sprite object outlives its drawing and only C3 36 clears the bit, so a root left ordered would
         # change that sprite's later drawings, which this compiler starts unordered.
-        if parent is None and task_owner is None and state.get('subgroup_depth'):raise ValueError('A root drawing leaves subgroup drawing order set.')
+        if parent is None and task_owner is None and state.get('subgroup_depth'):raise ValueError('A root drawing leaves subgroup drawing order set (C3 35 at {1:#x} in {0}).'.format(*state['subgroup_at']))
         nodes[str(step)]=dict(transitions=[dict(automatic=True,end='complete')])
         if parent is not None and mode not in (9,10,11,15) and approach is None:
             # Literal drawing runs are character animations, not per-frame
@@ -1873,7 +1886,7 @@ class BattleEffectCompiler:
                 for edge in node['transitions']:commands.extend(edge.get('commands',[]))
             for command in commands:
                 args=command.get('args',{})
-                for key in ('target','facing_from_actor','angle_from_actor','scale_from_actor','velocity_from_actor'):
+                for key in ('target','facing_from_actor','angle_from_actor','scale_from_actor','velocity_from_actor','depth_from_actor'):
                     if args.get(key)==parent:
                         command.setdefault('args_from',{})[key]=own+['parent_actor'];args.pop(key)
         flow['enter_commands']=enter_commands

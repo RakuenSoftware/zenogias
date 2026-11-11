@@ -65,11 +65,13 @@ public sealed partial class XenoSceneBindings
         Func<XenoWorld,string>? blend=null;
         Func<XenoWorld,string>? facingFromActor=null;
         Func<XenoWorld,string>? scaleFromActor=null;
+        Func<XenoWorld,string>? depthFromActor=null;
         if (command.TryGetProperty("args_from",out var operands)) foreach (var property in operands.EnumerateObject())
             switch (property.Name)
             {
                 case "facing_from_actor": facingFromActor=TextPath(property.Value); break;
                 case "scale_from_actor": scaleFromActor=TextPath(property.Value); break;
+                case "depth_from_actor": depthFromActor=TextPath(property.Value); break;
                 case "angle_from_actor": angleFromActor=TextPath(property.Value); break;
                 case "blend": blend=TextPath(property.Value); break;
                 case "facing_from_heading": facingFromHeading=BooleanPath(property.Value); break;
@@ -101,6 +103,7 @@ public sealed partial class XenoSceneBindings
             if(stripSpeed!=null)style.StripSpeed=(float)stripSpeed(world);
             if (facingFromActor!=null) style.FacingFromActor=facingFromActor(world);
             if (scaleFromActor!=null) style.ScaleFromActor=scaleFromActor(world);
+            if (depthFromActor!=null) style.DepthFromActor=depthFromActor(world);
             if (angleFromActor!=null) style.AngleFromActor=angleFromActor(world);
             if (blend!=null) style.Blend=blend(world);
             if (facingFromHeading!=null) style.FacingFromHeading=facingFromHeading(world);

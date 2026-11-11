@@ -120,6 +120,34 @@ class SubgroupOrderTests(unittest.TestCase):
         with self.assertRaises(ValueError):compiler.controller('t','character.0',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3',origin='0')))
 
 
+class CreatorDrawingOrderTests(unittest.TestCase):
+    def compile(self,body,parent='1000',header=0):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        if parent is not None:compiler.owner_by_actor[parent]='actor.0'
+        compiler.sources['character.0']=struct.pack('<2H',header,2)+bytes(body);compiler.sprites['character.0']=FakeSprite(20)
+        compiler.controller('t','character.0',0,parent,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3',origin='0')))
+        return compiler
+
+    def test_c3_3b_takes_the_creators_order_until_c3_3c(self):
+        # 800b4828 / 800b4834 set / clear +3c bit 20000000h; 800253c0 then draws at the creator's (+70) entry +2e.
+        compiler=self.compile([0xc3,0x3b, 0xbe,3,0, 0xc3,0x3c, 0x8e])
+        found=[command['args'].get('depth_from_actor') for _,command in commands(compiler) if command['type']=='sprite.style' and 'depth_from_actor' in command['args']]
+        self.assertEqual(found,['1000',''])
+
+    def test_the_binding_ends_with_the_drawing(self):
+        # 80023804 zeroes a new child's +3c, so a pooled actor must not keep its last creator's order.
+        compiler=self.compile([0xc3,0x3b, 0xbe,3,0, 0x8e])
+        flow=next(item for item in compiler.catalog if item['id']=='t')
+        self.assertIn(dict(type='sprite.style',args=dict(actor=next(command['args']['actor'] for _,command in commands(compiler) if command['type']=='sprite.style' and 'depth_from_actor' in command['args']),depth_from_actor='')),flow['end_commands'])
+
+    def test_a_root_has_no_creator(self):
+        # Roots (80023918 / 8002406c) store 0 at +70.
+        with self.assertRaisesRegex(ValueError,'root drawing'):self.compile([0xc3,0x3b, 0x8e],parent=None)
+
+    def test_only_the_part_drawn_callback_reads_it(self):
+        with self.assertRaisesRegex(ValueError,'part-drawn'):self.compile([0xc3,0x3b, 0x8e],header=0x0400)
+
+
 class PrimarySetBoundTests(unittest.TestCase):
     def test_a_child_on_the_primary_set_draws_nothing_past_it_until_a_frame_in_range(self):
         # Root: op 90 (primary set, 30 frames), E0 child header 3 bytes past its operand. Child: BE 64 (bank has it, the primary set not),
