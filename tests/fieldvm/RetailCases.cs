@@ -33,12 +33,15 @@ internal static class RetailCases
         warp.PhaseX = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(0x38)); warp.PhaseY = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(0x3a));
     }
 
-    private static byte[] _portraitFiles = [];
+    private static byte[] _portraitFiles = [], _overlay = [];
 
     public static int Run(string path, string disc1)
     {
         using (var disc = Xeno.Disc.XenoDisc.OpenImage(disc1))
-            _portraitFiles = Xeno.Disc.XenoDisc.Unpack(disc.DirectoryFile(Xeno.Disc.FieldVram.OverlayDirectory, Xeno.Disc.FieldVram.OverlayFile))[(int)(0x800ae1e0u - Xeno.Disc.FieldVram.OverlayBase)..];
+        {
+            _overlay = Xeno.Disc.XenoDisc.Unpack(disc.DirectoryFile(Xeno.Disc.FieldVram.OverlayDirectory, Xeno.Disc.FieldVram.OverlayFile));
+            _portraitFiles = _overlay[(int)(0x800ae1e0u - Xeno.Disc.FieldVram.OverlayBase)..];
+        }
         using var document = JsonDocument.Parse(File.ReadAllBytes(path));
         int passed = 0, failed = 0;
         var perOpcode = new SortedDictionary<string, (int Pass, int Fail)>();
@@ -99,6 +102,7 @@ internal static class RetailCases
         host.Movie.Request = (int)gates[4];
         host.DiscBusy = gates[0] != 0 || item.GetProperty("disc").GetInt64() != 0; // 8008a558
         host.PortraitFiles = _portraitFiles;
+        host.Overlay = address => BinaryPrimitives.ReadUInt16LittleEndian(_overlay.AsSpan((int)((uint)address - Xeno.Disc.FieldVram.OverlayBase)));
         if (item.TryGetProperty("portraits", out var cache))
         {
             var portraits = host.DialogueWindows.Portraits;
@@ -186,7 +190,7 @@ internal static class RetailCases
         int[] menuWords = item.TryGetProperty("menus", out var menuCase) ? menuCase.EnumerateArray().Select(e => e.GetInt32()).ToArray() : [0, 0, 0, 0xff, 0];
         host.Menus.Pending = menuWords[0]; host.Menus.Parameter = menuWords[1]; host.Menus.Mode = menuWords[2]; host.Menus.Override = menuWords[3]; host.Menus.ResumeEntry = menuWords[4];
         var vm = new FieldInterpreter(script, bank, host);
-        vm.Started = item.TryGetProperty("sound", out var soundWords) && soundWords.GetProperty("field_change").GetBoolean();   // 800adb1c (the snapshot's 0 otherwise)
+        vm.Started = item.TryGetProperty("sound", out var soundWords) && soundWords.GetProperty("field_change").GetBoolean() || item.TryGetProperty("started", out var started) && started.GetInt32() != 0;   // 800adb1c (the snapshot's 0 otherwise)
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
         vm.Select(0);

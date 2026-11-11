@@ -29,39 +29,12 @@ WALKMESH, HELD, PAD, DEBUG = 0x80100000, 0x800adba8, 0x800afe9c, 0x800c268c
 # The walk 8007cd80 leaves without a wall edge here (80072a38 then reads stack words nothing wrote).
 STALE = (0x8007d170, 0x8007d184)
 # COP2 code the follow update reaches beyond retail_field_cases.GTE_RANGES: 8007b1c4 (NCLIP), 8007cd80 (NCLIP),
-# ApplyMatrixLV 8004947c, PushMatrix / PopMatrix 8004960c / 800496ac, OuterProduct12 8004a480.
-EXTRA_GTE = ((0x8007b1c4, 0x8007b478), (0x8007cd80, 0x8007d3d4), (0x8004947c, 0x800495dc), (0x8004960c, 0x80049750), (0x8004a480, 0x8004a4d8))
+# OuterProduct12 8004a480 (ApplyMatrixLV 8004947c and PushMatrix / PopMatrix 8004960c / 800496ac are in the base ranges).
+EXTRA_GTE = ((0x8007b1c4, 0x8007b478), (0x8007cd80, 0x8007d3d4), (0x8004a480, 0x8004a4d8))   # 8004947c / 8004960c are in base.GTE_RANGES
 FIELDS = (1, 2, 4, 15, 22, 102, 171, 3, 5, 10, 20, 30, 40)
 
 
-class FollowGte(Gte):
-    """The modelled GTE plus what the walkmesh and the eye turn use: SXY0..2, NCLIP into MAC0, the translation."""
-    def __init__(self):
-        super().__init__(); self.sxy = [0, 0, 0]; self.mac0 = 0; self.translation = [0, 0, 0]
-
-    def write_data(self, register, value):
-        if 12 <= register <= 14: self.sxy[register - 12] = value & 0xffffffff
-        elif register == 24: self.mac0 = s32(value)
-        else: super().write_data(register, value)
-
-    def read_data(self, register):
-        if 12 <= register <= 14: return self.sxy[register - 12]
-        if register == 24: return self.mac0 & 0xffffffff
-        return super().read_data(register)
-
-    def write_control(self, register, value):
-        if 5 <= register <= 7: self.translation[register - 5] = s32(value)
-        else: super().write_control(register, value)
-
-    def read_control(self, register):
-        if 5 <= register <= 7: return self.translation[register - 5] & 0xffffffff
-        return super().read_control(register)
-
-    def command(self, word):
-        if word & 0x3f == 0x06:
-            (x0, y0), (x1, y1), (x2, y2) = [(s16(v), s16(v >> 16)) for v in self.sxy]
-            self.mac0 = s32(x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1); return
-        super().command(word)
+FollowGte = base.FollowGte
 
 
 def walkmeshes(image, rng):

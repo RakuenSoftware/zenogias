@@ -102,7 +102,7 @@ public sealed partial class FieldInterpreter
     {
         Set(4, Host.Control.Field & 0x3fff);
         Set(6, ((((short)Host.Actor(Host.ControlledActor).Direction106 + 0x100) >> 9) + 2) & 7);
-        Set(8, (7 - (((short)Host.Camera.ViewHeading - 0x100) >> 9)) & 7);
+        Set(8, CameraOctant());
         Set(0x12, (short)(Get(0x12) + 1));
     }
 

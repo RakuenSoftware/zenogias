@@ -23,7 +23,7 @@ from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, U
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from validate_battling_math import Gte  # the modelled geometry coprocessor (Unicorn has no COP2)
+from validate_battling_math import Gte, s16, s32  # the modelled geometry coprocessor (Unicorn has no COP2)
 
 BASE, RETURN = 0x8006faf0, 0x80001000
 SCRIPT_FILE, ACTORS, ENTITIES, VARS = 0x80180000, 0x80190000, 0x801a0000, 0x800c3a68
@@ -51,7 +51,7 @@ GROUP_STUB = 0x80
 LIGHTS, LIGHTS_SIZE, WORDS21A0, SEED = 0x800b221c, 0x40, 0x800b21a0, 0x8005a1fc
 FADE = (0x800adc04, 0x800adc08)   # the field loop's screen state (i32, 2 while a field runs) and the fader hold (s16)
 # COP2 code the camera handlers reach: SquareRoot0 / VectorNormal (80048c4c..), Square0 (8004a414), SetGeomScreen (8004a14c).
-GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a14c, 0x8004a150))
+GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a14c, 0x8004a150), (0x8004947c, 0x800495dc), (0x8004960c, 0x80049750))   # + ApplyMatrixLV, PushMatrix / PopMatrix (ec's 80091008)
 WINDOWS, STUB, BLOCK = 0x800c26b0, 0x80170000, 0x80171000
 WINDOW_FIELDS = (('flags', 0x3f4, 'H'), ('closing', 0x3f6, 'h'), ('age', 0x3f8, 'H'), ('state', 0x3fc, 'h'), ('owner', 0x3fe, 'h'), ('actor', 0x400, 'h'),
                  # the text renderer's part (80033cd0 +0x10/+0x6b, a9 +0x6c/+0x84) and the choice words +0x364..+0x36a
@@ -90,6 +90,36 @@ RECORD = words(0x3c088017, 0xad040020, 0xad050024, 0xad060028, 0xad07002c,
                *[w for k in range(7) for w in (0x8fa90010 + 4 * k, 0xad090030 + 4 * k)], 0x24090001, 0xad090060, 0x03e00008, 0)
 
 
+class FollowGte(Gte):
+    """The modelled GTE plus what the walkmesh and the eye turn use: SXY0..2, NCLIP into MAC0, the translation."""
+    def __init__(self):
+        super().__init__(); self.sxy = [0, 0, 0]; self.mac0 = 0; self.translation = [0, 0, 0]
+
+    def write_data(self, register, value):
+        if 12 <= register <= 14: self.sxy[register - 12] = value & 0xffffffff
+        elif register == 24: self.mac0 = s32(value)
+        else: super().write_data(register, value)
+
+    def read_data(self, register):
+        if 12 <= register <= 14: return self.sxy[register - 12]
+        if register == 24: return self.mac0 & 0xffffffff
+        return super().read_data(register)
+
+    def write_control(self, register, value):
+        if 5 <= register <= 7: self.translation[register - 5] = s32(value)
+        else: super().write_control(register, value)
+
+    def read_control(self, register):
+        if 5 <= register <= 7: return self.translation[register - 5] & 0xffffffff
+        return super().read_control(register)
+
+    def command(self, word):
+        if word & 0x3f == 0x06:
+            (x0, y0), (x1, y1), (x2, y2) = [(s16(v), s16(v >> 16)) for v in self.sxy]
+            self.mac0 = s32(x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1); return
+        super().command(word)
+
+
 class Sandbox:
     def __init__(self, image):
         with XenogearsDisc(image) as disc:
@@ -100,7 +130,7 @@ class Sandbox:
         cpu.mem_map(0, 0x200000); cpu.mem_map(0x1f800000, 0x10000)
         cpu.mem_write(load & 0x1fffffff, exe[2048:2048 + size]); cpu.mem_write(BASE & 0x1fffffff, overlay)
         for bios in (0xa0, 0xb0, 0xc0): cpu.mem_write(bios, struct.pack('<2I', 0x03e00008, 0))
-        self.gte = Gte(); self.projection = None; self.words = {}
+        self.gte = FollowGte(); self.projection = None; self.words = {}
         for begin, end in GTE_RANGES:
             for address in range(begin, end, 4):
                 word = struct.unpack('<I', bytes(cpu.mem_read(address & 0x1fffffff, 4)))[0]
@@ -177,6 +207,7 @@ class Sandbox:
             if 'fade' in case: self.w(FADE[0], struct.pack('<i', case['fade'][0])); self.w(FADE[1], struct.pack('<h', case['fade'][1]))
         if 'lights' in case: self.w(LIGHTS, bytes.fromhex(case['lights'])); self.w(WORDS21A0, bytes.fromhex(case['words21a0']))
         if 'seed' in case: self.w(SEED, struct.pack('<I', case['seed']))
+        if 'started' in case: self.w(0x800adb1c, struct.pack('<I', case['started']))
         if 'triggers' in case:
             self.w(TRIGGERS, bytes.fromhex(case['triggers'])); self.w(0x800adbf4, struct.pack('<I', TRIGGERS))
             for actor in range(ACTOR_COUNT): self.w(ENTITIES + actor * 0x200 + 0x1a, struct.pack('<H', case['heights'][actor]))
@@ -185,7 +216,7 @@ class Sandbox:
             self.w(BANK_ACTOR, struct.pack('<i', case['bank_actor'])); self.w(WORD44, struct.pack('<i', case['word44'])); self.w(RERUN, struct.pack('<i', case['rerun']))
             for stub, kind in ((0x800a99a8, 0), (0x800a98e8, 1)):   # record (kind, a0, a1) and a flag at STUB+0x80
                 self.w(stub, words(0x3c088017, 0x24090000 | kind, 0xad090080, 0xad040084, 0xad050088, 0x24090001, 0xad09008c, 0x03e00008, 0))
-        self.gte = Gte(); self.projection = None
+        self.gte = FollowGte(); self.projection = None
         for index, window in enumerate(case['windows']):
             for name, offset, kind in WINDOW_FIELDS: self.w(WINDOWS + index * 0x498 + offset, struct.pack('<' + kind, window.get(name, DIALOGUE_DEFAULTS['windows'][0][name])))
             self.w(WINDOWS + index * 0x498 + 0x28, struct.pack('<I', LINE_PRIMS + index * 0x180)); self.w(LINE_PRIMS + index * 0x180, bytes(0x180))
@@ -410,6 +441,18 @@ def camera_instruction(rng, op):
     if op == 0xa1: return bytes([op]) + literal_or_variable(rng, [0, 1, 0x81, 0xff])
     if op == 0xe6: return bytes([op]) + struct.pack('<4h', *(rng.randrange(-0x8000, 0x8000) for _ in range(4)))
     if op == 0x1aa: return bytes([0xfe, 0xaa, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe, 0xfd])])
+    if op == 0xb5: return bytes([op]) + literal_or_variable(rng, list(range(8))) + literal_or_variable(rng, [0, 1, 8, 30])
+    if op == 0xc7: return bytes([op]) + literal_or_variable(rng, [0, 1, 8, 30])
+    if op == 0xa4:
+        flags = rng.choice([0, 0x80]) | rng.choice([0, 1, 15, 30, 0x7f])
+        return bytes([op]) + (struct.pack('<h', rng.choice([0, 10, 30, 45, 60, -20])) if flags & 0x80 else struct.pack('<H', variable(rng))) + bytes([flags])
+    if op == 0xa2: return bytes([op, rng.choice([0, 1, 8, 0x10, 0x19, rng.randrange(256)])])
+    if op in (0xb7, 0xb8): return bytes([op])
+    if op == 0xee: return bytes([op, rng.randrange(4), rng.randrange(4)])
+    if op == 0xec:
+        flags = rng.randrange(256)
+        def value(mask, literals): return struct.pack('<h', rng.choice(literals)) if flags & mask else struct.pack('<H', variable(rng))
+        return bytes([op, rng.randrange(4)]) + value(0x80, [0, 0x200, 0x800, -0x400, 0xfff]) + value(0x40, [0, 10, 30, 60, -15]) + value(0x20, [0, 0x100, 0x200, 0x800]) + bytes([flags]) + struct.pack('<3H', variable(rng), variable(rng), variable(rng))
     raise ValueError(op)
 
 
@@ -436,7 +479,7 @@ def particle_instruction(rng, op):
 
 
 CONTROL_OPS = [0x14f, 0x150, 0x151, 0x152, 0x153, 0x154, 0x13f, 0x125, 0xe5, 0x98, 0x12, 0x5a, 0x5b, 0xb3, 0xb4, 0x47, 0x126, 0x127]
-CAMERA_OPS = [0xa0, 0x63, 0xa3, 0x9b, 0x99, 0x60, 0x64, 0xac, 0x61, 0x62, 0x65, 0x66, 0xab, 0x9a, 0xef, 0xad, 0xae, 0x1a8, 0x1a9,
+CAMERA_OPS = [0xb5, 0xc7, 0xa4, 0xa2, 0xb7, 0xb8, 0xee, 0xec, 0xa0, 0x63, 0xa3, 0x9b, 0x99, 0x60, 0x64, 0xac, 0x61, 0x62, 0x65, 0x66, 0xab, 0x9a, 0xef, 0xad, 0xae, 0x1a8, 0x1a9,
               0xaf, 0xb0, 0xb1, 0xf0, 0x16d, 0x16e, 0x76, 0x77, 0xa1, 0x97, 0xf1, 0x9d, 0xf2, 0xe7, 0xf3, 0xe6, 0x1aa]
 
 
@@ -514,6 +557,7 @@ def main():
                     offset = struct.unpack('<H', bytes.fromhex(case['code'])[2:4])[0]; vars_ = bytearray.fromhex(case['vars'])
                     vars_[offset:offset + 2] = struct.pack('<h', rng.choice([0, 1, 2, 3, 9])); case['vars'] = vars_.hex()
             if op == 0x17f: case['battle_requested'] = rng.choice([0, 1])
+            if op == 0xb5: case['started'] = rng.choice([0, 1, 1])
             if op in (0x43, 0xa8): case['seed'] = rng.randrange(1 << 32)
             if op in PARTICLE_OPS:   # templates, a bank selection inside the eight banks, the rerun gate
                 case['particles'] = bytes(rng.randrange(256) for _ in range(PARTICLES_SIZE)).hex()

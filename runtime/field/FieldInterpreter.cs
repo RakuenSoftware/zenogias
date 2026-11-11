@@ -45,6 +45,7 @@ public sealed partial class FieldInterpreter
         RegisterParticles();
         RegisterMenus();
         RegisterTriggers();
+        RegisterCameraOrbit();
     }
 
     /// <summary>The interpreter of a field archive's script section, its actors flagged from the object table.</summary>
