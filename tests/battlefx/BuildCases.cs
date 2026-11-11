@@ -38,7 +38,7 @@ internal static class BuildCases
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         var banks = document.RootElement.GetProperty("banks").EnumerateObject().ToDictionary(p => p.Name, p => new SpriteBank(Convert.FromHexString(p.Value.GetString()!)));
-        int total = 0, failed = 0, uploads = 0, parts = 0, captures = 0, shifts = 0;
+        int total = 0, failed = 0, uploads = 0, parts = 0, captures = 0, shifts = 0, rotated = 0;
         foreach (var item in document.RootElement.GetProperty("cases").EnumerateArray())
         {
             total++;
@@ -48,9 +48,14 @@ internal static class BuildCases
             Dictionary<int, (int X, int Y)>? pages = null;
             if (item.GetProperty("pages").ValueKind == JsonValueKind.Array) { pages = new(); int k = 0; foreach (var p in item.GetProperty("pages").EnumerateArray()) pages[k++] = (p[0].GetInt32(), p[1].GetInt32()); }
             var queue = new List<SpriteUpload>();
+            var origin = Pair("origin");
+            // A packed frame of drawing type 0eh is placed by 8001f530 (the interpreter's rotating slots) instead.
+            bool rotating = item.GetProperty("rotating").GetBoolean(); var slotVm = new Xeno.Battle.BattleEffectVm(new Host()) { SlotRow = item.GetProperty("slot")[0].GetInt32(), SlotColumn = item.GetProperty("slot")[1].GetInt32() };
+            int frameNumber = item.GetProperty("frame").GetInt32();
+            if (rotating && frameNumber <= (bank.U16(bank.FrameTable) & 0x1ff)) origin = slotVm.RotatingSlot(bank.U8(bank.FrameTable + bank.U16(bank.FrameTable + frameNumber * 2) + 4));
             string? problem = null; int height, extent;
             int count;
-            try { count = bank.BuildParts(item.GetProperty("frame").GetInt32(), buffer, new SpritePlace(Pair("origin"), Pair("clut")), item.GetProperty("semi").GetInt32(), item.GetProperty("colour").GetUInt32(), item.GetProperty("scale").GetInt32(),
+            try { count = bank.BuildParts(item.GetProperty("frame").GetInt32(), buffer, new SpritePlace(origin, Pair("clut")), item.GetProperty("semi").GetInt32(), item.GetProperty("colour").GetUInt32(), item.GetProperty("scale").GetInt32(),
                 item.GetProperty("palettes").GetBoolean(), item.GetProperty("variant").GetInt32(), pages, queue, out height, out extent); }
             catch (InvalidDataException error) { failed++; Console.WriteLine($"case {total - 1} ({item.GetProperty("set").GetString()} frame {item.GetProperty("frame").GetInt32()}): {error.Message}"); continue; }
             var expected = Convert.FromHexString(item.GetProperty("parts_after").GetString()!);
@@ -91,9 +96,11 @@ internal static class BuildCases
                     if (shifted[at] != task.Parts[at]) problem = $"f9 27: part {at / SpriteBank.PartSize} byte +{at % SpriteBank.PartSize:x2}: {task.Parts[at]:x2} retail {shifted[at]:x2}";
                 if (problem == null) { captures++; shifts += task.PartCount; }
             }
+            if (problem == null && (slotVm.SlotRow, slotVm.SlotColumn) != (item.GetProperty("slot_after")[0].GetInt32(), item.GetProperty("slot_after")[1].GetInt32())) problem = $"8001f530 slots ({slotVm.SlotRow},{slotVm.SlotColumn}) retail {item.GetProperty("slot_after")}";
+            if (problem == null && rotating) rotated++;
             if (problem != null) { failed++; if (failed <= 12) Console.WriteLine($"case {total - 1} ({item.GetProperty("set").GetString()} frame {item.GetProperty("frame").GetInt32()}): {problem}"); }
         }
-        Console.WriteLine($"BATTLEFX_BUILD cases={total} failed={failed} parts={parts} vram_writes={uploads} f93d_captures={captures} f927_parts={shifts}");
+        Console.WriteLine($"BATTLEFX_BUILD cases={total} failed={failed} parts={parts} vram_writes={uploads} f93d_captures={captures} f927_parts={shifts} rotating_slots={rotated}");
         return failed == 0 ? 0 : 1;
     }
 }

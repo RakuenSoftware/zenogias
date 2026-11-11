@@ -51,6 +51,31 @@ public sealed class BattleRibbonDrawing : BattleModuleDrawing
         }
     }
 
+    /// <summary>800b51b0's quad for a segment from screen point <paramref name="from"/> to <paramref name="to"/> (RotTransPers of
+    /// two consecutive spline points): the half-width offsets rcos / rsin(ratan2(dy, dx) + 400h) * width &gt;&gt; 13 (toward zero)
+    /// across the segment; the first drawn segment starts at from -/+ the offset, each later one at the previous one's end
+    /// corners (800c3ca4..800c3caa). Corners in the POLY_FT4's order: start -, start +, end -, end +.</summary>
+    public static ((int X, int Y) C0, (int X, int Y) C1, (int X, int Y) C2, (int X, int Y) C3) Quad(Xeno.Battling.BattlingArctangent arctangent,
+        (int X, int Y) from, (int X, int Y) to, int width, ((int X, int Y) Minus, (int X, int Y) Plus)? previous)
+    {
+        int angle = arctangent.Atan2(to.Y - from.Y, to.X - from.X) + 0x400;
+        int Half(int v) { int p = v * width; if (p < 0) p += 0x1fff; return p >> 13; }
+        int dx = Half(Xeno.Battling.BattlingMath.Cos(angle)), dy = Half(Xeno.Battling.BattlingMath.Sin(angle));
+        var start = previous ?? ((from.X - dx, from.Y - dy), (from.X + dx, from.Y + dy));
+        return (start.Minus, start.Plus, (to.X - dx, to.Y - dy), (to.X + dx, to.Y + dy));
+    }
+
+    /// <summary>800b53d4..800b5448: segment <paramref name="n"/>'s POLY_FT4 (code 2dh: textured, raw) samples texel column
+    /// n &amp; 7 of the captured swatch: u c0h + (n &amp; 7) .. +1, v f0h .. f7h; texture page GetTPage(4-bit, the semi bits less one
+    /// (0 stays 0), 3f0h, 1f0h), CLUT (3f0h, 1eeh). Segments n &gt;&gt; 3 lie behind the owner when operand byte n &gt;&gt; 3 is not 0
+    /// (OT depth owner +2e + 2, else - 2).</summary>
+    public static (int U0, int U1, int V0, int V1, int Page, int Clut) Texture(int n, int semi)
+    {
+        int abr = semi == 0 ? 0 : semi - 1;
+        int page = (abr & 3) << 5 | (0x1f0 & 0x100) >> 4 | (0x3f0 & 0x3ff) >> 6;
+        return ((0xc0 + (n & 7)) & 0xff, (0xc1 + (n & 7)) & 0xff, 0xf0, 0xf7, page, 0x1ee << 6 | (0x3f0 >> 4 & 0x3f));
+    }
+
     /// <summary>800b5588; true when the ribbon ends (its +0c, the default free).</summary>
     public override bool Tick()
     {

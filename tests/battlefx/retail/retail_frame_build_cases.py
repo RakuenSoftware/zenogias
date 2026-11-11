@@ -72,7 +72,8 @@ def main():
         struct.pack_into('<I', record, 0x28, colour); struct.pack_into('<h', record, 0x2c, scale)
         word3c = 1 | (semi << 5) | (variant << 20) | (0x40000000 if bit30 else 0)
         struct.pack_into('<I', record, 0x3c, word3c)
-        struct.pack_into('<I', record, 0x40, rng.randrange(1 << 32) & ~(0xf << 13))
+        rotating = not sheet and rng.random() < 0.25
+        struct.pack_into('<I', record, 0x40, (rng.randrange(1 << 32) & ~(0xf << 13)) | (0xe << 13 if rotating else 0))
         struct.pack_into('<I', record, 0xa8, 1 if paged else 0)
         struct.pack_into('<I', record, 0x7c, TRAVEL)
         box.write(TASK, record)
@@ -80,6 +81,8 @@ def main():
         parts = bytes(rng.randrange(256) for _ in range(64 * 0x18)); box.write(PARTS, parts)
         travel = bytearray(0x20); struct.pack_into('<I', travel, 0x18, PAGES if paged else 0); box.write(TRAVEL, travel)
         box.write(PAGES, b''.join(struct.pack('<HH', x, y) for x, y in page_table))
+        slot = (rng.randrange(4), rng.randrange(0x48))   # 8001f530's row (gp+24h) and column (gp+26h); the sandbox's gp is 0
+        box.w16(0x24, slot[0]); box.w16(0x26, slot[1])
         box.write(SETREC, struct.pack('<I4HII', BANK + frames, origin[0], origin[1], clut[0], clut[1], BANK + palettes, BANK + table))
         queue = []
         def upload(b):
@@ -103,7 +106,7 @@ def main():
                           variant=variant, colour=colour, scale=scale, pages=page_table if paged else None, parts=parts.hex(),
                           error=state['error'], parts_after=built, h36=struct.unpack_from('<h', after, 0x36)[0],
                           e38=struct.unpack_from('<h', after, 0x38)[0], w40=struct.unpack_from('<I', after, 0x40)[0], w40_before=struct.unpack_from('<I', record, 0x40)[0],
-                          w3c=struct.unpack_from('<I', after, 0x3c)[0], queue=queue, **extra))
+                          w3c=struct.unpack_from('<I', after, 0x3c)[0], queue=queue, rotating=rotating, slot=slot, slot_after=[box.s16(0x24), box.s16(0x26)], **extra))
     used = {c['set'] for c in cases}
     json.dump(dict(banks={n: d.hex() for n, d in sets if n in used}, cases=cases), open(out, 'w'))
     print(f'{len(cases)} cases over {len(sets)} sets ({sum(1 for c in cases if c["queue"])} with uploads), errors {sum(1 for c in cases if c["error"])}')
