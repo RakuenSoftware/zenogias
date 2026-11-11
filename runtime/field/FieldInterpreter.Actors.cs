@@ -139,6 +139,14 @@ public sealed partial class FieldInterpreter
             }
             vm.Advance(2);
         });
+        Register(0x58, static vm =>                                                          // 80094918: rotation (byte +3: 0 x, 1 y, 2 z) = operand
+        {
+            int axis = vm.U8(3), value = vm.ImmediateOrVariable(1);
+            var actor = vm.Host.Actor(vm.Actor);
+            if (axis == 0) actor.RotationX = (ushort)value; else if (axis == 1) actor.RotationY = (ushort)value; else if (axis == 2) actor.RotationZ = (ushort)value;
+            vm.Advance(4);
+            vm.Host.ActorChanged(vm.Actor, ActorChange.Rotation);                             // 80072254
+        });
         Register(0xd7, static vm => vm.Tilt(1, false));                                     // 800946bc
         Register(0xd8, static vm => vm.Tilt(2, false));                                     // 80094710
         Register(0xd9, static vm => vm.Tilt(3, true));                                      // 80094764
