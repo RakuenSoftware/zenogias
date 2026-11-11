@@ -98,7 +98,7 @@ internal static class ActorCases
             var rotation = words.GetProperty("rotation"); state.RotationX = (ushort)rotation[0].GetInt32(); state.RotationY = (ushort)rotation[1].GetInt32(); state.RotationZ = (ushort)rotation[2].GetInt32();
             state.Animation = (ushort)words.GetProperty("partner").GetInt32();
             state.ForwardX = (short)words.GetProperty("forward_x").GetInt32(); state.ForwardZ = (short)words.GetProperty("forward_z").GetInt32();
-            state.AnimationSpeed = (ushort)words.GetProperty("speed").GetInt32(); state.Character = (ushort)words.GetProperty("character").GetInt32();
+            state.AnimationSpeed = (ushort)words.GetProperty("speed").GetInt32(); state.ModelRate = state.AnimationSpeed; /* the sandbox gives model +0xac the same rate (80021bcc) */ state.Character = (ushort)words.GetProperty("character").GetInt32();
             Fixed3 Triple(string name) { var t = words.GetProperty(name); return new(t[0].GetInt32(), t[1].GetInt32(), t[2].GetInt32()); }
             host.Positions[actor] = Triple("position"); state.Velocity = Triple("velocity"); state.Motion40 = Triple("motion40"); state.Step = Triple("step");
             state.Frames = (short)words.GetProperty("frames").GetInt32(); state.Counter = (byte)words.GetProperty("counter").GetInt32(); state.IdleAnimation = (ushort)words.GetProperty("idle").GetInt32(); state.WalkAnimation = (ushort)words.GetProperty("walk").GetInt32();
@@ -239,9 +239,9 @@ internal static class ActorCases
         }
         if (extra?.Invoke(item, host) is { } different) return different;
         if (after.TryGetProperty("push", out var pushAfter) && (pushAfter[0].GetInt32() != (short)host.SurfacePushScale || pushAfter[1].GetInt32() != (ushort)host.SurfacePushHeading)) return $"800b218c / 800b2178 retail {pushAfter[0].GetInt32():x} {pushAfter[1].GetInt32():x}, runtime {host.SurfacePushScale:x} {host.SurfacePushHeading:x}";
-        if (after.TryGetProperty("stand", out var standAfter) && (standAfter.GetInt32() != vm.Trail.FollowersStand
+        if (after.TryGetProperty("stand", out var standAfter) && (standAfter.GetInt32() != vm.Trail.FollowersStand || after.GetProperty("ground_byte").GetInt32() != (short)host.Menus.Override
             || after.GetProperty("entry_modes")[0].GetInt32() != host.EntryModes.Encounter || after.GetProperty("entry_modes")[1].GetInt32() != host.EntryModes.Scripted))
-            return $"800b234e / 800b2355..56 retail {standAfter} {after.GetProperty("entry_modes")}, runtime {vm.Trail.FollowersStand} {host.EntryModes}";
+            return $"800b234e / 800b234c / 800b2355..56 retail {standAfter} {after.GetProperty("ground_byte")} {after.GetProperty("entry_modes")}, runtime {vm.Trail.FollowersStand} {(short)host.Menus.Override} {host.EntryModes}";
         if (item.TryGetProperty("material_table", out _) && after.TryGetProperty("material_table", out var tableAfter))
             for (int index = 0; index < tableAfter.GetArrayLength(); index++)
                 if (tableAfter[index].GetUInt32() != host.MaterialTable[index]) return $"material {index} (800afb20) retail {tableAfter[index].GetUInt32():x8}, runtime {host.MaterialTable[index]:x8}";

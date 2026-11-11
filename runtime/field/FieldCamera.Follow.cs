@@ -58,6 +58,24 @@ public sealed partial class FieldCamera
         return layer.Surface(x, z, out int height) < 0 ? 0 : height;
     }
 
+    /// <summary>
+    /// The point at <paramref name="distance"/> * <paramref name="scale"/> from <paramref name="origin"/> along the pitch
+    /// (rcos / rsin of pitch * 91 / 8 + 0xc00: y = (-(rcos * distance &lt;&lt; 5) &gt;&gt; 16) * scale &lt;&lt; 4, z the
+    /// same with rsin), turned around the origin in x and z by RotMatrix(angles) (ApplyMatrixLV 8004947c on origin - point).
+    /// The follow eye (80072a38 / 80073684, the zoom as scale) and ec (80091318 / 80091008, 800af93a as scale, the heading
+    /// alone) share it.
+    /// </summary>
+    public static Fixed3 Orbit(Fixed3 origin, int pitch, int distance, int scale, short angleX, short heading, short angleZ)
+    {
+        int angle = (unchecked(pitch * 91) >> 3) + 0xc00;
+        int y = unchecked(((-(BattlingMath.Cos(angle) * distance << 5)) >> 16) * scale << 4);
+        int z = unchecked(((BattlingMath.Sin(angle) * distance << 5) >> 16) * scale << 4);
+        var point = new Fixed3(origin.X, unchecked(y + origin.Y), unchecked(z + origin.Z));
+        var rotation = new BattlingMatrix(); BattlingMath.RotMatrix(angleX, heading, angleZ, ref rotation);
+        BattlingMath.Apply(rotation, new BattlingVector(unchecked(origin.X - point.X), unchecked(origin.Y - point.Y), unchecked(origin.Z - point.Z)), out var turned);
+        return point with { X = unchecked(turned.X + origin.X), Z = unchecked(turned.Z + origin.Z) };
+    }
+
     private static WalkmeshLayer LastLayer(FieldWalkmesh walkmesh) => walkmesh.Layers.Length > 0 ? walkmesh.Layers[^1]
         : throw new System.InvalidOperationException("The follow camera's walk (8007cd80 / 8007b1c4 on layer 800afb54 - 1) has no walk layer.");
 
@@ -83,14 +101,8 @@ public sealed partial class FieldCamera
             HeightHeld = 0;
             TargetGoal = new Fixed3(position.X, unchecked(position.Y - 0x200000), position.Z);
         }
-        int angle = (unchecked((short)Pitch * 91) >> 3) + 0xc00;
-        int y = unchecked(((-(BattlingMath.Cos(angle) * Distance << 5)) >> 16) * (short)Zoom << 4);
-        int z2 = unchecked(((BattlingMath.Sin(angle) * Distance << 5) >> 16) * (short)Zoom << 4);
-        EyeGoal = new Fixed3(TargetGoal.X, unchecked(y + TargetGoal.Y), unchecked(z2 + TargetGoal.Z));
-        // 80073684: eye = target + RotMatrix(800af9e4) * (target - eye) in x and z (ApplyMatrixLV 8004947c).
-        var rotation = new BattlingMatrix(); BattlingMath.RotMatrix(AngleX, (short)Heading, AngleZ, ref rotation);
-        BattlingMath.Apply(rotation, new BattlingVector(unchecked(TargetGoal.X - EyeGoal.X), unchecked(TargetGoal.Y - EyeGoal.Y), unchecked(TargetGoal.Z - EyeGoal.Z)), out var turned);
-        EyeGoal = EyeGoal with { X = unchecked(turned.X + TargetGoal.X), Z = unchecked(turned.Z + TargetGoal.Z) };
+        // 80073684 turns the eye by RotMatrix(800af9e4).
+        EyeGoal = Orbit(TargetGoal, (short)Pitch, Distance, (short)Zoom, AngleX, (short)Heading, AngleZ);
         // 80072c70: follow flag 1 moves the zoom; 80072ce8: follow flag 8 moves the pitch (both drop the flag, keeping the
         // word's low 16 bits, when the count reaches 0).
         if ((FollowFlags & 1) != 0)

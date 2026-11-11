@@ -65,6 +65,8 @@ public sealed class GearShopState
     {
         if(Receipt!=receipt)return false;Receipt=null;Campaign=null;Pilot=null;return true;
     }
+    /// <summary>The disc path's close: the purchases are already in the campaign; the request ends.</summary>
+    public bool Finish(in PresentationReceipt receipt) => Cancel(receipt);
     public string Name(GearPartKind kind,int item) => kind switch { GearPartKind.Armour=>Equipment.Armour[item].Name,GearPartKind.Frame=>Equipment.Frames[item].Name,GearPartKind.Engine=>Equipment.Engines[item].Name,GearPartKind.Accessory=>Equipment.Accessories[item].Name,GearPartKind.Weapon=>Equipment.Weapons[item].Name,_=>throw new ArgumentOutOfRangeException(nameof(kind)) };
     public string Description(GearPartKind kind,int item) => kind switch { GearPartKind.Armour=>Equipment.Armour[item].Description,GearPartKind.Frame=>Equipment.Frames[item].Description,GearPartKind.Engine=>Equipment.Engines[item].Description,GearPartKind.Accessory=>Equipment.Accessories[item].Description,GearPartKind.Weapon=>Equipment.Weapons[item].Description,_=>throw new ArgumentOutOfRangeException(nameof(kind)) };
     public int Price(GearPartKind kind,int item) => kind switch { GearPartKind.Armour=>Equipment.Armour[item].Price,GearPartKind.Frame=>Equipment.Frames[item].Price,GearPartKind.Engine=>Equipment.Engines[item].Price,GearPartKind.Accessory=>Equipment.Accessories[item].Price,GearPartKind.Weapon=>Equipment.Weapons[item].Price,_=>throw new ArgumentOutOfRangeException(nameof(kind)) };

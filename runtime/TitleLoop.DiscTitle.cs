@@ -1,0 +1,149 @@
+using System;
+using System.Text.Json;
+using Godot;
+using Xeno.Field;
+
+namespace Xeno;
+
+/// <summary>
+/// The title on the disc path: field 490's own script. It waits for confirm (31), raises the load screen (fe 57, menu
+/// request 2 = module 7, file 2599) and waits for it (fe 87); the screen's result (800594d0: 0 New Game, 2 a save was
+/// loaded) is applied by the menu service's tail (<see cref="FieldMenuDispatch.End"/>), then variable 0x46 picks the
+/// movie and fe 83 leaves the field mode for game mode 1 (the field overlay), which enters the save record's resume field
+/// and entry (80078044..80078084). The load screen here is typed: New Game, or Continue over the native save slots.
+/// </summary>
+public partial class TitleLoop
+{
+    /// <summary>The title field (retail boots the field mode into it: field 490 holds the title script).</summary>
+    public const int TitleField = 490;
+    private CanvasLayer? _discLoadLayer;
+    private DiscFieldView? _discLoadOwner;
+
+    /// <summary>The normal startup's choice: the disc path runs when the copied discs are installed at <see cref="DiscRoot"/>
+    /// unless the converted reference is asked for (--converted-fields or XENO_DISC_FIELDS=0).</summary>
+    public static void ChooseStartupPath()
+    {
+        if (DiscFields) return;
+        if (OS.GetEnvironment("XENO_DISC_FIELDS") == "0" || Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--converted-fields")) return;
+        DiscFields = Disc.XenoDiscSet.IsInstalled(ProjectSettings.GlobalizePath(DiscRoot));
+    }
+
+    /// <summary>The disc path's title: a fresh field mode in field 490 over the kernel's initial campaign.</summary>
+    private void StartDiscTitle()
+    {
+        Campaign = null; ChangeField(TitleField, 0);
+    }
+
+    /// <summary>
+    /// 8007954c reason 3 after fe 83: game mode (800b0064 &amp; 0x7f) from the executable's mode table (8001808c). Mode 1 is
+    /// the field overlay, whose start (80078044..80078084) takes the field from the save record's +0x231a and variable 2
+    /// from +0x2320.
+    /// </summary>
+    public void LeaveFieldMode(DiscFieldView view, int mode)
+    {
+        if (view != DiscField) return;
+        try
+        {
+            if ((mode & 0x80) != 0) throw new NotSupportedException($"fe 83 game mode {mode:x}: 8001bb50 (bit 0x80) is not implemented.");
+            var world = Campaign ?? throw new InvalidOperationException("fe 83 left the field mode without a campaign.");
+            switch (mode & 0x7f)
+            {
+                case 1:
+                    if (world.Resume.Field < 0 || world.Resume.Entry < 0) throw new InvalidOperationException("The save record has no resume field.");
+                    ChangeField(world.Resume.Field, world.Resume.Entry);
+                    break;
+                default:
+                    throw new NotSupportedException($"fe 83 game mode {mode & 0x7f} (8001808c entry {mode & 0x7f}) has no disc-path program yet (resume field {world.Resume.Field:x}).");
+            }
+        }
+        catch (Exception error) { FieldFailed("Leaving the field mode failed: " + error.Message); }
+    }
+
+    /// <summary>
+    /// 8007954c reason 1 (after 56): the field mode ends and game mode 3, the world map (80070cfc), starts from the save
+    /// record's resume words: +0x231a the map (0x400), +0x231e the entry point, +0x231c the camera heading, +0x2320 the
+    /// travel mode. The disc path hands this to the one world-map owner (WorldMapTasks through FieldView.LoadWorldMap).
+    /// </summary>
+    public void LeaveForWorldMap(DiscFieldView view)
+    {
+        if (view != DiscField) return;
+        try
+        {
+            var world = Campaign ?? throw new InvalidOperationException("56 left for the world map without a campaign.");
+            var resume = world.Resume;
+            if ((resume.Field & 0x3fff) != WorldMapField) throw new NotSupportedException($"56 named map {resume.Field:x}: only the world map {WorldMapField:x} has a program.");
+            ChangeField(resume.Field, resume.Position, new WorldMapArrival(resume.Camera, resume.Entry));
+        }
+        catch (Exception error) { FieldFailed("Leaving for the world map failed: " + error.Message); }
+    }
+
+    /// <summary>Menu request 2 (module 7): the load screen over the title field.</summary>
+    private void OpenDiscLoadScreen(DiscFieldView view)
+    {
+        _discLoadOwner = view;
+        _discLoadLayer = new CanvasLayer { Layer = 90 }; AddChild(_discLoadLayer);
+        var screen = GD.Load<PackedScene>("res://scenes/title/title.tscn").Instantiate<TitleScreen>();
+        screen.LoadScreen = true; _discLoadLayer.AddChild(screen);
+        screen.SetMenuVisible(true);
+        GD.Print("DISC_MENUS load_screen open slots=" + SaveSlotSummary());
+    }
+
+    private string SaveSlotSummary()
+    {
+        int used = 0; for (int slot = 0; slot < SaveSlots; slot++) if (Occupied(slot)) used++;
+        return $"{used}/{SaveSlots}";
+    }
+
+    public bool DiscLoadScreenOpen => _discLoadLayer != null;
+
+    /// <summary>The load screen returns its result (800594d0): 0 New Game, 2 a save was loaded.</summary>
+    public void DiscLoadSelected(int result)
+    {
+        var view = _discLoadOwner; if (view == null || !IsInstanceValid(view)) return;
+        var menus = view.State.Menus; menus.LoadResult = result;
+        // A new game's file starts at 0:00:00 (the play-time counter is word 0 of the memory-card file).
+        if (result == 0 && Campaign != null) Campaign.PlayTime = 0;
+        GD.Print($"DISC_MENUS load_screen closed result={result}");
+        _discLoadLayer?.QueueFree(); _discLoadLayer = null; _discLoadOwner = null;
+        DiscMenuClosed(view);
+    }
+
+    /// <summary>Continue: a disc-path save replaces the save record; the title field's script continues on its own bank
+    /// (80079f20.. writes variables 0x46 and 4 there and +0x2320 into the loaded record).</summary>
+    private string LoadDiscSave(int slot)
+    {
+        var view = _discLoadOwner;
+        if (view == null || !IsInstanceValid(view)) return "Continue is chosen on the title's load screen.";
+        string error = ReadSave(slot, out var payload);
+        using (payload)
+        {
+            if (error != "") return error;
+            var root = payload!.RootElement;
+            if (!root.GetProperty("world").TryGetProperty("resume", out _)) return "This save was written by the converted path; it has no save record to resume.";
+            XenoWorld restored;
+            try { restored = XenoWorld.ReadSave(root.GetProperty("world")); }
+            catch (Exception failure) when (failure is ArgumentException or InvalidOperationException or JsonException or FormatException or OverflowException or System.Collections.Generic.KeyNotFoundException)
+            { return "Could not read save: " + failure.Message; }
+            if (restored.Resume.Field < 0 || restored.Resume.Entry < 0) return "The save has no resume field.";
+            Campaign = restored;
+            var menus = view.State.Menus; menus.Resume = restored.Resume; menus.RecordVariable = variable => restored.Variables.Read(variable, false);
+            GD.Print($"DISC_MENUS loaded slot={slot + 1} field={restored.Resume.Field} entry={restored.Resume.Entry} play_time={restored.PlayTime}");
+        }
+        CloseSaveSlots();
+        DiscLoadSelected(2);
+        return "";
+    }
+
+    /// <summary>A disc-path save: the campaign with its save record (resume words written by 800a30fc while the field ran).</summary>
+    private string WriteDiscSave(int slot)
+    {
+        var view = DiscField;
+        if (view == null || Campaign == null || DiscBattle != null) return "The party cannot save here.";
+        if (!view.State.Control.RecordFrozen) Campaign.Resume.Store(view.Interpreter);
+        return WriteSavePayload(slot, writer =>
+        {
+            writer.WriteNumber("field", Campaign.Resume.Field & 0x3fff); writer.WriteNumber("entry", Campaign.Resume.Entry); writer.WriteBoolean("gear_graphics", (Campaign.Resume.Field & 0xc000) != 0);
+            writer.WritePropertyName("world"); Campaign.WriteSave(writer);
+        });
+    }
+}

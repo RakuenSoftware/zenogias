@@ -43,6 +43,11 @@ public interface IFieldHost
     /// </summary>
     void ActorSprite(int actor, in FieldSpriteSetup setup);
 
+    /// <summary>The facing pass's last step (80073d58..80073ddc): the actor's drawn object faces <paramref name="facing"/>
+    /// (+0x108): a model-like object (+4 bit 0x1000000) by its heading (80021fe0), a sprite by its drawing direction
+    /// (800223b0 with the drawn view heading 800af98e added).</summary>
+    void ObjectFacing(int actor, int facing, bool model) { }
+
     /// <summary>Pad-1 words as the field reads them: the held buttons (800afe9c, read by 31/e2 at 800961a4) and the
     /// buttons pressed since the last 33 (800afc6c, read by 32/e3, cleared by 33 at 80096204).</summary>
     int Buttons { get; }
@@ -62,6 +67,8 @@ public interface IFieldHost
     (int X, int Y) ActorScreenPoint(int actor, int lift);
     /// <summary>800adbf0: the field's dialogue block (archive section 7) that 8003373c/80033760 size messages from.</summary>
     byte[] DialogueBlock { get; }
+    /// <summary>800adbf4: the field's trigger quads (archive section 8, read by c9 / cb / 0a / cc).</summary>
+    byte[] TriggerBlock { get; }
     /// <summary>8007f8dc: initialise window <see cref="FieldDialogueRequest.Window"/> and show the message.</summary>
     void OpenDialogueWindow(in FieldDialogueRequest request);
     /// <summary>80062590 + 4*slot: the character identity in party slot 0..2 (0xff empty); fe0d portraits 0xfd..0xff.</summary>
@@ -254,6 +261,9 @@ public interface IFieldHost
     void LoadImage(int x, int y, int width, int height, ushort[] words);
     /// <summary>80028470(4, 0) + 800295d8: directory-4 file <paramref name="number"/> in the engine's numbering.</summary>
     byte[] ReadFieldFile(int number);
+    /// <summary>80028530 and its neighbours: word <paramref name="index"/> of the disc's directory table (sector 40, read
+    /// to [8004fdf4] at boot; 61 halfwords). Word 60 (+0x78) is the disc number (1 or 2).</summary>
+    int DirectoryWord(int index);
     /// <summary>80070340(tim, x, y, clut x, clut y, clut w, clut h): the TIM's pixels to (x, y); its CLUT to (clut x, clut y)
     /// unless clut y is -1 (its own place), a non-zero clut w / h replacing its size.</summary>
     void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight);
@@ -281,7 +291,25 @@ public interface IFieldHost
     void RequestBattle(int formation, FieldBattleReturn? destination);
     /// <summary>fe b8: the encounter (800b2355) or scripted (800b2356) battle entry mode.</summary>
     void SetBattleEntryMode(bool scripted, int mode);
-
+    // ---- campaign words ([8005a39c] + offset), the one campaign state ----
+    /// <summary>+0x1924 (s32): the gold 8f / 90 change.</summary>
+    int Gold { get; set; }
+    /// <summary>79 / 7a: each of the eleven character records gets its HP (+0x4c = +0x4e) or EP (+0x50 = +0x52) back.</summary>
+    void RestoreCharacters(bool ether);
+    /// <summary>+0x1d30 (u16): the recruited bits (bits 0..10 the characters, 11 the field guest) ba / bb set and clear.</summary>
+    int RecruitedBits { get; set; }
+    /// <summary>+0x1d32 (u16): the party frame bits fe 3a / fe 3b set and clear (XenoWorld.PartyFrameMask).</summary>
+    int PartyFrameBits { get; set; }
+    /// <summary>fe a1: character record +0xa0 (s8), the character's Gear.</summary>
+    void AssignGear(int character, int gear);
+    /// <summary>The inventory banks (category 0..4: ids / counts at +0x2026 / +0x1f90 (150), +0x1d9c / +0x1d38 (100), +0x1ec8 /
+    /// +0x1e00 (200), +0x2120 / +0x20bc (100), +0x221a / +0x2184 (150)): the slot count, one slot's (id, count), a slot written.</summary>
+    /// <summary>Character record +0x4c (u16): the character's HP (7b lowers it).</summary>
+    int CharacterHp(int character);
+    void SetCharacterHp(int character, int hp);
+    int ItemSlots(int category);
+    (int Item, int Count) ItemSlot(int category, int index);
+    void SetItemSlot(int category, int index, int item, int count);
 }
 
 /// <summary>Which background words an opcode changed: the panorama (fe 80), its anchor (fe 81) or the gradient (fe 82).</summary>
@@ -315,6 +343,7 @@ public class UnboundFieldHost : IFieldHost
     public (int X, int Y) ScreenPoint;
     public virtual (int X, int Y) ActorScreenPoint(int actor, int lift) => lift == 0 && ScreenX.TryGetValue(actor, out int x) ? (x, 0) : ScreenPoint;
     public byte[] DialogueBlock { get; set; } = [];
+    public byte[] TriggerBlock { get; set; } = [];
     public readonly System.Collections.Generic.List<FieldDialogueRequest> Opened = new();
     public virtual void OpenDialogueWindow(in FieldDialogueRequest request) => Opened.Add(request);
     public (int Mode, int Ticks) Transition = (0, 8);
@@ -345,6 +374,20 @@ public class UnboundFieldHost : IFieldHost
     }
     public System.Func<int, int> Overlay = static _ => throw new System.InvalidOperationException("The test host has no field overlay.");
     public virtual int OverlayHalf(int address) => Overlay(address);
+    // The campaign words as plain memory (the retail oracle compares them).
+    public int Gold { get; set; }
+    public readonly int[] Hp = new int[11], MaxHp = new int[11], Ep = new int[11], MaxEp = new int[11], Gears = new int[11];
+    public virtual void RestoreCharacters(bool ether) { for (int id = 0; id < 11; id++) if (ether) Ep[id] = MaxEp[id]; else Hp[id] = MaxHp[id]; }
+    public int RecruitedBits { get; set; }
+    public int PartyFrameBits { get; set; }
+    public virtual void AssignGear(int character, int gear) => Gears[character] = (sbyte)gear;
+    public static readonly int[] BankSizes = [150, 100, 200, 100, 150];
+    public readonly (int Item, int Count)[][] Items = System.Array.ConvertAll(BankSizes, size => new (int, int)[size]);
+    public int ItemSlots(int category) => Items[category].Length;
+    public int CharacterHp(int character) => Hp[character];
+    public virtual void SetCharacterHp(int character, int hp) => Hp[character] = hp & 0xffff;
+    public (int Item, int Count) ItemSlot(int category, int index) => Items[category][index];
+    public virtual void SetItemSlot(int category, int index, int item, int count) => Items[category][index] = (item, count);
     public readonly int[] Characters = [0xff, 0xff, 0xff];
     public virtual int PartyCharacter(int slot) => Characters[slot];
     public virtual void SetPartyActor(int slot, int actor) { _party[slot] = actor; Calls.Add($"party({slot},{actor})"); }
@@ -467,6 +510,9 @@ public class UnboundFieldHost : IFieldHost
     public System.Func<int, int, int, int, ushort[]>? Stored;
     public virtual ushort[] StoreImage(int x, int y, int width, int height) { VramCalls.Add($"store({(short)x},{(short)y},{(short)width},{(short)height})"); return Stored?.Invoke(x, y, width, height) ?? new ushort[System.Math.Max(0, (short)width * (short)height)]; }
     public virtual void LoadImage(int x, int y, int width, int height, ushort[] words) => VramCalls.Add($"load({(short)x},{(short)y},{(short)width},{(short)height})");
+    /// <summary>The directory table's words <see cref="DirectoryWord"/> reads (zeros when unset).</summary>
+    public short[] Directories = new short[61];
+    public virtual int DirectoryWord(int index) => Directories[index] & 0xffff;
     public virtual byte[] ReadFieldFile(int number) { VramCalls.Add($"read({(uint)number})"); return System.BitConverter.GetBytes(number); }
     public virtual void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight) => VramCalls.Add($"tim({System.BitConverter.ToUInt32(file)},{(short)x},{(short)y},{(short)clutX},{(short)clutY},{(short)clutWidth},{(short)clutHeight})");
     public virtual void ShiftModelTexture(int actor, int du, int dv) => VramCalls.Add($"uv({actor},{du & 0xff},{dv & 0xff})");

@@ -60,12 +60,13 @@ public sealed partial class BattleGears
     }
 
     /// <summary>800ae2a4's battle records: 5 (800ae93c) a sound, 8 (800aeae0) the targets' reactions; the drawings 1 (an effect,
-    /// BattleGears.Effects.cs); 2 ribbon, 3/4 emitter and 9 are not modelled yet.</summary>
+    /// BattleGears.Effects.cs), 2 a ribbon (BattleGears.Ribbons.cs); 3/4 and 9 are the controller's (GearVm.Screen.cs).</summary>
     public void TimelineEvent(GearController c, int type, byte[] data, int at)
     {
         switch (type)
         {
             case 1: TimelineEffect(c, data, at); break;
+            case 2: TimelineRibbon(c, data, at); break;
             case 5: TimelineSound(c, data, at); break;
             case 8: Reactions(c, data, at); break;
             default: throw new GearProgramException($"Gear {c.Name}: timeline record type {type} at 0x{at:x} (800ae2a4 table 8007075c) is a drawing not modelled yet.");

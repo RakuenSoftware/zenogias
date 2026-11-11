@@ -59,7 +59,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void ActorChanged(int actor, ActorChange change)
     {
         if (change == ActorChange.Direction) { Walk(actor); return; }
-        if (change == ActorChange.Animation) { Animate(actor); return; }
+        if (change == ActorChange.Animation) { if (!AnimateSprite(actor)) Animate(actor); return; }
         // +0xea and the collision sizes are read by the per-frame actor update (80081184..80081394), not on the disc path yet.
         if (change is ActorChange.WalkAnimation or ActorChange.Bounds) return;
         if (change == ActorChange.Scale)
@@ -285,7 +285,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         Control.Running = 0;                                                         // 800adbdc = 0 (80079514)
         var entry = Field.BattleEntry; entry.Selected = entry.Encounter;
-        if (!Field.BattleHandoff.Request(new BattleHandoff(CurrentField, formation, true, null, entry.Selected)))
+        if (!Field.BattleHandoff.Request(new BattleHandoff(ArchiveField, formation, true, null, entry.Selected)))
             throw new InvalidOperationException($"Field {CurrentField} encounter formation {formation} while another battle is pending.");
     }
     /// <summary>fe b8: 800b2355 / 800b2356 in the field's battle entry registers (the byte as a mode).</summary>
@@ -318,14 +318,73 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void RequestBattle(int formation, FieldBattleReturn? destination)
     {
         var entry = Field.BattleEntry; entry.Selected = entry.Scripted;
-        var handoff = new BattleHandoff(CurrentField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected);
+        var handoff = new BattleHandoff(ArchiveField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected);
         if (!Field.BattleHandoff.Request(handoff)) throw new InvalidOperationException($"Field {CurrentField} requested battle {formation} while another is pending.");
+    }
+    /// <summary>The field whose archive is loaded: its encounter block is the formation buffer 800658dc (copied at field
+    /// load, 80071060), which every battle request of this field reads, also after fe 84 has set 8004f34c to the field
+    /// the battle returns to.</summary>
+    public int ArchiveField { get; init; }
+    // ---- campaign words: XenoWorld ----
+    /// <summary>[8005a39c]+0x1924: XenoWorld.Gold (retail an s32).</summary>
+    public int Gold { get => unchecked((int)World.Gold); set => World.Gold = unchecked((uint)value); }
+    /// <summary>79 / 7a (80097264 / 800972ac): records 0..10 get HP = max HP (+0x4c = +0x4e) or EP = max EP (+0x50 = +0x52).</summary>
+    public void RestoreCharacters(bool ether)
+    {
+        for (int id = 0; id < 11; id++)
+        {
+            if (!World.Roster.TryGet(id, out var member)) throw new InvalidOperationException($"Character record {id} has no roster entry.");
+            if (ether) member.Ep = member.MaxEp; else member.Hp = member.MaxHp;
+        }
+    }
+    /// <summary>[8005a39c]+0x1d30: bits 0..10 are the roster's Available flags, bit 11 the field guest (XenoWorld.GuestRecruited).
+    /// Bits 12..15 have no owner yet: a write that sets one is refused.</summary>
+    public int RecruitedBits
+    {
+        get
+        {
+            int bits = World.GuestRecruited ? 1 << XenoWorld.FieldGuest : 0;
+            for (int id = 0; id < 11; id++) if (World.Roster.TryGet(id, out var member) && member.Available) bits |= 1 << id;
+            return bits;
+        }
+        set
+        {
+            if ((value & 0xf000) != 0) throw new InvalidOperationException($"Recruited bits {value:x4}: bits 12..15 have no campaign owner.");
+            for (int id = 0; id < 11; id++) World.Roster.Get(id).Available = (value & 1 << id) != 0;
+            World.GuestRecruited = (value & 1 << XenoWorld.FieldGuest) != 0;
+        }
+    }
+    /// <summary>[8005a39c]+0x1d32: XenoWorld.PartyFrameMask (u16).</summary>
+    public int PartyFrameBits { get => (int)(World.PartyFrameMask & 0xffff); set => World.PartyFrameMask = (uint)(value & 0xffff); }
+    /// <summary>fe a1 (80088360): character record +0xa0 = the Gear byte (s8).</summary>
+    public void AssignGear(int character, int gear)
+    {
+        if ((uint)character >= 11) throw new InvalidOperationException($"fe a1: character {character} has no record (retail writes past the eleven).");
+        World.Roster.Get(character).Gear.Id = (sbyte)gear;
+    }
+    /// <summary>Character record +0x4c: CharacterState.Hp.</summary>
+    public int CharacterHp(int character) => checked((int)Member(character).Hp);
+    public void SetCharacterHp(int character, int hp) => Member(character).Hp = hp & 0xffff;
+    private CharacterState Member(int character) => (uint)character < 11 && World.Roster.TryGet(character, out var member) ? member
+        : throw new InvalidOperationException($"Character {character} has no record.");
+    /// <summary>The inventory banks as XenoWorld.Inventory holds them (an empty slot is item 0, count 0).</summary>
+    public int ItemSlots(int category) => World.Inventory.Categories[category].Length;
+    public (int Item, int Count) ItemSlot(int category, int index) { var slot = World.Inventory.Categories[category][index]; return (slot.Item, slot.Quantity); }
+    public void SetItemSlot(int category, int index, int item, int count)
+    {
+        if (item == 0xff && count == 0) { World.Inventory.Categories[category][index] = default; return; }   // 8009640c's emptied slot (id 0xff)
+        if (item is <= 0 or > 255 || count is < 0 or > 99) throw new InvalidOperationException($"Item slot {category}/{index}: id {item} count {count} has no inventory form.");
+        World.Inventory.Categories[category][index] = new ItemStack { Item = item, Quantity = count };
     }
     /// <summary>8004f34c: the field control word (the disc field view starts it at the loaded field).</summary>
     public int CurrentField => Control.Field;
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
     public FieldSpriteDrawings? Drawings { get; set; }
-    public void ActorSprite(int actor, in FieldSpriteSetup setup) { Sprites.Add((actor, setup)); Drawings?.Bind(Scene, actor, setup); }
+    public void ActorSprite(int actor, in FieldSpriteSetup setup)
+    {
+        Sprites.Add((actor, setup));
+        if (Drawings?.Bind(Scene, actor, setup) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement);
+    }
     /// <summary>d6: the engine's dialogue transition length (FieldScene.SetDialogueTransition); the mode word has no other reader yet.</summary>
     public int DialogueTransitionMode { get; private set; }
     public void DialogueTransition(int mode, int ticks) { DialogueTransitionMode = mode; if (ticks >= 0) { TransitionTicks = ticks; Scene.SetDialogueTransition(ticks); } }
@@ -334,6 +393,8 @@ public sealed partial class XenoFieldHost : IFieldHost
     public FieldDialogueWindows DialogueWindows { get; } = new();
     /// <summary>The field's dialogue block (archive section 7, 800adbf0).</summary>
     public byte[] DialogueBlock { get; set; } = [];
+    /// <summary>800adbf4 (8007110c): the field's trigger quads.</summary>
+    public byte[] TriggerBlock { get; set; } = [];
     /// <summary>Kernel name slots (directory 16 file 1) for name controls; entered names come from XenoWorld.Names.</summary>
     public string[] KernelNames { get; set; } = [];
     /// <summary>
@@ -511,7 +572,11 @@ public sealed partial class XenoFieldHost : IFieldHost
         Camera.Frame(this);
         // 80073a80: the view heading from the goals, as the frame update stores it (the opener's camera octant reads it).
         if (Arctangent != null)
+        {
             Camera.ViewHeading = (short)(Arctangent.Atan2(Camera.TargetGoal.Z - Camera.EyeGoal.Z, Camera.TargetGoal.X - Camera.EyeGoal.X) - 0x400);
+            // 80073a4c: the same from the drawn eye and target (800af880 / 800af890), which the sprites' facing adds (80073d98).
+            Camera.DrawnViewHeading = (short)(Arctangent.Atan2(Camera.TargetDrawn.Z - Camera.EyeDrawn.Z, Camera.TargetDrawn.X - Camera.EyeDrawn.X) - 0x400);
+        }
         // 80071cb4 -> 80071a8c: the layers advance while the field loop's screen state is 2; the 800adc08 hold (b4 sets
         // it, b3 and the field entry clear it) keeps a finished layer active.
         if (Screen.Loop == 2) for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: Screen.Hold == 1);

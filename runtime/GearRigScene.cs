@@ -67,7 +67,8 @@ public static class GearRigScene
     /// <summary>
     /// Shows a skeleton's live pose (the Gear interpreter's records n+1 = Bone n): rotation +54..+58, translation
     /// +5c..+64 (source units, /64 with y flipped) and scale +4c..+50 (4096 = 1) on the bone nodes <see cref="Build"/> made.
-    /// Record 0 (the root) is placed by its owner (the battle combatant, the field actor).
+    /// Record 0 (the root) is placed by its owner (the battle combatant, the field actor). A record's model shows while its
+    /// +7 is set.
     /// </summary>
     public static void Pose(Node3D root, Xeno.Battle.GearSkeleton skeleton)
     {
@@ -78,6 +79,8 @@ public static class GearRigScene
             bone.Quaternion = Rotation(skeleton.S16(record, r), skeleton.S16(record, r + 2), skeleton.S16(record, r + 4));
             bone.Position = new Vector3(skeleton.S32(record, t) / 64f, -skeleton.S32(record, t + 4) / 64f, skeleton.S32(record, t + 8) / 64f);
             bone.Scale = new Vector3(skeleton.S16(record, k) / 4096f, skeleton.S16(record, k + 2) / 4096f, skeleton.S16(record, k + 4) / 4096f);
+            // The record's model is drawn while its +7 is set (a record's own flag; its children keep theirs).
+            if (bone.GetNodeOrNull<MeshInstance3D>($"Part{record - 1}") is { } part) part.Visible = skeleton.U8(record, 7) != 0;
         }
     }
 

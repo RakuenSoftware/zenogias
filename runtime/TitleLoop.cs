@@ -20,6 +20,8 @@ public partial class TitleLoop : Node
     /// <summary>0x80071b9c: the story map for arrival modes below 8 is chosen by progress against the program's thresholds
     /// (0x8009b566). Disc 1 and Disc 2 carry the same world-map program and map files, so the map reads Disc 1.</summary>
     public const int WorldMapDisc = 1;
+    /// <summary>The world map's field number (0x400): 56 names it, map exits leave it.</summary>
+    public const int WorldMapField = 1024;
     public int WorldMapConfiguration => _assets.WorldMapProgram(WorldMapDisc).Configuration(Campaign?.Variables.Read(0,false)??0);
     public float Volume = 1;
     public bool Stereo => SoundMode != 2;
@@ -101,7 +103,7 @@ public partial class TitleLoop : Node
 
     public void ChangeField(int id, int entry = 0, WorldMapArrival? worldMap = null)
     {
-        if (DiscFields)
+        if (DiscFields && (id & 0x3fff) != WorldMapField)   // the world map is the one world-map owner's (FieldView.LoadWorldMap)
         {
             RetireTitle(); DiscField = null; DiscBattle = null; FieldId = id & 0x3fff; FieldEntry = entry; FieldView = null; SceneTickAccumulator = 0; Paused = true;
             _ = _scenes.ChangeScene("res://scenes/field/disc_field.tscn", 0);
@@ -120,7 +122,7 @@ public partial class TitleLoop : Node
         try
         {
             int progress=Campaign?.Variables.Read(0,false)??0;
-            if (NativeBattle==null && FieldId==1024)
+            if (NativeBattle==null && FieldId==WorldMapField)
             {
                 // The world map runs its own tasks over the live campaign (WorldMapTasks); there is no event program.
                 SceneTickHz=30;
@@ -195,6 +197,7 @@ public partial class TitleLoop : Node
     public void Start()
     {
         if (Title != null || Campaign!=null || _assets.Failure != "") return;
+        if (DiscFields) { StartDiscTitle(); return; }
         try
         {
             using var program = System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets["title_events"]));

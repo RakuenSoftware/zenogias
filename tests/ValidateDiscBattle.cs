@@ -59,7 +59,7 @@ public partial class ValidateDiscBattle : Node
             int fieldId = int.Parse(battle.Split('.')[0]), formation = int.Parse(battle.Split('.')[1]);
             // --escape: the battle hands back to a field when it ends (a fe 84 / random-encounter request with a return field:
             // the field of the formation, entry 0); the player escapes and the field must be loaded.
-            if (escape || fight) loop.StartDiscBattle(new BattleHandoff(fieldId, formation, false, new FieldDestination(fieldId, 0), BattleEntryMode.Encounter));
+            if (escape || fight) loop.StartDiscBattle(new BattleHandoff(fieldId, formation, false, new FieldDestination(fieldId, 0), escape ? BattleEntryMode.Encounter : BattleEntryMode.Scripted));
             else loop.StartDiscBattle(new BattleHandoff(fieldId, formation, false, null, BattleEntryMode.Scripted));
             for (int frame = 0; frame < 120 && !IsInstanceValid(loop.DiscBattle) && loop.Failure == ""; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
@@ -158,7 +158,7 @@ public partial class ValidateDiscBattle : Node
                     if (!IsInstanceValid(view) || loop.DiscBattle == null)
                     {
                         for (int frame = 0; frame < 240 && !IsInstanceValid(loop.DiscField) && loop.Failure == ""; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                        GD.Print($"DISC_BATTLE_VIEW returned tick={tick} exit={view.Exit} field_id={loop.FieldId} field_scene={(IsInstanceValid(loop.DiscField) ? "running" : "stopped")} gold={world.Gold} fei_exp={world.Roster.Get(0).PhysicalExp} battle_cleared={loop.Campaign!.Battle == null} field_stop=\"{(loop.Failure == "" ? "" : loop.Failure.Split('\n')[0])}\"");
+                        GD.Print($"DISC_BATTLE_VIEW returned tick={tick} exit={view.Exit} field_id={loop.FieldId} field_scene={(IsInstanceValid(loop.DiscField) ? "running" : "stopped")} gold={world.Gold} fei_exp={world.Roster.Get(0).PhysicalExp} battle_cleared={loop.Campaign?.Battle == null} campaign={(loop.Campaign == null ? "ended" : "kept")} failure=\"{(loop.Failure == "" ? "" : loop.Failure.Split('\n')[0])}\" field_stop=\"{(loop.Failure == "" ? "" : loop.Failure.Split('\n')[0])}\"");
                         returned = true; break;
                     }
                 }

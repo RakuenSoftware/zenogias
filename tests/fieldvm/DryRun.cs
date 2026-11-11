@@ -16,7 +16,7 @@ internal static class DryRun
         var script = new FieldScript(archive.Script);
         // New Game's party characters (kernel directory 16 file 1, +0x1d34) and the field overlay's tables.
         var state = disc.DirectoryFile(16, 1); var overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
-        var host = new UnboundFieldHost(0xff, 0xff, 0xff) { Overlay = address => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))), DialogueBlock = archive.Dialogue };
+        var host = new UnboundFieldHost(0xff, 0xff, 0xff) { Overlay = address => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))), DialogueBlock = archive.Dialogue, TriggerBlock = archive.Triggers };
         for (int slot = 0; slot < 3; slot++) host.Characters[slot] = state[0x1d34 + slot];
         var arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()); host.Atan2 = arctangent.Atan2;
         host.Encounters = FieldEncounters.ForSection(archive.Encounters); host.Buttons = pad;

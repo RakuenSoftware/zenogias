@@ -23,6 +23,7 @@ internal static class Program
             "records" => Dis.Records(discs[0], args[1], args[2], int.Parse(args[3])),
             "uses" => BattleUses.Run(discs[0], args[1], args[2]),
             "sets" => EnemySets.Run(discs),
+            "fieldsprites" => FieldSpriteScan.Run(discs),
             "pictures" => AbilityPictures.Run(discs),
             "models" => AbilityPictures.Models(discs),
             // `file D N OUT`: writes engine directory D file N of disc 1 (e.g. the battle modules: 14 N) for disassembly.

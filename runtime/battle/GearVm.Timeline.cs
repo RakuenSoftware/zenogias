@@ -14,7 +14,7 @@ public sealed partial class GearVm
     /// <summary>
     /// 800ae2a4: while +98 (the timeline frame) is not negative, the records at +a0 whose s16 frame equals +98 run (at most
     /// +9e of them, counted in +9c), each advancing +a0 by its size; then +98 += 1. A record of another frame ends the
-    /// update. With +9a not negative the timeline restarts from +a4 when +98 reaches it (800aeea8). Types 6 (800aeaa4:
+    /// update. Records 3/4 (emitters) and 9 (screen slots) change the controller's own state (GearVm.Screen.cs). With +9a not negative the timeline restarts from +a4 when +98 reaches it (800aeea8). Types 6 (800aeaa4:
     /// 800bf6cc) and 7 (800aeab8: skeleton record +4 visibility byte +7 = +5 bit 0) act here; the others are the battle's
     /// drawings (<see cref="IGearHost.TimelineEvent"/>). The records live in the program after a call (63) or in a pose's event list (<see cref="GearController.TimelineData"/>).
     /// </summary>
@@ -33,7 +33,9 @@ public sealed partial class GearVm
             {
                 case 6: Host.HitCue(); break;
                 case 7: c.Skeleton.Set8(data[at + 4], 7, data[at + 5] & 1); break;
-                case >= 1 and <= 9: Host.TimelineEvent(c, type, data, at); break;
+                case 3 or 4: size = TimelineEmitter(c, type, data, at); break;
+                case 9: size = TimelineScreen(c, data, at); break;
+                case >= 1 and <= 8: Host.TimelineEvent(c, type, data, at); break;
             }
             c.CallReturn = at + size;
             c.Set16(0x9c, c.U16(0x9c) + 1);
