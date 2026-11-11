@@ -646,8 +646,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         if (LoadedAbility < 0) throw new BattleEffectException($"{actor.Name} casts (sub 2f) but no ability resource is loaded (800b7c34).");
         var bank = _abilityBank is { } loaded && _abilityBankNumber == LoadedAbility ? loaded : BattleEffectBanks.Ability(_disc, LoadedAbility);
         _abilityBank = bank; _abilityBankNumber = LoadedAbility;
-        // 800b7f28 / 800b7f30: the ability resource is attached (80022224 notes its module) and its module loaded (800beb04).
-        Vm.NoteAttach(bank); Vm.LoadModule();
+        // 800b7f28 / 800b7f30: the ability resource is bound as frame set 8005a474 (80022224, which notes its module) and its
+        // module loaded (800beb04).
+        Vm.BoundSet = bank; Vm.NoteAttach(bank); Vm.LoadModule();
         if (bank.SheetPictures)
         {
             var child = Vm.Spawn(actor, bank.Data, bank.AnimationHeader(PreparedVariant));
@@ -667,6 +668,16 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     private void CastSounds(BattleEffectTask actor, BattleEffectTask drawing)
     {
         if (_bundleRegistered) throw new BattleEffectException("800c0fac: the cast registers the ability's sound set while the attack bundle's is registered (800d3350); the driver refuses a second set named 7.");
+        // 800c0fac (800c1000..800c1104): each part of the resource from 3 on that is neither "wds " nor "seds" is bound as
+        // frame set 8005a474 (800c10b4, 80022224).
+        var data = (_abilityBank ?? throw new BattleEffectException("800c0fac without a cast ability resource.")).Data;
+        int parts = BitConverter.ToInt32(data, 0);
+        for (int part = 3; part < parts; part++)
+        {
+            int at = BitConverter.ToInt32(data, 4 + 4 * part), end = part + 1 < parts ? BitConverter.ToInt32(data, 8 + 4 * part) : data.Length;
+            uint tag = BitConverter.ToUInt32(data, at);
+            if (tag != 0x20736477 && tag != 0x73646573) Vm.BoundSet = new SpriteBank(data[at..end]);
+        }
         _bundleSet = RegisterAbilitySounds?.Invoke(LoadedAbility) ?? new object(); _bundleRegistered = true;
         drawing.SoundSet = actor.SoundSet = _bundleSet;
         Vm.MusicDucked = true; MusicFade?.Invoke(0x60, 0x78);

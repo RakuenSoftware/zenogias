@@ -42,6 +42,18 @@ public sealed partial class FieldInterpreter
             entity.Flags12C = (entity.Flags12C & 0xffff1fffu) | (uint)(slot & 7) << 13;
             rigs.Count = slot + 1;
         });
+        // fe af (8008800c): the world frame of rig slot (+2) record (+4) (801e72cc, flagged operands 8009cf78 / 8009cfbc on flags
+        // byte +c) becomes the rotation and translation (80049efc / 80049f8c); the point (+6, +8, +a; 8009d000 / 8009d044 /
+        // 8009d088) goes through it (8004a54c: MVMVA, IR1..IR3 saturated to s16) and the three results are stored in the
+        // variables named by the u16s at +d, +f, +11 (800acdb8, 800a3074); 19 bytes.
+        Register(0x1af, static vm =>
+        {
+            int flags = vm.U8(0xc);
+            var frame = vm.Host.RigRecordFrame(vm.Operand(2, flags, 0x80), vm.Operand(4, flags, 0x40));
+            var point = PsxGte.RotTransShort(frame, vm.Operand(6, flags, 0x20), vm.Operand(8, flags, 0x10), vm.Operand(10, flags, 0x08));
+            vm.Set(vm.U16(0xd), point.X); vm.Set(vm.U16(0xf), point.Y); vm.Set(vm.U16(0x11), point.Z);
+            vm.Advance(0x13);
+        });
         // fe 46 (8008ae5c): byte +2 zero sets the running entity's +4 bit 20000h, otherwise clears it; 3 bytes. With the bit
         // a rig actor's Gear turns the actor (80076300..) and its motion comes from its slot's root motion (80082158).
         Register(0x146, static vm =>

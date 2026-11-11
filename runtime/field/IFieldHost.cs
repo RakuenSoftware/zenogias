@@ -234,6 +234,9 @@ public interface IFieldHost
     void BindActorFile(int actor);
     /// <summary>The s32 at <paramref name="offset"/> of Gear slot <paramref name="slot"/>'s controller (801e8670[slot]).</summary>
     int RigWord(int slot, int offset);
+    /// <summary>801e72cc(matrix, slot, record): the world frame of rig slot <paramref name="slot"/>'s skeleton record
+    /// (record 0: the root's drawing matrix +0c; record n: CompMatrix 8004931c of it with record n's +2c).</summary>
+    GteMatrix RigRecordFrame(int slot, int record) => throw new System.InvalidOperationException($"This field host has no rig frames (801e72cc slot {slot} record {record}).");
     /// <summary>801e8030: the slot's Gear (801e8670[slot]) is freed.</summary>
     void RemoveRig(int slot);
     /// <summary>fe 5c 0: the slot's controller +0x34 = 0.</summary>
