@@ -74,6 +74,8 @@ public sealed class BattleEffectTask
     /// <summary>+48 / +4c as sprite banks (the frames a task draws come from the set its animation started from, +44).</summary>
     public Xeno.Disc.SpriteBank? Primary, Alternate;
     public bool OnAlternate;
+    /// <summary>+44: the set attached last (800222bc); null = the primary (a task made before it was tracked).</summary>
+    public Xeno.Disc.SpriteBank? Attached;
     public Xeno.Disc.SpriteBank? FrameSet => OnAlternate ? Alternate : Primary;
     /// <summary>+60: the bank offset of the frame alias table (be with bit 15), -1 = none.</summary>
     public int AliasTable = -1;

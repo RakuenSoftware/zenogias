@@ -23,7 +23,7 @@ public sealed partial class XenoFieldHost
         drawings[2] = 0xff;
     }
     /// <summary>fe 4e: the actor's file (fe 4a / fe 4b) is dropped.</summary>
-    public void FreeActorFile(int actor) { _actorFiles.Remove(actor); BoundActorFiles.Remove(actor); }
+    public void FreeActorFile(int actor) { _actorFiles.Remove(actor); BoundActorFiles.Remove(actor); AlternateSet(actor); }
     public int CharacterGear(int character) => character == XenoWorld.FieldGuest
         ? throw new InvalidOperationException("8001acf0: the field guest has no character record (campaign +0x30c + 0xa4*11).")
         : World.Roster.Get(character).Gear.Id & 0xff;
