@@ -36,7 +36,7 @@ public partial class DiscBattleView : Node3D
         {
             FieldId = loop.FieldId; Formation = loop.DiscBattleFormation;
             var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
-            var world = loop.Campaign ??= XenoWorld.NewGame(disc.DirectoryFile(XenoWorld.NewGameDirectory, XenoWorld.NewGameFile));
+            var world = loop.Campaign ??= XenoNewGame.Create(disc);
             var row = BattleArenaSource.Formation(FieldArchive.Load(disc, FieldId).Encounters, Formation);
             var arena = BattleArenaSource.Load(disc, row);
             Encounter = BattleEncounter.FromDisc(world, disc, FieldId, Formation);

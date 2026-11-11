@@ -114,11 +114,11 @@ public partial class FieldRegisterContracts : Node, IFlowPresentation<XenoPresen
         _events.Start(Snapshot); _events.Drain();
         if (registers.Variables.Read(1024,true)!=0xa00 || registers.Variables.Read(1026,true)!=25 || registers.Variables.Read(1028,true)!=512) throw new Exception("The camera snapshot is not in retail units: "+registers.Variables.Read(1024,true)+" "+registers.Variables.Read(1026,true)+" "+registers.Variables.Read(1028,true));
         registerScene.CameraScale=.5f; _events.Start(Snapshot); _events.Drain();
-        if (registers.Variables.Read(1028,true)!=256 || registers.CameraSnapshot.Distance!=256) throw new Exception("The snapshot distance ignored the camera zoom.");
+        if (registers.Variables.Read(1028,true)!=256 || registers.Camera.SnapshotDistance!=256) throw new Exception("The snapshot distance ignored the camera zoom.");
         registerScene.CameraScale=1;
         // b1 overwrites the distance register; a0 with that variable restores it as the projection distance.
         _events.Start(Restore); _events.Drain();
-        if (registers.CameraSnapshot.Distance!=384 || registers.CameraSnapshot.Heading!=-512 || registers.Variables.Read(1030,true)!=384 || registerScene.CameraDistance!=12 || registerScene.OrbitHeading!=Mathf.Pi || !Mathf.IsEqualApprox(registerScene.OrbitPitch,Mathf.DegToRad(30f))) throw new Exception("A snapshot register did not restore the camera through a0.");
+        if (registers.Camera.SnapshotDistance!=384 || registers.Camera.SnapshotHeading!=-512 || registers.Variables.Read(1030,true)!=384 || registerScene.CameraDistance!=12 || registerScene.OrbitHeading!=Mathf.Pi || !Mathf.IsEqualApprox(registerScene.OrbitPitch,Mathf.DegToRad(30f))) throw new Exception("A snapshot register did not restore the camera through a0.");
         // The track moves the goal (800af8c0); the drawn target (800af890) eases after it at the response rate.
         _events.Start(GoalTrack); _events.Drain(); registerScene.AdvancePresentation(); registerScene.AdvancePresentation();
         if (registerScene.CameraTargetGoal!=new Vector3(6,0,0) || registerScene.CameraTarget.X<=0 || registerScene.CameraTarget.X>=6) throw new Exception("The camera goal and its eased position are not distinct: "+registerScene.CameraTargetGoal+" "+registerScene.CameraTarget);

@@ -20,7 +20,7 @@ internal static class DiscBattleContracts
     {
         var parts = spec.Split(':'); int field = int.Parse(parts[0].Split('.')[0], CultureInfo.InvariantCulture), formation = int.Parse(parts[0].Split('.')[1], CultureInfo.InvariantCulture);
         using var disc = XenoDisc.OpenImage(image);
-        var world = XenoWorld.NewGame(disc.DirectoryFile(XenoWorld.NewGameDirectory, XenoWorld.NewGameFile));
+        var world = XenoNewGame.Create(disc);
         string newGame = string.Join('+', Enumerable.Range(0, 3).Select(slot => world.PartyIdentity(slot)).Where(id => id != XenoWorld.EmptyPartySlot));
         if (parts.Length > 1)
             foreach (string join in parts[1].Split('+'))

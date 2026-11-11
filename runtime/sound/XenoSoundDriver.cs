@@ -46,6 +46,7 @@ public sealed class XenoSoundDriver : IDisposable
     private const uint SoundStopAll = 0x80039ff8;       // ()
     private const uint SoundChannelVolume = 0x8003a450; // (channel, volume, ticks)
     private const uint SoundChannelPan = 0x8003a55c;    // (channel, pan)
+    private const uint SoundChannelLevel = 0x8003a344;  // (channel, volume): at once
     private const uint SoundVolume = 0x8003a3b8;        // (sound, volume, ticks)
     private const uint SoundActive = 0x8003a5d0;        // (sound or -1) -> mask of channels playing it
     private const uint Tick = 0x8003c020;               // timer handler, 240 Hz
@@ -166,6 +167,7 @@ public sealed class XenoSoundDriver : IDisposable
     public void StopAllSounds() => Call(SoundStopAll);
     public void SetSoundChannelVolume(int channel, int volume, int ticks) => Call(SoundChannelVolume, channel, volume, ticks);
     public void SetSoundChannelPan(int channel, int pan) => Call(SoundChannelPan, channel, pan);
+    public void SetSoundChannelLevel(int channel, int volume) => Call(SoundChannelLevel, channel, volume);
     public void SetSoundVolume(int sound, int volume, int ticks) => Call(SoundVolume, sound, volume, ticks);
     public int SoundChannels(int sound) => Call(SoundActive, sound);
 

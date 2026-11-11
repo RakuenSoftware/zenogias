@@ -35,7 +35,9 @@ public partial class ValidateDiscOpening : Node
             Input.ActionRelease("ui_accept");
             if (!selected) throw new InvalidOperationException("New Game was not reached on the title.");
             GD.Print("DISC_OPENING new_game selected");
-            int lastField = -1;
+            int lastField = -1; int dialogues = 0;
+            string capture = "";
+            foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--capture=", StringComparison.Ordinal)) capture = arg[10..];
             for (int tick = 0; tick < ticks; tick++)
             {
                 if (loop.Failure != "") { GD.Print("DISC_OPENING stop field=" + loop.FieldId + " executed=" + (IsInstanceValid(loop.DiscField) ? loop.DiscField!.Interpreter.Executed : 0) + " reason=" + loop.Failure.Split('\n')[0]); break; }
@@ -44,6 +46,13 @@ public partial class ValidateDiscOpening : Node
                     var view = loop.DiscField!;
                     if (view.FieldId != lastField) { lastField = view.FieldId; GD.Print($"DISC_OPENING field={view.FieldId} actors={view.Interpreter.Entities.Length} startup_executed={view.Interpreter.Executed} tick={tick}"); }
                     if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} field={view.FieldId} executed={view.Interpreter.Executed}");
+                    // A dialogue window the scripts opened (8009c5a8 -> the engine presenter): report it once, with a capture.
+                    if (view.Field.Dialogues.Count > dialogues)
+                    {
+                        dialogues = view.Field.Dialogues.Count;
+                        foreach (var (actor, dialogue) in view.Field.Dialogues) GD.Print($"DISC_OPENING dialogue tick={tick} field={view.FieldId} actor={actor} text=\"{dialogue.Label.Text.Replace("\n", " ")}\" box={dialogue.Panel.Position}/{dialogue.Panel.Size}");
+                        if (capture != "") { await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.SavePng(capture); GD.Print("DISC_OPENING capture " + capture); capture = ""; }
+                    }
                 }
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }

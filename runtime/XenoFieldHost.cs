@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+using Godot;
 using Wol.Engine.World;
 using Xeno.Field;
 
@@ -32,11 +35,289 @@ public sealed class XenoFieldHost : IFieldHost
     public int AccumulatedButtons { get => Field.Input.Accumulated; set => Field.Input.Accumulated = value; }
     /// <summary>Sprite setups requested by scripts (80076ac0), in order.</summary>
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
+    /// <summary>The game's one sound service (<see cref="XenogearsAssets.Sound"/>).</summary>
+    public required IFieldSound Sound { get; init; }
+    /// <summary>8008a558: disc reads complete synchronously at runtime, so the reader is never busy.</summary>
+    public bool DiscBusy => false;
+    /// <summary>800adbdc: set at field start (80077fe4), cleared when the field is left (80079514): the transition owner's
+    /// committed handoff (phase Ready) is that exit.</summary>
+    public bool FieldRunning => Field.Transition.Phase != FieldTransitionPhase.Ready;
+
+    // ---- actor family -------------------------------------------------------------------------------------------
+
+    /// <summary>The field overlay (directory 0 file 14, loaded at 8006faf0) for its constant tables.</summary>
+    public byte[] Overlay { get; init; } = [];
+    /// <summary>The field's entrance table (FieldSceneSource.Entrances, the rows 8009fa54 reads).</summary>
+    public IReadOnlyList<Xeno.Disc.FieldEntrance> Entrances { get; init; } = [];
+    private readonly Dictionary<int, FieldActor> _actors = new();
+    public FieldActor Actor(int actor) => _actors.TryGetValue(actor, out var found) ? found : _actors[actor] = new FieldActor();
+    private static string Id(int actor) => actor.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Hands an actor change to the scene: the rotation turns the actor's model (4096 per turn; the scene's x and z
+    /// turn the other way, as the converted landmarks do). The walk direction, forward vector and animation speed are read
+    /// by the actor motion owner (not yet on the disc path).</summary>
+    public void ActorChanged(int actor, ActorChange change)
+    {
+        if (change != ActorChange.Rotation || !Scene.Actors.TryGetValue(Id(actor), out var node)) return;
+        var words = Actor(actor);
+        node.Rotation = new(-(short)words.RotationX * Mathf.Tau / 4096, (short)words.RotationY * Mathf.Tau / 4096, -(short)words.RotationZ * Mathf.Tau / 4096);
+    }
+
+    /// <summary>8009e574: the actor stands at (x, z) on the walk surface (height from the surface under it, 0 off it).</summary>
+    public void PlaceActor(int actor, int x, int z)
+    {
+        var at = new Vector3(x / 64f, 0, z / 64f); var ground = Scene.SurfacePosition(at);
+        if (ground.Ok) at.Y = ground.Position.Y;
+        var placed = Scene.SetActorPosition(Id(actor), at);
+        if (placed != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot stand at ({x}, {z}): {placed}.");
+    }
+
+    /// <summary>8009e810: the actor's height (y grows downward in field units).</summary>
+    public void SetActorHeight(int actor, int y)
+    {
+        if (!Scene.Actors.TryGetValue(Id(actor), out var node)) throw new InvalidOperationException($"Field actor {actor} has no scene node.");
+        var at = node.Position; at.Y = -y / 64f; Scene.SetActorPosition(Id(actor), at);
+    }
+
+    public int OverlayHalf(int address)
+    {
+        long offset = (uint)address - Xeno.Disc.FieldVram.OverlayBase;
+        if (offset < 0 || offset + 2 > Overlay.Length) throw new InvalidOperationException($"Overlay address {address:x8} lies outside the loaded field overlay.");
+        return System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(Overlay.AsSpan((int)offset));
+    }
+
+    /// <summary>800adb1c: the transition owner has a request.</summary>
+    public bool FieldChangePending => ScriptsSuspended;
+    public int PartyCharacter(int slot) => World.PartyIdentity(slot);
+    public void SetPartyActor(int slot, int actor) => Field.PartyActors[slot] = actor;
+
+    /// <summary>800b226c: the controlled actor; the scene's player is attached to it on its walk layer.</summary>
+    public int ControlledActor
+    {
+        get => Field.ControlledEntity;
+        set
+        {
+            Field.ControlledEntity = value;
+            string id = Id(value);
+            if (Scene.Actors.ContainsKey(id) && Scene.PlayerId != id && Scene.WalkmeshLayers.Length > 0)
+            {
+                int layer = Scene.ActorWalkmeshes.GetValueOrDefault(id);
+                var attached = Scene.AttachPlayer(id, Scene.WalkmeshLayers[layer], layer, requireSurface: false);
+                if (attached != Error.Ok) throw new InvalidOperationException($"The controlled field actor {value} cannot take the player: {attached}.");
+            }
+        }
+    }
+    public bool PartyGearGraphics => Field.GearGraphics;
+    public bool PartySlotInGear(int slot) => World.PartyRecord(slot) is { Mounted: true };
+    /// <summary>Party drawings requested by 16, kept for the sprite lane's bank decoder (as <see cref="Sprites"/>).</summary>
+    public readonly List<(int Actor, int Character, int Slot)> PartySprites = new();
+    public void PartyMemberSprite(int actor, int character, int slot) => PartySprites.Add((actor, character, slot));
+    public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
+
+    /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor.</summary>
+    public void PlaceAtEntry(int actor, int entry)
+    {
+        if (Entrances.Count == 0) return; // 8009fa54: a script without the 0xff entrance table places nothing
+        if ((uint)entry >= (uint)Entrances.Count) throw new InvalidOperationException($"Field entry {entry} is past the {Entrances.Count} entrances of the field.");
+        var row = Entrances[entry];
+        Scene.ActorWalkmeshes[Id(actor)] = row.Layer;
+        PlaceActor(actor, row.X, row.Z);
+    }
+
+    /// <summary>800b21ce / 800b2176: set by opcodes not yet on the disc path; clear.</summary>
+    public bool IdleMarksSuppressed => false;
+    public bool PlayerControlHeld => false;
+    /// <summary>a7's free path: the scene's player control runs from the pad this frame (800adb68 = 1).</summary>
+    public void ControlPlayer(int actor)
+    {
+        Field.PlayerControlTick = true;
+        if (!Scene.ControlEnabled) Scene.ControlEnabled = true;
+    }
+    /// <summary>fe 41: the slot's in-Gear byte (campaign +0x22b1 + slot) is set. The campaign keeps that byte on the slot's
+    /// roster record; an empty slot or the guest's slot has none, and a member who joins later starts on foot
+    /// (XenoWorld.JoinParty clears it), so retail's write to an empty slot leaves nothing to observe.</summary>
+    public void BoardGear(int slot)
+    {
+        if (World.PartyRecord(slot) is { } member) member.Mounted = true;
+    }
+    public int CurrentField => Field.FieldId;
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
     public FieldSpriteDrawings? Drawings { get; set; }
     public void ActorSprite(int actor, in FieldSpriteSetup setup) { Sprites.Add((actor, setup)); Drawings?.Bind(Scene, actor, setup); }
-    /// <summary>8009cd18 over the engine's dialogue owner: the actor's window is open while the scene shows it.</summary>
-    public bool DialogueWindowOpen(int actor) => Scene.Dialogues.ContainsKey(actor.ToString());
-    /// <summary>f4 0 (8009bf14): the window closes (the scene's close records the answer and releases waits).</summary>
-    public void CloseDialogueWindow(int actor) => Scene.CloseDialogue(actor.ToString());
+    /// <summary>d6: the engine's dialogue transition length (FieldScene.SetDialogueTransition); the mode word has no other reader yet.</summary>
+    public int DialogueTransitionMode { get; private set; }
+    public void DialogueTransition(int mode, int ticks) { DialogueTransitionMode = mode; if (ticks >= 0) Scene.SetDialogueTransition(ticks); }
+    // ---- dialogue windows: the retail records (FieldDialogueWindows) bound to the engine's dialogue presenter ----
+
+    public FieldDialogueWindows DialogueWindows { get; } = new();
+    /// <summary>The field's dialogue block (archive section 7, 800adbf0).</summary>
+    public byte[] DialogueBlock { get; set; } = [];
+    /// <summary>Kernel name slots (directory 16 file 1) for name controls; entered names come from XenoWorld.Names.</summary>
+    public string[] KernelNames { get; set; } = [];
+    /// <summary>Decoded message to engine message (the one text decoder, the dialogue loader); set by the field view.</summary>
+    public System.Func<Xeno.Disc.TextMessage, DialogueMessage>? Messages { get; set; }
+    /// <summary>800adb2c / 800afd04 / 800adb64: their owners (field change, menus) do not hold dialogue on the disc path yet.</summary>
+    public bool DialogueSuppressed => false;
+    /// <summary>800adb70: no owner sets it on the disc path yet; the opener runs the disc check (<see cref="DiscBusy"/>).</summary>
+    public bool DialogueSkipsDiscCheck => false;
+    /// <summary>8009c154: portraits are not loaded asynchronously here; the window opens with the portrait id in its request.</summary>
+    public bool DialoguePortraitReady(int portrait) => true;
+    /// <summary>8007f814 / 80086200 through the one field projection: the view matrix from the drawn camera points, the
+    /// actor matrix from its position (the model rotation of field entity +0xc is not applied; sprites stand upright),
+    /// H from a0's projection distance.</summary>
+    public (int X, int Y) ActorScreenPoint(int actor, int lift)
+    {
+        Fixed3 eye = CameraDrawn(CameraFocus.Eye).Integer, target = CameraDrawn(CameraFocus.Target).Integer, position = ActorPosition(actor).Integer;
+        var view = FieldProjection.LookAt((eye.X, eye.Y, eye.Z), (target.X, target.Y, target.Z));
+        var model = GteMatrix.Identity with { TX = position.X, TY = position.Y, TZ = position.Z };
+        return FieldProjection.ActorPoint(view, model, lift, Math.Max(1, Camera.Projection));
+    }
+
+    /// <summary>8007f8dc: the record takes owner and anchor (8007fda8/8007fdb8) and the engine shows the message.</summary>
+    public void OpenDialogueWindow(in FieldDialogueRequest request)
+    {
+        var window = DialogueWindows[request.Window];
+        window.Owner = (short)request.Owner; window.Actor = (short)request.Anchor; window.Closing = 0; window.State = 1; window.Shown = 1;
+        var text = Xeno.Disc.XenoText.Message(DialogueBlock, request.Message, XenogearsAssets.NameResolver(World, KernelNames));
+        var message = Messages?.Invoke(text) ?? XenogearsAssets.Dialogue(text);
+        var style = new DialogueStyle(new(request.X, request.Y), new(request.Width * 4 + 16, request.Height * 14 + 8), new(8, 8));
+        var opened = Scene.OpenDialogue(request.Owner.ToString(), message, style);
+        if (opened != Godot.Error.Ok) throw new System.InvalidOperationException($"Dialogue window {request.Window} for actor {request.Owner} did not open: {opened}");
+    }
+
+    /// <summary>A handler set the record's state to 0: the presenter closes it and the record is free again.</summary>
+    public void DialogueWindowClosing(int index)
+    {
+        var window = DialogueWindows[index];
+        Scene.CloseDialogue(window.Owner.ToString());
+        Free(window);
+    }
+
+    /// <summary>Once per field frame before the scripts: records whose engine window the player closed are freed.</summary>
+    public void SyncDialogueWindows()
+    {
+        foreach (var window in DialogueWindows.Windows)
+            if (window.Age != 0xffff && !Scene.Dialogues.ContainsKey(window.Owner.ToString())) Free(window);
+    }
+
+    private static void Free(FieldDialogueWindow window) { window.Age = 0xffff; window.Owner = -1; window.Actor = -1; window.State = 0; window.Flags = 0; window.Shown = 0; }
+
+    // ---- field camera (FieldCamera registers -> the engine's field camera) ----------------------------------------
+    // Retail field units are 16.16 words with y down; the scene keeps (x, -y, z) / 64 and draws it through the mirrored
+    // view (XenoHandedness, retail look-at 80073750), so retail headings and points map without a turn.
+    private const double FieldUnit = 64.0 * 65536.0;
+    public static Vector3 ToScene(Fixed3 point) => new((float)(point.X / FieldUnit), (float)(-point.Y / FieldUnit), (float)(point.Z / FieldUnit));
+    public static Fixed3 FromScene(Vector3 point) => new(checked((int)Math.Round(point.X * FieldUnit)), checked((int)Math.Round(-point.Y * FieldUnit)), checked((int)Math.Round(point.Z * FieldUnit)));
+
+    public FieldCamera Camera => Field.Camera;
+    public Fixed3 CameraGoal(CameraFocus focus) => FromScene(focus == CameraFocus.Target ? Scene.CameraTargetGoal : Scene.CameraEyeGoal);
+    public Fixed3 CameraDrawn(CameraFocus focus) => FromScene(focus == CameraFocus.Target ? Scene.CameraTarget : Scene.CameraEye);
+    public bool CameraMoving(CameraFocus focus) => Scene.CameraTracks[(int)Part(focus)].Active;
+    /// <summary>The engine's follow camera in retail units: heading 4096 per turn (unwrapped, as 800af9e6 accumulates),
+    /// pitch in degrees, distance (scene distance * 32, see a0) and the 4096-based zoom.</summary>
+    public CameraFollow CameraFollow => new((short)Math.Round(Scene.OrbitHeading * 4096 / Math.Tau), (short)Math.Round(Mathf.RadToDeg(Scene.OrbitPitch)),
+        (int)Math.Round(Scene.CameraDistance * 32), (short)Math.Round(Scene.CameraScale * 4096));
+    public Fixed3 ActorPosition(int actor) => Scene.Actors.TryGetValue(actor.ToString(), out var node) ? FromScene(node.Position)
+        : throw new InvalidOperationException($"Field camera: actor {actor} has no scene actor (8009cd7c operand).");
+
+    private static CameraPart Part(CameraFocus focus) => focus == CameraFocus.Target ? CameraPart.Target : CameraPart.Eye;
+
+    /// <summary>The frame update's mode bookkeeping (80073230) before the scripts run; rate changes reach the engine.</summary>
+    /// <summary>Kernel ratan2 (8004b32c) over the boot executable's octant.</summary>
+    public Xeno.Battling.BattlingArctangent? Arctangent { get; set; }
+    public void CameraFrame()
+    {
+        if (Camera.Frame(this)) CameraChanged(CameraChange.Response);
+        // 80073a80: the view heading from the goals, as the frame update stores it (the opener's camera octant reads it).
+        if (Arctangent != null)
+        {
+            Fixed3 target = CameraGoal(CameraFocus.Target), eye = CameraGoal(CameraFocus.Eye);
+            Camera.ViewHeading = (short)(Arctangent.Atan2(target.Z - eye.Z, target.X - eye.X) - 0x400);
+        }
+        // 800adc08 (the hold that keeps a finished black layer active) has no established writer yet: clear.
+        for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: false);
+        Scene.SetCameraScriptMode(Camera.Mode == 1);
+    }
+
+    public FieldScreen Screen => Field.Screen;
+    /// <summary>f1 started a screen colour layer: the engine's screen effect moves to the colour the layer reaches
+    /// (current + step * frames) over the same frames. Modes 0 mix at half opacity, 1 add, 2 subtract, 3 add at a
+    /// quarter: the PSX semi-transparency rates, as the converter's screen.color_effect lowering mapped them.</summary>
+    public void ScreenChanged(int layer)
+    {
+        var effect = Screen.Effects[layer];
+        float Channel(int value, int step) => Math.Clamp((value + (long)step * effect.Ticks) / 65280f, 0, 1);
+        var (blend, gain, alpha) = effect.Mode switch
+        {
+            0 => (CanvasItemMaterial.BlendModeEnum.Mix, 1f, .5f), 1 => (CanvasItemMaterial.BlendModeEnum.Add, 1f, 1f),
+            2 => (CanvasItemMaterial.BlendModeEnum.Sub, 1f, 1f), 3 => (CanvasItemMaterial.BlendModeEnum.Add, .25f, 1f),
+            _ => throw new InvalidOperationException($"Screen effect mode {effect.Mode} (f1 8008b248) is not a semi-transparency rate."),
+        };
+        var error = Scene.SetScreenColorEffect(new Color(Channel(effect.Red, effect.RedStep), Channel(effect.Green, effect.GreenStep), Channel(effect.Blue, effect.BlueStep), alpha), Math.Max(1, effect.Ticks), blend, false, gain, releaseWhenZero: true);
+        if (error != Error.Ok) throw new InvalidOperationException($"Screen effect: the engine refused layer {layer} ({error}).");
+    }
+
+    public void BackgroundChanged()
+    {
+        if (Scene.SetScreenBackground(Color.Color8(Screen.BackgroundRed, Screen.BackgroundGreen, Screen.BackgroundBlue)) != Error.Ok) throw new InvalidOperationException("Screen background: the engine refused the e7 colour.");
+    }
+
+    public void CameraChanged(CameraChange change)
+    {
+        var camera = Camera; Error error = Error.Ok;
+        switch (change)
+        {
+            case CameraChange.Geometry:
+                // a0: H = distance (8004a14c); the scene camera's vertical field of view spans the 224-line screen at
+                // that plane, its distance is retail distance / 32 (the follow update 80072b70 places the eye at
+                // 2 * distance field units), the heading is 4096 per turn.
+                if (camera.Projection <= 0) throw new InvalidOperationException($"Field camera: projection distance {camera.Projection} (a0 8009ba7c) must be positive.");
+                error = Scene.SetCameraGeometry(camera.Distance / 32f, Mathf.RadToDeg(2 * MathF.Atan(112f / camera.Projection)), (float)(camera.Heading * Math.Tau / 4096), camera.Pitch, camera.Projection / 128f);
+                break;
+            case CameraChange.Heading:
+                error = Scene.SetCameraGeometry(Scene.CameraDistance, Scene.Camera.Fov, (float)(camera.Heading * Math.Tau / 4096), Mathf.RadToDeg(Scene.OrbitPitch), Scene.SpriteNearClip);
+                break;
+            case CameraChange.Points:
+                foreach (var focus in new[] { CameraFocus.Target, CameraFocus.Eye })
+                {
+                    if (error == Error.Ok) error = Scene.SetCameraPoint(Part(focus), false, ToScene(camera.Start(focus)));
+                    if (error == Error.Ok) error = Scene.SetCameraPoint(Part(focus), true, ToScene(camera.End(focus)));
+                }
+                break;
+            case CameraChange.TargetMove: case CameraChange.EyeMove: case CameraChange.TargetSnap: case CameraChange.EyeSnap:
+            {
+                var focus = change is CameraChange.TargetMove or CameraChange.TargetSnap ? CameraFocus.Target : CameraFocus.Eye;
+                error = Scene.SetCameraPoint(Part(focus), false, ToScene(camera.Start(focus)));
+                if (error == Error.Ok) error = Scene.SetCameraPoint(Part(focus), true, ToScene(camera.End(focus)));
+                if (error == Error.Ok) error = Scene.InterpolateCamera(Part(focus), Math.Max(1, camera.Ticks(focus)), snapStart: change is CameraChange.TargetSnap or CameraChange.EyeSnap);
+                break;
+            }
+            case CameraChange.Response:
+                error = Scene.SetCameraResponse(camera.EyeRate, camera.TargetRate, 1 / 64.0, 16, invertY: true);
+                break;
+            case CameraChange.Mode:
+            {
+                Scene.SetCameraScriptMode(camera.Mode == 1);
+                // 800af9d8 0x8000 locks manual rotation (80072854 / 800728f8 read the masked pad: L1 0x4, R1 0x8).
+                var request = Field.CameraOrbitControl; request.Enabled = (camera.FollowFlags & 0x8000) == 0;
+                error = Scene.SetCameraOrbitControl(request.Enabled && (Field.Input.EnabledMask & 0xc) != 0, request.Step, request.Ticks);
+                break;
+            }
+            case CameraChange.Zoom:
+                // The scene's camera scale is the 4096-based zoom; the frame update reaches the goal after ZoomTicks frames.
+                error = Scene.SetCameraScalar(CameraPart.Scale, (camera.ZoomFixed + camera.ZoomStep * camera.ZoomTicks) / 65536f / 4096f, camera.ZoomTicks);
+                break;
+            case CameraChange.Shake:
+            {
+                var goal = new Fixed3(camera.Shake.X + camera.ShakeStep.X * camera.ShakeTicks, camera.Shake.Y + camera.ShakeStep.Y * camera.ShakeTicks, camera.Shake.Z + camera.ShakeStep.Z * camera.ShakeTicks);
+                var amplitude = ToScene(goal);
+                error = Scene.ShakeCamera(new Vector3(amplitude.X, -amplitude.Y, amplitude.Z), Math.Max(1, camera.ShakeTicks));
+                break;
+            }
+            case CameraChange.RotationStops:
+                Scene.SetCameraOrbitStops((byte)camera.RotationStops);
+                break;
+        }
+        if (error != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused {change} ({error}).");
+    }
 }

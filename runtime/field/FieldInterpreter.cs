@@ -28,6 +28,9 @@ public sealed partial class FieldInterpreter
         for (int actor = 0; actor < Entities.Length; actor++)
             Entities[actor] = new FieldScriptEntity { ObjectFlags = objectFlags is null ? (ushort)0xf00 : actor < objectFlags.Count ? objectFlags[actor] : (ushort)0 };
         RegisterLogic();
+        RegisterSound();
+        RegisterActors();
+        RegisterCamera();
         RegisterDialogue();
     }
 
@@ -57,6 +60,8 @@ public sealed partial class FieldInterpreter
     public int Budget;
     /// <summary>800afc74: an entry-0 script set up the actor's graphics (checked at 800a2f40).</summary>
     public bool ActorInitialized;
+    /// <summary>800c4268: dialogue windows opened (or attempted past the gates) this frame; 8009c5a8 opens one per frame.</summary>
+    public int DialoguesOpened;
     /// <summary>Instructions executed since the interpreter was created (diagnostics).</summary>
     public long Executed { get; private set; }
 
@@ -166,6 +171,7 @@ public sealed partial class FieldInterpreter
     public void Frame()
     {
         Yielded = false;
+        DialoguesOpened = 0; // 800a2078
         int actors = Host.FirstActorOnly ? Math.Min(1, Entities.Length) : Entities.Length;
         for (int actor = 0; actor < actors; actor++)
         {
@@ -245,6 +251,14 @@ public sealed partial class FieldInterpreter
             0xfb => Actor,
             _ => value,
         };
+    }
+
+    /// <summary>8009cd7c: <see cref="ActorOperand"/>, with 0xff (an empty party slot, or none) read as the actor of
+    /// party slot 0 (8005a444).</summary>
+    public int ActorOperandOrLeader(int offset)
+    {
+        int actor = ActorOperand(offset);
+        return actor == 0xff ? Host.PartyActor(0) : actor;
     }
 
     public void Advance(int length) => Entity.Pc = (ushort)(Entity.Pc + length);
