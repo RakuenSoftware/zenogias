@@ -55,8 +55,11 @@ public static partial class Program
 
     static void DumpText(XenoDisc disc, int field, string output)
     {
+        var font = XenoFont.Load(disc);
+        WriteImage(Path.Combine(Path.GetDirectoryName(output)!, "dialogue-font.rgba"), font.Atlas());
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(output)!, "dialogue-font.json"), font.DefinitionJson());
         var names = XenoNames.Load(disc);
-        var messages = XenoText.Messages(FieldSection(disc.Field(field), 0x14c), slot => slot < names.Length ? names[slot] : "{character:" + slot + "}");
+        var messages = XenoText.Messages(FieldSection(disc.Field(field), 0x14c), slot => slot < names.Length ? names[slot] : null);
         File.WriteAllText(output + ".installed.json", XenoTextJson.Serialize(messages));
         File.WriteAllText(output, JsonSerializer.Serialize(messages.Select(message => new
         {

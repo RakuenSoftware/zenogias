@@ -65,7 +65,7 @@ public static class XenoText
         return (int)last + 1;
     }
 
-    public static List<TextMessage> Messages(byte[] block, Func<int, string>? names = null)
+    public static List<TextMessage> Messages(byte[] block, Func<int, string?>? names = null)
     {
         int count = Count(block); var result = new List<TextMessage>(count);
         int first = int.MaxValue;
@@ -84,7 +84,7 @@ public static class XenoText
     /// read the size pair at block + 4 + count*2 + index*2; neither compares the index with the count, so an index past the
     /// table reads its offset from the size pairs or the text. Defined only while every byte read stays inside the block.
     /// </summary>
-    public static TextMessage Message(byte[] block, int index, Func<int, string>? names = null)
+    public static TextMessage Message(byte[] block, int index, Func<int, string?>? names = null)
     {
         if (IsEmptyBlock(block)) throw new InvalidDataException($"Message {index} reads an empty message block.");
         int count = Count(block);
@@ -99,7 +99,7 @@ public static class XenoText
 
     /// <summary>Decodes text from <paramref name="cursor"/> to its 0. <paramref name="names"/> resolves 0f 05 name slots into the text
     /// (the slot's current name); without it the name is left to the token.</summary>
-    public static TextMessage Decode(byte[] block, int cursor, int? width = null, int? height = null, Func<int, string>? names = null)
+    public static TextMessage Decode(byte[] block, int cursor, int? width = null, int? height = null, Func<int, string?>? names = null)
     {
         var text = new StringBuilder(); var tokens = new List<TextToken>(); int automatic = 0;
         byte Next() => cursor < block.Length ? block[cursor++] : throw new InvalidDataException($"Message text runs past its block at 0x{cursor:x}.");
@@ -127,7 +127,7 @@ public static class XenoText
                         case 1: tokens.Add(new(TextTokenKind.Rate, text.Length, Value: operand)); break;
                         case 14: tokens.Add(new(TextTokenKind.CharacterDelay, text.Length, Value: operand)); break;
                         case 5:
-                            if (names != null) text.Append(names(operand));
+                            if (names?.Invoke(operand) is { } name) text.Append(name);
                             else tokens.Add(new(TextTokenKind.CharacterName, text.Length, Value: operand));
                             break;
                         default:
@@ -251,6 +251,27 @@ public sealed class XenoFont
             for (int column = 0; column < 16; column++) result[row, column] = (bits & 1 << (column < 8 ? 7 - column : 23 - column)) != 0;
         }
         return result;
+    }
+
+    /// <summary>The bitmap-font definition the engine's <c>BitmapFontAsset.Load</c> reads for <see cref="Atlas"/>: per character its
+    /// 16x11 cell and advance (size 11, ascent 11, descent 1).</summary>
+    public string DefinitionJson(string texture = "graphics/dialogue.font")
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new System.Text.Json.Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject(); writer.WriteNumber("schema", 1); writer.WriteNumber("size", 11); writer.WriteNumber("ascent", 11); writer.WriteNumber("descent", 1);
+            writer.WriteStartObject("glyphs");
+            for (int code = Base; code <= Highest; code++)
+            {
+                int index = code - Base;
+                writer.WriteStartObject(char.ConvertToUtf32(XenoText.Character(code), 0).ToString());
+                writer.WriteStartArray("rect"); writer.WriteNumberValue(index % 16 * 16); writer.WriteNumberValue(index / 16 * 12); writer.WriteNumberValue(16); writer.WriteNumberValue(11); writer.WriteEndArray();
+                writer.WriteNumber("advance", Advance(code)); writer.WriteEndObject();
+            }
+            writer.WriteEndObject(); writer.WriteString("texture", texture); writer.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(stream.ToArray());
     }
 
     /// <summary>All one-byte glyphs as a 256-wide white-on-transparent atlas, 16 per row in 16x12 cells (the installer's layout).</summary>
