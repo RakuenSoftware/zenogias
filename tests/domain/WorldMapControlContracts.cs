@@ -10,10 +10,13 @@ namespace Xeno.Tests.Domain;
 /// Bart's Lair (entry 9) to the Bledavik exit (101:0) in the sand cruiser and the Gear.</summary>
 internal static class WorldMapControlContracts
 {
-    public static void Run(string path)
+    public static void Run(string path, string discs)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path)); var root = document.RootElement;
-        var map = WorldMapPackage.Load(root.GetProperty("package"), Convert.FromBase64String(root.GetProperty("cells").GetString()!));
+        // The map is decoded from the installed Disc 1 files; the oracle's own package (converted by the old pipeline from
+        // the same disc) is only its record of which configuration it ran.
+        using var set = Xeno.Disc.XenoDiscSet.Open(discs);
+        var map = WorldMapPackage.Load(set, 1, root.GetProperty("package").GetProperty("configuration").GetInt32());
         var rules = map.Controls ?? throw new Exception("The exported package has no control rules.");
         int I(JsonElement row, int index) => row[index].GetInt32();
         int moves = 0, refused = 0;

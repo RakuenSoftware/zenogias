@@ -6,32 +6,31 @@ using System.Text.Json;
 namespace Xeno.Tests;
 
 /// <summary>Runs the typed world-map package and encounter owner against results the retail routines produced in
-/// tests/validate_worldmap_encounters.py --export-cases. Arguments: --cases=&lt;file&gt; --assets=&lt;assets.json of the
-/// installed packages&gt;.</summary>
+/// tests/validate_worldmap_encounters.py --export-cases. Arguments: --cases=&lt;file&gt; --discs=&lt;installed disc root
+/// (disc1/, disc2/)&gt;; the packages are decoded from the disc files.</summary>
 public partial class WorldMapContracts : Node
 {
     public override void _Ready()
     {
         try
         {
-            string casesFile="",assetsFile="",controlsFile="",yggdrasilFile="";
+            string casesFile="",discsRoot="",controlsFile="",yggdrasilFile="";
             foreach (string argument in OS.GetCmdlineUserArgs())
             {
                 if (argument.StartsWith("--cases=")) casesFile=argument[8..];
-                else if (argument.StartsWith("--assets=")) assetsFile=argument[9..];
+                else if (argument.StartsWith("--discs=")) discsRoot=argument[8..];
                 else if (argument.StartsWith("--controls=")) controlsFile=argument[11..];
                 else if (argument.StartsWith("--yggdrasil=")) yggdrasilFile=argument[12..];
             }
-            if (casesFile=="" || assetsFile=="") throw new ArgumentException("World-map contracts need --cases and --assets.");
-            string folder=System.IO.Path.GetDirectoryName(assetsFile)!;
-            using var manifest=JsonDocument.Parse(System.IO.File.ReadAllText(assetsFile));
+            if (casesFile=="" || discsRoot=="") throw new ArgumentException("World-map contracts need --cases and --discs (the installed disc root).");
+            // Every package is decoded from the installed Disc 1 files, as the game does.
+            using var discs=Xeno.Disc.XenoDiscSet.Open(discsRoot);
+            var program=WorldMapProgram.Load(discs.Disc(1));
             var packages=new Dictionary<int,WorldMapPackage>();
             WorldMapPackage Package(int configuration)
             {
                 if (packages.TryGetValue(configuration,out var loaded)) return loaded;
-                using var document=JsonDocument.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(folder,manifest.RootElement.GetProperty($"worldmap.{configuration}.package").GetProperty("file").GetString()!)));
-                string cells=document.RootElement.GetProperty("cells").GetProperty("asset").GetString()!;
-                loaded=WorldMapPackage.Load(document.RootElement,System.IO.File.ReadAllBytes(System.IO.Path.Combine(folder,manifest.RootElement.GetProperty(cells).GetProperty("file").GetString()!)));
+                loaded=WorldMapPackage.Load(discs,1,configuration,program);
                 if (loaded.Configuration!=configuration) throw new Exception("A package names another configuration.");
                 packages.Add(configuration,loaded); return loaded;
             }

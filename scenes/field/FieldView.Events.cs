@@ -33,18 +33,15 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         if(Encounter==null)bindings.Field.GearGraphics=_loop.FieldGearGraphics;
         if(program.TryGetProperty("worldmap_encounters",out var mapEncounters))
         {
-            // The map's typed tables and its encounter owner; the program names the installed package.
-            string packageKey=mapEncounters.GetProperty("package").GetString()!;
-            if(!_assets.ResolvedAssets.TryGetValue(packageKey,out string? packagePath))throw new InvalidOperationException("Missing installed world-map package: "+packageKey);
-            using var packageDocument=JsonDocument.Parse(FileAccess.GetFileAsBytes(packagePath));
-            string cellsKey=packageDocument.RootElement.GetProperty("cells").GetProperty("asset").GetString()!;
-            if(!_assets.ResolvedAssets.TryGetValue(cellsKey,out string? cellsPath))throw new InvalidOperationException("Missing installed world-map cells: "+cellsKey);
-            var package=WorldMapPackage.Load(packageDocument.RootElement,FileAccess.GetFileAsBytes(cellsPath));
-            if(package.Configuration!=program.GetProperty("source").GetProperty("worldmap").GetInt32())throw new InvalidOperationException("The installed world-map package belongs to another map.");
+            // The map's typed tables, decoded from the installed disc files. The converted map programs are all Disc 1
+            // (asset_pipeline/worldmap_assets.py reads disc 1 only); a program that names its disc says so.
+            var source=program.GetProperty("source");
+            int disc=source.TryGetProperty("disc",out var discNumber)?discNumber.GetInt32():1;
+            var package=_assets.WorldMap(disc,source.GetProperty("worldmap").GetInt32());
             bindings.BindWorldMap(new WorldMapEncounters(package,mapEncounters.GetProperty("armed").GetBoolean()));
+            // The map party leader walks at the retail speed (map units per 30 Hz frame, 0x8008a384), 64 map units to the metre.
+            Field.MovementSpeed=package.Program.FootSpeed*30f/64f;
         }
-        // The map party leader walks at the retail speed (8 map units per frame at 30 Hz, 0x8008a384).
-        if(program.TryGetProperty("worldmap_travel",out var mapTravel))Field.MovementSpeed=mapTravel.GetProperty("foot_speed").GetSingle();
         var catalog = program.GetProperty("catalog"); var programs = new FlowProgram<XenoWorld, XenoPresentation>[programSlots.IsEmpty?catalog.GetArrayLength():programSlots.Length]; int slot = 0;
         _scriptProgramNames=new string[programs.Length];
         while(slot<programs.Length)

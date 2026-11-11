@@ -99,19 +99,20 @@ public sealed class PsxVram
         return written;
     }
 
-    /// <summary>15-bit colour to 8-bit channels as the converters scale them: c * 255 / 31, alpha 0 for word 0.</summary>
-    public static void Color(ushort word, Span<byte> rgba)
+    /// <summary>15-bit colour to 8-bit channels as the converters scale them: c * 255 / 31, alpha 0 for word 0. Drawn
+    /// semi-transparent (abr 0: B/2 + F/2), a texel with the STP bit (15) blends at alpha 128.</summary>
+    public static void Color(ushort word, Span<byte> rgba, bool semiTransparent = false)
     {
         rgba[0] = (byte)((word & 31) * 255 / 31); rgba[1] = (byte)((word >> 5 & 31) * 255 / 31); rgba[2] = (byte)((word >> 10 & 31) * 255 / 31);
-        rgba[3] = word == 0 ? (byte)0 : (byte)255;
+        rgba[3] = word == 0 ? (byte)0 : semiTransparent && (word & 0x8000) != 0 ? (byte)128 : (byte)255;
     }
 
     /// <summary>
     /// The texels (u..u+w, v..v+h) of texture page <paramref name="status"/> (GPU draw-mode bits: x/64 in 0-3, y/256
     /// in 4, colour depth in 7-8) through CLUT <paramref name="clut"/> (x/16 in 0-5, y in 6-14). Black word 0 is
-    /// transparent, as the GPU skips it.
+    /// transparent, as the GPU skips it. <paramref name="semiTransparent"/>: drawn by a semi-transparent abr 0 primitive.
     /// </summary>
-    public RgbaImage DecodePage(int status, int clut, int u = 0, int v = 0, int width = 256, int height = 256)
+    public RgbaImage DecodePage(int status, int clut, int u = 0, int v = 0, int width = 256, int height = 256, bool semiTransparent = false)
     {
         if (u < 0 || v < 0 || width < 1 || height < 1 || u + width > 256 || v + height > 256) throw new InvalidDataException($"Texture rectangle ({u},{v},{width},{height}) leaves its 256x256 page.");
         int tx = (status & 15) * 64, ty = (status >> 4 & 1) * 256, depth = status >> 7 & 3;
@@ -131,7 +132,7 @@ public sealed class PsxVram
                     if (wordX >= Width) throw new InvalidDataException($"Texture page {status:#06x} reads past VRAM column {Width}.");
                     int index = Words[(ty + v + row) * Width + wordX] >> (x % packing * bits) & mask;
                     var target = pixels.AsSpan((row * width + column) * 4, 4);
-                    if (index < colors) Color(Words[py * Width + px + index], target);
+                    if (index < colors) Color(Words[py * Width + px + index], target, semiTransparent);
                     else { target[0] = target[1] = target[2] = 0; target[3] = 255; }
                 }
         }
@@ -142,7 +143,7 @@ public sealed class PsxVram
                 {
                     int wordX = tx + u + column;
                     if (wordX >= Width) throw new InvalidDataException($"Texture page {status:#06x} reads past VRAM column {Width}.");
-                    Color(Words[(ty + v + row) * Width + wordX], pixels.AsSpan((row * width + column) * 4, 4));
+                    Color(Words[(ty + v + row) * Width + wordX], pixels.AsSpan((row * width + column) * 4, 4), semiTransparent);
                 }
         }
         return image;
