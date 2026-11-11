@@ -11,6 +11,22 @@ namespace Xeno.Tests;
 public partial class ValidateTransport:Node
 {
     private long reportedAttack=-1;
+    private string[] gearPurchases=[];
+    private static async System.Threading.Tasks.Task PressButton(Node parent,string prefix)
+    {
+        var pending=new System.Collections.Generic.Stack<Node>();pending.Push(parent);
+        while(pending.TryPop(out var node))
+        {
+            if(node is Button button && button.Text.StartsWith(prefix,StringComparison.Ordinal) && !button.Disabled && button.IsVisibleInTree())
+            {
+                button.GrabFocus();await parent.ToSignal(parent.GetTree(),SceneTree.SignalName.ProcessFrame);
+                Input.ParseInputEvent(new InputEventKey {Keycode=Key.Enter,PhysicalKeycode=Key.Enter,Pressed=true});await parent.ToSignal(parent.GetTree(),SceneTree.SignalName.ProcessFrame);
+                Input.ParseInputEvent(new InputEventKey {Keycode=Key.Enter,PhysicalKeycode=Key.Enter,Pressed=false});await parent.ToSignal(parent.GetTree(),SceneTree.SignalName.ProcessFrame);return;
+            }
+            foreach(var child in node.GetChildren())pending.Push(child);
+        }
+        throw new InvalidOperationException("No available button: "+prefix);
+    }
     /// <summary>Gear commands a player would choose from visible state: Bart keeps Wild Smile on the enemy Gear, each pilot
     /// builds one attack level with a basic attack, spends it on the strongest learned Deathblow, and Charges when fuel runs short.</summary>
     internal static int GearCommand(Xeno.Combat.BattleEncounter encounter)
@@ -38,6 +54,15 @@ public partial class ValidateTransport:Node
         if(pilot.Id==3 && enemy!=null && (enemy.Character.Gear.Status7c&0x10)==0 && encounter.TechniqueAvailable(0))return controls.TechniqueCommand?0x20:controls.AttackCommand?0x1000:0x2000;
         if(fuel<table[0].Fuel+table[3].Fuel)return controls.GuardCommand?0x20:controls.AttackCommand?0x8000:0x2000;
         return controls.AttackCommand?0x20:0x2000;
+    }
+    /// <summary>A talk goal with an explicit reach (<actor>!..@r) that the player already stands within: it talks from there
+    /// (across a counter) instead of walking to the person.</summary>
+    private static bool CounterTalk(FieldScene field,string goal)
+    {
+        if(!goal.Contains('!') || !goal.Contains('@'))return false;
+        string person=goal[..goal.IndexOf('!')];float reach=float.Parse(goal[(goal.IndexOf('@')+1)..],System.Globalization.CultureInfo.InvariantCulture);
+        var offset=field.Actors[person].Position+field.ActorInteractionOffsets.GetValueOrDefault(person)-field.Actors[field.PlayerId].Position;offset.Y=0;
+        return offset.Length()<reach;
     }
     private static Vector3 StoryGoal(FieldScene field,string goal)
     {
@@ -87,6 +112,9 @@ public partial class ValidateTransport:Node
                     stage=Stage.Story;var parts=argument[8..].Split(':');storyField=int.Parse(parts[0]);storyGraphics=storyField&0xc000;storyField&=0x3fff;storyEntry=int.Parse(parts[1]);storyProgress=int.Parse(parts[2]);
                 }
                 else if(argument.StartsWith("--expect="))storyNext=int.Parse(argument[9..]);
+                // --gear-shop=<Kind>:<part>[,<Kind>:<part>]: when a Gear workshop opens, upgrade (Frame/Engine/Armour) or buy
+                // (Accessory/Weapon) each named part through its buttons like a player, then leave.
+                else if(argument.StartsWith("--gear-shop="))gearPurchases=argument[12..].Split(',');
                 else if(argument.StartsWith("--route="))
                 {
                     // --route=<field>:<goal>,<goal>;<field>:... A goal is an actor id (walk to it; suffix ! to talk to it
@@ -150,7 +178,7 @@ public partial class ValidateTransport:Node
             int initial=stage switch {Stage.Dream or Stage.Observer=>56,Stage.Cain=>515,Stage.Attack or Stage.SecondAttack=>287,Stage.Surface=>280,Stage.Desert=>278,Stage.Cell=>60,Stage.Deck=>58,Stage.Hold=>57,Stage.Escape=>59,Stage.Launch=>61,Stage.Duel=>62,Stage.CaveFall=>72,Stage.CaveLanding=>281,Stage.CaveEntrance or Stage.CaveHallSensor=>64,Stage.CavePassage or Stage.CaveRetrace=>67,Stage.CaveChamber or Stage.CaveSensor=>65,Stage.CaveShelter or Stage.CaveReturn or Stage.CaveGenerator or Stage.CaveLift=>66,Stage.CavePower=>69,Stage.CaveCalamity=>70,Stage.CaveExit=>73,Stage.Story=>storyField,_=>63};
             int destination=stage switch {Stage.Dream=>515,Stage.Cain=>56,Stage.Observer=>287,Stage.Attack=>280,Stage.Surface=>278,Stage.Desert=>287,Stage.SecondAttack=>60,Stage.Cell=>58,Stage.Deck=>57,Stage.Hold=>59,Stage.Escape=>61,Stage.Launch=>62,Stage.Duel=>72,Stage.CaveFall=>281,Stage.CaveLanding=>64,Stage.CaveEntrance or Stage.CaveHallSensor=>67,Stage.CavePassage=>65,Stage.CaveRetrace=>64,Stage.CaveChamber=>66,Stage.CaveSensor=>sensorRetreat?67:66,Stage.CaveShelter=>71,Stage.CaveReturn=>65,Stage.CaveGenerator=>69,Stage.CavePower=>66,Stage.CaveLift=>70,Stage.CaveCalamity=>73,Stage.CaveExit=>293,Stage.Story=>storyNext,_=>56};
             var path=new System.Collections.Generic.Queue<Vector3>();Xeno.Combat.BattleState? activeBattle=null;
-            bool storySeen=false,storyTalked=false,storyPressed=false,storyLeft=false;int storyAnswer=0;int storyRoom=-1,storyStep=0,storyQuiet=0;var storyLines=new System.Collections.Generic.HashSet<string>();
+            bool storySeen=false,storyTalked=false,storyPressed=false,storyLeft=false;int[] storyAnswers=[];DialogueChoice? storyChoice=null;int storyChoiceCount=0;int storyRoom=-1,storyStep=0,storyQuiet=0;var storyLines=new System.Collections.Generic.HashSet<string>();
             loop.ChangeField(initial|(stage==Stage.Story?storyGraphics:0)|(stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?0x4000:0),stage==Stage.Story?storyEntry:repairReturn?2:stage==Stage.CaveLift?(fromShelter?3:2):stage==Stage.CaveCalamity?0:stage==Stage.Hold?1:stage is Stage.CaveReturn or Stage.CaveGenerator?3:stage==Stage.CaveSensor?2:stage==Stage.CavePower?0:stage is Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?1:0);bool observer=false,preparedOverlay=false,completed=false,captured=false,boulderCaptured=false;int ticks=0,chamberStage=stage==Stage.CaveChamber && sensorsReturn?2:0,chamberChoices=0,chamberQuiet=0,boulderQuiet=0,combatInputs=0,commandedParty=0,playerCameraTicks=0,victories=0,escapes=0,navigationLayer=-1,stationary=0;Vector3 lastPosition=Vector3.Inf,companionOrigin=Vector3.Inf;RouteNavigator? navigator=null;RouteNavigator.Maneuver? pendingLink=null,activeLink=null;RouteNavigator.Route? route=null;ulong waitStarted=0;int savePrompts=0;int linkTicks=0,linkFailures=0,approachTicks=0,offRoute=0,maneuvers=0,jumps=0,unreachable=0,linkHops=0,slopeHops=0;bool linkJumped=false;bool poseSeen=false,followed=false,fighting=false,retreating=false,battleWon=false,battleEscaped=false,duelWon=false,bossWon=false,areaDirections=false,currentSituation=false;ulong speakers=0;
             for(int tick=0;tick<36000;tick++)
             {
@@ -200,6 +228,18 @@ public partial class ValidateTransport:Node
                         Input.ParseInputEvent(new InputEventKey {Keycode=Key.Escape,PhysicalKeycode=Key.Escape,Pressed=false});await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
                         if(loop.Paused && Time.GetTicksMsec()-waitStarted>5000)loop.CloseSaveSlots();
                         savePrompts++;GD.Print($"ROUTE_SAVE_PROMPT_DECLINED closed={(loop.Paused?0:1)} tick={ticks}");
+                    }
+                    if(stage==Stage.Story && loop.GearShop.IsOpen && Time.GetTicksMsec()-waitStarted>500)
+                    {
+                        var shop=loop.GearShop.State!;
+                        foreach(string purchase in gearPurchases)
+                        {
+                            var parts=purchase.Split(':');var kind=Enum.Parse<GearPartKind>(parts[0]);uint before=world.Gold;
+                            await PressButton(loop.GearShop,(kind is GearPartKind.Accessory or GearPartKind.Weapon?"Buy ":"Upgrade ")+kind);await PressButton(loop.GearShop,parts[1]+"  ");await PressButton(loop.GearShop,"Yes");
+                            if(shop.Result!=GearShopResult.Ok)throw new InvalidOperationException($"The Gear workshop refused {purchase}: {shop.Result}.");
+                            GD.Print($"ROUTE_GEAR_PURCHASE part={purchase} gold={before}->{world.Gold} frame={shop.Pilot!.Gear.FrameId} engine={shop.Pilot.Gear.EngineId} hp={shop.Pilot.Gear.Hp}/{shop.Pilot.Gear.MaxHp} output={shop.Pilot.Gear.EngineOutput}");
+                        }
+                        gearPurchases=[];await PressButton(loop.GearShop,"Leave");waitStarted=0;await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue;
                     }
                     if(Time.GetTicksMsec()-waitStarted>240000)throw new InvalidOperationException($"The scene handoff never finished: paused={loop.Paused} tree_paused={GetTree().Paused} view={IsInstanceValid(loop.FieldView)} prepared={loop.PresentationPrepared} transitioning={GetNode<SceneManager>("/root/SceneManager").IsTransitioning} battle={(loop.NativeBattle is { } pending?$"{pending.Field}/{pending.Formation}":"none")} field={loop.FieldId} shop={loop.Shop.IsOpen}/{loop.GearShop.IsOpen} tick={ticks}.");
                     await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;
@@ -253,7 +293,13 @@ public partial class ValidateTransport:Node
                 }
                 if(stage==Stage.Story)foreach(var (speaker,dialogue) in field.Dialogues){string text=dialogue.Label.Text.Replace('\n',' ');if(storyLines.Add(speaker+":"+text))GD.Print($"STORY_DIALOGUE field={loop.FieldId} actor={speaker} {text}");}
                 // Move the answer cursor like a player before confirming the conversation the route asked for.
-                if(stage==Stage.Story && storyPressed && storyAnswer>0)foreach(var answer in field.DialogueChoices.Values)if(answer.Selected<answer.First+storyAnswer-1)field.SelectDialogue(1);
+                // A talk goal <actor>!a/b/..: the n-th answer list of the conversation takes the n-th number (the last repeats).
+                if(stage==Stage.Story && storyPressed && storyAnswers.Length>0)foreach(var answer in field.DialogueChoices.Values)
+                {
+                    if(!ReferenceEquals(answer,storyChoice)){storyChoice=answer;storyChoiceCount++;}
+                    int wanted=storyAnswers[Math.Min(storyChoiceCount,storyAnswers.Length)-1];
+                    if(answer.Selected<answer.First+wanted-1)field.SelectDialogue(1);
+                }
                 field.AdvanceDialogue();
                 foreach(string speaker in field.Dialogues.Keys)if(int.TryParse(speaker,out int actor) && (uint)actor<64)speakers|=1UL<<actor;
                 foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","field_jump","ui_cancel"})Input.ActionRelease(action);
@@ -337,7 +383,7 @@ public partial class ValidateTransport:Node
                     if(battleWon)victories++;else if(battleEscaped)escapes++;else throw new InvalidOperationException("A natural battle retired without an earned victory or escape.");
                     path.Clear();stationary=0;lastPosition=Vector3.Inf;GD.Print($"TRANSPORT_DECK_OUTCOME victories={victories} escapes={escapes}");
                 }
-                if((stage==Stage.CaveCalamity && loop.FieldId==70 || stage is Stage.CavePower or Stage.CaveLift && loop.FieldId==69 || stage==Stage.Cell && loop.FieldId==60 || stage==Stage.Deck && loop.FieldId==58 || stage==Stage.Hold && loop.FieldId==57 || stage==Stage.Escape && loop.FieldId==59 || stage is Stage.CaveEntrance or Stage.CaveHallSensor && loop.FieldId==64 || stage is Stage.CavePassage or Stage.CaveRetrace && loop.FieldId==67 || stage is Stage.CaveChamber or Stage.CaveSensor && loop.FieldId==65 || stage is Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity && loop.FieldId==66 || stage==Stage.Story && storyRoute.TryGetValue(loop.FieldId,out var legs) && storyStep<legs.Length) && (stage==Stage.Story?ticks>30:stage==Stage.Escape?view.ScriptState!.Variables.Read(1042,false)==1:ticks>900) && field.ControlEnabled && field.Dialogues.Count==0)
+                if((stage==Stage.CaveCalamity && loop.FieldId==70 || stage is Stage.CavePower or Stage.CaveLift && loop.FieldId==69 || stage==Stage.Cell && loop.FieldId==60 || stage==Stage.Deck && loop.FieldId==58 || stage==Stage.Hold && loop.FieldId==57 || stage==Stage.Escape && loop.FieldId==59 || stage is Stage.CaveEntrance or Stage.CaveHallSensor && loop.FieldId==64 || stage is Stage.CavePassage or Stage.CaveRetrace && loop.FieldId==67 || stage is Stage.CaveChamber or Stage.CaveSensor && loop.FieldId==65 || stage is Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity && loop.FieldId==66 || stage==Stage.Story && storyRoute.TryGetValue(loop.FieldId,out var legs) && storyStep<legs.Length && !CounterTalk(field,legs[storyStep])) && (stage==Stage.Story?ticks>30:stage==Stage.Escape?view.ScriptState!.Variables.Read(1042,false)==1:ticks>900) && field.ControlEnabled && field.Dialogues.Count==0)
                 {
                     var player=field.Actors[field.PlayerId];int layer=field.ActorWalkmeshes.GetValueOrDefault(field.PlayerId);
                     if(navigator==null || !navigator.Matches(field))
@@ -526,11 +572,13 @@ public partial class ValidateTransport:Node
                     if(goal.Contains('!'))
                     {
                         // Talk like a player: within reach, turn to the person and press the action button.
-                        string person=goal[..goal.IndexOf('!')];storyAnswer=goal.Length>person.Length+1?int.Parse(goal[(person.Length+1)..]):0;var reach=field.Actors[person].Position+field.ActorInteractionOffsets.GetValueOrDefault(person)-player.Position;reach.Y=0;
+                        // An optional @r ends the goal: talk from within r units (a person behind a counter), not the default 1.6.
+                        float talkReach=1.6f;if(goal.Contains('@')){talkReach=float.Parse(goal[(goal.IndexOf('@')+1)..],System.Globalization.CultureInfo.InvariantCulture);goal=goal[..goal.IndexOf('@')];}
+                        string person=goal[..goal.IndexOf('!')];storyAnswers=goal.Length>person.Length+1?goal[(person.Length+1)..].Split('/').Select(int.Parse).ToArray():[];var reach=field.Actors[person].Position+field.ActorInteractionOffsets.GetValueOrDefault(person)-player.Position;reach.Y=0;
                         // Only a conversation opened after the action button counts; ambient scene lines do not.
                         storyTalked|=storyPressed && field.Dialogues.Count>0;
-                        if(storyTalked){storyQuiet=field.Dialogues.Count==0?storyQuiet+1:0;if(storyQuiet>=30){storyStep++;storyTalked=false;storyPressed=false;storyQuiet=0;path.Clear();GD.Print($"STORY_TALKED field={loop.FieldId} actor={person}");}}
-                        else if(reach.Length()<1.6f && field.Dialogues.Count==0)
+                        if(storyTalked){storyQuiet=field.Dialogues.Count==0?storyQuiet+1:0;if(storyQuiet>=30){storyStep++;storyTalked=false;storyPressed=false;storyQuiet=0;storyChoice=null;storyChoiceCount=0;path.Clear();GD.Print($"STORY_TALKED field={loop.FieldId} actor={person}");}}
+                        else if(reach.Length()<talkReach && field.Dialogues.Count==0)
                         {
                             path.Clear();var direction=reach.Normalized();Vector2 selected=default;float best=float.NegativeInfinity;
                             for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){if(x==0 && y==0)continue;var travel=field.Camera.Basis.X*x+field.Camera.Basis.Z*y;travel.Y=0;float score=travel.Normalized().Dot(direction);if(score>best){best=score;selected=new(x,y);}}

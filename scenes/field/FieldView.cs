@@ -162,6 +162,9 @@ public partial class FieldView : Node3D, IScenePresentation
             }
         }
         Field.DialogueFont = _assets.FontAsset("dialogue")!;
+        // Field talk test 8008237c: the player's X/Z (+22h/+2ah) inside the person's collision box widened by 10h (0.25)
+        // on each side, the margin the action-button caller passes (80083c58; the other caller, 80084398, passes 0).
+        Field.InteractionBoxMargin = 16/64f;
         Field.PresentationFailed += _loop.FieldFailed;
         foreach (var material in Field.Materials) material.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
         GetNode<DisplaySettings>("/root/DisplaySettings").ApplyGraphics(); _loop.FieldReady(this);
