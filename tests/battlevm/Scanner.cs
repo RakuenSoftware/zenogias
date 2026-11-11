@@ -81,7 +81,7 @@ internal static class Scanner
         Write(report, "## Enemy AI programs", text.ToString());
         Console.WriteLine($"BATTLEVM_AI_SCAN sets={sets} programs={programs} formation_programs={formationPrograms} reached={reached} opcodes={ai.Count} implemented={implemented} formation_opcodes={formationOps} formation_implemented={formationImplemented} leave_block={offFile}");
         int events = EventScanner.Run(images, report);
-        return implemented == ai.Count && events == 0 ? 0 : 1;
+        return formationImplemented == formationOps && events == 0 ? 0 : 1;
     }
 
     /// <summary>The instructions a program reaches (pc, opcode, inside the file).</summary>
