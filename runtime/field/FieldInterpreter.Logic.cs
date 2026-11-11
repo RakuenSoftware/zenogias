@@ -38,6 +38,9 @@ public sealed partial class FieldInterpreter
         // a8 (8009d1f0): rand() first, then the limit operand: variable = rand * (limit + 1) >> 15.
         Register(0xa8, static vm => { int draw = vm.Host.KernelRandom(); vm.Set(vm.U16(1), (int)((long)draw * (vm.ImmediateOrVariable(3) + 1)) >> 15); vm.Advance(5); });
         Register(0x92, static vm => vm.ResetSlots());                              // 800a19b0
+        // fb (8008d780): bit (u16 +1 & 0xf) of the variable at byte offset u16 +1 >> 4 (800a3018): set falls through 5
+        // bytes, clear jumps to u16 +3.
+        Register(0xfb, static vm => vm.Branch((vm.Get(vm.U16(1) >> 4 & ~1) & (1 << (vm.U16(1) & 0xf))) != 0, 5, 3));
         Register(0x84, static vm => vm.Branch(vm.Get(0) < vm.ImmediateOrVariable(1), 5, 3));  // 80096644
         Register(0x85, static vm => vm.Branch(vm.ImmediateOrVariable(1) < vm.Get(0), 5, 3));  // 800966b4
         Register(0x86, static vm => vm.Branch(vm.Get(0) == vm.ImmediateOrVariable(1), 5, 3)); // 80096724
