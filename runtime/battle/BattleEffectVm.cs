@@ -197,10 +197,14 @@ public sealed partial class BattleEffectVm
         camera.GeomOffsetX = x; camera.GeomOffsetY = y;
     }
 
-    /// <summary>A task's end callback (kernel +0c): a camera controller's 800bbee0, otherwise the task is released.</summary>
+    /// <summary>A task's end callback (kernel +0c): a camera controller's 800bbee0, otherwise the task is released. A sprite
+    /// task's end (80022eb8) first releases the tasks it spawned when its +ac bit 5 is set (80022f34..80022f4c: 8001ce74 on
+    /// its object; c3 24 / c3 25 set the bit for their module drawings, whose own end 8001d19c frees and uncounts them).</summary>
     private void EndTask(BattleEffectTask task)
     {
-        if (task.Ticker == BattleEffectTicker.CameraController && _camera != null) _camera.EndController(task); else Release(task);
+        if (task.Ticker == BattleEffectTicker.CameraController && _camera != null) { _camera.EndController(task); return; }
+        if (task.Ticker is BattleEffectTicker.Sprite or BattleEffectTicker.EndsWithProgram && (task.SpeedWord & 0x20) != 0) ReleaseChildren(task);
+        Release(task);
     }
 
     /// <summary>The task leaves the task list (8001cd94 / 8001cb48 / 800320e8).</summary>
