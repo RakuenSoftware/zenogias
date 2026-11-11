@@ -67,6 +67,12 @@ public sealed partial class BattleGears : IGearHost
             if (!_enemyGears.TryGetValue(participant.EnemyType, out int owner)) throw new GearProgramException($"Enemy type {participant.EnemyType} of set {_enemySet} is mounted but its roster entry is not a Gear.");
             rig = GearRigSource.EnemyGear(_disc, _enemySet, owner);
         }
+        return SetUp(slot, rig);
+    }
+
+    /// <summary>800a979c(slot, ...) -> 800a8bf0 on the Gear files 800c3b78 holds (<paramref name="rig"/>): the controller.</summary>
+    private GearController SetUp(int slot, GearRigData rig)
+    {
         Rigs[slot] = rig;
         var skeleton = GearSkeleton.FromRig(rig);
         var controller = new GearController { Skeleton = skeleton, Name = $"slot {slot}", Slot = slot };
@@ -83,8 +89,41 @@ public sealed partial class BattleGears : IGearHost
         return controller;
     }
 
-    /// <summary>A boarding's Gear (800bb540): set up (<see cref="SetUp"/>) and animation 0 started (800a8bf0's 800a9464).</summary>
+    /// <summary>A boarding's Gear (800bb540): set up (<see cref="SetUp(int)"/>) and animation 0 started (800a8bf0's 800a9464).</summary>
     public void Board(int slot) => Vm.Start(SetUp(slot), 0);
+
+    /// <summary>The ability Gear's slot (0bh), which effect subs 46h / 47h / 51h load, set up and free.</summary>
+    public const int AbilitySlot = 0xb;
+    /// <summary>800c3b78: the Gear files the last 800a96b4 read (for the ability Gear's set up).</summary>
+    private GearRigData? _loadedModel;
+
+    /// <summary>Effect sub 46h (800b61f8): 800d36bc = 0 (the effect interpreter's Gear signals), 800a96b4(n) reads the
+    /// ability Gear's files (<see cref="GearRigSource.AbilityGear"/> into 800c3b78), 800d2d4c = 0 (800b4484).</summary>
+    public void LoadAbilityGear(int number)
+    {
+        (Effects ?? throw new GearProgramException("Effect sub 46h (800b61f8): the effect interpreter (800d36bc) is not connected.")).GearSignals = 0;
+        _loadedModel = GearRigSource.AbilityGear(_disc, number);
+        ProgramsEnded = 0;
+    }
+
+    /// <summary>Effect sub 47h (800b62c8) with its operand <paramref name="animation"/>: when it is 2 the loaded files are set
+    /// up in slot 0bh (800a979c(0bh, 300h, 100h, 0, 1dbh): its texture places are the loaded rig's own here; animation 0
+    /// starts, 800a8bf0) and the Gear plays 2 against the actor (800bee2c(0bh, 1 &lt;&lt; actor slot, 2)); otherwise slot 0bh plays
+    /// the animation against the action's target mask 800d3634 (800bee2c -> 800aa320).</summary>
+    public void StartAbilityGear(int animation, int actorSlot, int targetMask)
+    {
+        if (animation == 2)
+        {
+            var controller = SetUp(AbilitySlot, _loadedModel ?? throw new GearProgramException("Effect sub 47h (800b62c8): no ability Gear files were read (800a96b4, sub 46h)."));
+            Vm.Start(controller, 0);
+            Animate(AbilitySlot, 1 << actorSlot, 2);
+            return;
+        }
+        Animate(AbilitySlot, targetMask, animation);
+    }
+
+    /// <summary>Effect sub 51h (800b626c): 800a9ff0(0bh), the ability Gear's controller is released.</summary>
+    public void FreeAbilityGear() => Vm.Release(AbilitySlot);
 
     /// <summary>800a9458..800a9468: once set up, each combatant's Gear starts animation 0 of its own programs (800aa934).</summary>
     public void StartPrograms()

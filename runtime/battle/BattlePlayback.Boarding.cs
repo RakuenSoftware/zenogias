@@ -24,6 +24,21 @@ public sealed partial class BattlePlayback
         Gears = gears;
     }
 
+    /// <summary>Effect subs 46h / 47h / 51h: the ability Gear in slot 0bh of the battle's Gear interpreter (made here when no
+    /// combatant is mounted).</summary>
+    public void AbilityGear(int sub, int operand, int actorSlot, int targetMask)
+    {
+        if (Gears == null) CreateGears();
+        var gears = Gears!;
+        switch (sub)
+        {
+            case 0x46: gears.LoadAbilityGear(operand); break;
+            case 0x47: gears.StartAbilityGear(operand, actorSlot, targetMask); break;
+            case 0x51: gears.FreeAbilityGear(); break;
+            default: throw new BattleEffectException($"Effect sub {sub:x2} is not an ability Gear routine.");
+        }
+    }
+
     /// <summary>800bb350(slot): unless the slot has one, the record of its Gear body in the sprite table 800ccb3c (place, slot
     /// bits, scale); the Gear interpreter moves it (<see cref="ReadBodies"/>).</summary>
     private BattleEffectTask GearBody(int slot)

@@ -31,6 +31,9 @@ public interface IBattleEffectHost
     void GearAnimation(int slot, int sourceMask, int animation);
     /// <summary>800bc404(mask): the battle camera frames the masked slots.</summary>
     void FrameCamera(int mask);
+    /// <summary>Effect subs 46h / 47h / 51h on the Gear interpreter's slot 0bh (800b61f8 / 800b62c8 / 800b626c): read the
+    /// ability Gear's files, set it up or play an animation, release it.</summary>
+    void AbilityGear(int sub, int operand, int actorSlot, int targetMask) => throw new BattleEffectException($"Effect sub {sub:x2} ({operand}): this host has no Gear interpreter (slot 0bh).");
     /// <summary>The home of a combatant slot: x and z of its battle record (800c3eb0 + slot * 1ch + 0eh / 10h).</summary>
     (int X, int Z) Home(int slot);
     /// <summary>The character id of a combatant slot (800c3eb0 + slot * 1ch + 6).</summary>
