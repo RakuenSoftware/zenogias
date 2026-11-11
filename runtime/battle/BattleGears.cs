@@ -14,8 +14,9 @@ namespace Xeno.Battle;
 public sealed partial class BattleGears : IGearHost
 {
     public readonly GearVm Vm;
-    public readonly GearController?[] Controllers = new GearController?[BattleState.SlotCount];
-    public readonly GearRigData?[] Rigs = new GearRigData?[BattleState.SlotCount];
+    /// <summary>800d3368[20h]: the combatants' controllers (slots below 11), their clones (13h..1eh) and effect slots.</summary>
+    public readonly GearController?[] Controllers = new GearController?[0x20];
+    public readonly GearRigData?[] Rigs = new GearRigData?[0x20];
     private readonly BattleEncounter _encounter;
     private readonly BattleTerrain _terrain;
     private readonly Func<int> _random;
@@ -132,7 +133,8 @@ public sealed partial class BattleGears : IGearHost
     /// <summary>One battle frame: every controller (800a9d88, 800aaa20 with one update).</summary>
     public void Frame()
     {
-        foreach (var controller in Controllers) if (controller != null) Vm.Frame(controller, 1, 0);
+        // 800a9d88: slots 0..1fh in order (a controller released or cloned during the loop is seen as the table holds it).
+        for (int slot = 0; slot < Controllers.Length; slot++) if (Controllers[slot] is { } controller) Vm.Frame(controller, 1, 0);
         _buffer = 1 - _buffer;
         // 800a9dc8: the camera tracks after the controllers while 800c3df8.
         if (Camera.TracksRunning) Camera.UpdateTracks(Vm.TrackPool, 1, _buffer, this, _terrain);
@@ -143,7 +145,7 @@ public sealed partial class BattleGears : IGearHost
     public void Publish()
     {
         var state = _encounter.State;
-        for (int slot = 0; slot < Controllers.Length; slot++)
+        for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
             var s = Controllers[slot]?.Skeleton; if (s == null) continue;
             state[slot].Position = new System.Numerics.Vector3(s.S32(0, GearSkeleton.Translation) / 64f, -s.S32(0, GearSkeleton.Translation + 4) / 64f, s.S32(0, GearSkeleton.Translation + 8) / 64f);

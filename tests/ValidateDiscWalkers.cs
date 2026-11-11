@@ -25,7 +25,8 @@ public partial class ValidateDiscWalkers : Node
         try
         {
             TitleLoop.DiscFields = true;
-            int field = 141, entry = 0, ticks = 600; string capture = ""; var captureTicks = new HashSet<int>();
+            int field = 141, entry = 0, ticks = 600; string capture = ""; bool roam = false; string held = "";
+            string[] directions = ["ui_up", "ui_right", "ui_down", "ui_left"]; var talking = new HashSet<(int, int)>(); var captureTicks = new HashSet<int>();
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--field=", StringComparison.Ordinal)) field = int.Parse(arg[8..]);
@@ -33,6 +34,7 @@ public partial class ValidateDiscWalkers : Node
                 else if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
                 else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) capture = arg[10..];
                 else if (arg.StartsWith("--capture-ticks=", StringComparison.Ordinal)) foreach (var t in arg[16..].Split(',')) captureTicks.Add(int.Parse(t));
+                else if (arg == "--roam") roam = true;
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
@@ -46,8 +48,23 @@ public partial class ValidateDiscWalkers : Node
                 if (IsInstanceValid(loop.DiscField))
                 {
                     var view = loop.DiscField!;
-                    Press("ui_accept", view.Field.Dialogues.Count > 0 && tick % 12 < 2);
+                    // --roam: a player walking the field (a direction held for 45 ticks in turn) and tapping circle (talk) every
+                    // 20 ticks; dialogue is advanced the same way.
+                    Press("ui_accept", (view.Field.Dialogues.Count > 0 || roam) && tick % (roam ? 20 : 12) < 2);
+                    if (roam)
+                    {
+                        string direction = view.Field.Dialogues.Count > 0 ? "" : directions[tick / 45 % 4];
+                        if (held != direction) { if (held != "") Press(held, false); if (direction != "") Press(direction, true); held = direction; }
+                    }
                     var vm = view.Interpreter; frames++;
+                    // Scripts the talk / contact check (8008399c) started: script 2 (talk) or 3 (contact) in a slot.
+                    for (int actor = 0; actor < vm.Entities.Length; actor++)
+                        for (int slot = 0; slot < 8; slot++)
+                        {
+                            int script = vm.Entities[actor].Slots[slot].Script;
+                            if (script is 2 or 3 && talking.Add((actor, slot))) GD.Print($"DISC_WALKERS tick={tick} field={view.FieldId} {(script == 2 ? "talk" : "contact")} actor={actor} slot={slot}");
+                            else if (script is not (2 or 3)) talking.Remove((actor, slot));
+                        }
                     var moved = new List<string>();
                     for (int actor = 0; actor < vm.Entities.Length; actor++)
                     {
@@ -81,6 +98,7 @@ public partial class ValidateDiscWalkers : Node
         }
         catch (Exception error) { GD.PrintErr("DISC_WALKERS error " + error.Message); }
         Press("ui_accept", false);
+        foreach (var direction in new[] { "ui_up", "ui_right", "ui_down", "ui_left" }) Press(direction, false);
         GetTree().Quit(code);
     }
 }

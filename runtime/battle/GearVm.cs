@@ -22,6 +22,9 @@ public sealed class GearRunFrame
     /// <summary>Left through 800adee8: the cursor is not stored (16 17 74, 14 fd).</summary>
     public bool Left;
     public byte[] Program = [];
+    /// <summary>sp+148: the controller the run started on; s4: the one the instructions act on and whose cursor (+10) the
+    /// run stores (1f switches it).</summary>
+    public GearController? Original, Controller;
 
     /// <summary>800adeb8: stay on this instruction (s3 = s5) and yield.</summary>
     public void Wait() { Cursor = Start; Running = false; }
@@ -52,7 +55,7 @@ public sealed partial class GearVm
     public GearVm(IGearHost host)
     {
         Host = host;
-        RegisterFlow(); RegisterMotion(); RegisterTracks(); RegisterBattle(); RegisterCamera();
+        RegisterFlow(); RegisterMotion(); RegisterTracks(); RegisterBattle(); RegisterCamera(); RegisterClones();
     }
 
     partial void RegisterFlow();
@@ -60,6 +63,7 @@ public sealed partial class GearVm
     partial void RegisterTracks();
     partial void RegisterBattle();
     partial void RegisterCamera();
+    partial void RegisterClones();
 
     private void Set(int opcode, Handler handler)
     {
@@ -129,17 +133,19 @@ public sealed partial class GearVm
             if (controller.U16(0x44) >= controller.U16(0x46)) { frame.Cursor = controller.TimerResume; controller.TimerResume = -1; }
         }
         if (controller.S16(0x58) != 0) Adjust(controller);
+        frame.Original = frame.Controller = controller;
         while (frame.Running)
         {
             frame.Start = frame.Cursor;
             if (frame.Cursor < 0 || frame.Cursor + 2 > frame.Program.Length) throw new GearProgramException($"Gear {controller.Name} animation {controller.Animation}: the cursor 0x{frame.Cursor:x} left the {frame.Program.Length}-byte program.");
             frame.Opcode = frame.Program[frame.Cursor]; frame.Argument = frame.Program[frame.Cursor + 1]; frame.Cursor += 2;
-            Step(controller, frame);
+            Step(frame.Controller, frame);
             if (frame.Left) return;
         }
-        controller.Cursor = frame.Cursor;
-        controller.Program = frame.Program;
-        if (frame.ActionEnded) ActionEnded(controller);
+        // 800adecc: the cursor goes to the controller the run acts on (s4, which 1f may have switched).
+        frame.Controller.Cursor = frame.Cursor;
+        frame.Controller.Program = frame.Program;
+        if (frame.ActionEnded) ActionEnded(frame.Controller);
     }
 
     /// <summary>One decoded instruction (opcode, argument, cursor past the opcode word): its handler, or 800adeb4 for

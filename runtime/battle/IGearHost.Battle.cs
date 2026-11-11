@@ -25,7 +25,7 @@ public partial interface IGearHost
     void PrepareBundle(GearController controller) => throw new GearProgramException("The Gear host does not model PrepareBundle (800ab2c4).");
     /// <summary>06 800b0060: releases the bundle: its seds unregistered when +63 (8003852c), the buffer freed, +0c/+18 = 0.</summary>
     void ReleaseBundle(GearController controller) => throw new GearProgramException("The Gear host does not model ReleaseBundle (800b0060).");
-    /// <summary>07 800ab45c: 8002a498(0) (the sound driver's stop of the effect channels).</summary>
+    /// <summary>07 800ab45c: 8002a498(0) (the CD stream's stop).</summary>
     void StopEffectSounds() => throw new GearProgramException("The Gear host does not model StopEffectSounds (8002a498).");
     /// <summary>The battle camera (800bb7f8..800bcaf8 and the camera tracks 800c3b84..800c3bcc, 800d3354..800d3361) that
     /// 0f and 65..6a drive; the field mecha module's table maps those opcodes to its loop continuation (801e5974).</summary>
@@ -72,4 +72,9 @@ public partial interface IGearHost
     /// out (set 0 the resident battle set 8005919c, 1 the Gear's own (+b0 entry 1), 2 the bundle's (+b4 entry 1), 3
     /// 800c4924's).</summary>
     void FadeSound(GearController controller, int set, int sound, int ticks) => throw new GearProgramException("The Gear host does not model FadeSound (800aca04 -> 8003a3b8).");
+    /// <summary>800ab898..800ab8d8: the first free controller slot from 13h below 1fh takes <paramref name="clone"/>
+    /// (800d3368[slot]); returns the slot.</summary>
+    int AddGear(GearController clone) => throw new GearProgramException("The Gear host does not model controller clones (800ab898).");
+    /// <summary>800a9ff0's last step: 800d3368[slot] = 0 (the controller and its buffers are freed).</summary>
+    void RemoveGear(int slot) => throw new GearProgramException("The Gear host does not model releasing a controller (800a9ff0).");
 }

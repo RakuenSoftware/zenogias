@@ -151,6 +151,7 @@ public sealed partial class BattleEffectVm
             foreach (var task in Tasks.ToArray())
             {
                 if (task.Released) continue;
+                task.Follow?.Invoke(task);
                 if (task.Ticker == BattleEffectTicker.ModuleDrawing) { task.ModuleDrawing!.Tick(); continue; }
                 // 800bac50 / 800bab0c do nothing while 800c3664 is set (sub 11).
                 if (task.Ticker == BattleEffectTicker.Sprite && CombatantsFrozen) continue;

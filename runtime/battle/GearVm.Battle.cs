@@ -58,6 +58,13 @@ public sealed partial class GearVm
             c.Set8(0x2b, held);
             if (f.Argument == 0xfd) f.Left = true;
         });
+        // 1f 800abff4: the Gear the selector names from the run's own controller (sp+148, 800af438) becomes the one the
+        // following instructions act on (s4), when it exists.
+        Set(0x1f, (c, f) =>
+        {
+            var original = f.Original ?? c;
+            if (Host.Gear(Select(original, f.Argument) & 0xff) is { } other) f.Controller = other;
+        });
         // 2f 800ac794: waits while the battle is pending (800bf6f8).
         Set(0x2f, (_, f) => { if (Host.Pending() != 0) f.Wait(); });
         // 33 800ac818: jump to the instruction + s16 while 800d36b8 is set.
