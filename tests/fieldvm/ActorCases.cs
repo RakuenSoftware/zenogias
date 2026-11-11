@@ -186,6 +186,8 @@ internal static class ActorCases
             if (words.TryGetProperty("linked", out var linkedAfter) && (linkedAfter.GetInt32() != state.Linked || words.GetProperty("direction11c").GetInt32() != state.Direction11C || words.GetProperty("object_c").GetInt32() != state.ObjectC || words.GetProperty("object_14").GetInt32() != state.Object14))
                 return $"actor {actor} +0x75 / +0x11c / model +0xc / +0x14 retail {linkedAfter} {words.GetProperty("direction11c")} {words.GetProperty("object_c")} {words.GetProperty("object_14")}, runtime {state.Linked} {state.Direction11C} {state.ObjectC} {state.Object14}";
             if (words.TryGetProperty("elevation", out var elevationAfter) && elevationAfter.GetInt32() != state.Elevation) return $"actor {actor} +0xec retail {elevationAfter.GetInt32()}, runtime {state.Elevation}";
+            if (words.TryGetProperty("idle", out var idleAfter) && (idleAfter.GetInt32() != (short)state.IdleAnimation || words.GetProperty("walk").GetInt32() != (short)state.WalkAnimation))
+                return $"actor {actor} +0xe6 / +0xea retail {idleAfter} {words.GetProperty("walk")}, runtime {(short)state.IdleAnimation} {(short)state.WalkAnimation}";
             if (words.GetProperty("counter").GetInt32() != state.Counter) return $"actor {actor} +0xe2 retail {words.GetProperty("counter").GetInt32()}, runtime {state.Counter}";
             if (actor == 0 && instruction[0] is 0xe8 or 0xe9)
             {
@@ -224,6 +226,7 @@ internal static class ActorCases
                 case "sprite" when ra is PresentA or PresentB: { int character = after.GetProperty("actors")[(int)a[0]].GetProperty("character").GetInt32(); retailCalls.Add($"member({a[0]},{character},{Array.IndexOf(charactersAfter, character)})"); break; }
                 case "sprite" when ra == 0x8008c140 && (a[5] & 0x80) == 0: retailCalls.Add($"member({a[0]},{charactersAfter[a[1]]},{a[1]})"); break;
                 // Party staging (retail_party_cases.py): the disc reads, decode and free, DrawSync and the moves 80077268 commits.
+                case "free" when ra == 0x8008aa8c: retailCalls.Add("free_file(0)"); break;   // fe 4e
                 case "cdbusy" or "cdwait" or "cddir" or "cdread" or "free" or "drawsync" or "commit": break;
                 case "cdfile": retailCalls.Add($"read-drawing({staged.GetProperty("slot").GetInt32()},{a[0] - 5})"); break;
                 case "decode": retailCalls.Add($"bind-drawing({Array.IndexOf(PartyBanks, a[1])})"); break;

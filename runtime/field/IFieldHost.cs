@@ -108,8 +108,15 @@ public interface IFieldHost
     /// <summary>fe 19: party slot <paramref name="slot"/> empties; the later slots move down one with their characters,
     /// in-Gear bytes and drawings (8005a414 banks, 8006fabc files); the last slot ends empty (0xff, in-Gear byte 0).</summary>
     void LeaveParty(int slot);
-    /// <summary>Campaign +0x1d30 |= 1 &lt;&lt; character: the character is recruited (8008b978, fe 18 / fe c6 when not placed).</summary>
-    void Recruit(int character);
+    /// <summary>Campaign +0x1d30 bit <paramref name="character"/> (0..15): the character is recruited (8008b978, fe 18 / fe c6
+    /// when not placed) or not (bb).</summary>
+    void SetRecruited(int character, bool recruited);
+    /// <summary>fe a1 (80088360): the character's Gear byte (campaign +0x30c + 0xa4*character).</summary>
+    void SetCharacterGear(int character, int gear);
+    /// <summary>fe 4e (8008aa60): the actor's fe 4a file buffer (+0x120) is freed (800320e8).</summary>
+    void FreeActorFile(int actor);
+    /// <summary>800adbf4: the field's trigger quads (archive section 8): 24 bytes each, four (x, y, z) s16 corners.</summary>
+    byte[] TriggerQuads { get; }
     /// <summary>8001acf0: the character's Gear byte (campaign +0x30c + 0xa4*character).</summary>
     int CharacterGear(int character);
     /// <summary>8008a7dc: directory 4 file <paramref name="drawing"/> + 5 is read for party slot <paramref name="slot"/>
@@ -390,7 +397,10 @@ public class UnboundFieldHost : IFieldHost
         for (int index = slot; index < 2; index++) { Characters[index] = Characters[index + 1]; InGear[index] = InGear[index + 1]; Drawings[index] = Drawings[index + 1]; }
         Characters[2] = 0xff; InGear[2] = false; Drawings[2] = 0xff;
     }
-    public virtual void Recruit(int character) => Recruited |= 1 << character;
+    public virtual void SetRecruited(int character, bool recruited) { if (recruited) Recruited |= 1 << character; else Recruited &= ~(1 << character); }
+    public virtual void SetCharacterGear(int character, int gear) => Gears[character] = gear;
+    public virtual void FreeActorFile(int actor) => Calls.Add($"free_file({actor})");
+    public byte[] TriggerQuads { get; set; } = [];
     public virtual int CharacterGear(int character) => Gears[character];
     public virtual void ReadPartyDrawing(int slot, int drawing) { Drawings[slot] = drawing; Calls.Add($"read-drawing({slot},{drawing})"); }
     public virtual void BindPartyDrawing(int slot) => Calls.Add($"bind-drawing({slot})");

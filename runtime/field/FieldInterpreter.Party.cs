@@ -26,6 +26,17 @@ public sealed partial class FieldInterpreter
         });
         Register(0x11a, static vm => vm.BindStagedMember());                                         // fe 1a, 8008b894
         Register(0x119, static vm => vm.LeaveParty());                                               // fe 19, 8008c334
+        Register(0xbb, static vm =>                                                                  // 800965f4: +0x1d30 &= ~(1 << byte)
+        {
+            int character = vm.U8(1) & 31;
+            if (character < 16) vm.Host.SetRecruited(character, false);
+            vm.Advance(2);
+        });
+        Register(0x1a1, static vm =>                                                                 // fe a1, 80088360: the character's Gear byte
+        {
+            vm.Host.SetCharacterGear(vm.ImmediateOrVariable(2), vm.ImmediateOrVariable(4) & 0xff);
+            vm.Advance(6);
+        });
     }
 
     /// <summary>The handler parks on its own instruction for the frame (pc back on it, 800b00c0 = 1).</summary>
@@ -58,7 +69,7 @@ public sealed partial class FieldInterpreter
     /// <summary>Campaign +0x1d30 (a halfword) |= 1 &lt;&lt; character (sllv: the low five bits of the shift; past bit 15 nothing).</summary>
     private void Recruit(int character)
     {
-        if ((character & 31) < 16) Host.Recruit(character & 31);
+        if ((character & 31) < 16) Host.SetRecruited(character & 31, true);
     }
 
     /// <summary>

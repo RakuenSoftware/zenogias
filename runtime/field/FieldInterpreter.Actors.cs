@@ -1,3 +1,4 @@
+using System;
 namespace Xeno.Field;
 
 /// <summary>
@@ -97,6 +98,44 @@ public sealed partial class FieldInterpreter
             vm.Host.ActorChanged(vm.Actor, ActorChange.WalkAnimation);
             vm.Advance(2);
         });
+        Register(0x5d, static vm =>                                                          // 8009a174: 2c, then +4 loses 0x10000
+        {
+            vm.Entity.Flags4 &= ~0x1000000u;
+            vm.Host.Actor(vm.Actor).WalkAnimation = (ushort)vm.U8(1);
+            vm.Host.ActorChanged(vm.Actor, ActorChange.WalkAnimation);
+            vm.Entity.Flags4 &= ~0x10000u;
+            vm.Advance(2);
+        });
+        Register(0x5e, static vm =>                                                          // 8009a1ac
+        {
+            // Waits (without ending the frame) until the drawing's animation cycle ends (+4 0x10000, set by the sprite
+            // object's cycle callback 80076a74); then +0xea = 0xff.
+            if ((vm.Entity.Flags4 & 0x10000) == 0) return;
+            vm.Host.Actor(vm.Actor).WalkAnimation = 0xff;
+            vm.Host.ActorChanged(vm.Actor, ActorChange.WalkAnimation);
+            vm.Advance(1);
+        });
+        Register(0x145, static vm =>                                                         // fe 45, 8009a0fc: +0xe6 = byte
+        {
+            vm.Host.Actor(vm.Actor).IdleAnimation = (ushort)vm.U8(2);
+            vm.Advance(3);
+        });
+        Register(0x14d, static vm =>                                                         // fe 4d, 8008a93c: +0xea = ~byte (special animation)
+        {
+            vm.Host.Actor(vm.Actor).WalkAnimation = (ushort)~vm.U8(2);
+            vm.Host.ActorChanged(vm.Actor, ActorChange.WalkAnimation);
+            vm.Advance(3);
+        });
+        Register(0x14e, static vm =>                                                         // fe 4e, 8008aa60: free the fe 4a file, yield
+        {
+            var actor = vm.Host.Actor(vm.Actor);
+            if (actor.File != -1) { vm.Host.FreeActorFile(vm.Actor); actor.File = -1; }        // 800320e8(+0x120), +0x124 = -1
+            vm.Yielded = true;
+            vm.Advance(2);
+        });
+        Register(0xb7, static vm => { vm.Host.Camera.FollowFlags |= 0x4000; vm.Advance(1); }); // 8009addc: 800af9d8 |= 0x4000 (no eye goal)
+        Register(0xc9, static vm => vm.TriggerBranch(false));                               // 80095734
+        Register(0xcb, static vm => vm.TriggerBranch(true));                                // 800958c0
         Register(0x6f, static vm =>                                                          // 8009a2a8: face another actor
         {
             int target = vm.ActorOperand(1);
@@ -737,5 +776,33 @@ public sealed partial class FieldInterpreter
         if (boarded) Host.BoardGear(slot); else Host.LeaveGear(slot);
         Set(0x2a + slot * 6, Host.CurrentField & 0xfff); Set(0x2c + slot * 6, 0); Set(0x2e + slot * 6, 0);
         Advance(4);
+    }
+
+    /// <summary>
+    /// c9 (80095734) / cb (800958c0): the controlled actor's (x, z) against trigger quad <c>byte +1</c> (800adbf4, 24 bytes:
+    /// four (x, y, z) corners), each edge's NormalClip (8004a70c) of the points packed (z &lt;&lt; 16) + x not negative; cb
+    /// also needs the quad's first corner y between the actor's top (y - +0x1a) and feet (y, exclusive both). Inside the
+    /// script continues after the instruction; outside it jumps to <c>u16 +2</c> (800acdb8(2)) with one more instruction
+    /// this run (800afc7c + 1).
+    /// </summary>
+    private void TriggerBranch(bool height)
+    {
+        var quads = Host.TriggerQuads; int at = U8(1) * 0x18;
+        if (at + 0x18 > quads.Length) throw Error($"trigger quad {U8(1)} lies past the field's {quads.Length / 0x18} (800adbf4)");
+        short Word(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(quads.AsSpan(at + offset));
+        int controlled = Host.ControlledActor; var position = Host.ActorPosition(controlled);
+        int x = (short)(position.X >> 16), y = (short)(position.Y >> 16), z = (short)(position.Z >> 16);
+        bool inside = true;
+        if (height) { int top = Word(2); inside = top < y && y - Host.Actor(controlled).Height < top; }
+        if (inside)
+        {
+            int point = unchecked((z << 16) + x);
+            int Corner(int index) => unchecked((Word(index * 6 + 4) << 16) + Word(index * 6));
+            int a = Corner(0), b = Corner(1), c = Corner(2), d = Corner(3);
+            inside = PsxGte.NormalClip(a, b, point) >= 0 && PsxGte.NormalClip(b, c, point) >= 0 && PsxGte.NormalClip(c, d, point) >= 0 && PsxGte.NormalClip(d, a, point) >= 0;
+        }
+        if (inside) { Advance(4); return; }
+        Entity.Pc = (ushort)U16(2);
+        Budget++;
     }
 }
