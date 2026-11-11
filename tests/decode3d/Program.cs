@@ -68,6 +68,7 @@ internal static class Program
                 return 0;
             }
             case "gouraud": return LightSurvey.Run(image);
+            case "battleops": return BattleOpcodeSurvey.Run(["/home/virant/dev/wol/xeno/disc1.bin", "/home/virant/dev/wol/xeno/disc2.bin"], Option("--out", "/home/virant/dev/wol/xeno-agents/OPCODES_BATTLE.md"));
             case "rigs":
             {
                 // Every rig resource pair of directory 4 from 0x6ba: decode or name the failing feature.
