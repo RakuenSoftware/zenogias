@@ -38,6 +38,8 @@ public sealed class BattleInterface : IDisposable
     private readonly int[] _partyColumns=[],_partyOffsets=[];
     private readonly CockpitGlyph[] _cockpitGlyphs=new CockpitGlyph[GearCockpit.Capacity];
     private GearCommandPanel? _panel;
+    /// <summary>80088b80's state for this battle, on its own generator (never <c>XenoWorld.RandomSeed</c>).</summary>
+    private readonly GearCockpitDecoration _decoration=new();
     private long _panelTurn=-1;
     private readonly PartyWindowSprite[] _timeLabels=new PartyWindowSprite[3*BattlePartyWindow.TimeLabelGlyphs];
     private readonly PartyWindowGlyph[] _partyGlyphs=new PartyWindowGlyph[27],_fuelGlyphs=new PartyWindowGlyph[GearFuelLine.Capacity];
@@ -218,8 +220,9 @@ public sealed class BattleInterface : IDisposable
     /// The Gear cockpit of 80074ab8 while a mounted player (not character 7) takes a turn: the command panel latched at the
     /// turn setup (8009a2d4 -> 80089af8, see <see cref="GearCommandPanel"/>) and the fuel line (<see cref="GearFuelLine"/>).
     /// <paramref name="shown"/> is work2 +c7h (until the command phase closes), <paramref name="decorated"/> +adh (until the
-    /// first action commit 80085c88). The decoration 80088b80 is not drawn: it draws from the battle random seed every
-    /// frame (8001bd40), which the frame-independent rules do not consume.
+    /// first action commit 80085c88). The decoration 80088b80 (<see cref="GearCockpitDecoration"/>) is reset at the turn
+    /// setup (8007fec4) and advanced each decorated frame before 80074ab8 draws, as 80076418 does, but on its own
+    /// generator: retail rolls the battle seed here, which would make battle results depend on menu time.
     /// </summary>
     public Error DrawFuelLine(string key,BattleState battle,bool shown,bool decorated,bool advancedDeathblows)
     {
@@ -232,10 +235,11 @@ public sealed class BattleInterface : IDisposable
             if(gear.Hp<0 || gear.Hp>uint.MaxValue || gear.MaxHp<0 || gear.MaxHp>uint.MaxValue)return Error.InvalidData;
             if(!GearCommandPanel.Latch(out var values,battle.Cycle.Slot,gear.Status7c,gear.Status80,(int)gear.Fuel,(int)gear.MaxFuel,gear.EngineOutput,gear.PowerScale,gear.PowerTrait0,gear.PowerTrait2,actor.Character.CommandLoadout,gear.Agility,actor.GearDefenceLoss,(uint)gear.Hp,(uint)gear.MaxHp,actor.HyperGauge,advancedDeathblows,actor.Character.Level,gear.Id,actor.AttackLevel)
                 || !GearCommandPanel.TryBuild(values,out var panel))return Error.InvalidData;
-            _panel=panel;_panelTurn=battle.Cycle.Requested;
+            _panel=panel;_panelTurn=battle.Cycle.Requested;_decoration.BeginTurn();
         }
+        if(decorated)_decoration.Update();
         if (!GearFuelLine.Append(_fuelGlyphs,ref count,gear.Fuel,gear.MaxFuel)) return Error.InvalidData;
-        int drawn=0;if(!GearCockpit.Append(_cockpitGlyphs,ref drawn,true,decorated,_panel,_fuelGlyphs.AsSpan(0,count),null))return Error.InvalidData;
+        int drawn=0;if(!GearCockpit.Append(_cockpitGlyphs,ref drawn,true,decorated,_panel,_fuelGlyphs.AsSpan(0,count),_decoration))return Error.InvalidData;
         _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
         // Render() paints the list back to front; the cockpit list is already in paint order.
         for (int index=drawn-1;index>=0;index--)

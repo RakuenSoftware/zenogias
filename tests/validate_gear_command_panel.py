@@ -2,11 +2,13 @@
 
 Three retail oracles run offline on the owned battle overlay (the game never runs these instructions):
 - latch: 8009a2d4 (the Gear turn setup's stat latch, $s1 = slot as 8007ff14 leaves it) for many entity states;
-  the panel's bytes of 800d2c0c are compared with GearCommandPanel.Latch.
+  the panel's bytes of 800d2c0c are compared with GearCommandPanel.Latch, and the Gear +80h / pilot +84h halfwords it
+  leaves (8009a5ec: an empty tank ends the Booster) with XenogearsCombatRules.EmptyTankBooster.
 - panel: 80089af8 (all eight builders) and the fuel line 800898f0 build from a latched block, then 80074ab8 draws
   frames with work2 +c7h/+adh; every primitive it adds (AddPrim 80043b48) is compared with GearCockpit.Append.
 - decoration: 80088b80 + 80074ab8 every frame for several seeds, with turn resets (8007fec4) and frames without
-  +adh; glyphs and the kernel seed 8005a1fc after each frame are compared with GearCockpitDecoration.
+  +adh; glyphs and the kernel seed 8005a1fc after each frame are compared with GearCockpitDecoration started on that
+  seed (the native decoration owns its generator; seed 0 is its battle-start seed, GearCockpitDecoration.InitialSeed).
 The boot executable and the overlay are loaded; 8002675c (the font builder, which needs the battle font) is replaced by a
 one-part primitive carrying glyph, x, y, and AddPrim 80043b48 only records the primitive. Everything else (8001bd40,
 rand 8003fa38, SetSemiTrans 80043bfc, SetShadeTex 80043c24, 8008aaa0) is retail code. The blend
@@ -109,13 +111,15 @@ def latch_cases(machine):
             machine.number(gear+offset,f[key],encoding)
         for offset,key in ((0x56,'command_loadout'),(0x54,'hyper_gauge'),(0x62,'pilot_level'),(0xa0,'gear_id'),(0x148,'attack_level')):machine.number(entity+offset,f[key],'B')
         machine.number(entity+0x162,f['mode_turns'],'B');machine.number(0x8006f8ea,0x4000 if f['advanced'] else 0,'H')
+        machine.number(entity+0x84,f['status84'],'H')
         machine.call(0x8009a2d4,slot,s1=slot)
         f=dict(f,slot=slot,offence=machine.half(LATCH+0x1e),status_icons=machine.half(LATCH+0x24),level=machine.byte(LATCH+0x28),
-               agility_out=machine.byte(LATCH+0x29),loss_out=machine.byte(LATCH+0x2a),booster=machine.byte(LATCH+0x2c),chance=machine.half(LATCH+0x2e))
+               agility_out=machine.byte(LATCH+0x29),loss_out=machine.byte(LATCH+0x2a),booster=machine.byte(LATCH+0x2c),chance=machine.half(LATCH+0x2e),
+               status80_out=machine.half(gear+0x80),status84_out=machine.half(entity+0x84))
         cases.append(f)
     def sample(**fixed):
         max_hp=rng.choice((10,99,1000,5000,12000,99999,rng.randrange(10,200000)))
-        f=dict(seed=rng.getrandbits(32),status7c=rng.getrandbits(16),status80=rng.getrandbits(16),fuel=rng.choice((0,1,149,150,151,1200,rng.getrandbits(16))),
+        f=dict(seed=rng.getrandbits(32),status7c=rng.getrandbits(16),status80=rng.getrandbits(16),status84=rng.getrandbits(16),fuel=rng.choice((0,1,149,150,151,1200,rng.getrandbits(16))),
                max_fuel=rng.choice((1200,1201,0,7,rng.getrandbits(16))),engine_output=rng.getrandbits(8),power_scale=rng.getrandbits(8),
                power_trait0=rng.getrandbits(8),power_trait2=rng.getrandbits(8),command_loadout=rng.choice((0,4,4,5,rng.getrandbits(8))),
                agility=rng.getrandbits(8),defence_loss=rng.getrandbits(8),hp=rng.choice((max_hp,0,1,max_hp-1,rng.randrange(0,max_hp+1),max_hp+5)),max_hp=max_hp,
@@ -183,7 +187,7 @@ def main():
     panel_glyphs=sum(len(frame['glyphs']) for case in fixture['panel'] for frame in case['frames'])
     frames=sum(len(run['frames']) for run in fixture['decoration']);decoration_glyphs=sum(len(frame['glyphs']) for run in fixture['decoration'] for frame in run['frames'])
     glides=sum(1 for run in fixture['decoration'] for frame in run['frames'] if any(glyph[1]!=160 or glyph[2]!=100 for glyph in frame['glyphs'] if glyph[0]==0xb9))
-    lines=[f'XENO_RETAIL_GEAR_PANEL_LATCH_PASS cases={len(fixture["latch"])} source=8009a2d4',
+    lines=[f'XENO_RETAIL_GEAR_PANEL_LATCH_PASS cases={len(fixture["latch"])} booster_cleared={sum(1 for case in fixture["latch"] if case["status80"]&0x8000 and not case["status80_out"]&0x8000)} source=8009a2d4,8009a5ec',
            f'XENO_RETAIL_GEAR_COMMAND_PANEL_PASS cases={len(fixture["panel"])} glyphs={panel_glyphs} source=80089af8',
            f'XENO_RETAIL_GEAR_COCKPIT_DECORATION_PASS runs={len(fixture["decoration"])} frames={frames} off_centre={glides} glyphs={decoration_glyphs} source=80088b80']
     if dump:

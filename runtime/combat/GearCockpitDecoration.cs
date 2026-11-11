@@ -4,10 +4,13 @@ namespace Xeno.Combat;
 
 /// <summary>
 /// The Gear cockpit decoration 80088b80, run every frame by the per-frame HUD (80076418 / 800764ec) before 80074ab8
-/// draws it, while work2 (800d2d28) +adh is set (see <see cref="GearCommandPanel"/> for the flag's lifetime). It draws
-/// from the battle's random generator: 8001bd40(lo, hi) is lo + (8003fa38() &amp; ffh) % (hi - lo + 1), and 8003fa38 is the
-/// kernel generator on seed 8005a1fc (seed*41c64e6dh+3039h, bits 16..30), the one the battle rules advance as
-/// <c>XenoWorld.RandomSeed</c>. Per frame:
+/// draws it, while work2 (800d2d28) +adh is set (see <see cref="GearCommandPanel"/> for the flag's lifetime). Its rolls
+/// are 8001bd40(lo, hi) = lo + (8003fa38() &amp; ffh) % (hi - lo + 1), and 8003fa38 is the kernel generator on seed 8005a1fc
+/// (seed*41c64e6dh+3039h, bits 16..30). Retail shares that seed with the battle rules (<c>XenoWorld.RandomSeed</c>), so
+/// the time a player spends in the command menu changes later battle rolls. Deliberate deviation (decided by the project
+/// owner on 2026-11-11, docs/BOOT_RUNTIME.md "Documented assumptions"): the decoration runs the same generator on its own
+/// <see cref="Seed"/>, which starts at <see cref="InitialSeed"/> for each battle and never reads or advances the battle
+/// seed. Per frame:
 /// <list type="bullet">
 /// <item>While idle (800c207c != 0; the overlay image starts it at 1): one roll 0..99; 96 or more rolls a target
 /// x = 800c2054[0..4] (160, 190, 130, 100, 220) and y = 800c2068[0..4] (100, 110, 90, 80, 120) and 8008887c starts a
@@ -27,7 +30,12 @@ namespace Xeno.Combat;
 public sealed class GearCockpitDecoration
 {
     public const int Capacity=24,RowLength=10;
+    /// <summary>The decoration generator's seed at battle start: 0, the value the kernel seed 8005a1fc (in the boot
+    /// executable's bss) holds at power-on. Fixed, so it never depends on the battle generator.</summary>
+    public const uint InitialSeed=0;
     private static readonly int[] TargetX=[160,190,130,100,220],TargetY=[100,110,90,80,120];
+    /// <summary>The decoration's own 8005a1fc: advanced only by <see cref="Update"/>, never the battle seed.</summary>
+    public uint Seed { get; private set; }
     /// <summary>800c207c: no glide in progress.</summary>
     public bool Idle=true;
     /// <summary>800c3a7c/3a80 start, 3a84/3a88 target, 3a8c/3a90 steps, 3a94/3a98 negative directions, 2080/2084 accumulators, 3a9c speed.</summary>
@@ -41,6 +49,9 @@ public sealed class GearCockpitDecoration
     /// <summary>The point glyphs were built since the last turn reset.</summary>
     public bool PointBuilt;
 
+    /// <summary>A battle's decoration: the overlay image's glide statics (idle) and its own generator at <paramref name="seed"/>.</summary>
+    public GearCockpitDecoration(uint seed=InitialSeed)=>Seed=seed;
+
     /// <summary>8007fec4 at the Gear turn setup: the work area is cleared and the point recentred.</summary>
     public void BeginTurn() { X=160;Y=100;RowsBuilt=PointBuilt=false;Array.Clear(Rows); }
 
@@ -50,8 +61,13 @@ public sealed class GearCockpitDecoration
         return high-low<255?(low+(value&0xff)%(high-low+1))&0xff:value&0xff;
     }
 
-    /// <summary>80088b80 for one frame while work2 +adh is set.</summary>
-    public void Update(ref uint seed)
+    /// <summary>80088b80 for one frame while work2 +adh is set, rolling on <see cref="Seed"/>.</summary>
+    public void Update()
+    {
+        uint seed=Seed;Run(ref seed);Seed=seed;
+    }
+
+    private void Run(ref uint seed)
     {
         if(Idle && Roll(ref seed,0,0x63)>=0x60)
         {

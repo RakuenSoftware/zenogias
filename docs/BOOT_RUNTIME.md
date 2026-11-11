@@ -865,7 +865,9 @@ queues Deathblow record `3 + 3*(first-1) + (second-1)` when its learned bit is
 set. Each record spends its own fuel word (+24h). A tier-N Deathblow leaves the
 level at latch-N (8009c4b4). Cancel after the first input, an unopened tier or a
 tier with nothing learned ends the turn. Charge (80082d84) sets the guard flag
-and restores 30 fuel plus 20 per attack level. Mode 4 (the level above 3, its
+and restores 30 fuel plus 20 per attack level. A mounted turn's setup with an
+empty tank ends the Booster (8007ff14 -> 8009a5ec: Gear +80h and pilot +84h bit
+8000h; `tests/validate_gear_command_panel.py`). Mode 4 (the level above 3, its
 records 12..14), Booster and the special-option page are not converted; a
 Deathblow whose drawing does not convert is installed as unavailable.
 `tests/validate_gear_combat.py disc1.bin` runs the retail initializer, turn
@@ -1604,3 +1606,18 @@ original data and tests rather than assuming every implementation is complete.
   action 33 (bank 199 pose 65 record 4, bone 66) against Weltall (51 nodes) and the guest Gears (43); the attacker has
   78. A bone inside the recipient's table keeps the recipient's node. Each use is recorded in
   `BattleEffectCompiler.assumed_recipient_bones`. Decided by the project owner on 2026-11-11.
+- The Gear cockpit decoration (retail 80088b80, `runtime/combat/GearCockpitDecoration.cs`, drawn by
+  `BattleInterface.DrawFuelLine`) runs on its own random generator instead of the battle's. Retail calls it every
+  frame from the per-frame HUD (80076418 / 800764ec) while work2 (800d2d28) +adh is set, i.e. while a mounted player
+  sits in the command menu, and its rolls go through 8001bd40 -> 8003fa38, the kernel generator on seed 8005a1fc that
+  the battle rules also use (`XenoWorld.RandomSeed`): one roll per idle frame, two or three when a glide starts and
+  twenty per gliding frame. Retail battle results therefore depend on how long the player stays in the menu. The port
+  draws the decoration identically (same generator, same rolls, same glyphs) but on a separate seed owned by the
+  decoration, which never reads or advances `XenoWorld.RandomSeed`. That seed starts each battle at 0
+  (`GearCockpitDecoration.InitialSeed`, the value 8005a1fc holds at power-on: it lies in the boot executable's bss),
+  when the battle's decoration is created along with the overlay's glide statics (800c207c idle = 1); it is not taken
+  from the battle seed, so opening the panel never touches the battle generator. Proven by
+  `tests/validate_gear_command_panel.py` (retail 80088b80 against the decoration started on the same seed, seed 0
+  among the runs) and the domain contract `--gear-decoration-isolation=<save>|<battle.combat.json>|<runs>|<wait>`
+  (presenting the decoration leaves the battle seed unchanged on every frame, and battles with and without it, and
+  with extra menu time, end identically). Decided by the project owner on 2026-11-11.

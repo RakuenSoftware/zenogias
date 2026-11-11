@@ -447,8 +447,7 @@ public partial class FieldView
         if(_battleInterface!.DrawPartyWindow("battle.party",state)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original party window. Reinstall this battle for its party window columns.");
         // 8007ff14 builds the fuel line when a mounted player's turn opens; 80074ab8 draws it until 800800e8 closes the command phase.
         // +c7 lasts until the command phase closes (800800e8); +ad until the first action commit (80085c88).
-        bool cockpit=state.Phase==BattlePhase.Player && state.Cycle.Stage==TurnStage.Active && state.Cycle.Slot is >=0 and <3 && state.Cycle.Requested!=state.Cycle.Completed;
-        bool decorated=cockpit && Encounter!.PlayerCanAct && state.GearStep==0 && state.PlayerPlan.Count==0 && state.Selection.Stage!=BattleSelectionStage.Committed;
+        GearCockpit.Flags(Encounter!,out bool cockpit,out bool decorated);
         if(_battleInterface!.DrawFuelLine("battle.fuel",state,cockpit,decorated,Encounter!.World.AdvancedDeathblows)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original Gear cockpit panel.");
         if (displays.Requested!=displays.Completed)
         {

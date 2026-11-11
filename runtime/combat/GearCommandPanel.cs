@@ -165,6 +165,17 @@ public static class GearCockpit
 {
     public const int Capacity=GearCommandPanel.Capacity+GearFuelLine.Capacity+GearCockpitDecoration.Capacity;
 
+    /// <summary>
+    /// work2 +c7h (<paramref name="shown"/>: a player's turn is open, until the command phase closes, 800800e8) and +adh
+    /// (<paramref name="decorated"/>: until the first action commit, 80085c88) for the encounter's current frame.
+    /// </summary>
+    public static void Flags(BattleEncounter encounter,out bool shown,out bool decorated)
+    {
+        var state=encounter.State;
+        shown=state.Phase==BattlePhase.Player && state.Cycle.Stage==TurnStage.Active && state.Cycle.Slot is >=0 and <3 && state.Cycle.Requested!=state.Cycle.Completed;
+        decorated=shown && encounter.PlayerCanAct && state.GearStep==0 && state.PlayerPlan.Count==0 && state.Selection.Stage!=BattleSelectionStage.Committed;
+    }
+
     /// <summary>Append one frame; it advances the panel's blink counter when <paramref name="decorated"/> (work2 +adh) is set,
     /// as 80074ab8 does. Run <see cref="GearCockpitDecoration.Update"/> first, as 80076418 calls 80088b80 before 80074ab8.</summary>
     public static bool Append(Span<CockpitGlyph> output,ref int count,bool panelShown,bool decorated,GearCommandPanel? panel,ReadOnlySpan<PartyWindowGlyph> fuelLine,GearCockpitDecoration? decoration)

@@ -21,6 +21,9 @@ internal static class GearCommandPanelContracts
                 throw new Exception("Native panel latch rejected a retail case: "+test);
             var expected=new GearPanelValues(I("status_icons"),I("booster")!=0,I("level"),I("offence"),I("chance"),I("loss_out"),I("agility_out"));
             if(values!=expected)throw new Exception($"Native panel latch differs from retail 8009a2d4: {test} native={values}");
+            // Bit 4000h of Gear +80h is the mode-4 entry (8009a6cc; unconverted, pilot level 50), not the Booster.
+            var (status80,status84)=XenogearsCombatRules.EmptyTankBooster(I("fuel"),I("status80"),I("status84"));
+            if((status80&~0x4000,status84)!=(I("status80_out")&~0x4000,I("status84_out")))throw new Exception("Native turn-setup Booster differs from retail 8009a5ec: "+test);
             latches++;
         }
         Console.WriteLine($"XENO_NATIVE_GEAR_PANEL_LATCH_PASS cases={latches}");
@@ -44,24 +47,27 @@ internal static class GearCommandPanelContracts
         }
         Console.WriteLine($"XENO_NATIVE_GEAR_COMMAND_PANEL_PASS cases={cases} glyphs={drawn}");
 
-        int runs=0,frames=0;drawn=0;
+        int runs=0,frames=0,initial=0;drawn=0;
         foreach(var run in root.GetProperty("decoration").EnumerateArray())
         {
-            uint seed=run.GetProperty("seed").GetUInt32();var decoration=new GearCockpitDecoration();decoration.BeginTurn();int frame=0;
+            // The decoration's own generator (not XenoWorld.RandomSeed) starts at the run's seed; retail's 8005a1fc must follow it.
+            uint start=run.GetProperty("seed").GetUInt32();var decoration=new GearCockpitDecoration(start);decoration.BeginTurn();int frame=0;
+            if(start==GearCockpitDecoration.InitialSeed)initial++;
             foreach(var expected in run.GetProperty("frames").EnumerateArray())
             {
                 if(expected.GetProperty("turn").GetBoolean())decoration.BeginTurn();
                 bool decorated=expected.GetProperty("decorated").GetInt32()!=0;
-                if(decorated)decoration.Update(ref seed);
+                if(decorated)decoration.Update();
                 int count=0;
                 if(!GearCockpit.Append(output,ref count,false,decorated,null,default,decoration))throw new Exception("Native decoration frame failed.");
                 Compare(expected,output.AsSpan(0,count),$"decoration seed {run.GetProperty("seed")} frame {frame}");
-                if(seed!=expected.GetProperty("seed").GetUInt32())throw new Exception($"Native decoration seed differs from retail 80088b80 at seed {run.GetProperty("seed")} frame {frame}: {seed:x8} != {expected.GetProperty("seed").GetUInt32():x8}");
+                if(decoration.Seed!=expected.GetProperty("seed").GetUInt32())throw new Exception($"Native decoration seed differs from retail 80088b80 at seed {run.GetProperty("seed")} frame {frame}: {decoration.Seed:x8} != {expected.GetProperty("seed").GetUInt32():x8}");
                 drawn+=count;frame++;frames++;
             }
             runs++;
         }
-        Console.WriteLine($"XENO_NATIVE_GEAR_COCKPIT_DECORATION_PASS runs={runs} frames={frames} glyphs={drawn}");
+        if(initial==0)throw new Exception("The decoration fixture has no run from the decoration's own initial seed.");
+        Console.WriteLine($"XENO_NATIVE_GEAR_COCKPIT_DECORATION_PASS runs={runs} frames={frames} glyphs={drawn} own_seed={GearCockpitDecoration.InitialSeed}");
     }
 
     private static void Compare(JsonElement expected,ReadOnlySpan<CockpitGlyph> native,string label)

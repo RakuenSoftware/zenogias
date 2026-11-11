@@ -6,6 +6,13 @@ namespace Xeno.Combat;
 /// <summary>Retail integer arithmetic over the campaign's actual character records.</summary>
 public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, CombatCommand>
 {
+    /// <summary>
+    /// Retail 8009a5ec..8009a618 in the Gear turn setup's latch (8009a2d4, from 8007ff14 for a mounted slot): a tank of 0
+    /// (Gear +38h, unsigned halfword) clears bit 8000h of the Gear's +80h and of the pilot entity's +84h (the Booster).
+    /// </summary>
+    public static (int Status80,int Status84) EmptyTankBooster(long fuel,int status80,int status84)
+        => (fuel & 0xffff) == 0 ? (status80 & 0x7fff, status84 & 0x7fff) : (status80, status84);
+
     public CommandResult Execute(XenoWorld world, in CombatCommand arguments, CommandExecutor<XenoWorld, CombatCommand> executor)
     {
         var battle = world.Battle;
@@ -455,6 +462,11 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                         battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.PlayerHitMask = 0; battle.FormationCommitted = false; battle.InputCount = 0;
                         // Retail 80085e78/8008024c clear the Gear input state; 8009a2d4 latches the attack level.
                         battle.GearStep = 0; battle.GearTier = -1; battle.GearTurnLevel = participant.AttackLevel;
+                        if (participant.Mounted && (actor.Gear.Fuel & 0xffff) == 0)
+                        {
+                            // 8007ff14 -> 8009a5ec..8009a618: a Gear turn with an empty tank ends the Booster.
+                            var gear = actor.Gear; (gear.Status80, actor.Status84) = EmptyTankBooster(gear.Fuel, gear.Status80, actor.Status84);
+                        }
                         if (participant.Mounted && participant.AttackLevel == 3 && world.AdvancedDeathblows)
                         {
                             // 8009a6cc..8009a728 rolls for mode 4 here. Its chance needs pilot level 50 (8009a4dc).
