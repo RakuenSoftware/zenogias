@@ -54,6 +54,50 @@ public sealed class FieldPictures
     /// <summary>The width of the displayed frame in pixels (display environment 0's width).</summary>
     public int DisplayWidth => Displays[2];
 
+    // ---- fe d4 screen sprites (80086fd0: 800aac08 build, 800aae4c draw, 800aadc8 colour, 800aabd8 free) ----------------
+
+    /// <summary>One SPRT of the block 800afc68 (0x840 bytes): +0x318 + 0x28 * n holds two 0x14-byte SPRTs, one per draw
+    /// buffer, each after its DR_MODE (+0x18 * n, texture page (960, 256) 4-bit). Retail draws the record of the frame's draw
+    /// buffer, whose x / y the draw call writes; colour, texels and size are written to both.</summary>
+    public sealed class ScreenSprite
+    {
+        /// <summary>SPRT +8 / +0xa: the screen position.</summary>
+        public short X, Y;
+        /// <summary>SPRT +4..+6: the colour (0x80 the texel as it is).</summary>
+        public byte Red, Green, Blue;
+        /// <summary>SPRT +0xc / +0xd: the texel corner in the page; +0xe the CLUT word; +0x10 / +0x12 the size.</summary>
+        public byte U, V;
+        public ushort Clut;
+        public short Width, Height;
+    }
+    public const int ScreenSpriteCount = 33;
+    /// <summary>The page (VRAM words 960, 256; 4-bit texels) of the DR_MODEs 800aac80 / 800aacb4 and the CLUT 80043a58(0x100, 0xf7).</summary>
+    public const int ScreenSpritePageX = 960, ScreenSpritePageY = 256;
+    public const ushort ScreenSpriteClut = 0xf7 << 6 | 0x100 >> 4;
+    /// <summary>800afc68: the block, null until mode 0. Mode 2 frees it and leaves the pointer (<see cref="ScreenSpritesFreed"/>).</summary>
+    public ScreenSprite[]? ScreenSprites;
+    /// <summary>The block was freed (800aabd8 -> 800320e8) and not built again; nothing of it is drawn.</summary>
+    public bool ScreenSpritesFreed;
+    /// <summary>The sprites mode 1 linked into this frame's ordering table (slot 0x2035 of 800c426c), in call order. Each
+    /// link puts the sprite at the head of the slot, so retail draws the list last to first.</summary>
+    public readonly List<int> ScreenSpritesDrawn = new();
+
+    /// <summary>800aac08: 33 sprites at (160, 112) in neutral colour; sprite 0 is 16x16 texels at (0xe0, 0x70), the others
+    /// 8x8 at (0xe0, 0x60).</summary>
+    public void BuildScreenSprites()
+    {
+        var sprites = new ScreenSprite[ScreenSpriteCount];
+        for (int index = 0; index < sprites.Length; index++)
+        {
+            short size = (short)(index == 0 ? 0x10 : 8);
+            sprites[index] = new ScreenSprite { X = 0xa0, Y = 0x70, Red = 0x80, Green = 0x80, Blue = 0x80, U = 0xe0, V = (byte)(index == 0 ? 0x70 : 0x60), Clut = ScreenSpriteClut, Width = size, Height = size };
+        }
+        ScreenSprites = sprites; ScreenSpritesFreed = false;
+    }
+
+    /// <summary>The frame's ordering tables are cleared at the buffer swap (80073f50): no sprite is linked yet.</summary>
+    public void BeginFrame() => ScreenSpritesDrawn.Clear();
+
     // ---- fe 77 texture file (8008a2e8) -----------------------------------------------------------------------------
 
     /// <summary>800b1f74: the directory-4 file the phase-0 instruction read (80028470(4) / 800295d8), freed by phase 2.</summary>

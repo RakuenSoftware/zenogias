@@ -46,6 +46,7 @@ internal static class DryRun
                     if (movies.Frame(0)) Console.WriteLine($"field {field}: frame {frame}: movie loop ended at movie frame {host.Movie.Frame}");
                     continue;
                 }
+                host.Pictures.BeginFrame();                  // 80073f50: the swap clears the ordering table
                 vm.Host.Camera.Frame(vm.Host); vm.Frame();   // 80073230 then 800a2030, as the field loop
                 vm.ActorFrame();                             // 8008110c: walks recorded as host calls (no surface: the step only)
                 host.Pictures.Frame(host);                   // 800757f0 / 800757f8

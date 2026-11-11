@@ -146,6 +146,7 @@ public sealed partial class XenoScreenPicture : Control
     public void EndTick()
     {
         StepWide();
+        StepSprites();
         switch (_stage)
         {
             case Stage.Idle:

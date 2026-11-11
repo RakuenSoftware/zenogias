@@ -28,6 +28,9 @@ MODE, TICKS, SAVED, FILE, BACKGROUND, BACKGROUND_SIZE = 0x800adb38, 0x800adb3c, 
 # the 640-wide picture flag 800adb54.
 DRAW_ENVS, DISP_ENVS, WIDE = (0x800b249c, 0x800ba590), (0x800b2554, 0x800ba648), 0x800adb54
 FRAME = 0x1ff   # pseudo opcode of the frame cases
+# fe d4: the screen sprite block 800afc68 (33 DR_MODE pairs of 0xc, then from +0x318 33 SPRT pairs of 0x14), the draw buffer
+# 800adb08 and the ordering table 800c426c (fe d4 links into its slot +0x80d4); OT_END marks the slot's first word.
+SPRITES, DRAW_BUFFER, OT_POINTER, OT, OT_SLOT, OT_END = 0x800afc68, 0x800adb08, 0x800c426c, 0x80168000, 0x80d4, 0x00fffff0
 
 
 def enc_i(op, rs, rt, imm): return (op << 26) | (rs << 21) | (rt << 16) | (imm & 0xffff)
@@ -102,6 +105,15 @@ class PictureSandbox(base.Sandbox):
             for index in range(2):
                 original(DRAW_ENVS[index], struct.pack('<4h', *d['draw'][4 * index:4 * index + 4]))
                 original(DISP_ENVS[index], struct.pack('<8h', *d['display'][4 * index:4 * index + 4], *d['screen'][4 * index:4 * index + 4]))
+            if 'sprites' in p:
+                sp = p['sprites']; original(DRAW_BUFFER, struct.pack('<I', sp['buffer'])); original(OT_POINTER, struct.pack('<I', OT)); original(OT + OT_SLOT, struct.pack('<I', OT_END))
+                if sp['records'] is None: original(SPRITES, struct.pack('<I', 0))
+                else:
+                    block = bytearray(rng_bytes(0x840, sp['seed']))
+                    for n, pair in enumerate(sp['records']):
+                        for buffer, (x, y, r, g, b, u, v, clut, w, h) in enumerate(pair):
+                            block[0x318 + 0x28 * n + 0x14 * buffer:0x318 + 0x28 * n + 0x14 * buffer + 0x14] = struct.pack('<I3BBhh2BH2h', 0x04000000, r, g, b, 0x64, x, y, u, v, clut, w, h)
+                    self._sprites = put(bytes(block)); original(SPRITES, struct.pack('<I', self._sprites))
             if 'model' in p:   # fe 1b: the running actor's object (field entity +0): +4 mesh header, +8 / +0xc primitive buffers
                 m = p['model']; records = b''.join(struct.pack('<I', r) + (bytes(8 * (r >> 16)) if r & 0xff not in (0xc4, 0xc8) else b'') for r in m['records'])   # each primitive's 8-byte entry follows its record word (s1 += 8)
                 header = put(bytes(6) + struct.pack('<H', len(m['records'])) + bytes(8) + struct.pack('<I', put(records)))
@@ -139,6 +151,17 @@ class PictureSandbox(base.Sandbox):
                     offset += stride
             # the uniform byte change retail made to every u / v, both buffers equal: the shift the runtime is asked for
             calls.append(f'uv(0,{next(iter(deltas))[0]},{next(iter(deltas))[1]})' if len(deltas) == 1 and 'copy' not in deltas else f'uv-inconsistent {sorted(map(str, deltas))}')
+        if 'sprites' in p:
+            block = struct.unpack('<I', self.r(SPRITES, 4))[0]; buffer = p['sprites']['buffer']; records = None; chain = []
+            if block:
+                records = [[(lambda w: w[3:5] + w[0:3] + w[5:])(list(struct.unpack('<3BxhhBBHhh', self.r(block + 0x318 + 0x28 * n + 0x14 * side + 4, 0x10)))) for side in range(2)] for n in range(33)]   # x, y, r, g, b, u, v, clut, w, h
+                link = struct.unpack('<I', self.r(OT + OT_SLOT, 4))[0] & 0xffffff
+                while link != OT_END & 0xffffff and len(chain) < 200:   # DR_MODE, then its SPRT
+                    mode_at = 0x80000000 | link; sprite_at = 0x80000000 | struct.unpack('<I', self.r(mode_at, 4))[0] & 0xffffff
+                    n, rest = divmod(sprite_at - block - 0x318 - 0x14 * buffer, 0x28)
+                    chain.append(n if rest == 0 and mode_at == block + 0x18 * n + 0xc * buffer else f'stray {mode_at:x} {sprite_at:x}')
+                    link = struct.unpack('<I', self.r(sprite_at, 4))[0] & 0xffffff
+            sprites_after = dict(records=records, chain=chain)
         rect = list(struct.unpack('<4h', self.r(PALETTE_RECT, 8)))
         scaled_pointer = struct.unpack('<I', self.r(SCALED, 4))[0]
         freed = bytes.fromhex(case['code'])[:3] == bytes([0xfe, 0xdd, 2])
@@ -148,10 +171,20 @@ class PictureSandbox(base.Sandbox):
                                  background=self.r(BACKGROUND, BACKGROUND_SIZE).hex(),
                                  display=dict(wide=struct.unpack('<h', self.r(WIDE, 2))[0], draw=[v for e in DRAW_ENVS for v in struct.unpack('<4h', self.r(e, 8))],
                                               display=[v for e in DISP_ENVS for v in struct.unpack('<4h', self.r(e, 8))], screen=[v for e in DISP_ENVS for v in struct.unpack('<4h', self.r(e + 8, 8))]))
+        if 'sprites' in p: after['pictures']['sprites'] = sprites_after
         return after
 
 
 def u16(v): return struct.pack('<H', v & 0xffff)
+
+
+def rng_bytes(size, seed): return random.Random(seed).randbytes(size)
+
+
+def sprite_state(rng):
+    """fe d4: no block (one case in eight) or one with random records (both buffers), a draw buffer."""
+    def record(n): return [rng.randrange(-0x8000, 0x8000), rng.randrange(-0x8000, 0x8000), rng.randrange(256), rng.randrange(256), rng.randrange(256), rng.randrange(256), rng.randrange(256), 0xf7 << 6 | 0x10, rng.choice([8, 16]), rng.choice([8, 16])]
+    return dict(buffer=rng.randrange(2), seed=rng.randrange(1 << 30), records=None if rng.random() < 0.125 else [(lambda r: [r, [rng.randrange(-0x8000, 0x8000), rng.randrange(-0x8000, 0x8000)] + r[2:]])(record(n)) for n in range(33)])   # both buffers share all but x / y (as 800aac08 / 800aadc8 write them)
 
 
 def literal_or_variable(rng, literals):
@@ -178,7 +211,8 @@ def pictures_state(rng, op):
     rows = rng.choice([1, 2, 4])
     capture = bytes(rng.randrange(256) for _ in range(rows * 512))
     have = op != 0x1dd or rng.random() < 0.9
-    return dict(palette_rect=[0, rng.randrange(0, 480), 256, rows], capture=capture.hex() if have else None, scaled=bytes(rng.randrange(256) for _ in range(rows * 512)).hex() if have else None,
+    extra = dict(sprites=sprite_state(rng)) if op == 0x1d4 else {}
+    return extra | dict(palette_rect=[0, rng.randrange(0, 480), 256, rows], capture=capture.hex() if have else None, scaled=bytes(rng.randrange(256) for _ in range(rows * 512)).hex() if have else None,
                 upload=rng.choice([0, 1]), strips=[random_strip(rng) for _ in range(rng.choice([0, 1, 2, 3, 0x20] if op == 0xda else [1, 2, 3]))], rerun=1 if rng.random() < 0.1 else 0,
                 mode=rng.choice([0, 1, 2, 3]), ticks=rng.randrange(0x100), saved=rng.choice([0, 1]), file=0x80190000 + rng.randrange(0x1000) * 4,
                 background=bytes(rng.randrange(256) for _ in range(BACKGROUND_SIZE)).hex(),
@@ -222,18 +256,26 @@ def instruction(rng, op, state):
         return bytes([0xfe, 0x81]) + data + bytes([flags | rng.randrange(32)])
     if op == 0x182: return bytes([0xfe, 0x82]) + b''.join(literal_or_variable(rng, [0, 0xff, rng.randrange(0x7fff), rng.randrange(256)]) for _ in range(12))
     if op == 0x11b: return bytes([0xfe, 0x1b]) + struct.pack('<2h', rng.choice([1, -1, 4, 0x100, rng.randrange(-0x8000, 0x8000)]), rng.choice([0, 2, -3, rng.randrange(-0x8000, 0x8000)]))
+    if op == 0x1d4:
+        mode = rng.choice([0, 1, 1, 1, 2, 3, 3])
+        if mode in (1, 3) and state['sprites']['records'] is None: mode = rng.choice([0, 2])   # retail writes through the null block; the runtime refuses
+        if mode in (0, 2): return bytes([0xfe, 0xd4, mode])
+        values = [rng.choice([0, 1, 32, rng.randrange(33)])] + ([rng.randrange(-0x4000, 0x4000) for _ in range(2)] + [rng.choice([0, 1, 2, 5])] if mode == 1 else [rng.choice([0, 0x80, 0xff, rng.randrange(0x7fff)]) for _ in range(3)])
+        return bytes([0xfe, 0xd4, mode]) + u16(0x8000 | values[0]) + b''.join(literal_or_variable(rng, [v & 0x7fff]) for v in values[1:])
     if op == FRAME: return bytes([0x00])
     raise ValueError(op)
 
 
-OPCODES = [0x11b, 0xe1, 0x177, 0x1dd, 0xda, 0x140, 0x19b, 0x19c, 0x19d, 0x1a3, 0x180, 0x181, 0x182, 0x1df, FRAME]
+OPCODES = [0x11b, 0xe1, 0x177, 0x1dd, 0xda, 0x140, 0x19b, 0x19c, 0x19d, 0x1a3, 0x180, 0x181, 0x182, 0x1df, 0x1d4, FRAME]
 
 
 def main():
     image, out = sys.argv[1], sys.argv[2]
     per = int(sys.argv[3]) if len(sys.argv) > 3 else 100
+    only = {int(code, 16) for code in sys.argv[4].split(',')} if len(sys.argv) > 4 else None   # optional subset (hex, fe xx as 1xx)
     box = PictureSandbox(image); rng = random.Random(20261111); cases = []
     for op in OPCODES:
+        if only is not None and op not in only: continue
         for _ in range(per):
             state = pictures_state(rng, op)
             case = dict(code=instruction(rng, op, state).hex(), bitmap=bytes(rng.randrange(256) for _ in range(0x80)).hex(),

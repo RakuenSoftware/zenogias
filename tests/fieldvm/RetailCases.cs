@@ -458,7 +458,7 @@ internal static class RetailCases
         if (after.TryGetProperty("budget", out var budgetAfter) && budgetAfter.GetInt32() != vm.Budget) return $"budget retail {budgetAfter.GetInt32()}, runtime {vm.Budget}";
         if (after.GetProperty("accumulated").GetInt32() != (host.AccumulatedButtons & 0xffff)) return $"accumulated buttons retail {after.GetProperty("accumulated").GetInt32():x}, runtime {host.AccumulatedButtons:x}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield: retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
-        if (pictures && PictureWords.Diff(host, picturesBefore, after.GetProperty("pictures")) is { } pictureDifference) return "pictures " + pictureDifference;
+        if (pictures && PictureWords.Diff(host, picturesBefore, after.GetProperty("pictures"), instruction.Length > 2 ? instruction[2] : -1) is { } pictureDifference) return "pictures " + pictureDifference;
         if (after.TryGetProperty("movie", out var movieAfter) && MovieWords.Diff(host.Movie, movieAfter) is { } movieDifference) return "movie " + movieDifference;
         if (after.TryGetProperty("sources", out var sourcesAfter))
         {
