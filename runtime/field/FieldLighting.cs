@@ -21,4 +21,12 @@ public sealed class FieldLighting
     /// <summary>800b21a0..800b21aa (fe 0c, field init 0x100 x3 then 0x200 x3): no reader in the field overlay or the
     /// executable; kept in their order 21a0, 21a2, 21a4, 21a6, 21a8, 21aa.</summary>
     public readonly short[] Words21a0 = [0x100, 0x100, 0x100, 0x200, 0x200, 0x200];
+    /// <summary>The distance lights fe 88 / fe 89 describe, three rows: near colour 800b22e8 + 8 * row (r, g, b s16), far
+    /// colour 800b2300 + 8 * row, distance 800b2318 + 4 * row (s32), anchor point 800b2324 + 8 * row (x, y, z s16 at +0,
+    /// +2, +4) and anchor actor 800b22e2 + 2 * row (-1 none). Their reader 80086ba8 (colour column = (near - far) / distance
+    /// * (distance - |anchor - actor|)) runs from the draw pass 80075224 only while 800b2264 is set, and nothing but field
+    /// init (800706d0, 0) writes 800b2264: the rows are kept, never applied.</summary>
+    public readonly short[] DistanceNear = new short[9], DistanceFar = new short[9], DistanceAnchor = new short[9];
+    public readonly int[] DistanceRange = new int[3];
+    public readonly short[] DistanceActor = [-1, -1, -1];
 }

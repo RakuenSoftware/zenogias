@@ -26,6 +26,22 @@ internal static class RetailCases
     public static Xeno.Battling.BattlingArctangent? Arctangent;
 
     /// <summary>800b2078..800b20b3 into the distortion owner: +0 active, +2 release, +4 frames, +8.. parameters, +0x20.. steps, +0x38/+0x3a phases.</summary>
+    /// <summary>800b22e2..800b2339: the distance-light rows (FieldLighting).</summary>
+    private static void LoadDistanceLights(FieldLighting light, byte[] block)
+    {
+        short Half(int address) => BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(address - 0x22e2));
+        for (int row = 0; row < 3; row++)
+        {
+            light.DistanceActor[row] = Half(0x22e2 + 2 * row);
+            for (int i = 0; i < 3; i++)
+            {
+                light.DistanceNear[row * 3 + i] = Half(0x22e8 + 8 * row + 2 * i); light.DistanceFar[row * 3 + i] = Half(0x2300 + 8 * row + 2 * i);
+                light.DistanceAnchor[row * 3 + i] = Half(0x2324 + 8 * row + 2 * i);
+            }
+            light.DistanceRange[row] = BinaryPrimitives.ReadInt32LittleEndian(block.AsSpan(0x2318 + 4 * row - 0x22e2));
+        }
+    }
+
     private static void LoadWarp(FieldScreenWarp warp, byte[] block)
     {
         warp.Active = BinaryPrimitives.ReadInt16LittleEndian(block); warp.Release = BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(2)); warp.Ticks = BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(4));
@@ -185,6 +201,7 @@ internal static class RetailCases
             var r = host.Menus.Resume; r.Field = resumeWords[0].GetInt32(); r.Camera = resumeWords[1].GetInt32(); r.Position = resumeWords[2].GetInt32(); r.Entry = resumeWords[3].GetInt32(); r.Music = resumeWords[4].GetInt32();
             host.Control.RecordFrozen = item.GetProperty("frozen").GetInt32() != 0;
         }
+        if (item.TryGetProperty("distance", out var distanceHex)) LoadDistanceLights(host.Lighting, Convert.FromHexString(distanceHex.GetString()!));
         if (item.TryGetProperty("margins", out var margins)) { host.Control.ScreenMarginX = margins[0].GetInt32(); host.Control.ScreenMarginY = margins[1].GetInt32(); }
         if (item.TryGetProperty("start_frames", out var startFrames)) host.Control.StartFrames = startFrames.GetInt32();
         if (item.TryGetProperty("triggers", out var triggers))
@@ -312,6 +329,14 @@ internal static class RetailCases
                 if (BinaryPrimitives.ReadInt16LittleEndian(words.AsSpan(2 * index)) != host.Lighting.Matrices[index]) return $"light matrices 800b{0x221c + 2 * index:x4}: retail {BinaryPrimitives.ReadInt16LittleEndian(words.AsSpan(2 * index))}, runtime {host.Lighting.Matrices[index]}";
             for (int index = 0; index < 6; index++)
                 if (BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index)) != host.Lighting.Words21a0[index]) return $"800b{0x21a0 + 2 * index:x4}: retail {BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index))}, runtime {host.Lighting.Words21a0[index]}";
+        }
+        if (after.TryGetProperty("distance", out var distanceAfter))
+        {
+            var expected = new FieldLighting(); LoadDistanceLights(expected, Convert.FromHexString(distanceAfter.GetString()!));
+            var l = host.Lighting;
+            if (!expected.DistanceNear.AsSpan().SequenceEqual(l.DistanceNear) || !expected.DistanceFar.AsSpan().SequenceEqual(l.DistanceFar) || !expected.DistanceAnchor.AsSpan().SequenceEqual(l.DistanceAnchor)
+                || !expected.DistanceRange.AsSpan().SequenceEqual(l.DistanceRange) || !expected.DistanceActor.AsSpan().SequenceEqual(l.DistanceActor))
+                return $"distance lights 800b22e2..800b2339 differ: retail {distanceAfter.GetString()}";
         }
         if (after.TryGetProperty("margins", out var marginsAfter) && (marginsAfter[0].GetInt32() != host.Control.ScreenMarginX || marginsAfter[1].GetInt32() != host.Control.ScreenMarginY))
             return $"800c3a5c / 800c3a60 retail {marginsAfter}, runtime {host.Control.ScreenMarginX} {host.Control.ScreenMarginY}";
