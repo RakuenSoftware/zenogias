@@ -20,10 +20,8 @@ public partial class FieldView
     private XenoPresentation? _battleCameraCommand;
     private BattleDrawings? _battleDrawings;
     private int _playingClip=-1,_battleItemStage;
-    private readonly string?[] _battleMarkerActors=new string?[11];
-    private readonly SpriteStyle _battleHighlight=new();
-    private readonly string[] _damageKeys=["battle.damage.0","battle.damage.1","battle.damage.2","battle.damage.3","battle.damage.4","battle.damage.5","battle.damage.6","battle.damage.7","battle.damage.8","battle.damage.9","battle.damage.10"];
-    private readonly string[] _summaryKeys=["battle.result.summary.0","battle.result.summary.1","battle.result.summary.2"];
+    private BattleHud? _battleHud;
+    private BattleResultScreen? _battleResult;
     private long _battlePlaybackSeen,_battleDeadline;
     private bool _battlePartyPosed,_battleFinalized;
     /// <summary>Battle frames a lost battle runs after its music fade starts (801e211c).</summary>
@@ -31,8 +29,8 @@ public partial class FieldView
     /// <summary>Battle frames since the party's opening animations started (2615 801e6bdc), or -1 once the battle runs.</summary>
     private int _battleOpeningTicks=-1;
     private readonly float[] _battleOpeningGround=new float[3];
-    private int _battleLeaveTicks,_battleRouteIndex,_battleDeathCursor,_battleResultStage,_battleResultSlot,_battleNotice;
-    private ushort _battleDeadShown,_battlePopupMask;
+    private int _battleLeaveTicks,_battleRouteIndex,_battleDeathCursor;
+    private ushort _battleDeadShown;
     private bool _battleTravelFinal,_battleClipWaiting,_battleDrawingStarted,_battleImpactDisplayed;
     /// <summary>The ability word the last on-foot PrepareAbility loaded (retail buffer 800594f0, written only by 800b7c34),
     /// or -1. It selects which drawing of a casting attack (effect op c3 2f) plays.</summary>
@@ -69,12 +67,6 @@ public partial class FieldView
             }
             using (var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[Definition.BattleInterface]))) _battleInterface=new(Field,source.RootElement,_assets.ResolvedAssets,_assets.InterfaceScaling);
             using (var source=JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets[Definition.ResultInterface]))) _resultInterface=new(Field,source.RootElement,_assets.ResolvedAssets,_assets.InterfaceScaling);
-            if (Field.PrepareScreenQuads("battle.menu",_battleInterface.MenuQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the command ring.");
-            if(Field.PrepareScreenQuads("battle.items",_battleInterface.ItemQuadCapacity)!=Error.Ok)throw new InvalidOperationException("Cannot prepare the item selector.");
-            if(Field.PrepareScreenQuads("battle.party",_battleInterface.PartyQuadCapacity)!=Error.Ok)throw new InvalidOperationException("Cannot prepare the party window.");
-            if(Field.PrepareScreenQuads("battle.fuel",_battleInterface.FuelQuadCapacity)!=Error.Ok)throw new InvalidOperationException("Cannot prepare the Gear fuel line.");
-            for (int slot=0;slot<11;slot++) if (Field.PrepareScreenQuads(_damageKeys[slot],_battleInterface.DamageQuadCapacity)!=Error.Ok) throw new InvalidOperationException("Cannot prepare native hit-number drawings.");
-            for (int slot=1;slot<=8;slot++) if (Field.PrepareScreenQuads("battle.attack_name."+slot,1)!=Error.Ok) throw new InvalidOperationException("Cannot prepare the original attack label.");
             // Select immutable drawing definitions at the import boundary.
             // Inactive party profiles never become live event cursors or
             // presentation bindings. Source addresses are remapped once.
@@ -104,13 +96,11 @@ public partial class FieldView
             Array.Clear(Encounter.State.Items.Presentable);
             foreach(int item in _battleDrawings.Items)Encounter.State.Items.Presentable[item]=true;
             Encounter.State.Controls.ItemsEnabled=_battleDrawings.Items.Length>0;
-            int markerIndex=0;
+            int markerIndex=0;var markers=new string?[11];
             if (Encounter.State.Controls.MarkerColors.Length!=64) throw new InvalidOperationException("Rebuild installed combat data for native target cursors.");
-            foreach (var sourceSlot in program.GetProperty("world").GetProperty("battle_drawing").EnumerateArray())
-            {
-                string marker=Definition.TargetMarkerActors[markerIndex++];_battleMarkerActors[sourceSlot.GetInt32()]=marker;Field.Actors[marker].Visible=false;
-            }
+            foreach (var sourceSlot in program.GetProperty("world").GetProperty("battle_drawing").EnumerateArray()) markers[sourceSlot.GetInt32()]=Definition.TargetMarkerActors[markerIndex++];
             if (markerIndex!=Definition.TargetMarkerActors.Length) throw new ArgumentException("The original target cursor has no combatant.");
+            _battleHud=new(Field,_battleInterface,markers);
         }
         catch
         {
@@ -206,52 +196,10 @@ public partial class FieldView
             }
             else if (state.Phase==BattlePhase.Victory)
             {
-                if (_battleResultStage==0)
-                {
-                    var prepared=encounter.PrepareResults();if (!prepared.Succeeded) throw new InvalidOperationException(prepared.Error);
-                    state.Rewards.BeginExperienceDisplay(state);
-                    for (int slot=0;slot<state.Cycle.Party.Length;slot++)
-                    {
-                        var actor=state[slot].Character;
-                        if (_resultInterface!.DrawSummary(_summaryKeys[slot],slot,actor,unchecked(actor.PhysicalExp-state.Rewards.PhysicalRemaining[slot]),state.Rewards.PhysicalRemaining[slot],state.Rewards.Growth[actor.Id])!=Error.Ok) throw new InvalidOperationException("Cannot draw the original result summary.");
-                    }
-                    _battleResultStage=1;ScriptState!.Input.Pressed=0;return;
-                }
-                if(_battleResultStage==1 && state.Rewards.CountingExperience)
-                {
-                    state.Rewards.AdvanceExperienceDisplay(state,(ScriptState!.Input.Pressed&0xb0)!=0);ScriptState.Input.Pressed=0;
-                    for(int slot=0;slot<state.Cycle.Party.Length;slot++)
-                    {
-                        var actor=state[slot].Character;
-                        if(_resultInterface!.DrawSummary(_summaryKeys[slot],slot,actor,unchecked(actor.PhysicalExp-state.Rewards.PhysicalRemaining[slot]),state.Rewards.PhysicalRemaining[slot],state.Rewards.Growth[actor.Id],settled:!state.Rewards.CountingExperience)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original EXP counter.");
-                    }
-                    return;
-                }
-                if ((ScriptState!.Input.Pressed&0xb0)==0) return;
-                ScriptState.Input.Pressed=0;
-                if (_battleResultStage==1)
-                {
-                    while (_battleResultSlot<state.Cycle.Party.Length)
-                    {
-                        int slot=_battleResultSlot++;var actor=state[slot].Character;var growth=state.Rewards.Growth[actor.Id];
-                        if (growth.PhysicalLevels==0 && growth.EtherLevels==0) continue;
-                        if (_resultInterface!.DrawProgression("battle.result.progression",slot,actor,growth)!=Error.Ok) throw new InvalidOperationException("Cannot draw the original result progression.");
-                        return;
-                    }
-                    _battleResultStage=2;Field.HideScreenQuads("battle.result.progression");
-                }
-                if (_battleResultStage==2)
-                {
-                    if (_battleNotice<state.Rewards.Notices.Count)
-                    {
-                        if (_resultInterface!.DrawNotice("battle.result.notice",state.Rewards.Notices[_battleNotice++])!=Error.Ok) throw new InvalidOperationException("Cannot draw the original learned-ability notice.");
-                        return;
-                    }
-                    var delivery=encounter.DeliverResults();if (!delivery.Succeeded) throw new InvalidOperationException(delivery.Error);
-                    Field.HideScreenQuads("battle.result.notice");
-                    if (_resultInterface!.DrawRewards("battle.result.rewards",state.Rewards.Items,state.Rewards.Gold,encounter.World.Gold)!=Error.Ok) throw new InvalidOperationException("Cannot draw the original rewards.");
-                    _battleResultStage=3;return;
-                }
+                _battleResult??=new(Field,_resultInterface!);
+                bool closed=_battleResult.Advance(encounter,ScriptState!.Input.Pressed,out bool consumed);
+                if(consumed)ScriptState.Input.Pressed=0;
+                if(!closed)return;
             }
             if(state.Phase==BattlePhase.Escaped)
             {
@@ -419,74 +367,18 @@ public partial class FieldView
             }
             if (!encounter.CompletePlayback(playback.Requested)) throw new InvalidOperationException("The drawing no longer owns this playback receipt.");
         }
-        if(state.Selection.Stage==BattleSelectionStage.List)
-        {
-            var items=state.Items;var selection=state.Selection;
-            Field.HideScreenQuads("battle.menu");
-            if((selection.Kind switch{BattleSelectionKind.Techniques=>_battleInterface!.DrawTechniques("battle.items",encounter),BattleSelectionKind.SpecialOptions=>_battleInterface!.DrawSpecialOptions("battle.items",encounter),_=>_battleInterface!.DrawItems("battle.items",items.Order,encounter.World.Inventory,selection.Cursor,selection.Scroll,selection.Pointer,items.Presentable)})!=Error.Ok)throw new InvalidOperationException("Cannot draw the original item selector.");
-        }
-        else
-        {
-        Field.HideScreenQuads("battle.items");
-        if(encounter.PlayerCanAct && Field.CameraFit?.SelectionMask!=state.Controls.CameraMask)
+        if(state.Selection.Stage!=BattleSelectionStage.List && encounter.PlayerCanAct && Field.CameraFit?.SelectionMask!=state.Controls.CameraMask)
         {
             if(_battleCameraCommand is not { } camera || camera.Execute(encounter.World,default)!=Error.Ok)throw new InvalidOperationException("Cannot frame the player's current command targets.");
         }
-        if (encounter.PlayerCanAct && state.Selection.Stage==BattleSelectionStage.Idle)
-        {
-            if (_battleInterface!.DrawMenu("battle.menu",state.Controls.Menu,encounter.CommandMapping,state[state.Cycle.Slot].Character.CommandsEnabled)!=Error.Ok) throw new InvalidOperationException("Cannot draw the original command ring.");
-        }
-        else Field.HideScreenQuads("battle.menu");
-        }
+        _battleHud!.PresentCommands(encounter);
     }
 
-    private void PresentBattleHits()
-    {
-        var state=Encounter!.State;var displays=state.Displays;var playback=state.Queue.Playback;
-        // Retail 80076418 -> 800742a0 redraws the party window every frame of the encounter.
-        if(_battleInterface!.DrawPartyWindow("battle.party",state)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original party window. Reinstall this battle for its party window columns.");
-        // 8007ff14 builds the fuel line when a mounted player's turn opens; 80074ab8 draws it until 800800e8 closes the command phase.
-        // +c7 lasts until the command phase closes (800800e8); +ad until the first action commit (80085c88).
-        GearCockpit.Flags(Encounter!,out bool cockpit,out bool decorated);
-        if(_battleInterface!.DrawFuelLine("battle.fuel",state,cockpit,decorated,Encounter!.World.AdvancedDeathblows)!=Error.Ok)throw new InvalidOperationException("Cannot draw the original Gear cockpit panel.");
-        if (displays.Requested!=displays.Completed)
-        {
-            if (!playback.AwaitingPlayback) throw new InvalidOperationException("A hit cue has no playing native action.");
-            ref readonly var action=ref playback.Current;
-            if (!_battleImpactDisplayed) { displays.Dispatch(state,state.Queue.Actor!.Slot,action.Impact);_battleImpactDisplayed=true; }
-            displays.Completed=displays.Requested;
-        }
-        ushort active=displays.ActiveMask;
-        for (int slot=0;slot<11;slot++)
-        {
-            if ((active&(1<<slot))==0) { if ((_battlePopupMask&(1<<slot))!=0) Field.HideScreenQuads(_damageKeys[slot]);continue; }
-            ref readonly var popup=ref displays[slot];var owner=state[slot];
-            var origin=Field.Camera.UnprojectPosition(new(popup.Position.X,popup.Position.Y,popup.Position.Z));
-            var current=Field.Camera.UnprojectPosition(Field.Actors[owner.ActorId].GlobalPosition);var size=GetViewport().GetVisibleRect().Size;
-            var offset=(origin-current)*new Vector2(320/size.X,224/size.Y);
-            if (_battleInterface!.DrawDamage(_damageKeys[slot],owner.ActorId,popup.Kind,checked((uint)popup.Amount),offset,new Color(popup.Red/128f,popup.Green/128f,popup.Blue/128f,popup.Opacity))!=Error.Ok) throw new InvalidOperationException("Cannot draw the original hit result.");
-        }
-        _battlePopupMask=active;
-        var controls=state.Controls;int selected=Encounter.PlayerCanAct?controls.TargetMask:0;
-        for (int slot=0;slot<11;slot++)
-        {
-            if (_battleMarkerActors[slot] is not { } identity) continue;
-            var actor=state[slot];var drawing=Field.GetPresentedActorDrawing(actor.ActorId);
-            int height=actor.Mounted?(int)(Field.GetRigDrawingHeight(actor.ActorId)*64):drawing is { } frame?unchecked((ushort)(unchecked(((frame.SourceHeight??0)&255)*actor.SourceScale)/4096)):_battleDrawings!.Heights[slot];
-            if (!controls.AdvanceMarker(slot,actor.Filled && Field.Actors[actor.ActorId].Visible && (drawing!=null || Field.Rigs.ContainsKey(actor.ActorId)) && (selected&(1<<slot))!=0,height,Field.ActorPresentationTick)) continue;
-            ref readonly var marker=ref controls.Markers[slot];Field.Actors[identity].Visible=marker.Visible;
-            _battleHighlight.Red=_battleHighlight.Green=_battleHighlight.Blue=marker.Brightness;
-            if (Field.CharacterDefinitions.ContainsKey(actor.ActorId) && Field.ApplySpriteStyle(actor.ActorId,_battleHighlight)!=Error.Ok) throw new InvalidOperationException("Cannot highlight the original target.");
-            if (!marker.Visible) continue;
-            var point=Field.Actors[actor.ActorId].Position;
-            Field.SetActorPosition(identity,new((float)(Math.Floor(point.X*64)/64),(float)(Math.Ceiling(point.Y*64)/64+marker.Height),(float)(Math.Floor(point.Z*64)/64)));
-            Field.SetActorModelRotation(identity,Vector3.Axis.Y,(float)marker.Angle);
-        }
-    }
+    private void PresentBattleHits()=>_battleHud!.PresentStatus(Encounter!,ref _battleImpactDisplayed,slot=>_battleDrawings!.Heights[slot]);
 
     private void RetireBattle()
     {
-        _battleInterface?.Dispose();_resultInterface?.Dispose();_battleInterface=null;_resultInterface=null;_battleDrawings=null;_battleCameraCommand=null;
+        _battleInterface?.Dispose();_resultInterface?.Dispose();_battleInterface=null;_resultInterface=null;_battleHud=null;_battleResult=null;_battleDrawings=null;_battleCameraCommand=null;
         if (Encounter is { } encounter && ReferenceEquals(encounter.World.Battle,encounter.State)) encounter.World.EndBattle();
         Encounter=null;
     }

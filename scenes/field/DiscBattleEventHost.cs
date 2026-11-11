@@ -12,7 +12,7 @@ namespace Xeno;
 /// The engine routines of the battle event interpreter (<see cref="IBattleEventHost"/>, one method per retail routine) on
 /// the disc battle's owners: the battle fader 800b39c0 as the engine's subtractive screen colour effect, the dialogue
 /// routine 801e6ce8 on the engine's dialogue presenter with the one text decoder (<see cref="XenoText"/>) over the event's
-/// message block, sprite animations through the scene's character drawings, the scene shake on the engine camera, music
+/// message block, sprite animations through the scene's character drawings, the scene shake and camera on the battle camera (<see cref="BattleCamera"/>), music
 /// through the one sound service. Routines whose owner the disc path does not have yet stop the battle with their name
 /// and retail address (Gear actions and bodies, choreography, scripted attacks and travel drawings, battle sound banks).
 /// </summary>
@@ -24,7 +24,7 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     private readonly BattleEncounter _encounter;
     private readonly Sound.XenoSound _sound;
     private readonly string[] _kernelNames;
-    private readonly Vector3 _cameraTarget, _cameraEye;
+    private readonly BattleCamera _camera;
     private readonly Action<int, int> _ensureAnimation;
     /// <summary>Participant -> the engine animation its drawing shows (the presentation of the sprite task's +af).</summary>
     private readonly Dictionary<int, string> _animation = new();
@@ -37,9 +37,9 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     /// <summary>Every routine call in order (routine name and arguments), for validators.</summary>
     public readonly List<string> Calls = new();
 
-    public DiscBattleEventHost(FieldScene scene, BattleEncounter encounter, Sound.XenoSound sound, string[] kernelNames, Vector3 cameraTarget, Vector3 cameraEye, Action<int, int> ensureAnimation, Xeno.Battle.BattlePlayback playback)
+    public DiscBattleEventHost(FieldScene scene, BattleEncounter encounter, Sound.XenoSound sound, string[] kernelNames, BattleCamera camera, Action<int, int> ensureAnimation, Xeno.Battle.BattlePlayback playback)
     {
-        _scene = scene; _encounter = encounter; _sound = sound; _kernelNames = kernelNames; _cameraTarget = cameraTarget; _cameraEye = cameraEye; _ensureAnimation = ensureAnimation; _playback = playback;
+        _scene = scene; _encounter = encounter; _sound = sound; _kernelNames = kernelNames; _camera = camera; _ensureAnimation = ensureAnimation; _playback = playback;
     }
 
     /// <summary>801e5588..801e55dc: the event start loads its sound set and registers it (80038428).</summary>
@@ -116,12 +116,11 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     public void ReturnDestination(int field, int yaw, int entry, int mode) => Calls.Add($"ReturnDestination field={field} entry={entry}");
     public void Movie(int mode, int file, int fade, int frames) => throw Missing($"8004fe44/80062514 (movie {file} from a battle)");
 
-    /// <summary>800b3658: the scene shake task moves its amplitude to (x, y, z) over ticks * 2 steps; as the converted
-    /// presentation drew it, an alternating view-space shake of that amplitude (retail units / 64).</summary>
+    /// <summary>800b3658 (from 801e78f8): the battle's one scene shake task moves its amplitude to (x, y, z) over ticks * 2
+    /// steps; the camera adds its alternating offset (800c354c) to the view (<see cref="BattleCamera.Shake"/>).</summary>
     public void SceneShake(int x, int y, int z, int ticks)
     {
-        var error = _scene.ShakeCamera(new Vector3(-x / 64f, y / 64f, z / 64f), Math.Max(1, ticks * 2), CameraShakePattern.Alternate, 2, CameraShakeSpace.View);
-        if (error != Error.Ok) throw new InvalidOperationException($"Battle scene shake (800b3658): the engine refused it ({error}).");
+        _camera.Shake(x, y, z, ticks);
         Calls.Add($"SceneShake {x},{y},{z} ticks={ticks}");
     }
 
@@ -129,10 +128,11 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     public (int Resource, int Handle) BindChoreography(int participant, int asset) => throw Missing($"80032e88/801e9978 (choreography asset {asset} for participant state {participant})");
     public void RemoveChoreography(int handle, int resource) => throw Missing("801e9ad4/800320e8 (choreography removal)");
 
-    /// <summary>801e9b2c: the camera returns to the arena's combat setup (the disc path's battle camera is that setup).</summary>
+    /// <summary>801e9b2c: 800bc3f8(0) (restore mode 800c367c = 0), 800bc2f0(0) (camera mode 0) and the camera lock 800c37c8 = 1:
+    /// the battle camera holds its goals, and framing requests (800bc404) leave it alone.</summary>
     public void ResetCamera()
     {
-        _scene.SnapCamera(CameraPart.Target, _cameraTarget); _scene.SnapCamera(CameraPart.Eye, _cameraEye);
+        _camera.RestoreMode = 0; _camera.SetMode(0); _camera.Locked = true;
         Calls.Add("ResetCamera");
     }
 
