@@ -29,6 +29,13 @@ public sealed partial class FieldInterpreter
             if (slot.State == 0xffff) slot.State = (ushort)vm.ImmediateOrVariable(5);
             if (vm.WalkTo3D(vm.ImmediateOrVariable(5))) vm.Advance(8);
         });
+        Register(0x17, static vm =>                                                           // 8009e91c: the movement zone
+        {
+            vm.Entity.Flags12C |= 0x1000;                                                     // (the first time 80031bdc(0x10) -> +0x114)
+            var zone = vm.Host.Actor(vm.Actor).Zone; int flags = vm.U8(0x11);
+            for (int corner = 0; corner < 8; corner++) zone[corner] = (short)vm.Operand(1 + 2 * corner, flags, 0x80 >> corner);   // 8009cf78 .. 8009d154
+            vm.Advance(0x12);
+        });
         Register(0x139, static vm => { vm.Host.SurfacePushScale = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });   // fe 39, 8008d230: 800b218c
         Register(0x7f, static vm => { vm.Host.SurfacePushHeading = (ushort)vm.ImmediateOrVariable(1); vm.Advance(3); });    // 80095300: 800b2178
         Register(0x54, static vm => { vm.WalkAt3D(); vm.Entity.Current.State = 0xffff; if (vm.WalkTo3D(0xffff)) vm.Advance(5); });     // 800975c0: to the actor of +1 at height +2

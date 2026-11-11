@@ -100,6 +100,7 @@ internal static class ActorCases
             if (words.TryGetProperty("drawn40", out var drawn40)) state.Drawn = (drawn40[0].GetInt32(), drawn40[1].GetInt32(), drawn40[2].GetInt32());
             if (words.TryGetProperty("model_speed", out var modelSpeed)) state.ModelSpeed = modelSpeed.GetInt32();
             if (words.TryGetProperty("elevation", out var elevation)) state.Elevation = (short)elevation.GetInt32();
+            if (words.TryGetProperty("zone", out var zone)) for (int corner = 0; corner < 8; corner++) state.Zone[corner] = (short)zone[corner].GetInt32();
             if (words.TryGetProperty("jump_frames", out var jump)) state.JumpFrames = (short)jump.GetInt32();
             if (words.TryGetProperty("lift", out var lift)) state.Lift = lift.GetInt32();
             if (words.TryGetProperty("gravity", out var gravity)) state.Gravity = gravity.GetInt32();
@@ -159,6 +160,7 @@ internal static class ActorCases
                     ("gravity (model +0x1c)", words.GetProperty("gravity").GetInt32(), state.Gravity), ("layer +0x10", words.GetProperty("layer").GetInt32(), host.Layers.GetValueOrDefault(actor))];
                 foreach (var (field, retail, runtime) in jumpWords) if (retail != runtime) return $"actor {actor} {field} retail {retail:x}, runtime {runtime:x}";
             }
+            if (words.TryGetProperty("zone", out var zoneAfter) && !zoneAfter.EnumerateArray().Select(e => (short)e.GetInt32()).SequenceEqual(state.Zone)) return $"actor {actor} zone (+0x114) retail [{string.Join(',', zoneAfter.EnumerateArray())}], runtime [{string.Join(',', state.Zone)}]";
             if (words.TryGetProperty("elevation", out var elevationAfter) && elevationAfter.GetInt32() != state.Elevation) return $"actor {actor} +0xec retail {elevationAfter.GetInt32()}, runtime {state.Elevation}";
             if (words.GetProperty("counter").GetInt32() != state.Counter) return $"actor {actor} +0xe2 retail {words.GetProperty("counter").GetInt32()}, runtime {state.Counter}";
             if (actor == 0 && instruction[0] is 0xe8 or 0xe9)
@@ -200,7 +202,8 @@ internal static class ActorCases
                     break;
                 case "surface" when ra == 0x8009e5fc: break;   // 8009e574's own layer lookups: the host's placement
                 case "surface": retailCalls.Add($"surface({a[2]},{a[0]},{a[1]})"); break;
-                case "material": break;                          // 80080968 inside 8009e574 (+0x14 is the motion cases')
+                case "material": break;
+                case "alloc": break;                             // 80031bdc: 17's zone block (the zone itself is compared)                          // 80080968 inside 8009e574 (+0x14 is the motion cases')
                 case "encounter": break; // stubbed here; retail_encounter_cases.py runs 80079288 live (EncounterCases)
                 case "module" or "preload": break;
                 case "walkmesh" or "push" or "model": break;

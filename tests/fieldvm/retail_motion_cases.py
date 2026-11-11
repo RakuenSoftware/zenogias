@@ -2,7 +2,7 @@
 
 Runs the loop body 8008120c..80081378 for actor 0 in the actor sandbox of retail_actor_cases.py: the walk 80082bb8 with
 its velocity 80081f80, the surface motion 80082620 (push, slope, slip; the triangle normal +0x50..+0x58, push scale
-800b218c, heading 800b2178 and 800b21cc from the case), the still check 8008492c, the zone check 80082494 and the material
+800b218c, heading 800b2178 and 800b21cc from the case), the still check 8008492c, the zone check 80082494 (its NormalClip 8004a70c modelled: no COP2 in Unicorn) and the material
 read 80080968 run live; the walkmesh moves 8007b814 / 8007bac0 are stubbed (the step they are handed is recorded, the
 case says whether the walk is blocked), as are 800821f4 (sprite animation) and 800245d8 (model animation). Actors 1..3 are left out of the loop (object flags & 0xf80 != 0x200).
 
@@ -29,9 +29,18 @@ class MotionSandbox(actors.ActorSandbox):
     def __init__(self, image):
         super().__init__(image)
         actors.STUBS.update(EXTRA)
+        self.cpu.hook_add(UC_HOOK_CODE, self.normal_clip, begin=0x8004a70c, end=0x8004a70c)
         for address in EXTRA:
             self.cpu.hook_add(UC_HOOK_CODE, self.walkmesh, begin=address, end=address, user_data=address)
             self.cpu.hook_add(UC_HOOK_CODE, self.stub, begin=address, end=address, user_data=address)
+
+    def normal_clip(self, cpu, address, size, user):
+        # NormalClip 8004a70c (mtc2 SXY0..2, NCLIP, mfc2 MAC0): Unicorn has no COP2, so the coprocessor's NCLIP is modelled:
+        # MAC0 = SX0*SY1 + SX1*SY2 + SX2*SY0 - SX0*SY2 - SX1*SY0 - SX2*SY1 (x = low half, y = high half), low 32 bits.
+        def split(word): return ((word & 0xffff) ^ 0x8000) - 0x8000, (((word >> 16) & 0xffff) ^ 0x8000) - 0x8000
+        (x0, y0), (x1, y1), (x2, y2) = (split(cpu.reg_read(r)) for r in (actors.UC_MIPS_REG_A0, actors.UC_MIPS_REG_A1, actors.UC_MIPS_REG_A2))
+        cpu.reg_write(actors.UC_MIPS_REG_V0, (x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1) & 0xffffffff)
+        cpu.reg_write(actors.UC_MIPS_REG_PC, cpu.reg_read(actors.UC_MIPS_REG_RA))
 
     def walkmesh(self, cpu, address, size, user):
         if actors.STUBS[address] == 'walkmesh':
@@ -89,6 +98,14 @@ def main():
         w['direction'][0] = rng.choice([rng.randrange(0x1000), rng.randrange(0x1000) | 0x8000])
         w['speed'] = rng.choice([0x100, 0x100, 0x80, 0x200, 0x40] + ([] if w['object_flags'] & 0x40 else [0x1000]))
         w['partner'] = rng.choice([0, 1, 2, 6, 0xff]); w['walk'] = rng.choice([0xff, 0xff, 3]); w['idle'] = rng.choice([0, 2])
+        if rng.random() < 0.3:
+            # A movement zone (17) around the actor: a quad in either winding, the actor inside or near an edge.
+            e['flags12c'] |= 0x1000
+            cx, cz = w['position'][0] >> 16, w['position'][2] >> 16; r = rng.choice([1, 2, 5, 40, 400])
+            corners = [(cx - r, cz - r), (cx + r, cz - r), (cx + r, cz + r), (cx - r, cz + r)]
+            if rng.random() < 0.5: corners.reverse()
+            w['zone'] = [v + rng.randrange(-2, 3) for corner in corners for v in corner]
+        else: e['flags12c'] &= ~0x1000
         if rng.random() < 0.5: w['motion40'] = [0, 0, 0]
         if rng.random() < 0.5: w['velocity'] = [0, 0, 0]
         w['model_speed'] = rng.choice([0, 0x40000, 0x20000, 0x80000])

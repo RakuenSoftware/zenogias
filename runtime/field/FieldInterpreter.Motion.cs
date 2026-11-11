@@ -144,9 +144,9 @@ public sealed partial class FieldInterpreter
                 actor.Direction106 = (ushort)direction;
             }
             else step = actor.Motion40;
-            if ((entity.Flags12C & 0x1000) != 0) throw Error($"actor {index} walks inside a movement zone (+0x12c bit 0x1000, 80082494); the zone opcode 17 is not on the disc path");
-            // 8007b814 / 8007bac0, triangle check; +0 bit 0x40000 holds the actor at +0xec instead of the surface (8007b9f4).
-            blocked = !Host.WalkActor(index, step, (entity.Flags0 & 0x40000) != 0 ? actor.Elevation : null);
+            // 80082494 (the movement zone), then 8007b814 / 8007bac0 with the triangle check; +0 bit 0x40000 holds the actor at
+            // +0xec instead of the surface (8007b9f4).
+            blocked = !InsideZone(index, step) || !Host.WalkActor(index, step, (entity.Flags0 & 0x40000) != 0 ? actor.Elevation : null);
         }
         if (stop)
         {
@@ -211,6 +211,29 @@ public sealed partial class FieldInterpreter
         int x = unchecked((Xeno.Battling.BattlingMath.Cos(angle) * step >> 12) * actor.ScaleX);
         int z = unchecked((-(Xeno.Battling.BattlingMath.Sin(angle) * step) >> 12) * actor.ScaleZ);
         return new(x & ~0xfff, 0, z & ~0xfff);
+    }
+
+    /// <summary>
+    /// 80082494: with +0x12c bit 0x1000 the stepped point (x + step x &gt;&gt; 16, z + step z &gt;&gt; 16) must lie inside the zone 17
+    /// set: each edge (corner i, corner i+1, point) packed as (a &lt;&lt; 16) + b and handed to NormalClip (8004a70c) must not
+    /// turn negative.
+    /// </summary>
+    private bool InsideZone(int index, Fixed3 step)
+    {
+        if ((Entities[index].Flags12C & 0x1000) == 0) return true;
+        var at = Host.ActorPosition(index); var zone = Host.Actor(index).Zone;
+        int point = unchecked(((unchecked(at.X + step.X) >> 16) << 16) + (unchecked(at.Z + step.Z) >> 16));
+        int Corner(int i) => unchecked((zone[2 * i] << 16) + zone[2 * i + 1]);
+        for (int edge = 0; edge < 4; edge++)
+            if (NormalClip(Corner(edge), Corner((edge + 1) & 3), point) < 0) return false;
+        return true;
+    }
+
+    /// <summary>NormalClip 8004a70c: NCLIP of three packed screen points (x low half, y high half), MAC0.</summary>
+    private static int NormalClip(int a, int b, int c)
+    {
+        long x0 = (short)a, y0 = (short)(a >> 16), x1 = (short)b, y1 = (short)(b >> 16), x2 = (short)c, y2 = (short)(c >> 16);
+        return unchecked((int)(x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1));
     }
 
     /// <summary>8008492c: -1 unless the actor stands still on its own layer: no surface flags 0x420000, 800adb98 clear, no

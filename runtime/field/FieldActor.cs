@@ -59,6 +59,9 @@ public sealed class FieldActor
     /// 8007b9f4 takes it instead of the surface height): 1c / 1d (8009e810) and the 3-D walk (80097f54) write it, 1e
     /// (8009e224) clears it with the bit.</summary>
     public short Elevation;
+    /// <summary>Script entity +0x114: the movement zone 17 sets (four corners x0 z0 .. x3 z3, in the 16 bytes 80031bdc gave it
+    /// the first time); the walk keeps the actor inside it while +0x12c bit 0x1000 is set (80082494).</summary>
+    public short[] Zone = new short[8];
     /// <summary>The drawn object's (field entity +4) +0x0c / +0x14, cleared by 5b (80095284).</summary>
     public int ObjectC, Object14;
 }
