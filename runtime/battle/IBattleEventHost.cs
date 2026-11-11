@@ -8,7 +8,9 @@ namespace Xeno.Battle;
 /// </summary>
 public interface IBattleEventHost
 {
-    /// <summary>801e6ce8(message, portrait, flags): opens or drives the dialogue window of an actor; true once it closed.</summary>
+    /// <summary>801e6ce8(message, portrait, flags): opens or drives the battle's one event dialogue window (event state
+    /// +0x802) with the style [800d3278]+0x7f6 (<see cref="BattleCinematicState.Dialogue"/>; flags 0 = the style's);
+    /// true once it closed, when the routine also copies the defaults 801e9c10 back to the style (801e7160).</summary>
     bool Dialogue(int actor, int message, int portrait, int flags);
     /// <summary>800b39c0(frames, mode, red, green, blue): the battle screen fader (mode 2 = subtractive blend).</summary>
     void Fader(int frames, int mode, int red, int green, int blue);

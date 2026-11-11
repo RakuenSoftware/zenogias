@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Wol.Engine.Combat;
@@ -13,9 +14,62 @@ namespace Xeno.Tests.Domain;
 /// joins as character ids, -id leaves like fe 19, an 'm' suffix mounts the member like fe 41, e.g. 70.15:-2+0m+3m), the encounter is
 /// <see cref="BattleEncounter.FromDisc"/>, and it runs with player inputs (the basic attack on the first enemy, renderer
 /// receipts acknowledged as the drawing would; enemies decide through the enemy AI interpreter) until the battle ends or stops.
+/// A formation with an event program runs it through the battle loop's calls (opening, call sites, closing run) with a
+/// headless host that records each engine routine and finishes its waits a few frames later, as the scene would.
 /// </summary>
 internal static class DiscBattleContracts
 {
+    private sealed class Host : Xeno.Battle.IBattleEventHost
+    {
+        public Xeno.Battle.BattleEventInterpreter? Interpreter;
+        public BattleCinematicState? State;
+        /// <summary>--disc-battle-drawn: sprite routines run on the battle effect interpreter's sprite tasks.</summary>
+        public Xeno.Battle.BattlePlayback? Playback;
+        public readonly System.Collections.Generic.SortedDictionary<string, int> Calls = new(StringComparer.Ordinal);
+        private readonly System.Collections.Generic.List<(int Due, Action Done)> _pending = new();
+        private int _frame, _dialogueOpen = -1;
+        private void Note(string name) => Calls[name] = Calls.GetValueOrDefault(name) + 1;
+        private void Later(Action done) => _pending.Add((_frame + 3, done));
+        public void Frame() { _frame++; foreach (var (_, done) in _pending.Where(p => p.Due <= _frame).ToList()) done(); _pending.RemoveAll(p => p.Due <= _frame); }
+        public bool Dialogue(int actor, int message, int portrait, int flags)
+        {
+            if (_dialogueOpen < 0) { Note("Dialogue"); _dialogueOpen = _frame; return false; }
+            if (_frame - _dialogueOpen < 3) return false;
+            _dialogueOpen = -1; State!.Dialogue = Xeno.Battle.BattleEventInterpreter.DialogueDefaults; return true;
+        }
+        public void Fader(int frames, int mode, int red, int green, int blue) => Note("Fader");
+        public void GearAction(int gear, int targetMask, int action) { Note("GearAction"); Later(() => Interpreter!.GearActionFinished(gear)); }
+        public void GearActionRetire() => Note("GearActionRetire");
+        public void GearAnimation(int gear, int targetMask, int animation) => Note("GearAnimation");
+        public void ReturnDestination(int field, int yaw, int entry, int mode) => Note("ReturnDestination");
+        public void Movie(int mode, int file, int fade, int frames) => Note("Movie");
+        public void SceneShake(int x, int y, int z, int ticks) => Note("SceneShake");
+        public void Choreography(int handle, int clip) => Note("Choreography");
+        public (int Resource, int Handle) BindChoreography(int participant, int asset) { Note("BindChoreography"); return (asset, participant); }
+        public void RemoveChoreography(int handle, int resource) => Note("RemoveChoreography");
+        public void ResetCamera() => Note("ResetCamera");
+        public void MusicFade(int volume, int ticks) => Note("MusicFade");
+        public void Sound(bool resident, int sound, int volume, int pan) => Note("Sound");
+        public void SoundVolume(bool resident, int sound, int volume) => Note("SoundVolume");
+        public void Mount() => Note("Mount");
+        public void SpriteAnimation(int participant, int animation) { Note("SpriteAnimation"); Playback?.StartEventAnimation(participant, animation, -1, () => Interpreter!.SpriteFinished(participant)); }
+        public void SpriteAnimationRestart(int participant) { Note("SpriteAnimationRestart"); Playback?.RestartEventAnimation(participant); }
+        public void SpritePlaybackReset(int participant) { Note("SpritePlaybackReset"); Playback?.ResetEventPlayback(participant); }
+        public void SpriteTravel(int participant, int x, int y, int z, bool turn) { Note("SpriteTravel"); Later(() => Interpreter!.SpriteFinished(participant)); }
+        public void PrepareScriptedDamage(int target, int damageType) { Note("PrepareScriptedDamage"); Playback?.PrepareEventDamage(target, damageType); }
+        public void SpriteAttack(int attacker, int target, int animation)
+        {
+            Note("SpriteAttack");
+            if (Playback != null) Playback.StartEventAnimation(attacker, animation, target, () => Interpreter!.SpriteFinished(attacker));
+            else Later(() => Interpreter!.SpriteFinished(attacker));
+        }
+        public void AbilityCast(int caster, int target, int ability) => Note("AbilityCast");
+        public void PartyStatus(bool open) => Note("PartyStatus");
+        public void ClearSpriteHighlights() => Note("ClearSpriteHighlights");
+        public void Voice(int set, int clip) => Note("Voice");
+        public void BattleRoutine9c0e0() => Note("BattleRoutine9c0e0");
+    }
+
     public static void Run(string spec, string image, bool drawn = false, bool menu = false)
     {
         var parts = spec.Split(':'); int field = int.Parse(parts[0].Split('.')[0], CultureInfo.InvariantCulture), formation = int.Parse(parts[0].Split('.')[1], CultureInfo.InvariantCulture);
@@ -39,12 +93,30 @@ internal static class DiscBattleContracts
             Console.WriteLine($"  slot={slot} {(slot < 3 ? "character=" + actor.Character.Id + (live ? " (live roster record)" : " (copy)") : "enemy_type=" + actor.EnemyType)} mounted={actor.Mounted} hp={actor.Hp}/{actor.MaxHp} attack={actor.Character.Attack} defence={actor.Character.Defence} agility={actor.Character.Agility} row={actor.Row} home=({actor.Home.X:0.###},{actor.Home.Z:0.###})" + (slot >= 3 ? $" exp={actor.ExpReward} gold={actor.GoldReward}" : ""));
             if (slot < 3 && !live && !actor.Guest) throw new Exception("A party slot does not hold the live roster record.");
         }
-        int ticks = 0, attacks = 0, receipts = 0; string stop = "";
+        int ticks = 0, attacks = 0, receipts = 0, eventFrames = 0, calls = 0; string stop = ""; bool calling = false;
         // --disc-battle-drawn: every action plays its drawing on the battle effect interpreter instead of being
         // acknowledged at once; the run stops at the first opcode or state the interpreter does not have.
         var drawing = drawn ? new Xeno.Battle.BattlePlayback(encounter, disc, new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).EnemySet, arena.Configuration, world.NextRandom) : null;
+        Host? host = null;
+        if (encounter.EventProgram != null) { host = new Host { State = state.Script, Playback = drawing }; host.Interpreter = encounter.AttachEvent(host); }
         for (; ticks < 36000; ticks++)
         {
+            if (host != null)
+            {
+                host.Frame();
+                try
+                {
+                    if (encounter.AdvanceEvent()) { drawing?.Frame(); eventFrames++; if (!calling) calls++; calling = encounter.Event!.Calling; continue; }
+                }
+                catch (Xeno.Battle.BattleEventException error) { stop = "event: " + error.Message; break; }
+                catch (Xeno.Battle.BattleEffectException error) { stop = "event drawing: " + error.Message; break; }
+                calling = false;
+            }
+            if (state.Cycle.Stage == TurnStage.Finished)
+            {
+                if (encounter.AdvanceClosing()) { stop = "finished " + state.Phase + (state.Script is { } closed ? $" closing={closed.Closing} end_requested={closed.EndRequested}" : ""); break; }
+                continue;
+            }
             if (menu)
             {
                 // --disc-battle-menu: the player confirms the command ring (circle, 0x20) as the Godot view does: pressed on
@@ -67,11 +139,11 @@ internal static class DiscBattleContracts
                 if (playback.Completed != before) receipts++;
             }
             else if (playback.AwaitingPlayback && encounter.CompletePlayback(playback.Requested)) receipts++;
-            if (state.Cycle.Stage == TurnStage.Finished) { stop = "finished " + state.Phase; break; }
         }
         if (drawing != null && stop == "" && state.Queue.Playback.AwaitingPlayback)
             stop = $"tick budget: waiting on {state.Queue.Playback.Current.Kind} of slot {state.Queue.Actor?.Slot}; " + drawing.Describe();
         Console.WriteLine($"DISC_BATTLE_RUN battle={field}.{formation}{(drawn ? $" drawn drawings={drawing!.Drawings} frames={drawing.Frames}" : "")} ticks={ticks} player_attacks={attacks} receipts={receipts} stop=\"{stop}\"");
+        if (host != null) Console.WriteLine($"DISC_BATTLE_EVENT battle={field}.{formation} event={new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).Event} calls={calls} event_frames={eventFrames} executed={encounter.Event!.Executed} halted={(state.Script!.Halted ? 1 : 0)} camera_mode={state.Script.CameraMode} routines={string.Join(',', host.Calls.Select(p => $"{p.Key}:{p.Value}"))}");
         world.EndBattle();
     }
 }

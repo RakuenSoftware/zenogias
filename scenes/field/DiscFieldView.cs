@@ -41,7 +41,8 @@ public partial class DiscFieldView : Node3D
             var data = FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc));
             var (document, textures) = FieldDiscDocument.Build(data);
             // Retail's views are proper rotations of its y-down coordinates (look-at 80073750): draw mirrored.
-            Field = new FieldScene { MirrorView = XenoHandedness.MirrorView }; AddChild(Field);
+            // The player is held by the scripts' own rule (a7: a choice waits or 800b2176), not by an open window.
+            Field = new FieldScene { MirrorView = XenoHandedness.MirrorView, DialoguesHoldPlayer = false }; AddChild(Field);
             var loaded = Field.LoadField(document, textures);
             if (loaded != Error.Ok) throw new InvalidOperationException($"Field {FieldId} from the disc did not load: {loaded}");
             Field.PrepareEnvironment();
@@ -57,7 +58,7 @@ public partial class DiscFieldView : Node3D
             Host = new XenoFieldHost(Field, world, State)
             {
                 Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
-                Entrances = FieldSceneSource.Entrances(archive.Script), DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
+                Entrances = FieldSceneSource.Entrances(archive.Script), Walkmesh = new FieldWalkmesh(archive.Walkmesh), DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
             State.RandomEncounters = FieldEncounters.ForSection(archive.Encounters);
             State.Control.Field = loop.FieldId;
@@ -67,7 +68,7 @@ public partial class DiscFieldView : Node3D
             Host.PortraitFile = file => DialoguePortraitPictures.File(disc, file);
             var kernelNames = Host.KernelNames;
             Host.Text = new FieldTextSource(XenoFont.Load(disc), XenoDisc.Unpack(disc.DirectoryFile(1, 5)),
-                slot => XenoText.Encode(XenogearsAssets.NameResolver(world, kernelNames)(slot) ?? throw new InvalidOperationException($"Name slot {slot} has no name.")), world.PartyIdentity);
+                slot => XenoText.Encode(XenogearsAssets.NameResolver(world, kernelNames)(slot) ?? throw new InvalidOperationException($"Name slot {slot} has no name.")), world.PartyIdentity, FieldTextSource.ButtonMap(disc.Executable()));
             world.Variables.Write(2, loop.FieldEntry);
             InterpreterCreated?.Invoke(Interpreter);
             Interpreter.Start();
@@ -87,13 +88,13 @@ public partial class DiscFieldView : Node3D
     /// </summary>
     public void Tick(int buttons)
     {
-        State.Input.SetButtons(buttons);
+        State.Input.Poll(buttons); State.Input.Poll(buttons); // the pad's vsync step (8003634c), twice per 30 Hz frame
         if (Movies.Running)
         {
             switch (Movies.FieldWork)
             {
                 case FieldMovieFrame.Scripts:                                // 800a7ec4 -> 80073f50 (buffer swap), 80075910: actor 0 only (800a2054), dialogue windows
-                    DrawBuffer ^= 1; Interpreter.Frame(); Host.DialogueFrame(); break;
+                    State.Input.BeginFrame(); DrawBuffer ^= 1; Interpreter.Frame(); Host.DialogueFrame(); break;
                 case FieldMovieFrame.Field: FieldFrame(); break;            // 80077dac + 8007554c
             }
             int pressed = State.Input.Pressed; State.Input.Pressed = 0;
@@ -109,11 +110,14 @@ public partial class DiscFieldView : Node3D
 
     private void FieldFrame()
     {
+        State.Input.BeginFrame(); // 80074700
         DrawBuffer ^= 1;
         Host.CameraFrame();
         Interpreter.Frame();
+        Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
+        Interpreter.DrawPass(); // 80075c54: field entity +0x40..+0x48 = the drawn position
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
         // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.

@@ -68,6 +68,13 @@ public sealed class BattlePlayback : IBattleEffectHost
     public bool ComboActive => throw new BattleEffectException("Battle effect f8 kind 8 reads the Combo flag 800c4928, which the encounter does not model yet.");
     public int ActionResult(BattleEffectTask task)
     {
+        // A battle event's sprite drawing (801e9430 sets 800c360c = 1): the result bytes of record 0, 800c3eb0 + 150h +
+        // target = 800c4000 + target, which OP45 writes (EventResults).
+        if (_eventDrawings.Contains(task) || task.Parent is { } parent && _eventDrawings.Contains(Root(parent)))
+        {
+            var aimed = task.Target ?? throw new BattleEffectException($"Battle effect f8 on {task.Name} has no target task (+74).");
+            return EventResults[aimed.Slot];
+        }
         var playback = _encounter.State.Queue.Playback;
         if (!playback.AwaitingPlayback) throw new BattleEffectException($"Battle effect f8 on {task.Name} reads the action result outside an action.");
         ref readonly var action = ref playback.Current;
@@ -95,6 +102,45 @@ public sealed class BattlePlayback : IBattleEffectHost
     public void Spawned(BattleEffectTask child) => Presentation?.Invoke(child);
     public void Released(BattleEffectTask task) => Presentation?.Invoke(task);
 
+    // ---- battle event sprite drawings (the event interpreter's 801e9430 / 801e950c / 801e9550 / 801e9894) ----------
+
+    /// <summary>800c4000 + slot: the result byte of action record 0 a battle event's scripted attack reads (OP45 stores the
+    /// damage type there every execution, after 80085388 cleared the pending records).</summary>
+    public readonly int[] EventResults = new int[BattleState.SlotCount];
+    private readonly HashSet<BattleEffectTask> _eventDrawings = new();
+    private static BattleEffectTask Root(BattleEffectTask task) { while (task.Parent is { } up) task = up; return task; }
+    private BattleEffectTask EventSprite(int slot, string routine) =>
+        (uint)slot < (uint)Sprites.Length && Sprites[slot] is { } task ? task : throw new BattleEffectException($"Battle event {routine}: slot {slot} has no battle sprite task (a mounted body runs the Gear program interpreter).");
+
+    /// <summary>801e9430(slot, animation): 800c360c = 1, the sprite plays <paramref name="animation"/> (800245d8; negative =
+    /// ~n from the alternate set) with <paramref name="ended"/> as its cycle callback (80021bf8 -> 801e93e8); +b0 is the
+    /// animation when it is 1, else ff. <paramref name="target"/> is the slot the drawing acts on (801e9894's target), or -1.</summary>
+    public void StartEventAnimation(int slot, int animation, int target, Action ended)
+    {
+        var task = EventSprite(slot, "801e9430");
+        task.Target = target >= 0 ? EventSprite(target, "801e9894") : task.Target;
+        task.Cycle = finished => { if (ReferenceEquals(finished, task)) ended(); };
+        Vm.StartAnimation(task, animation);
+        task.Set8(0xb0, animation == 1 ? 1 : 0xff);
+        _eventDrawings.Add(task);
+    }
+    /// <summary>801e950c: 800245d8 with the sprite's current animation (+af) again.</summary>
+    public void RestartEventAnimation(int slot) { var task = EventSprite(slot, "801e950c"); Vm.StartAnimation(task, task.Animation); }
+    /// <summary>801e9550: +9e (wait) and +34 (frame base) = 0, +40 &amp;= ~fc.</summary>
+    public void ResetEventPlayback(int slot)
+    {
+        var task = EventSprite(slot, "801e9550");
+        task.Wait = 0; task.Frame = 0; task.Set32(0x40, task.S32(0x40) & ~0xfc);
+    }
+    /// <summary>OP45 every execution: 80085388 clears the pending damage records ([800c3eac]+2da = 0, no action may be
+    /// queued while the event has the frame) and 800c4000[target] = the damage type.</summary>
+    public void PrepareEventDamage(int target, int damageType)
+    {
+        if (_encounter.State.Queue.Playback.AwaitingPlayback) throw new BattleEffectException("Battle event OP45 clears the pending damage records (80085388) while an action still awaits its drawing.");
+        if ((uint)target >= (uint)EventResults.Length) throw new BattleEffectException($"Battle event OP45 names target {target}, outside the eleven result bytes 800c4000.");
+        EventResults[target] = damageType & 0xff;
+    }
+
     /// <summary>One battle frame of the playback: start the current action's drawing, run the effect tasks, and
     /// acknowledge the receipt when the drawing has ended.</summary>
     public void Frame()
@@ -110,6 +156,7 @@ public sealed class BattlePlayback : IBattleEffectHost
         AdvanceTravel();
         if (Trace && _travel is { } traced && !traced.Arrived) Console.WriteLine($"TRACE frame {Frames} pos ({traced.Task.S32(0) >> 16},{traced.Task.S32(4) >> 16},{traced.Task.S32(8) >> 16}) v ({traced.Task.S32(0xc)},{traced.Task.S32(0x10)},{traced.Task.S32(0x14)}) g {traced.Task.S32(0x1c)} speed {traced.Task.S32(0x18)} anim {traced.Task.Animation} cursor 0x{traced.Task.Cursor:x} wait {traced.Task.Wait} ground {traced.Task.S16(0x84)}");
         Publish();
+        _eventDrawings.RemoveWhere(task => task.Released || task.Cursor < 0);
         if (!playback.AwaitingPlayback || _receipt != playback.Requested) return;
         bool finished = _travel != null ? _travel.Arrived : _drawing == null ? _delay <= 0 : _cycled || _drawing.Cursor < 0;
         if (_drawing == null && _delay > 0) _delay--;
@@ -246,6 +293,7 @@ public sealed class BattlePlayback : IBattleEffectHost
                 // its bank's animation (80078998 -> 800aa7dc).
                 int animation = actor.Slot < 3 ? ~action.Animation : action.Animation;
                 Vm.VoicedMask = 0;   // 800b9904
+                _eventDrawings.Remove(task); // the action's record (800c360c) is read from here on
                 task.Cycle = ended => { if (ReferenceEquals(ended, _drawing)) _cycled = true; };
                 task.Target = Sprites[action.Target];
                 Vm.StartAnimation(task, animation); _drawing = task; Drawings++;

@@ -20,7 +20,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation : stru
             foreach(var property in script.EnumerateObject())if(property.Name is not ("combat_active" or "camera_mode" or "halted" or "scripted_defeat" or "end_requested"))throw new ArgumentException("Unknown battle script state: "+property.Name);
             scene.EventInstalled=true;scene.CombatActive=script.GetProperty("combat_active").GetBoolean();scene.CameraMode=script.GetProperty("camera_mode").GetInt32();
             ReadDependency("battle_script/combat_active","_event_clock");
-            // OP20, OP25 and OP21 only ever set their bytes (801e746c, 801e775c, 801e74b8).
+            // OP20, OP25 and OP37 only ever set their bytes (801e746c, 801e775c, 801e74b8).
             if(!script.TryGetProperty("halted",out var halted) || !script.TryGetProperty("scripted_defeat",out var defeat) || !script.TryGetProperty("end_requested",out var ended))throw new ArgumentException("Rebuild the installed battle event program for its halt, defeat and end state.");
             if(halted.GetBoolean() || defeat.GetBoolean() || ended.GetBoolean())throw new ArgumentException("A battle event starts without its halt, defeat or end flags.");
             Boolean("battle_script/halted",_=>scene.Halted,(_,value)=>{if(!value)throw new InvalidOperationException("Only battle end clears an event halt.");scene.Halt();});

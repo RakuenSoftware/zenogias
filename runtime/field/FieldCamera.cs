@@ -201,6 +201,29 @@ public sealed class FieldCamera
         return Xeno.Battling.BattlingMath.Length(new Xeno.Battling.BattlingVector(dx, dz, 0)) < 0x80;
     }
 
+    /// <summary>800af8a0: the up vector of the look-at (16.16; (0, 0x1000, 0) at field entry, 80072658).</summary>
+    public Fixed3 Up = new(0, 0x1000 << 16, 0);
+    /// <summary>800af9d0: angles of a rotation applied after the look-at (0 at entry 80072624; fe48 writes them).</summary>
+    public short RollX, RollY, RollZ;
+    /// <summary>800afa54 angles, 800afa5c offset (s16) and 800afac4 scale of the field's world (0, 0, 0x3000 at field init
+    /// 80070bf0..80070c28; nothing else writes them).</summary>
+    public short WorldAngleX, WorldAngleY, WorldAngleZ, WorldOffsetX, WorldOffsetY, WorldOffsetZ;
+    public int WorldScale = 0x3000;
+
+    /// <summary>
+    /// The view matrix 800afa64 of a frame (80073af4..80073c3c, 800722f4 -> 80072150): the look-at 80073750 from the eye
+    /// to the target (800af990), the roll before it (CompMatrix with RotMatrix(800af9d0)), the world rotation after it
+    /// (MulMatrix with RotMatrix(800afa54)), the translation RotTrans of the world offset (800afa78), and the rotation
+    /// scaled by the world scale (ScaleMatrix 80049dcc).
+    /// </summary>
+    public GteMatrix ViewMatrix(Fixed3 eye, Fixed3 target)
+    {
+        var look = PsxGte.CompMatrix(PsxGte.RotMatrix(RollX, RollY, RollZ), PsxGte.LookAt(eye, target, Up));
+        var t = PsxGte.RotTrans(look, WorldOffsetX, WorldOffsetY, WorldOffsetZ);
+        var view = PsxGte.MulMatrix(look, PsxGte.RotMatrix(WorldAngleX, WorldAngleY, WorldAngleZ)) with { TX = t.X, TY = t.Y, TZ = t.Z };
+        return PsxGte.ScaleMatrix(view, WorldScale, WorldScale, WorldScale);
+    }
+
     public Fixed3 Start(CameraFocus focus) => focus == CameraFocus.Target ? TargetStart : EyeStart;
     public Fixed3 End(CameraFocus focus) => focus == CameraFocus.Target ? TargetEnd : EyeEnd;
     public void SetStart(CameraFocus focus, Fixed3 value) { if (focus == CameraFocus.Target) TargetStart = value; else EyeStart = value; }

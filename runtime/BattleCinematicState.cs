@@ -13,13 +13,13 @@ public sealed class BattleCinematicState
     /// (80071e14, 80072110, 80079db0, and an enemy decision's variable write before them); the interpreter refuses
     /// one while the event is halted (801e87d0), so a halted event stays out of combat until battle end.</summary>
     public bool CombatActive { get=>_combatActive; set { if(value || !Halted)_combatActive=value; } }
-    /// <summary>OP20/OP21 halt byte (event state +0x800); battle end clears it before the closing run (800714e8).</summary>
+    /// <summary>The halt byte (event state +0x800) that OP20 (801e746c) and OP37 (801e74b8) set; battle end clears it before the closing run (800714e8).</summary>
     public bool Halted { get; private set; }
     /// <summary>800c3d44: an OP20 halted this event at some point of the battle.</summary>
     public bool HaltedByScript { get; private set; }
     /// <summary>800c3d5c (OP25): a defeat returns result 3 to the field instead of ending the game.</summary>
     public bool ScriptedDefeat;
-    /// <summary>800d2fc4 (OP21): the event ended the battle; the result program awards and shows nothing.</summary>
+    /// <summary>800d2fc4 (OP37, 801e74b8): the event ended the battle; the result program awards and shows nothing.</summary>
     public bool EndRequested { get; private set; }
     public BattleClosing Closing;
     /// <summary>The formation's event program is installed with the encounter (`battle_script`). An encounter
@@ -35,6 +35,9 @@ public sealed class BattleCinematicState
     public BattleReturnMode FieldReturn;
     /// <summary>Event OP24 (801e7700): the formation the main loop starts after this battle instead of the field.</summary>
     public ChainedBattle? Chain;
+    /// <summary>Event OP24 (801e7700): the entry mode byte 8005954c it wrote, whether or not it queued a formation; the
+    /// battle's return hands it to the field's <see cref="BattleEntryRegisters.Selected"/>.</summary>
+    public BattleEntryMode? SelectedEntry;
     public CinematicActorState[] Actors = [];
     public long Tick, Phase = -1, Quotient, GearTicket;
     public long[] ActorSteps = [], ChoreographyRequests = [];

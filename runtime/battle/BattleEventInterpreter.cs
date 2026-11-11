@@ -45,6 +45,7 @@ public sealed partial class BattleEventInterpreter
         Actors = new BattleEventActor[Math.Max(program.ActorCount, Participants)];
         for (int index = 0; index < Actors.Length; index++) Actors[index] = new BattleEventActor();
         Start();
+        State.Dialogue = DialogueDefaults;
     }
 
     public BattleEventProgram Program { get; }
@@ -64,8 +65,9 @@ public sealed partial class BattleEventInterpreter
     public readonly bool[] Busy = new bool[Participants];
     /// <summary>801e9c20 + participant: the sprite instruction of this participant has started.</summary>
     public readonly bool[] Started = new bool[Participants];
-    /// <summary>[800d3278]+0x7f6..0x7fe: the dialogue window x, y, width, height and flags (OP1A).</summary>
-    public readonly short[] DialogueStyle = [0x7fff, 0x7fff, 0x10, 0x8, 0];
+    /// <summary>801e9c10: the dialogue window defaults (x, y, width, height, flags) that event start (801e5420) and every
+    /// closed window (801e7160) copy to [800d3278]+0x7f6..0x7fe, and that OP1A uses for a zero operand.</summary>
+    public static readonly FieldDialogueStyle DialogueDefaults = new() { X = 0x7fff, Y = 0x7fff, Width = 0x10, Height = 0x8, Flags = 0x1f0 };
     /// <summary>[800d3278]+0x81e: the music volume byte OP2F leaves.</summary>
     public byte MusicVolume;
     /// <summary>800d2d50 (OP21): battle end returns 1 (800715a0).</summary>

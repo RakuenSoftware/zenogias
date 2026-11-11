@@ -173,9 +173,7 @@ public sealed partial class XenoSceneBindings
                     {
                         if (flags == 0) flags = current.Flags;
                         bool face = scene.DialoguePortraits.ContainsKey(actorId) && (flags & 2) == 0;
-                        var measure=current.Measure(message.Columns,message.Lines,true,face); int width=measure.Width,height=measure.Height;
-                        float x = current.X == 32767 ? 160 - width / 2 : (float)current.X, y = current.Y == 32767 ? ((flags & 4) != 0 ? 140 : 16) : (float)current.Y;
-                        layout = new(new(x, y), new(width, height), new(8, 8), ShowPortrait: face, PortraitRight: (flags & 1) != 0, DismissOnConfirm: dismiss);
+                        layout = current.BattleLayout(message.Columns,message.Lines,flags,face,dismiss);
                     }
                     else
                     {

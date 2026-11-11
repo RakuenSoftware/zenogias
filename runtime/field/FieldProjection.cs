@@ -11,9 +11,10 @@ public readonly record struct GteMatrix(short M11, short M12, short M13, short M
 
 /// <summary>
 /// The one field screen projection: 8007f814 (dialogue openers) and 80086200 (positional sound) both compose the view
-/// matrix 800afa64 with the actor's model matrix (field entity +0xc) through CompMatrix 8004931c, set it as the GTE
-/// rotation and translation (80049efc / 80049f8c) and project the local point (0, lift, 0) with RotTransPers 8004a64c.
-/// The GTE parts (RTPS with the unsigned Newton-Raphson division, IR saturation) follow the hardware.
+/// matrix 800afa64 (<see cref="FieldCamera.ViewMatrix"/>) with the actor's model matrix (field entity +0xc) through
+/// CompMatrix 8004931c (<see cref="PsxGte"/>), set it as the GTE rotation and translation (80049efc / 80049f8c) and project
+/// the local point (0, lift, 0) with RotTransPers 8004a64c. RTPS follows the hardware (unsigned Newton-Raphson division,
+/// IR saturation).
 /// </summary>
 public static class FieldProjection
 {
@@ -29,21 +30,6 @@ public static class FieldProjection
     }
 
     private static int Saturate16(long value) => (int)Math.Clamp(value, -0x8000, 0x7fff);
-
-    /// <summary>CompMatrix 8004931c: m0.R * m1.R (each product &gt;&gt; 12, saturated to s16) and m0.R * m1.T &gt;&gt; 12 + m0.T.</summary>
-    public static GteMatrix Compose(in GteMatrix m0, in GteMatrix m1)
-    {
-        var r = new short[9];
-        for (int row = 0; row < 3; row++)
-            for (int column = 0; column < 3; column++)
-            {
-                long sum = 0; for (int k = 0; k < 3; k++) sum += (long)m0[row, k] * m1[k, column];
-                r[row * 3 + column] = (short)Saturate16(sum >> 12);
-            }
-        long[] t = new long[3]; int[] mt = [m1.TX, m1.TY, m1.TZ], ot = [m0.TX, m0.TY, m0.TZ];
-        for (int row = 0; row < 3; row++) { long sum = 0; for (int k = 0; k < 3; k++) sum += (long)m0[row, k] * mt[k]; t[row] = (sum >> 12) + ot[row]; }
-        return new(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], (int)t[0], (int)t[1], (int)t[2]);
-    }
 
     /// <summary>RotTransPers 8004a64c (RTPS, sf=1, lm=0): the screen point of <paramref name="vector"/>.</summary>
     public static (int X, int Y) RotTransPers(in GteMatrix m, (int X, int Y, int Z) vector, int h)
@@ -67,26 +53,13 @@ public static class FieldProjection
         return (sx, sy);
     }
 
-    /// <summary>8007f814 / 80086200: the screen point of the actor's local (0, lift, 0).</summary>
-    public static (int X, int Y) ActorPoint(in GteMatrix view, in GteMatrix actor, int lift, int h) => RotTransPers(Compose(view, actor), (0, lift, 0), h);
+    /// <summary>8007f814 / 80086200: CompMatrix(view 800afa64, the actor's model matrix field entity +0xc) and the screen
+    /// point of the local (0, lift, 0).</summary>
+    public static (int X, int Y) ActorPoint(in GteMatrix view, in GteMatrix actor, int lift, int h) => RotTransPers(PsxGte.CompMatrix(view, actor), (0, lift, 0), h);
 
-    /// <summary>
-    /// The view matrix of a look-at from <paramref name="eye"/> to <paramref name="target"/> (integer field units, y down):
-    /// rows r = up x f, u = f x r, f with up (0, 0x1000, 0) (80073750, up stored at 800af8a4 by 80072658), each normalised
-    /// to 4.12, translation -R * eye. The normalisation is computed in double precision, not by VectorNormal 80048d7c.
-    /// </summary>
-    public static GteMatrix LookAt((int X, int Y, int Z) eye, (int X, int Y, int Z) target)
-    {
-        double fx = target.X - eye.X, fy = target.Y - eye.Y, fz = target.Z - eye.Z;
-        double fl = Math.Sqrt(fx * fx + fy * fy + fz * fz); if (fl == 0) return GteMatrix.Identity;
-        fx /= fl; fy /= fl; fz /= fl;
-        // r = up x f with up = (0, 1, 0): (fz, 0, -fx)
-        double rx = fz, ry = 0, rz = -fx, rl = Math.Sqrt(rx * rx + rz * rz); if (rl == 0) { rx = 1; rl = 1; }
-        rx /= rl; rz /= rl;
-        double ux = fy * rz - fz * ry, uy = fz * rx - fx * rz, uz = fx * ry - fy * rx;
-        short Q(double value) => (short)Math.Clamp(Math.Round(value * 4096), -0x8000, 0x7fff);
-        short[] r = [Q(rx), Q(ry), Q(rz), Q(ux), Q(uy), Q(uz), Q(fx), Q(fy), Q(fz)];
-        int T(int row) => (int)-(((long)r[row * 3] * eye.X + (long)r[row * 3 + 1] * eye.Y + (long)r[row * 3 + 2] * eye.Z) >> 12);
-        return new(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], T(0), T(1), T(2));
-    }
+    /// <summary>The actor's model matrix (field entity +0xc): RotMatrix of its rotation (+0x50/+0x52/+0x54) scaled by the
+    /// script entity's scale (+0xf4/+0xf6/+0xf8, 0x1000 at creation 80080cc8; 80072254), translation its position in
+    /// field units.</summary>
+    public static GteMatrix ActorMatrix(FieldActor actor, Fixed3 position, int scaleX = 0x1000, int scaleY = 0x1000, int scaleZ = 0x1000)
+        => PsxGte.ScaleMatrix(PsxGte.RotMatrix((short)actor.RotationX, (short)actor.RotationY, (short)actor.RotationZ), scaleX, scaleY, scaleZ) with { TX = position.X >> 16, TY = position.Y >> 16, TZ = position.Z >> 16 };
 }

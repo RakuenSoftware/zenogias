@@ -25,12 +25,15 @@ public sealed partial class BattleEncounter
 
     /// <summary>An encounter decoded from the disc at load time: formation, enemies, arena layout and every battle table
     /// (<see cref="BattleEncounterSource"/>) with the live campaign's party; enemies decide by running their set's AI
-    /// programs (directory 13 file 2s) in <see cref="EnemyAiInterpreter"/>.</summary>
+    /// programs (directory 13 file 2s) in <see cref="EnemyAiInterpreter"/>. A formation with an event (flag 0x20) installs
+    /// its program from the event bank (<see cref="DiscEvent"/>), run by <see cref="AdvanceEvent"/> once the scene attached it.</summary>
     public static BattleEncounter FromDisc(XenoWorld world,XenoDisc disc,int field,int formation,CommandExecutor<XenoWorld,CombatCommand>? commands=null)
     {
         var row=BattleArenaSource.Formation(FieldArchive.Load(disc,field).Encounters,formation);var source=new BattleFormation(row);
         using var document=BattleEncounterSource.Build(disc,field,formation,LiveFighters(world,(source.Flags&BattleEncounterSource.EscortFlag)!=0));
         var script=new EnemyAiScript(disc.DirectoryFile(BattleSource.EnemyDirectory,source.EnemySet*2));
-        return new BattleEncounter(world,document.RootElement,commands??new(new XenogearsCombatRules()),script);
+        var encounter=new BattleEncounter(world,document.RootElement,commands??new(new XenogearsCombatRules()),script);
+        if (DiscEvent(disc,source) is { } battleEvent) encounter.InstallEvent(battleEvent.Program,battleEvent.Messages);
+        return encounter;
     }
 }

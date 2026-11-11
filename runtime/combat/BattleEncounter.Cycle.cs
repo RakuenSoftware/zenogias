@@ -15,6 +15,8 @@ public sealed partial class BattleEncounter
         for (int transitions=0;transitions<32;transitions++)
         {
             var result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.AdvanceTurn));if (!result.Succeeded) return result;
+            // A call site of the battle loop handed the frame to the event program (AdvanceEvent runs the call).
+            if(State.Script is {CombatActive:false})return CommandResult.Success;
             var cycle=State.Cycle;var queue=State.Queue;var timing=State.Timing;
             switch (cycle.Stage)
             {
