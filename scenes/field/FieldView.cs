@@ -27,6 +27,7 @@ public partial class FieldView : Node3D, IScenePresentation
     private XenogearsAssets _assets = null!;
     /// <summary>Installed palette rows the field's scripts fade (fe dd), when it has any.</summary>
     public XenoPaletteFades? PaletteFades { get; private set; }
+    public XenoWalkLayers? WalkLayers { get; private set; }
     public XenoScreenPicture? ScreenPicture { get; private set; }
     public XenoTextureRegions? TextureRegions { get; private set; }
     /// <summary>Pictures composed from VRAM words at run time (texture copies that read each other, texture movies, mode-5 field change).</summary>
@@ -46,7 +47,7 @@ public partial class FieldView : Node3D, IScenePresentation
         using var Document = content["document"].AsGodotDictionary(); using var Textures = content["textures"].AsGodotDictionary(); Definition=new(Document); Field = new FieldScene { AdditiveHighlightLimit = 4 }; AddChild(Field);
         var result = Field.LoadField(Document, Textures); if (result != Error.Ok) { _loop.FieldFailed("Cannot construct installed field: " + result); return; } Field.ControlEnabled = !battle;
         if (!battle) { if (Field.ScreenLayer==null) Field.CreateScreenLayer(); Compass=FieldCompass.Install(Field,Document,Textures); Minimap=WorldMapMinimap.Install(Field,Document,Textures,()=>ScriptEvents?.World); }
-        PaletteFades = XenoPaletteFades.Load(Field, Document, Textures);
+        PaletteFades = XenoPaletteFades.Load(Field, Document, Textures); WalkLayers = XenoWalkLayers.Load(Document);
         ScreenPicture = XenoScreenPicture.Load(Field, Document, Textures);
         TextureRegions = XenoTextureRegions.Load(Field, Document, Textures);
         Vram = XenoVramPictures.Load(Field, Document, Textures, _assets.FieldData(Document));

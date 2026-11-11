@@ -28,7 +28,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
         _sceneManager=GetNode<Wol.Engine.SceneManager>("/root/SceneManager"); _interactionPrograms.Clear();
         PrepareRigAssets(program);
-        var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign,GearSlotActors) { PaletteFades=PaletteFades, ScreenPicture=ScreenPicture, TextureRegions=TextureRegions, Vram=Vram };
+        var bindings = new XenoSceneBindings(program, Field, _loop.Audio, _assets.AudioAsset, _assets.PortraitAsset, BindCharacter, BindRig,checkpoint,PartyActors,campaign,GearSlotActors) { PaletteFades=PaletteFades, WalkLayers=WalkLayers, ScreenPicture=ScreenPicture, TextureRegions=TextureRegions, Vram=Vram };
         if(Vram!=null){Vram.Complete=receipt=>ScriptEvents?.Complete(receipt)==true;Vram.Display=()=>XenoVramPictures.CaptureDisplay(Field);}
         if(Encounter==null)bindings.Field.GearGraphics=_loop.FieldGearGraphics;
         if(program.TryGetProperty("worldmap_encounters",out var mapEncounters))
