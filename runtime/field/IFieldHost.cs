@@ -51,15 +51,15 @@ public interface IFieldHost
 
     /// <summary>The dialogue window records (800c26b0) the handlers allocate, find and close.</summary>
     FieldDialogueWindows DialogueWindows { get; }
-    /// <summary>A handler set window <paramref name="index"/>'s state to 0 (f4 8009bf14, 9c 8009bc78, 8009c5a8): it starts
-    /// closing; the presenter takes it down.</summary>
-    void DialogueWindowClosing(int index);
     /// <summary>8009c5a8 gates: 800adb2c, 800afd04 set or 800adb64 != 0xff (scene changes and menus that hold dialogue).</summary>
     bool DialogueSuppressed { get; }
     /// <summary>800adb70 != 0: the dialogue opener skips its disc check (8008a558 / <see cref="DiscBusy"/>).</summary>
     bool DialogueSkipsDiscCheck { get; }
-    /// <summary>8009c154(portrait): false while the portrait is still loading (retail returns -1 and the opener retries).</summary>
-    bool DialoguePortraitReady(int portrait);
+    /// <summary>Overlay table 800ae1e0: per portrait id two directory-4 file numbers less 0x46 (picture, mirrored picture).</summary>
+    byte[] PortraitFiles { get; }
+    /// <summary>80070340 for portrait cache slot <paramref name="slot"/>: directory 4 files 0x46 + <paramref name="file"/> and
+    /// 0x46 + <paramref name="second"/> (TIMs) go to the slot's VRAM places (800aeae4).</summary>
+    void UploadPortrait(int slot, int portrait, int file, int second);
     /// <summary>8007f814(actor, &amp;x, &amp;y, lift) and 80086200 (lift 0): the actor's local point (0, lift, 0) on the 320x224
     /// screen, through the one field projection (<see cref="FieldProjection"/>).</summary>
     (int X, int Y) ActorScreenPoint(int actor, int lift);
@@ -176,12 +176,11 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     public virtual void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
     public FieldDialogueWindows DialogueWindows { get; } = new();
-    public readonly System.Collections.Generic.List<int> ClosedWindows = new();
-    public virtual void DialogueWindowClosing(int index) => ClosedWindows.Add(index);
     public bool DialogueSuppressed { get; set; }
     public bool DialogueSkipsDiscCheck { get; set; }
-    public bool PortraitReady = true;
-    public virtual bool DialoguePortraitReady(int portrait) => PortraitReady;
+    public byte[] PortraitFiles { get; set; } = new byte[0x200];
+    public readonly System.Collections.Generic.List<(int Slot, int Portrait, int File, int Second)> Uploads = new();
+    public virtual void UploadPortrait(int slot, int portrait, int file, int second) => Uploads.Add((slot, portrait, file, second));
     public (int X, int Y) ScreenPoint;
     public virtual (int X, int Y) ActorScreenPoint(int actor, int lift) => lift == 0 && ScreenX.TryGetValue(actor, out int x) ? (x, 0) : ScreenPoint;
     public byte[] DialogueBlock { get; set; } = [];

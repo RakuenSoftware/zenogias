@@ -46,6 +46,22 @@ public static class XenoText
         code is >= 61 and <= 86 ? ((char)(code - 61 + 'a')).ToString() :
         Punctuation.TryGetValue(code, out char mark) ? mark.ToString() : ((char)(0xe000 + code)).ToString();
 
+    /// <summary>Text to font codes (the inverse of <see cref="Character"/>), 0-terminated: a name slot's text as the text
+    /// renderer reads it (8006d634).</summary>
+    public static byte[] Encode(string text)
+    {
+        var bytes = new List<byte>(text.Length + 1);
+        foreach (char c in text)
+        {
+            int code = c is >= '0' and <= '9' ? c - '0' + 22 : c is >= 'A' and <= 'Z' ? c - 'A' + 32 : c is >= 'a' and <= 'z' ? c - 'a' + 61 : c >= 0xe000 && c < 0xe100 ? c - 0xe000 : -1;
+            if (code < 0) foreach (var (key, mark) in Punctuation) if (mark == c) code = key;
+            if (code < 0) throw new InvalidDataException($"Character '{c}' has no font code.");
+            bytes.Add((byte)code);
+        }
+        bytes.Add(0);
+        return bytes.ToArray();
+    }
+
     /// <summary>0f 09/0a/0c (jump table 80018a7c -> 80033cf0): (glyph mode, signed).</summary>
     private static readonly Dictionary<int, (int Mode, bool Signed)> NumberControls = new() { [9] = (0, false), [10] = (1, false), [12] = (1, true) };
 

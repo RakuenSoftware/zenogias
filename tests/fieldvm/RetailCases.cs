@@ -20,11 +20,14 @@ internal static class RetailCases
     private sealed class Host : UnboundFieldHost
     {
         public Host(int[] party) : base(party) { }
-        public override void DialogueWindowClosing(int index) { }
     }
 
-    public static int Run(string path)
+    private static byte[] _portraitFiles = [];
+
+    public static int Run(string path, string disc1)
     {
+        using (var disc = Xeno.Disc.XenoDisc.OpenImage(disc1))
+            _portraitFiles = Xeno.Disc.XenoDisc.Unpack(disc.DirectoryFile(Xeno.Disc.FieldVram.OverlayDirectory, Xeno.Disc.FieldVram.OverlayFile))[(int)(0x800ae1e0u - Xeno.Disc.FieldVram.OverlayBase)..];
         using var document = JsonDocument.Parse(File.ReadAllBytes(path));
         int passed = 0, failed = 0;
         var perOpcode = new SortedDictionary<string, (int Pass, int Fail)>();
@@ -72,13 +75,24 @@ internal static class RetailCases
             var record = host.DialogueWindows[index]; var w = windows[index];
             record.Flags = (ushort)w.GetProperty("flags").GetInt32(); record.Closing = (short)w.GetProperty("closing").GetInt32(); record.Age = (ushort)w.GetProperty("age").GetInt32();
             record.State = (short)w.GetProperty("state").GetInt32(); record.Owner = (short)w.GetProperty("owner").GetInt32(); record.Actor = (short)w.GetProperty("actor").GetInt32();
+            int Field(string name, int fallback) => w.TryGetProperty(name, out var value) ? value.GetInt32() : fallback;
+            var text = record.Text; text.Initialise(0, 0, 0, 0, Field("lines", 0));
+            text.Flags = (ushort)Field("text_flags", 0); text.Stop = (byte)Field("stop", 0); text.EndPending = (byte)Field("end", 0); text.Timer = (short)Field("timer", 0);
+            record.PortraitShown = (byte)Field("pshown", 0); record.Portrait = (byte)Field("portrait", 0x80);
+            record.Choice = (short)Field("choice", -1); record.ChoiceFirst = (short)Field("first", 0); record.ChoiceCount = (short)Field("count", 0); record.ChoiceCursor = (short)Field("cursor", 0);
         }
         host.DialogueWindows.OpenMask = (ushort)item.GetProperty("mask").GetInt32();
         var gates = item.GetProperty("gates").EnumerateArray().Select(e => e.GetInt64()).ToArray();
         host.DialogueSuppressed = gates[0] != 0 || gates[1] != 0 || gates[3] != 0xff;
         host.DialogueSkipsDiscCheck = gates[4] != 0;
         host.DiscBusy = gates[0] != 0 || item.GetProperty("disc").GetInt64() != 0; // 8008a558
-        host.PortraitReady = item.GetProperty("portrait_load").GetInt64() != 0xffffffff;
+        host.PortraitFiles = _portraitFiles;
+        if (item.TryGetProperty("portraits", out var cache))
+        {
+            var portraits = host.DialogueWindows.Portraits;
+            for (int slot = 0; slot < 3; slot++) { portraits.Ids[slot] = (short)cache.GetProperty("ids")[slot].GetInt32(); portraits.States[slot] = (short)cache.GetProperty("states")[slot].GetInt32(); portraits.Seconds[slot] = (short)cache.GetProperty("seconds")[slot].GetInt32(); }
+            portraits.Cursor = cache.GetProperty("cursor").GetInt32();
+        }
         host.ScreenPoint = (item.GetProperty("screen_point")[0].GetInt32(), item.GetProperty("screen_point")[1].GetInt32());
         host.DialogueBlock = Convert.FromHexString(item.GetProperty("block").GetString()!);
         if (item.TryGetProperty("directions", out var directions))
@@ -163,6 +177,31 @@ internal static class RetailCases
             var expected = (w.GetProperty("flags").GetInt32(), w.GetProperty("closing").GetInt32(), w.GetProperty("age").GetInt32(), w.GetProperty("state").GetInt32(), w.GetProperty("owner").GetInt32(), w.GetProperty("actor").GetInt32());
             var actual = ((int)record.Flags, (int)record.Closing, (int)record.Age, (int)record.State, (int)record.Owner, (int)record.Actor);
             if (expected != actual) return $"dialogue window {index}: retail {expected}, runtime {actual}";
+            if (w.TryGetProperty("text_flags", out _))
+            {
+                var text = record.Text;
+                var expectedText = (w.GetProperty("text_flags").GetInt32(), w.GetProperty("stop").GetInt32(), w.GetProperty("end").GetInt32(), w.GetProperty("timer").GetInt32(), w.GetProperty("choice").GetInt32(), w.GetProperty("first").GetInt32(), w.GetProperty("count").GetInt32(), w.GetProperty("cursor").GetInt32());
+                var actualText = ((int)text.Flags, (int)text.Stop, (int)text.EndPending, (int)text.Timer, (int)record.Choice, (int)record.ChoiceFirst, (int)record.ChoiceCount, (int)record.ChoiceCursor);
+                if (expectedText != actualText) return $"dialogue window {index} text/choice: retail {expectedText}, runtime {actualText}";
+            }
+            if (after.TryGetProperty("colours", out var colours))
+            {
+                var lines = colours[index];
+                for (int sprite = 0; sprite < lines.GetArrayLength(); sprite++)
+                {
+                    var c = lines[sprite]; var wanted = (c[0].GetInt32(), c[1].GetInt32(), c[2].GetInt32());
+                    var shown = sprite / 4 < record.Text.Lines && record.Text.LineColour is { } colour ? ((int)colour.R, (int)colour.G, (int)colour.B) : (0, 0, 0);
+                    if (wanted != shown) return $"dialogue window {index} line sprite {sprite} colour: retail {wanted}, runtime {shown}";
+                }
+            }
+        }
+        if (after.TryGetProperty("portraits", out var cacheAfter))
+        {
+            var portraits = host.DialogueWindows.Portraits;
+            var expected = string.Join(",", new[] { "ids", "states", "seconds" }.SelectMany(name => cacheAfter.GetProperty(name).EnumerateArray().Select(v => v.GetInt32()))) + ";" + cacheAfter.GetProperty("cursor").GetInt32();
+            var actual = string.Join(",", portraits.Ids.Concat(portraits.States).Concat(portraits.Seconds)) + ";" + portraits.Cursor;
+            if (expected != actual) return $"portrait cache retail {expected}, runtime {actual}";
+            if (after.GetProperty("uploads").GetInt32() != 2 * host.Uploads.Count) return $"portrait 80070340 calls retail {after.GetProperty("uploads").GetInt32()}, runtime {2 * host.Uploads.Count} (picture and mirrored picture per upload)";
         }
         if (after.GetProperty("mask").GetInt32() != host.DialogueWindows.OpenMask) return $"window open mask retail {after.GetProperty("mask").GetInt32():x}, runtime {host.DialogueWindows.OpenMask:x}";
         if (after.GetProperty("opened").GetInt32() != vm.DialoguesOpened) return $"windows opened this frame retail {after.GetProperty("opened").GetInt32()}, runtime {vm.DialoguesOpened}";

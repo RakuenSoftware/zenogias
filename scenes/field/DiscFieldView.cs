@@ -54,6 +54,11 @@ public partial class DiscFieldView : Node3D
                 Entrances = FieldSceneSource.Entrances(archive.Script), EncounterTable = archive.Encounters, DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
+            Host.Interpreter = Interpreter;
+            Host.PortraitFile = file => DialoguePortraitPictures.File(disc, file);
+            var kernelNames = Host.KernelNames;
+            Host.Text = new FieldTextSource(XenoFont.Load(disc), XenoDisc.Unpack(disc.DirectoryFile(1, 5)),
+                slot => XenoText.Encode(XenogearsAssets.NameResolver(world, kernelNames)(slot) ?? throw new InvalidOperationException($"Name slot {slot} has no name.")), world.PartyIdentity);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();
             // 800a5ed0: after field init (80070cc8 runs the startup scripts, 800a28d4 -> 800a1ec8) a pending music change
@@ -68,8 +73,8 @@ public partial class DiscFieldView : Node3D
     public void Tick()
     {
         Host.CameraFrame();
-        Host.SyncDialogueWindows();
         Interpreter.Frame();
+        Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
     }

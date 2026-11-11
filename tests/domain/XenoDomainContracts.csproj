@@ -25,6 +25,7 @@
     <Compile Include="../../runtime/field/FieldScreen.cs" />
     <Compile Include="../../runtime/field/FieldActor.cs" />
     <Compile Include="../../runtime/field/FieldDialogueWindows.cs" />
+    <Compile Include="../../runtime/field/FieldTextWindow.cs" />
     <Compile Include="../../runtime/FieldLaunchState.cs" />
     <Compile Include="../../runtime/worldmap/*.cs" />
     <Compile Include="../../runtime/FieldTransitionState.cs" />
