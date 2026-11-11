@@ -64,6 +64,39 @@ public sealed partial class FieldInterpreter
         // is set); 1 byte.
         Register(0xb7, static vm => { vm.Host.Camera.FollowFlags |= 0x4000; vm.Advance(1); });
         Register(0xb8, static vm => { vm.Host.Camera.FollowFlags &= 0xbfff; vm.Advance(1); });
+        // b6 distance frames (8009b6ac; operands +1 and +3 through 800acdec): 8009ae3c(distance, frames): with frames the
+        // distance 800af9f8 moves to the goal: 800afa10 = frames, 800afa14 = distance &lt;&lt; 16, 800afa18 =
+        // -((distance - goal) &lt;&lt; 16) / frames, follow flag 0x10; with none it becomes the goal at once (800afa10 = 0,
+        // 800b21d8 + 2). Either way the follow flags keep their low 16 bits less 0x2000. 5 bytes.
+        Register(0xb6, static vm =>
+        {
+            var camera = vm.Host.Camera;
+            int goal = vm.ImmediateOrVariable(1), frames = vm.ImmediateOrVariable(3);
+            if (frames != 0)
+            {
+                camera.DistanceStep = Divide(unchecked(-((camera.Distance - goal) << 16)), frames);
+                camera.FollowFlags |= 0x10;
+                camera.DistanceTicks = (short)frames;
+                camera.DistanceFixed = camera.Distance << 16;
+            }
+            else { camera.Distance = goal; camera.DistanceTicks = 0; camera.Release += 2; }
+            camera.FollowFlags &= 0xdfff;
+            vm.Advance(5);
+        });
+        // fe 48 x z y flags (8008b518): the view's roll angles 800af9d0 (8009cf78, 0x80), 800af9d4 (8009cfbc, 0x40), 800af9d2
+        // (8009d000, 0x20); 9 bytes.
+        Register(0x148, static vm =>
+        {
+            var camera = vm.Host.Camera; int flags = vm.U8(8);
+            camera.RollX = (short)vm.Operand(2, flags, 0x80);
+            camera.RollZ = (short)vm.Operand(4, flags, 0x40);
+            camera.RollY = (short)vm.Operand(6, flags, 0x20);
+            vm.Advance(9);
+        });
+        // fe 22 var (8009b664): the variable at +1 (800acdb8, 800a3074) takes the camera distance 800af9f8; 4 bytes.
+        Register(0x122, static vm => { vm.Set(vm.U16(2), vm.Host.Camera.Distance); vm.Advance(4); });
+        // a5 var (8009a534): the variable at +1 (800acdb8, 800a3074) takes the camera's octant (8009a514); 3 bytes.
+        Register(0xa5, static vm => { vm.Set(vm.U16(1), vm.CameraOctant()); vm.Advance(3); });
         // ee from to (80091720): camera track point "to" = point "from" (0 target start 800af8f0, 1 target end 800af900,
         // 2 eye start 800af910, 3 eye end 800af920); 800afc7c + 1; 3 bytes.
         Register(0xee, static vm =>
@@ -73,6 +106,18 @@ public sealed partial class FieldInterpreter
             if (from > 3 || to > 3) throw vm.Error($"ee: track point {(from > 3 ? from : to)} does not exist (retail copies uninitialised stack words)");
             vm.SetTrackPoint(to, vm.TrackPoint(from));
             vm.Budget++; vm.Advance(3);
+        });
+        // eb x z y heading pitch distance flags x z y (800910c0): ec's point from a point of its own: x +1 (flags +13 bit 0x80),
+        // z +3 (0x40), y +5 (0x20), heading +7 (0x10), pitch +9 (8), distance +0xb (4), s16 literals or variables; the integer
+        // x, z and y go to the variables at +0xe, +0x10 and +0x12. 800afc7c + 1; 20 bytes.
+        Register(0xeb, static vm =>
+        {
+            var camera = vm.Host.Camera; int flags = vm.U8(13);
+            var origin = new Fixed3(vm.Operand(1, flags, 0x80) << 16, vm.Operand(5, flags, 0x20) << 16, vm.Operand(3, flags, 0x40) << 16);
+            int heading = vm.Operand(7, flags, 0x10), pitch = vm.Operand(9, flags, 0x08), distance = vm.Operand(11, flags, 0x04);
+            var point = FieldCamera.Orbit(origin, pitch, distance, (short)camera.SnapshotScale, 0, (short)heading, 0);
+            vm.Set(vm.U16(14), (short)(point.X >> 16)); vm.Set(vm.U16(16), (short)(point.Z >> 16)); vm.Set(vm.U16(18), (short)(point.Y >> 16));
+            vm.Budget++; vm.Advance(20);
         });
         // ec origin heading pitch distance flags x z y (80091318): the point at the distance (times 800af93a) from track
         // point "origin" along the pitch, turned by the heading (FieldCamera.Orbit with 80091008); its integer x, z and y

@@ -14,6 +14,9 @@ public sealed class FieldRigSlots
     /// slot starts with when the rigs load (800a24c4) and the last one fe 3c started; 800b225f[slot] (cleared by 93).</summary>
     public readonly int[] Resource = new int[Capacity], Animation = new int[Capacity];
     public readonly byte[] State = new byte[Capacity];
+    /// <summary>800b234a (s16): the word the field frame hands the mecha module each frame (80077b08 -> 801e738c); 0x40 at
+    /// field entry (80070688), fe ce writes it.</summary>
+    public short FrameWord = 0x40;
 }
 
 public sealed partial class FieldInterpreter
@@ -97,6 +100,21 @@ public sealed partial class FieldInterpreter
                     entity.Flags4 |= 0x2000;
                     vm.Advance(5); break;
                 default: break;   // 800a133c: other modes only yield
+            }
+            vm.Yielded = true;
+        });
+        // fe ca mode (800a0ee8): the running actor's rig slot (+0x12c bits 13..15), +4 loses 0x2000. Mode 0: the slot's
+        // controller +0x34 = 0; mode 1: the slot's Gear is freed (801e8030) and 800b2264 counts one slot fewer; both 3 bytes.
+        // Other modes leave the PC one past the fe byte (the dispatcher's advance). The frame yields.
+        Register(0x1ca, static vm =>
+        {
+            var entity = vm.Entity; int slot = (int)(entity.Flags12C >> 13) & 7;
+            entity.Flags4 &= ~0x2000u;
+            switch (vm.U8(2))
+            {
+                case 0: vm.Host.PauseRig(slot); vm.Advance(3); break;
+                case 1: vm.Host.RemoveRig(slot); vm.Rigs.Count--; vm.Advance(3); break;
+                default: vm.Advance(1); break;   // the fe dispatcher's own advance (800869b8) stays: the PC is on the sub-opcode
             }
             vm.Yielded = true;
         });

@@ -478,15 +478,7 @@ public sealed partial class BattleEffectVm
         }, 0xf2);
         // ba 80020f38 -> 80023290: blend mode +3c bits 5..7 = n &amp; 7, +2b bit 1 = (n &amp; 7) != 0; drawing modes 8/9 step the
         // mode down, others apply the drawing (8001f6b0).
-        Register(static (vm, task, at, o) =>
-        {
-            int n = o[0] & 7; uint mode = (task.U32(0x3c) & ~0xe0u) | (uint)n << 5; task.Set32(0x3c, mode);
-            task.Set8(0x2b, n != 0 ? task.U8(0x2b) | 2 : task.U8(0x2b) & 0xfd);
-            int drawing = (int)((task.U32(0x40) >> 13) & 0xf);
-            if (drawing is 8 or 9) { int bits = (int)((mode >> 5) & 7); if (bits != 0) task.Set32(0x3c, (mode & ~0xe0u) | (uint)((bits - 1) & 7) << 5); }
-            else vm.Host.Drew(task);
-            return Exit.Advance;
-        }, 0xba);
+        Register(static (vm, task, at, o) => { if (Blend(task, o[0])) vm.Host.Drew(task); return Exit.Advance; }, 0xba);
         // bb 80020e14: roll +30 += signed operand.
         Register(static (vm, task, at, o) => { task.Set16(0x30, task.U16(0x30) + (sbyte)o[0]); return Exit.Advance; }, 0xbb);
         // ae 800214d4 / af 80021570 / b6 80021518 / b7 80021544 (kernel table 80018468): the drawing object's rotation word

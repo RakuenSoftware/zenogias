@@ -137,6 +137,13 @@ public sealed class BattleEffectTask
     public void SetTravel32(int at, int value) => BinaryPrimitives.WriteInt32LittleEndian(TravelRecord.AsSpan(at), value);
     private byte[] TravelRecord => Travel ?? throw new BattleEffectException($"Sprite task {Name}: +a8 bit 0 is set and a handler reads the travel record (+7c), which the task does not have.");
     public bool Travelling => (VmWord & 1) != 0;
+    /// <summary>Travel record +0c: the signal c6 / c9 write (the field's fe c1 reads it for a party actor's sprite and clears
+    /// it unless it is 1, 80088578..800885bc).</summary>
+    public int Signal { get => TravelU16(0xc); set => SetTravel16(0xc, value); }
+    /// <summary>Travel record +18: the page table 8002303c(task, count, 0) allocates (count entries of x, y; entry 0 the set
+    /// record's picture origin +24 +4 / +6, the field's fe a6 / fe a7 write the rest). A sprite piece's page bits (format
+    /// bits 1..3) choose its entry (8001d8b8). These are entries 1 and up; null = no table (8002435c clears +18).</summary>
+    public (int X, int Y)[]? Pages;
 
     /// <summary>+50: the task's sound set (the drawing bundle's seds/wds), null = none (sounds of the set are skipped).</summary>
     public object? SoundSet;

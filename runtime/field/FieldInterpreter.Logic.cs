@@ -10,6 +10,9 @@ public sealed partial class FieldInterpreter
     {
         Register(0x00, static vm => vm.EndSlot());                                  // 800a1b70
         Register(0x01, static vm => vm.JumpTo(vm.U16(1)));                         // 800a1e74
+        // a6 n (80097410): PC += 3 + 3 * n (n through 800acdec): the n-th of the three-byte instructions that follow (a jump
+        // table: the static decoder reads on into entry 0).
+        Register(0xa6, static vm => vm.Advance(3 + 3 * vm.ImmediateOrVariable(1)));
         Register(0x02, static vm => vm.If());                                      // 800a1bd0
         Register(0x04, static vm => vm.RestartMainScripts());                      // 800a1a8c
         Register(0x05, static vm => vm.Call(3));                                   // 800a17f4

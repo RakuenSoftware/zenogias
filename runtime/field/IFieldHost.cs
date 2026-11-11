@@ -50,6 +50,25 @@ public interface IFieldHost
     /// (800223b0 with the drawn view heading 800af98e added).</summary>
     void ObjectFacing(int actor, int facing, bool model) { }
 
+    /// <summary>80023290(drawn object, mode) on the actor's drawn object (field entity +4; fe 5e): the kernel sprite routine
+    /// the sprite interpreter's ba runs (blend mode +0x3c bits 5..7, +0x2b bit 1, then the drawing applies it).</summary>
+    void SpriteBlend(int actor, int mode);
+
+    /// <summary>8002303c(drawn object, count, 0) and the entries after it (fea6 / fea7): the drawn object's page table
+    /// (travel record +0x7c, its +0x18) of <paramref name="pages"/>.Length + 1 entries: entry 0 the set record's picture
+    /// origin (+0x24 +4 / +6), then each (x, y) given; the sprite's pieces choose their page through it (8001d8b8).</summary>
+    void SpritePages(int actor, (int X, int Y)[] pages);
+
+    /// <summary>16 (800a0a3c..800a0ac0): two actors exchange their drawn objects (field entity +4) with everything the
+    /// objects carry (their records, programs and drawings).</summary>
+    void SwapDrawnObjects(int actor, int other);
+
+    /// <summary>The drawn object's travel record word +0x0c (+0x7c, +0x0c), the signal the actor's sprite program writes with
+    /// c6 / c9 (fec1 reads it, 80088578).</summary>
+    int SpriteSignal(int actor);
+    /// <summary>fec1 (800885b8): the signal word cleared.</summary>
+    void ClearSpriteSignal(int actor);
+
     /// <summary>Pad-1 words as the field reads them: the held buttons (800afe9c, read by 31/e2 at 800961a4) and the
     /// buttons pressed since the last 33 (800afc6c, read by 32/e3, cleared by 33 at 80096204).</summary>
     int Buttons { get; }
@@ -336,10 +355,21 @@ public interface IFieldHost
     void RestoreCharacters(bool ether);
     /// <summary>fe a4: each of the 20 Gear records gets its HP (+0x60 = +0x64, u32) and fuel (+0x38 = +0x3a, u16) back.</summary>
     void RestoreGears();
+    /// <summary>Gear record +0x60 (u32): the Gear's HP (feac takes damage from it).</summary>
+    long GearHp(int gear);
+    void SetGearHp(int gear, long hp);
     /// <summary>+0x1d30 (u16): the recruited bits (bits 0..10 the characters, 11 the field guest) ba / bb set and clear.</summary>
     int RecruitedBits { get; set; }
     /// <summary>+0x1d32 (u16): the party frame bits fe 3a / fe 3b set and clear (XenoWorld.PartyFrameMask).</summary>
     int PartyFrameBits { get; set; }
+    /// <summary>+0x2318 (u16): one bit per character that may not leave the party (fe 9f sets and clears them; party
+    /// organisation refuses to move a locked one, 801cab48).</summary>
+    int PartyLockBits { get; set; }
+    /// <summary>800b217a (u16): the pad buttons the field reads (d5 writes it raw; 80074754 masks the held, pressed and
+    /// repeat words with it). 0xffff at field entry.</summary>
+    int ButtonMask { get; set; }
+    /// <summary>Campaign +0x1834 (u16): the world map's travel flags (fe bc writes them; XenoWorld.WorldMap.Flags).</summary>
+    int TravelFlags { get; set; }
     /// <summary>fe a1: character record +0xa0 (s8), the character's Gear.</summary>
     void AssignGear(int character, int gear);
     /// <summary>The inventory banks (category 0..4: ids / counts at +0x2026 / +0x1f90 (150), +0x1d9c / +0x1d38 (100), +0x1ec8 /
@@ -405,6 +435,15 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.Dictionary<int, FieldActor> Actors = new();
     public virtual FieldActor Actor(int actor) => Actors.TryGetValue(actor, out var found) ? found : Actors[actor] = new FieldActor();
     public virtual void ActorChanged(int actor, ActorChange change) { }
+    /// <summary>The drawn object each actor holds (field entity +4), by the actor that held it first.</summary>
+    public readonly int[] DrawnObjects = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Range(0, 64));
+    public virtual void SwapDrawnObjects(int actor, int other) => (DrawnObjects[actor], DrawnObjects[other]) = (DrawnObjects[other], DrawnObjects[actor]);
+    public virtual void SpriteBlend(int actor, int mode) => Calls.Add($"blend({actor},{mode})");
+    public virtual void SpritePages(int actor, (int X, int Y)[] pages) => Calls.Add($"pages({actor}{string.Concat(System.Linq.Enumerable.Select(pages, page => $",{page.X},{page.Y}"))})");
+    /// <summary>The travel record word +0x0c of each actor's drawn object.</summary>
+    public readonly System.Collections.Generic.Dictionary<int, int> Signals = new();
+    public virtual int SpriteSignal(int actor) => Signals.TryGetValue(actor, out int signal) ? signal : 0;
+    public virtual void ClearSpriteSignal(int actor) => Signals[actor] = 0;
     /// <summary>8009e574's placement: recorded, and the position becomes (x, the height of the actor's layer, z) from <see cref="Surfaces"/>.</summary>
     public virtual void PlaceActor(int actor, int x, int z)
     {
@@ -423,10 +462,15 @@ public class UnboundFieldHost : IFieldHost
     public int Gold { get; set; }
     public readonly int[] Hp = new int[11], MaxHp = new int[11], Ep = new int[11], MaxEp = new int[11], Gears = new int[11];
     public readonly long[] GearHp = new long[20], GearMaxHp = new long[20]; public readonly int[] GearFuel = new int[20], GearMaxFuel = new int[20];
+    long IFieldHost.GearHp(int gear) => GearHp[gear];
+    public virtual void SetGearHp(int gear, long hp) => GearHp[gear] = hp;
     public virtual void RestoreGears() { for (int id = 0; id < 20; id++) { GearHp[id] = GearMaxHp[id]; GearFuel[id] = GearMaxFuel[id]; } }
     public virtual void RestoreCharacters(bool ether) { for (int id = 0; id < 11; id++) if (ether) Ep[id] = MaxEp[id]; else Hp[id] = MaxHp[id]; }
     public int RecruitedBits { get; set; }
     public int PartyFrameBits { get; set; }
+    public int PartyLockBits { get; set; }
+    public int ButtonMask { get; set; } = 0xffff;
+    public int TravelFlags { get; set; }
     public virtual void AssignGear(int character, int gear) => Gears[character] = (sbyte)gear;
     public static readonly int[] BankSizes = [150, 100, 200, 100, 150];
     public readonly (int Item, int Count)[][] Items = System.Array.ConvertAll(BankSizes, size => new (int, int)[size]);

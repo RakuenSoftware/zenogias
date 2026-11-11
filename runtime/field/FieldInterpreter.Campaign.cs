@@ -24,6 +24,13 @@ public sealed partial class FieldInterpreter
             vm.Advance(3);
         });
         // 8c item (8009631c -> 8009635c): one more of the item (800acdec; category = item >> 8, id = its low byte).
+        // 8b item target (800962c0): 80095124(item, 800acdec +1) is not -1 -> PC + 5, else PC = target. 80095124 returns 0
+        // for an item past the five banks (item &gt;&gt; 8 unsigned 5 or more) and the bank's slot or -1 otherwise.
+        Register(0x8b, static vm =>
+        {
+            int item = vm.ImmediateOrVariable(1);
+            if ((uint)(item >> 8) >= 5 || vm.ItemSlotOf(item) != -1) vm.Advance(5); else vm.JumpTo(vm.U16(3));
+        });
         Register(0x8c, static vm => { vm.GiveItem(vm.ImmediateOrVariable(1)); vm.Advance(3); });
         // 8e amount target (80095f24): gold (u32) at least the u32 at +1: PC + 7, else PC = u16 at +5.
         Register(0x8e, static vm =>
@@ -67,6 +74,32 @@ public sealed partial class FieldInterpreter
             }
             vm.Advance(4);
         });
+        // fe c7 character var (800882b8): the variable at +3 (800acdb8, 800a3074) takes the character's Gear byte (campaign
+        // +0x30c + 0xa4 * character; 8008cf3c of 800acdec +1), 0xff for none; 6 bytes.
+        Register(0x1c7, static vm =>
+        {
+            int character = vm.CharacterOperand(vm.ImmediateOrVariable(2));
+            vm.Set(vm.U16(4), character == 0xff ? 0xff : vm.Host.CharacterGear(character));
+            vm.Advance(6);
+        });
+        // fe ac amount flags (8008dd6c): 7b for the Gears: the party slots of mask 800aea2c[flags &amp; 3] whose character is not
+        // 0xff and whose Gear (8001acf0) is not 0xff: the Gear's HP (+0x60, s32) loses amount, never below 1 (8008dbf0);
+        // amount s16 at +2 (flags +4 bit 0x80) or the variable; 5 bytes.
+        Register(0x1ac, static vm =>
+        {
+            int amount = vm.Operand(2, vm.U8(4), 0x80);
+            int mask = (short)vm.Host.OverlayHalf(PartySlotMasks + 2 * (vm.U8(4) & 3));
+            for (int slot = 0; slot < 3; slot++, mask >>= 1)
+            {
+                int character = vm.Host.PartyCharacter(slot);
+                if (character == 0xff || (mask & 1) == 0) continue;
+                int gear = vm.Host.CharacterGear(character);
+                if (gear == 0xff) continue;
+                int hp = unchecked((int)(uint)vm.Host.GearHp(gear) - amount);
+                vm.Host.SetGearHp(gear, (uint)(hp > 0 ? hp : 1));
+            }
+            vm.Advance(5);
+        });
         // fe 3a / fe 3b character (8008ced0 / 8008ce64): bit (8008cf3c character, unless 0xff) set / cleared in the party
         // frame word +0x1d32; 4 bytes.
         Register(0x13a, static vm => { int c = vm.CharacterOperand(vm.ImmediateOrVariable(2)); if (c != 0xff) vm.Host.PartyFrameBits = (vm.Host.PartyFrameBits | 1 << (c & 31)) & 0xffff; vm.Advance(4); });
@@ -94,6 +127,8 @@ public sealed partial class FieldInterpreter
         Register(0x79, static vm => { vm.Host.RestoreCharacters(ether: false); vm.Advance(1); });   // 80097264
         Register(0x7a, static vm => { vm.Host.RestoreCharacters(ether: true); vm.Advance(1); });    // 800972ac
         // ba / bb bit (800965a8 / 800965f4): recruited bit (operand byte) set / cleared in the u16 at +0x1d30; 2 bytes.
+        // b9 bit target (80096534): recruited bit "bit" of +0x1d30 set -> PC + 4, else PC = target.
+        Register(0xb9, static vm => { if ((vm.Host.RecruitedBits >> (vm.U8(1) & 31) & 1) != 0) vm.Advance(4); else vm.JumpTo(vm.U16(2)); });
         Register(0xba, static vm => { vm.Host.RecruitedBits = (vm.Host.RecruitedBits | 1 << (vm.U8(1) & 31)) & 0xffff; vm.Advance(2); });
         Register(0xbb, static vm => { vm.Host.RecruitedBits = vm.Host.RecruitedBits & ~(1 << (vm.U8(1) & 31)) & 0xffff; vm.Advance(2); });
         // fe a1 character gear (80088360): character record +0xa0 = the low byte of the second operand; 6 bytes.

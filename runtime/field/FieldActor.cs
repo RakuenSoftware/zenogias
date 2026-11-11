@@ -13,7 +13,9 @@ public sealed class FieldActor
     /// name a model / object offset read and write it, and the host runs the actor's sprite program (the one sprite
     /// interpreter, kernel step) over these same bytes. Until a setup makes the object: rate 0x100 (+0xac bits 7..18) and
     /// gravity 0x10000 (+0x1c), as a new sprite has them.</summary>
-    public readonly byte[] Model = new byte[ModelSize];
+    public byte[] Model { get; private set; } = new byte[ModelSize];
+    /// <summary>16 (800a0a3c..800a0ac0): this actor and <paramref name="other"/> exchange their drawn objects (field entity +4).</summary>
+    public void SwapDrawnObject(FieldActor other) => (Model, other.Model) = (other.Model, Model);
     public const int ModelSize = 0xb4;
     public FieldActor() { ModelRate = 0x100; Gravity = 0x10000; }
     private int ModelS32(int at) => System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(System.MemoryExtensions.AsSpan(Model, at));
@@ -58,8 +60,9 @@ public sealed class FieldActor
     public FieldSpriteSetup Drawing;
     /// <summary>Script entity +0xfc..+0xfe and +0xff..+0x101: two RGB colours fe 9a writes (8008f0b4). The actor draw pass
     /// hands them to the actor's sprite (80021b98) when its animation +0xe8 is ffdeh or ffdfh and +4 lacks 2000000h
-    /// (80076118..800761d4: the first with sprite +3d = efh, the second with f7h).</summary>
-    public readonly byte[] Colours = new byte[6];
+    /// (80076118..800761d4: the first with sprite +3d = efh, the second with f7h). Entity creation sets all six to 0x80
+    /// (80080bb8..80080bcc).</summary>
+    public readonly byte[] Colours = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80];
     /// <summary>Script entity +0x118: a model object's (object flags 0x2000) 32 part words (80081028 allocates 0x80 bytes,
     /// zeroed; db writes them); the model draw reads one per part through 80080a18.</summary>
     public readonly int[] PartWords = new int[32];
@@ -128,6 +131,14 @@ public sealed class FieldActor
     /// <summary>Script entity +0x110 (12 bytes from 80031bdc, +0x134 bit 0x80 once given): the carrier's model rotation (its
     /// field entity +0x50 / +0x52 / +0x54) when the actor boarded it and the whole distance between them (800825ac).</summary>
     public (ushort X, ushort Y, ushort Z, short Distance)? CarrierRecord;
+    /// <summary>Script entity +0x128 (u16): the rig record the actor's model is drawn on, rig slot &lt;&lt; 12 | record (0xffff none,
+    /// entity creation 80080bd4; fe c5 writes it). The draw pass (80074bf4..80074c68) composes the record's world frame
+    /// (801e72cc) with the actor's own matrix.</summary>
+    public ushort RigRecord = 0xffff;
+    /// <summary>Script entity +0x134 bits 5..6 (dd): how the draw pass (800761f8..) draws the sprite: 0 at its place tinted by
+    /// the first colour triple (80075b08), otherwise the forms that lift it by <see cref="SpriteLift"/> (+0xee, dd).</summary>
+    public int SpriteDrawMode;
+    public short SpriteLift;
 }
 
 /// <summary>Which actor words an opcode changed, so the host can present them.</summary>
@@ -149,4 +160,8 @@ public enum ActorChange
     Bounds,
     /// <summary>+0xf4 / +0xf6 / +0xf8 (fe 03, fe 08): the model's scales, then 80072254 rebuilds its matrix.</summary>
     Scale,
+    /// <summary>+0x128 (fe c5): the rig record the model is drawn on.</summary>
+    RigRecord,
+    /// <summary>+0xfc..+0x101 (fe 5f / fe 9a), +0x134 bits 5..6 and +0xee (dd): the sprite's tint and drawing form.</summary>
+    SpriteLook,
 }
