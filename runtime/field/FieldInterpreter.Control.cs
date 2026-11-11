@@ -50,6 +50,8 @@ public sealed partial class FieldInterpreter
             control.RecordFrozen = true;
             vm.Yielded = true; vm.Advance(10);
         });
+        // fe 8e x y (8008f348): 800c3a5c = x, 800c3a60 = y (800acdec); 6 bytes.
+        Register(0x18e, static vm => { vm.Host.Control.ScreenMarginX = vm.ImmediateOrVariable(2); vm.Host.Control.ScreenMarginY = vm.ImmediateOrVariable(4); vm.Advance(6); });
         Register(0x5b, static vm => vm.Halt());                                       // 80095284: the PC stays (parks)
         Register(0x5a, static vm => { vm.Halt(); vm.Advance(1); });                   // 8009524c
         Register(0x98, static vm => vm.ChangeField());                                      // 800932d0

@@ -214,6 +214,7 @@ class Sandbox:
         if 'lights' in case: self.w(LIGHTS, bytes.fromhex(case['lights'])); self.w(WORDS21A0, bytes.fromhex(case['words21a0']))
         if 'seed' in case: self.w(SEED, struct.pack('<I', case['seed']))
         if 'started' in case: self.w(0x800adb1c, struct.pack('<I', case['started']))
+        if 'margins' in case: self.w(0x800c3a5c, struct.pack('<2i', *case['margins']))
         if 'resume' in case: self.w(CAMPAIGN + 0x231a, struct.pack('<5H', *case['resume'])); self.w(0x800b02c8, bytes([case['frozen']]))
         if 'start_frames' in case:   # fe 02: 800adc18, and 80095a7c returns the case's screen point (its GTE projection is the projection oracle's)
             self.w(0x800adc18, struct.pack('<I', case['start_frames'])); self.w(0x80095a7c, words(0x3c088017, 0x8d090008, 0xac890000, 0x8d09000c, 0x03e00008, 0xaca90000))
@@ -277,6 +278,7 @@ class Sandbox:
         if 'title' in case: result |= dict(title=[struct.unpack(kind, self.r(address, struct.calcsize(kind)))[0] for address, kind in TITLE_WORDS])
         if 'lights' in case: result |= dict(lights=self.r(LIGHTS, LIGHTS_SIZE).hex(), words21a0=self.r(WORDS21A0, 12).hex())
         if 'seed' in case: result |= dict(seed=struct.unpack('<I', self.r(SEED, 4))[0])
+        if 'margins' in case: result |= dict(margins=list(struct.unpack('<2i', self.r(0x800c3a5c, 8))))
         if 'resume' in case: result |= dict(resume=list(struct.unpack('<5H', self.r(CAMPAIGN + 0x231a, 10))), frozen=self.r(0x800b02c8, 1)[0])
         if 'campaign' in case:
             records = [list(struct.unpack('<4H', self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0x4c, 8))) + [struct.unpack('<b', self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0xa0, 1))[0]] + list(self.r(CAMPAIGN + 0x26c + id * 0xa4 + 0x77, 2)) for id in range(11)]
@@ -437,6 +439,7 @@ def instruction(rng, op):
     if 0x130 <= op <= 0x137:
         mask = rng.choice([1 << rng.randrange(16), rng.randrange(0x10000), 0])
         return bytes([0xfe, op & 0xff]) + u16(mask) + (bytes([rng.choice([0, 1, 2, 3, 0xfb])]) if op >= 0x134 else b'') + u16(rng.randrange(0x10000))
+    if op == 0x18e: return bytes([0xfe, 0x8e]) + literal_or_variable(rng, [0, 16, 32, 0x7fff]) + literal_or_variable(rng, [0, 16, 32])
     if op in (0x169, 0x16b): return bytes([0xfe, op & 0xff]) + (u16(variable(rng)) if op == 0x169 else literal_or_variable(rng, [0, 40, 60, 120, 300])) + struct.pack('<H', 0x8000 | rng.choice([0, 1, 5, 10, 0xfc, 0xfd, 0xfe, 0xff]))
     if op == 0x56:
         flags = rng.choice([0xf0, 0x00, rng.randrange(256)])
@@ -574,7 +577,7 @@ MENU_OPS = [0x155, 0x1da, 0x157, 0x158, 0x159, 0x15a, 0x156, 0x1cf, 0x187, 0x199
 # The title field's words: fe e0, fe 86, fe cd, fe 83.
 TITLE_OPS = [0x1e0, 0x186, 0x1cd, 0x183]
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb, 0xde, 0xdf, 0x6d, 0x6e, 0x10a, 0x10b, 0x102, 0x56, 0x130, 0x131, 0x132, 0x133, 0x134, 0x135, 0x136, 0x137] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS + TITLE_OPS + TRIGGER_OPS + CAMPAIGN_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb, 0xde, 0xdf, 0x6d, 0x6e, 0x10a, 0x10b, 0x102, 0x56, 0x130, 0x131, 0x132, 0x133, 0x134, 0x135, 0x136, 0x137, 0x18e] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS + TITLE_OPS + TRIGGER_OPS + CAMPAIGN_OPS
 
 
 def main():
@@ -631,6 +634,7 @@ def main():
                 if not int(case['code'][2:6], 16) & 0x80:   # a variable sector: within reach of the overlay's turn table 800aea64 (farther reads leave the overlay; the runtime refuses)
                     offset = struct.unpack('<H', bytes.fromhex(case['code'][2:6]))[0]; vars_ = bytearray.fromhex(case['vars'])
                     vars_[offset:offset + 2] = struct.pack('<h', rng.randrange(-0x40, 0x40)); case['vars'] = vars_.hex()
+            if op == 0x18e: case['margins'] = [rng.randrange(-100, 100), rng.randrange(-100, 100)]
             if op == 0x56:   # a frozen record: 800a31e8 returns at once (its variable writes are not modelled, SaveRecordResume)
                 case['resume'] = [rng.randrange(0x10000) for _ in range(5)]; case['frozen'] = 1
             if op == 0x102:

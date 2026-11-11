@@ -31,6 +31,10 @@ public sealed class FieldControl
     /// <summary>800adc18: 4 at field init (8007088c), lowered once a frame to 0 by the music step 80078b5c (80078b9c..80078bb4);
     /// while it is not 0, fe 02 takes every actor as on screen.</summary>
     public int StartFrames = 4;
+    /// <summary>800c3a5c / 800c3a60: the margins (x, y) beyond the 320 x 224 screen within which 800aaa74 (called by the actor
+    /// draw pass 800750cc) still counts a model's projected corners as on screen; fe 8e writes them, field init 800706a8 /
+    /// 800706b0 clears them. (800aaa74 is not ported yet: no reader on the disc path.)</summary>
+    public int ScreenMarginX, ScreenMarginY;
 
     /// <summary>80078b98..80078bb4: the frame's countdown of <see cref="StartFrames"/>.</summary>
     public void CountStartFrame() { if (StartFrames != 0) StartFrames--; }

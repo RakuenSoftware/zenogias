@@ -40,6 +40,7 @@ public sealed class XenoSoundDriver : IDisposable
     private const uint MusicClose = 0x800399d4;         // (handle)
     private const uint MusicVolume = 0x8003a89c;        // (handle, volume, ticks)
     private const uint MusicTempo = 0x8003a948;         // (handle, semitones, ticks)
+    private const uint MusicSpeed = 0x8003a838;         // (handle, scale (0 = 0x100), ticks): sequence +0x6e, +0x54 = +0x5a * scale
     private const uint SoundPlay = 0x80039f18;          // (sound, volume, pan): free channel
     private const uint SoundPlayOn = 0x80039f9c;        // (sound, channel, volume, pan)
     private const uint SoundPlaySet = 0x80039e60;       // (set id << 16 | sound): a free channel (8003a65c), 0x6000, centre
@@ -166,6 +167,7 @@ public sealed class XenoSoundDriver : IDisposable
     public void CloseMusic(int handle, uint memory) { Call(MusicClose, handle); Release(memory); }
     public void SetMusicVolume(int handle, int volume, int ticks) => Call(MusicVolume, handle, volume, ticks);
     public void SetMusicTempo(int handle, int semitones, int ticks) => Call(MusicTempo, handle, semitones, ticks);
+    public void SetMusicSpeed(int handle, int scale, int ticks) => Call(MusicSpeed, handle, scale, ticks);
 
     public void PlaySound(int sound, int volume, int pan) => Call(SoundPlay, sound, volume, pan);
     public void PlaySoundOn(int sound, int channel, int volume, int pan) => Call(SoundPlayOn, sound, channel, volume, pan);

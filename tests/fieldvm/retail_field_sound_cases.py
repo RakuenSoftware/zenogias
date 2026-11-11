@@ -4,7 +4,7 @@ Runs the original handlers in the same MIPS sandbox as retail_field_cases.py. Th
 sound layer are hooked: each records its arguments (the strings RecordingFieldSound writes) and returns, so a case
 holds exactly which sound-service call retail makes, with which values, plus the PC / yield effects. Hooked:
 800855c8 field sound, 80085634 sound-or-stop, 8003a450 channel fade, 8003a344 channel volume, 8003a55c channel pan,
-8003a5d0 playing tracks (returns the case's mask), 8003a89c / 8003a948 music volume / pitch (a0 must be the music
+8003a5d0 playing tracks (returns the case's mask), 8003a89c / 8003a948 / 8003a838 music volume / pitch / tempo (a0 must be the music
 handle at 80062528), 8008a558 disc busy (returns the case's flag); fe b0 phase 0: 80038310 bank free (a0 must be the
 slot's handle), 80028470 directory, 800288ec size, 80031bdc allocation, 800295d8 read, 80028a60; phase 1: 80037fd8
 bank load (records bank-finish), 8003bdfc, 800320e8.
@@ -39,6 +39,7 @@ class SoundSandbox(base.Sandbox):
             0x8003a5d0: self.playing,
             0x8003a89c: lambda a: self.music('fade-music', a),
             0x8003a948: lambda a: self.music('shift-music', a),
+            0x8003a838: lambda a: self.music('tempo-music', a),
             0x8008a558: lambda a: -1 if self.case['sound']['busy'] else 0,
             0x80038310: self.free,
             0x80028470: lambda a: self.read.__setitem__('current', a[0] + a[1]),
@@ -145,6 +146,7 @@ def instruction(rng, op):
     if sub in (0x62, 0x63): return bytes([0xfe, sub]) + operand(rng) + struct.pack('<H', 0x8000 | rng.randrange(0, 8))
     if sub == 0x8c: return bytes([0xfe, sub]) + operand(rng) + struct.pack('<H', 0x8000 | rng.randrange(0, 8)) + operand(rng)
     if sub == 0x64: return bytes([0xfe, sub]) + struct.pack('<H', 0x8000 | rng.choice([1, 2, 4, 8, 0x10, 0x3f, rng.randrange(0x80)]))
+    if sub == 0x10: return bytes([0xfe, sub]) + operand(rng) + operand(rng)
     if sub == 0x0e: return bytes([0xfe, sub]) + operand(rng) + operand(rng)
     if sub == 0x0f:
         flags = rng.choice([0, 0x40, 0x80, 0xc0])
@@ -164,7 +166,7 @@ def instruction(rng, op):
     raise ValueError(op)
 
 
-OPCODES = [0x13, 0x113, 0x114, 0x18a, 0x198, 0x72, 0x75, 0x74, 0x15d, 0x162, 0x163, 0x164, 0x165, 0x166, 0x18c, 0x10e, 0x10f, 0x1b0]
+OPCODES = [0x13, 0x113, 0x114, 0x18a, 0x198, 0x72, 0x75, 0x74, 0x15d, 0x162, 0x163, 0x164, 0x165, 0x166, 0x18c, 0x10e, 0x10f, 0x110, 0x1b0]
 
 
 def main():

@@ -185,6 +185,7 @@ internal static class RetailCases
             var r = host.Menus.Resume; r.Field = resumeWords[0].GetInt32(); r.Camera = resumeWords[1].GetInt32(); r.Position = resumeWords[2].GetInt32(); r.Entry = resumeWords[3].GetInt32(); r.Music = resumeWords[4].GetInt32();
             host.Control.RecordFrozen = item.GetProperty("frozen").GetInt32() != 0;
         }
+        if (item.TryGetProperty("margins", out var margins)) { host.Control.ScreenMarginX = margins[0].GetInt32(); host.Control.ScreenMarginY = margins[1].GetInt32(); }
         if (item.TryGetProperty("start_frames", out var startFrames)) host.Control.StartFrames = startFrames.GetInt32();
         if (item.TryGetProperty("triggers", out var triggers))
         {
@@ -312,6 +313,8 @@ internal static class RetailCases
             for (int index = 0; index < 6; index++)
                 if (BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index)) != host.Lighting.Words21a0[index]) return $"800b{0x21a0 + 2 * index:x4}: retail {BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index))}, runtime {host.Lighting.Words21a0[index]}";
         }
+        if (after.TryGetProperty("margins", out var marginsAfter) && (marginsAfter[0].GetInt32() != host.Control.ScreenMarginX || marginsAfter[1].GetInt32() != host.Control.ScreenMarginY))
+            return $"800c3a5c / 800c3a60 retail {marginsAfter}, runtime {host.Control.ScreenMarginX} {host.Control.ScreenMarginY}";
         if (after.TryGetProperty("resume", out var resumeAfter))
         {
             var r = host.Menus.Resume; int[] runtime = [r.Field, r.Camera, r.Position, r.Entry, r.Music];
