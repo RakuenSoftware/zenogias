@@ -164,6 +164,6 @@ public sealed partial class BattleEffectVm
             cursor += (model[cursor + 1] + 1) * 4;
         }
         var shatter = new BattleEffectTask { Name = $"{task.Name}/module 3 shatter", Ticker = BattleEffectTicker.ModuleDrawing, ModuleDrawing = drawing };
-        Add(shatter); ModuleDrawingsStarted++; Host.Spawned(shatter);
+        Add(shatter); CountModule("shatter"); Host.Spawned(shatter);
     }
 }

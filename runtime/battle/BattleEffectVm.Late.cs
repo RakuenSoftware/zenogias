@@ -13,6 +13,29 @@ public sealed partial class BattleEffectVm
 
     /// <summary>The module 4 / 5 files, matched whole (directory 14 file 4 / 5, both discs).</summary>
     private const string StretchModule = "6b53e33996d44b095b1264a6301956672547550c877a9589b50f05460b8c54ab", TrailModule = "f47e5565d4b6159c48bbe1ca09c4c9ca12948d65d1324739f120e5fe4cd80d32";
+    /// <summary>The module 6 file, matched whole (directory 14 file 6, both discs).</summary>
+    private const string WarpModule = "a647bafc3608e0d86dd5f72d6f867aef0e4004bc1f3b2a2079d5392dfce84d01";
+
+    /// <summary>The screen warp c3 54 runs (module 6), while its loop holds the battle frame; null otherwise.</summary>
+    public BattleScreenWarp? ScreenWarp;
+    /// <summary>StoreImage (800448f8) on the battle's one VRAM: the words of (x, y, width, height).</summary>
+    public Func<int, int, int, int, ushort[]>? StoreVram;
+    /// <summary>StoreImage of the frame on screen (0, 0, 320, 224) as 15-bit words, row by row; null when nothing is drawn
+    /// (headless runs).</summary>
+    public Func<ushort[]?>? CaptureDisplay;
+
+    /// <summary>One frame of the battle frame held by the screen warp's own VSync loop (801fcad8..801fcc5c): its tick, which
+    /// the presenter draws; then the three frames after the loop, the last loading the kept places back and clearing (0, 0,
+    /// 320, 448) to black (801fcccc..801fcd44); the battle frame then goes on.</summary>
+    public void HoldFrame()
+    {
+        var warp = ScreenWarp ?? throw new BattleEffectException("The battle frame is held without a screen warp.");
+        if (warp.FramesLeft > 0) { warp.Tick(); return; }
+        if (++warp.After < 3) return;
+        for (int n = 0; n < BattleScreenWarp.Kept.Length; n++) UploadVram?.Invoke(BattleScreenWarp.Kept[n].X, BattleScreenWarp.Kept[n].Y, 0x40, 0x100, warp.KeptWords[n]);
+        ClearVram?.Invoke(0, 0, 320, 448);
+        ScreenWarp = null;
+    }
 
     /// <summary>800ba59c: heading +32 and the velocity from +18 &gt;&gt; 3 (cos/sin &gt;&gt; 1, &gt;&gt; 8).</summary>
     private static void JumpHeading(BattleEffectTask task, int heading)
@@ -78,6 +101,21 @@ public sealed partial class BattleEffectVm
             task.SpeedWord |= 0x20;
             vm.StartModuleDrawing(task, new BattleStretchDrawing(task), "stretch");
         }, 0x24);
+        // c3 54 800b4270 -> 801fc898 (module 6): the screen warp (BattleScreenWarp). The frame on screen goes to VRAM (2c0h,
+        // 100h) with bit 15 set, the two Gear texture places it covers kept aside; the battle frame then waits while the
+        // warp's own loop runs (HoldFrame).
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            if (vm.ModuleIdentity() != WarpModule) throw new BattleEffectException($"Battle effect c3 54 on {task.Name} calls 801fc898 of module {vm.ModuleLoaded}, whose code is not module 6's (the routine at that address is not ported).");
+            var store = vm.StoreVram ?? throw new BattleEffectException($"Battle effect c3 54 on {task.Name} keeps VRAM rectangles (StoreImage 800448f8), and the interpreter has no VRAM owner.");
+            var warp = new BattleScreenWarp(vm.ModuleByte(0xe14) != 0) { KeptWords = System.Array.ConvertAll(BattleScreenWarp.Kept, k => store(k.X, k.Y, 0x40, 0x100)) };
+            if (vm.CaptureDisplay?.Invoke() is { } screen)
+            {
+                for (int n = 0; n < screen.Length; n++) screen[n] |= 0x8000;
+                vm.UploadVram?.Invoke(BattleScreenWarp.CopyX, BattleScreenWarp.CopyY, 320, 224, screen);
+            }
+            vm.ScreenWarp = warp; vm.CountModule("warp");
+        }, 0x54);
         // c3 25 800b4cf0 -> 801fc6fc (module 5): a module drawing task (tick 801fc0ec, draw 801fc5c4) holding the task (+58),
         // +38..+40 = 0 and +48..+50 the task's place; +ac bit 5 set. Each frame +38 -= the task's forward speed +18.
         RegisterSub(static (vm, task, at, o) =>

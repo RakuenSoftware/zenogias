@@ -67,6 +67,9 @@ public sealed partial class BattleEffectVm
     /// <summary>The module 2 file, matched whole (1508 bytes: the wave's entry, tick and draw 801fc000..801fc5e0).</summary>
     private const string WaveModule = "0d975d1f4e0aea2ebaf942bc66b00670d782ed12b3efec9b2c6b062f63504c05";
 
+    /// <summary>A byte of the loaded module's file (its data, 801fc000 + offset).</summary>
+    private int ModuleByte(int offset) => (_module ?? throw new BattleEffectException("A battle module's data is read while no module is loaded at 801fc000 (800591b2 = 0)."))[offset];
+
     private string ModuleIdentity()
     {
         var code = _module ?? throw new BattleEffectException("A battle module routine is called while no module is loaded at 801fc000 (800591b2 = 0).");
@@ -91,9 +94,12 @@ public sealed partial class BattleEffectVm
     private void StartModuleDrawing(BattleEffectTask parent, BattleModuleDrawing drawing, string name)
     {
         var child = new BattleEffectTask { Name = $"{parent.Name}/module {ModuleLoaded} {name}", Parent = parent, Ticker = BattleEffectTicker.ModuleDrawing, ModuleDrawing = drawing };
-        parent.Children.Add(child); Add(child); ModuleDrawingsStarted++;
+        parent.Children.Add(child); Add(child); CountModule(name);
         Host.Spawned(child);
     }
-    /// <summary>Module drawings started (waves, stretches, trails).</summary>
+    /// <summary>Module drawings started (waves, stretches, trails, shatters, warps).</summary>
     public int ModuleDrawingsStarted { get; private set; }
+    /// <summary>Module drawings started by kind (reports).</summary>
+    public readonly System.Collections.Generic.SortedDictionary<string, int> ModuleKinds = new(StringComparer.Ordinal);
+    private void CountModule(string name) { ModuleDrawingsStarted++; ModuleKinds.TryGetValue(name, out int count); ModuleKinds[name] = count + 1; }
 }
