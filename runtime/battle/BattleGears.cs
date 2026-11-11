@@ -91,6 +91,17 @@ public sealed partial class BattleGears : IGearHost
         Vm.Start(controller, animation, target);
     }
 
+    /// <summary>800aa79c(actor, source) (CopyEnemy's mounted record fb, 800b9e50): the actor's controller stops drawing
+    /// (+34 = 0), the source's draws (+34 = 1), and the two 800d3368 entries trade places, so the actor's slot runs the
+    /// source's Gear from then on.</summary>
+    public void Trade(int actor, int source)
+    {
+        var own = Gear(actor) ?? throw new GearProgramException($"800aa79c: slot {actor} has no Gear controller (800d3368).");
+        var copied = Gear(source) ?? throw new GearProgramException($"800aa79c: the copied slot {source} has no Gear controller (800d3368).");
+        own.Set8(0x34, 0); copied.Set8(0x34, 1);
+        Controllers[actor] = copied; Controllers[source] = own;
+    }
+
     /// <summary>800aa320(slot, mask, animation) (battle event OP38): 800c3d40 = slot, 800c3e30 = mask, +35 = 0 and the slot's
     /// Gear starts the animation (800aa934); nothing without a Gear.</summary>
     public void Animate(int slot, int mask, int animation)

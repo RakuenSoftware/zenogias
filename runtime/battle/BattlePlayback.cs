@@ -816,9 +816,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             case BattleActionKind.Relocate: break;
             case BattleActionKind.CopyEnemy:
             {
-                // Record fb (80078e24 wrote +1a = the source). Mounted, 800b9e50 -> 800aa79c(actor, source): the two Gear
-                // controllers (800d3368) trade places, which the Gear interpreter owns.
-                if (actor.Mounted) throw new BattleEffectException($"Battle playback CopyEnemy of mounted slot {actor.Slot}: record fb runs 800b9e50 -> 800aa79c({actor.Slot}, {action.Target}), the Gear controllers' trade (800d3368), which the Gear interpreter owns.");
+                // Record fb (80078e24 wrote +1a = the source). Mounted, 800b9e50: driver state 9 (800bf0b4), 800aa79c(actor,
+                // source) (BattleGears.Trade); the next record follows.
+                if (actor.Mounted) { (Gears ?? throw new BattleEffectException($"Battle playback CopyEnemy of mounted slot {actor.Slot}: the battle has no Gear controllers (800d3368).")).Trade(actor.Slot, action.Target); break; }
                 // On foot, 800b9814: the cycle callback clears (80021bf8(actor, 0)), driver +48 = 1; the actor's +24 becomes
                 // the source's set record and +7c bytes e..11 (the picture origin 800222bc reads in a battle) the source's;
                 // +3c bit 30 (the set changed) is set; the frame buffer is made again for the source's frames
