@@ -274,6 +274,13 @@ public static class GearRigSource
         return Load(gear, disc.DirectoryFile(PartyGearDirectory, start - 1), disc.DirectoryFile(PartyGearDirectory, start));
     }
 
+    /// <summary>800a96b4(n): the ability Gear's files, the files 2n+1 (model) and 2n+2 (animation resource) of directory 28h
+    /// (80028470(28h, 0): the directory table entry 28h + 0; 800a9540 reads the party Gears' from 28h + 1), the engine's
+    /// numbering 2n-1 and 2n.</summary>
+    public static GearRigData AbilityGear(XenoDisc disc, int number) =>
+        Load(0x100 + number, disc.DirectoryFile(AbilityGearDirectory, number * 2 - 1), disc.DirectoryFile(AbilityGearDirectory, number * 2));
+    public const int AbilityGearDirectory = 40;
+
     /// <summary>
     /// The roster entry whose model and control data each Gear entry of an enemy set uses, as 801e6314 resolves it:
     /// twelve-byte entries from +8 (control offset, model offset, Gear byte at +8). A model word of 8 or more is a model;

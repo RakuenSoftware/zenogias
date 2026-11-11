@@ -148,7 +148,14 @@ public sealed partial class BattleEventInterpreter
         // 801e7424: 8005942c = the operand's low byte (the field return presentation).
         On(0x49, static ev => { ev.Decode(1); ev.State.FieldReturn = (BattleReturnMode)ev.OperandU8(0); return 3; });
         // 801e80f0: party slot 0 boards its Gear.
-        On(0x39, static ev => { ev.Host.Mount(); return 1; });
+        // The routine steps battle frames itself until the boarding's drawing is over (800baf48): the interpreter holds.
+        On(0x39, static ev =>
+        {
+            bool boarded;
+            try { boarded = ev.Host.Mount(); } catch (InvalidOperationException refused) { throw ev.Error(refused.Message); }
+            if (boarded) return 1;
+            ev.Holding = true; return 0;
+        });
         // 801e86d0 / 801e86f4: party status window open / close.
         On(0x42, static ev => { ev.Host.PartyStatus(true); return 1; });
         On(0x43, static ev => { ev.Host.PartyStatus(false); return 1; });

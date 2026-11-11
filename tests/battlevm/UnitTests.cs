@@ -58,7 +58,7 @@ internal static partial class UnitTests
         public void MusicFade(int volume, int ticks) { }
         public void Sound(bool resident, int sound, int volume, int pan) { }
         public void SoundVolume(bool resident, int sound, int volume) { }
-        public void Mount() { }
+        public bool Mount() => true;
         public void SpriteAnimation(int participant, int animation) { }
         public void SpriteAnimationRestart(int participant) { }
         public void SpritePlaybackReset(int participant) { }

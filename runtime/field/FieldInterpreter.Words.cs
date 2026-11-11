@@ -1,0 +1,75 @@
+namespace Xeno.Field;
+
+/// <summary>
+/// Opcodes that read or write one state word each: fe 38 (8008e1b4) the distance between two actors, fe 9f (800883d4) a
+/// character's party lock bit, d5 (80092628) the pad mask.
+/// </summary>
+public sealed partial class FieldInterpreter
+{
+    private void RegisterWords()
+    {
+        // fe 38 var a b (8008e1b4): the variable at +1 (800acdb8, 800a3074) takes the x/z distance of actors a and b
+        // (8009cdb4 at +3 / +4; their whole x +0x22 and z +0x2a through 80099a4c), 0 when either is none (0xff); 6 bytes.
+        Register(0x138, static vm =>
+        {
+            int a = vm.ActorOperand(4), b = vm.ActorOperand(5), distance = 0;
+            if (a != 0xff && b != 0xff)
+            {
+                vm.Target(a, "fe 38"); vm.Target(b, "fe 38");
+                var at = vm.Host.ActorPosition(a); var there = vm.Host.ActorPosition(b);
+                distance = Root((short)(at.X >> 16) - (short)(there.X >> 16), (short)(at.Z >> 16) - (short)(there.Z >> 16));
+            }
+            vm.Set(vm.U16(2), distance);
+            vm.Advance(6);
+        });
+        // fe 9f mode character (800883d4): the character (800acdec +2, 8008cf3c; none 0xff does nothing) is locked in the
+        // party (campaign +0x2318 bit set) for mode 0, released for any other; 5 bytes.
+        Register(0x19f, static vm =>
+        {
+            int character = vm.CharacterOperand(vm.ImmediateOrVariable(3));
+            if (character != 0xff)
+            {
+                int bit = 1 << (character & 31);
+                vm.Host.PartyLockBits = (vm.U8(2) == 0 ? vm.Host.PartyLockBits | bit : vm.Host.PartyLockBits & ~bit) & 0xffff;
+            }
+            vm.Advance(5);
+        });
+        // fe 8b var (80089b54): the variable at +1 (800acdb8) takes the party slot whose actor (8005a444) is the running one,
+        // 0xff for none; 4 bytes.
+        Register(0x18b, static vm =>
+        {
+            int slot = 0xff;
+            for (int at = 0; at < 3; at++) if (vm.Host.PartyActor(at) == vm.Actor) { slot = at; break; }
+            vm.Set(vm.U16(2), slot);
+            vm.Advance(4);
+        });
+        // fe 05 actor layer target (80095cc4): the actor (8009cdb4 +1) stands on walk layer "layer" (800acdec +2 against
+        // its +0x10) -> PC + 7; none (0xff) or another layer -> PC = target.
+        Register(0x105, static vm =>
+        {
+            int target = vm.ActorOperand(2);
+            if (target != 0xff)
+            {
+                vm.Target(target, "fe 05");
+                if (vm.ImmediateOrVariable(3) == (short)vm.Host.ActorLayer(target)) { vm.Advance(7); return; }
+            }
+            vm.JumpTo(vm.U16(5));
+        });
+        // ca var y x flags (8009a824): the variable at +1 (800acdb8, 800a3074) takes ratan2(y, x) (8004b32c, s16) of y +3
+        // (8009cfbc, flags +7 bit 0x40) and x +5 (8009d000, 0x20); 8 bytes.
+        Register(0xca, static vm =>
+        {
+            int flags = vm.U8(7);
+            vm.Set(vm.U16(1), (short)vm.Host.Ratan2(vm.Operand(3, flags, 0x40), vm.Operand(5, flags, 0x20)));
+            vm.Advance(8);
+        });
+        // fe 8d n (8008f394): 800b233c = n (800acdec +1); 4 bytes.
+        Register(0x18d, static vm => { vm.Host.Control.Word233C = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });
+        // fe bc flags (80087d80): campaign +0x1834 = s16 at +1 (flags +3 bit 0x80) or the variable; 5 bytes.
+        Register(0x1bc, static vm => { vm.Host.TravelFlags = vm.Operand(2, vm.U8(4), 0x80) & 0xffff; vm.Advance(5); });
+        // fe d2 (8008752c): nothing but the PC; 4 bytes.
+        Register(0x1d2, static vm => vm.Advance(4));
+        // d5 mask (80092628): 800b217a = the u16 at +1 (800acdb8, raw); 3 bytes.
+        Register(0xd5, static vm => { vm.Host.ButtonMask = vm.U16(1); vm.Advance(3); });
+    }
+}

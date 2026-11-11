@@ -39,7 +39,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     public Action<BattleEffectTask>? Presentation;
 
     /// <summary>The mounted combatants' Gear controllers, run by the Gear action interpreter; null when no one is mounted.</summary>
-    public BattleGears? Gears { get; }
+    public BattleGears? Gears { get; private set; }
 
     /// <summary>800d36b8: the battle-entry mode the launch handed over (8005954c, stored by 800b8098 as the battle starts;
     /// Gear 33 jumps while it is nonzero).</summary>
@@ -48,7 +48,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, byte[] arenaConfiguration, Func<int> random, BattleEntryMode entryMode)
     {
         EntryMode = entryMode;
-        _encounter = encounter; _random = random; _disc = disc;
+        _encounter = encounter; _random = random; _disc = disc; _enemySet = enemySet; _arenaConfiguration = arenaConfiguration;
         Array.Fill(EventResults, 0xff);
         Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
         // The battle's one camera (800b81fc..800b8260: eye from the arena configuration +0x482, target +0x47c; 800bb7f8),
@@ -65,16 +65,13 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         // The turn routine's end poses (800bfe48) are drawn here: the battle loop waits for them.
         state.TurnEnd.Presented = true;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
-            if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; Gears.Results = GearResult; Gears.RecordKind = RecordKind; Gears.HitDisplay = GearHits; Gears.Effects = Vm; Gears.CommonSet = Vm.CommonBank; Gears.EntryMode = (int)entryMode; Gears.StartPrograms(); break; }
+            if (state[slot].Filled && state[slot].Mounted) { CreateGears(); Gears!.StartPrograms(); break; }
         EnemySpriteRoster? roster = null;
+        int partyColumns = 0;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
             var participant = state[slot]; if (!participant.Filled) continue;
-            if (participant.Mounted)
-            {
-                var body = new BattleEffectTask { Name = $"gear slot {slot}" }; body.Initialize(); body.Slot = slot; body.Set16(0x2c, 0x1000);
-                Bodies[slot] = body; continue;
-            }
+            if (participant.Mounted) { GearBody(slot); continue; }
             SpriteBank primary, alternate;
             if (slot < 3) { primary = BattleSprites.Party(disc, participant.Character.Id); alternate = BattleEffectBanks.PartyAttacks(disc, participant.Character.Id); }
             else { roster ??= EnemySpriteRoster.Load(disc, enemySet); primary = alternate = roster.Drawing(participant.EnemyType).Bank; }
@@ -95,9 +92,32 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             task.Set32(0, (int)Math.Round(participant.Position.X * 64) << 16); task.Set32(4, (int)Math.Round(-participant.Position.Y * 64) << 16); task.Set32(8, (int)Math.Round(participant.Position.Z * 64) << 16);
             task.Set32(0x78, -1);
             Sprites[slot] = Bodies[slot] = task; Vm.Add(task);
+            // 8002435c: the record +7c exists in a battle too (800239a0) with its travel bit clear; 800244bc attaches the set
+            // (+3c bit 30: its palettes go up with the first frame build).
+            task.Travel = new byte[BattleEffectTask.TravelSize]; task.Set32(0x3c, task.U32(0x3c) | 0x40000000u);
             if (slot < 3) { _attackSets[slot] = alternate; Vm.StartAnimation(task, 1); }
+            // 801e67a4 -> 800ba984(set, CLUT (0, 1c0h + slot), origin): the party's pictures at (100h + the widths of the
+            // on-foot members before, 1c0h) (801e6b44..801e6b68, widths per character at 801e962c of the loader file),
+            // an enemy's at its roster origin; after the sprite is made (and its first animations started) 801e683c..
+            // 801e6878 write the origin into the set record +4/+6 and the record +7c bytes 0eh..11h.
+            (int X, int Y) origin = slot < 3 ? (0x100 + partyColumns, 0x1c0) : roster!.Entries[participant.EnemyType].Origin;
+            if (slot < 3) partyColumns += PartyWidth(disc, participant.Character.Id);
+            task.SetRecord.Origin = origin; task.SetRecord.Clut = (0, 0x1c0 + slot);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(task.Travel.AsSpan(0xe), (short)origin.X);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(task.Travel.AsSpan(0x10), (short)origin.Y);
         }
     }
+
+    /// <summary>801e962c (battle loader, disc file 2615 at 801e4000): the VRAM width in words a character's battle pictures
+    /// take, which moves the next on-foot party member's picture origin (801e6b58).</summary>
+    private static int PartyWidth(XenoDisc disc, int character)
+    {
+        var loader = disc.File(BattleLoaderFile);
+        int at = 0x562c + character;   // 801e962c - 801e4000
+        return (uint)at < (uint)loader.Length ? loader[at] : throw new BattleEffectException($"The battle loader (disc file {BattleLoaderFile}) has no picture width for character {character} (801e962c).");
+    }
+    /// <summary>The battle loader overlay (801e4000) on the disc.</summary>
+    public const int BattleLoaderFile = 2615;
 
     public int Random() => _random();
     public BattleEffectTask? SlotSprite(int slot) => (uint)slot < (uint)Bodies.Length ? Bodies[slot] : null;
@@ -650,11 +670,14 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         if (LoadedAbility < 0) throw new BattleEffectException($"{actor.Name} casts (sub 2f) but no ability resource is loaded (800b7c34).");
         var bank = _abilityBank is { } loaded && _abilityBankNumber == LoadedAbility ? loaded : BattleEffectBanks.Ability(_disc, LoadedAbility);
         _abilityBank = bank; _abilityBankNumber = LoadedAbility;
-        // 800b7f28 / 800b7f30: the ability resource is attached (80022224 notes its module) and its module loaded (800beb04).
-        Vm.NoteAttach(bank); Vm.LoadModule();
+        // 800b7f28 / 800b7f30: the ability resource is bound as frame set 8005a474 (80022224, which notes its module) and its
+        // module loaded (800beb04). 800b7ed4..800b7f28: the record takes origin (380h, 100h) and CLUT (0, 1f4h).
+        Vm.BoundSet = bank; Vm.NoteAttach(bank); Vm.LoadModule();
+        Vm.FrameSetRecord.Origin = (0x380, 0x100); Vm.FrameSetRecord.Clut = (0, 0x1f4);
         if (bank.SheetPictures)
         {
-            var child = Vm.Spawn(actor, bank.Data, bank.AnimationHeader(PreparedVariant));
+            // 800b7fa4: 80023b84 with the record 8005a474 as the child's +24.
+            var child = Vm.Spawn(actor, bank.Data, bank.AnimationHeader(PreparedVariant), Vm.FrameSetRecord);
             child.Primary = child.Alternate = bank; child.OnAlternate = false; child.AliasTable = bank.AnimationTable + (bank.AnimationCount + 1) * 2;
             CastSounds(actor, child);
             return false;
@@ -671,6 +694,16 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     private void CastSounds(BattleEffectTask actor, BattleEffectTask drawing)
     {
         if (_bundleRegistered) throw new BattleEffectException("800c0fac: the cast registers the ability's sound set while the attack bundle's is registered (800d3350); the driver refuses a second set named 7.");
+        // 800c0fac (800c1000..800c1104): each part of the resource from 3 on that is neither "wds " nor "seds" is bound as
+        // frame set 8005a474 (800c10b4, 80022224).
+        var data = (_abilityBank ?? throw new BattleEffectException("800c0fac without a cast ability resource.")).Data;
+        int parts = BitConverter.ToInt32(data, 0);
+        for (int part = 3; part < parts; part++)
+        {
+            int at = BitConverter.ToInt32(data, 4 + 4 * part), end = part + 1 < parts ? BitConverter.ToInt32(data, 8 + 4 * part) : data.Length;
+            uint tag = BitConverter.ToUInt32(data, at);
+            if (tag != 0x20736477 && tag != 0x73646573) Vm.BoundSet = new SpriteBank(data[at..end]);
+        }
         _bundleSet = RegisterAbilitySounds?.Invoke(LoadedAbility) ?? new object(); _bundleRegistered = true;
         drawing.SoundSet = actor.SoundSet = _bundleSet;
         Vm.MusicDucked = true; MusicFade?.Invoke(0x60, 0x78);
@@ -816,9 +849,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             case BattleActionKind.Relocate: break;
             case BattleActionKind.CopyEnemy:
             {
-                // Record fb (80078e24 wrote +1a = the source). Mounted, 800b9e50 -> 800aa79c(actor, source): the two Gear
-                // controllers (800d3368) trade places, which the Gear interpreter owns.
-                if (actor.Mounted) throw new BattleEffectException($"Battle playback CopyEnemy of mounted slot {actor.Slot}: record fb runs 800b9e50 -> 800aa79c({actor.Slot}, {action.Target}), the Gear controllers' trade (800d3368), which the Gear interpreter owns.");
+                // Record fb (80078e24 wrote +1a = the source). Mounted, 800b9e50: driver state 9 (800bf0b4), 800aa79c(actor,
+                // source) (BattleGears.Trade); the next record follows.
+                if (actor.Mounted) { (Gears ?? throw new BattleEffectException($"Battle playback CopyEnemy of mounted slot {actor.Slot}: the battle has no Gear controllers (800d3368).")).Trade(actor.Slot, action.Target); break; }
                 // On foot, 800b9814: the cycle callback clears (80021bf8(actor, 0)), driver +48 = 1; the actor's +24 becomes
                 // the source's set record and +7c bytes e..11 (the picture origin 800222bc reads in a battle) the source's;
                 // +3c bit 30 (the set changed) is set; the frame buffer is made again for the source's frames

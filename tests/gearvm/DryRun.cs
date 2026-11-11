@@ -132,6 +132,14 @@ internal static class ProgramTables
             try { data = GearRigSource.PartyGear(disc, overlay, gear); } catch (Exception) { break; }
             party++;
             try { foreach (var (_, i) in GearProgramDecoder.Reachable(data.Programs[0])) if (i.Opcode == 0x4a && i.Argument == 0xfd) { partyHomes++; break; } } catch (System.IO.InvalidDataException) { }
+            // Each 04 (800ab1fc: bundle file 800c3530[index] + argument) the Gear's programs reach.
+            var bundles = new SortedSet<string>();
+            for (int animation = 0; animation < data.Programs.Length; animation++)
+            {
+                var program = data.Programs[animation];
+                try { foreach (var (at, i) in GearProgramDecoder.Reachable(program)) if (i.Opcode == 0x04) bundles.Add($"{(short)(program[at + 2] | program[at + 3] << 8)}+{i.Argument}"); } catch (System.IO.InvalidDataException) { }
+            }
+            Console.WriteLine($"GEARVM_PARTY_GEAR gear={gear} bundles={string.Join(',', bundles)}");
         }
         Console.WriteLine($"GEARVM_PROGRAM_TABLES rigs={rigs} end_entry={ends} null_slots={nulls} field_rig_home_4a_fd={homes} party_gears={party} party_home_4a_fd={partyHomes}");
         return 0;
@@ -156,6 +164,50 @@ internal static class Disassembly
                     Console.WriteLine($"  {at:x4}: {i.Opcode:x2} {i.Argument:x2} {Convert.ToHexString(program, at + 2, i.Length - 2).ToLowerInvariant()}");
             }
             catch (System.IO.InvalidDataException error) { Console.WriteLine($"  {error.Message}"); }
+        }
+        return 0;
+    }
+}
+
+/// <summary>`abilities`: every 71 (800addf8, the ability resource 73 casts) in the reachable programs of the field/enemy rigs,
+/// the party Gears and the Gear bundles of directory 2ah, with its operand.</summary>
+internal static class AbilityScan
+{
+    public static int Run(string image)
+    {
+        using var disc = XenoDisc.OpenImage(image);
+        void Scan(string name, byte[]? program)
+        {
+            if (program == null || program.Length == 0) return;
+            try
+            {
+                foreach (var (_, i) in GearProgramDecoder.Reachable(program))
+                    if (i.Opcode == 0x71 && i.Offset + 3 < program.Length) Console.WriteLine($"ABILITY71 {name} at 0x{i.Offset:x} argument {i.Argument} resource {program[i.Offset + 2] | program[i.Offset + 3] << 8}");
+            }
+            catch (System.IO.InvalidDataException) { }
+        }
+        for (int rig = 0; rig < GearRigSource.Count; rig++)
+        {
+            GearRigData data;
+            try { data = GearRigSource.Load(disc, rig); } catch (Exception error) when (error is System.IO.InvalidDataException or ArgumentException or IndexOutOfRangeException) { continue; }
+            for (int a = 0; a < data.Programs.Length; a++) Scan($"rig {rig} animation {a}", data.Programs[a]);
+        }
+        var overlay = XenoDisc.Unpack(disc.DirectoryFile(GearRigSource.BattleOverlayDirectory, GearRigSource.BattleOverlayFile));
+        for (int gear = 0; gear < 64; gear++)
+        {
+            GearRigData data;
+            try { data = GearRigSource.PartyGear(disc, overlay, gear); } catch (Exception) { break; }
+            for (int a = 0; a < data.Programs.Length; a++) Scan($"party gear {gear} animation {a}", data.Programs[a]);
+        }
+        int files = Xeno.Battle.BattleEffectBanks.DirectorySize(disc, Xeno.Battle.BattleEffectBanks.GearBundleDirectory);
+        for (int file = 0; file < files; file++)
+        {
+            byte[][] parts;
+            try { parts = ResourceContainer.Split(disc.DirectoryFile(Xeno.Battle.BattleEffectBanks.GearBundleDirectory, file)); } catch (Exception) { continue; }
+            if (parts.Length < 2 || parts[0].Length < 8) continue;
+            byte[][] animations;
+            try { animations = ResourceContainer.Split(parts[0]); } catch (Exception) { continue; }
+            for (int entry = 1; entry < animations.Length; entry++) Scan($"bundle file {file + 2} animation {entry + 0x4f:x}", animations[entry]);
         }
         return 0;
     }

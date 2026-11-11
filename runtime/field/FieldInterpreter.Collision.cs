@@ -62,8 +62,8 @@ public sealed partial class FieldInterpreter
 
     /// <summary>
     /// 80084158: the controlled actor against every other actor (+0 bit 1 clear) at the point its velocity reaches. Each
-    /// other actor loses +4 bits 0x100 / 0x4000 / 0x8000; a model surface (+4 0x80) is tested by 80083288 (not ported:
-    /// stops), a box actor (+0 0x2000) by its rectangle 8008237c, any other by the circle of both radii (+0x1e, squared
+    /// other actor loses +4 bits 0x100 / 0x4000 / 0x8000; a model surface (+4 0x80) by its model's polygons (80083288,
+    /// <see cref="ModelSurface"/>; +4 0x100, its top, the gates below skipped), a box actor (+0 0x2000) by its rectangle 8008237c, any other by the circle of both radii (+0x1e, squared
     /// as the GTE's SQR does). Outside it the actor loses +4 0x400000 / 0x800000. Inside it (unless the controlled actor's
     /// material has 0x400000, either +0 has 0x80, or 800b21cc suspends the party) the heights decide: an actor whose
     /// bottom is above the controlled actor's head, or whose top is below its feet, is passed (its top, the highest such,
@@ -98,19 +98,30 @@ public sealed partial class FieldInterpreter
             uint otherFlags = entity.Flags0;
             entity.Flags4 &= 0xffff3eff;
             var actor = Host.Actor(other); var there = Host.ActorPosition(other);
+            int bottom, top;
             if ((entity.Flags4 & 0x80) != 0)
-                throw Error($"actor {other} is a model surface (+4 bit 0x80): the controlled actor's step tests it with 80083288 (its collision mesh), not ported");
-            bool reached;
-            if ((otherFlags & 0x2000) != 0) reached = InsideBox(nextX, nextZ, other, 0);                                    // 8008237c
+            {
+                // 800842b8: a model surface: its polygons under the point (80083288) give the top; the gates of 80084438 are
+                // skipped. Standing on it again takes its plane normal (+0x50..+0x58) and marks it (+4 0x4000).
+                if (!ModelSurface(other, nextX, nextZ, out top, out var normal)) { entity.Flags4 &= 0xff3fffff; continue; }
+                entity.Flags4 |= 0x100;
+                bottom = top + actor.Height;
+                if (me.Carrier == other) { Host.SetSurfaceNormal(index, normal); entity.Flags4 |= 0x4000; }
+            }
             else
             {
-                int dx = (unchecked(there.X + actor.Velocity.X) >> 16) - nextX, dz = (unchecked(there.Z + actor.Velocity.Z) >> 16) - nextZ;
-                int reach = me.Radius + actor.Radius;
-                reached = unchecked(Square(dx) + Square(dz)) < Square(reach);                                                   // 8004a414
+                bool reached;
+                if ((otherFlags & 0x2000) != 0) reached = InsideBox(nextX, nextZ, other, 0);                                    // 8008237c
+                else
+                {
+                    int dx = (unchecked(there.X + actor.Velocity.X) >> 16) - nextX, dz = (unchecked(there.Z + actor.Velocity.Z) >> 16) - nextZ;
+                    int reach = me.Radius + actor.Radius;
+                    reached = unchecked(Square(dx) + Square(dz)) < Square(reach);                                                   // 8004a414
+                }
+                if (!reached) { entity.Flags4 &= 0xff3fffff; continue; }
+                if ((me.Material & 0x400000) != 0 || ((otherFlags | flags) & 0x80) != 0 || Host.PartyActorsSuspended) continue;   // 80084438..8008449c
+                bottom = (short)(there.Y >> 16); top = bottom - actor.Height;
             }
-            if (!reached) { entity.Flags4 &= 0xff3fffff; continue; }
-            if ((me.Material & 0x400000) != 0 || ((otherFlags | flags) & 0x80) != 0 || Host.PartyActorsSuspended) continue;   // 80084438..8008449c
-            int bottom = (short)(there.Y >> 16), top = bottom - actor.Height;
             bool stand;
             if (me.Carrier == other && airborne == 0) stand = true;
             else if (bottom < head || feet < top)

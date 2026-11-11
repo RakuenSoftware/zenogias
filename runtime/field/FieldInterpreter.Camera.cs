@@ -129,6 +129,16 @@ public sealed partial class FieldInterpreter
             vm.Yielded = true;
             if ((uint)(y - 0x21) < 0x9f && (uint)(x - 0x21) < 0xff) vm.Advance(5); else vm.JumpTo(vm.U16(3));
         });
+        // 8a actor target (80095c00): fe 02's test with the whole screen, 1 &lt;= x &lt; 0x140 and 1 &lt;= y &lt; 0xe0 (actor byte +1,
+        // target u16 +2): on screen, or while 800adc18 counts, the PC moves past (+4); otherwise it jumps. The frame ends unless
+        // the counter was running.
+        Register(0x8a, static vm =>
+        {
+            if (vm.Host.Control.StartFrames != 0) { vm.Advance(4); return; }
+            var (x, y) = vm.Host.ActorScreenPoint(vm.ActorOperandOrLeader(1), 0);
+            vm.Yielded = true;
+            if ((uint)(y - 1) < 0xdf && (uint)(x - 1) < 0x13f) vm.Advance(4); else vm.JumpTo(vm.U16(2));
+        });
         Register(0x97, static vm => { vm.Host.Camera.RotationAvoid = (byte)vm.ImmediateOrVariable(1); vm.Advance(3); });
         Register(0xa1, static vm =>                                                                  // 8009a670
         {

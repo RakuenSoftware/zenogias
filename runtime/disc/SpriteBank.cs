@@ -50,7 +50,7 @@ public sealed class SpriteFrame
 /// Frame table: u16 count (low 9 bits; bit 15 = sheet pictures already in VRAM), u16 offset per frame (1-based).
 /// Palettes: u16 palette count, u16 variant count, then 16-colour (32-byte) palettes.
 /// </summary>
-public sealed class SpriteBank
+public sealed partial class SpriteBank
 {
     public byte[] Data { get; }
     public int AnimationTable { get; }

@@ -12,8 +12,6 @@ public sealed partial class BattleGears
     public BattleEffectVm? Effects;
     /// <summary>The common effect bank (frame set 8006be10: its data at 8006be20, directory 44).</summary>
     public SpriteBank? CommonSet;
-    /// <summary>Frame set 8005a474: the drawing bank of the last prepared Gear bundle (05 binds +b4 entry 0, 80022224).</summary>
-    public SpriteBank? BundleSet;
 
     /// <summary>
     /// 800ae34c: record (14h bytes) +3 effect n, +4 result mask (800b12d0 of the first target) and bit 80h (n from the
@@ -49,11 +47,11 @@ public sealed partial class BattleGears
         }
         int heading = data[at + 0xd] != 0 ? S16(data, at + 0xe) : c.Skeleton.S16(0, GearSkeleton.Rotation + 2) + S16(data, at + 0xe) + 0x400;
         int scale = S16(data, at + 0x10) * c.S16(0x1c) >> 8;
-        var set = data[at + 0x12] != 0 ? BundleSet ?? throw new GearProgramException($"Gear {c.Name}: timeline effect from frame set 8005a474 before a bundle was prepared.") : CommonSet ?? throw new GearProgramException("The common effect bank (8006be10) is not connected to the Gears.");
+        var set = data[at + 0x12] != 0 ? Effects?.BoundSet ?? throw new GearProgramException($"Gear {c.Name}: timeline effect from frame set 8005a474 before anything was bound there (05's bundle, a cast).") : CommonSet ?? throw new GearProgramException("The common effect bank (8006be10) is not connected to the Gears.");
         if (!Passes(FirstTarget(), data[at + 4])) return;
         var effects = Effects ?? throw new GearProgramException("The Gears have no effect interpreter (80023fd8).");
         // 800afb4c: the task, its heading (80021fe0), view (800223b0) and scale (80022000).
-        var task = effects.SpawnFree(set, effect, x, y, z, $"gear {c.Name} effect {effect}");
+        var task = effects.SpawnFree(set, effect, x, y, z, $"gear {c.Name} effect {effect}", data[at + 0x12] != 0 ? effects.FrameSetRecord : effects.CommonSetRecord);
         effects.SetHeading(task, (short)heading); effects.Direction(task, (short)heading); effects.SetScale(task, (short)scale);
         if (data[at + 0x13] == 0) return;
         // 800afc68 (installed by 8001cd6c before the task's own tick): each frame the point of the bone, its y the

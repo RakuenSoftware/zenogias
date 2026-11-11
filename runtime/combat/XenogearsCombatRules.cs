@@ -607,14 +607,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             var participant = arguments.Attacker;
             if (participant == null || participant.Slot < 3 || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled || (uint)arguments.Group > 255) return new(false, "Invalid enemy participant.");
             participant.HiddenState = (byte)arguments.Group;
-            if ((arguments.Group & 0x80) == 0)
-            {
-                int row = participant.Row + 8 + (participant.Mounted ? 16 : 0);
-                if ((uint)row >= (uint)battle.Formations.Length || (uint)participant.Member >= 16) return new(false, "The enemy has no formation row to leave.");
-                ref var formation = ref battle.Formations[row];
-                formation.Count = (formation.Count - 1) & 0xff;
-                formation.MemberMask = formation.MemberMask & ~(1 << participant.Member) & 0xff;
-            }
+            if ((arguments.Group & 0x80) == 0 && !battle.LeaveRow(participant, participant.Mounted)) return new(false, "The enemy has no formation row to leave.");
             return CommandResult.Success;
         }
         if (arguments.Operation is CombatOperation.ChooseTarget or CombatOperation.ChooseHiddenEnemy or CombatOperation.ChooseMatchingLoadout or CombatOperation.CountRow or CombatOperation.SelectPartyRow)

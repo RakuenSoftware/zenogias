@@ -18,7 +18,7 @@ public sealed partial class XenoSceneBindings
     private void ApplyDepthLimit(int boundary)
     {
         float unlimited=_unlimitedFar??=_scene.Camera.Far; Field.DepthLimit=boundary;
-        _scene.Camera.Far=boundary==4095?unlimited:Math.Max(_scene.Camera.Near*2,(boundary+1)/4f);
+        _scene.Camera.Far=Xeno.Field.FieldControl.DrawDistance(boundary) is { } far?Math.Max(_scene.Camera.Near*2,far):unlimited;
     }
 
     /// <summary>fe 6a ordering-table boundary, fe 0f music transposition and fe d0 character record overwrite.</summary>

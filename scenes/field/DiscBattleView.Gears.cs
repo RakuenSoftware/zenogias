@@ -12,9 +12,41 @@ public partial class DiscBattleView
     /// <summary>The controllers the clone bodies (slots 13h..1eh) were built for.</summary>
     private readonly Xeno.Battle.GearController?[] _cloneOf = new Xeno.Battle.GearController?[0x20];
 
+    /// <summary>The controller each combatant slot's body was built for (a boarding makes one, CopyEnemy trades them).</summary>
+    private readonly Xeno.Battle.GearController?[] _bodyOf = new Xeno.Battle.GearController?[Xeno.Combat.BattleState.SlotCount];
+    private readonly bool[] _spriteFreed = new bool[Xeno.Combat.BattleState.SlotCount];
+    private int _slotBodies;
+
+    /// <summary>A combatant slot's actor takes a Gear body built from <paramref name="rig"/> by the one rig builder (a new rig bank,
+    /// activated and shown).</summary>
+    private void ShowGear(int slot, Xeno.Disc.GearRigData rig)
+    {
+        string id = Encounter.State[slot].ActorId, bank = _slotBodies++ == 0 ? "gear" : $"gear.{_slotBodies}";
+        if (_gearBodies[slot] != null) Field.Rigs[id].Visible = false;
+        var root = GearRigScene.Build(rig, Field); _gearBodies[slot] = root;
+        if (Field.PrepareRigBank(id, bank, root) != Error.Ok || Field.ActivateRig(Field.RigBanks[(id, bank)]) != Error.Ok) throw new System.InvalidOperationException($"Slot {slot} cannot take its Gear rig.");
+        Field.Rigs[id].Visible = true;
+    }
+
     private void PoseGears()
     {
+        // A boarding (800baf48) frees the slot's sprite task (800badd4): its drawing is hidden.
+        for (int slot = 0; slot < 3; slot++)
+            if (!_spriteFreed[slot] && _drawings.ContainsKey(slot) && Playback.Sprites[slot] == null)
+            { _spriteFreed[slot] = true; Field.SetCharacterVisibility(Encounter.State[slot].ActorId, false); }
         var gears = Playback.Gears; if (gears == null) return;
+        // The drawing loop 800a9e70 draws every controller of 800d3368 (8009f844): a combatant slot shows the rig of the
+        // controller it now holds (set up at the start or by a boarding, 800bb540; traded by CopyEnemy, 800aa79c).
+        for (int slot = 0; slot < _bodyOf.Length; slot++)
+        {
+            var controller = gears.Controllers[slot];
+            if (_bodyOf[slot] == null && _gearBodies[slot] != null) _bodyOf[slot] = controller;   // built at the battle's start
+            if (!ReferenceEquals(controller, _bodyOf[slot]))
+            {
+                _bodyOf[slot] = controller;
+                if (controller != null && gears.Rigs[slot] is { } rig) ShowGear(slot, rig);
+            }
+        }
         // 800ab898 / 800a9ff0: a clone (slots 13h..1eh) gets a body of its source's rig while its controller lives (an actor
         // declared with the arena, CloneActorBase + slot - 13h); the body is placed by its own root (+5c..+64), as the
         // drawing 800a44c0 draws every controller of 800d3368.

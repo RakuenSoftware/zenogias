@@ -64,6 +64,18 @@ public sealed partial class XenoFieldHost : IFieldHost
         if (change == ActorChange.Animation) { if (!AnimateSprite(actor)) Animate(actor); return; }
         // +0xea and the collision sizes are read by the per-frame actor update (80081184..80081394), not on the disc path yet.
         if (change is ActorChange.WalkAnimation or ActorChange.Bounds) return;
+        if (change == ActorChange.RigRecord)
+        {
+            if (Actor(actor).RigRecord != 0xffff) GD.Print($"XENO_FIELD_DRAWING unpresented actor={actor} rig_record={Actor(actor).RigRecord:x4} reason=\"a model drawn on a rig record (80074bf4, 801e72cc) is not presented\"");
+            return;
+        }
+        if (change == ActorChange.SpriteLook)
+        {
+            var look = Actor(actor);
+            if (look.SpriteDrawMode != 0 || System.Array.Exists(look.Colours, channel => channel != 0x80))
+                GD.Print($"XENO_FIELD_DRAWING unpresented actor={actor} form={look.SpriteDrawMode} lift={look.SpriteLift} colours={System.Convert.ToHexString(look.Colours)} reason=\"the sprite tint (80075b08, 80021b98) and drawing forms (800761f8) are not presented\"");
+            return;
+        }
         if (change == ActorChange.Scale)
         {
             // 80072254: ScaleMatrix (80049dcc) of the model's rotation by +0xf4 / +0xf6 / +0xf8 (4096 = 1).
@@ -121,6 +133,16 @@ public sealed partial class XenoFieldHost : IFieldHost
         var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
         return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? (int)Walkmesh.Materials[Walkmesh.Layers[layer].Triangles[hit.Triangle].Material] : 0;
     }
+    /// <summary>fe 06: the material index of the walkmesh triangle under the actor on its layer (the scene's triangles are the
+    /// walkmesh's, in order).</summary>
+    public int SurfaceMaterialIndex(int actor)
+    {
+        if (Walkmesh == null || !Scene.Actors.TryGetValue(Id(actor), out var node)) return 0;
+        int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
+        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length || layer >= Walkmesh.Layers.Length) return 0;
+        var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
+        return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? Walkmesh.Layers[layer].Triangles[hit.Triangle].Material : 0;
+    }
     /// <summary>80: the material table word changes (the one walkmesh's <see cref="Xeno.Disc.FieldWalkmesh.Materials"/>), and
     /// every scene triangle of that material takes its walk rules again (as FieldDiscDocument made them).</summary>
     public void SetSurfaceMaterial(int material, int part, int value)
@@ -136,8 +158,13 @@ public sealed partial class XenoFieldHost : IFieldHost
                     target[index] = target[index] with { Walkable = (word & 0x800000) == 0, BlockedClasses = (int)(word >> 5 & 7), JumpBlockedClasses = (int)(word >> 3 & 3), JumpUpHill = (word & 0x400000) != 0 };
         }
     }
+    /// <summary>A model surface's plane normal the controlled actor's step wrote (+0x50..+0x58, 80084338); the actor's next move
+    /// takes the walk surface's again.</summary>
+    private readonly Dictionary<int, (int X, int Y, int Z)> _surfaceNormals = new();
+    public void SetSurfaceNormal(int actor, (int X, int Y, int Z) normal) => _surfaceNormals[actor] = normal;
     public (int X, int Y, int Z) SurfaceNormal(int actor)
     {
+        if (_surfaceNormals.TryGetValue(actor, out var written)) return written;
         if (Walkmesh == null || !Scene.Actors.TryGetValue(Id(actor), out var node)) return default;
         int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
         if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length || layer >= Walkmesh.Layers.Length) return default;
@@ -187,6 +214,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <summary>80084a40: the actor moves by its velocity through the scene's one mover.</summary>
     public void CommitActor(int actor, Fixed3 velocity, int? elevation)
     {
+        _surfaceNormals.Remove(actor);
         string id = Id(actor);
         if (Scene.Actors.TryGetValue(id, out var node)) Move(id, node, velocity, elevation);
     }
@@ -303,7 +331,14 @@ public sealed partial class XenoFieldHost : IFieldHost
     public bool PlayerControlHeld => Control.PlayerHold != 0;
     /// <summary>a7's scene part: 800adb68 = 1 (the player had its control step). Talking is the scene's interaction
     /// owner (InteractionRequested), the retail talk check 80081f5c's equivalent.</summary>
-    public void PlayerControlStep(int actor) => Field.PlayerControlTick = true;
+    /// <summary>800b2340 / 800b2342 (<see cref="XenoFieldState.Launch"/>).</summary>
+    public int LaunchTicks => Field.Launch.Ticks;
+    public int LaunchCounter { get => Field.Launch.Counter; set => Field.Launch.Counter = (short)value; }
+    public void SetLaunch(int enabled, int animation, int ticks)
+    {
+        var launch = Field.Launch;
+        launch.Enabled = (short)enabled; launch.Animation = (ushort)animation; launch.Ticks = (ushort)ticks; launch.Counter = 0;
+    }
     /// <summary>The field's one random-encounter owner (XenoFieldState.RandomEncounters).</summary>
     public FieldEncounters Encounters => Field.RandomEncounters;
     /// <summary>800adb04: set by the field view once the field's startup scripts have run (the field loop runs).</summary>
@@ -369,6 +404,8 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
     /// <summary>fe a4 (80088198): the 20 Gear records (XenoWorld.Gears, the one table): HP = max HP (+0x60 = +0x64), fuel =
     /// max fuel (+0x38 = +0x3a).</summary>
+    public long GearHp(int gear) => (uint)gear < (uint)World.Gears.Length ? World.Gears[gear].Hp : throw new InvalidOperationException($"Gear record {gear} does not exist (campaign +0x978 + 0xa4 * gear, 20 records).");
+    public void SetGearHp(int gear, long hp) { if ((uint)gear >= (uint)World.Gears.Length) throw new InvalidOperationException($"Gear record {gear} does not exist."); World.Gears[gear].Hp = hp; }
     public void RestoreGears() { foreach (var gear in World.Gears) { gear.Hp = gear.MaxHp; gear.Fuel = gear.MaxFuel & 0xffff; } }
     /// <summary>[8005a39c]+0x1d30: bits 0..10 are the roster's Available flags, bit 11 the field guest (XenoWorld.GuestRecruited).
     /// Bits 12..15 have no owner yet: a write that sets one is refused.</summary>
@@ -387,6 +424,26 @@ public sealed partial class XenoFieldHost : IFieldHost
             World.GuestRecruited = (value & 1 << XenoWorld.FieldGuest) != 0;
         }
     }
+    /// <summary>[8005a39c]+0x2318: bits 0..10 the roster's PartyLocked flags. Bits 11..15 have no owner yet: a write that sets
+    /// one is refused.</summary>
+    public int PartyLockBits
+    {
+        get
+        {
+            int bits = 0;
+            for (int id = 0; id < 11; id++) if (World.Roster.TryGet(id, out var member) && member.PartyLocked) bits |= 1 << id;
+            return bits;
+        }
+        set
+        {
+            if ((value & 0xf800) != 0) throw new InvalidOperationException($"Party lock bits {value:x4}: bits 11..15 have no campaign owner.");
+            for (int id = 0; id < 11; id++) World.Roster.Get(id).PartyLocked = (value & 1 << id) != 0;
+        }
+    }
+    /// <summary>Campaign +0x1834: the world map's travel flags (XenoWorld.WorldMap.Flags).</summary>
+    public int TravelFlags { get => World.WorldMap.Flags; set => World.WorldMap.Flags = (ushort)value; }
+    /// <summary>800b217a: the field input's enabled mask (<see cref="FieldInputState.EnabledMask"/>).</summary>
+    public int ButtonMask { get => Field.Input.EnabledMask; set => Field.Input.EnabledMask = value & 0xffff; }
     /// <summary>[8005a39c]+0x1d32: XenoWorld.PartyFrameMask (u16).</summary>
     public int PartyFrameBits { get => (int)(World.PartyFrameMask & 0xffff); set => World.PartyFrameMask = (uint)(value & 0xffff); }
     /// <summary>fe a1 (80088360): character record +0xa0 = the Gear byte (s8).</summary>
@@ -614,9 +671,31 @@ public sealed partial class XenoFieldHost : IFieldHost
         // 80071cb4 -> 80071a8c: the layers advance while the field loop's screen state is 2; the 800adc08 hold (b4 sets
         // it, b3 and the field entry clear it) keeps a finished layer active.
         if (Screen.Loop == 2) for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: Screen.Hold == 1);
+        DrawBoundaryFrame();
+        Control.TurnFrame();                                                          // 800749e4..80074a44
         Scene.SetCameraScriptMode(true);
         var placed = Scene.SetCameraView(ToScene(Camera.EyeDrawn), ToScene(Camera.TargetDrawn));
         if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.EyeDrawn}, target {Camera.TargetDrawn}): {placed}.");
+    }
+
+    private float? _unlimitedFar;
+    private int _drawnBoundary = -1;
+    private bool? _secondList;
+    /// <summary>
+    /// The ordering-table boundary (800b21d4, <see cref="FieldControl.DrawBoundary"/>): without the second list 800adb4c the
+    /// slots past it are not drawn (80075864..800758b4), a far cull at <see cref="FieldControl.DrawDistance"/>. 800adb4c is
+    /// set at field load (80071970..80071990) when the background gradient was set (800b00b2, fe 82) or an object that is
+    /// not a sprite has object flag 0x8000 (8007469c); then every slot is drawn.
+    /// </summary>
+    private void DrawBoundaryFrame()
+    {
+        if (Interpreter is not { } vm) return;
+        _secondList ??= Pictures.GradientSet != 0 || System.Array.Exists(vm.Entities, entity => (entity.ObjectFlags & 0x40) == 0 && (entity.ObjectFlags & 0x8000) != 0);
+        int boundary = Control.DrawBoundary;
+        if (boundary == _drawnBoundary) return;
+        _drawnBoundary = boundary;
+        float unlimited = _unlimitedFar ??= Scene.Camera.Far;
+        Scene.Camera.Far = !_secondList.Value && FieldControl.DrawDistance(boundary) is { } far ? Math.Max(Scene.Camera.Near * 2, far) : unlimited;
     }
 
     /// <summary>Script entity +0x72 (the y its last move or placement left): the integer part of the actor's y.</summary>

@@ -59,6 +59,9 @@ internal static class CameraRegisters
         Word("distance 800af9f8", 0x178, 4, c => c.Distance, (c, v) => c.Distance = v);
         Word("pitch 800af9fc", 0x17c, 2, c => c.Pitch, (c, v) => c.Pitch = v);
         Word("zoom 800af9fe", 0x17e, 2, c => c.Zoom, (c, v) => c.Zoom = v);
+        Word("roll x 800af9d0", 0x150, 2, c => c.RollX, (c, v) => c.RollX = (short)v);
+        Word("roll y 800af9d2", 0x152, 2, c => c.RollY, (c, v) => c.RollY = (short)v);
+        Word("roll z 800af9d4", 0x154, 2, c => c.RollZ, (c, v) => c.RollZ = (short)v);
         Word("area x 800af9dc", 0x15c, 2, c => c.AreaX, (c, v) => c.AreaX = (short)v);
         Word("area z 800af9de", 0x15e, 2, c => c.AreaZ, (c, v) => c.AreaZ = (short)v);
         Word("area width 800af9e0", 0x160, 2, c => c.AreaWidth, (c, v) => c.AreaWidth = (short)v);
@@ -174,6 +177,10 @@ internal static class CameraRegisters
         // Words inside the block owned by the dialogue windows and compared there: open mask 800b2174, transition mode 800b217c.
         for (int i = 0x78; i < 0x7a; i++) covered[i] = true;
         for (int i = 0x80; i < 0x84; i++) covered[i] = true;
+        // The model turn 800b2184..800b2189 (FieldInterpreter.ObjectTurn*, fe 6f), compared with the draw words.
+        for (int i = 0x88; i < 0x8e; i++) covered[i] = true;
+        // The pad mask 800b217a (d5), compared on its own.
+        covered[0x7e] = covered[0x7f] = true;
         for (int i = 0; i < before.Length; i++) if (!covered[i] && before[i] != after[i]) return $"retail changed unmodelled byte {0x800b20fc + i:x8}";
         return null;
     }

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System;
 
 namespace Xeno.Battle;
@@ -8,7 +9,7 @@ public sealed partial class BattleEffectVm
 {
     static BattleEffectVm()
     {
-        RegisterAimAndPins(); RegisterFacingAndMotion(); RegisterModules(); RegisterRibbon(); RegisterAbilitySubs(); RegisterLateOpcodes(); RegisterVramSubs();
+        RegisterAimAndPins(); RegisterFacingAndMotion(); RegisterModules(); RegisterShatter(); RegisterRibbon(); RegisterAbilitySubs(); RegisterLateOpcodes(); RegisterVramSubs();
         // ---- program flow ----
         // 80 800c1dbc: clear the end state (+a8 &= cfffffff); the cycle callback +68, or else the default animation +b0.
         Register(static (vm, task, at, o) =>
@@ -477,15 +478,7 @@ public sealed partial class BattleEffectVm
         }, 0xf2);
         // ba 80020f38 -> 80023290: blend mode +3c bits 5..7 = n &amp; 7, +2b bit 1 = (n &amp; 7) != 0; drawing modes 8/9 step the
         // mode down, others apply the drawing (8001f6b0).
-        Register(static (vm, task, at, o) =>
-        {
-            int n = o[0] & 7; uint mode = (task.U32(0x3c) & ~0xe0u) | (uint)n << 5; task.Set32(0x3c, mode);
-            task.Set8(0x2b, n != 0 ? task.U8(0x2b) | 2 : task.U8(0x2b) & 0xfd);
-            int drawing = (int)((task.U32(0x40) >> 13) & 0xf);
-            if (drawing is 8 or 9) { int bits = (int)((mode >> 5) & 7); if (bits != 0) task.Set32(0x3c, (mode & ~0xe0u) | (uint)((bits - 1) & 7) << 5); }
-            else vm.Host.Drew(task);
-            return Exit.Advance;
-        }, 0xba);
+        Register(static (vm, task, at, o) => { if (Blend(task, o[0])) vm.Host.Drew(task); return Exit.Advance; }, 0xba);
         // bb 80020e14: roll +30 += signed operand.
         Register(static (vm, task, at, o) => { task.Set16(0x30, task.U16(0x30) + (sbyte)o[0]); return Exit.Advance; }, 0xbb);
         // ae 800214d4 / af 80021570 / b6 80021518 / b7 80021544 (kernel table 80018468): the drawing object's rotation word
@@ -553,10 +546,10 @@ public sealed partial class BattleEffectVm
     /// +ac bits 2 and 6, +b0 bits 8 and 9, parent (+70), owner (+74), sets (+44/+48;
     /// +4c stays empty), speed scale +82, sound set +50, animation (+8d), ground triangle +78, and for a drawn child the
     /// object's rotation and scale; then the program starts (80023538) and the type's start (80024730).</summary>
-    public BattleEffectTask Spawn(BattleEffectTask parent, byte[] bank, int header)
+    public BattleEffectTask Spawn(BattleEffectTask parent, byte[] bank, int header, SpriteSetRecord? record = null)
     {
         parent.Set32(0xb0, parent.U32(0xb0) | 0x800);
-        var child = new BattleEffectTask { Name = $"{parent.Name}/{header:x}", Parent = parent, Target = parent.Target, Animations = parent.Animations, Primary = parent.Primary, Alternate = parent.Alternate, OnAlternate = parent.OnAlternate, AliasTable = parent.AliasTable, SoundSet = parent.SoundSet, Ticker = BattleEffectTicker.EndsWithProgram };
+        var child = new BattleEffectTask { Name = $"{parent.Name}/{header:x}", Parent = parent, Target = parent.Target, Animations = parent.Animations, Primary = parent.Primary, Alternate = parent.Alternate, OnAlternate = parent.OnAlternate, AliasTable = parent.AliasTable, SoundSet = parent.SoundSet, Ticker = BattleEffectTicker.EndsWithProgram, SetRecord = record ?? parent.Place };
         child.Initialize();
         int type = HeaderType(bank, header);
         if (type == 3) type = (int)((parent.U32(0x40) >> 13) & 0xf);
@@ -593,10 +586,10 @@ public sealed partial class BattleEffectVm
     /// and animation (+8d = +af); its sets (+44/+48) and frame counter clear, speed scale +82 = 800591a8 (2000h), its place
     /// is the point (s16 &lt;&lt; 16); then the program starts (80023538) and the type's start (80024730).
     /// </summary>
-    public BattleEffectTask SpawnFree(Xeno.Disc.SpriteBank set, int animation, short x, short y, short z, string name)
+    public BattleEffectTask SpawnFree(Xeno.Disc.SpriteBank set, int animation, short x, short y, short z, string name, SpriteSetRecord? record = null)
     {
         int header = set.AnimationHeader(animation);
-        var task = new BattleEffectTask { Name = name, Primary = set, Ticker = BattleEffectTicker.EndsWithProgram };
+        var task = new BattleEffectTask { Name = name, Primary = set, Ticker = BattleEffectTicker.EndsWithProgram, SetRecord = record ?? new SpriteSetRecord() };
         task.Initialize();
         int type = HeaderType(set.Data, header), mode = DrawingMode(type);
         if (Actor is { } actor)
@@ -701,11 +694,17 @@ public sealed partial class BattleEffectVm
     }
 
     /// <summary>800222bc: a set other than the attached one (+44) is attached (80022224 copies its tables under the same
-    /// picture origin) and +3c bit 30 is set; an empty set (0) changes nothing.</summary>
-    internal static void AttachSet(BattleEffectTask task, Xeno.Disc.SpriteBank? set)
+    /// picture origin) and +3c bit 30 is set; an empty set (0) changes nothing. In a battle (800591ad) every call then places
+    /// the record's pictures again (80022340..80022390): a packed set's frames at (300h, 100h), a sheet set's at the origin
+    /// the sprite was made with (+7c bytes 0eh..11h).</summary>
+    internal void AttachSet(BattleEffectTask task, Xeno.Disc.SpriteBank? set)
     {
-        if (set == null || ReferenceEquals(set, task.Attached ?? task.Primary)) return;
-        task.Set32(0x3c, task.U32(0x3c) | 0x40000000u); task.Attached = set;
+        if (set == null) return;
+        if (!ReferenceEquals(set, task.Attached ?? task.Primary)) { task.Set32(0x3c, task.U32(0x3c) | 0x40000000u); task.Attached = set; }
+        if (!OverlayStep) return;
+        if (!set.SheetPictures) task.Place.Origin = (0x300, 0x100);
+        else if (task.Travel is { } travel) task.Place.Origin = (BinaryPrimitives.ReadInt16LittleEndian(travel.AsSpan(0xe)), BinaryPrimitives.ReadInt16LittleEndian(travel.AsSpan(0x10)));
+        else throw new BattleEffectException($"Sprite task {task.Name} attaches a sheet set in a battle (800222bc), which reads the picture origin from its +7c record, and the task has none.");
     }
 
     /// <summary>800245d8 for a sprite task: animation n of its set (negative: the alternate set), via

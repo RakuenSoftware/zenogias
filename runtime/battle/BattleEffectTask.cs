@@ -28,6 +28,13 @@ public enum BattleEffectTicker : byte { Sprite, EndsWithProgram, CameraControlle
 /// <summary>The model format of a sprite task's drawing object.</summary>
 public enum SpriteModelKind : byte { Tmd, FieldModelBlock, FieldModel }
 
+/// <summary>A sprite set record (task +24, 80022224): the picture origin (+4/+6) and the palette place (+8/+0a).</summary>
+public sealed class SpriteSetRecord
+{
+    public (int X, int Y) Origin;
+    public (int X, int Y) Clut;
+}
+
 public sealed class BattleEffectTask
 {
     public BattleEffectTicker Ticker;
@@ -107,9 +114,22 @@ public sealed class BattleEffectTask
     /// (the field's sprite setup reads 0xff there after the first tick, 80076f88), +14 the field actor (80076f6c), +18.
     /// Null = none.</summary>
     public byte[]? Travel;
+    /// <summary>+24: the set record the task draws through (80023a48 hands a child its parent's, or the record its caller
+    /// names: the ability record 8005a474 of a cast, a Gear bundle's); its picture origin +4/+6 and CLUT +8/+0a.</summary>
+    public SpriteSetRecord SetRecord = new();
+    /// <summary>The set record in effect: a CopyEnemy actor's is its source's (<see cref="SetRecordOf"/>).</summary>
+    public SpriteSetRecord Place => SetRecordOf is { } shared ? shared.Place : SetRecord;
     /// <summary>+24 +4 / +6: the picture origin of the sprite's set record (8002435c from its creation arguments).</summary>
-    public (int X, int Y) SetOrigin { get => SetRecordOf is { } shared ? shared.SetOrigin : _setOrigin; set { if (SetRecordOf != null) throw new BattleEffectException($"Sprite task {Name} writes the picture origin of a set record it shares (+24 of {SetRecordOf.Name})."); _setOrigin = value; } }
-    private (int X, int Y) _setOrigin;
+    public (int X, int Y) SetOrigin { get => Place.Origin; set { if (SetRecordOf != null) throw new BattleEffectException($"Sprite task {Name} writes the picture origin of a set record it shares (+24 of {SetRecordOf.Name})."); SetRecord.Origin = value; } }
+    /// <summary>The drawing object's built parts (+30, <see cref="Xeno.Disc.SpriteBank.PartSize"/> bytes each, written by the
+    /// frame build 8001dae8; +40 bits 2..7 count them).</summary>
+    public readonly byte[] Parts = new byte[64 * Xeno.Disc.SpriteBank.PartSize];
+    /// <summary>The order the task joined the frame build list (8001d2b0 with +40 bit 17 clear).</summary>
+    public long BuildOrder;
+    /// <summary>A frame build has written <see cref="Parts"/> (the buffer holds no retail parts before).</summary>
+    public bool PartsBuilt;
+    /// <summary>+40 bits 2..7: the parts the last build made.</summary>
+    public int PartCount => (int)((U32(0x40) >> 2) & 0x3f);
     public const int TravelSize = 0x20;
     public int TravelS32(int at) => BinaryPrimitives.ReadInt32LittleEndian(TravelRecord.AsSpan(at));
     public ushort TravelU16(int at) => BinaryPrimitives.ReadUInt16LittleEndian(TravelRecord.AsSpan(at));
@@ -117,6 +137,13 @@ public sealed class BattleEffectTask
     public void SetTravel32(int at, int value) => BinaryPrimitives.WriteInt32LittleEndian(TravelRecord.AsSpan(at), value);
     private byte[] TravelRecord => Travel ?? throw new BattleEffectException($"Sprite task {Name}: +a8 bit 0 is set and a handler reads the travel record (+7c), which the task does not have.");
     public bool Travelling => (VmWord & 1) != 0;
+    /// <summary>Travel record +0c: the signal c6 / c9 write (the field's fe c1 reads it for a party actor's sprite and clears
+    /// it unless it is 1, 80088578..800885bc).</summary>
+    public int Signal { get => TravelU16(0xc); set => SetTravel16(0xc, value); }
+    /// <summary>Travel record +18: the page table 8002303c(task, count, 0) allocates (count entries of x, y; entry 0 the set
+    /// record's picture origin +24 +4 / +6, the field's fe a6 / fe a7 write the rest). A sprite piece's page bits (format
+    /// bits 1..3) choose its entry (8001d8b8). These are entries 1 and up; null = no table (8002435c clears +18).</summary>
+    public (int X, int Y)[]? Pages;
 
     /// <summary>+50: the task's sound set (the drawing bundle's seds/wds), null = none (sounds of the set are skipped).</summary>
     public object? SoundSet;

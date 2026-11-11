@@ -197,7 +197,7 @@ public sealed partial class BattleEffectVm
         {
             if (!task.OnAlternate) { task.OnAlternate = true; task.Set32(0xb0, task.U32(0xb0) | 0x400u); }
             else { task.OnAlternate = false; task.Set32(0xb0, task.U32(0xb0) & ~0x400u); }
-            AttachSet(task, task.FrameSet);
+            vm.AttachSet(task, task.FrameSet);
             vm.Host.Drew(task); return Exit.Advance;
         }, 0x90);
         // d6 80020c50: local (8001fba4) += operand byte 2.
@@ -303,7 +303,7 @@ public sealed partial class BattleEffectVm
         // bit 10 is set (69) or the animation +af is negative (68), else the primary (+48, bit 10 clear).
         static void SetAgain(BattleEffectVm vm, BattleEffectTask task, bool alternate)
         {
-            task.OnAlternate = alternate; AttachSet(task, task.FrameSet);
+            task.OnAlternate = alternate; vm.AttachSet(task, task.FrameSet);
             task.Set32(0xb0, alternate ? task.U32(0xb0) | 0x400u : task.U32(0xb0) & ~0x400u); vm.Host.Drew(task);
         }
         RegisterSub(static (vm, task, at, o) => SetAgain(vm, task, (task.U32(0xb0) & 0x400u) != 0), 0x69);

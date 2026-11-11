@@ -14,6 +14,9 @@ public sealed class FieldRigSlots
     /// slot starts with when the rigs load (800a24c4) and the last one fe 3c started; 800b225f[slot] (cleared by 93).</summary>
     public readonly int[] Resource = new int[Capacity], Animation = new int[Capacity];
     public readonly byte[] State = new byte[Capacity];
+    /// <summary>800b234a (s16): the word the field frame hands the mecha module each frame (80077b08 -> 801e738c); 0x40 at
+    /// field entry (80070688), fe ce writes it.</summary>
+    public short FrameWord = 0x40;
 }
 
 public sealed partial class FieldInterpreter
@@ -41,6 +44,25 @@ public sealed partial class FieldInterpreter
             rigs.Resource[slot] = resource * 2; rigs.State[slot] = 0;
             entity.Flags12C = (entity.Flags12C & 0xffff1fffu) | (uint)(slot & 7) << 13;
             rigs.Count = slot + 1;
+        });
+        // fe af (8008800c): the world frame of rig slot (+2) record (+4) (801e72cc, flagged operands 8009cf78 / 8009cfbc on flags
+        // byte +c) becomes the rotation and translation (80049efc / 80049f8c); the point (+6, +8, +a; 8009d000 / 8009d044 /
+        // 8009d088) goes through it (8004a54c: MVMVA, IR1..IR3 saturated to s16) and the three results are stored in the
+        // variables named by the u16s at +d, +f, +11 (800acdb8, 800a3074); 19 bytes.
+        Register(0x1af, static vm =>
+        {
+            int flags = vm.U8(0xc);
+            var frame = vm.Host.RigRecordFrame(vm.Operand(2, flags, 0x80), vm.Operand(4, flags, 0x40));
+            var point = PsxGte.RotTransShort(frame, vm.Operand(6, flags, 0x20), vm.Operand(8, flags, 0x10), vm.Operand(10, flags, 0x08));
+            vm.Set(vm.U16(0xd), point.X); vm.Set(vm.U16(0xf), point.Y); vm.Set(vm.U16(0x11), point.Z);
+            vm.Advance(0x13);
+        });
+        // fe 46 (8008ae5c): byte +2 zero sets the running entity's +4 bit 20000h, otherwise clears it; 3 bytes. With the bit
+        // a rig actor's Gear turns the actor (80076300..) and its motion comes from its slot's root motion (80082158).
+        Register(0x146, static vm =>
+        {
+            if (vm.U8(2) == 0) vm.Entity.Flags4 |= 0x20000; else vm.Entity.Flags4 &= ~0x20000u;
+            vm.Advance(3);
         });
         // fe 3c 8008b180: once the startup scripts have run (800adb1c) slot (+2) starts animation (+4) (801e8330: +35 = 0,
         // target 0, 801e35d0 = the field copy of 800aa934) and 800b21e4[slot] keeps it.
@@ -78,6 +100,21 @@ public sealed partial class FieldInterpreter
                     entity.Flags4 |= 0x2000;
                     vm.Advance(5); break;
                 default: break;   // 800a133c: other modes only yield
+            }
+            vm.Yielded = true;
+        });
+        // fe ca mode (800a0ee8): the running actor's rig slot (+0x12c bits 13..15), +4 loses 0x2000. Mode 0: the slot's
+        // controller +0x34 = 0; mode 1: the slot's Gear is freed (801e8030) and 800b2264 counts one slot fewer; both 3 bytes.
+        // Other modes leave the PC one past the fe byte (the dispatcher's advance). The frame yields.
+        Register(0x1ca, static vm =>
+        {
+            var entity = vm.Entity; int slot = (int)(entity.Flags12C >> 13) & 7;
+            entity.Flags4 &= ~0x2000u;
+            switch (vm.U8(2))
+            {
+                case 0: vm.Host.PauseRig(slot); vm.Advance(3); break;
+                case 1: vm.Host.RemoveRig(slot); vm.Rigs.Count--; vm.Advance(3); break;
+                default: vm.Advance(1); break;   // the fe dispatcher's own advance (800869b8) stays: the PC is on the sub-opcode
             }
             vm.Yielded = true;
         });

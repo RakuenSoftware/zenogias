@@ -17,6 +17,15 @@ public sealed partial class FieldInterpreter
     /// <summary>800aea44: the eight directions aa turns against the camera heading (8009ad1c).</summary>
     public const int CameraDirections = unchecked((int)0x800aea44);
 
+    /// <summary>fe 9a / fe 5f: flags byte +2 bit 0 sets the actor's script entity +fc..+fe, bit 1 +ff..+101, each from the
+    /// low bytes of the three 800acdec operands from <paramref name="operands"/>.</summary>
+    private void SetColours(int actor, int operands)
+    {
+        int flags = U8(2); var colours = Host.Actor(actor).Colours;
+        for (int set = 0; set < 2; set++)
+            if ((flags >> set & 1) != 0) for (int i = 0; i < 3; i++) colours[set * 3 + i] = (byte)ImmediateOrVariable(operands + 2 * i);
+    }
+
     private void RegisterActors()
     {
         Register(0x16, static vm => vm.BindPartyMember());                                   // 800a08b8
@@ -26,6 +35,16 @@ public sealed partial class FieldInterpreter
         Register(0x1b6, static vm => vm.TakeControl());                                       // fe b6, 80087e98
         Register(0x14a, static vm => vm.LoadActorFile());                                    // fe 4a, 8008ace8
         Register(0x14b, static vm => vm.BindActorFile());                                    // fe 4b, 8008a9ac
+        // fe 9a (8008f0b4): the actor operand (8009cdb4, +3); unless it is absent (ffh) flags byte +2 bit 0 writes its script
+        // entity +fc..+fe and bit 1 +ff..+101 from the low bytes of three 800acdec operands (+4, +6, +8); 10 bytes.
+        // fe 5f (8008f1c8): the same for the running actor, operands +3, +5, +7; 9 bytes.
+        Register(0x19a, static vm =>
+        {
+            int actor = vm.ActorOperand(3);
+            if (actor != 0xff) vm.SetColours(actor, 4);
+            vm.Advance(10);
+        });
+        Register(0x15f, static vm => { vm.SetColours(vm.Actor, 3); vm.Advance(9); });
         Register(0x147, static vm => { vm.TurnRate = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });   // fe 47, 8008b144: 800b21b4
         Register(0x23, static vm => { vm.Entity.ObjectFlags |= 0x20; vm.Host.ActorVisible(vm.Actor, false); vm.Advance(1); }); // 8009e040: field entity +0x58 |= 0x20
         Register(0xa7, static vm => { vm.PlayerControl(); vm.Advance(1); });                 // 8009f5f4
@@ -352,6 +371,27 @@ public sealed partial class FieldInterpreter
             vm.MoveTo(true);
         });                                        // 8009dc4c
         Register(0x69, static vm => vm.Stand(vm.Host.OverlayHalf(WalkDirections + 2 * vm.ImmediateOrVariable(1)), 3)); // 8009ac7c -> 8009a904
+        // fe c3 (8009e014, the running actor) / fe c4 (8009df78, actor byte +2 through 8009cdb4; 0xff: none): +4 |= 0x2000800.
+        // 0x800 is fe 09's Gear suppression; 0x2000000 makes the sprite pass (80075b44) skip every draw of a sprite actor
+        // (object flags 0x40) until 22 / 24 clear it.
+        // fe ae (80096af4): 800b2344 = the launch (nonzero replaces a7's jump), 800b2346 = the jump animation, 800b2340 = the
+        // frames between launches (operands 800acdec), 800b2342 = 0.
+        Register(0x1ae, static vm => { vm.Host.SetLaunch(vm.ImmediateOrVariable(2), vm.ImmediateOrVariable(4), vm.ImmediateOrVariable(6)); vm.Advance(8); });
+        Register(0x106, static vm =>                                                                 // fe 06, 80095d6c
+        {
+            // The material index of the actor's (byte +2) triangle on its layer equals the operand at +3: next instruction;
+            // else (or no actor) jump to u16 +5.
+            int target = vm.ActorOperand(2);
+            if (target != 0xff && vm.MaterialIndexOf(target) == vm.ImmediateOrVariable(3)) vm.Advance(7);
+            else vm.Entity.Pc = (ushort)vm.U16(5);
+        });
+        Register(0x1c3, static vm => { vm.HideSprite(vm.Actor); vm.Advance(2); });
+        Register(0x1c4, static vm =>
+        {
+            int target = vm.ActorOperand(2);
+            if (target != 0xff) { vm.Target(target, "fe c4"); vm.HideSprite(target); }
+            vm.Advance(3);
+        });
         Register(0x22, static vm =>                                                          // 8009df10
         {
             vm.Entity.ObjectFlags &= 0xffdf;
@@ -360,6 +400,15 @@ public sealed partial class FieldInterpreter
             vm.Entity.Flags4 &= ~0x2000000u;
             vm.Advance(1);
         });
+    }
+
+    private int MaterialIndexOf(int index) { Target(index, "fe 06"); return Host.SurfaceMaterialIndex(index); }
+
+    private void HideSprite(int index)
+    {
+        var entity = Entities[index];
+        entity.Flags4 |= 0x2000800;
+        if ((entity.ObjectFlags & 0x40) != 0) Host.ActorVisible(index, false);
     }
 
     /// <summary>
@@ -687,7 +736,15 @@ public sealed partial class FieldInterpreter
             Host.PartyMemberSprite(Actor, character, slot);                   // 80076ac0 (800a09fc / 800a0afc)
             actor.Drawing = new FieldSpriteSetup(slot, slot, 1, 0, gears ? 0x80 : slot, 1); actor.DrawnAsMember = gears;
             entity.Flags0 = (entity.Flags0 | 0x400) & ~0x301u;
-            if (gears && Host.PartySlotInGear(slot)) entity.Flags0 = (entity.Flags0 | 0x200) & ~0x501u; // +0x22b1 + slot
+            if (gears && Host.PartySlotInGear(slot))                          // +0x22b1 + slot
+            {
+                // 800a0a3c..800a0ac0: the member and the slot's Gear actor (8006f990 + 4*slot) exchange their drawn objects
+                // (field entity +4): the member shows the Gear's drawing, the Gear actor the member's.
+                int gear = GearActors[slot];
+                if ((uint)gear >= (uint)Entities.Length) throw Error($"16: party slot {slot} rides its Gear and has no Gear actor (8006f990 + 4*{slot} = {gear:x}; 5c sets it)");
+                Host.SwapDrawnObjects(Actor, gear);
+                entity.Flags0 = (entity.Flags0 | 0x200) & ~0x501u;
+            }
             entity.ObjectFlags &= 0xffdf;
             Host.PlaceAtEntry(Actor, Get(2));                                 // 8009fa54(variable 2), 800a0c94
             entity.Flags4 &= ~0x800u;
@@ -829,12 +886,64 @@ public sealed partial class FieldInterpreter
         }
         int pad = Host.Buttons & 0xffff;
         if (pad >> 12 != 0) RandomEncounter();                              // 80079288
-        Host.PlayerControlStep(Actor);                                       // 800adb68 = 1; 8009f6a8..8009f90c
+        Host.PlayerControlTicked = true;                                     // 8009f6a4: 800adb68 = 1
+        JumpControl(entity, actor);                                          // 8009f6a8..8009f90c
         int direction = Host.OverlayHalf((Host.AlternatePadDirections ? AlternatePadDirections : PadDirections) + 2 * ((pad >> 12) ^ 0xf));
         if ((direction & 0x8000) == 0) direction = (direction - Host.Camera.ViewHeading) & 0xfff; // 800af98c
         actor.Direction = (ushort)direction;
         Host.ActorChanged(Actor, ActorChange.Direction);
     }
+    /// <summary>800adb02: the frames the controlled actor stood still on a 0x400000 material (a7, 8009f6a8; 0 at field start
+    /// 800708a0).</summary>
+    public short StillFrames;
+    /// <summary>800adb28: the trail head index (800b2360) when the last jump began (a7).</summary>
+    public int JumpTrailIndex;
+
+    /// <summary>
+    /// 8009f6a8..8009f90c, a7's jump: on a material with 0x400000 the frames the actor stood still (+0x68.. equal to its
+    /// position) count in 800adb02 (any other material clears it); past 0x20 they stay 0x20 and, with 0x80 held (800afe9c),
+    /// not jumping or falling (+0 &amp; 0x1800) and no menu requested (800adb64 = 0xff), the actor jumps. Without the launch
+    /// (800b2344 = 0) 0x80 pressed this frame (800c2694) jumps the same way off any other material. A jump the material's
+    /// jump classes do not block (80081f5c: (+0 &gt;&gt; 9 &amp; 3) &amp; (+0x14 &gt;&gt; 3)) sets +0 bit 0x800 and keeps the trail head
+    /// (800b2360) in 800adb28. With the launch, 0x80 pressed while 800b2342 is 0 (and no menu) launches the same way, +0xe8 =
+    /// 0xff, 800b2342 = 800b2340; 800b2342 then drops by one every frame it is not 0.
+    /// </summary>
+    private void JumpControl(FieldScriptEntity entity, FieldActor actor)
+    {
+        var at = Host.ActorPosition(Actor);
+        if ((actor.Material & 0x400000) == 0) StillFrames = 0;
+        else if ((short)actor.Previous.X == (short)(at.X >> 16) && (short)actor.Previous.Y == (short)(at.Y >> 16) && (short)actor.Previous.Z == (short)(at.Z >> 16))
+            StillFrames++;
+        bool Blocked() => ((entity.Flags0 >> 9 & 3) & ((uint)actor.Material >> 3)) != 0;      // 80081f5c
+        void Jump() { entity.Flags0 |= 0x800; JumpTrailIndex = Trail.Index[0]; }
+        if (StillFrames > 0x20)
+        {
+            StillFrames = 0x20;
+            if ((Host.Buttons & 0x80) != 0 && (entity.Flags0 & 0x1800) == 0 && Host.Menus.Request == FieldMenus.None)
+            {
+                if (!Blocked()) Jump();
+                return;
+            }
+        }
+        int pressed = Host.PressedButtons;
+        if ((short)Host.LaunchEnabled == 0)
+        {
+            if ((pressed & 0x80) != 0 && (entity.Flags0 & 0x1800) == 0 && (actor.Material & 0x400000) == 0 && Host.Menus.Request == FieldMenus.None && !Blocked()) Jump();
+            return;
+        }
+        if ((pressed & 0x80) != 0)
+        {
+            if ((short)Host.LaunchCounter != 0) { Host.LaunchCounter = (short)(Host.LaunchCounter - 1); return; }
+            if (Host.Menus.Request == FieldMenus.None && !Blocked())
+            {
+                Jump();
+                actor.Animation = 0xff;
+                Host.LaunchCounter = (ushort)Host.LaunchTicks;
+            }
+        }
+        if ((short)Host.LaunchCounter != 0) Host.LaunchCounter = (short)(Host.LaunchCounter - 1);
+    }
+
     /// <summary>fe 41 / fe 42 (8009fc48 / 8009fcac): the party slot's member sits in (1) or leaves (0) its Gear (campaign
     /// +0x22b1 + slot; operands of 3 or more name slot 2), then 8009fd10 restarts the slot's Gear record {field, x, z}
     /// (words 21..29) at the current field (8004f34c).</summary>

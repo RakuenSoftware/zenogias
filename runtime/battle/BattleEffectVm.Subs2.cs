@@ -74,6 +74,11 @@ public sealed partial class BattleEffectVm
         // Subs 44 / 45 (800b44b8 / 800b44d4): 800c3568 = the task / 0.
         RegisterSub(static (vm, task, at, o) => vm.Task800c3568 = task, 0x44);
         RegisterSub(static (vm, task, at, o) => vm.Task800c3568 = null, 0x45);
+        // Subs 46h / 47h / 51h (800b4478 -> 800b61f8, 800b44a4 -> 800b62c8, 800b4490 -> 800b626c): the ability Gear in the
+        // Gear interpreter's slot 0bh; 47h names the actor (800c3e1c's slot bits) and the target mask 800d3634.
+        RegisterSub(static (vm, task, at, o) => vm.Host.AbilityGear(0x46, o[0], -1, 0), 0x46);
+        RegisterSub(static (vm, task, at, o) => vm.Host.AbilityGear(0x47, o[0], (vm.Actor ?? throw new BattleEffectException($"Battle effect sub 47 at 0x{at:x} (task {task.Name}): no actor (800c3e1c).")).Slot, vm.TargetMask), 0x47);
+        RegisterSub(static (vm, task, at, o) => vm.Host.AbilityGear(0x51, 0, -1, 0), 0x51);
         // d0 (default handler -> kernel 80020d68): local a += local b (8001fba4 for each selector), bytes.
         Register(static (vm, task, at, o) =>
         {

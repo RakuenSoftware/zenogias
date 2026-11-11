@@ -31,6 +31,9 @@ public interface IBattleEffectHost
     void GearAnimation(int slot, int sourceMask, int animation);
     /// <summary>800bc404(mask): the battle camera frames the masked slots.</summary>
     void FrameCamera(int mask);
+    /// <summary>Effect subs 46h / 47h / 51h on the Gear interpreter's slot 0bh (800b61f8 / 800b62c8 / 800b626c): read the
+    /// ability Gear's files, set it up or play an animation, release it.</summary>
+    void AbilityGear(int sub, int operand, int actorSlot, int targetMask) => throw new BattleEffectException($"Effect sub {sub:x2} ({operand}): this host has no Gear interpreter (slot 0bh).");
     /// <summary>The home of a combatant slot: x and z of its battle record (800c3eb0 + slot * 1ch + 0eh / 10h).</summary>
     (int X, int Z) Home(int slot);
     /// <summary>The character id of a combatant slot (800c3eb0 + slot * 1ch + 6).</summary>
@@ -173,7 +176,7 @@ public sealed partial class BattleEffectVm
         TickPins();
         TickArenaTint();
         Tasks.RemoveAll(task => task.Released);
-        foreach (var task in Tasks) Compose(task);
+        BuildFrames();
         if (Tasks.Count > MostTasks)
         {
             MostTasks = Tasks.Count;
@@ -523,21 +526,73 @@ public sealed partial class BattleEffectVm
     internal void SetFrame(BattleEffectTask task, int frame)
     {
         if ((task.U32(0x3c) & 3) != 1) { task.Frame = 0; return; }
+        if ((task.U32(0x40) & 0x20000u) == 0) task.BuildOrder = ++_buildSequence;
         task.Set32(0x40, (task.U32(0x40) & ~0x100000u) | 0x20000u);
         task.Frame = frame; Host.Drew(task);
     }
 
-    /// <summary>The frame composer for a queued sprite (+40 bit 17, the list 8001f8e8 walks when the frame is drawn):
-    /// +36 = the frame's header byte 3 and +38 = byte 1, each scaled by +2c (8001d5e0..8001d608 / 8001dcdc..8001dd08).</summary>
-    private static void Compose(BattleEffectTask task)
+    private long _buildSequence;
+    /// <summary>80059196 / 80059194 (gp+26h / gp+24h with gp 80059170; only 8001f530 writes them; 0 in the executable's image): the next
+    /// column and row of the rotating picture slots. Kernel state the game keeps between battles; this interpreter starts
+    /// them at the image's 0.</summary>
+    public int SlotColumn, SlotRow;
+    /// <summary>8001f530(width): a frame <paramref name="width"/> words wide takes the next column of the strip (300h + column,
+    /// 140h + 40h * row); a strip past 40h words moves to the next row (after the third, the first).</summary>
+    public (int X, int Y) RotatingSlot(int width)
     {
-        if ((task.U32(0x40) & 0x20000u) == 0) return;
-        task.Set32(0x40, task.U32(0x40) & ~0x20000u);
+        if ((short)(SlotColumn + width) > 0x40) { SlotColumn = 0; SlotRow = (short)(SlotRow + 1); if (SlotRow >= 3) SlotRow = 0; }
+        var place = ((short)(SlotColumn + 0x300), (short)((SlotRow << 6) + 0x140));
+        SlotColumn = (short)(SlotColumn + width);
+        return place;
+    }
+    /// <summary>The VRAM writes the last frame build queued (800251c8), applied at the end of the next battle frame
+    /// (80025044 after its VSync): the effects' MoveImage calls of a frame see the builds of the frame before.</summary>
+    private readonly List<Xeno.Disc.SpriteUpload> _queuedVram = new();
+    /// <summary>ClearImage (80044764) of a rectangle to black on the battle's one VRAM; null = no VRAM kept (headless).</summary>
+    public Action<int, int, int, int>? ClearVram;
+    /// <summary>Frame builds made, and VRAM writes they queued.</summary>
+    public int FrameBuilds { get; private set; }
+    public int FrameVramWrites { get; private set; }
+
+    /// <summary>The battle frame's build step: the writes the last build queued reach VRAM (80025044), then 8001d468 builds
+    /// every queued sprite (+40 bit 17) in the order it was queued.</summary>
+    private void BuildFrames()
+    {
+        foreach (var write in _queuedVram)
+        {
+            FrameVramWrites++;
+            if (write.Words is { } words) UploadVram?.Invoke(write.X, write.Y, write.Width, write.Height, words);
+            else ClearVram?.Invoke(write.X, write.Y, write.Width, write.Height);
+        }
+        _queuedVram.Clear();
+        foreach (var task in Tasks.Where(t => (t.U32(0x40) & 0x20000u) != 0).OrderBy(t => t.BuildOrder).ToArray()) Compose(task);
+    }
+
+    /// <summary>8001d468 for a queued sprite (+40 bit 17): frame 0 clears the part count (+40 bits 2..7); otherwise 8001dae8
+    /// clears bits 17 and 19 and, for a frame of its set, builds the parts (object +30) through the set record +24 (picture
+    /// origin, CLUT), +36 = the frame's header byte 3 and +38 = byte 1 scaled by +2c, the part count, and with +3c bit 30
+    /// (cleared) the palettes of variant +3c bits 20..23; a packed set's pictures are queued for VRAM.</summary>
+    private void Compose(BattleEffectTask task)
+    {
+        uint word40 = task.U32(0x40) & ~0x20000u;
         int frame = task.Frame;
-        if ((task.U32(0x3c) & 3) != 1 || frame <= 0 || task.FrameSet is not { } set || frame > set.FrameCount) return;
-        var (byte1, byte3) = set.FrameExtent(frame); int scale = task.S16(0x2c);
-        int h = byte3 * scale; if (h < 0) h += 0xfff; int e = byte1 * scale; if (e < 0) e += 0xfff;
-        task.Set16(0x36, h >> 12); task.Set16(0x38, e >> 12);
+        if (frame == 0 || (task.U32(0x3c) & 3) != 1) { task.Set32(0x40, word40 & ~0xfcu); return; }
+        task.Set32(0x40, word40 & ~0x80000u);
+        if (task.FrameSet is not { } set) return;
+        if (task.Travelling) throw new BattleEffectException($"Sprite task {task.Name} builds frame {frame} with a travel record (+a8 bit 0), whose actor page table (+7c +18) the battle build does not keep.");
+        uint mode = task.U32(0x3c); bool palettes = frame <= set.FrameCount && (mode & 0x40000000u) != 0;
+        if (frame > (set.U16(set.FrameTable) & 0x1ff)) return;
+        if ((mode & 0x40000000u) != 0) task.Set32(0x3c, mode & ~0x40000000u);
+        var place = task.Place; var origin = place.Origin;
+        // 8001dc74: a packed frame of drawing type 0eh is placed by 8001f530 instead (the record keeps its origin).
+        if (((word40 >> 13) & 0xf) == 0xe && !set.SheetPictures && frame <= (set.U16(set.FrameTable) & 0x1ff))
+            origin = RotatingSlot(set.U8(set.FrameTable + set.U16(set.FrameTable + frame * 2) + 4));
+        int count = set.BuildParts(frame, task.Parts, new Xeno.Disc.SpritePlace(origin, place.Clut), task.U8(0x3c) >> 5, task.U32(0x28), task.S16(0x2c),
+            palettes, (int)((mode >> 20) & 0xf), null, _queuedVram, out int height, out int extent);
+        task.Set16(0x36, height); task.Set16(0x38, extent);
+        task.PartsBuilt = true;
+        task.Set32(0x40, (task.U32(0x40) & ~0xfcu) | (uint)(count & 0x3f) << 2);
+        FrameBuilds++;
     }
 
     /// <summary>80022d44: the view-table entry at the task's index: frame (low nine bits) and mirror (200h -> +ac bit 3,
@@ -564,4 +619,17 @@ public sealed partial class BattleEffectVm
     }
     internal static void WriteLocal(BattleEffectTask task, (bool Local, int Address) at, int value) { if (at.Local) task.Record[at.Address] = (byte)value; else task.Code[at.Address] = (byte)value; }
     internal static byte ReadLocal(BattleEffectTask task, (bool Local, int Address) at) => at.Local ? task.Record[at.Address] : task.Code[at.Address];
+
+    /// <summary>80023290(object, n), the kernel blend routine (ba, and the field's fe 5e on an actor's drawn object): blend
+    /// mode +3c bits 5..7 = n &amp; 7, +2b bit 1 = (n &amp; 7) != 0; a drawing of type 8 or 9 (+40 bits 13..16) steps the
+    /// mode down by one (when not 0). Returns whether the drawing applies it (8001f6b0, every other type).</summary>
+    public static bool Blend(BattleEffectTask task, int n)
+    {
+        n &= 7; uint mode = (task.U32(0x3c) & ~0xe0u) | (uint)n << 5; task.Set32(0x3c, mode);
+        task.Set8(0x2b, n != 0 ? task.U8(0x2b) | 2 : task.U8(0x2b) & 0xfd);
+        int drawing = (int)((task.U32(0x40) >> 13) & 0xf);
+        if (drawing is not (8 or 9)) return true;
+        int bits = (int)((mode >> 5) & 7); if (bits != 0) task.Set32(0x3c, (mode & ~0xe0u) | (uint)((bits - 1) & 7) << 5);
+        return false;
+    }
 }

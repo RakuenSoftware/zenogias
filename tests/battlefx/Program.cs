@@ -26,6 +26,10 @@ internal static class Program
             "fieldsprites" => FieldSpriteScan.Run(discs),
             "animstart" => AnimationStartCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/spritevm-work/animstart.json")),
             "pictures" => AbilityPictures.Run(discs),
+            "buildcases" => BuildCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx7-work/build_cases.json")),
+            "splinecases" => SplineCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx7-work/spline_cases.json"), discs[0]),
+            "ribboncases" => RibbonCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx7-work/ribbon_cases.json"), discs[0]),
+            "shattercases" => ShatterCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx7-work/shatter_cases.json"), discs[0]),
             "models" => AbilityPictures.Models(discs),
             // `file D N OUT`: writes engine directory D file N of disc 1 (e.g. the battle modules: 14 N) for disassembly.
             "file" => WriteFile(discs[0], int.Parse(args[1]), int.Parse(args[2]), args[3]),

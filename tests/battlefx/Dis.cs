@@ -19,6 +19,7 @@ internal static class Dis
             "enemy" => EnemySpriteRoster.Load(disc, int.Parse(which.Split('.')[0], CultureInfo.InvariantCulture)).Drawing(int.Parse(which.Split('.')[1], CultureInfo.InvariantCulture)).Bank,
             "common" => BattleEffectBanks.Common(disc),
             "choreography" => BattleEffectBanks.Choreography(disc, int.Parse(which, CultureInfo.InvariantCulture)),
+            "ability" => BattleEffectBanks.Ability(disc, int.Parse(which, CultureInfo.InvariantCulture)),
             _ => throw new ArgumentException(kind),
         };
         int header = bank.AnimationHeader(animation);

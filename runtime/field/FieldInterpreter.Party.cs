@@ -26,6 +26,14 @@ public sealed partial class FieldInterpreter
         });
         Register(0x11a, static vm => vm.BindStagedMember());                                         // fe 1a, 8008b894
         Register(0x119, static vm => vm.LeaveParty());                                               // fe 19, 8008c334
+        Register(0x91, static vm =>                                                                  // 800964b0
+        {
+            // Byte +1 is one of the party slots' characters (80062590 + 4*slot, u32): next instruction; else jump to u16 +2.
+            int character = vm.U8(1);
+            for (int slot = 0; slot < 3; slot++)
+                if (vm.Host.PartyCharacter(slot) == character) { vm.Advance(4); return; }
+            vm.Entity.Pc = (ushort)vm.U16(2);
+        });
         Register(0x5c, static vm => vm.BindGearActor());                                             // 800a0228
         Register(0x1b5, static vm => { vm.Host.PartyPlacing = (ushort)(vm.Host.PartyPlacing + 1); vm.Advance(2); });   // fe b5, 80087fa4
         Register(0x143, static vm => { vm.Trail.KeepUp = 1; vm.Advance(2); });                       // fe 43, 8009b15c: 800b21cf = 1
@@ -111,7 +119,7 @@ public sealed partial class FieldInterpreter
     /// the controlled actor stands (8008d380) and runs its entry 0 synchronously (800a1ec8(0xffff), the slot-ended flag
     /// clear); then the party regroups at the controlled actor (80077268). The running actor, its PC, the yield flag and
     /// the budget are put back. In a Gear field (8004f34c &amp; 0xc000) the slot's Gear actor (8006f990) is re-created
-    /// the same way: not ported.
+    /// and runs its entry 0 too (not placed, no regroup), and the member's PC is its entry 0 again.
     /// </summary>
     private void RecreateMember(int character)
     {
@@ -124,8 +132,6 @@ public sealed partial class FieldInterpreter
             {
                 int entry = Script.Entry(actor, 0);
                 if (entry + 1 >= Code.Length || Code[entry] != 0x16 || Code[entry + 1] != character) continue;
-                if ((Host.CurrentField & 0xc000) != 0)
-                    throw Error($"8008b978: re-creating party slot {StagedSlot}'s actor with its Gear actor (8006f990) in a Gear field is not ported");
                 Select(actor);
                 InitializeEntity(actor);                                                             // 80080a74
                 Entity.Pc = (ushort)entry;
@@ -134,6 +140,20 @@ public sealed partial class FieldInterpreter
                 Run(Unlimited);                                                                      // 800a1ec8(0xffff)
                 Regroup();                                                                           // 80077268
                 Recruit(character);
+                if ((Host.CurrentField & 0xc000) != 0)
+                {
+                    // 8008bb3c: in a Gear field the staged slot's Gear actor (8006f990 + 4*800adbcc) is re-created too
+                    // (80080a74), the member's PC goes back to its entry 0, and the Gear actor's entry 0 runs synchronously
+                    // (800a1ec8(0xffff), the slot-ended flag clear); it is not placed and the party does not regroup.
+                    int gear = GearActors[StagedSlot];
+                    if ((uint)gear >= (uint)Entities.Length) throw Error($"8008b978: party slot {StagedSlot} has no Gear actor (8006f990 = {gear:x}) in a Gear field (8004f34c = {Host.CurrentField:x})");
+                    Select(gear);
+                    InitializeEntity(gear);
+                    Entities[actor].Pc = (ushort)entry;                                              // 8008bbb8
+                    Entity.Pc = (ushort)Script.Entry(gear, 0);
+                    SlotEnded = false;
+                    Run(Unlimited);
+                }
                 break;
             }
         }
@@ -199,6 +219,8 @@ public sealed partial class FieldInterpreter
         words.Elevation = 0; words.ScaleX = words.ScaleY = words.ScaleZ = 0x1000;
         words.Direction = words.Direction106 = words.Direction108 = 0x8000;
         words.File = -1;
+        System.Array.Fill(words.Colours, (byte)0x80);                                                  // 80080bb8..80080bcc
+        words.RigRecord = 0xffff;                                                                      // 80080bd4
         words.Frames = (short)Host.KernelRandom();
     }
 
@@ -271,7 +293,7 @@ public sealed partial class FieldInterpreter
         }
         else
         {
-            if (words.DrawnAsMember) throw Error($"8008bf38: actor {actor} shows its party member from the field bank (800b2268); redrawing it from VRAM slot {drawing.VramSlot} is not ported");
+            // 8008c0c4: also a member 16 drew with its Gear graphics (800b2268: +0x126 = 0x80): field-bank member 0.
             Host.ActorSprite(actor, new FieldSpriteSetup(drawing.VramSlot, drawing.Scale & 0x7f, drawing.ClutBank, drawing.ClutX, drawing.Scale, drawing.Mode));
         }
     }
