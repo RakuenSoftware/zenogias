@@ -125,6 +125,17 @@ public sealed class XenoFieldHost : IFieldHost
                 error = Scene.SetCameraOrbitControl(request.Enabled && (Field.Input.EnabledMask & 0xc) != 0, request.Step, request.Ticks);
                 break;
             }
+            case CameraChange.Zoom:
+                // The scene's camera scale is the 4096-based zoom; the frame update reaches the goal after ZoomTicks frames.
+                error = Scene.SetCameraScalar(CameraPart.Scale, (camera.ZoomFixed + camera.ZoomStep * camera.ZoomTicks) / 65536f / 4096f, camera.ZoomTicks);
+                break;
+            case CameraChange.Shake:
+            {
+                var goal = new Fixed3(camera.Shake.X + camera.ShakeStep.X * camera.ShakeTicks, camera.Shake.Y + camera.ShakeStep.Y * camera.ShakeTicks, camera.Shake.Z + camera.ShakeStep.Z * camera.ShakeTicks);
+                var amplitude = ToScene(goal);
+                error = Scene.ShakeCamera(new Vector3(amplitude.X, -amplitude.Y, amplitude.Z), Math.Max(1, camera.ShakeTicks));
+                break;
+            }
             case CameraChange.RotationStops:
                 Scene.SetCameraOrbitStops((byte)camera.RotationStops);
                 break;

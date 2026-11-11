@@ -56,6 +56,14 @@ internal static class CameraRegisters
         Word("pitch 800af9fc", 0x17c, 2, c => c.Pitch, (c, v) => c.Pitch = v);
         list.Add(new("zoom 800af9fe", 0x17e, 2, h => h.Zoom, (h, v) => h.Zoom = v));
         Word("heading goal 800afa0c", 0x18c, 4, c => c.HeadingGoal, (c, v) => c.HeadingGoal = v);
+        Word("zoom ticks 800afa1c", 0x19c, 2, c => c.ZoomTicks, (c, v) => c.ZoomTicks = v);
+        Word("zoom 800afa20", 0x1a0, 4, c => c.ZoomFixed, (c, v) => c.ZoomFixed = v);
+        Word("zoom step 800afa24", 0x1a4, 4, c => c.ZoomStep, (c, v) => c.ZoomStep = v);
+        Word("shake active 800afa28", 0x1a8, 2, c => c.ShakeActive, (c, v) => c.ShakeActive = v);
+        Word("shake ticks 800afa2a", 0x1aa, 2, c => c.ShakeTicks, (c, v) => c.ShakeTicks = v);
+        Word("shake ends 800afa2c", 0x1ac, 2, c => c.ShakeEnds, (c, v) => c.ShakeEnds = v);
+        Point("shake 800afa30", 0x1b0, h => h.Camera.Shake, (h, v) => h.Camera.Shake = v);
+        Point("shake step 800afa3c", 0x1bc, h => h.Camera.ShakeStep, (h, v) => h.Camera.ShakeStep = v);
         return list;
     }
 

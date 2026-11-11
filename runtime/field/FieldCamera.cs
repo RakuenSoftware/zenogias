@@ -33,6 +33,10 @@ public enum CameraChange
     Heading,
     /// <summary>a1: the sectors manual rotation may not stop at (800af9f5).</summary>
     RotationStops,
+    /// <summary>9d: the zoom 800af9fe moves to a new value over frames.</summary>
+    Zoom,
+    /// <summary>f2: the shake amplitude 800afa30 moves to a new value over frames.</summary>
+    Shake,
 }
 
 /// <summary>
@@ -61,6 +65,15 @@ public sealed class FieldCamera
     public int Mode;
     /// <summary>800af9d8: follow flags; 99 sets 0x8000 and 9a clears it.</summary>
     public int FollowFlags;
+    /// <summary>9d: 800afa1c frames left (s16), 800afa20 the zoom as 16.16 (from 800af9fe), 800afa24 its per-frame
+    /// step; follow flag 1 runs it (the frame update 80072c70 writes 800af9fe from it).</summary>
+    public int ZoomTicks, ZoomFixed, ZoomStep;
+    /// <summary>f2: 800afa28 active, 800afa2a frames, 800afa2c "ends at zero" (all operands zero), 800afa30 the shake
+    /// amplitude x, y, z (16.16) and 800afa3c its per-frame step. The frame update 80073090 advances it and draws a
+    /// random offset within it (8003fa38); that part is the engine's camera shake, so after a shake starts the
+    /// amplitude here is the value f2 read, not the advanced one.</summary>
+    public int ShakeActive, ShakeTicks, ShakeEnds;
+    public Fixed3 Shake, ShakeStep;
     /// <summary>800af9f5: one bit per heading sector where manual rotation may not stop (a1).</summary>
     public int RotationStops;
     /// <summary>800b21d8: set to 2 by 9a when it hands the camera straight back to the follow update (80072df4 reads it).</summary>

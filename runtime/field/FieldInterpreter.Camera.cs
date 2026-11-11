@@ -59,6 +59,8 @@ public sealed partial class FieldInterpreter
             vm.Host.ScreenChanged(1);
             vm.Advance(11);
         });
+        Register(0x9d, static vm => vm.CameraZoom());                                            // 8009a34c
+        Register(0xf2, static vm => vm.CameraShake());                                           // 8008f90c
         Register(0xa1, static vm =>                                                                  // 8009a670
         {
             vm.Host.Camera.RotationStops = (byte)vm.ImmediateOrVariable(1);
@@ -280,6 +282,41 @@ public sealed partial class FieldInterpreter
         else register = word ? U16(1) : (short)U16(1);
         Budget++;
         Advance(4);
+    }
+
+    /// <summary>9d (8009a34c): the zoom moves to operand 1 (800acdec, 4096 = 1) over byte 3 frames (0 becomes 1 and adds
+    /// 2 to 800b21d8): 800afa20 = zoom &lt;&lt; 16, step -((zoom - goal) &lt;&lt; 16) / frames, follow flag 1.</summary>
+    private void CameraZoom()
+    {
+        var camera = Host.Camera;
+        int frames = U8(3);
+        if (frames == 0) { frames = 1; camera.Release += 2; }
+        camera.ZoomTicks = frames;
+        int goal = ImmediateOrVariable(1), zoom = (short)Host.CameraFollow.Zoom;
+        camera.ZoomStep = Divide(unchecked(-((zoom - goal) << 16)), frames);
+        camera.ZoomFixed = zoom << 16;
+        camera.FollowFlags |= 1;
+        Host.CameraChanged(CameraChange.Zoom);
+        Advance(4);
+    }
+
+    /// <summary>
+    /// f2 (8008f90c): the shake amplitude moves to x operand 1, y operand 5, z operand 3 (800acdec, integer parts) over
+    /// operand 7 frames (0 becomes 1). Steps are (goal &lt;&lt; 16 - current) / frames; retail's z step subtracts the
+    /// current y (8008f9a8 reuses 800afa34). All three goals zero makes it end at zero, two frames later.
+    /// </summary>
+    private void CameraShake()
+    {
+        var camera = Host.Camera;
+        int x = ImmediateOrVariable(1), z = ImmediateOrVariable(3), y = ImmediateOrVariable(5), frames = ImmediateOrVariable(7);
+        if (frames == 0) frames = 1;
+        camera.ShakeStep = new Fixed3(Divide(unchecked((x << 16) - camera.Shake.X), frames), Divide(unchecked((y << 16) - camera.Shake.Y), frames), Divide(unchecked((z << 16) - camera.Shake.Y), frames));
+        camera.ShakeTicks = (short)frames; camera.ShakeActive = 1;
+        bool ends = x == 0 && y == 0 && z == 0;
+        if (ends) camera.ShakeTicks = (short)(frames + 2);
+        camera.ShakeEnds = ends ? 1 : 0;
+        Host.CameraChanged(CameraChange.Shake);
+        Advance(9);
     }
 
     /// <summary>76 / 77: clear / set the manual rotation lock 0x8000 of 800af9d8 (76 keeps only the low 15 bits).</summary>
