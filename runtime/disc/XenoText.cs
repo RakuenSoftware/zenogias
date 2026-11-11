@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace Xeno.Disc;
@@ -153,6 +154,62 @@ public static class XenoText
             }
         }
         return new(text.ToString(), tokens, automatic, width, height);
+    }
+}
+
+/// <summary>
+/// A decoded message in the shape the runtime's dialogue consumers read (<c>DialogueMessage.Load</c>,
+/// <c>DialogueNumberTemplate.Load</c>): text, tokens (type, offset, ticks/value), auto_close_ticks and dimensions.
+/// </summary>
+public static class XenoTextJson
+{
+    /// <summary>80033cf0 glyph indices per number mode (mode*16+digit through the two-byte table, system member 27, 80033abc):
+    /// mode 0 the symbol glyphs 61..6a with 7e (minus) and 7d (plus); mode 1 the digits 16..1f with 13 and 11.</summary>
+    private static (string Digits, string Minus, string Plus) NumberGlyphs(int mode) => mode == 0
+        ? (string.Concat(System.Linq.Enumerable.Range(0x61, 10).Select(XenoText.Character)), XenoText.Character(0x7e), XenoText.Character(0x7d))
+        : (string.Concat(System.Linq.Enumerable.Range(0x16, 10).Select(XenoText.Character)), XenoText.Character(0x13), XenoText.Character(0x11));
+
+    public static void Write(System.Text.Json.Utf8JsonWriter writer, TextMessage message)
+    {
+        writer.WriteStartObject(); writer.WriteString("text", message.Text); writer.WriteStartArray("tokens");
+        foreach (var token in message.Tokens)
+        {
+            writer.WriteStartObject();
+            switch (token.Kind)
+            {
+                case TextTokenKind.Page: writer.WriteString("type", "page"); break;
+                case TextTokenKind.ConfirmPause: writer.WriteString("type", "confirm_pause"); break;
+                case TextTokenKind.ItemName: writer.WriteString("type", "item_name"); break;
+                case TextTokenKind.Pause: writer.WriteString("type", "pause"); writer.WriteNumber("ticks", token.Ticks); break;
+                case TextTokenKind.AutoClose: writer.WriteString("type", "auto_close"); writer.WriteNumber("ticks", token.Ticks); break;
+                case TextTokenKind.ConfirmWindow: writer.WriteString("type", "confirm_window"); writer.WriteNumber("ticks", token.Ticks); writer.WriteNumber("confirmed_ticks", token.ConfirmedTicks); writer.WriteNumber("timeout_choice", token.Value); break;
+                case TextTokenKind.Rate: writer.WriteString("type", "rate"); writer.WriteNumber("value", token.Value); break;
+                case TextTokenKind.CharacterDelay: writer.WriteString("type", "character_delay"); writer.WriteNumber("value", token.Value); break;
+                case TextTokenKind.Number:
+                {
+                    var (digits, minus, plus) = NumberGlyphs(token.NumberMode);
+                    writer.WriteString("type", "number"); writer.WriteNumber("register", token.Value); writer.WriteString("digits", digits);
+                    if (token.Signed) { writer.WriteString("minus", minus); writer.WriteString("plus", plus); }
+                    break;
+                }
+                case TextTokenKind.CharacterName: writer.WriteString("type", "character_name"); writer.WriteNumber("value", token.Value); break;
+                case TextTokenKind.Control: writer.WriteString("type", "unresolved"); writer.WriteNumber("sub", token.Sub); writer.WriteNumber("value", token.Value); break;
+                case TextTokenKind.UnknownCharacter: writer.WriteString("type", "unresolved_character"); writer.WriteNumber("value", token.Value); break;
+            }
+            writer.WriteNumber("offset", token.Offset);
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray(); writer.WriteNumber("auto_close_ticks", message.AutoCloseTicks);
+        writer.WriteStartObject("dimensions");
+        if (message.Width != null) { writer.WriteNumber("width", message.Width.Value); writer.WriteNumber("height", message.Height!.Value); }
+        writer.WriteEndObject(); writer.WriteEndObject();
+    }
+
+    public static string Serialize(IEnumerable<TextMessage> messages)
+    {
+        using var stream = new System.IO.MemoryStream();
+        using (var writer = new System.Text.Json.Utf8JsonWriter(stream)) { writer.WriteStartArray(); foreach (var message in messages) Write(writer, message); writer.WriteEndArray(); }
+        return Encoding.UTF8.GetString(stream.ToArray());
     }
 }
 

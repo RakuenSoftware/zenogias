@@ -57,6 +57,7 @@ public static partial class Program
     {
         var names = XenoNames.Load(disc);
         var messages = XenoText.Messages(FieldSection(disc.Field(field), 0x14c), slot => slot < names.Length ? names[slot] : "{character:" + slot + "}");
+        File.WriteAllText(output + ".installed.json", XenoTextJson.Serialize(messages));
         File.WriteAllText(output, JsonSerializer.Serialize(messages.Select(message => new
         {
             text = message.Text, auto_close_ticks = message.AutoCloseTicks, width = message.Width, height = message.Height,
