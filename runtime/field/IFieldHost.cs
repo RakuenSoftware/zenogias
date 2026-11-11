@@ -16,12 +16,6 @@ namespace Xeno.Field;
 /// </summary>
 public interface IFieldHost
 {
-    /// <summary>
-    /// Field change in progress (800adb1c set) with one of 800adbe0/800adbe4/800adbec still clear: the frame's
-    /// script loop stops before the next actor (800a20d4) and a running script stops after its instruction (800a1f94).
-    /// </summary>
-    bool ScriptsSuspended { get; }
-
     /// <summary>800adb74 == 1 (a movie in the field): the frame's script loop runs actor 0 only (800a2054).</summary>
     bool FirstActorOnly { get; }
 
@@ -95,8 +89,6 @@ public interface IFieldHost
     void SetActorHeight(int actor, int y);
     /// <summary>A halfword of the loaded field overlay (constant tables the handlers index).</summary>
     int OverlayHalf(int address);
-    /// <summary>800adb1c: a field change is pending (5f leaves +0x108 then; the music opcodes 72/75, fe0e/fe0f read it).</summary>
-    bool FieldChangePending { get; }
     /// <summary>Makes an actor party slot's actor (8005a444 + 4*slot).</summary>
     void SetPartyActor(int slot, int actor);
     /// <summary>The controlled actor (800b226c / 800b233e).</summary>
@@ -177,6 +169,11 @@ public interface IFieldHost
     /// <summary>e8/e9: the drawn position (field entity +0x20/+0x24/+0x28, whole units) of the axes given; the script
     /// position (entity +0x20..) is left as it is.</summary>
     void SetDrawnPosition(int actor, int? x, int? y, int? z);
+    /// <summary>93 (80076ac0 / 800a0c94 with the field's model data): the actor is drawn as rig <paramref name="resource"/>
+    /// (directory 4 files 0x6ba+2r / 0x6bb+2r) in mecha slot <paramref name="slot"/>.</summary>
+    void ActorRig(int actor, int slot, int resource);
+    /// <summary>801e8330(slot, 0, animation): the slot's Gear controller starts the program (the one Gear interpreter).</summary>
+    void StartRigAnimation(int slot, int animation);
     /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
     void BoardGear(int slot);
     /// <summary>fe 42: the slot's member leaves its Gear (campaign +0x22b1 + slot = 0).</summary>
@@ -207,6 +204,8 @@ public interface IFieldHost
     /// <summary>Light and depth-cue words (<see cref="FieldLighting"/>); <see cref="LightingChanged"/> hands them to the engine.</summary>
     FieldLighting Lighting { get; }
     void LightingChanged(bool fog);
+    /// <summary>fe 3d / fe 3e changed light <paramref name="row"/>'s direction or colour (<see cref="FieldLighting.Matrices"/>).</summary>
+    void LightRowChanged(int row);
     /// <summary>98 / 12 wait while one of 800adb2c (set), 8004f308 (-1) or 800adb90 (set) says the field is busy.</summary>
     bool FieldBusy { get; }
     /// <summary>98 / 12 cleared 800adbec: the field leaves for <see cref="FieldControl.Field"/> at entry variable 2.</summary>
@@ -247,6 +246,17 @@ public interface IFieldHost
     /// <summary>fe 80 / fe 81 / fe 82 changed the background words of <see cref="Pictures"/>.</summary>
     void BackgroundPictureChanged(FieldBackgroundChange change);
 
+    // ---- particles (FieldInterpreter.Particles.cs) -----------------------------------------------------------------
+
+    /// <summary>The emitter templates and selection words (800b02cc.., 800b2374..800b2384).</summary>
+    FieldParticles Particles { get; }
+    /// <summary>fe 96 (800a99a8): a group owned by <paramref name="actor"/> starts from the eight templates (retail
+    /// copies them; nothing starts when all 64 groups run).</summary>
+    void StartParticles(int actor);
+    /// <summary>fe 97 (800a98e8): the actor's groups stop emitting; a non-zero <paramref name="mode"/> also ends their
+    /// live particles.</summary>
+    void StopParticles(int actor, int mode);
+
     // ---- battle requests (FieldInterpreter.Battle.cs) ---------------------------------------------------------------
 
     /// <summary>A battle launch (71 / fe 84): 8005954c = the scripted entry mode (800b2356), 80059508 = <paramref name="formation"/>,
@@ -269,7 +279,6 @@ public class UnboundFieldHost : IFieldHost
 {
     private readonly int[] _party;
     public UnboundFieldHost(params int[] party) { _party = party.Length == 3 ? party : [0xff, 0xff, 0xff]; }
-    public virtual bool ScriptsSuspended => false;
     public FieldMovie Movie { get; } = new();
     public virtual bool FirstActorOnly => Movie.State == 1;
     public virtual bool PartyActorsSuspended { get; set; }
@@ -316,7 +325,6 @@ public class UnboundFieldHost : IFieldHost
     }
     public System.Func<int, int> Overlay = static _ => throw new System.InvalidOperationException("The test host has no field overlay.");
     public virtual int OverlayHalf(int address) => Overlay(address);
-    public bool FieldChangePending { get; set; }
     public readonly int[] Characters = [0xff, 0xff, 0xff];
     public virtual int PartyCharacter(int slot) => Characters[slot];
     public virtual void SetPartyActor(int slot, int actor) { _party[slot] = actor; Calls.Add($"party({slot},{actor})"); }
@@ -372,6 +380,8 @@ public class UnboundFieldHost : IFieldHost
     public FieldMenus Menus { get; } = new();
     public virtual void ActorVisible(int actor, bool visible) => Visible[actor] = visible;
     public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
+    public virtual void ActorRig(int actor, int slot, int resource) => Calls.Add($"rig({actor},{slot},{resource})");
+    public virtual void StartRigAnimation(int slot, int animation) => Calls.Add($"rig_animation({slot},{animation})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     public virtual void LeaveGear(int slot) { InGear[slot] = false; Calls.Add($"leave({slot})"); }
     /// <summary>8004f34c in <see cref="Control"/>.</summary>
@@ -401,6 +411,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual void FieldChangeRequested() => FieldChanges++;
     public FieldLighting Lighting { get; } = new();
     public virtual void LightingChanged(bool fog) { }
+    public virtual void LightRowChanged(int row) { }
     public bool MenuDisabled { get; set; }
     public bool CompassHidden { get; set; }
     public virtual void ScreenChanged(int layer) { }
@@ -423,6 +434,9 @@ public class UnboundFieldHost : IFieldHost
     public virtual void ShiftModelTexture(int actor, int du, int dv) => VramCalls.Add($"uv({actor},{du & 0xff},{dv & 0xff})");
     public int BackgroundChanges;
     public virtual void BackgroundPictureChanged(FieldBackgroundChange change) => BackgroundChanges++;
+    public FieldParticles Particles { get; } = new();
+    public virtual void StartParticles(int actor) => Calls.Add($"particles({actor})");
+    public virtual void StopParticles(int actor, int mode) => Calls.Add($"particles-stop({actor},{mode})");
     public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
     public virtual void RequestBattle(int formation, FieldBattleReturn? destination) { Battles.Add((formation, destination)); Calls.Add($"battle({formation},{destination?.Field ?? -1},{destination?.Entry ?? -1})"); }
 }

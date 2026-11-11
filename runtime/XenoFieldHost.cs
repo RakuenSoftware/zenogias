@@ -24,8 +24,6 @@ public sealed partial class XenoFieldHost : IFieldHost
     public XenoWorld World { get; }
     public XenoFieldState Field { get; }
 
-    /// <summary>800adb1c: a field change is in progress (the transition owner has a request).</summary>
-    public bool ScriptsSuspended => Field.Transition.Phase != FieldTransitionPhase.Idle;
     /// <summary>800adb74 == 1: a full-screen field movie runs actor 0's scripts (800a2054).</summary>
     public bool FirstActorOnly => Field.ScriptMovie.State == 1;
     /// <summary>The field's movie words (<see cref="XenoFieldState.ScriptMovie"/>).</summary>
@@ -177,7 +175,6 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
 
     /// <summary>800adb1c: the transition owner has a request.</summary>
-    public bool FieldChangePending => ScriptsSuspended;
     public int PartyCharacter(int slot) => World.PartyIdentity(slot);
     public void SetPartyActor(int slot, int actor) => Field.PartyActors[slot] = actor;
 
@@ -504,6 +501,10 @@ public sealed partial class XenoFieldHost : IFieldHost
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field lighting: the engine refused {(fog ? "e5" : "fe 3f")} ({error}).");
     }
+    /// <summary>fe 3d / fe 3e: the light matrices stay in <see cref="FieldLighting.Matrices"/>. The disc field is not lit
+    /// by them yet: the scene draws under a white ambient (DiscFieldView) and the engine has no lights from the field's view
+    /// setup (8006fdec); binding the three GTE lights is one piece with that setup.</summary>
+    public void LightRowChanged(int row) { }
     public bool MenuDisabled { get => Field.MenuDisabled; set => Field.MenuDisabled = value; }
     public bool CompassHidden { get => Field.CompassHidden; set => Field.CompassHidden = value; }
     /// <summary>f1 started a screen colour layer: the engine's screen effect moves to the colour the layer reaches
@@ -604,10 +605,9 @@ public sealed partial class XenoFieldHost : IFieldHost
                 break;
             case CameraChange.Mode:
             {
+                // Manual rotation is FieldCamera.Rotate's (800726e8 reads L1 0x4 / R1 0x8 from the masked pad word and the
+                // 800af9d8 0x8000 lock); the engine's own orbit input stays off on the disc path.
                 Scene.SetCameraScriptMode(camera.Mode == 1);
-                // 800af9d8 0x8000 locks manual rotation (80072854 / 800728f8 read the masked pad: L1 0x4, R1 0x8).
-                var request = Field.CameraOrbitControl; request.Enabled = (camera.FollowFlags & 0x8000) == 0;
-                error = Scene.SetCameraOrbitControl(request.Enabled && (Field.Input.EnabledMask & 0xc) != 0, request.Step, request.Ticks);
                 break;
             }
             case CameraChange.Zoom:
@@ -624,9 +624,7 @@ public sealed partial class XenoFieldHost : IFieldHost
             case CameraChange.TrackHeight:
                 Scene.CameraFollowHeightHold = camera.TrackHeight == 0;
                 break;
-            case CameraChange.RotationStops:
-                Scene.SetCameraOrbitStops((byte)camera.RotationStops);
-                break;
+            case CameraChange.RotationStops: break;   // read by FieldCamera.Rotate
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused {change} ({error}).");
     }

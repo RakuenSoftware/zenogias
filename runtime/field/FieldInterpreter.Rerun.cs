@@ -22,12 +22,13 @@ public sealed partial class FieldInterpreter
         {
             foreach (var slot in Entity.Slots) slot.Reset();
             Entity.Pc = (ushort)Script.Entry(0, 3);
-            SlotEnded = false;
+            SlotEnded = false; Started = false;   // 800a23e4
             Run(Unlimited);
             RidingFlags();                                                   // 800ace24 (800a24a4)
         }
         finally
         {
+            Started = true;                         // 800a2424
             pictures.ScriptRerun = false;
             Entities[0].CopyFrom(saved);
             Select(actor);

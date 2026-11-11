@@ -186,6 +186,14 @@ public sealed class SpriteBank
         return new() { Number = number, Left = left, Top = top, Image = composed, Pieces = pieces, SourceExtent = U8(data + 1), SourceHeight = U8(data + 3), Subgroups = groups, Reads = reads };
     }
 
+    /// <summary>Frame <paramref name="number"/>'s header bytes 1 and 3 (the composer scales them into the drawing's +38 and
+    /// +36, 8001d5e0 / 8001dcdc).</summary>
+    public (int Byte1, int Byte3) FrameExtent(int number)
+    {
+        int data = FrameTable + U16(FrameTable + number * 2);
+        return (U8(data + 1), U8(data + 3));
+    }
+
     /// <summary>The subgroup offsets (x, y, angle) frame <paramref name="number"/>'s controls set, without composing its
     /// pictures: the table a battle sprite's drawing object keeps for its current frame (object +34, read by kernel bc).</summary>
     public (int X, int Y, int Angle)[] Subgroups(int number)

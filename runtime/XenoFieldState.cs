@@ -292,6 +292,8 @@ public sealed class XenoFieldState
     public readonly Xeno.Field.FieldMovie ScriptMovie = new();
     /// <summary>The disc field's picture words (palette capture, texture strips, screen picture, particle page, background).</summary>
     public readonly Xeno.Field.FieldPictures Pictures = new();
+    /// <summary>The disc field's particle templates and selection words (800b02cc.., 800b2374..800b2384).</summary>
+    public readonly Xeno.Field.FieldParticles Particles = new();
     public WorldMapArrival? WorldMapArrival { get; internal set; }
     /// <summary>The map scene's random encounters, when this field is an installed world map.</summary>
     public WorldMapEncounters? WorldMap { get; internal set; }

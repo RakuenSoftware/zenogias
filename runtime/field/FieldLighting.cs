@@ -11,4 +11,14 @@ public sealed class FieldLighting
     public byte AmbientRed = 0x1e, AmbientGreen = 0x1e, AmbientBlue = 0x1e;
     public byte CueRed, CueGreen, CueBlue, FogRed, FogGreen, FogBlue;
     public int FogNear, FogFar, Fog;
+    /// <summary>800b221c..800b225b as halfwords: the light matrix (rows = light directions, 4096 = 1; then its pad and
+    /// translation words) and the colour matrix (column i = light i's red, green, blue). Field init (80071618..80071674,
+    /// 80077844) sets light 0 to (0x1f8, -0xfc1, -0x1f8) and every colour row to (0x800, 0, 0): light 0 at half white.
+    /// fe 3d writes a light row (index 3*row), fe 3e a colour column (indices 16+row, +3, +6); neither checks the row.</summary>
+    public readonly short[] Matrices = [0x1f8, -0xfc1, -0x1f8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                        0x800, 0, 0, 0x800, 0, 0, 0x800, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    public const int ColourMatrix = 16;
+    /// <summary>800b21a0..800b21aa (fe 0c, field init 0x100 x3 then 0x200 x3): no reader in the field overlay or the
+    /// executable; kept in their order 21a0, 21a2, 21a4, 21a6, 21a8, 21aa.</summary>
+    public readonly short[] Words21a0 = [0x100, 0x100, 0x100, 0x200, 0x200, 0x200];
 }

@@ -58,6 +58,23 @@ public static class GearRigScene
         return root;
     }
 
+    /// <summary>
+    /// Shows a skeleton's live pose (the Gear interpreter's records n+1 = Bone n): rotation +54..+58, translation
+    /// +5c..+64 (source units, /64 with y flipped) and scale +4c..+50 (4096 = 1) on the bone nodes <see cref="Build"/> made.
+    /// Record 0 (the root) is placed by its owner (the battle combatant, the field actor).
+    /// </summary>
+    public static void Pose(Node3D root, Xeno.Battle.GearSkeleton skeleton)
+    {
+        for (int record = 1; record < skeleton.Count; record++)
+        {
+            if (root.FindChild($"Bone{record - 1}", true, false) is not Node3D bone) throw new InvalidOperationException($"Rig has no Bone{record - 1} for skeleton record {record}.");
+            const int r = Xeno.Battle.GearSkeleton.Rotation, t = Xeno.Battle.GearSkeleton.Translation, k = Xeno.Battle.GearSkeleton.Scale;
+            bone.Quaternion = Rotation(skeleton.S16(record, r), skeleton.S16(record, r + 2), skeleton.S16(record, r + 4));
+            bone.Position = new Vector3(skeleton.S32(record, t) / 64f, -skeleton.S32(record, t + 4) / 64f, skeleton.S32(record, t + 8) / 64f);
+            bone.Scale = new Vector3(skeleton.S16(record, k) / 4096f, skeleton.S16(record, k + 2) / 4096f, skeleton.S16(record, k + 4) / 4096f);
+        }
+    }
+
     /// <summary>A bone rotation (x, y, z in 4096 per turn) as drawn: x and z negated, composed as the converter's
     /// half-angle product (sx cy cz + cx sy sz, cx sy cz - sx cy sz, cx cy sz + sx sy cz, cx cy cz - sx sy sz).</summary>
     public static Quaternion Rotation(int x, int y, int z)

@@ -112,7 +112,7 @@ public sealed partial class FieldInterpreter
                 var from = vm.Host.ActorPosition(turned); var to = vm.Host.ActorPosition(toward);
                 ushort direction = (ushort)(-vm.Host.Ratan2(unchecked(to.Z - from.Z), unchecked(to.X - from.X)) | 0x8000);
                 var actor = vm.Host.Actor(turned);
-                if (!vm.Host.FieldChangePending) actor.Direction108 = direction;          // 800adb1c
+                if (!vm.Started) actor.Direction108 = direction;          // 800adb1c
                 actor.Direction = direction; actor.Direction106 = direction;
                 vm.Host.ActorChanged(turned, ActorChange.Direction);
             }
@@ -465,7 +465,7 @@ public sealed partial class FieldInterpreter
         {
             Target(target, $"{U8(0):x2}");
             var actor = Host.Actor(target); ushort word = (ushort)(direction | 0x8000);
-            if (!Host.FieldChangePending) actor.Direction108 = word;                // 800adb1c
+            if (!Started) actor.Direction108 = word;                // 800adb1c
             actor.Direction = word; actor.Direction106 = word;
             Host.ActorChanged(target, ActorChange.Direction);
         }
@@ -476,7 +476,7 @@ public sealed partial class FieldInterpreter
     {
         var actor = Host.Actor(Actor);
         ushort word = (ushort)(direction | 0x8000);
-        if (!Host.FieldChangePending) actor.Direction108 = word;
+        if (!Started) actor.Direction108 = word;
         actor.Direction = word; actor.Direction106 = word;
         Host.ActorChanged(Actor, ActorChange.Direction);
         Advance(length);

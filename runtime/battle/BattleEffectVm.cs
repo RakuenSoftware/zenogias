@@ -20,10 +20,19 @@ public interface IBattleEffectHost
     /// <summary>A sound of a sound set: set (task +50, or the battle's common set 8005919c), number, and the sound driver
     /// routine retail calls (80039db8 / 80039e60).</summary>
     void Sound(BattleEffectTask task, object soundSet, int sound, uint routine);
+    /// <summary>8003a14c: the channels playing a sound of a set stop.</summary>
+    void StopSound(BattleEffectTask task, object soundSet, int sound);
     /// <summary>ca (800c1390 -> 800b39c0): the screen fader with blend mode, colour and duration byte (record +3 &gt;&gt; 1).</summary>
     void Fade(int mode, int red, int green, int blue, int duration);
     /// <summary>cb (800c13e4 -> 800b3658): the camera tremor with amplitude (80021b04 from three bytes) and duration.</summary>
     void Shake(int x, int y, int z, int duration);
+    /// <summary>800aa454(slot, source mask, animation): a Gear plays an animation program on its controller (the Gear
+    /// interpreter's), as an effect's a4 makes a mounted target react.</summary>
+    void GearAnimation(int slot, int sourceMask, int animation);
+    /// <summary>800bc404(mask): the battle camera frames the masked slots.</summary>
+    void FrameCamera(int mask);
+    /// <summary>The home of a combatant slot: x and z of its battle record (800c3eb0 + slot * 1ch + 0eh / 10h).</summary>
+    (int X, int Z) Home(int slot);
     /// <summary>The character id of a combatant slot (800c3eb0 + slot * 1ch + 6).</summary>
     int Character(int slot);
     /// <summary>8b (800c1b90 -> 800bd2e4): the hit cue: every slot with a result in the current action shows it (800bd1fc),
@@ -66,6 +75,17 @@ public sealed partial class BattleEffectVm
     private static readonly SubHandler?[] Subs = new SubHandler?[BattleEffectOpcodes.SubCount + 1];
     public IBattleEffectHost Host { get; }
     public readonly List<BattleEffectTask> Tasks = new();
+    /// <summary>800c3628: the task that asked for the loaded ability's cast (sub 2f), until the action driver casts it.</summary>
+    public BattleEffectTask? CastRequest;
+    /// <summary>800c3e1c: the acting combatant's sprite (800b8048, set as an action's drawing starts).</summary>
+    public BattleEffectTask? Actor;
+    /// <summary>800d363c / 800d3678: the action's target sprites in slot order (800beeb4 over the action's target mask),
+    /// or the actor alone when the mask names none (800bf3e8).</summary>
+    public readonly List<BattleEffectTask> Targets = new();
+    /// <summary>800d3634: the action's target mask (record +14e, or 1 &lt;&lt; target of an event attack).</summary>
+    public int TargetMask;
+    /// <summary>For reports: tasks spawned, camera controllers started, the most tasks alive at once.</summary>
+    public int Spawns, ControllersStarted, MostTasks;
     /// <summary>800c3624: set by 8f.</summary>
     public bool SignalRaised;
     /// <summary>80059428: a global pause (a7 with bit 7) of n frames.</summary>
@@ -129,10 +149,47 @@ public sealed partial class BattleEffectVm
             foreach (var task in Tasks.ToArray())
             {
                 if (task.Released) continue;
-                for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { Countdown(task); Motion(task); }
+                if (task.Ticker == BattleEffectTicker.Sprite) { for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { Countdown(task); Motion(task); } continue; }
+                // 80022df4 / 800bc018: countdown and motion (a controller publishes its position); at the program's end the
+                // task's end callback runs (the default release, or the controller's 800bbee0); with +ac bit 6 a second pass.
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    Countdown(task); Motion(task);
+                    if (task.Ticker == BattleEffectTicker.CameraController) Camera!.PublishController(task);
+                    if (task.Cursor < 0) { EndTask(task); break; }
+                    if ((task.SpeedWord & 0x40) == 0) break;
+                }
             }
         TickWatches();
+        TickPins();
         Tasks.RemoveAll(task => task.Released);
+        foreach (var task in Tasks) Compose(task);
+        if (Tasks.Count > MostTasks)
+        {
+            MostTasks = Tasks.Count;
+            if (Environment.GetEnvironmentVariable("BATTLEFX_TASKS") == "1") Console.WriteLine("TASKS " + string.Join(' ', Tasks.Select(t => $"{t.Name}@{t.Cursor:x}w{t.Wait}f{t.Frame}m{t.U32(0x3c) & 3}t{(t.U32(0x40) >> 13) & 15}")));
+        }
+    }
+
+    /// <summary>The battle camera whose effect controllers (drawing types 0a..0d) this interpreter runs; null = none.</summary>
+    public BattleCamera? Camera
+    {
+        get => _camera;
+        set { _camera = value; if (value != null) value.ReleaseController = Release; }
+    }
+    private BattleCamera? _camera;
+
+    /// <summary>A task's end callback (kernel +0c): a camera controller's 800bbee0, otherwise the task is released.</summary>
+    private void EndTask(BattleEffectTask task)
+    {
+        if (task.Ticker == BattleEffectTicker.CameraController && _camera != null) _camera.EndController(task); else Release(task);
+    }
+
+    /// <summary>The task leaves the task list (8001cd94 / 8001cb48 / 800320e8).</summary>
+    public void Release(BattleEffectTask task)
+    {
+        if (task.Released) return;
+        task.Released = true; task.Cursor = -1; task.Parent?.Children.Remove(task); Host.Released(task);
     }
 
     /// <summary>Kernel ratan2 8004b32c (octant 80057030 of the boot executable); needed by the facing routines.</summary>
@@ -404,6 +461,19 @@ public sealed partial class BattleEffectVm
         if ((task.U32(0x3c) & 3) != 1) { task.Frame = 0; return; }
         task.Set32(0x40, (task.U32(0x40) & ~0x100000u) | 0x20000u);
         task.Frame = frame; Host.Drew(task);
+    }
+
+    /// <summary>The frame composer for a queued sprite (+40 bit 17, the list 8001f8e8 walks when the frame is drawn):
+    /// +36 = the frame's header byte 3 and +38 = byte 1, each scaled by +2c (8001d5e0..8001d608 / 8001dcdc..8001dd08).</summary>
+    private static void Compose(BattleEffectTask task)
+    {
+        if ((task.U32(0x40) & 0x20000u) == 0) return;
+        task.Set32(0x40, task.U32(0x40) & ~0x20000u);
+        int frame = task.Frame;
+        if ((task.U32(0x3c) & 3) != 1 || frame <= 0 || task.FrameSet is not { } set || frame > set.FrameCount) return;
+        var (byte1, byte3) = set.FrameExtent(frame); int scale = task.S16(0x2c);
+        int h = byte3 * scale; if (h < 0) h += 0xfff; int e = byte1 * scale; if (e < 0) e += 0xfff;
+        task.Set16(0x36, h >> 12); task.Set16(0x38, e >> 12);
     }
 
     /// <summary>80022d44: the view-table entry at the task's index: frame (low nine bits) and mirror (200h -> +ac bit 3,

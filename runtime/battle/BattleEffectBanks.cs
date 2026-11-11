@@ -48,8 +48,8 @@ public static class BattleEffectBanks
     public static SpriteBank Ability(XenoDisc disc, int ability) => new(disc.DirectoryFile(AbilityDirectory, ability * 2 + 0x20));
     public static SpriteBank GearBundle(XenoDisc disc, int file) => new(ResourceContainer.Split(ResourceContainer.Split(disc.DirectoryFile(GearBundleDirectory, file))[1])[0]);
 
-    /// <summary>Every effect bank of the disc; a slot that holds no bank is reported through <paramref name="refused"/>.</summary>
-    public static IEnumerable<EffectBank> All(XenoDisc disc, Action<string, string>? refused = null)
+    /// <summary>Every effect bank of the disc (enemy rosters of <paramref name="enemySets"/>, the sets battles load); a slot that holds no bank is reported through <paramref name="refused"/>.</summary>
+    public static IEnumerable<EffectBank> All(XenoDisc disc, IEnumerable<int> enemySets, Action<string, string>? refused = null)
     {
         var banks = new List<EffectBank>();
         void Try(string name, Func<SpriteBank> load)
@@ -63,8 +63,7 @@ public static class BattleEffectBanks
             Try($"party.{c}", () => BattleSprites.Party(disc, c));
             Try($"attacks.{c}", () => PartyAttacks(disc, c));
         }
-        int sets = DirectorySize(disc, EnemyDirectory) / 2;
-        for (int set = 0; set < sets; set++)
+        foreach (int set in enemySets)
         {
             EnemySpriteRoster roster;
             try { roster = EnemySpriteRoster.Load(disc, set); }

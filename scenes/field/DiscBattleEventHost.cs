@@ -25,42 +25,67 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     private readonly Sound.XenoSound _sound;
     private readonly string[] _kernelNames;
     private readonly BattleCamera _camera;
-    private readonly Action<int, int> _ensureAnimation;
-    /// <summary>Participant -> the engine animation its drawing shows (the presentation of the sprite task's +af).</summary>
-    private readonly Dictionary<int, string> _animation = new();
     private readonly Xeno.Battle.BattlePlayback _playback;
     /// <summary>The event's own sound set ([800d3278]+0x818: directory 0x20 file 4, loaded and registered by the event
     /// start 801e5588..801e55dc), registered while the battle runs.</summary>
     private (uint Handle, int Identifier) _eventSet;
     private bool _dialogueOpen;
+    private readonly XenoDisc _disc;
+    private byte[]? _faces;
+    /// <summary>The event overlay's face table 801e9b5c (two portrait files per portrait: side 0, side 1), read from the overlay
+    /// (directory 0x20 file 1 in the engine's numbering, loaded at 801e5000 by 80070e70).</summary>
+    private const uint FaceTable = 0x801e9b5c, EventOverlayBase = 0x801e5000;
+    private readonly Dictionary<int, Texture2D> _faceTextures = new();
+
+    /// <summary>
+    /// 801e6750(portrait, side = flags &amp; 1, x, y, width): file 801e9b5c[portrait * 2 + side] + 0x46 of directory 4 (the one
+    /// portrait decoder, <see cref="DialoguePortraitPictures"/>) is uploaded (8-bit picture at (0, 0x1d0), CLUT (0x3c0, 0x100))
+    /// and drawn in the window's 0x40 reserve: side 0 at the left edge (x + 4 .. x + 0x44), side 1 at the right edge drawn
+    /// mirrored (x + width - 4 .. x + width - 0x44).
+    /// </summary>
+    private DialoguePortrait Face(int portrait, uint flags)
+    {
+        _faces ??= _disc.DirectoryFile(BattleEncounter.EventDirectory, -1);
+        int side = (int)(flags & 1), at = (int)(FaceTable - EventOverlayBase) + portrait * 2 + side;
+        if ((uint)at >= _faces.Length) throw new InvalidOperationException($"Battle dialogue portrait {portrait} lies outside the face table 801e9b5c.");
+        int file = _faces[at];
+        if (!_faceTextures.TryGetValue(file, out var texture))
+        {
+            var picture = DialoguePortraitPictures.Picture(DialoguePortraitPictures.File(_disc, file));
+            using var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels);
+            _faceTextures[file] = texture = ImageTexture.CreateFromImage(image);
+        }
+        return side == 0 ? new DialoguePortrait(null, texture, null, false, false) : new DialoguePortrait(null, null, texture, false, true);
+    }
     public BattleEventInterpreter Interpreter = null!;
     /// <summary>Every routine call in order (routine name and arguments), for validators.</summary>
     public readonly List<string> Calls = new();
 
-    public DiscBattleEventHost(FieldScene scene, BattleEncounter encounter, Sound.XenoSound sound, string[] kernelNames, BattleCamera camera, Action<int, int> ensureAnimation, Xeno.Battle.BattlePlayback playback)
+    public DiscBattleEventHost(FieldScene scene, BattleEncounter encounter, Sound.XenoSound sound, string[] kernelNames, BattleCamera camera, Xeno.Battle.BattlePlayback playback, XenoDisc disc)
     {
-        _scene = scene; _encounter = encounter; _sound = sound; _kernelNames = kernelNames; _camera = camera; _ensureAnimation = ensureAnimation; _playback = playback;
+        _disc = disc;
+        _scene = scene; _encounter = encounter; _sound = sound; _kernelNames = kernelNames; _camera = camera; _playback = playback;
     }
 
-    /// <summary>801e5588..801e55dc: the event start loads its sound set and registers it (80038428).</summary>
+    /// <summary>801e5588..801e55dc: the event start loads directory 0x20 file 4 ([800d3278]+0x818, also 800c4924) and
+    /// registers it (80038428); +0x820 = 1 marks it registered. It is not the resident battle set (8005919c, directory 0x2c
+    /// file 3, <see cref="Sound.XenoSound.EnterBattle"/>): the two carry different identifiers.</summary>
     public void RegisterEventSet(byte[] seds)
     {
         if (seds.Length < 4 || !seds.AsSpan(0, 4).SequenceEqual("seds"u8)) throw new InvalidOperationException("The battle event's sound set (directory 0x20 file 4) is not a seds set.");
-        // The battle set the sound service registered at battle entry (EnterBattle: the same directory 0x20 file 4) already
-        // names these sounds; the driver refuses a second registration of an identifier (80038428 returns 15), so the event
-        // reads that registration.
-        int identifier = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(seds.AsSpan(0x14));
-        if (identifier == _sound.BattleSetIdentifier) { _eventIdentifier = identifier; return; }
-        _eventSet = _sound.RegisterSet(seds); _eventIdentifier = _eventSet.Identifier;
+        if (_eventSet.Handle != 0) throw new InvalidOperationException("The battle event's sound set is already registered (801e55dc runs once per event start).");
+        _eventSet = _sound.RegisterSet(seds);
     }
-    private int _eventIdentifier = -1;
-    /// <summary>Battle end: the event's set is released (8003852c).</summary>
-    public void ReleaseEventSet() { if (_eventSet.Handle != 0) { _sound.UnregisterSet(_eventSet.Handle); _eventSet = default; } }
+    /// <summary>801e56e0..801e574c, the event's end with +0x820 set: the set's sounds stop (8003a094), the set is unregistered
+    /// (8003852c) and freed, +0x820 = 0.</summary>
+    public void ReleaseEventSet()
+    {
+        if (_eventSet.Handle == 0) return;
+        _sound.StopSetSounds(_eventSet.Handle); _sound.UnregisterSet(_eventSet.Handle); _eventSet = default;
+    }
     private int SetIdentifier(bool resident) => resident ? _sound.BattleSetIdentifier
-        : _eventIdentifier >= 0 ? _eventIdentifier : throw new InvalidOperationException("Battle event sound with bank 0 before the event's set was registered (801e55dc).");
+        : _eventSet.Handle != 0 ? _eventSet.Identifier : throw new InvalidOperationException("Battle event sound with bank 0 before the event's set was registered (801e55dc).");
 
-    /// <summary>The stance each participant's drawing starts in (the animation +0xaf the restart routines replay).</summary>
-    public void SetStance(int participant, string animation) => _animation[participant] = animation;
 
     /// <summary>Once per battle frame, before the event slice: a confirm press drives the open window (the window system
     /// reads the pad). Sprite callbacks (801e93e8) come from the sprite tasks of the battle effect interpreter.</summary>
@@ -87,6 +112,7 @@ public sealed class DiscBattleEventHost : IBattleEventHost
             var decoded = XenogearsAssets.Dialogue(text);
             // 801e6dfc..801e6e14: a portrait (not ff, flag 2 clear) widens the window by 0x40 for 801e6750's face.
             bool face = portrait != 0xff && (shown & 2) == 0;
+            _scene.SetDialoguePortrait(DialogueChannel, face ? Face(portrait, shown) : default);
             var opened = _scene.OpenDialogue(DialogueChannel, decoded, style.BattleLayout(decoded.Columns, decoded.Lines, shown, face));
             if (opened != Error.Ok) throw new InvalidOperationException($"Battle event dialogue {message} (801e6ce8) did not open: {opened}");
             _dialogueOpen = true; Calls.Add($"Dialogue actor={actor} message={message} portrait={portrait:x2} flags={shown:x}");
@@ -160,39 +186,33 @@ public sealed class DiscBattleEventHost : IBattleEventHost
 
     private void Play(int participant, int animation, int target, string routine)
     {
-        string id = Actor(participant);
+        Actor(participant);
+        // The drawing shows the frames the sprite task draws (DiscBattleView.Present): one presentation path.
         _playback.StartEventAnimation(participant, animation, target, () => Interpreter.SpriteFinished(participant));
-        if (animation >= 0)
-        {
-            string name = animation switch { 0 => "idle", 1 => "walk", _ => "animation." + animation };
-            _ensureAnimation(participant, animation);
-            var error = _scene.SetActorAnimation(id, name);
-            if (error != Error.Ok) throw new InvalidOperationException($"Battle event sprite animation {animation} of participant {participant} (801e9430): {error}.");
-            _animation[participant] = name;
-        }
         Calls.Add($"{routine} participant={participant} animation={animation}{(target >= 0 ? $" target={target}" : "")}");
     }
 
     /// <summary>801e950c: 800245d8 with the sprite task's current animation (+af) again.</summary>
     public void SpriteAnimationRestart(int participant)
     {
-        _playback.RestartEventAnimation(participant); Show(participant);
+        _playback.RestartEventAnimation(participant);
         Calls.Add($"SpriteAnimationRestart participant={participant}");
     }
     /// <summary>801e9550: the sprite task's wait (+9e) and frame base (+34) return to 0, +40 bits 2..7 clear.</summary>
     public void SpritePlaybackReset(int participant)
     {
-        _playback.ResetEventPlayback(participant); Show(participant);
+        _playback.ResetEventPlayback(participant);
         Calls.Add($"SpritePlaybackReset participant={participant}");
     }
-    private void Show(int participant)
-    {
-        if (!_animation.TryGetValue(participant, out var name)) return;
-        var error = _scene.SetActorAnimation(Actor(participant), name);
-        if (error != Error.Ok) throw new InvalidOperationException($"Battle event sprite {participant} cannot show {name}: {error}.");
-    }
 
-    public void SpriteTravel(int participant, int x, int y, int z, bool turn) => throw Missing($"{(turn ? "801e95e4" : "801e9694")} (participant {participant} {(turn ? "walks" : "jumps")} to ({x},{y},{z}): the movement drawing and arrival task 800bf73c of the battle effect interpreter)");
+    /// <summary>801e95e4 (walk: face, animation 2, distance task 800bf7c8 with the arrival 801e95b0) / 801e9694 (jump: animation
+    /// 3) on the participant's sprite task; the cycle callback 801e93e8 reports through SpriteFinished.</summary>
+    public void SpriteTravel(int participant, int x, int y, int z, bool turn)
+    {
+        Actor(participant);
+        _playback.StartEventTravel(participant, x, y, z, turn, () => Interpreter.SpriteFinished(participant));
+        Calls.Add($"SpriteTravel participant={participant} to=({x},{y},{z}) {(turn ? "walk" : "jump")}");
+    }
     /// <summary>OP45 each execution: 80085388 and 800c4000[target] = the damage type the attack drawing's f8 reads.</summary>
     public void PrepareScriptedDamage(int target, int damageType) => _playback.PrepareEventDamage(target, damageType);
     /// <summary>801e9894(attacker, target): the attacker faces its target and acts on it (+74); then 801e9430 plays the
@@ -206,6 +226,25 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     public void PartyStatus(bool open) => throw Missing($"{(open ? "8007ff14" : "800800e8")} (the party status window)");
     /// <summary>800d3368[slot]+0x35 = 0: the disc path draws no sprite highlight, so every one is already clear.</summary>
     public void ClearSpriteHighlights() => Calls.Add("ClearSpriteHighlights");
-    public void Voice(int set, int clip) => throw Missing($"800b838c (voice set {set} clip {clip}, directory 0x2d)");
+    /// <summary>800b838c(set, clip): the voice plays through the one sound service (<see cref="Sound.XenoSound.StartVoice"/>); the
+    /// routine does not return until the voice ends, drawing whole battle frames meanwhile (800be790: tasks, camera, view),
+    /// which the battle view runs while <see cref="Holding"/>.</summary>
+    public void Voice(int set, int clip)
+    {
+        _sound.StartVoice(set, clip); _voice = true;
+        Calls.Add($"Voice set={set} clip={clip}");
+    }
+    private bool _voice;
+    /// <summary>A routine that draws frames inside itself (the voice wait 800b84d4) holds the battle loop: true while it
+    /// runs; when the voice ended, its set and bank are released (800b84f4..800b8510) and the loop goes on.</summary>
+    public bool Holding
+    {
+        get
+        {
+            if (!_voice) return false;
+            if (_sound.VoicePlaying) return true;
+            _sound.EndVoice(); _voice = false; return false;
+        }
+    }
     public void BattleRoutine9c0e0() => throw Missing("8009c0e0(0)");
 }
