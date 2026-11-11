@@ -46,13 +46,13 @@ public sealed class FieldArchive
 
     public FieldArchive(byte[] archive, byte[]? textureStream = null)
     {
-        if (archive.Length < ObjectTable) throw new InvalidDataException($"Field archive is {archive.Length} bytes; the header needs {ObjectTable:#x}.");
+        if (archive.Length < ObjectTable) throw new InvalidDataException($"Field archive is {archive.Length} bytes; the header needs 0x{ObjectTable:x}.");
         _archive = archive;
         TextureStream = textureStream ?? [];
         for (int section = 0; section < SectionCount; section++)
         {
             uint offset = PackedOffset(section);
-            if (offset < ObjectTable || offset >= archive.Length) throw new InvalidDataException($"Field archive section {(Section)section} starts at {offset:#x}, outside the {archive.Length}-byte archive.");
+            if (offset < ObjectTable || offset >= archive.Length) throw new InvalidDataException($"Field archive section {(Section)section} starts at 0x{offset:x}, outside the {archive.Length}-byte archive.");
         }
         int count = BinaryPrimitives.ReadUInt16LittleEndian(archive.AsSpan(ObjectCount));
         if (ObjectTable + count * ObjectSize > archive.Length) throw new InvalidDataException($"Field object table ({count} rows) runs past the archive.");
@@ -147,7 +147,7 @@ public sealed class FieldArchive
         for (int index = 0; index < count; index++)
         {
             offsets[index] = BinaryPrimitives.ReadInt32LittleEndian(table.AsSpan(4 + index * 4));
-            if (offsets[index] < 4 + count * 4 || offsets[index] > table.Length) throw new InvalidDataException($"Member {index} starts at {offsets[index]:#x}, outside {table.Length} bytes.");
+            if (offsets[index] < 4 + count * 4 || offsets[index] > table.Length) throw new InvalidDataException($"Member {index} starts at 0x{offsets[index]:x}, outside {table.Length} bytes.");
         }
         var members = new ReadOnlyMemory<byte>[count];
         for (int index = 0; index < count; index++)
