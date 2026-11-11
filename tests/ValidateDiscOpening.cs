@@ -33,7 +33,7 @@ public partial class ValidateDiscOpening : Node
             // way each direction button walks (12 ticks each), then holds the button (or pair) whose walk points most toward
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
-            var route = new List<(int Field, int X, int Z, bool Talk)>(); int traceFrom = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0;
+            var route = new List<(int Field, int X, int Z, bool Talk)>(); int traceFrom = -1, traceActor = 10; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0;
             var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false; int battleStart = 0;
@@ -44,6 +44,7 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = arg[7..].Split(',');
                 else if (arg == "--battles") battles = true;
                 else if (arg.StartsWith("--trace-from=", StringComparison.Ordinal)) traceFrom = int.Parse(arg[13..]);
+                else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--route=", StringComparison.Ordinal))
                     foreach (string step in arg[8..].Split(',', StringSplitOptions.RemoveEmptyEntries))
                     {
@@ -144,12 +145,12 @@ public partial class ValidateDiscOpening : Node
                         GD.Print($"DISC_OPENING field={view.FieldId} entry={loop.FieldEntry} actors={view.Interpreter.Entities.Length} startup_executed={view.Interpreter.Executed} tick={tick}");
                     }
                     if (tick % 30 == 0 && traceFrom >= 0 && tick >= traceFrom)
-                        foreach (int traced in new[] { view.Host.ControlledActor, 10 })
+                        foreach (int traced in new[] { view.Host.ControlledActor, traceActor })
                         {
                             if ((uint)traced >= (uint)view.Interpreter.Entities.Length) continue;
                             var e = view.Interpreter.Entities[traced]; var w = view.Host.Actor(traced);
                             view.Host.TryActorPosition(traced, out var tp);
-                            GD.Print($"DISC_OPENING trace tick={tick} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} pc={e.Pc:x4} pad={view.State.Input.Buttons:x}");
+                            GD.Print($"DISC_OPENING trace tick={tick} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} r={w.Radius} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x}");
                         }
                     if (tick % 600 == 0)
                     {
