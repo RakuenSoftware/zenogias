@@ -47,6 +47,8 @@ public sealed class FieldMovieLoop
     public FieldMovieLoop(FieldMovie movie, IFieldSound sound, IFieldMovieScreen screen) { _movie = movie; _sound = sound; _screen = screen; }
 
     public bool Running { get; private set; }
+    /// <summary>The XA channel the stream was started with (-2: none).</summary>
+    private int Channel = -2;
     /// <summary>The loop left on the pad (mode bit 0x80 and pad bit 0x20, 800a7ffc).</summary>
     public bool Skipped { get; private set; }
 
@@ -63,10 +65,10 @@ public sealed class FieldMovieLoop
     {
         if (Running || _movie.Request == 0 || drawBuffer != 1) return false;
         _movie.StopRequests = 0;
-        if (_movie.Loop != 0) throw new NotSupportedException($"Looping field movie (800c3a3a, fe 67 mode 0xfe) of file {_movie.File + 2}: the decoder's restart is not traced.");
         if (_movie.CueList != 0xff) _sound.StartMovieCues(_movie.CueList);
         bool silent = _movie.CueList != 0xff || (_movie.Flags & 0x40) != 0;
-        _screen.Play(_movie.File + 2, _movie.Sector, _movie.FirstFrame, silent ? -2 : 1, _movie);
+        Channel = silent ? -2 : 1;
+        _screen.Play(_movie.File + 2, _movie.Sector, _movie.FirstFrame, Channel, _movie);
         _movie.Started = 1;
         Running = true; Skipped = false;
         return true;
@@ -96,6 +98,9 @@ public sealed class FieldMovieLoop
             if (_screen.Ended) throw new InvalidOperationException($"Field movie file {_movie.File + 2} from sector {_movie.Sector} has no frame from {_movie.FirstFrame}.");
             return false;                                                                                   // 800a7e5c: waits for the first frame
         }
+        // A looping movie (800c3a3a, decoder flag 2 at 801d3864): once the decoder's frame reaches the last frame the step
+        // 801d3f7c..801d4090 seeks back to the start sector (801d41ac with the stored file, sector, channel and mode).
+        if (_movie.Loop != 0 && _movie.Frame >= (ushort)_movie.LastFrame) _screen.Play(_movie.File + 2, _movie.Sector, _movie.FirstFrame, Channel, _movie);
         bool skip = (_movie.Flags & 0x80) != 0 && (pressed & 0x20) != 0;
         bool stop = _movie.State == 2 && _movie.StopRequests != 0;
         bool last = _movie.Loop == 0 && _movie.Frame >= (ushort)_movie.LastFrame;

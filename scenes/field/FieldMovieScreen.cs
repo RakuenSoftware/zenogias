@@ -25,6 +25,7 @@ public sealed class FieldMovieScreen : IFieldMovieScreen
         if (request.State == 2)
             throw new NotSupportedException($"fe 67 texture movie (file {file}, frames {request.FirstFrame}..{request.LastFrame}) into VRAM ({request.X0}, {request.Y0}, {request.Width}x{request.Height}): the disc field has no live VRAM pages to decode into.");
         var stream = new StrStream(_disc.Movie(file), sector, firstFrame, audioChannel);
+        if (_view != null) { _view.PlayDisc(stream); return; }   // a looping movie seeks back to its start (801d41ac)
         _layer = new CanvasLayer { Layer = 100 }; _owner.AddChild(_layer);
         _view = GD.Load<PackedScene>("res://scenes/movie/boot.tscn").Instantiate<MovieView>();
         _view.Skippable = false; // the loop reads the pad itself (800a7ffc)

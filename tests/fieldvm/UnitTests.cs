@@ -237,5 +237,14 @@ internal static class UnitTests
         if (loop2.FieldWork == FieldMovieFrame.Scripts) vm2.Frame();
         Check(field2.Read(0x416, false) > before0 && field2.Read(0x418, false) == before1, "state 1 runs actor 0 only (800a2054)");
         Check(!loop2.Frame(0) && loop2.Frame(0x20) && loop2.Skipped && host2.Movie.State == 0, "mode bit 0x80: a pad 0x20 press leaves the loop (800a7ffc)");
+
+        // A looping movie (fe 67 mode 0xfe) seeks back to its start sector at the last frame; fe cb's stop request ends it (state 2).
+        var host3 = new UnboundFieldHost(); var screen3 = new MovieScreen(); var loop3 = new FieldMovieLoop(host3.Movie, host3.RecordedSound, screen3);
+        var m = host3.Movie; m.File = 4; m.Sector = 300; m.FirstFrame = 5; m.LastFrame = 8; m.Loop = 1; m.State = 2; m.Request = 1;
+        Check(loop3.Begin(1) && loop3.Begin(0) == false, "started");
+        screen3.Shown = 8; screen3.File = -1;
+        Check(!loop3.Frame(0) && screen3.File == 6 && screen3.Sector == 300 && screen3.Shown == -1, "at the last frame the decoder restarts from the start sector (801d41ac)");
+        screen3.Shown = 6; m.StopRequests = 1;
+        Check(loop3.Frame(0) && m.State == 0, "state 2 ends on a stop request (800a8074)");
     }
 }
