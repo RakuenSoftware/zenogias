@@ -146,12 +146,12 @@ public partial class DiscBattleView : Node3D
                 // stance and first animation 1).
                 if (slot < 3) { bank = BattleSprites.Party(disc, participant.Character.Id); stance = 1; }
                 else { (bank, var enemySheet) = roster.Drawing(participant.EnemyType); sheet = enemySheet; stance = roster.Entries[participant.EnemyType].DefaultAnimation; }
-                _drawings[slot] = (bank, bank.SheetPictures ? sheet : null, new SortedSet<int> { stance });
+                _drawings[slot] = (bank, bank.SheetPictures ? sheet : null, new SortedSet<int> { 0, stance });   // the drawing's default clip is animation 0 (idle)
                 // The party member's attack bundle (the alternate set +4c): its frames join the drawing from AlternateFrames.
                 if (slot < 3) _attackBanks[slot] = Xeno.Battle.BattleEffectBanks.PartyAttacks(disc, participant.Character.Id);
                 Draw(slot, assets);
                 string id = participant.ActorId;
-                if (Field.SetActorAnimation(id, stance == 0 ? "idle" : "animation." + stance) != Error.Ok) throw new InvalidOperationException($"Slot {slot} has no animation {stance}.");
+                if (Field.SetActorAnimation(id, stance switch { 0 => "idle", 1 => "walk", _ => "animation." + stance }) != Error.Ok) throw new InvalidOperationException($"Slot {slot} has no animation {stance}.");
                 var body = Field.Actors[id];
                 participant.ReadPosition = () => new(body.Position.X, body.Position.Y, body.Position.Z);
                 participant.WritePosition = value => Field.SetActorPosition(id, new(value.X, value.Y, value.Z));
