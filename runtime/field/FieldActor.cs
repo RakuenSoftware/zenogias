@@ -14,9 +14,9 @@ public sealed class FieldActor
     /// <summary>Script entity +0x60 / +0x64: the forward vector 46 derives from the facing (field entity +0x52).</summary>
     public short ForwardX, ForwardZ;
     /// <summary>Script entity +0x76: the animation speed 21 hands to the model (80021bcc).</summary>
-    public ushort AnimationSpeed;
+    public ushort AnimationSpeed = 0x100;
     /// <summary>Script entity +0xe4: the party character 16 bound to the actor.</summary>
-    public ushort Character;
+    public ushort Character = 0xff;
     /// <summary>Field entity +0x50 / +0x52 / +0x54: the model rotation about x, y, z (4096 per turn): bd/be turn x, bf/c0
     /// y (the facing 46 reads), c1/c2 z; 80072254 rebuilds the model matrix after each.</summary>
     public ushort RotationX, RotationY, RotationZ;
@@ -32,6 +32,18 @@ public sealed class FieldActor
     public short Frames;
     /// <summary>Script entity +0x18 / +0x1a / +0x1c / +0x1e: the collision sizes 18 writes (twice its bytes).</summary>
     public ushort Width, Height, Depth, Radius;
+    /// <summary>Script entity +0x14: the material word of the actor's triangle (80080968), taken each frame by the actor update.</summary>
+    public int Material;
+    /// <summary>Script entity +0xe3: a counter the walk lowers toward 8.</summary>
+    public byte Counter3;
+    /// <summary>Script entity +0xf0: set to 0x10000 when a walk stops (80082f70).</summary>
+    public int Fall;
+    /// <summary>Script entity +0xf4 / +0xf8: the walk velocity scales (0x1000 at entity creation 80080cc8; fe 03 writes them).</summary>
+    public short ScaleX = 0x1000, ScaleZ = 0x1000;
+    /// <summary>Model (field entity +4) +0x18: the walk speed word the walk-to family sets from +0x76 (80099b7c).</summary>
+    public int ModelSpeed;
+    /// <summary>Script entity +0x11c: the stand direction a walk-to ends in when +0 bit 0x8000 is set.</summary>
+    public ushort Direction11C;
     /// <summary>Script entity +0xe0: the frames of a 57 jump (+0x102 counts them up).</summary>
     public short JumpFrames;
     /// <summary>Model (field entity +4) +0x10: the vertical speed a 57 jump adds to y each frame (16.16, y down); +0x1c the

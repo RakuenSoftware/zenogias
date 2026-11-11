@@ -80,18 +80,42 @@ public sealed class XenoFieldHost : IFieldHost
         throw new InvalidOperationException($"Field actor {actor}: its sprite bank has no animation {animation} (800821f4): {result}.");
     }
 
-    /// <summary>The one actor mover is the scene's (MoveActor, walk surface and collision): the controlled actor walks one
-    /// 30 Hz frame along its walk direction +0x104 unless bit 15 (stand) is set. The direction's axes (x += sin, z -= cos,
-    /// 4096 per turn) follow the kernel convention the world-map movers use; not yet checked against a field capture.</summary>
+    /// <summary>The controlled actor's walk direction came from the pad (a7): the scene leaves the body to the scripts' mover
+    /// (<see cref="WalkActor"/>, run by the frame's actor update).</summary>
     private void Walk(int actor)
     {
-        if (actor != Field.ControlledEntity || !Scene.Actors.ContainsKey(Id(actor))) return;
-        int direction = Actor(actor).Direction;
-        Scene.EventControlledInput = true;
-        if ((direction & 0x8000) != 0) return;
-        float angle = (direction & 0xfff) * Mathf.Tau / 4096;
-        Scene.MoveActor(new Vector3(Mathf.Sin(angle), 0, -Mathf.Cos(angle)), 1.0 / 30, Id(actor));
+        if (actor == Field.ControlledEntity && Scene.Actors.ContainsKey(Id(actor))) Scene.EventControlledInput = true;
     }
+
+    /// <summary>The field's walkmesh (the one walkmesh reader); its triangles carry the retail material words.</summary>
+    public Xeno.Disc.FieldWalkmesh? Walkmesh { get; init; }
+    /// <summary>80080968: the material word of the triangle under the actor on its layer (the scene's triangles are the
+    /// walkmesh's, in order).</summary>
+    public int SurfaceMaterial(int actor)
+    {
+        if (Walkmesh == null || !Scene.Actors.TryGetValue(Id(actor), out var node)) return 0;
+        int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
+        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length || layer >= Walkmesh.Layers.Length) return 0;
+        var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
+        return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? (int)Walkmesh.Layers[layer].Triangles[hit.Triangle].MaterialFlags : 0;
+    }
+    /// <summary>8007b814 / 8007bac0 through the scene's one mover (FieldScene.MoveActor: walk surface, slides, collision):
+    /// the retail step (x, z per frame, 16.16 field units) at its own length. False when the actor has no surface under
+    /// it or did not move.</summary>
+    public bool WalkActor(int actor, Fixed3 step)
+    {
+        string id = Id(actor);
+        if (!Scene.Actors.TryGetValue(id, out var node)) return false;
+        var move = new Vector3((float)(step.X / FieldUnit), 0, (float)(step.Z / FieldUnit));
+        if (move.LengthSquared() < 1e-12f) return true;
+        float baseSpeed = id == Scene.PlayerId ? Scene.MovementSpeed : Scene.ActorSpeeds.GetValueOrDefault(id, Scene.DefaultActorSpeed) * Scene.ActorTimeScales.GetValueOrDefault(id, 1);
+        var before = node.Position;
+        Scene.MoveActor(move.Normalized(), 1.0 / 30, id, speedScale: move.Length() * 30 / baseSpeed);
+        return node.Position.DistanceSquaredTo(before) > 1e-12f;
+    }
+    public int ActorLayer(int actor) => Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
+    /// <summary>800adb68 (XenoFieldState.PlayerControlTick).</summary>
+    public bool PlayerControlTicked => Field.PlayerControlTick;
 
     /// <summary>8009e574: the actor stands at (x, z) on the walk surface (height from the surface under it, 0 off it).</summary>
     public void PlaceActor(int actor, int x, int z)

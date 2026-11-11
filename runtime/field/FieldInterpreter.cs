@@ -35,6 +35,7 @@ public sealed partial class FieldInterpreter
         RegisterDialogue();
         RegisterEncounters();
         RegisterJump();
+        RegisterWalkTo();
         RegisterBattle();
         RegisterMovies();
     }
