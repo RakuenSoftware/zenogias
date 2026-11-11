@@ -53,6 +53,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         Vm.Camera = Camera;
         Vm.ModuleFile = module => disc.DirectoryFile(BattleEffectBanks.ModuleDirectory, module);
         var state = encounter.State;
+        // The item command's drawing (f5, 800b93ac) runs on this playback: the command ring offers Items (the converter
+        // path's view enabled it only with installed item drawings).
+        state.Controls.ItemsEnabled = true;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
             if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; break; }
         EnemySpriteRoster? roster = null;
@@ -229,7 +232,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         }
         ReadBodies();
         Vm.LoadModule();   // 800bea48: the battle frame loads the module the sets name (800beb04)
-        if (Vm.CastRequest != null) { Vm.CastRequest = null; Cast(); }
+        if (Vm.CastRequest != null && Vm.Actor != null) { Vm.CastRequest = null; RunCast(); }
         Vm.Frame();
         Gears?.Frame();
         AdvanceTravel();
@@ -265,7 +268,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// whose pictures lie in VRAM (an enemy) the voice bank is loaded once (800c3622 = 1).</summary>
     private void StartDriver(BattleState state)
     {
-        Camera.RestoreMode = 0; Vm.SignalRaised = false;
+        Camera.RestoreMode = 0; Vm.SignalRaised = false; PreparedVariant = 0;   // 800b8ab0: 800c3df0 = 0
         var actor = state.Queue.Actor; if (actor == null) return;
         // 800bf3e8: the action's targets (record +14e) in slot order, each aimed at the actor (+74), the actor at the first.
         ReadBodies();
@@ -308,7 +311,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// 800b8d04) and the camera's restore mode becomes 1.</summary>
     private void EndDriver()
     {
-        Vm.SignalRaised = false; Vm.VoiceLoaded = false;
+        Vm.SignalRaised = false; Vm.VoiceLoaded = false; PreparedVariant = 0;   // 800b8ee8: 800c3df0 = 0
         FreeBundle();
         Camera.RestoreMode = 1;
     }
@@ -479,7 +482,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// (800c3e1c). A bank whose pictures lie in VRAM (8001ee68 of its frame table) runs its animation 800c3df0 as a child of
     /// the actor (80023b84), drawing from the ability's own frames; otherwise the bank becomes the actor's alternate set
     /// (+4c, 80021bf0) and the actor plays its animation 0 (800245d8 with -1).</summary>
-    private void Cast()
+    private bool Cast()
     {
         var actor = Vm.Actor ?? throw new BattleEffectException("A cast (800c3628) without an actor (800c3e1c).");
         if (LoadedAbility < 0) throw new BattleEffectException($"{actor.Name} casts (sub 2f) but no ability resource is loaded (800b7c34).");
@@ -491,14 +494,48 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         {
             var child = Vm.Spawn(actor, bank.Data, bank.AnimationHeader(PreparedVariant));
             child.Primary = child.Alternate = bank; child.OnAlternate = false; child.AliasTable = bank.AnimationTable + (bank.AnimationCount + 1) * 2;
-            return;
+            return false;
         }
         actor.Alternate = bank;
         Vm.StartAnimation(actor, -1);
+        return true;
+    }
+
+    /// <summary>800c3623: an item's cast pose (f5 sets it): after a cast that spawned the ability, a party actor plays 13h
+    /// instead of 12h (800ba010).</summary>
+    private bool _itemCast;
+
+    /// <summary>800b9fb4..800ba038, the action driver's frame with a cast request (800c3628): the cast (800b7e94); when the
+    /// actor plays the ability itself the action's cycle callback (800b9b30) waits on that animation, otherwise a party actor
+    /// plays its cast pose (13h after an item, else 12h) and 800c3623 clears.</summary>
+    private void RunCast()
+    {
+        var actor = Vm.Actor!;
+        bool own = Cast();
+        if (!own)
+        {
+            if (actor.Slot >= 3) return;
+            Vm.StartAnimation(actor, _itemCast ? 0x13 : 0x12); _itemCast = false;
+        }
+        _drawing = actor; _cycled = false;
+        actor.Cycle = ended => { if (ReferenceEquals(ended, _drawing)) _cycled = true; };
+    }
+
+    /// <summary>800bf600(resource, task): the sprite plays its pose +af (cycle callback 800bf5e8) while the battle frames
+    /// run (800be790) until the pose cycled, with the ability resource loaded (800b7c34); the callback is cleared
+    /// (80021bf8(task, 0)) and <paramref name="then"/> continues the action reader's case.</summary>
+    private void Prepare(BattleEffectTask task, int pose, int resource, Action then)
+    {
+        if (resource == 0xe3) throw new BattleEffectException("800b7c34: ability resource e3h moves VRAM rectangles (800c3668) before it loads; not modelled.");
+        LoadedAbility = resource; task.Set8(0xaf, pose);
+        _drawing = task; _cycled = false;
+        task.Cycle = ended => { if (!ReferenceEquals(ended, task)) return; task.Cycle = null; then(); };
+        Vm.StartAnimation(task, pose); Drawings++;
     }
     /// <summary>The party members' attack bundles (800c3618 once loaded), which an attack makes the alternate set (+4c).</summary>
     private readonly SpriteBank?[] _attackSets = new SpriteBank?[3];
     private SpriteBank? _abilityBank;
+    private BattleOverlayTables? _overlay;
     private int _abilityBankNumber = -1;
     /// <summary>The current action is a Gear program (it ends when the program's 02/03 end the action, 800b9258).</summary>
     private bool _gearAction;
@@ -530,7 +567,6 @@ public sealed partial class BattlePlayback : IBattleEffectHost
                 var task = Sprites[actor.Slot] ?? throw new BattleEffectException($"Slot {actor.Slot} has no battle sprite task (a mounted body runs the Gear program interpreter).");
                 // 800b9a7c: a party attack below 16 starts negated, drawn from the attack bundle (+4c); an enemy attack is
                 // its bank's animation (80078998 -> 800aa7dc).
-                int animation = actor.Slot < 3 ? ~action.Animation : action.Animation;
                 Vm.VoicedMask = 0;   // 800b9904
                 _eventDrawings.Remove(task); // the action's record (800c360c) is read from here on
                 task.Cycle = ended => { if (ReferenceEquals(ended, _drawing)) _cycled = true; };
@@ -538,11 +574,36 @@ public sealed partial class BattlePlayback : IBattleEffectHost
                 // action's targets (800bf3e8).
                 Vm.Actor = task;
                 // 800b9a40..800b9a48: a party attack's sprite takes the loaded attack bundle as its alternate set (+4c).
+                // 800b9970..800b99fc: a party sprite drawing packed pictures (8001ee68 = 0) with an animation of 10h or more
+                // casts a technique: its ability resource is animation - 10h + 800c3630[character], the pose 1ch below
+                // 800c3648[character], else 11h (BattleOverlayTables.TechniqueDrawing); 800bf600 plays the pose and loads it,
+                // then the cast is requested (800bf730).
+                if (actor.Slot < 3 && action.Animation >= 0x10 && task.FrameSet is { SheetPictures: false })
+                {
+                    _overlay ??= new BattleOverlayTables(_disc);
+                    var (resource, pose) = _overlay.TechniqueDrawing(actor.Character.Id, action.Animation);
+                    Prepare(task, pose, resource, () => Vm.CastRequest = task);
+                    break;
+                }
+                // 800b9a0c..800b9a94: below 10h a party attack is drawn from the attack bundle (~n, the bundle becomes +4c).
                 if (actor.Slot < 3) { task.Alternate = _attackSets[actor.Slot]; RegisterAttackSounds(task); }
-                Vm.StartAnimation(task, animation); _drawing = task; Drawings++;
+                Vm.StartAnimation(task, actor.Slot < 3 ? ~action.Animation : action.Animation); _drawing = task; Drawings++;
                 break;
             }
             case BattleActionKind.Delay: _delay = action.Delay; break;
+            // f5 (800b93ac): the actor (800b8048); 800c3df0 = word >> 9 &amp; 3f; 800bf600 plays pose 11h with the resource
+            // word &amp; 1ffh loaded; then the cast is requested (800bf730), the sprite plays 13h and 800c3623 = 1.
+            case BattleActionKind.Item:
+            {
+                var task = Sprites[actor.Slot] ?? throw new BattleEffectException($"Battle playback Item of mounted slot {actor.Slot}: a Gear's item runs the Gear action player (800b9c84), which the Gear interpreter owns.");
+                Vm.Actor = task;
+                PreparedVariant = (action.Animation >> 9) & 0x3f;
+                Prepare(task, 0x11, action.Animation & 0x1ff, () => { Vm.CastRequest = task; Vm.StartAnimation(task, 0x13); _itemCast = true; });
+                break;
+            }
+            // Retail's action records have no separate preparation: a technique's pose and resource are part of its attack
+            // record (800b98f4 -> 800bf600, the Attack case above); this record of the encounter's plan draws nothing.
+            case BattleActionKind.CastPrepare: break;
             case BattleActionKind.PrepareAbility:
             {
                 // 800b9420: the actor (800b8048); 800c3df0 = (word >> 9) &amp; 3f; +af = 11h; 800bf600 plays animation 11h of
