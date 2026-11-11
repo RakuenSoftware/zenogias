@@ -390,6 +390,8 @@ class BattleCinematicCompiler:
             self.program['catalog'].insert(0,dict(id='gear.anchor.'+actor,auto_start=True,journal_transitions=False,entry='sample',nodes={'sample':dict(transitions=choices)}))
         from .battle_effects import BattleEffectCompiler
         self.effects=effects if effects is not None else BattleEffectCompiler(self.disc,self.context['actors'],asset_namespace=f'{self.arena.field}.{self.arena.battle}'+getattr(self.arena,'party_suffix','').replace('.party.','.party'),clock_path=['presentation','actor_tick'])
+        # Node table lengths of the bodies in the slots, for effect records placed on their recipient's bone (800ae41c).
+        self.effects.rig_nodes={actor:self.rigs[body['rig']].node_count() for actor,body in self.context['actors'].items() if body.get('rig') and actor not in self.gear_choices}
         effect_paths={}
         for identifier,args in self.effect_requests.items():
             # An effect linked for one Gear assignment of player-filled slots shares actors with the other assignments of

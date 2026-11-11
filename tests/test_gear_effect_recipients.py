@@ -54,6 +54,20 @@ class GearEffectRecipientTests(unittest.TestCase):
         self.assertEqual(commands[2]['args']['node'],'Gear')
 
 
+class RecipientBoneTests(unittest.TestCase):
+    def test_a_recipient_bone_past_its_node_table_is_rejected(self):
+        # 800ae41c reads the recipient's node model+2c+bone*7ch without a bound (placement bit 80h).
+        effects=compiler('8e');effects.rig_nodes={'0':51,'3':78}
+        with self.assertRaisesRegex(ValueError,'reads node 66 past the recipient.s 51-node table'):
+            effects.compile('gear.effect',dict(actor='3',record=record(bone=66,placement=128),context=dict(origin='3',target='0',damage_type=0)),SimpleNamespace(scale=1,model_yaw=math.pi))
+
+    def test_a_recipient_bone_inside_its_table_attaches_to_it(self):
+        effects=compiler('8e');effects.rig_nodes={'0':51,'3':78}
+        effects.compile('gear.effect',dict(actor='3',record=record(bone=51,placement=128),context=dict(origin='3',target='0',damage_type=0)),SimpleNamespace(scale=1,model_yaw=math.pi))
+        mounted=effects.catalog[0]['nodes']['placement']['transitions'][0]['commands'][0]['args']
+        self.assertEqual((mounted['target'],mounted['node']),('0','Bone50'))
+
+
 class ModelFragmentTests(unittest.TestCase):
     @staticmethod
     def executable():

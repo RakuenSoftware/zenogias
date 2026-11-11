@@ -267,6 +267,11 @@ class BattleEffectCompiler:
         attachment=dict(actor=root['actor'],target=args['actor'],node='Bone'+str(record['bone']-1) if record['bone'] else 'Gear',offset=[record['offset'][0]/64,-record['offset'][1]/64,record['offset'][2]/64],follow=bool(record['flags']&1))
         if record['placement']&128:
             recipient=str(args['context']['target']);flow=root['flow'];entry=flow['entry'];flow['entry']='placement'
+            # 800ae3b0..800ae448: with placement bit 80h the record's bone selects a node of the recipient's model
+            # (800d3368[first target], +4), read at model +2c + bone * 7ch with no bound against the node count. A bone
+            # past the recipient's node table reads memory after it: no retail value to convert.
+            nodes=getattr(self,'rig_nodes',{}).get(recipient)
+            if record['bone'] and nodes is not None and record['bone']-1>=nodes:raise ValueError(f'A Gear effect placed on its recipient reads node {record["bone"]} past the recipient\'s {nodes}-node table (800ae41c, unbounded): actor={args["actor"]} recipient={recipient}.')
             mounted=dict(attachment,target=recipient)
             fallback=dict(attachment,position_actor=recipient)
             flow['nodes']['placement']=dict(transitions=[dict(automatic=True,when=dict(path=['battle_slots',recipient,'mounted'],value=True),commands=[dict(type='actor.attach',args=mounted)],to=entry),dict(automatic=True,commands=[dict(type='actor.attach',args=fallback)],to=entry)])

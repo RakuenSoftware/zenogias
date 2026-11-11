@@ -291,6 +291,16 @@ class RigAssetImporter(FieldAssetImporter):
         bone['children'][bone['children'].index(part)]=index
         return index
 
+    def node_count(self):
+        """The model's node table length: the links of data1 part 2 up to the first one naming no model block (the
+        same walk that builds Bone0..BoneN-1 in export)."""
+        blocks=struct.unpack_from('<I',self.data1[1])[0];count=0
+        for offset in range(0,len(self.data1[2])-3,4):
+            model,_=struct.unpack_from('<2h',self.data1[2],offset)
+            if model!=-1 and not 0<=model<blocks:break
+            count+=1
+        return count
+
     def spin_loop(self, code, bones):
         """Node tracks for a program that only turns bones at a constant rate, or None.
 
