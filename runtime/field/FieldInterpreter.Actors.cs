@@ -19,6 +19,13 @@ public sealed partial class FieldInterpreter
     private void RegisterActors()
     {
         Register(0x16, static vm => vm.BindPartyMember());                                   // 800a08b8
+        Register(0x121, static vm => vm.DrawPartyMember());                                  // fe 21, 800a06e8
+        Register(0x59, static vm => vm.Wander(true));                                         // 8009f4cc
+        Register(0x101, static vm => vm.Wander(false));                                       // fe 01, 8009f424
+        Register(0x1b6, static vm => vm.TakeControl());                                       // fe b6, 80087e98
+        Register(0x14a, static vm => vm.LoadActorFile());                                    // fe 4a, 8008ace8
+        Register(0x14b, static vm => vm.BindActorFile());                                    // fe 4b, 8008a9ac
+        Register(0x147, static vm => { vm.TurnRate = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });   // fe 47, 8008b144: 800b21b4
         Register(0x23, static vm => { vm.Entity.ObjectFlags |= 0x20; vm.Host.ActorVisible(vm.Actor, false); vm.Advance(1); }); // 8009e040: field entity +0x58 |= 0x20
         Register(0xa7, static vm => { vm.PlayerControl(); vm.Advance(1); });                 // 8009f5f4
         Register(0x0c, static vm =>                                                          // 8009f5a8: a7, then the frame ends on the same PC
@@ -576,6 +583,112 @@ public sealed partial class FieldInterpreter
         entity.Flags0 |= 0x20000;
         entity.Flags4 |= 0x400;
         Advance(3);
+    }
+
+    /// <summary>
+    /// fe b6 (80087e98): the actor of operand +1 (8009cdb4; 0xff does nothing) becomes the controlled actor (800b226c,
+    /// 800b233e): every actor loses +0 bits 0x1000000 / 0x4000, it gains 0x4000; the followers stand (800b234e = 1) unless it
+    /// is party slot 0's actor (8005a444).
+    /// </summary>
+    private void TakeControl()
+    {
+        int target = ActorOperand(2);
+        if (target != 0xff)
+        {
+            Target(target, "fe b6");
+            Trail.FollowersStand = (short)(target == Host.PartyActor(0) ? 0 : 1);
+            Host.ControlledActor = target;
+            foreach (var entity in Entities) entity.Flags0 &= 0xfeffbfff;
+            Entities[target].Flags0 |= 0x4000;
+        }
+        Advance(3);
+    }
+
+    /// <summary>800adb90: fe 4a's file read is in flight until fe 4b hands it over (98 / 12 wait on it, FieldBusy).</summary>
+    public int FileReadPending;
+
+    /// <summary>
+    /// fe 4a (8008ace8): while 800adb90 or 800adb2c is set it waits (the PC stays); while the disc reader is busy (8008a558)
+    /// it yields. Otherwise the actor's previous file (+0x124 != -1) is freed, directory 4 file 0x77a + operand (800acdec ex
+    /// +1) is read into a fresh buffer (+0x120, its number in +0x124; 80028a60 waits for it unless 800adb1c), 800adb90 = 1.
+    /// </summary>
+    private void LoadActorFile()
+    {
+        if (FileReadPending != 0 || Host.MusicStreaming) return;
+        if (Host.DiscBusy) { Yielded = true; return; }
+        int file = ImmediateOrVariable(2) + 0x77a;
+        Host.Actor(Actor).File = (short)file;
+        Host.ReadActorFile(Actor, file);
+        FileReadPending = 1;
+        Advance(4);
+        Yielded = true;
+    }
+
+    /// <summary>fe 4b (8008a9ac): once the disc reader is idle, 800adb90 = 0 and the file fe 4a read goes to the actor's drawn
+    /// object (+0x4c, 80021bf0); the frame yields either way.</summary>
+    private void BindActorFile()
+    {
+        Yielded = true;
+        if (Host.DiscBusy) return;
+        FileReadPending = 0;
+        Host.BindActorFile(Actor);
+        Advance(2);
+    }
+
+    /// <summary>800b21b4 (fe 47; 0x80 at field init 800709d4): the turn rate of the facing pass (80073d20) for actors with
+    /// +4 bit 0x2000 (others turn at their +0x11e).</summary>
+    public short TurnRate = 0x80;
+
+    /// <summary>
+    /// 59 (8009f4cc) / fe 01 (8009f424): a wander step. +0x102 counts the frames; every 16th draws the kernel random
+    /// (8003fa38): 59 stands the actor (+0x106 | 0x8000) when the draw has a bit of 0x30, otherwise (and fe 01 always) the
+    /// walk direction turns by 0x200 (minus on an odd draw) from +0x106. +0x104 takes that (or +0x106 as it is); the frame
+    /// yields.
+    /// </summary>
+    private void Wander(bool stands)
+    {
+        var actor = Host.Actor(Actor);
+        actor.Frames = (short)(actor.Frames + 1);
+        int direction = (short)actor.Direction106;
+        if ((actor.Frames & 0xf) == 0)
+        {
+            int draw = Host.KernelRandom();
+            if (stands && (draw & 0x30) != 0) { actor.Direction106 |= 0x8000; direction = (short)actor.Direction106; }
+            else direction = ((short)actor.Direction106 + ((draw & 1) != 0 ? -0x200 : 0x200)) & 0xfff;
+        }
+        actor.Direction = (ushort)direction;
+        Host.ActorChanged(Actor, ActorChange.Direction);
+        Yielded = true;
+        Advance(stands ? 1 : 2);
+    }
+
+    /// <summary>
+    /// fe 21 (800a06e8): this actor is drawn as a party character (operand 800acdec +1, 8008cf3c) without becoming its
+    /// slot's actor. Object flags 0xf07f | 0x200. A character not in the party (8009fa00 -1) gets the absent drawing and
+    /// stops (+0 bit 0, +4 bit 0x100000, slot ended and yielded); otherwise the member's drawing with CLUT bank 2
+    /// (80076ac0(actor, slot, [8005a414 + 4*slot], 2, 0, slot, 1)) where the actor stands (800a0c94; 800afd20 = -0xc0 has no
+    /// reader), +0 |= 0x100 with 0x80 cleared, +0x58 bit 0x20 cleared.
+    /// </summary>
+    private void DrawPartyMember()
+    {
+        int character = CharacterOperand(ImmediateOrVariable(2));
+        int slot = PartySlotOf(character);
+        var entity = Entity;
+        entity.ObjectFlags = (ushort)((entity.ObjectFlags & 0xf07f) | 0x200);
+        if (slot < 0)
+        {
+            Host.AbsentPartyMember(Actor);
+            entity.Flags0 |= 1;
+            SlotEnded = true; Yielded = true;                                 // 800affec, 800b00c0
+            entity.Flags4 |= 0x100000;
+        }
+        else
+        {
+            Host.PartyMemberSprite(Actor, character, slot, 2);
+            entity.ObjectFlags &= 0xffdf;
+            entity.Flags0 = (entity.Flags0 | 0x100) & ~0x80u;
+        }
+        Advance(4);
     }
 
     /// <summary>
