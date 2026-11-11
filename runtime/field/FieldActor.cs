@@ -26,6 +26,8 @@ public sealed class FieldActor
         get => (int)((uint)ModelS32(0xac) >> 7) & 0xfff;
         set => SetModel32(0xac, (int)(((uint)ModelS32(0xac) & 0xfff8007fu) | (uint)(value & 0xfff) << 7));
     }
+    /// <summary>Script entity +0x11e: the turn rate of the facing pass (0x200 from entity creation 80080ba0; fe 5b writes it).</summary>
+    public short TurnRate11E = 0x200;
     /// <summary>Model +0x32: the heading 80021fe0 sets (the walk velocity follows it, 80022974).</summary>
     public short ModelHeading { get => (short)ModelU16(0x32); set => SetModel16(0x32, value); }
     /// <summary>Script entity +0x104: the walk direction the actor's motion follows (4096 per turn; bit 15 = stand still).

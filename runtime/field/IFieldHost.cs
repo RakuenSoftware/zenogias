@@ -43,6 +43,11 @@ public interface IFieldHost
     /// </summary>
     void ActorSprite(int actor, in FieldSpriteSetup setup);
 
+    /// <summary>The facing pass's last step (80073d58..80073ddc): the actor's drawn object faces <paramref name="facing"/>
+    /// (+0x108): a model-like object (+4 bit 0x1000000) by its heading (80021fe0), a sprite by its drawing direction
+    /// (800223b0 with the drawn view heading 800af98e added).</summary>
+    void ObjectFacing(int actor, int facing, bool model) { }
+
     /// <summary>Pad-1 words as the field reads them: the held buttons (800afe9c, read by 31/e2 at 800961a4) and the
     /// buttons pressed since the last 33 (800afc6c, read by 32/e3, cleared by 33 at 80096204).</summary>
     int Buttons { get; }

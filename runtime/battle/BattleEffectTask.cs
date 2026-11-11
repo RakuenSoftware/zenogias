@@ -32,7 +32,14 @@ public sealed class BattleEffectTask
     /// frame (a Gear-timeline effect following its bone, 800afc68).</summary>
     public Action<BattleEffectTask>? Follow;
     public const int RecordSize = 0xb4;
-    public readonly byte[] Record = new byte[RecordSize];
+    public readonly byte[] Record;
+    public BattleEffectTask() : this(new byte[RecordSize]) { }
+    /// <summary>A task over a record another owner keeps (the field entity's drawn object, <c>FieldActor.Model</c>).</summary>
+    public BattleEffectTask(byte[] record)
+    {
+        if (record.Length < RecordSize) throw new ArgumentException($"A sprite task record is {RecordSize:x} bytes; this one has {record.Length:x}.");
+        Record = record;
+    }
     /// <summary>The bank whose code the cursor points into, and the cursor as a bank offset (+64); -1 = no program.</summary>
     public byte[] Code = [];
     public int Cursor = -1;
