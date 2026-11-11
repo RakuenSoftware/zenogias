@@ -15,11 +15,6 @@ internal static class GearCases
     private static readonly int[] ControllerPointers = [0x4, 0x8, 0xc, 0x10, 0x18, 0x4c, 0x50, 0x54, 0xa0, 0xb4];
     private static readonly int[] RecordPointers = [0x0, 0x70, 0x74, 0x78];
 
-    private sealed class Host(int random) : IGearHost
-    {
-        public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => throw new InvalidOperationException("no ground in a retail case");
-        public int Random() => random;
-    }
 
     public static int Run(string path)
     {
@@ -45,7 +40,7 @@ internal static class GearCases
                 Program = program, Start = item.GetProperty("at").GetInt32(), Cursor = item.GetProperty("at").GetInt32() + 2,
                 Opcode = program[item.GetProperty("at").GetInt32()], Argument = program[item.GetProperty("at").GetInt32() + 1],
             };
-            var vm = new Xeno.Battle.GearVm(new Host(item.GetProperty("random").GetInt32()));
+            var vm = new Xeno.Battle.GearVm(new GearCaseHost(item));
             var differences = new List<string>();
             try { vm.Step(controller, frame); }
             catch (GearProgramException error) { differences.Add("refused: " + error.Message); }

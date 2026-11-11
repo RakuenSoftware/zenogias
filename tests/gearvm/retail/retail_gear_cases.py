@@ -24,6 +24,8 @@ RPOINTERS = (0x0, 0x70, 0x74, 0x78)
 
 
 def case(box, rng, code, setup=None):
+    """setup(rng, ctrl, skel, prog, frame) may change the records and return {'memory': {address: bytes}} written after
+    the reset and {'record': [(address, length)]} read back after the run (case keys 'memory' and 'recorded')."""
     count = rng.randrange(2, 12)
     ctrl = bytearray(rng.randrange(256) for _ in range(CSIZE))
     for p in CPOINTERS: struct.pack_into('<I', ctrl, p, 0)
@@ -39,8 +41,9 @@ def case(box, rng, code, setup=None):
     for a in range(3): struct.pack_into('<h', ctrl, 0x88 + 2 * a, rng.randrange(-0x2000, 0x2000))
     prog = bytearray(rng.randrange(256) for _ in range(0x400)); prog[AT:AT + len(code)] = code
     frame = {0x138: rng.choice([0xffffffff, 0, 1, 4, 0x100, 0x400, 5, rng.randrange(0x800)]), 0x140: rng.choice([0, 1, 1, 2]), 0x150: 1, 0x158: 0}
-    if setup: setup(rng, ctrl, skel, prog, frame)
+    extra = (setup(rng, ctrl, skel, prog, frame) if setup else None) or {}
     box.reset()
+    for address, data in extra.get('memory', {}).items(): box.write(address, data)
     full = bytearray(ctrl); struct.pack_into('<I', full, 4, SKEL); struct.pack_into('<I', full, 0x10, PROG + AT)
     box.write(CTRL, full); box.write(SKEL, skel); box.write(PROG, prog)
     stack = bytearray(0x200)
@@ -61,7 +64,8 @@ def case(box, rng, code, setup=None):
     for r in range(count):
         for p in RPOINTERS: struct.pack_into('<I', skel_after, r * RSIZE + p, 0)
     out = box.read(SP, 0x200)
-    return dict(count=count, ctrl=ctrl.hex(), skel=skel.hex(), prog=prog.hex(), at=AT, resumes={f'{p:x}': v for p, v in resumes.items()},
+    recorded = {f'{a:08x}': box.read(a, n).hex() for a, n in extra.get('record', [])}
+    return dict(memory={f'{a:08x}': bytes(d).hex() for a, d in extra.get('memory', {}).items()}, recorded=recorded, count=count, ctrl=ctrl.hex(), skel=skel.hex(), prog=prog.hex(), at=AT, resumes={f'{p:x}': v for p, v in resumes.items()},
                 frame={f'{k:x}': v for k, v in frame.items()}, random=value, error=state['error'], exit=hit.get('exit'),
                 cursor=(hit['s3'] - PROG) if 's3' in hit else None, ctrl_after=after.hex(), skel_after=skel_after.hex(), resumed=resumed,
                 frame_after={f'{k:x}': struct.unpack_from('<I', out, k)[0] for k in (0x138, 0x140, 0x150, 0x158)}, mapped=state.get('mapped'))
@@ -84,7 +88,16 @@ def near_point(rng, ctrl, skel, prog, frame):
     for a in range(3): struct.pack_into('<h', prog, AT + 2 + 2 * a, rng.randrange(-0x2000, 0x2000))
 
 
-SETUPS = {0x2c: near_point, 0x2d: near_point, 0x28: record_operand, 0x29: record_operand, 0x31: near_target}
+SETUPS = {}
+# Each handler family adds its operand/record setups (and extra recorded state) in its own module: retail_setups_*.py
+# defining SETUPS = {op: fn(rng, ctrl, skel, prog, frame)}.
+FLOW = {0x2c: near_point, 0x2d: near_point, 0x28: record_operand, 0x29: record_operand, 0x31: near_target}
+
+
+SETUPS.update(FLOW)
+import glob, importlib
+for _path in sorted(glob.glob(os.path.join(HERE, 'retail_setups_*.py'))):
+    sys.path.insert(0, HERE); SETUPS.update(importlib.import_module(os.path.basename(_path)[:-3]).SETUPS)
 
 
 def main():
