@@ -131,6 +131,8 @@
     <Compile Include="WorldMapTravelContracts.cs" />
     <Compile Include="WorldMapControlContracts.cs" />
     <Compile Include="WorldMapDiscContracts.cs" />
+    <Compile Include="NewGameContracts.cs" />
+    <Compile Include="../../runtime/XenoNewGame.cs" />
     <Compile Include="AngleContracts.cs" />
     <Compile Include="AngleStepContracts.cs" />
   </ItemGroup>
