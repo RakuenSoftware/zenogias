@@ -120,3 +120,26 @@ internal static class ProgramTables
         return 0;
     }
 }
+
+/// <summary>`disasm KIND N [ANIMATION]` (field R / party G): the reachable instructions of a rig's programs.</summary>
+internal static class Disassembly
+{
+    public static int Run(string image, string kind, int number, int only)
+    {
+        using var disc = XenoDisc.OpenImage(image);
+        var rig = kind == "party" ? GearRigSource.PartyGear(disc, XenoDisc.Unpack(disc.DirectoryFile(GearRigSource.BattleOverlayDirectory, GearRigSource.BattleOverlayFile)), number) : GearRigSource.Load(disc, number);
+        for (int animation = 0; animation < rig.Programs.Length; animation++)
+        {
+            if (only >= 0 && animation != only) continue;
+            var program = rig.Programs[animation]; if (program.Length == 0) continue;
+            Console.WriteLine($"animation {animation} ({program.Length} bytes)");
+            try
+            {
+                foreach (var (at, i) in GearProgramDecoder.Reachable(program))
+                    Console.WriteLine($"  {at:x4}: {i.Opcode:x2} {i.Argument:x2} {Convert.ToHexString(program, at + 2, i.Length - 2).ToLowerInvariant()}");
+            }
+            catch (System.IO.InvalidDataException error) { Console.WriteLine($"  {error.Message}"); }
+        }
+        return 0;
+    }
+}

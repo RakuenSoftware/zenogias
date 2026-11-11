@@ -58,14 +58,18 @@ public sealed partial class GearVm
             c.Set8(0x2b, held);
             if (f.Argument == 0xfd) f.Left = true;
         });
+        // 2f 800ac794: waits while the battle is pending (800bf6f8).
+        Set(0x2f, (_, f) => { if (Host.Pending() != 0) f.Wait(); });
         // 33 800ac818: jump to the instruction + s16 while 800d36b8 is set.
         Set(0x33, (_, f) => { int offset = f.S16(); if (Host.JumpFlag) f.Cursor = f.Start + offset; });
         // 3a 800ac984: unless the next action record (800aa7dc(2)) is feh, +22 is set and +35 clear (then on), waits while
         // the battle is pending.
+        // Both ways end in going on when nothing is pending, so the record is read only when it decides.
         Set(0x3a, (c, f) =>
         {
+            if (Host.Pending() == 0) return;
             if ((Host.NextActionKind(2) & 0xff) != 0xfe && c.U8(0x22) != 0 && c.U8(0x35) == 0) return;
-            if (Host.Pending() != 0) f.Wait();
+            f.Wait();
         });
         // 3b 800ac9d4: jump to the instruction + s16 when the Gear's slot bit of 800c48e8 is set.
         Set(0x3b, (c, f) => { int offset = f.S16(); if (((Host.SlotMask >> c.Slot) & 1) != 0) f.Cursor = f.Start + offset; });
@@ -86,6 +90,8 @@ public sealed partial class GearVm
             int offset = f.S16();
             if (all) f.Cursor = f.Start + offset;
         });
+        // 3c 800aca04: word = ticks << 8 | sound; the argument names the set (800ae220).
+        Set(0x3c, (c, f) => { int word = f.U16(); Host.FadeSound(c, f.Argument, word & 0xff, word >> 8); });
         // 3f 800acbcc: 800bf6cc (the running action's hit publication).
         Set(0x3f, (_, _) => Host.HitCue());
         // 4a 800ace70: argument fb: the root moves toward the goal to +8e from it (each axis goal + d*+8e/(distance+1));
@@ -208,13 +214,8 @@ public sealed partial class GearVm
     private void EndAction(GearController c) { c.Set8(0x35, 0); Host.EndAction(c.Slot); }
 
     /// <summary>800aa934 with a program source: <paramref name="target"/> runs <paramref name="animation"/> of
-    /// <paramref name="source"/>'s tables. The one start routine is <see cref="Start"/>; a source other than the target
-    /// is not modelled there.</summary>
-    private void StartFrom(GearController target, GearController source, int animation)
-    {
-        if (!ReferenceEquals(target, source)) throw new GearProgramException($"Gear {target.Name}: 800aa934 with the programs of another Gear ({source.Name}) is not modelled.");
-        Start(target, animation, Host.Targets);
-    }
+    /// <paramref name="source"/>'s tables.</summary>
+    private void StartFrom(GearController target, GearController source, int animation) => Start(target, animation, Host.Targets, source);
 
     /// <summary>800af438: a Gear selector: ff the first target (800c3e30), fe the acting Gear (800c3d40), fd/f9 this
     /// Gear's slot (+20), fc its owner (+21), fa 1fh, f8/f7 slot*2 + 0dh/0eh, else the byte itself.</summary>
