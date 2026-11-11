@@ -738,7 +738,9 @@ class FieldAssetImporter:
         self.textures[key] = image
         return key
 
-    def tmd_model(self, data, *, vertex_scale):
+    def tmd_model(self, data, *, vertex_scale, primitive_indices=False):
+        """A TMD's objects as model blocks. With primitive_indices each group also lists, per drawn vertex, the index of
+        the object's primitive it comes from (`primitives`), for drawings that move primitives apart."""
         if not math.isfinite(vertex_scale) or vertex_scale<=0:raise ValueError('Invalid TMD model-unit scale.')
         if len(data)<12:raise ValueError('Truncated TMD header.')
         magic,flags,count=struct.unpack_from('<3I',data)
@@ -753,7 +755,7 @@ class FieldAssetImporter:
             if primitives_count>65535 or primitives_offset<12+count*28:raise ValueError('Invalid TMD primitive table.')
             vertices=[struct.unpack_from('<3h',data,vertices_offset+index*8) for index in range(vertices_count)]
             groups={};cursor=primitives_offset
-            for _ in range(primitives_count):
+            for primitive in range(primitives_count):
                 if cursor+4>len(data):raise ValueError('Truncated TMD primitive header.')
                 output_words,input_words,primitive_flags,mode=struct.unpack_from('<4B',data,cursor)
                 end=cursor+4+input_words*4
@@ -787,6 +789,7 @@ class FieldAssetImporter:
                 normal=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];length=math.sqrt(sum(v*v for v in normal))
                 normal=[v/length for v in normal] if length else [0,1,0]
                 for corner in ((0,1,2,1,3,2) if quad else (0,1,2)):
+                    if primitive_indices:group.setdefault('primitives',[]).append(primitive)
                     group['vertices'].append(points[corner]);group['normals'].append(list(normal));group['colors'].append(list(colors[corner]))
                     group['uv'].append([(uv[corner][0]-left+.5)/width,(uv[corner][1]-top+.5)/height] if textured else [0,0])
                 cursor=end

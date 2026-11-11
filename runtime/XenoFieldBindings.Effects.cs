@@ -193,6 +193,15 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                                         case "radians":operands.Radians=operand.Value.GetDouble();Number(prefix+"bound/"+point.Name+"/radians",_=>operands.Radians,(_,value)=>operands.Radians=value);break;
                                         case "ticks":operands.Ticks=operand.Value.GetInt64();Integer(prefix+"bound/"+point.Name+"/ticks",_=>operands.Ticks,(_,value)=>operands.Ticks=value);break;
                                         case "actors":operands.Actors=operand.Value.GetInt64();Integer(prefix+"bound/"+point.Name+"/actors",_=>operands.Actors,(_,value)=>operands.Actors=value);break;
+                                        case "seed":operands.Seed=operand.Value.GetInt64();Integer(prefix+"bound/"+point.Name+"/seed",_=>operands.Seed,(_,value)=>operands.Seed=value);break;
+                                        case "velocity_rotation":
+                                        {
+                                            string address=prefix+"bound/"+point.Name+"/velocity_rotation";
+                                            operands.VelocityRotation=new(operand.Value.GetProperty("x").GetSingle(),operand.Value.GetProperty("y").GetSingle(),operand.Value.GetProperty("z").GetSingle());
+                                            for(int index=0;index<3;index++){int axis=index;Number(address+"/"+"xyz"[axis],_=>operands.VelocityRotation[axis],(_,value)=>{var rotation=operands.VelocityRotation;rotation[axis]=(float)value;operands.VelocityRotation=rotation;});}
+                                            Record(address,_=>operands.VelocityRotation,(_,value)=>operands.VelocityRotation=value,static value=>new Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),address+"/x",address+"/y",address+"/z");
+                                            break;
+                                        }
                                         default:throw new ArgumentException("Unknown captured drawing operand: "+operand.Name);
                                     }
                                 }
