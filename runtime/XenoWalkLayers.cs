@@ -40,6 +40,21 @@ public sealed class XenoWalkLayers
     /// <summary>The triangle's material word has the step-on bit 0x4 (80084e4c).</summary>
     public bool StepsUp(int layer, int triangle) => (uint)layer < (uint)_materials.Length && (uint)triangle < (uint)_materials[layer].Length && (_materials[layer][triangle] & 4) != 0;
 
+    /// <summary>A body standing at this triangle's centre would be lifted by its step-on bit: another of the bodies'
+    /// layers has a surface with height above it there.</summary>
+    public bool LiftsAt(FieldScene scene, int layer, int triangle)
+    {
+        if (!StepsUp(layer, triangle)) return false;
+        var layers = scene.WalkmeshLayers; int count = Math.Min(layers.Length, _materials.Length) - 1; var face = layers[layer].Triangles[triangle];
+        var centre = (layers[layer].Vertices[face.Vertices[0]] + layers[layer].Vertices[face.Vertices[1]] + layers[layer].Vertices[face.Vertices[2]]) / 3;
+        for (int other = 0; other < count; other++)
+        {
+            if (other == layer) continue; int found = Locate(layers[other], centre);
+            if (found >= 0 && (_materials[other][found] & 0x800000) == 0 && Height(layers[other], found, centre) > centre.Y) return true;
+        }
+        return false;
+    }
+
     /// <summary>Applies the selection to the controlled body after its move; returns the layer it stands on.</summary>
     public int Select(FieldScene scene, string actor, bool airborne)
     {

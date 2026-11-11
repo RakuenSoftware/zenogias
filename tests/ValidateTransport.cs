@@ -410,7 +410,7 @@ public partial class ValidateTransport:Node
                             if(!end.Ok)throw new InvalidOperationException($"No transport hatch surface: player={player.Position} target={target}.");
                             int goal=navigator.Node(endLayer,end.Triangle);
                             // A step or jump never lands on a step-on edge: the layer selection would lift the body off it again.
-                            bool stepsUp(int candidateLayer,int candidate)=>view.WalkLayers?.StepsUp(candidateLayer,candidate)==true;
+                            bool stepsUp(int candidateLayer,int candidate)=>view.WalkLayers?.LiftsAt(field,candidateLayer,candidate)==true;
                             bool hazard(int candidateLayer,int candidate)=>stage==Stage.Escape && field.WalkmeshLayers[candidateLayer].Triangles[candidate].MaterialIndex is 152 or 153 or 154;
                             bool clear(int candidateLayer,int candidate)
                             {
