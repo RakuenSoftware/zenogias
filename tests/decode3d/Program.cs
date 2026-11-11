@@ -35,6 +35,18 @@ internal static class Program
                 }
                 return 0;
             }
+            case "arena":
+            {
+                using var disc = XenoDisc.OpenImage(image); string output = Option("--out", ".");
+                foreach (string spec in positional.Skip(1))
+                {
+                    var parts = spec.Split('.'); int field = int.Parse(parts[0], CultureInfo.InvariantCulture), battle = int.Parse(parts[1], CultureInfo.InvariantCulture);
+                    var data = BattleArenaSource.Load(disc, BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, battle));
+                    ArenaDump.Write(data, System.IO.Path.Combine(output, spec));
+                    Console.WriteLine($"DECODE3D_ARENA battle={spec} arena={data.Arena} models={data.Models.Count} objects={data.Objects.Count} terrain={data.TerrainTriangles.Length / 7} layers={data.Layers.Count}");
+                }
+                return 0;
+            }
             default: Console.Error.WriteLine($"Unknown mode {mode}."); return 2;
         }
     }
