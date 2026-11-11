@@ -65,10 +65,12 @@ public sealed class FieldGearRigs
     /// <summary>fe 5c 0: the slot's controller byte +0x34 = 0.</summary>
     public void Pause(int slot) { if (_slots.TryGetValue(slot, out var rig)) rig.Controller.Set8(0x34, 0); }
 
-    /// <summary>801e8330(slot, 0, animation): +35 = 0 and the program starts.</summary>
+    /// <summary>801e8330(slot, 0, animation): +35 = 0 and the program starts (801e35d0). For an empty slot (801f8670[slot]
+    /// null) retail's +35 store goes through the null pointer to kernel RAM byte 0x35 (801e8360) and 801e836c starts
+    /// nothing; the runtime starts nothing.</summary>
     public void Start(int slot, int animation)
     {
-        if (!_slots.TryGetValue(slot, out var rig)) throw new GearProgramException($"Field rig slot {slot} has no rig body (93).");
+        if (!_slots.TryGetValue(slot, out var rig)) return;
         rig.Controller.Set8(0x35, 0);
         _vm.Start(rig.Controller, animation);
     }
