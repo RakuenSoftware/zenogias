@@ -53,7 +53,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         Vm.Camera = Camera;
         var state = encounter.State;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
-            if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; break; }
+            if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; Gears.Results = GearResult; Gears.HitDisplay = GearHits; break; }
         EnemySpriteRoster? roster = null;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
@@ -129,6 +129,29 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         state.Displays.Dispatch(state, actor.Slot, playback.Current.Impact); Hits++;
     }
     public int Hits { get; private set; }
+
+    /// <summary>The record a Gear program reads (3e): a battle event's Gear action reads record 0 (800aa384 sets 800c360c =
+    /// 1; OP45 and 800aa384 write its result bytes), an action the current one's results (ffh: no packet).</summary>
+    private int GearResult(int slot)
+    {
+        if (_gearEvent) return (uint)slot < (uint)EventResults.Length ? EventResults[slot] : throw new BattleEffectException($"Gear 3e reads the result of slot {slot}, outside 800c4000's eleven.");
+        var playback = _encounter.State.Queue.Playback;
+        if (!playback.AwaitingPlayback) throw new BattleEffectException("A Gear program reads an action result (800c4000) outside an action.");
+        if ((uint)slot >= BattleState.SlotCount) return 0xff;
+        int type = playback.Current.Impact[slot].Type;
+        return type < 0 ? 0xff : type & 0xff;
+    }
+    /// <summary>Gear 3f (800bf6cc -> 800bd2e4): while an action driver runs (800c3610; a battle event's Gear action has
+    /// none) the current action's results show.</summary>
+    private void GearHits()
+    {
+        var state = _encounter.State; var playback = state.Queue.Playback;
+        if (_gearEvent || !playback.AwaitingPlayback) return;
+        var actor = state.Queue.Actor ?? throw new BattleEffectException("A Gear hit cue has no acting combatant.");
+        state.Displays.Dispatch(state, actor.Slot, playback.Current.Impact); Hits++;
+    }
+    /// <summary>A battle event's Gear action runs (800aa384 until its end).</summary>
+    private bool _gearEvent;
     /// <summary>Screen fader and camera tremor requests for the presentation.</summary>
     public Action<int, int, int, int, int>? Fader;
     public Action<int, int, int, int>? Tremor;
@@ -154,19 +177,50 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     private BattleEffectTask EventSprite(int slot, string routine) =>
         (uint)slot < (uint)Sprites.Length && Sprites[slot] is { } task ? task : throw new BattleEffectException($"Battle event {routine}: slot {slot} has no battle sprite task (a mounted body runs the Gear program interpreter).");
 
+    /// <summary>800bf85c(actor, target): the attacker becomes the actor (800c3e1c), the target mask 800d3634 = 1 &lt;&lt; target,
+    /// the attacker's target (+74) and the target list (800d363c) the target alone.</summary>
+    private void EventAttack(BattleEffectTask task, int target, string routine)
+    {
+        var aimed = ((uint)target < (uint)Bodies.Length ? Bodies[target] : null) ?? throw new BattleEffectException($"Battle event {routine}: slot {target} has no drawing record.");
+        task.Target = aimed; Vm.Actor = task; Vm.Targets.Clear(); Vm.Targets.Add(aimed); Vm.TargetMask = 1 << target;
+    }
+
+    /// <summary>800aa384(gear, mask, action) from battle event 23: the Gear's body attacks the first target of the mask
+    /// (800af400, 800bf85c), record 0's result byte for it is 0 (800c360c = 1, 800c4000[target] = 0) and the Gear's controller
+    /// runs the action program (<see cref="BattleGears.EventAction"/>); <paramref name="ended"/> runs at its 02/03.</summary>
+    public void StartEventGearAction(int gear, int mask, int action, Action ended)
+    {
+        var gears = Gears ?? throw new BattleEffectException($"Battle event 23 (800aa384): Gear action {action} of slot {gear} in a battle without Gear controllers.");
+        int first = 0; while (first < 13 && ((mask >> first) & 1) == 0) first++;
+        var body = ((uint)gear < (uint)Bodies.Length ? Bodies[gear] : null) ?? throw new BattleEffectException($"Battle event 23 (800aa384): slot {gear} has no drawing record.");
+        EventAttack(body, first, "800aa384");
+        if ((uint)first < (uint)EventResults.Length) EventResults[first] = 0;
+        _gearEvent = true;
+        gears.EventAction(gear, mask, action, () => { _gearEvent = false; ended(); });
+    }
+
+    /// <summary>800c3620: the battle's effect bank is the Gear bank (directory 2ch file 5, 800bfba0); cleared when an
+    /// actor on foot starts (800b8aec) or an attack bundle's bank replaces it (800c1050).</summary>
+    private bool _gearBank;
+    /// <summary>800bfba0's load of the Gear bank as the effect bank (null headless).</summary>
+    public Action? LoadGearBank;
+
+    /// <summary>Battle event 23's retire: 800b8d04 (the attack bundle's set released and the bundle freed, 800bf3a4) and
+    /// 800bfba0 (unless it is already, the Gear bank becomes the effect bank: 800c3620 = 1, 800c3622 = 0).</summary>
+    public void RetireEventGearAction()
+    {
+        FreeBundle();
+        if (_gearBank) return;
+        LoadGearBank?.Invoke(); _gearBank = true; Vm.VoiceLoaded = false;
+    }
+
     /// <summary>801e9430(slot, animation): 800c360c = 1, the sprite plays <paramref name="animation"/> (800245d8; negative =
     /// ~n from the alternate set) with <paramref name="ended"/> as its cycle callback (80021bf8 -> 801e93e8); +b0 is the
     /// animation when it is 1, else ff. <paramref name="target"/> is the slot the drawing acts on (801e9894's target), or -1.</summary>
     public void StartEventAnimation(int slot, int animation, int target, Action ended)
     {
         var task = EventSprite(slot, "801e9430");
-        if (target >= 0)
-        {
-            // 801e9894 -> 800bf85c: the attacker becomes the actor (800c3e1c), the target mask 800d3634 = 1 << target, the
-            // attacker's target (+74) and the target list (800d363c) the target alone.
-            var aimed = ((uint)target < (uint)Bodies.Length ? Bodies[target] : null) ?? throw new BattleEffectException($"Battle event 801e9894: slot {target} has no drawing record.");
-            task.Target = aimed; Vm.Actor = task; Vm.Targets.Clear(); Vm.Targets.Add(aimed); Vm.TargetMask = 1 << target;
-        }
+        if (target >= 0) EventAttack(task, target, "801e9894");
         task.Cycle = finished => { if (ReferenceEquals(finished, task)) { task.Cycle = null; ended(); } };   // 801e93e8 ends with 80021bf8(task, 0)
         Vm.StartAnimation(task, animation);
         task.Set8(0xb0, animation == 1 ? 1 : 0xff);
@@ -270,7 +324,21 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         for (int slot = 0; slot < Bodies.Length; slot++) if ((mask >> slot & 1) != 0 && Bodies[slot] is { } target) { if (actorBody != null) target.Target = actorBody; Vm.Targets.Add(target); }
         if (Vm.Targets.Count == 0 && actorBody != null) Vm.Targets.Add(actorBody);
         if (actorBody != null) { actorBody.Target = Vm.Targets[0]; Vm.Actor = actorBody; }
+        if (actor.Mounted && Gears != null)
+        {
+            // 800b8c08..800b8c2c, a mounted actor: the attack bundle retires (800b8d04), the Gear bank becomes the effect
+            // bank (800bfba0), and the Gear runs animation 1ah at once (800bee2c -> 800aa320: its 04 loads the Gear's attack
+            // bundle unless one is loaded). A return (record fe) continues the command and starts no driver.
+            if (state.Queue.Playback.Current.Kind != BattleActionKind.Return)
+            {
+                RetireEventGearAction();
+                var current = state.Queue.Playback.Current;
+                Gears.StartAction(actor.Slot, 0x1a, current.TargetMask != 0 ? current.TargetMask : 1 << current.Target);
+            }
+            return;
+        }
         if (actor.Mounted || Sprites[actor.Slot] is not { } task) return;
+        _gearBank = false;   // 800b8ad8..800b8aec: an actor on foot frees the effect bank (800c0f70)
         if (task.FrameSet is { SheetPictures: false })
         {
             Vm.VoiceLoaded = false;
@@ -285,7 +353,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     {
         if (_bundleRegistered || _bundleSlot < 0) return;
         _bundleSet = RegisterBundle?.Invoke(_bundleSlot) ?? new object();
-        _bundleRegistered = true; Vm.VoiceLoaded = false;
+        _bundleRegistered = true; Vm.VoiceLoaded = false; _gearBank = false;
         task.SoundSet = _bundleSet;
     }
 
@@ -501,13 +569,17 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         {
             // The Gear action player 800b9c84: an action record's kind byte below f3h is the Gear animation it plays
             // (800b9f04: 800bee2c(slot, target +14e, kind)); fe returns (800b9d8c: 800bee2c(slot, target, 4)).
+            // An approach is the driver's start without an attack (800b89fc with a0 = 0: 800b8c80, 800bee2c(slot, target,
+            // 2)).
             int animation = action.Kind switch
             {
                 BattleActionKind.Attack or BattleActionKind.Animation => action.Animation,
+                BattleActionKind.Approach => 2,
                 BattleActionKind.Return => 4,
                 _ => throw new BattleEffectException($"Battle playback {action.Kind} of mounted slot {actor.Slot}: the Gear action player's record kind for it is not traced."),
             };
-            Gears.StartAction(actor.Slot, animation, action.Target);
+            // 800c3e30 is the record's target mask (+14e); a return names its slot.
+            Gears.StartAction(actor.Slot, animation, action.TargetMask != 0 ? action.TargetMask : 1 << action.Target);
             _gearAction = true; Drawings++;
             return;
         }

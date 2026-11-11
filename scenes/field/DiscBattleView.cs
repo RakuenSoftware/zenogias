@@ -192,6 +192,7 @@ public partial class DiscBattleView : Node3D
         };
         Playback.ReleaseBundle = () => { sound.ReleaseBattleBundle(); bundle = null; bundleIdentifier = -1; };
         Playback.LoadVoiceBank = sound.LoadVoiceBank;
+        Playback.LoadGearBank = sound.LoadGearBank;
         Playback.Vm.CommonSounds = SoundResident;
         Playback.Sounds = (task, set, number, routine) =>
         {

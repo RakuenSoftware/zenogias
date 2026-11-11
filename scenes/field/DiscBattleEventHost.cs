@@ -135,8 +135,10 @@ public sealed class DiscBattleEventHost : IBattleEventHost
         Calls.Add($"Fader frames={frames} mode={mode} colour={red:x2}{green:x2}{blue:x2}");
     }
 
-    public void GearAction(int gear, int targetMask, int action) => throw Missing($"800aa384 (Gear action {action} of actor state {gear}: the Gear action interpreter and Gear bodies)");
-    public void GearActionRetire() => throw Missing("800b8d04/800bfba0 (Gear action retire)");
+    /// <summary>OP23 -> 800aa384 on the battle's Gear controllers; the action's 02/03 end reports back (Gear phase 1).</summary>
+    public void GearAction(int gear, int targetMask, int action) => _playback.StartEventGearAction(gear, targetMask, action, () => Interpreter.GearActionFinished(gear));
+    /// <summary>800b8d04 + 800bfba0.</summary>
+    public void GearActionRetire() => _playback.RetireEventGearAction();
     /// <summary>OP38 -> 800aa320 on the battle's Gear controllers.</summary>
     public void GearAnimation(int gear, int targetMask, int animation) =>
         (_playback.Gears ?? throw Missing($"800aa320 (Gear animation {animation} of actor state {gear}) in a battle without Gears"))!.Animate(gear, targetMask, animation);

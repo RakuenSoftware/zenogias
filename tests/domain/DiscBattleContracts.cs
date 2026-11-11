@@ -38,9 +38,14 @@ internal static class DiscBattleContracts
             _dialogueOpen = -1; State!.Dialogue = Xeno.Battle.BattleEventInterpreter.DialogueDefaults; return true;
         }
         public void Fader(int frames, int mode, int red, int green, int blue) => Note("Fader");
-        public void GearAction(int gear, int targetMask, int action) { Note("GearAction"); Later(() => Interpreter!.GearActionFinished(gear)); }
-        public void GearActionRetire() => Note("GearActionRetire");
-        public void GearAnimation(int gear, int targetMask, int animation) => Note("GearAnimation");
+        public void GearAction(int gear, int targetMask, int action)
+        {
+            Note("GearAction");
+            if (Playback?.Gears != null) Playback.StartEventGearAction(gear, targetMask, action, () => Interpreter!.GearActionFinished(gear));
+            else Later(() => Interpreter!.GearActionFinished(gear));
+        }
+        public void GearActionRetire() { Note("GearActionRetire"); Playback?.RetireEventGearAction(); }
+        public void GearAnimation(int gear, int targetMask, int animation) { Note("GearAnimation"); Playback?.Gears?.Animate(gear, targetMask, animation); }
         public void ReturnDestination(int field, int yaw, int entry, int mode) => Note("ReturnDestination");
         public void Movie(int mode, int file, int fade, int frames) => Note("Movie");
         public void SceneShake(int x, int y, int z, int ticks) => Note("SceneShake");
