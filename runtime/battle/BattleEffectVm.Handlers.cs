@@ -94,6 +94,78 @@ public sealed partial class BattleEffectVm
         // fb 800c1454: an approach callback (800b5924) at instruction + s16 with radius byte 3 * 2.
         Register(static (vm, task, at, o) => { vm.WatchApproach(task, o[2] << 1, at + o.S16(0)); return Exit.Advance; }, 0xfb);
 
+        // bc 800202f4: below 80h the task is placed at its parent's (+70) frame subgroup anchor n (object +34 table: x, y
+        // bytes, scaled by the parent's +2c, x negated when the parent is mirrored, +3c bit 3), at the parent's z; the
+        // 39-entry positioning switch (table 800185a8) of 80h.. is not ported.
+        Register(static (vm, task, at, o) =>
+        {
+            int n = o[0];
+            if ((n & 0x80) != 0) throw new BattleEffectException($"Battle effect bc {n:x2} (positioning switch 800185a8 entry {n & 0x3f:x}) not implemented; task {task.Name} at bank offset 0x{at:x}.");
+            var parent = task.Parent; if (parent == null || (parent.U32(0x3c) & 3) != 1) return Exit.Advance;
+            var groups = parent.FrameSet?.Subgroups(parent.Frame) ?? new (int, int, int)[8];
+            int x = (uint)n < groups.Length ? groups[n].X : 0, y = (uint)n < groups.Length ? groups[n].Y : 0;
+            if ((parent.U32(0x3c) & 8) != 0) x = -x;
+            int scale = parent.S16(0x2c);
+            int dy = y * scale; if (dy < 0) dy += 0xfff; dy >>= 12;
+            int dx = x * scale; if (dx < 0) dx += 0xfff; dx >>= 12;
+            task.Set32(8, parent.S32(8)); task.Set32(0, parent.S32(0) + (dx << 16)); task.Set32(4, parent.S32(4) + (dy << 16));
+            return Exit.Advance;
+        }, 0xbc);
+
+        // ac 80021644: heading +32 += (((rand & ff) * n) >> 8 - n / 2) << 4 (80021fe0).
+        Register(static (vm, task, at, o) =>
+        {
+            int n = o[0], spread = ((vm.Host.Random() & 0xff) * n) >> 8; spread -= n >> 1;
+            vm.SetHeading(task, (short)(task.U16(0x32) + (spread << 4))); return Exit.Advance;
+        }, 0xac);
+        // a8 8002176c: heading +32 += s8 << 4, then the velocity (80022974).
+        Register(static (vm, task, at, o) => { task.Set16(0x32, task.U16(0x32) + ((sbyte)o[0] << 4)); vm.Velocity(task); return Exit.Advance; }, 0xa8);
+        // ad 80021468: the bounce elasticity +a8 bits 1..10 = operand.
+        Register(static (vm, task, at, o) => { task.VmWord = (task.VmWord & 0xfffff801u) | (uint)o[0] << 1; return Exit.Advance; }, 0xad);
+
+        // c4 800215b8: the velocity (+0c/+10/+14) turned about z by ((rand & ff) * n >> 8 - n / 2) * 16 (RotMatrix 8003f738,
+        // ApplyMatrixLV 8004947c).
+        Register(static (vm, task, at, o) =>
+        {
+            int n = o[0], spread = ((vm.Host.Random() & 0xff) * n) >> 8; spread -= n >> 1;
+            var matrix = new Xeno.Battling.BattlingMatrix(); Xeno.Battling.BattlingMath.RotMatrix(0, 0, (short)(spread << 4), ref matrix);
+            Xeno.Battling.BattlingMath.Apply(in matrix, new Xeno.Battling.BattlingVector(task.S32(0xc), task.S32(0x10), task.S32(0x14)), out var turned);
+            task.Set32(0xc, turned.X); task.Set32(0x10, turned.Y); task.Set32(0x14, turned.Z); return Exit.Advance;
+        }, 0xc4);
+
+        // c1 800201f0: a random place around the task: distance (rand & ff) * n >> 8, scaled by +2c and +3a (80022cac), along
+        // x turned by RotMatrix(rand, rand, 0) and translated to the position (RotTrans 8004a54c, IR saturated to s16).
+        Register(static (vm, task, at, o) =>
+        {
+            int n = o[0], distance = ((vm.Host.Random() & 0xff) * n) >> 8;
+            int scaled = distance * task.S16(0x2c); if (scaled < 0) scaled += 0xfff;
+            int v = (short)MotionScale(task, scaled >> 12);
+            int ax = (short)vm.Host.Random(), ay = (short)vm.Host.Random();
+            var matrix = new Xeno.Battling.BattlingMatrix(); Xeno.Battling.BattlingMath.RotMatrix(ax, ay, 0, ref matrix);
+            int Axis(short column, int t) => (int)Math.Clamp((((long)t << 12) + (long)column * v) >> 12, -0x8000, 0x7fff);
+            task.Set32(0, Axis(matrix.M00, task.S16(2)) << 16); task.Set32(4, Axis(matrix.M10, task.S16(6)) << 16); task.Set32(8, Axis(matrix.M20, task.S16(0xa)) << 16);
+            return Exit.Advance;
+        }, 0xc1);
+
+        // cd 8001ff0c / ce 8001ffc0 / cf 8002008c: a rotation step (u16: bits 0..8 * 8, negated for y and z when mirrored, +ac
+        // bit 2; subgroup bits 9..11; bit 12 absolute): subgroup 0 is the object's rotation x/y/z (+00/+02/+04, then +3c
+        // bit 28), others the subgroup table's +2/+4/+6.
+        for (int axis = 0; axis < 3; axis++)
+        {
+            int a = axis;
+            Register((vm, task, at, o) =>
+            {
+                int word = (ushort)o.S16(0), step = (word & 0x1ff) << 3, group = (word >> 9) & 7; bool absolute = (word >> 12 & 1) != 0;
+                if (a > 0 && (task.SpeedWord & 4) != 0) step = -step;
+                if (group != 0) { ref short entry = ref task.SubgroupRotations[group * 3 + a]; entry = (short)(absolute ? step : entry + step); vm.Host.Drew(task); return Exit.Advance; }
+                task.SetObject16(a * 2, absolute ? step : task.ObjectS16(a * 2) + step);
+                task.Set32(0x3c, task.U32(0x3c) | 0x10000000u); vm.Host.Drew(task); return Exit.Advance;
+            }, 0xcd + a);
+        }
+
+        // 8b 800c1b90: the hit cue (800bd2e4).
+        Register(static (vm, task, at, o) => { vm.Host.HitCue(task); return Exit.Advance; }, 0x8b);
+
         // ---- sub-opcodes ----
         // c3 / ec / f9 800c1488: sub-opcode (operand byte 1) through 800b3f04 with the bytes after it; e8 800c136c: the
         // same with the local its byte 2 names (8001fba4). The dispatcher then advances by 8004fc40[op].
@@ -109,13 +181,22 @@ public sealed partial class BattleEffectVm
         {
             int op = o[0];
             if (op < 0x8a || BattleEffectOpcodes.KernelHandler(op) == 0) throw new BattleEffectException($"Battle effect c8 at 0x{at:x} (task {task.Name}) names opcode {op:x2}, which 8001fbe4 does not dispatch.");
-            if (BattleEffectOpcodes.BattleHandler(op) != BattleEffectOpcodes.DefaultHandler) throw new BattleEffectException($"Battle effect c8 at 0x{at:x} (task {task.Name}) runs the kernel handler {BattleEffectOpcodes.KernelHandler(op):x8} of opcode {op:x2}, which this interpreter only has as the battle's {BattleEffectOpcodes.BattleHandler(op):x8}.");
-            var handler = Main[op] ?? throw vm.Unimplemented(task, at, op, -1);
+            var handler = BattleEffectOpcodes.BattleHandler(op) == BattleEffectOpcodes.DefaultHandler ? Main[op] ?? throw vm.Unimplemented(task, at, op, -1)
+                : KernelOnly[op] ?? throw new BattleEffectException($"Battle effect c8 at 0x{at:x} (task {task.Name}) runs the kernel handler {BattleEffectOpcodes.KernelHandler(op):x8} of opcode {op:x2}, which this interpreter only has as the battle's {BattleEffectOpcodes.BattleHandler(op):x8}.");
             var local = Local(task, o[1]);
             var exit = handler(vm, task, at, local.Local ? new Operands(task.Record, local.Address) : new Operands(task.Code, local.Address));
             if (exit != Exit.Advance) throw new BattleEffectException($"Battle effect c8 at 0x{at:x} (task {task.Name}): opcode {op:x2} moves the cursor, which 800c1ff8 would overwrite.");
             return Exit.Advance;
         }, 0xc8);
+        // Kernel a7 8001fdf0 (reached through c8 only; the battle's is 800c1f2c): bit 7 a global pause of (n &amp; 7f) + 1
+        // frames; else wait += (n + 1) ticks time-scaled, at least one.
+        KernelOnly[0xa7] = static (vm, task, at, o) =>
+        {
+            int n = o[0];
+            if ((n & 0x80) != 0) { vm.GlobalPause = (n & 0x7f) + 1; return Exit.Advance; }
+            int ticks = (n + 1) * task.TimeFactor; if (ticks < 0) ticks += 0xff; ticks >>= 8; if (ticks == 0) ticks = 1;
+            task.Wait = task.Wait + ticks; return Exit.Advance;
+        };
         // sub 4f 800b4280: a sound of the task's sound set (+50, its id word +14 << 16 | operand byte) through 80039db8;
         // nothing without a set.
         RegisterSub(static (vm, task, at, o) => { if (task.SoundSet != null) vm.Host.Sound(task, task.SoundSet, o[0], 0x80039db8); }, 0x4f);
@@ -291,7 +372,7 @@ public sealed partial class BattleEffectVm
     /// <summary>80023b84: a child task of <paramref name="parent"/> running the program of <paramref name="header"/>.</summary>
     public BattleEffectTask Spawn(BattleEffectTask parent, byte[] bank, int header)
     {
-        var child = new BattleEffectTask { Name = $"{parent.Name}/{header:x}", Parent = parent, Target = parent.Target, Animations = parent.Animations, AliasTable = parent.AliasTable, SoundSet = parent.SoundSet };
+        var child = new BattleEffectTask { Name = $"{parent.Name}/{header:x}", Parent = parent, Target = parent.Target, Animations = parent.Animations, Primary = parent.Primary, Alternate = parent.Alternate, OnAlternate = parent.OnAlternate, AliasTable = parent.AliasTable, SoundSet = parent.SoundSet };
         foreach (int field in new[] { 0x0, 0x4, 0x8, 0xc, 0x10, 0x14, 0x18 }) child.Set32(field, parent.S32(field));
         child.Set16(0x32, parent.S16(0x32)); child.Set16(0x2c, parent.S16(0x2c)); child.Set16(0x34, parent.U16(0x34)); child.Set16(0x82, parent.S16(0x82));
         child.Set8(0x8d, parent.U8(0xaf));
@@ -348,7 +429,7 @@ public sealed partial class BattleEffectVm
     {
         if (task.Animations == null) throw new BattleEffectException($"Battle effect task {task.Name} restarts animation {animation} but has no animation set (+48/+4c).");
         var (bank, header) = task.Animations(animation);
-        task.Animation = animation;
+        task.Animation = animation; task.OnAlternate = animation < 0;
         Start(task, bank, header);
     }
 }

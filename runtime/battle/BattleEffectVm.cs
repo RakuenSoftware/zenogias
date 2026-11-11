@@ -24,6 +24,9 @@ public interface IBattleEffectHost
     void Fade(int mode, int red, int green, int blue, int duration);
     /// <summary>cb (800c13e4 -> 800b3658): the camera tremor with amplitude (80021b04 from three bytes) and duration.</summary>
     void Shake(int x, int y, int z, int duration);
+    /// <summary>8b (800c1b90 -> 800bd2e4): the hit cue: every slot with a result in the current action shows it (800bd1fc),
+    /// the attacker's own suppressed after a type-7 result.</summary>
+    void HitCue(BattleEffectTask task);
     /// <summary>A spawn (e0) made <paramref name="child"/>.</summary>
     void Spawned(BattleEffectTask child);
     /// <summary>The task's program ended or the task was released (96, 8e on a child).</summary>
@@ -56,6 +59,8 @@ public sealed partial class BattleEffectVm
     public delegate void SubHandler(BattleEffectVm vm, BattleEffectTask task, int at, Operands o);
 
     private static readonly Handler?[] Main = new Handler?[256];
+    /// <summary>Kernel handlers of opcodes the battle table overrides, which only c8 (800c1fc8 -> 8001fbe4) reaches.</summary>
+    private static readonly Handler?[] KernelOnly = new Handler?[256];
     private static readonly SubHandler?[] Subs = new SubHandler?[BattleEffectOpcodes.SubCount + 1];
     public IBattleEffectHost Host { get; }
     public readonly List<BattleEffectTask> Tasks = new();
@@ -123,6 +128,51 @@ public sealed partial class BattleEffectVm
         Tasks.RemoveAll(task => task.Released);
     }
 
+    /// <summary>Kernel ratan2 8004b32c (octant 80057030 of the boot executable); needed by the facing routines.</summary>
+    public Xeno.Battling.BattlingArctangent? Arctangent;
+
+    /// <summary>80023124(to, from): the heading from (fromX, fromZ) toward (toX, toZ): -ratan2(dz, dx) &amp; fff.</summary>
+    public int Angle(int fromX, int fromZ, int toX, int toZ)
+    {
+        var arctangent = Arctangent ?? throw new BattleEffectException("The battle effect interpreter needs the kernel arctangent (8004b32c) to face a point.");
+        return -arctangent.Atan2((short)toZ - (short)fromZ, (short)toX - (short)fromX) & 0xfff;
+    }
+
+    /// <summary>80021fe0: heading +32 and the velocity from it (80022974).</summary>
+    public void SetHeading(BattleEffectTask task, int heading) { task.Set16(0x32, heading); Velocity(task); }
+
+    /// <summary>800223b0: the drawing direction +80 and, for a sprite with a set (+48), the view: mode 0 one view (mirrored
+    /// past half a turn), 1 three views plus a mirrored one, 2 five views plus three mirrored; the view table +54 and
+    /// index +a8 bits 17..19 follow. A view change after the program has drawn replays it (80022660), not ported.</summary>
+    public void Direction(BattleEffectTask task, int heading)
+    {
+        task.Set16(0x80, heading);
+        uint speed = ((heading + 0x400) & 1) != 0 ? task.SpeedWord | 4u : task.SpeedWord & ~4u; task.SpeedWord = speed;
+        if (task.Animations == null || task.Header < 0) return;
+        int old = (int)((task.VmWord >> 17) & 7), mode = (int)((task.VmWord >> 20) & 3), view, header = task.Header;
+        bool mirror;
+        int Table(int index) => header + index * 2 + 4 + (task.Code[header + index * 2 + 4] | task.Code[header + index * 2 + 5] << 8);
+        switch (mode)
+        {
+            case 0: mirror = ((heading + 0x400) & 0xfff) > 0x800; view = 0; task.ViewTable = Table(0); break;
+            case 1:
+                view = ((short)heading + 0x600) >> 10 & 3;
+                if (view < 3) { mirror = false; task.ViewTable = Table(view); } else { mirror = true; task.ViewTable = Table(1); }
+                break;
+            case 2:
+                view = ((short)heading + 0x500) >> 9 & 7;
+                if (view < 5) { mirror = false; task.ViewTable = Table(view); } else { view = (view - 5) ^ 3; mirror = true; task.ViewTable = Table(view); }
+                break;
+            default: return;
+        }
+        task.SpeedWord = mirror ? task.SpeedWord | 4u : task.SpeedWord & ~4u;
+        task.VmWord = (task.VmWord & 0xfff1ffffu) | (uint)(view & 7) << 17;
+        if (old != (view & 7) && ((task.VmWord >> 22) & 0x3f) != 0)
+            throw new BattleEffectException($"Battle sprite {task.Name}: its view changes from {old} to {view} after the program drew; 80022660 replays the program to the same draw, which is not ported.");
+        uint drawing = task.U32(0x3c) & ~8u; drawing |= (((task.SpeedWord >> 3) ^ (task.SpeedWord >> 2)) & 1u) << 3; task.Set32(0x3c, drawing);
+        Host.Drew(task);
+    }
+
     /// <summary>One frame of every armed watcher; true when any ended.</summary>
     public int TickWatches() { int ended = 0; foreach (var watch in _watches.ToArray()) if (watch.Tick(this)) { _watches.Remove(watch); ended++; } return ended; }
     public int Watching => _watches.Count;
@@ -137,7 +187,7 @@ public sealed partial class BattleEffectVm
     }
 
     /// <summary>80022cac: a motion term scaled by +3a (1/1024; 0 = unscaled).</summary>
-    private static int MotionScale(BattleEffectTask task, int value)
+    internal static int MotionScale(BattleEffectTask task, int value)
     {
         int scale = task.U16(0x3a); if (scale == 0) return value;
         int scaled = value * scale; if (scaled < 0) scaled += 0x3ff; return scaled >> 10;

@@ -42,7 +42,8 @@ def case(box, rng, code):
     state = box.run(STEP, stop=lambda pc, n: pc == HEAD and n >= 2, regs={UC_MIPS_REG_A0: TASK}, limit=200000, calls={0x8003fa38: rand})
     after = bytearray(box.read(TASK, SIZE)); cursor = struct.unpack_from('<I', after, 0x64)[0]
     for p in POINTERS: struct.pack_into('<I', after, p, 0)
-    return dict(record=record.hex(), bank=bank.hex(), at=AT, window=WINDOW, view=VIEW, aliases=ALIASES, base=BANK & 0xffffff, random=value, error=state['error'],
+    object_after = box.read(OBJECT, 0x10).hex()
+    return dict(object_after=object_after, record=record.hex(), bank=bank.hex(), at=AT, window=WINDOW, view=VIEW, aliases=ALIASES, base=BANK & 0xffffff, random=value, error=state['error'],
                 after=after.hex(), cursor=(cursor - BANK) if cursor else -1, global_pause=box.r32(0x80059428), signal=box.r8(0x800c3624))
 
 
@@ -53,7 +54,7 @@ def main():
         for k in range(12):
             operands = bytes(rng.randrange(256) for _ in range(3))
             if op in (0xb8,): operands = bytes([rng.choice([1, 2, 3, 0xff, 0xfe])]) + operands[1:]
-            if op == 0xc8: operands = bytes([rng.choice([0xa0, 0xa5, 0xbb, 0xb5, 0xbf, 0xb4])]) + operands[1:]
+            if op == 0xc8: operands = bytes([rng.choice([0xa0, 0xa5, 0xbb, 0xb5, 0xbf, 0xb4, 0xa7, 0xac, 0xad])]) + operands[1:]
             cases.append(dict(op=op, **case(box, rng, bytes([op]) + operands)))
     for op in (0x00, 0x05, 0x13, 0x2f, 0x3a):
         for k in range(6): cases.append(dict(op=op, **case(box, rng, bytes([op, 0, 0, 0]))))

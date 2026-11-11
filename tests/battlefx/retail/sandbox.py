@@ -47,13 +47,36 @@ class Sandbox:
         self.scratch = bytes(cpu.mem_read(0x1f800000, 0x10000))
 
     # Kernel routines with COP2 code, run on the modelled coprocessor (tests/validate_battling_math.Gte; Unicorn has no
-    # COP2): SquareRoot0 / VectorNormal(S) 80048c4c..80048e94, Square0 8004a414, OuterProduct12/0 8004a480..8004a530.
-    GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a480, 0x8004a530))
+    # COP2): SquareRoot0 / VectorNormal(S) 80048c4c..80048e94, Square0 8004a414, OuterProduct12/0 8004a480..8004a530,
+    # ApplyMatrixLV 8004947c, SetRotMatrix 80049efc, SetTransMatrix 80049f8c, RotTrans 8004a54c.
+    GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a480, 0x8004a530), (0x8004947c, 0x800495e0),
+                  (0x80049d9c, 0x80049dc0), (0x80049efc, 0x80049f28), (0x80049f8c, 0x80049fa8), (0x8004a54c, 0x8004a57c))
 
     def _gte_hooks(self):
         sys.path.insert(0, os.path.join(ROOT, 'tests'))
         from validate_battling_math import Gte
-        self.gte = Gte(); self.gte_words = {}
+
+        class Translated(Gte):
+            """The modelled coprocessor plus the translation vector TR (control 5..7) for MVMVA with cv = 0 (RotTrans)."""
+            def __init__(self): super().__init__(); self.translation = [0, 0, 0]
+            def write_control(self, register, value):
+                if 5 <= register <= 7: self.translation[register - 5] = struct.unpack('<i', struct.pack('<I', value & 0xffffffff))[0]
+                else: super().write_control(register, value)
+            def read_control(self, register):
+                if register == 31: return 0   # FLAG: RotTrans hands it to a scratch word no caller here reads
+                return self.translation[register - 5] & 0xffffffff if 5 <= register <= 7 else super().read_control(register)
+            def command(self, word):
+                shift, matrix, vector, translation, positive = 12 * (word >> 19 & 1), word >> 17 & 3, word >> 15 & 3, word >> 13 & 3, bool(word >> 10 & 1)
+                if (word & 0x3f) == 0x12 and translation == 0 and matrix == 0 and vector in (0, 3):
+                    source = self.vector if vector == 0 else self.ir[1:]
+                    for row in range(3):
+                        total = self.translation[row] << 12
+                        for column in range(3):
+                            total += self.rotation[row * 3 + column] * source[column]
+                            total = ((total + (1 << 43)) & ((1 << 44) - 1)) - (1 << 43)
+                        self._store(row + 1, total, shift, positive)
+                else: super().command(word)
+        self.gte = Translated(); self.gte_words = {}
         for begin, end in self.GTE_RANGES:
             for address in range(begin, end, 4):
                 w = word(address)
