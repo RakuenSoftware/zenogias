@@ -23,6 +23,8 @@ public sealed class FieldMenus
     public int Override = None;
     /// <summary>[8005a39c]+0x2320: the entry a save resumes at (fe 56 writes it with variable 2; 98 / 12 / the save record too).</summary>
     public int ResumeEntry = -1;
+    /// <summary>[8005a39c]+0x231a: the field a save resumes in (98 / 12 and the load screen write it).</summary>
+    public int ResumeField = -1;
     /// <summary>8006be2c: the party's in-Gear bytes (+0x22b1 + slot) when the menu opened (80079e4c); 800ace24 turns them
     /// into "changed" flags when it closes.</summary>
     public readonly int[] SeatsAtOpen = new int[3];
