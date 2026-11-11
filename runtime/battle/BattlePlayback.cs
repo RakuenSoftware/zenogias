@@ -51,6 +51,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         BattlePoint Point(int at) => new((short)(arenaConfiguration[at] | arenaConfiguration[at + 1] << 8), (short)(arenaConfiguration[at + 2] | arenaConfiguration[at + 3] << 8), (short)(arenaConfiguration[at + 4] | arenaConfiguration[at + 5] << 8));
         Camera.Start(Point(0x482), Point(0x47c));
         Vm.Camera = Camera;
+        Vm.MusicFade = (volume, ticks) => MusicFade?.Invoke(volume, ticks);
         Vm.ModuleFile = module => disc.DirectoryFile(BattleEffectBanks.ModuleDirectory, module);
         var state = encounter.State;
         // The item command's drawing (f5, 800b93ac) runs on this playback: the command ring offers Items (the converter
@@ -371,7 +372,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         // 800b8d14 -> 800bf9ec: with 800c3621 set (sub 37) directory 0x2c file 1 is loaded and its waves uploaded (8002dde4).
         if (Vm.ResidentWavesDue) { ReloadResidentWaves?.Invoke(); Vm.ResidentWavesDue = false; }
         if (_bundleRegistered) { ReleaseBundle?.Invoke(); _bundleRegistered = false; }
-        if (_bundleSet != null) foreach (var sprite in Sprites) if (sprite != null && ReferenceEquals(sprite.SoundSet, _bundleSet)) sprite.SoundSet = null;
+        if (_bundleSet != null) foreach (var task in Vm.Tasks) if (ReferenceEquals(task.SoundSet, _bundleSet)) task.SoundSet = null;
         _bundleSet = null; _bundleSlot = -1;
     }
 
@@ -381,6 +382,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     {
         Vm.SignalRaised = false; Vm.VoiceLoaded = false; PreparedVariant = 0;   // 800b8ee8: 800c3df0 = 0
         FreeBundle();
+        // 800b8f9c..800b8fbc: a ducked battle music (800c35d4) returns to 7fh over 50h ticks (8003a89c).
+        if (Vm.MusicDucked) { MusicFade?.Invoke(0x7f, 0x50); Vm.MusicDucked = false; }
         Camera.RestoreMode = 1;
     }
 
@@ -562,12 +565,29 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         {
             var child = Vm.Spawn(actor, bank.Data, bank.AnimationHeader(PreparedVariant));
             child.Primary = child.Alternate = bank; child.OnAlternate = false; child.AliasTable = bank.AnimationTable + (bank.AnimationCount + 1) * 2;
+            CastSounds(actor, child);
             return false;
         }
         actor.Alternate = bank;
         Vm.StartAnimation(actor, -1);
+        CastSounds(actor, actor);
         return true;
     }
+
+    /// <summary>800b7fd4..800b8010: the ability resource's sounds are registered (800c0fac, the routine of the attack
+    /// bundles: seds from part 3 on, its wds the effect bank) and become +50 of the drawing and the actor; 800d3350 = 1 (the
+    /// action's end releases them, 800bf3a4); 800c35d4 = 1 and the battle music fades to 60h over 78h ticks (8003a89c).</summary>
+    private void CastSounds(BattleEffectTask actor, BattleEffectTask drawing)
+    {
+        if (_bundleRegistered) throw new BattleEffectException("800c0fac: the cast registers the ability's sound set while the attack bundle's is registered (800d3350); the driver refuses a second set named 7.");
+        _bundleSet = RegisterAbilitySounds?.Invoke(LoadedAbility) ?? new object(); _bundleRegistered = true;
+        drawing.SoundSet = actor.SoundSet = _bundleSet;
+        Vm.MusicDucked = true; MusicFade?.Invoke(0x60, 0x78);
+    }
+    /// <summary>800c0fac on an ability resource (directory 14 file 2a + 20h); the sound owner's routine. Null when headless.</summary>
+    public Func<int, object>? RegisterAbilitySounds;
+    /// <summary>8003a89c(800c3e54, volume, ticks): the battle music's volume moves (the one sound service's music fade).</summary>
+    public Action<int, int>? MusicFade;
 
     /// <summary>800c3623: an item's cast pose (f5 sets it): after a cast that spawned the ability, a party actor plays 13h
     /// instead of 12h (800ba010).</summary>

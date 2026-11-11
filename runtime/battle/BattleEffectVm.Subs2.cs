@@ -58,8 +58,22 @@ public sealed partial class BattleEffectVm
     /// <summary>800c3b74 (subs 57 / 58 through 800aa788; read by the arena drawing at 800a9e5c).</summary>
     public bool Flag800c3b74;
 
+    /// <summary>800c35d4: set by a cast (the music faded to 60h), cleared by sub 6a.</summary>
+    public bool MusicDucked;
+    /// <summary>800c492a: set by sub 6a (read by the battle loop at 8007641c).</summary>
+    public bool Flag800c492a;
+    /// <summary>800c3568: the task subs 44 / 45 name (set / cleared; [80010000] is the executable's first code word, never -1).</summary>
+    public BattleEffectTask? Task800c3568;
+    /// <summary>8003a89c(800c3e54, volume, ticks): the battle music fade.</summary>
+    public Action<int, int>? MusicFade;
+
     private static void RegisterAbilitySubs()
     {
+        // Sub 6a (800b3f58): 800c492a = 1, 800c35d4 = 0 and the battle music fades to 0 over 78h ticks (8003a89c).
+        RegisterSub(static (vm, task, at, o) => { vm.Flag800c492a = true; vm.MusicDucked = false; vm.MusicFade?.Invoke(0, 0x78); }, 0x6a);
+        // Subs 44 / 45 (800b44b8 / 800b44d4): 800c3568 = the task / 0.
+        RegisterSub(static (vm, task, at, o) => vm.Task800c3568 = task, 0x44);
+        RegisterSub(static (vm, task, at, o) => vm.Task800c3568 = null, 0x45);
         // d0 (default handler -> kernel 80020d68): local a += local b (8001fba4 for each selector), bytes.
         Register(static (vm, task, at, o) =>
         {

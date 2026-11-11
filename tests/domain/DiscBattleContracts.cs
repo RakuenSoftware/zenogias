@@ -101,7 +101,7 @@ internal static class DiscBattleContracts
             Console.WriteLine($"  slot={slot} {(slot < 3 ? "character=" + actor.Character.Id + (live ? " (live roster record)" : " (copy)") : "enemy_type=" + actor.EnemyType)} mounted={actor.Mounted} hp={actor.Hp}/{actor.MaxHp} attack={actor.Character.Attack} defence={actor.Character.Defence} agility={actor.Character.Agility} row={actor.Row} home=({actor.Home.X:0.###},{actor.Home.Z:0.###})" + (slot >= 3 ? $" exp={actor.ExpReward} gold={actor.GoldReward}" : ""));
             if (slot < 3 && !live && !actor.Guest) throw new Exception("A party slot does not hold the live roster record.");
         }
-        int itemsUsed = 0, itemTurns = 2;
+        int itemsUsed = 0, itemTurns = 2, listTicks = 0;
         int ticks = 0, attacks = 0, receipts = 0, eventFrames = 0, calls = 0; string stop = ""; bool calling = false;
         // --disc-battle-drawn: every action plays its drawing on the battle effect interpreter instead of being
         // acknowledged at once; the run stops at the first opcode or state the interpreter does not have.
@@ -133,6 +133,9 @@ internal static class DiscBattleContracts
                 // down), confirms it, the
                 // first item and its default target (each press on one tick, released on the next).
                 var before = state.Selection.Stage;
+                listTicks = state.Selection.Stage == BattleSelectionStage.List ? listTicks + 1 : 0;
+                // An empty list takes no confirm: the player cancels (cross) and fights on.
+                if (listTicks > 8) { itemTurns = itemsUsed; encounter.SetButtons(0x40); goto ticked; }
                 int press = state.Selection.Stage != BattleSelectionStage.Idle || state.Controls.ItemCommand ? 0x20 : state.Controls.Menu is 1 or 3 or 4 ? 0x4000 : 0x8000;
                 encounter.SetButtons(ticks % 2 == 0 ? press : 0);
                 if (before != BattleSelectionStage.Committed && state.Selection.Stage == BattleSelectionStage.Committed) itemsUsed++;
@@ -153,6 +156,7 @@ internal static class DiscBattleContracts
                 if (target >= 0 && encounter.Attack(1, target)) attacks++;
                 else if (!encounter.EndAttack() && !encounter.Defend()) { stop = "the player has no accepted input"; break; }
             }
+            ticked:
             var result = encounter.AdvanceTick();
             if (!result.Succeeded) { stop = result.Error ?? ""; break; }
             var playback = state.Queue.Playback;
