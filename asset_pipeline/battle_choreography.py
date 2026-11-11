@@ -133,6 +133,11 @@ class BattleChoreographyCompiler:
                 # so each following wait moves that component by velocity*ticks. 8A clears only XZ.
                 if moving:raise ValueError('A camera controller combines a goal motion with vertical velocity.')
                 climb=struct.unpack_from('<b',self.animation,pc+1)[0];pc+=2
+            elif op==0xa6 and linked_effects:
+                # Kernel A6 (800218dc) adds the signed byte, in A1's units, to the vertical velocity word +10 that A1
+                # replaces; the sum is not wrapped to a byte (Fei's Deathblow row 2 runs a1 60 a6 60: 0xc0 per frame).
+                if moving:raise ValueError('A camera controller combines a goal motion with vertical velocity.')
+                climb+=struct.unpack_from('<b',self.animation,pc+1)[0];pc+=2
             elif op==0xcb:
                 # US800c13e4 ->800b3658 ramps alternating camera amplitude.
                 offset=pc+1+struct.unpack_from('<h',self.animation,pc+1)[0]

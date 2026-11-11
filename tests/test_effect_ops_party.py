@@ -120,4 +120,15 @@ class SubgroupOrderTests(unittest.TestCase):
         with self.assertRaises(ValueError):compiler.controller('t','character.0',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3',origin='0')))
 
 
+class CameraClimbAdditionTests(unittest.TestCase):
+    def test_a6_adds_to_the_linked_camera_vertical_velocity(self):
+        from asset_pipeline.battle_choreography import BattleChoreographyCompiler
+        # Fei's Deathblow row 2 (character.0 at 12d0): a1 60, a6 60, wait 10, a1 00.
+        program=struct.pack('<2H',0x4300,0)+bytes.fromhex('a160 a660 39 a100 3f 988e')
+        _,commands=BattleChoreographyCompiler(None,animation=program).controller(0,linked_effects=True)
+        climbs=[command['args'] for command in commands if command['type']=='compiler.camera_velocity']
+        self.assertEqual(climbs,[dict(component='target',velocity=0xc0,ticks=10)])
+        with self.assertRaises(ValueError):BattleChoreographyCompiler(None,animation=program).controller(0)
+
+
 if __name__=='__main__':unittest.main()
