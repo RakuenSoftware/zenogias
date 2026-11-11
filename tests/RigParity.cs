@@ -64,7 +64,8 @@ public partial class RigParity : Node
                     {
                         var direction = (view switch { 0 => new Vector3(0, 0.3f, 1), 1 => new Vector3(1, 0.3f, 0), _ => new Vector3(-0.7f, 0.5f, -0.7f) }).Normalized();
                         camera.LookAtFromPosition(centre + direction * size * 1.4f, centre);
-                        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                        // The view's texture shows the previous frame's camera for one frame: draw twice before reading.
+                        for (int frame = 0; frame < 3; frame++) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); }
                         var image = viewport.GetTexture().GetImage(); images.Add(image);
                         if (output != "") image.SavePng($"{output}/rig-{id}-{label}-{view}.png");
                     }
