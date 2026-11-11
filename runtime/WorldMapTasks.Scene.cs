@@ -118,7 +118,10 @@ public sealed class WorldMapTasks
         {
             _field.BattleEntry.Selected = BattleEntryMode.Encounter;
             _music.Sound.HoldMusic(); _music.Sound.PlayMusic(_music.BattleSequence, null);
-            var requested = _field.RequestBattle(world, _owner.Source, _owner.Formation, true, 0, 0, Receipt(), () => Returned(world));
+            // 80075e7c copied the region's block to the formation buffer 800658dc; the battle reads its formation there.
+            // The disc path names the battle by the map (the block carries the formations); the converted reference keys its
+            // installed battles by the region's source number.
+            var requested = _field.RequestBattle(world, TitleLoop.DiscFields ? TitleLoop.WorldMapField : _owner.Source, _owner.Formation, true, 0, 0, Receipt(), () => Returned(world), _map.Regions[_owner.Region].Block, starterMusic: true);
             if (requested != true) throw new InvalidOperationException($"The map battle {_owner.Source:x}:{_owner.Formation} could not start ({(requested == null ? "invalid" : "busy")}).");
             _battle = true; return;
         }

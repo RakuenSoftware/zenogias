@@ -62,6 +62,9 @@ public partial class TitleLoop
         }
         if (state.BattleHandoff.Active is { } request)
         {
+            // The disc path: the map's encounter goes to the one disc battle entry (the battle reads its formation from the
+            // block the map chose, BattleHandoff.Encounters).
+            if (DiscFields) { if (DiscBattleRequest == null) StartDiscBattle(request); return; }
             if (NativeBattle!=null || _nativeSuspendedField!=null) throw new InvalidOperationException("A native battle invocation is already active.");
             string battleKey=request.AssetKey(_assets.ResolvedAssets,Campaign);
             if (!_assets.ResolvedAssets.ContainsKey(battleKey)) throw new InvalidOperationException($"Missing installed battle geometry: field={request.Field}, formation={request.Formation}.");

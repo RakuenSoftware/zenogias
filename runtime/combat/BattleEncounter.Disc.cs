@@ -27,10 +27,15 @@ public sealed partial class BattleEncounter
     /// (<see cref="BattleEncounterSource"/>) with the live campaign's party; enemies decide by running their set's AI
     /// programs (directory 13 file 2s) in <see cref="EnemyAiInterpreter"/>. A formation with an event (flag 0x20) installs
     /// its program from the event bank (<see cref="DiscEvent"/>), run by <see cref="AdvanceEvent"/> once the scene attached it.</summary>
-    public static BattleEncounter FromDisc(XenoWorld world,XenoDisc disc,int field,int formation,CommandExecutor<XenoWorld,CombatCommand>? commands=null)
+    public static BattleEncounter FromDisc(XenoWorld world,XenoDisc disc,int field,int formation,CommandExecutor<XenoWorld,CombatCommand>? commands=null)=>
+        FromDisc(world,disc,field,FieldArchive.Load(disc,field).Encounters,formation,commands);
+
+    /// <summary>The same over the formation buffer 800658dc as its starter filled it (a field's encounter section or a
+    /// world-map region's block, <see cref="BattleHandoff.EncounterBlock"/>); <paramref name="field"/> only names the battle.</summary>
+    public static BattleEncounter FromDisc(XenoWorld world,XenoDisc disc,int field,byte[] encounters,int formation,CommandExecutor<XenoWorld,CombatCommand>? commands=null)
     {
-        var row=BattleArenaSource.Formation(FieldArchive.Load(disc,field).Encounters,formation);var source=new BattleFormation(row);
-        using var document=BattleEncounterSource.Build(disc,field,formation,LiveFighters(world,(source.Flags&BattleEncounterSource.EscortFlag)!=0));
+        var row=BattleArenaSource.Formation(encounters,formation);var source=new BattleFormation(row);
+        using var document=BattleEncounterSource.Build(disc,field,encounters,formation,LiveFighters(world,(source.Flags&BattleEncounterSource.EscortFlag)!=0));
         var script=new EnemyAiScript(disc.DirectoryFile(BattleSource.EnemyDirectory,source.EnemySet*2));
         var encounter=new BattleEncounter(world,document.RootElement,commands??new(new XenogearsCombatRules()),script);
         if (DiscEvent(disc,source) is { } battleEvent) encounter.InstallEvent(battleEvent.Program,battleEvent.Messages);

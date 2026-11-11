@@ -206,6 +206,7 @@ public partial class XenogearsAssets : Node
     }
     public GDictionary CharacterContent(string id)
     {
+        if (id.StartsWith(DiscBankPrefix, StringComparison.Ordinal)) return DiscBankContent(id);
         string path = ResolvedAssets.GetValueOrDefault("character." + id, ""); if (path == "") return new(); Variant parsed;
         using (var sourceText = ClassDB.ClassCallStatic(NativeFiles, FileAccess.MethodName.GetFileAsString, path))
             parsed = ClassDB.ClassCallStatic(NativeJson, Json.MethodName.ParseString, sourceText);

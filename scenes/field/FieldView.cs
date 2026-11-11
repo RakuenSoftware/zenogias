@@ -42,16 +42,15 @@ public partial class FieldView : Node3D, IScenePresentation
     {
         _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); Visible = false;
         bool battle = _loop.NativeBattle.HasValue; Variant identifier = battle ? _loop.NativeBattleKey : _loop.FieldId;
-        if(!battle && _loop.FieldId==1024 && _loop.WorldMapConfiguration!=0)identifier=$"field.1024.{_loop.WorldMapConfiguration}";
-        var content = _assets.FieldContent(identifier); if (content.Count == 0) { _loop.FieldFailed("Missing installed field " + _loop.FieldId); return; }
-        // The world map draws from the installed disc files (terrain, walk surface, landmarks, pictures, entries, exits,
-        // minimap); the converted document still supplies the party's sprite banks.
-        if (!battle && _loop.FieldId == 1024)
+        // The world map is decoded from the installed disc files (terrain, walk surface, landmarks, pictures, entries, exits,
+        // minimap, the party's map sprite banks); nothing of it is read from a converted install.
+        Godot.Collections.Dictionary content;
+        if (!battle && _loop.FieldId == TitleLoop.WorldMapField)
         {
-            using var converted = content["document"].AsGodotDictionary(); content.Dispose();
-            try { content = _assets.WorldMapContent(TitleLoop.WorldMapDisc, _loop.WorldMapConfiguration, converted); }
-            catch (Exception error) when (error is InvalidOperationException or System.IO.IOException or System.IO.InvalidDataException or NotSupportedException) { _loop.FieldFailed("Cannot decode the world map from the installed discs: " + error.Message); return; }
+            try { content = _assets.WorldMapContent(TitleLoop.WorldMapDisc, _loop.WorldMapConfiguration); }
+            catch (Exception error) when (error is InvalidOperationException or System.IO.IOException or System.IO.InvalidDataException or NotSupportedException or ArgumentException) { _loop.FieldFailed("Cannot decode the world map from the installed discs: " + error.Message); return; }
         }
+        else { content = _assets.FieldContent(identifier); if (content.Count == 0) { _loop.FieldFailed("Missing installed field " + _loop.FieldId); return; } }
         using var _content = content;
         using var Document = content["document"].AsGodotDictionary(); using var Textures = content["textures"].AsGodotDictionary(); Definition=new(Document); Field = new FieldScene { AdditiveHighlightLimit = 4 }; AddChild(Field);
         var result = Field.LoadField(Document, Textures); if (result != Error.Ok) { _loop.FieldFailed("Cannot construct installed field: " + result); return; } Field.ControlEnabled = !battle;

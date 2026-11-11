@@ -28,10 +28,14 @@ public static class BattleEncounterSource
     /// <summary>Result delivery: drop class n goes to inventory bank DropCategories[n] (the Result commit 801e42c4).</summary>
     public static readonly int[] DropCategories = [1, 2, 0, 3, 4];
 
-    public static JsonDocument Build(XenoDisc disc, int field, int formationIndex, IReadOnlyList<BattleFighter> fighters)
+    public static JsonDocument Build(XenoDisc disc, int field, int formationIndex, IReadOnlyList<BattleFighter> fighters) =>
+        Build(disc, field, FieldArchive.Load(disc, field).Encounters, formationIndex, fighters);
+
+    /// <summary>The same over the formation buffer 800658dc as its starter filled it (a field's encounter section, a world-map
+    /// region's block); <paramref name="field"/> only names the battle.</summary>
+    public static JsonDocument Build(XenoDisc disc, int field, byte[] encounters, int formationIndex, IReadOnlyList<BattleFighter> fighters)
     {
-        var archive = FieldArchive.Load(disc, field);
-        var source = BattleSource.Load(disc, BattleArenaSource.Formation(archive.Encounters, formationIndex));
+        var source = BattleSource.Load(disc, BattleArenaSource.Formation(encounters, formationIndex));
         var f = source.Formation; bool escort = (f.Flags & EscortFlag) != 0;
         if (fighters.Count is < 1 or > 3) throw new ArgumentException($"A battle seats one to three fighters, not {fighters.Count}.");
         if (escort && (fighters.Count != 1 || !fighters[0].Mounted)) throw new ArgumentException("A guest-Gear formation seats party slot 0 alone, mounted (801e4120).");
