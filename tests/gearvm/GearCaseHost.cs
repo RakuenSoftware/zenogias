@@ -10,6 +10,8 @@ internal sealed partial class GearCaseHost(JsonElement item) : IGearHost
 {
     public JsonElement Item { get; } = item;
     public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => throw new InvalidOperationException("no ground in a retail case");
+    public int FollowGround(GearController controller, int x, int y, int z) => throw new InvalidOperationException("no ground in a retail case");
+    public int LandingGround(GearController controller, int x, int z) => throw new InvalidOperationException("no landing in a retail case");
     public int Random() => Item.GetProperty("random").GetInt32();
 
     /// <summary>Before the step: each handler family rebuilds the state its setup seeded (case key "memory"). After it:

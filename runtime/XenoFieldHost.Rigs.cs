@@ -56,7 +56,10 @@ public sealed partial class XenoFieldHost
     /// <summary>The field's answers to the Gear interpreter.</summary>
     private sealed class FieldGearHost : IGearHost
     {
-        public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => throw new GearProgramException("A field Gear's landing (+54) needs the mecha module's ground lookup, not yet traced.");
+        public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => throw new GearProgramException("A field Gear's ground follow / goal height needs the mecha module's ground lookup, not yet traced.");
+        /// <summary>801e3c6c: the field copy lands on the controller's own s16 +60 (its writer is not yet traced).</summary>
+        public int LandingGround(GearController controller, int x, int z) => controller.S16(0x60);
+        public int FollowGround(GearController controller, int x, int y, int z) => controller.S16(0x60);
         public int Random() => throw new GearProgramException("A field Gear's random branch (35) needs the field's kernel random, not yet wired.");
     }
 }

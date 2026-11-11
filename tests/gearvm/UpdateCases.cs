@@ -20,6 +20,8 @@ internal static class UpdateCases
     {
         public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => throw new InvalidOperationException("no ground in an update case");
         public int Random() => throw new InvalidOperationException("no random in an update case");
+        public int FollowGround(GearController controller, int x, int y, int z) => throw new InvalidOperationException("no ground in an update case");
+        public int LandingGround(GearController controller, int x, int z) => throw new InvalidOperationException("no landing in an update case");
     }
 
     public static int Run(string path)

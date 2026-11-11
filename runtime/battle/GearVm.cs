@@ -112,8 +112,7 @@ public sealed partial class GearVm
         if (!resumed && controller.LandingResume >= 0)
         {
             // 800aafe0: the ground under the root (x +5c, z +64 as s16) from the hint +1e; below it, the root lands there.
-            var (triangle, height) = Host.Ground((short)skeleton.S32(0, GearSkeleton.Translation), 0, (short)skeleton.S32(0, GearSkeleton.Translation + 8), controller.S16(0x1e));
-            controller.Set16(0x1e, triangle);
+            int height = Host.LandingGround(controller, (short)skeleton.S32(0, GearSkeleton.Translation), (short)skeleton.S32(0, GearSkeleton.Translation + 8));
             if ((short)height < skeleton.S32(0, GearSkeleton.Translation + 4))
             {
                 skeleton.Set32(0, GearSkeleton.Translation + 4, (short)height);

@@ -96,5 +96,17 @@ public sealed partial class BattleGears : IGearHost
     }
 
     public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => _terrain.Ground(x, y, z, hint);
+    public int FollowGround(GearController controller, int x, int y, int z)
+    {
+        var (triangle, height) = _terrain.Ground(x, y, z, controller.S16(0x1e));
+        controller.Set16(0x1e, triangle);
+        return height;
+    }
+    public int LandingGround(GearController controller, int x, int z)
+    {
+        var (triangle, height) = _terrain.Ground(x, 0, z, controller.S16(0x1e));
+        controller.Set16(0x1e, triangle);
+        return height;
+    }
     public int Random() => _random() & 0x7fff;
 }

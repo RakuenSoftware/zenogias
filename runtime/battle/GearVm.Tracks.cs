@@ -60,9 +60,7 @@ public sealed partial class GearVm
     private void FollowGround(GearController c)
     {
         var s = c.Skeleton;
-        int y = (short)s.S32(0, GearSkeleton.Translation + 4);
-        var (triangle, height) = Host.Ground((short)s.S32(0, GearSkeleton.Translation), y, (short)s.S32(0, GearSkeleton.Translation + 8), c.S16(0x1e));
-        c.Set16(0x1e, triangle);
+        int height = Host.FollowGround(c, (short)s.S32(0, GearSkeleton.Translation), (short)s.S32(0, GearSkeleton.Translation + 4), (short)s.S32(0, GearSkeleton.Translation + 8));
         c.Set16(0x60, height);
         if (c.U8(0x36) == 0) s.Set32(0, GearSkeleton.Translation + 4, (short)height);
     }

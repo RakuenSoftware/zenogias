@@ -16,6 +16,8 @@ internal static class DryRun
     {
         public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => (-1, y);
         public int Random() => 0x1234;
+        public int LandingGround(GearController controller, int x, int z) => 0;
+        public int FollowGround(GearController controller, int x, int y, int z) => y;
     }
 
     public static int Run(string[] discs, int frames)
