@@ -15,14 +15,14 @@ namespace Xeno.Sound;
 /// Disc files are named as the game names them: (directory table index, file number) is entry
 /// Directories[index] + number - 2 (80028470 selects table[index] - 1, 800295d8 reads base + number - 1).
 /// </summary>
-public sealed class XenoSound
+public sealed class XenoSound : Xeno.Field.IFieldSound
 {
     /// <summary>The field overlay (directory 1, file 14), identical on both discs; it holds the music bank table.</summary>
     private const string FieldOverlaySha256 = "38a1ce829a6f094c";
     private const uint FieldOverlayBase = 0x8006faf0, MusicBankTable = 0x800adfcc;
     private const int MusicDirectory = 0x1c, BootDirectory = 1, FieldDirectory = 4, ExtraBankDirectory = 0x2d;
 
-    private readonly XenoDisc _disc;
+    private XenoDisc _disc;
     public XenoSoundDriver Driver { get; }
     private readonly byte[] _musicBanks;
 
@@ -30,14 +30,14 @@ public sealed class XenoSound
     private int _bootSlot1, _bootSlot3;
     public int[] FieldSlots { get; } = new int[4];
     // Music state (field overlay 80085b20.., exe 8001b5a8..8001b6b8).
-    private bool _commonBankLoaded = true, _commonBankFreed;   // 80048364 == 1, 80048368
-    private int _musicBank;                                    // 8006258c handle of the streamed music bank (0 = none; 80048360)
-    private int _music, _held;                                 // 80062528 open piece, 800482fc held piece
+    private bool _commonBankLoaded = true, _commonBankFreed;   // 8004f364 == 1, 8004f368
+    private int _musicBank;                                    // 8006258c handle of the streamed music bank (0 = none; 8004f360)
+    private int _music, _held;                                 // 80062528 open piece, 8004f2fc held piece
     private uint _musicMemory, _heldMemory;
-    private bool _holdNext;                                    // 80048348: the next release holds the piece
+    private bool _holdNext;                                    // 8004f348: the next release holds the piece
     private uint _fieldSet;                                    // 8006259c common field sound-effect set
     private readonly Dictionary<int, uint> _cueSets = new();
-    public int CurrentMusic { get; private set; } = -1;        // 80048338
+    public int CurrentMusic { get; private set; } = -1;        // 8004f338
     public int MusicHandle => _music;
     public bool StreamMusicBanks { get; set; } = true;
 
@@ -48,6 +48,20 @@ public sealed class XenoSound
         if (!Convert.ToHexStringLower(SHA256.HashData(overlay)).StartsWith(FieldOverlaySha256, StringComparison.Ordinal))
             throw new InvalidDataException("The field overlay is not the verified one; its music bank table cannot be read.");
         _musicBanks = overlay.AsSpan((int)(MusicBankTable - FieldOverlayBase), 0x100 * 2).ToArray();
+    }
+
+    /// <summary>The disc whose files the service reads (music, banks, sound sets). The driver and the field overlay's
+    /// tables are byte-identical on both discs (both verified by hash), so a disc change only re-points the files.</summary>
+    public XenoDisc Disc
+    {
+        get => _disc;
+        set
+        {
+            if (value == _disc) return;
+            if (!Convert.ToHexStringLower(SHA256.HashData(XenoDisc.Unpack(value.File(value.Directories[BootDirectory] + 14 - 2)))).StartsWith(FieldOverlaySha256, StringComparison.Ordinal))
+                throw new InvalidDataException("The other disc's field overlay is not the verified one.");
+            _disc = value;
+        }
     }
 
     public static XenoSound Open(XenoDisc disc) { var sound = new XenoSound(disc, new XenoSoundDriver(disc.Executable())); sound.Boot(); return sound; }
@@ -86,88 +100,173 @@ public sealed class XenoSound
     /// <paramref name="resource"/> into it: resources below 0x80 are directory 0x1c file resource+2, others directory 0x2d
     /// file (resource &amp; 0x7f)+0x1f. Loading slot 3 also replaces the boot slot 3 bank (8008ab68).
     /// </summary>
-    public void ChangeFieldBank(int slot, int resource)
+    public void ChangeFieldBank(int slot, int resource) { BeginBankChange(slot, resource); FinishBankChange(); }
+
+    private int _bankSlot = -1;
+    private byte[]? _bankRead;
+    /// <summary>fe b0 phase 0 (8008ab9c): frees the slot's bank and reads the resource (800afd18 slot, 800afd08 data).</summary>
+    public void BeginBankChange(int slot, int resource)
     {
         if (slot is < 0 or > 3 || resource is < 0 or > 0xff) throw new ArgumentOutOfRangeException(nameof(slot), "Field bank slot 0..3, resource 0..255.");
         Driver.FreeBank(FieldSlots[slot]);
         FieldSlots[slot] = 0;
-        byte[] bank = resource < 0x80 ? File(MusicDirectory, resource + 2) : File(ExtraBankDirectory, (resource & 0x7f) + 0x1f);
-        FieldSlots[slot] = Driver.LoadBank(bank);
-        if (slot == 3) _bootSlot3 = FieldSlots[3];
+        _bankRead = resource < 0x80 ? File(MusicDirectory, resource + 2) : File(ExtraBankDirectory, (resource & 0x7f) + 0x1f);
+        _bankSlot = slot;
+    }
+
+    /// <summary>fe b0 phase 1 (8008ab10): loads the read bank into the slot; slot 3 also becomes the boot slot 3 (8008ab68).</summary>
+    public void FinishBankChange()
+    {
+        if (_bankRead == null) throw new InvalidOperationException("fe b0 phase 1 without a phase 0 read.");
+        FieldSlots[_bankSlot] = Driver.LoadBank(_bankRead);
+        if (_bankSlot == 3) _bootSlot3 = FieldSlots[3];
+        _bankRead = null;
     }
 
     /// <summary>The music bank table (field overlay 800adfcc): bank resource and "free the common bank first" flag of piece n.</summary>
     public (int Bank, bool FreesCommonBank) MusicBank(int music) => (_musicBanks[music * 2], _musicBanks[music * 2 + 1] == 1);
 
+    // ---- the field music manager (one owner of the retail words 8004f2fc..8004f36c) -----------------------------
+
+    /// <summary>8004f308: -1 while the per-frame step (80078b5c -> 80085c90) still has work; its result otherwise.</summary>
+    public int PendingMusic { get; set; } = -1;
+    /// <summary>8004f354: the requested piece's bank is still streaming (always complete at once here).</summary>
+    public bool MusicBankLoading => false;
+    /// <summary>8004f340: 0 makes the next start silent (72, 8008f724); reset to -1 after each step (80085ebc).</summary>
+    public int MusicStartVolume { get; set; } = -1;
+    private int _currentBank = -1;                    // 8004f33c
+    private bool _sequenceRequest, _sequenceRead;     // 800afc54, 8004f358
+    private bool _opened;                             // 8004f35c
+    private byte[]? _sequence;                        // 80062648 music buffer
+    private bool _active;                             // 8004f36c
+
     /// <summary>
-    /// Plays music <paramref name="music"/> (field 80085b20/80085c90; 255 stops). The previous piece is released
-    /// (8001b66c) — held instead when <see cref="HoldMusic"/> was called — and its bank freed. When the table flags the
-    /// piece, the common bank 38 (slot 1) is freed first and reloaded after the piece's bank (80086024, 80085fb8/80085f30).
-    /// The piece's bank is streamed (800380d0/8003827c), the sequence opened (80039850) and started at volume 0x7f, or
-    /// silent when <paramref name="silent"/> (8008f724: 80048340 = 0). With <paramref name="resumeHeld"/> a held piece
-    /// resumes from its position, rising from silence over 0xf0 ticks (80039b68), instead of opening the sequence.
+    /// 80085b20(music, 0): releases the piece (8001b66c); 255 only clears the step (8004f308 = 0). A piece flagged in the
+    /// bank table first frees the common bank 38 (80086024); its own bank is streamed (80085560 -> 800380d0/8003827c)
+    /// unless already current; the sequence read is requested (800afc54) and the step armed (8004f308 = -1).
     /// </summary>
-    public void PlayMusic(int music, bool silent = false, bool resumeHeld = false)
+    public void RequestMusic(int music)
     {
-        if (music == 0xff) { ReleaseMusic(); return; }
+        ReleaseMusic();
+        if (music == 0xff) { PendingMusic = 0; return; }
         if (music is < 0 or >= 0x100) throw new ArgumentOutOfRangeException(nameof(music));
         var (bank, freesCommon) = MusicBank(music);
-        PlayMusic(File(MusicDirectory, music * 2 + 0x14), bank == 0xff ? null : File(MusicDirectory, bank * 2 + 0x13), freesCommon, silent, resumeHeld);
-        CurrentMusic = music;
+        if (freesCommon && !_commonBankFreed) { Driver.FreeBank(FieldSlots[1]); _commonBankFreed = true; _commonBankLoaded = false; }
+        if (bank != 0xff && bank != _currentBank)
+        {
+            var data = File(MusicDirectory, bank * 2 + 0x13);
+            _musicBank = StreamMusicBanks ? Driver.LoadBankStreamed(data) : Driver.LoadBank(data);
+            _currentBank = bank;                      // 80085d04 at completion
+        }
+        _sequenceRequest = true;
+        PendingMusic = -1;
+    }
+
+    /// <summary>The field's per-frame music step (80078b5c): while 8004f308 is -1 it becomes 80085c90(80048324).</summary>
+    public void FieldFrame()
+    {
+        if (PendingMusic == -1) PendingMusic = StepMusic(RequestedMusic);
     }
 
     /// <summary>
-    /// The same release, bank and start sequence for a piece whose files another program names (the world map's
-    /// program loads its own sequence and bank): <paramref name="bank"/> is streamed as the music bank (null: none).
+    /// 80085c90: a piece whose table flag is clear needs the common bank (reloaded into slot 1: 80085fb8/80085f30);
+    /// a requested sequence is read (returning -1); a read sequence is opened and started at 0x7f (or silent: started at
+    /// 0 and ramped to 0), or the held piece resumes over 0xf0 ticks (80039b68). Every completed step marks the music
+    /// started (8004f36c) and resets the start volume; it returns 0.
     /// </summary>
-    public void PlayMusic(byte[] sequence, byte[]? bank, bool freesCommonBank = false, bool silent = false, bool resumeHeld = false)
+    private int StepMusic(int music)
     {
-        ReleaseMusic();
-        if (freesCommonBank && !_commonBankFreed)
-        {
-            Driver.FreeBank(FieldSlots[1]); _commonBankFreed = true; _commonBankLoaded = false;
-        }
-        if (bank != null) _musicBank = StreamMusicBanks ? Driver.LoadBankStreamed(bank) : Driver.LoadBank(bank);
-        if (!_commonBankLoaded)
+        if (_musicBanks[(music & 0xff) * 2 + 1] == 0 && !_commonBankLoaded)
         {
             FieldSlots[1] = _bootSlot1 = Driver.LoadBank(File(MusicDirectory, 3));
             _commonBankLoaded = true; _commonBankFreed = false;
         }
-        if (resumeHeld && _held != 0)
+        if (_sequenceRequest)
         {
-            _music = _held; _musicMemory = _heldMemory; _held = 0; _heldMemory = 0;
-            Driver.ResumeMusic(_music, 0x7f, 0xf0);
+            if (CurrentMusic != music) { _sequence = File(MusicDirectory, music * 2 + 0x14); _sequenceRead = true; }
+            _sequenceRequest = false;
+            return -1;
         }
-        else
+        if (_sequenceRead)
         {
-            (_music, _musicMemory) = Driver.OpenMusic(sequence);
-            if (!silent) Driver.StartMusic(_music, 0x7f, 0);
-            else { Driver.StartMusic(_music, 0, 0); Driver.SetMusicVolume(_music, 0, 0); }
+            if (!_holdNext)
+            {
+                (_music, _musicMemory) = Driver.OpenMusic(_sequence!);
+                if (MusicStartVolume == -1) Driver.StartMusic(_music, 0x7f, 0);
+                else { Driver.StartMusic(_music, 0, 0); Driver.SetMusicVolume(_music, 0, 0); }
+            }
+            else
+            {
+                _music = _held; _musicMemory = _heldMemory; _held = 0; _heldMemory = 0; _holdNext = false;
+                Driver.ResumeMusic(_music, 0x7f, 0xf0);
+            }
+            _sequenceRead = false; _opened = true; CurrentMusic = music;
         }
+        MusicStartVolume = -1; _active = true;
+        return 0;
+    }
+
+    /// <summary>
+    /// Plays music <paramref name="music"/> the way a field change does (80085b20, then the per-frame steps until
+    /// done); 255 stops. For callers outside the field script (title, battles).
+    /// </summary>
+    public void PlayMusic(int music, bool silent = false)
+    {
+        RequestedMusic = music;
+        if (silent) MusicStartVolume = 0;
+        RequestMusic(music);
+        for (int step = 0; step < 8 && PendingMusic == -1; step++) FieldFrame();
+        if (PendingMusic == -1) throw new InvalidOperationException($"Music {music} did not start.");
+    }
+
+    /// <summary>
+    /// The same release, bank and start for a piece whose files another program names (the world map's program loads its
+    /// own sequence and bank): <paramref name="bank"/> is streamed as the music bank (null: none).
+    /// </summary>
+    public void PlayMusic(byte[] sequence, byte[]? bank, bool silent = false)
+    {
+        ReleaseMusic();
+        if (bank != null) { _musicBank = StreamMusicBanks ? Driver.LoadBankStreamed(bank) : Driver.LoadBank(bank); _currentBank = -1; }
+        _sequence = sequence; _sequenceRead = true; MusicStartVolume = silent ? 0 : -1;
+        StepMusic(0xff);
         CurrentMusic = -1;
     }
 
-    /// <summary>Makes the next music change hold the current piece instead of closing it (encounter start, 800783e4).</summary>
+    /// <summary>The next release holds the piece instead of closing it, and the next start resumes it (8004f348; 800783e4).</summary>
     public void HoldMusic() => _holdNext = _music != 0;
     public bool HasHeldMusic => _held != 0;
 
-    /// <summary>8001b66c: stops the piece (closing or holding it) and frees its streamed bank.</summary>
+    /// <summary>Stops the playing piece and resumes the held one from its position, rising from silence over 0xf0 ticks (80039b68).</summary>
+    public void ResumeHeldMusic()
+    {
+        ReleaseMusic();
+        if (_held == 0) return;
+        _music = _held; _musicMemory = _heldMemory; _held = 0; _heldMemory = 0;
+        Driver.ResumeMusic(_music, 0x7f, 0xf0); _opened = true; _active = true;
+    }
+
+    /// <summary>80085eec: closes a held piece (8004f2fc).</summary>
+    public void CloseHeldMusic()
+    {
+        if (_held == 0) return;
+        Driver.StopMusic(_held); Driver.CloseMusic(_held, _heldMemory); _held = 0; _heldMemory = 0;
+    }
+
+    /// <summary>8001b66c: when started (8004f36c), stops the piece (closing or holding it, 8001b5e8) and frees its bank (8001b5a8).</summary>
     public void ReleaseMusic()
     {
-        if (_music != 0)
+        if (_active)
         {
-            Driver.StopMusic(_music);
-            if (_holdNext)
+            if (_opened)
             {
-                if (_held != 0) Driver.CloseMusic(_held, _heldMemory);
-                _held = _music; _heldMemory = _musicMemory;
+                Driver.StopMusic(_music);
+                if (_holdNext) { if (_held != 0) Driver.CloseMusic(_held, _heldMemory); _held = _music; _heldMemory = _musicMemory; }
+                else Driver.CloseMusic(_music, _musicMemory);
+                _music = 0; _musicMemory = 0; _opened = false;
             }
-            else Driver.CloseMusic(_music, _musicMemory);
-            _music = 0; _musicMemory = 0;
+            if (_musicBank != 0) { Driver.FreeBank(_musicBank); _musicBank = 0; }
         }
-        _holdNext = false;
-        if (_musicBank != 0) { Driver.FreeBank(_musicBank); _musicBank = 0; }
-        CurrentMusic = -1;
+        _currentBank = -1; CurrentMusic = -1; _active = false;
     }
 
     /// <summary>Music volume ramp (8003a89c): volume 0..127 over <paramref name="ticks"/> driver ticks (240 Hz).</summary>
@@ -175,20 +274,34 @@ public sealed class XenoSound
     /// <summary>Music pitch/tempo ramp (8008c938 -> 8003a948).</summary>
     public void ShiftMusic(int semitones, int ticks) { if (_music != 0) Driver.SetMusicTempo(_music, semitones, ticks); }
 
-    /// <summary>Field script sound (800855c8): stops field channel <paramref name="channel"/> (0..7) and plays the sound there.</summary>
+    /// <summary>Field script sound (800855c8): stops field channel <paramref name="channel"/> &amp; 7 and plays the sound there.</summary>
     public void PlaySound(int sound, int channel, int volume = 0x7f, int pan = 0x40)
     {
-        if (channel is < 0 or > 7) throw new ArgumentOutOfRangeException(nameof(channel));
+        channel &= 7;
         Driver.StopSoundChannel(channel * 2);
         Driver.PlaySoundOn(sound, channel * 2, volume, pan);
     }
-    /// <summary>Stops field channel <paramref name="channel"/> (800855c8 with sound 0: 8003a20c).</summary>
+    void Xeno.Field.IFieldSound.PlaySound(int sound, int volume, int pan, int channel) => PlaySound(sound, channel, volume, pan);
+    /// <summary>800b21b8: the last sound 80085634 played.</summary>
+    public int LastSound { get; private set; }
+    /// <summary>80085634: sound 0 stops the field channel, any other is recorded and played at 0x7f / 0x40.</summary>
+    public void PlayOrStopSound(int sound, int channel)
+    {
+        if (sound == 0) { StopSound(channel & 7); return; }
+        LastSound = sound; PlaySound(sound, channel, 0x7f, 0x40);
+    }
+    /// <summary>Stops field channel <paramref name="channel"/> (8003a20c).</summary>
     public void StopSound(int channel) => Driver.StopSoundChannel(channel * 2);
     public void StopAllSounds() => Driver.StopAllSounds();
-    /// <summary>Channel volume ramp (8008f408 -> 8003a450).</summary>
-    public void FadeSound(int channel, int volume, int ticks) => Driver.SetSoundChannelVolume(channel * 2, volume, ticks);
-    /// <summary>Channel pan (8008f4c4 -> 8003a55c).</summary>
-    public void PanSound(int channel, int pan) => Driver.SetSoundChannelPan(channel * 2, pan);
+    /// <summary>Channel volume ramp (8003a450); field channel c is driver channel 2c.</summary>
+    public void FadeChannel(int driverChannel, int volume, int ticks) => Driver.SetSoundChannelVolume(driverChannel, volume, ticks);
+    public void SetChannelVolume(int driverChannel, int volume) => Driver.SetSoundChannelLevel(driverChannel, volume);
+    public void PanChannel(int driverChannel, int pan) => Driver.SetSoundChannelPan(driverChannel, pan);
+    public int PlayingTracks() => Driver.SoundChannels(-1);
+    /// <summary>8004f36c: the music step completed since the last release (80085ed0).</summary>
+    public bool MusicActive => _active;
+    /// <summary>8004f324: the field music scripts requested (0xff none).</summary>
+    public int RequestedMusic { get; set; } = 0xff;
 
     /// <summary>Movie cue list n (80085788): directory 0x1c file 0x115+n is registered as a sound set; returns its identifier.</summary>
     public int RegisterMovieCues(int list)

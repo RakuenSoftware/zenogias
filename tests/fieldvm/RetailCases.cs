@@ -69,6 +69,19 @@ internal static class RetailCases
         for (int offset = 0; offset < 0x800; offset += 2) bank.Write(offset, BinaryPrimitives.ReadUInt16LittleEndian(vars.AsSpan(offset)));
         var party = item.GetProperty("party").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var host = new Host(party) { Buttons = item.GetProperty("pad").GetInt32(), AccumulatedButtons = item.GetProperty("accumulated").GetInt32() };
+        if (item.TryGetProperty("sound", out var sound))
+        {
+            host.RecordedSound.MusicActive = sound.GetProperty("music_active").GetBoolean();
+            host.RecordedSound.RequestedMusic = sound.GetProperty("requested").GetInt32();
+            host.RecordedSound.Tracks = sound.GetProperty("tracks").GetInt32();
+            host.FieldChangePending = sound.GetProperty("field_change").GetBoolean();
+            host.DiscBusy = sound.GetProperty("busy").GetBoolean();
+            if (sound.TryGetProperty("pending", out var pending))
+            {
+                host.RecordedSound.PendingMusic = pending.GetInt32(); host.RecordedSound.MusicStartVolume = sound.GetProperty("start_volume").GetInt32();
+                host.RecordedSound.MusicBankLoading = sound.GetProperty("bank_loading").GetBoolean(); host.FieldRunning = sound.GetProperty("running").GetBoolean();
+            }
+        }
         bool camera = item.TryGetProperty("camera", out var cameraHex);
         if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!));
         if (camera) CameraRegisters.Load(host, Convert.FromHexString(cameraHex.GetString()!), item.GetProperty("release").GetInt32());
@@ -115,6 +128,17 @@ internal static class RetailCases
                     return $"dialogue window {index}: retail {windowsAfter[index]}, runtime {host.Windows[index]}";
         if (after.GetProperty("accumulated").GetInt32() != (host.AccumulatedButtons & 0xffff)) return $"accumulated buttons retail {after.GetProperty("accumulated").GetInt32():x}, runtime {host.AccumulatedButtons:x}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield: retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
+        if (after.TryGetProperty("calls", out var calls))
+        {
+            var expected = calls.EnumerateArray().Select(c => c.GetString()!).ToArray();
+            if (after.TryGetProperty("music", out var music))
+            {
+                var r = host.RecordedSound; int requested = music[0].GetInt32(), pendingAfter = music[1].GetInt32(), start = music[2].GetInt32();
+                if (requested != r.RequestedMusic || pendingAfter != r.PendingMusic || start != r.MusicStartVolume)
+                    return $"music state retail {requested}/{pendingAfter}/{start}, runtime {r.RequestedMusic}/{r.PendingMusic}/{r.MusicStartVolume}";
+            }
+            if (!expected.SequenceEqual(host.RecordedSound.Calls)) return $"sound calls retail [{string.Join("; ", expected)}], runtime [{string.Join("; ", host.RecordedSound.Calls)}]";
+        }
         if ((after.GetProperty("ended").GetInt32() != 0) != vm.SlotEnded) return $"slot ended: retail {after.GetProperty("ended").GetInt32()}, runtime {vm.SlotEnded}";
         return null;
     }

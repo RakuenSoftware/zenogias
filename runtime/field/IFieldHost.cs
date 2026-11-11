@@ -49,6 +49,13 @@ public interface IFieldHost
     int Buttons { get; }
     int AccumulatedButtons { get; set; }
 
+    /// <summary>The one sound service (sound opcodes: 74, fe0e, fe0f, fe5d, fe62..fe66, fe8c, feb0).</summary>
+    IFieldSound Sound { get; }
+    /// <summary>800adbdc != 0: the field is running (set -1 at field start 80077fe4, cleared on leaving 80079514); the music
+    /// opcodes 72/75 wait for it (8008f728).</summary>
+    bool FieldRunning { get; }
+    /// <summary>8008a558: the disc reader is busy (800adb2c set or 800286cc reading); fe b0 waits (8008aadc).</summary>
+    bool DiscBusy { get; }
     // ---- actor family (FieldInterpreter.Actors.cs) ------------------------------------------------------------------
 
     /// <summary>The script-written words of an actor outside the interpreter (<see cref="FieldActor"/>).</summary>
@@ -61,7 +68,7 @@ public interface IFieldHost
     void SetActorHeight(int actor, int y);
     /// <summary>A halfword of the loaded field overlay (constant tables the handlers index).</summary>
     int OverlayHalf(int address);
-    /// <summary>800adb1c: a field change is pending (5f leaves +0x108 then).</summary>
+    /// <summary>800adb1c: a field change is pending (5f leaves +0x108 then; the music opcodes 72/75, fe0e/fe0f read it).</summary>
     bool FieldChangePending { get; }
     /// <summary>The character in party slot 0..2 (80062590 + 4*slot), 0xff when empty.</summary>
     int PartyCharacter(int slot);
@@ -153,6 +160,10 @@ public class UnboundFieldHost : IFieldHost
     public int AccumulatedButtons { get; set; }
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     public virtual void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
+    public RecordingFieldSound RecordedSound { get; } = new();
+    public virtual IFieldSound Sound => RecordedSound;
+    public bool DiscBusy { get; set; }
+    public bool FieldRunning { get; set; } = true;
 
     /// <summary>Host calls in order, as "name(arguments)" (tests compare them with the retail routines' calls).</summary>
     public readonly System.Collections.Generic.List<string> Calls = new();

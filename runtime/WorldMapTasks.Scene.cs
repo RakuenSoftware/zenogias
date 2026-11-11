@@ -19,9 +19,17 @@ namespace Xeno;
 /// </summary>
 public sealed class WorldMapTasks
 {
-    /// <summary>800725d8..80072628: an arrival plays the map piece b+5, byte for byte field music 40 with its bank (b+4);
-    /// 800711b0..80071258: a battle from the map plays b+8, field music 29 (checked by the reference converter).</summary>
-    public const string MapMusic = "40", BattleMusic = "29";
+    /// <summary>
+    /// The map's own music files, played through the one sound service: 800725d8..80072628 an arrival plays the map piece
+    /// b+5 with its bank b+4 from the start at full volume (travel mode 7, Yggdrasil types 3/4, would take b+7: not in the
+    /// routed configurations); 800711b0..80071258 a battle keeps the piece (8004f2fc) and plays b+8 (on the resident
+    /// bank 38); 800723a4..800726bc the return stops it and resumes the kept piece over 0xf0.
+    /// </summary>
+    public sealed record Music(Xeno.Sound.XenoSound Sound, byte[] Sequence, byte[] Bank, byte[] BattleSequence)
+    {
+        public static Music Load(Xeno.Sound.XenoSound sound, Xeno.Disc.XenoDisc disc, WorldMapProgram program, int configuration) =>
+            new(sound, disc.File(program.FileIndex(disc, configuration, 5)), disc.File(program.FileIndex(disc, configuration, 4)), disc.File(program.FileIndex(disc, configuration, 8)));
+    }
     /// <summary>Exit prompt task (0x80092c70): circle (pad bit 0x20) enters a confirm exit.</summary>
     public const int ConfirmButton = 0x20;
 
@@ -31,7 +39,8 @@ public sealed class WorldMapTasks
     private readonly WorldMapPackage _map;
     private readonly Func<XenoWorld, Error> _step;
     private readonly List<JsonDocument> _documents;
-    private readonly Func<XenoWorld, XenoPresentation> _party, _camera, _follow, _fade, _music, _orbit, _update, _battleMusic, _resumeMusic, _hidePrompt;
+    private readonly Func<XenoWorld, XenoPresentation> _party, _camera, _follow, _fade, _orbit, _update, _hidePrompt;
+    private readonly Music _music;
     private readonly Dictionary<(string Actor, int Bank), Func<XenoWorld, XenoPresentation>> _characters = new();
     private readonly Dictionary<int, Func<XenoWorld, XenoPresentation>> _prompts = new();
     private readonly Dictionary<(int Field, int Entry), Func<XenoWorld, XenoPresentation>> _changes = new();
@@ -40,8 +49,9 @@ public sealed class WorldMapTasks
     private long _sequence;
 
     internal WorldMapTasks(XenoSceneBindings bindings, XenoFieldState field, FieldScene scene, WorldMapEncounters owner, int[] characterBanks,
-        Func<string, Func<XenoWorld, XenoPresentation>> command, Func<XenoWorld, Error> step, List<JsonDocument> documents)
+        Func<string, Func<XenoWorld, XenoPresentation>> command, Func<XenoWorld, Error> step, List<JsonDocument> documents, Music music)
     {
+        _music = music;
         _field = field; _scene = scene; _owner = owner; _map = owner.Package; _step = step; _documents = documents;
         var program = _map.Program; string Invariant(FormattableString text) => FormattableString.Invariant(text);
         // 0x80091ba4..0x80091bb8 / 0x80072bd8: distance 0x460, pitch 0x260, projection 0x100 (4096 to the turn, 64 units).
@@ -51,13 +61,9 @@ public sealed class WorldMapTasks
         _follow = command("{\"type\":\"camera.follow\",\"args\":{\"actor\":\"1\"}}");
         // 0x800923dc: the fader opens the map.
         _fade = command("{\"type\":\"screen.fade\",\"args\":{\"direction\":\"in\",\"ticks\":15}}");
-        _music = command($"{{\"type\":\"music.play\",\"args\":{{\"asset\":\"{MapMusic}\"}}}}");
         // 0x8009161c..0x80091648: the shoulder buttons move the camera heading by 0x200 at 0x40 a frame.
         _orbit = command(Invariant($"{{\"type\":\"camera.orbit_control\",\"args\":{{\"enabled\":true,\"step_radians\":{Math.PI / 4},\"ticks\":8}}}}"));
         _update = command("{\"type\":\"actor.update\",\"args\":{\"actor\":\"1\",\"continuous\":true}}");
-        // 800711b0..80071258 keep the map piece's handle and play b+8; 800723a4..800726bc resume the kept piece over 0xf0.
-        _battleMusic = command($"{{\"type\":\"music.play\",\"args\":{{\"asset\":\"{BattleMusic}\",\"suspend\":true}}}}");
-        _resumeMusic = command("{\"type\":\"music.resume\",\"args\":{\"volume\":1,\"ticks\":240}}");
         _hidePrompt = command("{\"type\":\"screen.prompt\",\"args\":{\"visible\":false}}");
         for (int name = 0; name < _map.Names.Length; name++)
             _prompts[name] = command("{\"type\":\"screen.prompt\",\"args\":{\"text\":" + JsonSerializer.Serialize(_map.Names[name]) + ",\"visible\":true}}");
@@ -95,7 +101,7 @@ public sealed class WorldMapTasks
     {
         Run(world, _party, "party graphics");
         Character(world, "1", 0);
-        Run(world, _camera, "camera geometry"); Run(world, _follow, "camera follow"); Run(world, _fade, "fade"); Run(world, _music, "music"); Run(world, _orbit, "camera control");
+        Run(world, _camera, "camera geometry"); Run(world, _follow, "camera follow"); Run(world, _fade, "fade"); _music.Sound.PlayMusic(_music.Sequence, _music.Bank); Run(world, _orbit, "camera control");
     }
 
     /// <summary>One map frame (update 0x80072238): the party task, the movers and the map loop's checks.</summary>
@@ -111,7 +117,7 @@ public sealed class WorldMapTasks
         if (_owner.Formation >= 0)
         {
             _field.BattleEntry.Selected = BattleEntryMode.Encounter;
-            Run(world, _battleMusic, "battle music");
+            _music.Sound.HoldMusic(); _music.Sound.PlayMusic(_music.BattleSequence, null);
             var requested = _field.RequestBattle(world, _owner.Source, _owner.Formation, true, 0, 0, Receipt(), () => Returned(world));
             if (requested != true) throw new InvalidOperationException($"The map battle {_owner.Source:x}:{_owner.Formation} could not start ({(requested == null ? "invalid" : "busy")}).");
             _battle = true; return;
@@ -129,7 +135,7 @@ public sealed class WorldMapTasks
     private void Returned(XenoWorld world)
     {
         _battle = false; _owner.Enter();
-        Run(world, _resumeMusic, "music resume");
+        _music.Sound.ResumeHeldMusic();
     }
 
     private void Leave(XenoWorld world, int target, int entry)

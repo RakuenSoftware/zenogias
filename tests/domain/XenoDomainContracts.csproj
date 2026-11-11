@@ -21,6 +21,7 @@
     <Compile Include="../../runtime/XenoFieldState.cs" />
     <Compile Include="../../runtime/field/FieldCamera.cs" />
     <Compile Include="../../runtime/field/IFieldHost.cs" />
+    <Compile Include="../../runtime/field/IFieldSound.cs" />
     <Compile Include="../../runtime/field/FieldScreen.cs" />
     <Compile Include="../../runtime/field/FieldActor.cs" />
     <Compile Include="../../runtime/FieldLaunchState.cs" />
