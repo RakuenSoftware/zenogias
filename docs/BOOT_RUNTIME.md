@@ -1,8 +1,10 @@
 # Original discs as a shared-engine testbed
 
-Xeno installs the user's US Xenogears discs, translates event scripts into
-wol-engine flow definitions, and presents the engine's resulting commands.
-There is no Xenogears opcode interpreter in the runtime. Rendering, event
+Installation only copies the game's data off the user's US Xenogears discs.
+Xeno converts Xenogears script into wol-engine operations when content is
+loaded, and presents the engine's resulting commands. (Transitional: the code
+described below still converts at install time in Python; it is being moved
+to load-time conversion in C#.) Rendering, event
 resolution, waits, branching, mutations and scene lifecycle have shared engine
 owners. Xeno owns conversion, original/translated content and scene adapters.
 
