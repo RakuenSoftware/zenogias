@@ -110,7 +110,7 @@ public sealed class FieldCamera
     {
         int mode = (short)Mode;
         bool rates = false;
-        if (mode == 1) { FollowFrames = 0; ReturnFrames = 0; return false; }
+        if (mode == 1) { FollowFrames = 0; ReturnFrames = 0; AdvanceTracks(); return false; }
         if (mode == 0)
         {
             ReturnFrames = 0;
@@ -128,6 +128,27 @@ public sealed class FieldCamera
         if (++ReturnFrames >= 0x41) { Mode = 0; return false; }
         if (Near(host.CameraGoal(CameraFocus.Target), host.CameraDrawn(CameraFocus.Target)) && Near(host.CameraGoal(CameraFocus.Eye), host.CameraDrawn(CameraFocus.Eye))) Mode = 0;
         return false;
+    }
+
+    /// <summary>Script mode's track step (800734a0..80073648): a moving part with frames left adds its step to the track
+    /// position; its count drops by one (from 0 it wraps to -1 and keeps running) and the part stops when it reaches 0.
+    /// The goal takes the track position (the engine's own track draws it).</summary>
+    private void AdvanceTracks()
+    {
+        int flags = Moving & 0xffff;
+        if ((flags & 1) != 0)
+        {
+            if ((short)TargetTicks != 0) TargetTrack = new Fixed3(unchecked(TargetTrack.X + TargetStep.X), unchecked(TargetTrack.Y + TargetStep.Y), unchecked(TargetTrack.Z + TargetStep.Z));
+            TargetTicks = (short)(TargetTicks - 1);
+            if ((TargetTicks & 0xffff) == 0) Moving = flags & 0xfffe;
+        }
+        flags = Moving & 0xffff;
+        if ((flags & 2) != 0)
+        {
+            if ((short)EyeTicks != 0) EyeTrack = new Fixed3(unchecked(EyeTrack.X + EyeStep.X), unchecked(EyeTrack.Y + EyeStep.Y), unchecked(EyeTrack.Z + EyeStep.Z));
+            EyeTicks = (short)(EyeTicks - 1);
+            if ((EyeTicks & 0xffff) == 0) Moving = flags & 0xfffd;
+        }
     }
 
     private static bool Near(Fixed3 goal, Fixed3 drawn)

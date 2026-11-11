@@ -221,7 +221,8 @@ public sealed class XenoFieldHost : IFieldHost
     public FieldCamera Camera => Field.Camera;
     public Fixed3 CameraGoal(CameraFocus focus) => FromScene(focus == CameraFocus.Target ? Scene.CameraTargetGoal : Scene.CameraEyeGoal);
     public Fixed3 CameraDrawn(CameraFocus focus) => FromScene(focus == CameraFocus.Target ? Scene.CameraTarget : Scene.CameraEye);
-    public bool CameraMoving(CameraFocus focus) => Scene.CameraTracks[(int)Part(focus)].Active;
+    /// <summary>800af93e / 800af960 as the frame update counts them (FieldCamera.Frame); the engine track only draws.</summary>
+    public bool CameraMoving(CameraFocus focus) => Camera.Ticks(focus) != 0;
     /// <summary>The engine's follow camera in retail units: heading 4096 per turn (unwrapped, as 800af9e6 accumulates),
     /// pitch in degrees, distance (scene distance * 32, see a0) and the 4096-based zoom.</summary>
     public CameraFollow CameraFollow => new((short)Math.Round(Scene.OrbitHeading * 4096 / Math.Tau), (short)Math.Round(Mathf.RadToDeg(Scene.OrbitPitch)),

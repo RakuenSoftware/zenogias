@@ -29,8 +29,13 @@ internal static class DryRun
         {
             vm.Start();
             Console.WriteLine($"field {field}: startup done ({vm.Executed} instructions)");
-            for (int frame = 0; frame < frames; frame++) vm.Frame();
+            for (int frame = 0; frame < frames; frame++) { vm.Host.Camera.Frame(vm.Host); vm.Frame(); }   // 80073230 then 800a2030, as the field loop
             Console.WriteLine($"field {field}: {frames} frames, {vm.Executed} instructions");
+            for (int actor = 0; actor < vm.Entities.Length; actor++)
+            {
+                var entity = vm.Entities[actor];
+                Console.WriteLine($"  actor {actor}: slot {entity.CurrentSlot} pc {entity.Pc:x4} op {FieldOpcodes.Bytes(vm.Code, entity.Pc, 6)}");
+            }
             if (missing.Count > 0) Console.WriteLine("skipped (analysis only): " + string.Join(" ", System.Linq.Enumerable.Select(missing, kv => $"{kv.Key}x{kv.Value}")));
             return 0;
         }
