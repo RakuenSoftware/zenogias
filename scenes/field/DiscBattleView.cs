@@ -147,7 +147,7 @@ public partial class DiscBattleView : Node3D
             _sound = assets.Sound(disc);
             _sound.BattleEntry(0); _sound.StartBattleMusic(_sound.BattleMusic); _sound.EnterBattle();
             GD.Print($"XENO_BATTLE_SOUND battle={FieldId}.{Formation} music={_sound.CurrentMusic} held={(_sound.HasHeldMusic ? 1 : 0)} field_music={_sound.FieldMusicBeforeBattle}");
-            Host = new DiscBattleEventHost(Field, Encounter, _sound, XenoNames.Load(disc), Camera, EnsureAnimation, Playback);
+            Host = new DiscBattleEventHost(Field, Encounter, _sound, XenoNames.Load(disc), Camera, EnsureAnimation, Playback, disc);
             // The effect interpreter's tremor (cb, 800c1410) starts the one scene shake (800b3658), as the event's does.
             Playback.Tremor = Camera.Shake;
             foreach (var (slot, stance) in _stances) if (stance >= 0) Host.SetStance(slot, stance == 0 ? "idle" : "animation." + stance);
@@ -177,7 +177,9 @@ public partial class DiscBattleView : Node3D
         // presentation clock steps once per battle frame (sprite animations, screen effect, dialogue reveal).
         Field.AdvancePresentation();
         Host.Frame(_pressed);
-        if (Encounter.AdvanceEvent()) Playback.Frame();
+        // A host routine that draws frames inside itself (800be790 from the voice wait) holds the loop: tasks, camera, view only.
+        if (Host.Holding) Playback.Frame();
+        else if (Encounter.AdvanceEvent()) Playback.Frame();
         else if (Encounter.State.Cycle.Stage == TurnStage.Finished)
         {
             // Battle end may hand the frame back to the title loop, which leaves this scene: the view is drawn first.

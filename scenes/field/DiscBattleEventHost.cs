@@ -33,12 +33,40 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     /// start 801e5588..801e55dc), registered while the battle runs.</summary>
     private (uint Handle, int Identifier) _eventSet;
     private bool _dialogueOpen;
+    private readonly XenoDisc _disc;
+    private byte[]? _faces;
+    /// <summary>The event overlay's face table 801e9b5c (two portrait files per portrait: side 0, side 1), read from the overlay
+    /// (directory 0x20 file 1 in the engine's numbering, loaded at 801e5000 by 80070e70).</summary>
+    private const uint FaceTable = 0x801e9b5c, EventOverlayBase = 0x801e5000;
+    private readonly Dictionary<int, Texture2D> _faceTextures = new();
+
+    /// <summary>
+    /// 801e6750(portrait, side = flags &amp; 1, x, y, width): file 801e9b5c[portrait * 2 + side] + 0x46 of directory 4 (the one
+    /// portrait decoder, <see cref="DialoguePortraitPictures"/>) is uploaded (8-bit picture at (0, 0x1d0), CLUT (0x3c0, 0x100))
+    /// and drawn in the window's 0x40 reserve: side 0 at the left edge (x + 4 .. x + 0x44), side 1 at the right edge drawn
+    /// mirrored (x + width - 4 .. x + width - 0x44).
+    /// </summary>
+    private DialoguePortrait Face(int portrait, uint flags)
+    {
+        _faces ??= _disc.DirectoryFile(BattleEncounter.EventDirectory, -1);
+        int side = (int)(flags & 1), at = (int)(FaceTable - EventOverlayBase) + portrait * 2 + side;
+        if ((uint)at >= _faces.Length) throw new InvalidOperationException($"Battle dialogue portrait {portrait} lies outside the face table 801e9b5c.");
+        int file = _faces[at];
+        if (!_faceTextures.TryGetValue(file, out var texture))
+        {
+            var picture = DialoguePortraitPictures.Picture(DialoguePortraitPictures.File(_disc, file));
+            using var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels);
+            _faceTextures[file] = texture = ImageTexture.CreateFromImage(image);
+        }
+        return side == 0 ? new DialoguePortrait(null, texture, null, false, false) : new DialoguePortrait(null, null, texture, false, true);
+    }
     public BattleEventInterpreter Interpreter = null!;
     /// <summary>Every routine call in order (routine name and arguments), for validators.</summary>
     public readonly List<string> Calls = new();
 
-    public DiscBattleEventHost(FieldScene scene, BattleEncounter encounter, Sound.XenoSound sound, string[] kernelNames, BattleCamera camera, Action<int, int> ensureAnimation, Xeno.Battle.BattlePlayback playback)
+    public DiscBattleEventHost(FieldScene scene, BattleEncounter encounter, Sound.XenoSound sound, string[] kernelNames, BattleCamera camera, Action<int, int> ensureAnimation, Xeno.Battle.BattlePlayback playback, XenoDisc disc)
     {
+        _disc = disc;
         _scene = scene; _encounter = encounter; _sound = sound; _kernelNames = kernelNames; _camera = camera; _ensureAnimation = ensureAnimation; _playback = playback;
     }
 
@@ -89,6 +117,7 @@ public sealed class DiscBattleEventHost : IBattleEventHost
             var decoded = XenogearsAssets.Dialogue(text);
             // 801e6dfc..801e6e14: a portrait (not ff, flag 2 clear) widens the window by 0x40 for 801e6750's face.
             bool face = portrait != 0xff && (shown & 2) == 0;
+            _scene.SetDialoguePortrait(DialogueChannel, face ? Face(portrait, shown) : default);
             var opened = _scene.OpenDialogue(DialogueChannel, decoded, style.BattleLayout(decoded.Columns, decoded.Lines, shown, face));
             if (opened != Error.Ok) throw new InvalidOperationException($"Battle event dialogue {message} (801e6ce8) did not open: {opened}");
             _dialogueOpen = true; Calls.Add($"Dialogue actor={actor} message={message} portrait={portrait:x2} flags={shown:x}");
@@ -208,6 +237,25 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     public void PartyStatus(bool open) => throw Missing($"{(open ? "8007ff14" : "800800e8")} (the party status window)");
     /// <summary>800d3368[slot]+0x35 = 0: the disc path draws no sprite highlight, so every one is already clear.</summary>
     public void ClearSpriteHighlights() => Calls.Add("ClearSpriteHighlights");
-    public void Voice(int set, int clip) => throw Missing($"800b838c (voice set {set} clip {clip}, directory 0x2d)");
+    /// <summary>800b838c(set, clip): the voice plays through the one sound service (<see cref="Sound.XenoSound.StartVoice"/>); the
+    /// routine does not return until the voice ends, drawing whole battle frames meanwhile (800be790: tasks, camera, view),
+    /// which the battle view runs while <see cref="Holding"/>.</summary>
+    public void Voice(int set, int clip)
+    {
+        _sound.StartVoice(set, clip); _voice = true;
+        Calls.Add($"Voice set={set} clip={clip}");
+    }
+    private bool _voice;
+    /// <summary>A routine that draws frames inside itself (the voice wait 800b84d4) holds the battle loop: true while it
+    /// runs; when the voice ended, its set and bank are released (800b84f4..800b8510) and the loop goes on.</summary>
+    public bool Holding
+    {
+        get
+        {
+            if (!_voice) return false;
+            if (_sound.VoicePlaying) return true;
+            _sound.EndVoice(); _voice = false; return false;
+        }
+    }
     public void BattleRoutine9c0e0() => throw Missing("8009c0e0(0)");
 }

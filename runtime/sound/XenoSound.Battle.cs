@@ -102,6 +102,9 @@ public sealed partial class XenoSound
     public void EnterBattle()
     {
         if (_eventSet != 0) return;
+        // 800b81e4..800b81ec, the battle start: the boot slot 3 bank (800595ac, SPU 0x68000) is freed; that region holds the
+        // battle's effect bank (800c3a6c) while the battle runs.
+        if (_bootSlot3 != 0) { Driver.FreeBank(_bootSlot3); if (FieldSlots[3] == _bootSlot3) FieldSlots[3] = 0; _bootSlot3 = 0; }
         byte[] set = File(ResidentBattleDirectory, 3);
         _eventSet = Driver.RegisterSoundSet(set); _eventIdentifier = BinaryPrimitives.ReadUInt16LittleEndian(set.AsSpan(0x14));
     }
@@ -137,10 +140,71 @@ public sealed partial class XenoSound
     /// <summary>The resident battle set's (8005919c) identifier (after <see cref="EnterBattle"/>), for OP31/OP41 with a nonzero bank operand.</summary>
     public int BattleSetIdentifier => _eventSet != 0 ? _eventIdentifier : throw new InvalidOperationException("No battle set registered (EnterBattle).");
 
+    /// <summary>Directory 0x2d: battle voices (800b838c selects it as 80028470(0x2c, 1)).</summary>
+    public const int VoiceDirectory = 0x2d;
+    private const uint VoiceTableAddress = 0x800c35dc, BattleOverlayBase = 0x8006faf0;
+    private ushort[]? _voiceTable;
+    private (uint Set, int Bank, int Sound)? _voice;
+
+    /// <summary>800c35dc in the battle overlay: per voice set {u16 first file, s16 first sound} (sets 0..10).</summary>
+    private ushort[] VoiceTable
+    {
+        get
+        {
+            if (_voiceTable != null) return _voiceTable;
+            var overlay = Xeno.Disc.XenoDisc.Unpack(_disc.DirectoryFile(Xeno.Disc.GearRigSource.BattleOverlayDirectory, Xeno.Disc.GearRigSource.BattleOverlayFile));
+            var table = new ushort[22];
+            for (int i = 0; i < table.Length; i++) table[i] = BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)(VoiceTableAddress - BattleOverlayBase) + i * 2));
+            return _voiceTable = table;
+        }
+    }
+
+    /// <summary>
+    /// 800b838c(set, clip), up to the wait: the effect bank 800c3a6c is freed (800c0f70); in directory 0x2d the set's first
+    /// file (800c35dc[set].file) is its sequence set and file first + 1 + clip the clip's sample bank (set 8: always
+    /// 800c35fc + 1); both load (80029afc), the set is registered (80038428), the bank loaded (80037fd8), and sound
+    /// first sound + clip of the set plays on a free channel (80039e60). The routine then draws battle frames (800be790)
+    /// while <see cref="VoicePlaying"/>, and ends with <see cref="EndVoice"/>.
+    /// </summary>
+    public void StartVoice(int set, int clip)
+    {
+        if (_voice != null) throw new InvalidOperationException("A battle voice is already playing (800b838c runs one at a time).");
+        FreeEffectBank();
+        if ((uint)set > 10) throw new ArgumentOutOfRangeException(nameof(set), $"Battle voice set {set}: the table 800c35dc holds sets 0..10.");
+        int first = VoiceTable[set * 2]; short baseSound = unchecked((short)VoiceTable[set * 2 + 1]);
+        int bankFile = set == 8 ? VoiceTable[8 * 2] + 1 : first + 1 + clip;
+        byte[] seds = File(VoiceDirectory, first), wds = File(VoiceDirectory, bankFile);
+        uint registered = Driver.RegisterSoundSet(seds);
+        int bank = Driver.LoadBank(wds);
+        int sound = BinaryPrimitives.ReadUInt16LittleEndian(seds.AsSpan(0x14)) << 16 | (baseSound + clip) & 0xffff;
+        Driver.PlaySetSound(sound);
+        _voice = (registered, bank, sound);
+    }
+
+    /// <summary>800c3a6c: the battle's effect sample bank (SPU 0x68000; loaded by 800b8bbc, 800bfc20, 800c1058).</summary>
+    public int EffectBank { get; set; }
+    /// <summary>800c0f70: the effect bank is freed (80038310) and 800c3a6c cleared.</summary>
+    public void FreeEffectBank() { if (EffectBank != 0) Driver.FreeBank(EffectBank); EffectBank = 0; }
+
+    /// <summary>800b84d4: 8003a5d0(sound) is nonzero while a channel plays the voice.</summary>
+    public bool VoicePlaying => _voice is { } voice && Driver.SoundChannels(voice.Sound) != 0;
+
+    /// <summary>800b84f4..800b8510: the set is unregistered (8003852c), the bank freed (80038310), the files released.</summary>
+    public void EndVoice()
+    {
+        if (_voice is not { } voice) return;
+        Driver.UnregisterSoundSet(voice.Set); Driver.FreeBank(voice.Bank); _voice = null;
+    }
+
     /// <summary>Battle end: the battle's sets are unregistered (8003852c) after every sound stops (80039ff8).</summary>
     public void LeaveBattle()
     {
         Driver.StopAllSounds();
+        EndVoice();
+        // 800b86a0..800b8700, battle end: the effect bank is freed and directory 0x2c file 5 (bank 2 at SPU 0x68000, the boot
+        // slot 3 bank's contents) loads into 800595ac again.
+        FreeEffectBank();
+        if (_bootSlot3 == 0) { _bootSlot3 = Driver.LoadBank(File(ResidentBattleDirectory, 5)); FieldSlots[3] = _bootSlot3; }
         if (_eventSet != 0) { Driver.UnregisterSoundSet(_eventSet); _eventSet = 0; }
         if (_entrySet != 0) { Driver.UnregisterSoundSet(_entrySet); _entrySet = 0; }
     }
