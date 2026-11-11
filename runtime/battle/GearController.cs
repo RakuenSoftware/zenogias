@@ -1,0 +1,59 @@
+using System;
+using System.Buffers.Binary;
+
+namespace Xeno.Battle;
+
+/// <summary>
+/// One Gear controller: the record the Gear action/animation interpreter (battle overlay 800aad54, field mecha module
+/// 801e39f0) runs a program on. Battle controllers live at 800d3368[slot]; field rigs own one each. The scalar fields
+/// are kept byte for byte in <see cref="Record"/> so each handler reads and writes the offsets retail does and the
+/// sandbox comparison checks the same bytes; pointer fields are held beside it as references or program offsets.
+/// <list type="bullet">
+/// <item>+04 skeleton (<see cref="Skeleton"/>); +08 the rig's program table, +0c the loaded Gear effect bundle (its +4:
+/// the table of animations 50h..); +10 cursor (<see cref="Cursor"/>); +18 the bundle's sprite bank;</item>
+/// <item>+1c s16 motion scale (4096 = 1); +20 slot; +22 / +23 / +34 / +35 / +37 bytes (see the handlers);
+/// +2a..+33 queued animation requests (+2b count, +2b+2a slot, +2b+2e animation);</item>
+/// <item>+3c track group the waits test; +40 wait counter (01); +42 counter (22); +44/+46 timer and limit (+50 resumes);
+/// +48 threshold of the +4c condition (800aeef8); +4c/+50/+54 resume cursors (condition, timer, landing);
+/// +58 s16 (800aef68 each frame while nonzero);</item>
+/// <item>+70..+74 root angular velocity (s16, 1/8 per update), +76..+7a its acceleration, +7c..+80 root velocity in the
+/// Gear's frame, +82..+86 its acceleration; +88..+8c a position goal; +a0 the call return (63).</item>
+/// </list>
+/// </summary>
+public sealed class GearController
+{
+    public const int RecordSize = 0x110;
+    public readonly byte[] Record = new byte[RecordSize];
+    /// <summary>+04: the skeleton the programs pose (record 0 is the Gear's root object).</summary>
+    public required GearSkeleton Skeleton { get; init; }
+    /// <summary>+08 / +0c: program of animation n (below 50h the rig's own, from 50h the loaded bundle's); null = none.</summary>
+    public Func<int, byte[]?> Programs = static _ => null;
+    /// <summary>The program the cursor runs in, and the cursor (+10) as an offset into it; -1 = no program.</summary>
+    public byte[] Program = [];
+    public int Cursor = -1;
+    /// <summary>+4c, +50, +54: resume cursors (offsets into <see cref="Program"/>); -1 = none.</summary>
+    public int ConditionResume = -1, TimerResume = -1, LandingResume = -1;
+    /// <summary>+a0: the instruction after the last call (63), resumed by the sub-timeline; -1 = none.</summary>
+    public int CallReturn = -1;
+    /// <summary>+0c: the loaded Gear effect bundle (04); null = none loaded.</summary>
+    public object? Bundle;
+    /// <summary>A name for errors (slot or field actor).</summary>
+    public string Name = "";
+    /// <summary>The animation the program came from (for errors and the host).</summary>
+    public int Animation = -1;
+
+    public byte U8(int at) => Record[at];
+    public sbyte S8(int at) => (sbyte)Record[at];
+    public ushort U16(int at) => BinaryPrimitives.ReadUInt16LittleEndian(Record.AsSpan(at));
+    public short S16(int at) => BinaryPrimitives.ReadInt16LittleEndian(Record.AsSpan(at));
+    public int S32(int at) => BinaryPrimitives.ReadInt32LittleEndian(Record.AsSpan(at));
+    public void Set8(int at, int value) => Record[at] = unchecked((byte)value);
+    public void Set16(int at, int value) => BinaryPrimitives.WriteInt16LittleEndian(Record.AsSpan(at), unchecked((short)value));
+    public void Set32(int at, int value) => BinaryPrimitives.WriteInt32LittleEndian(Record.AsSpan(at), value);
+
+    public int Slot { get => Record[0x20]; set => Record[0x20] = (byte)value; }
+    /// <summary>+1c: the Gear's motion scale (4096 = 1).</summary>
+    public int MotionScale { get => S16(0x1c); set => Set16(0x1c, value); }
+    /// <summary>+3c: the track group the waits (21) test.</summary>
+    public int Group { get => U16(0x3c); set => Set16(0x3c, value); }
+}
