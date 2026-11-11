@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <Optimize>true</Optimize>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <BaseOutputPath>../../.cache/battlefx-tests/bin/</BaseOutputPath>
+    <BaseIntermediateOutputPath>../../.cache/battlefx-tests/obj/</BaseIntermediateOutputPath>
+    <RootNamespace>Xeno.Tests.BattleFx</RootNamespace>
+    <NoWarn>CS8618;CS0649</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../runtime/disc/*.cs" />
+    <Compile Include="../../runtime/battle/*.cs" />
+    <Compile Include="*.cs" />
+  </ItemGroup>
+</Project>

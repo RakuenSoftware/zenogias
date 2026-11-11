@@ -1,0 +1,25 @@
+using System;
+using System.Linq;
+
+namespace Xeno.Tests.BattleFx;
+
+internal static class Program
+{
+    private static string Root([System.Runtime.CompilerServices.CallerFilePath] string self = "") => System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(self)!, "..", ".."));
+
+    public static int Main(string[] args)
+    {
+        string Option(string name, string fallback) => args.FirstOrDefault(a => a.StartsWith(name + "=", StringComparison.Ordinal))?[(name.Length + 1)..] ?? fallback;
+        string[] discs = [Option("--disc1", "/home/virant/dev/wol/xeno/disc1.bin"), Option("--disc2", "/home/virant/dev/wol/xeno/disc2.bin")];
+        string mode = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal)) ?? "unit";
+        return mode switch
+        {
+            "unit" => UnitTests.Run(Root()),
+            "uses" => BattleUses.Run(discs[0], args[1], args[2]),
+            "scan" => Scanner.Run(discs, Option("--report", "/home/virant/dev/wol/xeno-agents/OPCODES_BATTLE.md")),
+            _ => Fail(mode),
+        };
+    }
+
+    private static int Fail(string mode) { Console.Error.WriteLine($"Unknown mode {mode}."); return 2; }
+}
