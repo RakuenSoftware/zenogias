@@ -41,7 +41,8 @@ public partial class DiscFieldView : Node3D
             var data = FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc));
             var (document, textures) = FieldDiscDocument.Build(data);
             // Retail's views are proper rotations of its y-down coordinates (look-at 80073750): draw mirrored.
-            Field = new FieldScene { MirrorView = XenoHandedness.MirrorView }; AddChild(Field);
+            // The player is held by the scripts' own rule (a7: a choice waits or 800b2176), not by an open window.
+            Field = new FieldScene { MirrorView = XenoHandedness.MirrorView, DialoguesHoldPlayer = false }; AddChild(Field);
             var loaded = Field.LoadField(document, textures);
             if (loaded != Error.Ok) throw new InvalidOperationException($"Field {FieldId} from the disc did not load: {loaded}");
             Field.PrepareEnvironment();
