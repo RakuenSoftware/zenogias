@@ -88,6 +88,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     }
 
     public int Random() => _random();
+    public BattleEffectTask? SlotSprite(int slot) => (uint)slot < (uint)Bodies.Length ? Bodies[slot] : null;
     public int Character(int slot) => _encounter.State[slot].Filled ? _encounter.State[slot].Character.Id : 0xff;
     /// <summary>800aa454 on the battle's Gear controllers (the Gear action interpreter); null until a Gear owner is connected.</summary>
     public Action<int, int, int>? GearAnimationStart;

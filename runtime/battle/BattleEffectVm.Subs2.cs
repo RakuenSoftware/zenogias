@@ -39,8 +39,76 @@ public sealed partial class BattleEffectVm
         return (product < 0 ? product + 0xfff : product) >> 12;
     }
 
+    /// <summary>800c3560: the arena tint task, or null.</summary>
+    public BattleArenaTint? ArenaTint;
+    /// <summary>The tint ended (800b3c2c -> 800a6f98: the arena lighting returns to the arena's own).</summary>
+    public int ArenaTintsEnded;
+
+    /// <summary>The arena tint's tick (800b3b94) and draw (800b3c74), once per battle frame.</summary>
+    private void TickArenaTint()
+    {
+        if (ArenaTint is not { } tint) return;
+        if (!tint.Tick()) { ArenaTint = null; ArenaTintsEnded++; return; }
+        tint.Draw();
+    }
+
+    /// <summary>800d36bc: signals a Gear program raised (800bf998, from the Gear interpreter at 800ade50) that sub 50
+    /// consumes; sub 46 clears it.</summary>
+    public int GearSignals;
+    /// <summary>800c3b74 (subs 57 / 58 through 800aa788; read by the arena drawing at 800a9e5c).</summary>
+    public bool Flag800c3b74;
+
     private static void RegisterAbilitySubs()
     {
+        // Sub 50 (800b443c): a tick's wait (+9e + 1); with a signal pending (800d36bc) one is taken and the program goes
+        // on, otherwise the instruction runs again (cursor - 2).
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            task.Wait = task.Wait + 1;
+            if ((short)vm.GearSignals != 0) vm.GearSignals = (short)(vm.GearSignals - 1); else vm._repeat = true;
+        }, 0x50);
+        // Subs 57 / 58 (800b4198 / 800b41a8): 800aa788(1 / 0) stores the bit at 800c3b74.
+        RegisterSub(static (vm, task, at, o) => vm.Flag800c3b74 = true, 0x57);
+        RegisterSub(static (vm, task, at, o) => vm.Flag800c3b74 = false, 0x58);
+        // Sub 3e (800b44fc -> 800bf8cc): the task's target (+74) becomes the one after it in the target list 800d363c
+        // (after the last, or when it is not in the list, the first).
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            var targets = vm.Targets; if (targets.Count == 0) return;
+            int index = targets.IndexOf(task.Target!);
+            task.Target = index >= 0 && index + 1 < targets.Count ? targets[index + 1] : targets[0];
+        }, 0x3e);
+        // Sub 26 (800b46ac -> 800b64d4): the drawing record of slot b1 (sprite table 800ccb3c) starts animation b0 (800245d8).
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            var sprite = vm.Host.SlotSprite(o[1]) ?? throw new BattleEffectException($"Battle effect sub 26 on {task.Name}: slot {o[1]} has no drawing record (800ccb3c).");
+            vm.StartAnimation(sprite, o[0]);
+        }, 0x26);
+        // Sub 1e (800b4d7c -> 800b61b0): frame counter +34 = 1, the drawing routine becomes 800b6004 (a flat line, code 40h at
+        // +2b, from the task to its parent +70).
+        RegisterSub(static (vm, task, at, o) => { task.Set16(0x34, 1); task.DrawRoutine = 0x800b6004; task.Set8(0x2b, 0x40); vm.Host.Drew(task); }, 0x1e);
+        // Sub 0d (800b4b9c -> 800b6e84): the velocity +0c..+14 turns about z by s8 &lt;&lt; 4: RotMatrix((0, 0, a)) (80021b04,
+        // 8003f738) applied by ApplyMatrixLV (8004947c).
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            var matrix = new Xeno.Battling.BattlingMatrix(); Xeno.Battling.BattlingMath.RotMatrix(0, 0, (sbyte)o[0] << 4, ref matrix);
+            var velocity = new Xeno.Battling.BattlingVector { X = task.S32(0xc), Y = task.S32(0x10), Z = task.S32(0x14) };
+            Xeno.Battling.BattlingMath.Apply(matrix, velocity, out var turned);
+            task.Set32(0xc, turned.X); task.Set32(0x10, turned.Y); task.Set32(0x14, turned.Z);
+        }, 0x0d);
+        // f9 3a (800b451c -> 800b639c): the six bytes at operand + s16 -> 800b3cd4(goal u8 b5, ticks u8 b3, b4, s8 b0, s8 b1,
+        // s8 b2): the arena tint task (created once, its lighting slots cleared, 800a5eb4) moves its level from the current
+        // one to the goal over 2 * ticks steps, and steps at once (800b3b94).
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            int record = o.At + o.S16(0); var d = o.Data;
+            var tint = vm.ArenaTint;
+            if (tint == null) { vm.ArenaTint = tint = new BattleArenaTint(); }
+            else tint.Start = tint.Level;
+            tint.Goal = d[record + 5]; tint.Total = tint.Remaining = d[record + 3] << 1;
+            tint.Word4e = (sbyte)d[record + 2]; tint.Word48 = d[record + 4]; tint.Word4a = (sbyte)d[record]; tint.Word4c = (sbyte)d[record + 1];
+            if (!tint.Tick()) { vm.ArenaTint = null; vm.ArenaTintsEnded++; }
+        }, 0x3a);
         // Velocity words from s8 * speed scale: sub 28 (800b46c0) x = v << 8, 29 x += v << 8; 2a y = v << 12, 2b y += v << 8;
         // 21 z = v << 12, 22 z += v << 8.
         RegisterSub(static (vm, task, at, o) => task.Set32(0xc, ScaledStep(task, o[0]) << 8), 0x28);

@@ -38,6 +38,8 @@ public interface IBattleEffectHost
     /// <summary>8b (800c1b90 -> 800bd2e4): the hit cue: every slot with a result in the current action shows it (800bd1fc),
     /// the attacker's own suppressed after a type-7 result.</summary>
     void HitCue(BattleEffectTask task);
+    /// <summary>The sprite table 800ccb3c: the drawing record of a combatant slot (null: none).</summary>
+    BattleEffectTask? SlotSprite(int slot);
     /// <summary>A spawn (e0) made <paramref name="child"/>.</summary>
     void Spawned(BattleEffectTask child);
     /// <summary>The task's program ended or the task was released (96, 8e on a child).</summary>
@@ -166,6 +168,7 @@ public sealed partial class BattleEffectVm
             }
         TickWatches();
         TickPins();
+        TickArenaTint();
         Tasks.RemoveAll(task => task.Released);
         foreach (var task in Tasks) Compose(task);
         if (Tasks.Count > MostTasks)
