@@ -59,7 +59,7 @@ public partial class ValidateDiscOpening : Node
             Input.ActionRelease("ui_accept");
             if (!selected) throw new InvalidOperationException("New Game was not reached on the title.");
             GD.Print("DISC_OPENING new_game selected");
-            DiscFieldView? lastView = null; string shown = ""; int confirmAge = 0, walkStep = 0, walkLeft = walk.Count > 0 ? walk[0].Ticks : 0, quiet = 0;
+            DiscFieldView? lastView = null; string shown = "", pending = ""; int settled = 0; int confirmAge = 0, walkStep = 0, walkLeft = walk.Count > 0 ? walk[0].Ticks : 0, quiet = 0;
             string? held = null; long lastSignature = 0;
             for (int tick = 0; tick < ticks; tick++)
             {
@@ -85,16 +85,17 @@ public partial class ValidateDiscOpening : Node
                     }
                     if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} field={view.FieldId} executed={view.Interpreter.Executed} hold={view.State.Control.PlayerHold} held=0x{view.State.Input.Buttons:x}");
                     window = view.Field.Dialogues.Count > 0;
-                    // Each dialogue window the scripts open (8009c5a8 -> the engine presenter): its text as it stands, once.
+                    // The dialogue windows (8009c5a8 -> the window model -> the presenter): once their text has stood still for 20
+                    // frames (typed out, waiting for the player), what they show, with a capture.
                     var texts = new List<string>();
-                    foreach (var (actor, dialogue) in view.Field.Dialogues) texts.Add($"actor={actor} text=\"{dialogue.Label.Text.Replace("\n", " ")}\" box={dialogue.Panel.Position}/{dialogue.Panel.Size}");
+                    foreach (var (actor, dialogue) in view.Field.Dialogues) texts.Add($"{actor} text=\"{dialogue.Label.Text.Replace("\n", " ")}\" box={dialogue.Panel.Position}/{dialogue.Panel.Size}");
                     string now = string.Join(" | ", texts);
-                    if (now != shown && window && !now.Contains("text=\"\"", StringComparison.Ordinal))
+                    if (now != pending) { pending = now; settled = 0; }
+                    else if (++settled == 20 && window && now != shown && !now.Contains("text=\"\"", StringComparison.Ordinal))
                     {
                         shown = now; GD.Print($"DISC_OPENING dialogue tick={tick} field={view.FieldId} {now}");
                         await Capture("window");
                     }
-                    else if (!window) shown = "";
                     // Where the scripts wait: a summary when the state signature has not changed for 300 frames.
                     long signature = Signature(view);
                     if (signature != lastSignature) { lastSignature = signature; quiet = 0; }

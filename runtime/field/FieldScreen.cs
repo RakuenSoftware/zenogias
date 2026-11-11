@@ -18,6 +18,8 @@ public sealed class FieldScreen
     public readonly ScreenEffect[] Effects = [new(), new()];
     /// <summary>800b219c..800b219e: the clear colour of the frame (e7; the draw 800756f0 clears to it), black on field entry (80070770).</summary>
     public byte BackgroundRed, BackgroundGreen, BackgroundBlue;
+    /// <summary>The fe 26 / fe 27 screen distortion (800b2078..800b20b2).</summary>
+    public readonly FieldScreenWarp Warp = new();
 
     /// <summary>800adc08 (s16): 1 keeps a finished layer active (the screen stays black after a fade out). Field init
     /// sets it (80070980); the fade out 80071dcc sets it, the fade in 80071e58 clears it.</summary>

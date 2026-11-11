@@ -25,6 +25,14 @@ internal static class RetailCases
     /// <summary>ratan2 over the disc's boot executable (set by the caller).</summary>
     public static Xeno.Battling.BattlingArctangent? Arctangent;
 
+    /// <summary>800b2078..800b20b3 into the distortion owner: +0 active, +2 release, +4 frames, +8.. parameters, +0x20.. steps, +0x38/+0x3a phases.</summary>
+    private static void LoadWarp(FieldScreenWarp warp, byte[] block)
+    {
+        warp.Active = BinaryPrimitives.ReadInt16LittleEndian(block); warp.Release = BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(2)); warp.Ticks = BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(4));
+        for (int index = 0; index < FieldScreenWarp.Parameters; index++) { warp.Values[index] = BinaryPrimitives.ReadInt32LittleEndian(block.AsSpan(8 + 4 * index)); warp.Steps[index] = BinaryPrimitives.ReadInt32LittleEndian(block.AsSpan(0x20 + 4 * index)); }
+        warp.PhaseX = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(0x38)); warp.PhaseY = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(0x3a));
+    }
+
     private static byte[] _portraitFiles = [];
 
     public static int Run(string path, string disc1)
@@ -141,6 +149,7 @@ internal static class RetailCases
             host.Lighting.AmbientRed = (byte)ambient[0].GetInt32(); host.Lighting.AmbientGreen = (byte)ambient[1].GetInt32(); host.Lighting.AmbientBlue = (byte)ambient[2].GetInt32();
             host.Camera.TrackHeight = item.GetProperty("track_height").GetInt32();
             host.MenuDisabled = item.GetProperty("switches")[0].GetInt32() != 0; host.CompassHidden = item.GetProperty("switches")[1].GetInt32() != 0;
+            if (item.TryGetProperty("warp", out var warpHex)) LoadWarp(host.Screen.Warp, Convert.FromHexString(warpHex.GetString()!));
             if (item.TryGetProperty("fade", out var fade)) { host.Screen.Loop = fade[0].GetInt32(); host.Screen.Hold = (short)fade[1].GetInt32(); }
         }
         if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, host.Lighting, Convert.FromHexString(screenHex.GetString()!));
@@ -202,6 +211,12 @@ internal static class RetailCases
             if (item.TryGetProperty("stuck", out _))
                 for (int actor = 0; actor < ActorCount; actor++)
                     if (after.GetProperty("stuck")[actor][3].GetInt32() != host.Actor(actor).StuckFrames) return $"actor {actor} +0x6e retail {after.GetProperty("stuck")[actor][3].GetInt32()}, runtime {host.Actor(actor).StuckFrames}";
+            if (item.TryGetProperty("warp", out _))
+            {
+                var expected = new FieldScreenWarp(); LoadWarp(expected, Convert.FromHexString(after.GetProperty("warp").GetString()!)); var actual = host.Screen.Warp;
+                if (expected.Active != actual.Active || expected.Release != actual.Release || expected.Ticks != actual.Ticks || !expected.Values.AsSpan().SequenceEqual(actual.Values) || !expected.Steps.AsSpan().SequenceEqual(actual.Steps) || expected.PhaseX != actual.PhaseX || expected.PhaseY != actual.PhaseY)
+                    return $"distortion 800b2078: retail {after.GetProperty("warp").GetString()}";
+            }
             if (item.TryGetProperty("fade", out var fadeBefore))
             {
                 var fadeAfter = after.GetProperty("fade");

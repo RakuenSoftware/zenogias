@@ -452,6 +452,34 @@ public sealed class XenoFieldHost : IFieldHost
         if (error != Error.Ok) throw new InvalidOperationException($"Screen effect: the engine refused layer {layer} ({error}).");
     }
 
+    /// <summary>
+    /// fe 26 / fe 27 through the engine's screen distortion (a 20 x 14 grid of the 320 x 224 frame whose column vertices
+    /// move across by amplitude.x * sin(phase.x + u * frequency.x) and row vertices down by amplitude.y * sin(phase.y + v *
+    /// frequency.y), the phases advancing by speed each tick, the parameters moving linearly over the frames): A / 320 and
+    /// B / 224 of the frame, C * 20 and D * 14 (one step per column / row) and E, F as angles (4096 per turn); rcos is
+    /// sin a quarter turn on, so the phases start at 800b20b0 / 800b20b2 + a quarter turn.
+    /// </summary>
+    public void ScreenWarpChanged(ScreenWarpChange change)
+    {
+        var warp = Screen.Warp; var error = Error.Ok;
+        switch (change)
+        {
+            case ScreenWarpChange.Started:
+            {
+                float Target(int index) => (short)((warp.Values[index] + (long)warp.Steps[index] * warp.Ticks) >> 16);
+                var grid = new Vector2I(20, 14); const float turn = Mathf.Tau / 4096;
+                error = Scene.PrepareScreenDistortion(grid);
+                if (error == Error.Ok && !Scene.ScreenWarp.Visible) error = Scene.SetScreenDistortionPhase(new(warp.PhaseX * turn + Mathf.Pi / 2, warp.PhaseY * turn + Mathf.Pi / 2));
+                if (error == Error.Ok) error = Scene.SetScreenDistortion(grid, new(Target(0) / 320f, Target(1) / 224f), new(Target(2) * 20 * turn, Target(3) * 14 * turn), new(Target(4) * turn, Target(5) * turn), warp.Ticks);
+                break;
+            }
+            case ScreenWarpChange.Releasing: error = Scene.StopScreenDistortion(Math.Max(1, (int)warp.Ticks)); break;
+            case ScreenWarpChange.Stopped: error = Scene.StopScreenDistortion(0); break;
+            case ScreenWarpChange.Freed: error = Scene.StopScreenDistortion(0, release: true); break;
+        }
+        if (error != Error.Ok) throw new InvalidOperationException($"Screen distortion ({change}): the engine refused it ({error}).");
+    }
+
     public void BackgroundChanged()
     {
         if (Scene.SetScreenBackground(Color.Color8(Screen.BackgroundRed, Screen.BackgroundGreen, Screen.BackgroundBlue)) != Error.Ok) throw new InvalidOperationException("Screen background: the engine refused the e7 colour.");

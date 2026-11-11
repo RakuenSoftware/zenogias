@@ -175,6 +175,8 @@ public interface IFieldHost
     void ScreenChanged(int layer);
     /// <summary>e7 changed the clear colour (<see cref="FieldScreen.BackgroundRed"/>..).</summary>
     void BackgroundChanged();
+    /// <summary>fe 26 / fe 27 changed the screen distortion (<see cref="FieldScreen.Warp"/>).</summary>
+    void ScreenWarpChanged(ScreenWarpChange change);
     /// <summary>Light and depth-cue words (<see cref="FieldLighting"/>); <see cref="LightingChanged"/> hands them to the engine.</summary>
     FieldLighting Lighting { get; }
     void LightingChanged(bool fog);
@@ -323,8 +325,22 @@ public class UnboundFieldHost : IFieldHost
     public bool CompassHidden { get; set; }
     public virtual void ScreenChanged(int layer) { }
     public virtual void BackgroundChanged() { }
+    public virtual void ScreenWarpChanged(ScreenWarpChange change) { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
     public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
     public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
     public virtual void RequestBattle(int formation, FieldBattleReturn? destination) { Battles.Add((formation, destination)); Calls.Add($"battle({formation},{destination?.Field ?? -1},{destination?.Entry ?? -1})"); }
+}
+
+/// <summary>What fe 26 / fe 27 did to the screen distortion.</summary>
+public enum ScreenWarpChange
+{
+    /// <summary>fe 26: drawn, its parameters moving to new targets.</summary>
+    Started,
+    /// <summary>fe 27 0: the parameters run to 0 over the frames, then the distortion ends.</summary>
+    Releasing,
+    /// <summary>fe 27 2: ends at once.</summary>
+    Stopped,
+    /// <summary>fe 27 3: ends at once and its buffers are freed (800a47d4).</summary>
+    Freed,
 }
