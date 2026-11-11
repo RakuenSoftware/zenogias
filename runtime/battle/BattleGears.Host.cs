@@ -33,15 +33,6 @@ public sealed partial class BattleGears
         var home = _encounter.State[slot].Home;
         return ((int)Math.Round(home.X * 64), (int)Math.Round(-home.Y * 64), (int)Math.Round(home.Z * 64));
     }
-    /// <summary>800d39e4: the ability resource the next 73 casts (71 sets it; a mounted PrepareAbility stores its word &amp; 1ffh,
-    /// 800b9ef4..800b9f00).</summary>
-    public int MessageId { get; set; }
-    /// <summary>800591b4: the resource 73 asked for (800b8054); the battle frame casts it (800bea8c -> 800b8068) and clears it.</summary>
-    public int PendingMessage { get; set; }
-    /// <summary>800591b1: cleared by 73 (800b8054), set once the battle frame has loaded and cast the resource (800b808c).</summary>
-    public bool MessageDone { get; set; }
-    /// <summary>73 -> 800b8054(id): 800591b4 = id (halfword), 800591b1 = 0.</summary>
-    public void ShowMessage(int id) { PendingMessage = id & 0xffff; MessageDone = false; }
     /// <summary>800bf6cc: the action's hit display; the battle's receipt carries the damage, the interface shows it.</summary>
     public void HitCue() { Hits++; HitDisplay?.Invoke(); }
     /// <summary>800c4000 + (800c360c - 1) * 48h + slot: the current record's result byte for the slot (the playback's).</summary>
@@ -75,6 +66,24 @@ public sealed partial class BattleGears
     public void ReleaseBundle(GearController controller)
     {
         if (controller.Bundle is GearBundle bundle && controller.U8(0x63) != 0) BundleRelease?.Invoke(controller.Slot, bundle);
+    }
+    /// <summary>800d39e4: the battle's one prepared ability resource (<see cref="BattleState.PreparedAbility"/>).</summary>
+    public int AbilityResource { get => _encounter.State.PreparedAbility; set => _encounter.State.PreparedAbility = value; }
+    /// <summary>800591b4: the resource a 73 asked the battle frame to load and cast (0 = none); 800591b1: it was.</summary>
+    public int AbilityRequest { get; set; }
+    public bool AbilityCast { get; set; }
+    /// <summary>73 800b8054.</summary>
+    public void RequestAbility(int id) { AbilityRequest = id & 0xffff; AbilityCast = false; }
+    /// <summary>800b136c (from 800ba4e0, which the action driver's end 800b8ebc and the turn's end 800721e4 call, and from
+    /// the battle frame once the Gears' models are set up, 800beac8): while a combatant Gear's +38 is set or the action's
+    /// tasks are pending (800bf6f8) the battle frames run (800be790); then every combatant Gear's bundle is given back
+    /// (800b0060, controllers 800d3368[0..0ah]). False while it still waits.</summary>
+    public bool ReleaseBundles()
+    {
+        for (int slot = 0; slot < 0xb; slot++) if (Controllers[slot] is { } c && c.U8(0x38) != 0) return false;
+        if (Pending() != 0) return false;
+        for (int slot = 0; slot < 0xb; slot++) if (Controllers[slot] is { } c) Vm.FreeBundle(c);
+        return true;
     }
     /// <summary>The presentation's side of 05 (returns whether the sound set was registered) and 06.</summary>
     public Func<int, GearBundle, bool>? BundlePresentation;

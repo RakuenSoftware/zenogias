@@ -106,17 +106,34 @@ internal static class ProgramTables
     public static int Run(string image)
     {
         using var disc = XenoDisc.OpenImage(image);
-        int nulls = 0, ends = 0, rigs = 0;
+        int nulls = 0, ends = 0, rigs = 0, homes = 0;
         for (int rig = 0; rig < GearRigSource.Count; rig++)
         {
             GearRigData data;
             try { data = GearRigSource.Load(disc, rig); } catch (Exception error) when (error is System.IO.InvalidDataException or ArgumentException or IndexOutOfRangeException) { continue; }
             rigs++;
             for (int a = 0; a < data.Programs.Length; a++) if (data.Programs[a].Length == 0) nulls++;
+            if (data.Programs.Length > 0 && data.Programs[0].Length > 0)
+            {
+                // 800ace70: animation 0 places the root at the Gear's own home with 4a fdh (who else would after 8009ec4c).
+                bool home = false;
+                try { foreach (var (_, i) in GearProgramDecoder.Reachable(data.Programs[0])) if (i.Opcode == 0x4a && i.Argument == 0xfd) home = true; } catch (System.IO.InvalidDataException) { }
+                if (home) homes++;
+            }
             if (data.TableEnd != null) ends++;
             else Console.WriteLine($"rig {rig}: the program table has no end entry");
         }
-        Console.WriteLine($"GEARVM_PROGRAM_TABLES rigs={rigs} end_entry={ends} null_slots={nulls}");
+        // The battle's party Gears: animation 0 (started at setup, 800a9464) places the root at the home (4a fdh, 800ace70).
+        var overlay = XenoDisc.Unpack(disc.DirectoryFile(GearRigSource.BattleOverlayDirectory, GearRigSource.BattleOverlayFile));
+        int party = 0, partyHomes = 0;
+        for (int gear = 0; gear < 64; gear++)
+        {
+            GearRigData data;
+            try { data = GearRigSource.PartyGear(disc, overlay, gear); } catch (Exception) { break; }
+            party++;
+            try { foreach (var (_, i) in GearProgramDecoder.Reachable(data.Programs[0])) if (i.Opcode == 0x4a && i.Argument == 0xfd) { partyHomes++; break; } } catch (System.IO.InvalidDataException) { }
+        }
+        Console.WriteLine($"GEARVM_PROGRAM_TABLES rigs={rigs} end_entry={ends} null_slots={nulls} field_rig_home_4a_fd={homes} party_gears={party} party_home_4a_fd={partyHomes}");
         return 0;
     }
 }
