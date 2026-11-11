@@ -70,6 +70,9 @@ public sealed class FieldCamera
     /// <summary>9d: 800afa1c frames left (s16), 800afa20 the zoom as 16.16 (from 800af9fe), 800afa24 its per-frame
     /// step; follow flag 1 runs it (the frame update 80072c70 writes 800af9fe from it).</summary>
     public int ZoomTicks, ZoomFixed, ZoomStep;
+    /// <summary>Follow flag 0x10's distance move: 800afa10 frames left (s16), 800afa14 the distance as 16.16, 800afa18
+    /// its per-frame step (80072d74 writes 800af9f8 from it).</summary>
+    public int DistanceTicks, DistanceFixed, DistanceStep;
     /// <summary>f2: 800afa28 active, 800afa2a frames, 800afa2c "ends at zero" (all operands zero), 800afa30 the shake
     /// amplitude x, y, z (16.16) and 800afa3c its per-frame step. The frame update 80073090 advances it and draws a
     /// random offset within it (8003fa38); that part is the engine's camera shake, so after a shake starts the
@@ -108,6 +111,12 @@ public sealed class FieldCamera
     /// </summary>
     public bool Frame(IFieldHost host)
     {
+        bool rates = Modes(host);
+        return Tail(host) | rates;
+    }
+
+    private bool Modes(IFieldHost host)
+    {
         int mode = (short)Mode;
         bool rates = false;
         if (mode == 1) { FollowFrames = 0; ReturnFrames = 0; AdvanceTracks(); return false; }
@@ -128,6 +137,41 @@ public sealed class FieldCamera
         if (++ReturnFrames >= 0x41) { Mode = 0; return false; }
         if (Near(host.CameraGoal(CameraFocus.Target), host.CameraDrawn(CameraFocus.Target)) && Near(host.CameraGoal(CameraFocus.Eye), host.CameraDrawn(CameraFocus.Eye))) Mode = 0;
         return false;
+    }
+
+    /// <summary>
+    /// Every mode ends with 80072d74 and the heading mask (8007364c..80073668): follow flag 0x10 moves the distance
+    /// (800afa14 += 800afa18 while 800afa10 runs, 800af9f8 = its integer part; the flag drops, leaving only the low 16
+    /// bits of the word, when the count passes 0); while 800b21d8 counts down both rates are 1; the shake amplitude
+    /// advances while 800afa2a runs, or ends (800afa2c) at zero; three kernel draws (8003fa38) times the amplitude give
+    /// the offset, and an axis whose offset is negative is zeroed (the offset itself is the engine's shake); then 800afa2a counts down and the heading keeps 12 bits. The
+    /// drawn points' easing toward the goals is the engine's response. Returns true when the rates changed.
+    /// </summary>
+    private bool Tail(IFieldHost host)
+    {
+        bool rates = false;
+        if ((FollowFlags & 0x10) != 0)
+        {
+            if ((short)DistanceTicks != 0) { DistanceFixed = unchecked(DistanceFixed + DistanceStep); Distance = DistanceFixed >> 16; }
+            DistanceTicks = (short)(DistanceTicks - 1);
+            if ((short)DistanceTicks < 0) { FollowFlags &= 0xffef; DistanceTicks = 0; }
+        }
+        if (Release != 0)
+        {
+            rates = TargetRate != 1 || EyeRate != 1;
+            TargetRate = 1; EyeRate = 1; Release--;
+        }
+        if ((short)ShakeActive != 0)
+        {
+            if ((short)ShakeTicks != 0) Shake = new Fixed3(unchecked(Shake.X + ShakeStep.X), unchecked(Shake.Y + ShakeStep.Y), unchecked(Shake.Z + ShakeStep.Z));
+            else if ((short)ShakeEnds != 0) { Shake = default; ShakeActive = 0; ShakeEnds = 0; }
+            // 8007313c..800731fc: offset = rand() * amplitude (integer part) per axis; a negative offset zeroes the axis.
+            int x = host.KernelRandom() * (short)(Shake.X >> 16), y = host.KernelRandom() * (short)(Shake.Y >> 16), z = host.KernelRandom() * (short)(Shake.Z >> 16);
+            Shake = new Fixed3(x < 0 ? 0 : Shake.X, y < 0 ? 0 : Shake.Y, z < 0 ? 0 : Shake.Z);
+            if ((short)ShakeTicks > 0) ShakeTicks = (short)(ShakeTicks - 1);
+        }
+        Heading &= 0xfff;
+        return rates;
     }
 
     /// <summary>Script mode's track step (800734a0..80073648): a moving part with frames left adds its step to the track

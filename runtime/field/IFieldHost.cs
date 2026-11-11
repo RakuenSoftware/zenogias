@@ -161,6 +161,8 @@ public interface IFieldHost
     bool MovieRequested { get; }
     /// <summary>98 / 12 cleared 800adbec: the field leaves for <see cref="FieldControl.Field"/> at entry variable 2.</summary>
     void FieldChangeRequested();
+    /// <summary>Kernel rand() 8003fa38 (seed 8005a1fc): 0..0x7fff.</summary>
+    int KernelRandom();
     /// <summary>Field lifecycle and control words (<see cref="FieldControl"/>).</summary>
     FieldControl Control { get; }
     /// <summary>800b21d0: the menu button does not open the main menu (fe 4f clears, fe 50 / fe 54 set, fe 53 clears).</summary>
@@ -261,6 +263,9 @@ public class UnboundFieldHost : IFieldHost
     public virtual CameraFollow CameraFollow => new(Camera.Heading, Camera.Pitch, Camera.Distance, Zoom);
     public FieldScreen Screen { get; } = new();
     public FieldControl Control { get; } = new();
+    /// <summary>The kernel generator's seed (8005a1fc).</summary>
+    public Xeno.Battling.BattlingRandom Random;
+    public virtual int KernelRandom() => Random.Next();
     public bool FieldBusy { get; set; }
     public bool MovieRequested { get; set; }
     public int FieldChanges;

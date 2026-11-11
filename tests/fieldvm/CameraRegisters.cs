@@ -57,6 +57,9 @@ internal static class CameraRegisters
         Word("pitch 800af9fc", 0x17c, 2, c => c.Pitch, (c, v) => c.Pitch = v);
         list.Add(new("zoom 800af9fe", 0x17e, 2, h => h.Zoom, (h, v) => h.Zoom = v));
         Word("heading goal 800afa0c", 0x18c, 4, c => c.HeadingGoal, (c, v) => c.HeadingGoal = v);
+        Word("distance ticks 800afa10", 0x190, 2, c => c.DistanceTicks, (c, v) => c.DistanceTicks = v);
+        Word("distance 800afa14", 0x194, 4, c => c.DistanceFixed, (c, v) => c.DistanceFixed = v);
+        Word("distance step 800afa18", 0x198, 4, c => c.DistanceStep, (c, v) => c.DistanceStep = v);
         Word("zoom ticks 800afa1c", 0x19c, 2, c => c.ZoomTicks, (c, v) => c.ZoomTicks = v);
         Word("zoom 800afa20", 0x1a0, 4, c => c.ZoomFixed, (c, v) => c.ZoomFixed = v);
         Word("zoom step 800afa24", 0x1a4, 4, c => c.ZoomStep, (c, v) => c.ZoomStep = v);
@@ -83,17 +86,18 @@ internal static class CameraRegisters
         host.Camera.Release = release;
     }
 
-    public static string? Diff(UnboundFieldHost host, byte[] before, byte[] after, int release)
+    public static string? Diff(UnboundFieldHost host, byte[] before, byte[] after, int release, Func<int, bool>? engine = null)
     {
         foreach (var register in Registers)
         {
+            if (engine != null && engine(register.Offset)) continue;
             int expected = Read(after, register), actual = Mask(register, register.Get(host));
             if (expected != actual) return $"{register.Name}: retail {expected:x}, runtime {actual:x}";
         }
         var covered = new bool[before.Length];
         foreach (var register in Registers) for (int i = 0; i < register.Size; i++) covered[register.Offset + i] = true;
         for (int i = 0; i < before.Length; i++)
-            if (!covered[i] && before[i] != after[i]) return $"retail changed unmodelled byte 800af{0x880 + i:x3}";
+            if (!covered[i] && before[i] != after[i] && (engine == null || !engine(i))) return $"retail changed unmodelled byte 800af{0x880 + i:x3}";
         if (release != host.Camera.Release) return $"800b21d8 retail {release}, runtime {host.Camera.Release}";
         return null;
     }
@@ -160,5 +164,30 @@ internal static class CameraRegisters
         for (int i = 0x80; i < 0x84; i++) covered[i] = true;
         for (int i = 0; i < before.Length; i++) if (!covered[i] && before[i] != after[i]) return $"retail changed unmodelled byte {0x800b20fc + i:x8}";
         return null;
+    }
+
+    /// <summary>camera-frame cases (retail_camera_frame_cases.py): FieldCamera.Frame against the frame update 80073230.
+    /// The drawn points (800af880..), goals (800af8b0..) and the shake offset (800af8e0..) are the engine's presentation.</summary>
+    public static int RunFrames(string path)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(path));
+        int passed = 0, failed = 0;
+        static bool Engine(int offset) => offset < 0x20 || offset is >= 0x30 and < 0x50 || offset is >= 0x60 and < 0x6c;
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            var host = new UnboundFieldHost();
+            host.Random = new Xeno.Battling.BattlingRandom(item.GetProperty("seed").GetUInt32());
+            var before = Convert.FromHexString(item.GetProperty("camera").GetString()!);
+            Load(host, before, item.GetProperty("release").GetInt32());
+            host.Camera.FollowFrames = item.GetProperty("counters")[0].GetInt32(); host.Camera.ReturnFrames = item.GetProperty("counters")[1].GetInt32();
+            host.Camera.Frame(host);
+            var after = item.GetProperty("after");
+            string? mismatch = Diff(host, before, Convert.FromHexString(after.GetProperty("camera").GetString()!), after.GetProperty("release").GetInt32(), Engine);
+            if (mismatch is null && (after.GetProperty("counters")[0].GetInt32() != host.Camera.FollowFrames || after.GetProperty("counters")[1].GetInt32() != host.Camera.ReturnFrames)) mismatch = "mode counters 800adbac / 800adbb0";
+            if (mismatch is null) passed++;
+            else if (++failed <= 5) Console.WriteLine("MISMATCH frame: " + mismatch);
+        }
+        Console.WriteLine($"retail camera frame cases: {passed} match, {failed} differ");
+        return failed == 0 ? 0 : 1;
     }
 }

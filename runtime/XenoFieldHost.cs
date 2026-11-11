@@ -280,6 +280,8 @@ public sealed class XenoFieldHost : IFieldHost
 
     public FieldScreen Screen => Field.Screen;
     public FieldControl Control => Field.Control;
+    /// <summary>8003fa38 on the campaign's one kernel seed (XenoWorld.NextRandom).</summary>
+    public int KernelRandom() => World.NextRandom();
     /// <summary>800adb2c / 8004f308 / 800adb90 have no owner on the disc path yet (sound load, CD and the fe 4a family
     /// set them in retail); none of them is raised, so the field is never busy.</summary>
     public bool FieldBusy => false;
