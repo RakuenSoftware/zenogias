@@ -65,6 +65,7 @@ internal static class RetailCases
         var party = item.GetProperty("party").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var host = new Host(party) { Buttons = item.GetProperty("pad").GetInt32(), AccumulatedButtons = item.GetProperty("accumulated").GetInt32() };
         bool camera = item.TryGetProperty("camera", out var cameraHex);
+        if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!));
         if (camera) CameraRegisters.Load(host, Convert.FromHexString(cameraHex.GetString()!), item.GetProperty("release").GetInt32());
         if (item.TryGetProperty("positions", out var positions))
             for (int actor = 0; actor < ActorCount; actor++)
@@ -84,6 +85,8 @@ internal static class RetailCases
         {
             string? difference = CameraRegisters.Diff(host, Convert.FromHexString(cameraHex.GetString()!), Convert.FromHexString(after.GetProperty("camera").GetString()!), after.GetProperty("release").GetInt32());
             if (difference is not null) return "camera " + difference;
+            difference = CameraRegisters.DiffScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!), Convert.FromHexString(after.GetProperty("screen").GetString()!));
+            if (difference is not null) return "screen " + difference;
             if (after.GetProperty("projection").ValueKind == JsonValueKind.Number && (uint)after.GetProperty("projection").GetInt64() != (uint)host.Camera.Projection)
                 return $"projection retail {after.GetProperty("projection").GetInt64():x}, runtime {host.Camera.Projection:x}";
         }

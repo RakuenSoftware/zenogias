@@ -51,6 +51,14 @@ public sealed partial class FieldInterpreter
         });
         Register(0x76, static vm => vm.CameraRotationLock(false));                              // 80093a68
         Register(0x77, static vm => vm.CameraRotationLock(true));                               // 80093a98
+        Register(0xf1, static vm =>                                                                  // 8008b248
+        {
+            // 80071d08(1, operand 9 frames, r 3, g 5, b 7, mode 1); every operand through 800acdec.
+            int frames = vm.ImmediateOrVariable(9), red = vm.ImmediateOrVariable(3), green = vm.ImmediateOrVariable(5), blue = vm.ImmediateOrVariable(7), mode = vm.ImmediateOrVariable(1);
+            vm.Host.Screen.Start(1, frames, red, green, blue, mode);
+            vm.Host.ScreenChanged(1);
+            vm.Advance(11);
+        });
         Register(0xa1, static vm =>                                                                  // 8009a670
         {
             vm.Host.Camera.RotationStops = (byte)vm.ImmediateOrVariable(1);

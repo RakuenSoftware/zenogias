@@ -20,6 +20,7 @@
     <Compile Include="../../runtime/XenoFieldState.cs" />
     <Compile Include="../../runtime/field/FieldCamera.cs" />
     <Compile Include="../../runtime/field/IFieldHost.cs" />
+    <Compile Include="../../runtime/field/FieldScreen.cs" />
     <Compile Include="../../runtime/FieldLaunchState.cs" />
     <Compile Include="../../runtime/worldmap/*.cs" />
     <Compile Include="../../runtime/disc/XenoDisc*.cs" />

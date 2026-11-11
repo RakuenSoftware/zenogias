@@ -25,6 +25,7 @@ SCRIPT_FILE, ACTORS, ENTITIES, VARS = 0x80180000, 0x80190000, 0x801a0000, 0x800c
 ACTOR_COUNT, START = 4, 0x200
 # Field camera block 800af880..800afa10 (FieldCamera), 800b21d8, the run budget 800afc7c.
 CAMERA, CAMERA_SIZE, RELEASE, BUDGET = 0x800af880, 0x190, 0x800b21d8, 0x800afc7c
+SCREEN, SCREEN_SIZE = 0x800b20fc, 2 * 0x58   # screen colour effect layers (FieldScreen)
 # COP2 code the camera handlers reach: SquareRoot0 / VectorNormal (80048c4c..), Square0 (8004a414), SetGeomScreen (8004a14c).
 GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a14c, 0x8004a150))
 
@@ -88,6 +89,7 @@ class Sandbox:
         self.w(0x800afe9c, struct.pack('<H', case['pad'])); self.w(0x800afc6c, struct.pack('<H', case['accumulated']))
         self.w(VARS, bytes.fromhex(case['vars']))
         self.w(CAMERA, bytes.fromhex(case['camera'])); self.w(RELEASE, struct.pack('<I', case['release'])); self.w(BUDGET, struct.pack('<I', 8))
+        self.w(SCREEN, bytes.fromhex(case['screen']))
         self.gte = Gte(); self.projection = None
         for actor, entity in enumerate(case['entities']):
             self.w(ACTORS + actor * 0x5c + 0x4c, struct.pack('<I', ENTITIES + actor * 0x200))
@@ -98,7 +100,7 @@ class Sandbox:
         if cpu.reg_read(UC_MIPS_REG_PC) != RETURN: raise RuntimeError(f"handler for {code[0]:02x} did not return")
         return dict(vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
                     accumulated=struct.unpack('<H', self.r(0x800afc6c, 2))[0],
-                    camera=self.r(CAMERA, CAMERA_SIZE).hex(), release=struct.unpack('<I', self.r(RELEASE, 4))[0], budget=struct.unpack('<I', self.r(BUDGET, 4))[0], projection=self.projection, yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
+                    camera=self.r(CAMERA, CAMERA_SIZE).hex(), screen=self.r(SCREEN, SCREEN_SIZE).hex(), release=struct.unpack('<I', self.r(RELEASE, 4))[0], budget=struct.unpack('<I', self.r(BUDGET, 4))[0], projection=self.projection, yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
 
     def write_entity(self, base, e):
         self.w(base, struct.pack('<I', e['flags0'])); self.w(base + 4, struct.pack('<I', e['flags4']))
@@ -192,12 +194,20 @@ def camera_instruction(rng, op):
         return bytes([op]) + (struct.pack('<H', variable(rng)) if mode == 0 else word()) + bytes([mode])
     if op == 0x16d: return bytes([0xfe, 0x6d])
     if op == 0x16e: return bytes([0xfe, 0x6e]) + (struct.pack('<h', rng.randrange(-0x1000, 0x1000)) + bytes([0x80]) if rng.random() < 0.6 else struct.pack('<H', variable(rng)) + bytes([0]))
+    if op == 0xf1: return bytes([op]) + literal_or_variable(rng, [0, 1, 2, 3]) + b''.join(literal_or_variable(rng, [0, 0x40, 0xff]) for _ in range(3)) + struct.pack('<H', 0x8000 | rng.randrange(1, 60))
     if op == 0xa1: return bytes([op]) + literal_or_variable(rng, [0, 1, 0x81, 0xff])
     raise ValueError(op)
 
 
 CAMERA_OPS = [0xa0, 0x63, 0xa3, 0x9b, 0x99, 0x60, 0x64, 0xac, 0x61, 0x62, 0x65, 0x66, 0xab, 0x9a, 0xef, 0xad, 0xae, 0x1a8, 0x1a9,
-              0xaf, 0xb0, 0xb1, 0xf0, 0x16d, 0x16e, 0x76, 0x77, 0xa1]
+              0xaf, 0xb0, 0xb1, 0xf0, 0x16d, 0x16e, 0x76, 0x77, 0xa1, 0xf1]
+
+
+def screen_block(rng):
+    block = bytearray(rng.randrange(256) for _ in range(SCREEN_SIZE))
+    for layer in range(2):
+        for channel in range(3): struct.pack_into('<i', block, layer * 0x58 + 4 * channel, rng.randrange(-0x100, 0x10000))
+    return block.hex()
 
 
 def camera_block(rng):
@@ -226,7 +236,7 @@ def main():
                         entries=[[rng.randrange(0x400) for _ in range(32)] for _ in range(ACTOR_COUNT)],
                         party=[rng.choice([0, 1, 2, 3, 0xff]) for _ in range(3)], pad=rng.choice([0, 1 << rng.randrange(16), rng.randrange(0x10000)]), accumulated=rng.choice([0, rng.randrange(0x10000)]), ended=rng.randrange(2),
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=[random_entity(rng) for _ in range(ACTOR_COUNT)],
-                        camera=camera_block(rng), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(ACTOR_COUNT)])
+                        camera=camera_block(rng), screen=screen_block(rng), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(ACTOR_COUNT)])
             if op in (0x62, 0x66):  # 8009cd7c: an operand that resolves to no actor reads memory past the actor table
                 case['party'][0] = rng.randrange(ACTOR_COUNT)
             case['after'] = box.run(case)

@@ -88,4 +88,41 @@ internal static class CameraRegisters
         if (release != host.Camera.Release) return $"800b21d8 retail {release}, runtime {host.Camera.Release}";
         return null;
     }
+
+    // Screen colour layers 800b20fc + 0x58 * layer: (offset, size, field).
+    private static readonly (int Offset, int Size, string Name)[] ScreenFields =
+        [(0, 4, "Red"), (4, 4, "Green"), (8, 4, "Blue"), (0xc, 4, "RedStep"), (0x10, 4, "GreenStep"), (0x14, 4, "BlueStep"), (0x18, 2, "Mode"), (0x1a, 2, "Active"), (0x1c, 2, "Ticks")];
+
+    private static ref int Field(ScreenEffect effect, string name)
+    {
+        switch (name)
+        {
+            case "Red": return ref effect.Red; case "Green": return ref effect.Green; case "Blue": return ref effect.Blue;
+            case "RedStep": return ref effect.RedStep; case "GreenStep": return ref effect.GreenStep; case "BlueStep": return ref effect.BlueStep;
+            case "Mode": return ref effect.Mode; case "Active": return ref effect.Active; default: return ref effect.Ticks;
+        }
+    }
+
+    private static int ReadScreen(byte[] block, int offset, int size) => size == 4 ? BinaryPrimitives.ReadInt32LittleEndian(block.AsSpan(offset)) : BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(offset));
+
+    public static void LoadScreen(FieldScreen screen, byte[] block)
+    {
+        for (int layer = 0; layer < FieldScreen.Layers; layer++)
+            foreach (var (offset, size, name) in ScreenFields) Field(screen.Effects[layer], name) = ReadScreen(block, layer * 0x58 + offset, size);
+    }
+
+    public static string? DiffScreen(FieldScreen screen, byte[] before, byte[] after)
+    {
+        var covered = new bool[before.Length];
+        for (int layer = 0; layer < FieldScreen.Layers; layer++)
+            foreach (var (offset, size, name) in ScreenFields)
+            {
+                int expected = ReadScreen(after, layer * 0x58 + offset, size), actual = Field(screen.Effects[layer], name);
+                if (size == 2) actual = (short)actual;
+                if (expected != actual) return $"layer {layer} {name}: retail {expected:x}, runtime {actual:x}";
+                for (int i = 0; i < size; i++) covered[layer * 0x58 + offset + i] = true;
+            }
+        for (int i = 0; i < before.Length; i++) if (!covered[i] && before[i] != after[i]) return $"retail changed unmodelled byte {0x800b20fc + i:x8}";
+        return null;
+    }
 }

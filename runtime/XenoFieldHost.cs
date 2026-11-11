@@ -61,7 +61,27 @@ public sealed class XenoFieldHost : IFieldHost
     public void CameraFrame()
     {
         if (Camera.Frame(this)) CameraChanged(CameraChange.Response);
+        // 800adc08 (the hold that keeps a finished black layer active) has no established writer yet: clear.
+        for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: false);
         Scene.SetCameraScriptMode(Camera.Mode == 1);
+    }
+
+    public FieldScreen Screen => Field.Screen;
+    /// <summary>f1 started a screen colour layer: the engine's screen effect moves to the colour the layer reaches
+    /// (current + step * frames) over the same frames. Modes 0 mix at half opacity, 1 add, 2 subtract, 3 add at a
+    /// quarter: the PSX semi-transparency rates, as the converter's screen.color_effect lowering mapped them.</summary>
+    public void ScreenChanged(int layer)
+    {
+        var effect = Screen.Effects[layer];
+        float Channel(int value, int step) => Math.Clamp((value + (long)step * effect.Ticks) / 65280f, 0, 1);
+        var (blend, gain, alpha) = effect.Mode switch
+        {
+            0 => (CanvasItemMaterial.BlendModeEnum.Mix, 1f, .5f), 1 => (CanvasItemMaterial.BlendModeEnum.Add, 1f, 1f),
+            2 => (CanvasItemMaterial.BlendModeEnum.Sub, 1f, 1f), 3 => (CanvasItemMaterial.BlendModeEnum.Add, .25f, 1f),
+            _ => throw new InvalidOperationException($"Screen effect mode {effect.Mode} (f1 8008b248) is not a semi-transparency rate."),
+        };
+        var error = Scene.SetScreenColorEffect(new Color(Channel(effect.Red, effect.RedStep), Channel(effect.Green, effect.GreenStep), Channel(effect.Blue, effect.BlueStep), alpha), Math.Max(1, effect.Ticks), blend, false, gain, releaseWhenZero: true);
+        if (error != Error.Ok) throw new InvalidOperationException($"Screen effect: the engine refused layer {layer} ({error}).");
     }
 
     public void CameraChanged(CameraChange change)

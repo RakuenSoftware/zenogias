@@ -63,6 +63,9 @@ public interface IFieldHost
     /// <summary>The follow camera the frame update keeps (heading 800af9e6, pitch 800af9fc, distance 800af9f8,
     /// zoom 800af9fe), read by 99 and fe 6d into the snapshot.</summary>
     CameraFollow CameraFollow { get; }
+    /// <summary>The screen colour effects (800b20fc, f1); <see cref="ScreenChanged"/> hands a started layer to the engine.</summary>
+    FieldScreen Screen { get; }
+    void ScreenChanged(int layer);
     /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
     Fixed3 ActorPosition(int actor);
 }
@@ -99,6 +102,8 @@ public class UnboundFieldHost : IFieldHost
     public virtual Fixed3 CameraDrawn(CameraFocus focus) => focus == CameraFocus.Target ? TargetDrawn : EyeDrawn;
     public virtual bool CameraMoving(CameraFocus focus) => Camera.Ticks(focus) != 0;
     public virtual CameraFollow CameraFollow => new(Camera.Heading, Camera.Pitch, Camera.Distance, Zoom);
+    public FieldScreen Screen { get; } = new();
+    public virtual void ScreenChanged(int layer) { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
     public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
 }

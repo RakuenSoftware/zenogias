@@ -235,6 +235,8 @@ public sealed class XenoFieldState
     /// <summary>The script-written field camera registers (800af880..800afa10), including the hidden snapshot
     /// 800af930..800af93a that 99 / fe 6d fill and f0 / af / b0 / b1 read or overwrite.</summary>
     public readonly Xeno.Field.FieldCamera Camera = new();
+    /// <summary>The screen colour effect layers (800b20fc + 0x58 * layer) that f1 starts.</summary>
+    public readonly Xeno.Field.FieldScreen Screen = new();
     public readonly FieldCameraOrbitControl CameraOrbitControl = new();
     public readonly FieldCheckpointState Checkpoint;
     public readonly FieldMenuState Menu = new();
