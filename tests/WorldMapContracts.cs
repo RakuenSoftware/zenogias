@@ -14,13 +14,14 @@ public partial class WorldMapContracts : Node
     {
         try
         {
-            string casesFile="",discsRoot="",controlsFile="",yggdrasilFile="";
+            string casesFile="",discsRoot="",controlsFile="",yggdrasilFile="",arrivalsFile="";
             foreach (string argument in OS.GetCmdlineUserArgs())
             {
                 if (argument.StartsWith("--cases=")) casesFile=argument[8..];
                 else if (argument.StartsWith("--discs=")) discsRoot=argument[8..];
                 else if (argument.StartsWith("--controls=")) controlsFile=argument[11..];
                 else if (argument.StartsWith("--yggdrasil=")) yggdrasilFile=argument[12..];
+                else if (argument.StartsWith("--arrivals=")) arrivalsFile=argument[11..];
             }
             if (casesFile=="" || discsRoot=="") throw new ArgumentException("World-map contracts need --cases and --discs (the installed disc root).");
             // Every package is decoded from the installed Disc 1 files, as the game does.
@@ -171,8 +172,32 @@ public partial class WorldMapContracts : Node
                 }
                 if (ship.Departure.Field!=flight.GetProperty("field").GetInt32() || ship.Departure.Entry!=flight.GetProperty("entry").GetInt32()) throw new Exception("The departure names another field.");
             }
+            // The arrival against tests/validate_worldmap_arrival.py --export-cases (80073300, 800723d4, 80073398, 80073448).
+            int arrivals=0;
+            if (arrivalsFile!="")
+            {
+                using var arrivalDocument=JsonDocument.Parse(System.IO.File.ReadAllText(arrivalsFile));
+                foreach (var item in arrivalDocument.RootElement.GetProperty("cases").EnumerateArray())
+                {
+                    var package=Package(item.GetProperty("configuration").GetInt32()); var expected=item.GetProperty("expected");
+                    var travel=new WorldMapTravelState { Flags=item.GetProperty("flags").GetUInt16(), Resume=item.GetProperty("resume").GetUInt16() };
+                    int index=0; foreach (var word in item.GetProperty("saved").EnumerateArray()) travel.Saved[index++]=word.GetUInt16();
+                    var ygg=item.GetProperty("yggdrasil"); (travel.YggdrasilX,travel.YggdrasilY,travel.YggdrasilZ,travel.YggdrasilHeading)=(ygg[0].GetUInt16(),ygg[1].GetUInt16(),ygg[2].GetUInt16(),ygg[3].GetUInt16());
+                    bool mounted=false; foreach (var gear in item.GetProperty("gears").EnumerateArray()) mounted|=gear.GetInt32()!=0;
+                    int mode=travel.EntryTravelMode(mounted);
+                    var place=WorldMapArrivalRoutine.Resolve(travel,package,item.GetProperty("position").GetInt32(),item.GetProperty("heading").GetInt32(),item.GetProperty("battle").GetBoolean(),mode);
+                    int? Expected(string name)=>expected.GetProperty(name).ValueKind==JsonValueKind.Null?null:expected.GetProperty(name).GetInt32();
+                    bool placed=place.Source is not (WorldMapArrivalSource.Unplaced or WorldMapArrivalSource.BattleReturn);
+                    if (mode!=expected.GetProperty("mode").GetInt32() || travel.Resume!=expected.GetProperty("resume").GetInt32() || travel.Flags!=expected.GetProperty("flags").GetInt32()
+                        || place.Source.ToString()!=expected.GetProperty("source").GetString() || place.Heading!=expected.GetProperty("heading").GetInt32()
+                        || (placed?place.X:null)!=Expected("x") || (placed?place.Z:null)!=Expected("z") || (placed?place.Y:null)!=Expected("y"))
+                        throw new Exception($"Arrival case {arrivals} differs from retail: configuration {package.Configuration} position {item.GetProperty("position")} got {place} mode {mode}, retail {expected}.");
+                    arrivals++;
+                }
+                if (arrivals==0) throw new Exception("The arrival cases are empty.");
+            }
             if (opening.FadeFrames!=63 || opening.FootPeriod!=0x180 || opening.AboardPeriod!=0x300 || !opening.MayEnter(1,4) || opening.MayEnter(2,4) || opening.MayEnter(4,0) || !opening.MayEnter(5,2)) throw new Exception("The installed rules differ from the retail tables.");
-            GD.Print($"XENO_WORLDMAP_CONTRACT_PASS packages={packages.Count} lookups={lookups} selections={selections} timer_cases={timers} timer_steps={steps} start_checks={checks} first_encounters={rendered} unarmed_draws=0 fade_frames={opening.FadeFrames} menu_requests={requests} menu_dispatches={dispatches} yggdrasil_frames={flightFrames}");
+            GD.Print($"XENO_WORLDMAP_CONTRACT_PASS packages={packages.Count} lookups={lookups} selections={selections} timer_cases={timers} timer_steps={steps} start_checks={checks} first_encounters={rendered} unarmed_draws=0 fade_frames={opening.FadeFrames} menu_requests={requests} menu_dispatches={dispatches} yggdrasil_frames={flightFrames} arrivals={arrivals}");
             GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }

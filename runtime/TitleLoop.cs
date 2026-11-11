@@ -127,7 +127,7 @@ public partial class TitleLoop : Node
                 // The world map runs its own tasks over the live campaign (WorldMapTasks); there is no event program.
                 SceneTickHz=30;
                 if (!Mathf.IsEqualApprox(view.Field.PresentationHz,SceneTickHz)) throw new InvalidOperationException("The world map is not a 30 Hz scene.");
-                view.LoadWorldMap(Campaign??throw new InvalidOperationException("The world map needs the live campaign."),WorldMapDisc,WorldMapConfiguration);
+                view.LoadWorldMap(Campaign??throw new InvalidOperationException("The world map needs the live campaign."),WorldMapDisc,WorldMapConfiguration,FieldEntry,_worldMapArrival);
             }
             else
             {

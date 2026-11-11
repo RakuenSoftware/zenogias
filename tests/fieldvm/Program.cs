@@ -38,6 +38,7 @@ internal static class Program
             case "run": return DryRun.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "4")), int.Parse(Option("--frames", "300")), Convert.ToInt32(Option("--pad", "0"), 16));
             case "menu-sites": return MenuSites.Run(disc1, Convert.ToInt32(Option("--opcode", "159"), 16));
             case "menu-parity": return MenuParity.Run(disc1, Option("--reference", "/home/virant/dev/wol/xeno-agents/fieldmenus-work/menu_reference.json"));
+            case "worldmap-entries": return WorldMapEntries.Run(Option("--disc", "1") == "2" ? disc2 : disc1, Option("--out", "/home/virant/dev/wol/xeno-agents/worldmap4-work/entries.json"));
             case "scan": return OpcodeScanner.Run(new[] { disc1, disc2 }, Option("--report", "/home/virant/dev/wol/xeno-agents/OPCODES_FIELD.md"), FieldInterpreter.ImplementedSet());
             default: Console.Error.WriteLine($"Unknown mode {mode}."); return 2;
         }

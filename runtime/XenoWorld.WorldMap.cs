@@ -7,6 +7,15 @@ namespace Xeno;
 /// file 37, loaded at 0x8006faf0) both read and write. Each field is one retail halfword, kept raw.</summary>
 public sealed class WorldMapTravelState
 {
+    /// <summary>+0x1820..+0x182a: the saved place on foot or in Gears. +0x1820 x and +0x1822 z in map units, +0x1824 the
+    /// leader's heading: the player task stores them on its init (8008a4e0..8008a514) and on its update (8008b240..8008b270);
+    /// +0x1826..+0x182a are the Gear headings of the player Gear and party Gears (Noah worldmapPlayerGear/PartyGear). The
+    /// arrival reads +0x1820..+0x1824 when <see cref="Resume"/> is set (800733d8..8007340c). No field instruction touches them.</summary>
+    public readonly ushort[] Saved = new ushort[6];
+    /// <summary>+0x1836: the next arrival resumes at the saved place of the travel mode (800723d4 -> 80073398, which
+    /// clears it). The program sets it only in its debug default (80070e50, +0x2320 == 0) and clears it on its menu return
+    /// (80075d20); otherwise it comes from the saved record.</summary>
+    public ushort Resume;
     /// <summary>+0x182c, +0x182e, +0x1830: saved Yggdrasil position in map units. Field fe ba stores and fe b9 loads
     /// them; the map loads them at 8008dff4 and stores them at 8008e034.</summary>
     public ushort YggdrasilX, YggdrasilY, YggdrasilZ;
@@ -46,6 +55,9 @@ public sealed class WorldMapTravelState
     /// <summary>80073300..80073344 (travel mode, 8009be10): not aboard -> 1 on foot or 2 when a party member is in
     /// a Gear; aboard -> Yggdrasil type 1 -> 4, type 2 -> 5, types 3 and 4 -> 7. Mover rows 4..7 of the passability
     /// table 8009bac8 belong to the ship.</summary>
+    /// <summary>80073300 as the map's entry runs it (80070f5c) with 8009be10 still zero from the program's cleared bss:
+    /// an aboard form outside 1..4 leaves the mode unset (0).</summary>
+    public int EntryTravelMode(bool mounted) => Aboard && YggdrasilType is < 1 or > 4 ? 0 : TravelMode(mounted);
     public int TravelMode(bool mounted) => !Aboard ? (mounted ? 2 : 1) : YggdrasilType switch { 1 => 4, 2 => 5, 3 or 4 => 7, _ => throw new InvalidOperationException($"Travel flags {Flags:x4} name no Yggdrasil form.") };
 
     internal void WriteSave(Utf8JsonWriter writer)
@@ -54,6 +66,8 @@ public sealed class WorldMapTravelState
         writer.WriteStartArray("yggdrasil"); writer.WriteNumberValue(YggdrasilX); writer.WriteNumberValue(YggdrasilY); writer.WriteNumberValue(YggdrasilZ); writer.WriteNumberValue(YggdrasilHeading); writer.WriteEndArray();
         writer.WriteNumber("flags",Flags);
         if (Minimap != 0) writer.WriteNumber("minimap",Minimap);
+        if (Resume != 0) writer.WriteNumber("resume",Resume);
+        if (Array.Exists(Saved, word => word != 0)) { writer.WriteStartArray("saved"); foreach (ushort word in Saved) writer.WriteNumberValue(word); writer.WriteEndArray(); }
         writer.WriteStartArray("thames"); writer.WriteNumberValue(ThamesX); writer.WriteNumberValue(ThamesZ); writer.WriteNumberValue(ThamesRoute); writer.WriteNumberValue(ThamesPlaced); writer.WriteEndArray();
         writer.WriteStartArray("drift"); writer.WriteNumberValue(DriftLowX); writer.WriteNumberValue(DriftX); writer.WriteNumberValue(DriftLowZ); writer.WriteNumberValue(DriftZ); writer.WriteNumberValue(DriftPlaced); writer.WriteNumberValue(DriftScriptMark); writer.WriteEndArray();
         writer.WriteEndObject();
@@ -72,6 +86,8 @@ public sealed class WorldMapTravelState
         Words(source,"yggdrasil",words[..4]); (YggdrasilX,YggdrasilY,YggdrasilZ,YggdrasilHeading)=(words[0],words[1],words[2],words[3]);
         Flags=source.GetProperty("flags").GetUInt16();
         Minimap=source.TryGetProperty("minimap",out var minimap)?minimap.GetUInt16():(ushort)0;
+        Resume=source.TryGetProperty("resume",out var resume)?resume.GetUInt16():(ushort)0;
+        if (source.TryGetProperty("saved",out _)) Words(source,"saved",Saved); else Array.Clear(Saved);
         Words(source,"thames",words[..4]); (ThamesX,ThamesZ,ThamesRoute,ThamesPlaced)=(words[0],words[1],words[2],words[3]);
         Words(source,"drift",words); (DriftLowX,DriftX,DriftLowZ,DriftZ,DriftPlaced,DriftScriptMark)=(words[0],words[1],words[2],words[3],words[4],words[5]);
     }
