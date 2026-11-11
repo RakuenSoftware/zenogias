@@ -156,6 +156,35 @@ public static class BattlingMath
         result=composed;
     }
 
+    /// <summary>Kernel ScaleMatrix 80049dcc: column j of the rotation times scale j (32-bit product), shifted right by
+    /// 12 and kept to its low 16 bits (no saturation, unlike 800731f8).</summary>
+    public static void ScaleMatrix(ref BattlingMatrix matrix, int x, int y, int z)
+    {
+        static short Scale(short value, int factor) => unchecked((short)(value * factor >> 12));
+        matrix.M00=Scale(matrix.M00,x); matrix.M10=Scale(matrix.M10,x); matrix.M20=Scale(matrix.M20,x);
+        matrix.M01=Scale(matrix.M01,y); matrix.M11=Scale(matrix.M11,y); matrix.M21=Scale(matrix.M21,y);
+        matrix.M02=Scale(matrix.M02,z); matrix.M12=Scale(matrix.M12,z); matrix.M22=Scale(matrix.M22,z);
+    }
+
+    /// <summary>Kernel 80049cec (ApplyMatrixSV into longs) and RotTrans 8004a6dc (with the translation): MVMVA of the
+    /// rotation and an s16-truncated vector, MAC kept.</summary>
+    public static BattlingVector ApplyShort(in BattlingMatrix matrix, int x, int y, int z, bool translate)
+    {
+        x=(short)x; y=(short)y; z=(short)z;
+        int tx=translate?matrix.Tx:0, ty=translate?matrix.Ty:0, tz=translate?matrix.Tz:0;
+        return new(unchecked((int)(((long)tx<<12)+(long)matrix.M00*x+(long)matrix.M01*y+(long)matrix.M02*z>>12)),
+                   unchecked((int)(((long)ty<<12)+(long)matrix.M10*x+(long)matrix.M11*y+(long)matrix.M12*z>>12)),
+                   unchecked((int)(((long)tz<<12)+(long)matrix.M20*x+(long)matrix.M21*y+(long)matrix.M22*z>>12)));
+    }
+
+    /// <summary>Kernel OuterProduct12 8004a480: a x b with a's s16-truncated components on the matrix diagonal and b's in
+    /// IR, OP with the shift (MAC kept).</summary>
+    public static BattlingVector OuterProduct12(in BattlingVector a, in BattlingVector b)
+    {
+        long d1=(short)a.X, d2=(short)a.Y, d3=(short)a.Z, i1=(short)b.X, i2=(short)b.Y, i3=(short)b.Z;
+        return new(unchecked((int)(d2*i3-d3*i2>>12)), unchecked((int)(d3*i1-d1*i3>>12)), unchecked((int)(d1*i2-d2*i1>>12)));
+    }
+
     /// <summary>Program 800731f8: multiplies the three columns of the rotation by three s16 factors (4096 = 1.0),
     /// each product shifted right by 12 and saturated to s16.</summary>
     public static void ScaleColumns(ref BattlingMatrix matrix, short x, short y, short z)
