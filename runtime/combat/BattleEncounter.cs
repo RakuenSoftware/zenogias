@@ -29,7 +29,8 @@ public sealed partial class BattleEncounter
     private readonly Func<XenoWorld,CommandResult>?[] _reactions=new Func<XenoWorld,CommandResult>?[BattleState.SlotCount];
     private readonly BattleParticipant[][] _opponents=new BattleParticipant[BattleState.SlotCount][];
 
-    public BattleEncounter(XenoWorld world,JsonElement source,CommandExecutor<XenoWorld,CombatCommand> commands)
+    /// <param name="decider">The enemy AI interpreter, for a source without compiled "decisions" (the disc path).</param>
+    public BattleEncounter(XenoWorld world,JsonElement source,CommandExecutor<XenoWorld,CombatCommand> commands,IEnemyDecider? decider=null)
     {
         if (source.GetProperty("schema").GetInt32()!=1) throw new ArgumentException("Unsupported native encounter schema.");
         if (world.Battle!=null) throw new InvalidOperationException("An encounter is already active.");
@@ -168,7 +169,18 @@ public sealed partial class BattleEncounter
             }
             var bindings=new EnemyDecisionBindings(commands);
             EnemyDecisionState.Bind(bindings);
-            foreach (var decision in source.GetProperty("decisions").EnumerateArray())
+            if (decider!=null)
+            {
+                if (source.TryGetProperty("decisions",out _)) throw new ArgumentException("An encounter takes its enemy decisions from compiled decisions or from the enemy AI interpreter, not both.");
+                for (int slot=3;slot<BattleState.SlotCount;slot++)
+                {
+                    if (!State[slot].Filled) continue;
+                    _decisions[0,slot]=decider.Program(State,slot,State[slot].EnemyType,BattleProgram.Turn)??throw new ArgumentException($"Enemy slot {slot} has no turn program.");
+                    _decisions[1,slot]=decider.Program(State,slot,State[slot].EnemyType,BattleProgram.Reaction);
+                    _decisions[2,slot]=decider.Program(State,slot,State[slot].EnemyType,BattleProgram.EndTurn);
+                }
+            }
+            else foreach (var decision in source.GetProperty("decisions").EnumerateArray())
             {
                 var origin=decision.GetProperty("source");int slot=origin.GetProperty("slot").GetInt32();int program=origin.GetProperty("program").GetInt32() switch { 0=>0,2=>1,3=>2,_=>throw new ArgumentException("Invalid enemy program phase.") };
                 if (slot is <3 or >10 || !State[slot].Filled || _decisions[program,slot]!=null) throw new ArgumentException("An enemy decision has no unique encounter owner.");
@@ -205,8 +217,10 @@ public sealed partial class BattleEncounter
                             State.PlayerForms[slot,gear<0?0:1]=true;
                             if(profile.TryGetProperty("techniques",out var techniques))foreach(var technique in techniques.EnumerateArray())
                             {
+                                // The descriptor is record +0 (a halfword); a targeting mode the rules do not model is refused when the
+                                // technique is selected (SelectAbilityTargets), not here, so the encounter loads every learned ability.
                                 int ability=technique.GetProperty("ability").GetInt32(),record=technique.GetProperty("record").GetInt32(),cost=technique.GetProperty("cost").GetInt32(),animation=technique.GetProperty("animation").GetInt32(),descriptor=technique.GetProperty("descriptor").GetInt32();
-                                if((uint)ability>=16 || (uint)record>=profile.GetProperty("records").GetArrayLength() || profile.GetProperty("records")[record].ValueKind==JsonValueKind.Null || cost<0 || animation<0 || (descriptor&~0xf001)!=0 || _techniques[slot][gear<0?0:1][ability]!=null)throw new ArgumentException("Invalid original technique definition.");
+                                if((uint)ability>=16 || (uint)record>=profile.GetProperty("records").GetArrayLength() || profile.GetProperty("records")[record].ValueKind==JsonValueKind.Null || cost<0 || animation<0 || (descriptor&~0xffff)!=0 || _techniques[slot][gear<0?0:1][ability]!=null)throw new ArgumentException("Invalid original technique definition.");
                                 _techniques[slot][gear<0?0:1][ability]=new(record,animation,cost,descriptor,technique.TryGetProperty("prepare",out var prepare)?prepare.GetInt32():-1);
                             }
                             if(gear>=0 && profile.TryGetProperty("gear_attacks",out var gearAttacks))

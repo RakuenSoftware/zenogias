@@ -103,6 +103,7 @@
     <Compile Include="EscortContracts.cs" />
     <Compile Include="EnemyDecisionContracts.cs" />
     <Compile Include="EncounterContracts.cs" />
+    <Compile Include="DiscBattleContracts.cs" />
     <Compile Include="MixedEncounterContracts.cs" />
     <Compile Include="EscapeContracts.cs" />
     <Compile Include="MenuContracts.cs" />
