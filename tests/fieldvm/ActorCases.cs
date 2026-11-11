@@ -41,7 +41,7 @@ internal static class ActorCases
             var code = Convert.FromHexString(item.GetProperty("code").GetString()!);
             int at = item.GetProperty("entities")[0].GetProperty("pc").GetInt32() - Start;
             string name = (code[at] == 0xfe ? $"fe{code[at + 1]:x2}" : $"{code[at]:x2}") + (at > 0 ? "+" : ""); string? mismatch;
-            try { mismatch = Compare(item, code, overlay, setup, extra); } catch (Exception error) { mismatch = "threw " + error.Message; }
+            try { mismatch = Compare(item, code, overlay, setup, extra); } catch (Exception error) { mismatch = "threw " + error.Message + (Environment.GetEnvironmentVariable("FIELDVM_TRACE") == "1" ? error.StackTrace : ""); }
             var tally = per.GetValueOrDefault(name);
             if (mismatch is null) { passed++; tally.Pass++; } else { failed++; tally.Fail++; if (tally.Fail <= 3) Console.WriteLine($"MISMATCH {name} {Convert.ToHexStringLower(code)}: {mismatch}"); }
             per[name] = tally;

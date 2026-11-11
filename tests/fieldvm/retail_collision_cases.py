@@ -60,14 +60,14 @@ class CollisionSandbox(motion.MotionSandbox):
         return ENTRIES[kind], base.RETURN
 
     def prepare(self, case):
-        c = case['collision']; self.commits = []
+        c = case['collision']; self.commits = []; self.steps = []; self.blocked = 0
         self.w(DEBUG, struct.pack('<I', 1)); self.w(PRESSED, struct.pack('<H', c['pressed'])); self.w(LATCH, struct.pack('<I', c['latch']))
         self.w(SUSPENDED, bytes([c['suspended']])); self.w(motion.SETTLED, struct.pack('<I', 1)); self.w(motion.FREE_MOVE, struct.pack('<I', 0))
         self.w(0x800b2174, struct.pack('<h', 0)); self.w(0x800adc10, struct.pack('<I', 0))
         for actor, words in enumerate(case['actors']):
             script = ENTITIES + actor * 0x200; model = MODEL + actor * 0x100
             self.w(script + 0x74, bytes([words['carrier']])); self.w(script + 0xe3, bytes([words['counter3']])); self.w(script + 0x14, struct.pack('<I', words['material']))
-            self.w(script + 0x110, struct.pack('<I', RECORDS + 0x10 * actor)); self.w(RECORDS + 0x10 * actor, struct.pack('<3Hh', *words['carrier_record']))
+            self.w(script + 0x110, struct.pack('<I', RECORDS + 0x10 * actor)); self.w(RECORDS + 0x10 * actor, struct.pack('<3H2xh', *words['carrier_record']))
             self.w(script + 0x134, struct.pack('<I', 0x80 if words['carrier_allocated'] else 0))
             self.w(model + 0x7c, struct.pack('<I', MODEL_STATE)); self.w(model + 0x84, struct.pack('<h', words['ground']))
             self.w(script + 0x50, struct.pack('<3i', *words['normal'])); self.w(script + 0x62, struct.pack('<h', 0))
@@ -94,7 +94,7 @@ class CollisionSandbox(motion.MotionSandbox):
         for actor in range(ACTOR_COUNT):
             script = ENTITIES + actor * 0x200
             record_at = struct.unpack('<I', self.r(script + 0x110, 4))[0]
-            words.append(dict(carrier=self.r(script + 0x74, 1)[0], counter3=self.r(script + 0xe3, 1)[0], record=list(struct.unpack('<3Hh', self.r(record_at, 8))),
+            words.append(dict(carrier=self.r(script + 0x74, 1)[0], counter3=self.r(script + 0xe3, 1)[0], record=list(struct.unpack('<3H2xh', self.r(record_at, 10))),
                               allocated=struct.unpack('<I', self.r(script + 0x134, 4))[0] & 0x80))
         trail = []
         for index in range(32):
@@ -116,7 +116,7 @@ def record(rng):
 def main():
     image, out = sys.argv[1], sys.argv[2]
     per = int(sys.argv[3]) if len(sys.argv) > 3 else 500
-    box = CollisionSandbox(image); rng = random.Random(20261111); cases = []
+    box = CollisionSandbox(image); rng = random.Random(20261111); cases = []; failures = 0
     for kind in ('step', 'talk', 'follow', 'record'):
         made = 0
         while made < per:
@@ -137,7 +137,7 @@ def main():
                 w['normal'] = [rng.randrange(-4096, 4097) for _ in range(3)]
                 w['object_flags'] = 0x200 | (rng.randrange(0x10000) & ~0xfc0) | (0x40 if rng.random() < 0.3 else 0)
                 if rng.random() < 0.3: w['object_flags'] |= 0x20
-                w['speed'] = rng.choice([0x100, 0x80, 0x200]) if w['object_flags'] & 0x40 == 0 else rng.choice([0x100, 0x80, 0x200, 0x1000])
+                w['speed'] = rng.choice([0x100, 0x80, 0x200])   # model rate +0xac = speed & 0xfff: never 0 (80022974 divides by it)
                 w['character'] = rng.choice([0, 1, 2, 3, 0xff]); w['model_speed'] = rng.choice([0, 0x40000]); w['scales'] = [rng.choice([0x1000, 0x800]), 0x1000, rng.choice([0x1000, 0x800])]
                 e['flags0'] = (e['flags0'] & ~1) | (1 if rng.random() < 0.1 else 0)
                 for bit in (0x2000, 0x80, 0x10, 0x40800, 0x10000, 0x220000, 0xa20000, 0x8000000, 0x1000000):
@@ -148,6 +148,18 @@ def main():
                 for slot in e['slots']:
                     if rng.random() < 0.4: slot['flags'] |= 0x3c0000
                     if rng.random() < 0.5: slot['flags'] &= ~0x400000
+            if kind == 'follow':
+                # Followers: idle-marked party characters, drawn.
+                for actor, (e, w) in enumerate(zip(entities, words)):
+                    if actor != controlled and rng.random() < 0.8:
+                        e['flags0'] |= 0x1000000; w['object_flags'] &= ~0x20; w['character'] = rng.choice([0, 1, 2, 3])
+            if kind == 'step':
+                # Most others within reach of the controlled actor's circle.
+                for actor, w in enumerate(words):
+                    if actor != controlled and rng.random() < 0.7:
+                        w['position'] = [(words[controlled]['position'][axis] + (rng.randrange(-12, 13) << 16 if axis != 1 else rng.choice([0, 0, -0x100000, -0x300000, 0x80000]))) & 0xffffffff for axis in range(3)]
+                        w['position'] = [v - (1 << 32) if v & 0x80000000 else v for v in w['position']]
+                        w['bounds'][3] = rng.choice([0x10, 0x20]); w['bounds'][1] = rng.choice([0x10, 0x30])
             entities[controlled]['flags0'] &= ~1
             if kind == 'step': entities[controlled]['flags0'] &= ~0x10000 if rng.random() < 0.8 else ~0
             trail = dict(records=[record(rng) for _ in range(32)], index=[rng.randrange(32) for _ in range(3)], recorded=rng.choice([-1, 0]), stand=rng.choice([0, 0, 1]), keep_up=rng.choice([0, 0, 0, 1]))
@@ -160,7 +172,7 @@ def main():
                         collision=collision,
                         motion=dict(settled=1, tick=0, blocked=False, triangle=0, materials=[0, 0, 0, 0], normal=[0, -4096, 0], launch=0, jump_animation=3, ground=0, push_scale=0x1000,
                                     push_heading=0, suspended=collision['suspended'], material=words[0]['material'], counter3=words[0]['counter3'], fall=0, scale=[0x1000, 0x1000]))
-            for w in words: w['model82'] = 0
+            for w in words: w['model82'] = 0; w['model2c'] = 0
             try: case['after'] = box.run_case(case)
             except Exception as error:   # a state the routine cannot run (unicorn fault): not a case
                 continue

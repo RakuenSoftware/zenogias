@@ -57,6 +57,7 @@ internal static class CollisionCases
 
     public static string? Compare(JsonElement item, FieldInterpreter vm, UnboundFieldHost host)
     {
+        host.Calls.RemoveAll(call => call.StartsWith("face(", System.StringComparison.Ordinal));   // 80081f80 runs live in the oracle
         var after = item.GetProperty("after").GetProperty("collision"); var words = after.GetProperty("actors");
         for (int actor = 0; actor < words.GetArrayLength(); actor++)
         {

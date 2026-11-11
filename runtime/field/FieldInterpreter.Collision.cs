@@ -270,8 +270,10 @@ public sealed partial class FieldInterpreter
                     continue;
                 }
             }
-            record = Trail.Records[Trail.Index[slot]];
+            // 8008191c: +0 bit 0x800 from the record read first (its index before 800b21cf moved it), the rest from the
+            // record at the follower's index now.
             if ((record.Flags0 & 0x800) != 0) entity.Flags0 |= 0x800; else entity.Flags0 &= ~0x800u;
+            record = Trail.Records[Trail.Index[slot]];
             if ((short)record.Animation != (short)actor.Animation) Animate(index, (short)record.Animation);
             Host.SetActorLayer(index, record.Layer);
             actor.ObjectC = record.VelocityX; actor.Lift = record.Lift; actor.Object14 = record.VelocityZ;

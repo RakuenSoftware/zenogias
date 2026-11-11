@@ -584,7 +584,7 @@ public sealed partial class FieldInterpreter
     }
 
     /// <summary>800adb90: fe 4a's file read is in flight until fe 4b hands it over (98 / 12 wait on it, FieldBusy).</summary>
-    public int ActorFileLoading;
+    public int FileReadPending;
 
     /// <summary>
     /// fe 4a (8008ace8): while 800adb90 or 800adb2c is set it waits (the PC stays); while the disc reader is busy (8008a558)
@@ -593,12 +593,12 @@ public sealed partial class FieldInterpreter
     /// </summary>
     private void LoadActorFile()
     {
-        if (ActorFileLoading != 0 || Host.MusicStreaming) return;
+        if (FileReadPending != 0 || Host.MusicStreaming) return;
         if (Host.DiscBusy) { Yielded = true; return; }
         int file = ImmediateOrVariable(2) + 0x77a;
         Host.Actor(Actor).File = (short)file;
         Host.ReadActorFile(Actor, file);
-        ActorFileLoading = 1;
+        FileReadPending = 1;
         Advance(4);
         Yielded = true;
     }
@@ -609,7 +609,7 @@ public sealed partial class FieldInterpreter
     {
         Yielded = true;
         if (Host.DiscBusy) return;
-        ActorFileLoading = 0;
+        FileReadPending = 0;
         Host.BindActorFile(Actor);
         Advance(2);
     }
