@@ -136,7 +136,7 @@ internal static class RetailCases
         if (lifecycle)
         {
             var words = Convert.FromHexString(lifecycleHex.GetString()!);
-            host.Control.Running = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(4)); host.Control.Ready = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0xc)); host.Control.Prepared = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(8));
+            host.Control.ModuleExit = BinaryPrimitives.ReadInt32LittleEndian(words); host.Control.Running = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(4)); host.Control.Ready = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0xc)); host.Control.Prepared = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(8));
             host.Control.PlayerHold = item.GetProperty("hold").GetInt32();
             host.Control.Exit = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0x14));
             var busy = item.GetProperty("busy");
@@ -203,6 +203,11 @@ internal static class RetailCases
         host.Menus.Request = (int)gates[3];
         int[] menuWords = item.TryGetProperty("menus", out var menuCase) ? menuCase.EnumerateArray().Select(e => e.GetInt32()).ToArray() : [0, 0, 0, 0xff, 0];
         host.Menus.Pending = menuWords[0]; host.Menus.Parameter = menuWords[1]; host.Menus.Mode = menuWords[2]; host.Menus.Override = menuWords[3]; host.Menus.ResumeEntry = menuWords[4];
+        if (item.TryGetProperty("title", out var title))
+        {
+            host.Control.PauseDisabled = title[0].GetInt32(); host.Menus.ReturnFade = title[1].GetInt32(); host.Control.NextMode = title[2].GetInt32();
+            int index = 0; foreach (var word in item.GetProperty("directories").EnumerateArray()) host.Directories[index++] = (short)word.GetInt32();
+        }
         var vm = new FieldInterpreter(script, bank, host);
         vm.Started = item.TryGetProperty("sound", out var soundWords) && soundWords.GetProperty("field_change").GetBoolean() || item.TryGetProperty("started", out var started) && started.GetInt32() != 0;   // 800adb1c (the snapshot's 0 otherwise)
         var entities = item.GetProperty("entities");
@@ -241,8 +246,9 @@ internal static class RetailCases
             if (lifecycle) {
             if (after.GetProperty("switches")[0].GetInt32() > 1 || after.GetProperty("switches")[1].GetInt32() > 1) return "menu / compass byte is not 0/1";
             var lifecycleAfter = Convert.FromHexString(after.GetProperty("lifecycle").GetString()!); var lifecycleBefore = Convert.FromHexString(lifecycleHex.GetString()!);
-            // 800adbd8 and 800adbe8 stay; 800adbdc (+4), 800adbe0 (+8) and 800adbe4 (+0xc) are FieldControl's.
-            if (!lifecycleAfter.AsSpan(0, 4).SequenceEqual(lifecycleBefore.AsSpan(0, 4)) || !lifecycleAfter.AsSpan(0x10, 4).SequenceEqual(lifecycleBefore.AsSpan(0x10, 4))) return "retail changed a lifecycle word";
+            // 800adbe8 stays; 800adbd8 (+0), 800adbdc (+4), 800adbe0 (+8) and 800adbe4 (+0xc) are FieldControl's.
+            if (!lifecycleAfter.AsSpan(0x10, 4).SequenceEqual(lifecycleBefore.AsSpan(0x10, 4))) return "retail changed a lifecycle word";
+            if (BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter) != host.Control.ModuleExit) return $"800adbd8 retail {BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter)}, runtime {host.Control.ModuleExit}";
             if (BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(4)) != host.Control.Running || BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(8)) != host.Control.Prepared || BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0xc)) != host.Control.Ready)
                 return $"800adbdc/800adbe0/800adbe4 retail {BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(4))}/{BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(8))}/{BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0xc))}, runtime {host.Control.Running}/{host.Control.Prepared}/{host.Control.Ready}";
             if (BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0x14)) != host.Control.Exit) return $"800adbec retail {BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0x14))}, runtime {host.Control.Exit}";
@@ -400,6 +406,11 @@ internal static class RetailCases
                     return $"music state retail {requested}/{pendingAfter}/{start}, runtime {r.RequestedMusic}/{r.PendingMusic}/{r.MusicStartVolume}";
             }
             if (!expected.SequenceEqual(host.RecordedSound.Calls)) return $"sound calls retail [{string.Join("; ", expected)}], runtime [{string.Join("; ", host.RecordedSound.Calls)}]";
+        }
+        if (after.TryGetProperty("title", out var titleAfter))
+        {
+            int[] retail = titleAfter.EnumerateArray().Select(e => e.GetInt32()).ToArray(), runtime = [host.Control.PauseDisabled & 0xff, host.Menus.ReturnFade, host.Control.NextMode];
+            if (!retail.SequenceEqual(runtime)) return $"title words (800b2358 800afe84 800b0064) retail [{string.Join(' ', retail)}], runtime [{string.Join(' ', runtime)}]";
         }
         if (after.TryGetProperty("menus", out var menusAfter))
         {

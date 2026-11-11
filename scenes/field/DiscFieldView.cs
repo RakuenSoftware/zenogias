@@ -65,11 +65,12 @@ public partial class DiscFieldView : Node3D
             Host = new XenoFieldHost(Field, world, State)
             {
                 Sound = sound, Drawings = new FieldSpriteDrawings(archive, Vram, assets), Vram = Vram, SceneData = data, SceneTextures = textures, FieldFile = number => disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
-                Entrances = FieldSceneSource.Entrances(archive.Script), Walkmesh = new FieldWalkmesh(archive.Walkmesh), DialogueBlock = archive.Dialogue, TriggerBlock = archive.Triggers, ArchiveField = FieldId, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
+                Entrances = FieldSceneSource.Entrances(archive.Script), Directories = disc.Directories, Walkmesh = new FieldWalkmesh(archive.Walkmesh), DialogueBlock = archive.Dialogue, TriggerBlock = archive.Triggers, ArchiveField = FieldId, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
             State.RandomEncounters = FieldEncounters.ForSection(archive.Encounters);
             ScreenPicture = XenoScreenPicture.ForDisc(Field, Host, Vram);
             State.Control.Field = loop.FieldId;
+            State.Menus.Resume = world.Resume; // the save record's resume words are the campaign's
             // After a full-screen movie the field's texture stream is read into VRAM again (80070488 / 80070508).
             Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, disc, Vram, ScreenPicture), State.Pictures, () => FieldVram.UploadStream(Vram.Words, archive.TextureStream));
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
@@ -138,10 +139,13 @@ public partial class DiscFieldView : Node3D
     /// <summary>800adb08: the draw buffer index, 0 at field start (80070ab0), toggled by each frame's swap (80077dac -> 80073fe0 -> 80073f50).</summary>
     public int DrawBuffer { get; private set; }
 
+    private bool _leftMode;
+
     private void FieldFrame()
     {
         State.Input.BeginFrame(); // 80074700
         DrawBuffer ^= 1;
+        if (!State.Control.RecordFrozen) State.Menus.Resume.Store(Interpreter); // 80078acc -> 800a31e8 -> 800a30fc
         Host.CameraFrame();
         Interpreter.Frame();
         Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
@@ -158,6 +162,7 @@ public partial class DiscFieldView : Node3D
         Host.Control.CountStartFrame(); // 80078b5c's tail: 800adc18
         State.Screen.Warp.Frame(); // 80075638 -> 800a4dac: the distortion's parameters and phases (the engine draws it)
         Field.AdvancePresentation(); // the frame's draw (800756f0): the scene's jobs (camera moves, fader, windows) step once
+        if (State.Control.DrawHeld && Field.Visible) Field.Visible = false; // 800adb05: 800752c8 draws nothing more of this field
         State.Input.Pressed = 0; // 80074754 builds the pressed word per frame: this frame's edges are spent
         // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.
         // 80078494..80078520: it also waits for the music step (8004f308 == 0) and the fader's frames (800b2118 == 0).
@@ -167,8 +172,11 @@ public partial class DiscFieldView : Node3D
             // 800a5c40: the field leaves in the style 12 chose (800b0048 / 800afd14; 2 over 0x20 frames by default).
             GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, ScreenPicture.Current, destination);
         }
-        // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
         var loop = GetNode<TitleLoop>("/root/TitleLoop");
+        // 80078670..800786ec: fe 83 cleared 800adbd8; on a frame whose draw buffer is 1 with nothing busy (80078bc8: no music
+        // change pending, 8004f308) the main loop leaves with reason 3 and 8007954c hands 800b0064 to the next game mode.
+        if (!_leftMode && State.Control.ModuleExit == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; loop.LeaveFieldMode(this, State.Control.NextMode); return; }
+        // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
         if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) loop.StartDiscBattle(battle);
     }
 }

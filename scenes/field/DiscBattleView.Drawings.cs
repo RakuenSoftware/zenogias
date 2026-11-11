@@ -1,0 +1,199 @@
+using Godot;
+using System;
+using System.Collections.Generic;
+using Wol.Engine.World;
+using Xeno.Battle;
+using Xeno.Field;
+using Xeno.Disc;
+
+namespace Xeno;
+
+/// <summary>
+/// The effect tasks' flat primitives and the arena state the effect interpreter keeps, on screen. The kernel draws each
+/// task with its drawing type's routine (table 8004fd40 by +40 bits 13..16, installed by 80025224) or the routine a
+/// sub-opcode put in its kernel task (+1c); the flat ones put GPU primitives at screen points RotTransPers (8004a64c) gives
+/// through the frame's view 8004fbb8 (the camera's view, the scene shake in its translation), or through the identity
+/// 800c3574 for a camera-space task (+3c bit 24). They are drawn here as the engine's screen quads in the 320x224 frame:
+/// <list type="bullet">
+/// <item>type 8, 8002541c: while +34 is 0 a TILE_1 (code +2b = 68h) at the place, colour +28..+2a, then a DR_TPAGE whose
+/// semi-transparency rate is +3c bits 5..6;</item>
+/// <item>type 9, 80025544: while +34 is 0 a TILE (code 60h) centred on the place, its side the screen distance of the place
+/// and the place moved by +36 along x (at least 1), the same colour and rate;</item>
+/// <item>800b5df4 (sub 05): while +34 is 0 a LINE_F2 from the place to the place minus the velocity &gt;&gt; (+36 + 8), and
+/// 800b6004 (sub 1e): a LINE_F2 from the place to the parent's (+70); the rate ((+3c &gt;&gt; 5) &amp; 7) - 1 when those
+/// bits are set.</item>
+/// </list>
+/// A primitive is semi-transparent when its code has bit 1 (+2b bit 1): rate 0 averages, 1 adds, 2 subtracts, 3 adds a
+/// quarter. The arena: 800c372c (subs 12 / 14) leaves the arena drawing 800a4654 out of the camera's frame (800bba50) and the
+/// draw environments clear to the saved/black backdrop; the arena tint task (f9 3a) hands its level to lighting slot 0, which
+/// 800a6884 applies to the arena's colours: t + (c - t) * (20h - level) / 20h with t by the slot's mode +3aad (0: c, 1: c/2,
+/// 2: c/4, 3: the mean of r, g, b, 4: black) plus the slot's signed offsets &lt;&lt; 3.
+/// </summary>
+public partial class DiscBattleView
+{
+    private const string PrimitiveQuads = "battle-effect-primitives";
+    private readonly List<FieldScene.ScreenQuad> _primitiveQuads = new();
+    private bool _primitivesShown;
+    /// <summary>Flat primitives drawn in the last frame (diagnostics, captures).</summary>
+    public int PrimitivesDrawn { get; private set; }
+    /// <summary>Arena objects (ids) and the backdrop the arena was loaded with.</summary>
+    private readonly List<string> _arenaObjects = new();
+    private bool _arenaShownHidden;
+    private Color _arenaClear = Colors.Black;
+    private bool _tintPrepared;
+    private (GeometryTintTarget Target, int Weight) _shownTint = (GeometryTintTarget.Own, 0);
+    private readonly HashSet<string> _reportedDrawings = new();
+
+    private void Report(string key, string message) { if (_reportedDrawings.Add(key)) GD.Print($"XENO_BATTLE_FX undrawn {message}"); }
+
+    /// <summary>The arena as loaded: its object actors (hidden while 800c372c is set) and the scene's clear colour.</summary>
+    private void PrepareArenaDrawing(BattleArenaData arena)
+    {
+        foreach (var o in arena.Objects) _arenaObjects.Add(o.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        _arenaClear = Field.FieldEnvironment?.Environment.BackgroundColor ?? Colors.Black;
+    }
+
+    /// <summary>The frame's view matrix 8004fbb8: the camera's view with the scene shake (800c354c) in its translation.</summary>
+    private GteMatrix FrameView()
+    {
+        var v = Camera.View(); var s = Camera.ShakeOffset;
+        return v with { TX = v.TX + s.X, TY = v.TY + s.Y, TZ = v.TZ + s.Z };
+    }
+
+    private static readonly GteMatrix CameraSpace = new(0x1000, 0, 0, 0, 0x1000, 0, 0, 0, 0x1000, 0, 0, 0);
+
+    private (int X, int Y) Screen(in GteMatrix view, int x, int y, int z) => FieldProjection.RotTransPers(view, (x, y, z), BattleCamera.ScreenDistance, Camera.GeomOffsetX, Camera.GeomOffsetY);
+
+    /// <summary>The colour and semi-transparency of a flat primitive: colour +28..+2a, code +2b (bit 1 semi-transparent),
+    /// <paramref name="rate"/> the DR_TPAGE's rate (-1: none was set).</summary>
+    private static (Color Tint, CanvasItemMaterial.BlendModeEnum Blend) FlatLook(BattleEffectTask task, int rate)
+    {
+        float r = task.U8(0x28) / 255f, g = task.U8(0x29) / 255f, b = task.U8(0x2a) / 255f;
+        if ((task.U8(0x2b) & 2) == 0) return (new Color(r, g, b, 1), CanvasItemMaterial.BlendModeEnum.Mix);
+        return rate switch
+        {
+            1 => (new Color(r, g, b, 1), CanvasItemMaterial.BlendModeEnum.Add),
+            2 => (new Color(r, g, b, 1), CanvasItemMaterial.BlendModeEnum.Sub),
+            3 => (new Color(r * .25f, g * .25f, b * .25f, 1), CanvasItemMaterial.BlendModeEnum.Add),
+            _ => (new Color(r, g, b, .5f), CanvasItemMaterial.BlendModeEnum.Mix),
+        };
+    }
+
+    /// <summary>Once per battle frame after the playback: every task's flat primitive as screen quads, then the arena.</summary>
+    private void PresentDrawings()
+    {
+        _primitiveQuads.Clear(); PrimitivesDrawn = 0;
+        var frame = FrameView();
+        foreach (var task in Playback.Vm.Tasks)
+        {
+            if (task.Released || task.Frame != 0) continue;
+            int type = (int)((task.U32(0x40) >> 13) & 0xf);
+            var view = (task.U32(0x3c) & 0x01000000u) != 0 ? CameraSpace : frame;
+            switch (task.DrawRoutine)
+            {
+                case 0x800b5df4:
+                {
+                    int shift = task.U16(0x36) + 8;
+                    var from = Screen(frame, task.S16(2), task.S16(6), task.S16(0xa));
+                    // 800b5e98..800b5f10: the first point through the frame's view, the second through the task's matrix.
+                    var to = Screen(view, (short)(task.S16(2) - (task.S32(0xc) >> shift)), (short)(task.S16(6) - (task.S32(0x10) >> shift)), (short)(task.S16(0xa) - (task.S32(0x14) >> shift)));
+                    int bits = task.U8(0x3c) >> 5;
+                    AddLine(from, to, FlatLook(task, bits == 0 ? -1 : (bits - 1) & 3)); PrimitivesDrawn++;
+                    continue;
+                }
+                case 0x800b6004:
+                {
+                    var parent = task.Parent ?? throw new InvalidOperationException($"Battle effect task {task.Name} draws a line to its parent (800b6004) and has none.");
+                    var from = Screen(frame, task.S16(2), task.S16(6), task.S16(0xa));
+                    var to = Screen(frame, parent.S16(2), parent.S16(6), parent.S16(0xa));
+                    int bits = task.U8(0x3c) >> 5;
+                    AddLine(from, to, FlatLook(task, bits == 0 ? -1 : (bits - 1) & 3)); PrimitivesDrawn++;
+                    continue;
+                }
+                case 0: break;
+                default: continue;
+            }
+            if (type == 8)
+            {
+                var at = Screen(frame, task.S16(2), task.S16(6), task.S16(0xa));
+                var (tint, blend) = FlatLook(task, (int)(task.U32(0x3c) >> 5) & 3);
+                _primitiveQuads.Add(new(null, new Vector2(at.X, at.Y), Vector2.One, tint, Blend: blend)); PrimitivesDrawn++;
+            }
+            else if (type == 9)
+            {
+                var at = Screen(frame, task.S16(2), task.S16(6), task.S16(0xa));
+                var edge = Screen(frame, (short)(task.S16(2) + task.U16(0x36)), task.S16(6), task.S16(0xa));
+                int side = edge.X - at.X; if (side == 0) side = 1; if (side < 0) side = -side;
+                var (tint, blend) = FlatLook(task, (int)(task.U32(0x3c) >> 5) & 3);
+                _primitiveQuads.Add(new(null, new Vector2(at.X - side / 2, at.Y - side / 2), new Vector2(side, side), tint, Blend: blend)); PrimitivesDrawn++;
+            }
+        }
+        if (_primitiveQuads.Count > 0)
+        {
+            if (Field.ShowScreenQuads(PrimitiveQuads, _primitiveQuads, Vector2.Zero) != Error.Ok) throw new InvalidOperationException("The battle effect primitives cannot be drawn as screen quads.");
+            _primitivesShown = true;
+        }
+        else if (_primitivesShown) { Field.HideScreenQuads(PrimitiveQuads); _primitivesShown = false; }
+        PresentModels();
+        PresentArena();
+    }
+
+    /// <summary>A one-pixel LINE_F2 rasterised as runs of pixels along its major axis (both end points drawn).</summary>
+    private void AddLine((int X, int Y) from, (int X, int Y) to, (Color Tint, CanvasItemMaterial.BlendModeEnum Blend) look)
+    {
+        int dx = to.X - from.X, dy = to.Y - from.Y, steps = Math.Max(Math.Abs(dx), Math.Abs(dy));
+        if (steps == 0) { _primitiveQuads.Add(new(null, new Vector2(from.X, from.Y), Vector2.One, look.Tint, Blend: look.Blend)); return; }
+        bool major = Math.Abs(dx) >= Math.Abs(dy);
+        int runStart = 0; int RunKey(int n) => major ? (int)MathF.Round(from.Y + (float)dy * n / steps) : (int)MathF.Round(from.X + (float)dx * n / steps);
+        int key = RunKey(0);
+        for (int n = 1; n <= steps + 1; n++)
+        {
+            int next = n <= steps ? RunKey(n) : int.MinValue;
+            if (next == key) continue;
+            int a = major ? from.X + dx * runStart / steps : from.Y + dy * runStart / steps, b = major ? from.X + dx * (n - 1) / steps : from.Y + dy * (n - 1) / steps;
+            int low = Math.Min(a, b), length = Math.Abs(b - a) + 1;
+            // Pixels off the 1024-wide drawing range are clipped by the GPU; the quads outside the frame show nothing.
+            _primitiveQuads.Add(major ? new(null, new Vector2(low, key), new Vector2(length, 1), look.Tint, Blend: look.Blend) : new(null, new Vector2(key, low), new Vector2(1, length), look.Tint, Blend: look.Blend));
+            runStart = n; key = next;
+        }
+    }
+
+    /// <summary>800c372c and the backdrop (subs 12 / 14), and the arena tint's lighting slot 0 (800a6884).</summary>
+    private void PresentArena()
+    {
+        var vm = Playback.Vm;
+        if (vm.ArenaHidden != _arenaShownHidden)
+        {
+            _arenaShownHidden = vm.ArenaHidden;
+            foreach (string id in _arenaObjects) if (Field.Actors.TryGetValue(id, out var node)) node.Visible = !vm.ArenaHidden;
+            foreach (var layer in Field.BackgroundLayers) if (layer.View != null) layer.View.Visible = !vm.ArenaHidden && (layer == Field.ActivePanorama || layer == Field.ActiveGradient || layer.Mode == BackgroundMode.Plane);
+            var clear = vm.Backdrop.Enabled != 0 ? new Color(vm.Backdrop.Red / 255f, vm.Backdrop.Green / 255f, vm.Backdrop.Blue / 255f) : _arenaClear;
+            if (Field.SetScreenBackground(vm.ArenaHidden ? clear : _arenaClear) != Error.Ok) throw new InvalidOperationException("Cannot set the battle backdrop.");
+        }
+        // The tint's slot: mode A, weight 20h - level, offsets C..E (s8 << 3).
+        var slot = vm.ArenaTint?.Slot ?? default;
+        int level = vm.ArenaTint is { } tint ? tint.Shown : 0;
+        GeometryTintTarget target = GeometryTintTarget.Own; int weight = 0;
+        if (vm.ArenaTint != null && slot.Enabled && level != 0)
+        {
+            bool offsets = slot.C != 0 || slot.D != 0 || slot.E != 0;
+            // c/2 and c/4 are black at three quarters / half the weight: t + (c - t)(32 - w)/32 with t = c/k is c(32 - w')/32.
+            (target, weight) = slot.A switch
+            {
+                4 => (GeometryTintTarget.Black, level),
+                3 when !offsets => (GeometryTintTarget.Grey, level),
+                2 when !offsets => (GeometryTintTarget.Black, level * 3 / 4),
+                1 when !offsets => (GeometryTintTarget.Black, level / 2),
+                0 when !offsets => (GeometryTintTarget.Own, 0),
+                _ => (GeometryTintTarget.Own, -1),
+            };
+            if (weight < 0) { Report($"tint{slot.A}", $"arena_tint mode={slot.A} offsets={(sbyte)slot.C},{(sbyte)slot.D},{(sbyte)slot.E} reason=\"800a6884's offset target has no engine geometry tint\""); weight = 0; }
+            weight = Math.Clamp(weight, 0, 32);
+        }
+        if ((target, weight) == _shownTint) return;
+        if (!_tintPrepared) { if (Field.PrepareGeometryTint(_arenaModelCount) != Error.Ok) throw new InvalidOperationException("Cannot prepare the arena tint."); _tintPrepared = true; }
+        if (Field.SetGeometryTint(weight, 0, target, 256) != Error.Ok) throw new InvalidOperationException($"Cannot tint the arena ({target} {weight}).");
+        _shownTint = (target, weight);
+    }
+    private int _arenaModelCount;
+}

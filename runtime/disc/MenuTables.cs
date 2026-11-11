@@ -56,6 +56,8 @@ public sealed class MenuTables
 
     /// <summary>The kernel's 31 name slots (0..10 characters, 11..30 Gears).</summary>
     public string[] Names => XenoNames.Decode(_kernel);
+    /// <summary>The menu program's text (kernel directory file -1, member 3), one plain string per row.</summary>
+    public string[] MenuText() => Messages(XenoDisc.Unpack(_bundleParts[3])).Select(m => m.Text).ToArray();
 
     // 801c531c dispatches the confirmed cursor through the ten words at the program's start (seven entries, then the
     // save-point mode's three); 801c55a0 draws the entries from the (orb, label) glyph pairs at 801ea19c.
@@ -306,8 +308,12 @@ public sealed class MenuTables
         return new JsonObject { ["schema"] = 1, ["merchant"] = merchant, ["stock"] = rows, ["sales"] = sales };
     }
 
-    /// <summary>Gear merchant <paramref name="merchant"/> (menu bundle part 7: 30 records of 100 bytes; frames at +20, armour
-    /// +0, engines +40, weapons +80, accessories +60, 20 ids each), in <c>GearMerchantCatalog</c>'s shape.</summary>
+    /// <summary>Gear merchant <paramref name="merchant"/> (menu bundle part 7: 30 records of 100 bytes, 20 ids per list), in
+    /// <c>GearMerchantCatalog</c>'s shape. The Gear shop program (kernel directory file 8, 801c6e74) copies the record's lists in
+    /// the order +0x14, +0, +0x28, +0x50, +0x3c into its lists 0..4 (work +0x4720.., counts 801d908c..801d909c); the list
+    /// index is the part kind (<c>GearPartKind</c>: armour, frame, engine, accessory, weapon). Merchant 15's weapon list
+    /// (+0x3c) repeats its accessory list (+0x50) and names weapon 101 of the 100-row table: no field opens merchant 15
+    /// with a literal (Disc 1 fe 5a literals: 0..3, 5..11, 14, 16..19; fields 488 and 723 pass variable 0x16).</summary>
     public JsonElement GearMerchant(int merchant)
     {
         if ((uint)merchant >= GearMerchants) throw new ArgumentOutOfRangeException(nameof(merchant), merchant, "Invalid original Gear merchant selector.");

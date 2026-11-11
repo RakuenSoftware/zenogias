@@ -81,31 +81,42 @@ public partial class DiscBattleView
 
     /// <summary>Sets a slot's drawing carries besides its own and its attack bundle (an ability bank a cast draws from).</summary>
     private readonly Dictionary<int, List<Xeno.Disc.SpriteBank>> _extraSets = new();
-    private readonly HashSet<Xeno.Disc.SpriteBank> _undrawableSets = new();
     private readonly Dictionary<Xeno.Disc.SpriteBank, string> _knownSets = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>The clip prefix of the set a task draws from in the slot's drawing; a set not yet in it is added (the drawing
-    /// is rebuilt); a set whose pictures lie in VRAM the battle did not load is reported once and not drawn.</summary>
+    /// is rebuilt).</summary>
     private string? Prefix(int slot, Xeno.Disc.SpriteBank? set)
     {
         if (set == null || !_drawings.TryGetValue(slot, out var drawing)) return null;
         // The playback and the drawing decode the same file separately: a set is the slot's own or its bundle when its bytes
         // are.
         static bool Same(Xeno.Disc.SpriteBank a, Xeno.Disc.SpriteBank b) => ReferenceEquals(a, b) || a.Data.AsSpan().SequenceEqual(b.Data);
-        if (_knownSets.TryGetValue(set, out var known)) return known;
+        if (_knownSets.TryGetValue(set, out var known)) { RefreshSheets(slot, set); return known; }
         if (Same(set, drawing.Bank)) return _knownSets[set] = "frame";
         if (_attackBanks.TryGetValue(slot, out var attacks) && Same(set, attacks)) return _knownSets[set] = "alternate";
         if (!_extraSets.TryGetValue(slot, out var extra)) _extraSets[slot] = extra = new();
         int index = extra.IndexOf(set);
-        if (index >= 0) return $"set{index}";
-        if (set.SheetPictures)
-        {
-            if (_undrawableSets.Add(set)) GD.Print($"XENO_BATTLE_FX undrawn_set slot={slot} reason=\"the set's pictures lie in VRAM loaded by its bundle (80022224), which the disc view does not load\"");
-            return null;
-        }
+        if (index >= 0) { RefreshSheets(slot, set); return $"set{index}"; }
+        // A set whose pictures lie in VRAM (8001ee68) is composed from the battle's VRAM (the ability's picture stream put
+        // every word its frames sample there, `battlefx pictures`).
+        if (set.SheetPictures) _sheetSetSlots.Add(slot);
         extra.Add(set); Draw(slot, GetNode<XenogearsAssets>("/root/XenogearsAssets"));
         return $"set{extra.Count - 1}";
     }
+
+    /// <summary>Slots whose drawing carries a set composed from VRAM, and those whose VRAM was written since it was composed.</summary>
+    private readonly HashSet<int> _sheetSetSlots = new(), _staleSheetSlots = new();
+
+    /// <summary>A VRAM set drawn after the battle's VRAM changed is composed again (the GPU samples the words as they are).</summary>
+    private void RefreshSheets(int slot, Xeno.Disc.SpriteBank set)
+    {
+        if (!set.SheetPictures || !_staleSheetSlots.Remove(slot)) return;
+        Draw(slot, GetNode<XenogearsAssets>("/root/XenogearsAssets"));
+    }
+
+    /// <summary>The picture sheet of an added set: the battle's VRAM (80022338: a VRAM set's origin comes from the record +7c,
+    /// unused by the ability sets, whose pieces name their pages and palettes themselves).</summary>
+    private Xeno.Disc.SpriteSheet? SheetOf(int slot, Xeno.Disc.SpriteBank set) => !set.SheetPictures ? null : _drawings[slot].Sheet ?? new Xeno.Disc.SpriteSheet(Vram, (0, 0));
 
     private void RetireEffect(BattleEffectTask task)
     {

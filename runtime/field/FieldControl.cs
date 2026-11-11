@@ -34,4 +34,23 @@ public sealed class FieldControl
 
     /// <summary>80078b98..80078bb4: the frame's countdown of <see cref="StartFrames"/>.</summary>
     public void CountStartFrame() { if (StartFrames != 0) StartFrames--; }
+    /// <summary>800adbd8: -1 while the field stays (80077fec at field start); fe 83 clears it, and the field main loop then
+    /// leaves the field mode (80078684: on a frame whose draw buffer is 1 and nothing is busy, 80078bc8) for
+    /// <see cref="NextMode"/> (8007954c reason 3).</summary>
+    public int ModuleExit = -1;
+    /// <summary>800b0064: the game mode fe 83 names (0 at field start, 800707f4); 8007954c reason 3 hands its low 7 bits to
+    /// 8001996c (the executable's mode table 8001808c: 1 the field overlay 80077e88, 3 the world map 80070cfc) and calls
+    /// 8001bb50 first when bit 0x80 is set.</summary>
+    public int NextMode;
+    /// <summary>800b2358: fe e0's byte (0 at field start, 80070910). While it is set the start button does not pause the
+    /// field (80078228).</summary>
+    public int PauseDisabled;
+    /// <summary>800b02c8: the save record is frozen (0 at field start, 80070820): 800a31e8 no longer writes the running
+    /// field into the record (800a30fc: resume words, then the variable bank copy). 56 (800931cc) and the load screen's
+    /// result (80079ee4 / 80079f3c) set it.</summary>
+    public bool RecordFrozen;
+    /// <summary>800adb05: the field is not drawn (0 at field start, 800708e0). Party organisation's tail sets it
+    /// (8007a364) while the field leaves to reload the party: the draw 800752c8 returns at once and 80073d5c skips the actor
+    /// pass, so nothing of the old field is drawn again.</summary>
+    public bool DrawHeld;
 }

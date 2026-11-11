@@ -57,6 +57,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         // The item command's drawing (f5, 800b93ac) runs on this playback: the command ring offers Items (the converter
         // path's view enabled it only with installed item drawings).
         state.Controls.ItemsEnabled = true;
+        // The turn routine's end poses (800bfe48) are drawn here when enabled: the battle loop then waits for them.
+        state.TurnEnd.Presented = DrawsTurnEnd;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
             if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; Gears.Results = GearResult; Gears.HitDisplay = GearHits; Gears.Effects = Vm; Gears.CommonSet = Vm.CommonBank; break; }
         EnemySpriteRoster? roster = null;
@@ -291,14 +293,18 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         {
             _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null; _gearAction = false;
             StartDriver(state);
+            // 800b94ac: the action's defeated record ORs its mask (+172) into 800c3608.
+            DefeatedPoses |= playback.Current.DefeatedMask;
             Begin(state, playback.Current);
         }
         ReadBodies();
+        Vm.HeldButtons = state.Controls.Buttons;   // 800bec18: the battle frame reads pad 1 into 800cbb08
         Vm.LoadModule();   // 800bea48: the battle frame loads the module the sets name (800beb04)
         if (Vm.CastRequest != null && Vm.Actor != null) { Vm.CastRequest = null; RunCast(); }
         Vm.Frame();
         Gears?.Frame();
         AdvanceTravel();
+        AdvanceTurnEnd();
         if (Trace && _travel is { } traced && !traced.Arrived) Console.WriteLine($"TRACE frame {Frames} pos ({traced.Task.S32(0) >> 16},{traced.Task.S32(4) >> 16},{traced.Task.S32(8) >> 16}) v ({traced.Task.S32(0xc)},{traced.Task.S32(0x10)},{traced.Task.S32(0x14)}) g {traced.Task.S32(0x1c)} speed {traced.Task.S32(0x18)} anim {traced.Task.Animation} cursor 0x{traced.Task.Cursor:x} wait {traced.Task.Wait} ground {traced.Task.S16(0x84)}");
         Publish();
         _eventDrawings.RemoveWhere(task => task.Released || task.Cursor < 0);
@@ -334,6 +340,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         _eventRecord = false;
         Camera.RestoreMode = 0; Vm.SignalRaised = false; PreparedVariant = 0;   // 800b8ab0: 800c3df0 = 0
         var actor = state.Queue.Actor; if (actor == null) return;
+        DefeatedPoses &= ~(1 << actor.Slot);   // 800b8a74
         // 800bf3e8: the action's targets (record +14e) in slot order, each aimed at the actor (+74), the actor at the first.
         ReadBodies();
         Vm.Targets.Clear();
@@ -558,6 +565,18 @@ public sealed partial class BattlePlayback : IBattleEffectHost
 
     /// <summary>800c3df0 and the ability resource 800b7c34 loaded (word &amp; 1ffh, directory 14) by a PrepareAbility.</summary>
     public int PreparedVariant, LoadedAbility = -1;
+    /// <summary>800b7e10..800b7e44: the ability resource's second file (retail directory 0x0c file 2a + 23h, the engine's
+    /// directory 14 file 2a + 21h), when longer than 10h bytes, is streamed into VRAM (80029eb0: the texture stream of
+    /// 8002bbd8 / 8002bfc0, records 1200h / 1201h); the battle's one VRAM owner takes it. Null = no VRAM (headless).</summary>
+    public Action<int>? LoadAbilityPictures;
+
+    /// <summary>800b7c34(resource): the ability's sprite bank (file 2a + 20h) and its pictures (file 2a + 21h).</summary>
+    private void LoadAbility(int resource)
+    {
+        if (resource == 0xe3) throw new BattleEffectException("800b7c34: ability resource e3h moves VRAM rectangles (800c3668) before it loads; not modelled.");
+        LoadedAbility = resource;
+        LoadAbilityPictures?.Invoke(resource);
+    }
 
     /// <summary>800b9fb4 -> 800b7e94: the loaded ability (directory 14, <see cref="LoadedAbility"/>) is cast on the actor
     /// (800c3e1c). A bank whose pictures lie in VRAM (8001ee68 of its frame table) runs its animation 800c3df0 as a child of
@@ -624,8 +643,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// (80021bf8(task, 0)) and <paramref name="then"/> continues the action reader's case.</summary>
     private void Prepare(BattleEffectTask task, int pose, int resource, Action then)
     {
-        if (resource == 0xe3) throw new BattleEffectException("800b7c34: ability resource e3h moves VRAM rectangles (800c3668) before it loads; not modelled.");
-        LoadedAbility = resource; task.Set8(0xaf, pose);
+        LoadAbility(resource); task.Set8(0xaf, pose);
         _drawing = task; _cycled = false;
         task.Cycle = ended => { if (!ReferenceEquals(ended, task)) return; task.Cycle = null; then(); };
         Vm.StartAnimation(task, pose); Drawings++;
@@ -717,7 +735,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
                 // (800b7c34), stepping battle frames until the program cycles.
                 var task = Sprites[actor.Slot] ?? throw new BattleEffectException($"Battle playback PrepareAbility of slot {actor.Slot}: a mounted body loads the resource for its Gear (800b9eac), which the Gear interpreter owns.");
                 Vm.Actor = task;
-                PreparedVariant = (action.Argument >> 9) & 0x3f; LoadedAbility = action.Argument & 0x1ff;
+                PreparedVariant = (action.Argument >> 9) & 0x3f; LoadAbility(action.Argument & 0x1ff);
                 task.Set8(0xaf, 0x11);
                 task.Cycle = ended => { if (ReferenceEquals(ended, _drawing)) _cycled = true; };
                 Vm.StartAnimation(task, 0x11); _drawing = task; Drawings++;
