@@ -1,0 +1,100 @@
+using System;
+using Xeno.Combat;
+using Xeno.Disc;
+
+namespace Xeno.Battle;
+
+/// <summary>
+/// The battle's Gear controllers (800d3368[slot]): one per mounted combatant, its skeleton built from the one rig decoder
+/// (party Gears: the battle bank of 800c3508, enemy Gears: the enemy set's Gear entry), run by the one Gear interpreter
+/// every battle frame (800a9d88: 800aaa20 per controller). The Gear action player (800b9c84) starts an action's Gear
+/// program through 800bee2c -> 800aa320 (+35 = 0, the target 800c3e30, 800aa934); the program's 02/03 end the action
+/// (sp+158 -> 800b9258), which completes the playback.
+/// </summary>
+public sealed partial class BattleGears : IGearHost
+{
+    public readonly GearVm Vm;
+    public readonly GearController?[] Controllers = new GearController?[BattleState.SlotCount];
+    public readonly GearRigData?[] Rigs = new GearRigData?[BattleState.SlotCount];
+    private readonly BattleEncounter _encounter;
+    private readonly BattleTerrain _terrain;
+    private readonly Func<int> _random;
+    /// <summary>The slot whose action program runs (until its 02/03 end the action), -1 = none.</summary>
+    public int Acting { get; private set; } = -1;
+    public bool ActionEnded { get; private set; }
+
+    public BattleGears(BattleEncounter encounter, XenoDisc disc, int enemySet, BattleTerrain terrain, Xeno.Battling.BattlingArctangent arctangent, Func<int> random)
+    {
+        _encounter = encounter; _terrain = terrain; _random = random;
+        Vm = new GearVm(this) { Arctangent = arctangent };
+        Vm.ConditionValue = GearVm.Distance;
+        Vm.ActionEnd = controller => { if (controller.Slot == Acting) ActionEnded = true; };
+        var state = encounter.State;
+        byte[]? overlay = null; System.Collections.Generic.Dictionary<int, int>? enemyGears = null;
+        for (int slot = 0; slot < BattleState.SlotCount; slot++)
+        {
+            var participant = state[slot]; if (!participant.Filled || !participant.Mounted) continue;
+            GearRigData rig;
+            if (slot < 3) rig = GearRigSource.PartyGear(disc, overlay ??= XenoDisc.Unpack(disc.DirectoryFile(GearRigSource.BattleOverlayDirectory, GearRigSource.BattleOverlayFile)), participant.Character.Gear.Id);
+            else
+            {
+                enemyGears ??= GearRigSource.EnemyGearModels(disc.DirectoryFile(GearRigSource.EnemyDirectory, enemySet * 2 + 1));
+                if (!enemyGears.TryGetValue(participant.EnemyType, out int owner)) throw new GearProgramException($"Enemy type {participant.EnemyType} of set {enemySet} is mounted but its roster entry is not a Gear.");
+                rig = GearRigSource.EnemyGear(disc, enemySet, owner);
+            }
+            Rigs[slot] = rig;
+            var skeleton = GearSkeleton.FromRig(rig);
+            var controller = new GearController { Skeleton = skeleton, Name = $"slot {slot}", Slot = slot };
+            controller.Programs = animation => animation < 0x50 ? (animation < rig.Programs.Length && rig.Programs[animation].Length > 0 ? rig.Programs[animation] : null) : BundleProgram(controller, animation);
+            // 800a9124: +1c = the rig configuration's scale (+8) when the setup flag 40h is set; else that scale times
+            // the s16 at [800658c8]+344 (not yet traced: taken as 4096).
+            controller.MotionScale = (int)Math.Round(rig.Scale * 4096);
+            controller.Set8(0x34, 1);
+            // The root: the combatant's home in retail units (x, -y, z), its heading towards its current target.
+            var home = participant.Home;
+            skeleton.Set32(0, GearSkeleton.Translation, (int)Math.Round(home.X * 64));
+            skeleton.Set32(0, GearSkeleton.Translation + 4, (int)Math.Round(-home.Y * 64));
+            skeleton.Set32(0, GearSkeleton.Translation + 8, (int)Math.Round(home.Z * 64));
+            Controllers[slot] = controller;
+        }
+    }
+
+    /// <summary>Animation 50h.. of the loaded Gear effect bundle (+0c +4, entry n-4eh); refused until a bundle is loaded.</summary>
+    private static byte[]? BundleProgram(GearController controller, int animation) =>
+        throw new GearProgramException($"Gear {controller.Name}: animation {animation:x} comes from the Gear effect bundle (+0c), {(controller.Bundle == null ? "none loaded" : "not yet read")}.");
+
+    /// <summary>800bee2c -> 800aa320: the slot's Gear plays <paramref name="animation"/> for its action against <paramref name="target"/>
+    /// (+35 = 0, 800c3d40 = slot, 800c3e30 = target).</summary>
+    public void StartAction(int slot, int animation, int target)
+    {
+        var controller = Controllers[slot] ?? throw new GearProgramException($"Slot {slot} has no Gear controller.");
+        Acting = slot; ActionEnded = false; Target = target;
+        controller.Set8(0x35, 0);
+        Vm.Start(controller, animation, target);
+    }
+
+    /// <summary>800c3e30: the target of the action being started (the controllers' +10a copy it).</summary>
+    public int Target { get; private set; }
+
+    /// <summary>One battle frame: every controller (800a9d88, 800aaa20 with one update).</summary>
+    public void Frame()
+    {
+        // 800aaa20 (pose matrices, track updates, sub-timeline, then the run) joins once the track engine is in; the run alone until then.
+        foreach (var controller in Controllers) if (controller != null) Vm.Run(controller, 0, 1, 0);
+        Publish();
+    }
+
+    /// <summary>The combatants' places are their Gears' roots (engine units).</summary>
+    public void Publish()
+    {
+        var state = _encounter.State;
+        for (int slot = 0; slot < Controllers.Length; slot++)
+        {
+            var s = Controllers[slot]?.Skeleton; if (s == null) continue;
+            state[slot].Position = new System.Numerics.Vector3(s.S32(0, GearSkeleton.Translation) / 64f, -s.S32(0, GearSkeleton.Translation + 4) / 64f, s.S32(0, GearSkeleton.Translation + 8) / 64f);
+        }
+    }
+
+    public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => _terrain.Ground(x, y, z, hint);
+    public int Random() => _random() & 0x7fff;
+}
