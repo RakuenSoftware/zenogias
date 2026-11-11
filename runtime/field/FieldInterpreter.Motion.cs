@@ -189,6 +189,41 @@ public sealed partial class FieldInterpreter
             if (slot.State == 0xffff) slot.State = (ushort)vm.ImmediateOrVariable(6);
             if (vm.WalkTo(vm.ImmediateOrVariable(6))) vm.Advance(8);
         });
+        Register(0x52, static vm =>                                                           // 800980fc: walk to the actor of +1
+        {
+            var slot = vm.Entity.Current; slot.Flags = (slot.Flags & 0xfe7fffff) | 0x1000000; slot.State = 0xffff;
+            if (vm.WalkTo(0xffff)) vm.Advance(2);
+        });
+        Register(0x53, static vm =>                                                           // 80098038: walk to the actor of +1, at most +2 frames
+        {
+            var slot = vm.Entity.Current; slot.Flags = (slot.Flags & 0xfe7fffff) | 0x1000000;
+            if (slot.State == 0xffff) slot.State = (ushort)vm.ImmediateOrVariable(2);
+            if (vm.WalkTo(vm.ImmediateOrVariable(2))) vm.Advance(4);
+        });
+        Register(0x4e, static vm => { vm.WalkFrom(1); vm.Entity.Current.State = 0xffff; if (vm.WalkTo(0xffff)) vm.Advance(6); });   // 80098370: x, z from where the walk began
+        Register(0x4f, static vm =>                                                           // 80098274: the same, at most +6 frames
+        {
+            vm.WalkFrom(1); var slot = vm.Entity.Current;
+            if (slot.State == 0xffff) slot.State = (ushort)vm.ImmediateOrVariable(6);
+            if (vm.WalkTo(vm.ImmediateOrVariable(6))) vm.Advance(8);
+        });
+        Register(0x44, static vm =>                                                           // 80098184: along direction +1 from where the walk began, at most +3 frames
+        {
+            vm.WalkFrom(3); var slot = vm.Entity.Current;
+            if (slot.State == 0xffff) slot.State = (ushort)vm.ImmediateOrVariable(3);
+            if (vm.WalkTo(vm.ImmediateOrVariable(3))) vm.Advance(5);
+        });
+    }
+
+    /// <summary>A walk relative to its start: on its first frame (slot mode 0) the slot takes <paramref name="mode"/> and +0xd0 /
+    /// +0xd4 / +0xd8 the whole position (80098398..800983d0, 800981b4..800981d8).</summary>
+    private void WalkFrom(int mode)
+    {
+        var slot = Entity.Current;
+        if (((slot.Flags >> 23) & 3) != 0) return;
+        slot.Flags = (slot.Flags & 0xfe7fffff) | ((uint)mode << 23);
+        var at = Host.ActorPosition(Actor);
+        Host.Actor(Actor).Step = new((short)(at.X >> 16), (short)(at.Y >> 16), (short)(at.Z >> 16));
     }
 
     private static int Root(int a) => Xeno.Battling.BattlingMath.SquareRoot0(unchecked((short)a * (short)a));                   // 80099a8c

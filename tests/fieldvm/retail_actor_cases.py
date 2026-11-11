@@ -176,10 +176,14 @@ def instruction(rng, op):
     if op == 0xaa: return bytes([op, rng.randrange(8)])
     if op == 0x11e: return bytes([0xfe, 0x1e, rng.choice([0, 1, 1, 2, 0xff])])
     if op == 0x2d: return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])]) + b''.join(u16(base.variable(rng)) for _ in range(3))
+    if op in (0x52, 0x53): return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff])]) + (literal_or_variable([0, 1, 2, 5, 30]) if op == 0x53 else b'')
+    if op == 0x44: return bytes([op]) + literal_or_variable([0, 0x400, 0x800, 0xc00, 0x123]) + literal_or_variable([0, 1, 2, 5, 30])
+    if op in (0x4e, 0x4f): op = 0x4a if op == 0x4e else 0x4b   # same layout; the caller puts the opcode back
     if op in (0x4a, 0x4b):
         flags = rng.randrange(256)
         start = bytes([op]) + b''.join(struct.pack('<h', rng.randrange(-1500, 1500)) if flags & mask else u16(base.variable(rng)) for mask in (0x80, 0x40)) + bytes([flags])
-        return start + (literal_or_variable([0, 1, 2, 5, 30]) if op == 0x4b else b'')
+        start = start + (literal_or_variable([0, 1, 2, 5, 30]) if op == 0x4b else b'')
+        return start
     if op == 0x2c: return bytes([op, rng.choice([0, 1, 2, 5, 0x20, 0xff, rng.randrange(256)])])
     if op in (0x6f, 0x1a): return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])]) if op == 0x6f else bytes([op, rng.randrange(4)])
     if op == 0x117: return bytes([0xfe, 0x17, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe]), rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfd])])
@@ -202,7 +206,7 @@ def instruction(rng, op):
 
 
 WALK_TO = 0x100000  # pseudo opcode: 80099ac0 called directly with each slot mode
-OPCODES = [0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
+OPCODES = [0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
 
 
 def actor_words(rng):
@@ -255,20 +259,24 @@ def main():
                 words['position'] = [rng.randrange(-1500, 1500) << 16 | rng.randrange(0x10000) for _ in range(3)]
             for words in case['actors']: words['drawn40'] = [rng.randrange(-0x8000, 0x8000) for _ in range(3)]
             for words in case['actors']: words['bounds'] = [rng.randrange(0x10000) for _ in range(4)]; words['layer'] = rng.randrange(4)
-            if op in (0x4a, 0x4b, WALK_TO):
+            if op in (0x4e, 0x4f):
+                code = bytearray.fromhex(case['code']); code[0] = op; case['code'] = code.hex()
+            if op in (0x4a, 0x4b, WALK_TO, 0x52, 0x53, 0x4e, 0x4f, 0x44):
                 vars = bytearray.fromhex(case['vars'])
                 for offset in range(0, 0x800, 2): struct.pack_into('<h', vars, offset, rng.choice([0, 1, 2, 3, 30, rng.randrange(-1500, 1500)]))
                 case['vars'] = vars.hex()
                 words = case['actors'][0]; words['speed'] = rng.choice([0x100, 0x100, 0x80, 0x200]); words['direction'][1] = rng.randrange(0x10000)
                 words['position'] = [rng.randrange(-1500, 1500) << 16 | rng.randrange(0x10000) for _ in range(3)]
-                if rng.random() < 0.3:   # near the target: the arrival branch
+                if rng.random() < 0.3 and op in (0x4a, 0x4b, 0x4e, 0x4f, WALK_TO):   # near the target: the arrival branch
                     code = bytes.fromhex(case['code']); flags = code[5]
                     if flags & 0xc0 == 0xc0:
                         x, z = struct.unpack_from('<hh', code, 1); words['position'][0] = (x + rng.randrange(-8, 9)) << 16; words['position'][2] = (z + rng.randrange(-8, 9)) << 16
                 for word in case['actors']: word['model_speed'] = rng.choice([0, 0, 0x40000, 0x20000])
                 slot = entities[0]['slots'][entities[0]['current']]
                 slot['flags'] = (slot['flags'] & ~0x1ffffff) | rng.choice([0xffff, 0xffff, 0, 1, 5]) | (rng.randrange(4) << 23 if op == WALK_TO else rng.randrange(4) << 23)
-                if (slot['flags'] >> 23) & 3 == 2:
+                if op in (0x52, 0x53, 0x4e, 0x4f, 0x44) and rng.random() < 0.5: slot['flags'] &= ~0x1800000   # their first frame
+                if op == 0x44 and (slot['flags'] >> 23) & 3 in (1, 2): slot['flags'] |= 0x1800000
+                if (slot['flags'] >> 23) & 3 == 2 and op not in (0x52, 0x53, 0x44):
                     code = bytearray.fromhex(case['code']); code[1] = rng.choice([0, 1, 2, 3, 0xff, 0xfb]); case['code'] = code.hex()
                 if op == WALK_TO: case['call'] = [0x80099ac0, rng.choice([0, 0xffff, 5])]
             if op in (0x10, 0x11): case['actors'][0]['speed'] = rng.choice([0x40, 0x100, 0x200, 0x1000])
