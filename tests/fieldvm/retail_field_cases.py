@@ -18,7 +18,7 @@ usage: retail_field_cases.py disc1.bin out.json
 import json, random, struct, sys
 from pathlib import Path
 from unicorn import Uc, UcError, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_MEM_UNMAPPED, UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, UC_MIPS_REG_0
+from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, UC_MIPS_REG_0, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_V0
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
@@ -37,6 +37,8 @@ HOLD, SWITCHES, LIFECYCLE, LIFECYCLE_SIZE = 0x800b2176, 0x800b21d0, 0x800adbd8, 
 # 800b0048 / 800afd14, controlled actor 800b226c (its entity +0x106 is the direction).
 BUSY, FIELD, STYLE, CONTROLLED = (0x8004f308, 0x800adb90), 0x8004f34c, (0x800b0048, 0x800afd14), 0x800b226c
 OBJECTS = 0x801b0000   # drawn objects the actor records point at (+4)
+TRIGGERS, TRIGGER_QUADS = 0x801b8000, 4   # the field's trigger quads (800adbf4, 24 bytes each) for c9 / cb / 0a / cc
+TRIGGER_OPS = [0xc9, 0xcb, 0x0a, 0xcc]
 AMBIENT, TRACK_HEIGHT, CAMERA_ACTOR = 0x800b225c, 0x800b21cd, 0x800b233e   # fe 3f back colour, fe 25 follow height byte, fe aa camera actor
 WARP, WARP_SIZE, WARP_BUFFERS = 0x800b2078, 0x3c, 0x800adb24   # fe 26 / fe 27 distortion words (FieldScreenWarp), its buffers flag
 # Particle templates 800b02cc (eight banks of 0x78), the selection words 800b2374..800b2384, 800adb40, 800b0044 and the
@@ -105,10 +107,19 @@ class Sandbox:
                 if word >> 26 in (0x12, 0x32, 0x3a):
                     self.words[address] = word
                     cpu.hook_add(UC_HOOK_CODE, self.coprocessor, begin=address, end=address)
+        cpu.hook_add(UC_HOOK_CODE, self.normal_clip, begin=0x8004a70c, end=0x8004a70c)
         self.snapshot = bytes(cpu.mem_read(0, 0x200000))
         def unmapped(uc, access, address, size, value, data):
             uc.mem_map(address & ~0xfff, 0x1000); return True
         cpu.hook_add(UC_HOOK_MEM_UNMAPPED, unmapped)
+
+    def normal_clip(self, cpu, address, size, user):
+        # NormalClip 8004a70c (mtc2 SXY0..2, NCLIP, mfc2 MAC0): Unicorn has no COP2, so the coprocessor's NCLIP is modelled:
+        # MAC0 = SX0*SY1 + SX1*SY2 + SX2*SY0 - SX0*SY2 - SX1*SY0 - SX2*SY1 (x = low half, y = high half), low 32 bits.
+        def split(word): return ((word & 0xffff) ^ 0x8000) - 0x8000, (((word >> 16) & 0xffff) ^ 0x8000) - 0x8000
+        (x0, y0), (x1, y1), (x2, y2) = (split(cpu.reg_read(r)) for r in (UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2))
+        cpu.reg_write(UC_MIPS_REG_V0, (x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1) & 0xffffffff)
+        cpu.reg_write(UC_MIPS_REG_PC, cpu.reg_read(UC_MIPS_REG_RA))
 
     def coprocessor(self, cpu, address, size, user):
         word, gte = self.words[address], self.gte
@@ -166,6 +177,9 @@ class Sandbox:
             if 'fade' in case: self.w(FADE[0], struct.pack('<i', case['fade'][0])); self.w(FADE[1], struct.pack('<h', case['fade'][1]))
         if 'lights' in case: self.w(LIGHTS, bytes.fromhex(case['lights'])); self.w(WORDS21A0, bytes.fromhex(case['words21a0']))
         if 'seed' in case: self.w(SEED, struct.pack('<I', case['seed']))
+        if 'triggers' in case:
+            self.w(TRIGGERS, bytes.fromhex(case['triggers'])); self.w(0x800adbf4, struct.pack('<I', TRIGGERS))
+            for actor in range(ACTOR_COUNT): self.w(ENTITIES + actor * 0x200 + 0x1a, struct.pack('<H', case['heights'][actor]))
         if 'particles' in case:
             self.w(PARTICLES, bytes.fromhex(case['particles'])); self.w(SELECTION, struct.pack('<5i', *case['selection']))
             self.w(BANK_ACTOR, struct.pack('<i', case['bank_actor'])); self.w(WORD44, struct.pack('<i', case['word44'])); self.w(RERUN, struct.pack('<i', case['rerun']))
@@ -343,6 +357,7 @@ def instruction(rng, op):
     if op in (0x158, 0x159, 0x15a, 0x156, 0x1b7): return bytes([0xfe, op & 0xff]) + literal_or_variable(rng, [0, 1, 7, 29, 39, 0x7fff])
     if op == 0x199: return bytes([0xfe, 0x99, rng.choice([0, 1, rng.randrange(256)])])
     if op == 0x1cf: return bytes([0xfe, 0xcf]) + literal_or_variable(rng, [2, 70, 0x200, 0x4046]) + literal_or_variable(rng, [0, 1, 3])
+    if op in TRIGGER_OPS: return bytes([op, 0]) + u16(rng.randrange(0x10000))   # quad index set by the case
     raise ValueError(op)
 
 
@@ -447,7 +462,7 @@ def camera_block(rng):
 # Menu requests and their wait: fe 55, fe da, fe 57, fe 58, fe 59, fe 5a, fe 56, fe cf, fe 87, fe 99, fe b7.
 MENU_OPS = [0x155, 0x1da, 0x157, 0x158, 0x159, 0x15a, 0x156, 0x1cf, 0x187, 0x199, 0x1b7]
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS + TRIGGER_OPS
 
 
 def main():
@@ -512,6 +527,20 @@ def main():
             if op == 0x12: case['gates'][4] = 0   # with a movie request (800adb70) 98 waits and 12 reads its own opcode bytes as operands (the runtime refuses)
             if op in (0x62, 0x66):  # 8009cd7c: an operand that resolves to no actor reads memory past the actor table
                 case['party'][0] = rng.randrange(ACTOR_COUNT)
+            if op in TRIGGER_OPS:   # quads around the controlled actor (either winding, some degenerate), heights around its y
+                c = case['controlled']; centre = [rng.randrange(-0x400, 0x400) for _ in range(3)]
+                case['positions'] = [[(v + rng.randrange(-12, 13)) << 16 | rng.randrange(0x10000) for v in centre] for _ in range(ACTOR_COUNT)]
+                block = bytearray()
+                for _ in range(TRIGGER_QUADS):
+                    cx, cz, w, d = centre[0] + rng.randrange(-20, 21), centre[2] + rng.randrange(-20, 21), rng.randrange(0, 60), rng.randrange(0, 60)
+                    corners = [(cx - w, cz + d), (cx + w, cz + d), (cx + w, cz - d), (cx - w, cz - d)]
+                    if rng.random() < 0.8: corners.reverse()   # retail's inside winding
+                    if rng.random() < 0.3: corners = [(x + rng.randrange(-15, 16), z + rng.randrange(-15, 16)) for x, z in corners]
+                    y = centre[1] + rng.randrange(-100, 30)
+                    for x, z in corners: block += struct.pack('<3h', x, y if rng.random() < 0.9 else rng.randrange(-0x8000, 0x8000), z)
+                case['triggers'] = block.hex(); case['heights'] = [rng.choice([0, 0x40, 0x80, 0x80, 0x80, rng.randrange(0x10000)]) for _ in range(ACTOR_COUNT)]
+                code = bytearray(instruction(rng, op)); code[1] = rng.randrange(TRIGGER_QUADS); case['code'] = code.hex()
+                for entity in case['entities']: entity['flags12c'] = entity['flags12c'] & ~0x1c0 | rng.choice([0, 1, 3, 4, 4]) << 6   # retail keeps the call depth at most 4
             if op in MENU_OPS:
                 case['menus'] = [rng.choice([0, 0, 1, 3]), rng.randrange(256), rng.randrange(0x10000), rng.choice([0xff, rng.randrange(0x10000)]), rng.randrange(0x10000)]
             case['after'] = box.run(case)

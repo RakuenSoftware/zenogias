@@ -163,6 +163,11 @@ internal static class RetailCases
         if (item.TryGetProperty("positions", out var positions))
             for (int actor = 0; actor < ActorCount; actor++)
                 host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
+        if (item.TryGetProperty("triggers", out var triggers))
+        {
+            host.TriggerBlock = Convert.FromHexString(triggers.GetString()!);
+            for (int actor = 0; actor < ActorCount; actor++) host.Actor(actor).Height = (ushort)item.GetProperty("heights")[actor].GetInt32();
+        }
         if (item.TryGetProperty("battle", out var battle))
             for (int slot = 0; slot < 3; slot++) host.InGear[slot] = battle.GetProperty("mounts")[slot].GetInt32() != 0;
         if (item.TryGetProperty("lights", out var lightsHex))

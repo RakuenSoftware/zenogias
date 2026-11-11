@@ -62,6 +62,8 @@ public interface IFieldHost
     (int X, int Y) ActorScreenPoint(int actor, int lift);
     /// <summary>800adbf0: the field's dialogue block (archive section 7) that 8003373c/80033760 size messages from.</summary>
     byte[] DialogueBlock { get; }
+    /// <summary>800adbf4: the field's trigger quads (archive section 8, read by c9 / cb / 0a / cc).</summary>
+    byte[] TriggerBlock { get; }
     /// <summary>8007f8dc: initialise window <see cref="FieldDialogueRequest.Window"/> and show the message.</summary>
     void OpenDialogueWindow(in FieldDialogueRequest request);
     /// <summary>80062590 + 4*slot: the character identity in party slot 0..2 (0xff empty); fe0d portraits 0xfd..0xff.</summary>
@@ -314,6 +316,7 @@ public class UnboundFieldHost : IFieldHost
     public (int X, int Y) ScreenPoint;
     public virtual (int X, int Y) ActorScreenPoint(int actor, int lift) => lift == 0 && ScreenX.TryGetValue(actor, out int x) ? (x, 0) : ScreenPoint;
     public byte[] DialogueBlock { get; set; } = [];
+    public byte[] TriggerBlock { get; set; } = [];
     public readonly System.Collections.Generic.List<FieldDialogueRequest> Opened = new();
     public virtual void OpenDialogueWindow(in FieldDialogueRequest request) => Opened.Add(request);
     public (int Mode, int Ticks) Transition = (0, 8);

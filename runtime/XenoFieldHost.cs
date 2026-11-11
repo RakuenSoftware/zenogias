@@ -334,6 +334,8 @@ public sealed partial class XenoFieldHost : IFieldHost
     public FieldDialogueWindows DialogueWindows { get; } = new();
     /// <summary>The field's dialogue block (archive section 7, 800adbf0).</summary>
     public byte[] DialogueBlock { get; set; } = [];
+    /// <summary>800adbf4 (8007110c): the field's trigger quads.</summary>
+    public byte[] TriggerBlock { get; set; } = [];
     /// <summary>Kernel name slots (directory 16 file 1) for name controls; entered names come from XenoWorld.Names.</summary>
     public string[] KernelNames { get; set; } = [];
     /// <summary>
