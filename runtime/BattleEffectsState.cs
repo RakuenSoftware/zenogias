@@ -21,6 +21,10 @@ public class BattleEffectMotion
     public string ParentActor="";
     public int TargetSlot;
     public long[] Locals=[];
+    /// <summary>Live 16-bit x/y scale words (indexed e9/ea from run-time locals), the step a write made, and its display delta.</summary>
+    public long[] AxisScale=[];
+    public long AxisScaleStep;
+    public double AxisScaleDelta;
     public long[] ColorBytes=[];
     public double[] DisplayColor=[];
     /// <summary>CameraClimb: the goal of a camera controller's vertical velocity (kernel A1) over one wait.</summary>

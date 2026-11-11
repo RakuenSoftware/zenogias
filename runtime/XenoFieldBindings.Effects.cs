@@ -108,6 +108,16 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                             int axis=index;Number(prefix+"position/"+"xyz"[axis],_=>registers.Position[axis],(_,value)=>{ var point=registers.Position;point[axis]=(float)value;registers.Position=point; });
                         }
                         Record(prefix+"position",_=>registers.Position,(_,value)=>registers.Position=value,static value=>new Vector3(value.GetProperty("x").GetSingle(),value.GetProperty("y").GetSingle(),value.GetProperty("z").GetSingle()),prefix+"position/x",prefix+"position/y",prefix+"position/z");break;
+                    case "axis_scale_delta":registers.AxisScaleDelta=field.Value.GetDouble();Number(prefix+"axis_scale_delta",_=>registers.AxisScaleDelta,(_,value)=>registers.AxisScaleDelta=value);break;
+                    case "axis_scale_step":registers.AxisScaleStep=field.Value.GetInt64();Integer(prefix+"axis_scale_step",_=>registers.AxisScaleStep,(_,value)=>registers.AxisScaleStep=value);break;
+                    case "axis_scale":
+                        var axes=registers.AxisScale=new long[2];
+                        foreach(var entry in field.Value.EnumerateObject())
+                        {
+                            int index=int.Parse(entry.Name,CultureInfo.InvariantCulture);if((uint)index>=axes.Length)throw new ArgumentException("Invalid effect axis scale register.");
+                            axes[index]=entry.Value.GetInt64();Integer(prefix+"axis_scale/"+entry.Name,_=>axes[index],(_,value)=>axes[index]=value);
+                        }
+                        break;
                     case "locals":
                         var locals=registers.Locals=new long[16];
                         foreach(var entry in field.Value.EnumerateObject())
