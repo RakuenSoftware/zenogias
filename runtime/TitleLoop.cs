@@ -233,7 +233,7 @@ public partial class TitleLoop : Node
             try
             {
                 SceneTickAccumulator += delta * SceneTickHz;
-                while (SceneTickAccumulator >= 1 - .000001 && !Paused && !GetTree().Paused && IsInstanceValid(DiscField)) { SceneTickAccumulator -= 1; DiscField!.Tick(); }
+                while (SceneTickAccumulator >= 1 - .000001 && !Paused && !GetTree().Paused && IsInstanceValid(DiscField)) { SceneTickAccumulator -= 1; int raw = SourceButtons(); DiscField!.Poll(raw); DiscField.Poll(raw); DiscField.Tick(); }
             }
             catch (Exception error) { FieldFailed("Disc field tick failed: " + error.Message); }
             return;

@@ -304,14 +304,14 @@ public sealed class XenoFieldHost : IFieldHost
     private static string WindowChannel(int window) => "window" + window;
 
     /// <summary>
-    /// After the scripts: the windows' frame (800805f4 then 8008004c) with the field's pressed (800c2694) and repeat
-    /// (800c3900) words, then the presenter shows each record as it stands: closed records close, open ones show the lines
+    /// After the scripts: the windows' frame (800805f4 then 8008004c) with the field frame's pressed (800c2694) and repeat
+    /// (800c3900) words (<see cref="FieldInputState.BeginFrame"/>), then the presenter shows each record as it stands: closed records close, open ones show the lines
     /// the text renderer drew from the top line on.
     /// </summary>
     public void DialogueFrame()
     {
         if (Text == null) throw new InvalidOperationException("The field's dialogue text source (font, system text) is not set.");
-        DialogueWindows.Frame(Field.Input.Pressed, Field.Input.Pressed, Text, (owner, choice) => Interpreter!.Entities[owner].DialogueChoice = choice);
+        DialogueWindows.Frame(Field.Input.FramePressed, Field.Input.FrameRepeat, Text, (owner, choice) => Interpreter!.Entities[owner].DialogueChoice = choice);
         for (int index = 0; index < FieldDialogueWindows.Count; index++)
         {
             var window = DialogueWindows[index]; string channel = WindowChannel(index);

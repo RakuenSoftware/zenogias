@@ -67,7 +67,7 @@ public partial class DiscFieldView : Node3D
             Host.PortraitFile = file => DialoguePortraitPictures.File(disc, file);
             var kernelNames = Host.KernelNames;
             Host.Text = new FieldTextSource(XenoFont.Load(disc), XenoDisc.Unpack(disc.DirectoryFile(1, 5)),
-                slot => XenoText.Encode(XenogearsAssets.NameResolver(world, kernelNames)(slot) ?? throw new InvalidOperationException($"Name slot {slot} has no name.")), world.PartyIdentity);
+                slot => XenoText.Encode(XenogearsAssets.NameResolver(world, kernelNames)(slot) ?? throw new InvalidOperationException($"Name slot {slot} has no name.")), world.PartyIdentity, FieldTextSource.ButtonMap(disc.Executable()));
             world.Variables.Write(2, loop.FieldEntry);
             InterpreterCreated?.Invoke(Interpreter);
             Interpreter.Start();
@@ -91,7 +91,7 @@ public partial class DiscFieldView : Node3D
             switch (Movies.FieldWork)
             {
                 case FieldMovieFrame.Scripts:                                // 800a7ec4 -> 80073f50 (buffer swap), 80075910: actor 0 only (800a2054), dialogue windows
-                    DrawBuffer ^= 1; Interpreter.Frame(); Host.DialogueFrame(); break;
+                    State.Input.BeginFrame(); DrawBuffer ^= 1; Interpreter.Frame(); Host.DialogueFrame(); break;
                 case FieldMovieFrame.Field: FieldFrame(); break;            // 80077dac + 8007554c
             }
             int pressed = State.Input.Pressed; State.Input.Pressed = 0;
@@ -105,8 +105,12 @@ public partial class DiscFieldView : Node3D
     /// <summary>800adb08: the draw buffer index, 0 at field start (80070ab0), toggled by each frame's swap (80077dac -> 80073fe0 -> 80073f50).</summary>
     public int DrawBuffer { get; private set; }
 
+    /// <summary>The pad's vsync callback (8003634c), twice per 30 Hz field frame.</summary>
+    public void Poll(int raw) => State.Input.Poll(raw);
+
     private void FieldFrame()
     {
+        State.Input.BeginFrame(); // 80074700
         DrawBuffer ^= 1;
         Host.CameraFrame();
         Interpreter.Frame();
