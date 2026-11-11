@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <Optimize>true</Optimize>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <BaseOutputPath>../../.cache/fieldvm-tests/bin/</BaseOutputPath>
+    <BaseIntermediateOutputPath>../../.cache/fieldvm-tests/obj/</BaseIntermediateOutputPath>
+    <RootNamespace>Xeno.Tests.FieldVm</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../runtime/disc/*.cs" />
+    <Compile Include="../../runtime/ScriptVariables.cs" />
+    <Compile Include="*.cs" />
+  </ItemGroup>
+</Project>
