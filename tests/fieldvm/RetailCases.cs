@@ -171,6 +171,8 @@ internal static class RetailCases
             for (int index = 0; index < host.Lighting.Matrices.Length; index++) host.Lighting.Matrices[index] = BinaryPrimitives.ReadInt16LittleEndian(words.AsSpan(2 * index));
             for (int index = 0; index < 6; index++) host.Lighting.Words21a0[index] = BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index));
         }
+        int requestedBefore = item.TryGetProperty("battle_requested", out var requestedWord) ? requestedWord.GetInt32() : 0;
+        host.Control.BattleRequested = requestedBefore != 0;
         if (item.TryGetProperty("seed", out var seed)) host.Random = new(seed.GetUInt32());
         bool particles = item.TryGetProperty("particles", out _);
         if (particles) { ParticleWords.Load(host.Particles, item); host.Pictures.ScriptRerun = item.GetProperty("rerun").GetInt32() != 0; }
@@ -356,6 +358,8 @@ internal static class RetailCases
         if (after.TryGetProperty("battle", out var launch))
         {
             bool requested = launch.GetProperty("requested").GetInt32() != 0, change = launch.GetProperty("change").GetInt32() != 0;
+            if (launch.GetProperty("requested").GetInt32() != (host.Control.BattleRequested ? 1 : 0)) return $"800adb88 retail {launch.GetProperty("requested").GetInt32()}, runtime {host.Control.BattleRequested}";
+            requested = requested && requestedBefore == 0;
             if (requested != (host.Battles.Count == 1) || host.Battles.Count > 1) return $"battle launch retail {requested}, runtime {host.Battles.Count} requests";
             if (requested)
             {

@@ -18,6 +18,7 @@ internal static class DryRun
         var state = disc.DirectoryFile(16, 1); var overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
         var host = new UnboundFieldHost(0xff, 0xff, 0xff) { Overlay = address => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))), DialogueBlock = archive.Dialogue };
         for (int slot = 0; slot < 3; slot++) host.Characters[slot] = state[0x1d34 + slot];
+        var arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()); host.Atan2 = arctangent.Atan2;
         host.Encounters = FieldEncounters.ForSection(archive.Encounters); host.Buttons = pad;
         for (int actor = 0; actor < script.ActorCount; actor++) host.Positions[actor] = default;
         var vm = new FieldInterpreter(script, new FieldVariableBank(new ScriptVariables(0, 0x400), new ScriptVariables(0x400, 0x400)), host);
