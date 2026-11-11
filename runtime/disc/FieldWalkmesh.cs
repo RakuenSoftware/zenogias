@@ -62,7 +62,7 @@ public sealed class WalkmeshLayer
         for (int index = 0; index < Triangles.Length; index++)
         {
             var t = Triangles[index]; int a = Packed(t.A), b = Packed(t.B), c = Packed(t.C);
-            if (Xeno.Field.PsxGte.NormalClip(a, b, point) < 0 || Xeno.Field.PsxGte.NormalClip(b, c, point) < 0 || Xeno.Field.PsxGte.NormalClip(c, a, point) < 0) continue;
+            if (Xeno.Battling.BattlingMath.NormalClip(a, b, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(b, c, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(c, a, point) < 0) continue;
             height = Height(index, x, z); return index;
         }
         height = 0; return -1;

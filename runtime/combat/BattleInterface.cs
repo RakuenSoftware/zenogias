@@ -321,9 +321,10 @@ public sealed class BattleInterface : IDisposable
         var actor=battle[battle.Cycle.Slot];var gear=actor.Character.Gear;int count=0;
         if(_panelTurn!=battle.Cycle.Requested || _panel==null)
         {
-            // 8007ff14 -> 8009a2d4 latches the values once per turn.
+            // 8007ff14 -> 8009a2d4 latches the values once per turn from the encounter's Gear record (800ccce8+slot*170h+a4h),
+            // whose +3f and +98 the initializer folded (80097d5c).
             if(gear.Hp<0 || gear.Hp>uint.MaxValue || gear.MaxHp<0 || gear.MaxHp>uint.MaxValue)return Error.InvalidData;
-            if(!GearCommandPanel.Latch(out var values,battle.Cycle.Slot,gear.Status7c,gear.Status80,(int)gear.Fuel,(int)gear.MaxFuel,gear.EngineOutput,gear.PowerScale,gear.PowerTrait0,gear.PowerTrait2,actor.Character.CommandLoadout,gear.Agility,actor.GearDefenceLoss,(uint)gear.Hp,(uint)gear.MaxHp,actor.HyperGauge,advancedDeathblows,actor.Character.Level,gear.Id,actor.AttackLevel)
+            if(!GearCommandPanel.Latch(out var values,battle.Cycle.Slot,gear.Status7c,gear.Status80,(int)gear.Fuel,(int)gear.MaxFuel,gear.EngineOutput,XenogearsCombatRules.GearPowerScale(actor),gear.PowerTrait0,gear.PowerTrait2,actor.Character.CommandLoadout,XenogearsCombatRules.GearAgility(actor),actor.GearDefenceLoss,(uint)gear.Hp,(uint)gear.MaxHp,actor.HyperGauge,advancedDeathblows,actor.Character.Level,gear.Id,actor.AttackLevel)
                 || !GearCommandPanel.TryBuild(values,out var panel))return Error.InvalidData;
             _panel=panel;_panelTurn=battle.Cycle.Requested;_decoration.BeginTurn();
         }

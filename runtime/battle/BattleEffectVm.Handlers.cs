@@ -700,17 +700,30 @@ public sealed partial class BattleEffectVm
         task.Set32(0x3c, task.U32(0x3c) | 0x10000000u); Host.Drew(task);
     }
 
+    /// <summary>800222bc: a set other than the attached one (+44) is attached (80022224 copies its tables under the same
+    /// picture origin) and +3c bit 30 is set; an empty set (0) changes nothing.</summary>
+    internal static void AttachSet(BattleEffectTask task, Xeno.Disc.SpriteBank? set)
+    {
+        if (set == null || ReferenceEquals(set, task.Attached ?? task.Primary)) return;
+        task.Set32(0x3c, task.U32(0x3c) | 0x40000000u); task.Attached = set;
+    }
+
     /// <summary>800245d8 for a sprite task: animation n of its set (negative: the alternate set), via
     /// <see cref="BattleEffectTask.Animations"/>: +b0 bit 400h records whether the set attached so far (+44) was not the
     /// primary (+48); the set is attached (800222bc), +af = n, +40 bit 20 set, the program starts at its header (+58,
     /// 80023538) and the drawing takes its direction again (800223b0 with +80).</summary>
     public void StartAnimation(BattleEffectTask task, int animation)
     {
-        if (task.Animations == null) throw new BattleEffectException($"Sprite task {task.Name} starts animation {animation} but has no animation set (+48/+4c).");
-        var attached = task.Attached;
+        // 800245f4: no primary set (+48) ends the program (+64 = 0).
+        if (task.Animations == null) { task.Cursor = -1; return; }
+        var attached = task.Attached ?? task.Primary;
         task.Set32(0xb0, attached != null && !ReferenceEquals(attached, task.Primary) ? task.U32(0xb0) | 0x400u : task.U32(0xb0) & ~0x400u);
-        if (task.SetRecordOf != null && !ReferenceEquals(animation < 0 ? task.Alternate : task.Primary, attached))
-            throw new BattleEffectException($"Sprite task {task.Name} attaches another set (animation {animation}) while its +24 is the set record of {task.SetRecordOf.Name} (fb, 800b9814): 800222bc would rebuild that shared record; not modelled.");
+        // 80024634 / 8002468c -> 800222bc: the alternate set (+4c) for a negative animation, else the primary (+48); a set
+        // other than the attached one (+44) is attached (80022224 copies its tables under the same picture origin, +3c
+        // bit 30); an empty set leaves the attached one.
+        if (task.SetRecordOf != null && (animation < 0 ? task.Alternate : task.Primary) is { } next && !ReferenceEquals(next, attached))
+            throw new BattleEffectException($"Sprite task {task.Name} attaches another set (animation {animation}) while its +24 is the set record of {task.SetRecordOf!.Name} (fb, 800b9814): 800222bc would rebuild that shared record; not modelled.");
+        AttachSet(task, animation < 0 ? task.Alternate : task.Primary);
         var (bank, header) = task.Animations(animation);
         task.Animation = animation; task.OnAlternate = animation < 0;
         NoteAttach(task.FrameSet);   // 80024638 / 80024690: 800222bc attaches the set (80022224)

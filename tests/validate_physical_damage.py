@@ -55,11 +55,12 @@ def retail_physical(overlay,record,state,attacker,target,*,post=False,handler=No
             number(0x800ccce8+i*0x170+0xa4+offset,state['battle_slots'][str(i)].get(key,0),encoding)
         number(0x800ccce8+i*0x170+0xa4+0x99,state['battle_slots'][str(i)].get('gear_defence_loss',0),'B')
         if i<3:
-            # Retail 80097d5c folds a party Gear's part bonuses into its encounter record.
+            # Retail 80097d5c folds a party Gear's part bonuses into its encounter record; +3f becomes +74 + +56
+            # (80098460..800984ac). A case without +74 gives its power scale as the Gear's +74.
             gear=state['battle_slots'][str(i)];base=0x800ccce8+i*0x170+0xa4
             number(base+0x70,gear.get('gear_armour',0)+gear.get('gear_armour_bonus',0),'H');number(base+0x72,gear.get('gear_ether_defence',0)+gear.get('gear_ether_defence_bonus',0),'H')
             number(base+0x9c,gear.get('gear_frame_attribute9c',0)+gear.get('gear_accuracy_bonus',0),'B');number(base+0x9f,gear.get('gear_frame_attribute9f',0)+gear.get('gear_power_bonus',0),'B')
-            number(base+0x9e,gear.get('gear_frame_attribute9e',0)+gear.get('gear_attribute54',0),'B');number(base+0x3f,gear.get('gear_power_scale',0)+gear.get('gear_attribute56',0),'B')
+            number(base+0x9e,gear.get('gear_frame_attribute9e',0)+gear.get('gear_attribute54',0),'B');number(base+0x3f,gear.setdefault('gear_attribute74',gear.get('gear_power_scale',0))+gear.get('gear_attribute56',0),'B')
         number(0x800ccce8+i*0x170+0x15c,state['battle_slots'][str(i)].get('stop_ticks',0),'B')
         for timer in range(13):number(0x800ccce8+i*0x170+0x15d+timer,state['battle_slots'][str(i)].get('status_timers',{}).get(str(timer),0),'B')
         number(0x800c3aa4+i*2,state['battle_slots'][str(i)]['commands_default'],'H')
@@ -257,6 +258,11 @@ def main():
                     decoded=BattleRulesCompiler.attack_record(record);state=battle_world();state['battle_slots']['0'].update(mounted=mounted,gear_hp=100,gear_max_hp=maximum)
                     catalog=[dict(id='battle.rules.physical.3.0.1',parameters=dict(decoded,operation='GearRepair',party=False,hit_modifier=0))]
                     add(f'cave_gear_repair_{mounted}_{power}_{maximum}',record,state,retail_physical(overlay,record,state,3,0,handler=0x8009bd94),catalog=catalog)
+        # A party Gear whose +3f (the last recalculation's engine byte 14) differs from its +74: only +74 + +56 counts.
+        for attribute74,attribute56 in ((8,0),(8,2),(12,0),(10,3)):
+            record=gear_records[:40];state=battle_world()
+            state['battle_slots']['0'].update(mounted=True,gear_engine_output=6,gear_power_scale=10,gear_attribute74=attribute74,gear_attribute56=attribute56)
+            add(f'gear_power_attribute_{attribute74}_{attribute56}',record,state,retail_physical(overlay,record,state,0,3),actor=0,target=3,index=0)
         for index in range(7):
             record=gear_records[index*40:(index+1)*40]
             for actor,target in ((0,3),(3,0)):

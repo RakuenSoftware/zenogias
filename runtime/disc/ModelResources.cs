@@ -28,6 +28,18 @@ public static class ResourceContainer
         return offsets;
     }
 
+    /// <summary>Part <paramref name="index"/> the way retail reaches it through its relocated pointer (8003342c): the bytes
+    /// from its offset to the next larger offset (or the end), so a repeated offset names the same data as the slots that
+    /// share it. Null for an index past the count or a zero offset.</summary>
+    public static byte[]? At(byte[] data, int index, bool ascending = true)
+    {
+        var offsets = Offsets(data, 1, 255, ascending);
+        if ((uint)index >= (uint)offsets.Length || offsets[index] == 0) return null;
+        int start = offsets[index], end = data.Length;
+        foreach (int other in offsets) if (other > start && other < end) end = other;
+        return data[start..end];
+    }
+
     /// <summary>The parts. Gear resources and arenas: 1..255 parts with ascending offsets (the defaults).</summary>
     public static byte[][] Split(byte[] data, int minCount = 1, int maxCount = 255, bool ascending = true)
     {

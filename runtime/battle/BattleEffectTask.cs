@@ -74,13 +74,13 @@ public sealed class BattleEffectTask
     /// <summary>+48 / +4c as sprite banks (the frames a task draws come from the set its animation started from, +44).</summary>
     public Xeno.Disc.SpriteBank? Primary, Alternate;
     public bool OnAlternate;
-    /// <summary>+44: the set the task attached last (800222bc), the one its animation started from.</summary>
-    public Xeno.Disc.SpriteBank? Attached => OnAlternate ? Alternate : Primary;
+    /// <summary>+44: the set attached last (800222bc); null = the primary (a task made before it was tracked).</summary>
+    public Xeno.Disc.SpriteBank? Attached;
     /// <summary>+24 when it is another sprite's set record: record fb (800b9814, CopyEnemy) stores the source's +24 pointer in
     /// the actor, which from then on draws the frames and picture origin that record holds (+44 stays its own).</summary>
     public BattleEffectTask? SetRecordOf;
-    /// <summary>The frames the task draws: its +24 set record's (800222bc fills it from the attached set).</summary>
-    public Xeno.Disc.SpriteBank? FrameSet => SetRecordOf is { } shared ? shared.FrameSet : Attached;
+    /// <summary>The frames the task draws: its +24 set record's.</summary>
+    public Xeno.Disc.SpriteBank? FrameSet => SetRecordOf is { } shared ? shared.FrameSet : OnAlternate ? Alternate : Primary;
     /// <summary>+60: the bank offset of the frame alias table (be with bit 15), -1 = none.</summary>
     public int AliasTable = -1;
     /// <summary>+20: the task's drawing object (rotation +00..+04, scale +06/+08/+0a, colour +38..+3c, type 15's light angles

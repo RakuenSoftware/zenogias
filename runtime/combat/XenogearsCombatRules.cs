@@ -1183,7 +1183,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
     private static int ReloadValue(XenoWorld world, BattleParticipant participant)
     {
         var actor = participant.Character; int slot = participant.Slot;
-        int score = slot < 3 && participant.Mounted ? actor.Gear.Agility : actor.Agility;
+        int score = slot < 3 && participant.Mounted ? GearAgility(participant) : actor.Agility;
         if (slot < 3) score = unchecked(score - participant.ActionModifier);
         score = slot < 3 && score <= 0 ? 9 : unchecked(score * 9);
         if (score > 165) score = 160;

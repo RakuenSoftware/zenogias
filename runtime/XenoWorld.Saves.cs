@@ -314,8 +314,8 @@ public sealed partial class GearState
         writer.WriteNumber(nameof(WeaponStatusMask2),WeaponStatusMask2);
         writer.WriteNumber(nameof(WeaponAccuracy2),WeaponAccuracy2);
         writer.WriteNumber(nameof(WeaponStatusChance2),WeaponStatusChance2);
-        writer.WriteNumber(nameof(SecondGunId),SecondGunId);
-        writer.WriteNumber(nameof(Attribute74),Attribute74);
+        writer.WriteNumber(nameof(SecondGunId),SavedSecondGunId);
+        writer.WriteNumber(nameof(Attribute74),SavedAttribute74);
         writer.WriteStartArray(nameof(Accessories));foreach(int value in Accessories)writer.WriteNumberValue(value);writer.WriteEndArray();
         writer.WriteStartArray(nameof(StatusDurations));foreach(int value in StatusDurations)writer.WriteNumberValue(value);writer.WriteEndArray();
 

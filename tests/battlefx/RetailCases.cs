@@ -14,7 +14,7 @@ internal static class RetailCases
 {
     private static readonly int[] Pointers = [0x20, 0x24, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, 0x7c, 0x88];
 
-    private sealed class Host(int random) : IBattleEffectHost
+    internal sealed class Host(int random) : IBattleEffectHost
     {
         public int Random() => random;
         public int ActionResult(BattleEffectTask task) => throw new InvalidOperationException("no action in a retail case");

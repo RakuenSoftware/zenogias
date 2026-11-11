@@ -1,3 +1,5 @@
+using Xeno.Battling;
+
 namespace Xeno.Field;
 
 /// <summary>
@@ -172,7 +174,7 @@ public sealed partial class FieldInterpreter
         int left = unchecked((ax - actor.Width - margin) << 16), right = unchecked((ax + actor.Width + margin) << 16);
         int far = az + actor.Depth + margin, near = az - actor.Depth - margin;
         int a = unchecked(left + far), b = unchecked(right + far), c = unchecked(right + near), d = unchecked(left + near);
-        return PsxGte.NormalClip(a, b, point) >= 0 && PsxGte.NormalClip(b, c, point) >= 0 && PsxGte.NormalClip(c, d, point) >= 0 && PsxGte.NormalClip(d, a, point) >= 0;
+        return BattlingMath.NormalClip(a, b, point) >= 0 && BattlingMath.NormalClip(b, c, point) >= 0 && BattlingMath.NormalClip(c, d, point) >= 0 && BattlingMath.NormalClip(d, a, point) >= 0;
     }
 
     /// <summary>
