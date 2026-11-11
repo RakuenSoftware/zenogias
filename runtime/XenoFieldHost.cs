@@ -455,7 +455,8 @@ public sealed partial class XenoFieldHost : IFieldHost
         // it, b3 and the field entry clear it) keeps a finished layer active.
         if (Screen.Loop == 2) for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: Screen.Hold == 1);
         Scene.SetCameraScriptMode(true);
-        Scene.CameraEye = ToScene(Camera.EyeDrawn); Scene.CameraTarget = ToScene(Camera.TargetDrawn);
+        var placed = Scene.SetCameraView(ToScene(Camera.EyeDrawn), ToScene(Camera.TargetDrawn));
+        if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.EyeDrawn}, target {Camera.TargetDrawn}): {placed}.");
     }
 
     /// <summary>Script entity +0x72 (the y its last move or placement left): the integer part of the actor's y.</summary>
