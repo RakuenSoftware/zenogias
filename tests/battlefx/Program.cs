@@ -20,8 +20,11 @@ internal static class Program
             "cases" => RetailCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx-work/effect_cases.json")),
             "ground" => GroundProbe.Run(discs[0], args[1], int.Parse(args[2]), int.Parse(args[3])),
             "find" => Dis.Find(discs[0], args[1]),
+            "records" => Dis.Records(discs[0], args[1], args[2], int.Parse(args[3])),
             "uses" => BattleUses.Run(discs[0], args[1], args[2]),
             "sets" => EnemySets.Run(discs),
+            "pictures" => AbilityPictures.Run(discs),
+            "models" => AbilityPictures.Models(discs),
             "scan" => Scanner.Run(discs, Option("--report", "/home/virant/dev/wol/xeno-agents/OPCODES_BATTLE.md")),
             _ => Fail(mode),
         };

@@ -499,7 +499,7 @@ public sealed partial class BattleEffectVm
     /// <summary>80024730: the start of a drawing type. 0c / 0d: frame counter +34 = 1 and the type becomes 0a / 0b; 0a / 0b:
     /// +34 = 0; then the camera takes the controller (800bc158) and the task starts at the eye controller's position
     /// (8006f99c; type 0b from 0b itself: the target controller's 8006f9ac) and is ticked by 800bc018. 07: a counted tick
-    /// (80022e8c -> 80022df4, the default's). 08: +2b = 68h. 09: +36 = 3, +2b = 60h.</summary>
+    /// (80022e8c -> 80022df4, the default's). 08: +2b = 68h, +34 = 1. 09: +36 = 3, +2b = 60h, +34 = 1.</summary>
     private void TypeStart(BattleEffectTask task, int type)
     {
         switch (type)
@@ -516,8 +516,9 @@ public sealed partial class BattleEffectVm
                 task.Ticker = BattleEffectTicker.CameraController;
                 break;
             }
-            case 8: task.Set8(0x2b, 0x68); break;
-            case 9: task.Set16(0x36, 3); task.Set8(0x2b, 0x60); break;
+            // 800248a0..800248a8: both then hold the frame counter +34 at 1 (their primitives draw while it is 0).
+            case 8: task.Set8(0x2b, 0x68); task.Set16(0x34, 1); break;
+            case 9: task.Set16(0x36, 3); task.Set8(0x2b, 0x60); task.Set16(0x34, 1); break;
         }
     }
 

@@ -172,4 +172,29 @@ public static class PsxTmd
         }
         throw new InvalidDataException($"primitive code {code} (mode {mode:#x}) is not a polygon, line or sprite.");
     }
+
+    /// <summary>
+    /// A TMD object's polygons as one field model block, so the one model mesh builder (<see cref="FieldModelMeshes"/>)
+    /// draws it: indices, UVs, CLUT and texture page as stored; an untextured polygon's (first) colour as its command
+    /// colour; semi-transparent polygons take <paramref name="blendRate"/> as the page's rate bits (5..6) when given (the
+    /// battle's 800b1720 builds an effect model's packets with the task's rate). Lines and sprites are returned apart.
+    /// </summary>
+    public static FieldModel ToFieldModel(TmdObject source, int? blendRate, out int skipped)
+    {
+        var primitives = new List<FieldPrimitive>(source.Primitives.Length); skipped = 0;
+        foreach (var p in source.Primitives)
+        {
+            if (p.Kind != TmdPrimitiveKind.Polygon) { skipped++; continue; }
+            byte U(int corner) => p.Textured ? p.Uv[Math.Min(corner, p.Corners - 1) * 2] : (byte)0;
+            byte V(int corner) => p.Textured ? p.Uv[Math.Min(corner, p.Corners - 1) * 2 + 1] : (byte)0;
+            ushort I(int corner) => p.Vertices[Math.Min(corner, p.Corners - 1)];
+            int page = p.TexturePage;
+            if (blendRate is { } rate && p.SemiTransparent) page = (page & ~0x60) | (rate & 3) << 5;
+            uint command = p.Colors.Length >= 3 ? (uint)(p.Colors[0] | p.Colors[1] << 8 | p.Colors[2] << 16) : 0x808080u;
+            primitives.Add(new FieldPrimitive(0, p.Corners, p.Textured, p.SemiTransparent, p.Gouraud, p.RawTexture, false,
+                I(0), I(1), I(2), I(3), U(0), V(0), U(1), V(1), U(2), V(2), U(3), V(3), page, p.Clut, command));
+        }
+        var block = new FieldModelBlock { Flags = 0, Vertices = source.Vertices, Normals = [], SeparateNormals = false, Morphs = [], Primitives = primitives.ToArray() };
+        return new FieldModel { Blocks = [block] };
+    }
 }

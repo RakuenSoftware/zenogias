@@ -54,7 +54,9 @@ public static class BattleArenaSource
         return encounters[(battle * 32)..(battle * 32 + 32)];
     }
 
-    public static BattleArenaData Load(XenoDisc disc, byte[] formation)
+    /// <summary>The arena of a formation; its textures are uploaded into <paramref name="vram"/> (the battle's one VRAM)
+    /// or, without one, into a VRAM of its own.</summary>
+    public static BattleArenaData Load(XenoDisc disc, byte[] formation, PsxVram? vram = null)
     {
         int arena = formation[2];
         var resource = ResourceContainer.Split(disc.DirectoryFile(ArenaDirectory, 4 + arena * 2));
@@ -62,7 +64,7 @@ public static class BattleArenaSource
         if (resource.Length != 5) throw new InvalidDataException($"Arena {arena} model resource has {resource.Length} parts; five expected.");
         if (raw.Length < 4 + 0x514) throw new InvalidDataException($"Arena {arena} configuration is {raw.Length} bytes; it needs 0x518.");
         var config = raw[4..];
-        var vram = new PsxVram();
+        vram ??= new PsxVram();
         ModelTextures.Upload(vram, resource[0], relocate: false);
         var textures = new VramPictureSet(vram);
         var geometry = FieldModelMeshes.Build(FieldModelDecoder.Decode(resource[1]), textures);
