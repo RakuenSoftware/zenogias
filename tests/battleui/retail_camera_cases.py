@@ -9,7 +9,8 @@ widths and IR saturation). Kernel routines run as MIPS code (RotMatrix 8004abbc,
 8004a480, ApplyMatrix 80049cec, RotTransPers 8004a64c, SquareRoot0 80048c4c, Square0 8004a414, ratan2 8004b32c, sine
 800523f0); the critical-section pair 8004960c / 800496ac returns.
 
-GTE state as the battle sets it: SetGeomOffset(160, 112) (8001be24), SetGeomScreen(0x200) (8001be2c).
+GTE state as the battle sets it: SetGeomScreen(0x200) (8001be2c), the battle draw context's SetGeomOffset(0xa0, 0xa4)
+(800b8288).
 State: battle records 800c3eb0 + 0x1c*slot (+7 hidden, +8 mounted), sprite table 800ccb3c (drawings: +0/+4/+8 16.16
 position, +0x36 height), 800c3688, 800c37c8, 800c3740 (angles), 800c3674 rate, goals 800d30a0/800d30a8, drawn eye/target
 800d3354/800d335c, view 800d30b0/800d30b2/800d30b8, framing distance 800c3cdc, 80059454.
@@ -46,7 +47,7 @@ UNR = unr_table()
 class Gte:
     def __init__(self):
         self.v = [0, 0, 0]; self.ir = [0, 0, 0, 0]; self.mac = [0, 0, 0, 0]; self.r = [0] * 9; self.tr = [0, 0, 0]
-        self.ofx = 160 << 16; self.ofy = 112 << 16; self.h = 0x200; self.dqa = 0; self.dqb = 0
+        self.ofx = 0xa0 << 16; self.ofy = 0xa4 << 16; self.h = 0x200; self.dqa = 0; self.dqb = 0
         self.sxy = [0, 0, 0]; self.sz = [0, 0, 0, 0]; self.lzcs = 0; self.flag = 0
 
     def write_data(self, reg, value):

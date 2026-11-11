@@ -28,6 +28,10 @@ public partial class DiscBattleView
     {
         BattlePoint Point(int at) => new(BinaryPrimitives.ReadInt16LittleEndian(arena.Configuration.AsSpan(at)), BinaryPrimitives.ReadInt16LittleEndian(arena.Configuration.AsSpan(at + 2)), BinaryPrimitives.ReadInt16LittleEndian(arena.Configuration.AsSpan(at + 4)));
         Camera.Start(Point(0x482), Point(0x47c));
+        // The engine camera follows the battle camera alone, with the battle's projection: H 0x200 and the draw context's GTE
+        // origin (0xa0, 0xa4), 0xa4 - 112 = 52 lines below the 224-line centre.
+        Field.SetCameraScriptMode(true);
+        Field.Camera.SetFrustum(224f * .05f / BattleCamera.ScreenDistance, new Vector2(0, (BattleCamera.OffsetY - 112) * .05f / BattleCamera.ScreenDistance), .05f, 2000);
         var state = Encounter.State; int mask = 0;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {

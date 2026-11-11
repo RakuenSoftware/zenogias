@@ -28,8 +28,9 @@ public record struct BattleCameraSubject(bool Drawn, bool Hidden, bool Mounted, 
 /// </summary>
 public sealed class BattleCamera
 {
-    /// <summary>SetGeomScreen at the battle's start (8001be2c: 0x200) and SetGeomOffset (8001be24: 160, 112).</summary>
-    public const int ScreenDistance = 0x200;
+    /// <summary>SetGeomScreen at the battle's start (8001be2c: 0x200; the battle's draw context keeps it) and the battle draw
+    /// context's SetGeomOffset (800b8288: 0xa0, 0xa4).</summary>
+    public const int ScreenDistance = 0x200, OffsetX = 0xa0, OffsetY = 0xa4;
     /// <summary>The framing's screen centre (800bc804 / 800bc81c: 0xa0, 0xa4).</summary>
     public const int FrameCentreX = 0xa0, FrameCentreY = 0xa4;
     /// <summary>800bc924: framings within this screen radius keep the base distance.</summary>
@@ -133,7 +134,7 @@ public sealed class BattleCamera
     // 800bc7d4..800bc85c: RotTransPers, then ((sx - a0) * 4)^2 + ((sy - a4) * 4)^2 with 14-bit wrap of each offset.
     private static int Radius(in GteMatrix view, short x, short y, short z)
     {
-        var (sx, sy) = FieldProjection.RotTransPers(view, (x, y, z), ScreenDistance);
+        var (sx, sy) = FieldProjection.RotTransPers(view, (x, y, z), ScreenDistance, OffsetX, OffsetY);
         int dx = (short)((sx - FrameCentreX) << 18 >> 16), dy = (short)((sy - FrameCentreY) << 18 >> 16);
         return unchecked(dx * dx + dy * dy);
     }
