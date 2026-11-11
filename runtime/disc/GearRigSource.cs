@@ -204,7 +204,7 @@ public static class GearRigSource
             links.Add((block, parent));
         }
         if (animation.Length < 2) throw new InvalidDataException($"Rig {resource} animation resource has {animation.Length} parts.");
-        var programs = ResourceContainer.Split(animation[^2]);
+        var programs = AnimationParts(animation);
         var pose = ResourceContainer.Split(programs[0])[0];
         int flags = BinaryPrimitives.ReadUInt16LittleEndian(pose.AsSpan(4)), encoding = BinaryPrimitives.ReadUInt16LittleEndian(pose.AsSpan(6));
         if (encoding != 1 || (flags & 3) != 0) throw new InvalidDataException($"Rig {resource} base pose uses encoding {encoding} with flags {flags:#x}; a complete uncompressed pose (encoding 1) is required.");
@@ -225,6 +225,10 @@ public static class GearRigSource
             Relocated = relocate, DefaultPose = config[10] & 127, DefaultPoseDynamic = (config[10] & 128) != 0, Animation = programs, ModelParts = model,
         };
     }
+
+    /// <summary>The parts of an animation resource's second-to-last part: part 0 the poses, part n+1 animation n's program.</summary>
+    public static byte[][] AnimationParts(byte[][] animationResource) => ResourceContainer.Split(animationResource[^2]);
+    public static byte[][] AnimationParts(byte[] animationResource) => AnimationParts(ResourceContainer.Split(animationResource));
 
     /// <summary>Battle overlay: directory 1 file 0x10 (LZSS), loaded at 8006faf0.</summary>
     public const int BattleOverlayDirectory = 1, BattleOverlayFile = 0x10 - 2;

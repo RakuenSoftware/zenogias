@@ -42,9 +42,7 @@ public sealed class XenoFieldHost : IFieldHost
     public required IFieldSound Sound { get; init; }
     /// <summary>8008a558: disc reads complete synchronously at runtime, so the reader is never busy.</summary>
     public bool DiscBusy => false;
-    /// <summary>800adbdc: set at field start (80077fe4), cleared when the field is left (80079514): the transition owner's
-    /// committed handoff (phase Ready) is that exit.</summary>
-    /// <summary>800adbdc: the field control word (set at field start, cleared when the field leaves).</summary>
+    /// <summary>800adbdc: the field control word (set at field start, cleared when the field leaves or a battle is requested).</summary>
     public bool FieldRunning => Control.Running != 0;
 
     // ---- actor family -------------------------------------------------------------------------------------------
@@ -64,6 +62,8 @@ public sealed class XenoFieldHost : IFieldHost
     {
         if (change == ActorChange.Direction) { Walk(actor); return; }
         if (change == ActorChange.Animation) { Animate(actor); return; }
+        // +0xea and the collision sizes are read by the per-frame actor update (80081184..80081394), not on the disc path yet.
+        if (change is ActorChange.WalkAnimation or ActorChange.Bounds) return;
         if (change != ActorChange.Rotation || !Scene.Actors.TryGetValue(Id(actor), out var node)) return;
         var words = Actor(actor);
         node.Rotation = new(-(short)words.RotationX * Mathf.Tau / 4096, (short)words.RotationY * Mathf.Tau / 4096, -(short)words.RotationZ * Mathf.Tau / 4096);
@@ -161,13 +161,19 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>a7's scene part: 800adb68 = 1 (the player had its control step). Talking is the scene's interaction
     /// owner (InteractionRequested), the retail talk check 80081f5c's equivalent.</summary>
     public void PlayerControlStep(int actor) => Field.PlayerControlTick = true;
-    /// <summary>The field archive's encounter section (80079288 steps it).</summary>
-    public byte[] EncounterTable { get; init; } = [];
-    /// <summary>80079288: field random encounters are not on the disc path yet; a field that has an encounter table stops
-    /// here with the routine's address, one without has nothing to step.</summary>
-    public void EncounterStep()
+    /// <summary>The field's one random-encounter owner (XenoFieldState.RandomEncounters).</summary>
+    public FieldEncounters Encounters => Field.RandomEncounters;
+    /// <summary>800adb04: set by the field view once the field's startup scripts have run (the field loop runs).</summary>
+    public bool FieldLoopRunning { get; set; }
+    /// <summary>80079288's battle request through the field's one battle owner: the encounter entry mode register (800b2355)
+    /// is the launch's mode (800783a4) and the field resumes beneath the battle; the title loop starts it after the frame
+    /// (<see cref="TitleLoop.StartDiscBattle"/>).</summary>
+    public void StartEncounter(int formation)
     {
-        if (EncounterTable.Length != 0) throw new NotSupportedException("Field random encounters (80079288, called by a7 while a direction is held) are not on the disc path yet.");
+        Control.Running = 0;                                                         // 800adbdc = 0 (80079514)
+        var entry = Field.BattleEntry; entry.Selected = entry.Encounter;
+        if (!Field.BattleHandoff.Request(new BattleHandoff(CurrentField, formation, true, null, entry.Selected)))
+            throw new InvalidOperationException($"Field {CurrentField} encounter formation {formation} while another battle is pending.");
     }
     /// <summary>800b2354 (fe d9).</summary>
     public bool AlternatePadDirections => Field.ControlsReversed != 0;
@@ -521,6 +527,21 @@ public sealed class XenoFieldHost : IFieldHost
     }
     /// <summary>Kernel ratan2 8004b32c over the executable's octant (BattlingArctangent.FromExecutable).</summary>
     public int Ratan2(int a, int b) => (Arctangent ?? throw new InvalidOperationException("The field host has no ratan2 table.")).Atan2(a, b);
+    /// <summary>8007b1c4: the scene's walk layer <paramref name="layer"/> under (x, z): its triangle and height (field units,
+    /// y down). Retail finds the triangle by the point's x/z alone; the scene projects from above the highest walk height.</summary>
+    public int SurfaceAt(int layer, int x, int z, out int height)
+    {
+        height = 0;
+        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length) return -1;
+        var hit = Scene.SurfacePosition(new Vector3(x / 64f, 0, z / 64f), -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
+        if (!hit.Ok) return -1;
+        height = (int)MathF.Round(-hit.Position.Y * 64); return hit.Triangle;
+    }
+    public int WalkLayers => Scene.WalkmeshLayers.Length;
+    /// <summary>Field entity +0x58 bit 0x20: the scene draws the actor or not.</summary>
+    public void ActorVisible(int actor, bool visible) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = visible; }
+    /// <summary>Entity +0x10: the actor's walk layer in the scene (as 8009fa54's entrance layer).</summary>
+    public void SetActorLayer(int actor, int layer) => Scene.ActorWalkmeshes[Id(actor)] = layer;
     /// <summary>e8/e9: the drawn position of the given axes (whole field units; y grows downward).</summary>
     public void SetDrawnPosition(int actor, int? x, int? y, int? z)
     {

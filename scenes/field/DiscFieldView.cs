@@ -58,8 +58,9 @@ public partial class DiscFieldView : Node3D
             Host = new XenoFieldHost(Field, world, State)
             {
                 Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
-                Entrances = FieldSceneSource.Entrances(archive.Script), EncounterTable = archive.Encounters, DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
+                Entrances = FieldSceneSource.Entrances(archive.Script), DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
+            State.RandomEncounters = FieldEncounters.ForSection(archive.Encounters);
             State.Control.Field = loop.FieldId;
             Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, disc));
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
@@ -71,6 +72,7 @@ public partial class DiscFieldView : Node3D
             world.Variables.Write(2, loop.FieldEntry);
             InterpreterCreated?.Invoke(Interpreter);
             Interpreter.Start();
+            Host.FieldLoopRunning = true; // 80078164: the field loop runs after init
             // 800a5ed0: after field init (80070cc8 runs the startup scripts, 800a28d4 -> 800a1ec8) a pending music change
             // is requested (80085b20); 75 in a startup script names the field's music this way.
             if (sound.PendingMusic == -1) sound.RequestMusic(sound.RequestedMusic);
@@ -82,10 +84,11 @@ public partial class DiscFieldView : Node3D
     /// <summary>
     /// One field frame (80078aac): camera, scripts (800a2030), the music step (80078b5c); then a requested movie starts
     /// the movie loop (800789a8). While the loop runs, each frame runs what its state allows (<see cref="FieldMovieFrame"/>)
-    /// and one pass of the loop.
+    /// and one pass of the loop. <paramref name="buttons"/> is the held pad word (800afe9c, original layout).
     /// </summary>
-    public void Tick()
+    public void Tick(int buttons)
     {
+        State.Input.Poll(buttons); State.Input.Poll(buttons); // the pad's vsync step (8003634c), twice per 30 Hz frame
         if (Movies.Running)
         {
             switch (Movies.FieldWork)
@@ -104,9 +107,6 @@ public partial class DiscFieldView : Node3D
 
     /// <summary>800adb08: the draw buffer index, 0 at field start (80070ab0), toggled by each frame's swap (80077dac -> 80073fe0 -> 80073f50).</summary>
     public int DrawBuffer { get; private set; }
-
-    /// <summary>The pad's vsync callback (8003634c), twice per 30 Hz field frame.</summary>
-    public void Poll(int raw) => State.Input.Poll(raw);
 
     private void FieldFrame()
     {
