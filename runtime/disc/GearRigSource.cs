@@ -8,6 +8,18 @@ namespace Xeno.Disc;
 /// <summary>One bone of a rig: the model block it draws (-1 none), its parent (-1 root) and its base pose (source units).</summary>
 public readonly record struct RigBone(int Model, int Parent, short RotationX, short RotationY, short RotationZ, short X, short Y, short Z);
 
+/// <summary>One bone pose sample: rotation (x, y, z; 4096 = one turn) and translation (source units) per bone.</summary>
+public sealed record RigPoseSample(int[,] Rotations, int[,] Translations);
+
+/// <summary>One mecha program instruction: opcode (low byte), argument (high byte), operand bytes and program offset.</summary>
+public readonly record struct RigInstruction(int Offset, int Opcode, int Argument, byte[] Operands);
+
+/// <summary>
+/// The one rig decoder's result (field rigs, party Gear battle banks, enemy Gears): geometry and textures through the one
+/// model decoder, bones (links + base pose), configuration, and the animation resource: part 0 the poses (decoded here,
+/// with their delta tracks and root motion), then one mecha program per animation (split into instructions here; run by
+/// the Gear action interpreter).
+/// </summary>
 public sealed class GearRigData
 {
     public required int Resource { get; init; }
@@ -22,6 +34,141 @@ public sealed class GearRigData
     public required int DefaultPose { get; init; }
     /// <summary>The animation resource's parts (programs from part 1 of its second-to-last part), for the Gear program interpreter.</summary>
     public required byte[][] Animation { get; init; }
+    /// <summary>Config +10 bit 7.</summary>
+    public required bool DefaultPoseDynamic { get; init; }
+    /// <summary>The model resource's parts (0 textures, 1 model blocks, 2 bone links, 3 configuration).</summary>
+    public required byte[][] ModelParts { get; init; }
+    /// <summary>Pose records (animation part 0), empty slots kept.</summary>
+    public byte[][] Poses => Animation[0].Length == 0 ? [] : ResourceContainer.Split(Animation[0]);
+    /// <summary>Program of animation n (animation part n+1); empty when the slot is null.</summary>
+    public byte[][] Programs => Animation[1..];
+
+    private static ushort U16(byte[] data, int at) => at >= 0 && at + 2 <= data.Length ? BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(at)) : throw new InvalidDataException($"Gear pose read at 0x{at:x} is outside its {data.Length} bytes.");
+    private static short S16(byte[] data, int at) => (short)U16(data, at);
+
+    /// <summary>The base pose: pose 0, which must be complete and uncompressed (encoding 1, flags 0).</summary>
+    public RigPoseSample BasePose()
+    {
+        if (Poses.Length == 0) throw new InvalidDataException("Gear has no poses.");
+        var pose = Poses[0];
+        if (U16(pose, 6) != 1 || (U16(pose, 4) & 3) != 0) throw new InvalidDataException("Gear base pose requires a complete uncompressed pose.");
+        return Pose(pose, new RigPoseSample(new int[Bones.Length, 3], new int[Bones.Length, 3])).Sample;
+    }
+
+    /// <summary>A pose record's first sample over <paramref name="from"/>: header u16 duration +2, flags +4 (bit 0 keeps rotations,
+    /// bit 1 translations), encoding +6, rotation and translation bone counts +12/+14; samples from +24 (after the track
+    /// descriptors for encoding 0).</summary>
+    public (RigPoseSample Sample, int Cursor) Pose(byte[] data, RigPoseSample from)
+    {
+        var rotations = (int[,])from.Rotations.Clone(); var translations = (int[,])from.Translations.Clone();
+        int flags = U16(data, 4), encoding = U16(data, 6), nr = U16(data, 12), nt = U16(data, 14);
+        int cursor = encoding == 0 ? 24 + (nr + 1) * 6 : 24;
+        for (int bone = 0; bone < rotations.GetLength(0); bone++)
+        {
+            if ((flags & 1) == 0 && bone < nr) { for (int axis = 0; axis < 3; axis++) rotations[bone, axis] = S16(data, cursor + axis * 2); cursor += 6; }
+            if ((flags & 2) == 0 && bone < nt) { for (int axis = 0; axis < 3; axis++) translations[bone, axis] = S16(data, cursor + axis * 2); cursor += 6; }
+        }
+        return (new(rotations, translations), cursor);
+    }
+
+    /// <summary>
+    /// Every sample of a pose record (encoding 0 carries per-bone delta tracks: s16 rotation offset, s16 translation offset,
+    /// u8 modes; mode low nibble 0 absolute s16, 1 s8 delta with -128 escaping to an absolute s16; bits 4..6 skip an axis).
+    /// US battle overlay 0x800a08cc..0934 assigns absolute values.
+    /// </summary>
+    public List<RigPoseSample> Keyframes(byte[] data, RigPoseSample from, bool loop)
+    {
+        int duration = U16(data, 2), encoding = U16(data, 6);
+        var (first, payload) = Pose(data, from);
+        var samples = new List<RigPoseSample> { first };
+        if (encoding != 0) return samples;
+        int nr = U16(data, 12), bones = first.Rotations.GetLength(0);
+        var tracks = new List<(int Bone, int Kind, int Cursor, int Mode)>();
+        for (int bone = 0; bone < Math.Min(bones, nr); bone++)
+        {
+            int at = 24 + (bone + 1) * 6;
+            int rotation = S16(data, at), translation = S16(data, at + 2), rotationMode = data[at + 4], translationMode = data[at + 5];
+            foreach (var (kind, offset, mode) in new[] { (0, rotation, rotationMode), (1, translation, translationMode) })
+            {
+                if (offset < 0) continue;
+                if ((mode & 15) is not (0 or 1)) throw new InvalidDataException($"Gear animation channel mode {mode & 15} (bone {bone}, {(kind == 0 ? "rotation" : "translation")}) is not decoded.");
+                tracks.Add((bone, kind, payload + offset, mode));
+            }
+        }
+        var r = (int[,])first.Rotations.Clone(); var p = (int[,])first.Translations.Clone();
+        for (int tick = 0; tick < Math.Max(1, loop ? duration : duration - 1); tick++)
+        {
+            for (int index = 0; index < tracks.Count; index++)
+            {
+                var (bone, kind, cursor, mode) = tracks[index];
+                var values = kind == 0 ? r : p;
+                for (int axis = 0; axis < 3; axis++)
+                {
+                    if ((mode & (16 << axis)) != 0) continue;
+                    bool absolute = (mode & 15) == 0; int value;
+                    if (absolute) { value = S16(data, cursor); cursor += 2; }
+                    else
+                    {
+                        if (cursor >= data.Length) throw new InvalidDataException("Gear animation track runs past its pose.");
+                        value = (sbyte)data[cursor++];
+                        if (value == -128) { value = S16(data, cursor); cursor += 2; absolute = true; }
+                    }
+                    values[bone, axis] = (absolute ? value : values[bone, axis] + value);
+                }
+                tracks[index] = (bone, kind, cursor, mode);
+            }
+            samples.Add(new((int[,])r.Clone(), (int[,])p.Clone()));
+        }
+        return samples;
+    }
+
+    /// <summary>
+    /// The root's delta stream (first descriptor of an encoding-0 pose, mode 2): per sample (x, y, z) source units before the
+    /// Gear scale; null when the pose has no root translation stream.
+    /// </summary>
+    public List<(short X, short Y, short Z)>? RootMotion(byte[] data, bool loop)
+    {
+        if (data.Length < 24) throw new InvalidDataException("Truncated Gear root-motion header.");
+        int duration = U16(data, 2), flags = U16(data, 4), encoding = U16(data, 6);
+        if (encoding != 0) return null;
+        int rotation = S16(data, 24), offset = S16(data, 26), mode = data[29];
+        if (rotation >= 0) throw new InvalidDataException("A Gear root rotation stream is not decoded.");
+        if (offset < 0) return null;
+        if ((mode & 15) != 2) throw new InvalidDataException($"Gear root translation stream mode {mode & 15} is not decoded.");
+        int nr = U16(data, 12), nt = U16(data, 14);
+        int cursor = 24 + (nr + 1) * 6 + ((flags & 1) != 0 ? 0 : nr * 6) + ((flags & 2) != 0 ? 0 : nt * 6) + offset;
+        var deltas = new List<(short, short, short)>();
+        for (int sample = 0; sample < Math.Max(1, loop ? duration : duration - 1); sample++)
+        {
+            var point = new short[3];
+            for (int axis = 0; axis < 3; axis++) if ((mode & (16 << axis)) == 0) { point[axis] = S16(data, cursor); cursor += 2; }
+            deltas.Add((point[0], point[1], point[2]));
+        }
+        return deltas;
+    }
+
+    /// <summary>Operand bytes per field mecha opcode (handler table 801dc040; operands after the u16 opcode/argument word).</summary>
+    public static readonly IReadOnlyDictionary<int, int> OperandBytes = new Dictionary<int, int>
+    {
+        [0x00] = 0, [0x01] = 2, [0x08] = 0, [0x09] = 0, [0x0a] = 0, [0x0c] = 0, [0x10] = 0, [0x11] = 2, [0x13] = 4, [0x19] = 0, [0x1d] = 18,
+        [0x1e] = 0, [0x21] = 0, [0x23] = 2, [0x32] = 2, [0x37] = 2, [0x41] = 6, [0x48] = 0, [0x4b] = 6, [0x4c] = 6, [0x4d] = 6, [0x62] = 8,
+    };
+
+    /// <summary>Splits a program into instructions up to its first 00 (end); an opcode without a known operand size stops with its offset.</summary>
+    public static List<RigInstruction> Disassemble(byte[] program)
+    {
+        var result = new List<RigInstruction>(); int pc = 0;
+        while (pc + 2 <= program.Length)
+        {
+            int op = program[pc], argument = program[pc + 1];
+            if (!OperandBytes.TryGetValue(op, out int size)) throw new InvalidDataException($"Gear program opcode 0x{op:x2} at 0x{pc:x} has no known operand size.");
+            if (pc + 2 + size > program.Length) throw new InvalidDataException($"Gear program opcode 0x{op:x2} at 0x{pc:x} runs past the program.");
+            result.Add(new(pc, op, argument, program[(pc + 2)..(pc + 2 + size)]));
+            pc += 2 + size;
+            if (op == 0) break;
+        }
+        return result;
+    }
 }
 
 /// <summary>
@@ -75,7 +222,7 @@ public static class GearRigSource
         return new()
         {
             Resource = resource, Vram = vram, Textures = textures, Geometry = geometry, Bones = bones, Scale = BinaryPrimitives.ReadInt16LittleEndian(config.AsSpan(8)) / 4096.0,
-            Relocated = relocate, DefaultPose = config[10] & 127, Animation = programs,
+            Relocated = relocate, DefaultPose = config[10] & 127, DefaultPoseDynamic = (config[10] & 128) != 0, Animation = programs, ModelParts = model,
         };
     }
 

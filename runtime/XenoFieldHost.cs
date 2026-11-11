@@ -148,4 +148,8 @@ public sealed class XenoFieldHost : IFieldHost
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused {change} ({error}).");
     }
+    /// <summary>8009cd18 over the engine's dialogue owner: the actor's window is open while the scene shows it.</summary>
+    public bool DialogueWindowOpen(int actor) => Scene.Dialogues.ContainsKey(actor.ToString());
+    /// <summary>f4 0 (8009bf14): the window closes (the scene's close records the answer and releases waits).</summary>
+    public void CloseDialogueWindow(int actor) => Scene.CloseDialogue(actor.ToString());
 }

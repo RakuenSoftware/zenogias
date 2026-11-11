@@ -70,6 +70,11 @@ public interface IFieldHost
     void BackgroundChanged();
     /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
     Fixed3 ActorPosition(int actor);
+    /// <summary>8009cd18: the actor has an open dialogue window (one of the four windows at 800c2aa0, stride 0x498,
+    /// whose owner +0x0e is the actor and whose +0x06 is 0).</summary>
+    bool DialogueWindowOpen(int actor);
+    /// <summary>f4 with operand 0 (8009bf14): starts closing the actor's open dialogue window (window +0x0c = 0).</summary>
+    void CloseDialogueWindow(int actor);
 }
 
 /// <summary>The arguments of 80076ac0 after the actor: VRAM slot, sprite-bank member, CLUT bank, CLUT x, and the two
@@ -109,4 +114,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual void BackgroundChanged() { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
     public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
+    public readonly System.Collections.Generic.HashSet<int> OpenWindows = new();
+    public virtual bool DialogueWindowOpen(int actor) => OpenWindows.Contains(actor);
+    public virtual void CloseDialogueWindow(int actor) => OpenWindows.Remove(actor);
 }
