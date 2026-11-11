@@ -30,7 +30,7 @@ public partial class DiscBattleView
         // The engine camera follows the battle camera alone, with the battle's projection: H 0x200 and the draw context's GTE
         // origin (0xa0, 0xa4), 0xa4 - 112 = 52 lines below the 224-line centre.
         Field.SetCameraScriptMode(true);
-        Field.Camera.SetFrustum(224f * .05f / BattleCamera.ScreenDistance, new Vector2(0, (BattleCamera.OffsetY - 112) * .05f / BattleCamera.ScreenDistance), .05f, 2000);
+        ShowGeomOffset();
         var state = Encounter.State; int mask = 0;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
@@ -70,8 +70,21 @@ public partial class DiscBattleView
         ShowCamera();
     }
 
+    private (int X, int Y) _shownOffset = (-1, -1);
+    /// <summary>The engine camera's projection: H 0x200 and the GTE geometry offset (the draw context's (0xa0, 0xa4), or
+    /// what an effect's SetGeomOffset set); y - 112 lines below the 224-line centre (x stays at the 320-pixel centre).</summary>
+    private void ShowGeomOffset()
+    {
+        var offset = (Camera.GeomOffsetX, Camera.GeomOffsetY);
+        if (offset == _shownOffset) return;
+        if (offset.Item1 != 160) throw new InvalidOperationException($"The battle view draws the GTE offset x {offset.Item1} only at the screen centre (160).");
+        _shownOffset = offset;
+        Field.Camera.SetFrustum(224f * .05f / BattleCamera.ScreenDistance, new Vector2(0, (offset.Item2 - 112) * .05f / BattleCamera.ScreenDistance), .05f, 2000);
+    }
+
     private void ShowCamera()
     {
+        ShowGeomOffset();
         static Vector3 World(BattlePoint point) => new(point.X / 64f, -point.Y / 64f, point.Z / 64f);
         // 800bba18..800bba5c: the scene shake's offset (800c354c) joins the view translation, i.e. eye and target move by -Rᵀ·s.
         var (sx, sy, sz) = Camera.ShakeWorldOffset();

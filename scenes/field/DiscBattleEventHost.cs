@@ -152,9 +152,11 @@ public sealed class DiscBattleEventHost : IBattleEventHost
         Calls.Add($"SceneShake {x},{y},{z} ticks={ticks}");
     }
 
-    public void Choreography(int handle, int clip) => throw Missing($"801e9958 (choreography clip {clip})");
-    public (int Resource, int Handle) BindChoreography(int participant, int asset) => throw Missing($"80032e88/801e9978 (choreography asset {asset} for participant state {participant})");
-    public void RemoveChoreography(int handle, int resource) => throw Missing("801e9ad4/800320e8 (choreography removal)");
+    /// <summary>801e9958 / 801e7914 (80032e88 + 801e9978) / 801e9ad4: the event's choreography task on the battle effect
+    /// interpreter (<see cref="Xeno.Battle.BattlePlayback.BindChoreography"/>).</summary>
+    public void Choreography(int handle, int clip) { _playback.PlayChoreography(handle, clip); Calls.Add($"Choreography handle={handle} clip={clip}"); }
+    public (int Resource, int Handle) BindChoreography(int participant, int asset) { Calls.Add($"BindChoreography participant={participant} asset={asset}"); return _playback.BindChoreography(participant, asset); }
+    public void RemoveChoreography(int handle, int resource) { _playback.RemoveChoreography(handle); Calls.Add($"RemoveChoreography handle={handle}"); }
 
     /// <summary>801e9b2c: 800bc3f8(0) (restore mode 800c367c = 0), 800bc2f0(0) (camera mode 0) and the camera lock 800c37c8 = 1:
     /// the battle camera holds its goals, and framing requests (800bc404) leave it alone.</summary>

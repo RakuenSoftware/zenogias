@@ -46,6 +46,16 @@ public static class BattleEffectBanks
 
     public static SpriteBank Common(XenoDisc disc) => new(disc.DirectoryFile(CommonDirectory, 0));
     public static SpriteBank Ability(XenoDisc disc, int ability) => new(disc.DirectoryFile(AbilityDirectory, ability * 2 + 0x20));
+    /// <summary>A battle event's choreography (801e7914): asset n of the event directory's resource file loaded at 801f9c38
+    /// (801e5198..801e51d0: the directory's file 3, the engine's file 1 of directory 32), unpacked by 80032e88: a sprite bank
+    /// whose programs are camera/effect controllers.</summary>
+    public static SpriteBank Choreography(XenoDisc disc, int asset)
+    {
+        var parts = ResourceContainer.Split(disc.DirectoryFile(ChoreographyDirectory, 1));
+        if ((uint)asset >= (uint)parts.Length || parts[asset].Length == 0) throw new InvalidDataException($"Battle event choreography asset {asset} lies outside the {parts.Length} parts of the event resource (801f9c38).");
+        return new SpriteBank(XenoDisc.Unpack(parts[asset]));
+    }
+    public const int ChoreographyDirectory = 32;
     public static SpriteBank GearBundle(XenoDisc disc, int file) => new(ResourceContainer.Split(ResourceContainer.Split(disc.DirectoryFile(GearBundleDirectory, file))[1])[0]);
 
     /// <summary>Every effect bank of the disc (enemy rosters of <paramref name="enemySets"/>, the sets battles load); a slot that holds no bank is reported through <paramref name="refused"/>.</summary>
@@ -73,6 +83,8 @@ public static class BattleEffectBanks
         Try("common", () => Common(disc));
         int abilities = (DirectorySize(disc, AbilityDirectory) - 0x20) / 2;
         for (int ability = 0; ability < abilities; ability++) { int a = ability; Try($"ability.{a}", () => Ability(disc, a)); }
+        int choreographies = ResourceContainer.Split(disc.DirectoryFile(ChoreographyDirectory, 1)).Length;
+        for (int asset = 0; asset < choreographies; asset++) { int a = asset; Try($"choreography.{a}", () => Choreography(disc, a)); }
         int bundles = DirectorySize(disc, GearBundleDirectory);
         for (int file = 0; file < bundles; file++) { int f = file; Try($"gearfx.{f}", () => GearBundle(disc, f)); }
         return banks;
