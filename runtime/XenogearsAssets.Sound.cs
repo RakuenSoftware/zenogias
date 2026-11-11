@@ -20,6 +20,7 @@ public partial class XenogearsAssets
             _sound = XenoSound.Open(disc);
             _soundPlayer = new XenoSoundPlayer { Name = "XenoSound", Sound = _sound };
             AddChild(_soundPlayer);
+            GD.Print($"XENO_SOUND_SERVICE disc={disc.Identifier} driver={XenoSoundDriver.DriverSha256[..16]} live=1");
         }
         return _sound;
     }

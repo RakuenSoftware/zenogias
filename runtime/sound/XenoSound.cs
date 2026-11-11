@@ -222,6 +222,15 @@ public sealed class XenoSound : Xeno.Field.IFieldSound
     public void HoldMusic() => _holdNext = _music != 0;
     public bool HasHeldMusic => _held != 0;
 
+    /// <summary>Stops the playing piece and resumes the held one from its position, rising from silence over 0xf0 ticks (80039b68).</summary>
+    public void ResumeHeldMusic()
+    {
+        ReleaseMusic();
+        if (_held == 0) return;
+        _music = _held; _musicMemory = _heldMemory; _held = 0; _heldMemory = 0;
+        Driver.ResumeMusic(_music, 0x7f, 0xf0); _opened = true; _active = true;
+    }
+
     /// <summary>80085eec: closes a held piece (8004f2fc).</summary>
     public void CloseHeldMusic()
     {
