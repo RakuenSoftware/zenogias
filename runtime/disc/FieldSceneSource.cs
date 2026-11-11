@@ -47,7 +47,7 @@ public sealed class FieldSharedResources
 
     public FieldSharedResources(XenoDisc disc)
     {
-        Overlay = XenoDisc.Unpack(disc.File(FieldVram.OverlayFile));
+        Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
         SharedBundle = disc.DirectoryFile(XenoDisc.FileTableDirectory, FieldVram.SharedFile);
         Placements = FieldVram.ReadPlacements(Overlay);
         SharedVram = new PsxVram();
@@ -90,7 +90,7 @@ public sealed class FieldSceneData
     public required int Field { get; init; }
     public required FieldArchive Archive { get; init; }
     public required PsxVram Vram { get; init; }
-    public required FieldTextureSet Textures { get; init; }
+    public required VramPictureSet Textures { get; init; }
     public required FieldModel[] SourceModels { get; init; }
     public required List<MeshModel> Models { get; init; }
     public required List<FieldSceneObject> Objects { get; init; }
@@ -113,7 +113,7 @@ public static class FieldSceneSource
         var vram = shared.SharedVram.Clone();
         FieldVram.UploadStream(vram, archive.TextureStream);
         int archiveImages = FieldVram.UploadArchiveImages(vram, archive.Images);
-        var textures = new FieldTextureSet(vram);
+        var textures = new VramPictureSet(vram);
         var sourceModels = FieldModelDecoder.DecodeSet(archive.Models);
         var models = new List<MeshModel>(sourceModels.Length);
         for (int index = 0; index < sourceModels.Length; index++)

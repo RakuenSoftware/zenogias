@@ -13,7 +13,7 @@ namespace Xeno.Disc;
 /// rectangle through a CLUT, "texture-PPPP-CCCC-atlas-HASH" for packed rectangles. Names match the converted
 /// pipeline's so both paths can be compared picture by picture.
 /// </summary>
-public sealed class FieldTextureSet
+public sealed class VramPictureSet
 {
     public readonly record struct Region(int U, int V, int Width, int Height, int X, int Y);
     public sealed record AtlasLayout(int Width, int Height, Region[] Regions);
@@ -24,7 +24,7 @@ public sealed class FieldTextureSet
     public Dictionary<string, AtlasLayout> Layouts { get; } = new(StringComparer.Ordinal);
     public List<string> Order { get; } = new();
 
-    public FieldTextureSet(PsxVram vram) { _vram = vram; }
+    public VramPictureSet(PsxVram vram) { _vram = vram; }
     public PsxVram Vram => _vram;
 
     private void Add(string key, RgbaImage image) { Pictures[key] = image; Order.Add(key); }

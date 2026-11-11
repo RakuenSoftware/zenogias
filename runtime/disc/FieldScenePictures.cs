@@ -35,10 +35,12 @@ public static class FieldScenePictures
         for (int index = 0; index < ParticleShapes.Length; index++)
         {
             var shape = ParticleShapes[index];
-            // The page holds 256 rows; shapes ending past it are cut at the page edge (PIL crop pads with zeros).
+            // Sprite texel coordinates are 8-bit: a shape running past the page edge wraps to its other side (GPU u/v
+            // wrap within the 256x256 page).
             var image = new RgbaImage(shape.Width, shape.Height);
-            int rows = System.Math.Min(shape.Height, 256 - (shape.V + 64)), columns = System.Math.Min(shape.Width, 256 - shape.U);
-            if (rows > 0 && columns > 0) image.Paste(particles.Crop(shape.U, shape.V + 64, columns, rows), 0, 0);
+            for (int row = 0; row < shape.Height; row++)
+                for (int column = 0; column < shape.Width; column++)
+                    System.Array.Copy(particles.Pixels, (((shape.V + 64 + row) & 255) * 256 + ((shape.U + column) & 255)) * 4, image.Pixels, (row * shape.Width + column) * 4, 4);
             result["particle-" + index] = image;
         }
         result["compass-dial"] = data.Compass.Dial; result["compass-letters"] = data.Compass.Letters;

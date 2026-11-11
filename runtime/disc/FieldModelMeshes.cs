@@ -41,7 +41,7 @@ public static class FieldModelMeshes
     private static readonly string[] BlendNames = ["mix", "add", "subtract", "add"];
 
     /// <param name="fullPages">Draw with whole 256x256 pages instead of rectangles (models whose UVs scroll).</param>
-    public static MeshModel Build(FieldModel model, FieldTextureSet textures, bool fullPages = false, (int X, int Y)? textureOrigin = null)
+    public static MeshModel Build(FieldModel model, VramPictureSet textures, bool fullPages = false, (int X, int Y)? textureOrigin = null)
     {
         var result = new MeshModel();
         foreach (var block in model.Blocks) result.Blocks.Add(BuildBlock(block, textures, fullPages, textureOrigin));
@@ -52,7 +52,7 @@ public static class FieldModelMeshes
 
     private static int Relocate(int page, (int X, int Y)? origin) => origin is { } o ? (page & ~31) | (o.X / 64 & 15) | ((o.Y & 256) >> 4) : page;
 
-    private static MeshBlock BuildBlock(FieldModelBlock block, FieldTextureSet textures, bool fullPages, (int X, int Y)? textureOrigin)
+    private static MeshBlock BuildBlock(FieldModelBlock block, VramPictureSet textures, bool fullPages, (int X, int Y)? textureOrigin)
     {
         var groups = new List<MeshGroup>(); var lookup = new Dictionary<(string, string, double, bool), MeshGroup>();
         int shapes = block.Morphs.Length;
@@ -149,14 +149,14 @@ public static class FieldModelMeshes
     /// Packs every page rectangle of the model into one atlas per (page, CLUT): rows by descending height then name,
     /// 16-pixel cells (8-pixel gutter each side), power-of-two sizes; then merges groups that now share a picture.
     /// </summary>
-    private static void Pack(MeshModel model, FieldTextureSet textures)
+    private static void Pack(MeshModel model, VramPictureSet textures)
     {
         var pages = new List<((int, int) Page, Dictionary<string, (int U, int V, int W, int H)> Tiles)>();
         foreach (var block in model.Blocks)
             foreach (var group in block.Groups)
             {
                 if (group.Texture == "") continue;
-                var (status, clut, rect) = FieldTextureSet.Parse(group.Texture);
+                var (status, clut, rect) = VramPictureSet.Parse(group.Texture);
                 int at = pages.FindIndex(entry => entry.Page == (status, clut));
                 if (at < 0) { pages.Add(((status, clut), new(StringComparer.Ordinal))); at = pages.Count - 1; }
                 pages[at].Tiles[group.Texture] = rect ?? (0, 0, 256, 256);
@@ -168,7 +168,7 @@ public static class FieldModelMeshes
             long area = tiles.Values.Sum(t => (long)(t.W + 16) * (t.H + 16));
             int widest = Math.Max(tiles.Values.Max(t => t.W + 16), (int)Math.Ceiling(Math.Sqrt(area)));
             int width = PowerOfTwo(widest);
-            int x = 0, y = 0, row = 0; var regions = new List<FieldTextureSet.Region>(); var positions = new List<(string, int, int, int, int)>();
+            int x = 0, y = 0, row = 0; var regions = new List<VramPictureSet.Region>(); var positions = new List<(string, int, int, int, int)>();
             foreach (var (key, (u, v, w, h)) in ordered)
             {
                 if (x + w + 16 > width) { x = 0; y += row; row = 0; }

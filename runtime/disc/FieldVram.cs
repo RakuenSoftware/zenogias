@@ -10,8 +10,8 @@ namespace Xeno.Disc;
 /// </summary>
 public static class FieldVram
 {
-    /// <summary>Field overlay: directory entry 36 (LZSS), loaded at 8006faf0.</summary>
-    public const int OverlayFile = 36;
+    /// <summary>Field overlay: directory 0 file 14 (disc 1 entry 36, disc 2 entry 31; LZSS), loaded at 8006faf0.</summary>
+    public const int OverlayDirectory = 0, OverlayFile = 14;
     public const uint OverlayBase = 0x8006faf0;
     /// <summary>
     /// 800776fc..80077754 upload eight shared TIMs through 80070340 with the 12-byte rows of 800adc44: pixel x, y,

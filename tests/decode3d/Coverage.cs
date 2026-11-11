@@ -56,7 +56,7 @@ internal static class Coverage
             catch (Exception error) { Fail("models", field, error); ok = false; }
             if (models != null)
             {
-                var textures = new FieldTextureSet(vram);
+                var textures = new VramPictureSet(vram);
                 for (int index = 0; index < models.Length; index++)
                 {
                     try { FieldModelMeshes.Build(models[index], textures); }
@@ -84,7 +84,7 @@ internal static class Coverage
     public static int Tmds(string image)
     {
         using var disc = XenoDisc.OpenImage(image);
-        int found = 0, decoded = 0, files = 0;
+        int found = 0, decoded = 0, files = 0, scanned = 0, multi = 0; long bytes = 0;
         var failures = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
         var kinds = new SortedDictionary<string, long>(StringComparer.Ordinal);
         var unique = new HashSet<string>();
@@ -100,7 +100,7 @@ internal static class Coverage
                 uint unpacked = BinaryPrimitives.ReadUInt32LittleEndian(raw);
                 if (unpacked > raw.Length && unpacked < 8_000_000) { try { sources.Add(("lzss", XenoDisc.Unpack(raw))); } catch { } }
             }
-            bool any = false;
+            bool any = false; scanned++; bytes += raw.Length;
             foreach (var (form, data) in sources)
                 for (int at = 0; at + 40 <= data.Length; at += 4)
                 {
@@ -116,7 +116,7 @@ internal static class Coverage
                     try
                     {
                         var tmd = PsxTmd.Decode(data, at);
-                        decoded++;
+                        decoded++; if (tmd.Length > 1) multi++;
                         string hash = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(data.AsSpan(at, Math.Min(data.Length - at, 4096))));
                         bool fresh = unique.Add(hash);
                         foreach (var primitive in tmd.SelectMany(o => o.Primitives))
@@ -134,7 +134,7 @@ internal static class Coverage
                 }
             if (any) files++;
         }
-        Console.WriteLine($"DECODE3D_TMDS disc={disc.DiscNumber} headers={found} decoded={decoded} failed={found - decoded} files={files} distinct={unique.Count}");
+        Console.WriteLine($"DECODE3D_TMDS disc={disc.DiscNumber} headers={found} decoded={decoded} failed={found - decoded} files={files} distinct={unique.Count} multi_object={multi} scanned_files={scanned} scanned_bytes={bytes}");
         foreach (var (kind, value) in kinds) Console.WriteLine($"  primitives {kind}: {value}");
         foreach (var (feature, where) in failures.OrderByDescending(p => p.Value.Count)) Console.WriteLine($"  FAIL {where.Count,5}  {feature}  [{string.Join(' ', where.Take(6))}]");
         return 0;
