@@ -26,7 +26,7 @@ public partial class ValidateDiscBattle : Node
         try
         {
             TitleLoop.DiscFields = true;
-            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false, gearPlayer = false; string worldSave = ""; System.Collections.Generic.HashSet<int> shots = new(); string lastFx = "";
+            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false, gearPlayer = false; string worldSave = ""; System.Collections.Generic.HashSet<int> shots = new(); string lastFx = ""; string dumpShatter = "";
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--battle=", StringComparison.Ordinal)) battle = arg[9..];
@@ -47,6 +47,9 @@ public partial class ValidateDiscBattle : Node
                 else if (arg == "--acknowledge") acknowledge = true;
                 // --shots=T1,T2..: captures at those ticks (PNG with -tN), with the effect tasks drawn then.
                 else if (arg.StartsWith("--shots=", StringComparison.Ordinal)) shots = arg[8..].Split(',').Select(int.Parse).ToHashSet();
+                // --dump-shatter=FILE: the first frame a shatter draws, its inputs and the screen corners drawn (for
+                // tests/battlefx/retail/retail_shatter_projection_check.py).
+                else if (arg.StartsWith("--dump-shatter=", StringComparison.Ordinal)) dumpShatter = arg[15..];
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
@@ -104,6 +107,19 @@ public partial class ValidateDiscBattle : Node
                     // The effect drawings this view presents beyond sprites: reported whenever their counts change.
                     string fx = $"primitives={view.PrimitivesDrawn} arena_hidden={view.Playback.Vm.ArenaHidden} tint={view.Playback.Vm.ArenaTint?.Shown ?? 0} models={view.ModelsDrawing} waves={view.WavesDrawing} shatter={view.ShatterFragmentsDrawing} stretches={view.StretchesDrawing} warp={view.WarpFramesDrawn}";
                     if (fx != lastFx) { GD.Print($"DISC_BATTLE_FX tick={tick} {fx}"); lastFx = fx; }
+                }
+                if (dumpShatter != "" && IsInstanceValid(view) && view.ShatterFragmentsDrawing > 0)
+                {
+                    var dumped = new Godot.Collections.Array();
+                    foreach (var (shatter, frame, offset, corners) in view.ShatterProjections())
+                        dumped.Add(new Godot.Collections.Dictionary
+                        {
+                            ["tick"] = tick, ["view"] = new Godot.Collections.Array { frame.M11, frame.M12, frame.M13, frame.M21, frame.M22, frame.M23, frame.M31, frame.M32, frame.M33, frame.TX, frame.TY, frame.TZ },
+                            ["offset"] = new Godot.Collections.Array { offset.X, offset.Y }, ["matrix"] = Convert.ToHexString(shatter.Matrix), ["fragments"] = Convert.ToHexString(shatter.Fragments),
+                            ["tmd"] = Convert.ToHexString(shatter.Model, shatter.ModelAt, shatter.Model.Length - shatter.ModelAt), ["count"] = shatter.Count,
+                            ["corners"] = new Godot.Collections.Array(corners.Select(c => (Variant)new Godot.Collections.Array(c.Select(p => (Variant)new Godot.Collections.Array { p.X, p.Y })))),
+                        });
+                    System.IO.File.WriteAllText(dumpShatter, Json.Stringify(dumped)); GD.Print($"DISC_BATTLE_SHATTER_DUMP tick={tick} shatters={dumped.Count} file={dumpShatter}"); dumpShatter = "";
                 }
                 if (shots.Contains(tick) && IsInstanceValid(view) && capture != "")
                 {

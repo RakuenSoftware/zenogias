@@ -135,11 +135,7 @@ public partial class DiscBattleView
         }
         else if (_primitivesShown) { Field.HideScreenQuads(PrimitiveQuads); _primitivesShown = false; }
         PresentModels();
-        _screenPolygons.Clear();
         PresentModuleDrawings();
-        PresentRibbons();
-        PresentShatters();
-        ShowScreenPolygons();
         PresentArena();
     }
 
@@ -172,16 +168,16 @@ public partial class DiscBattleView
             _arenaShownHidden = vm.ArenaHidden;
             foreach (string id in _arenaObjects) if (Field.Actors.TryGetValue(id, out var node)) node.Visible = !vm.ArenaHidden;
             foreach (var layer in Field.BackgroundLayers) if (layer.View != null) layer.View.Visible = !vm.ArenaHidden && (layer == Field.ActivePanorama || layer == Field.ActiveGradient || layer.Mode == BackgroundMode.Plane);
-            var clear = vm.Backdrop.Enabled != 0 ? new Color(vm.Backdrop.Red / 255f, vm.Backdrop.Green / 255f, vm.Backdrop.Blue / 255f) : _arenaClear;
-            if (Field.SetScreenBackground(vm.ArenaHidden ? clear : _arenaClear) != Error.Ok) throw new InvalidOperationException("Cannot set the battle backdrop.");
         }
+        var backdrop = vm.ArenaHidden && vm.Backdrop.Enabled != 0 ? new Color(vm.Backdrop.Red / 255f, vm.Backdrop.Green / 255f, vm.Backdrop.Blue / 255f) : _arenaClear;
         // The tint's slot 0 (800a6ae8): mode A, kept weight B = 20h - level, s8 offsets C..E. Modes 0..3 rewrite the arena's
         // palette words (80025d4c: target own / half / quarter / mean colour plus the offsets in 5-bit levels, read back
         // through the 16-bit word, step floored by GPF, borrows into the next field), mode 4 scales them (80026f44, a word
         // never becomes the transparent 0), and every mode moves the 8-bit background colours (800a6884: the same targets
-        // with the offsets << 3, step truncated, clamped to 0..255). The engine's offset target carries both: texels in 32
-        // packed levels, untextured colours and gradient bands in 8-bit units (unit 255, the arena's untextured primitive
-        // colour scale; textured arena materials are white and keep it). Textured backdrop layers follow the target.
+        // with the offsets << 3, step truncated, clamped to 0..255): the background layers' packets ([800c3ea0] POLY_G4 /
+        // POLY_F4, [800c3d50] POLY_F4 / POLY_G4) and the draw environments' clear colours; no light colour. The engine's
+        // offset target carries both: texels in 32 packed levels, gradient bands and the clear colour in 8-bit units (unit
+        // 255). Textured backdrop layers follow the target.
         var slot = vm.ArenaTint?.Slot ?? default;
         GeometryTintTarget target = GeometryTintTarget.Own; int weight = 0; GeometryTintOffset? offset = null;
         if (vm.ArenaTint != null && slot.Enabled && slot.A <= 4)
@@ -194,11 +190,22 @@ public partial class DiscBattleView
             offset = new GeometryTintOffset(colourBase, (sbyte)slot.C << 3, (sbyte)slot.D << 3, (sbyte)slot.E << 3, 255, 255);
         }
         else if (vm.ArenaTint != null && slot.Enabled) Report($"tint{slot.A}", $"arena_tint mode={slot.A} reason=\"800a6ae8 leaves the palette for modes above 4 while 800a6884 moves the colours toward the offsets alone\"");
+        // 800a6884 also moves the two draw environments' clear colours (800d2d40 / 800d2d48 = 800c4a39 / 800c8aa9, set by
+        // 800b81a0): the scene's clear colour takes the same target.
+        var clear = offset is { } clearOffset ? GeometryTint.OffsetColor(backdrop, clearOffset, 32 - weight) : backdrop;
+        if (clear != _shownClear)
+        {
+            if (Field.SetScreenBackground(clear) != Error.Ok) throw new InvalidOperationException("Cannot set the battle backdrop.");
+            _shownClear = clear;
+        }
         if ((target, weight, offset) == _shownTint) return;
-        if (!_tintPrepared) { if (Field.PrepareGeometryTint(_arenaModelCount) != Error.Ok) throw new InvalidOperationException("Cannot prepare the arena tint."); _tintPrepared = true; }
+        // The tint rewrites the arena's texture palettes (80025d4c / 80026f44) and the background layers' and clear colours
+        // (800a6884); the arena models' untextured primitives keep their colours.
+        if (!_tintPrepared) { if (Field.PrepareGeometryTint(_arenaModelCount, untextured: false) != Error.Ok) throw new InvalidOperationException("Cannot prepare the arena tint."); _tintPrepared = true; }
         if (Field.SetGeometryTintOffset(offset) != Error.Ok) throw new InvalidOperationException($"Cannot set the arena tint target ({offset}).");
         if (Field.SetGeometryTint(weight, 0, target, 32, packedBorrow: true) != Error.Ok) throw new InvalidOperationException($"Cannot tint the arena ({target} {weight}).");
         _shownTint = (target, weight, offset);
     }
     private int _arenaModelCount;
+    private Color? _shownClear;
 }

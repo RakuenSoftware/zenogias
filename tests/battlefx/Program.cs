@@ -34,6 +34,8 @@ internal static class Program
             "stretchdrawcases" => StretchDrawCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx8-work/stretch_draw_cases.json")),
             "warpcases" => WarpCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx8-work/warp_cases.json"), discs[0]),
             "traildrawcases" => TrailDrawCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx9-work/trail_draw_cases.json")),
+            "projectioncases" => ProjectionCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx9-work/projection_cases.json")),
+            "arenaprobe" => ArenaProbe.Run(discs[0]),
             "objectmatrixcases" => ObjectMatrixCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx8-work/object_matrix_cases.json")),
             "models" => AbilityPictures.Models(discs),
             // `file D N OUT`: writes engine directory D file N of disc 1 (e.g. the battle modules: 14 N) for disassembly.
