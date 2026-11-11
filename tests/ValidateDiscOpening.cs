@@ -62,9 +62,21 @@ public partial class ValidateDiscOpening : Node
                         }
                 };
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
-            loop.ReturnToTitle(); bool selected = false;
-            for (int tick = 0; tick < 400 && !selected; tick++)
+            loop.ReturnToTitle(); bool selected = false; int screenTicks = 0;
+            for (int tick = 0; tick < 3000 && !selected; tick++)
             {
+                // The disc title (field 490): confirm until its script raises the load screen, then New Game there (the
+                // cursor up to it, confirm), as a player does; the run starts once field 4 is entered.
+                if (loop.DiscLoadScreenOpen)
+                {
+                    screenTicks++;
+                    if (screenTicks == 1) { Input.ActionRelease("ui_accept"); GD.Print("DISC_OPENING load_screen open"); }
+                    if (screenTicks % 40 == 20) Press(screenTicks == 20 ? "ui_up" : "ui_accept", true);
+                    if (screenTicks % 40 == 22) Press(screenTicks == 22 ? "ui_up" : "ui_accept", false);
+                    loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    continue;
+                }
+                if (TitleLoop.DiscFields && loop.FieldId == 4 && IsInstanceValid(loop.DiscField)) { selected = true; break; }
                 if (GetTree().Paused) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
                 if (loop.Title?.Movie != null && GetTree().CurrentScene is MovieView movie && !movie.Leaving) movie.OnFinished();
                 else if (loop.MenuVisible && GetTree().CurrentScene is TitleScreen title) { title.Menu.GetNode<Button>("NewGame").EmitSignal(BaseButton.SignalName.Pressed); selected = true; break; }
