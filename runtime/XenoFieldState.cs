@@ -100,12 +100,6 @@ public sealed class FieldCameraOrbitOperands
     public double Heading,Pitch,Distance;
     public Vector3 Point;
 }
-/// <summary>Retail hidden camera registers 800af938 / 800af936 / 800af930, in retail units: the follow camera's
-/// 12-bit heading, pitch in degrees and distance*zoom>>12. Opcode 99 and fe 6d fill them; f0/af/b0/b1 read or overwrite them.</summary>
-public sealed class FieldCameraSnapshot
-{
-    public int Heading,Pitch,Distance;
-}
 /// <summary>The script's own manual-rotation request (76/77 and their kin). The scene's switch is this request
 /// gated by the d5 button mask, because retail rotates from the masked pad word.</summary>
 public sealed class FieldCameraOrbitControl
@@ -238,7 +232,11 @@ public sealed class XenoFieldState
     public readonly FieldInputState Input = new();
     public readonly FieldLaunchState Launch = new();
     public readonly FieldCameraOrbitOperands CameraOrbit = new();
-    public readonly FieldCameraSnapshot CameraSnapshot = new();
+    /// <summary>The script-written field camera registers (800af880..800afa10), including the hidden snapshot
+    /// 800af930..800af93a that 99 / fe 6d fill and f0 / af / b0 / b1 read or overwrite.</summary>
+    public readonly Xeno.Field.FieldCamera Camera = new();
+    /// <summary>The screen colour effect layers (800b20fc + 0x58 * layer) that f1 starts.</summary>
+    public readonly Xeno.Field.FieldScreen Screen = new();
     public readonly FieldCameraOrbitControl CameraOrbitControl = new();
     public readonly FieldCheckpointState Checkpoint;
     public readonly FieldMenuState Menu = new();

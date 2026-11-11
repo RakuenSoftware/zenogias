@@ -138,6 +138,117 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
     public FieldSpriteDrawings? Drawings { get; set; }
     public void ActorSprite(int actor, in FieldSpriteSetup setup) { Sprites.Add((actor, setup)); Drawings?.Bind(Scene, actor, setup); }
+
+    // ---- field camera (FieldCamera registers -> the engine's field camera) ----------------------------------------
+    // Retail field units are 16.16 words with y down; the scene keeps (x, -y, z) / 64 and draws it through the mirrored
+    // view (XenoHandedness, retail look-at 80073750), so retail headings and points map without a turn.
+    private const double FieldUnit = 64.0 * 65536.0;
+    public static Vector3 ToScene(Fixed3 point) => new((float)(point.X / FieldUnit), (float)(-point.Y / FieldUnit), (float)(point.Z / FieldUnit));
+    public static Fixed3 FromScene(Vector3 point) => new(checked((int)Math.Round(point.X * FieldUnit)), checked((int)Math.Round(-point.Y * FieldUnit)), checked((int)Math.Round(point.Z * FieldUnit)));
+
+    public FieldCamera Camera => Field.Camera;
+    public Fixed3 CameraGoal(CameraFocus focus) => FromScene(focus == CameraFocus.Target ? Scene.CameraTargetGoal : Scene.CameraEyeGoal);
+    public Fixed3 CameraDrawn(CameraFocus focus) => FromScene(focus == CameraFocus.Target ? Scene.CameraTarget : Scene.CameraEye);
+    public bool CameraMoving(CameraFocus focus) => Scene.CameraTracks[(int)Part(focus)].Active;
+    /// <summary>The engine's follow camera in retail units: heading 4096 per turn (unwrapped, as 800af9e6 accumulates),
+    /// pitch in degrees, distance (scene distance * 32, see a0) and the 4096-based zoom.</summary>
+    public CameraFollow CameraFollow => new((short)Math.Round(Scene.OrbitHeading * 4096 / Math.Tau), (short)Math.Round(Mathf.RadToDeg(Scene.OrbitPitch)),
+        (int)Math.Round(Scene.CameraDistance * 32), (short)Math.Round(Scene.CameraScale * 4096));
+    public Fixed3 ActorPosition(int actor) => Scene.Actors.TryGetValue(actor.ToString(), out var node) ? FromScene(node.Position)
+        : throw new InvalidOperationException($"Field camera: actor {actor} has no scene actor (8009cd7c operand).");
+
+    private static CameraPart Part(CameraFocus focus) => focus == CameraFocus.Target ? CameraPart.Target : CameraPart.Eye;
+
+    /// <summary>The frame update's mode bookkeeping (80073230) before the scripts run; rate changes reach the engine.</summary>
+    public void CameraFrame()
+    {
+        if (Camera.Frame(this)) CameraChanged(CameraChange.Response);
+        // 800adc08 (the hold that keeps a finished black layer active) has no established writer yet: clear.
+        for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: false);
+        Scene.SetCameraScriptMode(Camera.Mode == 1);
+    }
+
+    public FieldScreen Screen => Field.Screen;
+    /// <summary>f1 started a screen colour layer: the engine's screen effect moves to the colour the layer reaches
+    /// (current + step * frames) over the same frames. Modes 0 mix at half opacity, 1 add, 2 subtract, 3 add at a
+    /// quarter: the PSX semi-transparency rates, as the converter's screen.color_effect lowering mapped them.</summary>
+    public void ScreenChanged(int layer)
+    {
+        var effect = Screen.Effects[layer];
+        float Channel(int value, int step) => Math.Clamp((value + (long)step * effect.Ticks) / 65280f, 0, 1);
+        var (blend, gain, alpha) = effect.Mode switch
+        {
+            0 => (CanvasItemMaterial.BlendModeEnum.Mix, 1f, .5f), 1 => (CanvasItemMaterial.BlendModeEnum.Add, 1f, 1f),
+            2 => (CanvasItemMaterial.BlendModeEnum.Sub, 1f, 1f), 3 => (CanvasItemMaterial.BlendModeEnum.Add, .25f, 1f),
+            _ => throw new InvalidOperationException($"Screen effect mode {effect.Mode} (f1 8008b248) is not a semi-transparency rate."),
+        };
+        var error = Scene.SetScreenColorEffect(new Color(Channel(effect.Red, effect.RedStep), Channel(effect.Green, effect.GreenStep), Channel(effect.Blue, effect.BlueStep), alpha), Math.Max(1, effect.Ticks), blend, false, gain, releaseWhenZero: true);
+        if (error != Error.Ok) throw new InvalidOperationException($"Screen effect: the engine refused layer {layer} ({error}).");
+    }
+
+    public void BackgroundChanged()
+    {
+        if (Scene.SetScreenBackground(Color.Color8(Screen.BackgroundRed, Screen.BackgroundGreen, Screen.BackgroundBlue)) != Error.Ok) throw new InvalidOperationException("Screen background: the engine refused the e7 colour.");
+    }
+
+    public void CameraChanged(CameraChange change)
+    {
+        var camera = Camera; Error error = Error.Ok;
+        switch (change)
+        {
+            case CameraChange.Geometry:
+                // a0: H = distance (8004a14c); the scene camera's vertical field of view spans the 224-line screen at
+                // that plane, its distance is retail distance / 32 (the follow update 80072b70 places the eye at
+                // 2 * distance field units), the heading is 4096 per turn.
+                if (camera.Projection <= 0) throw new InvalidOperationException($"Field camera: projection distance {camera.Projection} (a0 8009ba7c) must be positive.");
+                error = Scene.SetCameraGeometry(camera.Distance / 32f, Mathf.RadToDeg(2 * MathF.Atan(112f / camera.Projection)), (float)(camera.Heading * Math.Tau / 4096), camera.Pitch, camera.Projection / 128f);
+                break;
+            case CameraChange.Heading:
+                error = Scene.SetCameraGeometry(Scene.CameraDistance, Scene.Camera.Fov, (float)(camera.Heading * Math.Tau / 4096), Mathf.RadToDeg(Scene.OrbitPitch), Scene.SpriteNearClip);
+                break;
+            case CameraChange.Points:
+                foreach (var focus in new[] { CameraFocus.Target, CameraFocus.Eye })
+                {
+                    if (error == Error.Ok) error = Scene.SetCameraPoint(Part(focus), false, ToScene(camera.Start(focus)));
+                    if (error == Error.Ok) error = Scene.SetCameraPoint(Part(focus), true, ToScene(camera.End(focus)));
+                }
+                break;
+            case CameraChange.TargetMove: case CameraChange.EyeMove: case CameraChange.TargetSnap: case CameraChange.EyeSnap:
+            {
+                var focus = change is CameraChange.TargetMove or CameraChange.TargetSnap ? CameraFocus.Target : CameraFocus.Eye;
+                error = Scene.SetCameraPoint(Part(focus), false, ToScene(camera.Start(focus)));
+                if (error == Error.Ok) error = Scene.SetCameraPoint(Part(focus), true, ToScene(camera.End(focus)));
+                if (error == Error.Ok) error = Scene.InterpolateCamera(Part(focus), Math.Max(1, camera.Ticks(focus)), snapStart: change is CameraChange.TargetSnap or CameraChange.EyeSnap);
+                break;
+            }
+            case CameraChange.Response:
+                error = Scene.SetCameraResponse(camera.EyeRate, camera.TargetRate, 1 / 64.0, 16, invertY: true);
+                break;
+            case CameraChange.Mode:
+            {
+                Scene.SetCameraScriptMode(camera.Mode == 1);
+                // 800af9d8 0x8000 locks manual rotation (80072854 / 800728f8 read the masked pad: L1 0x4, R1 0x8).
+                var request = Field.CameraOrbitControl; request.Enabled = (camera.FollowFlags & 0x8000) == 0;
+                error = Scene.SetCameraOrbitControl(request.Enabled && (Field.Input.EnabledMask & 0xc) != 0, request.Step, request.Ticks);
+                break;
+            }
+            case CameraChange.Zoom:
+                // The scene's camera scale is the 4096-based zoom; the frame update reaches the goal after ZoomTicks frames.
+                error = Scene.SetCameraScalar(CameraPart.Scale, (camera.ZoomFixed + camera.ZoomStep * camera.ZoomTicks) / 65536f / 4096f, camera.ZoomTicks);
+                break;
+            case CameraChange.Shake:
+            {
+                var goal = new Fixed3(camera.Shake.X + camera.ShakeStep.X * camera.ShakeTicks, camera.Shake.Y + camera.ShakeStep.Y * camera.ShakeTicks, camera.Shake.Z + camera.ShakeStep.Z * camera.ShakeTicks);
+                var amplitude = ToScene(goal);
+                error = Scene.ShakeCamera(new Vector3(amplitude.X, -amplitude.Y, amplitude.Z), Math.Max(1, camera.ShakeTicks));
+                break;
+            }
+            case CameraChange.RotationStops:
+                Scene.SetCameraOrbitStops((byte)camera.RotationStops);
+                break;
+        }
+        if (error != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused {change} ({error}).");
+    }
     /// <summary>8009cd18 over the engine's dialogue owner: the actor's window is open while the scene shows it.</summary>
     public bool DialogueWindowOpen(int actor) => Scene.Dialogues.ContainsKey(actor.ToString());
     /// <summary>f4 0 (8009bf14): the window closes (the scene's close records the answer and releases waits).</summary>
