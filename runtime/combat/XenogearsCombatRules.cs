@@ -355,7 +355,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 }
                 if (action.Kind != BattleActionKind.Attack) continue;
                 if ((action.TargetMask & (65535 ^ supportedMask)) != 0) return new(false, $"Unsupported combat packet target: actor={participant.Slot}, targets={action.TargetMask:x}, installed={supportedMask:x}.");
-                if ((uint)action.DamageRecord >= profile.Records.Length || profile.Records[action.DamageRecord] is not { } recipients) return new(false, "Unsupported combat packet record.");
+                if ((uint)action.DamageRecord >= profile.Records.Length || profile.Records[action.DamageRecord] is not { } recipients) return new(false, $"Unsupported combat packet record {action.DamageRecord} of slot {participant.Slot} (character {participant.Character.Id}, mounted {participant.Mounted}, {profile.Records.Length} records).");
                 for (int targetSlot=0;targetSlot<11;targetSlot++) if ((action.TargetMask&(1<<targetSlot))!=0) { action.Target=targetSlot;break; }
                 if(action.TargetMask!=0)participant.CurrentTarget=action.Target;
                 aggregate.Clear(); for (int i = 0; i < aggregate.Length; i++) aggregate[i].Type = -1;
