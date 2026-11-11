@@ -680,6 +680,13 @@ class GearEventCompiler:
                     if model is None:raise ValueError('Unverified Gear sound fade owner.')
                     asset,kind,sound_resource=f'gear.base.{getattr(self.rig,"base_sound_name",self.rig.resource)}.{sound}',getattr(self.rig,'base_sound_kind','gear_base_sound'),model*256+sound
                 elif arg==2 and self.bank is not None:asset,kind,sound_resource=f'gear.aux.{self.bank}.{sound}','gear_sound',self.bank*256+sound
+                elif arg>3:
+                    # Handler 800aca04 adds 800ae220(rig, arg) to the sound byte and fades that handle (8003a3b8 fades
+                    # every voice whose +4 handle matches). 800ae220 maps 0/1/2/3 to a sound set's identifier (+0x14) in
+                    # the high half; any other argument falls through 800ae278..800ae29c and returns the constant 3
+                    # unshifted. The handle is then sound+3 with identifier 0, which only the resident set carries
+                    # (directory 4 file 0xa8-2, +0x14 = 0; 80038428 registers one set per identifier).
+                    asset,kind,sound_resource=f'resident.{sound+3}','sound',sound+3
                 else:raise ValueError('Untranslated Gear sound fade bank.')
                 audio_requests.add((kind,sound_resource,'sound/'+asset))
                 commands.append(dict(type='sound.volume',args=dict(asset=asset,volume=0,ticks=ticks)))
@@ -790,7 +797,10 @@ class GearEventCompiler:
             elif op in (0x65,0x66):
                 length=8
                 mode,selector,flags,duration,height=struct.unpack_from('<4Bh',self.code,pc+2)
-                if selector not in (0xf9,0xff,0xfd,0xfe) or flags:raise ValueError('Untranslated Gear camera anchor mode.')
+                # Handler 800ad724 reads the byte after the selector (s7) only for the camera-point selectors f4/f5
+                # (800ad7f0, 800ad824: config +47c/+482 + s7*12); for f9/ff/fd/fe it is never passed to 800b0164, so any
+                # value there is the same instruction (495:1 action 32 writes 08 with selector f9).
+                if selector not in (0xf9,0xff,0xfd,0xfe):raise ValueError('Untranslated Gear camera anchor mode.')
                 if self.target not in geometry or self.actor not in geometry:raise ValueError('A Gear camera anchor requires battle geometry.')
                 selected=self.target if selector==0xff else origin if selector==0xfe else self.actor
                 # Retail 800a9a50 adds the elapsed vertical blanks (1 + 800ccc5c)
@@ -831,7 +841,10 @@ class GearEventCompiler:
                 offset=struct.unpack_from('<h',self.code,pc+2)[0]
                 destination=pc+offset
                 records,end=self.timed_events(self.code,pc+4,arg)
-                if end!=destination or destination<=pc:raise ValueError('Invalid inline Gear timed-stream boundary.')
+                # Handler 800ad6dc stores the stream (pc+4) at +a0 and the count (the argument) at +9e, then jumps to
+                # pc+offset; 800ae2a4 reads records only while index +9c < count +9e. Bytes between the last counted
+                # record and the destination are never read (491:5 and 494:6 action 32 carry one such record).
+                if end>destination or destination<=pc:raise ValueError('Invalid inline Gear timed-stream boundary.')
                 timeline_id=f'{self.id}.inline.{pc}'
                 timelines[timeline_id]=self.timeline_program(self.rig,records,max([record['frame'] for record in records]+[0])+1,self.actor,bank,sound_variant=0,context=dict(origin=origin,target=self.target,**(dict(damage_type=context['damage_type']) if 'damage_type' in context else {}),**(dict(cinematic_without_damage_display=True) if context.get('cinematic_without_damage_display',False) else {})),identifier=timeline_id)
                 commands.append(dict(type='compiler.gear_timeline',args=dict(actor=self.actor,timeline=timeline_id)))
