@@ -109,16 +109,25 @@ public sealed class XenoSound
     /// </summary>
     public void PlayMusic(int music, bool silent = false, bool resumeHeld = false)
     {
-        ReleaseMusic();
-        if (music == 0xff) return;
+        if (music == 0xff) { ReleaseMusic(); return; }
         if (music is < 0 or >= 0x100) throw new ArgumentOutOfRangeException(nameof(music));
-        byte[] sequence = File(MusicDirectory, music * 2 + 0x14);
         var (bank, freesCommon) = MusicBank(music);
-        if (freesCommon && !_commonBankFreed)
+        PlayMusic(File(MusicDirectory, music * 2 + 0x14), bank == 0xff ? null : File(MusicDirectory, bank * 2 + 0x13), freesCommon, silent, resumeHeld);
+        CurrentMusic = music;
+    }
+
+    /// <summary>
+    /// The same release, bank and start sequence for a piece whose files another program names (the world map's
+    /// program loads its own sequence and bank): <paramref name="bank"/> is streamed as the music bank (null: none).
+    /// </summary>
+    public void PlayMusic(byte[] sequence, byte[]? bank, bool freesCommonBank = false, bool silent = false, bool resumeHeld = false)
+    {
+        ReleaseMusic();
+        if (freesCommonBank && !_commonBankFreed)
         {
             Driver.FreeBank(FieldSlots[1]); _commonBankFreed = true; _commonBankLoaded = false;
         }
-        if (bank != 0xff) { var data = File(MusicDirectory, bank * 2 + 0x13); _musicBank = StreamMusicBanks ? Driver.LoadBankStreamed(data) : Driver.LoadBank(data); }
+        if (bank != null) _musicBank = StreamMusicBanks ? Driver.LoadBankStreamed(bank) : Driver.LoadBank(bank);
         if (!_commonBankLoaded)
         {
             FieldSlots[1] = _bootSlot1 = Driver.LoadBank(File(MusicDirectory, 3));
@@ -135,7 +144,7 @@ public sealed class XenoSound
             if (!silent) Driver.StartMusic(_music, 0x7f, 0);
             else { Driver.StartMusic(_music, 0, 0); Driver.SetMusicVolume(_music, 0, 0); }
         }
-        CurrentMusic = music;
+        CurrentMusic = -1;
     }
 
     /// <summary>Makes the next music change hold the current piece instead of closing it (encounter start, 800783e4).</summary>
