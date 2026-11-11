@@ -23,6 +23,10 @@ public partial class DiscFieldView : Node3D
     /// <summary>The field movie loop (800a7c58) over the field's movie words and the movie screen.</summary>
     public FieldMovieLoop Movies = null!;
 
+    /// <summary>Validators only: called with each new interpreter before its startup scripts run (analysis skips of
+    /// opcodes other lanes own are registered here and reported by the validator).</summary>
+    public static Action<FieldInterpreter>? InterpreterCreated;
+
     /// <summary>The installed discs (copy install), opened once per process.</summary>
     public static XenoDiscSet Discs(string root) => _discs ??= XenoDiscSet.Open(root);
 
@@ -58,6 +62,7 @@ public partial class DiscFieldView : Node3D
             Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, disc));
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
+            InterpreterCreated?.Invoke(Interpreter);
             Interpreter.Start();
             // 800a5ed0: after field init (80070cc8 runs the startup scripts, 800a28d4 -> 800a1ec8) a pending music change
             // is requested (80085b20); 75 in a startup script names the field's music this way.
