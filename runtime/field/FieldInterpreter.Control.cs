@@ -50,6 +50,37 @@ public sealed partial class FieldInterpreter
             control.RecordFrozen = true;
             vm.Yielded = true; vm.Advance(10);
         });
+        // fe 8e x y (8008f348): 800c3a5c = x, 800c3a60 = y (800acdec); 6 bytes.
+        Register(0x18e, static vm => { vm.Host.Control.ScreenMarginX = vm.ImmediateOrVariable(2); vm.Host.Control.ScreenMarginY = vm.ImmediateOrVariable(4); vm.Advance(6); });
+        // fe 88 row r g b r g b distance flags (80089bf0): distance light row (operand +2, flags 0x80): near colour +4 / +6 / +8
+        // (0x40 / 0x20 / 0x10), far colour +10 / +12 / +14 (8 / 4 / 2), distance +16 (1, s32); 19 bytes. fe 89 row x z y
+        // flags actor (80089dcc): the anchor point +4 / +6 / +8 (0x40 / 0x20 / 0x10) stored x, z at +4, y at +2, and the
+        // anchor actor (8009cdb4 of byte +11; 0xff -1); 12 bytes. Rows are not checked (retail writes past three).
+        Register(0x188, static vm =>
+        {
+            var light = vm.Host.Lighting; int flags = vm.U8(18), row = vm.Operand(2, flags, 0x80);
+            if ((uint)row >= 3) throw vm.Error($"fe 88: distance light row {row} (retail writes past the three rows)");
+            int[] masks = [0x40, 0x20, 0x10, 0x08, 0x04, 0x02];
+            for (int i = 0; i < 3; i++) light.DistanceNear[row * 3 + i] = (short)vm.Operand(4 + 2 * i, flags, masks[i]);
+            for (int i = 0; i < 3; i++) light.DistanceFar[row * 3 + i] = (short)vm.Operand(10 + 2 * i, flags, masks[3 + i]);
+            light.DistanceRange[row] = vm.Operand(16, flags, 0x01);
+            vm.Advance(19);
+        });
+        Register(0x189, static vm =>
+        {
+            var light = vm.Host.Lighting; int flags = vm.U8(10), row = vm.Operand(2, flags, 0x80);
+            if ((uint)row >= 3) throw vm.Error($"fe 89: distance light row {row} (retail writes past the three rows)");
+            light.DistanceAnchor[row * 3] = (short)vm.Operand(4, flags, 0x40);
+            light.DistanceAnchor[row * 3 + 2] = (short)vm.Operand(6, flags, 0x20);
+            light.DistanceAnchor[row * 3 + 1] = (short)vm.Operand(8, flags, 0x10);
+            int actor = vm.ActorOperand(11);
+            light.DistanceActor[row] = (short)(actor == 0xff ? -1 : actor);
+            vm.Advance(12);
+        });
+        // fe 74 variable (800985bc): a debug print. Unless 800c268c is set it formats "DEB=%xh %d \n" (8006fd1c) with the
+        // variable's number and value through the executable's printf 800379c8 -> 8003700c (the TTY); nothing else changes.
+        // 4 bytes.
+        Register(0x174, static vm => vm.Advance(4));
         Register(0x5b, static vm => vm.Halt());                                       // 80095284: the PC stays (parks)
         Register(0x5a, static vm => { vm.Halt(); vm.Advance(1); });                   // 8009524c
         Register(0x98, static vm => vm.ChangeField());                                      // 800932d0

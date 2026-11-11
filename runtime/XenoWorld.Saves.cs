@@ -61,6 +61,9 @@ public sealed partial class XenoWorld
         var characters=source.GetProperty("characters");
         if (characters.GetArrayLength()!=11) throw new ArgumentException("A Xenogears save requires eleven unique character records.");
         foreach (var character in characters.EnumerateArray()) world.Roster.AddInactive(CharacterState.ReadSave(character));
+        // Each character's saved Gear becomes (or joins) the campaign's record of that Gear; a record naming none of the 20
+        // (none, -1) stays the character's own.
+        for (int id=0;id<11;id++) if (world.Roster.TryGet(id,out var member) && (uint)member.Gear.Id<(uint)world.Gears.Length) world.AssignGear(member,member.Gear.Id);
         var active=source.GetProperty("active");
         if (active.GetArrayLength() is <1 or >3) throw new ArgumentException("The saved active party has an invalid size.");
         Span<int> membership=stackalloc int[3]; int count=0; foreach (var member in active.EnumerateArray()) membership[count++]=member.GetInt32();

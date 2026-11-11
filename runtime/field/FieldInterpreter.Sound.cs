@@ -59,6 +59,8 @@ public sealed partial class FieldInterpreter
             vm.ImmediateOrVariable(2), vm.ImmediateOrVariable(4), 6));
         Register(0x10f, static vm => vm.MusicRamp(static (sound, a, b) => sound.ShiftMusic(a, b),                           // 8008c938 -> 8003a948
             vm.Operand(2, vm.U8(6), 0x80), vm.Operand(4, vm.U8(6), 0x40), 7));
+        Register(0x110, static vm => vm.MusicRamp(static (sound, a, b) => sound.ScaleMusicTempo(a, b),                      // 8008ca60 -> 8003a838
+            vm.ImmediateOrVariable(2), vm.ImmediateOrVariable(4), 6));
         Register(0x1b0, static vm =>                                                                                         // 8008aacc
         {
             if (vm.Host.DiscBusy) { vm.Yielded = true; return; }                                                            // 8008acb4: retry

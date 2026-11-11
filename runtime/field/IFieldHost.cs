@@ -322,6 +322,8 @@ public interface IFieldHost
     int Gold { get; set; }
     /// <summary>79 / 7a: each of the eleven character records gets its HP (+0x4c = +0x4e) or EP (+0x50 = +0x52) back.</summary>
     void RestoreCharacters(bool ether);
+    /// <summary>fe a4: each of the 20 Gear records gets its HP (+0x60 = +0x64, u32) and fuel (+0x38 = +0x3a, u16) back.</summary>
+    void RestoreGears();
     /// <summary>+0x1d30 (u16): the recruited bits (bits 0..10 the characters, 11 the field guest) ba / bb set and clear.</summary>
     int RecruitedBits { get; set; }
     /// <summary>+0x1d32 (u16): the party frame bits fe 3a / fe 3b set and clear (XenoWorld.PartyFrameMask).</summary>
@@ -333,6 +335,9 @@ public interface IFieldHost
     /// <summary>Character record +0x4c (u16): the character's HP (7b lowers it).</summary>
     int CharacterHp(int character);
     void SetCharacterHp(int character, int hp);
+    /// <summary>Character record +0x77 / +0x78 (bytes): the body weight and the weight added to it (fe 69 reads, fe 6b writes +0x78).</summary>
+    (int Base, int Extra) CharacterWeight(int character);
+    void SetCharacterWeightExtra(int character, int extra);
     int ItemSlots(int category);
     (int Item, int Count) ItemSlot(int category, int index);
     void SetItemSlot(int category, int index, int item, int count);
@@ -405,6 +410,8 @@ public class UnboundFieldHost : IFieldHost
     // The campaign words as plain memory (the retail oracle compares them).
     public int Gold { get; set; }
     public readonly int[] Hp = new int[11], MaxHp = new int[11], Ep = new int[11], MaxEp = new int[11], Gears = new int[11];
+    public readonly long[] GearHp = new long[20], GearMaxHp = new long[20]; public readonly int[] GearFuel = new int[20], GearMaxFuel = new int[20];
+    public virtual void RestoreGears() { for (int id = 0; id < 20; id++) { GearHp[id] = GearMaxHp[id]; GearFuel[id] = GearMaxFuel[id]; } }
     public virtual void RestoreCharacters(bool ether) { for (int id = 0; id < 11; id++) if (ether) Ep[id] = MaxEp[id]; else Hp[id] = MaxHp[id]; }
     public int RecruitedBits { get; set; }
     public int PartyFrameBits { get; set; }
@@ -413,6 +420,9 @@ public class UnboundFieldHost : IFieldHost
     public readonly (int Item, int Count)[][] Items = System.Array.ConvertAll(BankSizes, size => new (int, int)[size]);
     public int ItemSlots(int category) => Items[category].Length;
     public int CharacterHp(int character) => Hp[character];
+    public readonly int[] WeightBase = new int[11], WeightExtra = new int[11];
+    public (int Base, int Extra) CharacterWeight(int character) => (WeightBase[character], WeightExtra[character]);
+    public virtual void SetCharacterWeightExtra(int character, int extra) => WeightExtra[character] = extra & 0xff;
     public virtual void SetCharacterHp(int character, int hp) => Hp[character] = hp & 0xffff;
     public (int Item, int Count) ItemSlot(int category, int index) => Items[category][index];
     public virtual void SetItemSlot(int category, int index, int item, int count) => Items[category][index] = (item, count);

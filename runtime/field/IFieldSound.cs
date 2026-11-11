@@ -45,6 +45,8 @@ public interface IFieldSound
     void FadeMusic(int volume, int ticks);
     /// <summary>8003a948(80062528, ...): music pitch ramp in semitones.</summary>
     void ShiftMusic(int semitones, int ticks);
+    /// <summary>8003a838(80062528, ...): music tempo ramp, 0x100 the piece's own (0 means 0x100).</summary>
+    void ScaleMusicTempo(int scale, int ticks);
     /// <summary>fe b0 phase 0 (8008ab9c): frees field slot <paramref name="slot"/>'s bank (80038310) and reads bank
     /// resource <paramref name="resource"/> (800afd0c) for phase 1.</summary>
     void BeginBankChange(int slot, int resource);
@@ -81,6 +83,7 @@ public sealed class RecordingFieldSound : IFieldSound
     public int PlayingTracks() { Calls.Add("playing"); return Tracks; }
     public void FadeMusic(int volume, int ticks) => Calls.Add($"fade-music {volume} {ticks}");
     public void ShiftMusic(int semitones, int ticks) => Calls.Add($"shift-music {semitones} {ticks}");
+    public void ScaleMusicTempo(int scale, int ticks) => Calls.Add($"tempo-music {scale} {ticks}");
     public void BeginBankChange(int slot, int resource) => Calls.Add($"bank-begin {slot} {resource}");
     public void FinishBankChange() => Calls.Add("bank-finish");
     public void StartMovieCues(int list) => Calls.Add($"cues-start {list}");

@@ -30,26 +30,9 @@ public sealed partial class GearEquipmentCatalog
         if(gear.Attribute74<0)gear.Attribute74=_defaults[gear.Id].Attribute74;
     }
 
-    /// <summary>
-    /// The record of Gear <paramref name="id"/>: the one a character holds, or the spare record nobody holds (created from
-    /// the New Game assignment of that Gear the first time something writes it). Two holders cannot be resolved.
-    /// </summary>
-    public GearState Record(XenoWorld world,int id)
-    {
-        GearState? held=null;
-        for(int character=0;character<MainMenuCatalog.Characters;character++)
-        {
-            if(!world.Roster.TryGet(character,out var member) || member.Gear.Id!=id)continue;
-            if(held!=null)throw new InvalidOperationException($"Two character records hold Gear {id}; the original has one record per Gear.");
-            held=member.Gear;
-        }
-        if(held!=null)return held;
-        if(world.SpareGears[id] is not { } spare)
-        {
-            spare=new GearState {Id=id};InitializeMenuFields(spare);world.SpareGears[id]=spare;
-        }
-        return spare;
-    }
+    /// <summary>The record of Gear <paramref name="id"/>: the campaign's one table record (XenoWorld.Gears), which every
+    /// character naming it shares; a record nothing has written yet starts with the menu fields initialised.</summary>
+    public GearState Record(XenoWorld world,int id) => world.GearRecord(id,InitializeMenuFields);
 
     /// <summary>801e3ecc(T, gear): the Gear's own accessory and weapon routines, then the mirror into its linked record.</summary>
     public void RecalculateMenu(XenoWorld world,GearState gear,bool patched)

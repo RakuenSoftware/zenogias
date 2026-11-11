@@ -353,6 +353,9 @@ public sealed partial class XenoFieldHost : IFieldHost
             if (ether) member.Ep = member.MaxEp; else member.Hp = member.MaxHp;
         }
     }
+    /// <summary>fe a4 (80088198): the 20 Gear records (XenoWorld.Gears, the one table): HP = max HP (+0x60 = +0x64), fuel =
+    /// max fuel (+0x38 = +0x3a).</summary>
+    public void RestoreGears() { foreach (var gear in World.Gears) { gear.Hp = gear.MaxHp; gear.Fuel = gear.MaxFuel & 0xffff; } }
     /// <summary>[8005a39c]+0x1d30: bits 0..10 are the roster's Available flags, bit 11 the field guest (XenoWorld.GuestRecruited).
     /// Bits 12..15 have no owner yet: a write that sets one is refused.</summary>
     public int RecruitedBits
@@ -376,11 +379,14 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void AssignGear(int character, int gear)
     {
         if ((uint)character >= 11) throw new InvalidOperationException($"fe a1: character {character} has no record (retail writes past the eleven).");
-        World.Roster.Get(character).Gear.Id = (sbyte)gear;
+        World.AssignGear(World.Roster.Get(character), (sbyte)gear);
     }
     /// <summary>Character record +0x4c: CharacterState.Hp.</summary>
     public int CharacterHp(int character) => checked((int)Member(character).Hp);
     public void SetCharacterHp(int character, int hp) => Member(character).Hp = hp & 0xffff;
+    /// <summary>Character record +0x77 / +0x78: CharacterState.WeightBase / WeightExtra.</summary>
+    public (int Base, int Extra) CharacterWeight(int character) { var member = Member(character); return (member.WeightBase & 0xff, member.WeightExtra & 0xff); }
+    public void SetCharacterWeightExtra(int character, int extra) => Member(character).WeightExtra = extra & 0xff;
     private CharacterState Member(int character) => (uint)character < 11 && World.Roster.TryGet(character, out var member) ? member
         : throw new InvalidOperationException($"Character {character} has no record.");
     /// <summary>The inventory banks as XenoWorld.Inventory holds them (an empty slot is item 0, count 0).</summary>

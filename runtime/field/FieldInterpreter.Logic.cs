@@ -30,6 +30,21 @@ public sealed partial class FieldInterpreter
         // fe 0a / fe 0b packed (8008d684 / 8008d700): bit (packed &amp; 15) of the variable packed &gt;&gt; 4 set / cleared; 4 bytes.
         Register(0x10a, static vm => { int packed = vm.U16(2), variable = packed >> 4; vm.Set(variable, vm.Get(variable) | 1 << (packed & 15)); vm.Advance(4); });
         Register(0x10b, static vm => { int packed = vm.U16(2), variable = packed >> 4; vm.Set(variable, vm.Get(variable) & ~(1 << (packed & 15))); vm.Advance(4); });
+        // fe 30..fe 33 mask target (8008e3e8 / 8008e414 / 8008e440 / 8008e46c -> 8008e148): the running entity's halfword
+        // +0 / +2 / +4 / +6 (flags0 low / high, flags4 low / high) shares a bit with the u16 at +2: PC + 6, else PC = u16 at
+        // +4. fe 34..fe 37 mask actor target (8008e298 / 8008e2ec / 8008e340 / 8008e394 -> 8008e0dc): the same on the
+        // entity of the actor operand at +4 (8009cdb4); PC + 7, else PC = u16 at +5.
+        for (int half = 0; half < 4; half++)
+        {
+            int word = half;
+            Register(0x130 + half, vm => vm.FlagBranch(vm.Entity, word, 6, 4));
+            Register(0x134 + half, vm =>
+            {
+                int actor = vm.ActorOperand(4);
+                if ((uint)actor >= (uint)vm.Entities.Length) throw vm.Error($"fe {0x34 + word:x2}: actor {actor} has no entity (retail reads past the actor table)");
+                vm.FlagBranch(vm.Entities[actor], word, 7, 5);
+            });
+        }
         Register(0xdf, static vm => { int divisor = vm.Operand(3, vm.U8(5), 0x40); vm.Store(vm.Get(vm.U16(1)) / (divisor == 0 ? 1 : divisor), 6); }); // 8009d768: 0 divides by 1
         Register(0xde, static vm => vm.Store(unchecked(vm.Get(vm.U16(1)) * vm.Operand(3, vm.U8(5), 0x40)), 6)); // 8009d6d8
         // 6d / 6e var angle amplitude flags (8009a6ac / 8009a768): var = (rsin / rcos(angle) * amplitude) >> 12 (8003f8b0 /
@@ -114,6 +129,15 @@ public sealed partial class FieldInterpreter
     }
 
     /// <summary>Stores into the variable named by u16 at +1 and advances.</summary>
+    /// <summary>8008e148 / 8008e0dc: halfword <paramref name="word"/> (0..3: +0 / +2 / +4 / +6) of the entity's flag words
+    /// against the mask u16 at +2.</summary>
+    private void FlagBranch(FieldScriptEntity entity, int word, int length, int target)
+    {
+        uint flags = word < 2 ? entity.Flags0 : entity.Flags4;
+        int half = (int)(flags >> ((word & 1) * 16)) & 0xffff;
+        if ((half & U16(2)) != 0) Advance(length); else JumpTo(U16(target));
+    }
+
     private void Store(int value, int length)
     {
         Set(U16(1), value);

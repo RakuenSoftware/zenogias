@@ -276,6 +276,7 @@ public sealed partial class XenoSound : Xeno.Field.IFieldSound
     public void FadeMusic(int volume, int ticks) { if (_music != 0) Driver.SetMusicVolume(_music, volume, ticks); }
     /// <summary>Music pitch/tempo ramp (8008c938 -> 8003a948).</summary>
     public void ShiftMusic(int semitones, int ticks) { if (_music != 0) Driver.SetMusicTempo(_music, semitones, ticks); }
+    public void ScaleMusicTempo(int scale, int ticks) { if (_music != 0) Driver.SetMusicSpeed(_music, scale, ticks); }
 
     /// <summary>Field script sound (800855c8): stops field channel <paramref name="channel"/> &amp; 7 and plays the sound there.</summary>
     public void PlaySound(int sound, int channel, int volume = 0x7f, int pan = 0x40)
