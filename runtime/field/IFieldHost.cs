@@ -102,7 +102,7 @@ public interface IFieldHost
     /// <summary>The controlled actor (800b226c / 800b233e).</summary>
     int ControlledActor { get; set; }
     /// <summary>800b2268: party members are drawn with their Gear graphics where they sit in their Gears.</summary>
-    bool PartyGearGraphics { get; }
+    bool PartyGearGraphics { get; set; }
     /// <summary>Campaign +0x22b1 + slot: the slot's member sits in its Gear.</summary>
     bool PartySlotInGear(int slot);
     /// <summary>16's drawing of a present member (80076ac0 from the member's bank, or its Gear's).</summary>

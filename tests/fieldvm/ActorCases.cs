@@ -197,7 +197,8 @@ internal static class ActorCases
                 case "surface": retailCalls.Add($"surface({a[2]},{a[0]},{a[1]})"); break;
                 case "encounter": break; // stubbed here; retail_encounter_cases.py runs 80079288 live (EncounterCases)
                 case "module" or "preload": break;
-                case "walkmesh" or "push" or "model": break; // motion cases compare the walk steps above // battle preloads; the encounter cases compare the request
+                case "walkmesh" or "push" or "model": break;
+                case "graphics": break; // fe 1e's kernel bank reload (drawings decode on demand) // motion cases compare the walk steps above // battle preloads; the encounter cases compare the request
                 case "sound": retailCalls.Add($"sound-or-stop {a[0]} {a[1]}"); break;
                 case "face": retailCalls.Add($"face(0,{(short)a[1]})"); break;
                 case "animate": break; // +0xe8 is compared
@@ -206,6 +207,8 @@ internal static class ActorCases
             }
         }
         if (extra?.Invoke(item, host) is { } different) return different;
+        if (after.TryGetProperty("field", out var fieldAfter) && fieldAfter.GetInt32() != host.CurrentField) return $"8004f34c retail {fieldAfter.GetInt32():x}, runtime {host.CurrentField:x}";
+        if (after.TryGetProperty("gears", out var gearsAfter) && (gearsAfter.GetInt32() != 0) != host.PartyGearGraphics) return $"800b2268 retail {gearsAfter.GetInt32()}, runtime {host.PartyGearGraphics}";
         if (motion)
         {
             var expected = after.GetProperty("motion"); var state = host.Actor(0);

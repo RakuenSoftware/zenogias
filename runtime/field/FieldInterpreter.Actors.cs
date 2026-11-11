@@ -135,6 +135,14 @@ public sealed partial class FieldInterpreter
             vm.Host.ActorChanged(vm.Actor, ActorChange.Bounds);
             vm.Advance(5);
         });
+        Register(0x11e, static vm =>                                                         // fe 1e, 8009fb98: the field's Gear graphics mode
+        {
+            // 8004f34c |= 0xc000; the kernel then waits for the disc and reloads the party's banks for the mode (8001ad1c,
+            // 8001b044, 8001b3a8): drawings are decoded on demand here, so the mode words are the whole effect.
+            vm.Host.Control.Field |= 0xc000;
+            vm.Host.PartyGearGraphics = vm.U8(2) != 0;                                         // 800b2268 = byte +2
+            vm.Advance(3);
+        });
         Register(0x2d, static vm =>                                                          // 8009a024: an actor's drawn position into variables
         {
             int target = vm.ActorOperand(1);

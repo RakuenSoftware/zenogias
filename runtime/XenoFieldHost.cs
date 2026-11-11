@@ -161,7 +161,8 @@ public sealed class XenoFieldHost : IFieldHost
             }
         }
     }
-    public bool PartyGearGraphics => Field.GearGraphics;
+    /// <summary>800b2268 (fe 1e writes it): party members are drawn as their Gears where they sit in them.</summary>
+    public bool PartyGearGraphics { get => Field.GearGraphics; set => Field.GearGraphics = value; }
     public bool PartySlotInGear(int slot) => World.PartyRecord(slot) is { Mounted: true };
     /// <summary>Party drawings requested by 16, kept for the sprite lane's bank decoder (as <see cref="Sprites"/>).</summary>
     public readonly List<(int Actor, int Character, int Slot)> PartySprites = new();
