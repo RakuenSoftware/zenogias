@@ -364,6 +364,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if (!copied.Filled || source < 3 || participant.Slot < 3) return new(false, $"CopyEnemy of slot {participant.Slot} names slot {source}, which holds no enemy program words (800d3400 + (slot-3)*40h).");
                     participant.EnemyType = copied.EnemyType; participant.ReactionProgram = copied.ReactionProgram; participant.EndTurnProgram = copied.EndTurnProgram;
                     actor.CopyEntity(copied.Character);
+                    // Entity bytes the participant owns: +54h, +148h, +149h and the Gear's armour loss (+a4h + 99h).
+                    participant.HyperGauge = copied.HyperGauge; participant.AttackLevel = copied.AttackLevel; participant.MaxAttackLevel = copied.MaxAttackLevel; participant.GearDefenceLoss = copied.GearDefenceLoss;
                     action.Target = source; continue;
                 }
                 if (action.Kind != BattleActionKind.Attack) continue;

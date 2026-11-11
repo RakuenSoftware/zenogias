@@ -148,32 +148,65 @@ public sealed partial class XenogearsCombatRules
         return unchecked((short)(Roll(world)%100-difference))<threshold?1:2;
     }
 
-    /// <summary>Retail 8009dbfc for a mounted target: the record selector or the attacker's weapon rider.</summary>
+    /// <summary>
+    /// Retail 8009dbfc for a mounted target: the record selector (group +1dh, mask +1eh, accuracy +1ch, duration = power
+    /// +11h) or the attacker's weapon rider. The recipient's Gear record is 800d2dc8 (Gear), its entity 800c3e34 (pilot);
+    /// entity +15ch is <see cref="CharacterState.StopTicks"/>, +15dh.. the timers <see cref="CharacterState.StatusTimers"/>.
+    /// Nothing happens without the mounted bit (entity +15ah bit 80h) or when the roll rand()%100 exceeds the accuracy;
+    /// otherwise the group selects (groups the switch does not name change nothing and still count as applied):
+    /// 0 conditions of Gear +7c (refused when Gear +7e holds the mask), 1 Gear +80 (a raise cancels the opposite lowering,
+    /// masks 5 / 0ah), 3 Gear +84 against +86, 0ah clears Gear +84 bits, 0bh the armour loss +99h, 0eh clears +80/+84 (mask
+    /// 1 also +82/+86), 0fh / 10h clear / set Gear +7c bit 1 with pilot +7c bit 80h. Groups 0ch / 0dh write the battle
+    /// table 800c34b0 + 5f6ch (Gear +60h / mask), which is not modelled.
+    /// </summary>
     private static bool GearStatus(XenoWorld world,BattleParticipant target,int accuracy,int group,int mask,int duration,out string? error)
     {
         error=null;if(!target.Mounted)return false;
-        if(accuracy<Roll(world)%100)return false;
-        var gear=target.Character.Gear;
-        if(group==0x0b)
+        if(unchecked((sbyte)accuracy)<Roll(world)%100)return false;
+        var pilot=target.Character;var gear=pilot.Gear;var timers=pilot.StatusTimers;duration&=255;mask&=0xffff;
+        // 8009dd14..8009ddd4: cancellations that end the selector.
+        if(group==0 && (mask&0x20)!=0 && (gear.Status80&0x8000)!=0){gear.Status80&=0x7fff;pilot.Status84&=0x7fff;return true;}
+        if(group==1 && (mask&0xa)!=0 && (gear.Status80&5)!=0){gear.Status80&=0xfffa;return true;}
+        if(group==1 && (mask&0xa)==0 && (mask&5)!=0 && (gear.Status80&0xa)!=0){gear.Status80&=0xfff5;return true;}
+        switch(group)
         {
-            // 8009e074..8009e0cc: an unprotected Gear loses that percentage of armour, capped at 99; the result is "applied" either way.
-            if((gear.Status7e&0x40)==0)target.GearDefenceLoss=Math.Min(99,(target.GearDefenceLoss+mask)&255);
-            return true;
+            case 0:
+                // 8009dde0..8009df28: the record's power is the condition's timer.
+                if((gear.Status7e&mask)!=0)return false;
+                switch(mask)
+                {
+                    case 0x400:pilot.StopTicks=duration;gear.Status7c&=0xfbff;pilot.Status7c|=0x2000;break;
+                    case 0x1000:gear.Status7c&=0xefff;pilot.Status80|=0x2000;break;
+                    case 0x200:timers[0]=duration;break;
+                    case 0x100:timers[1]=duration;break;
+                    case 0x80:timers[2]=duration;break;
+                    case 0x20:timers[3]=duration;pilot.Status7c|=0x1000;break;
+                    case 0x10:timers[4]=duration;break;
+                }
+                gear.Status7c=(gear.Status7c|mask)&0xffff;break;
+            case 1:
+                // 8009df3c..8009df9c.
+                gear.Status80=(gear.Status80|mask)&0xffff;
+                if(mask==0x1000)timers[9]=duration;else if(mask==0x40)timers[10]=duration;else if(mask==0x20)timers[11]=duration;
+                break;
+            case 3:
+                // 8009dfb0..8009e03c: the high and the middle nibble each refused while +86 holds that nibble.
+                if((mask&0xf000)!=0){if((gear.Status86&0xf000)!=0)return false;gear.Status84=(gear.Status84&0xfff)|mask;timers[6]=duration;}
+                if((mask&0xf00)!=0){if((gear.Status86&0xf00)!=0)return false;gear.Status84=(gear.Status84&0xf0ff)|mask;timers[7]=duration;}
+                break;
+            case 0x0a:gear.Status84&=~mask&0xffff;break;
+            case 0x0b:
+                // 8009e074..8009e0cc: an unprotected Gear loses that percentage of armour, capped at 99.
+                if((gear.Status7e&0x40)==0)target.GearDefenceLoss=Math.Min(99,(target.GearDefenceLoss+mask)&255);
+                break;
+            case 0x0c: case 0x0d:
+                error=$"Gear status group {group:x2}h writes the battle table 800c34b0 + 5f6ch (Gear +60h / mask, 8009e0e0..8009e184), which is not modelled.";return false;
+            case 0x0e:
+                gear.Status80=0;gear.Status84=0;if(mask==1){gear.Status82=0;gear.Status86=0;}break;
+            case 0x0f:gear.Status7c&=0xfffe;pilot.Status7c&=0xff7f;break;
+            case 0x10:gear.Status7c|=1;pilot.Status7c|=0x80;break;
         }
-        if(group!=0 || mask is not (0 or 0x10 or 0x20 or 0x80 or 0x100 or 0x200)){error="Unconverted Gear status selector.";return false;}
-        // 8009dd2c..8009dd74: mask 20h against a boosting Gear only ends the Booster (Gear +80h and pilot +84h bit 8000h).
-        if(mask==0x20 && (gear.Status80&0x8000)!=0){gear.Status80&=0x7fff;target.Character.Status84&=0x7fff;return true;}
-        if((gear.Status7e&mask)!=0)return false;
-        // 8009de00..8009df0c: the record's power is the condition's timer; 20h also marks the pilot (+7ch bit 1000h).
-        switch(mask)
-        {
-            case 0x10:target.Character.StatusTimers[4]=duration&255;break;
-            case 0x20:target.Character.StatusTimers[3]=duration&255;target.Character.Status7c|=0x1000;break;
-            case 0x80:target.Character.StatusTimers[2]=duration&255;break;
-            case 0x100:target.Character.StatusTimers[1]=duration&255;break;
-            case 0x200:target.Character.StatusTimers[0]=duration&255;break;
-        }
-        gear.Status7c=(gear.Status7c|mask)&0xffff;return true;
+        return true;
     }
 
     private CommandResult ExecuteGearStatus(XenoWorld world,BattleState battle,in CombatCommand arguments)

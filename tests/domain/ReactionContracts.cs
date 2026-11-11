@@ -60,6 +60,24 @@ internal static class ReactionContracts
         var ai=world.Battle!.Decisions;ai.ReactionSlot=-1;ai.ReadySlot=slot;ai.ReadyProgram=BattleProgram.Reaction;return CommandResult.Success;
     }
 
+    /// <summary>80078e24 (context 7): the actor takes the first masked slot's 170h entity, type and program flags; the
+    /// queued record names the source.</summary>
+    private static void CopyEnemy()
+    {
+        var setup=Create();var battle=setup.Battle;var world=setup.World;var queue=battle.Queue;
+        battle[3].EnemyType=2;battle[4].EnemyType=5;battle[3].ReactionProgram=true;battle[4].ReactionProgram=false;battle[4].EndTurnProgram=true;
+        setup.Second.Hp=77;setup.Second.Status7c=0x10;setup.Second.Gear.Status80=0x40;setup.Second.StatusTimers[3]=9;battle[4].GearDefenceLoss=12;
+        queue.ExpectedActor=battle[3];queue.ExpectedProgram=BattleProgram.Turn;queue.Requested++;
+        battle.Decisions.Plan.Add(new(BattleActionKind.CopyEnemy,TargetMask:(1<<4)|(1<<6)));
+        if(!setup.Executor.ExecuteImmediate(world,new CombatCommand(CombatOperation.BeginSequence,battle[3])).Succeeded)throw new Exception("The CopyEnemy sequence did not begin.");
+        var result=setup.Executor.ExecuteImmediate(world,new CombatCommand(CombatOperation.CalculatePlan,battle[3],Targets:new[] { battle[0] },Profiles:setup.Profiles));
+        var copied=queue.Playback.Preparation[0];
+        if(!result.Succeeded || copied.Target!=4)throw new Exception($"CopyEnemy did not name its source: {result.Error}");
+        if(setup.Enemy.Hp!=77 || setup.Enemy.Id!=20 || setup.Enemy.Status7c!=0x10 || setup.Enemy.Gear.Status80!=0x40 || setup.Enemy.StatusTimers[3]!=9 || ReferenceEquals(setup.Enemy.Gear,setup.Second.Gear))throw new Exception("CopyEnemy did not copy the source's entity record.");
+        if(battle[3].EnemyType!=5 || battle[3].ReactionProgram || !battle[3].EndTurnProgram || battle[3].GearDefenceLoss!=12)throw new Exception("CopyEnemy did not copy the source's programs and flags.");
+        Console.WriteLine("XENO_COPY_ENEMY_CONTRACT_PASS source=first_masked entity=170h type=1 flags=1");
+    }
+
     public static void Run()
     {
         // 1. Inputs, the uncommitted packet and the reaction order (80087e54..80087eac).
@@ -122,6 +140,7 @@ internal static class ReactionContracts
             var published=battle.Decisions.Enemies[enemy];
             if(published.Words[7]!=1 || published.Bytes[9]!=0x10 || published.Bytes[11]!=0x03 || published.Bytes[14]!=1)throw new Exception("A technique did not publish committed inputs with the defeated current target.");
         }
+        CopyEnemy();
         Console.WriteLine("XENO_REACTION_CONTRACTS_PASS order=evaluate,publish,react,commit miss_before_commit=1 ends_turn=1 stale_return_cleared=1 queued_after_attack=1 owner=enemy dead_gate=1 technique_publish_after_commit=1 descriptor_element=1");
     }
 
