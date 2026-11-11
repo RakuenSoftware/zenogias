@@ -165,6 +165,8 @@ internal static class RetailCases
                 host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
         if (item.TryGetProperty("battle", out var battle))
             for (int slot = 0; slot < 3; slot++) host.InGear[slot] = battle.GetProperty("mounts")[slot].GetInt32() != 0;
+        bool particles = item.TryGetProperty("particles", out _);
+        if (particles) { ParticleWords.Load(host.Particles, item); host.Pictures.ScriptRerun = item.GetProperty("rerun").GetInt32() != 0; }
         var vm = new FieldInterpreter(script, bank, host);
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
@@ -253,6 +255,7 @@ internal static class RetailCases
             string? difference = Diff(vm.Entities[actor], afterEntities[actor]);
             if (difference is not null) return $"actor {actor}: {difference}";
         }
+        if (particles && ParticleWords.Diff(host.Particles, item, after, host) is { } particleDifference) return particleDifference;
         if (after.TryGetProperty("directions", out var directionsAfter))
             for (int actor = 0; actor < ActorCount; actor++)
                 if (host.Actor(actor).Direction != directionsAfter[actor][0].GetInt32() || host.Actor(actor).Direction106 != directionsAfter[actor][1].GetInt32())

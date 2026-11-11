@@ -39,6 +39,11 @@ BUSY, FIELD, STYLE, CONTROLLED = (0x8004f308, 0x800adb90), 0x8004f34c, (0x800b00
 OBJECTS = 0x801b0000   # drawn objects the actor records point at (+4)
 AMBIENT, TRACK_HEIGHT = 0x800b225c, 0x800b21cd   # fe 3f back colour, fe 25 follow height byte
 WARP, WARP_SIZE, WARP_BUFFERS = 0x800b2078, 0x3c, 0x800adb24   # fe 26 / fe 27 distortion words (FieldScreenWarp), its buffers flag
+# Particle templates 800b02cc (eight banks of 0x78), the selection words 800b2374..800b2384, 800adb40, 800b0044 and the
+# script rerun word 800adb8c (fe 96's gate); the group start 800a99a8 and stop 800a98e8 are stubbed and record their
+# arguments at STUB+0x80 (FieldParticles; the engine runs the groups).
+PARTICLES, PARTICLES_SIZE, SELECTION, BANK_ACTOR, WORD44, RERUN = 0x800b02cc, 0x3c0, 0x800b2374, 0x800adb40, 0x800b0044, 0x800adb8c
+GROUP_STUB = 0x80
 FADE = (0x800adc04, 0x800adc08)   # the field loop's screen state (i32, 2 while a field runs) and the fader hold (s16)
 # COP2 code the camera handlers reach: SquareRoot0 / VectorNormal (80048c4c..), Square0 (8004a414), SetGeomScreen (8004a14c).
 GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a14c, 0x8004a150))
@@ -152,6 +157,11 @@ class Sandbox:
             self.w(AMBIENT, bytes(case['ambient'])); self.w(TRACK_HEIGHT, bytes([case['track_height']]))
             if 'warp' in case: self.w(WARP, bytes.fromhex(case['warp'])); self.w(WARP_BUFFERS, struct.pack('<I', case['warp_buffers']))
             if 'fade' in case: self.w(FADE[0], struct.pack('<i', case['fade'][0])); self.w(FADE[1], struct.pack('<h', case['fade'][1]))
+        if 'particles' in case:
+            self.w(PARTICLES, bytes.fromhex(case['particles'])); self.w(SELECTION, struct.pack('<5i', *case['selection']))
+            self.w(BANK_ACTOR, struct.pack('<i', case['bank_actor'])); self.w(WORD44, struct.pack('<i', case['word44'])); self.w(RERUN, struct.pack('<i', case['rerun']))
+            for stub, kind in ((0x800a99a8, 0), (0x800a98e8, 1)):   # record (kind, a0, a1) and a flag at STUB+0x80
+                self.w(stub, words(0x3c088017, 0x24090000 | kind, 0xad090080, 0xad040084, 0xad050088, 0x24090001, 0xad09008c, 0x03e00008, 0))
         self.gte = Gte(); self.projection = None
         for index, window in enumerate(case['windows']):
             for name, offset, kind in WINDOW_FIELDS: self.w(WINDOWS + index * 0x498 + offset, struct.pack('<' + kind, window.get(name, DIALOGUE_DEFAULTS['windows'][0][name])))
@@ -187,7 +197,12 @@ class Sandbox:
         if cpu.reg_read(UC_MIPS_REG_PC) != RETURN: raise RuntimeError(f"handler for {code[0]:02x} did not return")
         launch = dict(mode=self.r(0x8005954c, 1)[0], formation=self.r(0x80059508, 1)[0], music=self.r(0x800594f8, 1)[0],
                       requested=struct.unpack('<I', self.r(0x800adb88, 4))[0], change=struct.unpack('<I', self.r(0x800adb18, 4))[0], mounts=list(self.r(CAMPAIGN + 0x22b1, 3)))
-        return dict(battle=launch, directions=[list(struct.unpack('<2H', self.r(ENTITIES + a * 0x200 + 0x104, 4))) for a in range(ACTOR_COUNT)], vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
+        result = {}
+        if 'particles' in case:
+            kind, a0, a1, done = struct.unpack('<4i', self.r(STUB + GROUP_STUB, 16))
+            result = dict(particles=self.r(PARTICLES, PARTICLES_SIZE).hex(), selection=list(struct.unpack('<5i', self.r(SELECTION, 20))),
+                          bank_actor=struct.unpack('<i', self.r(BANK_ACTOR, 4))[0], word44=struct.unpack('<i', self.r(WORD44, 4))[0], group=[kind, a0, a1 & 0xff] if done else None)
+        return result | dict(battle=launch, directions=[list(struct.unpack('<2H', self.r(ENTITIES + a * 0x200 + 0x104, 4))) for a in range(ACTOR_COUNT)], vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
                     windows=[{name: struct.unpack('<' + kind, self.r(WINDOWS + i * 0x498 + offset, struct.calcsize(kind)))[0] for name, offset, kind in WINDOW_FIELDS} for i in range(4)],
                     portraits=dict(ids=[struct.unpack('<h', self.r(PORTRAITS + 6 * k, 2))[0] for k in range(3)], states=[struct.unpack('<h', self.r(PORTRAITS + 6 * k + 2, 2))[0] for k in range(3)],
                                    seconds=[struct.unpack('<h', self.r(PORTRAITS + 6 * k + 4, 2))[0] for k in range(3)], cursor=struct.unpack('<i', self.r(PORTRAIT_CURSOR, 4))[0]),
@@ -293,6 +308,7 @@ def instruction(rng, op):
     if op == 0x10d: return bytes([0xfe, 0x0d]) + (u16(0x8000 | rng.choice([0xfc, 0xfd, 0xfe, 0xff, rng.randrange(0x100), rng.randrange(0x8000)])) if rng.random() < 0.7 else u16(variable(rng)))
     if op == 0xd6: return bytes([op]) + (u16(0x8000 | rng.choice([0, 1, 2, 3, rng.randrange(0x8000)])) if rng.random() < 0.7 else u16(variable(rng)))
     if op == 0x107: return bytes([0xfe, 0x07, rng.choice([0, 1, 2, rng.randrange(256)])])
+    if op in PARTICLE_OPS: return particle_instruction(rng, op)
     if op in CAMERA_OPS or op in CONTROL_OPS: return camera_instruction(rng, op)
     if op == 0x71: return bytes([op]) + literal_or_variable(rng, list(range(16)) + [0x123])
     if op == 0x184:
@@ -351,6 +367,28 @@ def camera_instruction(rng, op):
     raise ValueError(op)
 
 
+PARTICLE_OPS = [0x18f, 0x1c2, 0x190, 0x191, 0x192, 0x193, 0x194, 0x195, 0x1a5, 0x1bd, 0x1c8, 0x1c9, 0x196, 0x197]
+
+
+def particle_instruction(rng, op):
+    def flagged(count, values):   # s16 literals where the flags byte (after them) has the bit, variables elsewhere
+        flags = rng.randrange(256) & ~((1 << (8 - count)) - 1) if count < 8 else rng.randrange(256)
+        return b''.join(struct.pack('<h', rng.choice(values)) if flags & (0x80 >> k) else struct.pack('<H', variable(rng)) for k in range(count)) + bytes([flags])
+    head = bytes([0xfe, op & 0xff])
+    if op == 0x18f: return head + bytes([rng.choice([0, 1, 2, 3, 0xff, 0xfe, 0xfd, 0xfb])]) + b''.join(literal_or_variable(rng, [0, 1, 2, 3, 4, 7]) for _ in range(3))
+    if op == 0x1c2: return head + literal_or_variable(rng, [0, 1, 2, 3, 0xff]) + b''.join(literal_or_variable(rng, [0, 1, 2, 3, 4, 7]) for _ in range(3))
+    if op == 0x190: return head + literal_or_variable(rng, list(range(8))) + b''.join(literal_or_variable(rng, [0, 1, 8, 32, 0x7fff]) for _ in range(3))
+    if op in (0x191, 0x192): return head + flagged(6, [0, 1, -64, 640, -0x3e8, 0x7fff, -0x8000])
+    if op == 0x193: return head + b''.join(literal_or_variable(rng, [0, 1, 2, 3, 0x1c, 0x7fff]) for _ in range(5))
+    if op == 0x194: return head + flagged(4, [0, 0x1000, -0x20, 0x1c8, 0x7fff])
+    if op == 0x195: return head + flagged(6, [0, 0x80, 0xff, -4, 0x1ff, -0x8000])
+    if op in (0x1a5, 0x1bd): return head + b''.join(literal_or_variable(rng, [0, 1, 2, 3, 0x400, 0xfff]) for _ in range(3))
+    if op in (0x1c8, 0x1c9): return head + flagged(8, [0, 64, -64, 0x7fff])
+    if op == 0x196: return head
+    if op == 0x197: return head + bytes([rng.choice([0, 1, 2, 0xff])])
+    raise ValueError(op)
+
+
 CONTROL_OPS = [0x14f, 0x150, 0x151, 0x152, 0x153, 0x154, 0x13f, 0x125, 0xe5, 0x98, 0x12, 0x5a, 0x5b, 0xb3, 0xb4, 0x47, 0x126, 0x127]
 CAMERA_OPS = [0xa0, 0x63, 0xa3, 0x9b, 0x99, 0x60, 0x64, 0xac, 0x61, 0x62, 0x65, 0x66, 0xab, 0x9a, 0xef, 0xad, 0xae, 0x1a8, 0x1a9,
               0xaf, 0xb0, 0xb1, 0xf0, 0x16d, 0x16e, 0x76, 0x77, 0xa1, 0xf1, 0x9d, 0xf2, 0xe7, 0xf3]
@@ -376,14 +414,16 @@ def camera_block(rng):
 
 
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142] + CAMERA_OPS + CONTROL_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS
 
 
 def main():
     image, out = sys.argv[1], sys.argv[2]
     per = int(sys.argv[3]) if len(sys.argv) > 3 else 60
+    only = {int(code, 16) for code in sys.argv[4].split(',')} if len(sys.argv) > 4 else None   # optional subset (hex codes, fe xx as 1xx)
     box = Sandbox(image); rng = random.Random(20261111); cases = []
     for op in OPCODES:
+        if only is not None and op not in only: continue
         for _ in range(per):
             case = dict(code=instruction(rng, op).hex(), bitmap=bytes(rng.randrange(256) for _ in range(0x80)).hex(),
                         entries=[[rng.randrange(0x400) for _ in range(32)] for _ in range(ACTOR_COUNT)],
@@ -420,6 +460,13 @@ def main():
                     case['positions'][c] = [(x0 + round(40 * math.cos(angle)) + rng.randrange(-8, 9)) << 16, case['positions'][c][1], (z0 - round(40 * math.sin(angle)) + rng.randrange(-8, 9)) << 16]
                 elif kind < 0.6:   # standing still: the compared position is the actor's own
                     case['stuck'][c][:3] = [v >> 16 for v in case['positions'][c]]
+            if op in PARTICLE_OPS:   # templates, a bank selection inside the eight banks, the rerun gate
+                case['particles'] = bytes(rng.randrange(256) for _ in range(PARTICLES_SIZE)).hex()
+                case['selection'] = [rng.choice([0, 1, 3, 0xff]), rng.choice([0, 0x10, 0x20, 0x30, 5]), rng.randrange(4), rng.randrange(20), rng.randrange(8)]
+                case['bank_actor'] = rng.randrange(-5, 5); case['word44'] = rng.randrange(-5, 5); case['rerun'] = rng.choice([0, 0, 0, 1])
+                if op == 0x190 and not int(case['code'][6:8], 16) & 0x80:   # a variable bank number: inside the banks
+                    offset = struct.unpack('<H', bytes.fromhex(case['code'][4:8]))[0]; vars_ = bytearray.fromhex(case['vars'])
+                    vars_[offset:offset + 2] = struct.pack('<H', rng.randrange(8)); case['vars'] = vars_.hex()
             if op in (0x71, 0x184, 0x141, 0x142):
                 case['battle'] = dict(scripted=rng.randrange(6), mounts=[rng.randrange(2) for _ in range(3)])
             if op == 0x12: case['gates'][4] = 0   # with a movie request (800adb70) 98 waits and 12 reads its own opcode bytes as operands (the runtime refuses)

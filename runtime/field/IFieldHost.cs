@@ -229,6 +229,17 @@ public interface IFieldHost
     /// <summary>fe 80 / fe 81 / fe 82 changed the background words of <see cref="Pictures"/>.</summary>
     void BackgroundPictureChanged(FieldBackgroundChange change);
 
+    // ---- particles (FieldInterpreter.Particles.cs) -----------------------------------------------------------------
+
+    /// <summary>The emitter templates and selection words (800b02cc.., 800b2374..800b2384).</summary>
+    FieldParticles Particles { get; }
+    /// <summary>fe 96 (800a99a8): a group owned by <paramref name="actor"/> starts from the eight templates (retail
+    /// copies them; nothing starts when all 64 groups run).</summary>
+    void StartParticles(int actor);
+    /// <summary>fe 97 (800a98e8): the actor's groups stop emitting; a non-zero <paramref name="mode"/> also ends their
+    /// live particles.</summary>
+    void StopParticles(int actor, int mode);
+
     // ---- battle requests (FieldInterpreter.Battle.cs) ---------------------------------------------------------------
 
     /// <summary>A battle launch (71 / fe 84): 8005954c = the scripted entry mode (800b2356), 80059508 = <paramref name="formation"/>,
@@ -387,6 +398,9 @@ public class UnboundFieldHost : IFieldHost
     public virtual void ShiftModelTexture(int actor, int du, int dv) => VramCalls.Add($"uv({actor},{du & 0xff},{dv & 0xff})");
     public int BackgroundChanges;
     public virtual void BackgroundPictureChanged(FieldBackgroundChange change) => BackgroundChanges++;
+    public FieldParticles Particles { get; } = new();
+    public virtual void StartParticles(int actor) => Calls.Add($"particles({actor})");
+    public virtual void StopParticles(int actor, int mode) => Calls.Add($"particles-stop({actor},{mode})");
     public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
     public virtual void RequestBattle(int formation, FieldBattleReturn? destination) { Battles.Add((formation, destination)); Calls.Add($"battle({formation},{destination?.Field ?? -1},{destination?.Entry ?? -1})"); }
 }
