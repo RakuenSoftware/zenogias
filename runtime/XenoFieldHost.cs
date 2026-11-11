@@ -64,18 +64,8 @@ public sealed partial class XenoFieldHost : IFieldHost
         if (change == ActorChange.Animation) { if (!AnimateSprite(actor)) Animate(actor); return; }
         // +0xea and the collision sizes are read by the per-frame actor update (80081184..80081394), not on the disc path yet.
         if (change is ActorChange.WalkAnimation or ActorChange.Bounds) return;
-        if (change == ActorChange.RigRecord)
-        {
-            if (Actor(actor).RigRecord != 0xffff) GD.Print($"XENO_FIELD_DRAWING unpresented actor={actor} rig_record={Actor(actor).RigRecord:x4} reason=\"a model drawn on a rig record (80074bf4, 801e72cc) is not presented\"");
-            return;
-        }
-        if (change == ActorChange.SpriteLook)
-        {
-            var look = Actor(actor);
-            if (look.SpriteDrawMode != 0 || System.Array.Exists(look.Colours, channel => channel != 0x80))
-                GD.Print($"XENO_FIELD_DRAWING unpresented actor={actor} form={look.SpriteDrawMode} lift={look.SpriteLift} colours={System.Convert.ToHexString(look.Colours)} reason=\"the sprite tint (80075b08, 80021b98) and drawing forms (800761f8) are not presented\"");
-            return;
-        }
+        if (change == ActorChange.RigRecord) { _rigRecordsPending.Add(actor); return; }   // placed by the frame's draw pass (PresentRigRecords)
+        if (change == ActorChange.SpriteLook) return;   // colours and forms: the frame's draw pass (PresentLooks)
         if (change == ActorChange.Scale)
         {
             // 80072254: ScaleMatrix (80049dcc) of the model's rotation by +0xf4 / +0xf6 / +0xf8 (4096 = 1).
@@ -461,6 +451,13 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
     /// <summary>Campaign +0x1834: the world map's travel flags (XenoWorld.WorldMap.Flags).</summary>
     public int TravelFlags { get => World.WorldMap.Flags; set => World.WorldMap.Flags = (ushort)value; }
+    /// <summary>Campaign +0x182c..+0x1832: the saved Yggdrasil x, y, z and heading (XenoWorld.WorldMap).</summary>
+    public int SavedYggdrasil(int index) => index switch { 0 => World.WorldMap.YggdrasilX, 1 => World.WorldMap.YggdrasilY, 2 => World.WorldMap.YggdrasilZ, 3 => World.WorldMap.YggdrasilHeading, _ => throw new System.ArgumentOutOfRangeException(nameof(index)) };
+    public void SetSavedYggdrasil(int index, int value)
+    {
+        var map = World.WorldMap; ushort word = (ushort)value;
+        switch (index) { case 0: map.YggdrasilX = word; break; case 1: map.YggdrasilY = word; break; case 2: map.YggdrasilZ = word; break; case 3: map.YggdrasilHeading = word; break; default: throw new System.ArgumentOutOfRangeException(nameof(index)); }
+    }
     /// <summary>800b217a: the field input's enabled mask (<see cref="FieldInputState.EnabledMask"/>).</summary>
     public int ButtonMask { get => Field.Input.EnabledMask; set => Field.Input.EnabledMask = value & 0xffff; }
     /// <summary>[8005a39c]+0x1d32: XenoWorld.PartyFrameMask (u16).</summary>
@@ -477,6 +474,8 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <summary>Character record +0x77 / +0x78: CharacterState.WeightBase / WeightExtra.</summary>
     public (int Base, int Extra) CharacterWeight(int character) { var member = Member(character); return (member.WeightBase & 0xff, member.WeightExtra & 0xff); }
     public void SetCharacterWeightExtra(int character, int extra) => Member(character).WeightExtra = extra & 0xff;
+    public int GearCommandFlags(int character) => Member(character).GearCommandFlags & 0xffff;
+    public void SetGearCommandFlags(int character, int flags) => Member(character).GearCommandFlags = flags & 0xffff;
     private CharacterState Member(int character) => (uint)character < 11 && World.Roster.TryGet(character, out var member) ? member
         : throw new InvalidOperationException($"Character {character} has no record.");
     /// <summary>The inventory banks as XenoWorld.Inventory holds them (an empty slot is item 0, count 0).</summary>

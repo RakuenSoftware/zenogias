@@ -77,16 +77,16 @@ public sealed class FieldScreen
     private static int Divide(int dividend, int divisor) => divisor == 0 ? (dividend >= 0 ? -1 : 1) : dividend == int.MinValue && divisor == -1 ? dividend : dividend / divisor;
 
     /// <summary>
-    /// 80071d08(layer, frames, r, g, b, mode): the step of each channel is ((value &lt;&lt; 8) - current) / frames,
-    /// frames 800b2118, active 1, mode 800b2114 (layer 1 offsets).
+    /// 80071d08(layer, frames, r, g, b, mode): the step of each channel is ((value &lt;&lt; 8) - current) / frames (the
+    /// R3000 div: 0 frames gives LO -1 for a non-negative difference, 1 for a negative one; the unicorn oracle leaves LO
+    /// stale there, so those cases are not generated), frames 800b2118, active 1, mode 800b2114 (layer 1 offsets).
     /// </summary>
     public void Start(int layer, int frames, int red, int green, int blue, int mode)
     {
-        if (frames == 0) throw new System.InvalidOperationException("Screen effect over 0 frames (80071d08 divides by it).");
         var effect = Effects[layer];
-        effect.RedStep = unchecked((int)((long)unchecked((red << 8) - effect.Red) / frames));
-        effect.GreenStep = unchecked((int)((long)unchecked((green << 8) - effect.Green) / frames));
-        effect.BlueStep = unchecked((int)((long)unchecked((blue << 8) - effect.Blue) / frames));
+        effect.RedStep = Divide(unchecked((red << 8) - effect.Red), frames);           // 80071d30 (no zero check: R3000 div)
+        effect.GreenStep = Divide(unchecked((green << 8) - effect.Green), frames);     // 80071d4c
+        effect.BlueStep = Divide(unchecked((blue << 8) - effect.Blue), frames);        // 80071d6c
         effect.Ticks = (short)frames; effect.Active = 1; effect.Mode = (short)mode;
     }
 

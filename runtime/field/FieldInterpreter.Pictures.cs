@@ -27,6 +27,8 @@ public sealed partial class FieldInterpreter
             vm.Advance(8);
         });
         Register(0x11b, static vm => { vm.Host.ShiftModelTexture(vm.Actor, (short)vm.S16(2), (short)vm.S16(4)); vm.Advance(6); }); // 8008b5d4
+        Register(0x1d4, static vm => vm.ScreenSprites());                                                          // 80086fd0
+        Register(0x1b1, static vm => vm.ObserverScreen());                                                         // 80087fd4                                                          // 80086fd0
         Register(0x19b, static vm => vm.ScreenPicture(1));                                                         // 8008ef5c
         Register(0x19c, static vm => vm.ScreenPicture(2));                                                         // 8008efa0
         Register(0x19d, static vm => vm.ScreenPicture(3));                                                         // 8008f070
@@ -218,5 +220,53 @@ public sealed partial class FieldInterpreter
         var p = Host.Pictures;
         p.ScreenTicks = ImmediateOrVariable(2); p.ScreenMode = mode;
         Advance(4);
+    }
+
+    /// <summary>
+    /// fe b1 (80087fd4 -> 800a8ba4): 800a8314 reads directory-4 file 0xaa (800295d8, waited for by 80028a60) and uploads
+    /// its TIM to (0x380, 0) with the CLUT at (0, 0xe8) (80070340), then the 109 observer tiles are built and 800af278 set;
+    /// the frame counter 800aeb60 is left as it is; 2 bytes.
+    /// </summary>
+    private void ObserverScreen()
+    {
+        var p = Host.Pictures;
+        Host.UploadTim(Host.ReadFieldFile(FieldObserverHud.File), FieldObserverHud.PageX, FieldObserverHud.PageY, FieldObserverHud.ClutX, FieldObserverHud.ClutY, 0, 0);
+        p.Observer = FieldObserverHud.Build(Host.OverlayHalf);
+        Advance(2);
+    }
+
+    /// <summary>
+    /// fe d4 mode (80086fd0), mode at +1: 0 builds the sprite block (800aac08), 2 frees it (800aabd8; after DrawSync);
+    /// 1 n x y kind (800acdec each, +2..+8) moves sprite n of this frame's buffer and links it (800aae4c): kind 0 draws
+    /// it at (x - 4, y - 12), 1 at (x - 4, y - 4), any other at (x, y); 3 n r g b (800aadc8) sets its colour in both
+    /// buffers. Modes 0 and 2 are 3 bytes, 1 and 3 11. Retail leaves the PC on any other mode (the actor runs it again
+    /// every slice), checks no sprite number, and writes through the null or freed block; the runtime refuses those.
+    /// </summary>
+    private void ScreenSprites()
+    {
+        var p = Host.Pictures;
+        int mode = U8(2);
+        switch (mode)
+        {
+            case 0: p.BuildScreenSprites(); Advance(3); return;
+            case 2: p.ScreenSpritesFreed = true; Advance(3); return;   // 800aabd8: DrawSync, then the free; 800afc68 keeps the pointer
+            case 1 or 3:
+            {
+                int sprite = ImmediateOrVariable(3), a = ImmediateOrVariable(5), b = ImmediateOrVariable(7), c = ImmediateOrVariable(9);
+                var sprites = p.ScreenSprites ?? throw Error($"fe d4 mode {mode}: no screen sprite block (800afc68 is null)");
+                if (p.ScreenSpritesFreed) throw Error($"fe d4 mode {mode}: the screen sprite block was freed (retail writes the freed heap block)");
+                if ((uint)sprite >= FieldPictures.ScreenSpriteCount) throw Error($"fe d4 mode {mode}: sprite {sprite} lies outside the {FieldPictures.ScreenSpriteCount} of the block");
+                var record = sprites[sprite];
+                if (mode == 3) { record.Red = (byte)a; record.Green = (byte)b; record.Blue = (byte)c; }
+                else
+                {
+                    (int dx, int dy) = c switch { 0 => (-4, -12), 1 => (-4, -4), _ => (0, 0) };
+                    record.X = (short)(a + dx); record.Y = (short)(b + dy);
+                    p.ScreenSpritesDrawn.Add(sprite);
+                }
+                Advance(11); return;
+            }
+            default: throw Error($"fe d4: mode {mode} has no branch (80086fd0 leaves the PC, the instruction runs again)");
+        }
     }
 }

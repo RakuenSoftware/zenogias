@@ -112,7 +112,7 @@ public partial class DiscFieldView : Node3D
             switch (Movies.FieldWork)
             {
                 case FieldMovieFrame.Scripts:                                // 800a7ec4 -> 80073f50 (buffer swap), 80075910: actor 0 only (800a2054), dialogue windows
-                    State.Input.BeginFrame(); DrawBuffer ^= 1; Interpreter.Frame(); Host.DialogueFrame(); break;
+                    State.Input.BeginFrame(); DrawBuffer ^= 1; State.Pictures.BeginFrame(); Interpreter.Frame(); Host.DialogueFrame(); break;
                 case FieldMovieFrame.Field: FieldFrame(); break;            // 80077dac + 8007554c
             }
             int pressed = State.Input.Pressed; State.Input.Pressed = 0;
@@ -146,6 +146,7 @@ public partial class DiscFieldView : Node3D
     {
         State.Input.BeginFrame(); // 80074700
         DrawBuffer ^= 1;
+        State.Pictures.BeginFrame(); // 80073f50: the swap clears the next ordering table (no fe d4 sprite linked yet)
         if (!State.Control.RecordFrozen) State.Menus.Resume.Store(Interpreter); // 80078acc -> 800a31e8 -> 800a30fc
         Host.CameraFrame();
         Interpreter.Frame();
