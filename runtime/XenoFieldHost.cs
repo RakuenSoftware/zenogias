@@ -35,8 +35,17 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
     public FieldSpriteDrawings? Drawings { get; set; }
     public void ActorSprite(int actor, in FieldSpriteSetup setup) { Sprites.Add((actor, setup)); Drawings?.Bind(Scene, actor, setup); }
-    /// <summary>8009cd18 over the engine's dialogue owner: the actor's window is open while the scene shows it.</summary>
-    public bool DialogueWindowOpen(int actor) => Scene.Dialogues.ContainsKey(actor.ToString());
+    /// <summary>8009cd18 over the engine's dialogue owner: the actor's window is open while the scene shows it. The window's
+    /// actor field is the actor itself until the anchored openers (d4/fc) record another.</summary>
+    public bool DialogueWindowOpenFor(int actor) => Scene.Dialogues.ContainsKey(actor.ToString());
+    public int DialogueWindow(int actor) => DialogueWindowOpenFor(actor) ? WindowActors.GetValueOrDefault(actor, actor) : -1;
+    /// <summary>Window actor fields recorded by the openers (8009c5a8), by owner.</summary>
+    public readonly System.Collections.Generic.Dictionary<int, int> WindowActors = new();
+    /// <summary>80062590: the campaign's party (XenoWorld, the one roster).</summary>
+    public int PartyCharacter(int slot) => World.PartyIdentity(slot);
+    /// <summary>d6: the engine's dialogue transition length (FieldScene.SetDialogueTransition); the mode word has no other reader yet.</summary>
+    public int DialogueTransitionMode { get; private set; }
+    public void DialogueTransition(int mode, int ticks) { DialogueTransitionMode = mode; if (ticks >= 0) Scene.SetDialogueTransition(ticks); }
     /// <summary>f4 0 (8009bf14): the window closes (the scene's close records the answer and releases waits).</summary>
     public void CloseDialogueWindow(int actor) => Scene.CloseDialogue(actor.ToString());
 }

@@ -49,11 +49,17 @@ public interface IFieldHost
     int Buttons { get; }
     int AccumulatedButtons { get; set; }
 
-    /// <summary>8009cd18: the actor has an open dialogue window (one of the four windows at 800c2aa0, stride 0x498,
-    /// whose owner +0x0e is the actor and whose +0x06 is 0).</summary>
-    bool DialogueWindowOpen(int actor);
-    /// <summary>f4 with operand 0 (8009bf14): starts closing the actor's open dialogue window (window +0x0c = 0).</summary>
+    /// <summary>8009cd18: the actor's open dialogue window (one of the four window records at 800c26b0, stride 0x498, whose
+    /// owner +0x3fe is the actor and whose +0x3f6 is 0); returns the window's actor field (+0x400, the field actor whose
+    /// script entity +4 bit 0x200 9c waits on), or -1 when the actor has none.</summary>
+    int DialogueWindow(int actor);
+    /// <summary>f4 0 (8009bf14), 9c (8009bc78): starts closing the actor's open dialogue window (window +0x3fc = 0).</summary>
     void CloseDialogueWindow(int actor);
+    /// <summary>80062590 + 4*slot: the character identity in party slot 0..2 (0xff empty); fe0d portraits 0xfd..0xff.</summary>
+    int PartyCharacter(int slot);
+    /// <summary>d6 (800925a0): the dialogue window transition mode (800b217c) and, for modes 0/1/2, its length in frames
+    /// (800b21d6 = 8/6/4); <paramref name="ticks"/> is -1 when the mode leaves the length.</summary>
+    void DialogueTransition(int mode, int ticks);
 }
 
 /// <summary>The arguments of 80076ac0 after the actor: VRAM slot, sprite-bank member, CLUT bank, CLUT x, and the two
@@ -73,7 +79,12 @@ public class UnboundFieldHost : IFieldHost
     public int AccumulatedButtons { get; set; }
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     public virtual void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
-    public readonly System.Collections.Generic.HashSet<int> OpenWindows = new();
-    public virtual bool DialogueWindowOpen(int actor) => OpenWindows.Contains(actor);
+    /// <summary>Open windows: owner actor -> the window's actor field.</summary>
+    public readonly System.Collections.Generic.Dictionary<int, int> OpenWindows = new();
+    public virtual int DialogueWindow(int actor) => OpenWindows.TryGetValue(actor, out int window) ? window : -1;
     public virtual void CloseDialogueWindow(int actor) => OpenWindows.Remove(actor);
+    public int[] PartyCharacters = [0xff, 0xff, 0xff];
+    public virtual int PartyCharacter(int slot) => PartyCharacters[slot];
+    public (int Mode, int Ticks) Transition = (0, 8);
+    public virtual void DialogueTransition(int mode, int ticks) => Transition = (mode, ticks < 0 ? Transition.Ticks : ticks);
 }

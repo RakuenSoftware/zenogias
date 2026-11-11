@@ -65,6 +65,8 @@ public sealed class FieldScriptEntity
     /// <summary>+0xcf: the slot of another actor this one waits on (opcodes 08/09).</summary>
     public byte WaitedSlot;
 
+    /// <summary>+0x80: the actor's dialogue portrait (fe0d, 8008cfc0; 0xff = none), read by the openers (8009c668).</summary>
+    public byte DialoguePortrait;
     /// <summary>+0x81: the choice the actor's last dialogue window returned (9c copies it to variable 0x14, 8009bb44).</summary>
     public byte DialogueChoice;
     /// <summary>The actor's dialogue window style (cf 8009ce48, d0 8009cee0; cleared by f4 8009bf3c): +0x88 x (s16),

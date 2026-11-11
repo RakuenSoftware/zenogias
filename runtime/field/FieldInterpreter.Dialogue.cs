@@ -28,9 +28,42 @@ public sealed partial class FieldInterpreter
         {
             var entity = vm.Entity;
             if (vm.U8(1) != 0) { entity.WindowWidth = 0; entity.WindowX = 0; entity.WindowY = 0; entity.WindowHeight = 0; entity.WindowFlags = 0; }
-            else if (vm.Host.DialogueWindowOpen(vm.Actor)) vm.Host.CloseDialogueWindow(vm.Actor);
+            else if (vm.Host.DialogueWindow(vm.Actor) >= 0) vm.Host.CloseDialogueWindow(vm.Actor);
             vm.Advance(2);
             vm.Yielded = true;
+        });
+            // 9c (8009bb0c): wait for the actor's dialogue window. With no window: budget + 8, variable 0x14 = the choice (+0x81),
+        // next instruction. With one: yield until the window actor's script entity has +4 bit 0x200; then, unless bit 0 of
+        // the style flags (+0x84 high half, or its low half when the high one is 0) keeps the window, end the slot when its
+        // priority is not 7 (800a1b70), start closing the window and yield.
+        Register(0x9c, vm =>
+        {
+            int window = vm.Host.DialogueWindow(vm.Actor);
+            if (window < 0) { vm.Budget += 8; vm.Set(0x14, vm.Entity.DialogueChoice); vm.Advance(1); return; }
+            if ((uint)window >= (uint)vm.Entities.Length) throw vm.Error($"9c: dialogue window actor {window} has no script entity");
+            vm.Yielded = true;
+            if ((vm.Entities[window].Flags4 & 0x200) == 0) return;
+            uint flags = vm.Entity.WindowFlags, kept = (flags >> 16) != 0 ? flags >> 16 : flags & 0xffff;
+            if ((kept & 1) != 0) return;
+            if (vm.Entity.Current.Priority != 7) vm.EndSlot(); // 800a1b70, the 00 handler
+            vm.Host.CloseDialogueWindow(vm.Actor);
+            vm.Yielded = true;
+        });
+        // fe0d portrait (8008cf9c): operand +2 (800acdec) through 8008cf3c: 0xfd/0xfe/0xff = the character of party slot
+        // 0/1/2 (80062590..98), 0xfc = 0xff (none), else itself; stored as entity +0x80.
+        Register(0x10d, vm =>
+        {
+            int value = vm.ImmediateOrVariable(2);
+            int portrait = value switch { 0xff => vm.Host.PartyCharacter(2), 0xfe => vm.Host.PartyCharacter(1), 0xfd => vm.Host.PartyCharacter(0), 0xfc => 0xff, _ => value };
+            vm.Entity.DialoguePortrait = (byte)portrait;
+            vm.Advance(4);
+        });
+        // d6 mode (800925a0): transition mode (800b217c); modes 0, 1, 2 set its length to 8, 6, 4 frames (800b21d6).
+        Register(0xd6, vm =>
+        {
+            int mode = vm.ImmediateOrVariable(1);
+            vm.Host.DialogueTransition(mode, mode switch { 0 => 8, 1 => 6, 2 => 4, _ => -1 });
+            vm.Advance(3);
         });
     }
 }
