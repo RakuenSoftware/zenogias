@@ -82,14 +82,19 @@ public partial class DiscBattleView
     /// <summary>Sets a slot's drawing carries besides its own and its attack bundle (an ability bank a cast draws from).</summary>
     private readonly Dictionary<int, List<Xeno.Disc.SpriteBank>> _extraSets = new();
     private readonly HashSet<Xeno.Disc.SpriteBank> _undrawableSets = new();
+    private readonly Dictionary<Xeno.Disc.SpriteBank, string> _knownSets = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>The clip prefix of the set a task draws from in the slot's drawing; a set not yet in it is added (the drawing
     /// is rebuilt); a set whose pictures lie in VRAM the battle did not load is reported once and not drawn.</summary>
     private string? Prefix(int slot, Xeno.Disc.SpriteBank? set)
     {
         if (set == null || !_drawings.TryGetValue(slot, out var drawing)) return null;
-        if (ReferenceEquals(set, drawing.Bank)) return "frame";
-        if (_attackBanks.TryGetValue(slot, out var attacks) && ReferenceEquals(set, attacks)) return "alternate";
+        // The playback and the drawing decode the same file separately: a set is the slot's own or its bundle when its bytes
+        // are.
+        static bool Same(Xeno.Disc.SpriteBank a, Xeno.Disc.SpriteBank b) => ReferenceEquals(a, b) || a.Data.AsSpan().SequenceEqual(b.Data);
+        if (_knownSets.TryGetValue(set, out var known)) return known;
+        if (Same(set, drawing.Bank)) return _knownSets[set] = "frame";
+        if (_attackBanks.TryGetValue(slot, out var attacks) && Same(set, attacks)) return _knownSets[set] = "alternate";
         if (!_extraSets.TryGetValue(slot, out var extra)) _extraSets[slot] = extra = new();
         int index = extra.IndexOf(set);
         if (index >= 0) return $"set{index}";

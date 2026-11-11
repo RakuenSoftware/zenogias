@@ -53,11 +53,11 @@ public static class BattleEffectBanks
     public static SortedSet<int> EnemySets(XenoDisc disc)
     {
         var sets = new SortedSet<int>();
-        for (int field = 0; ; field++)
+        for (int field = 0; field < 800; field++)
         {
             byte[] encounters;
             try { encounters = FieldArchive.Load(disc, field).Encounters; }
-            catch (Exception) when (field >= 2) { if (field > 1000) break; continue; }
+            catch (Exception error) when (error is InvalidDataException or ArgumentException or IndexOutOfRangeException or ArgumentOutOfRangeException) { continue; }
             if (encounters.Length < 0x210) continue;
             for (int battle = 0; battle < 16; battle++)
             {
