@@ -38,7 +38,14 @@ public sealed class BattleParticipant
     public bool Side;
     public int SourceScale=8192;
     public string ActorId { get; }
+    /// <summary>The enemy type (0..7 of the set). The loader derives from it the four program words 800d3400 + e*64
+    /// (801e4970..801e49d4), the name byte 800c3e3d + slot (type + 1, 801e4398) and the drawing; CopyEnemy (80078e24)
+    /// takes the source's words and name byte, so the copy takes the source's type.</summary>
     public int EnemyType = -1;
+    /// <summary>Retail program flags 800c3d18 / 800c3d19 + (slot - 3)*4: the type has a reaction / end-of-turn program
+    /// (offset not ffffh, 801e4994 / 801e49c0). The reaction (80079b38) and the end-of-turn pass (80079c9c) test them;
+    /// CopyEnemy copies them.</summary>
+    public bool ReactionProgram, EndTurnProgram;
     public readonly int[] AbilityTargets=new int[38];
     public int Readiness, ReadinessSaved, ReadinessHalf, ReadinessReady, ActionModifier;
     /// <summary>Retail entity+148h/149h/54h: a party Gear's attack level, its learned ceiling and Hyper gauge. They exist only for this encounter.</summary>

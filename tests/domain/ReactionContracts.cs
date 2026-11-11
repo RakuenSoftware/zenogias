@@ -32,7 +32,7 @@ internal static class ReactionContracts
         world.Roster.AddInactive(setup.Fei);world.Roster.SetActive(new[] { 0 });foreach(var fielded in world.Roster.Active)fielded.Available=true;
         var battle=setup.Battle=world.BeginBattle();
         setup.Enemy=new CharacterState(20) { Hp=40,MaxHp=100,Defence=11,Armour=3,Evade=10 };setup.Second=new CharacterState(21) { Hp=40,MaxHp=100,Defence=11,Armour=3,Evade=10 };
-        battle[3].SetEnemy(setup.Enemy);battle[4].SetEnemy(setup.Second);battle.Formations[8]=new() { Count=2,MemberMask=3 };
+        battle[3].SetEnemy(setup.Enemy);battle[4].SetEnemy(setup.Second);battle[3].ReactionProgram=battle[4].ReactionProgram=true;battle.Formations[8]=new() { Count=2,MemberMask=3 };
         var profile=new AttackProfile { Records=new CommandStep<XenoWorld,CombatCommand>[][][] { new CommandStep<XenoWorld,CombatCommand>[11][] },Descriptors=[0x05000210u] };
         for(int slot=3;slot<5;slot++)
             profile.Records[0][slot]=[new(new CombatCommand(CombatOperation.Physical,battle[0],battle[slot],Power:5,Party:true)),new(new CombatCommand(CombatOperation.PostAttack,battle[0],battle[slot],Party:true,Distinct:true))];
@@ -103,7 +103,7 @@ internal static class ReactionContracts
         // The next input against a target without a reaction starts with the flag clear.
         while(setup.Executor.ExecuteImmediate(setup.World,new CombatCommand(CombatOperation.AdvanceSequence)).Succeeded && queue.Playback.Phase==SequencePhase.Playing)queue.Playback.Acknowledge(queue.Playback.Requested);
         setup.Executor.ExecuteImmediate(setup.World,new CombatCommand(CombatOperation.FinishSequence));
-        battle[0].CurrentTarget=4;
+        battle[0].CurrentTarget=4;battle[4].ReactionProgram=false;
         if(!Calculate(setup,BattleProgram.PlayerAttack,1<<4).Succeeded || battle.Decisions.ReactionEndsTurn)throw new Exception("A stale reaction return ended a later input's turn.");
         if(battle.Decisions.Enemies[1].Words[7]!=1 || battle.Decisions.Enemies[1].Bytes[9]!=0x10)throw new Exception("An enemy without a reaction program did not receive its end-of-turn inputs.");
         // 4. 80079af0: a dead target (+7c 8000) runs its reaction only with +34 bit 800.
@@ -138,7 +138,7 @@ internal static class ReactionContracts
         world.Roster.AddInactive(fei);world.Roster.SetActive(new[]{0});foreach(var fielded in world.Roster.Active)fielded.Available=true;
         var executor=new CommandExecutor<XenoWorld,CombatCommand>(new XenogearsCombatRules());
         var encounter=new BattleEncounter(world,source.RootElement,executor);var state=encounter.State;
-        if(state[3].EnemyType!=5 || state.Cycle.EndTurn.Length!=1)throw new Exception("The 199:5 package lost Vargas or his end-turn program.");
+        if(state[3].EnemyType!=5 || !state[3].EndTurnProgram)throw new Exception("The 199:5 package lost Vargas or his end-turn program.");
         state[3].Character.Hp=state[3].Character.MaxHp=30000;
         int inputs=0,counters=0,reactions=0;long seen=0;bool done=false;var memory=state.Decisions.Enemies[0];
         for(int tick=0;tick<200000 && !done;tick++)

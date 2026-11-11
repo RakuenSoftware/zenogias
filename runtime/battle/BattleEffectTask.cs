@@ -74,7 +74,13 @@ public sealed class BattleEffectTask
     /// <summary>+48 / +4c as sprite banks (the frames a task draws come from the set its animation started from, +44).</summary>
     public Xeno.Disc.SpriteBank? Primary, Alternate;
     public bool OnAlternate;
-    public Xeno.Disc.SpriteBank? FrameSet => OnAlternate ? Alternate : Primary;
+    /// <summary>+44: the set the task attached last (800222bc), the one its animation started from.</summary>
+    public Xeno.Disc.SpriteBank? Attached => OnAlternate ? Alternate : Primary;
+    /// <summary>+24 when it is another sprite's set record: record fb (800b9814, CopyEnemy) stores the source's +24 pointer in
+    /// the actor, which from then on draws the frames and picture origin that record holds (+44 stays its own).</summary>
+    public BattleEffectTask? SetRecordOf;
+    /// <summary>The frames the task draws: its +24 set record's (800222bc fills it from the attached set).</summary>
+    public Xeno.Disc.SpriteBank? FrameSet => SetRecordOf is { } shared ? shared.FrameSet : Attached;
     /// <summary>+60: the bank offset of the frame alias table (be with bit 15), -1 = none.</summary>
     public int AliasTable = -1;
     /// <summary>+20: the task's drawing object (rotation +00..+04, scale +06/+08/+0a, colour +38..+3c, type 15's light angles
@@ -102,7 +108,8 @@ public sealed class BattleEffectTask
     /// Null = none.</summary>
     public byte[]? Travel;
     /// <summary>+24 +4 / +6: the picture origin of the sprite's set record (8002435c from its creation arguments).</summary>
-    public (int X, int Y) SetOrigin;
+    public (int X, int Y) SetOrigin { get => SetRecordOf is { } shared ? shared.SetOrigin : _setOrigin; set { if (SetRecordOf != null) throw new BattleEffectException($"Sprite task {Name} writes the picture origin of a set record it shares (+24 of {SetRecordOf.Name})."); _setOrigin = value; } }
+    private (int X, int Y) _setOrigin;
     public const int TravelSize = 0x20;
     public int TravelS32(int at) => BinaryPrimitives.ReadInt32LittleEndian(TravelRecord.AsSpan(at));
     public ushort TravelU16(int at) => BinaryPrimitives.ReadUInt16LittleEndian(TravelRecord.AsSpan(at));

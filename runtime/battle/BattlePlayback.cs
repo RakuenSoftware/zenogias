@@ -787,6 +787,27 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             }
             // The calculation already moved the formation membership; the action draws nothing.
             case BattleActionKind.Relocate: break;
+            case BattleActionKind.CopyEnemy:
+            {
+                // Record fb (80078e24 wrote +1a = the source). Mounted, 800b9e50 -> 800aa79c(actor, source): the two Gear
+                // controllers (800d3368) trade places, which the Gear interpreter owns.
+                if (actor.Mounted) throw new BattleEffectException($"Battle playback CopyEnemy of mounted slot {actor.Slot}: record fb runs 800b9e50 -> 800aa79c({actor.Slot}, {action.Target}), the Gear controllers' trade (800d3368), which the Gear interpreter owns.");
+                // On foot, 800b9814: the cycle callback clears (80021bf8(actor, 0)), driver +48 = 1; the actor's +24 becomes
+                // the source's set record and +7c bytes e..11 (the picture origin 800222bc reads in a battle) the source's;
+                // +3c bit 30 (the set changed) is set; the frame buffer is made again for the source's frames
+                // (800320e8, 80031894, 80031bdc: no model here, frames are drawn from the set). The next record follows.
+                var task = Sprites[actor.Slot] ?? throw new BattleEffectException($"Slot {actor.Slot} has no battle sprite task.");
+                var source = Sprites[action.Target] ?? throw new BattleEffectException($"CopyEnemy source slot {action.Target} has no battle sprite task (800ccb3c).");
+                task.Cycle = null;
+                task.SetRecordOf = source.SetRecordOf ?? source;
+                if (source.Travel != null || task.Travel != null)
+                {
+                    if (source.Travel == null || task.Travel == null) throw new BattleEffectException($"CopyEnemy: only one of slots {actor.Slot} and {action.Target} carries a +7c record.");
+                    source.Travel.AsSpan(0xe, 4).CopyTo(task.Travel.AsSpan(0xe));
+                }
+                task.Set32(0x3c, task.U32(0x3c) | 0x40000000u);
+                break;
+            }
             // The attack name, its removal and the queued camera selection belong to the battle interface and camera,
             // which the presentation draws (Interface); they run no effect program.
             case BattleActionKind.ShowName: case BattleActionKind.HideName: case BattleActionKind.Camera: Interface?.Invoke(action); break;
