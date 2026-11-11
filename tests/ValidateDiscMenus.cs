@@ -26,7 +26,7 @@ public partial class ValidateDiscMenus : Node
         try
         {
             TitleLoop.DiscFields = true;
-            int field = 6, talk = -1; bool menu = true; string[] skips = [];
+            int field = 6, talk = -1, at = -1; bool menu = true; string[] skips = [];
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 string Value() => arg[(arg.IndexOf('=') + 1)..];
@@ -34,6 +34,7 @@ public partial class ValidateDiscMenus : Node
                 else if (arg.StartsWith("--talk=", StringComparison.Ordinal)) talk = int.Parse(Value());
                 else if (arg.StartsWith("--capture-prefix=", StringComparison.Ordinal)) _prefix = Value();
                 else if (arg == "--no-menu") menu = false;
+                else if (arg.StartsWith("--at=", StringComparison.Ordinal)) at = Convert.ToInt32(Value(), 16);
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = Value().Split(',');
             }
             // --skip (analysis only, as ValidateDiscPictures): opcodes other lanes own are stepped over by their length and reported.
@@ -89,10 +90,17 @@ public partial class ValidateDiscMenus : Node
             // The merchant: entry 2 of --talk (what a talk requests), its dialogue confirmed with the accept button.
             var target = view.Interpreter.Entities[talk];
             var slot = target.Slots.First(s => s.IsFree && !s.Reserved);
-            slot.Pc = (ushort)view.Interpreter.Script.Entry(talk, 2); slot.Priority = 3; slot.Script = 2;
+            // --at (analysis only): the request starts at that instruction of the talk script (its fe 59), past the
+            // dialogue whose 9c ends a talk to an actor off screen (+4 bit 0x200): the player is not walked there.
+            slot.Pc = (ushort)(at >= 0 ? at : view.Interpreter.Script.Entry(talk, 2)); slot.Priority = 3; slot.Script = 2;
             GD.Print($"DISC_MENUS talk (analysis only) actor={talk} entry=2 pc={slot.Pc:x4}");
-            for (int frame = 0; frame < 900 && !loop.Shop.IsOpen; frame++) { if (frame % 20 == 10) await Tap("ui_accept"); else await Frame(); Fail(loop); }
-            if (!loop.Shop.IsOpen) throw new Exception($"The merchant did not open (800adb64={menus.Request:x2}, 8004f350={menus.Pending}).");
+            int lastPc = -1, lastRequest = -1;
+            for (int frame = 0; frame < 900 && !loop.Shop.IsOpen; frame++)
+            {
+                if (frame % 20 == 10) await Tap("ui_accept"); else await Frame(); Fail(loop);
+                if (target.Pc != lastPc || menus.Request != lastRequest) { lastPc = target.Pc; lastRequest = menus.Request; GD.Print($"DISC_MENUS trace frame={frame} actor_pc={target.Pc:x4} slot={target.CurrentSlot} request={menus.Request:x2} pending={menus.Pending} menu_open={loop.DiscMenuOpen} windows={string.Join("", view.Host.DialogueWindows.Windows.Select(w => w.Closing == 0 ? "o" : "-"))}"); }
+            }
+            if (!loop.Shop.IsOpen) throw new Exception($"The merchant did not open (800adb64={menus.Request:x2}, 8004f350={menus.Pending}; actor {talk} object={target.ObjectFlags:x4} flags4={target.Flags4:x8} pc={target.Pc:x4} current={target.CurrentSlot} slots={string.Join(",", target.Slots.Select(s => $"{s.Priority}@{s.Pc:x4}"))}).");
             var shop = loop.Shop.State!;
             GD.Print($"DISC_MENUS shop open merchant={shop.Catalog.Merchant} stock={shop.Catalog.Stock.Length} gold={shop.MoneyOwned} parameter={menus.Parameter} pending={menus.Pending}");
             await Seconds(0.3); await Capture("shop");
