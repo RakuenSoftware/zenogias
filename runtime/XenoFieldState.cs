@@ -429,11 +429,11 @@ public sealed class XenoFieldState
     /// <summary>A battle from this scene: the formation of a block owner (this field, or a world-map encounter region
     /// 0x800 + configuration*16 + region), resumed here or returning to a destination. <paramref name="returned"/> is a
     /// typed owner's resume (its request has no flow receipt). Null for operands out of range, false while busy.</summary>
-    public bool? RequestBattle(XenoWorld world, long owner, long formation, bool resume, long returnField, long entry, in PresentationReceipt receipt, Action? returned = null)
+    public bool? RequestBattle(XenoWorld world, long owner, long formation, bool resume, long returnField, long entry, in PresentationReceipt receipt, Action? returned = null, byte[]? encounters = null)
     {
         if (formation is < 0 or > 32767 || returnField is < 0 or > 65535 || entry is < 0 or > 65535 || owner is < 0 or > 65535) return null;
         if (Transition.Phase!=FieldTransitionPhase.Idle || Movie.Active!=null || world.Battle!=null) return false;
-        return BattleHandoff.Request(new((int)owner,(int)formation,resume,resume?null:new((int)returnField,(int)entry),BattleEntry.Selected),receipt,returned);
+        return BattleHandoff.Request(new((int)owner,(int)formation,resume,resume?null:new((int)returnField,(int)entry),BattleEntry.Selected,encounters),receipt,returned);
     }
     public bool RequestTransition(XenoWorld world, in FieldDestination destination, in PresentationReceipt receipt,
         int playerDirection, int cameraDirection, bool approach, ScriptEntityState? body = null)

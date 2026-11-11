@@ -69,10 +69,9 @@ public sealed partial class WorldMapEncounters
             else if (happened == WorldMapShipEvent.Bridge) throw new InvalidOperationException("The return to the Yggdrasil bridge (triangle, 8007193c -> 290:3) is not converted.");
         }
         if (!Armed) return happened;
-        uint seed = world.RandomSeed;
-        if (stepped) Step(ref seed);
-        Check(_partyX, _partyZ, world.Variables.Read(0, false), busy, ref seed, ExitGroup);
-        Due = 0; world.RandomSeed = seed;
+        if (stepped) Step(world.NextRandom);
+        Check(_partyX, _partyZ, world.Variables.Read(0, false), busy, world.NextRandom, ExitGroup);
+        Due = 0;
         return happened;
     }
 }

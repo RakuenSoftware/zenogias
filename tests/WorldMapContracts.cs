@@ -55,23 +55,23 @@ public partial class WorldMapContracts : Node
             int selections=0;
             foreach (var item in root.GetProperty("selections").EnumerateArray())
             {
-                var owner=new WorldMapEncounters(Package(item.GetProperty("configuration").GetInt32()),true); uint seed=item.GetProperty("seed").GetUInt32();
-                bool started=owner.Select(item.GetProperty("x").GetInt32(),item.GetProperty("z").GetInt32(),item.GetProperty("progress").GetInt32(),ref seed,out int region,out int formation);
-                if (started!=item.GetProperty("started").GetBoolean() || region!=item.GetProperty("region").GetInt32() || formation!=item.GetProperty("formation").GetInt32() || seed!=item.GetProperty("final_seed").GetUInt32()) throw new Exception("An encounter selection differs from retail 80075e7c.");
+                var owner=new WorldMapEncounters(Package(item.GetProperty("configuration").GetInt32()),true); var random=new XenoWorld { RandomSeed=item.GetProperty("seed").GetUInt32() };
+                bool started=owner.Select(item.GetProperty("x").GetInt32(),item.GetProperty("z").GetInt32(),item.GetProperty("progress").GetInt32(),random.NextRandom,out int region,out int formation);
+                if (started!=item.GetProperty("started").GetBoolean() || region!=item.GetProperty("region").GetInt32() || formation!=item.GetProperty("formation").GetInt32() || random.RandomSeed!=item.GetProperty("final_seed").GetUInt32()) throw new Exception("An encounter selection differs from retail 80075e7c.");
                 selections++;
             }
 
             int timers=0,steps=0;
             foreach (var item in root.GetProperty("timers").EnumerateArray())
             {
-                var owner=new WorldMapEncounters(Package(0),true); uint seed=item.GetProperty("seed").GetUInt32(); owner.Reset(item.GetProperty("flags").GetUInt16());
+                var owner=new WorldMapEncounters(Package(0),true); var random=new XenoWorld { RandomSeed=item.GetProperty("seed").GetUInt32() }; owner.Reset(item.GetProperty("flags").GetUInt16());
                 if (owner.Period!=item.GetProperty("period").GetInt32() && !item.TryGetProperty("count",out _) || owner.Count!=1 || owner.Countdown!=1) throw new Exception("The timer reset differs from retail 80075228.");
                 if (item.TryGetProperty("count",out var count)) { owner.Count=count.GetInt32(); owner.Period=item.GetProperty("period").GetInt32(); }
                 var due=new List<int>(); int total=item.GetProperty("steps").GetInt32();
-                for (int step=1;step<=total;step++) { owner.Step(ref seed); if (owner.Due!=0) due.Add(step); steps++; }
+                for (int step=1;step<=total;step++) { owner.Step(random.NextRandom); if (owner.Due!=0) due.Add(step); steps++; }
                 var expected=item.GetProperty("timers");
                 for (int timer=0;timer<expected.GetArrayLength();timer++) if (owner.Timers[timer]!=expected[timer].GetUInt16()) throw new Exception("A step timer differs from retail 8007528c.");
-                if (owner.Countdown!=item.GetProperty("countdown").GetInt32() || seed!=item.GetProperty("final_seed").GetUInt32()) throw new Exception("The timer countdown or seed differs from retail 8007528c.");
+                if (owner.Countdown!=item.GetProperty("countdown").GetInt32() || random.RandomSeed!=item.GetProperty("final_seed").GetUInt32()) throw new Exception("The timer countdown or seed differs from retail 8007528c.");
                 if (item.GetProperty("due").ValueKind==JsonValueKind.Array)
                 {
                     var retail=item.GetProperty("due"); if (retail.GetArrayLength()!=due.Count) throw new Exception("The due steps differ from retail.");
@@ -94,9 +94,9 @@ public partial class WorldMapContracts : Node
                 if (inExit && inMessage) continue; // 80094238 reports one or the other.
                 var owner=new WorldMapEncounters(inMessage?border:opening,true); owner.Reset(0); owner.Enter();
                 owner.FadeFrames=item.GetProperty("fading").GetBoolean()?1:0; owner.Enabled=item.GetProperty("enabled").GetBoolean(); owner.Due=item.GetProperty("due").GetBoolean()?1:0;
-                uint seed=99; bool started=owner.Check(inMessage?borderX:inExit?villageX:entryX,inMessage?borderZ:inExit?villageZ:outside,7,item.GetProperty("menu").GetBoolean(),ref seed);
+                var random=new XenoWorld { RandomSeed=99 }; bool started=owner.Check(inMessage?borderX:inExit?villageX:entryX,inMessage?borderZ:inExit?villageZ:outside,7,item.GetProperty("menu").GetBoolean(),random.NextRandom);
                 bool expected=item.GetProperty("starts").GetBoolean();
-                if (started!=expected || (seed!=99)!=expected || owner.Enabled!=(!expected && item.GetProperty("enabled").GetBoolean()) || (owner.Formation>=0)!=expected) throw new Exception("The start check differs from retail 80071774.");
+                if (started!=expected || (random.RandomSeed!=99)!=expected || owner.Enabled!=(!expected && item.GetProperty("enabled").GetBoolean()) || (owner.Formation>=0)!=expected) throw new Exception("The start check differs from retail 80071774.");
                 checks++;
             }
 
@@ -117,7 +117,7 @@ public partial class WorldMapContracts : Node
                 // An encounter that falls due during the fade is lost (80071868).
                 var early=new WorldMapEncounters(opening,true); var second=new XenoWorld { RandomSeed=item.GetProperty("seed").GetUInt32() }; bool battle=false;
                 early.Advance(second,entryX,outside,false); early.Timers[0]=0; early.Countdown=1;
-                uint probe=second.RandomSeed; int first=WorldMapEncounters.Random(ref probe)%early.Period+1;
+                var probe=new XenoWorld { RandomSeed=second.RandomSeed }; int first=probe.NextRandom()%early.Period+1;
                 if (first<opening.FadeFrames-1) { for (int tick=1;tick<=first+1;tick++) battle|=early.Advance(second,entryX+tick*4096,outside,false); if (battle) throw new Exception("An encounter started behind the fade."); }
                 rendered++;
             }

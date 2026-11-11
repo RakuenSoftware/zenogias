@@ -40,7 +40,7 @@ public partial class ValidateRoundedShapes : Node
             foreach (string id in ids)
             {
                 GDictionary content;
-                if (id.StartsWith("world")) { using var converted = assets.FieldContent("field.1024")["document"].AsGodotDictionary(); content = assets.WorldMapContent(TitleLoop.WorldMapDisc, int.Parse(id[5..]), converted); }
+                if (id.StartsWith("world")) content = assets.WorldMapContent(TitleLoop.WorldMapDisc, int.Parse(id[5..]));
                 else content = assets.FieldContent(id);
                 if (content.Count == 0) throw new InvalidOperationException("Not installed: " + id);
                 // Load time with the enhancement off, for its cost.

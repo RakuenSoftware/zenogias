@@ -4,7 +4,7 @@ namespace Xeno;
 
 /// <summary>The world map's random encounters: the step timer (80075228, 8007528c), the frame check of the map
 /// loop (80071774..80071868) and the weighted selection (80075e7c), over the campaign's retail random seed
-/// (8003fa38). One instance lives as long as its map scene, so a battle returns to the same timers, as retail
+/// (8003fa38, the campaign's one generator XenoWorld.NextRandom on seed 8005a1fc). One instance lives as long as its map scene, so a battle returns to the same timers, as retail
 /// does by saving and restoring them (80075460, 80075780).</summary>
 public sealed partial class WorldMapEncounters
 {
@@ -29,13 +29,6 @@ public sealed partial class WorldMapEncounters
 
     public WorldMapEncounters(WorldMapPackage package, bool armed) { Package = package; Armed = armed; }
 
-    /// <summary>8003fa38.</summary>
-    public static int Random(ref uint seed)
-    {
-        seed = unchecked(seed * 1103515245u + 12345u);
-        return (int)(seed >> 16 & 0x7fff);
-    }
-
     /// <summary>80075228: clear the timers; the first step refills them.</summary>
     public void Reset(ushort travelFlags)
     {
@@ -43,7 +36,7 @@ public sealed partial class WorldMapEncounters
     }
 
     /// <summary>8007528c: one movement step of the party.</summary>
-    public void Step(ref uint seed)
+    public void Step(Func<int> random)
     {
         Steps++;
         if (--Countdown == 0)
@@ -52,13 +45,13 @@ public sealed partial class WorldMapEncounters
             for (int timer = 0; timer < Count; timer++)
             {
                 int step;
-                if (timer == 0) step = Random(ref seed) % Period + 1;
+                if (timer == 0) step = random() % Period + 1;
                 else
                 {
                     bool repeated;
                     do
                     {
-                        step = Random(ref seed) % Period + 1; repeated = false;
+                        step = random() % Period + 1; repeated = false;
                         for (int earlier = 0; earlier < timer; earlier++) if ((short)Timers[earlier] == step) { repeated = true; break; }
                     } while (repeated);
                 }
@@ -71,14 +64,14 @@ public sealed partial class WorldMapEncounters
     }
 
     /// <summary>80075e7c: choose a formation of the region under the point. A region whose row sums to zero has no battle.</summary>
-    public bool Select(int x, int z, int progress, ref uint seed, out int region, out int formation)
+    public bool Select(int x, int z, int progress, Func<int> random, out int region, out int formation)
     {
         region = Package.EncounterRegion(x, z); formation = -1;
         var weights = Package.Regions[region].Weights.AsSpan(Package.EncounterRow(progress) * 16, 16);
         int sum = 0; foreach (byte weight in weights) sum += weight;
         if (sum <= 0) return false;
         // The routine consumes roll + 1 units of weight; the formation holding the last unit is chosen.
-        int remaining = Random(ref seed) % sum + 1; formation = 0;
+        int remaining = random() % sum + 1; formation = 0;
         while (true)
         {
             int weight = weights[formation];
@@ -91,10 +84,10 @@ public sealed partial class WorldMapEncounters
     /// exit and message region, encounters enabled and a timer due, the selection runs; a chosen formation
     /// disables encounters, which ends the map loop (800719c0). The field scene carries the party on foot, so the
     /// regions are those of exit group 0 (8008ab10).</summary>
-    public bool Check(int x, int z, int progress, bool busy, ref uint seed, int group = 0)
+    public bool Check(int x, int z, int progress, bool busy, Func<int> random, int group = 0)
     {
         if (FadeFrames != 0 || busy || !Enabled || Due == 0 || group >= 0 && Package.ExitAt(group, x, z) >= 0) return false;
-        if (!Select(x, z, progress, ref seed, out int region, out int formation)) return false;
+        if (!Select(x, z, progress, random, out int region, out int formation)) return false;
         Region = region; Formation = formation; Source = Package.Regions[region].Source; Enabled = false;
         return true;
     }
@@ -112,12 +105,11 @@ public sealed partial class WorldMapEncounters
         if (FadeFrames > 0) FadeFrames--;
         // A map that is not armed keeps its entry state and fade (the menu reads them) but never steps or draws.
         if (!Armed) return false;
-        uint seed = world.RandomSeed;
         bool moved = x != _lastX || z != _lastZ; _lastX = x; _lastZ = z;
-        if (moved) Step(ref seed);
-        bool start = Check(x, z, world.Variables.Read(0, false), busy, ref seed);
+        if (moved) Step(world.NextRandom);
+        bool start = Check(x, z, world.Variables.Read(0, false), busy, world.NextRandom);
         // 80071868 clears the due count every frame, so an encounter that falls due behind a gate is lost.
-        Due = 0; world.RandomSeed = seed;
+        Due = 0;
         return start;
     }
 

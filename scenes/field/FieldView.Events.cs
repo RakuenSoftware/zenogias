@@ -24,24 +24,6 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         LoadTypedEvents(document.RootElement,campaign);
     }
 
-    /// <summary>Encounters are armed only when every formation the map can select here (the regions a party on foot
-    /// reaches, the weight row of the current progress, 80075ecc) has an installed battle; a partial table would change
-    /// the retail odds. Map battles still come from the converted battle content.</summary>
-    private bool WorldMapArmed(WorldMapPackage package,XenoWorld campaign)
-    {
-        int row=package.EncounterRow(campaign.Variables.Read(0,false));
-        foreach(int region in package.FootRegions())
-        {
-            int source=package.Regions[region].Source;
-            for(int formation=0;formation<16;formation++)
-            {
-                if(package.Regions[region].Weights[row*16+formation]==0)continue;
-                string key=$"battle.{source}.{formation}";
-                if(!_assets.ResolvedAssets.ContainsKey(key) && !_assets.ResolvedAssets.ContainsKey(key+".parties"))return false;
-            }
-        }
-        return true;
-    }
     public XenoFieldState? ScriptState { get; private set; }
     private string[] _scriptProgramNames=[];
     private Wol.Engine.SceneManager _sceneManager=null!;
@@ -69,7 +51,9 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         {
             // The map's typed tables decoded from the installed disc, its owner and its tasks (no flows run on the map).
             var package=_assets.WorldMap(mapHost.GetProperty("disc").GetInt32(),mapHost.GetProperty("configuration").GetInt32());
-            var owner=new WorldMapEncounters(package,WorldMapArmed(package,campaign??throw new InvalidOperationException("The world map runs on the live campaign; none is loaded.")));
+            if(campaign==null)throw new InvalidOperationException("The world map runs on the live campaign; none is loaded.");
+            // Every formation a region names is read from the disc when the battle starts (BattleHandoff.Encounters).
+            var owner=new WorldMapEncounters(package,true);
             bindings.BindWorldMap(owner);
             // The map party leader walks at the retail speed (map units per 30 Hz frame, 0x8008a384), 64 map units to the metre.
             Field.MovementSpeed=package.Program.FootSpeed*30f/64f;

@@ -32,25 +32,33 @@ public partial class XenogearsAssets
     /// <summary>A world-map configuration decoded from the installed disc.</summary>
     public WorldMapPackage WorldMap(int disc, int configuration) => WorldMapPackage.Load(Discs, disc, configuration, WorldMapProgram(disc));
 
+    /// <summary>The world-map program's data directory (0x24): file n + 2 is party member n's map sprite bank and file Gear +
+    /// 0x13 a party Gear's (80071d6c..80071d80; the bank of the live record's character or its Gear +0xa0).</summary>
+    public const int WorldMapSpriteDirectory = 0x24, WorldMapCharacters = 11, WorldMapGearFiles = 0x11, WorldMapGears = 17;
+    /// <summary>The prefix of a sprite bank read straight from an installed disc's directory file: "disc:DISC:DIRECTORY:NUMBER".</summary>
+    public const string DiscBankPrefix = "disc:";
+    public static string DiscBank(int disc, int directory, int number) => FormattableString.Invariant($"{DiscBankPrefix}{disc}:{directory}:{number}");
+
     /// <summary>
-    /// The drawable world map decoded from the installed disc (<see cref="WorldMapScene"/>) in the field load format, with
-    /// the party's sprite objects and sprite banks of <paramref name="party"/> (the converted map document, until the
-    /// party actors come from the campaign) kept as they are.
+    /// The drawable world map decoded from the installed disc (<see cref="WorldMapScene"/>) in the field load format, with the
+    /// party's sprite objects (actors 1..3: the leader and party slots 1 and 2, tasks 1..6) and the map's own party sprite banks
+    /// (directory 0x24, <see cref="WorldMapSpriteDirectory"/>), both read from the disc.
     /// </summary>
-    public GDictionary WorldMapContent(int disc, int configuration, GDictionary party)
+    public GDictionary WorldMapContent(int disc, int configuration)
     {
         var scene = WorldMapScene.Load(Discs.Disc(disc), WorldMap(disc, configuration));
         var (built, pictures) = WorldMapSceneDocument.Build(scene);
         using var parsed = Json.ParseString(JsonSerializer.Serialize(built));
         if (parsed.VariantType != Variant.Type.Dictionary) throw new InvalidOperationException("The decoded world-map document did not round-trip.");
         var document = parsed.AsGodotDictionary();
-        // Sprite objects (the party) follow the map's own objects; their banks stay the party's.
-        if (party.TryGetValue("objects", out var partyObjects))
-        {
-            var objects = document["objects"].AsGodotArray();
-            foreach (var item in partyObjects.AsGodotArray()) if (item.AsGodotDictionary().GetValueOrDefault("sprite", false).AsBool()) objects.Add(item);
-        }
-        foreach (string key in new[] { "character_assets", "gear_assets" }) if (party.TryGetValue(key, out var value)) document[key] = value;
+        var objects = document["objects"].AsGodotArray();
+        for (int actor = 1; actor <= 3; actor++) objects.Add(new GDictionary { ["id"] = actor, ["model"] = -1, ["position"] = new GArray { 0, 0, 0 }, ["sprite"] = true });
+        var source = Discs.Disc(disc); var characters = new GDictionary(); var gears = new GDictionary();
+        for (int character = 0; character < WorldMapCharacters; character++)
+            if (source.DirectoryFile(WorldMapSpriteDirectory, character).Length != 0) characters[character.ToString(System.Globalization.CultureInfo.InvariantCulture)] = DiscBank(disc, WorldMapSpriteDirectory, character);
+        for (int gear = 0; gear < WorldMapGears; gear++)
+            if (source.DirectoryFile(WorldMapSpriteDirectory, gear + WorldMapGearFiles).Length != 0) gears[gear.ToString(System.Globalization.CultureInfo.InvariantCulture)] = DiscBank(disc, WorldMapSpriteDirectory, gear + WorldMapGearFiles);
+        document["character_assets"] = characters; document["gear_assets"] = gears;
         var textures = new GDictionary();
         foreach (var (name, picture) in pictures)
         {
@@ -59,5 +67,15 @@ public partial class XenogearsAssets
             textures[name] = ImageTexture.CreateFromImage(image);
         }
         return new() { ["document"] = document, ["textures"] = textures };
+    }
+
+    /// <summary>A sprite bank named by <see cref="DiscBank"/>: the one sprite-bank decoder over the directory file, animations
+    /// 0 and 1 (stand and walk) on the field sprite VM.</summary>
+    private GDictionary DiscBankContent(string id)
+    {
+        var parts = id[DiscBankPrefix.Length..].Split(':');
+        if (parts.Length != 3) throw new ArgumentException("A disc sprite bank is disc:DISC:DIRECTORY:NUMBER, not " + id);
+        int disc = int.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture), directory = int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture), number = int.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
+        return CharacterContent(new SpriteBank(Discs.Disc(disc).DirectoryFile(directory, number)), SpriteHost.Field, [0, 1]);
     }
 }
