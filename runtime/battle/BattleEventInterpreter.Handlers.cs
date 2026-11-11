@@ -124,7 +124,8 @@ public sealed partial class BattleEventInterpreter
         {
             ev.Decode(2);
             int queued = (ev.OperandU8(0) + 1) & 0xff;
-            ev.State.Chain = queued == 0 ? null : ChainedBattle.Queue(queued - 1, ev.OperandU8(1));
+            try { ev.State.Chain = queued == 0 ? null : ChainedBattle.Queue(queued - 1, ev.OperandU8(1)); }
+            catch (ArgumentException error) { throw ev.Error("chained formation outside the owner's domain: " + error.Message); }
             return 5;
         });
         // 801e7770: 8006f94e/50/52/54 = field, yaw, entry, mode; 8001ac94.

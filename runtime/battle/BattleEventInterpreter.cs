@@ -137,19 +137,24 @@ public sealed partial class BattleEventInterpreter
     /// <summary>801e8818..801e9350: up to four instructions of one actor; OP00 ends the slice.</summary>
     public void Slice(int actor)
     {
-        Actor = actor;
         for (int budget = SliceInstructions; budget > 0; budget--)
-        {
-            var state = Self;
-            Pc = Select(state);
-            int op = Byte(0);
-            var info = BattleEventOpcodes.Find(op) ?? throw Error($"opcode {op:x2} is past the 0x4c-entry table (default 801e9314)");
-            var handler = Handlers[op] ?? throw Error($"opcode not implemented (actor {actor}, retail thunk {info.Thunk:x8} -> {info.Function:x8})");
-            int length = handler(this);
-            state.Pc[state.Current] = (ushort)(state.Pc[state.Current] + length);
-            Executed++;
-            if (op == 0) break;
-        }
+            if (Step(actor) == 0) break;
+    }
+
+    /// <summary>One instruction of <paramref name="actor"/> (801e8818..801e934c): slot selection, the handler, the
+    /// returned length added to the running slot's cursor. Returns the opcode.</summary>
+    public int Step(int actor)
+    {
+        Actor = actor;
+        var state = Self;
+        Pc = Select(state);
+        int op = Byte(0);
+        var info = BattleEventOpcodes.Find(op) ?? throw Error($"opcode {op:x2} is past the 0x4c-entry table (default 801e9314)");
+        var handler = Handlers[op] ?? throw Error($"opcode not implemented (actor {actor}, retail thunk {info.Thunk:x8} -> {info.Function:x8})");
+        int length = handler(this);
+        state.Pc[state.Current] = (ushort)(state.Pc[state.Current] + length);
+        Executed++;
+        return op;
     }
 
     /// <summary>801e5768: the highest-numbered slot whose priority byte is not 0xff becomes current (+0x20, +0x21).</summary>
