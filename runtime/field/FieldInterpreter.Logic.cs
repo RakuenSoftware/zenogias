@@ -37,6 +37,8 @@ public sealed partial class FieldInterpreter
         Register(0x84, static vm => vm.Branch(vm.Get(0) < vm.ImmediateOrVariable(1), 5, 3));  // 80096644
         Register(0x85, static vm => vm.Branch(vm.ImmediateOrVariable(1) < vm.Get(0), 5, 3));  // 800966b4
         Register(0x86, static vm => vm.Branch(vm.Get(0) == vm.ImmediateOrVariable(1), 5, 3)); // 80096724
+        Register(0x87, static vm => { vm.Budget += 0x20; vm.Set(0, vm.ImmediateOrVariable(1)); vm.Advance(3); });   // 80096790: variable 0 = operand
+        Register(0x88, static vm => { vm.Set(vm.U16(1), vm.Get(0)); vm.Advance(3); });                          // 800967e8: variable (u16 +1) = variable 0
         Register(0x1f, static vm => vm.MovementClasses());                         // 8009e1a0
         Register(0x20, static vm => vm.ScriptFlags());                             // 8009e10c
         Register(0x2a, static vm => vm.Flag0(0x20000, true, 1));                  // 8009da1c
