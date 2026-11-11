@@ -29,8 +29,16 @@ public sealed partial class BattleEncounter
     private readonly Func<XenoWorld,CommandResult>?[] _reactions=new Func<XenoWorld,CommandResult>?[BattleState.SlotCount];
     private readonly BattleParticipant[][] _opponents=new BattleParticipant[BattleState.SlotCount][];
 
-    public BattleEncounter(XenoWorld world,JsonElement source,CommandExecutor<XenoWorld,CombatCommand> commands)
+    /// <summary>The enemy set's AI file from the disc (directory 13, file 2s). When present, enemies decide by running
+    /// their own programs in <see cref="EnemyAiInterpreter"/>; the converted <c>decisions</c> of an old install are then
+    /// not read.</summary>
+    public EnemyAiScript? EnemyScript { get; }
+
+    /// <param name="enemyScript">The disc AI file of the formation's enemy set; null only for a converted install,
+    /// whose compiled <c>decisions</c> stand in until the converted pipeline is retired.</param>
+    public BattleEncounter(XenoWorld world,JsonElement source,CommandExecutor<XenoWorld,CombatCommand> commands,EnemyAiScript? enemyScript=null)
     {
+        EnemyScript=enemyScript;
         if (source.GetProperty("schema").GetInt32()!=1) throw new ArgumentException("Unsupported native encounter schema.");
         if (world.Battle!=null) throw new InvalidOperationException("An encounter is already active.");
         World=world;Commands=commands;Field=source.GetProperty("field").GetInt32();Formation=source.GetProperty("formation").GetInt32();
@@ -166,15 +174,19 @@ public sealed partial class BattleEncounter
                 actor.Member=member;row.Count=actor.Mounted?1:row.Count+1;row.MemberMask|=1<<member;
                 actor.Home=actor.Position=actor.Mounted?State.GearPositions[actor.Row,slot<3?0:1]:State.RowPositions[actor.Row][member+(slot<3?0:3)];
             }
-            var bindings=new EnemyDecisionBindings(commands);
-            EnemyDecisionState.Bind(bindings);
-            foreach (var decision in source.GetProperty("decisions").EnumerateArray())
+            if (enemyScript!=null) BindEnemyPrograms(enemyScript);
+            else
             {
-                var origin=decision.GetProperty("source");int slot=origin.GetProperty("slot").GetInt32();int program=origin.GetProperty("program").GetInt32() switch { 0=>0,2=>1,3=>2,_=>throw new ArgumentException("Invalid enemy program phase.") };
-                if (slot is <3 or >10 || !State[slot].Filled || _decisions[program,slot]!=null) throw new ArgumentException("An enemy decision has no unique encounter owner.");
-                _decisions[program,slot]=CommandExecutor<XenoWorld,CombatCommand>.CompileSynchronous(decision,bindings);
+                var bindings=new EnemyDecisionBindings(commands);
+                EnemyDecisionState.Bind(bindings);
+                foreach (var decision in source.GetProperty("decisions").EnumerateArray())
+                {
+                    var origin=decision.GetProperty("source");int slot=origin.GetProperty("slot").GetInt32();int program=origin.GetProperty("program").GetInt32() switch { 0=>0,2=>1,3=>2,_=>throw new ArgumentException("Invalid enemy program phase.") };
+                    if (slot is <3 or >10 || !State[slot].Filled || _decisions[program,slot]!=null) throw new ArgumentException("An enemy decision has no unique encounter owner.");
+                    _decisions[program,slot]=CommandExecutor<XenoWorld,CombatCommand>.CompileSynchronous(decision,bindings);
+                }
+                bindings.Seal();bindings.ReleaseAuthoring();
             }
-            bindings.Seal();bindings.ReleaseAuthoring();
             for(int slot=3;slot<BattleState.SlotCount;slot++)_reactions[slot]=_decisions[1,slot];
             int partyCount=0,enemyCount=0,endCount=0;
             while(partyCount<3 && State[partyCount].Filled)partyCount++;
@@ -276,6 +288,22 @@ public sealed partial class BattleEncounter
         var ai=State.Decisions;ai.ReadySlot=-1;ai.ReadyProgram=BattleProgram.None;
         switch (phase) { case 0:ai.TurnSlot=slot;break;case 1:ai.ReactionSlot=slot;break;case 2:ai.EndTurnSlot=slot;break; }
         return execute(World);
+    }
+    /// <summary>Each filled enemy slot decides through the interpreter for every program its type has in the file
+    /// (801e4870: turn, reaction, end of turn); a missing program (0xffff) leaves the phase without a decision.</summary>
+    private void BindEnemyPrograms(EnemyAiScript script)
+    {
+        BattleProgram[] phases=[BattleProgram.Turn,BattleProgram.Reaction,BattleProgram.EndTurn];
+        for (int slot=3;slot<BattleState.SlotCount;slot++)
+        {
+            var enemy=State[slot];if (!enemy.Filled) continue;
+            for (int index=0;index<phases.Length;index++)
+            {
+                var phase=phases[index];if (script.Start(enemy.EnemyType,EnemyAiScript.ProgramOf(phase))<0) continue;
+                int selected=slot;var commands=Commands;
+                _decisions[index,slot]=world=>EnemyAiInterpreter.Decide(world,commands,script,selected,phase);
+            }
+        }
     }
     public CommandResult Calculate(int slot)
     {
