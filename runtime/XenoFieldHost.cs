@@ -26,8 +26,10 @@ public sealed class XenoFieldHost : IFieldHost
 
     /// <summary>800adb1c: a field change is in progress (the transition owner has a request).</summary>
     public bool ScriptsSuspended => Field.Transition.Phase != FieldTransitionPhase.Idle;
-    /// <summary>800adb74 == 1: a field movie plays (the movie owner is active).</summary>
-    public bool FirstActorOnly => Field.Movie.Active != null;
+    /// <summary>800adb74 == 1: a full-screen field movie runs actor 0's scripts (800a2054).</summary>
+    public bool FirstActorOnly => Field.ScriptMovie.State == 1;
+    /// <summary>The field's movie words (<see cref="XenoFieldState.ScriptMovie"/>).</summary>
+    public FieldMovie Movie => Field.ScriptMovie;
     /// <summary>800b21cc; no script sets it yet on the disc path.</summary>
     public bool PartyActorsSuspended => false;
     public int PartyActor(int slot) => Field.PartyActors[slot];
@@ -385,8 +387,6 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>800adb2c / 8004f308 / 800adb90 have no owner on the disc path yet (sound load, CD and the fe 4a family
     /// set them in retail); none of them is raised, so the field is never busy.</summary>
     public bool FieldBusy => false;
-    /// <summary>800adb70: the movie owner has a movie starting or running (98 waits; the dialogue opener skips its disc check).</summary>
-    public bool MovieRequested => Field.Movie.Active != null;
     /// <summary>98 / 12: the one transition owner takes the change (scripts stop while it is pending, 800adb1c) and
     /// the disc field view hands it to the title loop.</summary>
     public void FieldChangeRequested()

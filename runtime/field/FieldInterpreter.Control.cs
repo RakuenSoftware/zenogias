@@ -69,7 +69,7 @@ public sealed partial class FieldInterpreter
     private void ChangeField()
     {
         var control = Host.Control;
-        if (control.Running == 0 || control.Ready == 0 || Host.FieldBusy || Host.MovieRequested) { Yielded = true; return; }
+        if (control.Running == 0 || control.Ready == 0 || Host.FieldBusy || Host.Movie.Request != 0) { Yielded = true; return; }
         control.PlayerHold = -1;
         if (control.Exit != 0)
         {

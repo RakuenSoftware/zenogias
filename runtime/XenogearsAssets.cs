@@ -159,6 +159,9 @@ public partial class XenogearsAssets : Node
     }
     public AudioStreamOggVorbis? AudioAsset(string family, string id)
     {
+        // The disc path plays every music piece and sound through the one sound service (Sound(disc)); converted OGG
+        // streams are the old pipeline's only.
+        if (TitleLoop.DiscFields) throw new InvalidOperationException($"Installed {family} {id} requested on the disc path; use the sound service.");
         if (family is not ("music" or "sound")) return null;
         string key = family + "/" + id, path = ResolvedAssets.GetValueOrDefault(key, ""); if (path == "") return null;
         var stream = AudioStreamOggVorbis.LoadFromFile(path); if (stream == null) return null;

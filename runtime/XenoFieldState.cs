@@ -263,6 +263,8 @@ public sealed class XenoFieldState
     public readonly FieldEncounterState Encounters = new();
     public readonly FieldTransitionState Transition = new();
     public readonly FieldMovieState Movie = new();
+    /// <summary>The disc field's movie words (800c3a20.., 800adb70.., 800b06a0): written by the movie opcodes, played by the field movie loop.</summary>
+    public readonly Xeno.Field.FieldMovie ScriptMovie = new();
     public WorldMapArrival? WorldMapArrival { get; internal set; }
     /// <summary>The map scene's random encounters, when this field is an installed world map.</summary>
     public WorldMapEncounters? WorldMap { get; internal set; }
