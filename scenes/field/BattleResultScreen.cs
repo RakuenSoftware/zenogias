@@ -19,6 +19,8 @@ public sealed class BattleResultScreen
     private int _stage, _slot, _notice;
 
     public BattleResultScreen(FieldScene field, BattleInterface face) { _field = field; _face = face; }
+    /// <summary>0 before the summary, 1 summary / progression, 2 notices, 3 rewards.</summary>
+    public int Stage => _stage;
 
     /// <summary>One frame with the buttons <paramref name="pressed"/> this frame; <paramref name="consumed"/>: the press was
     /// taken (the caller clears it). True once the player has closed the rewards window.</summary>

@@ -124,13 +124,23 @@ public partial class DiscBattleView : Node3D
         if (!result.Succeeded) throw new InvalidOperationException(result.Error);
         AdvanceCamera(); PresentInterface();
         var playback = Encounter.State.Queue.Playback;
-        if (playback.AwaitingPlayback)
+        if (playback.AwaitingPlayback && AcknowledgePlayback)
+        {
+            if (!Encounter.CompletePlayback(playback.Requested)) throw new InvalidOperationException("The playback receipt is no longer current.");
+        }
+        else if (playback.AwaitingPlayback)
         {
             string action;
             try { action = $"{playback.Current.Kind} (animation {playback.Current.Animation}, record {playback.Current.DamageRecord})"; } catch (InvalidOperationException) { action = $"sequence of {playback.Count}"; }
             throw new NotSupportedException($"Battle drawing interpreter missing: {Encounter.State.Queue.Program} action {action} of slot {Encounter.State.Queue.ExpectedActor?.Slot} has no drawing on the disc path.");
         }
     }
+
+    /// <summary>Checks only: each queued action's receipt is acknowledged as soon as it is requested, without drawing it (as the
+    /// headless disc-battle contract does), until the battle effect interpreter plays the drawings.</summary>
+    public bool AcknowledgePlayback { get; set; }
+    /// <summary>The victory result screen's stage (0 summary .. 3 rewards), or -1 while it is not shown.</summary>
+    public int ResultStage => _result?.Stage ?? -1;
 
     private bool _closed, _finalized;
     private int _leaveTicks;
