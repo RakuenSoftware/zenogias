@@ -50,6 +50,7 @@ public partial class DiscBattleView : Node3D
                 var actor = state[slot]; if (!actor.Filled) continue;
                 objects.Add(new Godot.Collections.Dictionary { ["id"] = slot, ["model"] = -1, ["position"] = new Godot.Collections.Array { actor.Home.X, actor.Home.Y, actor.Home.Z }, ["sprite"] = true, ["grounded"] = true });
             }
+            AddTargetMarkers(document, state, disc);
             Field = new FieldScene(); AddChild(Field);
             var loaded = Field.LoadField(document, textures);
             if (loaded != Error.Ok) throw new InvalidOperationException($"Arena of battle {FieldId}.{Formation} did not load: {loaded}");
@@ -105,8 +106,8 @@ public partial class DiscBattleView : Node3D
                 var participant = state[slot];
                 if (participant.Filled && participant.CurrentTarget >= 0 && Field.AimActor(participant.ActorId, new(ActorAimKind.Actor, Target: state[participant.CurrentTarget].ActorId)) != Error.Ok) throw new InvalidOperationException("Cannot face the combatant's target.");
             }
-            var target = new Vector3((float)arena.CameraTarget[0], (float)arena.CameraTarget[1], (float)arena.CameraTarget[2]);
-            Field.SnapCamera(CameraPart.Target, target); Field.SnapCamera(CameraPart.Eye, new((float)arena.CameraEye[0], (float)arena.CameraEye[1], (float)arena.CameraEye[2]));
+            StartCamera(arena);
+            StartInterface(disc, enemySet);
             loop.DiscBattleReady(this);
         }
         catch (Exception error) { loop.FieldFailed($"Cannot run battle {FieldId}.{Formation} from the disc: {error}"); }
@@ -116,10 +117,12 @@ public partial class DiscBattleView : Node3D
     /// battle effect interpreter; until it lands, the first action to play stops the battle with its name.</summary>
     public void Tick(int buttons)
     {
-        if (Encounter.State.Cycle.Stage == TurnStage.Finished) { Close(); return; }
+        _pressed = buttons & ~_held; _held = buttons;
+        if (Encounter.State.Cycle.Stage == TurnStage.Finished) { AdvanceCamera(); PresentInterface(); Close(); return; }
         Encounter.SetButtons(buttons);
         var result = Encounter.AdvanceTick();
         if (!result.Succeeded) throw new InvalidOperationException(result.Error);
+        AdvanceCamera(); PresentInterface();
         var playback = Encounter.State.Queue.Playback;
         if (playback.AwaitingPlayback)
         {
@@ -137,7 +140,8 @@ public partial class DiscBattleView : Node3D
     /// <see cref="BattleEncounter.AdvanceClosing"/>), then the result program (801e252c). A silent victory and an escape need
     /// no result screen: an escape raises the fader to black over 0x28 frames and steps 0x28 frames (800b85f4); a lost
     /// battle steps two frames (801e211c). The victory result screen (EXP, levels, items) has no disc-path presentation
-    /// yet and stops here with its name. Then the title loop returns to the field.
+    /// is the result program over the result interface from the disc (<see cref="AdvanceResultScreen"/>). Then the title loop
+    /// returns to the field.
     /// </summary>
     private void Close()
     {
@@ -147,9 +151,12 @@ public partial class DiscBattleView : Node3D
         {
             if (state.Phase == BattlePhase.Victory && !state.Rewards.Cancelled)
             {
-                if (!state.Rewards.SilentResult) throw new NotSupportedException($"Battle {FieldId}.{Formation} won: the result program (801e252c: EXP, levels, items) has no disc-path presentation yet.");
-                var prepared = Encounter.PrepareResults(); if (!prepared.Succeeded) throw new InvalidOperationException(prepared.Error);
-                var delivered = Encounter.DeliverResults(); if (!delivered.Succeeded) throw new InvalidOperationException(delivered.Error);
+                if (!state.Rewards.SilentResult) { if (!AdvanceResultScreen()) return; }
+                else
+                {
+                    var prepared = Encounter.PrepareResults(); if (!prepared.Succeeded) throw new InvalidOperationException(prepared.Error);
+                    var delivered = Encounter.DeliverResults(); if (!delivered.Succeeded) throw new InvalidOperationException(delivered.Error);
+                }
             }
             if (state.Phase == BattlePhase.Escaped)
             {
@@ -169,6 +176,7 @@ public partial class DiscBattleView : Node3D
     public override void _ExitTree()
     {
         if (Encounter != null && ReferenceEquals(Encounter.World.Battle, Encounter.State)) Encounter.World.EndBattle();
+        RetireInterface();
         foreach (var asset in _assets) asset.Dispose();
         _assets.Clear();
     }

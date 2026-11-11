@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <Optimize>true</Optimize>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <BaseOutputPath>../../.cache/battleui-tests/bin/</BaseOutputPath>
+    <BaseIntermediateOutputPath>../../.cache/battleui-tests/obj/</BaseIntermediateOutputPath>
+    <RootNamespace>Xeno.Tests.BattleUi</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../runtime/disc/*.cs" />
+    <Compile Include="../../runtime/battle/BattleCamera.cs" />
+    <Compile Include="../../runtime/battling/BattlingMath.cs" />
+    <Compile Include="../../runtime/battling/BattlingRandom.cs" />
+    <Compile Include="../../runtime/field/FieldProjection.cs" />
+    <Compile Include="../decode3d/Png.cs" />
+    <Compile Include="*.cs" />
+  </ItemGroup>
+</Project>

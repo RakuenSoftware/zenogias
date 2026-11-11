@@ -21,7 +21,7 @@ public partial class ValidateDiscBattle : Node
         try
         {
             TitleLoop.DiscFields = true;
-            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = "";
+            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--battle=", StringComparison.Ordinal)) battle = arg[9..];
@@ -29,6 +29,8 @@ public partial class ValidateDiscBattle : Node
                 else if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
                 else if (arg == "--escape") escape = true;
                 else if (arg.StartsWith("--party=", StringComparison.Ordinal)) party = arg[8..];
+                // --wait=N: the player waits N ticks at the first command before confirming (the camera frames the turn).
+                else if (arg.StartsWith("--wait=", StringComparison.Ordinal)) wait = int.Parse(arg[7..]);
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
@@ -63,7 +65,7 @@ public partial class ValidateDiscBattle : Node
                 var body = view.Field.Actors[actor.ActorId];
                 GD.Print($"  slot={slot} {(slot < 3 ? $"character={actor.Character.Id} live_record={live}" : $"enemy_type={actor.EnemyType}")} hp={actor.Hp}/{actor.MaxHp} drawing={view.Field.SpriteStates.ContainsKey(actor.ActorId)} rig={view.Field.Rigs.ContainsKey(actor.ActorId)} mounted={actor.Mounted} stance={view.Stances[slot]} at=({body.Position.X:0.##},{body.Position.Y:0.##},{body.Position.Z:0.##})");
             }
-            int tick = 0, stage = 0; bool captured = false, pressed = false, returned = false;
+            int tick = 0, stage = 0, turnTick = -1; bool captured = false, pressed = false, returned = false;
             for (; tick < ticks && (loop.Failure == "" || escape && pressed); tick++)
             {
                 if (!captured && view.Encounter.PlayerCanAct)
@@ -79,7 +81,18 @@ public partial class ValidateDiscBattle : Node
                         GetViewport().GetTexture().GetImage().SavePng(capture.Replace(".png", "-close.png"));
                     }
                     GD.Print($"DISC_BATTLE_VIEW player_turn tick={tick} slot={state.Cycle.Slot} menu={state.Controls.Menu} target={state.SelectedTarget} captured={capture}");
-                    captured = true;
+                    captured = true; turnTick = tick;
+                }
+                if (captured && !pressed && tick < turnTick + wait)
+                {
+                    if (tick == turnTick + wait - 1 && capture != "")
+                    {
+                        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                        GetViewport().GetTexture().GetImage().SavePng(capture.Replace(".png", "-framed.png"));
+                        GD.Print($"DISC_BATTLE_VIEW framed tick={tick} captured={capture.Replace(".png", "-framed.png")}");
+                    }
+                    if ((tick - turnTick) % 16 == 0) GD.Print($"DISC_BATTLE_CAMERA tick={tick} mode={view.Camera.Mode} mask={view.Camera.Mask:x} eye={view.Camera.Eye} target={view.Camera.Target} eye_goal={view.Camera.EyeGoal} target_goal={view.Camera.TargetGoal} distance={view.Camera.Distance}");
+                    loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue;
                 }
                 // The player confirms the ring's command (circle) once the party may act: the first press and release. With
                 // --escape the player first turns the ring left to the Escape page (menu 1 -> 3 -> 9), then confirms.
@@ -95,6 +108,16 @@ public partial class ValidateDiscBattle : Node
                     for (int frame = 0; frame < 240 && !IsInstanceValid(loop.DiscField) && loop.Failure == ""; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     GD.Print($"DISC_BATTLE_VIEW returned tick={tick} exit={view.Exit} field_id={loop.FieldId} field_scene={(IsInstanceValid(loop.DiscField) ? "running" : "stopped")} result_variable={loop.Campaign!.Variables.Read(Xeno.Combat.BattleEncounter.FieldResultVariable, false)} battle_cleared={loop.Campaign.Battle == null} party_record_live={ReferenceEquals(loop.Campaign.PartyRecord(0), world.Roster.Get(0))} field_stop=\"{(loop.Failure == "" ? "" : loop.Failure.Split('\n')[0])}\"");
                     returned = true; break;
+                }
+                if (IsInstanceValid(view) && (tick % 8 == 0 || tick < 8))
+                {
+                    var camera = view.Camera;
+                    GD.Print($"DISC_BATTLE_CAMERA tick={tick} mode={camera.Mode} mask={camera.Mask:x} eye={camera.Eye} target={camera.Target} eye_goal={camera.EyeGoal} target_goal={camera.TargetGoal} distance={camera.Distance}");
+                    if (tick == 2 && capture != "")
+                    {
+                        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                        GetViewport().GetTexture().GetImage().SavePng(capture.Replace(".png", "-opening.png"));
+                    }
                 }
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
