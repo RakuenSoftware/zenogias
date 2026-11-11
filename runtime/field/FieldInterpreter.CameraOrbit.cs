@@ -103,6 +103,18 @@ public sealed partial class FieldInterpreter
             vm.SetTrackPoint(to, vm.TrackPoint(from));
             vm.Budget++; vm.Advance(3);
         });
+        // eb x z y heading pitch distance flags x z y (800910c0): ec's point from a point of its own: x +1 (flags +13 bit 0x80),
+        // z +3 (0x40), y +5 (0x20), heading +7 (0x10), pitch +9 (8), distance +0xb (4), s16 literals or variables; the integer
+        // x, z and y go to the variables at +0xe, +0x10 and +0x12. 800afc7c + 1; 20 bytes.
+        Register(0xeb, static vm =>
+        {
+            var camera = vm.Host.Camera; int flags = vm.U8(13);
+            var origin = new Fixed3(vm.Operand(1, flags, 0x80) << 16, vm.Operand(5, flags, 0x20) << 16, vm.Operand(3, flags, 0x40) << 16);
+            int heading = vm.Operand(7, flags, 0x10), pitch = vm.Operand(9, flags, 0x08), distance = vm.Operand(11, flags, 0x04);
+            var point = FieldCamera.Orbit(origin, pitch, distance, (short)camera.SnapshotScale, 0, (short)heading, 0);
+            vm.Set(vm.U16(14), (short)(point.X >> 16)); vm.Set(vm.U16(16), (short)(point.Z >> 16)); vm.Set(vm.U16(18), (short)(point.Y >> 16));
+            vm.Budget++; vm.Advance(20);
+        });
         // ec origin heading pitch distance flags x z y (80091318): the point at the distance (times 800af93a) from track
         // point "origin" along the pitch, turned by the heading (FieldCamera.Orbit with 80091008); its integer x, z and y
         // go to the variables at +9, +0xb and +0xd (800a3074). Heading +2 (flags 0x80), pitch +4 (0x40), distance +6
