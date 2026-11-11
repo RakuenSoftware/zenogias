@@ -64,6 +64,14 @@ public sealed partial class XenoFieldHost : IFieldHost
         if (change == ActorChange.Animation) { Animate(actor); return; }
         // +0xea and the collision sizes are read by the per-frame actor update (80081184..80081394), not on the disc path yet.
         if (change is ActorChange.WalkAnimation or ActorChange.Bounds) return;
+        if (change == ActorChange.Scale)
+        {
+            // 80072254: ScaleMatrix (80049dcc) of the model's rotation by +0xf4 / +0xf6 / +0xf8 (4096 = 1).
+            if (Scene.Actors.TryGetValue(Id(actor), out var scaled)) { var w = Actor(actor); scaled.Scale = new(Factor(w.ScaleX), Factor(w.ScaleY), Factor(w.ScaleZ)); }
+            // A zero scale collapses the retail matrix; the scene keeps an invertible node (a vanishing factor).
+            static float Factor(short scale) => scale == 0 ? 1e-4f : scale / 4096f;
+            return;
+        }
         if (change != ActorChange.Rotation || !Scene.Actors.TryGetValue(Id(actor), out var node)) return;
         var words = Actor(actor);
         node.Rotation = new(-(short)words.RotationX * Mathf.Tau / 4096, (short)words.RotationY * Mathf.Tau / 4096, -(short)words.RotationZ * Mathf.Tau / 4096);

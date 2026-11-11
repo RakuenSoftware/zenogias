@@ -36,6 +36,28 @@ public sealed partial class FieldInterpreter
             for (int corner = 0; corner < 8; corner++) zone[corner] = (short)vm.Operand(1 + 2 * corner, flags, 0x80 >> corner);   // 8009cf78 .. 8009d154
             vm.Advance(0x12);
         });
+        Register(0x103, static vm =>                                                          // fe 03, 8008d0f4: one scale for x, y, z
+        {
+            int scale = vm.ImmediateOrVariable(2); var actor = vm.Host.Actor(vm.Actor);
+            actor.Model2C = (ushort)((uint)unchecked(scale * 3) >> 2);                        // model +0x2c
+            actor.ScaleX = actor.ScaleY = actor.ScaleZ = (short)scale;
+            vm.Host.ActorChanged(vm.Actor, ActorChange.Scale);                                // 80072254
+            vm.Advance(4);
+        });
+        Register(0x108, static vm =>                                                          // fe 08, 8008d180: x, y, z scales
+        {
+            var actor = vm.Host.Actor(vm.Actor);
+            actor.ScaleX = (short)vm.ImmediateOrVariable(2); actor.ScaleY = (short)vm.ImmediateOrVariable(4); actor.ScaleZ = (short)vm.ImmediateOrVariable(6);
+            actor.Model2C = 0xc00;
+            vm.Host.ActorChanged(vm.Actor, ActorChange.Scale);
+            vm.Advance(8);
+        });
+        Register(0x104, static vm => { vm.Host.Actor(vm.Actor).Model82 = (ushort)(vm.ImmediateOrVariable(2) << 1); vm.Advance(4); });   // fe 04, 8008d26c: model +0x82
+        Register(0x109, static vm =>                                                          // fe 09, 8008d078: +4 bit 0x800
+        {
+            if (vm.ImmediateOrVariable(2) != 0) vm.Entity.Flags4 |= 0x800; else vm.Entity.Flags4 &= ~0x800u;
+            vm.Advance(4);
+        });
         Register(0x139, static vm => { vm.Host.SurfacePushScale = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });   // fe 39, 8008d230: 800b218c
         Register(0x7f, static vm => { vm.Host.SurfacePushHeading = (ushort)vm.ImmediateOrVariable(1); vm.Advance(3); });    // 80095300: 800b2178
         Register(0x54, static vm => { vm.WalkAt3D(); vm.Entity.Current.State = 0xffff; if (vm.WalkTo3D(0xffff)) vm.Advance(5); });     // 800975c0: to the actor of +1 at height +2

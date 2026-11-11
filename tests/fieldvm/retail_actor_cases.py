@@ -117,6 +117,8 @@ class ActorSandbox(base.Sandbox):
             self.w(script + 0x104, struct.pack('<3H', *words['direction']))
             self.w(script + 0x20, struct.pack('<3i', *words['position'])); self.w(script + 0x30, struct.pack('<3i', *words['velocity'])); self.w(script + 0x40, struct.pack('<3i', *words['motion40']))
             self.w(script + 0xd0, struct.pack('<3i', *words['step'])); self.w(script + 0x102, struct.pack('<h', words['frames']))
+            self.w(script + 0xf4, struct.pack('<3h', *words.get('scales', [0x1000] * 3)))
+            self.w(0x80110000 + actor * 0x100 + 0x2c, struct.pack('<H', words.get('model2c', 0))); self.w(0x80110000 + actor * 0x100 + 0x82, struct.pack('<H', words.get('model82', 0)))
             self.w(script + 0xec, struct.pack('<h', words.get('elevation', 0)))
             self.w(script + 0x114, struct.pack('<I', ZONES + 0x10 * actor)); self.w(ZONES + 0x10 * actor, struct.pack('<8h', *words.get('zone', [0] * 8)))
             self.w(script + 0xe6, struct.pack('<h', words['idle'])); self.w(script + 0xe8, struct.pack('<H', words['partner'])); self.w(script + 0xea, struct.pack('<h', words['walk']))
@@ -135,6 +137,8 @@ class ActorSandbox(base.Sandbox):
             motion.update(model_speed=struct.unpack('<i', self.r(model + 0x18, 4))[0], walk=struct.unpack('<h', self.r(script + 0xea, 2))[0], bounds=list(struct.unpack('<4H', self.r(script + 0x18, 8))), jump_frames=struct.unpack('<h', self.r(script + 0xe0, 2))[0], layer=struct.unpack('<h', self.r(script + 0x10, 2))[0],
                           lift=struct.unpack('<i', self.r(model + 0x10, 4))[0], gravity=struct.unpack('<i', self.r(model + 0x1c, 4))[0])
             motion['elevation'] = struct.unpack('<h', self.r(script + 0xec, 2))[0]
+            motion['scales'] = list(struct.unpack('<3h', self.r(script + 0xf4, 6)))
+            motion['model2c'], = struct.unpack('<H', self.r(model + 0x2c, 2)); motion['model82'], = struct.unpack('<H', self.r(model + 0x82, 2))
             motion['zone'] = list(struct.unpack('<8h', self.r(struct.unpack('<I', self.r(script + 0x114, 4))[0], 16)))
             motion['drawn'] = list(struct.unpack('<3i', self.r(field + 0x20, 12))); motion['counter'] = self.r(script + 0xe2, 1)[0]
             actors.append(dict(**motion, rotation=list(struct.unpack('<3H', self.r(field + 0x50, 6))), partner=struct.unpack('<H', self.r(script + 0xe8, 2))[0], object_flags=struct.unpack('<H', self.r(field + 0x58, 2))[0],
@@ -211,6 +215,8 @@ def instruction(rng, op):
     if op in (0x54, 0x55):
         flags = rng.randrange(256)
         return bytes([op, rng.randrange(4)]) + (struct.pack('<h', rng.randrange(-1500, 1500)) if flags & 0x80 else u16(base.variable(rng))) + bytes([flags]) + (literal_or_variable([0, 1, 2, 5, 30]) if op == 0x55 else b'')
+    if op in (0x103, 0x104, 0x109): return bytes([0xfe, op & 0xff]) + literal_or_variable([0x1000, 0x800, 0, 1, 0x7fff, 0x2000])
+    if op == 0x108: return bytes([0xfe, 0x08]) + b''.join(literal_or_variable([0x1000, 0x800, 0, 0x7fff, 0x2000]) for _ in range(3))
     if op == 0x139: return bytes([0xfe, 0x39]) + literal_or_variable([0x1000, 0x800, 0, 0x7fff])
     if op == 0x7f: return bytes([op]) + literal_or_variable([0, 0x400, 0x800, 0x7fff])
     if op == 0x17:
@@ -240,7 +246,7 @@ def instruction(rng, op):
 
 WALK_TO = 0x100000  # pseudo opcode: 80099ac0 called directly with each slot mode
 WALK3D = (0x4c, 0x4d, 0x50, 0x51, 0x45, 0x54, 0x55)
-OPCODES = [*WALK3D, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
+OPCODES = [*WALK3D, 0x103, 0x108, 0x104, 0x109, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
 
 
 def actor_words(rng):
@@ -295,6 +301,7 @@ def main():
                 # 8009e574 looks up walk layers 0..count-2 (800afb54 - 1) and reads its own layer's height from them.
                 case['layers'] = 5; case['surfaces'] = [(rng.randrange(0x400), rng.randrange(-1500, 1500)) for _ in range(4)]
             for words in case['actors']: words['elevation'] = rng.randrange(-0x8000, 0x8000)
+            for words in case['actors']: words['scales'] = [rng.randrange(-0x8000, 0x8000) for _ in range(3)]; words['model2c'] = rng.randrange(0x10000); words['model82'] = rng.randrange(0x10000)
             for words in case['actors']: words['drawn40'] = [rng.randrange(-0x8000, 0x8000) for _ in range(3)]
             for words in case['actors']: words['bounds'] = [rng.randrange(0x10000) for _ in range(4)]; words['layer'] = rng.randrange(4)
             if op in (0x4e, 0x4f):

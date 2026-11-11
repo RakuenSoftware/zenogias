@@ -100,6 +100,7 @@ internal static class ActorCases
             if (words.TryGetProperty("drawn40", out var drawn40)) state.Drawn = (drawn40[0].GetInt32(), drawn40[1].GetInt32(), drawn40[2].GetInt32());
             if (words.TryGetProperty("model_speed", out var modelSpeed)) state.ModelSpeed = modelSpeed.GetInt32();
             if (words.TryGetProperty("elevation", out var elevation)) state.Elevation = (short)elevation.GetInt32();
+            if (words.TryGetProperty("scales", out var scales)) { state.ScaleX = (short)scales[0].GetInt32(); state.ScaleY = (short)scales[1].GetInt32(); state.ScaleZ = (short)scales[2].GetInt32(); state.Model2C = (ushort)words.GetProperty("model2c").GetInt32(); state.Model82 = (ushort)words.GetProperty("model82").GetInt32(); }
             if (words.TryGetProperty("zone", out var zone)) for (int corner = 0; corner < 8; corner++) state.Zone[corner] = (short)zone[corner].GetInt32();
             if (words.TryGetProperty("jump_frames", out var jump)) state.JumpFrames = (short)jump.GetInt32();
             if (words.TryGetProperty("lift", out var lift)) state.Lift = lift.GetInt32();
@@ -161,6 +162,8 @@ internal static class ActorCases
                 foreach (var (field, retail, runtime) in jumpWords) if (retail != runtime) return $"actor {actor} {field} retail {retail:x}, runtime {runtime:x}";
             }
             if (words.TryGetProperty("zone", out var zoneAfter) && !zoneAfter.EnumerateArray().Select(e => (short)e.GetInt32()).SequenceEqual(state.Zone)) return $"actor {actor} zone (+0x114) retail [{string.Join(',', zoneAfter.EnumerateArray())}], runtime [{string.Join(',', state.Zone)}]";
+            if (words.TryGetProperty("scales", out var scalesAfter) && (scalesAfter[0].GetInt32() != state.ScaleX || scalesAfter[1].GetInt32() != state.ScaleY || scalesAfter[2].GetInt32() != state.ScaleZ || words.GetProperty("model2c").GetInt32() != state.Model2C || words.GetProperty("model82").GetInt32() != state.Model82))
+                return $"actor {actor} scales / model +0x2c / +0x82 retail {string.Join(',', scalesAfter.EnumerateArray())} {words.GetProperty("model2c")} {words.GetProperty("model82")}, runtime {state.ScaleX},{state.ScaleY},{state.ScaleZ} {state.Model2C} {state.Model82}";
             if (words.TryGetProperty("elevation", out var elevationAfter) && elevationAfter.GetInt32() != state.Elevation) return $"actor {actor} +0xec retail {elevationAfter.GetInt32()}, runtime {state.Elevation}";
             if (words.GetProperty("counter").GetInt32() != state.Counter) return $"actor {actor} +0xe2 retail {words.GetProperty("counter").GetInt32()}, runtime {state.Counter}";
             if (actor == 0 && instruction[0] is 0xe8 or 0xe9)

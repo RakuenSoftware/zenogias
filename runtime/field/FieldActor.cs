@@ -40,6 +40,11 @@ public sealed class FieldActor
     public int Fall;
     /// <summary>Script entity +0xf4 / +0xf8: the walk velocity scales (0x1000 at entity creation 80080cc8; fe 03 writes them).</summary>
     public short ScaleX = 0x1000, ScaleZ = 0x1000;
+    /// <summary>Script entity +0xf6: the model's y scale (fe 03 / fe 08; with +0xf4 / +0xf8 handed to ScaleMatrix by 80072254).</summary>
+    public short ScaleY = 0x1000;
+    /// <summary>Model (field entity +4) +0x2c (fe 03: three quarters of the scale; fe 08: 0xc00) and +0x82 (fe 04: twice its
+    /// operand; the airborne walk speed of the +0 bit 0x800 pair, 80082ff8).</summary>
+    public ushort Model2C, Model82;
     /// <summary>Model (field entity +4) +0x18: the walk speed word the walk-to family sets from +0x76 (80099b7c).</summary>
     public int ModelSpeed;
     /// <summary>Field entity +0x40 / +0x44 / +0x48: the whole drawn position as the last draw pass left it (80075c54 copies
@@ -90,4 +95,6 @@ public enum ActorChange
     WalkAnimation,
     /// <summary>+0x18..+0x1e (18): the collision sizes.</summary>
     Bounds,
+    /// <summary>+0xf4 / +0xf6 / +0xf8 (fe 03, fe 08): the model's scales, then 80072254 rebuilds its matrix.</summary>
+    Scale,
 }
