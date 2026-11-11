@@ -19,13 +19,13 @@ internal static class EncounterCases
     private static void Setup(JsonElement item, UnboundFieldHost host)
     {
         var e = item.GetProperty("encounter"); var gates = Ints(e.GetProperty("gates"));
-        host.FieldRunning = gates[0] != 0; host.WorldMapExitPending = gates[1] == 0; host.FieldExitStarted = gates[2] == 0;
+        host.Control.Running = gates[0]; host.Control.Ready = gates[1]; host.Control.Exit = gates[2]; host.Control.PlayerHold = item.GetProperty("held").GetInt32();
         host.RecordedSound.PendingMusic = gates[3]; host.MusicStreaming = gates[4] == 1; host.FieldLoopRunning = gates[5] != 0;
         var owner = new FieldEncounters { Countdown = e.GetProperty("countdown").GetInt32(), Period = e.GetProperty("period").GetInt32(), Count = e.GetProperty("count").GetInt32(), BattleMusic = e.GetProperty("battle_music").GetInt32() };
         var timers = Ints(e.GetProperty("timers")); for (int i = 0; i < timers.Length; i++) owner.Timers[i] = (ushort)timers[i];
         var music = Ints(e.GetProperty("music")); for (int i = 0; i < music.Length; i++) owner.Music[i] = (ushort)music[i];
         var weights = Ints(e.GetProperty("weights")); for (int i = 0; i < weights.Length; i++) owner.Weights[i] = (byte)weights[i];
-        host.Encounters = owner; host.RandomSeed = e.GetProperty("seed").GetUInt32();
+        host.Encounters = owner; host.Random = new(e.GetProperty("seed").GetUInt32());
     }
 
     private static string? Compare(JsonElement item, UnboundFieldHost host)
@@ -35,7 +35,7 @@ internal static class EncounterCases
         [
             ("countdown 800b2294", after.GetProperty("countdown").GetInt32(), owner.Countdown), ("period 800b2298", after.GetProperty("period").GetInt32(), owner.Period),
             ("count 800b229c", after.GetProperty("count").GetInt32(), owner.Count), ("music 800b2290", after.GetProperty("battle_music").GetInt32(), (ushort)owner.BattleMusic),
-            ("seed 8005a1fc", after.GetProperty("seed").GetUInt32(), host.RandomSeed),
+            ("seed 8005a1fc", after.GetProperty("seed").GetUInt32(), host.Random.Seed),
         ];
         foreach (var (name, retail, runtime) in fields) if (retail != runtime) return $"{name} retail {retail:x}, runtime {runtime:x}";
         var timers = Ints(after.GetProperty("timers"));
@@ -44,7 +44,7 @@ internal static class EncounterCases
         string expected = requested ? $"encounter({after.GetProperty("formation").GetInt32()})" : "";
         string runtimeCall = host.Calls.FirstOrDefault(call => call.StartsWith("encounter(", StringComparison.Ordinal)) ?? "";
         if (expected != runtimeCall) return $"battle request retail [{expected}], runtime [{runtimeCall}]";
-        if (requested && (owner.Formation != after.GetProperty("formation").GetInt32() || after.GetProperty("kind").GetInt32() != 0 || after.GetProperty("running").GetInt32() != 0 || host.FieldRunning))
+        if (requested && (owner.Formation != after.GetProperty("formation").GetInt32() || after.GetProperty("kind").GetInt32() != 0 || after.GetProperty("running").GetInt32() != host.Control.Running))
             return $"started encounter: retail formation {after.GetProperty("formation").GetInt32()} 800594f8 {after.GetProperty("kind").GetInt32()} 800adbdc {after.GetProperty("running").GetInt32()}; runtime formation {owner.Formation} running {host.FieldRunning}";
         if (!requested && after.GetProperty("formation").GetInt32() != 0xff) return "retail stored a formation without a request";
         return null;

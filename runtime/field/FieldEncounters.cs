@@ -7,7 +7,7 @@ namespace Xeno.Field;
 /// the timers f7 arms (8008e85c -> 8008e718), the step the controlled actor's a7 takes while a direction is held
 /// (80079288) and the weighted formation choice. The counterpart of <c>WorldMapEncounters</c>; the world map's program
 /// uses other routines (modulo draws, its own regions), so only the kernel generator 8003fa38 is shared
-/// (<see cref="Xeno.Battling.BattlingRandom"/> over the campaign seed 8005a1fc).
+/// (the host's KernelRandom over the campaign seed 8005a1fc).
 /// </summary>
 public sealed class FieldEncounters
 {
@@ -48,10 +48,10 @@ public sealed class FieldEncounters
     }
 
     /// <summary>f7 (8008e85c): period and timer count from the operands (count clamped to 32), then the refill.</summary>
-    public void Arm(int period, int count, ref Xeno.Battling.BattlingRandom random)
+    public void Arm(int period, int count, System.Func<int> random)
     {
         Period = period; Count = count > 32 ? 32 : count;
-        Refill(ref random);
+        Refill(random);
     }
 
     /// <summary>
@@ -59,7 +59,7 @@ public sealed class FieldEncounters
     /// emptied (0xffff) and each timer in use draws (rand * (period + 1)) &gt;&gt; 15, redrawing a value any of the 32
     /// slots already holds; then each timer in use is incremented.
     /// </summary>
-    public void Refill(ref Xeno.Battling.BattlingRandom random)
+    public void Refill(System.Func<int> random)
     {
         Countdown = Period;
         if (Count == 0) { Period = 0; return; }
@@ -71,7 +71,7 @@ public sealed class FieldEncounters
             {
                 // Retail redraws forever when every value is taken (period + 1 smaller than the timers in use).
                 if (draws > 0x100000) throw new InvalidOperationException($"Field encounter refill (8008e718) cannot find a free step: period {Period}, {Count} timers.");
-                step = (ushort)(unchecked(random.Next() * (Period + 1)) >> 15);
+                step = (ushort)(unchecked(random() * (Period + 1)) >> 15);
                 if (Array.IndexOf(Timers, step) < 0) break;
             }
             Timers[timer] = step;
@@ -86,9 +86,9 @@ public sealed class FieldEncounters
     /// weights sum below the draw is chosen (<see cref="Formation"/>, <see cref="BattleMusic"/>). False when no timer is
     /// due or nothing lies below the draw.
     /// </summary>
-    public bool Step(ref Xeno.Battling.BattlingRandom random)
+    public bool Step(System.Func<int> random)
     {
-        if (--Countdown == 0) Refill(ref random);
+        if (--Countdown == 0) Refill(random);
         for (int timer = 0; timer < Count; timer++) if (Timers[timer] != 0xffff) Timers[timer]--;
         int due = -1;
         for (int timer = 0; timer < Count; timer++) if (Timers[timer] == 0) { due = timer; break; }
@@ -97,7 +97,7 @@ public sealed class FieldEncounters
         Span<int> before = stackalloc int[Formations];
         int sum = 0;
         for (int row = 0; row < Formations; row++) { before[row] = sum; sum += Weights[row]; }
-        int draw = unchecked(random.Next() * (sum + 1)) >> 15;
+        int draw = unchecked(random() * (sum + 1)) >> 15;
         for (int row = Formations - 1; row >= 0; row--)
         {
             if (Weights[row] == 0 || before[row] >= draw) continue;
