@@ -11,7 +11,8 @@ public sealed class RgbaImage
 
     public RgbaImage(int width, int height)
     {
-        if (width <= 0 || height <= 0) throw new ArgumentOutOfRangeException(nameof(width), $"Picture size {width}x{height} is empty.");
+        // A zero-sized picture is valid (sprite frames hold zero-width pieces that still widen the frame's bounds).
+        if (width < 0 || height < 0) throw new ArgumentOutOfRangeException(nameof(width), $"Picture size {width}x{height} is negative.");
         Width = width; Height = height; Pixels = new byte[width * height * 4];
     }
 
@@ -52,4 +53,35 @@ public sealed class RgbaImage
     }
 
     public bool SameAs(RgbaImage other) => other.Width == Width && other.Height == Height && Pixels.AsSpan().SequenceEqual(other.Pixels);
+    /// <summary>Mirrored left to right.</summary>
+    public RgbaImage FlippedX()
+    {
+        var result = new RgbaImage(Width, Height);
+        for (int y = 0; y < Height; y++) for (int x = 0; x < Width; x++) Array.Copy(Pixels, (y * Width + x) * 4, result.Pixels, (y * Width + Width - 1 - x) * 4, 4);
+        return result;
+    }
+
+    /// <summary>Mirrored top to bottom.</summary>
+    public RgbaImage FlippedY()
+    {
+        var result = new RgbaImage(Width, Height);
+        for (int y = 0; y < Height; y++) Array.Copy(Pixels, y * Width * 4, result.Pixels, (Height - 1 - y) * Width * 4, Width * 4);
+        return result;
+    }
+
+    /// <summary>Copies the opaque pixels of <paramref name="source"/> (alpha 0 skipped) at (x, y), clipped: alpha compositing
+    /// of binary-alpha pictures, as sprite pieces are drawn over each other.</summary>
+    public void PaintOpaque(RgbaImage source, int x, int y)
+    {
+        for (int row = 0; row < source.Height; row++)
+        {
+            int ty = y + row; if (ty < 0 || ty >= Height) continue;
+            for (int column = 0; column < source.Width; column++)
+            {
+                int tx = x + column, from = (row * source.Width + column) * 4;
+                if (tx < 0 || tx >= Width || source.Pixels[from + 3] == 0) continue;
+                Array.Copy(source.Pixels, from, Pixels, (ty * Width + tx) * 4, 4);
+            }
+        }
+    }
 }

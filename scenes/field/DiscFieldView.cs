@@ -31,7 +31,8 @@ public partial class DiscFieldView : Node3D
             FieldId = loop.FieldId;
             var disc = Discs(TitleLoop.DiscRoot).Disc(1);
             var archive = FieldArchive.Load(disc, FieldId);
-            var (document, textures) = FieldDiscDocument.Build(FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc)));
+            var data = FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc));
+            var (document, textures) = FieldDiscDocument.Build(data);
             Field = new FieldScene(); AddChild(Field);
             var loaded = Field.LoadField(document, textures);
             if (loaded != Error.Ok) throw new InvalidOperationException($"Field {FieldId} from the disc did not load: {loaded}");
@@ -40,7 +41,7 @@ public partial class DiscFieldView : Node3D
             using var program = System.Text.Json.JsonDocument.Parse($"{{\"source\":{{\"field\":{FieldId}}},\"world\":{{}}}}");
             State = new XenoFieldState(program.RootElement);
             var world = loop.Campaign ??= new XenoWorld();
-            Host = new XenoFieldHost(Field, world, State);
+            Host = new XenoFieldHost(Field, world, State) { Drawings = new FieldSpriteDrawings(archive, data.Vram, GetNode<XenogearsAssets>("/root/XenogearsAssets")) };
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();
