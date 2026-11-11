@@ -138,6 +138,9 @@ internal static class CameraRegisters
             if (after[0xa0 + i] != background[i]) return $"clear colour {i}: retail {after[0xa0 + i]:x}, runtime {background[i]:x}";
             covered[0xa0 + i] = true;
         }
+        // Words inside the block owned by the dialogue windows and compared there: open mask 800b2174, transition mode 800b217c.
+        for (int i = 0x78; i < 0x7a; i++) covered[i] = true;
+        for (int i = 0x80; i < 0x84; i++) covered[i] = true;
         for (int i = 0; i < before.Length; i++) if (!covered[i] && before[i] != after[i]) return $"retail changed unmodelled byte {0x800b20fc + i:x8}";
         return null;
     }

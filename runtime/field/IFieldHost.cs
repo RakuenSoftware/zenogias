@@ -56,8 +56,8 @@ public interface IFieldHost
     void DialogueWindowClosing(int index);
     /// <summary>8009c5a8 gates: 800adb2c, 800afd04 set or 800adb64 != 0xff (scene changes and menus that hold dialogue).</summary>
     bool DialogueSuppressed { get; }
-    /// <summary>8008a558 when 800adb70 is 0: the disc stream is busy (800286cc).</summary>
-    bool DialogueDiscBusy { get; }
+    /// <summary>800adb70 != 0: the dialogue opener skips its disc check (8008a558 / <see cref="DiscBusy"/>).</summary>
+    bool DialogueSkipsDiscCheck { get; }
     /// <summary>8009c154(portrait): false while the portrait is still loading (retail returns -1 and the opener retries).</summary>
     bool DialoguePortraitReady(int portrait);
     /// <summary>8007f814(actor, &amp;x, &amp;y, lift): the actor's screen point (320x224) <paramref name="lift"/> units above it.</summary>
@@ -72,6 +72,13 @@ public interface IFieldHost
     /// (800b21d6 = 8/6/4); <paramref name="ticks"/> is -1 when the mode leaves the length.</summary>
     void DialogueTransition(int mode, int ticks);
 
+    /// <summary>The one sound service (sound opcodes: 74, fe0e, fe0f, fe5d, fe62..fe66, fe8c, feb0).</summary>
+    IFieldSound Sound { get; }
+    /// <summary>800adbdc != 0: the field is running (set -1 at field start 80077fe4, cleared on leaving 80079514); the music
+    /// opcodes 72/75 wait for it (8008f728).</summary>
+    bool FieldRunning { get; }
+    /// <summary>8008a558: the disc reader is busy (800adb2c set or 800286cc reading); fe b0 waits (8008aadc).</summary>
+    bool DiscBusy { get; }
     // ---- actor family (FieldInterpreter.Actors.cs) ------------------------------------------------------------------
 
     /// <summary>The script-written words of an actor outside the interpreter (<see cref="FieldActor"/>).</summary>
@@ -84,7 +91,7 @@ public interface IFieldHost
     void SetActorHeight(int actor, int y);
     /// <summary>A halfword of the loaded field overlay (constant tables the handlers index).</summary>
     int OverlayHalf(int address);
-    /// <summary>800adb1c: a field change is pending (5f leaves +0x108 then).</summary>
+    /// <summary>800adb1c: a field change is pending (5f leaves +0x108 then; the music opcodes 72/75, fe0e/fe0f read it).</summary>
     bool FieldChangePending { get; }
     /// <summary>Makes an actor party slot's actor (8005a444 + 4*slot).</summary>
     void SetPartyActor(int slot, int actor);
@@ -154,7 +161,7 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.List<int> ClosedWindows = new();
     public virtual void DialogueWindowClosing(int index) => ClosedWindows.Add(index);
     public bool DialogueSuppressed { get; set; }
-    public bool DialogueDiscBusy { get; set; }
+    public bool DialogueSkipsDiscCheck { get; set; }
     public bool PortraitReady = true;
     public virtual bool DialoguePortraitReady(int portrait) => PortraitReady;
     public (int X, int Y) ScreenPoint;
@@ -164,6 +171,10 @@ public class UnboundFieldHost : IFieldHost
     public virtual void OpenDialogueWindow(in FieldDialogueRequest request) => Opened.Add(request);
     public (int Mode, int Ticks) Transition = (0, 8);
     public virtual void DialogueTransition(int mode, int ticks) => Transition = (mode, ticks < 0 ? Transition.Ticks : ticks);
+    public RecordingFieldSound RecordedSound { get; } = new();
+    public virtual IFieldSound Sound => RecordedSound;
+    public bool DiscBusy { get; set; }
+    public bool FieldRunning { get; set; } = true;
 
     /// <summary>Host calls in order, as "name(arguments)" (tests compare them with the retail routines' calls).</summary>
     public readonly System.Collections.Generic.List<string> Calls = new();

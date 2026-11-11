@@ -108,7 +108,7 @@ public sealed partial class FieldInterpreter
     {
         var windows = Host.DialogueWindows; var entity = Entity;
         Budget += 0x20;
-        if (Host.DialogueSuppressed || DialoguesOpened != 0 || Host.DialogueDiscBusy
+        if (Host.DialogueSuppressed || DialoguesOpened != 0 || !Host.DialogueSkipsDiscCheck && Host.DiscBusy
             || entity.DialoguePortrait != 0xff && !Host.DialoguePortraitReady(entity.DialoguePortrait))
         { Yielded = true; return -1; }
         DialoguesOpened++;
@@ -177,13 +177,14 @@ public sealed partial class FieldInterpreter
         {
             int camera = (7 - (((short)Host.Camera.ViewHeading - 0x100) >> 9)) & 7;
             if ((uint)anchor >= (uint)Entities.Length) throw Error($"8009c5a8: anchor actor {anchor} has no script entity");
-            int direction = (short)Entities[anchor].Word106 >> 9;
+            int direction = (short)Host.Actor(anchor).Direction106 >> 9; // anchor +0x106 (8009cbe0)
             facing = ((direction - camera + 1) & 7) < 4 ? 0 : 0x400;
         }
         else facing = (flags & 4) != 0 ? 0x400 : 0;
         Host.OpenDialogueWindow(new FieldDialogueRequest((short)x, (short)y, message, slot, width, height, Actor, anchor, mode, facing, flags));
         windows.OpenMask |= (ushort)(1 << slot); // 8009ccf8
-        entity.Word104 |= 0x8000;
+        Host.Actor(Actor).Direction |= 0x8000; // +0x104 bit 15: stand still (8009cc80)
+        Host.ActorChanged(Actor, ActorChange.Direction);
         Advance(4);
         return 0;
     }

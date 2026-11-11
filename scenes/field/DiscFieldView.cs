@@ -19,6 +19,7 @@ public partial class DiscFieldView : Node3D
     public XenoFieldHost Host = null!;
     public XenoFieldState State = null!;
     public int FieldId { get; private set; }
+    private Xeno.Sound.XenoSound _sound = null!;
 
     /// <summary>The installed discs (copy install), opened once per process.</summary>
     public static XenoDiscSet Discs(string root) => _discs ??= XenoDiscSet.Open(root);
@@ -44,15 +45,20 @@ public partial class DiscFieldView : Node3D
             // New Game starts from the kernel's initial game state on the disc (XenoNewGame).
             var world = loop.Campaign ??= XenoNewGame.Create(disc);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
+            var sound = _sound = assets.Sound(disc);
+            sound.EnterField(); // 80077f18/80077f20 slots, 80085890 common field set
             Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
             Host = new XenoFieldHost(Field, world, State)
             {
-                Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
+                Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
                 Entrances = FieldSceneSource.Entrances(archive.Script), DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();
+            // 800a5ed0: after field init (80070cc8 runs the startup scripts, 800a28d4 -> 800a1ec8) a pending music change
+            // is requested (80085b20); 75 in a startup script names the field's music this way.
+            if (sound.PendingMusic == -1) sound.RequestMusic(sound.RequestedMusic);
             loop.DiscFieldReady(this);
         }
         catch (Exception error) { loop.FieldFailed($"Cannot run field {FieldId} from the disc: {error}"); }
@@ -64,5 +70,6 @@ public partial class DiscFieldView : Node3D
         Host.CameraFrame();
         Host.SyncDialogueWindows();
         Interpreter.Frame();
+        _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
     }
 }

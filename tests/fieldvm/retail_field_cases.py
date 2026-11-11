@@ -38,6 +38,11 @@ WINDOW_FIELDS = (('flags', 0x3f4, 'H'), ('closing', 0x3f6, 'h'), ('age', 0x3f8, 
 GATES = ((0x800adb2c, 'I'), (0x800afd04, 'I'), (0x800c4268, 'I'), (0x800adb64, 'I'), (0x800adb70, 'I'))
 
 
+# Dialogue state for cases made by other generators (sound): every window free, no gate set, the disc check skipped.
+DIALOGUE_DEFAULTS = dict(windows=[dict(flags=0, closing=0, age=0xffff, state=0, owner=-1, actor=0) for _ in range(4)], mask=0, gates=[0, 0, 0, 0xff, 1],
+                         disc=0, portrait_load=0, screen_point=[0, 0], block=(struct.pack('<I', 0) + bytes(8)).hex(), characters=[0xff, 0xff, 0xff], transition=[0, 8], directions=[[0, 0]] * 4)
+
+
 def words(*values): return b''.join(struct.pack('<I', v & 0xffffffff) for v in values)
 # lui v0,0x8017; jr ra; lw v0,off(v0)
 def returning(offset): return words(0x3c028017, 0x03e00008, 0x8c420000 | offset)
@@ -107,24 +112,28 @@ class Sandbox:
         self.w(0x800afe9c, struct.pack('<H', case['pad'])); self.w(0x800afc6c, struct.pack('<H', case['accumulated']))
         self.w(VARS, bytes.fromhex(case['vars']))
         self.w(CAMERA, bytes.fromhex(case['camera'])); self.w(RELEASE, struct.pack('<I', case['release'])); self.w(BUDGET, struct.pack('<I', 8))
+        for key, value in DIALOGUE_DEFAULTS.items(): case.setdefault(key, value)
+        # The open mask 800b2174 and transition mode 800b217c lie inside the screen block: the case's block carries them.
+        screen = bytearray.fromhex(case['screen']); struct.pack_into('<H', screen, 0x78, case['mask']); struct.pack_into('<I', screen, 0x80, case['transition'][0] & 0xffffffff)
+        case['screen'] = screen.hex()
         self.w(SCREEN, bytes.fromhex(case['screen']))
         self.gte = Gte(); self.projection = None
         for index, window in enumerate(case['windows']):
             for name, offset, kind in WINDOW_FIELDS: self.w(WINDOWS + index * 0x498 + offset, struct.pack('<' + kind, window[name]))
-        self.w(0x800b2174, struct.pack('<H', case['mask']))
         for (address, kind), value in zip(GATES, case['gates']): self.w(address, struct.pack('<' + kind, value))
         self.w(STUB, words(case['disc'], case['portrait_load'], case['screen_point'][0], case['screen_point'][1]) + bytes(0x60))
         self.w(BLOCK, bytes.fromhex(case['block'])); self.w(0x800adbf0, struct.pack('<I', BLOCK))
         self.w(0x800286cc, returning(0)); self.w(0x8009c154, returning(4)); self.w(0x8007f814, SCREEN_STUB); self.w(0x8007f8dc, RECORD)
-        self.w(0x80062590, struct.pack('<3I', *case['characters'])); self.w(0x800b217c, struct.pack('<I', case['transition'][0])); self.w(0x800b21d6, struct.pack('<H', case['transition'][1]))
+        self.w(0x80062590, struct.pack('<3I', *case['characters'])); self.w(0x800b21d6, struct.pack('<H', case['transition'][1]))
         for actor, entity in enumerate(case['entities']):
             self.w(ACTORS + actor * 0x5c + 0x4c, struct.pack('<I', ENTITIES + actor * 0x200))
             self.write_entity(ENTITIES + actor * 0x200, entity)
             self.w(ENTITIES + actor * 0x200 + 0x20, struct.pack('<3i', *case['positions'][actor]))
+            self.w(ENTITIES + actor * 0x200 + 0x104, struct.pack('<2H', *case['directions'][actor]))
         cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
         cpu.emu_start(self.table[code[0]], RETURN, count=200000)
         if cpu.reg_read(UC_MIPS_REG_PC) != RETURN: raise RuntimeError(f"handler for {code[0]:02x} did not return")
-        return dict(vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
+        return dict(directions=[list(struct.unpack('<2H', self.r(ENTITIES + a * 0x200 + 0x104, 4))) for a in range(ACTOR_COUNT)], vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
                     windows=[{name: struct.unpack('<' + kind, self.r(WINDOWS + i * 0x498 + offset, struct.calcsize(kind)))[0] for name, offset, kind in WINDOW_FIELDS} for i in range(4)],
                     mask=struct.unpack('<H', self.r(0x800b2174, 2))[0], opened=struct.unpack('<I', self.r(0x800c4268, 4))[0],
                     request=list(struct.unpack('<11i', self.r(STUB + 0x20, 44))) if struct.unpack('<I', self.r(STUB + 0x60, 4))[0] else None,
@@ -139,7 +148,7 @@ class Sandbox:
             self.w(base + 0x8c + 8 * i, struct.pack('<HBBI', s['pc'], s['counter'], s['script'], s['flags']))
         self.w(base + 0xcc, struct.pack('<HBB', e['pc'], e['current'], e['waited']))
         self.w(base + 0x12c, struct.pack('<I', e['flags12c']))
-        self.w(base + 0x80, struct.pack('<4B', e['portrait'], e['choice'], e['ww'], e['wh'])); self.w(base + 0x104, struct.pack('<2H', e['w104'], e['w106'])); self.w(base + 0x84, struct.pack('<I', e['wflags'])); self.w(base + 0x88, struct.pack('<hh', e['wx'], e['wy']))
+        self.w(base + 0x80, struct.pack('<4B', e['portrait'], e['choice'], e['ww'], e['wh'])); self.w(base + 0x84, struct.pack('<I', e['wflags'])); self.w(base + 0x88, struct.pack('<hh', e['wx'], e['wy']))
 
     def read_entity(self, base):
         flags0, flags4 = struct.unpack('<2I', self.r(base, 8))
@@ -150,8 +159,8 @@ class Sandbox:
             slots.append(dict(pc=pc, counter=counter, script=script, flags=flags))
         pc, current, waited = struct.unpack('<HBB', self.r(base + 0xcc, 4))
         flags12c, = struct.unpack('<I', self.r(base + 0x12c, 4))
-        portrait, choice, ww, wh = struct.unpack('<4B', self.r(base + 0x80, 4)); w104, w106 = struct.unpack('<2H', self.r(base + 0x104, 4)); wflags, = struct.unpack('<I', self.r(base + 0x84, 4)); wx, wy = struct.unpack('<hh', self.r(base + 0x88, 4))
-        return dict(flags0=flags0, flags4=flags4, stack=stack, slots=slots, pc=pc, current=current, waited=waited, flags12c=flags12c, w104=w104, w106=w106, portrait=portrait, choice=choice, ww=ww, wh=wh, wflags=wflags, wx=wx, wy=wy)
+        portrait, choice, ww, wh = struct.unpack('<4B', self.r(base + 0x80, 4)); wflags, = struct.unpack('<I', self.r(base + 0x84, 4)); wx, wy = struct.unpack('<hh', self.r(base + 0x88, 4))
+        return dict(flags0=flags0, flags4=flags4, stack=stack, slots=slots, pc=pc, current=current, waited=waited, flags12c=flags12c, portrait=portrait, choice=choice, ww=ww, wh=wh, wflags=wflags, wx=wx, wy=wy)
 
 
 def no_placement3(value):
@@ -186,7 +195,7 @@ def random_slot(rng, free_bias=0.5):
 def random_entity(rng):
     return dict(flags0=rng.randrange(1 << 32) & ~1, flags4=(0x100000 if rng.random() < 0.1 else 0) | rng.randrange(0, 0x800), stack=[rng.randrange(0x400) for _ in range(4)],
                 slots=[random_slot(rng) for _ in range(8)], pc=START, current=rng.randrange(8), waited=rng.randrange(8),
-                flags12c=rng.randrange(0, 4) << 6, w104=rng.randrange(0x10000), w106=rng.randrange(0x10000), portrait=rng.choice([0xff, 0xff, rng.randrange(256)]), choice=rng.randrange(256), ww=rng.choice([0, 0, rng.randrange(256)]), wh=rng.choice([0, 0, rng.randrange(256)]), wflags=no_placement3(rng.choice([0, rng.randrange(0x100), rng.randrange(1 << 32)])), wx=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]), wy=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]))
+                flags12c=rng.randrange(0, 4) << 6, portrait=rng.choice([0xff, 0xff, rng.randrange(256)]), choice=rng.randrange(256), ww=rng.choice([0, 0, rng.randrange(256)]), wh=rng.choice([0, 0, rng.randrange(256)]), wflags=no_placement3(rng.choice([0, rng.randrange(0x100), rng.randrange(1 << 32)])), wx=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]), wy=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]))
 
 
 def instruction(rng, op):

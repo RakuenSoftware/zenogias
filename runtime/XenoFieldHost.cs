@@ -35,6 +35,13 @@ public sealed class XenoFieldHost : IFieldHost
     public int AccumulatedButtons { get => Field.Input.Accumulated; set => Field.Input.Accumulated = value; }
     /// <summary>Sprite setups requested by scripts (80076ac0), in order.</summary>
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
+    /// <summary>The game's one sound service (<see cref="XenogearsAssets.Sound"/>).</summary>
+    public required IFieldSound Sound { get; init; }
+    /// <summary>8008a558: disc reads complete synchronously at runtime, so the reader is never busy.</summary>
+    public bool DiscBusy => false;
+    /// <summary>800adbdc: set at field start (80077fe4), cleared when the field is left (80079514): the transition owner's
+    /// committed handoff (phase Ready) is that exit.</summary>
+    public bool FieldRunning => Field.Transition.Phase != FieldTransitionPhase.Ready;
 
     // ---- actor family -------------------------------------------------------------------------------------------
 
@@ -151,8 +158,8 @@ public sealed class XenoFieldHost : IFieldHost
     public System.Func<Xeno.Disc.TextMessage, DialogueMessage>? Messages { get; set; }
     /// <summary>800adb2c / 800afd04 / 800adb64: their owners (field change, menus) do not hold dialogue on the disc path yet.</summary>
     public bool DialogueSuppressed => false;
-    /// <summary>800286cc: the disc path streams nothing while a field runs.</summary>
-    public bool DialogueDiscBusy => false;
+    /// <summary>800adb70: no owner sets it on the disc path yet; the opener runs the disc check (<see cref="DiscBusy"/>).</summary>
+    public bool DialogueSkipsDiscCheck => false;
     /// <summary>8009c154: portraits are not loaded asynchronously here; the window opens with the portrait id in its request.</summary>
     public bool DialoguePortraitReady(int portrait) => true;
     /// <summary>8007f814: the actor's point <paramref name="lift"/> source units off the ground, on the 320x224 screen.</summary>

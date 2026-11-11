@@ -76,13 +76,29 @@ internal static class RetailCases
         host.DialogueWindows.OpenMask = (ushort)item.GetProperty("mask").GetInt32();
         var gates = item.GetProperty("gates").EnumerateArray().Select(e => e.GetInt64()).ToArray();
         host.DialogueSuppressed = gates[0] != 0 || gates[1] != 0 || gates[3] != 0xff;
-        host.DialogueDiscBusy = gates[4] == 0 && item.GetProperty("disc").GetInt64() != 0;
+        host.DialogueSkipsDiscCheck = gates[4] != 0;
+        host.DiscBusy = gates[0] != 0 || item.GetProperty("disc").GetInt64() != 0; // 8008a558
         host.PortraitReady = item.GetProperty("portrait_load").GetInt64() != 0xffffffff;
         host.ScreenPoint = (item.GetProperty("screen_point")[0].GetInt32(), item.GetProperty("screen_point")[1].GetInt32());
         host.DialogueBlock = Convert.FromHexString(item.GetProperty("block").GetString()!);
+        if (item.TryGetProperty("directions", out var directions))
+            for (int actor = 0; actor < ActorCount; actor++) { host.Actor(actor).Direction = (ushort)directions[actor][0].GetInt32(); host.Actor(actor).Direction106 = (ushort)directions[actor][1].GetInt32(); }
         var characters = item.GetProperty("characters").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         for (int slot = 0; slot < 3; slot++) host.Characters[slot] = characters[slot];
         host.Transition = (item.GetProperty("transition")[0].GetInt32(), item.GetProperty("transition")[1].GetInt32());
+        if (item.TryGetProperty("sound", out var sound))
+        {
+            host.RecordedSound.MusicActive = sound.GetProperty("music_active").GetBoolean();
+            host.RecordedSound.RequestedMusic = sound.GetProperty("requested").GetInt32();
+            host.RecordedSound.Tracks = sound.GetProperty("tracks").GetInt32();
+            host.FieldChangePending = sound.GetProperty("field_change").GetBoolean();
+            host.DiscBusy = sound.GetProperty("busy").GetBoolean();
+            if (sound.TryGetProperty("pending", out var pending))
+            {
+                host.RecordedSound.PendingMusic = pending.GetInt32(); host.RecordedSound.MusicStartVolume = sound.GetProperty("start_volume").GetInt32();
+                host.RecordedSound.MusicBankLoading = sound.GetProperty("bank_loading").GetBoolean(); host.FieldRunning = sound.GetProperty("running").GetBoolean();
+            }
+        }
         bool camera = item.TryGetProperty("camera", out var cameraHex);
         if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!));
         if (camera) CameraRegisters.Load(host, Convert.FromHexString(cameraHex.GetString()!), item.GetProperty("release").GetInt32());
@@ -122,6 +138,10 @@ internal static class RetailCases
             string? difference = Diff(vm.Entities[actor], afterEntities[actor]);
             if (difference is not null) return $"actor {actor}: {difference}";
         }
+        if (after.TryGetProperty("directions", out var directionsAfter))
+            for (int actor = 0; actor < ActorCount; actor++)
+                if (host.Actor(actor).Direction != directionsAfter[actor][0].GetInt32() || host.Actor(actor).Direction106 != directionsAfter[actor][1].GetInt32())
+                    return $"actor {actor} +0x104/+0x106 retail {directionsAfter[actor]}, runtime {host.Actor(actor).Direction:x}/{host.Actor(actor).Direction106:x}";
         var windowsAfter = after.GetProperty("windows");
         for (int index = 0; index < 4; index++)
         {
@@ -146,6 +166,17 @@ internal static class RetailCases
         if (after.TryGetProperty("budget", out var budgetAfter) && budgetAfter.GetInt32() != vm.Budget) return $"budget retail {budgetAfter.GetInt32()}, runtime {vm.Budget}";
         if (after.GetProperty("accumulated").GetInt32() != (host.AccumulatedButtons & 0xffff)) return $"accumulated buttons retail {after.GetProperty("accumulated").GetInt32():x}, runtime {host.AccumulatedButtons:x}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield: retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
+        if (after.TryGetProperty("calls", out var calls))
+        {
+            var expected = calls.EnumerateArray().Select(c => c.GetString()!).ToArray();
+            if (after.TryGetProperty("music", out var music))
+            {
+                var r = host.RecordedSound; int requested = music[0].GetInt32(), pendingAfter = music[1].GetInt32(), start = music[2].GetInt32();
+                if (requested != r.RequestedMusic || pendingAfter != r.PendingMusic || start != r.MusicStartVolume)
+                    return $"music state retail {requested}/{pendingAfter}/{start}, runtime {r.RequestedMusic}/{r.PendingMusic}/{r.MusicStartVolume}";
+            }
+            if (!expected.SequenceEqual(host.RecordedSound.Calls)) return $"sound calls retail [{string.Join("; ", expected)}], runtime [{string.Join("; ", host.RecordedSound.Calls)}]";
+        }
         if ((after.GetProperty("ended").GetInt32() != 0) != vm.SlotEnded) return $"slot ended: retail {after.GetProperty("ended").GetInt32()}, runtime {vm.SlotEnded}";
         return null;
     }
@@ -162,7 +193,7 @@ internal static class RetailCases
         if (e.TryGetProperty("choice", out var choice))
         {
             entity.DialogueChoice = (byte)choice.GetInt32(); entity.DialoguePortrait = (byte)e.GetProperty("portrait").GetInt32();
-            entity.Word104 = (ushort)e.GetProperty("w104").GetInt32(); entity.Word106 = (ushort)e.GetProperty("w106").GetInt32(); entity.WindowWidth = (byte)e.GetProperty("ww").GetInt32(); entity.WindowHeight = (byte)e.GetProperty("wh").GetInt32();
+            entity.WindowWidth = (byte)e.GetProperty("ww").GetInt32(); entity.WindowHeight = (byte)e.GetProperty("wh").GetInt32();
             entity.WindowFlags = e.GetProperty("wflags").GetUInt32(); entity.WindowX = (short)e.GetProperty("wx").GetInt32(); entity.WindowY = (short)e.GetProperty("wy").GetInt32();
         }
         for (int i = 0; i < 8; i++)
@@ -184,7 +215,6 @@ internal static class RetailCases
         for (int i = 0; i < 4; i++) if (entity.Stack[i] != e.GetProperty("stack")[i].GetInt32()) return $"stack[{i}]";
         if (e.TryGetProperty("choice", out var choice))
         {
-            if (entity.Word104 != e.GetProperty("w104").GetInt32() || entity.Word106 != e.GetProperty("w106").GetInt32()) return $"+0x104/+0x106 retail {e.GetProperty("w104").GetInt32():x}/{e.GetProperty("w106").GetInt32():x}, runtime {entity.Word104:x}/{entity.Word106:x}";
             if (entity.DialoguePortrait != e.GetProperty("portrait").GetInt32()) return $"portrait retail {e.GetProperty("portrait").GetInt32():x}, runtime {entity.DialoguePortrait:x}";
             var expected = (choice.GetInt32(), e.GetProperty("ww").GetInt32(), e.GetProperty("wh").GetInt32(), e.GetProperty("wflags").GetUInt32(), e.GetProperty("wx").GetInt32(), e.GetProperty("wy").GetInt32());
             var actual = ((int)entity.DialogueChoice, (int)entity.WindowWidth, (int)entity.WindowHeight, entity.WindowFlags, (int)entity.WindowX, (int)entity.WindowY);
