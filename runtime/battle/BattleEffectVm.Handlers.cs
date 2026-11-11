@@ -8,7 +8,7 @@ public sealed partial class BattleEffectVm
 {
     static BattleEffectVm()
     {
-        RegisterAimAndPins(); RegisterFacingAndMotion(); RegisterModules(); RegisterRibbon(); RegisterAbilitySubs(); RegisterLateOpcodes(); RegisterVramSubs();
+        RegisterAimAndPins(); RegisterFacingAndMotion(); RegisterModules(); RegisterShatter(); RegisterRibbon(); RegisterAbilitySubs(); RegisterLateOpcodes(); RegisterVramSubs();
         // ---- program flow ----
         // 80 800c1dbc: clear the end state (+a8 &= cfffffff); the cycle callback +68, or else the default animation +b0.
         Register(static (vm, task, at, o) =>

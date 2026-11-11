@@ -1,0 +1,141 @@
+using System;
+using System.Buffers.Binary;
+
+namespace Xeno.Battle;
+
+/// <summary>
+/// Module 3's shatter (entry 801fc4c4, tick 801fc0cc, draw 801fc1a8, end 801fc074): a kernel task of 74h bytes without a
+/// parent (8001d1d8 with a1 = 0) that takes over a model's TMD object (+6c) and gives every polygon a fragment of 54h bytes
+/// (+70): rotation +00..+04, spin +08..+0c, place +10..+18 (16.16), velocity +20..+28, gravity +30, and the corner offsets
+/// from the polygon's centre +34.. (four SVECTORs; a triangle repeats its third corner). The model's matrix (object +0c, 20h
+/// bytes) is kept at +38..+54 and the life (+5c) counts down each frame; below zero the task ends (its +0c, 801fc074).
+/// </summary>
+public sealed class BattleShatterDrawing : BattleModuleDrawing
+{
+    public const int FragmentSize = 0x54;
+    /// <summary>The task the model belonged to (its drawing object's +34 / +2c / +30 cleared by 800b6a7c).</summary>
+    public readonly BattleEffectTask Source;
+    /// <summary>The TMD (bank and offset of its header) and its first object's primitives, in TMD order.</summary>
+    public readonly byte[] Model;
+    public readonly int ModelAt;
+    /// <summary>+38..+54: the model's matrix (object +0c) at the start.</summary>
+    public readonly byte[] Matrix;
+    /// <summary>+70: the fragments, 54h bytes each, in retail layout.</summary>
+    public readonly byte[] Fragments;
+    public readonly int Count;
+    /// <summary>+5c: frames left (b5 &lt;&lt; 2 at the start).</summary>
+    public int Life;
+
+    public BattleShatterDrawing(BattleEffectTask source, byte[] model, int modelAt, byte[] matrix, int count, int life)
+    {
+        Source = source; Model = model; ModelAt = modelAt; Matrix = matrix; Count = count; Life = life;
+        Fragments = new byte[count * FragmentSize];
+    }
+
+    public int S32(int fragment, int at) => BinaryPrimitives.ReadInt32LittleEndian(Fragments.AsSpan(fragment * FragmentSize + at));
+    public short S16(int fragment, int at) => BinaryPrimitives.ReadInt16LittleEndian(Fragments.AsSpan(fragment * FragmentSize + at));
+    internal void Set32(int fragment, int at, int value) => BinaryPrimitives.WriteInt32LittleEndian(Fragments.AsSpan(fragment * FragmentSize + at), value);
+    internal void Set16(int fragment, int at, int value) => BinaryPrimitives.WriteInt16LittleEndian(Fragments.AsSpan(fragment * FragmentSize + at), unchecked((short)value));
+
+    /// <summary>801fc0cc: every fragment moves by its velocity, turns by its spin, its vertical velocity grows by its gravity;
+    /// then the life counts down and the task ends below zero.</summary>
+    public override bool Tick()
+    {
+        for (int n = 0; n < Count; n++)
+        {
+            Set32(n, 0x10, S32(n, 0x10) + S32(n, 0x20));
+            Set32(n, 0x14, S32(n, 0x14) + S32(n, 0x24)); Set32(n, 0x18, S32(n, 0x18) + S32(n, 0x28));
+            Set16(n, 0, S16(n, 0) + S16(n, 8)); Set16(n, 2, S16(n, 2) + S16(n, 0xa)); Set16(n, 4, S16(n, 4) + S16(n, 0xc));
+            Set32(n, 0x24, S32(n, 0x24) + S32(n, 0x30));
+        }
+        return --Life < 0;
+    }
+}
+
+public sealed partial class BattleEffectVm
+{
+    /// <summary>The module 3 file, matched whole (3612 bytes: the shatter's entry, tick and draw 801fc000..801fce1c).</summary>
+    private const string ShatterModule = "8c303aab8a88012d916e8d033f2e4cda36f388ecbb3d684a8d4729c1af3a78a3";
+
+    /// <summary>801fc4c4's corner index offsets in a TMD primitive (from its header) by the key (mode &amp; 1c) | (flag bit 0
+    /// clear) &lt;&lt; 8; four offsets for a quad (key bit 3), three for a triangle. Other primitives are not handled there (the
+    /// routine would read the corners of the previous primitive).</summary>
+    private static int[]? ShatterCorners(int key) => key switch
+    {
+        0x00 => [8, 0xa, 0xc], 0x04 => [0x14, 0x16, 0x18], 0x08 => [8, 0xa, 0xc, 0xe], 0x0c => [0x18, 0x1a, 0x1c, 0x1e],
+        0x10 => [0x10, 0x12, 0x14], 0x14 => [0x1c, 0x1e, 0x20], 0x18 => [0x14, 0x16, 0x18, 0x1a], 0x1c => [0x24, 0x26, 0x28, 0x2a],
+        0x100 => [0xa, 0xc, 0xe], 0x104 => [0x12, 0x14, 0x16], 0x108 => [0xa, 0xc, 0xe, 0x10], 0x10c => [0x16, 0x18, 0x1a, 0x1c],
+        0x110 => [0x10, 0x16, 0x1a], 0x114 => [0x12, 0x16, 0x1a], 0x118 or 0x11c => [0x16, 0x1a, 0x1e, 0x22],
+        _ => null,
+    };
+
+    private static void RegisterShatter()
+    {
+        // f9 1d 800b494c -> 800b6a7c: the six bytes at operand + s16: without a motion scale (+3a) gravity ((s8 b1 << 3) | b0)
+        // << 5, speed b2 << 13 and its random part b3 << 13; with one each through 80022cac (<< 8, << 16, << 16); spin b4 << 4,
+        // life b5 << 2. 801fc4c4 of the loaded module (3) takes the drawing object's TMD object (+34), packets (+2c) and matrix
+        // (+0c); the object's +34, +2c and +30 are cleared after.
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            int record = o.At + o.S16(0); var d = o.Data;
+            if (vm.ModuleIdentity() != ShatterModule) throw new BattleEffectException($"Battle effect f9 1d on {task.Name} calls 801fc4c4 of module {vm.ModuleLoaded}, whose code is not module 3's shatter (the routine at that address is not ported).");
+            if (task.Model is not { } model || task.ModelKind != SpriteModelKind.Tmd) throw new BattleEffectException($"Battle effect f9 1d on {task.Name} shatters the drawing object's TMD object (+34), and the task draws no TMD (f3).");
+            // f3 scales the model's vertices by +3a first (800b1ea0), which the interpreter does not keep.
+            if (task.U16(0x3a) != 0) throw new BattleEffectException($"Battle effect f9 1d on {task.Name} shatters a model f3 scaled by the motion scale +3a = {task.U16(0x3a):x} (800b1ea0), whose scaled vertices the interpreter does not keep.");
+            int gravity, speed, spread;
+            int packed = (sbyte)d[record + 1] << 3 | d[record];
+            if (task.U16(0x3a) != 0) { gravity = MotionScale(task, packed) << 8; speed = MotionScale(task, d[record + 2]) << 16; spread = MotionScale(task, d[record + 3]) << 16; }
+            else { gravity = packed << 5; speed = d[record + 2] << 13; spread = d[record + 3] << 13; }
+            vm.StartShatter(task, model, task.ModelAt, gravity, speed, spread, d[record + 4] << 4, d[record + 5] << 2);
+            task.Model = null; task.ModelAt = -1; vm.Host.Drew(task);
+        }, 0x1d);
+    }
+
+    /// <summary>801fc4c4(TMD object, packets, matrix, gravity, speed, spread, spin, life).</summary>
+    private void StartShatter(BattleEffectTask task, byte[] model, int modelAt, int gravity, int speed, int spread, int spin, int life)
+    {
+        var arctangent = Arctangent ?? throw new BattleEffectException("The battle effect interpreter needs the kernel arctangent (8004b32c) for the shatter (800c0828).");
+        int U32(int at) => BinaryPrimitives.ReadInt32LittleEndian(model.AsSpan(at));
+        int table = modelAt + 12, vertices = table + U32(table), primitives = table + U32(table + 0x10), count = U32(table + 0x14);
+        if (count < 0 || count > 0x10000 || primitives < 0 || primitives >= model.Length) throw new BattleEffectException($"Battle effect f9 1d on {task.Name}: the TMD at 0x{modelAt:x} has {count} primitives at 0x{primitives:x}, outside its bank.");
+        var drawing = new BattleShatterDrawing(task, model, modelAt, task.Object.AsSpan(0xc, 0x20).ToArray(), count, life);
+        int cursor = primitives;
+        ushort H(int at) => BinaryPrimitives.ReadUInt16LittleEndian(model.AsSpan(at));
+        for (int n = 0; n < count; n++)
+        {
+            int flag = model[cursor + 2], mode = model[cursor + 3], key = (mode & 0x1c) | ((flag & 1) ^ 1) << 8;
+            var corners = ShatterCorners(key) ?? throw new BattleEffectException($"Battle effect f9 1d on {task.Name}: TMD primitive {n} (flag {flag:x2}, mode {mode:x2}) is not one 801fc4c4 shatters (it would reuse the previous corners).");
+            var points = new int[4];
+            for (int k = 0; k < 4; k++) points[k] = vertices + H(cursor + corners[Math.Min(k, corners.Length - 1)]) * 8;
+            short Axis(int corner, int axis) => (short)H(points[corner] + axis * 2);
+            // The centre: the corners summed in 16 bits, a quad / 4 and a triangle / 3 (toward zero; 55555556h).
+            var centre = new short[3];
+            for (int axis = 0; axis < 3; axis++)
+            {
+                int sum = (short)(Axis(0, axis) + Axis(1, axis) + Axis(2, axis) + (corners.Length == 4 ? Axis(3, axis) : 0));
+                centre[axis] = (short)(corners.Length == 4 ? (sum < 0 ? sum + 3 : sum) >> 2 : (int)(((long)sum * 0x55555556L) >> 32) - (sum >> 31));
+            }
+            for (int k = 0; k < 4; k++) for (int axis = 0; axis < 3; axis++) drawing.Set16(n, 0x34 + k * 8 + axis * 2, Axis(k, axis) - centre[axis]);
+            for (int axis = 0; axis < 3; axis++) drawing.Set32(n, 0x10 + axis * 4, centre[axis] << 16);
+            // The velocity: (speed + rand * spread >> 8, 0, 0) turned by RotMatrix(0, ratan2(dz, dx), ratan2(dy, planar)) of the
+            // centre seen from the point at 801fce14 (0, 0, 0) (800c0828, 8003f738, ApplyMatrixLV 8004947c).
+            int r = (Host.Random() & 0xff) * spread; r = (r < 0 ? r + 0xff : r) >> 8;
+            int dx = centre[0], dy = centre[1], dz = centre[2];
+            int planar = Xeno.Battling.BattlingMath.SquareRoot0(unchecked(dx * dx + dz * dz));
+            var matrix = new Xeno.Battling.BattlingMatrix();
+            Xeno.Battling.BattlingMath.RotMatrix(0, arctangent.Atan2(dz, dx), arctangent.Atan2(dy, planar), ref matrix);
+            Xeno.Battling.BattlingMath.Apply(matrix, new Xeno.Battling.BattlingVector { X = speed + r }, out var velocity);
+            drawing.Set32(n, 0x20, velocity.X); drawing.Set32(n, 0x24, velocity.Y); drawing.Set32(n, 0x28, velocity.Z);
+            drawing.Set16(n, 0, 0); drawing.Set16(n, 2, 0); drawing.Set16(n, 4, 0);
+            for (int axis = 0; axis < 3; axis++)
+            {
+                int s = (Host.Random() & 0xff) * spin; int v = (s < 0 ? s + 0xff : s) >> 8; int half = (v + (int)((uint)s >> 31)) >> 1;
+                drawing.Set16(n, 8 + axis * 2, v - half);
+            }
+            drawing.Set32(n, 0x30, gravity);
+            cursor += (model[cursor + 1] + 1) * 4;
+        }
+        var shatter = new BattleEffectTask { Name = $"{task.Name}/module 3 shatter", Ticker = BattleEffectTicker.ModuleDrawing, ModuleDrawing = drawing };
+        Add(shatter); ModuleDrawingsStarted++; Host.Spawned(shatter);
+    }
+}
