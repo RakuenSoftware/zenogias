@@ -19,6 +19,7 @@ public partial class DiscFieldView : Node3D
     public XenoFieldHost Host = null!;
     public XenoFieldState State = null!;
     public int FieldId { get; private set; }
+    private Xeno.Sound.XenoSound _sound = null!;
 
     /// <summary>The installed discs (copy install), opened once per process.</summary>
     public static XenoDiscSet Discs(string root) => _discs ??= XenoDiscSet.Open(root);
@@ -40,17 +41,24 @@ public partial class DiscFieldView : Node3D
             using var program = System.Text.Json.JsonDocument.Parse($"{{\"source\":{{\"field\":{FieldId}}},\"world\":{{}}}}");
             State = new XenoFieldState(program.RootElement);
             var world = loop.Campaign ??= new XenoWorld();
-            var sound = GetNode<XenogearsAssets>("/root/XenogearsAssets").Sound(disc);
+            var sound = _sound = GetNode<XenogearsAssets>("/root/XenogearsAssets").Sound(disc);
             sound.EnterField(); // 80077f18/80077f20 slots, 80085890 common field set
             Host = new XenoFieldHost(Field, world, State) { Sound = sound };
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();
+            // 800a5ed0: after field init (80070cc8 runs the startup scripts, 800a28d4 -> 800a1ec8) a pending music change
+            // is requested (80085b20); 75 in a startup script names the field's music this way.
+            if (sound.PendingMusic == -1) sound.RequestMusic(sound.RequestedMusic);
             loop.DiscFieldReady(this);
         }
         catch (Exception error) { loop.FieldFailed($"Cannot run field {FieldId} from the disc: {error}"); }
     }
 
     /// <summary>One field frame of scripts (800a2030).</summary>
-    public void Tick() => Interpreter.Frame();
+    public void Tick()
+    {
+        Interpreter.Frame();
+        _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
+    }
 }

@@ -71,6 +71,11 @@ internal static class RetailCases
             host.RecordedSound.Tracks = sound.GetProperty("tracks").GetInt32();
             host.FieldChangeRequested = sound.GetProperty("field_change").GetBoolean();
             host.DiscBusy = sound.GetProperty("busy").GetBoolean();
+            if (sound.TryGetProperty("pending", out var pending))
+            {
+                host.RecordedSound.PendingMusic = pending.GetInt32(); host.RecordedSound.MusicStartVolume = sound.GetProperty("start_volume").GetInt32();
+                host.RecordedSound.MusicBankLoading = sound.GetProperty("bank_loading").GetBoolean(); host.FieldRunning = sound.GetProperty("running").GetBoolean();
+            }
         }
         var vm = new FieldInterpreter(script, bank, host);
         var entities = item.GetProperty("entities");
@@ -99,6 +104,12 @@ internal static class RetailCases
         if (after.TryGetProperty("calls", out var calls))
         {
             var expected = calls.EnumerateArray().Select(c => c.GetString()!).ToArray();
+            if (after.TryGetProperty("music", out var music))
+            {
+                var r = host.RecordedSound; int requested = music[0].GetInt32(), pendingAfter = music[1].GetInt32(), start = music[2].GetInt32();
+                if (requested != r.RequestedMusic || pendingAfter != r.PendingMusic || start != r.MusicStartVolume)
+                    return $"music state retail {requested}/{pendingAfter}/{start}, runtime {r.RequestedMusic}/{r.PendingMusic}/{r.MusicStartVolume}";
+            }
             if (!expected.SequenceEqual(host.RecordedSound.Calls)) return $"sound calls retail [{string.Join("; ", expected)}], runtime [{string.Join("; ", host.RecordedSound.Calls)}]";
         }
         if ((after.GetProperty("ended").GetInt32() != 0) != vm.SlotEnded) return $"slot ended: retail {after.GetProperty("ended").GetInt32()}, runtime {vm.SlotEnded}";

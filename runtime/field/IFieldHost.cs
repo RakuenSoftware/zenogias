@@ -53,6 +53,9 @@ public interface IFieldHost
     IFieldSound Sound { get; }
     /// <summary>800adb1c: a field change has been requested (read by the music opcodes fe0e/fe0f at 8008c8d0).</summary>
     bool FieldChangeRequested { get; }
+    /// <summary>800adbdc != 0: the field is running (set -1 at field start 80077fe4, cleared on leaving 80079514); the music
+    /// opcodes 72/75 wait for it (8008f728).</summary>
+    bool FieldRunning { get; }
     /// <summary>8008a558: the disc reader is busy (800adb2c set or 800286cc reading); fe b0 waits (8008aadc).</summary>
     bool DiscBusy { get; }
 }
@@ -78,4 +81,5 @@ public class UnboundFieldHost : IFieldHost
     public virtual IFieldSound Sound => RecordedSound;
     public bool FieldChangeRequested { get; set; }
     public bool DiscBusy { get; set; }
+    public bool FieldRunning { get; set; } = true;
 }

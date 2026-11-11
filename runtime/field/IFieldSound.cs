@@ -24,7 +24,19 @@ public interface IFieldSound
     /// <summary>8004f36c: the field's music piece has been started (80085ed0).</summary>
     bool MusicActive { get; }
     /// <summary>8004f324: the field music requested by scripts (0xff = none).</summary>
-    int RequestedMusic { get; }
+    int RequestedMusic { get; set; }
+    /// <summary>8004f308: -1 while the per-frame music step (80078b5c -> 80085c90) has work left.</summary>
+    int PendingMusic { get; set; }
+    /// <summary>8004f354 == 1: the requested piece's bank is still streaming.</summary>
+    bool MusicBankLoading { get; }
+    /// <summary>8004f340: 0 = the next start is silent (72), -1 = full volume (75).</summary>
+    int MusicStartVolume { get; set; }
+    /// <summary>80085eec: closes a held piece (8004f2fc).</summary>
+    void CloseHeldMusic();
+    /// <summary>8001b66c: stops and releases the started piece and its bank.</summary>
+    void ReleaseMusic();
+    /// <summary>80085b20(music, 0): the field-change music request (bank stream, sequence read, step armed).</summary>
+    void RequestMusic(int music);
     /// <summary>8003a89c(80062528, ...): music volume ramp.</summary>
     void FadeMusic(int volume, int ticks);
     /// <summary>8003a948(80062528, ...): music pitch ramp in semitones.</summary>
@@ -43,6 +55,12 @@ public sealed class RecordingFieldSound : IFieldSound
     public int Tracks;
     public bool MusicActive { get; set; }
     public int RequestedMusic { get; set; } = 0xff;
+    public int PendingMusic { get; set; }
+    public bool MusicBankLoading { get; set; }
+    public int MusicStartVolume { get; set; }
+    public void CloseHeldMusic() => Calls.Add("close-held");
+    public void ReleaseMusic() => Calls.Add("release");
+    public void RequestMusic(int music) => Calls.Add($"request {music}");
     public void PlaySound(int sound, int volume, int pan, int channel) => Calls.Add($"sound {sound} {volume} {pan} {channel}");
     public void PlayOrStopSound(int sound, int channel) => Calls.Add($"sound-or-stop {sound} {channel}");
     public void FadeChannel(int driverChannel, int volume, int ticks) => Calls.Add($"fade-channel {driverChannel} {volume} {ticks}");

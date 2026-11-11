@@ -40,4 +40,6 @@ public sealed class XenoFieldHost : IFieldHost
     public bool FieldChangeRequested => Field.Transition.Phase != FieldTransitionPhase.Idle;
     /// <summary>8008a558: disc reads complete synchronously at runtime, so the reader is never busy.</summary>
     public bool DiscBusy => false;
+    /// <summary>800adbdc: the field runs until its exit (80079514); the disc field view lives exactly that long.</summary>
+    public bool FieldRunning => true;
 }

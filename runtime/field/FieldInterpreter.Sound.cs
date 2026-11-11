@@ -9,6 +9,8 @@ public sealed partial class FieldInterpreter
 {
     private void RegisterSound()
     {
+        Register(0x72, static vm => vm.FieldMusic(0));                                                                       // 8008f724
+        Register(0x75, static vm => vm.FieldMusic(-1));                                                                      // 8008f76c
         Register(0x74, static vm => { vm.Host.Sound.PlayOrStopSound(vm.ImmediateOrVariable(1), 3); vm.Advance(3); });  // 8008f668
         Register(0x15d, static vm =>                                                                                         // 8008f6ac
         {
@@ -56,6 +58,34 @@ public sealed partial class FieldInterpreter
             if (vm.U8(2) == 1) { vm.Host.Sound.FinishBankChange(); vm.Yielded = true; vm.Advance(3); }                       // 8008ab10
             else { vm.Host.Sound.BeginBankChange(vm.ImmediateOrVariable(3), vm.ImmediateOrVariable(5)); vm.Advance(7); }   // 8008ab9c
         });
+    }
+
+    /// <summary>
+    /// 72 / 75 (8008f724 / 8008f76c -> 8008f7b8): wait for the running field (800adbdc); set the start volume (8004f340);
+    /// without a field change the piece only becomes the requested music (8004f324), releasing a different one and
+    /// closing a held one; during a field change it waits for the disc, a streaming bank and the music step, then
+    /// requests the piece (80085b20) when it differs.
+    /// </summary>
+    private void FieldMusic(int startVolume)
+    {
+        if (!Host.FieldRunning) { Yielded = true; return; }
+        var sound = Host.Sound;
+        sound.MusicStartVolume = startVolume;
+        int music = ImmediateOrVariable(1);
+        if (!Host.FieldChangeRequested)
+        {
+            sound.CloseHeldMusic();
+            if (music != sound.RequestedMusic) { sound.ReleaseMusic(); sound.PendingMusic = -1; }
+            sound.RequestedMusic = music;
+            Advance(3);
+            return;
+        }
+        if (Host.DiscBusy || !Host.FieldRunning || sound.MusicBankLoading || sound.PendingMusic == -1) { Yielded = true; return; }
+        if (music != sound.RequestedMusic)
+        {
+            sound.ReleaseMusic(); sound.RequestedMusic = music; sound.PendingMusic = -1; sound.RequestMusic(music);
+        }
+        Advance(3);
     }
 
     /// <summary>

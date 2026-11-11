@@ -47,6 +47,9 @@ class SoundSandbox(base.Sandbox):
             0x800295d8: lambda a: self.read.update(file=a[0], directory=self.read.get('current')) or 0,
             0x80028a60: lambda a: 0,
             0x80037fd8: lambda a: self.calls.append('bank-finish') or 0x7777,
+            0x80085eec: lambda a: self.calls.append('close-held'),
+            0x8001b66c: lambda a: self.calls.append('release'),
+            0x80085b20: lambda a: self.calls.append(f'request {a[0]}'),
             0x8003bdfc: lambda a: 0,
             0x800320e8: lambda a: 0,
         }
@@ -81,6 +84,10 @@ class SoundSandbox(base.Sandbox):
             original(0x80062528, struct.pack('<I', MUSIC_HANDLE))
             original(SLOTS, struct.pack('<4I', *(0x5100 + slot for slot in range(4))))
             original(0x800afd18, struct.pack('<I', sound['phase_slot']))
+            original(0x8004f308, struct.pack('<i', sound['pending']))
+            original(0x8004f340, struct.pack('<i', sound['start_volume']))
+            original(0x8004f354, struct.pack('<I', 1 if sound['bank_loading'] else 0))
+            original(0x800adbdc, struct.pack('<i', -1 if sound['running'] else 0))
         # The base run writes memory then starts the handler; prepare the sound words between the two.
         start = self.cpu.emu_start
         def emu_start(*args, **kwargs):
@@ -99,6 +106,7 @@ class SoundSandbox(base.Sandbox):
             slot = sound['phase_slot']
             if struct.unpack('<I', self.r(SLOTS + 4 * slot, 4))[0] != 0x7777: raise RuntimeError('fe b0 phase 1 stored the bank elsewhere')
         after['calls'] = self.calls
+        after['music'] = list(struct.unpack('<i', self.r(0x8004f324, 4))) + list(struct.unpack('<i', self.r(0x8004f308, 4))) + list(struct.unpack('<i', self.r(0x8004f340, 4)))
         return after
 
 
@@ -122,6 +130,7 @@ def instruction(rng, op):
         a = struct.pack('<h', rng.randrange(-24, 25)) if flags & 0x80 else struct.pack('<H', base.variable(rng))
         b = struct.pack('<h', rng.randrange(0, 0x200)) if flags & 0x40 else struct.pack('<H', base.variable(rng))
         return bytes([0xfe, sub]) + a + b + bytes([flags])
+    if op in (0x72, 0x75): return bytes([op]) + (struct.pack('<H', 0x8000 | rng.choice([0xff, rng.randrange(0, 0x60)])) if rng.random() < 0.7 else struct.pack('<H', base.variable(rng)))
     if sub == 0xb0:
         if rng.random() < 0.5: return bytes([0xfe, sub, 1])
         resource = rng.choice([rng.randrange(0, 0x40), 0x80 | rng.randrange(0, 0x40)])
@@ -129,7 +138,7 @@ def instruction(rng, op):
     raise ValueError(op)
 
 
-OPCODES = [0x74, 0x15d, 0x162, 0x163, 0x164, 0x165, 0x166, 0x18c, 0x10e, 0x10f, 0x1b0]
+OPCODES = [0x72, 0x75, 0x74, 0x15d, 0x162, 0x163, 0x164, 0x165, 0x166, 0x18c, 0x10e, 0x10f, 0x1b0]
 
 
 def main():
@@ -143,7 +152,7 @@ def main():
                         party=[rng.choice([0, 1, 2, 3, 0xff]) for _ in range(3)], pad=0, accumulated=0, ended=rng.randrange(2),
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=[base.random_entity(rng) for _ in range(base.ACTOR_COUNT)],
                         sound=dict(music_active=rng.random() < 0.5, requested=rng.choice([0xff, rng.randrange(0, 0x60)]), field_change=rng.random() < 0.5,
-                                   busy=rng.random() < 0.2, tracks=rng.choice([0, rng.randrange(1 << 24)]), phase_slot=rng.randrange(4)))
+                                   busy=rng.random() < 0.2, pending=rng.choice([-1, 0, 0]), start_volume=rng.choice([-1, 0]), bank_loading=rng.random() < 0.2, running=rng.random() < 0.8, tracks=rng.choice([0, rng.randrange(1 << 24)]), phase_slot=rng.randrange(4)))
             case['after'] = box.run(case)
             cases.append(case)
     Path(out).write_text(json.dumps(cases))
