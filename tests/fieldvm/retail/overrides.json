@@ -194,14 +194,79 @@
   "note": "8008aacc: mode byte +2: 1 adds 2 after the fe byte (8008ab90: 3 bytes); otherwise operands +3,+5 and 6 (8008aca8: 7 bytes); waits re-run the instruction (8008acc0)"
  },
  "fc": {
-  "length": 6,
+  "length": 5,
   "flow": "next",
-  "note": "8009bf8c: actor byte +1 == 0xff adds 6 (8009c004); otherwise the dialogue routine of d4 (8009c01c) for that actor"
+  "note": "8009bf8c: actor +1; present: the d4 dialogue path (8009c01c: +1, then 8009c5a8 adds 4 at 8009cc7c); absent (0xff) adds 6, also skipping the 1-byte 9c that follows (8009c004)"
  },
  "06": {
   "length": 5,
   "flow": "call",
   "target": 1,
   "note": "800a1730: like 05 but pushes PC+5 (two operand bytes after the target are not read here)"
+ },
+ "d4": {
+  "length": 5,
+  "flow": "next",
+  "note": "8009c01c: actor +1, PC+1 (8009c054), then 8009c5a8 adds 4 (8009cc7c); absent actor adds 6, skipping the following 1-byte 9c (8009c09c)"
+ },
+ "d2": {
+  "length": 4,
+  "flow": "next",
+  "note": "8009c0b4 -> 8009c5a8, which adds 4 (8009cc7c)"
+ },
+ "f5": {
+  "length": 4,
+  "flow": "next",
+  "note": "8009c12c -> 8009c5a8(.., 3), which adds 4 (8009cc7c)"
+ },
+ "03": {
+  "length": 4,
+  "flow": "next",
+  "note": "8009c104 -> 8009c5a8(.., 2), which adds 4 (8009cc7c)"
+ },
+ "72": {
+  "length": 3,
+  "flow": "next",
+  "note": "8008f724: waits for 800adbdc, then 8008f7b8 reads 800acdec +1 and adds 3 (8008f830/8008f8e0)"
+ },
+ "75": {
+  "length": 3,
+  "flow": "next",
+  "note": "8008f76c: as 72 with 80053340 = -1; 8008f7b8 adds 3"
+ },
+ "47": {
+  "length": 6,
+  "flow": "next",
+  "note": "80092ea0 -> 80092894, which adds 6 (80092b34); waiting paths undo the advance (80092be0)"
+ },
+ "5c": {
+  "length": 3,
+  "flow": "next",
+  "note": "800a0228: runs bc (800a0d3c, +1) then adds 2 (800a0490); other path adds 3 (800a04f4)"
+ },
+ "da": {
+  "length": 17,
+  "flow": "next",
+  "note": "800921e8: adds 0x11 (800923b4)"
+ },
+ "5b": {
+  "length": 1,
+  "flow": "stop",
+  "note": "80095284: clears the motion vectors and yields without moving the PC: the slot stays on this instruction"
+ },
+ "92": {
+  "length": 1,
+  "flow": "stop",
+  "note": "800a19b0: resets all eight slots (as 800a2364), the call depth and +0x84, yields; entry 1 restarts on the next frame"
+ },
+ "fe4a": {
+  "length": 4,
+  "flow": "next",
+  "note": "8008ace8: waits by undoing the fe advance (8008ad3c, 8008ae34); operand 800acdec ex+1; adds 3 after the fe byte (8008ae14)"
+ },
+ "fe64": {
+  "length": 4,
+  "flow": "next",
+  "note": "8008f5e4: operand 800acdec ex+1; adds 3 after the fe byte (8008f628) or undoes the fe advance (8008f640); yields"
  }
 }
