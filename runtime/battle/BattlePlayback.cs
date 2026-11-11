@@ -104,11 +104,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             var aimed = task.Target ?? throw new BattleEffectException($"Battle effect f8 on {task.Name} has no target task (+74).");
             return EventResults[aimed.Slot];
         }
-        var playback = _encounter.State.Queue.Playback;
-        if (!playback.AwaitingPlayback) throw new BattleEffectException($"Battle effect f8 on {task.Name} reads the action result outside an action.");
-        ref readonly var action = ref playback.Current;
         var target = task.Target ?? throw new BattleEffectException($"Battle effect f8 on {task.Name} has no target task (+74).");
-        return action.Impact[target.Slot].Type;
+        return RecordResult(target.Slot, $"Battle effect f8 on {task.Name}");
     }
     public void Drew(BattleEffectTask task) => Presentation?.Invoke(task);
     /// <summary>8b: the current action's results show (BattleDamageDisplays.Dispatch is 800bd2e4's order and type-7 rule).</summary>
@@ -134,15 +131,24 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// 1; OP45 and 800aa384 write its result bytes), an action the current one's results (ffh: no packet).</summary>
     private int GearResult(int slot)
     {
-        var playback = _encounter.State.Queue.Playback;
-        // 800c360c stays where the last start left it: 1 after a battle event's Gear action (800aa384), the action's
-        // record during an action.
-        if (_gearEvent || _eventRecord && !playback.AwaitingPlayback) return (uint)slot < (uint)EventResults.Length ? EventResults[slot] : 0xff;
-        if (!playback.AwaitingPlayback) throw new BattleEffectException("A Gear program reads an action result (800c4000) outside an action.");
-        if ((uint)slot >= BattleState.SlotCount) return 0xff;
-        int type = playback.Current.Impact[slot].Type;
+        int type = RecordResult(slot, "A Gear program");
         return type < 0 ? 0xff : type & 0xff;
     }
+    /// <summary>800c4000 + (800c360c - 1) * 48h + slot: the result byte of the record the last start left current: a battle
+    /// event's record 0 after its Gear action (800aa384) or drawing, the current action's during an action, the last
+    /// action's after it (the records stay until the next action is built).</summary>
+    private int RecordResult(int slot, string reader)
+    {
+        var playback = _encounter.State.Queue.Playback;
+        if (_gearEvent || _eventRecord && !playback.AwaitingPlayback) return (uint)slot < (uint)EventResults.Length ? EventResults[slot] : 0xff;
+        if ((uint)slot >= BattleState.SlotCount) return -1;
+        if (playback.AwaitingPlayback) return playback.Current.Impact[slot].Type;
+        if (!_lastAction) throw new BattleEffectException($"{reader} reads an action result (800c4000) before any action.");
+        return _lastImpact[slot].Type;
+    }
+    private DamagePackets _lastImpact;
+    private bool _lastAction;
+
     /// <summary>Gear 3f (800bf6cc -> 800bd2e4): while an action driver runs (800c3610; a battle event's Gear action has
     /// none) the current action's results show.</summary>
     private void GearHits()
@@ -381,6 +387,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     public string Describe()
     {
         if (_travel != null) return $"travel leg {_travel.Index}/{_travel.Route.Length} final={_travel.Final} at ({_travel.Task.S16(2)},{_travel.Task.S16(0xa)}) to ({_travel.Task.S16(0xa0)},{_travel.Task.S16(0xa4)}) distance {_travel.Distance} animation {_travel.Task.Animation} cursor 0x{_travel.Task.Cursor:x}";
+        if (_gearAction && Gears!.Gear(Gears.Acting) is { } gear) return $"Gear slot {Gears.Acting} animation {gear.Animation} cursor 0x{gear.Cursor:x} op {(gear.Cursor >= 0 && gear.Cursor + 2 <= gear.Program.Length ? Convert.ToHexString(gear.Program, gear.Cursor, Math.Min(6, gear.Program.Length - gear.Cursor)) : "-")} +35 {gear.U8(0x35)} waits(+4c {gear.ConditionResume:x} +50 {gear.TimerResume:x} +54 {gear.LandingResume:x})";
         if (_drawing != null) return $"drawing {_drawing.Name} animation {_drawing.Animation} cursor 0x{_drawing.Cursor:x} wait {_drawing.Wait} cycled {_cycled}";
         return $"delay {_delay}";
     }
@@ -567,6 +574,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
 
     private void Begin(BattleState state, in BattleAction action)
     {
+        _lastImpact = action.Impact; _lastAction = true;
         var actor = state.Queue.Actor ?? throw new InvalidOperationException("A playback action has no acting combatant.");
         if (actor.Mounted && Gears != null && action.Kind is BattleActionKind.Attack or BattleActionKind.Animation or BattleActionKind.Approach or BattleActionKind.Return)
         {
@@ -583,7 +591,10 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             };
             // 800c3e30 is the record's target mask (+14e); a return names its slot.
             Gears.StartAction(actor.Slot, animation, action.TargetMask != 0 ? action.TargetMask : 1 << action.Target);
-            _gearAction = true; Drawings++;
+            // A return (record fe, 800b9d8c) sets the driver state 0ah, which ends the action (800b8ebc) once nothing is
+            // pending (800ba2d4: 800bf720 against 80059464), the Gear walking home on its own; the others end at the
+            // program's 02/03 (800b9258).
+            _gearAction = action.Kind != BattleActionKind.Return; Drawings++;
             return;
         }
         switch (action.Kind)

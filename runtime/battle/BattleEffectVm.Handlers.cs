@@ -415,6 +415,16 @@ public sealed partial class BattleEffectVm
         }, 0xba);
         // bb 80020e14: roll +30 += signed operand.
         Register(static (vm, task, at, o) => { task.Set16(0x30, task.U16(0x30) + (sbyte)o[0]); return Exit.Advance; }, 0xbb);
+        // ae 800214d4: the drawing object's rotation word +4 (z) += s8 operand << 4 (negated when mirrored, +ac bit 2), +3c
+        // bit 28 (redraw); nothing without an object (+20).
+        Register(static (vm, task, at, o) =>
+        {
+            if ((task.U32(0x3c) & 3) == 0) return Exit.Advance;
+            int step = (sbyte)o[0] << 4; if ((task.SpeedWord & 4) != 0) step = -step;
+            task.SetObject16(4, (short)(System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(task.Object.AsSpan(4)) + step));
+            task.Set32(0x3c, task.U32(0x3c) | 0x10000000u); vm.Host.Drew(task);
+            return Exit.Advance;
+        }, 0xae);
         // b5 80021318: a drawn task (+3c mode != 0) takes scale s8 << 8 (80022000).
         Register(static (vm, task, at, o) => { if ((task.U32(0x3c) & 3) != 0) vm.SetScale(task, (sbyte)o[0] << 8); return Exit.Advance; }, 0xb5);
         // e7 80021340: scale += s16 * 2 (80022000).
