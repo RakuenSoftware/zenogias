@@ -24,15 +24,17 @@ public sealed class BattlePlayback : IBattleEffectHost
     /// <summary>Drawings started, frames run and instructions' tasks, for the report.</summary>
     public int Drawings { get; private set; }
     public long Frames { get; private set; }
+    /// <summary>Prints the travelling sprite's motion each frame (diagnostics).</summary>
+    public static bool Trace = Environment.GetEnvironmentVariable("BATTLEFX_TRACE") == "1";
     /// <summary>Interface actions (attack name shown/hidden, queued camera) for the presentation; null when headless.</summary>
     public Action<BattleAction>? Interface;
     /// <summary>The presentation (renderer) the drawings report to; null when headless.</summary>
     public Action<BattleEffectTask>? Presentation;
 
-    public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, Func<int> random)
+    public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, byte[] arenaConfiguration, Func<int> random)
     {
         _encounter = encounter; _random = random;
-        Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()) };
+        Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()), Terrain = new BattleTerrain(arenaConfiguration) };
         var state = encounter.State;
         EnemySpriteRoster? roster = null;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
@@ -105,6 +107,7 @@ public sealed class BattlePlayback : IBattleEffectHost
         }
         Vm.Frame();
         AdvanceTravel();
+        if (Trace && _travel is { } traced && !traced.Arrived) Console.WriteLine($"TRACE frame {Frames} pos ({traced.Task.S32(0) >> 16},{traced.Task.S32(4) >> 16},{traced.Task.S32(8) >> 16}) v ({traced.Task.S32(0xc)},{traced.Task.S32(0x10)},{traced.Task.S32(0x14)}) g {traced.Task.S32(0x1c)} speed {traced.Task.S32(0x18)} anim {traced.Task.Animation} cursor 0x{traced.Task.Cursor:x} wait {traced.Task.Wait} ground {traced.Task.S16(0x84)}");
         Publish();
         if (!playback.AwaitingPlayback || _receipt != playback.Requested) return;
         bool finished = _travel != null ? _travel.Arrived : _drawing == null ? _delay <= 0 : _cycled || _drawing.Cursor < 0;
@@ -112,6 +115,14 @@ public sealed class BattlePlayback : IBattleEffectHost
         if (!finished) return;
         if (_drawing != null) _drawing.Cycle = null;
         if (!_encounter.CompletePlayback(_receipt)) throw new InvalidOperationException("The drawing no longer owns this playback receipt.");
+    }
+
+    /// <summary>The playback's state for a report: the drawing task (animation, cursor, wait) or the travel leg.</summary>
+    public string Describe()
+    {
+        if (_travel != null) return $"travel leg {_travel.Index}/{_travel.Route.Length} final={_travel.Final} at ({_travel.Task.S16(2)},{_travel.Task.S16(0xa)}) to ({_travel.Task.S16(0xa0)},{_travel.Task.S16(0xa4)}) distance {_travel.Distance} animation {_travel.Task.Animation} cursor 0x{_travel.Task.Cursor:x}";
+        if (_drawing != null) return $"drawing {_drawing.Name} animation {_drawing.Animation} cursor 0x{_drawing.Cursor:x} wait {_drawing.Wait} cycled {_cycled}";
+        return $"delay {_delay}";
     }
 
     private static int Retail(float engine) => (int)Math.Round(engine * 64);

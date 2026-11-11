@@ -194,10 +194,13 @@ public sealed partial class BattleEffectVm
     }
 
     /// <summary>80022cdc: x and z advance by their velocities, then the vertical motion 80022b2c.</summary>
-    public void Motion(BattleEffectTask task)
+    public void Motion(BattleEffectTask task, bool verticalOnly = false)
     {
-        task.Set32(0, task.S32(0) + (MotionScale(task, task.S32(0xc) >> 4) << 4));
-        task.Set32(8, task.S32(8) + (MotionScale(task, task.S32(0x14) >> 4) << 4));
+        if (!verticalOnly)
+        {
+            task.Set32(0, task.S32(0) + (MotionScale(task, task.S32(0xc) >> 4) << 4));
+            task.Set32(8, task.S32(8) + (MotionScale(task, task.S32(0x14) >> 4) << 4));
+        }
         int vy = task.S32(0x10), gravity = task.S32(0x1c);
         if ((task.U32(0x3c) & 0x04000000u) != 0)
         {

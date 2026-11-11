@@ -166,6 +166,11 @@ public sealed partial class BattleEffectVm
         // 8b 800c1b90: the hit cue (800bd2e4).
         Register(static (vm, task, at, o) => { vm.Host.HitCue(task); return Exit.Advance; }, 0x8b);
 
+        // 89 800c18dc -> 800ba768: aim a jump at the destination: flight time t = -(2 vy / g); fractions of the position
+        // cleared; speed +18 = (planar distance << 16) / t; vy += ((min(destination y, ground under it) << 16) - y) / t;
+        // heading -ratan2(dz, dx) with the velocity (800ba59c); one vertical step (80022b2c). (min of the two: y grows down)
+        Register(static (vm, task, at, o) => { vm.AimJump(task); return Exit.Advance; }, 0x89);
+
         // ---- sub-opcodes ----
         // c3 / ec / f9 800c1488: sub-opcode (operand byte 1) through 800b3f04 with the bytes after it; e8 800c136c: the
         // same with the local its byte 2 names (8001fba4). The dispatcher then advances by 8004fc40[op].
@@ -394,6 +399,27 @@ public sealed partial class BattleEffectVm
     {
         foreach (var child in parent.Children) { child.Released = true; child.Cursor = -1; Host.Released(child); }
         parent.Children.Clear();
+    }
+
+    /// <summary>800ba768.</summary>
+    public void AimJump(BattleEffectTask task)
+    {
+        int gravity = task.S32(0x1c); if (gravity == 0) throw new BattleEffectException($"Battle effect 89 on {task.Name}: a jump aimed without gravity divides by zero (800ba790).");
+        int time = -(task.S32(0x10) * 2 / gravity);
+        task.Set32(4, (int)(task.U32(4) & 0xffff0000u)); task.Set32(0, (int)(task.U32(0) & 0xffff0000u)); task.Set32(8, (int)(task.U32(8) & 0xffff0000u));
+        int dx = task.S16(0xa0) - task.S16(2), dz = task.S16(0xa4) - task.S16(0xa);
+        var arctangent = Arctangent ?? throw new BattleEffectException("The battle effect interpreter needs the kernel arctangent (8004b32c).");
+        int heading = -arctangent.Atan2(dz, dx);
+        int distance = Xeno.Battling.BattlingMath.SquareRoot0(unchecked((short)dx * (short)dx + (short)dz * (short)dz));
+        task.Set32(0x18, time != 0 ? (distance << 16) / time : 0);
+        int ground = Terrain == null ? task.S16(0xa2) : Terrain.Ground(task.S16(0xa0), task.S16(0xa2), task.S16(0xa4), task.S32(0x78)).Height;
+        int height = task.S16(0xa2) < ground ? task.S16(0xa2) : ground;  // 800ba870..800ba88c: the higher of the two (y down)
+        if (time != 0) task.Set32(0x10, task.S32(0x10) + ((height << 16) - task.S32(4)) / time);
+        // 800ba59c: heading +32 and the velocity from +18 >> 3 (cos/sin >> 1, >> 8).
+        task.Set16(0x32, heading); int speed = task.S32(0x18) >> 3;
+        task.Set32(0xc, ((Xeno.Battling.BattlingMath.Cos((short)heading) >> 1) * speed) >> 8);
+        task.Set32(0x14, -((Xeno.Battling.BattlingMath.Sin((short)heading) >> 1) * speed) >> 8);
+        Motion(task, verticalOnly: true);
     }
 
     private static void RequireNoTravel(BattleEffectTask task, int at)
