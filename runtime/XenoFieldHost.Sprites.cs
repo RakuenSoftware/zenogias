@@ -249,7 +249,7 @@ public sealed partial class XenoFieldHost
             var entity = Interpreter!.Entities[actor];
             int slot = (int)(entity.Flags12C >> 13) & 7;
             int rig = animation < 0x10 ? OverlayByte(0x800adfb8u + (uint)animation) : animation - 0x10;
-            if (_rigs.ContainsKey(slot)) StartRigAnimation(slot, rig);   // 801e836c: an empty slot starts nothing
+            if (GearRigs.Has(slot)) StartRigAnimation(slot, rig);   // 801e836c: an empty slot starts nothing
             Interpreter.Rigs.Animation[slot] = rig;
             return true;
         }
