@@ -148,6 +148,23 @@ class CreatorDrawingOrderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'part-drawn'):self.compile([0xc3,0x3b, 0x8e],header=0x0400)
 
 
+class CreatorLineTests(unittest.TestCase):
+    def test_c3_1e_draws_a_line_to_the_creator_once_a_frame_shows_it(self):
+        # 800b61b0: +34 set and draw callback 800b6004 (flat line, colour +28, own position to the creator's +70).
+        compiler=CreatorDrawingOrderTests().compile([0xc3,0x1e, 0xbe,0,0, 0x8e])
+        found=[command for _,command in commands(compiler)]
+        line=[command['args'] for command in found if command['type']=='sprite.style' and 'motion_line_to_actor' in command['args']]
+        self.assertEqual(line[0]['motion_line_to_actor'],'1000')
+        self.assertEqual((line[0]['motion_line_reference_height'],line[0]['motion_line_quantum']),(224,1/64))
+        self.assertEqual(line[0]['color'][:3],[128/255]*3)
+        self.assertEqual([command['args']['visible'] for command in found if command['type']=='actor.visible'][-2:],[False,True])
+        flow=next(item for item in compiler.catalog if item['id']=='t')
+        self.assertTrue(any(command['args'].get('motion_line_to_actor')=='' for command in flow['end_commands'] if command['type']=='sprite.style'))
+
+    def test_a_root_has_no_creator_line(self):
+        with self.assertRaisesRegex(ValueError,'root drawing'):CreatorDrawingOrderTests().compile([0xc3,0x1e, 0x8e],parent=None)
+
+
 class GeometryGreyTests(unittest.TestCase):
     def tints(self,mode,red=0):
         # F9 3A with its table 3 bytes past the operand: r, g, b, ticks 24, mode, weight 32 (Emeralda / char 10 row 5).

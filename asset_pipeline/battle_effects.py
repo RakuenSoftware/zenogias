@@ -1633,6 +1633,16 @@ class BattleEffectCompiler:
                 # submits a drawing has no affected presentation; reject an
                 # actual drawing until its depth policy has been converted.
                 state['depth_order_requested']=True;pc+=1
+            elif op==0xc3 and data[pc]==0x1e:
+                # 800b61b0 sets +34 (no drawing until a frame op clears it, as for C3 05), replaces the draw callback
+                # (task +1c +8, 8001cd64) with 800b6004 and stores 40h (flat line) in the colour code +2b. 800b6004
+                # draws a one-pixel line in colour +28 from the object's projected position (+2/+6/+a) to its
+                # creator's (+70), linked at the object's own depth.
+                if parent is None:raise ValueError('A line to the creator in a root drawing.')
+                pc+=1;state['motion_line']=True;frame=1
+                emit([dict(type='actor.visible',args=dict(actor=actor,visible=False)),dict(type='sprite.style',args=dict(actor=actor,color=[value/255 for value in state['color']]+[state['opacity']],motion_line_to_actor=parent,motion_line_reference_height=224,motion_line_quantum=1/64))])
+                reset=dict(type='sprite.style',args=dict(actor=actor,motion_line_to_actor=''))
+                if reset not in flow['end_commands']:flow['end_commands'].append(reset)
             elif op==0xc3 and data[pc]==0x05:
                 if mode not in (4,9):raise ValueError('Unverified motion-line task layout.')
                 pc+=1;state['motion_line']=True;frame=1
@@ -1894,7 +1904,7 @@ class BattleEffectCompiler:
                 for edge in node['transitions']:commands.extend(edge.get('commands',[]))
             for command in commands:
                 args=command.get('args',{})
-                for key in ('target','facing_from_actor','angle_from_actor','scale_from_actor','velocity_from_actor','depth_from_actor'):
+                for key in ('target','facing_from_actor','angle_from_actor','scale_from_actor','velocity_from_actor','depth_from_actor','motion_line_to_actor'):
                     if args.get(key)==parent:
                         command.setdefault('args_from',{})[key]=own+['parent_actor'];args.pop(key)
         flow['enter_commands']=enter_commands
