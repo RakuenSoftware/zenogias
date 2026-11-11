@@ -1774,13 +1774,13 @@ class BattleEffectCompiler:
                 # Mode 4 scales each colour by (32 - weight) / 32. Mode 3 moves each colour toward its own grey: the
                 # stage palette's 15-bit entries (80025d4c, refreshed from 800d3604 each frame at 800a6b70) to
                 # g + floor((c - g) * (32 - weight) / 32), g = (r + g + b) / 3 in 5-bit levels (GTE GPF at 80025f2c),
-                # and the background primitives' 8-bit colours (800a6884, mean at 800a697c, step truncated). Not
-                # reproduced: 80025d4c masks a negative step per field (80025f44..80025f70), which also sets the next
-                # field's lowest bit. Mode 0 targets the colour itself plus the offsets (80025dd0, 800a6910), so with
+                # where a negative step is masked to its field (80025f44..80025f70) and its borrow ORs into the next
+                # field's lowest bit (packed_borrow); and the background primitives' 8-bit colours (800a6884, mean at
+                # 800a697c, step truncated toward zero). Mode 0 targets the colour itself plus the offsets (80025dd0, 800a6910), so with
                 # zero offsets nothing changes while the weight still ramps. Colour offsets (non-zero r, g, b) and
                 # modes 1 and 2 (half and quarter colour) are not converted.
                 if (red,green,blue)!=(0,0,0) or mode_value not in (0,3,4) or weight>32 or ticks==0:raise ValueError(f'Untranslated geometry palette transform {(red,green,blue,ticks,mode_value,weight)}.')
-                emit([dict(type='environment.tint',args=dict(weight=weight,ticks=ticks*2,**({3:dict(target='grey',levels=32),0:dict(target='own')}.get(mode_value,{}))))])
+                emit([dict(type='environment.tint',args=dict(weight=weight,ticks=ticks*2,**({3:dict(target='grey',levels=32,packed_borrow=True),0:dict(target='own')}.get(mode_value,{}))))])
             elif op==0xca:
                 offset=pc+struct.unpack_from('<h',data,pc)[0];pc+=2
                 red,green,blue,ticks,mode_value=data[offset:offset+5]

@@ -173,7 +173,7 @@ class GeometryGreyTests(unittest.TestCase):
 
     def test_mode_3_moves_the_stage_palette_toward_grey_in_32_levels(self):
         # 800b3cd4 ramps over ticks*2 frames; 80025d4c works on 5-bit palette fields (tests/validate_geometry_grey.py).
-        self.assertEqual(self.tints(3),[dict(weight=32,ticks=48,target='grey',levels=32)])
+        self.assertEqual(self.tints(3),[dict(weight=32,ticks=48,target='grey',levels=32,packed_borrow=True)])
 
     def test_mode_4_stays_the_darkening_tint(self):
         self.assertEqual(self.tints(4),[dict(weight=32,ticks=48)])

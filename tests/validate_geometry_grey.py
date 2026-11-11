@@ -1,19 +1,23 @@
-"""Retail oracle for F9 3A mode 3 (toward grey) on the stage palette: runs the executable's palette transform 80025d4c
-under Unicorn (its one GTE instruction, GPF at 80025f2c, and the IR0 load at 80025d84 are supplied) and compares every
-15-bit entry with the converted rule the engine's GeometryTint applies in 32 channel levels:
-g = (r + g + b) // 3, level = g + floor((level - g) * W / 32), W = 32 - weight.
+"""Retail oracle for F9 3A mode 3 (toward grey). Runs, under Unicorn:
+- the executable's stage palette transform 80025d4c (its GTE instruction GPF at 80025f2c and the IR0 load at 80025d84
+  are supplied) and compares every 15-bit entry exactly with the rule the engine's GeometryTint applies in 32 packed
+  levels: g = (r + g + b) // 3, step = floor((level - g) * W / 32), W = 32 - weight; a negative step is masked to its
+  field (80025f44..80025f70) and its borrow sets the next field's lowest bit (red -> green, green -> blue);
+- the battle overlay's background colour transform 800a6884 (mode 3, mean at 800a697c) on 8-bit colours, compared
+  exactly with c' = g + trunc((c - g) * W / 32).
+Mode 0 with zero offsets (the colour itself as the target) is checked to keep every palette entry.
+--cases-out=PATH writes retail input/output samples for tests/geometry_tint_contracts.tscn (-- --retail-cases=PATH),
+which checks the engine's GeometryTint.Desaturate and DesaturateColor against them.
 
-Retail also masks a negative step per field (80025f44..80025f70), which ORs a carry into the next field's lowest bit;
-that artefact is counted and checked separately and is not reproduced by the engine. Mode 0 with zero offsets (the
-colour itself as the target) is checked to keep every entry.
-
-Usage: validate_geometry_grey.py --executable=SLUS_006.64
+Usage: validate_geometry_grey.py --executable=SLUS_006.64 --disc=disc1.bin [--cases-out=cases.json]
 """
 import hashlib
+import json
 import random
 import struct
 import sys
 from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 
 EXECUTABLE_SHA256='dc0b2dd786203d4cce5927c5a3fc85a18f39a3f7406078860076ebb0bbae7119'
 
@@ -45,33 +49,67 @@ def retail_palette(executable,colors,mode,keep):
 
 
 def converted(color,keep):
-    """The engine rule in 32 levels; 0 (transparent) is kept. Returns (fields, carry bits retail ORs in)."""
-    if color==0:return 0,0
-    levels=[(color>>shift)&31 for shift in (0,5,10)];grey=sum(levels)//3
-    steps=[((level-grey)*keep)//32 for level in levels]
-    word=0x8000|sum((grey+step)<<shift for step,shift in zip(steps,(0,5,10)))
-    carry=(0x20 if steps[0]<0 else 0)|(0x400 if steps[1]<0 else 0)
-    return word,carry
+    """The engine rule in 32 packed levels; 0 (transparent) is kept; the 8000h bit is always set."""
+    if color==0:return 0
+    levels=[(color>>shift)&31 for shift in (0,5,10)];grey=sum(levels)//3;word=0x8000;borrow=False
+    for level,shift in zip(levels,(0,5,10)):
+        step=((level-grey)*keep)//32;field=(grey+(step&31))&31
+        if borrow:field|=1
+        borrow=step<0;word|=field<<shift
+    return word
+
+
+def retail_background(executable,overlay,colors,keep):
+    """800a6884(a0=out, a1=slot 0, a2=colour) with slot 0 at 800c3aac: enabled, mode 3, weight byte keep, offsets 0."""
+    from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN
+    from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_GP
+    cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
+    load,size=struct.unpack_from('<2I',executable,24);cpu.mem_write(load&0x1fffffff,executable[2048:2048+size]);cpu.mem_write(0x6faf0,overlay)
+    cpu.reg_write(UC_MIPS_REG_GP,struct.unpack_from('<I',executable,20)[0])
+    cpu.mem_write(0xc3aac,bytes((1,3,keep,0,0,0)));results=[]
+    for color in colors:
+        cpu.mem_write(0x100000,bytes(color)+bytes(5))
+        for register,value in ((UC_MIPS_REG_A0,0x80100010),(UC_MIPS_REG_A1,0),(UC_MIPS_REG_A2,0x80100000),(UC_MIPS_REG_RA,0x801ff000),(UC_MIPS_REG_SP,0x801fe000)):cpu.reg_write(register,value)
+        cpu.emu_start(0x800a6884,0x801ff000,count=1000);assert cpu.reg_read(UC_MIPS_REG_PC)==0x801ff000
+        results.append(tuple(cpu.mem_read(0x100010,3)))
+    return results
+
+
+def converted_background(color,keep):
+    grey=sum(color)//3
+    return tuple(grey+int((value-grey)*keep/32) for value in color)
 
 
 def main():
     path=next((Path(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--executable=')),None)
     if path is None:raise SystemExit('--executable= is required')
     executable=path.read_bytes();assert hashlib.sha256(executable).hexdigest()==EXECUTABLE_SHA256
-    generator=random.Random(3);cases=0;carried=0
+    from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+    disc_path=next((Path(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--disc=')),None)
+    if disc_path is None:raise SystemExit('--disc= is required')
+    with XenogearsDisc(disc_path) as disc:overlay=unpack(disc.file(disc.dirs[1]+14))
+    generator=random.Random(3);cases=0;samples=dict(palette=[],background=[])
     sets=[(16,list(range(1,32768)))]+[(keep,[generator.randrange(1,65536) for _ in range(2048)]) for keep in range(33)]
     for keep,colors in sets:
         for retail,color in zip(retail_palette(executable,colors,3,keep),colors):
-            word,carry=converted(color&0x7fff,keep);word|=color&0x8000 or 0x8000
-            assert retail==word|carry,(hex(color),keep,hex(retail),hex(word),hex(carry))
-            cases+=1;carried+=retail!=word
+            assert retail==converted(color&0x7fff,keep),(hex(color),keep,hex(retail),hex(converted(color&0x7fff,keep)))
+            cases+=1
+            if generator.random()<0.02:samples['palette'].append([color&0x7fff,keep,retail])
     # Mode 0 with zero offsets targets the colour itself: every entry is kept (with the 8000h bit) at every weight.
     own=0
     for keep in (0,16,32):
         colors=list(range(1,32768,7))
         for retail,color in zip(retail_palette(executable,colors,0,keep),colors):
             assert retail==color|0x8000,(hex(color),keep,hex(retail));own+=1
-    print(f'XENO_GEOMETRY_GREY_PASS cases={cases} keeps=33 rule=levels32_floor carry_artifact_entries={carried} own_cases={own}')
+    background=0
+    for keep in range(33):
+        colors=[tuple(generator.randrange(256) for _ in range(3)) for _ in range(256)]+([(255,0,0),(0,0,255),(0,1,2),(255,255,0)] if keep==16 else [])
+        for retail,color in zip(retail_background(executable,overlay,colors,keep),colors):
+            assert retail==converted_background(color,keep),(color,keep,retail,converted_background(color,keep));background+=1
+            if generator.random()<0.1:samples['background'].append([list(color),keep,list(retail)])
+    out=next((Path(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--cases-out=')),None)
+    if out is not None:out.write_text(json.dumps(samples))
+    print(f'XENO_GEOMETRY_GREY_PASS palette_cases={cases} keeps=33 rule=levels32_floor_packed_borrow exact=1 own_cases={own} background_cases={background} background_rule=bytes_trunc samples={len(samples["palette"])}+{len(samples["background"])}')
 
 
 if __name__=='__main__':main()

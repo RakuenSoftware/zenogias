@@ -462,11 +462,11 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
         }
         if(type=="environment.tint")
         {
-            foreach(var property in args.EnumerateObject())if(property.Name is not ("weight" or "ticks" or "target" or "levels"))throw new ArgumentException("Unbound geometry tint argument.");
-            int weight=args.GetProperty("weight").GetInt32(),ticks=args.GetProperty("ticks").GetInt32(),levels=args.TryGetProperty("levels",out var levelValue)?levelValue.GetInt32():256;
+            foreach(var property in args.EnumerateObject())if(property.Name is not ("weight" or "ticks" or "target" or "levels" or "packed_borrow"))throw new ArgumentException("Unbound geometry tint argument.");
+            int weight=args.GetProperty("weight").GetInt32(),ticks=args.GetProperty("ticks").GetInt32(),levels=args.TryGetProperty("levels",out var levelValue)?levelValue.GetInt32():256;bool packedBorrow=args.TryGetProperty("packed_borrow",out var borrowValue) && borrowValue.GetBoolean();
             // One tint clock: every command names its target (absent: black), as retail's one task stores its mode.
             var target=(args.TryGetProperty("target",out var targetValue)?targetValue.GetString():"black") switch { "black"=>GeometryTintTarget.Black, "grey"=>GeometryTintTarget.Grey, "own"=>GeometryTintTarget.Own, _=>throw new ArgumentException("Unbound geometry tint target.") };
-            var tint=new XenoPresentation((XenoWorld _,in PresentationReceipt _)=>_scene.SetGeometryTint(weight,ticks,target,levels));return _=>tint;
+            var tint=new XenoPresentation((XenoWorld _,in PresentationReceipt _)=>_scene.SetGeometryTint(weight,ticks,target,levels,packedBorrow));return _=>tint;
         }
         if (type=="shop.open") return BindShop(command);
         if (type=="actor.update") return BindActorControl(command);

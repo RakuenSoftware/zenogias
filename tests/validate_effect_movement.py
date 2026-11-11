@@ -165,7 +165,7 @@ def main():
         compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+code;compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
         compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
         commands=[c for f in compiler.catalog for n in f['nodes'].values() for e in n['transitions'] for c in e.get('commands',[]) if c['type']=='environment.tint']
-        assert commands==[dict(type='environment.tint',args=dict(weight=weight,ticks=ticks*2,**(dict(target='grey',levels=32) if mode==3 else {})))]
+        assert commands==[dict(type='environment.tint',args=dict(weight=weight,ticks=ticks*2,**(dict(target='grey',levels=32,packed_borrow=True) if mode==3 else {})))]
     steering_cases=0
     if executable is not None:
         for velocity,target in (((65536,0,0),(0,0,100)),((65536,-32768,0),(100,-50,0)),((-65536,0,65536),(100,100,-100)),((0,65536,65536),(-100,-100,0))):
