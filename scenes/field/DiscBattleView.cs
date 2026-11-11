@@ -65,14 +65,6 @@ public partial class DiscBattleView : Node3D
         if (set != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its battle drawing ({set}).");
     }
 
-    /// <summary>A sprite animation a program asks for (801e9430 -> 800245d8 plays any animation of the bank): decoded into
-    /// the slot's drawing the first time it is needed.</summary>
-    public void EnsureAnimation(int slot, int animation)
-    {
-        if (!_drawings.TryGetValue(slot, out var drawing)) throw new InvalidOperationException($"Slot {slot} has no battle drawing.");
-        if (!drawing.Animations.Add(animation)) return;
-        Draw(slot, GetNode<XenogearsAssets>("/root/XenogearsAssets"));
-    }
     private Xeno.Sound.XenoSound? _sound;
 
     public override void _Ready()
@@ -159,10 +151,9 @@ public partial class DiscBattleView : Node3D
             _sound = assets.Sound(disc);
             _sound.BattleEntry(0); _sound.StartBattleMusic(_sound.BattleMusic); _sound.EnterBattle();
             GD.Print($"XENO_BATTLE_SOUND battle={FieldId}.{Formation} music={_sound.CurrentMusic} held={(_sound.HasHeldMusic ? 1 : 0)} field_music={_sound.FieldMusicBeforeBattle}");
-            Host = new DiscBattleEventHost(Field, Encounter, _sound, XenoNames.Load(disc), Camera, EnsureAnimation, Playback, disc);
+            Host = new DiscBattleEventHost(Field, Encounter, _sound, XenoNames.Load(disc), Camera, Playback, disc);
             // The effect interpreter's tremor (cb, 800c1410) starts the one scene shake (800b3658), as the event's does.
             Playback.Tremor = Camera.Shake;
-            foreach (var (slot, stance) in _stances) if (stance >= 0) Host.SetStance(slot, stance == 0 ? "idle" : "animation." + stance);
             if (Encounter.EventProgram != null)
             {
                 Host.Interpreter = Encounter.AttachEvent(Host);

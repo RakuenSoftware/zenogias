@@ -25,9 +25,6 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     private readonly Sound.XenoSound _sound;
     private readonly string[] _kernelNames;
     private readonly BattleCamera _camera;
-    private readonly Action<int, int> _ensureAnimation;
-    /// <summary>Participant -> the engine animation its drawing shows (the presentation of the sprite task's +af).</summary>
-    private readonly Dictionary<int, string> _animation = new();
     private readonly Xeno.Battle.BattlePlayback _playback;
     /// <summary>The event's own sound set ([800d3278]+0x818: directory 0x20 file 4, loaded and registered by the event
     /// start 801e5588..801e55dc), registered while the battle runs.</summary>
@@ -64,10 +61,10 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     /// <summary>Every routine call in order (routine name and arguments), for validators.</summary>
     public readonly List<string> Calls = new();
 
-    public DiscBattleEventHost(FieldScene scene, BattleEncounter encounter, Sound.XenoSound sound, string[] kernelNames, BattleCamera camera, Action<int, int> ensureAnimation, Xeno.Battle.BattlePlayback playback, XenoDisc disc)
+    public DiscBattleEventHost(FieldScene scene, BattleEncounter encounter, Sound.XenoSound sound, string[] kernelNames, BattleCamera camera, Xeno.Battle.BattlePlayback playback, XenoDisc disc)
     {
         _disc = disc;
-        _scene = scene; _encounter = encounter; _sound = sound; _kernelNames = kernelNames; _camera = camera; _ensureAnimation = ensureAnimation; _playback = playback;
+        _scene = scene; _encounter = encounter; _sound = sound; _kernelNames = kernelNames; _camera = camera; _playback = playback;
     }
 
     /// <summary>801e5588..801e55dc: the event start loads directory 0x20 file 4 ([800d3278]+0x818, also 800c4924) and
@@ -89,8 +86,6 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     private int SetIdentifier(bool resident) => resident ? _sound.BattleSetIdentifier
         : _eventSet.Handle != 0 ? _eventSet.Identifier : throw new InvalidOperationException("Battle event sound with bank 0 before the event's set was registered (801e55dc).");
 
-    /// <summary>The stance each participant's drawing starts in (the animation +0xaf the restart routines replay).</summary>
-    public void SetStance(int participant, string animation) => _animation[participant] = animation;
 
     /// <summary>Once per battle frame, before the event slice: a confirm press drives the open window (the window system
     /// reads the pad). Sprite callbacks (801e93e8) come from the sprite tasks of the battle effect interpreter.</summary>
@@ -191,36 +186,23 @@ public sealed class DiscBattleEventHost : IBattleEventHost
 
     private void Play(int participant, int animation, int target, string routine)
     {
-        string id = Actor(participant);
+        Actor(participant);
+        // The drawing shows the frames the sprite task draws (DiscBattleView.Present): one presentation path.
         _playback.StartEventAnimation(participant, animation, target, () => Interpreter.SpriteFinished(participant));
-        if (animation >= 0)
-        {
-            string name = animation switch { 0 => "idle", 1 => "walk", _ => "animation." + animation };
-            _ensureAnimation(participant, animation);
-            var error = _scene.SetActorAnimation(id, name);
-            if (error != Error.Ok) throw new InvalidOperationException($"Battle event sprite animation {animation} of participant {participant} (801e9430): {error}.");
-            _animation[participant] = name;
-        }
         Calls.Add($"{routine} participant={participant} animation={animation}{(target >= 0 ? $" target={target}" : "")}");
     }
 
     /// <summary>801e950c: 800245d8 with the sprite task's current animation (+af) again.</summary>
     public void SpriteAnimationRestart(int participant)
     {
-        _playback.RestartEventAnimation(participant); Show(participant);
+        _playback.RestartEventAnimation(participant);
         Calls.Add($"SpriteAnimationRestart participant={participant}");
     }
     /// <summary>801e9550: the sprite task's wait (+9e) and frame base (+34) return to 0, +40 bits 2..7 clear.</summary>
     public void SpritePlaybackReset(int participant)
     {
-        _playback.ResetEventPlayback(participant); Show(participant);
+        _playback.ResetEventPlayback(participant);
         Calls.Add($"SpritePlaybackReset participant={participant}");
-    }
-    private void Show(int participant)
-    {
-        if (!_animation.TryGetValue(participant, out var name)) return;
-        var error = _scene.SetActorAnimation(Actor(participant), name);
-        if (error != Error.Ok) throw new InvalidOperationException($"Battle event sprite {participant} cannot show {name}: {error}.");
     }
 
     /// <summary>801e95e4 (walk: face, animation 2, distance task 800bf7c8 with the arrival 801e95b0) / 801e9694 (jump: animation

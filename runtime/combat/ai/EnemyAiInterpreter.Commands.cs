@@ -74,7 +74,11 @@ public sealed partial class EnemyAiInterpreter
         On(0x2e, static ai =>
         {
             if (ai.B == 1) { var record = ai.Entity(FirstMasked(ai.Words(ai.C))); ai.Cells(ai.A) = record is null ? 0 : unchecked((int)record.Gear.Hp); }
-            else if (ai.B == 2) throw ai.Error("resource selector 2 reads 8006ef58, whose writers are not established");
+            // 8006ef58 is 0 in every battle: crt0 (80019524) zeroes 800592b8..8006faec at boot; its only store (8001c3ac,
+            // 999999999) runs in 8001c1a8 only with 80059178 set, and the only caller chain (8001c634 -> 8001c748) is entered
+            // from the field (80079e98) and the world map (80071914) right after each clears 80059178 (80079e3c / 80071900).
+            // Every disc file (raw and LZSS-unpacked) was scanned for stores to it and calls to 8001c634 / 8001c1a8.
+            else if (ai.B == 2) ai.Cells(ai.A) = 0;
         });
         // 8007b7b0: a party combatant (first in word[c]) gets context type 20 at 800d2e5c and the cursor advances;
         // an enemy's Gear maximum HP (+108, b == 0) or Gear HP (+104, b != 0) = cell[a].
