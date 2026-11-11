@@ -11,7 +11,7 @@ namespace Xeno.Battle;
 /// enemy: its roster bank), and each queued action starts its drawing the way the battle's action reader does
 /// (800aa7dc). A drawing's cycle callback (+68, called by 80/81/82/d4) ends it; then the receipt is acknowledged.
 /// </summary>
-public sealed class BattlePlayback : IBattleEffectHost
+public sealed partial class BattlePlayback : IBattleEffectHost
 {
     private readonly BattleEncounter _encounter;
     private readonly Func<int> _random;

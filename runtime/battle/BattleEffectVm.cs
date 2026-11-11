@@ -178,6 +178,14 @@ public sealed partial class BattleEffectVm
         set { _camera = value; if (value != null) value.ReleaseController = Release; }
     }
     private BattleCamera? _camera;
+    /// <summary>The GTE geometry offset the battle draws with (the camera's; the draw context's 0xa0, 0xa4 without one).</summary>
+    public (int X, int Y) GeomOffset => _camera is { } camera ? (camera.GeomOffsetX, camera.GeomOffsetY) : (BattleCamera.OffsetX, BattleCamera.OffsetY);
+    /// <summary>8004a12c SetGeomOffset: the battle camera owns the offset.</summary>
+    public void SetGeomOffset(int x, int y)
+    {
+        var camera = _camera ?? throw new BattleEffectException("SetGeomOffset (8004a12c) needs the battle camera, which owns the geometry offset.");
+        camera.GeomOffsetX = x; camera.GeomOffsetY = y;
+    }
 
     /// <summary>A task's end callback (kernel +0c): a camera controller's 800bbee0, otherwise the task is released.</summary>
     private void EndTask(BattleEffectTask task)
