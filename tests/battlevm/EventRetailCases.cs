@@ -129,7 +129,8 @@ internal static class EventRetailCases
             s.GearPhase = (byte)a.GetProperty("gearPhase").GetInt32(); s.ChoreographyBound = a.GetProperty("bound").GetBoolean();
         }
         for (int index = 0; index < 8; index++) ev.Operands[index] = (short)item.GetProperty("operands")[index].GetInt32();
-        for (int index = 0; index < 5; index++) ev.DialogueStyle[index] = (short)item.GetProperty("style")[index].GetInt32();
+        int Style(int index) => item.GetProperty("style")[index].GetInt32() & 0xffff;
+        state.Dialogue = new() { X = Style(0), Y = Style(1), Width = Style(2), Height = Style(3), Flags = (uint)Style(4) };
         ev.ReturnCounter = (byte)item.GetProperty("counter").GetInt32();
         for (int index = 0; index < 16; index++) { ev.Busy[index] = item.GetProperty("busy")[index].GetBoolean(); ev.Started[index] = item.GetProperty("started")[index].GetBoolean(); }
         ev.MusicVolume = (byte)item.GetProperty("music").GetInt32();
@@ -152,7 +153,8 @@ internal static class EventRetailCases
         if (op is not (0x00 or 0x01 or 0x03 or 0x05 or 0x0d or 0x0e or 0x18 or 0x1b or 0x1c or 0x1d or 0x20 or 0x21 or 0x22 or 0x25 or 0x28 or 0x37 or 0x39 or 0x42 or 0x43 or 0x44 or 0x4a))
             for (int index = 0; index < 8; index++) Check($"operand[{index}]", (short)after.GetProperty("operands")[index].GetInt32(), ev.Operands[index]);
         for (int index = 0; index < 512; index++) Check($"var[{index}]", after.GetProperty("variables")[index].GetInt32(), state.Variables[index]);
-        for (int index = 0; index < 5; index++) Check($"style[{index}]", after.GetProperty("style")[index].GetInt32(), ev.DialogueStyle[index]);
+        double[] style = [state.Dialogue.X, state.Dialogue.Y, state.Dialogue.Width, state.Dialogue.Height, state.Dialogue.Flags];
+        for (int index = 0; index < 5; index++) Check($"style[{index}]", after.GetProperty("style")[index].GetInt32() & 0xffff, (long)style[index] & 0xffff);
         Check("halt", after.GetProperty("halt").GetInt32(), state.Halted ? 1 : 0);
         Check("counter", after.GetProperty("counter").GetInt32(), ev.ReturnCounter);
         for (int index = 0; index < 16; index++) { Check($"busy[{index}]", after.GetProperty("busy")[index].GetInt32(), ev.Busy[index] ? 1 : 0); Check($"started[{index}]", after.GetProperty("started")[index].GetInt32(), ev.Started[index] ? 1 : 0); }

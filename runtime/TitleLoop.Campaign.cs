@@ -51,7 +51,7 @@ public partial class TitleLoop
             if (NativeBattle is not { } battle) throw new InvalidOperationException("A native battle return has no owning field invocation.");
             if (ChainedBattle.Next(battle,state.Cinematic.Chain,Combat.BattleExit.Victory) is { } chained) { EnterChainedBattle(view,chained); return; }
             BattleReturnMode=state.Cinematic.FieldReturn;
-            // A scripted battle leaves through OP21 (801e74b8: end byte 1), which battle end reports as result 0 (8007148c).
+            // A scripted battle leaves through OP37 (801e74b8: end byte 1), which battle end reports as result 0 (8007148c).
             (Campaign??throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(Combat.BattleEncounter.FieldResultVariable,(int)Combat.BattleExit.Victory);
             var explicitDestination=state.Cinematic.ReturnDestination;
             if (!explicitDestination.HasValue && battle.Resume) { Paused=true; _=ResumeCampaignField(); return; }

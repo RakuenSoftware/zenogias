@@ -404,6 +404,14 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         }
         if (arguments.Operation == CombatOperation.AdvanceTurn)
         {
+            // 80070eb0(0) -> 801e879c: the battle loop calls the formation's event program (when it has one, 800c3d48) at its
+            // call sites; the call runs the event until its next OP22 while the battle waits (CombatActive false). A halted
+            // event returns at once (801e87d0), so the turn goes on.
+            static bool OfferEvent(BattleState battle)
+            {
+                if (battle.Script is not { EventInstalled: true, Halted: false } script) return false;
+                script.CombatActive = false; return true;
+            }
             var cycle = battle.Cycle; var timing = battle.Timing; var queue = battle.Queue;
             for (int transitions = 0; transitions < 128; transitions++)
             {
@@ -420,6 +428,12 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 }
                 if (cycle.Stage == TurnStage.Check)
                 {
+                    // 800713ac..800713cc: the main loop leaves when the event ended the battle (OP37 801e74b8: 800d2fc4 and
+                    // the end byte 800c48ea = 1), which battle end treats as a victory.
+                    if (battle.Script is { EndRequested: true })
+                    {
+                        battle.Rewards.ResultCode = 1; battle.Phase = BattlePhase.Victory; timing.Enabled = false; cycle.Result = BattlePhase.Victory; cycle.Stage = TurnStage.Finished; return CommandResult.Success;
+                    }
                     for (int side = 0; side < 2; side++)
                     {
                         bool alive = false;
@@ -486,16 +500,19 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if (slot >= 3)
                     {
                         if (queue.Completed != queue.Requested) return CommandResult.Success;
-                        cycle.Completed = cycle.Requested; cycle.Stage = TurnStage.Finish; continue;
+                        // 80071e14: the enemy's turn played; the event is called before the turn ends (80072158).
+                        cycle.Completed = cycle.Requested; cycle.Stage = TurnStage.Finish; if (OfferEvent(battle)) return CommandResult.Success; continue;
                     }
                     if (cycle.Completed != cycle.Requested) return CommandResult.Success;
                     if (battle.FormationCommitted) participant.Character.ApStock = Math.Min(28, (participant.Character.ApStock + battle.RemainingAp) & 255);
-                    cycle.PostIndex = 0; cycle.Stage = TurnStage.Post; continue;
+                    // 80072110: the party member's turn played; the event is called before the hit enemies' programs (80079c24).
+                    cycle.PostIndex = 0; cycle.Stage = TurnStage.Post; if (OfferEvent(battle)) return CommandResult.Success; continue;
                 }
                 if (cycle.Stage == TurnStage.PostWait)
                 {
                     if (queue.Completed != queue.Requested) return CommandResult.Success;
-                    cycle.Stage = TurnStage.Post; continue;
+                    // 80079db0: each hit enemy's program played (80079778); the event is called after it.
+                    cycle.Stage = TurnStage.Post; if (OfferEvent(battle)) return CommandResult.Success; continue;
                 }
                 if (cycle.Stage == TurnStage.Post)
                 {

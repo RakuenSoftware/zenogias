@@ -1235,12 +1235,13 @@ Battle code calls it before combat (800712e4), from the battle loop (80071e14, 8
 and returns at once while the halt byte (event state +0x800) is set. `BattleCinematicState`
 owns that state: `CombatActive` is false while the event has the frame, `Halted` /
 `HaltedByScript` are OP20 (801e746c), `ScriptedDefeat` is OP25 (801e775c) and
-`EndRequested` is OP21 (801e74b8). A halted event ignores an enemy decision's request for
+`EndRequested` is OP37 (801e74b8: 800d2fc4, the halt byte and the end byte 800c48ea = 1); OP21
+(801e748c) only sets 800d2d50, which makes battle end return 1 (800715a0). A halted event ignores an enemy decision's request for
 a slice, so decision OP70 (8007e7c0) only writes its variable. `BattleEncounter.AdvanceClosing`
 is retail 800713d4..80071558: an escape returns 2 and a defeat 1 without the event; a
 victory (0) or an OP25 defeat (3, end byte rewritten to 1) stores 0xff in variable 0, the
 party's knock-out bits in variables 16..18, clears the halt and lets the event run to its
-next OP22 before the result program. OP21 in that run cancels the awards (801e2624), and
+next OP22 before the result program. OP37 in that run cancels the awards (801e2624), and
 result 3 awards nothing (801e2644). `BattleExit` is the byte 800594d0, which the field
 publishes as script variable 0x46 (800a3148); `TitleLoop` writes it when a battle returns.
 OP49's field return byte (8005942c) is `BattleReturnMode` on the returning field's

@@ -145,13 +145,12 @@ public sealed partial class EnemyAiInterpreter
         On(0x69, static ai => { ai.Battle.Damage[ai.Slot].Amount = 0; ai.Battle.Damage[ai.Slot].Type = 4; });
         // 8007e6f0: cell[c] = cell[a] - cell[b].
         On(0x6b, static ai => ai.Cells(ai.C) = unchecked(ai.Cells(ai.A) - ai.Cells(ai.B)));
-        // 8007e7c0: the event program's halfword bank ([800d3278] + 0x394 + a*2) = b. The battle loop then offers the
-        // event its slice (80079db0); the event state owns whether it takes it (CombatActive refuses while halted).
+        // 8007e7c0: the event program's halfword bank ([800d3278] + 0x394 + a*2) = b, nothing else. The event reads it
+        // when the battle loop next calls it (80071e14, 80072110, 80079db0; XenogearsCombatRules.OfferEvent).
         On(0x70, static ai =>
         {
             var script = ai.Battle.Script ?? throw ai.Error("the encounter has no battle event state for the variable write");
             script.Variables[ai.A] = (short)ai.B;
-            script.CombatActive = false;
         });
         // 8007e7e4: for the three party entities, b != 0 sets and b == 0 clears bit 800c3468[a + 7] (0x8000 >> (a + 7))
         // of the command word +7a.
