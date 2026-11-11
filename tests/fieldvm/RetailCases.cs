@@ -29,7 +29,7 @@ internal static class RetailCases
         foreach (var item in document.RootElement.EnumerateArray())
         {
             var code = Convert.FromHexString(item.GetProperty("code").GetString()!);
-            string name = $"{code[0]:x2}";
+            string name = code[0] == 0xfe ? $"fe{code[1]:x2}" : $"{code[0]:x2}";
             string? mismatch;
             try { mismatch = Compare(item, code); }
             catch (Exception error) { mismatch = "threw " + error.Message; }
@@ -63,13 +63,16 @@ internal static class RetailCases
         var vars = Convert.FromHexString(item.GetProperty("vars").GetString()!);
         for (int offset = 0; offset < 0x800; offset += 2) bank.Write(offset, BinaryPrimitives.ReadUInt16LittleEndian(vars.AsSpan(offset)));
         var party = item.GetProperty("party").EnumerateArray().Select(e => e.GetInt32()).ToArray();
-        var vm = new FieldInterpreter(script, bank, new Host(party));
+        var host = new Host(party) { Buttons = item.GetProperty("pad").GetInt32(), AccumulatedButtons = item.GetProperty("accumulated").GetInt32() };
+        var vm = new FieldInterpreter(script, bank, host);
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
         vm.Select(0);
         vm.SlotEnded = item.GetProperty("ended").GetInt32() != 0;
         vm.Yielded = false;
+        vm.Budget = 8;
         vm.Step();
+        if (instruction[0] == 0xc6 && vm.Budget != 8 + 0x20) return $"budget {vm.Budget}";
         var after = item.GetProperty("after");
         var expectedVars = Convert.FromHexString(after.GetProperty("vars").GetString()!);
         for (int offset = 0; offset < 0x800; offset += 2)
@@ -83,6 +86,7 @@ internal static class RetailCases
             string? difference = Diff(vm.Entities[actor], afterEntities[actor]);
             if (difference is not null) return $"actor {actor}: {difference}";
         }
+        if (after.GetProperty("accumulated").GetInt32() != (host.AccumulatedButtons & 0xffff)) return $"accumulated buttons retail {after.GetProperty("accumulated").GetInt32():x}, runtime {host.AccumulatedButtons:x}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield: retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
         if ((after.GetProperty("ended").GetInt32() != 0) != vm.SlotEnded) return $"slot ended: retail {after.GetProperty("ended").GetInt32()}, runtime {vm.SlotEnded}";
         return null;
@@ -90,6 +94,7 @@ internal static class RetailCases
 
     private static void Load(FieldScriptEntity entity, JsonElement e)
     {
+        entity.Flags0 = e.GetProperty("flags0").GetUInt32();
         entity.Flags4 = e.GetProperty("flags4").GetUInt32();
         entity.Flags12C = e.GetProperty("flags12c").GetUInt32();
         entity.Pc = (ushort)e.GetProperty("pc").GetInt32();
@@ -106,6 +111,7 @@ internal static class RetailCases
 
     private static string? Diff(FieldScriptEntity entity, JsonElement e)
     {
+        if (entity.Flags0 != e.GetProperty("flags0").GetUInt32()) return $"flags0 retail {e.GetProperty("flags0").GetUInt32():x}, runtime {entity.Flags0:x}";
         if (entity.Flags4 != e.GetProperty("flags4").GetUInt32()) return $"flags4 retail {e.GetProperty("flags4").GetUInt32():x}, runtime {entity.Flags4:x}";
         if (entity.Flags12C != e.GetProperty("flags12c").GetUInt32()) return $"+0x12c retail {e.GetProperty("flags12c").GetUInt32():x}, runtime {entity.Flags12C:x}";
         if (entity.Pc != e.GetProperty("pc").GetInt32()) return $"pc retail {e.GetProperty("pc").GetInt32():x}, runtime {entity.Pc:x}";

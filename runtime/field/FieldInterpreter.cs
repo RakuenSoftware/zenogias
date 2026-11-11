@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 
 namespace Xeno.Field;
 
@@ -19,12 +20,22 @@ public sealed partial class FieldInterpreter
 
     private readonly Action<FieldInterpreter>?[] _handlers = new Action<FieldInterpreter>?[0x200];
 
-    public FieldInterpreter(FieldScript script, FieldVariableBank variables, IFieldHost host)
+    /// <param name="objectFlags">Object-table flags of each actor (archive +0x190 rows); actors past the table get 0.</param>
+    public FieldInterpreter(FieldScript script, FieldVariableBank variables, IFieldHost host, IReadOnlyList<ushort>? objectFlags = null)
     {
         Script = script; Variables = variables; Host = host;
         Entities = new FieldScriptEntity[script.ActorCount];
-        for (int actor = 0; actor < Entities.Length; actor++) Entities[actor] = new FieldScriptEntity();
+        for (int actor = 0; actor < Entities.Length; actor++)
+            Entities[actor] = new FieldScriptEntity { ObjectFlags = objectFlags is null ? (ushort)0xf00 : actor < objectFlags.Count ? objectFlags[actor] : (ushort)0 };
         RegisterLogic();
+    }
+
+    /// <summary>The interpreter of a field archive's script section, its actors flagged from the object table.</summary>
+    public static FieldInterpreter ForArchive(Xeno.Disc.FieldArchive archive, FieldVariableBank variables, IFieldHost host)
+    {
+        var flags = new ushort[archive.ObjectsCount];
+        for (int index = 0; index < flags.Length; index++) flags[index] = archive.Object(index).Flags;
+        return new FieldInterpreter(new FieldScript(archive.Script), variables, host, flags);
     }
 
     public FieldScript Script { get; }
@@ -141,7 +152,7 @@ public sealed partial class FieldInterpreter
             Run(Unlimited);
             if (!ActorInitialized)
             {
-                Host.DefaultActorGraphics(actor);
+                Host.ActorSprite(actor, new FieldSpriteSetup(0, 0, 0, 0, 0x80, 0)); // 800a2f68
                 Entity.Flags4 |= 0x800;
             }
         }
@@ -158,7 +169,7 @@ public sealed partial class FieldInterpreter
         for (int actor = 0; actor < actors; actor++)
         {
             var entity = Entities[actor];
-            if (!Host.ActorScheduled(actor) || (entity.Flags4 & 0x100000) != 0) continue;
+            if ((entity.ObjectFlags & 0xf00) == 0 || (entity.Flags4 & 0x100000) != 0) continue; // 800a20a4, 800a20c8
             if (Host.ScriptsSuspended) return;
             entity.Flags0 &= ~0x1000000u;
             Select(actor);
