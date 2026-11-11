@@ -138,8 +138,9 @@ public interface IFieldHost
     void FaceDirection(int actor, int direction);
     /// <summary>Kernel ratan2 8004b32c(a, b).</summary>
     int Ratan2(int a, int b);
-    /// <summary>8007b1c4(x, z, layer, &amp;point): the triangle of walk layer <paramref name="layer"/> under (x, z) (-1 off the
-    /// layer) and the surface height there (point +2, y down).</summary>
+    /// <summary>8007b1c4(x, z, layer, &amp;point): the triangle of walk layer <paramref name="layer"/> under (x, z) and the surface
+    /// height there (point +2, y down). Off the layer the host returns -1 (retail returns triangle 0 with the point and
+    /// normal zeroed, 8007b444; callers that use the height take 0).</summary>
     int SurfaceAt(int layer, int x, int z, out int height);
     /// <summary>800afb54: the field's walk layer count.</summary>
     int WalkLayers { get; }

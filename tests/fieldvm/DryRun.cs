@@ -61,6 +61,7 @@ internal static class DryRun
             var walks = new SortedDictionary<int, int>();
             foreach (var call in host.Calls)
                 if (call.StartsWith("walk(", StringComparison.Ordinal) && !call.EndsWith(",0,0,0)", StringComparison.Ordinal)) { int actor = int.Parse(call[5..call.IndexOf(',')]); walks[actor] = walks.GetValueOrDefault(actor) + 1; }
+            Console.WriteLine($"  actor flags: surfaces (+4 0x80) [{string.Join(",", System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0, vm.Entities.Length), a => (vm.Entities[a].Flags4 & 0x80) != 0))}] boxes (+0 0x2000) [{string.Join(",", System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0, vm.Entities.Length), a => (vm.Entities[a].Flags0 & 0x2000) != 0))}] talk (+4 0x180) [{string.Join(",", System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0, vm.Entities.Length), a => (vm.Entities[a].Flags4 & 0x180) != 0))}]");
             Console.WriteLine($"  walking frames per actor: {string.Join(" ", System.Linq.Enumerable.Select(walks, kv => $"{kv.Key}:{kv.Value}"))}");
             for (int actor = 0; actor < vm.Entities.Length; actor++)
             {

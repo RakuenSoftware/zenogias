@@ -66,9 +66,11 @@ class ActorSandbox(base.Sandbox):
         result = 1 if STUBS[address] == 'talk' else 0
         if STUBS[address] == 'alloc': result = ZONES + 0x100   # 80031bdc(size, 0): a fresh block (17's zone)
         if STUBS[address] == 'surface':
-            # 8007b1c4(x, z, layer, &point): the case's surface of the layer (triangle, height into point +2).
+            # 8007b1c4(x, z, layer, &point): the case's surface of the layer (triangle, height into point +2). A layer the
+            # case leaves off (null) is what 8007b444 does when no triangle lies under the point: triangle 0, point zeroed.
             if args[2] not in self.surfaces: self.undefined = True  # retail would read an unset height
             triangle, height = self.surfaces.get(args[2], (-1, None))
+            if triangle is None: triangle, height = 0, 0; self.w(args[3], bytes(6))
             if height is not None: self.w(args[3] + 2, struct.pack('<h', height))
             result = triangle & 0xffffffff
         cpu.reg_write(UC_MIPS_REG_V0, result); cpu.reg_write(UC_MIPS_REG_PC, ra)
@@ -76,7 +78,7 @@ class ActorSandbox(base.Sandbox):
     def run_case(self, case):
         cpu = self.cpu; cpu.mem_write(0, self.snapshot); self.calls = []
         self.undefined = False
-        self.surfaces = {layer: tuple(surface) for layer, surface in enumerate(case.get('surfaces', []))}
+        self.surfaces = {layer: (tuple(surface) if surface else (None, None)) for layer, surface in enumerate(case.get('surfaces', []))}
         self.w(LAYER_COUNT, struct.pack('<h', case.get('layers', 1)))
         header = bytearray(bytes.fromhex(case['bitmap'])) + struct.pack('<I', ACTOR_COUNT)
         for actor in range(ACTOR_COUNT): header += struct.pack('<32H', *case['entries'][actor])
@@ -300,7 +302,8 @@ def main():
                 for offset in range(0, 0x800, 2): struct.pack_into('<h', vars, offset, rng.choice([1, 2, 3, 5, 30, rng.randrange(1, 1500)]))
                 case['vars'] = vars.hex()
                 if case['code'][2:4] != '0f' and rng.random() < 0.6: entities[0]['pc'] = START + 11
-                case['layers'] = rng.choice([1, 2, 3, 4]); case['surfaces'] = [(rng.randrange(0x400), rng.randrange(-1500, 1500)) for _ in range(4)]
+                # A layer with no triangle under the point (null): 8007b1c4's not-found return (8007b444).
+                case['layers'] = rng.choice([1, 2, 3, 4]); case['surfaces'] = [None if rng.random() < 0.25 else (rng.randrange(0x400), rng.randrange(-1500, 1500)) for _ in range(4)]
                 words = case['actors'][0]; words['jump_frames'] = rng.choice([0, 1, 5, 30]); words['frames'] = rng.choice([0, 1, 4, 5, 29, 30, 31])
                 words['lift'] = rng.randrange(-0x400000, 0x400000); words['gravity'] = rng.choice([0x10000, 0x8000, 0x20000, rng.randrange(-0x40000, 0x40000)]); words['layer'] = rng.randrange(4)
                 words['position'] = [rng.randrange(-1500, 1500) << 16 | rng.randrange(0x10000) for _ in range(3)]
