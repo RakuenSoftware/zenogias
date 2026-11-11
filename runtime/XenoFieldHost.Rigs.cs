@@ -38,6 +38,10 @@ public sealed partial class XenoFieldHost
         Gears.Start(rig.Controller, animation);
     }
 
+    /// <summary>The bound slots for reports: slot, actor, controller.</summary>
+    public IEnumerable<(int Slot, int Actor, GearController Controller)> RigSlots { get { foreach (var (slot, rig) in _rigs) yield return (slot, rig.Actor, rig.Controller); } }
+    public long GearInstructions => _gearVm?.Executed ?? 0;
+
     /// <summary>One field frame of the rigs: each controller's update and run, then its pose on the bones.</summary>
     public void RigFrame()
     {
