@@ -58,6 +58,43 @@ public sealed partial class FieldInterpreter
             if (vm.ImmediateOrVariable(2) != 0) vm.Entity.Flags4 |= 0x800; else vm.Entity.Flags4 &= ~0x800u;
             vm.Advance(4);
         });
+        Register(0xf8, static vm =>                                                           // 8008e59c: set / clear entity flag bits
+        {
+            uint bits = (uint)vm.U16(2);                                                      // 800acdb8(2)
+            var entity = vm.Entity;
+            switch (vm.U8(1))                                                                 // table 8006fc88
+            {
+                case 0: entity.Flags0 |= bits; break;
+                case 1: entity.Flags0 |= bits << 16; break;
+                case 2: entity.Flags4 |= bits; break;
+                case 3: entity.Flags4 |= bits << 16; break;
+                case 4: entity.Flags0 &= ~bits; break;
+                case 5: entity.Flags0 &= ~(bits << 16); break;
+                case 6: entity.Flags4 &= ~bits; break;
+                case 7: entity.Flags4 &= ~(bits << 16); break;
+            }
+            vm.Advance(4);
+        });
+        Register(0xf9, static vm =>                                                           // 8008de64: +0x75 = the actor of +1
+        {
+            int target = vm.ActorOperand(1);
+            if (target != 0xff) vm.Host.Actor(vm.Actor).Linked = (byte)target;
+            vm.Advance(2);
+        });
+        Register(0xf6, static vm =>                                                           // 8008e8c8: the fixed facing (+0 bit 0x8000) and +4 bit 0x80000
+        {
+            var entity = vm.Entity; var actor = vm.Host.Actor(vm.Actor);
+            switch (vm.U8(1))
+            {
+                case 0:
+                    entity.Flags0 &= ~0x8000u;
+                    if ((entity.Flags4 & 0x80000) != 0) { actor.ModelSpeed = 0; actor.Object14 = 0; actor.ObjectC = 0; entity.Flags4 &= ~0x80000u; }   // model +0x18, +0x14, +0x0c
+                    break;
+                case 1: entity.Flags0 |= 0x8000; actor.Direction11C = actor.Direction106; break;
+                case 2: entity.Flags4 |= 0x80000; break;
+            }
+            vm.Advance(2);
+        });
         Register(0x139, static vm => { vm.Host.SurfacePushScale = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });   // fe 39, 8008d230: 800b218c
         Register(0x7f, static vm => { vm.Host.SurfacePushHeading = (ushort)vm.ImmediateOrVariable(1); vm.Advance(3); });    // 80095300: 800b2178
         Register(0x54, static vm => { vm.WalkAt3D(); vm.Entity.Current.State = 0xffff; if (vm.WalkTo3D(0xffff)) vm.Advance(5); });     // 800975c0: to the actor of +1 at height +2
