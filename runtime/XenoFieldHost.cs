@@ -495,10 +495,6 @@ public sealed partial class XenoFieldHost : IFieldHost
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field lighting: the engine refused {(fog ? "e5" : "fe 3f")} ({error}).");
     }
-    /// <summary>fe 3d / fe 3e: the light matrices stay in <see cref="FieldLighting.Matrices"/>. The disc field is not lit
-    /// by them yet: the scene draws under a white ambient (DiscFieldView) and the engine has no lights from the field's view
-    /// setup (8006fdec); binding the three GTE lights is one piece with that setup.</summary>
-    public void LightRowChanged(int row) { }
     public bool MenuDisabled { get => Field.MenuDisabled; set => Field.MenuDisabled = value; }
     public bool CompassHidden { get => Field.CompassHidden; set => Field.CompassHidden = value; }
     /// <summary>f1 started a screen colour layer: the engine's screen effect moves to the colour the layer reaches

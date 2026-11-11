@@ -5,6 +5,7 @@ namespace Xeno.Field;
 public readonly record struct Fixed3(int X, int Y, int Z)
 {
     public Fixed3 Integer => new(X >> 16, Y >> 16, Z >> 16);
+    public override string ToString() => $"({X}, {Y}, {Z})";
 }
 
 /// <summary>The two camera points the scripts move: the look-at target and the eye.</summary>
