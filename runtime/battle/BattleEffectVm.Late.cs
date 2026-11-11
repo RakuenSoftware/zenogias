@@ -89,11 +89,52 @@ public sealed partial class BattleEffectVm
     }
 }
 
-/// <summary>Module 4's drawing (801fc7b0; tick 801fc0ec): offset +38..+40 += the task's velocity, the task's place -= it.</summary>
+/// <summary>Module 4's drawing (801fc7b0; tick 801fc0ec): offset +38..+40 += the task's velocity, the task's place -= it.
+/// The draw (801fc508): the sprite's built parts repeated along x, their bounding width apart, from the offset's whole part
+/// (+3a) right while a copy's left edge projects left of x 141h, then from +3a again left while a copy's right edge projects
+/// at x 0 or more (the copy at +3a is drawn twice); see <see cref="Copies"/> and <see cref="PartCorners"/>.</summary>
 public sealed class BattleStretchDrawing(BattleEffectTask task) : BattleModuleDrawing
 {
     public readonly BattleEffectTask Task = task;
     public int X, Y, Z;
+
+    /// <summary>801fc000: the bounding rectangle of the first <paramref name="count"/> built parts (x from 400h / -400h down
+    /// and up, y alike): (min x, min y, max x + w, max y + h).</summary>
+    public static (int Left, int Top, int Right, int Bottom) Bounds(byte[] parts, int count)
+    {
+        int left = 0x400, top = 0x400, right = -0x400, bottom = -0x400;
+        for (int n = 0; n < count; n++)
+        {
+            int at = n * Xeno.Disc.SpriteBank.PartSize, x = (short)(parts[at] | parts[at + 1] << 8), y = (short)(parts[at + 2] | parts[at + 3] << 8);
+            if (y < top) top = y; if (x < left) left = x; if (bottom < y + parts[at + 7]) bottom = y + parts[at + 7]; if (right < x + parts[at + 6]) right = x + parts[at + 6];
+        }
+        return ((short)left, (short)top, (short)right, (short)bottom);
+    }
+
+    /// <summary>801fc6c0..801fc77c: the x offsets the parts are drawn at, in draw order; <paramref name="screenX"/> projects a
+    /// sprite-local point (x, y, 0) to its screen x (8004a64c). Stops after <paramref name="limit"/> copies (retail loops
+    /// for as long as the projection allows, without end for a width of 0).</summary>
+    public System.Collections.Generic.List<int> Copies(byte[] parts, int count, Func<int, int, int> screenX, int limit = 256)
+    {
+        var (left, top, right, _) = Bounds(parts, count); int width = right - left;
+        var offsets = new System.Collections.Generic.List<int>();
+        for (int x = (short)(X >> 16); offsets.Count < limit && screenX((short)(left + x), top) < 0x141; x = (short)(x + width)) offsets.Add(x);
+        for (int x = (short)(X >> 16); offsets.Count < limit && screenX((short)(right + x), top) >= 0; x = (short)(x - width)) offsets.Add(x);
+        return offsets;
+    }
+
+    /// <summary>801fc168 for part <paramref name="n"/> at (<paramref name="dx"/>, <paramref name="dy"/>): the four corners
+    /// (x, y), (x + w, y), (x, y + h), (x + w, y + h), the two x swapped when mirrored (+14 bit 4) and the two y when flipped
+    /// (bit 5), plus the offset, each axis kept to 16 bits and shifted by the sprite's +40 bits 8..12 (RotTransPers4 8004a7bc
+    /// projects them with z 0); u .. u + w - 1 and v .. v + h - 1 across them.</summary>
+    public static (int X, int Y)[] PartCorners(byte[] parts, int n, int dx, int dy, int shift)
+    {
+        int at = n * Xeno.Disc.SpriteBank.PartSize, x = (short)(parts[at] | parts[at + 1] << 8), y = (short)(parts[at + 2] | parts[at + 3] << 8);
+        int w = parts[at + 6], h = parts[at + 7]; uint flags = BitConverter.ToUInt32(parts, at + 0x14);
+        int x0 = (flags & 0x10) != 0 ? x + w : x, x1 = (flags & 0x10) != 0 ? x : x + w, y0 = (flags & 0x20) != 0 ? y + h : y, y1 = (flags & 0x20) != 0 ? y : y + h;
+        int X(int v) => (short)((short)(v + dx) << shift); int Y(int v) => (short)((short)(v + dy) << shift);
+        return [(X(x0), Y(y0)), (X(x1), Y(y0)), (X(x0), Y(y1)), (X(x1), Y(y1))];
+    }
     public override bool Tick()
     {
         int vx = Task.S32(0xc), vy = Task.S32(0x10), vz = Task.S32(0x14);

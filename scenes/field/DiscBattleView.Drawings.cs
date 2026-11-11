@@ -135,8 +135,11 @@ public partial class DiscBattleView
         }
         else if (_primitivesShown) { Field.HideScreenQuads(PrimitiveQuads); _primitivesShown = false; }
         PresentModels();
+        _screenPolygons.Clear();
         PresentModuleDrawings();
         PresentRibbons();
+        PresentShatters();
+        ShowScreenPolygons();
         PresentArena();
     }
 

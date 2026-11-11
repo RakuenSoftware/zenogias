@@ -8,7 +8,8 @@ namespace Xeno.Battle;
 /// parent (8001d1d8 with a1 = 0) that takes over a model's TMD object (+6c) and gives every polygon a fragment of 54h bytes
 /// (+70): rotation +00..+04, spin +08..+0c, place +10..+18 (16.16), velocity +20..+28, gravity +30, and the corner offsets
 /// from the polygon's centre +34.. (four SVECTORs; a triangle repeats its third corner). The model's matrix (object +0c, 20h
-/// bytes) is kept at +38..+54 and the life (+5c) counts down each frame; below zero the task ends (its +0c, 801fc074).
+/// bytes) is kept at +38..+54 and the life (+5c) counts down each frame; below zero the task ends (its +0c, 801fc074). The
+/// draw (801fc1a8): <see cref="FragmentMatrix"/> and <see cref="FragmentCorners"/>.
 /// </summary>
 public sealed class BattleShatterDrawing : BattleModuleDrawing
 {
@@ -25,11 +26,38 @@ public sealed class BattleShatterDrawing : BattleModuleDrawing
     public readonly int Count;
     /// <summary>+5c: frames left (b5 &lt;&lt; 2 at the start).</summary>
     public int Life;
+    /// <summary>Each fragment's TMD primitive mode byte (bit 3: a quad, four corners; else three).</summary>
+    public readonly byte[] Modes;
 
     public BattleShatterDrawing(BattleEffectTask source, byte[] model, int modelAt, byte[] matrix, int count, int life)
     {
         Source = source; Model = model; ModelAt = modelAt; Matrix = matrix; Count = count; Life = life;
-        Fragments = new byte[count * FragmentSize];
+        Fragments = new byte[count * FragmentSize]; Modes = new byte[count];
+    }
+
+    /// <summary>The model's matrix as kept (+38: 3 x 3 s16, pad, translation s32 x 3).</summary>
+    public Xeno.Field.GteMatrix ModelMatrix()
+    {
+        short S(int at) => BinaryPrimitives.ReadInt16LittleEndian(Matrix.AsSpan(at)); int I(int at) => BinaryPrimitives.ReadInt32LittleEndian(Matrix.AsSpan(at));
+        return new(S(0), S(2), S(4), S(6), S(8), S(0xa), S(0xc), S(0xe), S(0x10), I(0x14), I(0x18), I(0x1c));
+    }
+
+    /// <summary>801fc1a8 for fragment <paramref name="n"/>: the GTE matrix its corners are projected with: the frame's view
+    /// (8004fbb8) composed with the kept model matrix (8004931c), composed with the fragment's own: the rotation of its angles
+    /// +00..+04 (8003f738) and the whole part of its place (+12, +16, +1a; 80049d9c).</summary>
+    public Xeno.Field.GteMatrix FragmentMatrix(in Xeno.Field.GteMatrix view, int n)
+    {
+        var own = Xeno.Field.PsxGte.RotMatrix(S16(n, 0), S16(n, 2), S16(n, 4)) with { TX = S16(n, 0x12), TY = S16(n, 0x16), TZ = S16(n, 0x1a) };
+        return Xeno.Field.PsxGte.CompMatrix(Xeno.Field.PsxGte.CompMatrix(view, ModelMatrix()), own);
+    }
+
+    /// <summary>The corner vectors 801fc1a8 projects for fragment <paramref name="n"/> (8004a73c for a quad, 8004a67c for a
+    /// triangle), in the GPU packet's vertex order: +34, +3c, +44 (and +4c).</summary>
+    public (int X, int Y, int Z)[] FragmentCorners(int n)
+    {
+        var corners = new (int, int, int)[(Modes[n] & 8) != 0 ? 4 : 3];
+        for (int k = 0; k < corners.Length; k++) corners[k] = (S16(n, 0x34 + k * 8), S16(n, 0x36 + k * 8), S16(n, 0x38 + k * 8));
+        return corners;
     }
 
     public int S32(int fragment, int at) => BinaryPrimitives.ReadInt32LittleEndian(Fragments.AsSpan(fragment * FragmentSize + at));
@@ -103,7 +131,7 @@ public sealed partial class BattleEffectVm
         ushort H(int at) => BinaryPrimitives.ReadUInt16LittleEndian(model.AsSpan(at));
         for (int n = 0; n < count; n++)
         {
-            int flag = model[cursor + 2], mode = model[cursor + 3], key = (mode & 0x1c) | ((flag & 1) ^ 1) << 8;
+            int flag = model[cursor + 2], mode = model[cursor + 3]; drawing.Modes[n] = (byte)mode; int key = (mode & 0x1c) | ((flag & 1) ^ 1) << 8;
             var corners = ShatterCorners(key) ?? throw new BattleEffectException($"Battle effect f9 1d on {task.Name}: TMD primitive {n} (flag {flag:x2}, mode {mode:x2}) is not one 801fc4c4 shatters (it would reuse the previous corners).");
             var points = new int[4];
             for (int k = 0; k < 4; k++) points[k] = vertices + H(cursor + corners[Math.Min(k, corners.Length - 1)]) * 8;
