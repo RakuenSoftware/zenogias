@@ -15,13 +15,16 @@ public sealed record WorldMapMinimapRules(
     int PointVariable, (int X, int Y) PointOrigin, (int X, int Y) MovingOrigin, IReadOnlyDictionary<int, string> MovingPoints, (int X, int Y)[] PointTable, int PointSize, (int R, int G, int B) PointColor);
 
 /// <summary>
-/// The constant tables of the world-map program (private FAT file 37, loaded at 0x8006faf0) and the kernel ratan2
+/// The constant tables of the world-map program (directory 0 file 15, loaded at 0x8006faf0) and the kernel ratan2
 /// octant, read straight from the installed disc. Every value is guarded by the instruction words that consume it;
 /// a program that differs is refused. The same tables serve every configuration.
 /// </summary>
 public sealed class WorldMapProgram
 {
-    public const int ProgramFile = 37, DataDirectory = 0x24;
+    /// <summary>The program is directory 0 file 15, beside the field overlay (directory 0 file 14): the directory table
+    /// (disc sector 40) starts directory 0 at entry 22 on Disc 1 and 17 on Disc 2, so it is entry 37 and entry 32, and
+    /// both hold the same bytes (packed 92180 bytes, unpacked SHA-256 below).</summary>
+    public const int ProgramDirectory = 0, ProgramFile = 15, DataDirectory = 0x24;
     public const long ProgramBase = 0x8006faf0;
     public const string ProgramSha256 = "4c15fd32b3a03d7cd5ea4403dcaabc70abaf99b6aaca65d63d6866803edaac70";
     /// <summary>Battles launched from the map are addressed as source 0x800 + configuration*16 + region.</summary>
@@ -57,11 +60,11 @@ public sealed class WorldMapProgram
     public WorldMapMinimapRules Minimap { get; }
 
     /// <summary>The program of an opened disc (its FAT file 37) and the boot executable's ratan2 octant.</summary>
-    public static WorldMapProgram Load(XenoDisc disc) => new(XenoDisc.Unpack(disc.File(ProgramFile)), disc.Executable());
+    public static WorldMapProgram Load(XenoDisc disc) => new(XenoDisc.Unpack(disc.DirectoryFile(ProgramDirectory, ProgramFile)), disc.Executable());
 
     public WorldMapProgram(byte[] program, byte[] executable)
     {
-        if (Convert.ToHexString(SHA256.HashData(program)).ToLowerInvariant() != ProgramSha256) throw new InvalidDataException("Unverified world-map program (FAT file 37).");
+        if (Convert.ToHexString(SHA256.HashData(program)).ToLowerInvariant() != ProgramSha256) throw new InvalidDataException("Unverified world-map program (directory 0 file 15).");
         _program = program;
         // 0x80071b9c: the first compared threshold is 0x8009b566; the list ends with -1.
         var thresholds = Halves(0x8009b566, 9);
