@@ -53,6 +53,8 @@ class BattleEffectCompiler:
         self.owner_by_identifier={}
         self.cancellable_owners=set()
         self.target_animations={}
+        # (owner, program, local) reads of heap-residue task locals compiled as 0 (documented assumption).
+        self.assumed_residue=set()
         self.interruptions={}
         self.next_actor=1000
         self.actor_pool={} if serial_actor_pool else None
@@ -306,7 +308,7 @@ class BattleEffectCompiler:
         probe=BattleEffectCompiler.__new__(BattleEffectCompiler);probe.__dict__.update(self.__dict__)
         for name in ('models','actors','catalog','roots','live_sounds'):setattr(probe,name,list(getattr(self,name)) if name=='models' else [])
         for name in ('owner_by_actor','owner_by_identifier','target_animations','interruptions','pool_ordinals','action_roots','model_offsets','model_textures'):setattr(probe,name,dict(getattr(self,name)) if name in ('model_offsets','model_textures') else {})
-        for name in ('audio_requests','dynamic_controllers','cancellable_owners','casting_roots'):setattr(probe,name,set())
+        for name in ('audio_requests','dynamic_controllers','cancellable_owners','casting_roots','assumed_residue'):setattr(probe,name,set())
         probe.actor_pool={} if self.actor_pool is not None else None
         probe.world={name:deepcopy(self.world[name]) for name in ('_shared','_voices') if name in self.world}
         for name in ('frame_styles','frame_view_counts','directional_banks','shared_locals','constant_locals','pause_locals','stored_locals','_exclusive_ordinals','_exclusive_actors'):setattr(probe,name,deepcopy(getattr(self,name)))
@@ -365,7 +367,7 @@ class BattleEffectCompiler:
         probe=BattleEffectCompiler.__new__(BattleEffectCompiler);probe.__dict__.update(self.__dict__)
         for name in ('models','actors','catalog','roots','live_sounds'):setattr(probe,name,[])
         for name in ('owner_by_actor','owner_by_identifier','target_animations','interruptions','pool_ordinals','action_roots','model_offsets','model_textures'):setattr(probe,name,{})
-        for name in ('audio_requests','dynamic_controllers','cancellable_owners','casting_roots'):setattr(probe,name,set())
+        for name in ('audio_requests','dynamic_controllers','cancellable_owners','casting_roots','assumed_residue'):setattr(probe,name,set())
         probe.actor_pool={} if self.actor_pool is not None else None
         probe.world={name:deepcopy(self.world[name]) for name in ('_shared','_voices') if name in self.world}
         for name in ('frame_styles','frame_view_counts','directional_banks','shared_locals','constant_locals','pause_locals','stored_locals'):setattr(probe,name,deepcopy(getattr(self,name)))
@@ -1021,8 +1023,12 @@ class BattleEffectCompiler:
                     elif 0<=stack_pointer+selector<16 and stack_pointer+selector not in call_slots and operation in (0xa0,0xa5,0xae,0xb6,0xb7,0xc5):
                         # Task objects come from the heap (800233a4 -> 80031bdc for every 80023a48 kind); neither the
                         # object init 80023804 nor the child spawn 80023b84 writes the locals +8e..+9d, so a local read
-                        # before this task writes it holds the previous heap occupant's byte: not provable.
-                        raise ValueError(f'Battle effect operation {operation:#x} at {start:#x} reads task local {stack_pointer+selector} before the task writes it (residual heap byte): owner={identifier}.')
+                        # before this task writes it holds the previous heap occupant's byte, which the original does
+                        # not determine. Documented assumption (owner's decision, 2026-11-11): the byte reads as 0, as
+                        # in freshly cleared memory. Known case: battle 79:0 guest Gear death drawing (resident bank
+                        # 0x77d, b8 02 c8 a0 00 ...), where it is the dying Gear's drift speed.
+                        effects=[dict(op='set',path=own+['move_operand'],value=0)]
+                        self.assumed_residue.add((identifier,start,stack_pointer+selector))
                     else:raise ValueError(f'Untranslated indexed battle effect operation {operation:#x} at {start:#x}: owner={identifier}.')
                     pc+=2
                     if operation==0xa7:

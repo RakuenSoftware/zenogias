@@ -1586,3 +1586,13 @@ locally at `d725fe231e56a895c17df0554042b9e2bd1acb78`. Its MIT notice is retaine
 in `third_party/noah/LICENSE`. Noah is a source reference, not an alternate
 renderer/runtime dependency. Its own README documents missing features; use
 original data and tests rather than assuming every implementation is complete.
+
+## Documented assumptions
+
+- Battle effect task locals read before the task writes them (`asset_pipeline/battle_effects.py`, indexed
+  a0/a5/ae/b6/b7/c5 on an unwritten local) compile as 0. Retail allocates task objects from the heap
+  (800233a4 -> 80031bdc) and neither 80023804 nor 80023b84 clears the locals +8e..+9d, so the original value is
+  whatever the previous heap occupant left and is not determined by the disc. The only known case is the guest Gear
+  death drawing of battle 79:0 (resident bank 0x77d), where the byte is the dying Gear's drift speed. Each assumed
+  read is recorded in `BattleEffectCompiler.assumed_residue`. Decided by the project owner on 2026-11-11 in place
+  of an emulator measurement.
