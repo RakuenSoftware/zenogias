@@ -23,6 +23,8 @@ internal static class DiscBattleContracts
     {
         public Xeno.Battle.BattleEventInterpreter? Interpreter;
         public BattleCinematicState? State;
+        /// <summary>--disc-battle-drawn: sprite routines run on the battle effect interpreter's sprite tasks.</summary>
+        public Xeno.Battle.BattlePlayback? Playback;
         public readonly System.Collections.Generic.SortedDictionary<string, int> Calls = new(StringComparer.Ordinal);
         private readonly System.Collections.Generic.List<(int Due, Action Done)> _pending = new();
         private int _frame, _dialogueOpen = -1;
@@ -50,12 +52,17 @@ internal static class DiscBattleContracts
         public void Sound(bool resident, int sound, int volume, int pan) => Note("Sound");
         public void SoundVolume(bool resident, int sound, int volume) => Note("SoundVolume");
         public void Mount() => Note("Mount");
-        public void SpriteAnimation(int participant, int animation) => Note("SpriteAnimation");
-        public void SpriteAnimationRestart(int participant) => Note("SpriteAnimationRestart");
-        public void SpritePlaybackReset(int participant) => Note("SpritePlaybackReset");
+        public void SpriteAnimation(int participant, int animation) { Note("SpriteAnimation"); Playback?.StartEventAnimation(participant, animation, -1, () => Interpreter!.SpriteFinished(participant)); }
+        public void SpriteAnimationRestart(int participant) { Note("SpriteAnimationRestart"); Playback?.RestartEventAnimation(participant); }
+        public void SpritePlaybackReset(int participant) { Note("SpritePlaybackReset"); Playback?.ResetEventPlayback(participant); }
         public void SpriteTravel(int participant, int x, int y, int z, bool turn) { Note("SpriteTravel"); Later(() => Interpreter!.SpriteFinished(participant)); }
-        public void PrepareScriptedDamage(int target, int damageType) => Note("PrepareScriptedDamage");
-        public void SpriteAttack(int attacker, int target, int animation) { Note("SpriteAttack"); Later(() => Interpreter!.SpriteFinished(attacker)); }
+        public void PrepareScriptedDamage(int target, int damageType) { Note("PrepareScriptedDamage"); Playback?.PrepareEventDamage(target, damageType); }
+        public void SpriteAttack(int attacker, int target, int animation)
+        {
+            Note("SpriteAttack");
+            if (Playback != null) Playback.StartEventAnimation(attacker, animation, target, () => Interpreter!.SpriteFinished(attacker));
+            else Later(() => Interpreter!.SpriteFinished(attacker));
+        }
         public void AbilityCast(int caster, int target, int ability) => Note("AbilityCast");
         public void PartyStatus(bool open) => Note("PartyStatus");
         public void ClearSpriteHighlights() => Note("ClearSpriteHighlights");
@@ -86,12 +93,12 @@ internal static class DiscBattleContracts
             Console.WriteLine($"  slot={slot} {(slot < 3 ? "character=" + actor.Character.Id + (live ? " (live roster record)" : " (copy)") : "enemy_type=" + actor.EnemyType)} mounted={actor.Mounted} hp={actor.Hp}/{actor.MaxHp} attack={actor.Character.Attack} defence={actor.Character.Defence} agility={actor.Character.Agility} row={actor.Row} home=({actor.Home.X:0.###},{actor.Home.Z:0.###})" + (slot >= 3 ? $" exp={actor.ExpReward} gold={actor.GoldReward}" : ""));
             if (slot < 3 && !live && !actor.Guest) throw new Exception("A party slot does not hold the live roster record.");
         }
-        Host? host = null;
-        if (encounter.EventProgram != null) { host = new Host { State = state.Script }; host.Interpreter = encounter.AttachEvent(host); }
         int ticks = 0, attacks = 0, receipts = 0, eventFrames = 0, calls = 0; string stop = ""; bool calling = false;
         // --disc-battle-drawn: every action plays its drawing on the battle effect interpreter instead of being
         // acknowledged at once; the run stops at the first opcode or state the interpreter does not have.
         var drawing = drawn ? new Xeno.Battle.BattlePlayback(encounter, disc, new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).EnemySet, world.NextRandom) : null;
+        Host? host = null;
+        if (encounter.EventProgram != null) { host = new Host { State = state.Script, Playback = drawing }; host.Interpreter = encounter.AttachEvent(host); }
         for (; ticks < 36000; ticks++)
         {
             if (host != null)
@@ -99,9 +106,10 @@ internal static class DiscBattleContracts
                 host.Frame();
                 try
                 {
-                    if (encounter.AdvanceEvent()) { eventFrames++; if (!calling) calls++; calling = encounter.Event!.Calling; continue; }
+                    if (encounter.AdvanceEvent()) { drawing?.Frame(); eventFrames++; if (!calling) calls++; calling = encounter.Event!.Calling; continue; }
                 }
                 catch (Xeno.Battle.BattleEventException error) { stop = "event: " + error.Message; break; }
+                catch (Xeno.Battle.BattleEffectException error) { stop = "event drawing: " + error.Message; break; }
                 calling = false;
             }
             if (state.Cycle.Stage == TurnStage.Finished)

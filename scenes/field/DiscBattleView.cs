@@ -148,9 +148,14 @@ public partial class DiscBattleView : Node3D
             _sound = assets.Sound(disc);
             _sound.BattleEntry(0); _sound.StartBattleMusic(_sound.BattleMusic); _sound.EnterBattle();
             GD.Print($"XENO_BATTLE_SOUND battle={FieldId}.{Formation} music={_sound.CurrentMusic} held={(_sound.HasHeldMusic ? 1 : 0)} field_music={_sound.FieldMusicBeforeBattle}");
-            Host = new DiscBattleEventHost(Field, Encounter, _sound, XenoNames.Load(disc), target, eye, EnsureAnimation);
+            Host = new DiscBattleEventHost(Field, Encounter, _sound, XenoNames.Load(disc), target, eye, EnsureAnimation, Playback);
             foreach (var (slot, stance) in _stances) if (stance >= 0) Host.SetStance(slot, stance == 0 ? "idle" : "animation." + stance);
-            if (Encounter.EventProgram != null) Host.Interpreter = Encounter.AttachEvent(Host);
+            if (Encounter.EventProgram != null)
+            {
+                Host.Interpreter = Encounter.AttachEvent(Host);
+                // 801e5588..801e55dc: the event start loads directory 0x20 file 4 (the table numbering starts at 2) and registers it.
+                Host.RegisterEventSet(disc.DirectoryFile(BattleEncounter.EventDirectory, 4 - 2));
+            }
             // 800711a0: battle start leaves the fader black (subtract white); without an event 800711c8 reveals the scene
             // over 0x14 frames, with one the event's own fader (an opening OP1F) does.
             Host.Fader(0, 2, 0xff, 0xff, 0xff);
@@ -171,7 +176,7 @@ public partial class DiscBattleView : Node3D
         Host.Frame(pressed);
         // One battle frame: the event slice while the battle loop called the event (opening, call sites, closing run),
         // else the typed tick (or battle end), then the action playback.
-        if (Encounter.AdvanceEvent()) return;
+        if (Encounter.AdvanceEvent()) { Playback.Frame(); return; }
         if (Encounter.State.Cycle.Stage == TurnStage.Finished) { Close(); return; }
         var result = Encounter.AdvanceTick();
         if (!result.Succeeded) throw new InvalidOperationException(result.Error);
@@ -223,6 +228,7 @@ public partial class DiscBattleView : Node3D
         foreach (var asset in _assets) asset.Dispose();
         _assets.Clear();
         // Battle end: the sets are released and the field piece returns (800790b0).
+        Host?.ReleaseEventSet();
         if (_sound != null) { _sound.LeaveBattle(); _sound.EndBattleMusic(); _sound = null; }
     }
 }

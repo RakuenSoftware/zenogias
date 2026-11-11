@@ -26,31 +26,41 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     private readonly string[] _kernelNames;
     private readonly Vector3 _cameraTarget, _cameraEye;
     private readonly Action<int, int> _ensureAnimation;
-    /// <summary>Participant -> the animation its sprite plays (+0xaf), and the participants whose end-of-animation callback
-    /// 801e93e8 is armed (801e9430 installs it through 80021bf8).</summary>
+    /// <summary>Participant -> the engine animation its drawing shows (the presentation of the sprite task's +af).</summary>
     private readonly Dictionary<int, string> _animation = new();
-    private readonly HashSet<int> _callbacks = new();
+    private readonly Xeno.Battle.BattlePlayback _playback;
+    /// <summary>The event's own sound set ([800d3278]+0x818: directory 0x20 file 4, loaded and registered by the event
+    /// start 801e5588..801e55dc), registered while the battle runs.</summary>
+    private (uint Handle, int Identifier) _eventSet;
     private bool _dialogueOpen;
     public BattleEventInterpreter Interpreter = null!;
     /// <summary>Every routine call in order (routine name and arguments), for validators.</summary>
     public readonly List<string> Calls = new();
 
-    public DiscBattleEventHost(FieldScene scene, BattleEncounter encounter, Sound.XenoSound sound, string[] kernelNames, Vector3 cameraTarget, Vector3 cameraEye, Action<int, int> ensureAnimation)
+    public DiscBattleEventHost(FieldScene scene, BattleEncounter encounter, Sound.XenoSound sound, string[] kernelNames, Vector3 cameraTarget, Vector3 cameraEye, Action<int, int> ensureAnimation, Xeno.Battle.BattlePlayback playback)
     {
-        _scene = scene; _encounter = encounter; _sound = sound; _kernelNames = kernelNames; _cameraTarget = cameraTarget; _cameraEye = cameraEye; _ensureAnimation = ensureAnimation;
+        _scene = scene; _encounter = encounter; _sound = sound; _kernelNames = kernelNames; _cameraTarget = cameraTarget; _cameraEye = cameraEye; _ensureAnimation = ensureAnimation; _playback = playback;
     }
+
+    /// <summary>801e5588..801e55dc: the event start loads its sound set and registers it (80038428).</summary>
+    public void RegisterEventSet(byte[] seds)
+    {
+        if (seds.Length < 4 || !seds.AsSpan(0, 4).SequenceEqual("seds"u8)) throw new InvalidOperationException("The battle event's sound set (directory 0x20 file 4) is not a seds set.");
+        _eventSet = _sound.RegisterSet(seds);
+    }
+    /// <summary>Battle end: the event's set is released (8003852c).</summary>
+    public void ReleaseEventSet() { if (_eventSet.Handle != 0) { _sound.UnregisterSet(_eventSet.Handle); _eventSet = default; } }
+    private int SetIdentifier(bool resident) => resident ? _sound.BattleSetIdentifier
+        : _eventSet.Handle != 0 ? _eventSet.Identifier : throw new InvalidOperationException("Battle event sound with bank 0 before the event's set was registered (801e55dc).");
 
     /// <summary>The stance each participant's drawing starts in (the animation +0xaf the restart routines replay).</summary>
     public void SetStance(int participant, string animation) => _animation[participant] = animation;
 
     /// <summary>Once per battle frame, before the event slice: a confirm press drives the open window (the window system
-    /// reads the pad), and an armed sprite whose animation ended runs its callback 801e93e8 (clears the busy byte).</summary>
+    /// reads the pad). Sprite callbacks (801e93e8) come from the sprite tasks of the battle effect interpreter.</summary>
     public void Frame(int pressed)
     {
         if ((pressed & 0x20) != 0 && _scene.Dialogues.ContainsKey(DialogueChannel)) _scene.AdvanceDialogue();
-        if (_callbacks.Count == 0) return;
-        foreach (int participant in new List<int>(_callbacks))
-            if (_scene.AnimationStates.TryGetValue(Actor(participant), out var state) && state.Done) { _callbacks.Remove(participant); Interpreter.SpriteFinished(participant); }
     }
 
     private string Actor(int participant)
@@ -122,40 +132,70 @@ public sealed class DiscBattleEventHost : IBattleEventHost
 
     /// <summary>801e7de4: the music's volume moves to <paramref name="volume"/> over <paramref name="ticks"/> (the one sound service).</summary>
     public void MusicFade(int volume, int ticks) { _sound.FadeMusic(volume, ticks); Calls.Add($"MusicFade volume={volume} ticks={ticks}"); }
-    public void Sound(bool resident, int sound, int volume, int pan) => throw Missing($"80039f18 (sound {sound} of the {(resident ? "resident battle bank 8006919c" : "event's own bank [800d3278]+0x818")}: battle sound banks are not loaded by the sound service)");
-    public void SoundVolume(bool resident, int sound, int volume) => throw Missing($"8003a2e4 (volume of battle sound {sound})");
+    /// <summary>801e7f70 -> 80039f18: a set sound on a free channel; bank 0 is the event's own set ([800d3278]+0x818),
+    /// otherwise the resident battle set (8005919c).</summary>
+    public void Sound(bool resident, int sound, int volume, int pan)
+    {
+        _sound.PlaySetSound(SetIdentifier(resident), sound, volume, pan);
+        Calls.Add($"Sound {(resident ? "resident" : "event")} sound={sound} volume={volume} pan={pan}");
+    }
+    /// <summary>801e7ff4 -> 8003a2e4: the level of the channels playing the sound.</summary>
+    public void SoundVolume(bool resident, int sound, int volume)
+    {
+        _sound.SetSetSoundLevel(SetIdentifier(resident), sound, volume);
+        Calls.Add($"SoundVolume {(resident ? "resident" : "event")} sound={sound} volume={volume}");
+    }
     public void Mount() => throw Missing("801e80f0 (party slot 0 boards its Gear)");
 
-    /// <summary>801e9430: the sprite plays <paramref name="animation"/> (800245d8) and arms the end-of-animation callback
-    /// 801e93e8 (80021bf8); a negative animation is ~index in the attack bank 800c3618.</summary>
-    public void SpriteAnimation(int participant, int animation)
-    {
-        if (animation < 0) throw Missing($"801e9430 with attack-bank animation ~{~animation} (attack drawings 800c3618: the battle effect interpreter)");
-        string id = Actor(participant), name = animation switch { 0 => "idle", 1 => "walk", _ => "animation." + animation };
-        _ensureAnimation(participant, animation);
-        var error = _scene.SetActorAnimation(id, name);
-        if (error != Error.Ok) throw new InvalidOperationException($"Battle event sprite animation {animation} of participant {participant} (801e9430): {error}.");
-        _animation[participant] = name; _callbacks.Add(participant);
-        Calls.Add($"SpriteAnimation participant={participant} animation={animation}");
-    }
+    /// <summary>801e9430: the sprite task plays <paramref name="animation"/> on the battle effect interpreter (800245d8;
+    /// negative = ~n from the alternate set, the party's attack bundle) with the end callback 801e93e8 (80021bf8), which
+    /// clears the participant's busy byte. The scene's drawing shows a bank animation by its engine clip.</summary>
+    public void SpriteAnimation(int participant, int animation) => Play(participant, animation, -1, "SpriteAnimation");
 
-    /// <summary>801e950c: 800245d8 with the sprite's current animation (+0xaf) again.</summary>
-    public void SpriteAnimationRestart(int participant) => Replay(participant, "SpriteAnimationRestart");
-    /// <summary>801e9550: the sprite's tick (+0x9e) and frame base (+0x34) return to 0: its animation plays from its start.</summary>
-    public void SpritePlaybackReset(int participant) => Replay(participant, "SpritePlaybackReset");
-
-    private void Replay(int participant, string routine)
+    private void Play(int participant, int animation, int target, string routine)
     {
         string id = Actor(participant);
-        if (!_animation.TryGetValue(participant, out var name)) throw new InvalidOperationException($"Battle event {routine}: participant {participant} has no animation to replay.");
-        var error = _scene.SetActorAnimation(id, name);
-        if (error != Error.Ok) throw new InvalidOperationException($"Battle event {routine} of participant {participant}: {error}.");
-        Calls.Add($"{routine} participant={participant}");
+        _playback.StartEventAnimation(participant, animation, target, () => Interpreter.SpriteFinished(participant));
+        if (animation >= 0)
+        {
+            string name = animation switch { 0 => "idle", 1 => "walk", _ => "animation." + animation };
+            _ensureAnimation(participant, animation);
+            var error = _scene.SetActorAnimation(id, name);
+            if (error != Error.Ok) throw new InvalidOperationException($"Battle event sprite animation {animation} of participant {participant} (801e9430): {error}.");
+            _animation[participant] = name;
+        }
+        Calls.Add($"{routine} participant={participant} animation={animation}{(target >= 0 ? $" target={target}" : "")}");
+    }
+
+    /// <summary>801e950c: 800245d8 with the sprite task's current animation (+af) again.</summary>
+    public void SpriteAnimationRestart(int participant)
+    {
+        _playback.RestartEventAnimation(participant); Show(participant);
+        Calls.Add($"SpriteAnimationRestart participant={participant}");
+    }
+    /// <summary>801e9550: the sprite task's wait (+9e) and frame base (+34) return to 0, +40 bits 2..7 clear.</summary>
+    public void SpritePlaybackReset(int participant)
+    {
+        _playback.ResetEventPlayback(participant); Show(participant);
+        Calls.Add($"SpritePlaybackReset participant={participant}");
+    }
+    private void Show(int participant)
+    {
+        if (!_animation.TryGetValue(participant, out var name)) return;
+        var error = _scene.SetActorAnimation(Actor(participant), name);
+        if (error != Error.Ok) throw new InvalidOperationException($"Battle event sprite {participant} cannot show {name}: {error}.");
     }
 
     public void SpriteTravel(int participant, int x, int y, int z, bool turn) => throw Missing($"{(turn ? "801e95e4" : "801e9694")} (participant {participant} {(turn ? "walks" : "jumps")} to ({x},{y},{z}): the movement drawing and arrival task 800bf73c of the battle effect interpreter)");
-    public void PrepareScriptedDamage(int target, int damageType) => throw Missing($"80085388 + 800c4000 (a scripted attack's damage records for target {target}, type {damageType}: OP45's attack drawing 801e9894 belongs to the battle effect interpreter)");
-    public void SpriteAttack(int attacker, int target, int animation) => throw Missing($"801e9894 (scripted attack of participant {attacker} on {target})");
+    /// <summary>OP45 each execution: 80085388 and 800c4000[target] = the damage type the attack drawing's f8 reads.</summary>
+    public void PrepareScriptedDamage(int target, int damageType) => _playback.PrepareEventDamage(target, damageType);
+    /// <summary>801e9894(attacker, target): the attacker faces its target and acts on it (+74); then 801e9430 plays the
+    /// attack animation, whose end reports through SpriteFinished.</summary>
+    public void SpriteAttack(int attacker, int target, int animation)
+    {
+        if (_scene.AimActor(Actor(attacker), new(ActorAimKind.Actor, Target: Actor(target))) != Error.Ok) throw new InvalidOperationException($"Battle event attacker {attacker} cannot face {target} (801e9894).");
+        Play(attacker, animation, target, "SpriteAttack");
+    }
     public void AbilityCast(int caster, int target, int ability) => throw Missing($"801e9700/801e9760 (ability {ability} cast by participant {caster})");
     public void PartyStatus(bool open) => throw Missing($"{(open ? "8007ff14" : "800800e8")} (the party status window)");
     /// <summary>800d3368[slot]+0x35 = 0: the disc path draws no sprite highlight, so every one is already clear.</summary>
