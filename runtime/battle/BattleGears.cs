@@ -82,7 +82,7 @@ public sealed partial class BattleGears : IGearHost
     /// <summary>Animation 50h.. of the loaded Gear effect bundle (+0c +4, word n-4eh); refused without a bundle (retail
     /// reads through a null +0c).</summary>
     private static byte[]? BundleProgram(GearController controller, int animation) =>
-        controller.Bundle is GearBundle bundle ? bundle.Program(animation) : throw new GearProgramException($"Gear {controller.Name}: animation {animation:x} comes from the Gear effect bundle (+0c), none loaded.");
+        controller.Bundle is GearBundle bundle ? bundle.Program(animation) ?? throw new GearProgramException($"Gear {controller.Name}: animation {animation:x} has no program in bundle file {bundle.File} (part 0 holds {bundle.Animation.Length} entries: {string.Join(",", System.Linq.Enumerable.Select(bundle.Animation, a => a.Length))}; 800aa9b8 reads entry n - 4eh of +0c +4).") : throw new GearProgramException($"Gear {controller.Name}: animation {animation:x} comes from the Gear effect bundle (+0c), none loaded.");
 
     /// <summary>800bee2c -> 800aa320: the slot's Gear plays <paramref name="animation"/> for its action against <paramref name="target"/>
     /// (+35 = 0, 800c3d40 = slot, 800c3e30 = target).</summary>

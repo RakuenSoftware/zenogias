@@ -92,7 +92,7 @@ public partial class DiscBattleView : Node3D
                 objects.Add(new Godot.Collections.Dictionary { ["id"] = slot, ["model"] = -1, ["position"] = new Godot.Collections.Array { actor.Home.X, actor.Home.Y, actor.Home.Z }, ["sprite"] = true, ["grounded"] = true });
             }
             AddTargetMarkers(document, state, disc);
-            AddEffectActors(document);
+            AddEffectActors(document); AddCloneActors(document);
             Field = new FieldScene(); AddChild(Field);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));

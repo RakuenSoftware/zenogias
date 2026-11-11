@@ -56,7 +56,8 @@ def case(box, rng, code, setup=None):
     def stop(pc, n):
         if pc in EXITS: hit['exit'] = EXITS[pc]; hit['s3'] = box.cpu.reg_read(UC_MIPS_REG_S3); return True
         return False
-    state = box.run(HEAD, stop=stop, regs={UC_MIPS_REG_S3: PROG + AT, UC_MIPS_REG_S5: PROG + AT, UC_MIPS_REG_S4: CTRL, UC_MIPS_REG_SP: SP}, limit=400000, calls={0x8003fa38: rand})
+    log = extra.get('log', [])
+    state = box.run(HEAD, stop=stop, regs={UC_MIPS_REG_S3: PROG + AT, UC_MIPS_REG_S5: PROG + AT, UC_MIPS_REG_S4: CTRL, UC_MIPS_REG_SP: SP}, limit=400000, calls={0x8003fa38: rand, **extra.get('calls', {})})
     after = bytearray(box.read(CTRL, CSIZE))
     resumed = {f'{p:x}': (struct.unpack_from('<I', after, p)[0] - PROG) if struct.unpack_from('<I', after, p)[0] else -1 for p in RESUMES}
     for p in CPOINTERS: struct.pack_into('<I', after, p, 0)
@@ -68,7 +69,7 @@ def case(box, rng, code, setup=None):
     return dict(memory={f'{a:08x}': bytes(d).hex() for a, d in extra.get('memory', {}).items()}, recorded=recorded, count=count, ctrl=ctrl.hex(), skel=skel.hex(), prog=prog.hex(), at=AT, resumes={f'{p:x}': v for p, v in resumes.items()},
                 frame={f'{k:x}': v for k, v in frame.items()}, random=value, error=state['error'], exit=hit.get('exit'),
                 cursor=(hit['s3'] - PROG) if 's3' in hit else None, ctrl_after=after.hex(), skel_after=skel_after.hex(), resumed=resumed,
-                frame_after={f'{k:x}': struct.unpack_from('<I', out, k)[0] for k in (0x138, 0x140, 0x150, 0x158)}, mapped=state.get('mapped'))
+                frame_after={f'{k:x}': struct.unpack_from('<I', out, k)[0] for k in (0x138, 0x140, 0x150, 0x158)}, mapped=state.get('mapped'), calls=log)
 
 
 def record_operand(rng, ctrl, skel, prog, frame):

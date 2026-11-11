@@ -59,7 +59,7 @@ public partial class ValidateDiscBattle : Node
             int fieldId = int.Parse(battle.Split('.')[0]), formation = int.Parse(battle.Split('.')[1]);
             // --escape: the battle hands back to a field when it ends (a fe 84 / random-encounter request with a return field:
             // the field of the formation, entry 0); the player escapes and the field must be loaded.
-            if (escape || fight) loop.StartDiscBattle(new BattleHandoff(fieldId, formation, false, new FieldDestination(fieldId, 0), BattleEntryMode.Encounter));
+            if (escape || fight) loop.StartDiscBattle(new BattleHandoff(fieldId, formation, false, new FieldDestination(fieldId, 0), escape ? BattleEntryMode.Encounter : BattleEntryMode.Scripted));
             else loop.StartDiscBattle(new BattleHandoff(fieldId, formation, false, null, BattleEntryMode.Scripted));
             for (int frame = 0; frame < 120 && !IsInstanceValid(loop.DiscBattle) && loop.Failure == ""; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);

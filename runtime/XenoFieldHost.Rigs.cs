@@ -56,11 +56,21 @@ public sealed partial class XenoFieldHost
     public IEnumerable<(int Slot, int Actor, GearController Controller)> RigSlots { get { foreach (var (slot, rig) in _rigs) yield return (slot, rig.Actor, rig.Controller); } }
     public long GearInstructions => _gearVm?.Executed ?? 0;
 
-    /// <summary>One field frame of the rigs: each controller's update and run, then its pose on the bones.</summary>
+    /// <summary>One field frame of the rigs. The actor draw pass (80075b44, at 80076418..80076454 for an actor whose +58 has
+    /// bit 40h, the rigged ones) hands each rig its actor's place: the controller's ground +60 = the actor's y (+26), the
+    /// root's x / z (+5c / +64) = the actor's (+22 / +2a); later in the frame (8007554c -> 8007520c -> 801e7d14) each
+    /// controller updates (801e36bc: 801e7298 stands the root on +60 unless +36, the tracks, the program 801e39f0), and
+    /// its pose shows on the bones.</summary>
     public void RigFrame()
     {
-        foreach (var (_, (_, controller, body)) in _rigs)
+        foreach (var (_, (actor, controller, body)) in _rigs)
         {
+            if (TryActorPosition(actor, out var place))
+            {
+                controller.Set16(0x60, (short)(place.Y >> 16));
+                controller.Skeleton.Set32(0, GearSkeleton.Translation, (short)(place.X >> 16));
+                controller.Skeleton.Set32(0, GearSkeleton.Translation + 8, (short)(place.Z >> 16));
+            }
             Gears.Frame(controller, 1, 0);
             GearRigScene.Pose(body, controller.Skeleton);
         }
@@ -70,7 +80,8 @@ public sealed partial class XenoFieldHost
     private sealed class FieldGearHost : IGearHost
     {
         public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => throw new GearProgramException("A field Gear's ground follow / goal height needs the mecha module's ground lookup, not yet traced.");
-        /// <summary>801e3c6c: the field copy lands on the controller's own s16 +60 (its writer is not yet traced).</summary>
+        /// <summary>801e3c6c / 801e7298: the field copy stands on the controller's own s16 +60, which the actor draw pass writes
+        /// from the rig's actor each frame (80076418..80076424).</summary>
         public int LandingGround(GearController controller, int x, int z) => controller.S16(0x60);
         public int FollowGround(GearController controller, int x, int y, int z) => controller.S16(0x60);
         public int Random() => throw new GearProgramException("A field Gear's random branch (35) needs the field's kernel random, not yet wired.");
