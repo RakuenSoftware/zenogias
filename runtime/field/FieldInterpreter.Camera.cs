@@ -108,6 +108,8 @@ public sealed partial class FieldInterpreter
         Register(0xf3, static vm => vm.CameraAim());                                             // 80090e70
         Register(0x9d, static vm => vm.CameraZoom());                                            // 8009a34c
         Register(0xf2, static vm => vm.CameraShake());                                           // 8008f90c
+        // 97 (8009a634): 800af9f4, the heading sectors the follow camera turns away from (read by 800726e8).
+        Register(0x97, static vm => { vm.Host.Camera.RotationAvoid = (byte)vm.ImmediateOrVariable(1); vm.Advance(3); });
         Register(0xa1, static vm =>                                                                  // 8009a670
         {
             vm.Host.Camera.RotationStops = (byte)vm.ImmediateOrVariable(1);

@@ -29,11 +29,13 @@ public partial class ValidateDiscOpening : Node
         try
         {
             TitleLoop.DiscFields = true;
-            int ticks = 1800; var walk = new List<(string? Action, int Ticks)>();
+            int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
                 else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) _capture = arg[10..];
+                else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = arg[7..].Split(',');
+                else if (arg == "--battles") battles = true;
                 else if (arg.StartsWith("--walk=", StringComparison.Ordinal))
                     foreach (string step in arg[7..].Split(',', StringSplitOptions.RemoveEmptyEntries))
                     {
@@ -46,6 +48,19 @@ public partial class ValidateDiscOpening : Node
             if (walk.Count == 0 && Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--play")) { cycle = true; foreach (var d in new[] { "ui_up", "ui_right", "ui_down", "ui_left" }) walk.Add((d, 90)); }
             static void Press(string action, bool pressed) => Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = pressed });
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
+            // Analysis only: --skip=NAME,... advances over those unimplemented (other lanes') opcodes and reports each count;
+            // a run with skips is not a route result.
+            var skipped = new SortedDictionary<string, int>();
+            if (skips.Length > 0)
+                DiscFieldView.InterpreterCreated = vm =>
+                {
+                    foreach (var info in Xeno.Field.FieldOpcodes.All)
+                        if (Array.IndexOf(skips, info.Name) >= 0 && !vm.IsImplemented(info.Code) && info.Flow == Xeno.Field.OpcodeFlow.Next)
+                        {
+                            string name = info.Name;
+                            vm.Register(info.Code, machine => { if (!skipped.ContainsKey(name)) GD.Print($"DISC_OPENING skip first {name} field={loop.FieldId}"); skipped[name] = skipped.GetValueOrDefault(name) + 1; machine.Advance(Xeno.Field.FieldOpcodes.Decode(machine.Code, machine.Entity.Pc).Length); });
+                        }
+                };
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             loop.ReturnToTitle(); bool selected = false;
             for (int tick = 0; tick < 400 && !selected; tick++)
@@ -65,9 +80,17 @@ public partial class ValidateDiscOpening : Node
             {
                 if (loop.DiscBattle != null || loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField))
                 {
-                    GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}");
-                    break;
+                    if (!battles) { GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}"); break; }
+                    // --battles: the battle plays with the same player (confirm taps), as the battle lanes' host runs it.
+                    if (!inBattle) { inBattle = true; GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}"); await Capture("battle"); }
+                    if (loop.Failure != "") { GD.Print("DISC_OPENING stop battle reason=" + loop.Failure.Split('\n')[0]); await Capture("stop"); break; }
+                    confirmAge++; string? tap = confirmAge % 12 < 2 ? "ui_accept" : null;
+                    if (tap != held) { if (held != null) Press(held, false); if (tap != null) Press(tap, true); held = tap; }
+                    if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} battle formation={loop.DiscBattleFormation}");
+                    loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    continue;
                 }
+                if (inBattle) { inBattle = false; GD.Print($"DISC_OPENING battle end tick={tick} field={loop.FieldId}"); }
                 if (loop.Failure != "")
                 {
                     GD.Print("DISC_OPENING stop field=" + loop.FieldId + " executed=" + (IsInstanceValid(loop.DiscField) ? loop.DiscField!.Interpreter.Executed : 0) + " reason=" + loop.Failure.Split('\n')[0]);
@@ -117,6 +140,7 @@ public partial class ValidateDiscOpening : Node
             }
             if (held != null) Press(held, false);
             if (IsInstanceValid(loop.DiscField)) GD.Print($"DISC_OPENING end field={loop.DiscField!.FieldId} {Waits(loop.DiscField)}");
+            if (skipped.Count > 0) GD.Print("DISC_OPENING skipped (analysis only) " + string.Join(" ", System.Linq.Enumerable.Select(skipped, pair => $"{pair.Key}x{pair.Value}")));
             await Capture("end");
             code = 0;
         }

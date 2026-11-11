@@ -65,7 +65,7 @@ internal static class ActorCases
         {
             Atan2 = (a, b) => Arctangent.Atan2(a, b),
             Overlay = address => BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))),
-            FieldChangePending = item.GetProperty("change").GetInt32() != 0, ControlledActor = item.GetProperty("controlled").GetInt32(),
+            ControlledActor = item.GetProperty("controlled").GetInt32(),
             PartyGearGraphics = item.GetProperty("gears").GetInt32() != 0, IdleMarksSuppressed = item.GetProperty("idle_marks").GetInt32() != 0,
             PlayerControlHeld = item.GetProperty("held").GetInt32() != 0,
             CurrentField = item.GetProperty("field").GetInt32(), Buttons = item.GetProperty("pad").GetInt32(),
@@ -82,7 +82,7 @@ internal static class ActorCases
         if (item.TryGetProperty("layers", out var layerCount)) host.WalkLayers = layerCount.GetInt32();
         if (item.TryGetProperty("surfaces", out var surfaces)) { int index = 0; foreach (var surface in surfaces.EnumerateArray()) host.Surfaces[index++] = (surface[0].GetInt32(), surface[1].GetInt32()); }
         prepare?.Invoke(item, host);
-        var vm = new FieldInterpreter(new FieldScript(file), bank, host);
+        var vm = new FieldInterpreter(new FieldScript(file), bank, host) { Started = item.GetProperty("change").GetInt32() != 0 };   // 800adb1c
         var entities = item.GetProperty("entities"); var actors = item.GetProperty("actors");
         for (int actor = 0; actor < ActorCount; actor++)
         {

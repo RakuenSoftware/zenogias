@@ -64,6 +64,7 @@ public partial class TitleLoop
             if (!saved.View.State.BattleHandoff.Return(global::Xeno.BattleReturnMode.Reveal)) throw new InvalidOperationException("The retained field rejected its battle return.");
             // The field main loop starts again (80077fc8..80077fe4): 800adbdc and its lifecycle words are -1 once more.
             var control = saved.View.Host.Control; control.Running = -1; control.Prepared = -1;
+            control.BattleRequested = false; // retail initialises the field again after a battle (800707e8 clears 800adb88)
             _discSuspendedField = null;
             await _scenes.ChangeScene("", 0, mode: SceneManager.SceneChangeMode.Resume);
             if (Failure != "") return;

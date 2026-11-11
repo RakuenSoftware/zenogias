@@ -25,4 +25,7 @@ public sealed class FieldControl
     /// <summary>800b0048 / 800afd14: the leaving style 12 selects (800a5c40 serves modes 0..6) and its frames; mode 2
     /// over 0x20 frames at field start (80070868 / 80070874) and again after each change (800a63bc).</summary>
     public int TransitionMode = 2, TransitionTicks = 0x20;
+    /// <summary>800adb88: a battle was requested (71 / fe 84 store 1, the only value written besides 0); cleared only by field init (800707e8). fe 7f waits
+    /// while it is set.</summary>
+    public bool BattleRequested;
 }

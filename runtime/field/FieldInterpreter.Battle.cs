@@ -9,6 +9,7 @@ public sealed partial class FieldInterpreter
 {
     private void RegisterBattle()
     {
+        Register(0x17f, static vm => vm.WaitBattleRequest());                                                  // fe 7f, 8008a244
         Register(0x71, static vm =>                                                                                          // 80093568
         {
             if (!vm.BattleLaunchReady()) { vm.Yielded = true; return; }                                                       // 800935e0: retry next frame
@@ -35,6 +36,14 @@ public sealed partial class FieldInterpreter
         });
     }
 
+    /// <summary>fe 7f (8008a244): waits (PC kept) while 800adb88 says a battle was requested, else 2 bytes; either way
+    /// the actor's frame ends.</summary>
+    private void WaitBattleRequest()
+    {
+        Yielded = true;
+        if (!Host.Control.BattleRequested) Advance(2);
+    }
+
     /// <summary>The launch guard of 71 / fe 84 (80093574..800935d8): 800adbdc, 800adbe4 and 800adbec set and the field not
     /// busy (800adb2c clear, [8004f308] != -1, 800adb90 clear).</summary>
     private bool BattleLaunchReady() => Host.Control is { Running: not 0, Ready: not 0, Exit: not 0 } && !Host.FieldBusy;
@@ -43,7 +52,7 @@ public sealed partial class FieldInterpreter
     /// 80059508 = the formation byte, 800594f8 = 0, 800adb88 = 1) goes to the host.</summary>
     private void LaunchBattle(int formation, FieldBattleReturn? leave)
     {
-        Host.Control.Running = 0; Host.Control.Prepared = 0;
+        Host.Control.Running = 0; Host.Control.Prepared = 0; Host.Control.BattleRequested = true;
         Host.RequestBattle(formation & 0xff, leave);
     }
 }

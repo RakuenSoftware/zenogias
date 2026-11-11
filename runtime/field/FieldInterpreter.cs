@@ -42,6 +42,7 @@ public sealed partial class FieldInterpreter
         RegisterRigs();
         RegisterPictures();
         RegisterExits();
+        RegisterParticles();
     }
 
     /// <summary>The interpreter of a field archive's script section, its actors flagged from the object table.</summary>
@@ -143,7 +144,7 @@ public sealed partial class FieldInterpreter
             if (count >= RunawayLimit) throw new FieldScriptException($"run of actor {Actor} exceeded 0x{RunawayLimit:x} instructions (retail EVENTLOOP ERROR, 800a1f28)", Entity.Pc, Code[Entity.Pc], FieldOpcodes.Bytes(Code, Entity.Pc, 4));
             Step();
             if (!SlotEnded) Budget = Unlimited;
-            if (Host.ScriptsSuspended) return;
+            if (Suspended) return;
             if (Yielded && SlotEnded) return;
             count++;
             if (count >= Budget) return;
@@ -189,9 +190,17 @@ public sealed partial class FieldInterpreter
         for (int slot = 0; slot < Rigs.Count; slot++) Host.StartRigAnimation(slot, Rigs.Animation[slot]);
     }
 
-    /// <summary>800adb1c: 0 while the startup scripts run (800a23e4 .. 800a2424), 1 after (fe 3c starts rig programs only
-    /// then).</summary>
-    public bool Started { get; private set; }
+    /// <summary>800adb1c, the one meaning of the word: scripts run in the frame loop. Field init clears it around the
+    /// startup run (80071764 / 80071780 about 800a28d4) and 800a22ac around its synchronous rerun (800a23e4 / 800a2424);
+    /// nothing else writes it. Readers: the scheduler's suspension (800a1f98, 800a20d8), 5f and the +0x108 writers
+    /// (8009a908..8009b908: written only during a synchronous run), the music opcodes 72 / 75 (8008f7d4) and fe 3c
+    /// (8008b184: rig programs start only in the frame loop). Tests set it to the state they model.</summary>
+    public bool Started { get; set; }
+
+    /// <summary>800a1f98 / 800a20d8: in the frame loop (<see cref="Started"/>) a clear 800adbe0, 800adbe4 or 800adbec
+    /// (a battle launch, 56, a field change) stops the frame's scripts before the next actor and a running script after
+    /// its instruction.</summary>
+    public bool Suspended => Started && (Host.Control.Prepared == 0 || Host.Control.Ready == 0 || Host.Control.Exit == 0);
 
     /// <summary>
     /// One frame of scripts (800a2030): each scheduled actor runs its slot with the lowest priority value (ties go to
@@ -206,7 +215,7 @@ public sealed partial class FieldInterpreter
         {
             var entity = Entities[actor];
             if ((entity.ObjectFlags & 0xf00) == 0 || (entity.Flags4 & 0x100000) != 0) continue; // 800a20a4, 800a20c8
-            if (Host.ScriptsSuspended) return;
+            if (Suspended) return;
             entity.Flags0 &= ~0x1000000u;
             Select(actor);
             if (Host.PartyActorsSuspended)

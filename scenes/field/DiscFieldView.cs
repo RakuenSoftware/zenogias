@@ -87,7 +87,10 @@ public partial class DiscFieldView : Node3D
             if (sound.PendingMusic == -1) sound.RequestMusic(sound.RequestedMusic);
             // 800a5f0c: the field fades in from black over those frames (80071e58). A field change's overlay draws that
             // fade itself (FieldChangeOverlay's entering stage); otherwise the scene's fader does.
-            if (State.Screen.FadeIn(entryTicks) && loop.FieldChange == null) Host.ScreenChanged(0);
+            // A field change's routine (800a5c40) fades the new field in from black in modes 0, 2, 4 and 6 (80071e58, the
+            // screen layer); 3 and 5 show it at once after the old frame, 1 fades from white (the overlay's entering stage).
+            var change = loop.FieldChange is { Phase: FieldChangeOverlay.Stage.Loading } leaving ? leaving : null;
+            if ((change == null || change.Mode is 0 or 2 or 4 or 6) && State.Screen.FadeIn(entryTicks)) Host.ScreenChanged(0);
             loop.DiscFieldReady(this);
         }
         catch (Exception error) { loop.FieldFailed($"Cannot run field {FieldId} from the disc: {error}"); }
