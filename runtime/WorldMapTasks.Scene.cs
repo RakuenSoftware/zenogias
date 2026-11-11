@@ -102,7 +102,13 @@ public sealed class WorldMapTasks
     {
         Run(world, _party, "party graphics");
         Character(world, "1", 0);
-        Arrive(world, position, arrival ?? new WorldMapArrival(0, 1));
+        var start = arrival ?? new WorldMapArrival(0, 1); int mode = start.Mode & 0x7fff;
+        // 80070cfc: mode 0 installs the program's debug default (80070d50..80070ef4); modes 8..18 run their own update routine
+        // on a small map of their own (mode table 0x8009a058, records 0x8009b58c + mode * 8), not this playable map.
+        var routines = _map.Program.Modes[Math.Min(mode, _map.Program.Modes.Length - 1)];
+        if (mode == 0 || mode >= _map.Program.Modes.Length || routines.Update != _map.Program.Modes[1].Update)
+            throw new NotSupportedException($"World-map mode {mode} (+0x2320 {start.Mode:x4}, update {routines.Update:x8}) is not the playable map (update {_map.Program.Modes[1].Update:x8}); its routine is not converted.");
+        Arrive(world, position, start);
         Run(world, _camera, "camera geometry"); Run(world, _follow, "camera follow"); Run(world, _fade, "fade"); _music.Sound.PlayMusic(_music.Sequence, _music.Bank); Run(world, _orbit, "camera control");
     }
 
