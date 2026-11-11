@@ -53,6 +53,7 @@ internal static class UnitTests
         CallsNestAndReturn();
         RunawayStopsAt0x401();
         UnimplementedOpcodeNamesItself();
+        DefaultDrawingOnlyWithoutOne();
         VariablesRouteToTheirOwners();
         SuspendedHostStopsTheFrame();
         MovieLoopPlaysTheRequest();
@@ -265,6 +266,17 @@ internal static class UnitTests
         var (vm, _, _) = Build(1, new() { [(0, 0)] = 0 }, Code(0x01, W(0)));
         try { vm.Start(); Check(false, "an endless startup script must stop"); }
         catch (FieldScriptException error) { Check(error.Message.Contains("0x401") && error.Pc == 0, "runaway names the limit and address"); }
+    }
+
+    // 800a2f10 / 800a2f40: 800afc74 is cleared before each actor's entry 0 and counted by every 80076ac0 (80077164..74);
+    // only an actor whose entry 0 made no drawing gets the default one (field bank member 0).
+    private static void DefaultDrawingOnlyWithoutOne()
+    {
+        var host = new UnboundFieldHost();
+        var (vm, _, _) = Build(2, new() { [(0, 0)] = 0, [(1, 0)] = 4 }, Code(0x0b, W(0x8002), 0x00, 0x00), host);
+        vm.Start();
+        var drawn = host.Sprites.ConvertAll(s => (s.Actor, s.Setup.BankMember));
+        Check(drawn.Count == 2 && drawn[0] == (0, 2) && drawn[1] == (1, 0), $"drawings: an actor drawn by its entry 0 keeps its member, the other gets the default: {string.Join(",", drawn)}");
     }
 
     private static void UnimplementedOpcodeNamesItself()

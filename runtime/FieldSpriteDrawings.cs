@@ -22,7 +22,7 @@ public sealed class FieldSpriteDrawings : IDisposable
     private readonly XenoVramPictures _vram;
     private readonly XenogearsAssets _assets;
     private readonly IReadOnlyList<ReadOnlyMemory<byte>> _members;
-    private readonly Dictionary<(FieldSpritePlacement, SpriteBank?, string), CharacterAsset> _decoded = new();
+    private readonly Dictionary<(FieldSpritePlacement, SpriteBank?, string, SpriteBank?), CharacterAsset> _decoded = new();
     /// <summary>The alternate set's frames are numbered from here in a drawing.</summary>
     public const int AlternateFrames = 512;
     private readonly Dictionary<int, SpriteBank> _banks = new();
@@ -44,15 +44,21 @@ public sealed class FieldSpriteDrawings : IDisposable
     /// picture origin when it attaches a set).</param>
     /// <param name="pages">The actor's page table (travel record +0x18, fe a6 / fe a7): entries 1 and up; each piece's page
     /// bits choose its entry, entry 0 being the picture origin (8001d8b8). Null = none.</param>
-    public (CharacterAsset Asset, SpriteBank Bank) Bank(in FieldSpritePlacement placement, double hz, SpriteBank? alternate = null, (int X, int Y)[]? pages = null)
+    /// <param name="party">A party slot's bank (8005a414 + 4*slot) instead of the field's member: 80076ac0 draws from the
+    /// bank pointer it is handed.</param>
+    public (CharacterAsset Asset, SpriteBank Bank) Bank(in FieldSpritePlacement placement, double hz, SpriteBank? alternate = null, (int X, int Y)[]? pages = null, SpriteBank? party = null)
     {
         int member = placement.Member;
-        if ((uint)member >= (uint)_members.Count) throw new InvalidOperationException($"Sprite bank member {member} is outside the field's {_members.Count} banks.");
-        if (!_banks.TryGetValue(member, out var bank)) _banks[member] = bank = new SpriteBank(_members[member].ToArray());
+        SpriteBank? bank = party;
+        if (bank == null)
+        {
+            if ((uint)member >= (uint)_members.Count) throw new InvalidOperationException($"Sprite bank member {member} is outside the field's {_members.Count} banks.");
+            if (!_banks.TryGetValue(member, out bank)) _banks[member] = bank = new SpriteBank(_members[member].ToArray());
+        }
         placement.UploadPalettes(bank, _vram.Words);
         string pageKey = pages == null ? "" : string.Concat(System.Linq.Enumerable.Select(pages, page => $"-p{page.X:x}.{page.Y:x}"));
-        if (_decoded.TryGetValue((placement, alternate, pageKey), out var asset)) return (asset, bank);
-        string name = $"sprite-{member}-{placement.Slot}-{placement.Clut.X}-{placement.Clut.Y}{(alternate == null ? "" : $"-alt{_decoded.Count}")}{pageKey}";
+        if (_decoded.TryGetValue((placement, alternate, pageKey, party), out var asset)) return (asset, bank);
+        string name = $"sprite-{(party == null ? member.ToString() : $"party{_decoded.Count}")}-{placement.Slot}-{placement.Clut.X}-{placement.Clut.Y}{(alternate == null ? "" : $"-alt{_decoded.Count}")}{pageKey}";
         var sheet = placement.Sheet(_vram.Words);
         if (pages != null)
         {
@@ -75,7 +81,7 @@ public sealed class FieldSpriteDrawings : IDisposable
         using var definition = content["definition"].AsGodotDictionary(); using var images = content["images"].AsGodotDictionary();
         var loaded = CharacterAsset.Load(definition, images, hz, out asset);
         if (loaded != Error.Ok) { asset.Dispose(); throw new InvalidOperationException($"Sprite bank member {member} did not load into the engine: {loaded}"); }
-        _decoded.Add((placement, alternate, pageKey), asset);
+        _decoded.Add((placement, alternate, pageKey, party), asset);
         return (asset, bank);
     }
 
@@ -84,11 +90,11 @@ public sealed class FieldSpriteDrawings : IDisposable
 
     /// <summary>Binds the requested drawing to a sprite actor (object-table flag 0x40) and hands back its bank and placement
     /// for the actor's sprite task; a model object keeps its model (null).</summary>
-    public (SpriteBank Bank, FieldSpritePlacement Placement, CharacterAsset Asset)? Bind(FieldScene scene, int actor, in FieldSpriteSetup setup)
+    public (SpriteBank Bank, FieldSpritePlacement Placement, CharacterAsset Asset)? Bind(FieldScene scene, int actor, in FieldSpriteSetup setup, SpriteBank? party = null)
     {
         if ((uint)actor >= (uint)_archive.ObjectsCount || !_archive.Object(actor).Sprite) return null;
         var placement = FieldSpritePlacement.For(_archive, setup);
-        var (asset, bank) = Bank(placement, scene.PresentationHz);
+        var (asset, bank) = Bank(placement, scene.PresentationHz, party: party);
         var error = scene.SetCharacter(actor.ToString(), asset);
         if (error != Error.Ok) throw new InvalidOperationException($"Actor {actor} cannot take sprite bank member {setup.BankMember}: {error}");
         return (bank, placement, asset);

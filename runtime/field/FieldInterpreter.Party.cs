@@ -266,7 +266,7 @@ public sealed partial class FieldInterpreter
         InitializeEntity(actor);
         var entity = Entities[actor];
         entity.ObjectFlags = (ushort)((entity.ObjectFlags & 0xf07f) | 0x200);
-        Host.AbsentPartyMember(actor);
+        DrawAbsent(actor);
         Host.Actor(actor).Drawing = new FieldSpriteSetup(0, 0, 1, 0, 0, 1);
         entity.Flags0 |= 0x20001; entity.Flags4 |= 0x100400;
         entity.Pc = (ushort)(actor == Actor ? pc : pc + 1);                                         // the running +0xcc, at the fe's second byte
@@ -288,13 +288,13 @@ public sealed partial class FieldInterpreter
         var words = Host.Actor(actor); var drawing = words.Drawing;
         if ((drawing.Scale & 0x80) == 0)
         {
-            Host.PartyMemberSprite(actor, Host.PartyCharacter(slot), slot);
+            DrawPartySprite(actor, Host.PartyCharacter(slot), slot);
             words.Drawing = new FieldSpriteSetup(slot, slot, 1, 0, slot, 1);
         }
         else
         {
             // 8008c0c4: also a member 16 drew with its Gear graphics (800b2268: +0x126 = 0x80): field-bank member 0.
-            Host.ActorSprite(actor, new FieldSpriteSetup(drawing.VramSlot, drawing.Scale & 0x7f, drawing.ClutBank, drawing.ClutX, drawing.Scale, drawing.Mode));
+            DrawSprite(actor, new FieldSpriteSetup(drawing.VramSlot, drawing.Scale & 0x7f, drawing.ClutBank, drawing.ClutX, drawing.Scale, drawing.Mode));
         }
     }
 
@@ -334,7 +334,7 @@ public sealed partial class FieldInterpreter
         if (Host.PartySlotInGear(slot) || character == 7) shown = false;
         var entity = Entity;
         entity.ObjectFlags = (ushort)((entity.ObjectFlags & 0xf07f) | 0x200);
-        Host.PartyMemberSprite(Actor, character, slot);
+        DrawPartySprite(Actor, character, slot);
         var words = Host.Actor(Actor); words.Drawing = new FieldSpriteSetup(slot, slot, 1, 0, slot, 1); words.DrawnAsMember = false;
         entity.ObjectFlags &= 0xffdf;
         Host.SetActorLayer(Actor, layer);

@@ -312,7 +312,26 @@ public sealed partial class XenoFieldHost : IFieldHost
     public bool PartySlotInGear(int slot) => World.PartyRecord(slot) is { Mounted: true };
     /// <summary>Party drawings requested by 16, kept for the sprite lane's bank decoder (as <see cref="Sprites"/>).</summary>
     public readonly List<(int Actor, int Character, int Slot)> PartySprites = new();
-    public void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1) => PartySprites.Add((actor, character, slot));
+    /// <summary>80076ac0(actor, slot, [8005a414 + 4*slot], clut bank, 0, slot, 1): the member is drawn from its party slot's
+    /// bank, the slot's drawing (8006fabc + 4*slot: the character, or in a Gear field its Gear + 0x10) read from directory
+    /// 4 file drawing + 5 and decoded (80032eb4) by the one sprite-bank decoder; placed by clut bank 1 / 2 (80076d48).</summary>
+    public void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1)
+    {
+        PartySprites.Add((actor, character, slot));
+        var setup = new FieldSpriteSetup(slot, slot, clutBank, 0, slot, 1);
+        Sprites.Add((actor, setup));
+        if (Drawings?.Bind(Scene, actor, setup, PartyBank(slot, character)) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement, bound.Asset);
+    }
+    private readonly Dictionary<int, Xeno.Disc.SpriteBank> _partyBanks = new();
+    /// <summary>Party slot <paramref name="slot"/>'s bank: the drawing staging chose (8006fabc), else the member itself (its
+    /// Gear + 0x10 in a Gear field, 8001acf0), from directory 4 file drawing + 5.</summary>
+    private Xeno.Disc.SpriteBank PartyBank(int slot, int character)
+    {
+        int drawing = Field.PartyDrawings[slot];
+        if (drawing == 0xff) drawing = (CurrentField & 0xc000) != 0 ? (CharacterGear(character) is var gear && gear == 0xff ? 0 : gear) + 0x10 : character;
+        if (!_partyBanks.TryGetValue(drawing, out var bank)) _partyBanks[drawing] = bank = new Xeno.Disc.SpriteBank(Xeno.Disc.XenoDisc.Unpack(ReadFieldFile(drawing + 5)));
+        return bank;
+    }
     public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
 
     /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor.</summary>

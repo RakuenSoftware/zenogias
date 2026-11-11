@@ -99,8 +99,18 @@ public sealed partial class FieldInterpreter
     public bool SlotEnded;
     /// <summary>800afc7c: the run's instruction budget.</summary>
     public int Budget;
-    /// <summary>800afc74: an entry-0 script set up the actor's graphics (checked at 800a2f40).</summary>
-    public bool ActorInitialized;
+    /// <summary>800afc74: drawings set up since field start cleared it for this actor's entry 0 (800a2f10); 80076ac0
+    /// counts each one at its end (80077164..80077174), and 800a2f40 gives an actor whose entry 0 made none the default
+    /// drawing (field bank member 0).</summary>
+    public int DrawingsMade;
+
+    /// <summary>80076ac0 for a drawing from the field's sprite banks (or a Gear-graphics member): the host draws it and
+    /// 800afc74 counts it.</summary>
+    private void DrawSprite(int actor, in FieldSpriteSetup setup) { Host.ActorSprite(actor, setup); DrawingsMade++; }
+    /// <summary>80076ac0 from party slot <paramref name="slot"/>'s bank (8005a414 + 4*slot); counted in 800afc74.</summary>
+    private void DrawPartySprite(int actor, int character, int slot, int clutBank = 1) { Host.PartyMemberSprite(actor, character, slot, clutBank); DrawingsMade++; }
+    /// <summary>80076ac0(actor, 0, [8005a414], 1, 0, 0, 1), the absent member's drawing; counted in 800afc74.</summary>
+    private void DrawAbsent(int actor) { Host.AbsentPartyMember(actor); DrawingsMade++; }
     /// <summary>800c4268: dialogue windows opened (or attempted past the gates) this frame; 8009c5a8 opens one per frame.</summary>
     public int DialoguesOpened;
     /// <summary>Instructions executed since the interpreter was created (diagnostics).</summary>
@@ -194,13 +204,13 @@ public sealed partial class FieldInterpreter
         for (int actor = 0; actor < Entities.Length; actor++)
         {
             Select(actor);
-            ActorInitialized = false;
+            DrawingsMade = 0;                                                         // 800a2f10
             SlotEnded = false;
             Run(Unlimited);
-            if (!ActorInitialized)
+            if (DrawingsMade == 0)                                                    // 800a2f40
             {
                 var setup = new FieldSpriteSetup(0, 0, 0, 0, 0x80, 0);
-                Host.ActorSprite(actor, setup); Host.Actor(actor).Drawing = setup; Host.Actor(actor).DrawnAsMember = false; // 800a2f68
+                DrawSprite(actor, setup); Host.Actor(actor).Drawing = setup; Host.Actor(actor).DrawnAsMember = false; // 800a2f68
                 Entity.Flags4 |= 0x800;
             }
         }
