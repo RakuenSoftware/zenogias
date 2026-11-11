@@ -20,11 +20,65 @@ public sealed partial class FieldInterpreter
             {
                 if ((entity.Flags4 & 0x600) == 0x200) continue;
                 Host.Actor(index).Material = Material(index);                          // 80080968 -> +0x14
+                SurfaceMotion(index);                                                  // 80082620
                 Walk(index);
             }
             else StoppedAnimation(index);
         }
         ActorsSettled = true;                                                          // 8008159c: 800adc0c = 1 after the first frame
+    }
+
+    private const int PushSpeeds = unchecked((int)0x800adfc4), PushHeadings = unchecked((int)0x800adfa8);
+
+    /// <summary>
+    /// 80082620: the surface's own motion added to the motion words +0x40..+0x48 before the walk. The material (+0x14; 0
+    /// while +4 frees the layer or 800b21cc suspends the party's actors) pushes along heading table 800adfa8[bits 11..13]
+    /// + 800b2178 at speed 800adfc4[bits 9..10] * 16 * 800b218c &gt;&gt; 12 (8007b614: cos, 0, -sin). An actor in the air or
+    /// held (+0 &amp; 0x41800) takes the airborne push (0x4000) only. Otherwise a slope (0x400000) or slip (0x20000) triangle
+    /// slides it down its normal (+0x50..+0x58): the fall speed +0xf0 grows by the model's gravity up to 12 (24 on a
+    /// slope) units, the model's lift is half of it, and the slide (normal x/z * (fall &gt;&gt; 17) &lt;&lt; 4) is added (a slope also
+    /// stands the actor, +0x104 | 0x8000); then, standing on no carrier (+0x74 = 0xff, which only the unported
+    /// actor collision 80084158 / 80084a40 changes), a slip slides it again and the grounded push (0x8000) is added.
+    /// +4 bits 0x22000 (a Gear of the field mecha module) subtract the 801f8670 table's velocity: not on the disc path.
+    /// The one push: the scene's walk triangles carry no push or slide of their own.
+    /// </summary>
+    private void SurfaceMotion(int index)
+    {
+        var entity = Entities[index]; var actor = Host.Actor(index);
+        int layer = Host.ActorLayer(index);
+        int material = ((entity.Flags4 >> (layer + 3)) & 1) != 0 || Host.PartyActorsSuspended ? 0 : actor.Material;
+        int speed = (short)Host.OverlayHalf(PushSpeeds + ((material >> 8) & 6));
+        int heading = (Host.OverlayHalf(PushHeadings + ((material >> 10) & 0xe)) + (Host.SurfacePushHeading & 0xffff)) & 0xfff;
+        int scaled = unchecked((speed << 4) * (short)Host.SurfacePushScale) >> 12;       // 8007b614
+        var push = new Fixed3(unchecked(Xeno.Battling.BattlingMath.Cos(heading) * scaled), 0, unchecked(-(Xeno.Battling.BattlingMath.Sin(heading) * scaled)));
+        static Fixed3 Add(Fixed3 a, Fixed3 b) => new(unchecked(a.X + b.X), unchecked(a.Y + b.Y), unchecked(a.Z + b.Z));
+        if ((entity.Flags0 & 0x41800) != 0)
+        {
+            if ((material & 0x4000) != 0) actor.Motion40 = Add(actor.Motion40, push);
+        }
+        else
+        {
+            int slideX = 0, slideZ = 0;
+            if ((material & 0x420000) != 0)
+            {
+                var normal = Host.SurfaceNormal(index);
+                int x = unchecked(-(normal.X * normal.Y)) >> 15, z = unchecked(-(normal.Z * normal.Y)) >> 15;
+                Xeno.Battling.BattlingMath.Normalize(x == 0 ? 1 : x, 1, z == 0 ? 1 : z, out var unit);   // 80048d7c
+                int fall = actor.Fall >> 17;
+                slideX = unchecked((unit.X == 0 ? 1 : unit.X) * fall) << 4; slideZ = unchecked((unit.Z == 0 ? 1 : unit.Z) * fall) << 4;
+                int limit = (material & 0x400000) != 0 ? 0x18 : 0xc;
+                actor.Fall = (actor.Fall >> 16) < limit ? unchecked(actor.Fall + actor.Gravity) : limit << 16;
+                actor.Lift = actor.Fall >> 1;                                                      // model +0x10
+            }
+            if ((material & 0x400000) != 0)
+            {
+                actor.Motion40 = new(unchecked(actor.Motion40.X + slideX), actor.Motion40.Y, unchecked(actor.Motion40.Z + slideZ));
+                actor.Direction |= 0x8000;
+            }
+            if ((material & 0x20000) != 0) actor.Motion40 = new(unchecked(actor.Motion40.X + slideX), actor.Motion40.Y, unchecked(actor.Motion40.Z + slideZ));
+            if ((material & 0x8000) != 0) actor.Motion40 = Add(actor.Motion40, push);
+        }
+        if ((entity.Flags4 & 0x22000) == 0x22000) throw Error($"actor {index} has +4 bits 0x22000 (80082af4: the field mecha module's 801f8670 velocity table), not on the disc path");
     }
 
     /// <summary>The frame's draw pass (80075c54): every actor's field entity +0x40..+0x48 takes its whole drawn position.</summary>
@@ -84,14 +138,16 @@ public sealed partial class FieldInterpreter
         {
             if ((direction & 0x8000) == 0)
             {
-                var velocity = ModelVelocity(index, direction);                         // 80081f80
+                var velocity = ModelVelocity(index, direction);                         // 80081f80 -> model +0x0c / +0x14
+                actor.ObjectC = velocity.X; actor.Object14 = velocity.Z;
                 Host.FaceDirection(index, direction);
                 step = new(unchecked(velocity.X + actor.Motion40.X), unchecked(actor.Lift + actor.Motion40.Y), unchecked(velocity.Z + actor.Motion40.Z)); // model +0xc/+0x10/+0x14
                 actor.Direction106 = (ushort)direction;
             }
             else step = actor.Motion40;
-            if ((entity.Flags12C & 0x1000) != 0) throw Error($"actor {index} walks inside a movement zone (+0x12c bit 0x1000, 80082494); the zone opcode 17 is not on the disc path");
-            blocked = !Host.WalkActor(index, step);                                      // 8007b814 / 8007bac0, triangle check
+            // 80082494 (the movement zone), then 8007b814 / 8007bac0 with the triangle check; +0 bit 0x40000 holds the actor at
+            // +0xec instead of the surface (8007b9f4).
+            blocked = !InsideZone(index, step) || !Host.WalkActor(index, step, (entity.Flags0 & 0x40000) != 0 ? actor.Elevation : null);
         }
         if (stop)
         {
@@ -102,17 +158,33 @@ public sealed partial class FieldInterpreter
         {
             actor.Fall = 0x10000;                                                      // +0xf0
             actor.Motion40 = default; step = default;
-            actor.Direction106 |= 0x8000;                                              // model +0xc / +0x14 = 0
+            actor.ObjectC = 0; actor.Object14 = 0;                                     // model +0xc / +0x14 (80082f8c)
+            actor.Direction106 |= 0x8000;
         }
         entity.Flags4 &= ~0x1000u;
-        if ((entity.Flags0 & 0x800) != 0) throw Error($"actor {index} walks with +0 bit 0x800 (80082fb8: the 800b2344 / 800b2346 animation pair), not on the disc path");
-        if ((actor.Direction & 0x8000) != 0) animation = (short)actor.IdleAnimation;
-        if ((Material(index) & 0x200000) != 0)                            // 8008305c: 80080968 again, after the move
+        if ((entity.Flags0 & 0x800) != 0)
         {
-            // 80083074..800830a8: animation 6 either way (80083094 sits in the branch's delay slot); a standing actor
-            // already playing it also gets +4 bit 0x1000.
-            if ((actor.Direction & 0x8000) != 0 && (short)actor.Animation == 6) entity.Flags4 |= 0x1000;
-            animation = 6;
+            // 80082fc0..8008303c: a jumping actor. Without the launch (800b2344 = 0) the model's speed word is its rate
+            // +0x82 * 48 (* 96 running, animation 2) while it is off the ground (model y +6 != the surface height +0x84),
+            // else 0; the jump animation 800b2346 replaces the stand and material checks.
+            if ((short)Host.LaunchEnabled == 0)
+            {
+                var at = Host.ActorPosition(index);
+                bool airborne = (short)(at.Y >> 16) != (short)Host.ActorGround(index);
+                actor.ModelSpeed = airborne ? (short)actor.Model82 * ((short)animation == 2 ? 0x60 : 0x30) : 0;
+            }
+            animation = (short)Host.LaunchAnimation;
+        }
+        else
+        {
+            if ((actor.Direction & 0x8000) != 0) animation = (short)actor.IdleAnimation;
+            if ((Material(index) & 0x200000) != 0)                            // 8008305c: 80080968 again, after the move
+            {
+                // 80083074..800830a8: animation 6 either way (80083094 sits in the branch's delay slot); a standing actor
+                // already playing it also gets +4 bit 0x1000.
+                if ((actor.Direction & 0x8000) != 0 && (short)actor.Animation == 6) entity.Flags4 |= 0x1000;
+                animation = 6;
+            }
         }
         if ((short)actor.WalkAnimation != 0xff) animation = (short)actor.WalkAnimation;
         if ((short)actor.Animation != animation && (entity.Flags0 & 0x2000000) == 0)
@@ -156,6 +228,29 @@ public sealed partial class FieldInterpreter
         int x = unchecked((Xeno.Battling.BattlingMath.Cos(angle) * step >> 12) * actor.ScaleX);
         int z = unchecked((-(Xeno.Battling.BattlingMath.Sin(angle) * step) >> 12) * actor.ScaleZ);
         return new(x & ~0xfff, 0, z & ~0xfff);
+    }
+
+    /// <summary>
+    /// 80082494: with +0x12c bit 0x1000 the stepped point (x + step x &gt;&gt; 16, z + step z &gt;&gt; 16) must lie inside the zone 17
+    /// set: each edge (corner i, corner i+1, point) packed as (a &lt;&lt; 16) + b and handed to NormalClip (8004a70c) must not
+    /// turn negative.
+    /// </summary>
+    private bool InsideZone(int index, Fixed3 step)
+    {
+        if ((Entities[index].Flags12C & 0x1000) == 0) return true;
+        var at = Host.ActorPosition(index); var zone = Host.Actor(index).Zone;
+        int point = unchecked(((unchecked(at.X + step.X) >> 16) << 16) + (unchecked(at.Z + step.Z) >> 16));
+        int Corner(int i) => unchecked((zone[2 * i] << 16) + zone[2 * i + 1]);
+        for (int edge = 0; edge < 4; edge++)
+            if (NormalClip(Corner(edge), Corner((edge + 1) & 3), point) < 0) return false;
+        return true;
+    }
+
+    /// <summary>NormalClip 8004a70c: NCLIP of three packed screen points (x low half, y high half), MAC0.</summary>
+    private static int NormalClip(int a, int b, int c)
+    {
+        long x0 = (short)a, y0 = (short)(a >> 16), x1 = (short)b, y1 = (short)(b >> 16), x2 = (short)c, y2 = (short)(c >> 16);
+        return unchecked((int)(x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1));
     }
 
     /// <summary>8008492c: -1 unless the actor stands still on its own layer: no surface flags 0x420000, 800adb98 clear, no
