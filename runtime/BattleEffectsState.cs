@@ -30,7 +30,10 @@ public class BattleEffectMotion
     public double DisplayScale;
     public double Heading,Pitch,Radius,MotionSpeed,VelocityScale,VerticalSpeed,AttachmentY;
     public long Random,Scratch,MoveSpeed,MoveOperand,AttachmentExtent,AttachmentHeight,CameraRatio;
+    /// <summary>C3 20's polar placement (800b5cc0): the motion registers +0c/+10/+14 and their >> 13 radius, yaw and roll.</summary>
+    public BattleEffectPolar? Polar;
 }
+public sealed class BattleEffectPolar { public long X,Y,Z,Radius,Yaw,Roll; }
 public sealed class BattleEffectInvocation : BattleEffectMotion
 {
     public long Requested,Running,Completed,Generation,ReactionGeneration,ClockStart,Deadline,VoiceAt,WaitDuration,ApproachWatch,ApproachInterrupt,ApproachTick;

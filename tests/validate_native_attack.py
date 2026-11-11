@@ -38,7 +38,7 @@ def main():
         if args.movement or args.death or args.party_death:
             reactions=[]
         elif args.enemy_kind is None:
-            reactions=[dict(actor=3,origin=-1 if args.dynamic_reactions else origin,animation=animation,request=effects.on_foot_action(f"enemy.1.{enemy}",3,origin,animation,0,reaction=True,dynamic_target=args.dynamic_reactions)["request"]) for origin in origins for animation in ((8,9,10,12,14,15) if args.deathblows else (8,9,10,12))]
+            reactions=[dict(actor=3,origin=-1 if args.dynamic_reactions else origin,animation=animation,request=effects.on_foot_action(f"enemy.1.{enemy}",3,origin,animation,0,reaction=True,dynamic_target=args.dynamic_reactions)["request"]) for origin in origins for animation in ((8,9,10,12,14,15) if args.deathblows or args.all_basic else (8,9,10,12))]
         else:
             reactions=[dict(actor=actor,origin=-1 if args.dynamic_reactions else 3,animation=animation,request=effects.on_foot_action(f'party.base.{character}',actor,3,animation,0,reaction=True,profile=character,dynamic_target=args.dynamic_reactions)["request"]) for character,actor in ((0,0),(2,1)) for animation in (8,9,10,12,15)]
         cases=[]
@@ -62,15 +62,20 @@ def main():
                 for entry in kit['foot_deathblows']:
                     if kit['records'][entry['record']] is None or not effects.foot_action_convertible(character,actor,3,entry['animation'],(0,4,5),profile=character):continue
                     rows.append(f"{character}:{entry['row']}")
-                    for damage in (0,4,5):
+                    # Sure-hit records (8000h) never graze a guarding target (80094ee4): no kind 5.
+                    for damage in (0,4) if kit['records'][entry['record']].get('attack_flags',0)&0x8000 else (0,4,5):
                         clip=effects.on_foot_action(character,actor,3,entry['animation'],damage,profile=character)
                         cases.append(dict(actor=actor,target=3,animation=entry['animation'],record=entry['record'],damage=damage,request=clip['request']))
             if not cases:raise ValueError('No on-foot Deathblow drawing converts for these characters.')
             print('XENO_NATIVE_DEATHBLOW_ROWS '+' '.join(rows))
         elif args.enemy_kind is None:
             for character,actor in ((0,0),(args.second,1)) if args.all_basic else ((0,0),):
+                kit=next(kit for kit in encounter['party_attacks'] if kit['character']==character and kit['gear']<0)
                 for animation in range(7) if args.all_basic else (0,):
-                    for damage in (0,4,5) if args.all_basic else (0,):
+                    # A record with the sure-hit flag 8000h never grazes a guarding target (80094ee4 tests it before
+                    # the entity +15a guard bit; tests/validate_physical_damage.py billy_*_guard), so kind 5 cannot occur.
+                    sure=(((kit['records'][animation] or {}).get('attack_flags',0))&0x8000)!=0
+                    for damage in ((0,4) if sure else (0,4,5)) if args.all_basic else (0,):
                         clip=effects.on_foot_action(character,actor,3,animation,damage,profile=character)
                         cases.append(dict(actor=actor,target=3,animation=animation,record=animation,damage=damage,request=clip['request']))
         else:

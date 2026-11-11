@@ -84,34 +84,47 @@ class SubgroupOrderTests(unittest.TestCase):
     def names(self,compiler):
         return [command['args']['name'] for _,command in commands(compiler) if command['type']=='actor.animation']
 
-    def test_c3_35_draws_later_frames_from_their_subgroup_layers_until_c3_36(self):
+    def styles(self,compiler):
+        return [command['args']['draw_layers'] for _,command in commands(compiler) if command['type']=='sprite.style' and 'draw_layers' in command['args']]
+
+    def test_c3_35_and_c3_36_switch_the_actors_layer_drawing(self):
+        # 800b483c / 800b4848 set / clear +3c bit 08000000h on the object: the actor's draw_layers style.
         compiler=self.compile([0xbe,3,0, 0xc3,0x35, 0xbe,3,0, 0xbe,4,0, 0xc3,0x36, 0xbe,4,0, 0x8e])
-        self.assertEqual(self.names(compiler),['frame.3','frame.4099','frame.4100','frame.4'])
-        self.assertEqual(sorted(compiler.layered_frames['character.0']),[4099,4100])
+        self.assertEqual(self.names(compiler),['frame.3','frame.3','frame.4','frame.4'])
+        self.assertEqual(self.styles(compiler),[True,False])
+        # A root on a bank that can set the bit starts unknown (an earlier drawing may have left it set), so its first
+        # frame carries layers too; frames drawn after C3 36 need none.
+        self.assertEqual(sorted(compiler.layered_frames['character.0']),[3,4])
         self.assertEqual(compiler.sprites['character.0'].layer_requests[:8],[(3,(group,)) for group in range(7,-1,-1)])
 
-    def test_a_child_starts_without_the_flag(self):
-        # 80023cb4..80023ce0: a child keeps only bits 3 and 4 of its creator's +3c.
+    def test_a_child_starts_without_the_flag_and_drops_it_at_its_end(self):
+        # 80023cb4..80023ce0: a child keeps only bits 3 and 4 of its creator's +3c; 80023804 zeroes a new child's +3c.
         compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick']);compiler.owner_by_actor['1000']='actor.0'
-        compiler.sources['character.0']=struct.pack('<2H',0,2)+bytes([0xbe,3,0,0x8e]);compiler.sprites['character.0']=LayeredSprite(20)
+        compiler.sources['character.0']=struct.pack('<2H',0,2)+bytes([0xbe,3,0,0xc3,0x35,0xbe,4,0,0x8e]);compiler.sprites['character.0']=LayeredSprite(20)
         compiler.controller('t','character.0',0,'1000',dict(color=[128]*3,scale=2,velocity=[0,0,0],subgroup_depth=True),dict(context=dict(target='3',origin='0')))
-        self.assertEqual(self.names(compiler),['frame.3'])
+        self.assertEqual(sorted(compiler.layered_frames['character.0']),[4])
+        flow=next(item for item in compiler.catalog if item['id']=='t')
+        self.assertIn(False,[command['args'].get('draw_layers') for command in flow['end_commands'] if command['type']=='sprite.style'])
+
+    def test_a_root_keeps_the_flag_after_its_drawing(self):
+        # Only C3 36 (800b4848) clears the bit, and the party sprite object outlives the drawing (Billy row 11, damage 4).
+        compiler=self.compile([0xc3,0x35, 0xbe,3,0, 0x8e])
+        flow=next(item for item in compiler.catalog if item['id']=='t')
+        self.assertEqual(self.styles(compiler),[True])
+        self.assertNotIn(False,[command['args'].get('draw_layers') for command in flow['end_commands'] if command['type']=='sprite.style'])
 
     def test_install_names_one_layer_per_subgroup_higher_subgroups_on_top_and_nearer(self):
         import json,tempfile
         from pathlib import Path
-        compiler=self.compile([0xc3,0x35, 0xbe,3,0, 0xc3,0x36, 0x8e])
+        compiler=self.compile([0xc3,0x35, 0xbe,3,0, 0xc3,0x36, 0xbe,4,0, 0x8e])
         with tempfile.TemporaryDirectory() as folder:
             assets=compiler.install(folder)
             definition=json.loads((Path(folder)/assets['character.battle-effect.character.0']['file']).read_text())
         # Higher subgroups first: the engine draws the first layer last (on top).
         self.assertEqual([layer['depth_bias'] for layer in definition['drawing_layers']],[group/4 for group in range(7,-1,-1)])
-        self.assertEqual(len(definition['frames']['4099']['layers']),8)
-        self.assertNotIn('layers',definition['frames']['3'])
-        self.assertEqual(definition['layered_animations'],[f'frame.4099.{direction}' for direction in range(5)])
-
-    def test_a_root_must_clear_the_flag(self):
-        with self.assertRaises(ValueError):self.compile([0xc3,0x35, 0xbe,3,0, 0x8e])
+        self.assertEqual(len(definition['frames']['3']['layers']),8)
+        self.assertNotIn('layers',definition['frames']['4'])
+        self.assertNotIn('layered_animations',definition)
 
     def test_other_render_modes_reject_the_flag(self):
         compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
@@ -165,6 +178,33 @@ class CreatorLineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'root drawing'):CreatorDrawingOrderTests().compile([0xc3,0x1e, 0x8e],parent=None)
 
 
+class PolarPlacementTests(unittest.TestCase):
+    def compile(self,body):
+        return CreatorDrawingOrderTests().compile(body)
+
+    def test_c3_20_places_from_the_radius_yaw_and_roll_registers(self):
+        # Citan's Deathblow row 2 orbit: ec 28 40 (radius 64 at scale 2.0), ec 2a 00, ec 21 00, then ec 2b c0 per frame.
+        compiler=self.compile([0xc3,0x20, 0xec,0x28,0x40, 0xec,0x2a,0x00, 0xec,0x21,0x00, 0xec,0x2b,0xc0, 0x31, 0x8e])
+        found=[(command,when) for when,command in commands(compiler) if command['type']=='actor.polar']
+        self.assertEqual(found[0][0]['args'],dict(actor=found[0][0]['args']['actor'],enabled=True,steps=4096,fixed_point_one=4096,axis_scale=[1/64,-1/64,1/64]))
+        flow=next(item for item in compiler.catalog if item['id']=='t')
+        effects=[effect for node in flow['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if 'polar' in effect.get('path',[])]
+        # 800b46c0: +0c = trunc(64 * 16 * 8192 / 4096) << 8 = 64 << 13; 800b47c0: +10 += trunc(-64 * 32) << 8.
+        self.assertIn(dict(op='set',path=['battle_effects','t','polar','x'],value=64<<13),effects)
+        self.assertIn(dict(op='math',path=['battle_effects','t','polar','y'],operator='add',value=-64*32<<8,bits=32,signed=True),effects)
+        self.assertIn(dict(type='actor.polar',args=dict(actor=found[0][0]['args']['actor'],enabled=False)),flow['end_commands'])
+
+    def test_a_frame_with_an_unset_register_is_rejected(self):
+        with self.assertRaisesRegex(ValueError,'polar'):self.compile([0xc3,0x20, 0xec,0x28,0x40, 0x31, 0x8e])
+
+    def test_heading_rewrites_radius_and_roll(self):
+        # 80022974 writes +0c and +14 from the move speed: they must be set again before the frame ends.
+        with self.assertRaisesRegex(ValueError,'polar'):self.compile([0xc3,0x20, 0xec,0x28,0x40, 0xec,0x2a,0x00, 0xec,0x21,0x00, 0xec,0x0e,0x00, 0x31, 0x8e])
+
+    def test_c3_64_scales_the_radius_and_is_rejected(self):
+        with self.assertRaisesRegex(ValueError,'C3 64'):self.compile([0xc3,0x64, 0xc3,0x20, 0x8e])
+
+
 class GeometryGreyTests(unittest.TestCase):
     def tints(self,mode,red=0):
         # F9 3A with its table 3 bytes past the operand: r, g, b, ticks 24, mode, weight 32 (Emeralda / char 10 row 5).
@@ -173,7 +213,7 @@ class GeometryGreyTests(unittest.TestCase):
 
     def test_mode_3_moves_the_stage_palette_toward_grey_in_32_levels(self):
         # 800b3cd4 ramps over ticks*2 frames; 80025d4c works on 5-bit palette fields (tests/validate_geometry_grey.py).
-        self.assertEqual(self.tints(3),[dict(weight=32,ticks=48,target='grey',levels=32)])
+        self.assertEqual(self.tints(3),[dict(weight=32,ticks=48,target='grey',levels=32,packed_borrow=True)])
 
     def test_mode_4_stays_the_darkening_tint(self):
         self.assertEqual(self.tints(4),[dict(weight=32,ticks=48)])

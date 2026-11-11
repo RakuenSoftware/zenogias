@@ -138,6 +138,23 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                             integers[index]=entry.Value.GetInt64();Integer(prefix+field.Name+"/"+entry.Name,_=>integers[index],(_,value)=>integers[index]=value);
                         }
                         break;
+                    case "polar":
+                        var polar=registers.Polar=new();
+                        foreach (var entry in field.Value.EnumerateObject())
+                        {
+                            long value=entry.Value.GetInt64();string address=prefix+"polar/"+entry.Name;
+                            switch (entry.Name)
+                            {
+                                case "x":polar.X=value;Integer(address,_=>polar.X,(_,next)=>polar.X=next);break;
+                                case "y":polar.Y=value;Integer(address,_=>polar.Y,(_,next)=>polar.Y=next);break;
+                                case "z":polar.Z=value;Integer(address,_=>polar.Z,(_,next)=>polar.Z=next);break;
+                                case "radius":polar.Radius=value;Integer(address,_=>polar.Radius,(_,next)=>polar.Radius=next);break;
+                                case "yaw":polar.Yaw=value;Integer(address,_=>polar.Yaw,(_,next)=>polar.Yaw=next);break;
+                                case "roll":polar.Roll=value;Integer(address,_=>polar.Roll,(_,next)=>polar.Roll=next);break;
+                                default:throw new ArgumentException("Unknown polar register: "+entry.Name);
+                            }
+                        }
+                        break;
                     case "display_color":
                         var colors=registers.DisplayColor=new double[3];
                         foreach (var entry in field.Value.EnumerateObject())

@@ -100,29 +100,38 @@ class BattleEffectCompiler:
         if number not in images:images[number]=primary.frame(frame)
         return number
 
-    # Frame numbers at or above this are drawn with C3 35's per-subgroup ordering (see layered_frame).
-    LAYERED_FRAME_BASE=4096
     # C3 35 (800b483c) sets +3c bit 08000000h. Its one reader, the part drawer 8001e3d8 (8001e8d8..8001e928),
     # then links each piece into the ordering table at the sprite's entry minus its subgroup (+14 & 7, 4 before
     # any group control), instead of every piece at the sprite's own entry: subgroup n is drawn n entries nearer.
     # Battle sets the entry shift [80050100] to 2 (800b8984) as the field does, so an entry is SZ/16, 16 source
     # units: 0.25 scene units (the field's sixteen entries nearer = 4.0, character_assets.SPECIAL_ANIMATION_LAYERS).
-    # The engine draws a drawing's first layer last (on top), so layer i holds subgroup 7-i.
+    # The engine draws a drawing's first layer last (on top), so layer i holds subgroup 7-i. The bit is object state:
+    # only C3 36 (800b4848) clears it, so it is the drawing actor's sprite.style draw_layers, and every frame drawn
+    # while it may be set carries its eight subgroup layer pictures.
     SUBGROUP_LAYERS=[dict(tint='primary',depth_anchor=[0,0,0],depth_bias=(7-index)/4) for index in range(8)]
 
     def layered_frame(self,sprite_bank,frame):
-        """Map a drawn frame to its installed copy that draws subgroup n as layer 7-n (SUBGROUP_LAYERS)."""
+        """Give a drawn frame its subgroup layer pictures (layer i = subgroup 7-i, SUBGROUP_LAYERS); the number stays."""
         if not frame:return 0
-        number=self.LAYERED_FRAME_BASE+frame;images=self.sprites[sprite_bank].images
-        if number not in images:
+        if frame not in self.layered_frames.get(sprite_bank,{}):
             composer=self.primary_sprite(sprite_bank) if frame>=self.PRIMARY_FRAME_BASE else self.sprites[sprite_bank]
             source=frame-self.PRIMARY_FRAME_BASE if frame>=self.PRIMARY_FRAME_BASE else frame
-            image,metadata=composer.frame(source)
+            self.sprites[sprite_bank].frame(frame)
             if not hasattr(composer,'layer_frame'):raise ValueError('Subgroup drawing order needs a part-composed sprite bank.')
-            layers=[composer.layer_frame(source,(7-index,)) for index in range(8)]
-            images[number]=(image,dict(metadata))
-            self.layered_frames.setdefault(sprite_bank,{})[number]=layers
-        return number
+            self.layered_frames.setdefault(sprite_bank,{})[frame]=[composer.layer_frame(source,(7-index,)) for index in range(8)]
+        return frame
+
+    @staticmethod
+    def party_subgroup_order_possible(disc,character):
+        """Whether the party member's attack bundle (directory 2D, sprite file +15) may set C3 35 on its party sprite."""
+        from .battle_assets import BattleAssetImporter
+        data=Rig.parts(disc.file(disc.dirs[45]+BattleAssetImporter.PARTY_SPRITE_FILES[character]+15))[0]
+        return any(data[index]==0xc3 and data[index+1]==0x35 for index in range(len(data)-1))
+
+    def subgroup_order_possible(self,bank):
+        """Whether a program of this bank may set C3 35, so that its party sprite may keep the bit between drawings."""
+        data=self.sources.get(bank) or b''
+        return any(data[index]==0xc3 and data[index+1]==0x35 for index in range(len(data)-1))
 
     def source(self,bank):
         if bank not in self.sources:
@@ -419,8 +428,12 @@ class BattleEffectCompiler:
         state.pop('camera_space',None);state.pop('camera_point',None)
         state['external_values']={}
         state.pop('depth_order_requested',None)
-        # A child's +3c keeps only bits 3 and 4 of its creator's (80023cb4..80023ce0), never C3 35's bit.
-        state.pop('subgroup_depth',None)
+        # A child runs the default update callback (80023804), not its creator's polar placement.
+        state.pop('polar',None)
+        # A child's +3c keeps only bits 3 and 4 of its creator's (80023cb4..80023ce0), never C3 35's bit. A root draws
+        # on the party sprite object, whose bit an earlier drawing may have left set (only C3 36 clears it): unknown
+        # (None) when its bank can set it at all.
+        state['subgroup_depth']=None if parent is None and task_owner is None and self.subgroup_order_possible(bank) else False
         state['render_mode']=mode
         # A child copies its creator's current frame set (+44, 80023e74), but render modes 5 (the common atlas) and
         # 9 (solid fill) never draw from it; their drawing bank, which their own children inherit, is not the party's.
@@ -443,6 +456,8 @@ class BattleEffectCompiler:
         def emit(commands=None,effects=None,ticks=None,ticks_from=None,barrier=None):
             nonlocal step
             key=str(step)
+            # 800b5cc0 places a polar object every frame: every register it reads must be known when a frame ends.
+            if (ticks or ticks_from) and state.get('polar') and not all(state['polar'].values()):raise ValueError('A polar placement reaches a frame with an unconverted register.')
             if mode==15:
                 for command in commands or []:
                     if command['type']=='sprite.style' and command.get('args',{}).get('actor')==actor:command['type']='model.style'
@@ -625,7 +640,7 @@ class BattleEffectCompiler:
                     for sample in frame_views:
                         if not 0<=sample['frame']<=(self.primary_frame_count(sprite_bank) if state.get('primary_frames') else self.sprites[sprite_bank].frame_count):sample['frame']=0
                     drawn=[dict(sample,frame=self.primary_frame(sprite_bank,sample['frame'])) for sample in frame_views] if state.get('primary_frames') else frame_views
-                    if state.get('subgroup_depth'):drawn=[dict(sample,frame=self.layered_frame(sprite_bank,sample['frame'])) for sample in drawn]
+                    if state['subgroup_depth'] is not False:drawn=[dict(sample,frame=self.layered_frame(sprite_bank,sample['frame'])) for sample in drawn]
                     for sample in drawn:self.sprites[sprite_bank].frame(sample['frame'])
                     name=f'frame.views{flags&3}.'+'.'.join(str(sample['frame'])+('f' if sample['flip_x'] else '')+('v' if sample['flip_y'] else '') for sample in drawn)
                     self.frame_styles.setdefault(sprite_bank,{})[name]=[dict(sample) for sample in drawn]
@@ -643,7 +658,7 @@ class BattleEffectCompiler:
                         self.sprites[sprite_bank].frame(0);commands.append(dict(type='actor.animation',args=dict(actor=actor,name='frame.0')))
                 elif frame or op==0xbe:
                     drawn=self.primary_frame(sprite_bank,frame) if state.get('primary_frames') else frame
-                    if state.get('subgroup_depth'):drawn=self.layered_frame(sprite_bank,drawn)
+                    if state['subgroup_depth'] is not False:drawn=self.layered_frame(sprite_bank,drawn)
                     self.sprites[sprite_bank].frame(drawn)
                     name=f'frame.{drawn}'
                     if frame_flip_x or frame_flip_y:
@@ -720,7 +735,7 @@ class BattleEffectCompiler:
                     angle=struct.unpack_from('<b',data,pc+1 if color_pc!=pc else color_pc+5)[0]*math.tau/256 if color_pc!=pc or turn_after else None
                     samples=[dict(sample,ticks=count*hold) for sample in frame_views] if frame_views is not None else [dict(frame=0 if mode==9 else frame,ticks=count*hold,flip_x=frame_flip_x,flip_y=frame_flip_y)]
                     if state.get('primary_frames'):samples=[dict(sample,frame=self.primary_frame(sprite_bank,sample['frame'])) for sample in samples]
-                    if state.get('subgroup_depth'):samples=[dict(sample,frame=self.layered_frame(sprite_bank,sample['frame'])) for sample in samples]
+                    if state['subgroup_depth'] is not False:samples=[dict(sample,frame=self.layered_frame(sprite_bank,sample['frame'])) for sample in samples]
                     events=[];denominator=255 if mode==9 or state.get('motion_line') else 128
                     for index in range(count):
                         tick=index*hold
@@ -1491,6 +1506,11 @@ class BattleEffectCompiler:
             elif op==0x8a:
                 emit([dict(type='actor.motion',args=dict(actor=actor,velocity_x=0,velocity_z=0))]+([dict(type='sprite.style',args=dict(actor=actor,strip_speed=0))] if state.get('strip') else []),
                      [dict(op='set',path=own+['move_speed'],value=0),dict(op='set',path=own+['motion_speed'],value=0)])
+            elif op==0xec and data[pc]==0x0e and state.get('polar') is not None:
+                # 800b4b84 -> 80021fe0 -> 80022974: the heading (+32) and +0c / +14 from the move speed, which a polar
+                # placement reads as radius and roll: both must be set again before the frame ends.
+                angle=data[pc+1]*math.tau/256;pc+=2;state['polar'].update(x=False,z=False)
+                emit([dict(type='actor.face',args=dict(actor=actor,radians=angle))])
             elif op==0xec and data[pc]==0x0e:
                 angle=data[pc+1]*math.tau/256;pc+=2
                 emit([dict(type='actor.face',args=dict(actor=actor,radians=angle)),dict(type='actor.motion',args=dict(actor=actor,velocity_z=0,local=True,integration='explicit'),args_from=dict(velocity_x=own+['motion_speed']))])
@@ -1651,7 +1671,34 @@ class BattleEffectCompiler:
                 # This flag changes draw ordering only. A controller that never
                 # submits a drawing has no affected presentation; reject an
                 # actual drawing until its depth policy has been converted.
-                state['depth_order_requested']=True;pc+=1
+                state['depth_order_requested']=True;state['radius_scaled']=True;pc+=1
+            elif op==0xc3 and data[pc]==0x20:
+                # 800b5dc4 stores frame number 1 at +34 (no composition: the drawn picture stays) and replaces the
+                # task's update callback (+6c +8, 8001cd6c) with 800b5cc0: run the program (80023210), then place the
+                # object at its destination (+a0) plus RotMatrix(0, +10 >> 13, +14 >> 13) (8003f738) applied to
+                # (+0c >> 13, 0, 0) (80049cec), the radius scaled by +3a / 1024 when +3a is set (80022cac). The motion
+                # registers are no longer integrated. tests/validate_polar_placement.py runs 800b5cc0.
+                if mode==15:raise ValueError('Polar placement in a model task.')
+                if state.get('radius_scaled') or state.get('depth_order_requested'):raise ValueError('Polar placement after C3 64 (800b4008 sets the radius scale +3a).')
+                pc+=1;frame=1;state['polar']=dict(x=False,y=False,z=False)
+                self.world[identifier].setdefault('polar',dict(x=0,y=0,z=0,radius=0,yaw=0,roll=0))
+                reset=dict(type='actor.polar',args=dict(actor=actor,enabled=False))
+                if reset not in flow['end_commands']:flow['end_commands'].append(reset)
+            elif op==0xec and data[pc] in (0x28,0x2a,0x2b,0x21) and state.get('polar') is not None:
+                # 800b46c0 (28: +0c = n << 8), 800b4790 (2a: +10 = n << 12), 800b47c0 (2b: +10 += n << 8) and 800b4728
+                # (21: +14 = n << 12), n = trunc(byte * 16 * scale(+82) / 4096). Under C3 20 these registers are the
+                # polar radius (+0c), yaw (+10) and roll (+14), each read >> 13 (800b5cc0).
+                kind=data[pc];value=struct.unpack_from('<b',data,pc+1)[0];pc+=2
+                scale=int(round(fixed_scale(state)*4096));increment=int(value*16*scale/4096)
+                register,shift,add={0x28:('x',8,False),0x2a:('y',12,False),0x2b:('y',8,True),0x21:('z',12,False)}[kind]
+                if add and not state['polar'][register]:raise ValueError('A polar register is changed before it is known.')
+                state['polar'][register]=True;path=own+['polar',register]
+                effects=[dict(op='math',path=path,operator='add',value=increment<<shift,bits=32,signed=True) if add else dict(op='set',path=path,value=((increment<<shift)+(1<<31))%(1<<32)-(1<<31))]
+                derived={'x':'radius','y':'yaw','z':'roll'}[register]
+                effects.append(dict(op='copy',path=own+['polar',derived],value_path=path,scale=1/8192,rounding='floor'))
+                if all(state['polar'].values()):
+                    emit([dict(type='actor.polar',args=dict(actor=actor,enabled=True,steps=4096,fixed_point_one=4096,axis_scale=[1/64,-1/64,1/64]),args_from=dict(radius=own+['polar','radius'],yaw=own+['polar','yaw'],roll=own+['polar','roll']))],effects)
+                else:emit(effects=effects)
             elif op==0xc3 and data[pc]==0x1e:
                 # 800b61b0 sets +34 (no drawing until a frame op clears it, as for C3 05), replaces the draw callback
                 # (task +1c +8, 8001cd64) with 800b6004 and stores 40h (flat line) in the colour code +2b. 800b6004
@@ -1736,7 +1783,11 @@ class BattleEffectCompiler:
                 # SUBGROUP_LAYERS). Only the part drawer 8001e3d8 reads it, the draw callback of modes 0 and 14.
                 kind=data[pc];pc+=1
                 if kind==0x35 and mode not in (0,14):raise ValueError('Subgroup drawing order outside a part-drawn sprite task.')
-                state['subgroup_depth']=kind==0x35;state['subgroup_at']=(identifier,start)
+                state['subgroup_depth']=kind==0x35
+                emit([dict(type='sprite.style',args=dict(actor=actor,draw_layers=kind==0x35))])
+                # 80023804 zeroes +3c in a new child: a pooled actor must not keep the bit for its next drawing.
+                reset=dict(type='sprite.style',args=dict(actor=actor,draw_layers=False))
+                if kind==0x35 and parent is not None and reset not in flow['end_commands']:flow['end_commands'].append(reset)
             elif op==0xc3 and data[pc] in (0x3b,0x3c):
                 # C3 3B (800b4828) / C3 3C (800b4834) set / clear +3c bit 20000000h. Mode 0's draw callback 80025258
                 # (mode 14 installs the same one) reads it at 800253c0: set, the drawing is linked at its creator's
@@ -1783,13 +1834,13 @@ class BattleEffectCompiler:
                 # Mode 4 scales each colour by (32 - weight) / 32. Mode 3 moves each colour toward its own grey: the
                 # stage palette's 15-bit entries (80025d4c, refreshed from 800d3604 each frame at 800a6b70) to
                 # g + floor((c - g) * (32 - weight) / 32), g = (r + g + b) / 3 in 5-bit levels (GTE GPF at 80025f2c),
-                # and the background primitives' 8-bit colours (800a6884, mean at 800a697c, step truncated). Not
-                # reproduced: 80025d4c masks a negative step per field (80025f44..80025f70), which also sets the next
-                # field's lowest bit. Mode 0 targets the colour itself plus the offsets (80025dd0, 800a6910), so with
+                # where a negative step is masked to its field (80025f44..80025f70) and its borrow ORs into the next
+                # field's lowest bit (packed_borrow); and the background primitives' 8-bit colours (800a6884, mean at
+                # 800a697c, step truncated toward zero). Mode 0 targets the colour itself plus the offsets (80025dd0, 800a6910), so with
                 # zero offsets nothing changes while the weight still ramps. Colour offsets (non-zero r, g, b) and
                 # modes 1 and 2 (half and quarter colour) are not converted.
                 if (red,green,blue)!=(0,0,0) or mode_value not in (0,3,4) or weight>32 or ticks==0:raise ValueError(f'Untranslated geometry palette transform {(red,green,blue,ticks,mode_value,weight)}.')
-                emit([dict(type='environment.tint',args=dict(weight=weight,ticks=ticks*2,**({3:dict(target='grey',levels=32),0:dict(target='own')}.get(mode_value,{}))))])
+                emit([dict(type='environment.tint',args=dict(weight=weight,ticks=ticks*2,**({3:dict(target='grey',levels=32,packed_borrow=True),0:dict(target='own')}.get(mode_value,{}))))])
             elif op==0xca:
                 offset=pc+struct.unpack_from('<h',data,pc)[0];pc+=2
                 red,green,blue,ticks,mode_value=data[offset:offset+5]
@@ -1798,9 +1849,6 @@ class BattleEffectCompiler:
             else:raise ValueError(f'Untranslated battle effect opcode {op:02x} at {start:#x}: owner={identifier} following={data[pc:pc+6].hex()}.')
         else:raise ValueError('Unbounded battle effect program.')
         if polls:raise ValueError('A shared sprite polling loop never reaches its back jump.')
-        # The party sprite object outlives its drawing and only C3 36 clears the bit, so a root left ordered would
-        # change that sprite's later drawings, which this compiler starts unordered.
-        if parent is None and task_owner is None and state.get('subgroup_depth'):raise ValueError('A root drawing leaves subgroup drawing order set (C3 35 at {1:#x} in {0}).'.format(*state['subgroup_at']))
         nodes[str(step)]=dict(transitions=[dict(automatic=True,end='complete')])
         if parent is not None and mode not in (9,10,11,15) and approach is None:
             # Literal drawing runs are character animations, not per-frame
@@ -2307,9 +2355,8 @@ class BattleEffectCompiler:
                     definition['animations'][f'{style_name}.{direction}']=drawing.pop('sequence',[drawing])
                     definition['loops'][f'{style_name}.{direction}']=events is None
                     if events is not None:definition['events'][f'{style_name}.{direction}']=events
-            if self.layered_frames.get(bank):
-                definition['drawing_layers']=deepcopy(self.SUBGROUP_LAYERS)
-                definition['layered_animations']=sorted(animation for animation,samples in definition['animations'].items() if any(sample.get('frame') in self.layered_frames[bank] for sample in samples))
+            # Layers are drawn while the actor's draw_layers style (C3 35's bit) is set, not per animation.
+            if self.layered_frames.get(bank):definition['drawing_layers']=deepcopy(self.SUBGROUP_LAYERS)
             filename='character-'+name+'.json'
             raw=(json.dumps(definition,separators=(',',':'))+'\n').encode()
             (destination/filename).write_bytes(raw)
