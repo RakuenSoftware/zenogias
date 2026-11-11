@@ -32,7 +32,14 @@ public sealed class BattleEffectTask
     /// frame (a Gear-timeline effect following its bone, 800afc68).</summary>
     public Action<BattleEffectTask>? Follow;
     public const int RecordSize = 0xb4;
-    public readonly byte[] Record = new byte[RecordSize];
+    public readonly byte[] Record;
+    public BattleEffectTask() : this(new byte[RecordSize]) { }
+    /// <summary>A task over a record another owner keeps (the field entity's drawn object, <c>FieldActor.Model</c>).</summary>
+    public BattleEffectTask(byte[] record)
+    {
+        if (record.Length < RecordSize) throw new ArgumentException($"A sprite task record is {RecordSize:x} bytes; this one has {record.Length:x}.");
+        Record = record;
+    }
     /// <summary>The bank whose code the cursor points into, and the cursor as a bank offset (+64); -1 = no program.</summary>
     public byte[] Code = [];
     public int Cursor = -1;
@@ -77,6 +84,22 @@ public sealed class BattleEffectTask
     /// <summary>The drawing routine a sub-opcode installed in the kernel task (+1c; sub 2c: 80025a88), 0 = the type's.</summary>
     public uint DrawRoutine;
     public int ModelAt = -1;
+    /// <summary>+7c: the travel record a sprite made outside a battle carries (8002435c sets +a8 bit 0 and clears its +18 when
+    /// 800591ad is clear; in a battle it clears the bit and the record's +8 / +0c). Kernel handlers read it while the bit is
+    /// set: +00 the vertical speed a1 takes, +04 the gravity a3 takes (each when non-zero), +0c the word c6 / c9 write
+    /// (the field's sprite setup reads 0xff there after the first tick, 80076f88), +14 the field actor (80076f6c), +18.
+    /// Null = none.</summary>
+    public byte[]? Travel;
+    /// <summary>+24 +4 / +6: the picture origin of the sprite's set record (8002435c from its creation arguments).</summary>
+    public (int X, int Y) SetOrigin;
+    public const int TravelSize = 0x20;
+    public int TravelS32(int at) => BinaryPrimitives.ReadInt32LittleEndian(TravelRecord.AsSpan(at));
+    public ushort TravelU16(int at) => BinaryPrimitives.ReadUInt16LittleEndian(TravelRecord.AsSpan(at));
+    public void SetTravel16(int at, int value) => BinaryPrimitives.WriteInt16LittleEndian(TravelRecord.AsSpan(at), unchecked((short)value));
+    public void SetTravel32(int at, int value) => BinaryPrimitives.WriteInt32LittleEndian(TravelRecord.AsSpan(at), value);
+    private byte[] TravelRecord => Travel ?? throw new BattleEffectException($"Sprite task {Name}: +a8 bit 0 is set and a handler reads the travel record (+7c), which the task does not have.");
+    public bool Travelling => (VmWord & 1) != 0;
+
     /// <summary>+50: the task's sound set (the drawing bundle's seds/wds), null = none (sounds of the set are skipped).</summary>
     public object? SoundSet;
 

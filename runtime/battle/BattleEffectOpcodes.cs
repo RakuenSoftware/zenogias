@@ -106,6 +106,13 @@ public static class BattleEffectOpcodes
         0x80021ab8, 0x80021ab8, 0x8001fe64,
     ];
 
+    /// <summary>80021ab8: the common exit of the kernel handlers; an entry pointing at it does nothing.</summary>
+    public const uint KernelExit = 0x80021ab8, KernelStep = 0x800248d4, KernelStepTable = 0x800186e0;
+
+    /// <summary>The kernel step 800248d4 runs these itself (table 800186e0 entries other than 80024ec8, the call of
+    /// 8001fbe4): 80 81 82 85 86 87 8e 98 a7 be c8 d4 e1 e2 e4 fa.</summary>
+    public static bool KernelStepInline(int op) => op is 0x80 or 0x81 or 0x82 or 0x85 or 0x86 or 0x87 or 0x8e or 0x98 or 0xa7 or 0xbe or 0xc8 or 0xd4 or 0xe1 or 0xe2 or 0xe4 or 0xfa;
+
     /// <summary>8004fc40[op]: 80..9f 1, a0..c7 2, c8..f0 3, f1..ff 4 bytes (opcode included).</summary>
     public static int TableLength(int op) => op < 0x80 ? 1 : op < 0xa0 ? 1 : op < 0xc8 ? 2 : op < 0xf1 ? 3 : 4;
 

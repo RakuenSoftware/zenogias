@@ -76,6 +76,9 @@ public sealed partial class FieldCamera
     /// <summary>800af98c: the view heading the frame update derives from the goals (80073a80: ratan2(target.z - eye.z,
     /// target.x - eye.x) - 0x400, s16); the dialogue opener's camera octant (8009a514) reads it.</summary>
     public int ViewHeading;
+    /// <summary>800af98e: the view heading of the drawn eye and target (80073a4c: ratan2(target.z - eye.z, target.x - eye.x)
+    /// - 0x400 over 800af890 / 800af880); the sprites' drawing direction adds it to their facing (80073d98).</summary>
+    public int DrawnViewHeading;
     /// <summary>800af9fc pitch in degrees (s16) and 800af9f8 distance (s32), written by a0.</summary>
     public int Pitch = 30, Distance = 0x200;
     /// <summary>GTE H (SetGeomScreen 8004a14c), the projection plane distance; a0 sets it to the distance operand.</summary>
