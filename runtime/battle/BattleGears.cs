@@ -64,11 +64,8 @@ public sealed partial class BattleGears : IGearHost
             controller.Initialize();   // 800aa898
             controller.Set8(0x34, 1);
             skeleton.Set8(0, 6, 1);   // 8009ec4c: the root's rotation order
-            // The root: the combatant's home in retail units (x, -y, z), its heading towards its current target.
-            var home = participant.Home;
-            skeleton.Set32(0, GearSkeleton.Translation, (int)Math.Round(home.X * 64));
-            skeleton.Set32(0, GearSkeleton.Translation + 4, (int)Math.Round(-home.Y * 64));
-            skeleton.Set32(0, GearSkeleton.Translation + 8, (int)Math.Round(home.Z * 64));
+            // The root stays where 8009ec4c left it (zero, 8009eeb8..8009eecc): animation 0, started below (800a9464), places it
+            // at the combatant's home with 4a fdh (800ace70: x/z = 800c3eb0 +0e/+10 of the Gear's own slot).
             Controllers[slot] = controller;
         }
     }
