@@ -21,7 +21,7 @@ public readonly record struct ShopEquippedLayout(int GlyphBase,float[] PortraitX
 /// <summary>The installed menu's immutable native drawings and original layout. JSON ends at construction.</summary>
 public sealed class ShopGraphics : IDisposable
 {
-    public ScreenQuad[][] Glyphs { get; }
+    public ScreenQuad[][] Glyphs { get; private set; }
     public ScreenQuad?[] Names { get; }=new ScreenQuad?[768];
     public ScreenQuad?[] Prices { get; }=new ScreenQuad?[768];
     public ScreenQuad?[] SalePrices { get; }=new ScreenQuad?[768];
@@ -31,22 +31,22 @@ public sealed class ShopGraphics : IDisposable
     public ScreenQuad?[] Counts { get; }=new ScreenQuad?[100];
     public ScreenQuad?[] RowCounts { get; }=new ScreenQuad?[100];
     public ScreenQuad[][] Windows { get; }=new ScreenQuad[4][];
-    public ShopMenuLayout MainMenu { get; }
-    public ShopMenuLayout SellMenu { get; }
-    public ShopRowLayout BuyRows { get; }
-    public ShopRowLayout SellRows { get; }
-    public ShopMoneyLayout Money { get; }
-    public ShopConfirmationLayout Confirmation { get; }
-    public ShopEquippedLayout Equipped { get; }
-    public float UnavailableTint { get; }
-    public CanvasItemMaterial.BlendModeEnum UnavailableBlend { get; }
-    public Vector2 DescriptionOrigin { get; }
-    public int StoredLabel { get; }
-    public Vector2 StoredLabelOrigin { get; }
-    public Vector2 StoredCountOrigin { get; }
-    public Vector2 HeaderNameOrigin { get; }
-    public Vector2 HeaderPriceOrigin { get; }
-    private readonly ScreenGlyphAtlas _atlas;
+    public ShopMenuLayout MainMenu { get; private set; }
+    public ShopMenuLayout SellMenu { get; private set; }
+    public ShopRowLayout BuyRows { get; private set; }
+    public ShopRowLayout SellRows { get; private set; }
+    public ShopMoneyLayout Money { get; private set; }
+    public ShopConfirmationLayout Confirmation { get; private set; }
+    public ShopEquippedLayout Equipped { get; private set; }
+    public float UnavailableTint { get; private set; }
+    public CanvasItemMaterial.BlendModeEnum UnavailableBlend { get; private set; }
+    public Vector2 DescriptionOrigin { get; private set; }
+    public int StoredLabel { get; private set; }
+    public Vector2 StoredLabelOrigin { get; private set; }
+    public Vector2 StoredCountOrigin { get; private set; }
+    public Vector2 HeaderNameOrigin { get; private set; }
+    public Vector2 HeaderPriceOrigin { get; private set; }
+    private ScreenGlyphAtlas _atlas=null!;
 
     public ShopGraphics(JsonElement source,IReadOnlyDictionary<string,string> assets,Func<string,TextureScaling>? scaling=null)
     {
@@ -111,5 +111,74 @@ public sealed class ShopGraphics : IDisposable
         }
         catch { Dispose();throw; }
     }
-    public void Dispose() { _atlas?.Dispose(); }
+    public void Dispose() { _atlas?.Dispose(); if (_labels!=null) foreach (var texture in _labels) texture.Dispose(); _labels=null; }
+
+    private ShopGraphics() { }
+
+    /// <summary>
+    /// The merchant drawings read from the disc (<see cref="Xeno.Disc.ShopInterfaceSource"/>) with the merchant program's
+    /// layout (16/7, base 801c5000; verified there): main menu pairs 801d1f54 drawn by 801cc024 at (160,150), cursors
+    /// 801d2194 / 801d21b0; sell categories 801d1f8c (801cc720); windows 801c875c (four corners, two pieces per edge, fill
+    /// (104,104,104) half); money 801d2248 (801cd8d0); portraits 801d21cc (801cd5d0); confirmation text 801cb384.
+    /// </summary>
+    public static ShopGraphics FromDisc(Xeno.Disc.XenoDisc disc)
+    {
+        var data=Xeno.Disc.ShopInterfaceSource.Load(disc,Xeno.Disc.XenoFont.Load(disc));
+        var textures=new Dictionary<string,Texture2D>(StringComparer.Ordinal);
+        foreach (var (key,image) in data.Textures) textures[key]=FieldDiscDocument.Texture(image);
+        foreach (var (key,image) in data.Averages) textures[key]=FieldDiscDocument.Texture(image);
+        var glyphs=new ScreenQuad[]?[data.Glyphs.Length];
+        for (int id=0;id<glyphs.Length;id++) glyphs[id]=data.Glyphs[id]?.Select(q=>new ScreenQuad(q.Texture==null?null:textures[q.Texture],new(q.X,q.Y),new(q.Width,q.Height),Colors.White,q.FlipX,q.FlipY)).ToArray();
+        var graphics=new ShopGraphics();
+        try
+        {
+            graphics._atlas=new(glyphs,textures);graphics.Glyphs=graphics._atlas.Glyphs;
+            var labelTextures=new List<Texture2D>();
+            void Labels(string group,ScreenQuad?[] table)
+            {
+                if (!data.Labels.TryGetValue(group,out var entries)) return;
+                foreach (var (id,image) in entries) { var texture=FieldDiscDocument.Texture(image);labelTextures.Add(texture);table[id]=new(texture,Vector2.Zero,new(image.Width,image.Height),Colors.White); }
+            }
+            Labels("names",graphics.Names);Labels("prices",graphics.Prices);Labels("sale_prices",graphics.SalePrices);Labels("descriptions",graphics.Descriptions);Labels("text",graphics.Text);Labels("counts",graphics.Counts);Labels("row_counts",graphics.RowCounts);
+            foreach (int id in data.EmptyDescriptions) graphics.EmptyDescriptions[id]=true;
+            graphics._labels=labelTextures;
+            ShopMenuLayout Menu(int[] pairs,int count,int initial)=>new(Enumerable.Range(0,count).Select(i=>new ShopMenuEntry(pairs[i*2],pairs[i*2+1])).ToArray(),new(160,150),Enumerable.Range(0,count).Select(i=>new Vector2(data.Cursors[initial==2?i:3+i].X,data.Cursors[initial==2?i:3+i].Y)).ToArray(),13,264);
+            graphics.MainMenu=Menu([265,309,266,310,267,311],3,2);graphics.SellMenu=Menu([272,315,273,314,274,313,275,312],4,3);
+            var cursor=new[]{351,350,349,348,347};
+            graphics.BuyRows=new(new(36,50),new(140,50),13,54,241,[180,188,196],new(28,50),cursor,6,true);
+            graphics.SellRows=new(new(36,50),new(140,50),13,54,229,[180,188,196],new(28,50),cursor,6,true);
+            graphics.UnavailableTint=.25f;graphics.UnavailableBlend=CanvasItemMaterial.BlendModeEnum.Add;
+            graphics.DescriptionOrigin=new(44,18);graphics.StoredLabel=124;graphics.StoredLabelOrigin=new(236,126);graphics.StoredCountOrigin=new(248,142);
+            graphics.HeaderNameOrigin=new(44,18);graphics.HeaderPriceOrigin=new(152,18);
+            var fill=new Color(104/255f,104/255f,104/255f,.5f);
+            ScreenQuad[] Window(params (int X,int Y,int W,int H,bool Ornament)[] boxes)
+            {
+                var drawn=new List<ScreenQuad>();
+                foreach (var (x,y,w,h,ornament) in boxes)
+                {
+                    int hw=(w-16)/2,hh=(h-16)/2;
+                    var patches=new List<(int Glyph,int X,int Y,int W,int H)>{(253,x-8,y-8,16,16),(255,x+w-8,y-8,16,16),(258,x-8,y+h-8,16,16),(260,x+w-8,y+h-8,16,16)};
+                    for (int part=0;part<2;part++) { patches.Add((254,x+8+part*hw,y-8,hw,16));patches.Add((259,x+8+part*hw,y+h-8,hw,16));patches.Add((256,x-8,y+8+part*hh,16,hh));patches.Add((257,x+w-8,y+8+part*hh,16,hh)); }
+                    foreach (var (glyph,px,py,pw,ph) in patches.OrderBy(p=>p.Glyph==253||p.Glyph==255||p.Glyph==258||p.Glyph==260?0:p.Glyph==254?1:p.Glyph==259?2:p.Glyph==256?3:4))
+                    {
+                        var piece=data.Glyphs[glyph]![0];drawn.Add(new(textures[piece.Texture!+"-average"],new(px,py),new(pw,ph),Colors.White,piece.FlipX,piece.FlipY));
+                    }
+                    if (ornament) foreach (var (glyph,px,py,pw,ph,flipY) in new[]{(261,x,y,8,8,false),(261,x,y+h-8,8,8,true),(262,x,y+8,8,h-8,false)})
+                    {
+                        var piece=data.Glyphs[glyph]![0];drawn.Add(new(textures[piece.Texture!],new(px,py),new(pw,ph),Colors.White,false,flipY));
+                    }
+                    drawn.Add(new(null,new(x,y),new(w,h),fill));
+                }
+                return drawn.ToArray();
+            }
+            var buy=new[]{(12,42,196,116,true),(32,14,252,20,false),(224,122,64,36,false)};var confirmation=(66,70,188,64,false);
+            graphics.Windows[0]=Window(buy);graphics.Windows[1]=Window(buy[0],buy[1]);graphics.Windows[2]=Window(confirmation);graphics.Windows[3]=Window(confirmation);
+            graphics.Money=new([new(232,78),new(232,88),new(232,100)],9,8,229,227,new(224,88));
+            graphics.Confirmation=new([[143,144,145],[140,141,142],[149,150,151],[146,147,148]],[new(80,80),new(80,96),new(80,112)],264,.5f,new(132,120),new(228,120),new(107,84),9,8);
+            graphics.Equipped=new(334,Enumerable.Range(0,9).Select(i=>72f+26*i).ToArray(),166,new(24,22),new(1,0,0,1),[152,153,154],[new(80,80),new(80,96),new(80,112)]);
+            return graphics;
+        }
+        catch { graphics.Dispose();foreach (var texture in textures.Values) texture.Dispose();throw; }
+    }
+    private List<Texture2D>? _labels;
 }

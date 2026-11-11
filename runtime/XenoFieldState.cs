@@ -210,7 +210,8 @@ public sealed class XenoFieldState
     /// <summary>Positional-sound listener selected by fe 8a: 0 player, 1 camera eye, 2 camera target.</summary>
     public int SoundListener;
     /// <summary>fe b7 override of the main-menu body mode (800b234c, read by 800798bc); 0xff derives it from the controlled body.</summary>
-    public int MenuOverride = 0xff;
+    /// <summary>800b234c (fe b7), in the one menu-word owner <see cref="Menus"/>.</summary>
+    public int MenuOverride { get => Menus.Override; set => Menus.Override = value; }
     /// <summary>fe b5 request counter (800b2348): while nonzero fe 23 / fe 24 place party members instead of walking them.</summary>
     public int PartyMoveInstant;
     /// <summary>fe 39 surface-push speed scale (800b218c), signed 12-bit fixed; 0x1000 on field entry.</summary>
@@ -275,11 +276,11 @@ public sealed class XenoFieldState
     /// <summary>The entity that update belongs to (800b226c); -1 until a controlled body has updated.</summary>
     public int ControlledEntity = -1;
     /// <summary>800adb64 == 0x80: the menu button asked for the main menu (80078a90); served by 800789b8.</summary>
-    public bool MainMenuRequested;
+    public bool MainMenuRequested { get => Menus.Request == Xeno.Field.FieldMenus.MainMenu; set => Menus.Request = value ? Xeno.Field.FieldMenus.MainMenu : Xeno.Field.FieldMenus.None; }
     /// <summary>800b21d1, written by fe 51/52/53/54 and cleared on field entry: the compass is not drawn while set (80074360, 80074488).</summary>
     public bool CompassHidden;
     /// <summary>fe 56's copy of the entry a later save resumes at ([8005a39c]+0x1932/+0x2320); -1 until a script writes it.</summary>
-    public int SavedEntry = -1;
+    public int SavedEntry { get => Menus.ResumeEntry; set => Menus.ResumeEntry = value; }
     /// <summary>Advances when the party organisation screen moved roster records, so party views are observed again.</summary>
     public int PartyRevision;
     public readonly FieldEncounterState Encounters = new();
@@ -302,13 +303,23 @@ public sealed class XenoFieldState
     public BattleCinematicState? Cinematic { get; internal set; }
     public readonly int FieldId;
     public IFlowControl<XenoWorld>? Events;
-    public int InitializedCount, RequestOrder, MenuMode;
+    public int InitializedCount, RequestOrder;
+    /// <summary>800b236c (fe 99), in <see cref="Menus"/>.</summary>
+    public int MenuMode { get => Menus.Mode; set => Menus.Mode = value; }
+    /// <summary>The field's menu request words (800adb64, 8004f350, 80059171, 800b236c, 800b234c): one owner for both paths.</summary>
+    public readonly Xeno.Field.FieldMenus Menus = new();
     public int ScreenTransitionRequested,ScreenTransitionRunning,ScreenTransitionCompleted,ScreenTransitionTicks=1;
     /// <summary>EncountersEnabled mirrors the control-lock word 800b2176 == 0: opcode 15, fe 54 and every field change set the
     /// word to -1; 14, fe 53 and field entry clear it. While set there are no encounter rolls (80079300), the pad does not
     /// move the controlled body and the menu button is not read (8009f660).</summary>
     public bool FirstTick, MenuOpen, PauseDisabled, EncountersEnabled = true, BattlePending;
     public int Notifications { get; private set; }
+
+    /// <summary>A disc field: the menu owners take the disc's catalogues (<see cref="DiscMenuCatalogs"/>).</summary>
+    public XenoFieldState(JsonElement program,DiscMenuCatalogs menus) : this(program)
+    {
+        Shop=new(menus.Merchants);GearShop=new(menus.GearEquipment,menus.GearMerchants);NameEntry=new(menus.NameEntry);PartyOrganization=new(menus.CharacterNames);
+    }
 
     public XenoFieldState(JsonElement program,FieldCheckpointState? checkpoint=null)
     {

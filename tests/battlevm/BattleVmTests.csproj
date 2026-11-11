@@ -37,6 +37,7 @@
     <Compile Include="../../addons/wol_engine/runtime/flow/*.cs" />
     <Compile Include="../../runtime/InventoryState.cs" />
     <Compile Include="../../runtime/ShopState.cs" />
+    <Compile Include="../../runtime/DiscMenuCatalogs.cs" />
     <Compile Include="../../runtime/GearEquipmentCatalog.cs" />
     <Compile Include="../../runtime/GearShopState.cs" />
     <Compile Include="../../runtime/FieldMenuStates.cs" />

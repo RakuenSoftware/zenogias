@@ -1,0 +1,145 @@
+using Godot;
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Xeno.Field;
+
+namespace Xeno.Tests;
+
+/// <summary>
+/// The disc path's menus with real input: enters --field=N from New Game's campaign, presses the menu button (Triangle,
+/// pad 0x10) once the player has control, walks the main menu to Items, Equip and Status and out, then has --talk=A's
+/// entry 2 requested (analysis only: the request a talk to that actor makes, so the merchant's own script runs its dialogue
+/// and fe 59) and buys in the merchant screen. Captures each screen. Reports the menu words and the reruns.
+/// Args: --disc-root=PATH --field=N --talk=A [--capture-prefix=P]
+/// </summary>
+public partial class ValidateDiscMenus : Node
+{
+    private string _prefix = "user://disc-menus";
+    private int _captures;
+
+    public override async void _Ready()
+    {
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        GetTree().CurrentScene = null;
+        int code = 1;
+        try
+        {
+            TitleLoop.DiscFields = true;
+            int field = 6, talk = -1, at = -1; bool menu = true; string[] skips = [];
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                string Value() => arg[(arg.IndexOf('=') + 1)..];
+                if (arg.StartsWith("--field=", StringComparison.Ordinal)) field = int.Parse(Value());
+                else if (arg.StartsWith("--talk=", StringComparison.Ordinal)) talk = int.Parse(Value());
+                else if (arg.StartsWith("--capture-prefix=", StringComparison.Ordinal)) _prefix = Value();
+                else if (arg == "--no-menu") menu = false;
+                else if (arg.StartsWith("--at=", StringComparison.Ordinal)) at = Convert.ToInt32(Value(), 16);
+                else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = Value().Split(',');
+            }
+            // --skip (analysis only, as ValidateDiscPictures): opcodes other lanes own are stepped over by their length and reported.
+            var skipped = new System.Collections.Generic.SortedDictionary<string, int>();
+            DiscFieldView.InterpreterCreated = vm =>
+            {
+                foreach (var info in FieldOpcodes.All)
+                    if ((skips.Contains(info.Name) || skips.Contains("all")) && !vm.IsImplemented(info.Code) && info.Flow == OpcodeFlow.Next)
+                    {
+                        string name = info.Name;
+                        vm.Register(info.Code, machine => { skipped[name] = skipped.GetValueOrDefault(name) + 1; machine.Advance(FieldOpcodes.Decode(machine.Code, machine.Entity.Pc).Length); });
+                    }
+            };
+            var loop = GetNode<TitleLoop>("/root/TitleLoop");
+            loop.ChangeField(field);
+            while (!IsInstanceValid(loop.DiscField) || loop.DiscField!.Interpreter == null) { await Frame(); if (loop.Failure != "") throw new Exception(loop.Failure); }
+            var view = loop.DiscField!; var menus = view.State.Menus;
+            // The player has control once a controlled body took its control step (800adb68) with the hold clear.
+            // Dialogue on the way is confirmed with the accept button, as a player does.
+            ulong waitEnd = Time.GetTicksMsec() + 90000; int taps = 0;
+            while (Time.GetTicksMsec() < waitEnd && !(view.Host.PlayerControlTicked && view.Host.Control.PlayerHold == 0 && !view.State.MenuDisabled))
+            {
+                if (view.Host.DialogueWindows.Windows.Any(w => w.Closing == 0)) { await Tap("ui_accept"); taps++; } else await Seconds(0.2);
+                Fail(loop);
+            }
+            GD.Print($"DISC_MENUS confirmations={taps}");
+            GD.Print($"DISC_MENUS field={field} control={view.Host.PlayerControlTicked} controlled={view.Host.ControlledActor} disabled={view.State.MenuDisabled}");
+            await Seconds(0.5);
+            if (menu) {
+            await Tap("battle_medium");
+            for (int frame = 0; frame < 60 && !loop.MainMenu.IsOpen; frame++) { await Frame(); Fail(loop); }
+            if (!loop.MainMenu.IsOpen) throw new Exception($"The menu button did not open the main menu (800adb64={menus.Request:x2}).");
+            GD.Print($"DISC_MENUS main_menu open request=80 parameter={menus.Parameter} cursor={loop.MainMenu.State.Cursor} members={loop.MainMenu.State.Members} leader={loop.MainMenu.Catalog!.Names[loop.MainMenu.State.Party[0]]}");
+            await Capture("main");
+            async Task Enter(MainMenuEntry entry, string name)
+            {
+                while (loop.MainMenu.State.Cursor != (int)entry) await Tap("ui_up");
+                await Tap("ui_accept"); await Seconds(0.3);
+                GD.Print($"DISC_MENUS {name} status=\"{loop.MainMenu.Status.Replace('\n', ' ')}\"");
+                await Capture(name);
+                for (int i = 0; i < 4 && loop.MainMenu.IsOpen && !(loop.MainMenu.State.Cursor == (int)entry && loop.MainMenu.Status == "" && loop.MainMenu.State.IsOpen && TopLevel(loop.MainMenu)); i++) await Tap("ui_cancel");
+            }
+            await Enter(MainMenuEntry.Items, "items");
+            await Enter(MainMenuEntry.Equip, "equip");
+            await Enter(MainMenuEntry.Status, "status");
+            long before = view.Interpreter.Executed;
+            while (loop.MainMenu.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
+            await Seconds(0.3); Fail(loop);
+            GD.Print($"DISC_MENUS main_menu closed request={menus.Request:x2} pending={menus.Pending} paused={loop.Paused} field_runs={view.Interpreter.Executed > before}");
+            }
+            if (talk >= 0) {
+
+            // The merchant: entry 2 of --talk (what a talk requests), its dialogue confirmed with the accept button.
+            var target = view.Interpreter.Entities[talk];
+            var slot = target.Slots.First(s => s.IsFree && !s.Reserved);
+            // --at (analysis only): the request starts at that instruction of the talk script (its fe 59), past the
+            // dialogue whose 9c ends a talk to an actor off screen (+4 bit 0x200): the player is not walked there.
+            slot.Pc = (ushort)(at >= 0 ? at : view.Interpreter.Script.Entry(talk, 2)); slot.Priority = 3; slot.Script = 2;
+            GD.Print($"DISC_MENUS talk (analysis only) actor={talk} entry=2 pc={slot.Pc:x4}");
+            int lastPc = -1, lastRequest = -1;
+            for (int frame = 0; frame < 900 && !loop.Shop.IsOpen; frame++)
+            {
+                if (frame % 20 == 10) await Tap("ui_accept"); else await Frame(); Fail(loop);
+                if (target.Pc != lastPc || menus.Request != lastRequest) { lastPc = target.Pc; lastRequest = menus.Request; GD.Print($"DISC_MENUS trace frame={frame} actor_pc={target.Pc:x4} slot={target.CurrentSlot} request={menus.Request:x2} pending={menus.Pending} menu_open={loop.DiscMenuOpen} windows={string.Join("", view.Host.DialogueWindows.Windows.Select(w => w.Closing == 0 ? "o" : "-"))}"); }
+            }
+            if (!loop.Shop.IsOpen) throw new Exception($"The merchant did not open (800adb64={menus.Request:x2}, 8004f350={menus.Pending}; actor {talk} object={target.ObjectFlags:x4} flags4={target.Flags4:x8} pc={target.Pc:x4} current={target.CurrentSlot} slots={string.Join(",", target.Slots.Select(s => $"{s.Priority}@{s.Pc:x4}"))}).");
+            var shop = loop.Shop.State!;
+            GD.Print($"DISC_MENUS shop open merchant={shop.Catalog.Merchant} stock={shop.Catalog.Stock.Length} gold={shop.MoneyOwned} parameter={menus.Parameter} pending={menus.Pending}");
+            await Seconds(0.3); await Capture("shop");
+            await Tap("ui_accept"); await Seconds(0.3); await Capture("shop-buy");
+            uint gold = shop.MoneyOwned; int item = shop.Catalog.Stock[0].Item, owned = shop.Owned(0);
+            await Tap("ui_right"); await Tap("ui_accept"); await Tap("ui_left"); await Seconds(0.2); await Capture("shop-confirm"); await Tap("ui_accept");
+            await Seconds(0.3);
+            var world = loop.Campaign!;
+            GD.Print($"DISC_MENUS shop bought item={item} owned={owned}->{world.Inventory.Quantity(item)} gold={gold}->{world.Gold}");
+            while (loop.Shop.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
+            for (int frame = 0; frame < 30; frame++) { await Frame(); Fail(loop); }
+            GD.Print($"DISC_MENUS shop closed request={menus.Request:x2} pending={menus.Pending} paused={loop.Paused} slot_pc={slot.Pc:x4}");
+            }
+            if (skipped.Count > 0) GD.Print("DISC_MENUS skipped (analysis only): " + string.Join(" ", skipped.Select(kv => $"{kv.Key}x{kv.Value}")));
+            code = 0;
+        }
+        catch (Exception error) { GD.PrintErr("DISC_MENUS error " + error); }
+        GetTree().Quit(code);
+    }
+
+    private static bool TopLevel(MainMenu menu) => menu.IsOpen && menu.GetType().GetField("_items", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(menu) == null
+        && menu.GetType().GetField("_equip", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(menu) == null
+        && menu.GetType().GetField("_statusScreen", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(menu) == null;
+    private static void Fail(TitleLoop loop) { if (loop.Failure != "") throw new Exception(loop.Failure.Split('\n')[0]); }
+    private async Task Frame() => await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+    private async Task Seconds(double seconds) { ulong end = Time.GetTicksMsec() + (ulong)(seconds * 1000); while (Time.GetTicksMsec() < end) await Frame(); }
+    private async Task Tap(string action)
+    {
+        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true });
+        await Seconds(0.1);
+        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false });
+        await Seconds(0.1);
+    }
+    private async Task Capture(string name)
+    {
+        await Frame(); await Frame();
+        var image = GetViewport().GetTexture().GetImage();
+        string path = $"{_prefix}-{_captures++}-{name}.png";
+        if (image != null && !image.IsEmpty()) image.SavePng(path);
+        GD.Print($"DISC_MENUS capture {path}");
+    }
+}

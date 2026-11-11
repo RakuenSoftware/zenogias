@@ -54,7 +54,7 @@ public partial class DiscFieldView : Node3D
             Field.PrepareEnvironment();
             if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc field.");
             using var program = System.Text.Json.JsonDocument.Parse($"{{\"source\":{{\"field\":{FieldId}}},\"world\":{{}}}}");
-            State = new XenoFieldState(program.RootElement);
+            State = new XenoFieldState(program.RootElement, DiscMenuCatalogs.For(disc));
             // New Game starts from the kernel's initial game state on the disc (XenoNewGame).
             var world = loop.Campaign ??= XenoNewGame.Create(disc);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
@@ -122,6 +122,18 @@ public partial class DiscFieldView : Node3D
         Movies.Begin(DrawBuffer);
     }
 
+    /// <summary>
+    /// The field loop's menu step: 800789b8 serves a pending request on a frame whose draw buffer is 0 while the controlled
+    /// body neither jumps nor falls; otherwise 80078a40 lets the menu button (800c3900 bit 0x10) raise the main menu.
+    /// </summary>
+    private void MenuFrame()
+    {
+        var menus = State.Menus; int controlled = Host.ControlledActor;
+        uint body = (uint)controlled < (uint)Interpreter.Entities.Length ? Interpreter.Entities[controlled].Flags0 : 0;
+        if (menus.Dispatchable(DrawBuffer, body)) { GetNode<TitleLoop>("/root/TitleLoop").ServeDiscMenu(this); return; }
+        menus.Button(State.Input.FrameRepeat, State.MenuDisabled, Host.PlayerControlTicked);
+    }
+
     /// <summary>800adb08: the draw buffer index, 0 at field start (80070ab0), toggled by each frame's swap (80077dac -> 80073fe0 -> 80073f50).</summary>
     public int DrawBuffer { get; private set; }
 
@@ -140,6 +152,7 @@ public partial class DiscFieldView : Node3D
         var flushed = Vram.Flush(); if (flushed != Error.Ok) throw new InvalidOperationException($"The field's VRAM pictures did not update: {flushed}.");
         ScreenPicture.EndTick(); // 800782e4 -> 800a5924 after the frame's scripts and draw
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
+        MenuFrame();
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
         State.Screen.Warp.Frame(); // 80075638 -> 800a4dac: the distortion's parameters and phases (the engine draws it)
         Field.AdvancePresentation(); // the frame's draw (800756f0): the scene's jobs (camera moves, fader, windows) step once

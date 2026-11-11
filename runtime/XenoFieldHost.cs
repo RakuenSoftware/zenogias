@@ -147,7 +147,9 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
     public int ActorLayer(int actor) => Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
     /// <summary>800adb68 (XenoFieldState.PlayerControlTick).</summary>
-    public bool PlayerControlTicked => Field.PlayerControlTick;
+    public bool PlayerControlTicked { get => Field.PlayerControlTick; set => Field.PlayerControlTick = value; }
+    /// <summary>The menu request words (one owner, <see cref="XenoFieldState.Menus"/>).</summary>
+    public FieldMenus Menus => Field.Menus;
 
     /// <summary>8009e574: the actor stands at (x, z) on the walk surface (height from the surface under it, 0 off it).</summary>
     public void PlaceActor(int actor, int x, int z)

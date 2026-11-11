@@ -193,6 +193,7 @@ public partial class DiscBattleView : Node3D
         Playback.ReleaseBundle = () => { sound.ReleaseBattleBundle(); bundle = null; bundleIdentifier = -1; };
         Playback.LoadVoiceBank = sound.LoadVoiceBank;
         Playback.ReloadResidentWaves = () => throw new NotSupportedException("800bf9ec: directory 0x2c file 1's waves are uploaded again through 8002dde4, which the sound host does not model.");
+        Playback.LoadGearBank = sound.LoadGearBank;
         Playback.Vm.CommonSounds = SoundResident;
         Playback.Sounds = (task, set, number, routine) =>
         {
