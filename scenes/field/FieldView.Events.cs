@@ -75,7 +75,8 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
             Field.MovementSpeed=package.Program.FootSpeed*30f/64f;
             var banks=new System.Collections.Generic.List<int>();
             for(int bank=0;bank<Definition.CharacterAssets.Length;bank++)if(!string.IsNullOrEmpty(Definition.CharacterAssets[bank]))banks.Add(bank);
-            worldMapTasks=bindings.BindWorldMapTasks(owner,banks.ToArray());
+            var mapDisc=_assets.Discs.Disc(mapHost.GetProperty("disc").GetInt32());
+            worldMapTasks=bindings.BindWorldMapTasks(owner,banks.ToArray(),WorldMapTasks.Music.Load(_assets.Sound(mapDisc),mapDisc,package.Program,package.Configuration));
         }
         var catalog = program.GetProperty("catalog"); var programs = new FlowProgram<XenoWorld, XenoPresentation>[programSlots.IsEmpty?catalog.GetArrayLength():programSlots.Length]; int slot = 0;
         _scriptProgramNames=new string[programs.Length];

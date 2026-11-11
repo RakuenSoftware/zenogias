@@ -49,6 +49,58 @@ public interface IFieldHost
     int Buttons { get; }
     int AccumulatedButtons { get; set; }
 
+    /// <summary>The one sound service (sound opcodes: 74, fe0e, fe0f, fe5d, fe62..fe66, fe8c, feb0).</summary>
+    IFieldSound Sound { get; }
+    /// <summary>800adbdc != 0: the field is running (set -1 at field start 80077fe4, cleared on leaving 80079514); the music
+    /// opcodes 72/75 wait for it (8008f728).</summary>
+    bool FieldRunning { get; }
+    /// <summary>80086200: the actor's screen x through the field camera (its drawn position, RotTransPers), for the pan of
+    /// its positional sound.</summary>
+    int ActorScreenX(int actor);
+    /// <summary>8008a558: the disc reader is busy (800adb2c set or 800286cc reading); fe b0 waits (8008aadc).</summary>
+    bool DiscBusy { get; }
+    // ---- actor family (FieldInterpreter.Actors.cs) ------------------------------------------------------------------
+
+    /// <summary>The script-written words of an actor outside the interpreter (<see cref="FieldActor"/>).</summary>
+    FieldActor Actor(int actor);
+    /// <summary>An actor opcode changed <paramref name="change"/> in <see cref="Actor"/>; the host presents it.</summary>
+    void ActorChanged(int actor, ActorChange change);
+    /// <summary>8009e574(x, z): the actor stands at (x, z) on the walk surface (19, 1d).</summary>
+    void PlaceActor(int actor, int x, int z);
+    /// <summary>8009e810(y): the actor's height (entity +0x24 = y &lt;&lt; 16, +0xec, +0x72) (1d).</summary>
+    void SetActorHeight(int actor, int y);
+    /// <summary>A halfword of the loaded field overlay (constant tables the handlers index).</summary>
+    int OverlayHalf(int address);
+    /// <summary>800adb1c: a field change is pending (5f leaves +0x108 then; the music opcodes 72/75, fe0e/fe0f read it).</summary>
+    bool FieldChangePending { get; }
+    /// <summary>The character in party slot 0..2 (80062590 + 4*slot), 0xff when empty.</summary>
+    int PartyCharacter(int slot);
+    /// <summary>Makes an actor party slot's actor (8005a444 + 4*slot).</summary>
+    void SetPartyActor(int slot, int actor);
+    /// <summary>The controlled actor (800b226c / 800b233e).</summary>
+    int ControlledActor { get; set; }
+    /// <summary>800b2268: party members are drawn with their Gear graphics where they sit in their Gears.</summary>
+    bool PartyGearGraphics { get; }
+    /// <summary>Campaign +0x22b1 + slot: the slot's member sits in its Gear.</summary>
+    bool PartySlotInGear(int slot);
+    /// <summary>16's drawing of a present member (80076ac0 from the member's bank, or its Gear's).</summary>
+    void PartyMemberSprite(int actor, int character, int slot);
+    /// <summary>16's drawing of an absent member: 80076ac0(actor, 0, [8005a414], 1, 0, 0, 1).</summary>
+    void AbsentPartyMember(int actor);
+    /// <summary>8009fa54(entry) + 800a0c94: the actor stands at the field's entry point <paramref name="entry"/>.</summary>
+    void PlaceAtEntry(int actor, int entry);
+    /// <summary>800b21ce: actors that are not controlled do not mark themselves idle (a7).</summary>
+    bool IdleMarksSuppressed { get; }
+    /// <summary>A dialogue window is open (800c2a14 + 0x498*i, i &lt; 4).</summary>
+    bool DialogueOpen { get; }
+    /// <summary>800b2176: the player's control is held.</summary>
+    bool PlayerControlHeld { get; }
+    /// <summary>a7's free path (8009f674..8009f9a4): one frame of the player's control from the pad.</summary>
+    void ControlPlayer(int actor);
+    /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
+    void BoardGear(int slot);
+    /// <summary>8004f34c: the current field number (fe 41 restarts a Gear record at it).</summary>
+    int CurrentField { get; }
     /// <summary>The script-written field camera registers (800af880..800afa10). Camera opcodes change them and then
     /// call <see cref="CameraChanged"/>, which hands the change to the engine's field camera.</summary>
     FieldCamera Camera { get; }
@@ -79,8 +131,6 @@ public interface IFieldHost
     bool MovieRequested { get; }
     /// <summary>800af98c: the view heading the frame update derives from the goals (ratan2(target - eye) - 0x400, 80073a64).</summary>
     int CameraViewHeading { get; }
-    /// <summary>The controlled actor's (800b226c) script entity +0x106 direction (4096 per turn).</summary>
-    int ControlledDirection { get; }
     /// <summary>98 / 12 cleared 800adbec: the field leaves for <see cref="FieldControl.Field"/> at entry variable 2.</summary>
     void FieldChangeRequested();
     /// <summary>Field lifecycle and control words (<see cref="FieldControl"/>).</summary>
@@ -115,6 +165,42 @@ public class UnboundFieldHost : IFieldHost
     public int AccumulatedButtons { get; set; }
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     public virtual void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
+    public RecordingFieldSound RecordedSound { get; } = new();
+    public virtual IFieldSound Sound => RecordedSound;
+    public bool DiscBusy { get; set; }
+    public readonly System.Collections.Generic.Dictionary<int, int> ScreenX = new();
+    public virtual int ActorScreenX(int actor) => ScreenX.TryGetValue(actor, out int x) ? x : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no screen position.");
+    /// <summary>800adbdc in <see cref="Control"/> (one word for every family).</summary>
+    public bool FieldRunning { get => Control.Running != 0; set => Control.Running = value ? -1 : 0; }
+
+    /// <summary>Host calls in order, as "name(arguments)" (tests compare them with the retail routines' calls).</summary>
+    public readonly System.Collections.Generic.List<string> Calls = new();
+    public readonly System.Collections.Generic.Dictionary<int, FieldActor> Actors = new();
+    public virtual FieldActor Actor(int actor) => Actors.TryGetValue(actor, out var found) ? found : Actors[actor] = new FieldActor();
+    public virtual void ActorChanged(int actor, ActorChange change) { }
+    public virtual void PlaceActor(int actor, int x, int z) => Calls.Add($"place({actor},{x},{z})");
+    public virtual void SetActorHeight(int actor, int y) => Calls.Add($"height({actor},{y})");
+    public System.Func<int, int> Overlay = static _ => throw new System.InvalidOperationException("The test host has no field overlay.");
+    public virtual int OverlayHalf(int address) => Overlay(address);
+    public bool FieldChangePending { get; set; }
+    public readonly int[] Characters = [0xff, 0xff, 0xff];
+    public virtual int PartyCharacter(int slot) => Characters[slot];
+    public virtual void SetPartyActor(int slot, int actor) { _party[slot] = actor; Calls.Add($"party({slot},{actor})"); }
+    public int ControlledActor { get; set; } = -1;
+    public bool PartyGearGraphics { get; set; }
+    public readonly bool[] InGear = new bool[3];
+    public virtual bool PartySlotInGear(int slot) => InGear[slot];
+    public virtual void PartyMemberSprite(int actor, int character, int slot) => Calls.Add($"member({actor},{character},{slot})");
+    public virtual void AbsentPartyMember(int actor) => Calls.Add($"absent({actor})");
+    public virtual void PlaceAtEntry(int actor, int entry) => Calls.Add($"entry({actor},{entry})");
+    public bool IdleMarksSuppressed { get; set; }
+    public bool DialogueOpen { get; set; }
+    /// <summary>800b2176 in <see cref="Control"/>.</summary>
+    public bool PlayerControlHeld { get => Control.PlayerHold != 0; set => Control.PlayerHold = value ? -1 : 0; }
+    public virtual void ControlPlayer(int actor) => Calls.Add($"control({actor})");
+    public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
+    /// <summary>8004f34c in <see cref="Control"/>.</summary>
+    public int CurrentField { get => Control.Field; set => Control.Field = value; }
     public FieldCamera Camera { get; } = new();
     public readonly System.Collections.Generic.List<CameraChange> CameraChanges = new();
     /// <summary>Records the change; a snap puts the drawn point on the track start, as ac does (800af890 / 800af880).</summary>
@@ -135,7 +221,6 @@ public class UnboundFieldHost : IFieldHost
     public bool FieldBusy { get; set; }
     public bool MovieRequested { get; set; }
     public int CameraViewHeading { get; set; }
-    public int ControlledDirection { get; set; }
     public int FieldChanges;
     public virtual void FieldChangeRequested() => FieldChanges++;
     public Xeno.Battling.BattlingArctangent? Ratan2;

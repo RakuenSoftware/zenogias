@@ -21,9 +21,11 @@
     <Compile Include="../../runtime/XenoFieldState.cs" />
     <Compile Include="../../runtime/field/FieldCamera.cs" />
     <Compile Include="../../runtime/field/IFieldHost.cs" />
+    <Compile Include="../../runtime/field/IFieldSound.cs" />
     <Compile Include="../../runtime/field/FieldScreen.cs" />
     <Compile Include="../../runtime/field/FieldControl.cs" />
     <Compile Include="../../runtime/field/FieldLighting.cs" />
+    <Compile Include="../../runtime/field/FieldActor.cs" />
     <Compile Include="../../runtime/FieldLaunchState.cs" />
     <Compile Include="../../runtime/worldmap/*.cs" />
     <Compile Include="../../runtime/FieldTransitionState.cs" />
@@ -130,6 +132,8 @@
     <Compile Include="WorldMapTravelContracts.cs" />
     <Compile Include="WorldMapControlContracts.cs" />
     <Compile Include="WorldMapDiscContracts.cs" />
+    <Compile Include="NewGameContracts.cs" />
+    <Compile Include="../../runtime/XenoNewGame.cs" />
     <Compile Include="AngleContracts.cs" />
     <Compile Include="AngleStepContracts.cs" />
   </ItemGroup>

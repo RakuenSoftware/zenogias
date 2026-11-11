@@ -24,6 +24,7 @@ internal static class Program
             case "cases":
                 using (var disc = Xeno.Disc.XenoDisc.OpenImage(disc1)) RetailCases.Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable());
                 return RetailCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/fieldvm-work/retail_cases.json"));
+            case "actors": return ActorCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/worldmapdisc-work/fvm/actors.json"), disc1);
             case "run": return DryRun.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "4")), int.Parse(Option("--frames", "300")));
             case "scan": return OpcodeScanner.Run(new[] { disc1, disc2 }, Option("--report", "/home/virant/dev/wol/xeno-agents/OPCODES_FIELD.md"), FieldInterpreter.ImplementedSet());
             default: Console.Error.WriteLine($"Unknown mode {mode}."); return 2;

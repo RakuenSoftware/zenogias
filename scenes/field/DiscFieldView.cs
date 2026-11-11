@@ -20,6 +20,7 @@ public partial class DiscFieldView : Node3D
     public XenoFieldHost Host = null!;
     public XenoFieldState State = null!;
     public int FieldId { get; private set; }
+    private Xeno.Sound.XenoSound _sound = null!;
 
     /// <summary>The installed discs (copy install), opened once per process.</summary>
     public static XenoDiscSet Discs(string root) => _discs ??= XenoDiscSet.Open(root);
@@ -42,13 +43,19 @@ public partial class DiscFieldView : Node3D
             if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc field.");
             using var program = System.Text.Json.JsonDocument.Parse($"{{\"source\":{{\"field\":{FieldId}}},\"world\":{{}}}}");
             State = new XenoFieldState(program.RootElement);
-            var world = loop.Campaign ??= new XenoWorld();
-            Host = new XenoFieldHost(Field, world, State) { Drawings = new FieldSpriteDrawings(archive, data.Vram, GetNode<XenogearsAssets>("/root/XenogearsAssets")) };
+            // New Game starts from the kernel's initial game state on the disc (XenoNewGame).
+            var world = loop.Campaign ??= XenoNewGame.Create(disc);
+            var sound = _sound = GetNode<XenogearsAssets>("/root/XenogearsAssets").Sound(disc);
+            sound.EnterField(); // 80077f18/80077f20 slots, 80085890 common field set
+            Host = new XenoFieldHost(Field, world, State) { Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, GetNode<XenogearsAssets>("/root/XenogearsAssets")), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)), Entrances = FieldSceneSource.Entrances(archive.Script) };
             Host.Arctangent = Arctangent ??= Xeno.Battling.BattlingArctangent.FromExecutable(Discs(TitleLoop.DiscRoot).Executable(1));
             State.Control.Field = loop.FieldId;
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();
+            // 800a5ed0: after field init (80070cc8 runs the startup scripts, 800a28d4 -> 800a1ec8) a pending music change
+            // is requested (80085b20); 75 in a startup script names the field's music this way.
+            if (sound.PendingMusic == -1) sound.RequestMusic(sound.RequestedMusic);
             loop.DiscFieldReady(this);
         }
         catch (Exception error) { loop.FieldFailed($"Cannot run field {FieldId} from the disc: {error}"); }
@@ -59,6 +66,8 @@ public partial class DiscFieldView : Node3D
     {
         Host.CameraFrame();
         Interpreter.Frame();
+        Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
+        _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
         // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.
         if (State.Transition.Phase == FieldTransitionPhase.Ready)
         {

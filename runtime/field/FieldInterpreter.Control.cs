@@ -73,7 +73,7 @@ public sealed partial class FieldInterpreter
         {
             int entry = ImmediateOrVariable(3), field = ImmediateOrVariable(1);
             Set(4, control.Field & 0x3fff);
-            Set(6, ((((short)Host.ControlledDirection + 0x100) >> 9) + 2) & 7);        // 8009744c
+            Set(6, ((((short)Host.Actor(Host.ControlledActor).Direction106 + 0x100) >> 9) + 2) & 7);   // 8009744c: 800b226c's +0x106
             Set(8, (7 - (((short)Host.CameraViewHeading - 0x100) >> 9)) & 7);          // 8009a514
             Set(0x12, (short)(Get(0x12) + 1));
             control.Exit = 0;

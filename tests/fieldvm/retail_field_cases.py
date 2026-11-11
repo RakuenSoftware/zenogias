@@ -98,12 +98,13 @@ class Sandbox:
         self.w(VARS, bytes.fromhex(case['vars']))
         self.w(CAMERA, bytes.fromhex(case['camera'])); self.w(RELEASE, struct.pack('<I', case['release'])); self.w(BUDGET, struct.pack('<I', 8))
         self.w(SCREEN, bytes.fromhex(case['screen']))
-        self.w(HOLD, struct.pack('<h', case['hold'])); self.w(SWITCHES, bytes(case['switches'])); self.w(LIFECYCLE, bytes.fromhex(case['lifecycle']))
-        for address, value in zip(BUSY, case['busy']): self.w(address, struct.pack('<i', value))
-        self.w(MOVIE, struct.pack('<i', case['movie'])); self.w(FIELD, struct.pack('<i', case['field']))
-        for address, value in zip(STYLE, case['style']): self.w(address, struct.pack('<i', value))
-        self.w(CONTROLLED, struct.pack('<i', case['controlled']))
-        self.w(AMBIENT, bytes(case['ambient'])); self.w(TRACK_HEIGHT, bytes([case['track_height']]))
+        if 'lifecycle' in case:   # control words (FieldControl); oracles without them leave the snapshot
+            self.w(HOLD, struct.pack('<h', case['hold'])); self.w(SWITCHES, bytes(case['switches'])); self.w(LIFECYCLE, bytes.fromhex(case['lifecycle']))
+            for address, value in zip(BUSY, case['busy']): self.w(address, struct.pack('<i', value))
+            self.w(MOVIE, struct.pack('<i', case['movie'])); self.w(FIELD, struct.pack('<i', case['field']))
+            for address, value in zip(STYLE, case['style']): self.w(address, struct.pack('<i', value))
+            self.w(CONTROLLED, struct.pack('<i', case['controlled']))
+            self.w(AMBIENT, bytes(case['ambient'])); self.w(TRACK_HEIGHT, bytes([case['track_height']]))
         self.gte = Gte(); self.projection = None
         for index, window in enumerate(case.get('windows', [])):
             base = WINDOWS + index * 0x498
@@ -112,7 +113,7 @@ class Sandbox:
             self.w(ACTORS + actor * 0x5c + 0x4c, struct.pack('<I', ENTITIES + actor * 0x200))
             self.write_entity(ENTITIES + actor * 0x200, entity)
             self.w(ENTITIES + actor * 0x200 + 0x20, struct.pack('<3i', *case['positions'][actor]))
-            self.w(ENTITIES + actor * 0x200 + 0x106, struct.pack('<h', case['directions'][actor]))
+            if 'directions' in case: self.w(ENTITIES + actor * 0x200 + 0x106, struct.pack('<h', case['directions'][actor]))
         cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
         cpu.emu_start(self.table[code[0]], RETURN, count=200000)
         if cpu.reg_read(UC_MIPS_REG_PC) != RETURN: raise RuntimeError(f"handler for {code[0]:02x} did not return")
