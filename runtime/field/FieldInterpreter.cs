@@ -31,6 +31,7 @@ public sealed partial class FieldInterpreter
         RegisterSound();
         RegisterActors();
         RegisterCamera();
+        RegisterControl();
         RegisterDialogue();
         RegisterMovies();
     }
