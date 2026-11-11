@@ -55,7 +55,7 @@ public sealed partial class GearVm
     public GearVm(IGearHost host)
     {
         Host = host;
-        RegisterFlow(); RegisterMotion(); RegisterTracks(); RegisterBattle(); RegisterCamera(); RegisterClones();
+        RegisterFlow(); RegisterMotion(); RegisterTracks(); RegisterBattle(); RegisterCamera(); RegisterClones(); RegisterScreen(); RegisterAttach();
     }
 
     partial void RegisterFlow();
@@ -64,6 +64,8 @@ public sealed partial class GearVm
     partial void RegisterBattle();
     partial void RegisterCamera();
     partial void RegisterClones();
+    partial void RegisterScreen();
+    partial void RegisterAttach();
 
     private void Set(int opcode, Handler handler)
     {

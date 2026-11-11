@@ -41,6 +41,9 @@ public sealed class GearController
     public int TimelineStart = -1;
     /// <summary>+0c: the loaded Gear effect bundle (04); null = none loaded.</summary>
     public object? Bundle;
+    /// <summary>+110: the emitters (+10c of them; a clone shares its source's array); +118: the screen slots (+10e).</summary>
+    public GearEmitter[] Emitters = [];
+    public GearScreenSlot[] ScreenSlots = [];
     /// <summary>A name for errors (slot or field actor).</summary>
     public string Name = "";
     /// <summary>The animation the program came from (for errors and the host).</summary>
@@ -61,6 +64,18 @@ public sealed class GearController
     /// <summary>+3c: the track group the waits (21) test.</summary>
     public int Group { get => U16(0x3c); set => Set16(0x3c, value); }
 
+    /// <summary>800aa898 (field copy 801e3534): the controller's start state: +3c ffffh, +5c ffh (attached to nothing), +39
+    /// 6bh, +2b 0, +98 -1 (no timeline), +58 0, +35/+37/+38 0, +3a -1, the root velocities +70..+8c 0, +8e 1, +36 0, +1e -1
+    /// (no ground triangle); no bundle (+0c), cursor (+10) or bank (+18).</summary>
+    public void Initialize()
+    {
+        Set16(0x3c, 0xffff); Set8(0x5c, 0xff); Set8(0x39, 0x6b); Set8(0x2b, 0); Set16(0x98, -1); Set16(0x58, 0);
+        Set8(0x35, 0); Set8(0x37, 0); Set8(0x38, 0); Set16(0x3a, -1);
+        for (int at = 0x70; at <= 0x8c; at += 2) Set16(at, 0);
+        Set16(0x8e, 1); Set8(0x36, 0); Set16(0x1e, -1);
+        Bundle = null; Cursor = -1;
+    }
+
     /// <summary>
     /// 800a8d80..800a8db8 / 800a9128..800a9140 (field copy 801e75c4..801e75f4 / 801e7924..801e7948): the rig configuration
     /// record (the model resource's part 3) gives the height +24 (+2), the extents +26 / +28 (+4 / +6), the stance +2a (+a),
@@ -78,6 +93,11 @@ public sealed class GearController
         MotionScale = (short)(BinaryPrimitives.ReadInt16LittleEndian(config.AsSpan(8)) * (short)arenaScale >> 12);
         Set8(0x10c, config[0xe]);
         Set8(0x10e, config[0x10]);
+        // 800aa6e0: the emitters, each inactive; 800a9154..800a91c8: the screen slots, cleared.
+        Emitters = new GearEmitter[config[0xe]];
+        for (int i = 0; i < Emitters.Length; i++) Emitters[i] = new GearEmitter();
+        ScreenSlots = new GearScreenSlot[config[0x10]];
+        for (int i = 0; i < ScreenSlots.Length; i++) ScreenSlots[i] = new GearScreenSlot();
     }
 
     /// <summary>800aa600: the Gear's height: +24 in its motion scale (+1c) times the root's y scale (record 0 +4e).</summary>

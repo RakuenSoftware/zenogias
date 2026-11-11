@@ -68,6 +68,8 @@ public partial interface IGearHost
     /// 8 (0ah, target reactions 800aa564/800aa454), 9 (1ch, 800a3640; 6 disabled). The record starts at
     /// <paramref name="offset"/> of <paramref name="data"/>: s16 frame, type byte, then its fields.</summary>
     void TimelineEvent(GearController controller, int type, byte[] data, int offset) => throw new GearProgramException("The Gear host does not model TimelineEvent (800ae2a4).");
+    /// <summary>1a 800abc08 -> 8004495c MoveImage: the VRAM rectangle (x, y, width, height) is copied to (toX, toY).</summary>
+    void MoveImage(int x, int y, int width, int height, int toX, int toY) => throw new GearProgramException("The Gear host does not model MoveImage (8004495c).");
     /// <summary>3c 800aca04: 8003a3b8(800ae220(controller, set) + sound, volume 0, ticks): the sound of the Gear's set fades
     /// out (set 0 the resident battle set 8005919c, 1 the Gear's own (+b0 entry 1), 2 the bundle's (+b4 entry 1), 3
     /// 800c4924's).</summary>

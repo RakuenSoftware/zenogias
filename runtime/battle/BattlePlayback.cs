@@ -41,8 +41,13 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// <summary>The mounted combatants' Gear controllers, run by the Gear action interpreter; null when no one is mounted.</summary>
     public BattleGears? Gears { get; }
 
-    public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, byte[] arenaConfiguration, Func<int> random)
+    /// <summary>800d36b8: the battle-entry mode the launch handed over (8005954c, stored by 800b8098 as the battle starts;
+    /// Gear 33 jumps while it is nonzero).</summary>
+    public BattleEntryMode EntryMode { get; }
+
+    public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, byte[] arenaConfiguration, Func<int> random, BattleEntryMode entryMode)
     {
+        EntryMode = entryMode;
         _encounter = encounter; _random = random; _disc = disc;
         Array.Fill(EventResults, 0xff);
         Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
@@ -58,7 +63,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         // path's view enabled it only with installed item drawings).
         state.Controls.ItemsEnabled = true;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
-            if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; Gears.Results = GearResult; Gears.RecordKind = RecordKind; Gears.HitDisplay = GearHits; Gears.Effects = Vm; Gears.CommonSet = Vm.CommonBank; break; }
+            if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; Gears.Results = GearResult; Gears.RecordKind = RecordKind; Gears.HitDisplay = GearHits; Gears.Effects = Vm; Gears.CommonSet = Vm.CommonBank; Gears.EntryMode = (int)entryMode; Gears.StartPrograms(); break; }
         EnemySpriteRoster? roster = null;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {

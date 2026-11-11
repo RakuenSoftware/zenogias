@@ -103,9 +103,12 @@ internal static class DiscBattleContracts
         }
         int itemsUsed = 0, itemTurns = 2, listTicks = 0;
         int ticks = 0, attacks = 0, receipts = 0, eventFrames = 0, calls = 0; string stop = ""; bool calling = false;
+        // The battle-entry mode a field's launch hands over (8005954c): a story battle is a literal launch, which takes the
+        // field's scripted register (5 unless the field's fe b8 changed it, 80070670); a fourth spec part names another.
+        var entry = parts.Length > 3 ? Xeno.BattleEntryRegisters.Mode(int.Parse(parts[3], CultureInfo.InvariantCulture)) : Xeno.BattleEntryMode.Scripted;
         // --disc-battle-drawn: every action plays its drawing on the battle effect interpreter instead of being
         // acknowledged at once; the run stops at the first opcode or state the interpreter does not have.
-        var drawing = drawn ? new Xeno.Battle.BattlePlayback(encounter, disc, new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).EnemySet, arena.Configuration, world.NextRandom) : null;
+        var drawing = drawn ? new Xeno.Battle.BattlePlayback(encounter, disc, new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).EnemySet, arena.Configuration, world.NextRandom, entry) : null;
         Host? host = null;
         if (encounter.EventProgram != null) { host = new Host { State = state.Script, Playback = drawing }; host.Interpreter = encounter.AttachEvent(host); }
         for (; ticks < 36000; ticks++)

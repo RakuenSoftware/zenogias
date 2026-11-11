@@ -1,4 +1,5 @@
 using System;
+using Xeno.Combat;
 
 namespace Xeno.Battle;
 
@@ -100,6 +101,12 @@ public sealed partial class BattleGears
         if (stance >= 0) controller.Set8(0x2a, stance);
         if ((status & 1) != 0) controller.Set8(0x2a, controller.U8(0x2a) | 0x80);
     }
+
+    /// <summary>800d36b8: the battle-entry mode (8005954c via 800b8098); 33 jumps while it is nonzero.</summary>
+    public int EntryMode { get; set; }
+    public bool JumpFlag => EntryMode != 0;
+    /// <summary>800c48e8: the slots the last commit found defeated (80085618), the battle state's <see cref="BattleState.DefeatedMask"/>.</summary>
+    public int SlotMask => _encounter.State.DefeatedMask & 0xffff;
 
     /// <summary>800c3eb4 + slot*1ch: the combatant's row byte (60: its rectangle at arena +100).</summary>
     public int Station(int slot) => _encounter.State[slot].Row & 0xff;

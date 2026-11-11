@@ -61,6 +61,7 @@ public sealed partial class BattleGears : IGearHost
             // 800a8bf0 from 800bb540 -> 800a979c (setup flags 0): the configuration record, the motion scale times the
             // arena configuration's s16 +344 ([800658c8]+344, 800a90f8..800a9118).
             controller.Configure(rig.Configuration, (short)ArenaWord(0x344));
+            controller.Initialize();   // 800aa898
             controller.Set8(0x34, 1);
             skeleton.Set8(0, 6, 1);   // 8009ec4c: the root's rotation order
             // The root: the combatant's home in retail units (x, -y, z), its heading towards its current target.
@@ -70,6 +71,12 @@ public sealed partial class BattleGears : IGearHost
             skeleton.Set32(0, GearSkeleton.Translation + 8, (int)Math.Round(home.Z * 64));
             Controllers[slot] = controller;
         }
+    }
+
+    /// <summary>800a9458..800a9468: once set up, each combatant's Gear starts animation 0 of its own programs (800aa934).</summary>
+    public void StartPrograms()
+    {
+        for (int slot = 0; slot < BattleState.SlotCount; slot++) if (Controllers[slot] is { } controller) Vm.Start(controller, 0);
     }
 
     /// <summary>Animation 50h.. of the loaded Gear effect bundle (+0c +4, word n-4eh); refused without a bundle (retail
@@ -141,6 +148,8 @@ public sealed partial class BattleGears : IGearHost
         _buffer = 1 - _buffer;
         // 800a9dc8: the camera tracks after the controllers while 800c3df8.
         if (Camera.TracksRunning) Camera.UpdateTracks(Vm.TrackPool, 1, _buffer, this, _terrain);
+        // 800a9df4..800a9e30: the attached Gears (+5c below ffh) follow their bones (800aab34).
+        for (int slot = 0; slot < Controllers.Length; slot++) if (Controllers[slot] is { } attached && attached.U8(0x5c) < 0xff) Vm.Attach(attached);
         Publish();
     }
 
