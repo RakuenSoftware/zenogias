@@ -205,7 +205,7 @@ public sealed partial class BattleEffectVm
     public void Release(BattleEffectTask task)
     {
         if (task.Released) return;
-        task.Released = true; task.Cursor = -1; task.Parent?.Children.Remove(task); Host.Released(task);
+        task.Released = true; task.Cursor = -1; task.Parent?.Children.Remove(task); Uncount(task); Host.Released(task);
     }
 
     /// <summary>Kernel ratan2 8004b32c (octant 80057030 of the boot executable); needed by the facing routines.</summary>

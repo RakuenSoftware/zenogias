@@ -139,6 +139,7 @@ public sealed partial class GearVm
             frame.Start = frame.Cursor;
             if (frame.Cursor < 0 || frame.Cursor + 2 > frame.Program.Length) throw new GearProgramException($"Gear {controller.Name} animation {controller.Animation}: the cursor 0x{frame.Cursor:x} left the {frame.Program.Length}-byte program.");
             frame.Opcode = frame.Program[frame.Cursor]; frame.Argument = frame.Program[frame.Cursor + 1]; frame.Cursor += 2;
+            if (TraceGear) Console.WriteLine($"GTRACE {frame.Controller.Name} a{frame.Controller.Animation} {frame.Start:x4}: {Convert.ToHexString(frame.Program, frame.Start, Math.Min(8, frame.Program.Length - frame.Start))} f{frame.Flags:x} s{frame.Step}");
             Step(frame.Controller, frame);
             if (frame.Left) return;
         }
@@ -190,6 +191,8 @@ public sealed partial class GearVm
     private void Adjust(GearController controller) => (FrameAdjust ?? throw new GearProgramException($"Gear {controller.Name}: +58 is {controller.S16(0x58)}; its per-frame routine 800aef68 is not modelled."))(controller);
     /// <summary>800b9258: the action-end notification after a run whose 02/03 ended the Gear's action.</summary>
     private void ActionEnded(GearController controller) => (ActionEnd ?? throw new GearProgramException($"Gear {controller.Name}: the action end (800b9258) has no receiver."))(controller);
+    /// <summary>XENO_GEAR_TRACE=1: every instruction run is printed (controller, animation, offset, bytes, flags, step).</summary>
+    public static bool TraceGear = Environment.GetEnvironmentVariable("XENO_GEAR_TRACE") == "1";
     public Func<GearController, int>? ConditionValue;
     public Action<GearController>? FrameAdjust, ActionEnd;
 }

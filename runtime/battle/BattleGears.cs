@@ -37,7 +37,9 @@ public sealed partial class BattleGears : IGearHost
         _encounter = encounter; _terrain = terrain; _random = random; _arena = arenaConfiguration; Camera = camera;
         Vm = new GearVm(this) { Arctangent = arctangent };
         Vm.ConditionValue = GearVm.Distance;
-        Vm.ActionEnd = controller => { if (controller.Slot == Acting) ActionEnded = true; };
+        // 800b9258: any controller's run that ended through 02 without +35 counts the action driver's +34 up (while a
+        // driver exists, 800c3610), which plays the driver's next record (800ba060..800ba08c -> 800b9c78).
+        Vm.ActionEnd = _ => { if (Acting >= 0) ActionEnded = true; };
         var state = encounter.State;
         _disc = disc;
         byte[]? overlay = null; System.Collections.Generic.Dictionary<int, int>? enemyGears = null;
@@ -103,6 +105,7 @@ public sealed partial class BattleGears : IGearHost
         ActingGear = slot & 0xffff; Target = mask & 0xffff;
         if (Gear(slot & 0xffff) is not { } controller) throw new GearProgramException($"800aa384: slot {slot} has no Gear controller (800d3368).");
         controller.Set8(0x35, 1);
+        (Effects ?? throw new GearProgramException("800aa384: the effect interpreter's task count (80059464) is not connected.")).OpenTaskCount();   // 800aa3d4..800aa3e0
         _eventEnds[slot & 0xffff] = ended;
         Vm.Start(controller, action, Target);
     }
