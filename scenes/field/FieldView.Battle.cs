@@ -30,9 +30,13 @@ public partial class FieldView
     public const int DefeatFrames=2;
     /// <summary>Battle frames since the party's opening animations started (2615 801e6bdc), or -1 once the battle runs.</summary>
     private int _battleOpeningTicks=-1;
+    private readonly float[] _battleOpeningGround=new float[3];
     private int _battleLeaveTicks,_battleRouteIndex,_battleDeathCursor,_battleResultStage,_battleResultSlot,_battleNotice;
     private ushort _battleDeadShown,_battlePopupMask;
     private bool _battleTravelFinal,_battleClipWaiting,_battleDrawingStarted,_battleImpactDisplayed;
+    /// <summary>The ability word the last on-foot PrepareAbility loaded (retail buffer 800594f0, written only by 800b7c34),
+    /// or -1. It selects which drawing of a casting attack (effect op c3 2f) plays.</summary>
+    private int _battleLoadedAbility=-1;
 
     /// <summary>Bind native combat and original audiovisual programs to this scene and the existing campaign.</summary>
     public void LoadBattle(JsonElement program,JsonElement combat,XenoWorld campaign,bool partyEntry=false)
@@ -44,7 +48,7 @@ public partial class FieldView
         BattleOwnsOpeningScreen=combatSource.TryGetProperty("event_enabled",out var enabled)?enabled.GetBoolean():combatSource.TryGetProperty("initial_event_halted",out var halted) && halted.GetBoolean();
         try
         {
-            _battleDrawings=new(program,Encounter.State);
+            _battleDrawings=new(program,Encounter.State);_battleLoadedAbility=-1;
             for (int slot=0;slot<11;slot++)
             {
                 var participant=Encounter.State[slot];
@@ -153,6 +157,10 @@ public partial class FieldView
             for(int slot=0;slot<3;slot++)
             {
                 var member=state[slot];if(!member.Filled || member.Mounted)continue;
+                // 800ba8f4 grounds the sprite and records that position (+a0..+a4) before 801e6d34 compares +06 with +84,
+                // so the hold waits for the arena's ground height under the sprite, not for the formation row's height.
+                if(Field.GroundActor(member.ActorId)!=Error.Ok)throw new InvalidOperationException("Cannot ground a party sprite for its opening.");
+                _battleOpeningGround[slot]=Field.Actors[member.ActorId].Position.Y;
                 int starter=_battleDrawings.Find(BattleDrawingKind.Opening,slot,BattleDrawings.OpeningAnimation,damage:-1);
                 if(starter<0 || openings[slot]<0)throw new InvalidOperationException("This installation predates the party's opening animation; reinstall the battle.");
                 ScriptEvents!.Start(starter);
@@ -163,7 +171,7 @@ public partial class FieldView
         for(int slot=0;slot<3;slot++)
         {
             var member=state[slot];if(!member.Filled || member.Mounted)continue;
-            if(Math.Abs(Field.Actors[member.ActorId].Position.Y-member.Home.Y)>1f/64)return false;
+            if(Math.Abs(Field.Actors[member.ActorId].Position.Y-_battleOpeningGround[slot])>1f/64)return false;
         }
         _battleOpeningTicks=-1;return true;
     }
@@ -336,7 +344,7 @@ public partial class FieldView
                     {
                         _battleDrawingStarted=true;ScriptState!.Effects.Destination=actor.Position;
                         int damage=action.Impact[action.Target].Type;
-                        starter=_battleDrawings!.Find(BattleDrawingKind.Attack,actor.Slot,action.Animation,damage,action.Target);
+                        starter=_battleDrawings!.Find(BattleDrawingKind.Attack,actor.Slot,action.Animation,damage,action.Target,actor.Mounted?-1:_battleLoadedAbility);
                         if (starter<0) throw new InvalidOperationException($"Missing original attack drawing: actor={actor.Slot} animation={action.Animation} target={action.Target} damage={damage} mask={action.TargetMask}.");
                     }
                     else
@@ -357,9 +365,21 @@ public partial class FieldView
                 case BattleActionKind.PrepareAbility:
                     // Native context13 only loads the immutable FX resource for
                     // a Gear. Its OP73 starts playback later in the action.
-                    if(!actor.Mounted)throw new InvalidOperationException("On-foot ability preparation needs its original casting animation.");
-                    // 800b9eac..800b9f00: the loaded resource is the context's ability (low nine bits), read by OP73.
-                    state.PreparedAbility=action.Argument&0x1ff;
+                    if(actor.Mounted)
+                    {
+                        // 800b9eac..800b9f00: the loaded resource is the context's ability (low nine bits), read by OP73.
+                        state.PreparedAbility=action.Argument&0x1ff;
+                        break;
+                    }
+                    // On foot it is drawing action f4 (800b9420): the resource (word & 1ffh) becomes the battle's loaded
+                    // ability, which a later drawing's c3 2f casts, and the sprite plays drawing 11h to its end (800bf600).
+                    if(!_battleDrawingStarted)
+                    {
+                        if((uint)action.Argument>0x7fff)throw new InvalidOperationException("Invalid original prepared ability word.");
+                        _battleDrawingStarted=true;_battleLoadedAbility=action.Argument;
+                        starter=_battleDrawings!.Find(BattleDrawingKind.Pose,actor.Slot,0x11,damage:-1);
+                        if(starter<0)throw new InvalidOperationException($"Missing original ability preparation drawing: actor={actor.Slot}.");
+                    }
                     break;
                 case BattleActionKind.Delay:if (Field.ActorPresentationTick<_battleDeadline) return;break;
                 case BattleActionKind.DefaultAnimation:

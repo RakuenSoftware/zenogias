@@ -70,6 +70,18 @@ internal static class MixedEncounterContracts
         using var definitions=JsonDocument.Parse("""{"catalog":[{},{},{}],"battle_clips":[{"actor":0,"character":0,"gear":0,"kind":"attack","animation":32,"damage":0,"target":3,"starter":0},{"actor":1,"character":2,"kind":"attack","animation":2,"damage":0,"starter":1},{"actor":0,"character":0,"kind":"attack","animation":2,"damage":0,"starter":2}]}""");
         var drawings=new BattleDrawings(definitions.RootElement,state);
         if(drawings.Entries.Length!=3 || drawings.Find(BattleDrawingKind.Attack,0,32,0,3)!=0 || drawings.Find(BattleDrawingKind.Attack,1,2,0,4)!=1 || drawings.Find(BattleDrawingKind.Attack,0,2,0,3)>=0)throw new Exception("Mixed drawing selection used an encounter-wide form.");
+        // A casting enemy drawing (effect op c3 2f) is linked once per prepared ability; the loaded ability selects it.
+        using(var casting=JsonDocument.Parse("""{"catalog":[{},{},{}],"battle_clips":[{"actor":3,"kind":"attack","animation":32,"damage":0,"ability":237,"starter":0},{"actor":3,"kind":"attack","animation":32,"damage":0,"ability":248,"starter":1},{"actor":3,"kind":"attack","animation":30,"damage":0,"starter":2}]}"""))
+        {
+            var selectors=new BattleDrawings(casting.RootElement,state);
+            if(selectors.Find(BattleDrawingKind.Attack,3,32,0,0,237)!=0 || selectors.Find(BattleDrawingKind.Attack,3,32,0,0,248)!=1 || selectors.Find(BattleDrawingKind.Attack,3,32,0,0,-1)>=0 || selectors.Find(BattleDrawingKind.Attack,3,32,0,0,6)>=0 || selectors.Find(BattleDrawingKind.Attack,3,30,0,0,248)!=2)throw new Exception("A casting drawing ignored the prepared ability.");
+        }
+        foreach(string duplicate in new[]{"""{"actor":3,"kind":"attack","animation":32,"damage":0,"ability":237,"starter":1}""","""{"actor":3,"kind":"attack","animation":32,"damage":0,"starter":1}""","""{"actor":3,"kind":"pose","animation":17,"damage":0,"ability":237,"starter":1}"""})
+        {
+            using var invalid=JsonDocument.Parse("""{"catalog":[{},{}],"battle_clips":[{"actor":3,"kind":"attack","animation":32,"damage":0,"ability":237,"starter":0},"""+duplicate+"]}");
+            bool rejected=false;try{_=new BattleDrawings(invalid.RootElement,state);}catch(ArgumentException){rejected=true;}
+            if(!rejected)throw new Exception("An ambiguous or misplaced prepared ability selector was accepted.");
+        }
         fei.Mounted=false;state[0].SetBody(false);
         if(drawings.Find(BattleDrawingKind.Attack,0,32,0,3)>=0 || drawings.Find(BattleDrawingKind.Attack,0,2,0,3)!=2 || !ReferenceEquals(state[0].Character,fei))throw new Exception("A live form change did not select the same participant's on-foot drawings.");
         fei.Mounted=true;state[0].SetBody(true);

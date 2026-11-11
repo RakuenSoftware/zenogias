@@ -360,3 +360,23 @@ class StoryDecisionOpcodeTests(unittest.TestCase):
             state=world();state['battle_ai']['enemies']['3']['words']['2']=mask
             self.decide('73 02 00 00 80 00 00 00',state)
             self.assertEqual(state['battle_turns']['forced_actor'],expected)
+
+
+class PreparedAbilityPairTests(unittest.TestCase):
+    """Context 13 (800791fc, action f4) loads the resource a later attack drawing's c3 2f casts."""
+    @staticmethod
+    def pairs(hexadecimal):
+        source=bytes.fromhex(hexadecimal)
+        return BattleEnemyCompiler(source,0,len(source),3).prepared_abilities()
+
+    def test_an_attack_draws_with_the_ability_its_group_prepared(self):
+        prepare='3d 04 ed 00 01 00 0d 00'
+        attack='01 01 11 00 01 02 20 00 01 00 01 00'
+        self.assertEqual(self.pairs(f'81 00 00 00 {prepare} {attack} fd ff ff ff 80 00 00 00 3d 04 f8 00 01 00 0d 00 {attack} fd ff ff ff 80 00 00 00 01 02 1e 00 01 00 01 00 fd ff ff ff'),[(32,0xed),(32,0xf8)])
+        # An attack before the preparation, or in a group without one, has no pair.
+        self.assertEqual(self.pairs(f'80 00 00 00 {attack} {prepare} fd ff ff ff'),[])
+
+    def test_unproven_preparation_layouts_are_rejected(self):
+        with self.assertRaisesRegex(ValueError,'outlives its command group'):self.pairs('80 00 00 00 3d 04 06 00 01 00 0d 00 81 00 00 00 01 02 20 00 01 00 01 00 fd ff ff ff')
+        with self.assertRaisesRegex(ValueError,'from a word'):self.pairs('80 00 00 00 3d 04 06 00 01 00 0d 00 52 02 01 00 01 00 01 00 fd ff ff ff')
+        with self.assertRaisesRegex(ValueError,'authored literal'):self.pairs('80 00 00 00 01 00 0d 00 fd ff ff ff')

@@ -202,6 +202,36 @@ class BattleAssetImporter(RigAssetImporter):
         if animation<16 or not 0<=effect<512:raise ValueError('Invalid technique ability resource.')
         return dict(effect=effect,prepare=28 if effect<threshold else 17)
 
+    @staticmethod
+    def preparation_clips(effects,combat,bank,actor):
+        """The drawing an on-foot enemy's PrepareAbility action plays, as a pose clip (none without a preparation).
+
+        Drawing action f4 (800b9420) stores 11h as the sprite's pose (+af); 800bf600 starts that program of the
+        sprite's own bank (800245d8) and steps battle frames until its end callback 800bf5e8 counts 800c3ce8,
+        while 800b7c34 loads the resource. The program is a drawing like an attack's (children, sounds), so it is
+        compiled as one, without a result.
+        """
+        if not any(decision['source'].get('ability_ids') for decision in combat['decisions'] if decision['source']['slot']==actor):return []
+        root=effects.on_foot_action(bank,actor,0,0x11,-1,destination_path=['battle','movement_goal'])
+        return [dict(actor=actor,character=-1,animation=0x11,damage=-1,kind='pose',request=root['request'])]
+
+    @staticmethod
+    def enemy_attack_clips(effects,combat,bank,actor,target,animation,damage):
+        """The attack drawing clips of an on-foot enemy animation, one per ability its decisions prepare before it.
+
+        A drawing that casts (effect op c3 2f) plays the resource the action prepared (enemy context 13, see
+        BattleEnemyCompiler.prepared_abilities), so each prepared ability is its own drawing and its clip names
+        it; the encounter selects it by the ability its PrepareAbility action loaded. A drawing that does not
+        cast is the same for every ability and stays one clip without one.
+        """
+        abilities=sorted({ability for decision in combat['decisions'] if decision['source']['slot']==actor for drawn,ability in decision['source'].get('prepared_abilities',()) if drawn==animation}) or [None]
+        clips=[]
+        for ability in abilities:
+            root=effects.on_foot_action(bank,actor,target,animation,damage,destination_path=['battle','movement_goal'],ability=ability)
+            if ability is not None and root['flow']['id'] not in effects.casting_roots:return [dict(request=root['request'])]
+            clips.append(dict(request=root['request'],**({} if ability is None else dict(ability=ability))))
+        return clips
+
     def halts_without_script(self):
         """True when the formation's event is only the OP20 halt of one actor (the tournament's event 32)."""
         from .xenogears_disc import unpack
@@ -1082,6 +1112,7 @@ class BattleAssetImporter(RigAssetImporter):
                             if actor<3:self.install_foot_deathblows(effects,combat,profile,actor,target)
                             animations=tuple(range(7))+tuple(entry['animation'] for kit in combat['party_attacks'] if kit['character']==profile and kit['gear']<0 for entry in kit.get('foot_deathblows',[]) if entry['installed'])+tuple(ability['animation'] for kit in combat['party_attacks'] if kit['character']==profile and kit['gear']<0 for ability in kit.get('techniques',[])) if actor<3 else sorted({operation['value'] for decision in combat['decisions'] if decision['source']['slot']==actor for node in decision['nodes'].values() for edge in node['transitions'] for operation in edge.get('effects',[]) if operation.get('op')=='set' and operation.get('path',[])[:2]==['battle_ai','contexts'] and operation['path'][-1]=='2'})
                             if not animations:raise ValueError('No original enemy attack drawing is referenced.')
+                            if actor>=3:clips.extend(self.preparation_clips(effects,combat,bank,actor))
                             for animation in animations:
                                 for damage in (self.technique_results(combat,profile,animation) if actor<3 and animation>=22 else (0,4,5) if actor<3 else (-1,0,4,5,6)):
                                     if actor<3 and animation>=22:
@@ -1091,7 +1122,10 @@ class BattleAssetImporter(RigAssetImporter):
                                         root=next(flow for flow in effects.catalog if flow['id']==identifier)
                                         root['enter'].append(dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target']))
                                         clip=dict(request=request)
-                                    else:clip=effects.on_foot_action(profile if actor<3 else bank,actor,target,animation,damage,profile=profile if actor<3 else None,destination_path=['battle','movement_goal'])
+                                    elif actor>=3:
+                                        for clip in self.enemy_attack_clips(effects,combat,bank,actor,target,animation,damage):clips.append(dict(clip,actor=actor,character=profile,animation=animation,damage=damage,kind='attack'))
+                                        continue
+                                    else:clip=effects.on_foot_action(profile,actor,target,animation,damage,profile=profile,destination_path=['battle','movement_goal'])
                                     clips.append(dict(actor=actor,character=profile,animation=animation,damage=damage,kind='attack',request=clip['request']))
                     item_ids=(1,2,3)
                     for actor in party_slots:
@@ -1301,11 +1335,11 @@ class BattleAssetImporter(RigAssetImporter):
                     reactions.append(dict(actor=actor,character=-1,animation=animation,origin=-1,request=clip['request'],program=clip['flow']['id'],generation=['battle_effects','_pool','reaction.'+str(actor),'generation']))
                 clip=effects.on_foot_action(bank,actor,0,21,0,reaction=True,dynamic_target=True)
                 clips.append(dict(actor=actor,character=-1,animation=21,damage=0,kind='death',request=clip['request']))
+                clips.extend(self.preparation_clips(effects,combat,bank,actor))
                 animations=sorted({animation for flow in combat['decisions'] if flow['source']['slot']==actor for animation in flow['source']['animation_ids']})
                 for animation in animations:
                     for damage in (-1,0,4,5,6):
-                        clip=effects.on_foot_action(bank,actor,0,animation,damage,destination_path=['battle','movement_goal'])
-                        clips.append(dict(actor=actor,character=-1,animation=animation,damage=damage,kind='attack',request=clip['request']))
+                        for clip in self.enemy_attack_clips(effects,combat,bank,actor,0,animation,damage):clips.append(dict(clip,actor=actor,character=-1,animation=animation,damage=damage,kind='attack'))
             for actor,profile,_ in bodies if interactive else ():
                 bank=f'party.base.{profile}';target=combat['enemies'][0]['slot']
                 for animation in (2,3,4):

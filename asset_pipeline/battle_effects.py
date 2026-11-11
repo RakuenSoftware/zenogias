@@ -65,6 +65,11 @@ class BattleEffectCompiler:
         self.primary_sprites={}
         self.live_sounds=[]
         self.layered_frames={}
+        # Root drawings that cast their action's prepared ability (c3 2f).
+        self.casting_roots=set()
+        # Ability banks whose frame set flag (8001ee68) is set: 800b7e94 spawns their program instead of
+        # replacing the caster's frame set.
+        self.object_frame_sets=set()
 
     # Frame numbers at or above this decode from the party sprite's primary set (see op 90).
     PRIMARY_FRAME_BASE=512
@@ -150,6 +155,10 @@ class BattleEffectCompiler:
                 # setCurrentDirectory(0x0c,2), readFile(0x22+2*id).
                 data=self.disc.file(self.disc.dirs[14]+ability*2+0x20)
                 atlas=self.disc.file(self.disc.dirs[14]+ability*2+0x21)
+                # 80022224 points the set's frame table at part 1 (+8); 8001ee68 reads bit 7 of its byte 1.
+                table=struct.unpack_from('<I',data,8)[0] if len(data)>=12 else len(data)
+                if table+2>len(data):raise ValueError('Invalid ability resource frame table.')
+                if data[table+1]&0x80:self.object_frame_sets.add(bank)
             else:
                 parts=Rig.parts(Rig.parts(self.disc.file(self.disc.dirs[42]+bank-2))[1])
                 data,atlas=parts[0],parts[4]
@@ -247,7 +256,7 @@ class BattleEffectCompiler:
         probe=BattleEffectCompiler.__new__(BattleEffectCompiler);probe.__dict__.update(self.__dict__)
         for name in ('models','actors','catalog','roots','live_sounds'):setattr(probe,name,[])
         for name in ('owner_by_actor','owner_by_identifier','target_animations','interruptions','pool_ordinals','action_roots','model_offsets','model_textures'):setattr(probe,name,{})
-        for name in ('audio_requests','dynamic_controllers','cancellable_owners'):setattr(probe,name,set())
+        for name in ('audio_requests','dynamic_controllers','cancellable_owners','casting_roots'):setattr(probe,name,set())
         probe.actor_pool={} if self.actor_pool is not None else None
         probe.world={name:deepcopy(self.world[name]) for name in ('_shared','_voices') if name in self.world}
         for name in ('frame_styles','frame_view_counts','directional_banks','shared_locals','constant_locals','pause_locals','stored_locals'):setattr(probe,name,deepcopy(getattr(self,name)))
@@ -259,7 +268,7 @@ class BattleEffectCompiler:
         except ValueError:return False
         return True
 
-    def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False,movement=False,destination_path=None,profile=None,dynamic_target=False,custom_program=None,grapple=None,opening=False,combo=None,event_travel=False):
+    def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False,movement=False,destination_path=None,profile=None,dynamic_target=False,custom_program=None,grapple=None,opening=False,combo=None,event_travel=False,ability=None):
         """Compile an on-foot attack, reaction, enemy death or travel pose.
 
         The serial actor pool must finish before another attack starts. This
@@ -268,6 +277,8 @@ class BattleEffectCompiler:
         normal encounter linker. Serial attacks bind the live target once;
         the queue retains that binding until the entire effect tree retires.
         Interruptible reaction programs keep their own request envelopes.
+        `ability` is the word of the ability resource the action prepared before this drawing (enemy context 13),
+        which an effect op c3 2f in the drawing casts.
         """
         # An enemy attack's drawing is any program of its bank: retail 80078998 copies the decision context's
         # animation byte (800d2e5e + 8n) into the queued drawing record (800c402f + 48h*n) exactly as the party
@@ -289,7 +300,7 @@ class BattleEffectCompiler:
         self.world.setdefault('_voices',dict(enabled=True,seen=0))
         actor,target=str(actor),str(target);bank=character if reaction or isinstance(character,str) else f'character.{character}'
         shared_target=self.actor_pool is not None and (not reaction or dynamic_target) and not opening
-        action_key=(bank,actor,attack,damage_type,profile,tuple(destination_path or ()),dynamic_target,custom_program,grapple,combo,event_travel)
+        action_key=(bank,actor,attack,damage_type,profile,tuple(destination_path or ()),dynamic_target,custom_program,grapple,combo,event_travel,ability)
         if shared_target and action_key in self.action_roots:return self.action_roots[action_key]
         if bank not in self.sources:
             if isinstance(character,str):raise ValueError('Battle sprite bank is not installed: '+character)
@@ -307,8 +318,11 @@ class BattleEffectCompiler:
         identifier=f'battle.{"movement" if movement else "reaction" if reaction else "opening" if opening else "playback"}.{actor}.{"target" if shared_target else target}.{attack}.{damage_type}'
         if profile is not None:identifier+=f'.character.{profile}'
         if event_travel:identifier+='.event'
+        if ability is not None:
+            if reaction or movement or opening or isinstance(ability,bool) or not isinstance(ability,int) or not 0<=ability<0x8000:raise ValueError('Invalid prepared ability binding.')
+            identifier+=f'.ability.{ability}'
         if custom_program is not None:identifier+=f'.script.{script_bank}.{header}'+('.grapple.'+'.'.join(map(str,grapple)) if grapple is not None else '')
-        root=self.controller(identifier,script_bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(**(dict(drawing_bank=bank) if custom_program is not None else {}),pool_group='reaction.'+actor if reaction else 'opening.'+actor if opening else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,one_cycle=isinstance(character,str) and character.startswith('party.base.') and attack==17,recipient_iteration=shared_target and not reaction,looping_travel=movement and attack==2,**(dict(travel_arrival=8/64,count_cycles=True) if event_travel else {}),source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,**(dict(combo=False) if not reaction and not movement and not isinstance(character,(str,bool)) and character in range(11) else dict(combo=combo) if isinstance(combo,bool) else {}),context=dict(target=target,origin=actor),terrain_contact=True,**(dict(target_slot_path=['battle','attack_origin_slot' if reaction else 'attack_drawing_target'],target_path=['battle','attack_origin_actor' if reaction else 'attack_target_actor'],target_extent_path=['battle','attack_origin_extent' if reaction else 'attack_target_extent'],target_height_path=['battle','attack_origin_height' if reaction else 'attack_target_height'],target_camera_path=['battle','attack_origin_camera_actors' if reaction else 'attack_camera_actors']) if shared_target else {})))
+        root=self.controller(identifier,script_bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(**(dict(drawing_bank=bank) if custom_program is not None else {}),pool_group='reaction.'+actor if reaction else 'opening.'+actor if opening else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,one_cycle=isinstance(character,str) and character.startswith('party.base.') and attack==17,recipient_iteration=shared_target and not reaction,looping_travel=movement and attack==2,**(dict(travel_arrival=8/64,count_cycles=True) if event_travel else {}),source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,**(dict(combo=False) if not reaction and not movement and not isinstance(character,(str,bool)) and character in range(11) else dict(combo=combo) if isinstance(combo,bool) else {}),context=dict(target=target,origin=actor),terrain_contact=True,**(dict(prepared_ability=ability) if ability is not None else {}),**(dict(target_slot_path=['battle','attack_origin_slot' if reaction else 'attack_drawing_target'],target_path=['battle','attack_origin_actor' if reaction else 'attack_target_actor'],target_extent_path=['battle','attack_origin_extent' if reaction else 'attack_target_extent'],target_height_path=['battle','attack_origin_height' if reaction else 'attack_target_height'],target_camera_path=['battle','attack_origin_camera_actors' if reaction else 'attack_camera_actors']) if shared_target else {})))
         if shared_target and not reaction:root['flow']['enter'].append(dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target']))
         source_scale_path=self.geometry.get(actor,{}).get('source_scale_path')
         if source_scale_path:
@@ -1658,6 +1672,46 @@ class BattleEffectCompiler:
                 sound=data[pc+1];pc+=2;asset=f'battle.sprite.{sound}'
                 self.audio_requests.add(('sprite_sound',sound,'sound/'+asset))
                 emit([dict(type='sound.stop',args=dict(asset=asset))])
+            elif op==0xc3 and data[pc]==0x2f:
+                # Cast the prepared ability. 800b4674 -> 800bf730 only stores the object in 800c3628; the battle
+                # controller's tick (800b9f78, called every frame through 800bea80) clears it at 800b9fb4 and runs
+                # 800b7e94 on the action's sprite 800c3e1c (800b8048 at 800b9900), not on the object. 800b7e94 binds
+                # the resource last loaded into 800594f0 (the enemy's context-13 preparation, see
+                # BattleEnemyCompiler.prepared_abilities) as frame set 8005a474 (80022224, pages 380h,100h and
+                # palette row 1f4h; 800beb04 uploads its texture file), and because that set's flag (byte 1 bit 7 of
+                # its frame table, 8001ee68) is set it spawns program 800c3df0 (= word >> 9) of the resource as a
+                # child of the sprite drawing from that set (80023b84, the spawn E0/BD use). 800c0fac registers the
+                # resource's seds/wds pair as the sound bank (+50) of both the child and the sprite, so the sprite's
+                # later b9 sounds and the children it spawns afterwards (80023ea4 copies +50) use it too. 8003a89c
+                # ramps the battle music (800c3e54) to 60h over 78h ticks and 800c35d4 records that; the action end
+                # (800b8ebc, at 800b8f9c) ramps it back to 7fh over 50h ticks. 800d3350 / 800c35d4 / the stack
+                # copy of the sprite's frame set have no other presentation consumer. With the flag clear 800b7e94
+                # instead replaces the sprite's own frame set (+4c) and restarts it (800245d8 -1): not converted.
+                pc+=1
+                ability=context.get('prepared_ability')
+                if parent is not None:raise ValueError(f'Battle effect c3 2f casts on the action sprite, not on a child task, at {start:#x}: owner={identifier}.')
+                if ability is None:raise ValueError(f'Battle effect c3 2f at {start:#x} casts an ability resource the action never prepared: owner={identifier}.')
+                resource,program=ability&511,ability>>9
+                child_bank=f'ability.{resource}';resources=self.source(child_bank)
+                if child_bank not in self.object_frame_sets:raise ValueError(f'Battle effect c3 2f casts ability resource {resource} into the sprite\'s own frame set (800b7fb4): not converted.')
+                if program>=struct.unpack_from('<H',resources)[0]&63:raise ValueError('Missing original prepared ability program.')
+                child_header=struct.unpack_from('<H',resources,2+program*2)[0]
+                sound=dict(kind='ability_sound',ability=resource)
+                child_context=dict(context,drawing_bank=child_bank,sound=sound,parent_completed=own+['completed'],parent_requested=own+['requested'])
+                child_identifier=identifier+'.cast.'+str(step);child_path=['battle_effects',child_identifier]
+                captured=[]
+                if context.get('target_slot_path'):
+                    captured=[dict(op='copy',path=child_path+['target_slot'],value_path=list(context['target_slot_path']))]
+                    child_context.update(target_slot_path=child_path+['target_slot'],target_path=child_path+['target_actor'],target_extent_path=child_path+['target_extent'],target_height_path=child_path+['target_height'],target_camera_path=child_path+['target_camera'])
+                child=self.controller(child_identifier,child_bank,child_header,actor,state,child_context)
+                if captured:
+                    self.world[child_identifier]['target_slot']=0
+                    self.dynamic_controllers.add(child_identifier)
+                child['flow']['enter_commands']=child['enter_commands']
+                emit([dict(type='music.fade',args=dict(volume=0x60/127,ticks=0x78))],effects=captured+([dict(op='set',path=child['request'][:-1]+['parent_actor'],value=actor)] if self.actor_pool is not None else [])+[dict(op='copy',path=child['request'][:-1]+['move_speed'],value_path=own+['move_speed']),dict(op='add',path=child['request'],value=1)])
+                context=dict(context,sound=sound);self.casting_roots.add(identifier)
+                restore=dict(type='music.fade',args=dict(volume=1.0,ticks=0x50))
+                if restore not in flow['end_commands']:flow['end_commands'].append(restore)
             elif op==0xc3 and data[pc]==0x48:
                 # 800b433c changes the object matrix from S*R to R*S.
                 pc+=1
