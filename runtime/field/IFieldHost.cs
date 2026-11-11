@@ -25,6 +25,10 @@ public interface IFieldHost
     /// <summary>800adb74 == 1 (a movie in the field): the frame's script loop runs actor 0 only (800a2054).</summary>
     bool FirstActorOnly { get; }
 
+    /// <summary>The field movie words (800c3a20.., 800adb70.., 800b06a0) the movie opcodes write (fe 60, fe a0, fe 67,
+    /// fe 61, fe 85, fe cb, fe cc) and the field movie loop (800a7c58) plays.</summary>
+    FieldMovie Movie { get; }
+
     /// <summary>
     /// 800b21cc: while set, actors that are mapped to a party slot (8005a444..8005a44c) are not run (800a215c).
     /// </summary>
@@ -136,7 +140,8 @@ public class UnboundFieldHost : IFieldHost
     private readonly int[] _party;
     public UnboundFieldHost(params int[] party) { _party = party.Length == 3 ? party : [0xff, 0xff, 0xff]; }
     public virtual bool ScriptsSuspended => false;
-    public virtual bool FirstActorOnly => false;
+    public FieldMovie Movie { get; } = new();
+    public virtual bool FirstActorOnly => Movie.State == 1;
     public virtual bool PartyActorsSuspended => false;
     public virtual int PartyActor(int slot) => _party[slot];
     public int Buttons { get; set; }

@@ -82,6 +82,7 @@ internal static class RetailCases
                 host.RecordedSound.MusicBankLoading = sound.GetProperty("bank_loading").GetBoolean(); host.FieldRunning = sound.GetProperty("running").GetBoolean();
             }
         }
+        if (item.TryGetProperty("movie", out var movieBefore)) { MovieWords.Load(host.Movie, movieBefore); host.FieldRunning = movieBefore.GetProperty("running").GetBoolean(); }
         bool camera = item.TryGetProperty("camera", out var cameraHex);
         if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!));
         if (camera) CameraRegisters.Load(host, Convert.FromHexString(cameraHex.GetString()!), item.GetProperty("release").GetInt32());
@@ -128,6 +129,7 @@ internal static class RetailCases
                     return $"dialogue window {index}: retail {windowsAfter[index]}, runtime {host.Windows[index]}";
         if (after.GetProperty("accumulated").GetInt32() != (host.AccumulatedButtons & 0xffff)) return $"accumulated buttons retail {after.GetProperty("accumulated").GetInt32():x}, runtime {host.AccumulatedButtons:x}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield: retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
+        if (after.TryGetProperty("movie", out var movieAfter) && MovieWords.Diff(host.Movie, movieAfter) is { } movieDifference) return "movie " + movieDifference;
         if (after.TryGetProperty("calls", out var calls))
         {
             var expected = calls.EnumerateArray().Select(c => c.GetString()!).ToArray();

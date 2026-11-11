@@ -24,6 +24,7 @@
     <Compile Include="../../runtime/field/IFieldSound.cs" />
     <Compile Include="../../runtime/field/FieldScreen.cs" />
     <Compile Include="../../runtime/field/FieldActor.cs" />
+    <Compile Include="../../runtime/field/FieldMovie.cs" />
     <Compile Include="../../runtime/FieldLaunchState.cs" />
     <Compile Include="../../runtime/worldmap/*.cs" />
     <Compile Include="../../runtime/FieldTransitionState.cs" />

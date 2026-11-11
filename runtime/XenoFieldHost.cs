@@ -25,8 +25,10 @@ public sealed class XenoFieldHost : IFieldHost
 
     /// <summary>800adb1c: a field change is in progress (the transition owner has a request).</summary>
     public bool ScriptsSuspended => Field.Transition.Phase != FieldTransitionPhase.Idle;
-    /// <summary>800adb74 == 1: a field movie plays (the movie owner is active).</summary>
-    public bool FirstActorOnly => Field.Movie.Active != null;
+    /// <summary>800adb74 == 1: a full-screen field movie runs actor 0's scripts (800a2054).</summary>
+    public bool FirstActorOnly => Field.ScriptMovie.State == 1;
+    /// <summary>The field's movie words (<see cref="XenoFieldState.ScriptMovie"/>).</summary>
+    public FieldMovie Movie => Field.ScriptMovie;
     /// <summary>800b21cc; no script sets it yet on the disc path.</summary>
     public bool PartyActorsSuspended => false;
     public int PartyActor(int slot) => Field.PartyActors[slot];
