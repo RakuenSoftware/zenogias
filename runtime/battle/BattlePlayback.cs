@@ -86,6 +86,15 @@ public sealed class BattlePlayback : IBattleEffectHost
     public void HitCue(BattleEffectTask task)
     {
         var state = _encounter.State; var playback = state.Queue.Playback;
+        if (_eventDrawings.Contains(Root(task)))
+        {
+            // A battle event's drawing (800c360c = 1): 800bd2e4 reads record 0, which OP45's 80085388 left with amount 0 and
+            // type ff in every slot but the target's (EventResults); 800bd1fc shows each slot whose type is not ff.
+            var packets = new DamagePacket[BattleState.SlotCount];
+            for (int slot = 0; slot < packets.Length; slot++) packets[slot] = new DamagePacket { Type = EventResults[slot] == 0xff ? -1 : EventResults[slot], Amount = 0 };
+            state.Displays.Dispatch(state, Root(task).Slot, packets); Hits++;
+            return;
+        }
         if (!playback.AwaitingPlayback) throw new BattleEffectException($"Battle effect 8b on {task.Name} shows results outside an action.");
         var actor = state.Queue.Actor ?? throw new BattleEffectException("A hit cue has no acting combatant.");
         state.Displays.Dispatch(state, actor.Slot, playback.Current.Impact); Hits++;
@@ -106,7 +115,7 @@ public sealed class BattlePlayback : IBattleEffectHost
 
     /// <summary>800c4000 + slot: the result byte of action record 0 a battle event's scripted attack reads (OP45 stores the
     /// damage type there every execution, after 80085388 cleared the pending records).</summary>
-    public readonly int[] EventResults = new int[BattleState.SlotCount];
+    public readonly int[] EventResults = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
     private readonly HashSet<BattleEffectTask> _eventDrawings = new();
     private static BattleEffectTask Root(BattleEffectTask task) { while (task.Parent is { } up) task = up; return task; }
     private BattleEffectTask EventSprite(int slot, string routine) =>
@@ -119,11 +128,33 @@ public sealed class BattlePlayback : IBattleEffectHost
     {
         var task = EventSprite(slot, "801e9430");
         task.Target = target >= 0 ? EventSprite(target, "801e9894") : task.Target;
-        task.Cycle = finished => { if (ReferenceEquals(finished, task)) ended(); };
+        task.Cycle = finished => { if (ReferenceEquals(finished, task)) { task.Cycle = null; ended(); } };   // 801e93e8 ends with 80021bf8(task, 0)
         Vm.StartAnimation(task, animation);
         task.Set8(0xb0, animation == 1 ? 1 : 0xff);
         _eventDrawings.Add(task);
     }
+    /// <summary>
+    /// 801e95e4 (walk) / 801e9694 (jump)(slot, x, y, z): the destination +a0/+a2/+a4 = (x, y, z). A walk faces it (800bef8c ->
+    /// 80021fe0 heading, 800bef8c -> 800223b0 view), plays animation 2 and starts the distance task 800bf7c8(task, 8, 801e95b0),
+    /// whose arrival plays the stance +b0 (1 when negative); a jump plays animation 3, whose program moves it. Both set the
+    /// cycle callback 801e93e8 (<paramref name="ended"/>: the participant's busy byte clears at the first cycle's end).
+    /// </summary>
+    public void StartEventTravel(int slot, int x, int y, int z, bool walk, Action ended)
+    {
+        var task = EventSprite(slot, walk ? "801e95e4" : "801e9694");
+        BattleEffectVm.SetDestination(task, x, y, z);
+        if (walk)
+        {
+            Vm.SetHeading(task, Vm.Angle(task.S16(2), task.S16(0xa), task.S16(0xa0), task.S16(0xa4)));
+            Vm.Direction(task, Vm.Angle(task.S16(2), task.S16(0xa), task.S16(0xa0), task.S16(0xa4)));
+            Vm.StartAnimation(task, 2);
+            Vm.WatchDistance(task, 8, arrived => { int stance = arrived.S8(0xb0); Vm.StartAnimation(arrived, stance < 0 ? 1 : stance); });
+        }
+        else Vm.StartAnimation(task, 3);
+        task.Cycle = finished => { if (ReferenceEquals(finished, task)) { task.Cycle = null; ended(); } };   // 801e93e8 ends with 80021bf8(task, 0)
+        _eventDrawings.Add(task);
+    }
+
     /// <summary>801e950c: 800245d8 with the sprite's current animation (+af) again.</summary>
     public void RestartEventAnimation(int slot) { var task = EventSprite(slot, "801e950c"); Vm.StartAnimation(task, task.Animation); }
     /// <summary>801e9550: +9e (wait) and +34 (frame base) = 0, +40 &amp;= ~fc.</summary>
@@ -138,6 +169,8 @@ public sealed class BattlePlayback : IBattleEffectHost
     {
         if (_encounter.State.Queue.Playback.AwaitingPlayback) throw new BattleEffectException("Battle event OP45 clears the pending damage records (80085388) while an action still awaits its drawing.");
         if ((uint)target >= (uint)EventResults.Length) throw new BattleEffectException($"Battle event OP45 names target {target}, outside the eleven result bytes 800c4000.");
+        // 80085388 clears record [800c3eac]+2da (0 here): amounts 0, types ff in every slot; then the target's type.
+        Array.Fill(EventResults, 0xff);
         EventResults[target] = damageType & 0xff;
     }
 

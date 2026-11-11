@@ -223,7 +223,14 @@ public sealed class DiscBattleEventHost : IBattleEventHost
         if (error != Error.Ok) throw new InvalidOperationException($"Battle event sprite {participant} cannot show {name}: {error}.");
     }
 
-    public void SpriteTravel(int participant, int x, int y, int z, bool turn) => throw Missing($"{(turn ? "801e95e4" : "801e9694")} (participant {participant} {(turn ? "walks" : "jumps")} to ({x},{y},{z}): the movement drawing and arrival task 800bf73c of the battle effect interpreter)");
+    /// <summary>801e95e4 (walk: face, animation 2, distance task 800bf7c8 with the arrival 801e95b0) / 801e9694 (jump: animation
+    /// 3) on the participant's sprite task; the cycle callback 801e93e8 reports through SpriteFinished.</summary>
+    public void SpriteTravel(int participant, int x, int y, int z, bool turn)
+    {
+        Actor(participant);
+        _playback.StartEventTravel(participant, x, y, z, turn, () => Interpreter.SpriteFinished(participant));
+        Calls.Add($"SpriteTravel participant={participant} to=({x},{y},{z}) {(turn ? "walk" : "jump")}");
+    }
     /// <summary>OP45 each execution: 80085388 and 800c4000[target] = the damage type the attack drawing's f8 reads.</summary>
     public void PrepareScriptedDamage(int target, int damageType) => _playback.PrepareEventDamage(target, damageType);
     /// <summary>801e9894(attacker, target): the attacker faces its target and acts on it (+74); then 801e9430 plays the
