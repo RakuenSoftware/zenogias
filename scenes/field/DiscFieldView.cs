@@ -41,7 +41,8 @@ public partial class DiscFieldView : Node3D
             var data = FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc));
             var (document, textures) = FieldDiscDocument.Build(data);
             // Retail's views are proper rotations of its y-down coordinates (look-at 80073750): draw mirrored.
-            Field = new FieldScene { MirrorView = XenoHandedness.MirrorView }; AddChild(Field);
+            // The player is held by the scripts' own rule (a7: a choice waits or 800b2176), not by an open window.
+            Field = new FieldScene { MirrorView = XenoHandedness.MirrorView, DialoguesHoldPlayer = false }; AddChild(Field);
             var loaded = Field.LoadField(document, textures);
             if (loaded != Error.Ok) throw new InvalidOperationException($"Field {FieldId} from the disc did not load: {loaded}");
             Field.PrepareEnvironment();
@@ -67,7 +68,7 @@ public partial class DiscFieldView : Node3D
             Host.PortraitFile = file => DialoguePortraitPictures.File(disc, file);
             var kernelNames = Host.KernelNames;
             Host.Text = new FieldTextSource(XenoFont.Load(disc), XenoDisc.Unpack(disc.DirectoryFile(1, 5)),
-                slot => XenoText.Encode(XenogearsAssets.NameResolver(world, kernelNames)(slot) ?? throw new InvalidOperationException($"Name slot {slot} has no name.")), world.PartyIdentity);
+                slot => XenoText.Encode(XenogearsAssets.NameResolver(world, kernelNames)(slot) ?? throw new InvalidOperationException($"Name slot {slot} has no name.")), world.PartyIdentity, FieldTextSource.ButtonMap(disc.Executable()));
             world.Variables.Write(2, loop.FieldEntry);
             InterpreterCreated?.Invoke(Interpreter);
             Interpreter.Start();
@@ -87,13 +88,13 @@ public partial class DiscFieldView : Node3D
     /// </summary>
     public void Tick(int buttons)
     {
-        State.Input.SetButtons(buttons);
+        State.Input.Poll(buttons); State.Input.Poll(buttons); // the pad's vsync step (8003634c), twice per 30 Hz frame
         if (Movies.Running)
         {
             switch (Movies.FieldWork)
             {
                 case FieldMovieFrame.Scripts:                                // 800a7ec4 -> 80073f50 (buffer swap), 80075910: actor 0 only (800a2054), dialogue windows
-                    DrawBuffer ^= 1; Interpreter.Frame(); Host.DialogueFrame(); break;
+                    State.Input.BeginFrame(); DrawBuffer ^= 1; Interpreter.Frame(); Host.DialogueFrame(); break;
                 case FieldMovieFrame.Field: FieldFrame(); break;            // 80077dac + 8007554c
             }
             int pressed = State.Input.Pressed; State.Input.Pressed = 0;
@@ -109,6 +110,7 @@ public partial class DiscFieldView : Node3D
 
     private void FieldFrame()
     {
+        State.Input.BeginFrame(); // 80074700
         DrawBuffer ^= 1;
         Host.CameraFrame();
         Interpreter.Frame();

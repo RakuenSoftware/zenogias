@@ -270,15 +270,13 @@ public sealed class XenoFieldHost : IFieldHost
         }
         _portraitSlots[slot] = (portrait, Load(file), Load(second));
     }
-    /// <summary>8007f814 / 80086200 through the one field projection: the view matrix from the drawn camera points, the
-    /// actor matrix from its position (the model rotation of field entity +0xc is not applied; sprites stand upright),
-    /// H from a0's projection distance.</summary>
+    /// <summary>8007f814 / 80086200 through the one field projection: the camera's view matrix 800afa64 from the drawn
+    /// eye and target (<see cref="FieldCamera.ViewMatrix"/>), the actor's model matrix (rotation, scale 0x1000, integer
+    /// position), H from a0's projection distance.</summary>
     public (int X, int Y) ActorScreenPoint(int actor, int lift)
     {
-        Fixed3 eye = CameraDrawn(CameraFocus.Eye).Integer, target = CameraDrawn(CameraFocus.Target).Integer, position = ActorPosition(actor).Integer;
-        var view = FieldProjection.LookAt((eye.X, eye.Y, eye.Z), (target.X, target.Y, target.Z));
-        var model = GteMatrix.Identity with { TX = position.X, TY = position.Y, TZ = position.Z };
-        return FieldProjection.ActorPoint(view, model, lift, Math.Max(1, Camera.Projection));
+        var view = Camera.ViewMatrix(CameraDrawn(CameraFocus.Eye), CameraDrawn(CameraFocus.Target));
+        return FieldProjection.ActorPoint(view, FieldProjection.ActorMatrix(Actor(actor), ActorPosition(actor)), lift, Math.Max(1, Camera.Projection));
     }
 
     /// <summary>
@@ -299,7 +297,9 @@ public sealed class XenoFieldHost : IFieldHost
         bool shown = owner.DialoguePortrait != 0xff && (request.Flags & 2) == 0, right = (request.Flags & 0x400) != 0;
         window.PortraitShown = (byte)(shown ? 1 : 0); window.Portrait = (byte)(shown ? owner.DialoguePortrait : 0x80);
         window.Choice = -1;
-        window.Text.Initialise(0, request.X + 8 + (shown && !right ? 0x44 : 0), request.Y + 8, request.Width, request.Height);
+        // 8007f900: the window's top is y - 8; the text starts 8 inside it (8007fcac..8007fcd4).
+        window.Text.Initialise(0, request.X + 8 + (shown && !right ? 0x44 : 0), request.Y, request.Width, request.Height);
+        window.BoxX = (short)request.X; window.BoxY = (short)(request.Y - 8); window.BoxWidth = (short)(request.Width * 4 + 16); window.BoxHeight = (short)(request.Height * 14 + 16);
         if (right) window.Flags |= 0x20;
         window.Text.Speed = (byte)(TransitionTicks == 8 ? 1 : 2);
         for (int index = 0; index < 4; index++) window.Text.Numbers[index] = Interpreter.Get(0x16 + 2 * index);
@@ -309,6 +309,18 @@ public sealed class XenoFieldHost : IFieldHost
         window.Owner = (short)request.Owner; window.Actor = (short)request.Anchor; window.Transition = (short)TransitionTicks;
         window.Independent = (short)((request.Flags & 0x800) != 0 ? 1 : 0);
         if ((Interpreter.Entities[request.Anchor].Flags4 & 0x200) != 0 && (request.Flags & 1) == 0) window.State = 0;
+        // 8007fa40..8007fac4: the point the window opens from (mode 2 the top centre, mode 3 the window centre, else the
+        // anchor's screen point 0x40 up); 8007fe38..8007ff38: the offset from it and its step over the transition.
+        var (pointX, pointY) = request.Mode switch
+        {
+            2 => (0xa0, window.BoxY + 0x20),
+            3 => (request.X + 8 + request.Width * 2, window.BoxY + 8 + request.Height * 7),
+            _ => ActorScreenPoint(request.Anchor, -0x40),
+        };
+        window.OffsetX = (pointX - (request.Width * 2 + 8) - request.X) << 16; window.OffsetY = (pointY - (request.Height * 7 + 8) - window.BoxY) << 16;
+        if ((request.Flags & 0x100) != 0) { window.Transition = 1; window.StepX = -window.OffsetX; window.StepY = -window.OffsetY; }
+        else { window.StepX = -(window.OffsetX / (short)TransitionTicks); window.StepY = -(window.OffsetY / (short)TransitionTicks); }
+        window.PromptDelay = 2;
         string channel = WindowChannel(request.Window);
         if (shown)
         {
@@ -318,11 +330,10 @@ public sealed class XenoFieldHost : IFieldHost
             Scene.SetDialoguePortrait(channel, new DialoguePortrait(null, picture.Picture, picture.Mirrored, false, true));
         }
         else Scene.SetDialoguePortrait(channel, default);
-        var style = new DialogueStyle(new(request.X, request.Y), new(request.Width * 4 + 16, request.Height * 14 + 16), new(shown && !right ? 8 + 0x44 - 64 : 8, 8),
+        var style = new DialogueStyle(new(window.BoxX, window.BoxY), new(window.BoxWidth, window.BoxHeight), new(shown && !right ? 8 + 0x44 - 64 : 8, 8),
             Frameless: (window.Flags & 0x40) != 0, ShowPortrait: shown, PortraitRight: right, DismissOnConfirm: false, Wrap: false);
         var opened = Scene.OpenDialogue(channel, new DialogueMessage(" "), style);
         if (opened != Godot.Error.Ok) throw new System.InvalidOperationException($"Dialogue window {request.Window} for actor {request.Owner} did not open: {opened}");
-        _shown[request.Window] = null;
     }
 
     /// <summary>The interpreter whose entities the window model reads (+0x80 portrait, +4 off screen) and writes (+0x81).</summary>
@@ -331,27 +342,29 @@ public sealed class XenoFieldHost : IFieldHost
     public FieldTextSource? Text { get; set; }
     /// <summary>800b21d6: the window transition length d6 sets (8 at field entry).</summary>
     public int TransitionTicks { get; private set; } = 8;
-    private readonly string?[] _shown = new string?[FieldDialogueWindows.Count];
     private static string WindowChannel(int window) => "window" + window;
 
     /// <summary>
-    /// After the scripts: the windows' frame (800805f4 then 8008004c) with the field's pressed (800c2694) and repeat
-    /// (800c3900) words, then the presenter shows each record as it stands: closed records close, open ones show the lines
+    /// After the scripts: the windows' frame (800805f4 then 8008004c) with the field frame's pressed (800c2694) and repeat
+    /// (800c3900) words (<see cref="FieldInputState.BeginFrame"/>), then the presenter shows each record as it stands: closed records close, open ones show the lines
     /// the text renderer drew from the top line on.
     /// </summary>
     public void DialogueFrame()
     {
         if (Text == null) throw new InvalidOperationException("The field's dialogue text source (font, system text) is not set.");
-        DialogueWindows.Frame(Field.Input.Pressed, Field.Input.Pressed, Text, (owner, choice) => Interpreter!.Entities[owner].DialogueChoice = choice);
+        DialogueWindows.Frame(Field.Input.FramePressed, Field.Input.FrameRepeat, Text, (owner, choice) => Interpreter!.Entities[owner].DialogueChoice = choice, TransitionTicks);
         for (int index = 0; index < FieldDialogueWindows.Count; index++)
         {
             var window = DialogueWindows[index]; string channel = WindowChannel(index);
-            if (window.Closing != 0) { if (Scene.Dialogues.ContainsKey(channel)) Scene.CloseDialogue(channel); _shown[index] = null; continue; }
-            string text = window.Text.Shown();
-            if (text == _shown[index]) continue;
-            _shown[index] = text;
-            var error = Scene.SetDialogueText(channel, text);
-            if (error != Godot.Error.Ok) throw new InvalidOperationException($"Dialogue window {index}: the presenter did not take its text ({error}).");
+            if (window.Closing != 0) { if (Scene.Dialogues.ContainsKey(channel)) Scene.CloseDialogue(channel); continue; }
+            var text = window.Text; var (x, y, width, height) = window.Drawn;
+            // 80034888 / 80034800: every line's glyph sprites carry the colour (0x80 neutral; c/128 modulation), the
+            // highlighted line (+0x6e) draws raw (its sprites' bit 0, 80034aa4).
+            var tint = text.LineColour is { } c ? new Color(Math.Min(1f, c.R / 128f), Math.Min(1f, c.G / 128f), Math.Min(1f, c.B / 128f)) : Colors.White;
+            var view = new DialogueView(text.Shown(), new Rect2(x, y, width, height), tint, text.Highlight == 0xff ? -1 : text.Highlight, Colors.White,
+                window.Marker is { } point ? new Vector2(point.X - x, point.Y - y) : null);
+            var error = Scene.SetDialogueView(channel, view);
+            if (error != Godot.Error.Ok) throw new InvalidOperationException($"Dialogue window {index}: the presenter did not take its view ({error}).");
         }
     }
 

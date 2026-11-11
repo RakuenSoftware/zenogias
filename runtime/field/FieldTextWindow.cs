@@ -16,7 +16,7 @@ public readonly record struct TextCursor(byte[] Data, int At)
 /// What the text renderer reads outside its window record: the font's code ranges (8005934c lead, 80059354 narrow
 /// count, 80059358 trail, 80059364 base; font header words 2, 4, 5, 6, set by 80033558), the system text table
 /// [80059360] (member pointers, 800335f4), the name slots 8006d634 (20 bytes each), the party-name map 8006f2e8 and the
-/// item map 80050238.
+/// button map 80050238.
 /// </summary>
 public interface IFieldTextSource
 {
@@ -30,7 +30,7 @@ public interface IFieldTextSource
     TextCursor Name(int slot);
     /// <summary>8006f2e8[code] for codes 0x80..0xff (0f 05): the name slot, 0xff none.</summary>
     int PartyName(int code);
-    /// <summary>80050238[code] (0f 0f): the index into system member 49.</summary>
+    /// <summary>80050238[code] (0f 0f): the pad button configuration entry, an index into system member 49 (button names).</summary>
     int ItemName(int code);
 }
 
@@ -288,7 +288,7 @@ public sealed class FieldTextWindow
 /// <summary>The text renderer's outside reads from the disc: the dialogue font (<see cref="Xeno.Disc.XenoFont"/>), the system
 /// text (directory 1 file 5, unpacked: u32 count, u32 member offsets; 8003342c makes them pointers, [80059360] = the
 /// table) and the campaign's name slots and party.</summary>
-public sealed class FieldTextSource(Xeno.Disc.XenoFont font, byte[] system, Func<int, byte[]> name, Func<int, int> partyName) : IFieldTextSource
+public sealed class FieldTextSource(Xeno.Disc.XenoFont font, byte[] system, Func<int, byte[]> name, Func<int, int> partyName, byte[] buttonMap) : IFieldTextSource
 {
     public int FontLead => font.Lead;
     public int FontNarrow => font.Narrow;
@@ -302,5 +302,17 @@ public sealed class FieldTextSource(Xeno.Disc.XenoFont font, byte[] system, Func
     }
     public TextCursor Name(int slot) => new(name(slot), 0);
     public int PartyName(int code) => partyName(code - 0x80);
-    public int ItemName(int code) => throw new NotSupportedException($"0f 0f {code:x2}: the item-name map 80050238 is not modelled.");
+    /// <summary>80050238[code] (0f 0f): the pad button configuration the pad init leaves (800362c8..80036308: bytes 0..7 =
+    /// 0..7, then byte 0 = 1; the rest as the executable holds them), through system member 49 (button names).</summary>
+    public int ItemName(int code) => (uint)code < (uint)buttonMap.Length ? buttonMap[code] : throw new InvalidOperationException($"0f 0f {code:x2} reads past the button map 80050238.");
+
+    /// <summary>The button map as the pad init leaves it, from the boot executable's bytes at 80050238.</summary>
+    public static byte[] ButtonMap(byte[] executable)
+    {
+        uint load = BitConverter.ToUInt32(executable, 24);
+        var map = executable.AsSpan((int)(0x80050238u - load) + 2048, 0x100).ToArray();
+        for (int index = 0; index < 8; index++) map[index] = (byte)index;
+        map[0] = 1;
+        return map;
+    }
 }

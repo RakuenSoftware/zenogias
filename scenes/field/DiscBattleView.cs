@@ -14,8 +14,9 @@ namespace Xeno;
 /// encounter built from the disc decoders and the live campaign (<see cref="BattleEncounter.FromDisc"/>), each combatant drawn
 /// by the one sprite-bank decoder (party: directory 45, <see cref="BattleSprites"/>; enemies: the set's roster,
 /// <see cref="EnemySpriteRoster"/>), and the typed combat rules ticked at the battle's 60 Hz with the player's buttons.
-/// Enemies decide through the enemy AI interpreter (<see cref="EnemyAiInterpreter"/>). What the disc path does not have yet
-/// stops with its name: action drawings (the battle effect interpreter), Gear bodies (a rig scene from GearRigData).
+/// Enemies decide through the enemy AI interpreter (<see cref="EnemyAiInterpreter"/>); actions play their drawings on the
+/// battle effect interpreter (<see cref="Xeno.Battle.BattlePlayback"/>). What the disc path does not have yet stops with its
+/// name: an effect opcode without a handler, Gear bodies (a rig scene from GearRigData).
 /// </summary>
 public partial class DiscBattleView : Node3D
 {
@@ -23,6 +24,7 @@ public partial class DiscBattleView : Node3D
     public const int BattleHz = 60;
     public FieldScene Field = null!;
     public BattleEncounter Encounter = null!;
+    public Xeno.Battle.BattlePlayback Playback = null!;
     public int FieldId { get; private set; }
     public int Formation { get; private set; }
     /// <summary>Combatant slot -> the animation its drawing stands in.</summary>
@@ -43,6 +45,8 @@ public partial class DiscBattleView : Node3D
             var row = BattleArenaSource.Formation(FieldArchive.Load(disc, FieldId).Encounters, Formation);
             var arena = BattleArenaSource.Load(disc, row);
             Encounter = BattleEncounter.FromDisc(world, disc, FieldId, Formation);
+            // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
+            Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, world.NextRandom);
             var state = Encounter.State;
             var (document, textures) = FieldDiscDocument.BuildArena(arena);
             var objects = document["objects"].AsGodotArray();
@@ -118,21 +122,16 @@ public partial class DiscBattleView : Node3D
         catch (Exception error) { loop.FieldFailed($"Cannot run battle {FieldId}.{Formation} from the disc: {error}"); }
     }
 
-    /// <summary>One battle frame: the player's buttons, then one tick of the typed rules. Action playback belongs to the
-    /// battle effect interpreter; until it lands, the first action to play stops the battle with its name.</summary>
+    /// <summary>One battle frame: the player's buttons, one tick of the typed rules, then one frame of the action playback.</summary>
     public void Tick(int buttons)
     {
         if (Encounter.State.Cycle.Stage == TurnStage.Finished) { Close(); return; }
         Encounter.SetButtons(buttons);
         var result = Encounter.AdvanceTick();
         if (!result.Succeeded) throw new InvalidOperationException(result.Error);
-        var playback = Encounter.State.Queue.Playback;
-        if (playback.AwaitingPlayback)
-        {
-            string action;
-            try { action = $"{playback.Current.Kind} (animation {playback.Current.Animation}, record {playback.Current.DamageRecord})"; } catch (InvalidOperationException) { action = $"sequence of {playback.Count}"; }
-            throw new NotSupportedException($"Battle drawing interpreter missing: {Encounter.State.Queue.Program} action {action} of slot {Encounter.State.Queue.ExpectedActor?.Slot} has no drawing on the disc path.");
-        }
+        // The current action's drawing runs on the battle effect interpreter; its receipt is acknowledged when the drawing
+        // ends. An opcode or state the interpreter does not have yet stops the battle with its name and address.
+        Playback.Frame();
     }
 
     private bool _closed, _finalized;
