@@ -14,8 +14,36 @@ public sealed partial class BattleEffectVm
     /// <summary>The module 4 / 5 files, matched whole (directory 14 file 4 / 5, both discs).</summary>
     private const string StretchModule = "6b53e33996d44b095b1264a6301956672547550c877a9589b50f05460b8c54ab", TrailModule = "f47e5565d4b6159c48bbe1ca09c4c9ca12948d65d1324739f120e5fe4cd80d32";
 
+    /// <summary>800ba59c: heading +32 and the velocity from +18 &gt;&gt; 3 (cos/sin &gt;&gt; 1, &gt;&gt; 8).</summary>
+    private static void JumpHeading(BattleEffectTask task, int heading)
+    {
+        task.Set16(0x32, heading); int speed = task.S32(0x18) >> 3;
+        task.Set32(0xc, ((Xeno.Battling.BattlingMath.Cos((short)heading) >> 1) * speed) >> 8);
+        task.Set32(0x14, -((Xeno.Battling.BattlingMath.Sin((short)heading) >> 1) * speed) >> 8);
+    }
+
+    /// <summary>88 800c18ec -> 800ba614: a jump to the destination (+a0..+a4) at the forward speed +18 under the gravity +1c:
+    /// the destination's ground (800a5914 from +78 with depth 4, else 800a579c; 800a5870), the higher of it and the
+    /// destination's y; d = SquareRoot0 of the planar distance; +10 = ((-g * d) &lt;&lt; 4) / (+18 &gt;&gt; 11) + (+18 * dy) / d;
+    /// then the heading -ratan2(dz, dx) (800ba59c).</summary>
+    private void JumpTo(BattleEffectTask task, int at)
+    {
+        int ground = Terrain == null ? task.S16(0xa2) : Terrain.Ground(task.S16(0xa0), task.S16(0xa2), task.S16(0xa4), task.S32(0x78)).Height;
+        int y = task.S16(0xa2) < ground ? task.S16(0xa2) : ground;
+        int dx = task.S16(0xa0) - task.S16(2), dz = task.S16(0xa4) - task.S16(0xa);
+        int dy = unchecked((y << 16) - task.S32(4)) >> 16;
+        var arctangent = Arctangent ?? throw new BattleEffectException("The battle effect interpreter needs the kernel arctangent (8004b32c).");
+        int heading = -arctangent.Atan2(dz, dx);
+        int distance = Xeno.Battling.BattlingMath.SquareRoot0(unchecked((short)dx * (short)dx + (short)dz * (short)dz));
+        int speed = task.S32(0x18) >> 11;
+        if (distance == 0 || speed == 0) throw new BattleEffectException($"Battle effect 88 at 0x{at:x} (task {task.Name}): a jump with distance {distance} and speed +18 >> 11 = {speed} divides by zero (800ba70c / 800ba72c).");
+        task.Set32(0x10, unchecked((-task.S32(0x1c) * distance) << 4) / speed + unchecked(task.S32(0x18) * dy) / distance);
+        JumpHeading(task, heading);
+    }
+
     private static void RegisterLateOpcodes()
     {
+        Register(static (vm, task, at, o) => { vm.JumpTo(task, at); return Exit.Advance; }, 0x88);
         // 9e 800c188c: +9e = 1; while select (800cbb08 bit 100h) is not held the cursor stays and the step ends, else the
         // cursor advances and the step goes on (its wait ends it at the loop head).
         Register(static (vm, task, at, o) =>

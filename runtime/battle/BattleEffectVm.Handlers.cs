@@ -601,10 +601,7 @@ public sealed partial class BattleEffectVm
         int ground = Terrain == null ? task.S16(0xa2) : Terrain.Ground(task.S16(0xa0), task.S16(0xa2), task.S16(0xa4), task.S32(0x78)).Height;
         int height = task.S16(0xa2) < ground ? task.S16(0xa2) : ground;  // 800ba870..800ba88c: the higher of the two (y down)
         if (time != 0) task.Set32(0x10, task.S32(0x10) + ((height << 16) - task.S32(4)) / time);
-        // 800ba59c: heading +32 and the velocity from +18 >> 3 (cos/sin >> 1, >> 8).
-        task.Set16(0x32, heading); int speed = task.S32(0x18) >> 3;
-        task.Set32(0xc, ((Xeno.Battling.BattlingMath.Cos((short)heading) >> 1) * speed) >> 8);
-        task.Set32(0x14, -((Xeno.Battling.BattlingMath.Sin((short)heading) >> 1) * speed) >> 8);
+        JumpHeading(task, heading);
         Motion(task, verticalOnly: true);
     }
 

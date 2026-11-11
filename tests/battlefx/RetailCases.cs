@@ -34,8 +34,10 @@ internal static class RetailCases
         public BattleEffectTask? SlotSprite(int slot) => null;
     }
 
-    public static int Run(string path)
+    public static int Run(string path, string disc = "/home/virant/dev/wol/xeno/disc1.bin")
     {
+        // The kernel arctangent table (8004b32c) of the boot executable, for the handlers that aim (88, 89).
+        Xeno.Battling.BattlingArctangent arctangent; using (var image = Xeno.Disc.XenoDisc.OpenImage(disc)) arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(image.Executable());
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         int total = 0, failed = 0; var perOp = new SortedDictionary<int, (int Pass, int Fail)>();
         foreach (var item in document.RootElement.EnumerateArray())
@@ -49,7 +51,7 @@ internal static class RetailCases
             int popped = task.LocalStack;
             void Shift(int delta, int? at = null) { int sp = 0x8e + (at ?? task.LocalStack); int value = task.Record[sp] | task.Record[sp + 1] << 8 | task.Record[sp + 2] << 16; value += delta; task.Record[sp] = (byte)value; task.Record[sp + 1] = (byte)(value >> 8); task.Record[sp + 2] = (byte)(value >> 16); }
             if (op == 0x85) Shift(-bankBase);
-            var vm = new BattleEffectVm(new Host(item.GetProperty("random").GetInt32()));
+            var vm = new BattleEffectVm(new Host(item.GetProperty("random").GetInt32())) { Arctangent = arctangent };
             string problem = "";
             try { vm.Execute(task); }
             catch (BattleEffectException error) { problem = error.Message; }
