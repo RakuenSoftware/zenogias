@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Wol.Engine.Combat;
 
 namespace Xeno.Combat;
@@ -525,6 +526,16 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 }
                 if (cycle.Stage == TurnStage.Finish)
                 {
+                    // 80072178..800721c8: every slot's current target is chosen again (800841e0) and its side byte set (80085310).
+                    for (int each = 0; each < BattleState.SlotCount; each++)
+                    {
+                        var p = battle[each]; if (!p.Filled) continue;
+                        var opponents = new List<BattleParticipant>();
+                        foreach (int other in each < 3 ? cycle.Enemies : cycle.Party) if (battle[other].Filled) opponents.Add(battle[other]);
+                        var chosen = Execute(world, new CombatCommand(CombatOperation.PrioritizeTargets, p, Targets: opponents.ToArray()), executor); if (!chosen.Succeeded) return chosen;
+                        p.CurrentTarget = battle.Priority.Default;
+                        p.Side = (uint)p.CurrentTarget < BattleState.SlotCount && (ushort)Math.Round(battle[p.CurrentTarget].Home.X * 64) < (ushort)Math.Round(p.Home.X * 64);
+                    }
                     var tick = TurnEndStatus(battle, participant); if (!tick.Succeeded) return tick;
                     // 80072238: the end poses (800bfe48) run before the turn's reload; the presenter completes them.
                     if (battle.TurnEnd.Presented) { battle.TurnEnd.Requested = checked(battle.TurnEnd.Requested + 1); cycle.Stage = TurnStage.Poses; return CommandResult.Success; }

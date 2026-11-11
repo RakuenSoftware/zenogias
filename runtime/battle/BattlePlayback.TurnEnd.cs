@@ -13,13 +13,14 @@ namespace Xeno.Battle;
 /// <item>A sprite not dead-posed (15h) standing 9 units or more off its home (x or z) walks home: +ac bit 6, destination
 /// = home (y 0), animation 3; the frames run until they settle (800c0564).</item>
 /// <item>+ac bit 6 clears on every sprite.</item>
-/// <item>Each sprite takes its class pose (1 = its stance +b0; 15h only when its slot is in 800c3608, the defeated mask the
-/// actions' records OR in, 800b94ac, and the actor's driver start clears, 800b8a74) unless hidden or already in it.</item>
+/// <item>Per on-foot sprite: its facing by the side byte (800baeb8, unless lying dead), the defeated fall (800c0314), its
+/// class pose (1 = its stance +b0; 15h only when its slot is in 800c3608, the defeated mask the actions' records OR in,
+/// 800b94ac, and the actor's driver start clears, 800b8a74) unless hidden or already in it, and its status drawings
+/// (8009a1ac: 800bfda8 / 800bfd88, kinds 9..b).</item>
 /// </list>
 /// 800c0564's settle test: a sprite is busy unless its class is 8, its pose is one of 0 1 5 7 e f 14 15 16 18 (table
-/// 80070bb0), it is hidden, or its pose is its class pose or its stance. Not ported (counted): the facing reset 800baeb8
-/// (its side byte +a comes from 80085310 in the turn routine), 800c0314 and the status drawings of 8009a1ac (800bfda8 /
-/// 800bfd88, kinds 9..b); a mounted sprite (a Gear body, +8) is the Gear interpreter's.
+/// 80070bb0), it is hidden, or its pose is its class pose or its stance. A mounted sprite (a Gear body, +8) is the Gear
+/// interpreter's.
 /// </summary>
 public sealed partial class BattlePlayback
 {
@@ -27,8 +28,6 @@ public sealed partial class BattlePlayback
     public int DefeatedPoses;
     /// <summary>800d2e54: the slots whose bit the stand-up clears.</summary>
     public int Mask800d2e54;
-    /// <summary>The turn-end steps not ported, counted (facing resets, 800c0314 calls, status-drawing changes).</summary>
-    public int TurnEndFacingsSkipped, TurnEndStatusDrawingsSkipped;
     /// <summary>Turn ends drawn.</summary>
     public int TurnEnds { get; private set; }
     private static readonly int[] ClassPose = [1, 0x15, 0, 7, 1, 0x14, 1, 1, 0x16];
@@ -97,9 +96,37 @@ public sealed partial class BattlePlayback
         if (turnEnd.Requested == turnEnd.Completed) return false;
         if (_turnEndReceipt != turnEnd.Requested) { _turnEndReceipt = turnEnd.Requested; _turnEndStep = 0; StandUp(); _turnEndStep = 1; }
         if (_turnEndStep == 1) { if (!Settled()) return true; WalkHome(); _turnEndStep = 2; }
-        if (_turnEndStep == 2) { if (!Settled()) return true; FinishTurnEnd(); _turnEndStep = 3; }
+        if (_turnEndStep == 2)
+        {
+            if (!Settled()) return true;
+            for (int slot = 0; slot < BattleState.SlotCount; slot++) if (Bodies[slot] is { } body) body.SpeedWord &= ~0x40u;   // 800c0070
+            _turnEndSlot = 0; _turnEndStep = 3;
+        }
+        while (_turnEndStep is 3 or 4)
+        {
+            if (_turnEndSlot >= BattleState.SlotCount) { _turnEndStep = 5; break; }
+            if (OnFoot(_turnEndSlot) is not { } task) { _turnEndSlot++; continue; }
+            if (_turnEndStep == 3)
+            {
+                if ((sbyte)task.U8(0xaf) != 0x15) Face(_turnEndSlot);   // 800c0100
+                Falls(); _turnEndStep = 4;   // 800c0108
+            }
+            if (Falling()) return true;
+            Pose(_turnEndSlot, task); StatusDrawings(_turnEndSlot, task);
+            _turnEndSlot++; _turnEndStep = 3;
+        }
         turnEnd.Completed = turnEnd.Requested; TurnEnds++;
         return false;
+    }
+    private int _turnEndSlot;
+
+    /// <summary>800baeb8(slot): unless lying dead (15h), the sprite faces by its side byte (+0a): heading and view 800h when set,
+    /// else 0 (800223b0, 80021fe0).</summary>
+    private void Face(int slot)
+    {
+        var task = Sprites[slot]; if (task == null || (sbyte)task.U8(0xaf) == 0x15) return;
+        int heading = _encounter.State[slot].Side ? 0x800 : 0;
+        Vm.Direction(task, heading); Vm.SetHeading(task, heading);
     }
 
     private void StandUp()
@@ -131,22 +158,70 @@ public sealed partial class BattlePlayback
         }
     }
 
-    private void FinishTurnEnd()
+    /// <summary>800c0110..800c01b0: the sprite takes its class pose (1 = its stance +b0; 15h only when its slot is in
+    /// 800c3608) unless its class is 8, it is hidden, or it is already in it.</summary>
+    private void Pose(int slot, BattleEffectTask task)
     {
-        var state = _encounter.State;
-        for (int slot = 0; slot < BattleState.SlotCount; slot++) if (Bodies[slot] is { } body) body.SpeedWord &= ~0x40u;
-        for (int slot = 0; slot < BattleState.SlotCount; slot++)
+        int cls = StatusClass(_encounter.State[slot]); if (cls == 8) return;
+        int pose = ClassPose[cls];
+        if (pose == 0x15 && (DefeatedPoses >> slot & 1) == 0) return;
+        if (pose == 1) pose = (sbyte)task.U8(0xb0);
+        if (!_encounter.State[slot].Hidden && (sbyte)task.U8(0xaf) != pose) Vm.StartAnimation(task, pose);
+    }
+
+    /// <summary>The status bits a sprite's drawings show (the sprite object +7c, +0c), per slot.</summary>
+    private readonly int[] _statusShown = new int[BattleState.SlotCount];
+
+    /// <summary>8009a1ac(slot): the status bits drawn over a sprite: 0 when +7c bit 15 is set; else 8000h for +80 bit 12, 4000h
+    /// for +80 bit 13, 2000h for +7c bit 11, and (+8c | +8e) bits 8..15 shifted down by 3.</summary>
+    public static int StatusBits(BattleParticipant p)
+    {
+        var c = p.Character;
+        if ((c.Status7c & 0x8000) != 0) return 0;
+        int bits = 0;
+        if ((c.Status80 & 0x1000) != 0) bits |= 0x8000;
+        if ((c.Status80 & 0x2000) != 0) bits |= 0x4000;
+        if ((c.Status7c & 0x800) != 0) bits |= 0x2000;
+        int timed = (c.Status8c | c.Status8e) & 0xffff;
+        if ((timed & 0xf00) != 0) bits |= (timed & 0xf00) >> 3;
+        if ((timed & 0xf000) != 0) bits |= (timed & 0xf000) >> 3;
+        return bits & 0xffff;
+    }
+
+    /// <summary>800c01b8..800c02c8: the status bits (8009a1ac) replace +7c's +0c; each newly set bit 13 / 14 / 15 starts the
+    /// status drawing 9 / a / b (800bfda8), each cleared one ends it (800bfd88); bits 5..12 have none (tables 80070b50,
+    /// 80070b80).</summary>
+    private void StatusDrawings(int slot, BattleEffectTask task)
+    {
+        int bits = StatusBits(_encounter.State[slot]), old = _statusShown[slot];
+        _statusShown[slot] = bits;
+        int set = bits & ~old, cleared = old & ~bits;
+        for (int bit = 13; bit < 16; bit++)
         {
-            if (OnFoot(slot) is not { } task) continue;
-            if ((sbyte)task.U8(0xaf) != 0x15) TurnEndFacingsSkipped++;   // 800baeb8
-            int cls = StatusClass(state[slot]);
-            if (cls != 8)
-            {
-                int pose = ClassPose[cls];
-                bool skip = pose == 0x15 && (DefeatedPoses >> slot & 1) == 0;
-                if (pose == 1) pose = (sbyte)task.U8(0xb0);
-                if (!skip && !state[slot].Hidden && (sbyte)task.U8(0xaf) != pose) Vm.StartAnimation(task, pose);
-            }
+            if ((set >> bit & 1) != 0) StartStatusDrawing(task, bit - 4);
+            if ((cleared >> bit & 1) != 0 && FindStatusDrawing(task, bit - 4) is { } drawing) Vm.Release(drawing);   // its +6c's +0c
         }
     }
+
+    /// <summary>800bfc80(sprite, kind, 0): the sprite's running status drawing of that kind (a task of the common set 8006be10,
+    /// owner +74 = the sprite, +af = kind, +b0 bit 8), or null.</summary>
+    private BattleEffectTask? FindStatusDrawing(BattleEffectTask sprite, int kind)
+    {
+        foreach (var task in Vm.Tasks)
+            if (!task.Released && task.Parent == sprite && ReferenceEquals(task.Code, Vm.CommonBank?.Data) && (sbyte)task.U8(0xaf) == kind) return task;
+        return null;
+    }
+
+    /// <summary>800bfda8(sprite, kind): unless the sprite has no set (+48) or already shows it, a child of the sprite runs
+    /// animation <paramref name="kind"/> of the common set (80023b84), with +af = kind, owner +74 = the sprite and +b0 bit 8.</summary>
+    private void StartStatusDrawing(BattleEffectTask sprite, int kind)
+    {
+        if (sprite.Primary == null || FindStatusDrawing(sprite, kind) != null) return;
+        var common = Vm.CommonBank ?? throw new BattleEffectException("800bfda8: a status drawing needs the common effect bank (8006be10, directory 44).");
+        var child = Vm.Spawn(sprite, common.Data, common.AnimationHeader(kind));
+        child.Set8(0xaf, kind); child.Target = sprite; child.Set32(0xb0, (int)(child.U32(0xb0) | 0x100u));
+        StatusDrawingsStarted++;
+    }
+    /// <summary>Status drawings started (800bfda8).</summary>
+    public int StatusDrawingsStarted { get; private set; }
 }

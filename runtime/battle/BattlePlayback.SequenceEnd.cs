@@ -12,7 +12,7 @@ namespace Xeno.Battle;
 /// animation 4 and the callback 800b9b30; then ff is read again. When nobody fell, an actor whose program has ended (+a8 end
 /// state bits 28..29 clear) and that is not hidden (record +7) plays its stance +b0 (800b95f0..800b9644).</item>
 /// <item>A return (fe) sets driver state 5 (800b9694); its callback 800b9b30 copies the state to +49, and the driver's frame
-/// (800ba1dc) plays the actor's stance unless hidden, resets its facing (800baeb8, not ported: counted) and sets state 0ah, which
+/// (800ba1dc) plays the actor's stance unless hidden, resets its facing (800baeb8) and sets state 0ah, which
 /// ends the driver (800ba2d4 -> 800b8ebc): 800c0314 again, then the battle frames run until the sprites settle (800c0564).
 /// Without a return the driver stays in state 4 reading the ff record.</item>
 /// </list>
@@ -94,7 +94,7 @@ public sealed partial class BattlePlayback
                     {
                         task.Cycle = null;
                         if (!actor.Hidden) Vm.StartAnimation(task, task.S8(0xb0));
-                        TurnEndFacingsSkipped++;
+                        Face(actor.Slot);
                     }
                     Falls();   // 800b8f1c
                     _closeStep = 4;
