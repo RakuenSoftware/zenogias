@@ -180,6 +180,14 @@ public interface IFieldHost
     void ActorRig(int actor, int slot, int resource);
     /// <summary>801e8330(slot, 0, animation): the slot's Gear controller starts the program (the one Gear interpreter).</summary>
     void StartRigAnimation(int slot, int animation);
+    /// <summary>fe 4a (800295d8): directory 4 file <paramref name="file"/> is read for the actor.</summary>
+    void ReadActorFile(int actor, int file);
+    /// <summary>fe 4b (80021bf0): the file read for the actor becomes its drawn object's +0x4c.</summary>
+    void BindActorFile(int actor);
+    /// <summary>801e8030: the slot's Gear (801f8670[slot]) is freed.</summary>
+    void RemoveRig(int slot);
+    /// <summary>fe 5c 0: the slot's controller +0x34 = 0.</summary>
+    void PauseRig(int slot);
     /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
     void BoardGear(int slot);
     /// <summary>fe 42: the slot's member leaves its Gear (campaign +0x22b1 + slot = 0).</summary>
@@ -396,6 +404,10 @@ public class UnboundFieldHost : IFieldHost
     public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void ActorRig(int actor, int slot, int resource) => Calls.Add($"rig({actor},{slot},{resource})");
     public virtual void StartRigAnimation(int slot, int animation) => Calls.Add($"rig_animation({slot},{animation})");
+    public virtual void RemoveRig(int slot) => Calls.Add($"rig_remove({slot})");
+    public virtual void ReadActorFile(int actor, int file) => Calls.Add($"read_file({actor},{file})");
+    public virtual void BindActorFile(int actor) => Calls.Add($"bind_file({actor})");
+    public virtual void PauseRig(int slot) => Calls.Add($"rig_pause({slot})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     public virtual void LeaveGear(int slot) { InGear[slot] = false; Calls.Add($"leave({slot})"); }
     /// <summary>8004f34c in <see cref="Control"/>.</summary>

@@ -82,6 +82,8 @@ public sealed class FieldActor
     /// <summary>Script entity +0x74: the actor the controlled actor stands on (0xff none, entity creation 80080b34): the
     /// controlled actor's step (80084158) sets it, its move (80085024) and the next step clear it.</summary>
     public byte Carrier = 0xff;
+    /// <summary>Script entity +0x124: the directory 4 file fe 4a read for the actor (-1 none, its buffer +0x120).</summary>
+    public short File = -1;
     /// <summary>Script entity +0x110 (12 bytes from 80031bdc, +0x134 bit 0x80 once given): the carrier's model rotation (its
     /// field entity +0x50 / +0x52 / +0x54) when the actor boarded it and the whole distance between them (800825ac).</summary>
     public (ushort X, ushort Y, ushort Z, short Distance)? CarrierRecord;

@@ -512,10 +512,16 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// 8004f308 == -1, the field music step has work left (XenoSound.PendingMusic: 80085b20 arms it, 80078b5c steps it);
     /// 800adb2c, the overlay file loader 80085560 has a read in flight (its one caller is the music bank load 80085bcc):
     /// <see cref="MusicStreaming"/>;
-    /// 800adb90, fe 4a's sound file read waits for fe 4b (set 8008ae10, cleared 8008aa04; neither opcode runs on the disc
-    /// path yet, so it is never set: their owner adds the word here).
+    /// 800adb90, fe 4a's file read waits for fe 4b (set 8008ae10, cleared 8008aa04): FieldInterpreter.ActorFileLoading.
     /// </summary>
-    public bool FieldBusy => MusicStreaming || Sound.PendingMusic == -1;
+    public bool FieldBusy => MusicStreaming || Sound.PendingMusic == -1 || (Interpreter?.ActorFileLoading ?? 0) != 0;
+    private readonly Dictionary<int, byte[]> _actorFiles = new();
+    /// <summary>fe 4a: the file's words (the copy install's directory 4).</summary>
+    public void ReadActorFile(int actor, int file) => _actorFiles[actor] = ReadFieldFile(file);
+    /// <summary>fe 4b: the file the actor's drawn object takes as +0x4c (80021bf0); the reader of that word is not traced, so
+    /// the file stays with the actor here.</summary>
+    public readonly Dictionary<int, byte[]> BoundActorFiles = new();
+    public void BindActorFile(int actor) { if (_actorFiles.Remove(actor, out var words)) BoundActorFiles[actor] = words; }
     /// <summary>98 / 12: the one transition owner takes the change (scripts stop while it is pending, 800adb1c) and
     /// the disc field view hands it to the title loop.</summary>
     public void FieldChangeRequested()

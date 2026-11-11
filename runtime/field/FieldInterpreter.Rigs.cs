@@ -55,5 +55,31 @@ public sealed partial class FieldInterpreter
             }
             vm.Advance(6);
         });
+        // fe 5c 800a0fd8: another rig in the running actor's slot (+0x12c bits 13..15). It waits while 800adb2c is set or the
+        // disc reader is busy (8008a558). Mode 0: the slot's controller +0x34 = 0. Mode 1: the slot's Gear is freed
+        // (801e8030); the resource is the operand of the instruction after it (800acdec(5), the fe 5c 2 that follows):
+        // 800b21dc[slot] = resource * 2 and directory 4 files 0x6ba / 0x6bb + resource * 2 are read; the frame yields.
+        // Mode 2: once the read is done (80028a60(1)) the slot's Gear is built from them (801e742c; its operand is not read
+        // again) and +4 |= 0x2000; the frame yields. +4 loses 0x2000 first in every mode.
+        Register(0x15c, static vm =>
+        {
+            if (vm.Host.MusicStreaming || vm.Host.DiscBusy) { vm.Yielded = true; return; }
+            var entity = vm.Entity; int slot = (int)(entity.Flags12C >> 13) & 7;
+            entity.Flags4 &= ~0x2000u;
+            switch (vm.U8(2))
+            {
+                case 0: vm.Host.PauseRig(slot); vm.Advance(3); break;
+                case 1:
+                    vm.Host.RemoveRig(slot);
+                    vm.Rigs.Resource[slot] = vm.ImmediateOrVariable(6) * 2;
+                    vm.Advance(3); break;
+                case 2:
+                    vm.Host.ActorRig(vm.Actor, slot, vm.Rigs.Resource[slot] / 2);
+                    entity.Flags4 |= 0x2000;
+                    vm.Advance(5); break;
+                default: break;   // 800a133c: other modes only yield
+            }
+            vm.Yielded = true;
+        });
     }
 }

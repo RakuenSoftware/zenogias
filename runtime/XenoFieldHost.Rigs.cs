@@ -21,8 +21,10 @@ public sealed partial class XenoFieldHost
     {
         var rig = GearRigSource.Load(resource, ReadFieldFile(0x6bb + resource * 2), ReadFieldFile(0x6ba + resource * 2));
         string id = actor.ToString();
-        var body = GearRigScene.Build(rig, Scene);
-        if (Scene.PrepareRigBank(id, "gear", body) != Error.Ok || Scene.ActivateRig(Scene.RigBanks[(id, "gear")]) != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot take rig {resource}.");
+        // One bank per rig resource: fe 5c gives an actor another rig in its slot.
+        string bank = "gear." + resource.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (!Scene.RigBanks.ContainsKey((id, bank)) && Scene.PrepareRigBank(id, bank, GearRigScene.Build(rig, Scene)) != Error.Ok || Scene.ActivateRig(Scene.RigBanks[(id, bank)]) != Error.Ok)
+            throw new InvalidOperationException($"Field actor {actor} cannot take rig {resource}.");
         Scene.Rigs[id].Visible = true;
         var controller = new GearController { Skeleton = GearSkeleton.FromRig(rig), Name = $"field rig slot {slot} (actor {actor})", Slot = slot };
         controller.Programs = animation => animation < rig.Programs.Length && rig.Programs[animation].Length > 0 ? rig.Programs[animation] : null;
@@ -31,6 +33,11 @@ public sealed partial class XenoFieldHost
         controller.Skeleton.Set8(0, 6, 1);   // 8009ec4c: the root's rotation order
         _rigs[slot] = (actor, controller, Scene.Rigs[id]);
     }
+
+    /// <summary>801e8030 (fe 5c 1): the slot's Gear is freed (its controller stops; the body stays until the next rig).</summary>
+    public void RemoveRig(int slot) => _rigs.Remove(slot);
+    /// <summary>fe 5c 0: the slot's controller byte +0x34 = 0.</summary>
+    public void PauseRig(int slot) { if (_rigs.TryGetValue(slot, out var rig)) rig.Controller.Set8(0x34, 0); }
 
     public void StartRigAnimation(int slot, int animation)
     {

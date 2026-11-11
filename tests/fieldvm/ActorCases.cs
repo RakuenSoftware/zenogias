@@ -115,8 +115,10 @@ internal static class ActorCases
         }
         vm.Select(0); vm.SlotEnded = item.GetProperty("ended").GetInt32() != 0; vm.Yielded = false; vm.Budget = 8;
         bool controlled = (vm.Entities[0].Flags0 & 0x4000) != 0;
-        bool motion = item.TryGetProperty("motion", out var moving);
-        if (motion)
+        bool collision = item.TryGetProperty("collision", out _);
+        bool motion = item.TryGetProperty("motion", out var moving) && !collision;
+        if (collision) { CollisionCases.Prepare(item, vm, host); CollisionCases.Run(item, vm, host); }
+        else if (motion)
         {
             // The actor update (8008120c..80081378) for actor 0: its frame words, the material of its layer, the settled word.
             var state = host.Actor(0); var words = actors[0];
@@ -238,6 +240,7 @@ internal static class ActorCases
         if (after.TryGetProperty("turn_rate", out var turnAfter) && turnAfter.GetInt32() != vm.TurnRate) return $"800b21b4 retail {turnAfter.GetInt32():x}, runtime {vm.TurnRate:x}";
         if (after.TryGetProperty("field", out var fieldAfter) && fieldAfter.GetInt32() != host.CurrentField) return $"8004f34c retail {fieldAfter.GetInt32():x}, runtime {host.CurrentField:x}";
         if (after.TryGetProperty("gears", out var gearsAfter) && (gearsAfter.GetInt32() != 0) != host.PartyGearGraphics) return $"800b2268 retail {gearsAfter.GetInt32()}, runtime {host.PartyGearGraphics}";
+        if (collision && CollisionCases.Compare(item, vm, host) is { } collided) return collided;
         if (motion)
         {
             var expected = after.GetProperty("motion"); var state = host.Actor(0);

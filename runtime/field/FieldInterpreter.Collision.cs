@@ -69,6 +69,15 @@ public sealed partial class FieldInterpreter
     /// </summary>
     public void ControlledStep(int index)
     {
+        var (carrierTop, count, moves) = ControlledContacts(index);
+        if (moves) Commit(index, carrierTop, count);
+        JumpLanded(index);
+    }
+
+    /// <summary>80084158 up to its move: the contacts, and the carrier top, carrier count and whether the move commits
+    /// (+0 0x10000 and +4 0x200000 clear) that it hands 80084a40.</summary>
+    public (int CarrierTop, int Count, bool Moves) ControlledContacts(int index)
+    {
         var self = Entities[index]; var me = Host.Actor(index); var at = Host.ActorPosition(index);
         int nextX = (short)(unchecked(at.X + me.Velocity.X) >> 16), nextZ = (short)(unchecked(at.Z + me.Velocity.Z) >> 16);   // 800831d0
         int feet = (short)(at.Y >> 16), head = feet - me.Height;
@@ -143,8 +152,7 @@ public sealed partial class FieldInterpreter
                 me.CarrierRecord = (words.RotationX, words.RotationY, words.RotationZ, (short)Root((short)(there.X >> 16) - (short)(at.X >> 16), (short)(there.Z >> 16) - (short)(at.Z >> 16)));
             }
         }
-        if ((self.Flags0 & 0x10000) == 0 && (self.Flags4 & 0x200000) == 0) Commit(index, carrierTop, count);
-        JumpLanded(index);
+        return (carrierTop, count, (self.Flags0 & 0x10000) == 0 && (self.Flags4 & 0x200000) == 0);
     }
 
     private static int Square(int value) => unchecked((short)value * (short)value);
@@ -180,7 +188,7 @@ public sealed partial class FieldInterpreter
         int? elevation = (entity.Flags0 & 0x40000) != 0 ? actor.Elevation : count != 0 ? carrierTop : null;   // 80085034, 80085028
         Host.CommitActor(index, actor.Velocity, elevation);
         if (count != 0 && (entity.Flags0 & 0x40000) == 0 && (short)Host.ActorGround(index) < carrierTop + 10) actor.Carrier = 0xff;   // 80085010
-        Record(index);
+        RecordTrail(index);
     }
 
     /// <summary>800814b4 / 800848b8: an actor whose model's animation reached its end (model +0x7c, +0xc = 1) lands from its
@@ -191,7 +199,7 @@ public sealed partial class FieldInterpreter
     /// 80081c54: the controlled actor's move (unless 800b21cc suspends the party) writes the trail record at the head index
     /// (800b2360) and steps the head back (&amp; 0x1f); 800c3910 = 0.
     /// </summary>
-    private void Record(int index)
+    public void RecordTrail(int index)
     {
         if (index != Host.ControlledActor || Host.PartyActorsSuspended) return;
         var entity = Entities[index]; var actor = Host.Actor(index); var at = Host.ActorPosition(index);

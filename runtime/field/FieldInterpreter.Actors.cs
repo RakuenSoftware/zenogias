@@ -22,6 +22,8 @@ public sealed partial class FieldInterpreter
         Register(0x121, static vm => vm.DrawPartyMember());                                  // fe 21, 800a06e8
         Register(0x59, static vm => vm.Wander(true));                                         // 8009f4cc
         Register(0x101, static vm => vm.Wander(false));                                       // fe 01, 8009f424
+        Register(0x14a, static vm => vm.LoadActorFile());                                    // fe 4a, 8008ace8
+        Register(0x14b, static vm => vm.BindActorFile());                                    // fe 4b, 8008a9ac
         Register(0x147, static vm => { vm.TurnRate = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });   // fe 47, 8008b144: 800b21b4
         Register(0x23, static vm => { vm.Entity.ObjectFlags |= 0x20; vm.Host.ActorVisible(vm.Actor, false); vm.Advance(1); }); // 8009e040: field entity +0x58 |= 0x20
         Register(0xa7, static vm => { vm.PlayerControl(); vm.Advance(1); });                 // 8009f5f4
@@ -579,6 +581,37 @@ public sealed partial class FieldInterpreter
         entity.Flags0 |= 0x20000;
         entity.Flags4 |= 0x400;
         Advance(3);
+    }
+
+    /// <summary>800adb90: fe 4a's file read is in flight until fe 4b hands it over (98 / 12 wait on it, FieldBusy).</summary>
+    public int ActorFileLoading;
+
+    /// <summary>
+    /// fe 4a (8008ace8): while 800adb90 or 800adb2c is set it waits (the PC stays); while the disc reader is busy (8008a558)
+    /// it yields. Otherwise the actor's previous file (+0x124 != -1) is freed, directory 4 file 0x77a + operand (800acdec ex
+    /// +1) is read into a fresh buffer (+0x120, its number in +0x124; 80028a60 waits for it unless 800adb1c), 800adb90 = 1.
+    /// </summary>
+    private void LoadActorFile()
+    {
+        if (ActorFileLoading != 0 || Host.MusicStreaming) return;
+        if (Host.DiscBusy) { Yielded = true; return; }
+        int file = ImmediateOrVariable(2) + 0x77a;
+        Host.Actor(Actor).File = (short)file;
+        Host.ReadActorFile(Actor, file);
+        ActorFileLoading = 1;
+        Advance(4);
+        Yielded = true;
+    }
+
+    /// <summary>fe 4b (8008a9ac): once the disc reader is idle, 800adb90 = 0 and the file fe 4a read goes to the actor's drawn
+    /// object (+0x4c, 80021bf0); the frame yields either way.</summary>
+    private void BindActorFile()
+    {
+        Yielded = true;
+        if (Host.DiscBusy) return;
+        ActorFileLoading = 0;
+        Host.BindActorFile(Actor);
+        Advance(2);
     }
 
     /// <summary>800b21b4 (fe 47; 0x80 at field init 800709d4): the turn rate of the facing pass (80073d20) for actors with
