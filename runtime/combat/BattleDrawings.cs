@@ -5,7 +5,8 @@ using System.Text.Json;
 namespace Xeno.Combat;
 
 public enum BattleDrawingKind : byte { Attack,Movement,Death,Approach,Return,ItemPrepare,ItemCast,Item,Pose,Opening }
-public readonly record struct BattleDrawing(BattleDrawingKind Kind,int Actor,int Animation,int Damage,int Target,int Program,int Gear=-2);
+/// <summary>Ability is the prepared ability word a casting drawing (effect op c3 2f) was linked with, or -1 when any.</summary>
+public readonly record struct BattleDrawing(BattleDrawingKind Kind,int Actor,int Animation,int Damage,int Target,int Program,int Gear=-2,int Ability=-1);
 /// <summary>Party sprite animations the battle program sets outside an action (800b853c): on a victory and on an
 /// escape, with the frames an escape runs under its fader.</summary>
 public readonly record struct BattlePartyPoses(int Victory,int Escape,int EscapeFrames);
@@ -40,8 +41,10 @@ public sealed class BattleDrawings
             int animation=clip.GetProperty("animation").GetInt32(),damage=clip.GetProperty("damage").GetInt32(),program=clip.GetProperty("starter").GetInt32(),target=clip.TryGetProperty("target",out var recipient)?recipient.GetInt32():-1;
             if(animation<0 || damage is <-1 or >7 || (uint)program>=count || target is <-1 or >10)throw new ArgumentException("Invalid drawing selector.");
             int gear=clip.TryGetProperty("character",out var character) && character.GetInt32()>=0?(clip.TryGetProperty("gear",out var form)?form.GetInt32():-1):-2;
-            foreach(var existing in entries)if(existing.Kind==kind && existing.Actor==actor && existing.Animation==animation && existing.Damage==damage && existing.Target==target && existing.Gear==gear)throw new ArgumentException("Duplicate drawing selector.");
-            entries.Add(new(kind,actor,animation,damage,target,program,gear));
+            int ability=clip.TryGetProperty("ability",out var prepared)?prepared.GetInt32():-1;
+            if(ability is < -1 or > 0x7fff || ability>=0 && kind!=BattleDrawingKind.Attack)throw new ArgumentException("Invalid prepared ability drawing selector.");
+            foreach(var existing in entries)if(existing.Kind==kind && existing.Actor==actor && existing.Animation==animation && existing.Damage==damage && existing.Target==target && existing.Gear==gear && (existing.Ability<0 || ability<0 || existing.Ability==ability))throw new ArgumentException("Duplicate drawing selector.");
+            entries.Add(new(kind,actor,animation,damage,target,program,gear,ability));
             if(kind==BattleDrawingKind.Opening)
             {
                 int running=clip.GetProperty("program").GetInt32();
@@ -77,10 +80,12 @@ public sealed class BattleDrawings
         int gear=entry.TryGetProperty("gear",out var mounted)?mounted.GetInt32():-1;
         return participant.Character.Id==character && (includeMountForms?(gear<0 || gear==participant.Character.Gear.Id):gear==(participant.Mounted?participant.Character.Gear.Id:-1));
     }
-    public int Find(BattleDrawingKind kind,int actor,int animation,int damage=0,int target=-1)
+    /// <summary>The drawing program of a selector; <paramref name="ability"/> is the ability word the action last prepared
+    /// (-1 for none), which selects among a casting animation's drawings.</summary>
+    public int Find(BattleDrawingKind kind,int actor,int animation,int damage=0,int target=-1,int ability=-1)
     {
         int fallback=-1;
-        foreach(var clip in Entries)if(clip.Kind==kind && clip.Actor==actor && clip.Animation==animation && clip.Damage==damage && (clip.Gear==-2 || clip.Gear==(_state[actor].Mounted?_state[actor].Character.Gear.Id:-1)))
+        foreach(var clip in Entries)if(clip.Kind==kind && clip.Actor==actor && clip.Animation==animation && clip.Damage==damage && (clip.Ability<0 || clip.Ability==ability) && (clip.Gear==-2 || clip.Gear==(_state[actor].Mounted?_state[actor].Character.Gear.Id:-1)))
         {if(clip.Target==target)return clip.Program;if(clip.Target<0)fallback=clip.Program;}
         return fallback;
     }

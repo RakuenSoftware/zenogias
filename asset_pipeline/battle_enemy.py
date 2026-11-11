@@ -96,6 +96,37 @@ class BattleEnemyCompiler:
             at+=4
         return known
 
+    def prepared_abilities(self):
+        """The (attack animation, ability word) pairs whose drawing runs after the ability was prepared.
+
+        Context 13 (case 800795c4 of the context dispatcher 8007942c) queues 800791fc: drawing action f4 with
+        the context's bytes 4..5 as its word (800785d4 -> record +172h). The sprite step's f4 case (800b9420)
+        loads that resource with 800bf600 -> 800b7c34 into the battle-wide buffer 800594f0 and keeps the program
+        index (word >> 9) in 800c3df0; nothing casts it. A later drawing's effect op c3 2f casts whatever that
+        buffer holds (800b4674 -> 800bf730 -> 800b9fb4 -> 800b7e94). Within one command group (between a
+        condition and the next one, or FD/FF) an attack context therefore draws with the ability the group
+        prepared before it. Any other layout (a preparation that outlives its group, an animation byte written
+        from a word) is rejected here; an attack with no pair compiles without a prepared ability.
+        """
+        pairs=set();prepared=None;animation=0;dynamic=False
+        for pc in range(self.entry,self.limit,4):
+            op,a,b,c=self.source[pc:pc+4]
+            if 0x80<=op<0xf0 or op in (0xfd,0xff):
+                if prepared is not None and op not in (0xfd,0xff):raise ValueError(f'An enemy ability preparation outlives its command group at {pc:#x}.')
+                prepared=None;animation=0;dynamic=False;continue
+            if op==0x52 and a<=2<=a+1:dynamic=True
+            elif op==0x3d and a<=2<=a+1:animation=b if a==2 else c
+            elif op==1 and a==2:animation=b
+            elif op==1 and a==0:
+                if b==13:
+                    if pc<self.entry+4 or self.source[pc-4:pc-2]!=bytes((0x3d,4)):raise ValueError('A queued ability needs its authored literal argument.')
+                    prepared=struct.unpack_from('<H',self.source,pc-2)[0]
+                elif b==1 and prepared is not None:
+                    if dynamic:raise ValueError(f'A prepared ability attack takes its animation from a word at {pc:#x}.')
+                    pairs.add(((animation+128)%256-128,prepared))
+                animation=0;dynamic=False
+        return sorted(pairs)
+
     def compile(self):
         pending = [(self.entry, 0)]
         def key(pc, cursor): return f'pc.{pc:04x}.context.{cursor}'
@@ -493,4 +524,4 @@ class BattleEnemyCompiler:
                             elif not incoming.get(at):animations.add(0)
                             else:pending.extend(incoming[at])
         return dict(id=f'battle.enemy.{self.slot}'+({2:'.reaction',3:'.end_turn'}.get(self.program,'')),auto_start=True,entry='start',nodes=self.nodes,journal_transitions=False,
-                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids),animation_ids=sorted(self.animation_ids),default_animation_ids=sorted(animation_sets['default_animation']),pose_animation_ids=sorted(animation_sets['animation']),context_types=sorted(self.context_types),ability_ids=sorted(self.ability_ids),semantic_plan=True))
+                    source=dict(format='enemy-decision',sha256=hashlib.sha256(self.source).hexdigest(),entry=self.entry,limit=self.limit,slot=self.slot,program=self.program,attack_ids=sorted(self.attack_ids),animation_ids=sorted(self.animation_ids),default_animation_ids=sorted(animation_sets['default_animation']),pose_animation_ids=sorted(animation_sets['animation']),context_types=sorted(self.context_types),ability_ids=sorted(self.ability_ids),prepared_abilities=[list(pair) for pair in self.prepared_abilities()],semantic_plan=True))

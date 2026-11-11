@@ -926,3 +926,66 @@ class SharedPollingLoopTests(unittest.TestCase):
 
     def test_a_loop_that_never_yields_is_rejected(self):
         with self.assertRaisesRegex(ValueError,'never yields'):self.compile('cc2000 fa810900 a100 e1faff 8e')
+
+
+class PreparedAbilityCastTests(unittest.TestCase):
+    """Effect op c3 2f casts the ability resource the action prepared (800b9fb4 -> 800b7e94)."""
+    def compiler(self,program,*,spawns=True):
+        source=bytearray(68)
+        struct.pack_into('<H',source,0,30)
+        struct.pack_into('<H',source,60,64)
+        struct.pack_into('<H',source,36,64)
+        struct.pack_into('<2H',source,64,0,2)
+        source.extend(bytes.fromhex(program))
+        compiler=BattleEffectCompiler(None,{str(slot):{} for slot in (0,3)},clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        compiler.sources['enemy.1.0']=bytes(source)
+        compiler.sprites['enemy.1.0']=SimpleNamespace(frame=lambda number:None,frame_count=2)
+        # Ability 6: two programs, the second (word 6 | 1 << 9) plays one sound.
+        compiler.sources['ability.6']=struct.pack('<3H',2,6,12)+struct.pack('<2H',0,2)+bytes.fromhex('8e00')+struct.pack('<2H',0,2)+bytes.fromhex('b9078e')
+        compiler.sprites['ability.6']=SimpleNamespace(frame=lambda number:None,frame_count=1)
+        if spawns:compiler.object_frame_sets.add('ability.6')
+        return compiler
+
+    @staticmethod
+    def commands(flow):
+        return [command for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[])]
+
+    def test_cast_spawns_the_prepared_program_and_rebinds_the_sprite_sound_bank(self):
+        compiler=self.compiler('b903 c32f b905 8e')
+        root=compiler.on_foot_action('enemy.1.0',3,0,29,0,ability=6|1<<9)
+        self.assertIn(root['flow']['id'],compiler.casting_roots)
+        sounds=[command['args']['asset'] for command in self.commands(root['flow']) if command['type']=='sound.play']
+        self.assertEqual(sounds,['battle.sprite.3','ability.6.5'])
+        cast=next(flow for flow in compiler.catalog if '.cast.' in flow['id'])
+        self.assertEqual([command['args']['asset'] for command in self.commands(cast) if command['type']=='sound.play'],['ability.6.7'])
+        self.assertEqual(next(item for item in compiler.actors if item['id']==int(cast['enter_commands'][0]['args']['actor']))['effect_asset'],'battle-effect.ability.6')
+        fades=[command['args'] for command in self.commands(root['flow']) if command['type']=='music.fade']
+        self.assertEqual(fades,[dict(volume=0x60/127,ticks=0x78)])
+        self.assertIn(dict(type='music.fade',args=dict(volume=1.0,ticks=0x50)),root['flow']['end_commands'])
+        requests=[effect for node in root['flow']['nodes'].values() for edge in node['transitions'] for effect in edge.get('effects',[]) if effect.get('op')=='add' and effect['path'][-1]=='requested']
+        self.assertEqual(len(requests),1)
+
+    def test_a_drawing_without_c3_2f_does_not_cast(self):
+        compiler=self.compiler('b903 8e')
+        root=compiler.on_foot_action('enemy.1.0',3,0,29,0,ability=6)
+        self.assertNotIn(root['flow']['id'],compiler.casting_roots)
+        self.assertFalse(any(command['type']=='music.fade' for command in self.commands(root['flow'])+root['flow']['end_commands']))
+
+    def test_unprepared_or_frame_set_casts_are_rejected(self):
+        with self.assertRaisesRegex(ValueError,'never prepared'):self.compiler('c32f 8e').on_foot_action('enemy.1.0',3,0,29,0)
+        with self.assertRaisesRegex(ValueError,'own frame set'):self.compiler('c32f 8e',spawns=False).on_foot_action('enemy.1.0',3,0,29,0,ability=6)
+        with self.assertRaisesRegex(ValueError,'Missing original prepared ability program'):self.compiler('c32f 8e').on_foot_action('enemy.1.0',3,0,29,0,ability=6|2<<9)
+        # A child task's c3 2f still casts on the action sprite (800c3e1c), which a child drawing does not own.
+        with self.assertRaisesRegex(ValueError,'not on a child task'):self.compiler('e00300 8e 00000200 c32f 8e').on_foot_action('enemy.1.0',3,0,29,0,ability=6)
+
+    def test_each_prepared_ability_is_its_own_clip_only_when_the_drawing_casts(self):
+        from asset_pipeline.battle_assets import BattleAssetImporter
+        combat=dict(decisions=[dict(source=dict(slot=3,prepared_abilities=[[29,6],[29,6|1<<9]],ability_ids=[6]))])
+        clips=BattleAssetImporter.enemy_attack_clips(self.compiler('c32f 8e'),combat,'enemy.1.0',3,0,29,0)
+        self.assertEqual([clip.get('ability') for clip in clips],[6,6|1<<9])
+        self.assertNotEqual(clips[0]['request'],clips[1]['request'])
+        clips=BattleAssetImporter.enemy_attack_clips(self.compiler('8e'),combat,'enemy.1.0',3,0,29,0)
+        self.assertEqual(len(clips),1);self.assertNotIn('ability',clips[0])
+        compiler=self.compiler('8e')
+        self.assertEqual([(clip['kind'],clip['animation'],clip['damage']) for clip in BattleAssetImporter.preparation_clips(compiler,combat,'enemy.1.0',3)],[('pose',0x11,-1)])
+        self.assertEqual(BattleAssetImporter.preparation_clips(compiler,combat,'enemy.1.0',4),[])
