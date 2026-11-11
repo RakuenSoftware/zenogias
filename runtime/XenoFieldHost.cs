@@ -237,7 +237,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     public bool PartySlotInGear(int slot) => World.PartyRecord(slot) is { Mounted: true };
     /// <summary>Party drawings requested by 16, kept for the sprite lane's bank decoder (as <see cref="Sprites"/>).</summary>
     public readonly List<(int Actor, int Character, int Slot)> PartySprites = new();
-    public void PartyMemberSprite(int actor, int character, int slot) => PartySprites.Add((actor, character, slot));
+    public void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1) => PartySprites.Add((actor, character, slot));
     public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
 
     /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor.</summary>

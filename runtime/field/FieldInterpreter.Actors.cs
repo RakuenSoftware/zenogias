@@ -19,6 +19,7 @@ public sealed partial class FieldInterpreter
     private void RegisterActors()
     {
         Register(0x16, static vm => vm.BindPartyMember());                                   // 800a08b8
+        Register(0x121, static vm => vm.DrawPartyMember());                                  // fe 21, 800a06e8
         Register(0x23, static vm => { vm.Entity.ObjectFlags |= 0x20; vm.Host.ActorVisible(vm.Actor, false); vm.Advance(1); }); // 8009e040: field entity +0x58 |= 0x20
         Register(0xa7, static vm => { vm.PlayerControl(); vm.Advance(1); });                 // 8009f5f4
         Register(0x0c, static vm =>                                                          // 8009f5a8: a7, then the frame ends on the same PC
@@ -575,6 +576,35 @@ public sealed partial class FieldInterpreter
         entity.Flags0 |= 0x20000;
         entity.Flags4 |= 0x400;
         Advance(3);
+    }
+
+    /// <summary>
+    /// fe 21 (800a06e8): this actor is drawn as a party character (operand 800acdec +1, 8008cf3c) without becoming its
+    /// slot's actor. Object flags 0xf07f | 0x200. A character not in the party (8009fa00 -1) gets the absent drawing and
+    /// stops (+0 bit 0, +4 bit 0x100000, slot ended and yielded); otherwise the member's drawing with CLUT bank 2
+    /// (80076ac0(actor, slot, [8005a414 + 4*slot], 2, 0, slot, 1)) where the actor stands (800a0c94; 800afd20 = -0xc0 has no
+    /// reader), +0 |= 0x100 with 0x80 cleared, +0x58 bit 0x20 cleared.
+    /// </summary>
+    private void DrawPartyMember()
+    {
+        int character = CharacterOperand(ImmediateOrVariable(2));
+        int slot = PartySlotOf(character);
+        var entity = Entity;
+        entity.ObjectFlags = (ushort)((entity.ObjectFlags & 0xf07f) | 0x200);
+        if (slot < 0)
+        {
+            Host.AbsentPartyMember(Actor);
+            entity.Flags0 |= 1;
+            SlotEnded = true; Yielded = true;                                 // 800affec, 800b00c0
+            entity.Flags4 |= 0x100000;
+        }
+        else
+        {
+            Host.PartyMemberSprite(Actor, character, slot, 2);
+            entity.ObjectFlags &= 0xffdf;
+            entity.Flags0 = (entity.Flags0 | 0x100) & ~0x80u;
+        }
+        Advance(4);
     }
 
     /// <summary>

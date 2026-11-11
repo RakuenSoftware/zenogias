@@ -97,8 +97,9 @@ public interface IFieldHost
     bool PartyGearGraphics { get; set; }
     /// <summary>Campaign +0x22b1 + slot: the slot's member sits in its Gear.</summary>
     bool PartySlotInGear(int slot);
-    /// <summary>16's drawing of a present member (80076ac0 from the member's bank, or its Gear's).</summary>
-    void PartyMemberSprite(int actor, int character, int slot);
+    /// <summary>16's drawing of a present member (80076ac0 from the member's bank, or its Gear's; CLUT bank 1), and fe 21's
+    /// (CLUT bank 2).</summary>
+    void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1);
     /// <summary>16's drawing of an absent member: 80076ac0(actor, 0, [8005a414], 1, 0, 0, 1).</summary>
     void AbsentPartyMember(int actor);
     /// <summary>8009fa54(entry) + 800a0c94: the actor stands at the field's entry point <paramref name="entry"/>.</summary>
@@ -337,7 +338,7 @@ public class UnboundFieldHost : IFieldHost
     public bool PartyGearGraphics { get; set; }
     public readonly bool[] InGear = new bool[3];
     public virtual bool PartySlotInGear(int slot) => InGear[slot];
-    public virtual void PartyMemberSprite(int actor, int character, int slot) => Calls.Add($"member({actor},{character},{slot})");
+    public virtual void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1) => Calls.Add(clutBank == 1 ? $"member({actor},{character},{slot})" : $"member({actor},{character},{slot},{clutBank})");
     public virtual void AbsentPartyMember(int actor) => Calls.Add($"absent({actor})");
     public virtual void PlaceAtEntry(int actor, int entry) => Calls.Add($"entry({actor},{entry})");
     public bool IdleMarksSuppressed { get; set; }

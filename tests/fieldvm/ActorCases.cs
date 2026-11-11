@@ -21,6 +21,8 @@ internal static class ActorCases
     private const long PresentA = 0x800a0a04, PresentB = 0x800a0b04, Absent = 0x800a0bc0;
     // 0b (800a16a0) and fe 15 (800a1588) draw a bank member; the member index is the VRAM slot argument (a1).
     private const long BankA = 0x800a16a8, BankB = 0x800a1590;
+    // fe 21 (800a06e8): a present member drawn with CLUT bank 2 (800a0780), an absent one (800a084c).
+    private const long DrawnMember = 0x800a0780, DrawnAbsent = 0x800a084c;
 
     private static Xeno.Battling.BattlingArctangent Arctangent = null!;
 
@@ -204,7 +206,8 @@ internal static class ActorCases
                 case "place": retailCalls.Add($"place(0,{a[0]},{a[1]})"); break;
                 case "height": retailCalls.Add($"height(0,{a[0]})"); break;
                 case "entry": retailCalls.Add($"entry(0,{a[0]})"); break;
-                case "sprite" when ra == Absent: retailCalls.Add("absent(0)"); break;
+                case "sprite" when ra is Absent or DrawnAbsent: retailCalls.Add("absent(0)"); break;
+                case "sprite" when ra == DrawnMember: retailCalls.Add($"member(0,{Ints("characters")[a[1]]},{a[1]},{a[3]})"); break;
                 case "sprite" when ra is PresentA or PresentB: retailCalls.Add($"member(0,{after.GetProperty("actors")[0].GetProperty("character").GetInt32()},{Array.IndexOf(Ints("characters"), after.GetProperty("actors")[0].GetProperty("character").GetInt32())})"); break;
                 case "sprite" when ra is BankA or BankB:
                     if (host.Sprites.Count != 1) return $"{host.Sprites.Count} runtime sprite setups";
