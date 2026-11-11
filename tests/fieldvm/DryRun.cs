@@ -69,7 +69,7 @@ internal static class DryRun
             for (int actor = 0; actor < vm.Entities.Length; actor++)
             {
                 var entity = vm.Entities[actor];
-                Console.WriteLine($"  actor {actor}: slot {entity.CurrentSlot} pc {entity.Pc:x4} op {FieldOpcodes.Bytes(vm.Code, entity.Pc, 6)}");
+                Console.WriteLine($"  actor {actor}: slot {entity.CurrentSlot} pc {entity.Pc:x4} op {FieldOpcodes.Bytes(vm.Code, entity.Pc, 6)} +0 {entity.Flags0:x8} +4 {entity.Flags4:x8} objflags {entity.ObjectFlags:x4} dir {vm.Host.Actor(actor).Direction:x4}");
             }
             if (missing.Count > 0) Console.WriteLine("skipped (analysis only): " + string.Join(" ", System.Linq.Enumerable.Select(missing, kv => $"{kv.Key}x{kv.Value}")));
             return 0;
