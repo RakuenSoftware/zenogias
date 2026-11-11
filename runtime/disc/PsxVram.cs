@@ -22,8 +22,8 @@ public sealed class PsxTim
         var memory = file.AsMemory(start); var data = memory;
         if (data.Length < 8 || BinaryPrimitives.ReadUInt32LittleEndian(data.Span) != 0x10) throw new InvalidDataException("TIM: missing magic 0x10.");
         uint flags = BinaryPrimitives.ReadUInt32LittleEndian(data.Span[4..]);
-        if ((flags & ~0xbu) != 0) throw new InvalidDataException($"TIM: unknown flag bits {flags:#x}.");
-        PixelMode = (int)(flags & 3);
+        if ((flags & ~0xfu) != 0) throw new InvalidDataException($"TIM: unknown flag bits {flags:#x}.");
+        PixelMode = (int)(flags & 7);
         int offset = 8;
         TimBlock Block()
         {

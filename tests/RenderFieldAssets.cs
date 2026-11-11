@@ -62,7 +62,11 @@ public partial class RenderFieldAssets : FieldView
             {
                 // --disc=IMAGE: the field decoded from the original files at load time instead of a converter folder.
                 using var source = Xeno.Disc.XenoDisc.OpenImage(disc);
-                (document, textures) = FieldDiscDocument.Build(Xeno.Disc.FieldSceneSource.Load(source, fieldId, new Xeno.Disc.FieldSharedResources(source)));
+                // --battle=B with --disc: the arena of formation B of the field's encounter block instead of the field.
+                string battle = Array.Find(OS.GetCmdlineUserArgs(), arg => arg.StartsWith("--battle=", StringComparison.Ordinal))?[9..] ?? "";
+                (document, textures) = battle != ""
+                    ? FieldDiscDocument.BuildArena(Xeno.Disc.BattleArenaSource.Load(source, Xeno.Disc.BattleArenaSource.Formation(Xeno.Disc.FieldArchive.Load(source, fieldId).Encounters, int.Parse(battle, CultureInfo.InvariantCulture))))
+                    : FieldDiscDocument.Build(Xeno.Disc.FieldSceneSource.Load(source, fieldId, new Xeno.Disc.FieldSharedResources(source)));
             }
             else
             {
