@@ -60,6 +60,9 @@ public sealed partial class XenoFieldHost
         var at = ActorPosition(actor);
         task.Set32(0, at.X); task.Set32(4, at.Y); task.Set32(8, at.Z);
         task.Set32(0xc, 0); task.Set32(0x10, 0); task.Set32(0x14, 0); task.Set32(0x1c, 0x10000);
+        // 80076ea0: +84 = the low half of field entity +0x24, the translation y (whole units) of the actor's model matrix
+        // (field entity +0x0c; the field load 800713f8, the placement sync 800a0cd0 and each frame's actor update write it
+        // from the position, and 80075c34 copies +0x0c..+0x28 to +0x2c..+0x48): the actor's whole y.
         task.Set16(0x84, at.Y >> 16);
         SpriteVm.StartAnimation(task, 0);                                                               // 80076f38
         SpriteVm.SetHeading(task, 0);                                                                   // 80076f44
@@ -96,6 +99,7 @@ public sealed partial class XenoFieldHost
     public void SpriteFrame()
     {
         if (Interpreter is not { } vm) return;
+        if (Control.DrawHeld) return;   // 800752d0: while 800adb05 holds the field's drawing, 800752c8 returns at once
         // 80075328 -> 8001c964: the kernel task list first: the children the actors' programs spawned (e0) run their own
         // tick (80022df4: 80023210, then the motion 80022cdc). They are not drawn yet.
         if (_spriteVm != null && _spriteVm.Tasks.Count > 0) _spriteVm.Frame();
@@ -109,6 +113,18 @@ public sealed partial class XenoFieldHost
             if (run) SpriteVm.Tick(task);
         }
         PresentSprites();
+    }
+
+    /// <summary>
+    /// 800739c0 after the actor update 8008110c: 80073a4c stores the drawn view heading 800af98e = ratan2(target.z - eye.z,
+    /// target.x - eye.x) - 0x400 of the drawn eye and target (800af880 / 800af890) before this frame's camera step 80073230;
+    /// the facing pass then adds it (80073d98). Retail steps the camera after the scripts; the disc field steps it before
+    /// them (<see cref="CameraFrame"/>), so the drawn points here are the ones retail's 80073a4c reads.
+    /// </summary>
+    public void DrawnViewHeading()
+    {
+        if (Arctangent != null)
+            Camera.DrawnViewHeading = (short)(Arctangent.Atan2(Camera.TargetDrawn.Z - Camera.EyeDrawn.Z, Camera.TargetDrawn.X - Camera.EyeDrawn.X) - 0x400);
     }
 
     /// <summary>The facing pass's object step (<see cref="IFieldHost.ObjectFacing"/>): a sprite takes its drawing direction

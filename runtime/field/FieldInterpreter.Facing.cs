@@ -27,18 +27,19 @@ public sealed partial class FieldInterpreter
                 int goal, rate;
                 if ((actor.Material & 0x200000) != 0 && (entity.Flags0 & 0x1800) == 0) { goal = ((((actor.Material >> 11) - 2) & 7) << 9); rate = 0x200; }
                 else { goal = (short)actor.Direction106; rate = (entity.Flags4 & 0x2000) != 0 ? TurnRate : actor.TurnRate11E; }
-                actor.Direction108 = (ushort)Ease((short)actor.Direction108, goal, rate);
+                actor.Direction108 = (ushort)Ease((short)actor.Direction108, goal, rate, FacingSnapFrames);
             }
-            Host.ObjectFacing(index, (short)actor.Direction108, (entity.Flags4 & 0x1000000) != 0);
+            // 80073d58: while 800adb05 holds the field's drawing the objects keep their facing.
+            if (!Host.Control.DrawHeld) Host.ObjectFacing(index, (short)actor.Direction108, (entity.Flags4 & 0x1000000) != 0);
         }
         if (FacingSnapFrames != 0) FacingSnapFrames--;
     }
 
     /// <summary>80073988 / 80073930: the goal at once while 800adc18 is set; else a step of <paramref name="rate"/> toward it
     /// the short way round, not past it.</summary>
-    private int Ease(int current, int goal, int rate)
+    internal static int Ease(int current, int goal, int rate, int snapFrames)
     {
-        if (FacingSnapFrames != 0) return goal & 0xfff;
+        if (snapFrames != 0) return goal & 0xfff;
         int a0 = current;
         if (((current - goal) & 0xfff) < 0x800)
         {
