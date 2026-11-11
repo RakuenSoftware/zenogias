@@ -79,8 +79,17 @@ internal static class DiscBattleContracts
     {
         var parts = spec.Split(':'); int field = int.Parse(parts[0].Split('.')[0], CultureInfo.InvariantCulture), formation = int.Parse(parts[0].Split('.')[1], CultureInfo.InvariantCulture);
         using var disc = XenoDisc.OpenImage(image);
+        var world = Campaign(disc, parts, out string newGame);
+        var arena = BattleArenaSource.Load(disc, BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation));
+        var encounter = BattleEncounter.FromDisc(world, disc, field, formation);
+        Run(disc, world, encounter, arena, field, formation, newGame, parts, drawn, menu, items);
+    }
+
+    /// <summary>New Game from the kernel block with the spec's field party instructions (joins, leaves, mounts) and items.</summary>
+    internal static XenoWorld Campaign(XenoDisc disc, string[] parts, out string newGame)
+    {
         var world = XenoNewGame.Create(disc);
-        string newGame = string.Join('+', Enumerable.Range(0, 3).Select(slot => world.PartyIdentity(slot)).Where(id => id != XenoWorld.EmptyPartySlot));
+        newGame = string.Join('+', Enumerable.Range(0, 3).Select(slot => world.PartyIdentity(slot)).Where(id => id != XenoWorld.EmptyPartySlot));
         if (parts.Length > 1)
             foreach (string join in parts[1].Split('+', StringSplitOptions.RemoveEmptyEntries))
             {
@@ -91,8 +100,12 @@ internal static class DiscBattleContracts
         // F.B:joins:items: the campaign the battle starts from may carry battle items (category 0, one of each listed),
         // as a later save would; the battle itself is played through the command ring.
         if (parts.Length > 2) foreach (string item in parts[2].Split('+', StringSplitOptions.RemoveEmptyEntries)) if (!world.Inventory.Add(0, int.Parse(item, CultureInfo.InvariantCulture), 1)) throw new Exception($"The inventory has no room for item {item}.");
-        var arena = BattleArenaSource.Load(disc, BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation));
-        var encounter = BattleEncounter.FromDisc(world, disc, field, formation); var state = encounter.State;
+        return world;
+    }
+
+    private static void Run(XenoDisc disc, XenoWorld world, BattleEncounter encounter, BattleArenaData arena, int field, int formation, string newGame, string[] parts, bool drawn, bool menu, bool items)
+    {
+        var state = encounter.State;
         Console.WriteLine($"DISC_BATTLE battle={field}.{formation} new_game_party={newGame} arena_models={arena.Models.Count} arena_objects={arena.Objects.Count}");
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
