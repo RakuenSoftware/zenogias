@@ -95,6 +95,13 @@ class PictureSandbox(base.Sandbox):
             original(RERUN, struct.pack('<I', p['rerun']))
             original(MODE, struct.pack('<i', p['mode'])); original(TICKS, struct.pack('<i', p['ticks'])); original(SAVED, struct.pack('<I', p['saved']))
             original(FILE, struct.pack('<I', p['file'])); original(BACKGROUND, bytes.fromhex(p['background']))
+            if 'model' in p:   # fe 1b: the running actor's object (field entity +0): +4 mesh header, +8 / +0xc primitive buffers
+                m = p['model']; records = b''.join(struct.pack('<I', r) + (bytes(8 * (r >> 16)) if r & 0xff not in (0xc4, 0xc8) else b'') for r in m['records'])   # each primitive's 8-byte entry follows its record word (s1 += 8)
+                header = put(bytes(6) + struct.pack('<H', len(m['records'])) + bytes(8) + struct.pack('<I', put(records)))
+                buffers = [put(bytes.fromhex(b)) for b in m['buffers']]
+                obj = put(struct.pack('<4I', 0, header, *buffers))
+                original(base.ACTORS + 0, struct.pack('<I', obj)); original(0x800adb08, struct.pack('<I', m['draw']))
+                self._buffers = buffers
         start = self.cpu.emu_start
         def emu_start(begin, until, **kwargs):
             prepare()
@@ -112,6 +119,19 @@ class PictureSandbox(base.Sandbox):
             x, y, width, height, rows, n, tx, ty, velocities, accumulators = struct.unpack('<8hII', self.r(record, 0x18))
             strips.append(dict(x=x, y=y, width=width, height=height, rows=rows, strips=n, tx=tx, ty=ty, count=struct.unpack('<h', self.r(COUNTS + 2 * index, 2))[0],
                                velocities=list(self.r(velocities, n)), accumulators=list(struct.unpack(f'<{n}h', self.r(accumulators, 2 * n)))))
+        if 'model' in p:
+            m = p['model']; first = bytes.fromhex(m['buffers'][m['draw']]); drawn = self.r(self._buffers[m['draw']], len(first)); other = self.r(self._buffers[m['draw'] ^ 1], len(first))
+            deltas = set(); offset = 0
+            for record in m['records']:
+                if record & 0xff in (0xc4, 0xc8): continue
+                stride, places = (0x28, (0xc, 0x14, 0x1c, 0x24)) if record & 8 else (0x20, (0xc, 0x14, 0x1c))
+                for _ in range(record >> 16):
+                    for at in places:
+                        deltas.add(((drawn[offset + at] - first[offset + at]) & 0xff, (drawn[offset + at + 1] - first[offset + at + 1]) & 0xff))
+                        if other[offset + at:offset + at + 2] != drawn[offset + at:offset + at + 2]: deltas.add('copy')
+                    offset += stride
+            # the uniform byte change retail made to every u / v, both buffers equal: the shift the runtime is asked for
+            calls.append(f'uv(0,{next(iter(deltas))[0]},{next(iter(deltas))[1]})' if len(deltas) == 1 and 'copy' not in deltas else f'uv-inconsistent {sorted(map(str, deltas))}')
         rect = list(struct.unpack('<4h', self.r(PALETTE_RECT, 8)))
         scaled_pointer = struct.unpack('<I', self.r(SCALED, 4))[0]
         freed = bytes.fromhex(case['code'])[:3] == bytes([0xfe, 0xdd, 2])
@@ -190,11 +210,12 @@ def instruction(rng, op, state):
         data, flags = flagged(rng, [rng.randrange(-0x8000, 0x8000) for _ in range(3)], (0x80, 0x40, 0x20))
         return bytes([0xfe, 0x81]) + data + bytes([flags | rng.randrange(32)])
     if op == 0x182: return bytes([0xfe, 0x82]) + b''.join(literal_or_variable(rng, [0, 0xff, rng.randrange(0x7fff), rng.randrange(256)]) for _ in range(12))
+    if op == 0x11b: return bytes([0xfe, 0x1b]) + struct.pack('<2h', rng.choice([1, -1, 4, 0x100, rng.randrange(-0x8000, 0x8000)]), rng.choice([0, 2, -3, rng.randrange(-0x8000, 0x8000)]))
     if op == FRAME: return bytes([0x00])
     raise ValueError(op)
 
 
-OPCODES = [0xe1, 0x177, 0x1dd, 0xda, 0x140, 0x19b, 0x19c, 0x19d, 0x1a3, 0x180, 0x181, 0x182, FRAME]
+OPCODES = [0x11b, 0xe1, 0x177, 0x1dd, 0xda, 0x140, 0x19b, 0x19c, 0x19d, 0x1a3, 0x180, 0x181, 0x182, FRAME]
 
 
 def main():
@@ -211,6 +232,11 @@ def main():
                         camera=base.camera_block(rng), screen=base.screen_block(rng), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(base.ACTOR_COUNT)],
                         disc=1 if op == 0x177 and rng.random() < 0.1 else 0, pictures=state)
             if op == FRAME: case['frame'] = True
+            if op == 0x11b:
+                records = [rng.choice([0x20, 0x24, 0x28, 0x2c]) | rng.randrange(1, 4) << 16 for _ in range(rng.randrange(1, 4))]
+                records.insert(rng.randrange(len(records) + 1), rng.choice([0xc4, 0xc8]) | 5 << 16)
+                size = sum((0x28 if r & 8 else 0x20) * (r >> 16) for r in records if r & 0xff not in (0xc4, 0xc8))
+                state['model'] = dict(records=records, draw=rng.randrange(2), buffers=[bytes(rng.randrange(256) for _ in range(size)).hex() for _ in range(2)])
             case['after'] = box.run(case)
             cases.append(case)
     Path(out).write_text(json.dumps(cases))
