@@ -92,7 +92,8 @@ internal sealed class RouteNavigator
         return surface.Passable(triangle) && (face.BlockedClasses & MovementClass) == 0;
     }
     /// <summary>Ground the controlled body can stand and walk on without being carried away.</summary>
-    public bool Level(int layer, int triangle) => _sliding[layer] != null && (uint)triangle < (uint)_sliding[layer].Length && Passable(layer, triangle) && !_sliding[layer][triangle];
+    // A crossed unwalkable triangle of a non-blocking layer has no height there (8007d6f8): never ground to stand on.
+    public bool Level(int layer, int triangle) => _sliding[layer] != null && (uint)triangle < (uint)_sliding[layer].Length && Passable(layer, triangle) && _field.WalkmeshLayers[layer].Triangles[triangle].Walkable && !_sliding[layer][triangle];
     public int Node(int layer, int triangle) => _offsets[layer] + triangle;
     public int Component(int layer, int triangle) => _components[layer] == null || (uint)triangle >= (uint)_components[layer].Length ? -1 : _components[layer][triangle];
     private int MovementClass => _field.ActorPhysics.GetValueOrDefault(_field.PlayerId)?.MovementClass ?? _field.MovementClasses.Player;
