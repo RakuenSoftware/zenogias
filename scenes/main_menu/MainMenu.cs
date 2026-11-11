@@ -50,6 +50,9 @@ public partial class MainMenu : CanvasLayer
     }
     private void Build()
     {
+        // The menu module owns the whole screen while it runs (the field or map loop that called it draws nothing):
+        // above the scene's screen and dialogue layers and the map's minimap.
+        Layer=60;
         Clear();_root=new Control();_root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);AddChild(_root);
         var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);
         var margin=new MarginContainer();margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);

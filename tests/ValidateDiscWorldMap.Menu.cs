@@ -21,6 +21,12 @@ public partial class ValidateDiscWorldMap
         var world = loop.Campaign ?? throw new InvalidOperationException("The map has no campaign.");
         var owner = loop.FieldView!.ScriptState!.WorldMap!; int x = owner.X, z = owner.Z;
         var leader = world.Roster.Active[0];
+        // A player presses once the map has faded in (80071890 drops a request during the fade, 8009c178) and stands
+        // outside every exit region; the party is left standing.
+        Hold(null);
+        for (int frame = 0; frame < 600 && !(owner.FadeFrames == 0 && owner.Enabled && owner.Package.ExitAt(0, owner.X, owner.Z) < 0); frame++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+        for (int frame = 0; frame < 10; frame++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+        x = owner.X; z = owner.Z;
         // The press edge: held for two map frames, then released.
         for (int frame = 0; frame < 2; frame++) { Hold("battle_medium"); loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
         Hold(null);
@@ -48,7 +54,16 @@ public partial class ValidateDiscWorldMap
         if (!ReferenceEquals(world.Roster.Active[0], leader)) throw new InvalidOperationException("The map's menu replaced a roster record.");
         await Leave(MainMenuEntry.Items);
         await Enter(MainMenuEntry.Status); await Capture("map-menu-status"); await Leave(MainMenuEntry.Status);
-        await Enter(MainMenuEntry.Equip); await Capture("map-menu-equip"); await Leave(MainMenuEntry.Equip);
+        // Equip: the first accessory row (down), its list (confirm: the blank row heads it), confirm takes the accessory
+        // off into the accessory bank of the one inventory.
+        int Bank2() { int sum = 0; foreach (var stack in world.Inventory.Categories[2]) if (stack.Item != 0) sum += stack.Quantity; return sum; }
+        string worn = string.Join(",", leader.Accessories); int bank2 = Bank2();
+        await Enter(MainMenuEntry.Equip); await Capture("map-menu-equip");
+        await Tap("ui_down"); await Tap("ui_accept"); await Pause(0.2); await Capture("map-menu-equip-list"); await Tap("ui_accept"); await Pause(0.2);
+        GD.Print($"DISC_WORLDMAP menu equip leader_accessories={worn}->{string.Join(",", leader.Accessories)} accessory_bank_units={bank2}->{Bank2()} status=\"{menu.Status.Replace('\n', ' ')}\"");
+        if (worn != string.Join(",", leader.Accessories) && Bank2() == bank2) throw new InvalidOperationException("An accessory changed in the map's menu without the one inventory changing.");
+        if (!ReferenceEquals(world.Roster.Active[0], leader)) throw new InvalidOperationException("The map's menu replaced a roster record.");
+        await Leave(MainMenuEntry.Equip);
         while (menu.IsOpen) await Tap("ui_cancel");
         for (int frame = 0; frame < 10; frame++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
         if (loop.Failure != "") throw new InvalidOperationException(loop.Failure.Split('\n')[0]);
