@@ -30,6 +30,7 @@ public partial class FieldView
     public const int DefeatFrames=2;
     /// <summary>Battle frames since the party's opening animations started (2615 801e6bdc), or -1 once the battle runs.</summary>
     private int _battleOpeningTicks=-1;
+    private readonly float[] _battleOpeningGround=new float[3];
     private int _battleLeaveTicks,_battleRouteIndex,_battleDeathCursor,_battleResultStage,_battleResultSlot,_battleNotice;
     private ushort _battleDeadShown,_battlePopupMask;
     private bool _battleTravelFinal,_battleClipWaiting,_battleDrawingStarted,_battleImpactDisplayed;
@@ -156,6 +157,10 @@ public partial class FieldView
             for(int slot=0;slot<3;slot++)
             {
                 var member=state[slot];if(!member.Filled || member.Mounted)continue;
+                // 800ba8f4 grounds the sprite and records that position (+a0..+a4) before 801e6d34 compares +06 with +84,
+                // so the hold waits for the arena's ground height under the sprite, not for the formation row's height.
+                if(Field.GroundActor(member.ActorId)!=Error.Ok)throw new InvalidOperationException("Cannot ground a party sprite for its opening.");
+                _battleOpeningGround[slot]=Field.Actors[member.ActorId].Position.Y;
                 int starter=_battleDrawings.Find(BattleDrawingKind.Opening,slot,BattleDrawings.OpeningAnimation,damage:-1);
                 if(starter<0 || openings[slot]<0)throw new InvalidOperationException("This installation predates the party's opening animation; reinstall the battle.");
                 ScriptEvents!.Start(starter);
@@ -166,7 +171,7 @@ public partial class FieldView
         for(int slot=0;slot<3;slot++)
         {
             var member=state[slot];if(!member.Filled || member.Mounted)continue;
-            if(Math.Abs(Field.Actors[member.ActorId].Position.Y-member.Home.Y)>1f/64)return false;
+            if(Math.Abs(Field.Actors[member.ActorId].Position.Y-_battleOpeningGround[slot])>1f/64)return false;
         }
         _battleOpeningTicks=-1;return true;
     }
