@@ -59,6 +59,11 @@ public sealed partial class FieldInterpreter
             vm.Host.ScreenChanged(1);
             vm.Advance(11);
         });
+        // b4 n (80097364): the fade to black 80071dcc(n), operand 1 through 800acdec. b3 n (8009731c): layer 0 is reset
+        // (8007d93c(0): cleared, so a fade-out in progress or held black ends at once), then the fade from black
+        // 80071e58(n), which starts only while the hold is set. Both advance 3.
+        Register(0xb4, static vm => { if (vm.Host.Screen.FadeOut(vm.ImmediateOrVariable(1))) vm.Host.ScreenChanged(0); vm.Advance(3); });
+        Register(0xb3, static vm => { vm.Host.Screen.Reset(0); vm.Host.Screen.FadeIn(vm.ImmediateOrVariable(1)); vm.Host.ScreenChanged(0); vm.Advance(3); });
         Register(0xe7, static vm =>                                                                  // 80091a78
         {
             var screen = vm.Host.Screen;   // low bytes of three 800acdec operands

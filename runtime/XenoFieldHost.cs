@@ -234,6 +234,8 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>Once per field frame before the scripts: records whose engine window the player closed are freed.</summary>
     public void SyncDialogueWindows()
     {
+        // The window frame reads the field's pressed word (800c2694, d5-masked): confirm advances the presenter.
+        if ((Field.Input.Pressed & 0x20) != 0 && Scene.Dialogues.Count > 0) Scene.AdvanceDialogue();
         foreach (var window in DialogueWindows.Windows)
             if (window.Age != 0xffff && !Scene.Dialogues.ContainsKey(window.Owner.ToString())) Free(window);
     }
@@ -273,8 +275,9 @@ public sealed class XenoFieldHost : IFieldHost
             Fixed3 target = CameraGoal(CameraFocus.Target), eye = CameraGoal(CameraFocus.Eye);
             Camera.ViewHeading = (short)(Arctangent.Atan2(target.Z - eye.Z, target.X - eye.X) - 0x400);
         }
-        // 800adc08 (the hold that keeps a finished black layer active) has no established writer yet: clear.
-        for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: false);
+        // 80071cb4 -> 80071a8c: the layers advance while the field loop's screen state is 2; the 800adc08 hold (b4 sets
+        // it, b3 and the field entry clear it) keeps a finished layer active.
+        if (Screen.Loop == 2) for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: Screen.Hold == 1);
         Scene.SetCameraScriptMode(Camera.Mode == 1);
     }
 
@@ -282,9 +285,15 @@ public sealed class XenoFieldHost : IFieldHost
     public FieldControl Control => Field.Control;
     /// <summary>8003fa38 on the campaign's one kernel seed (XenoWorld.NextRandom).</summary>
     public int KernelRandom() => World.NextRandom();
-    /// <summary>800adb2c / 8004f308 / 800adb90 have no owner on the disc path yet (sound load, CD and the fe 4a family
-    /// set them in retail); none of them is raised, so the field is never busy.</summary>
-    public bool FieldBusy => false;
+    /// <summary>
+    /// 98 / 12's busy test (800932fc..80093338), each word from its owner:
+    /// 8004f308 == -1, the field music step has work left (XenoSound.PendingMusic: 80085b20 arms it, 80078b5c steps it);
+    /// 800adb2c, the overlay file loader 80085560 has a read in flight (its one caller is the music bank load 80085bcc;
+    /// XenoSound loads a bank whole, so it is never in flight at a script step);
+    /// 800adb90, fe 4a's sound file read waits for fe 4b (set 8008ae10, cleared 8008aa04; neither opcode runs on the disc
+    /// path yet, so it is never set: their owner adds the word here).
+    /// </summary>
+    public bool FieldBusy => Sound.PendingMusic == -1;
     /// <summary>800adb70: the movie owner has a movie starting or running (98 waits; the dialogue opener skips its disc check).</summary>
     public bool MovieRequested => Field.Movie.Active != null;
     /// <summary>98 / 12: the one transition owner takes the change (scripts stop while it is pending, 800adb1c) and
@@ -318,6 +327,16 @@ public sealed class XenoFieldHost : IFieldHost
     public void ScreenChanged(int layer)
     {
         var effect = Screen.Effects[layer];
+        if (layer == 0)
+        {
+            // Layer 0 is the fader (80071dcc / 80071e58: grey, mode 2, to 0xff00 or from it): the engine's screen fader
+            // goes to black or from it over the same frames; with no frames (a zero divisor) it stays where it starts.
+            if (effect.Mode != 2 || effect.Red != effect.Green || effect.Red != effect.Blue) throw new InvalidOperationException($"Screen layer 0 is the fader; mode {effect.Mode} colour {effect.Red:x}/{effect.Green:x}/{effect.Blue:x} is not a fade.");
+            if (effect.Active == 0) Scene.FadeScreen(fadeIn: true, 1);
+            else if ((short)effect.Ticks > 0) { Scene.FadeScreen(fadeIn: effect.RedStep < 0, effect.Ticks); Scene.ScreenFade.Color = new Color(0, 0, 0, effect.Red / 65280f); Scene.FadeJob.Start = Scene.ScreenFade.Color; }
+            else Scene.FadeScreen(fadeIn: effect.Red == 0, 1);
+            return;
+        }
         float Channel(int value, int step) => Math.Clamp((value + (long)step * effect.Ticks) / 65280f, 0, 1);
         var (blend, gain, alpha) = effect.Mode switch
         {

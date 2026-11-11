@@ -1,16 +1,24 @@
 using Godot;
 using System;
+using System.Collections.Generic;
 using Xeno.Field;
 
 namespace Xeno.Tests;
 
 /// <summary>
-/// New Game on the disc path (TitleLoop.DiscFields): the title as installed, then the first field loaded from the
-/// copied disc and run by the field interpreter at 30 Hz with real (simulated) input. Prints where it stands each
-/// second and the first stop (an opcode not yet implemented names itself). Args: --disc-root=PATH --ticks=N.
+/// New Game on the disc path (TitleLoop.DiscFields): the title as installed, then the fields loaded from the copied disc
+/// and run by the field interpreter at 30 Hz, driven like a player with real input (Godot input actions that the title
+/// loop reads into the pad word): confirm is tapped while a dialogue window is up, and the held directions of
+/// <c>--walk</c> are pressed while none is. Prints the windows, field changes, a summary of where every actor's script
+/// waits when nothing changes for a while, and the first stop (an opcode not yet implemented names itself).
+/// Args: --disc-root=PATH --ticks=N [--capture=PATH (a .png per window, field and stop: PATH-NN.png)]
+/// [--walk=DIR:TICKS,... (DIR up/down/left/right/none; the schedule runs while no window is up, the last entry repeats)].
 /// </summary>
 public partial class ValidateDiscOpening : Node
 {
+    private static readonly Dictionary<string, string> Directions = new() { ["up"] = "ui_up", ["down"] = "ui_down", ["left"] = "ui_left", ["right"] = "ui_right" };
+    private string _capture = ""; private int _captures;
+
     public override async void _Ready()
     {
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -19,8 +27,19 @@ public partial class ValidateDiscOpening : Node
         try
         {
             TitleLoop.DiscFields = true;
-            int ticks = 1800;
-            foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
+            int ticks = 1800; var walk = new List<(string? Action, int Ticks)>();
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
+                else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) _capture = arg[10..];
+                else if (arg.StartsWith("--walk=", StringComparison.Ordinal))
+                    foreach (string step in arg[7..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var parts = step.Split(':');
+                        if (parts.Length != 2 || !(parts[0] == "none" || Directions.ContainsKey(parts[0])) || !int.TryParse(parts[1], out int count) || count <= 0) throw new ArgumentException("Bad --walk step: " + step);
+                        walk.Add((parts[0] == "none" ? null : Directions[parts[0]], count));
+                    }
+            }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             loop.ReturnToTitle(); bool selected = false;
@@ -35,30 +54,93 @@ public partial class ValidateDiscOpening : Node
             Input.ActionRelease("ui_accept");
             if (!selected) throw new InvalidOperationException("New Game was not reached on the title.");
             GD.Print("DISC_OPENING new_game selected");
-            int lastField = -1; int dialogues = 0;
-            string capture = "";
-            foreach (string arg in OS.GetCmdlineUserArgs()) if (arg.StartsWith("--capture=", StringComparison.Ordinal)) capture = arg[10..];
+            DiscFieldView? lastView = null; string shown = ""; int confirmAge = 0, walkStep = 0, walkLeft = walk.Count > 0 ? walk[0].Ticks : 0, quiet = 0;
+            string? held = null; long lastSignature = 0;
             for (int tick = 0; tick < ticks; tick++)
             {
-                if (loop.Failure != "") { GD.Print("DISC_OPENING stop field=" + loop.FieldId + " executed=" + (IsInstanceValid(loop.DiscField) ? loop.DiscField!.Interpreter.Executed : 0) + " reason=" + loop.Failure.Split('\n')[0]); break; }
+                if (loop.Failure != "")
+                {
+                    GD.Print("DISC_OPENING stop field=" + loop.FieldId + " executed=" + (IsInstanceValid(loop.DiscField) ? loop.DiscField!.Interpreter.Executed : 0) + " reason=" + loop.Failure.Split('\n')[0]);
+                    await Capture("stop");
+                    break;
+                }
+                bool window = false;
                 if (IsInstanceValid(loop.DiscField))
                 {
                     var view = loop.DiscField!;
-                    if (view.FieldId != lastField) { lastField = view.FieldId; GD.Print($"DISC_OPENING field={view.FieldId} actors={view.Interpreter.Entities.Length} startup_executed={view.Interpreter.Executed} tick={tick}"); }
-                    if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} field={view.FieldId} executed={view.Interpreter.Executed}");
-                    // A dialogue window the scripts opened (8009c5a8 -> the engine presenter): report it once, with a capture.
-                    if (view.Field.Dialogues.Count > dialogues)
+                    if (view != lastView)
                     {
-                        dialogues = view.Field.Dialogues.Count;
-                        foreach (var (actor, dialogue) in view.Field.Dialogues) GD.Print($"DISC_OPENING dialogue tick={tick} field={view.FieldId} actor={actor} text=\"{dialogue.Label.Text.Replace("\n", " ")}\" box={dialogue.Panel.Position}/{dialogue.Panel.Size}");
-                        if (capture != "") { await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.SavePng(capture); GD.Print("DISC_OPENING capture " + capture); capture = ""; }
+                        lastView = view; shown = ""; quiet = 0;
+                        GD.Print($"DISC_OPENING field={view.FieldId} entry={loop.FieldEntry} actors={view.Interpreter.Entities.Length} startup_executed={view.Interpreter.Executed} tick={tick}");
                     }
+                    if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} field={view.FieldId} executed={view.Interpreter.Executed} hold={view.State.Control.PlayerHold} held=0x{view.State.Input.Buttons:x}");
+                    window = view.Field.Dialogues.Count > 0;
+                    // Each dialogue window the scripts open (8009c5a8 -> the engine presenter): its text as it stands, once.
+                    var texts = new List<string>();
+                    foreach (var (actor, dialogue) in view.Field.Dialogues) texts.Add($"actor={actor} text=\"{dialogue.Label.Text.Replace("\n", " ")}\" box={dialogue.Panel.Position}/{dialogue.Panel.Size}");
+                    string now = string.Join(" | ", texts);
+                    if (now != shown && window && !now.Contains("text=\"\"", StringComparison.Ordinal))
+                    {
+                        shown = now; GD.Print($"DISC_OPENING dialogue tick={tick} field={view.FieldId} {now}");
+                        await Capture("window");
+                    }
+                    else if (!window) shown = "";
+                    // Where the scripts wait: a summary when the state signature has not changed for 300 frames.
+                    long signature = Signature(view);
+                    if (signature != lastSignature) { lastSignature = signature; quiet = 0; }
+                    else if (++quiet == 300) { GD.Print($"DISC_OPENING waiting tick={tick} field={view.FieldId} window={window} {Waits(view)}"); await Capture("waiting"); }
                 }
+                // The player: tap confirm while a window is up (two frames down, then up), else follow the walk schedule.
+                string? want = null;
+                // A player taps confirm through windows and scenes that wait for a button; with control and a walk
+                // schedule, the schedule's direction is held instead.
+                bool walking = !window && walk.Count > 0 && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold == 0;
+                if (walking)
+                {
+                    confirmAge = 0; want = walk[walkStep].Action;
+                    if (--walkLeft <= 0 && walkStep < walk.Count - 1) { walkStep++; walkLeft = walk[walkStep].Ticks; GD.Print($"DISC_OPENING walk step={walkStep} {walk[walkStep].Action ?? "none"} tick={tick}"); }
+                }
+                else { confirmAge++; if (confirmAge % 12 < 2) want = "ui_accept"; }
+                if (want != held) { if (held != null) Input.ActionRelease(held); if (want != null) Input.ActionPress(want); held = want; }
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
+            if (held != null) Input.ActionRelease(held);
+            if (IsInstanceValid(loop.DiscField)) GD.Print($"DISC_OPENING end field={loop.DiscField!.FieldId} {Waits(loop.DiscField)}");
+            await Capture("end");
             code = 0;
         }
         catch (Exception error) { GD.PrintErr("DISC_OPENING error " + error); }
         GetTree().Quit(code);
+    }
+
+    private static long Signature(DiscFieldView view)
+    {
+        long hash = view.Field.Dialogues.Count;
+        foreach (var entity in view.Interpreter.Entities) hash = hash * 31 + entity.Pc * 7 + entity.CurrentSlot;
+        return hash;
+    }
+
+    /// <summary>Each scheduled actor's running slot and the opcode at its PC.</summary>
+    private static string Waits(DiscFieldView view)
+    {
+        var parts = new List<string>(); var code = view.Interpreter.Code;
+        for (int actor = 0; actor < view.Interpreter.Entities.Length; actor++)
+        {
+            var entity = view.Interpreter.Entities[actor];
+            if ((entity.ObjectFlags & 0xf00) == 0 || (entity.Flags4 & 0x100000) != 0 || entity.Pc >= code.Length) continue;
+            var info = FieldOpcodes.At(code, entity.Pc);
+            parts.Add($"a{actor}:s{entity.CurrentSlot}@{entity.Pc:x4}={(info.Code >= 0x100 ? "fe" + (info.Code & 0xff).ToString("x2") : info.Code.ToString("x2"))}");
+        }
+        return string.Join(" ", parts);
+    }
+
+    private async System.Threading.Tasks.Task Capture(string what)
+    {
+        if (_capture == "" || DisplayServer.GetName() == "headless") return;
+        await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+        using var image = GetViewport().GetTexture().GetImage();
+        string path = _capture.EndsWith(".png", StringComparison.Ordinal) ? _capture[..^4] : _capture;
+        path = $"{path}-{++_captures:d2}-{what}.png";
+        image.SavePng(path); GD.Print("DISC_OPENING capture " + path);
     }
 }

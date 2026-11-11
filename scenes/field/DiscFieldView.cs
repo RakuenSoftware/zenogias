@@ -56,23 +56,30 @@ public partial class DiscFieldView : Node3D
             State.Control.Field = loop.FieldId;
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
+            int entryTicks = State.Control.TransitionTicks; // 800a5eb4: 800afd14 as field init left it, kept over the startup scripts
             Interpreter.Start();
             // 800a5ed0: after field init (80070cc8 runs the startup scripts, 800a28d4 -> 800a1ec8) a pending music change
             // is requested (80085b20); 75 in a startup script names the field's music this way.
             if (sound.PendingMusic == -1) sound.RequestMusic(sound.RequestedMusic);
+            // 800a5f0c: the field fades in from black over those frames (80071e58). A field change's overlay draws that
+            // fade itself (FieldChangeOverlay's entering stage); otherwise the scene's fader does.
+            if (State.Screen.FadeIn(entryTicks) && loop.FieldChange == null) Host.ScreenChanged(0);
             loop.DiscFieldReady(this);
         }
         catch (Exception error) { loop.FieldFailed($"Cannot run field {FieldId} from the disc: {error}"); }
     }
 
-    /// <summary>One field frame of scripts (800a2030).</summary>
-    public void Tick()
+    /// <summary>One field frame of scripts (800a2030) with the held pad word (800afe9c, original layout).</summary>
+    public void Tick(int buttons)
     {
+        State.Input.SetButtons(buttons);
         Host.CameraFrame();
         Host.SyncDialogueWindows();
         Interpreter.Frame();
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
+        Field.AdvancePresentation(); // the frame's draw (800756f0): the scene's jobs (camera moves, fader, windows) step once
+        State.Input.Pressed = 0; // 80074754 builds the pressed word per frame: this frame's edges are spent
         // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.
         if (State.Transition.Phase == FieldTransitionPhase.Ready)
         {
