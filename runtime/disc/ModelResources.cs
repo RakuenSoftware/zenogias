@@ -6,30 +6,43 @@ using System.IO;
 namespace Xeno.Disc;
 
 /// <summary>
-/// The resource container that Gear rigs (directory 4) and battle arenas (directory 15) use: u32 count, then u32
-/// offsets; a zero offset is an empty slot, and each part runs to the next non-zero offset (or the end).
+/// The one "u32 count, u32 offsets[count]" container reader, used by Gear rigs (directory 4), battle arenas (directory 15),
+/// field archive tables (images, models, sprite banks, sprite pages), sprite and text bundles and the world map's texture
+/// lists. Offsets are relative to the container; a zero offset is an empty slot.
 /// </summary>
 public static class ResourceContainer
 {
-    public static byte[][] Split(byte[] data)
+    /// <summary>The offsets, checked to lie after the offset table and inside the container (zero = empty slot).</summary>
+    public static int[] Offsets(byte[] data, int minCount = 1, int maxCount = 255, bool ascending = true)
     {
         if (data.Length < 4) throw new InvalidDataException("Resource container has no count.");
         int count = BinaryPrimitives.ReadInt32LittleEndian(data);
-        if (count is <= 0 or >= 256 || 4 + count * 4 > data.Length) throw new InvalidDataException($"Resource container count {count} is invalid for {data.Length} bytes.");
+        if (count < minCount || count > maxCount || 4L + count * 4L > data.Length) throw new InvalidDataException($"Resource container count {count} is invalid for {data.Length} bytes.");
         var offsets = new int[count]; int previous = 0;
         for (int index = 0; index < count; index++)
         {
             offsets[index] = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4 + index * 4));
-            if (offsets[index] != 0 && (offsets[index] < 4 + count * 4 || offsets[index] > data.Length)) throw new InvalidDataException($"Resource container part {index} starts at {offsets[index]:#x}, outside {data.Length} bytes.");
-            if (offsets[index] != 0) { if (offsets[index] < previous) throw new InvalidDataException("Resource container offsets are not ascending."); previous = offsets[index]; }
+            if (offsets[index] != 0 && (offsets[index] < 4 + count * 4 || offsets[index] > data.Length)) throw new InvalidDataException($"Resource container part {index} starts at 0x{offsets[index]:x}, outside {data.Length} bytes.");
+            if (ascending && offsets[index] != 0) { if (offsets[index] < previous) throw new InvalidDataException("Resource container offsets are not ascending."); previous = offsets[index]; }
         }
-        var parts = new byte[count][];
-        for (int index = 0; index < count; index++)
+        return offsets;
+    }
+
+    /// <summary>The parts. Gear resources and arenas: 1..255 parts with ascending offsets (the defaults).</summary>
+    public static byte[][] Split(byte[] data, int minCount = 1, int maxCount = 255, bool ascending = true)
+    {
+        var offsets = Offsets(data, minCount, maxCount, ascending);
+        var parts = new byte[offsets.Length][];
+        for (int index = 0; index < offsets.Length; index++)
         {
-            if (offsets[index] == 0) { parts[index] = []; continue; }
+            int start = offsets[index];
+            if (start == 0) { parts[index] = []; continue; }
             int end = data.Length;
-            for (int next = index + 1; next < count; next++) if (offsets[next] != 0) { end = offsets[next]; break; }
-            parts[index] = data[offsets[index]..end];
+            // Ascending containers: a part ends at the next non-zero offset, so a repeated offset keeps an empty slot
+            // before the next resource (battle and field pose tables). Unordered tables: at the next higher offset.
+            if (ascending) { for (int next = index + 1; next < offsets.Length; next++) if (offsets[next] != 0) { end = offsets[next]; break; } }
+            else foreach (int other in offsets) if (other > start && other < end) end = other;
+            parts[index] = data[start..end];
         }
         return parts;
     }

@@ -50,9 +50,7 @@ public sealed class WorldMapScene
         foreach (int number in new[] { 3, 2 })
         {
             var data = XenoDisc.Unpack(disc.File(program.FileIndex(disc, map.Configuration, number)));
-            int count = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(data));
-            if (4 + count * 4 > data.Length) throw new InvalidDataException($"World-map {map.Configuration} texture file b+{number} cannot hold {count} offsets.");
-            for (int index = 0; index < count; index++) vram.Upload(PsxTim.Read(data, checked((int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4 + index * 4)))));
+            foreach (int offset in ResourceContainer.Offsets(data, 0, int.MaxValue / 4, ascending: false)) vram.Upload(PsxTim.Read(data, offset));
         }
         var pictures = new VramPictureSet(vram);
         var terrain = BuildTerrain(disc, map, pictures, out var vertices, out var triangles);

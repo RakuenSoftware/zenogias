@@ -14,12 +14,12 @@ public static partial class Program
     {
         int rigs = 0, rigFailures = 0, poses = 0, programs = 0, instructions = 0;
         var failures = new Dictionary<string, int>(); var opcodes = new SortedDictionary<int, int>();
-        for (int resource = 0; 0x6b9 + resource * 2 < 0x778; resource++)
+        for (int resource = 0; resource < GearRigSource.Count; resource++)
         {
-            if (disc.DirectoryFile(4, 0x6b8 + resource * 2).Length == 0) continue;
+            if (disc.DirectoryFile(4, GearRigSource.AnimationFile + resource * 2).Length == 0) continue;
             rigs++;
-            RigData rig;
-            try { rig = RigData.Field(disc, resource); rig.BasePose(); }
+            GearRigData rig;
+            try { rig = GearRigSource.Load(disc, resource); rig.BasePose(); }
             catch (Exception error) { rigFailures++; Add(failures, "rig: " + Feature(error), $"rig-{resource}"); continue; }
             var basePose = rig.BasePose();
             for (int pose = 0; pose < rig.Poses.Length; pose++)
@@ -33,7 +33,7 @@ public static partial class Program
             {
                 if (rig.Programs[program].Length == 0) continue;
                 programs++;
-                try { foreach (var instruction in RigData.Disassemble(rig.Programs[program])) { instructions++; opcodes[instruction.Opcode] = opcodes.GetValueOrDefault(instruction.Opcode) + 1; } }
+                try { foreach (var instruction in GearRigData.Disassemble(rig.Programs[program])) { instructions++; opcodes[instruction.Opcode] = opcodes.GetValueOrDefault(instruction.Opcode) + 1; } }
                 catch (Exception error) { Add(failures, "program: " + Feature(error), $"rig-{resource}/animation-{program}"); }
             }
         }
@@ -45,17 +45,17 @@ public static partial class Program
 
     static void DumpRig(XenoDisc disc, int resource, string output)
     {
-        var rig = RigData.Field(disc, resource);
+        var rig = GearRigSource.Load(disc, resource);
         var basePose = rig.BasePose();
         object Pose(RigPoseSample sample) => new { r = Rows(sample.Rotations), p = Rows(sample.Translations) };
         static int[][] Rows(int[,] values) => Enumerable.Range(0, values.GetLength(0)).Select(row => new[] { values[row, 0], values[row, 1], values[row, 2] }).ToArray();
         var document = new
         {
-            scale = rig.Scale, default_pose = rig.DefaultPose, relocate = rig.RelocatedTextures, blocks = rig.ModelBlockCount,
-            nodes = rig.Nodes.Select(node => new[] { node.Model, node.Parent }).ToArray(),
+            scale = rig.Scale, default_pose = rig.DefaultPose, relocate = rig.Relocated, blocks = rig.Geometry.Blocks.Count,
+            nodes = rig.Bones.Select(bone => new[] { bone.Model, bone.Parent }).ToArray(),
             base_pose = Pose(basePose),
             poses = rig.Poses.Select(pose => pose.Length == 0 ? null : new { once = rig.Keyframes(pose, basePose, false).Select(Pose).ToArray(), loop = rig.Keyframes(pose, basePose, true).Select(Pose).ToArray() }).ToArray(),
-            programs = rig.Programs.Select(program => program.Length == 0 ? null : RigData.Disassemble(program).Select(item => new { pc = item.Offset, op = item.Opcode, arg = item.Argument }).ToArray()).ToArray(),
+            programs = rig.Programs.Select(program => program.Length == 0 ? null : GearRigData.Disassemble(program).Select(item => new { pc = item.Offset, op = item.Opcode, arg = item.Argument }).ToArray()).ToArray(),
         };
         File.WriteAllText(output, JsonSerializer.Serialize(document));
     }

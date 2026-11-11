@@ -170,22 +170,10 @@ public sealed class FieldArchive
     /// </summary>
     public static IReadOnlyList<ReadOnlyMemory<byte>> Members(byte[] table)
     {
-        if (table.Length < 4) throw new InvalidDataException("Member table has no count.");
-        int count = BinaryPrimitives.ReadInt32LittleEndian(table);
-        if (count < 0 || 4 + count * 4 > table.Length) throw new InvalidDataException($"Member table count {count} does not fit {table.Length} bytes.");
-        var offsets = new int[count];
-        for (int index = 0; index < count; index++)
-        {
-            offsets[index] = BinaryPrimitives.ReadInt32LittleEndian(table.AsSpan(4 + index * 4));
-            if (offsets[index] < 4 + count * 4 || offsets[index] > table.Length) throw new InvalidDataException($"Member {index} starts at 0x{offsets[index]:x}, outside {table.Length} bytes.");
-        }
-        var members = new ReadOnlyMemory<byte>[count];
-        for (int index = 0; index < count; index++)
-        {
-            int start = offsets[index], end = table.Length;
-            foreach (int other in offsets) if (other > start && other < end) end = other;
-            members[index] = table.AsMemory(start, end - start);
-        }
+        // Field tables may be empty and need not be ascending; the one container reader splits them.
+        var parts = ResourceContainer.Split(table, 0, int.MaxValue / 4, ascending: false);
+        var members = new ReadOnlyMemory<byte>[parts.Length];
+        for (int index = 0; index < parts.Length; index++) members[index] = parts[index];
         return members;
     }
 }

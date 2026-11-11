@@ -42,20 +42,6 @@ public static partial class Program
         return vram;
     }
 
-    /// <summary>The members of a u32-count, u32-offset container.</summary>
-    public static (int Start, int End)[] Members(byte[] data)
-    {
-        if (data.Length < 4) throw new InvalidDataException($"Container of {data.Length} bytes has no count.");
-        uint count = BinaryPrimitives.ReadUInt32LittleEndian(data);
-        if (count > 4096 || 4 + count * 4 > data.Length) throw new InvalidDataException("Invalid container.");
-        var offsets = new int[count + 1];
-        for (int index = 0; index < count; index++) offsets[index] = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4 + index * 4));
-        offsets[count] = data.Length;
-        var result = new (int, int)[count];
-        for (int index = 0; index < count; index++) result[index] = (offsets[index], offsets[index + 1]);
-        return result;
-    }
-
     public sealed record SpriteSource(string Name, string Kind, Func<byte[]> Data, SpriteHost Host, Func<SpriteSheet>? Sheet = null);
 
     /// <summary>Every sprite bank the disc's loaders address (see HANDOFF.md for the retail addresses).</summary>
@@ -84,15 +70,15 @@ public static partial class Program
         {
             byte[] archive = disc.Field(field);
             if (!HasArchive(archive)) continue;
-            byte[] banks = []; (int Start, int End)[] members = []; Exception? failure = null;
-            try { banks = new FieldArchive(archive).SpriteBanks; members = banks.Length == 0 ? [] : Members(banks); }
+            IReadOnlyList<ReadOnlyMemory<byte>> members = []; Exception? failure = null;
+            try { var banks = new FieldArchive(archive).SpriteBanks; members = banks.Length == 0 ? [] : FieldArchive.Members(banks); }
             catch (Exception error) { failure = error; }
             if (failure != null) { int f0 = field; var thrown = failure; yield return new($"field-{f0}", "field-archive", () => throw thrown, SpriteHost.Field); continue; }
-            for (int bank = 0; bank < members.Length; bank++)
+            for (int bank = 0; bank < members.Count; bank++)
             {
-                int f = field, b = bank; var (start, end) = members[bank];
+                int f = field, b = bank; var member = members[bank];
                 var origin = (BinaryPrimitives.ReadInt16LittleEndian(archive.AsSpan(b * 8)), BinaryPrimitives.ReadInt16LittleEndian(archive.AsSpan(b * 8 + 2)));
-                yield return new($"field-{f}-{b}", "field-archive", () => banks[start..end], SpriteHost.Field, () =>
+                yield return new($"field-{f}-{b}", "field-archive", () => member.ToArray(), SpriteHost.Field, () =>
                 {
                     PsxVram? vram = null;
                     if (vramCache == null || !vramCache.TryGetValue(f, out vram)) { shared ??= new FieldSharedResources(disc); vram = FieldVramOf(disc, f, shared); if (vramCache != null) { vramCache.Clear(); vramCache[f] = vram; } }
