@@ -44,6 +44,8 @@ public interface IBattleEffectHost
     void Spawned(BattleEffectTask child);
     /// <summary>The task's program ended or the task was released (96, 8e on a child).</summary>
     void Released(BattleEffectTask task);
+    /// <summary>MoveImage (8004495c) on the battle's one VRAM: the rectangle (x, y, width, height) is copied to (toX, toY).</summary>
+    void MoveImage(int x, int y, int width, int height, int toX, int toY) => throw new BattleEffectException($"MoveImage ({x},{y},{width},{height}) -> ({toX},{toY}): this host has no VRAM.");
 }
 
 /// <summary>An effect instruction the interpreter has no handler for, or a state the handler cannot model.</summary>

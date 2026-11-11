@@ -142,8 +142,9 @@ public partial class DiscBattleView : Node3D
                     continue;
                 }
                 SpriteBank bank; SpriteSheet? sheet = null; int stance;
-                // Enemies stand in their roster entry's default animation (+11); the party in animation 0 (the converter's opening; not yet traced).
-                if (slot < 3) { bank = BattleSprites.Party(disc, participant.Character.Id); stance = 0; }
+                // Enemies stand in their roster entry's default animation (+11); the party in animation 1 (801e67a4 -> 800ba984:
+                // stance and first animation 1).
+                if (slot < 3) { bank = BattleSprites.Party(disc, participant.Character.Id); stance = 1; }
                 else { (bank, var enemySheet) = roster.Drawing(participant.EnemyType); sheet = enemySheet; stance = roster.Entries[participant.EnemyType].DefaultAnimation; }
                 _drawings[slot] = (bank, bank.SheetPictures ? sheet : null, new SortedSet<int> { stance });
                 // The party member's attack bundle (the alternate set +4c): its frames join the drawing from AlternateFrames.
@@ -222,6 +223,12 @@ public partial class DiscBattleView : Node3D
             var file = disc.DirectoryFile(Xeno.Battle.BattleEffectBanks.AbilityDirectory, ability * 2 + 0x21);
             if (file.Length <= 0x10) return;
             FieldVram.UploadStream(Pictures.Words, file);
+            foreach (var slot in _sheetSetSlots) _staleSheetSlots.Add(slot);
+        };
+        // MoveImage (8004495c) from the effects (c3 6b) and the ability load (resource e3h) on the battle's one VRAM.
+        Playback.VramMove = (x, y, width, height, toX, toY) =>
+        {
+            Pictures.Words.Move(x, y, width, height, toX, toY);
             foreach (var slot in _sheetSetSlots) _staleSheetSlots.Add(slot);
         };
         Playback.ReloadResidentWaves = () => throw new NotSupportedException("800bf9ec: directory 0x2c file 1's waves are uploaded again through 8002dde4, which the sound host does not model.");

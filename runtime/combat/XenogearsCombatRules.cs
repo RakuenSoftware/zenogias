@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Wol.Engine.Combat;
 
 namespace Xeno.Combat;
@@ -354,7 +355,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 }
                 if (action.Kind != BattleActionKind.Attack) continue;
                 if ((action.TargetMask & (65535 ^ supportedMask)) != 0) return new(false, $"Unsupported combat packet target: actor={participant.Slot}, targets={action.TargetMask:x}, installed={supportedMask:x}.");
-                if ((uint)action.DamageRecord >= profile.Records.Length || profile.Records[action.DamageRecord] is not { } recipients) return new(false, "Unsupported combat packet record.");
+                if ((uint)action.DamageRecord >= profile.Records.Length || profile.Records[action.DamageRecord] is not { } recipients) return new(false, $"Unsupported combat packet record {action.DamageRecord} of slot {participant.Slot} (character {participant.Character.Id}, mounted {participant.Mounted}, {profile.Records.Length} records).");
                 for (int targetSlot=0;targetSlot<11;targetSlot++) if ((action.TargetMask&(1<<targetSlot))!=0) { action.Target=targetSlot;break; }
                 if(action.TargetMask!=0)participant.CurrentTarget=action.Target;
                 aggregate.Clear(); for (int i = 0; i < aggregate.Length; i++) aggregate[i].Type = -1;
@@ -525,6 +526,16 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 }
                 if (cycle.Stage == TurnStage.Finish)
                 {
+                    // 80072178..800721c8: every slot's current target is chosen again (800841e0) and its side byte set (80085310).
+                    for (int each = 0; each < BattleState.SlotCount; each++)
+                    {
+                        var p = battle[each]; if (!p.Filled) continue;
+                        var opponents = new List<BattleParticipant>();
+                        foreach (int other in each < 3 ? cycle.Enemies : cycle.Party) if (battle[other].Filled) opponents.Add(battle[other]);
+                        var chosen = Execute(world, new CombatCommand(CombatOperation.PrioritizeTargets, p, Targets: opponents.ToArray()), executor); if (!chosen.Succeeded) return chosen;
+                        p.CurrentTarget = battle.Priority.Default;
+                        p.Side = (uint)p.CurrentTarget < BattleState.SlotCount && (ushort)Math.Round(battle[p.CurrentTarget].Home.X * 64) < (ushort)Math.Round(p.Home.X * 64);
+                    }
                     var tick = TurnEndStatus(battle, participant); if (!tick.Succeeded) return tick;
                     // 80072238: the end poses (800bfe48) run before the turn's reload; the presenter completes them.
                     if (battle.TurnEnd.Presented) { battle.TurnEnd.Requested = checked(battle.TurnEnd.Requested + 1); cycle.Stage = TurnStage.Poses; return CommandResult.Success; }
