@@ -70,6 +70,13 @@ internal static class RetailCases
         var party = item.GetProperty("party").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var host = new Host(party) { Buttons = item.GetProperty("pad").GetInt32(), AccumulatedButtons = item.GetProperty("accumulated").GetInt32() };
         bool camera = item.TryGetProperty("camera", out var cameraHex);
+        if (item.TryGetProperty("lifecycle", out var lifecycleHex))
+        {
+            var words = Convert.FromHexString(lifecycleHex.GetString()!);
+            host.Control.Running = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(4)); host.Control.Ready = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0xc));
+            host.Control.PlayerHold = item.GetProperty("hold").GetInt32();
+            host.MenuDisabled = item.GetProperty("switches")[0].GetInt32() != 0; host.CompassHidden = item.GetProperty("switches")[1].GetInt32() != 0;
+        }
         if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!));
         if (camera) CameraRegisters.Load(host, Convert.FromHexString(cameraHex.GetString()!), item.GetProperty("release").GetInt32());
         if (item.TryGetProperty("positions", out var positions))
@@ -92,6 +99,10 @@ internal static class RetailCases
         {
             string? difference = CameraRegisters.Diff(host, Convert.FromHexString(cameraHex.GetString()!), Convert.FromHexString(after.GetProperty("camera").GetString()!), after.GetProperty("release").GetInt32());
             if (difference is not null) return "camera " + difference;
+            if (after.GetProperty("hold").GetInt32() != (short)host.Control.PlayerHold) return $"800b2176 retail {after.GetProperty("hold").GetInt32()}, runtime {host.Control.PlayerHold}";
+            if ((after.GetProperty("switches")[0].GetInt32() != 0) != host.MenuDisabled || (after.GetProperty("switches")[1].GetInt32() != 0) != host.CompassHidden) return "menu / compass switch";
+            if (after.GetProperty("switches")[0].GetInt32() > 1 || after.GetProperty("switches")[1].GetInt32() > 1) return "menu / compass byte is not 0/1";
+            if (after.GetProperty("lifecycle").GetString() != lifecycleHex.GetString()) return "retail changed a lifecycle word";
             difference = CameraRegisters.DiffScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!), Convert.FromHexString(after.GetProperty("screen").GetString()!));
             if (difference is not null) return "screen " + difference;
             if (after.GetProperty("projection").ValueKind == JsonValueKind.Number && (uint)after.GetProperty("projection").GetInt64() != (uint)host.Camera.Projection)

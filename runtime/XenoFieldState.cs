@@ -237,6 +237,8 @@ public sealed class XenoFieldState
     public readonly Xeno.Field.FieldCamera Camera = new();
     /// <summary>The screen colour effect layers (800b20fc + 0x58 * layer) that f1 starts.</summary>
     public readonly Xeno.Field.FieldScreen Screen = new();
+    /// <summary>Field lifecycle and control words (800b2176, 800adbdc, 800adbe4); -1 lifecycle words on field start.</summary>
+    public readonly Xeno.Field.FieldControl Control = new();
     public readonly FieldCameraOrbitControl CameraOrbitControl = new();
     public readonly FieldCheckpointState Checkpoint;
     public readonly FieldMenuState Menu = new();

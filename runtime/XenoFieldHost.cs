@@ -68,6 +68,9 @@ public sealed class XenoFieldHost : IFieldHost
     }
 
     public FieldScreen Screen => Field.Screen;
+    public FieldControl Control => Field.Control;
+    public bool MenuDisabled { get => Field.MenuDisabled; set => Field.MenuDisabled = value; }
+    public bool CompassHidden { get => Field.CompassHidden; set => Field.CompassHidden = value; }
     /// <summary>f1 started a screen colour layer: the engine's screen effect moves to the colour the layer reaches
     /// (current + step * frames) over the same frames. Modes 0 mix at half opacity, 1 add, 2 subtract, 3 add at a
     /// quarter: the PSX semi-transparency rates, as the converter's screen.color_effect lowering mapped them.</summary>

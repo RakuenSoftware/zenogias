@@ -1,0 +1,19 @@
+namespace Xeno.Field;
+
+/// <summary>
+/// Field lifecycle and control words the scene/control opcodes read and write, in retail units:
+/// 800b2176 the player-control hold (fe 54 sets -1, fe 53 clears it; the pad controller reads it), and the field
+/// lifecycle words 800adbdc (field running) and 800adbe4 that the field main loop sets to -1 when a field starts
+/// (80077fc8..80077fe4) and the field-change opcodes and the exit clear (56 800930b8, fe 84 800934d4, 71 80093630,
+/// 80079514). The menu and compass switches 800b21d0 / 800b21d1 are <c>XenoFieldState</c>'s and are reached through
+/// the host.
+/// </summary>
+public sealed class FieldControl
+{
+    /// <summary>800b2176 (s16): nonzero holds the player's control.</summary>
+    public int PlayerHold;
+    /// <summary>800adbdc: the field runs (cleared when it changes or exits).</summary>
+    public int Running = -1;
+    /// <summary>800adbe4: cleared by 56 (800930b8) while it hands over to the next field.</summary>
+    public int Ready = -1;
+}

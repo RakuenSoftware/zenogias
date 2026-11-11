@@ -68,6 +68,12 @@ public interface IFieldHost
     void ScreenChanged(int layer);
     /// <summary>e7 changed the clear colour (<see cref="FieldScreen.BackgroundRed"/>..).</summary>
     void BackgroundChanged();
+    /// <summary>Field lifecycle and control words (<see cref="FieldControl"/>).</summary>
+    FieldControl Control { get; }
+    /// <summary>800b21d0: the menu button does not open the main menu (fe 4f clears, fe 50 / fe 54 set, fe 53 clears).</summary>
+    bool MenuDisabled { get; set; }
+    /// <summary>800b21d1: the compass is not drawn (fe 51 clears, fe 52 / fe 54 set, fe 53 clears).</summary>
+    bool CompassHidden { get; set; }
     /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
     Fixed3 ActorPosition(int actor);
     /// <summary>8009cd18: the actor has an open dialogue window (one of the four windows at 800c2aa0, stride 0x498,
@@ -110,6 +116,9 @@ public class UnboundFieldHost : IFieldHost
     public virtual bool CameraMoving(CameraFocus focus) => Camera.Ticks(focus) != 0;
     public virtual CameraFollow CameraFollow => new(Camera.Heading, Camera.Pitch, Camera.Distance, Zoom);
     public FieldScreen Screen { get; } = new();
+    public FieldControl Control { get; } = new();
+    public bool MenuDisabled { get; set; }
+    public bool CompassHidden { get; set; }
     public virtual void ScreenChanged(int layer) { }
     public virtual void BackgroundChanged() { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();

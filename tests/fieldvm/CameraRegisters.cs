@@ -131,6 +131,7 @@ internal static class CameraRegisters
                 if (expected != actual) return $"layer {layer} {name}: retail {expected:x}, runtime {actual:x}";
                 for (int i = 0; i < size; i++) covered[layer * 0x58 + offset + i] = true;
             }
+        covered[0x800b2176 - 0x800b20fc] = covered[0x800b2177 - 0x800b20fc] = true;   // the player hold, compared on its own
         byte[] background = [screen.BackgroundRed, screen.BackgroundGreen, screen.BackgroundBlue];
         for (int i = 0; i < 3; i++)
         {

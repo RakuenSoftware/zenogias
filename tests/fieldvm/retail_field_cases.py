@@ -27,6 +27,8 @@ ACTOR_COUNT, START = 4, 0x200
 # Field camera block 800af880..800afa10 (FieldCamera), 800b21d8, the run budget 800afc7c.
 CAMERA, CAMERA_SIZE, RELEASE, BUDGET = 0x800af880, 0x1c8, 0x800b21d8, 0x800afc7c
 SCREEN, SCREEN_SIZE = 0x800b20fc, 0xa4   # screen colour effect layers and the clear colour 800b219c (FieldScreen)
+# Control words: player hold 800b2176, menu / compass 800b21d0 / 800b21d1, lifecycle 800adbd8..800adbec (FieldControl).
+HOLD, SWITCHES, LIFECYCLE, LIFECYCLE_SIZE = 0x800b2176, 0x800b21d0, 0x800adbd8, 0x14
 # COP2 code the camera handlers reach: SquareRoot0 / VectorNormal (80048c4c..), Square0 (8004a414), SetGeomScreen (8004a14c).
 GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a14c, 0x8004a150))
 WINDOWS = 0x800c2aa0
@@ -92,6 +94,7 @@ class Sandbox:
         self.w(VARS, bytes.fromhex(case['vars']))
         self.w(CAMERA, bytes.fromhex(case['camera'])); self.w(RELEASE, struct.pack('<I', case['release'])); self.w(BUDGET, struct.pack('<I', 8))
         self.w(SCREEN, bytes.fromhex(case['screen']))
+        self.w(HOLD, struct.pack('<h', case['hold'])); self.w(SWITCHES, bytes(case['switches'])); self.w(LIFECYCLE, bytes.fromhex(case['lifecycle']))
         self.gte = Gte(); self.projection = None
         for index, window in enumerate(case.get('windows', [])):
             base = WINDOWS + index * 0x498
@@ -106,7 +109,7 @@ class Sandbox:
         return dict(vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
                     windows=[dict(w6=struct.unpack('<h', self.r(WINDOWS + i * 0x498 + 6, 2))[0], wc=struct.unpack('<h', self.r(WINDOWS + i * 0x498 + 0xc, 2))[0], owner=struct.unpack('<h', self.r(WINDOWS + i * 0x498 + 0xe, 2))[0]) for i in range(4)],
                     accumulated=struct.unpack('<H', self.r(0x800afc6c, 2))[0],
-                    camera=self.r(CAMERA, CAMERA_SIZE).hex(), screen=self.r(SCREEN, SCREEN_SIZE).hex(), release=struct.unpack('<I', self.r(RELEASE, 4))[0], budget=struct.unpack('<I', self.r(BUDGET, 4))[0], projection=self.projection, yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
+                    camera=self.r(CAMERA, CAMERA_SIZE).hex(), screen=self.r(SCREEN, SCREEN_SIZE).hex(), release=struct.unpack('<I', self.r(RELEASE, 4))[0], budget=struct.unpack('<I', self.r(BUDGET, 4))[0], projection=self.projection, hold=struct.unpack('<h', self.r(HOLD, 2))[0], switches=list(self.r(SWITCHES, 2)), lifecycle=self.r(LIFECYCLE, LIFECYCLE_SIZE).hex(), yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
 
     def write_entity(self, base, e):
         self.w(base, struct.pack('<I', e['flags0'])); self.w(base + 4, struct.pack('<I', e['flags4']))
@@ -174,7 +177,7 @@ def instruction(rng, op):
     if op == 0xd0: return bytes([op]) + b''.join(u16(0x8000 | rng.randrange(0, 0x8000)) if rng.random() < 0.6 else u16(variable(rng)) for _ in range(5))
     if op == 0xf4: return bytes([op, rng.choice([0, 0, 1, rng.randrange(256)])])
     if op == 0x107: return bytes([0xfe, 0x07, rng.choice([0, 1, 2, rng.randrange(256)])])
-    if op in CAMERA_OPS: return camera_instruction(rng, op)
+    if op in CAMERA_OPS or op in CONTROL_OPS: return camera_instruction(rng, op)
     raise ValueError(op)
 
 
@@ -209,10 +212,12 @@ def camera_instruction(rng, op):
     if op == 0xe7: return bytes([op]) + b''.join(literal_or_variable(rng, [0, 0x40, 0xff, 0x1ff]) for _ in range(3))
     if op == 0x9d: return bytes([op]) + literal_or_variable(rng, [0x1000, 0x800, 0x2000, 0]) + bytes([rng.choice([0, 1, 30, 255])])
     if op == 0xf2: return bytes([op]) + b''.join(literal_or_variable(rng, [0, 1, 8, 100]) for _ in range(3)) + literal_or_variable(rng, [0, 1, 30])
+    if op in CONTROL_OPS: return bytes([0xfe, op & 0xff])
     if op == 0xa1: return bytes([op]) + literal_or_variable(rng, [0, 1, 0x81, 0xff])
     raise ValueError(op)
 
 
+CONTROL_OPS = [0x14f, 0x150, 0x151, 0x152, 0x153, 0x154]
 CAMERA_OPS = [0xa0, 0x63, 0xa3, 0x9b, 0x99, 0x60, 0x64, 0xac, 0x61, 0x62, 0x65, 0x66, 0xab, 0x9a, 0xef, 0xad, 0xae, 0x1a8, 0x1a9,
               0xaf, 0xb0, 0xb1, 0xf0, 0x16d, 0x16e, 0x76, 0x77, 0xa1, 0xf1, 0x9d, 0xf2, 0xe7]
 
@@ -237,7 +242,7 @@ def camera_block(rng):
 
 
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4] + CAMERA_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4] + CAMERA_OPS + CONTROL_OPS
 
 
 def main():
@@ -251,7 +256,8 @@ def main():
                         party=[rng.choice([0, 1, 2, 3, 0xff]) for _ in range(3)], pad=rng.choice([0, 1 << rng.randrange(16), rng.randrange(0x10000)]), accumulated=rng.choice([0, rng.randrange(0x10000)]), ended=rng.randrange(2),
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=[random_entity(rng) for _ in range(ACTOR_COUNT)],
                         windows=[dict(owner=rng.choice([0, 0, 1, 2, -1]), w6=rng.choice([0, 0, 1]), wc=rng.randrange(1, 0x8000)) for _ in range(4)],
-                        camera=camera_block(rng), screen=screen_block(rng), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(ACTOR_COUNT)])
+                        camera=camera_block(rng), screen=screen_block(rng), hold=rng.choice([0, -1, 5]), switches=[rng.choice([0, 1]), rng.choice([0, 1])],
+                        lifecycle=b''.join(struct.pack('<i', rng.choice([0, -1, -1, 1])) for _ in range(5)).hex(), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(ACTOR_COUNT)])
             if op in (0x62, 0x66):  # 8009cd7c: an operand that resolves to no actor reads memory past the actor table
                 case['party'][0] = rng.randrange(ACTOR_COUNT)
             case['after'] = box.run(case)
