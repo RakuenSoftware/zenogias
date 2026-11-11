@@ -31,6 +31,20 @@ public sealed class WalkmeshLayer
     /// <summary>Source (x, y, z) per vertex, retail units (64 = one engine unit), y down.</summary>
     public required short[] Vertices { get; init; }
     public int VertexCount => Vertices.Length / 3;
+
+    /// <summary>8007b07c's plane normal of a triangle (what 8007b1c4 hands back and 800815f0 / 8009e574 keep in script entity
+    /// +0x50..+0x58): OuterProduct12 (8004a480) of VectorNormal (80048d7c) of B - A and of C - A.</summary>
+    public (int X, int Y, int Z) Normal(int triangle)
+    {
+        var t = Triangles[triangle];
+        Xeno.Battling.BattlingVector Edge(int to)
+        {
+            Xeno.Battling.BattlingMath.Normalize(Vertices[to * 3] - Vertices[t.A * 3], Vertices[to * 3 + 1] - Vertices[t.A * 3 + 1], Vertices[to * 3 + 2] - Vertices[t.A * 3 + 2], out var n);
+            return new(n.X, n.Y, n.Z);
+        }
+        var normal = Xeno.Battling.BattlingMath.OuterProduct12(Edge(t.B), Edge(t.C));
+        return (normal.X, normal.Y, normal.Z);
+    }
 }
 
 /// <summary>

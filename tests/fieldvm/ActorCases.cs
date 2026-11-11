@@ -99,6 +99,10 @@ internal static class ActorCases
             if (words.TryGetProperty("bounds", out var bounds)) { state.Width = (ushort)bounds[0].GetInt32(); state.Height = (ushort)bounds[1].GetInt32(); state.Depth = (ushort)bounds[2].GetInt32(); state.Radius = (ushort)bounds[3].GetInt32(); }
             if (words.TryGetProperty("drawn40", out var drawn40)) state.Drawn = (drawn40[0].GetInt32(), drawn40[1].GetInt32(), drawn40[2].GetInt32());
             if (words.TryGetProperty("model_speed", out var modelSpeed)) state.ModelSpeed = modelSpeed.GetInt32();
+            if (words.TryGetProperty("elevation", out var elevation)) state.Elevation = (short)elevation.GetInt32();
+            if (words.TryGetProperty("linked", out var linked)) { state.Linked = (byte)linked.GetInt32(); state.Direction11C = (ushort)words.GetProperty("direction11c").GetInt32(); state.ObjectC = words.GetProperty("object_c").GetInt32(); state.Object14 = words.GetProperty("object_14").GetInt32(); }
+            if (words.TryGetProperty("scales", out var scales)) { state.ScaleX = (short)scales[0].GetInt32(); state.ScaleY = (short)scales[1].GetInt32(); state.ScaleZ = (short)scales[2].GetInt32(); state.Model2C = (ushort)words.GetProperty("model2c").GetInt32(); state.Model82 = (ushort)words.GetProperty("model82").GetInt32(); }
+            if (words.TryGetProperty("zone", out var zone)) for (int corner = 0; corner < 8; corner++) state.Zone[corner] = (short)zone[corner].GetInt32();
             if (words.TryGetProperty("jump_frames", out var jump)) state.JumpFrames = (short)jump.GetInt32();
             if (words.TryGetProperty("lift", out var lift)) state.Lift = lift.GetInt32();
             if (words.TryGetProperty("gravity", out var gravity)) state.Gravity = gravity.GetInt32();
@@ -115,6 +119,14 @@ internal static class ActorCases
             var materials = moving.GetProperty("materials"); host.Materials[0] = (int)materials[host.Layers.GetValueOrDefault(0)].GetUInt32();
             state.Material = (int)moving.GetProperty("material").GetUInt32(); state.Counter3 = (byte)moving.GetProperty("counter3").GetInt32(); state.Fall = moving.GetProperty("fall").GetInt32();
             state.ScaleX = (short)moving.GetProperty("scale")[0].GetInt32(); state.ScaleZ = (short)moving.GetProperty("scale")[1].GetInt32();
+            if (moving.TryGetProperty("normal", out var normal)) host.Normals[0] = (normal[0].GetInt32(), normal[1].GetInt32(), normal[2].GetInt32());
+            if (moving.TryGetProperty("launch", out var launch))
+            {
+                host.LaunchEnabled = launch.GetInt32(); host.LaunchAnimation = moving.GetProperty("jump_animation").GetInt32();
+                host.Grounds[0] = moving.GetProperty("ground").GetInt32();   // model +0x84
+                if (words.TryGetProperty("model82", out var model82)) state.Model82 = (ushort)model82.GetInt32();
+            }
+            if (moving.TryGetProperty("push_scale", out var pushScale)) { host.SurfacePushScale = pushScale.GetInt32(); host.SurfacePushHeading = moving.GetProperty("push_heading").GetInt32(); host.PartyActorsSuspended = moving.GetProperty("suspended").GetInt32() != 0; }
             host.PlayerControlTicked = moving.GetProperty("tick").GetInt32() == 1; vm.ActorsSettled = moving.GetProperty("settled").GetInt32() == 1;
             if (moving.GetProperty("blocked").GetBoolean()) host.Blocked.Add(0);
             vm.ActorFrame();
@@ -156,6 +168,12 @@ internal static class ActorCases
                     ("gravity (model +0x1c)", words.GetProperty("gravity").GetInt32(), state.Gravity), ("layer +0x10", words.GetProperty("layer").GetInt32(), host.Layers.GetValueOrDefault(actor))];
                 foreach (var (field, retail, runtime) in jumpWords) if (retail != runtime) return $"actor {actor} {field} retail {retail:x}, runtime {runtime:x}";
             }
+            if (words.TryGetProperty("zone", out var zoneAfter) && !zoneAfter.EnumerateArray().Select(e => (short)e.GetInt32()).SequenceEqual(state.Zone)) return $"actor {actor} zone (+0x114) retail [{string.Join(',', zoneAfter.EnumerateArray())}], runtime [{string.Join(',', state.Zone)}]";
+            if (words.TryGetProperty("scales", out var scalesAfter) && (scalesAfter[0].GetInt32() != state.ScaleX || scalesAfter[1].GetInt32() != state.ScaleY || scalesAfter[2].GetInt32() != state.ScaleZ || words.GetProperty("model2c").GetInt32() != state.Model2C || words.GetProperty("model82").GetInt32() != state.Model82))
+                return $"actor {actor} scales / model +0x2c / +0x82 retail {string.Join(',', scalesAfter.EnumerateArray())} {words.GetProperty("model2c")} {words.GetProperty("model82")}, runtime {state.ScaleX},{state.ScaleY},{state.ScaleZ} {state.Model2C} {state.Model82}";
+            if (words.TryGetProperty("linked", out var linkedAfter) && (linkedAfter.GetInt32() != state.Linked || words.GetProperty("direction11c").GetInt32() != state.Direction11C || words.GetProperty("object_c").GetInt32() != state.ObjectC || words.GetProperty("object_14").GetInt32() != state.Object14))
+                return $"actor {actor} +0x75 / +0x11c / model +0xc / +0x14 retail {linkedAfter} {words.GetProperty("direction11c")} {words.GetProperty("object_c")} {words.GetProperty("object_14")}, runtime {state.Linked} {state.Direction11C} {state.ObjectC} {state.Object14}";
+            if (words.TryGetProperty("elevation", out var elevationAfter) && elevationAfter.GetInt32() != state.Elevation) return $"actor {actor} +0xec retail {elevationAfter.GetInt32()}, runtime {state.Elevation}";
             if (words.GetProperty("counter").GetInt32() != state.Counter) return $"actor {actor} +0xe2 retail {words.GetProperty("counter").GetInt32()}, runtime {state.Counter}";
             if (actor == 0 && instruction[0] is 0xe8 or 0xe9)
             {
@@ -194,7 +212,10 @@ internal static class ActorCases
                     if (host.Sprites[0].Actor != a[0] || setup.VramSlot != a[1] || setup.BankMember != a[1] || setup.ClutBank != a[3] || setup.ClutX != a[4] || setup.Scale != a[5] || setup.Mode != a[6])
                         return $"sprite retail ({string.Join(',', a)}), runtime {host.Sprites[0]}";
                     break;
+                case "surface" when ra == 0x8009e5fc: break;   // 8009e574's own layer lookups: the host's placement
                 case "surface": retailCalls.Add($"surface({a[2]},{a[0]},{a[1]})"); break;
+                case "material": break;
+                case "alloc": break;                             // 80031bdc: 17's zone block (the zone itself is compared)                          // 80080968 inside 8009e574 (+0x14 is the motion cases')
                 case "encounter": break; // stubbed here; retail_encounter_cases.py runs 80079288 live (EncounterCases)
                 case "module" or "preload": break;
                 case "walkmesh" or "push" or "model": break;
@@ -207,6 +228,7 @@ internal static class ActorCases
             }
         }
         if (extra?.Invoke(item, host) is { } different) return different;
+        if (after.TryGetProperty("push", out var pushAfter) && (pushAfter[0].GetInt32() != (short)host.SurfacePushScale || pushAfter[1].GetInt32() != (ushort)host.SurfacePushHeading)) return $"800b218c / 800b2178 retail {pushAfter[0].GetInt32():x} {pushAfter[1].GetInt32():x}, runtime {host.SurfacePushScale:x} {host.SurfacePushHeading:x}";
         if (after.TryGetProperty("field", out var fieldAfter) && fieldAfter.GetInt32() != host.CurrentField) return $"8004f34c retail {fieldAfter.GetInt32():x}, runtime {host.CurrentField:x}";
         if (after.TryGetProperty("gears", out var gearsAfter) && (gearsAfter.GetInt32() != 0) != host.PartyGearGraphics) return $"800b2268 retail {gearsAfter.GetInt32()}, runtime {host.PartyGearGraphics}";
         if (motion)
