@@ -148,8 +148,9 @@ public interface IFieldHost
     /// <summary>80080968: the material word of the actor's triangle on its layer (0 when +4 marks the layer free).</summary>
     int SurfaceMaterial(int actor);
     /// <summary>8007b814 / 8007bac0: the actor walks one frame by <paramref name="step"/> (16.16, y down) on its walk layer
-    /// through the one mover; false when it cannot (no triangle under it, or the walk is blocked).</summary>
-    bool WalkActor(int actor, Fixed3 step);
+    /// through the one mover; false when it cannot (no triangle under it, or the walk is blocked). With an
+    /// <paramref name="elevation"/> (+0 bit 0x40000, 8007b9f4) the actor ends at that height instead of the surface's.</summary>
+    bool WalkActor(int actor, Fixed3 step, int? elevation = null);
     /// <summary>Script entity +0x10: the actor's walk layer.</summary>
     int ActorLayer(int actor);
     /// <summary>800adb68: the controlled actor had its control step this frame (a7).</summary>
@@ -258,7 +259,11 @@ public class UnboundFieldHost : IFieldHost
     public virtual FieldActor Actor(int actor) => Actors.TryGetValue(actor, out var found) ? found : Actors[actor] = new FieldActor();
     public virtual void ActorChanged(int actor, ActorChange change) { }
     public virtual void PlaceActor(int actor, int x, int z) => Calls.Add($"place({actor},{x},{z})");
-    public virtual void SetActorHeight(int actor, int y) => Calls.Add($"height({actor},{y})");
+    public virtual void SetActorHeight(int actor, int y)
+    {
+        Calls.Add($"height({actor},{y})");
+        if (Positions.TryGetValue(actor, out var at)) Positions[actor] = at with { Y = y << 16 };   // 8009e810: +0x24 = y << 16
+    }
     public System.Func<int, int> Overlay = static _ => throw new System.InvalidOperationException("The test host has no field overlay.");
     public virtual int OverlayHalf(int address) => Overlay(address);
     public bool FieldChangePending { get; set; }
@@ -303,7 +308,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual int SurfaceMaterial(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Materials, actor);
     /// <summary>Walks recorded as "walk(actor,x,y,z)"; <see cref="Blocked"/> actors cannot move.</summary>
     public readonly System.Collections.Generic.HashSet<int> Blocked = new();
-    public virtual bool WalkActor(int actor, Fixed3 step) { Calls.Add($"walk({actor},{step.X},{step.Y},{step.Z})"); return !Blocked.Contains(actor); }
+    public virtual bool WalkActor(int actor, Fixed3 step, int? elevation = null) { Calls.Add($"walk({actor},{step.X},{step.Y},{step.Z})"); return !Blocked.Contains(actor); }
     public virtual int ActorLayer(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Layers, actor);
     public bool PlayerControlTicked { get; set; }
     public virtual void ActorVisible(int actor, bool visible) => Visible[actor] = visible;

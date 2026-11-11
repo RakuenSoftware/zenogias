@@ -38,7 +38,7 @@ public sealed partial class FieldInterpreter
         Register(0x1d, static vm =>                                                          // 8009e248
         {
             vm.Host.PlaceActor(vm.Actor, vm.S16(1), vm.S16(3));                               // 800acd7c x2, 8009e574
-            vm.Host.SetActorHeight(vm.Actor, vm.S16(5));                                      // 8009e810
+            vm.SetHeight(vm.S16(5));                                                          // 8009e810
             vm.Entity.Flags0 |= 0x40000;
             vm.Advance(7);
         });
@@ -185,9 +185,15 @@ public sealed partial class FieldInterpreter
         });
         Register(0x1c, static vm =>                                                          // 8009e2c8: height only
         {
-            vm.Host.SetActorHeight(vm.Actor, vm.Operand(1, vm.U8(3), 0x80));                 // 8009e810
+            vm.SetHeight(vm.Operand(1, vm.U8(3), 0x80));                                      // 8009e810
             vm.Entity.Flags0 |= 0x40000;
             vm.Advance(4);
+        });
+        Register(0x1e, static vm =>                                                          // 8009e208: back on the walk surface's height
+        {
+            vm.Host.Actor(vm.Actor).Elevation = 0;                                            // +0xec (+0x72 = +0x26: drawn by the engine)
+            vm.Entity.Flags0 = (vm.Entity.Flags0 & ~0x40000u) | 0x400000;
+            vm.Advance(1);
         });
         Register(0x11c, static vm =>                                                         // fe 1c, 80098a7c: an exact point off the surface
         {
@@ -396,6 +402,13 @@ public sealed partial class FieldInterpreter
     /// has an open dialogue window (8009cd18), the window starts closing.
     /// </summary>
     /// <summary>The entity of an actor operand (8009cdb4) that a handler writes; retail indexes past the table unchecked.</summary>
+    /// <summary>8009e810: the running actor's height y (+0x24 = y &lt;&lt; 16 through the host; +0xec and +0x72 = y).</summary>
+    private void SetHeight(int y)
+    {
+        Host.Actor(Actor).Elevation = (short)y;
+        Host.SetActorHeight(Actor, y);
+    }
+
     private FieldScriptEntity Target(int target, string opcode)
     {
         if ((uint)target >= (uint)Entities.Length) throw Error($"{opcode} names actor {target} of {Entities.Length}");

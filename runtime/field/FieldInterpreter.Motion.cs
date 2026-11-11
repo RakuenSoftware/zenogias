@@ -91,7 +91,8 @@ public sealed partial class FieldInterpreter
             }
             else step = actor.Motion40;
             if ((entity.Flags12C & 0x1000) != 0) throw Error($"actor {index} walks inside a movement zone (+0x12c bit 0x1000, 80082494); the zone opcode 17 is not on the disc path");
-            blocked = !Host.WalkActor(index, step);                                      // 8007b814 / 8007bac0, triangle check
+            // 8007b814 / 8007bac0, triangle check; +0 bit 0x40000 holds the actor at +0xec instead of the surface (8007b9f4).
+            blocked = !Host.WalkActor(index, step, (entity.Flags0 & 0x40000) != 0 ? actor.Elevation : null);
         }
         if (stop)
         {

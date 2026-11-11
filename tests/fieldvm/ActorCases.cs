@@ -99,6 +99,7 @@ internal static class ActorCases
             if (words.TryGetProperty("bounds", out var bounds)) { state.Width = (ushort)bounds[0].GetInt32(); state.Height = (ushort)bounds[1].GetInt32(); state.Depth = (ushort)bounds[2].GetInt32(); state.Radius = (ushort)bounds[3].GetInt32(); }
             if (words.TryGetProperty("drawn40", out var drawn40)) state.Drawn = (drawn40[0].GetInt32(), drawn40[1].GetInt32(), drawn40[2].GetInt32());
             if (words.TryGetProperty("model_speed", out var modelSpeed)) state.ModelSpeed = modelSpeed.GetInt32();
+            if (words.TryGetProperty("elevation", out var elevation)) state.Elevation = (short)elevation.GetInt32();
             if (words.TryGetProperty("jump_frames", out var jump)) state.JumpFrames = (short)jump.GetInt32();
             if (words.TryGetProperty("lift", out var lift)) state.Lift = lift.GetInt32();
             if (words.TryGetProperty("gravity", out var gravity)) state.Gravity = gravity.GetInt32();
@@ -156,6 +157,7 @@ internal static class ActorCases
                     ("gravity (model +0x1c)", words.GetProperty("gravity").GetInt32(), state.Gravity), ("layer +0x10", words.GetProperty("layer").GetInt32(), host.Layers.GetValueOrDefault(actor))];
                 foreach (var (field, retail, runtime) in jumpWords) if (retail != runtime) return $"actor {actor} {field} retail {retail:x}, runtime {runtime:x}";
             }
+            if (words.TryGetProperty("elevation", out var elevationAfter) && elevationAfter.GetInt32() != state.Elevation) return $"actor {actor} +0xec retail {elevationAfter.GetInt32()}, runtime {state.Elevation}";
             if (words.GetProperty("counter").GetInt32() != state.Counter) return $"actor {actor} +0xe2 retail {words.GetProperty("counter").GetInt32()}, runtime {state.Counter}";
             if (actor == 0 && instruction[0] is 0xe8 or 0xe9)
             {

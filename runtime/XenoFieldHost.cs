@@ -102,16 +102,20 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>8007b814 / 8007bac0 through the scene's one mover (FieldScene.MoveActor: walk surface, slides, collision):
     /// the retail step (x, z per frame, 16.16 field units) at its own length. False when the actor has no surface under
     /// it or did not move.</summary>
-    public bool WalkActor(int actor, Fixed3 step)
+    public bool WalkActor(int actor, Fixed3 step, int? elevation = null)
     {
         string id = Id(actor);
         if (!Scene.Actors.TryGetValue(id, out var node)) return false;
         var move = new Vector3((float)(step.X / FieldUnit), 0, (float)(step.Z / FieldUnit));
-        if (move.LengthSquared() < 1e-12f) return true;
-        float baseSpeed = id == Scene.PlayerId ? Scene.MovementSpeed : Scene.ActorSpeeds.GetValueOrDefault(id, Scene.DefaultActorSpeed) * Scene.ActorTimeScales.GetValueOrDefault(id, 1);
         var before = node.Position;
-        Scene.MoveActor(move.Normalized(), 1.0 / 30, id, speedScale: move.Length() * 30 / baseSpeed);
-        return node.Position.DistanceSquaredTo(before) > 1e-12f;
+        if (move.LengthSquared() >= 1e-12f)
+        {
+            float baseSpeed = id == Scene.PlayerId ? Scene.MovementSpeed : Scene.ActorSpeeds.GetValueOrDefault(id, Scene.DefaultActorSpeed) * Scene.ActorTimeScales.GetValueOrDefault(id, 1);
+            Scene.MoveActor(move.Normalized(), 1.0 / 30, id, speedScale: move.Length() * 30 / baseSpeed);
+        }
+        bool moved = move.LengthSquared() < 1e-12f || node.Position.DistanceSquaredTo(before) > 1e-12f;
+        if (moved && elevation is int y && node.Position.Y != -y / 64f) Scene.SetActorPosition(id, node.Position with { Y = -y / 64f });
+        return moved;
     }
     public int ActorLayer(int actor) => Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
     /// <summary>800adb68 (XenoFieldState.PlayerControlTick).</summary>

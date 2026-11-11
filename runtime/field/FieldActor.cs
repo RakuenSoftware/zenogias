@@ -55,6 +55,10 @@ public sealed class FieldActor
     public int Lift, Gravity = 0x10000;
     /// <summary>Script entity +0xe2: the frame counter of c4/c5/e8/e9.</summary>
     public byte Counter;
+    /// <summary>Script entity +0xec: the height the actor is held at while +0 bit 0x40000 is set (the walk surface's mover
+    /// 8007b9f4 takes it instead of the surface height): 1c / 1d (8009e810) and the 3-D walk (80097f54) write it, 1e
+    /// (8009e224) clears it with the bit.</summary>
+    public short Elevation;
     /// <summary>The drawn object's (field entity +4) +0x0c / +0x14, cleared by 5b (80095284).</summary>
     public int ObjectC, Object14;
 }
