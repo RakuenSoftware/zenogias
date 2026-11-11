@@ -129,7 +129,7 @@ internal static class ActorCases
             if (moving.TryGetProperty("push_scale", out var pushScale)) { host.SurfacePushScale = pushScale.GetInt32(); host.SurfacePushHeading = moving.GetProperty("push_heading").GetInt32(); host.PartyActorsSuspended = moving.GetProperty("suspended").GetInt32() != 0; }
             host.PlayerControlTicked = moving.GetProperty("tick").GetInt32() == 1; vm.ActorsSettled = moving.GetProperty("settled").GetInt32() == 1;
             if (moving.GetProperty("blocked").GetBoolean()) host.Blocked.Add(0);
-            vm.ActorFrame();
+            vm.WalkPass();
         }
         else if (item.TryGetProperty("call", out var call)) vm.WalkTo(call[1].GetInt32());   // 80099ac0 called directly
         else vm.Step();

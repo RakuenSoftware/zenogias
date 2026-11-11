@@ -55,6 +55,7 @@ public partial class DiscFieldView : Node3D
             if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc field.");
             using var program = System.Text.Json.JsonDocument.Parse($"{{\"source\":{{\"field\":{FieldId}}},\"world\":{{}}}}");
             State = new XenoFieldState(program.RootElement);
+            State.ControlledEntity = 0; // 80070ac8: field init makes actor 0 the controlled actor until 16 binds the party
             // New Game starts from the kernel's initial game state on the disc (XenoNewGame).
             var world = loop.Campaign ??= XenoNewGame.Create(disc);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");

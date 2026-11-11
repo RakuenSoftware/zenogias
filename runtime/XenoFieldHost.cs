@@ -129,13 +129,44 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <summary>800b218c / 800b2178 (<see cref="XenoFieldState.SurfacePushScale"/>, <see cref="XenoFieldState.SurfacePushHeading"/>).</summary>
     public int SurfacePushScale { get => Field.SurfacePushScale; set => Field.SurfacePushScale = value; }
     public int SurfacePushHeading { get => Field.SurfacePushHeading; set => Field.SurfacePushHeading = value; }
-    /// <summary>8007b814 / 8007bac0 through the scene's one mover (FieldScene.MoveActor: walk surface, slides, collision):
-    /// the retail step (x, z per frame, 16.16 field units) at its own length. False when the actor has no surface under
-    /// it or did not move.</summary>
-    public bool WalkActor(int actor, Fixed3 step, int? elevation = null)
+    /// <summary>8007b814 / 8007bac0: the step along the walk surface as the scene's one mover (FieldScene.MoveActor:
+    /// walk surface, slides, layers) would take it, handed back without moving the actor (its node, triangle, layer and
+    /// heading are restored); the move commits in <see cref="CommitActor"/> after the controlled actor's step. False when
+    /// the actor has no surface under it or the mover cannot take the step.</summary>
+    public bool WalkActor(int actor, ref Fixed3 step, int? elevation = null)
     {
         string id = Id(actor);
         if (!Scene.Actors.TryGetValue(id, out var node)) return false;
+        var before = node.Position; bool player = id == Scene.PlayerId;
+        int triangle = player ? Scene.PlayerTriangle : Scene.ActorSteering.GetValueOrDefault(id)?.Triangle ?? -1;
+        bool hadLayer = Scene.ActorWalkmeshes.TryGetValue(id, out int layer); var walkLayer = Scene.WalkLayer;
+        bool hadHeading = Scene.ActorHeadings.TryGetValue(id, out float heading);
+        bool moved = Move(id, node, step, elevation);
+        var after = node.Position;
+        Scene.SetActorPosition(id, before); node.Position = before;
+        if (player) { Scene.PlayerTriangle = triangle; Scene.WalkLayer = walkLayer; }
+        else if (Scene.ActorSteering.TryGetValue(id, out var steering)) steering.Triangle = triangle;
+        if (hadLayer) Scene.ActorWalkmeshes[id] = layer; else Scene.ActorWalkmeshes.Remove(id);
+        if (hadHeading) Scene.ActorHeadings[id] = heading; else Scene.ActorHeadings.Remove(id);
+        if (!moved) return false;
+        // The step the mover took (16.16 field units, y down); an unchanged step keeps its exact words.
+        int x = (int)Math.Round((after.X - before.X) * FieldUnit), z = (int)Math.Round((after.Z - before.Z) * FieldUnit), y = (int)Math.Round(-(after.Y - before.Y) * FieldUnit);
+        if (Math.Abs(x - step.X) > 0x10 || Math.Abs(z - step.Z) > 0x10) step = new(x, y, z); else step = step with { Y = y };
+        return true;
+    }
+    /// <summary>80084a40: the actor moves by its velocity through the scene's one mover.</summary>
+    public void CommitActor(int actor, Fixed3 velocity, int? elevation)
+    {
+        string id = Id(actor);
+        if (Scene.Actors.TryGetValue(id, out var node)) Move(id, node, velocity, elevation);
+    }
+    /// <summary>800c2694 (<see cref="XenoFieldState.Input"/>).</summary>
+    public int PressedButtons => Field.Input.FramePressed;
+    /// <summary>One step of the scene's mover. The scene's own actor collision is off for every disc actor: the field's
+    /// collision is the controlled actor's step (FieldInterpreter.ControlledStep, 80084158).</summary>
+    private bool Move(string id, Node3D node, Fixed3 step, int? elevation)
+    {
+        RetireSceneCollision();
         var move = new Vector3((float)(step.X / FieldUnit), 0, (float)(step.Z / FieldUnit));
         var before = node.Position;
         if (move.LengthSquared() >= 1e-12f)
@@ -146,6 +177,15 @@ public sealed partial class XenoFieldHost : IFieldHost
         bool moved = move.LengthSquared() < 1e-12f || node.Position.DistanceSquaredTo(before) > 1e-12f;
         if (moved && elevation is int y && node.Position.Y != -y / 64f) Scene.SetActorPosition(id, node.Position with { Y = -y / 64f });
         return moved;
+    }
+    /// <summary>Every scene actor's body takes no part in the scene's own actor collision (ActorPhysicsState.Collision).</summary>
+    private void RetireSceneCollision()
+    {
+        foreach (var id in Scene.Actors.Keys)
+        {
+            if (!Scene.ActorPhysics.TryGetValue(id, out var body)) Scene.ActorPhysics[id] = body = new ActorPhysicsState();
+            if (body.Collision != false) body.Collision = false;
+        }
     }
     public int ActorLayer(int actor) => Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
     /// <summary>800adb68 (XenoFieldState.PlayerControlTick).</summary>

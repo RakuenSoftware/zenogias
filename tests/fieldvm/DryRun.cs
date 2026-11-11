@@ -19,6 +19,7 @@ internal static class DryRun
         var host = new UnboundFieldHost(0xff, 0xff, 0xff) { Overlay = address => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))), DialogueBlock = archive.Dialogue };
         for (int slot = 0; slot < 3; slot++) host.Characters[slot] = state[0x1d34 + slot];
         host.Encounters = FieldEncounters.ForSection(archive.Encounters); host.Buttons = pad;
+        host.ControlledActor = 0;   // 80070ac8: field init
         for (int actor = 0; actor < script.ActorCount; actor++) host.Positions[actor] = default;
         // The field load's interpreter: object flags from the archive and the entity-creation draws (ForArchive).
         var vm = FieldInterpreter.ForArchive(archive, new FieldVariableBank(new ScriptVariables(0, 0x400), new ScriptVariables(0x400, 0x400)), host);

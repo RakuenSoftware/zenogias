@@ -1,33 +1,12 @@
 namespace Xeno.Field;
 
 /// <summary>
-/// The per-frame actor update of the field frame (8008110c, after the scripts 800a2030): for every actor whose object
-/// flags &amp; 0xf80 are 0x200, a moving actor (+0 &amp; 0x10001 clear) walks (80082bb8) and a stopped one shows the
-/// animation +0xea (80081290..80081370). The walk itself goes through the host's one mover (<see cref="IFieldHost.WalkActor"/>,
-/// retail 8007b814 / 8007bac0 on the walk surface). Not ported: 80082620 (push, slope and carried-actor motion into
-/// +0x40..+0x48; the engine's mover applies surface pushes) and the controlled actor's extra step 80084158.
+/// The walk of the per-frame actor update (8008120c..80081378, <see cref="ActorFrame"/>): the surface's motion (80082620)
+/// and the walk (80082bb8) that turns the direction into the frame's velocity +0x30; the move itself commits later
+/// (<see cref="Commit"/>, 80084a40).
 /// </summary>
 public sealed partial class FieldInterpreter
 {
-    /// <summary>One frame of every actor (8008120c..80081394).</summary>
-    public void ActorFrame()
-    {
-        for (int index = 0; index < Entities.Length; index++)
-        {
-            var entity = Entities[index];
-            if ((entity.ObjectFlags & 0xf80) != 0x200) continue;
-            if ((entity.Flags0 & 0x10001) == 0)
-            {
-                if ((entity.Flags4 & 0x600) == 0x200) continue;
-                Host.Actor(index).Material = Material(index);                          // 80080968 -> +0x14
-                SurfaceMotion(index);                                                  // 80082620
-                Walk(index);
-            }
-            else StoppedAnimation(index);
-        }
-        ActorsSettled = true;                                                          // 8008159c: 800adc0c = 1 after the first frame
-    }
-
     private const int PushSpeeds = unchecked((int)0x800adfc4), PushHeadings = unchecked((int)0x800adfa8);
 
     /// <summary>
@@ -37,8 +16,9 @@ public sealed partial class FieldInterpreter
     /// held (+0 &amp; 0x41800) takes the airborne push (0x4000) only. Otherwise a slope (0x400000) or slip (0x20000) triangle
     /// slides it down its normal (+0x50..+0x58): the fall speed +0xf0 grows by the model's gravity up to 12 (24 on a
     /// slope) units, the model's lift is half of it, and the slide (normal x/z * (fall &gt;&gt; 17) &lt;&lt; 4) is added (a slope also
-    /// stands the actor, +0x104 | 0x8000); then, standing on no carrier (+0x74 = 0xff, which only the unported
-    /// actor collision 80084158 / 80084a40 changes), a slip slides it again and the grounded push (0x8000) is added.
+    /// stands the actor, +0x104 | 0x8000); then, standing on no actor (+0x74 = 0xff, the controlled actor's step 80084158
+    /// sets it), a slip slides it again and the grounded push (0x8000) is added. An actor standing on a turning model
+    /// surface turns with it (<see cref="CarrierTurn"/>).
     /// +4 bits 0x22000 (a Gear of the field mecha module) subtract the 801f8670 table's velocity: not on the disc path.
     /// The one push: the scene's walk triangles carry no push or slide of their own.
     /// </summary>
@@ -75,10 +55,37 @@ public sealed partial class FieldInterpreter
                 actor.Motion40 = new(unchecked(actor.Motion40.X + slideX), actor.Motion40.Y, unchecked(actor.Motion40.Z + slideZ));
                 actor.Direction |= 0x8000;
             }
-            if ((material & 0x20000) != 0) actor.Motion40 = new(unchecked(actor.Motion40.X + slideX), actor.Motion40.Y, unchecked(actor.Motion40.Z + slideZ));
-            if ((material & 0x8000) != 0) actor.Motion40 = Add(actor.Motion40, push);
+            if (actor.Carrier == 0xff)                                                    // 80082850: standing on no actor
+            {
+                if ((material & 0x20000) != 0) actor.Motion40 = new(unchecked(actor.Motion40.X + slideX), actor.Motion40.Y, unchecked(actor.Motion40.Z + slideZ));
+                if ((material & 0x8000) != 0) actor.Motion40 = Add(actor.Motion40, push);
+            }
         }
+        if (actor.Carrier != 0xff) CarrierTurn(index);                                 // 800828e0
         if ((entity.Flags4 & 0x22000) == 0x22000) throw Error($"actor {index} has +4 bits 0x22000 (80082af4: the field mecha module's 801f8670 velocity table), not on the disc path");
+    }
+
+    /// <summary>
+    /// 800828e0..80082af0: an actor standing on a turning model surface (its carrier's +4 bits 0xc0) turns with it: the
+    /// boarding record (+0x110) keeps the carrier's rotation y; the change since the last frame turns the actor about the
+    /// carrier at the record's distance (800825ac, taken again while the actor walks), the move added to +0x40 / +0x48:
+    /// angle = ratan2(carrier - actor) - change - 0x800; cos / sin(angle) * distance &lt;&lt; 4 + carrier - actor.
+    /// </summary>
+    private void CarrierTurn(int index)
+    {
+        var me = Host.Actor(index); int carrier = me.Carrier;
+        if ((Entities[carrier].Flags4 & 0xc0) != 0xc0) return;
+        var record = me.CarrierRecord ?? throw Error($"actor {index} stands on actor {carrier} without its boarding record (+0x110)");
+        var turning = Host.Actor(carrier);
+        int change = (short)(turning.RotationY - record.Y);
+        record.Y = turning.RotationY;
+        var at = Host.ActorPosition(index); var there = Host.ActorPosition(carrier);
+        if ((me.Direction & 0x8000) == 0) record.Distance = (short)Root((short)(there.X >> 16) - (short)(at.X >> 16), (short)(there.Z >> 16) - (short)(at.Z >> 16));
+        me.CarrierRecord = record;
+        int angle = (short)Host.Ratan2(unchecked(there.Z - at.Z), unchecked(there.X - at.X)) - change - 0x800;
+        int x = unchecked((Xeno.Battling.BattlingMath.Cos(angle) * record.Distance << 4) + there.X - at.X);
+        int z = unchecked((Xeno.Battling.BattlingMath.Sin(angle) * record.Distance << 4) + there.Z - at.Z);
+        me.Motion40 = new(unchecked(me.Motion40.X + x), me.Motion40.Y, unchecked(me.Motion40.Z + z));
     }
 
     /// <summary>The frame's draw pass (80075c54): every actor's field entity +0x40..+0x48 takes its whole drawn position.</summary>
@@ -145,9 +152,10 @@ public sealed partial class FieldInterpreter
                 actor.Direction106 = (ushort)direction;
             }
             else step = actor.Motion40;
-            // 80082494 (the movement zone), then 8007b814 / 8007bac0 with the triangle check; +0 bit 0x40000 holds the actor at
-            // +0xec instead of the surface (8007b9f4).
-            blocked = !InsideZone(index, step) || !Host.WalkActor(index, step, (entity.Flags0 & 0x40000) != 0 ? actor.Elevation : null);
+            // 80082494 (the movement zone), then the walk surface's step 8007b814 (in the air, held, on an actor or with
+            // 800b2598) or 8007bac0: it hands back the step along the surface; +0 bit 0x40000 holds the actor at +0xec
+            // instead of the surface (8007b9f4). The move itself commits after the controlled actor's step (80084a40).
+            blocked = !InsideZone(index, step) || !Host.WalkActor(index, ref step, (entity.Flags0 & 0x40000) != 0 ? actor.Elevation : null);
         }
         if (stop)
         {
@@ -258,7 +266,7 @@ public sealed partial class FieldInterpreter
     private int StillCheck(int index)
     {
         var entity = Entities[index]; var actor = Host.Actor(index);
-        if ((actor.Material & 0x420000) != 0 || actor.Velocity != default || !ActorsSettled || (entity.Flags0 & 0x401800) != 0) return -1;
+        if ((actor.Material & 0x420000) != 0 || actor.Velocity != default || !ActorsSettled || actor.Carrier != 0xff || (entity.Flags0 & 0x401800) != 0) return -1;
         int layer = Host.ActorLayer(index);
         if ((entity.Flags4 & 1) != 0 && layer == 0) return -1;
         if ((entity.Flags4 & 2) != 0 && layer == 1) return -1;

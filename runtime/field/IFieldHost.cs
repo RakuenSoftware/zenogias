@@ -148,10 +148,17 @@ public interface IFieldHost
     void SetActorLayer(int actor, int layer);
     /// <summary>80080968: the material word of the actor's triangle on its layer (0 when +4 marks the layer free).</summary>
     int SurfaceMaterial(int actor);
-    /// <summary>8007b814 / 8007bac0: the actor walks one frame by <paramref name="step"/> (16.16, y down) on its walk layer
-    /// through the one mover; false when it cannot (no triangle under it, or the walk is blocked). With an
-    /// <paramref name="elevation"/> (+0 bit 0x40000, 8007b9f4) the actor ends at that height instead of the surface's.</summary>
-    bool WalkActor(int actor, Fixed3 step, int? elevation = null);
+    /// <summary>8007b814 / 8007bac0: the step <paramref name="step"/> (16.16, y down) one frame of the actor's walk takes on
+    /// its walk surface, handed back along the surface (to the surface's height, or with an <paramref name="elevation"/>,
+    /// +0 bit 0x40000 / 8007b9f4, to that height); false when it cannot be taken (no triangle, blocked). The actor does
+    /// not move: its move commits with <see cref="CommitActor"/>.</summary>
+    bool WalkActor(int actor, ref Fixed3 step, int? elevation = null);
+    /// <summary>80084a40's move: the actor moves by its velocity (+0x30..+0x38) through the one mover on the walk surface
+    /// (the per-layer triangles 8007d3d4 and the layer choice), ending at <paramref name="elevation"/> when given (a
+    /// carrier's top, or +0xec while +0 bit 0x40000 holds it).</summary>
+    void CommitActor(int actor, Fixed3 velocity, int? elevation);
+    /// <summary>800c2694: the buttons pressed in this field frame (80074700), read by the talk check (8008399c).</summary>
+    int PressedButtons { get; }
     /// <summary>Script entity +0x50..+0x58: the plane normal (8007b07c) of the triangle under the actor on its walk layer, as
     /// the frame's commit (800815f0) left it.</summary>
     (int X, int Y, int Z) SurfaceNormal(int actor);
@@ -364,7 +371,16 @@ public class UnboundFieldHost : IFieldHost
     public int LaunchAnimation { get; set; } = 3;
     public int SurfacePushScale { get; set; } = 0x1000;
     public int SurfacePushHeading { get; set; }
-    public virtual bool WalkActor(int actor, Fixed3 step, int? elevation = null) { Calls.Add($"walk({actor},{step.X},{step.Y},{step.Z})"); return !Blocked.Contains(actor); }
+    public virtual bool WalkActor(int actor, ref Fixed3 step, int? elevation = null) { Calls.Add($"walk({actor},{step.X},{step.Y},{step.Z})"); return !Blocked.Contains(actor); }
+    /// <summary>Records "commit(actor,x,y,z,elevation)"; the position takes the velocity (+0x20 += +0x30) and the elevation.</summary>
+    public virtual void CommitActor(int actor, Fixed3 velocity, int? elevation)
+    {
+        Calls.Add($"commit({actor},{velocity.X},{velocity.Y},{velocity.Z},{elevation?.ToString() ?? "-"})");
+        if (!Positions.TryGetValue(actor, out var at)) return;
+        at = new(unchecked(at.X + velocity.X), unchecked(at.Y + velocity.Y), unchecked(at.Z + velocity.Z));
+        Positions[actor] = elevation is int y ? at with { Y = y << 16 } : at;
+    }
+    public int PressedButtons { get; set; }
     public virtual int ActorLayer(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Layers, actor);
     public bool PlayerControlTicked { get; set; }
     public virtual void ActorVisible(int actor, bool visible) => Visible[actor] = visible;
