@@ -80,6 +80,7 @@ public sealed partial class XenoFieldHost
     {
         foreach (var (slot, (actor, controller, body)) in _rigs)
         {
+            SyncRig(actor, controller);
             if (TryActorPosition(actor, out var place))
             {
                 controller.Set16(0x60, (short)(place.Y >> 16));
@@ -94,6 +95,25 @@ public sealed partial class XenoFieldHost
             _rootMotion[slot] = (unchecked(x - Root(0)), unchecked(y - Root(1)), unchecked(z - Root(2)));
             GearRigScene.Pose(body, controller.Skeleton);
         }
+    }
+
+    /// <summary>80076300..80076414, the draw pass for an actor whose script entity +4 has bit 2000h (a rig): +4a bit 0 set
+    /// when the entity is stopped (+0 bit 10000h), its material +14 has 200002h or +4 has 800h, else clear; +34 = 0 when
+    /// the field entity's +58 has bit 20h, else 1; unless +4 has 20000h the root's heading +56 = the entity's +108 + c00h,
+    /// otherwise the entity's +108 and +106 = the root's heading - c00h (the Gear turns its actor); 80076458: +4 bit 200h
+    /// clears. (+1c = entity +f4 * [800b220c + rig ordinal * 4] >> 12 is not modelled: the table's writer is not traced.)</summary>
+    private void SyncRig(int actor, GearController controller)
+    {
+        if (Interpreter is not { } vm || (uint)actor >= (uint)vm.Entities.Length) return;
+        var entity = vm.Entities[actor]; var state = Actor(actor);
+        if ((entity.ObjectFlags & 0x40) == 0 || (entity.Flags4 & 0x2000) == 0) return;   // 80075c0c / 80075c64: not drawn as a rig
+        int flags = controller.U16(0x4a);
+        bool held = (entity.Flags0 & 0x10000) != 0 || (state.Material & 0x200002) != 0 || (entity.Flags4 & 0x800) != 0;
+        controller.Set16(0x4a, held ? flags | 1 : flags & 0xfffe);
+        controller.Set8(0x34, (entity.ObjectFlags & 0x20) != 0 ? 0 : 1);
+        if ((entity.Flags4 & 0x20000) == 0) controller.Skeleton.Set16(0, GearSkeleton.Rotation + 2, state.Direction108 + 0xc00);
+        else { ushort heading = (ushort)(controller.Skeleton.U16(0, GearSkeleton.Rotation + 2) - 0xc00); state.Direction108 = heading; state.Direction106 = heading; }
+        entity.Flags4 &= ~0x200u;
     }
 
     /// <summary>The field's answers to the Gear interpreter.</summary>
