@@ -10,7 +10,11 @@ internal static class SaveContracts
 {
     private static bool SameTravel(WorldMapTravelState left,WorldMapTravelState right)
     {
-        foreach (var field in typeof(WorldMapTravelState).GetFields(BindingFlags.Public|BindingFlags.Instance)) if (!Equals(field.GetValue(left),field.GetValue(right))) return false;
+        foreach (var field in typeof(WorldMapTravelState).GetFields(BindingFlags.Public|BindingFlags.Instance))
+        {
+            if (field.FieldType==typeof(ushort[])) { if (!((ushort[])field.GetValue(left)!).AsSpan().SequenceEqual((ushort[])field.GetValue(right)!)) return false; }
+            else if (!Equals(field.GetValue(left),field.GetValue(right))) return false;
+        }
         return true;
     }
     public static void Run()
@@ -64,7 +68,11 @@ internal static class SaveContracts
         }
         original.Roster.SetActive(new[] {2,0,10});foreach(var fielded in original.Roster.Active)fielded.Available=true;
         var travel=original.WorldMap; ushort cell=0x8001;
-        foreach (var field in typeof(WorldMapTravelState).GetFields(BindingFlags.Public|BindingFlags.Instance)) { if (field.FieldType!=typeof(ushort)) throw new Exception("An untested world-map travel field was introduced: "+field.Name); field.SetValue(travel,cell); cell+=0x0111; }
+        foreach (var field in typeof(WorldMapTravelState).GetFields(BindingFlags.Public|BindingFlags.Instance))
+        {
+            if (field.FieldType==typeof(ushort[])) { var words=(ushort[])field.GetValue(travel)!; for (int index=0;index<words.Length;index++) { words[index]=cell; cell+=0x0111; } continue; }
+            if (field.FieldType!=typeof(ushort)) throw new Exception("An untested world-map travel field was introduced: "+field.Name); field.SetValue(travel,cell); cell+=0x0111;
+        }
         for (int counter=0;counter<original.AmmunitionCounters.Length;counter++) original.AmmunitionCounters[counter]=counter*2;
         using var bytes=new MemoryStream(); using (var writer=new Utf8JsonWriter(bytes)) original.WriteSave(writer);
         using var json=JsonDocument.Parse(bytes.GetBuffer().AsMemory(0,(int)bytes.Length));
