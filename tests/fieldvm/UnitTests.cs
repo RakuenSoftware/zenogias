@@ -52,6 +52,7 @@ internal static class UnitTests
         BlockingRequestWaitsForCompletion();
         CallsNestAndReturn();
         RunawayStopsAt0x401();
+        ScreenEffectOverZeroFrames();
         UnimplementedOpcodeNamesItself();
         VariablesRouteToTheirOwners();
         SuspendedHostStopsTheFrame();
@@ -269,6 +270,16 @@ internal static class UnitTests
         vm.Start();
         Check(vm.Runaways == 1 && vm.LastRunaway.Actor == 0, $"the endless startup run is cut once ({vm.Runaways}, {vm.LastRunaway})");
         Check(field.Read(0x400, false) == 0x201 && field.Read(0x402, false) == 1, $"0x401 instructions ran (0x201 increments), then actor 1's startup ({field.Read(0x400, false):x}, {field.Read(0x402, false)})");
+    }
+
+    // 80071d30 / 80071d4c / 80071d6c divide by the frames with no zero check: the R3000 leaves LO = -1 (dividend >= 0) or 1.
+    private static void ScreenEffectOverZeroFrames()
+    {
+        var screen = new FieldScreen();
+        screen.Effects[1].Red = 0x4000; screen.Effects[1].Green = 0; screen.Effects[1].Blue = 0x100;
+        screen.Start(1, 0, 0x10, 0x20, 0, 1);
+        var e = screen.Effects[1];
+        Check(e.RedStep == 1 && e.GreenStep == -1 && e.BlueStep == 1 && e.Ticks == 0 && e.Active == 1, $"a screen effect over 0 frames steps by the R3000 quotient ({e.RedStep}, {e.GreenStep}, {e.BlueStep})");
     }
 
     private static void UnimplementedOpcodeNamesItself()
