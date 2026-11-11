@@ -16,9 +16,14 @@ internal static class RetailCases
 {
     private const int ActorCount = 4, Start = 0x200;
 
+    /// <summary>The four retail dialogue windows (800c2aa0) as the sandbox sets them: +0x06, +0x0c, +0x0e owner.</summary>
     private sealed class Host : UnboundFieldHost
     {
         public Host(int[] party) : base(party) { }
+        public readonly (int W6, int WC, int Owner)[] Windows = new (int, int, int)[4];
+        private int Find(int actor) { for (int index = 0; index < 4; index++) if (Windows[index].Owner == actor && Windows[index].W6 == 0) return index; return -1; }
+        public override bool DialogueWindowOpen(int actor) => Find(actor) >= 0;
+        public override void CloseDialogueWindow(int actor) { int index = Find(actor); Windows[index].WC = 0; }
     }
 
     public static int Run(string path)
@@ -77,6 +82,8 @@ internal static class RetailCases
                 host.RecordedSound.MusicBankLoading = sound.GetProperty("bank_loading").GetBoolean(); host.FieldRunning = sound.GetProperty("running").GetBoolean();
             }
         }
+        if (item.TryGetProperty("windows", out var windows))
+            for (int index = 0; index < 4; index++) host.Windows[index] = (windows[index].GetProperty("w6").GetInt32(), windows[index].GetProperty("wc").GetInt32(), windows[index].GetProperty("owner").GetInt32());
         var vm = new FieldInterpreter(script, bank, host);
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
@@ -99,6 +106,10 @@ internal static class RetailCases
             string? difference = Diff(vm.Entities[actor], afterEntities[actor]);
             if (difference is not null) return $"actor {actor}: {difference}";
         }
+        if (after.TryGetProperty("windows", out var windowsAfter))
+            for (int index = 0; index < 4; index++)
+                if (host.Windows[index] != (windowsAfter[index].GetProperty("w6").GetInt32(), windowsAfter[index].GetProperty("wc").GetInt32(), windowsAfter[index].GetProperty("owner").GetInt32()))
+                    return $"dialogue window {index}: retail {windowsAfter[index]}, runtime {host.Windows[index]}";
         if (after.GetProperty("accumulated").GetInt32() != (host.AccumulatedButtons & 0xffff)) return $"accumulated buttons retail {after.GetProperty("accumulated").GetInt32():x}, runtime {host.AccumulatedButtons:x}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield: retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
         if (after.TryGetProperty("calls", out var calls))
@@ -125,6 +136,11 @@ internal static class RetailCases
         entity.CurrentSlot = (byte)e.GetProperty("current").GetInt32();
         entity.WaitedSlot = (byte)e.GetProperty("waited").GetInt32();
         for (int i = 0; i < 4; i++) entity.Stack[i] = (ushort)e.GetProperty("stack")[i].GetInt32();
+        if (e.TryGetProperty("choice", out var choice))
+        {
+            entity.DialogueChoice = (byte)choice.GetInt32(); entity.WindowWidth = (byte)e.GetProperty("ww").GetInt32(); entity.WindowHeight = (byte)e.GetProperty("wh").GetInt32();
+            entity.WindowFlags = e.GetProperty("wflags").GetUInt32(); entity.WindowX = (short)e.GetProperty("wx").GetInt32(); entity.WindowY = (short)e.GetProperty("wy").GetInt32();
+        }
         for (int i = 0; i < 8; i++)
         {
             var s = e.GetProperty("slots")[i]; var slot = entity.Slots[i];
@@ -142,6 +158,12 @@ internal static class RetailCases
         if (entity.CurrentSlot != e.GetProperty("current").GetInt32()) return "current slot";
         if (entity.WaitedSlot != e.GetProperty("waited").GetInt32()) return $"waited slot retail {e.GetProperty("waited").GetInt32()}, runtime {entity.WaitedSlot}";
         for (int i = 0; i < 4; i++) if (entity.Stack[i] != e.GetProperty("stack")[i].GetInt32()) return $"stack[{i}]";
+        if (e.TryGetProperty("choice", out var choice))
+        {
+            var expected = (choice.GetInt32(), e.GetProperty("ww").GetInt32(), e.GetProperty("wh").GetInt32(), e.GetProperty("wflags").GetUInt32(), e.GetProperty("wx").GetInt32(), e.GetProperty("wy").GetInt32());
+            var actual = ((int)entity.DialogueChoice, (int)entity.WindowWidth, (int)entity.WindowHeight, entity.WindowFlags, (int)entity.WindowX, (int)entity.WindowY);
+            if (expected != actual) return $"dialogue choice/style retail {expected}, runtime {actual}";
+        }
         for (int i = 0; i < 8; i++)
         {
             var s = e.GetProperty("slots")[i]; var slot = entity.Slots[i];

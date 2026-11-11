@@ -22,12 +22,14 @@ internal static class Coverage
         var totals = new Dictionary<string, long>();
         void Fail(string stage, int field, Exception error) { string key = stage + ": " + Feature(error.Message); if (!failures.TryGetValue(key, out var list)) failures[key] = list = new(); list.Add(field); }
         void Add(string key, long value) => totals[key] = totals.GetValueOrDefault(key) + value;
+        var slots = new Dictionary<FieldArchive.SlotKind, int>(); var firstSlot = new Dictionary<FieldArchive.SlotKind, int>(); var lastSlot = new Dictionary<FieldArchive.SlotKind, int>(); int lastArchive = -1;
         var meshTypes = new SortedDictionary<int, long>(); var codes = new SortedDictionary<int, long>();
         for (int field = 0; field < count; field++)
         {
             var raw = disc.Field(field);
-            if (raw.Length == 0) { empty++; continue; }
-            if (!FieldArchive.IsArchive(raw)) { Fail("archive", field, new InvalidDataException("entry is not a field archive")); continue; }
+            var kind = FieldArchive.Classify(raw);
+            if (kind != FieldArchive.SlotKind.Archive) { slots[kind] = slots.GetValueOrDefault(kind) + 1; if (kind == FieldArchive.SlotKind.Empty) empty++; else lastSlot[kind] = field; if (kind != FieldArchive.SlotKind.Empty && !firstSlot.ContainsKey(kind)) firstSlot[kind] = field; continue; }
+            lastArchive = field;
             archives++; bool ok = true;
             FieldArchive archive;
             try { archive = FieldArchive.Load(disc, field); } catch (Exception error) { Fail("archive", field, error); continue; }
@@ -73,6 +75,7 @@ internal static class Coverage
             if (ok) clean++;
         }
         Console.WriteLine($"DECODE3D_FIELDS disc={disc.DiscNumber} slots={count} empty={empty} archives={archives} clean={clean} failing={archives - clean}");
+        Console.WriteLine($"  last archive slot {lastArchive}; " + string.Join("; ", slots.Select(p => $"{p.Key} {p.Value} (slots {firstSlot.GetValueOrDefault(p.Key, -1)}..{lastSlot.GetValueOrDefault(p.Key, -1)})")));
         foreach (var (key, value) in totals.OrderBy(p => p.Key)) Console.WriteLine($"  total {key}: {value}");
         Console.WriteLine("  mesh record types: " + string.Join(" ", meshTypes.Select(p => $"{p.Key:x2}:{p.Value}")));
         Console.WriteLine("  primitive GPU codes: " + string.Join(" ", codes.Select(p => $"{p.Key:x2}:{p.Value}")));

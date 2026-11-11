@@ -1,5 +1,6 @@
 using System;
 using Godot;
+using System.Collections.Generic;
 using Xeno.Disc;
 using GDictionary = Godot.Collections.Dictionary;
 using GArray = Godot.Collections.Array;
@@ -16,34 +17,7 @@ public static class FieldDiscDocument
     public static (GDictionary Document, GDictionary Textures) Build(FieldSceneData data)
     {
         var document = new GDictionary { ["schema"] = 1, ["field"] = data.Field };
-        var models = new GArray();
-        foreach (var model in data.Models)
-        {
-            var blocks = new GArray();
-            foreach (var block in model.Blocks)
-            {
-                var groups = new GArray();
-                foreach (var group in block.Groups)
-                {
-                    var item = new GDictionary
-                    {
-                        ["texture"] = group.Texture, ["blend"] = group.Blend, ["opacity"] = group.Opacity, ["cull"] = group.Cull ?? "front",
-                        ["vertices"] = Floats(group.Vertices), ["normals"] = Floats(group.Normals), ["uv"] = Floats(group.Uv), ["colors"] = Floats(group.Colors),
-                    };
-                    if (group.Morphs.Count != 0)
-                    {
-                        var morphs = new GArray();
-                        foreach (var morph in group.Morphs) morphs.Add(Points(morph));
-                        item["morphs"] = morphs;
-                    }
-                    if (group.EnvironmentNormals != null)
-                        item["environment"] = new GDictionary { ["normals"] = Floats(group.EnvironmentNormals), ["origin"] = Floats(group.EnvironmentOrigin), ["size"] = Floats(group.EnvironmentSize), ["texels"] = new GArray { 128, 128 } };
-                    groups.Add(item);
-                }
-                blocks.Add(new GDictionary { ["groups"] = groups, ["flags"] = block.Flags });
-            }
-            models.Add(new GDictionary { ["blocks"] = blocks });
-        }
+        var models = Models(data.Models, null);
         document["models"] = models;
         var objects = new GArray();
         foreach (var row in data.Objects)
@@ -111,6 +85,96 @@ public static class FieldDiscDocument
         document["source"] = new GDictionary { ["archive_sha256"] = data.ArchiveSha256 };
         var textures = new GDictionary(); var names = new GDictionary();
         foreach (var (name, picture) in FieldScenePictures.Collect(data)) { textures[name] = Texture(picture); names[name] = name; }
+        document["textures"] = names;
+        return (document, textures);
+    }
+
+    /// <summary>Mesh models in the scene's load format; <paramref name="billboards"/> names each model's billboard mode.</summary>
+    public static GArray Models(IReadOnlyList<MeshModel> source, IReadOnlyList<string>? billboards)
+    {
+        var models = new GArray();
+        for (int index = 0; index < source.Count; index++)
+        {
+            var blocks = new GArray();
+            foreach (var block in source[index].Blocks)
+            {
+                var groups = new GArray();
+                foreach (var group in block.Groups)
+                {
+                    var item = new GDictionary
+                    {
+                        ["texture"] = group.Texture, ["blend"] = group.Blend, ["opacity"] = group.Opacity, ["cull"] = group.Cull ?? "none",
+                        ["vertices"] = Floats(group.Vertices), ["normals"] = Floats(group.Normals), ["uv"] = Floats(group.Uv), ["colors"] = Floats(group.Colors),
+                    };
+                    if (group.Unshaded) item["unshaded"] = true;
+                    if (billboards != null) item["billboard"] = billboards[index];
+                    if (group.Morphs.Count != 0)
+                    {
+                        var morphs = new GArray();
+                        foreach (var morph in group.Morphs) morphs.Add(Points(morph));
+                        item["morphs"] = morphs;
+                    }
+                    if (group.EnvironmentNormals != null)
+                        item["environment"] = new GDictionary { ["normals"] = Floats(group.EnvironmentNormals), ["origin"] = Floats(group.EnvironmentOrigin), ["size"] = Floats(group.EnvironmentSize), ["texels"] = new GArray { 128, 128 } };
+                    groups.Add(item);
+                }
+                blocks.Add(new GDictionary { ["groups"] = groups, ["flags"] = block.Flags });
+            }
+            models.Add(new GDictionary { ["blocks"] = blocks });
+        }
+        return models;
+    }
+
+    /// <summary>A battle arena's geometry, camera, terrain and background layers in the scene's load format.</summary>
+    public static (GDictionary Document, GDictionary Textures) BuildArena(BattleArenaData data)
+    {
+        var document = new GDictionary { ["schema"] = 1, ["entries"] = new GArray(), ["particle_shapes"] = new GDictionary(), ["ambient_particles"] = new GArray() };
+        document["models"] = Models(data.Models, data.ModelModes.ConvertAll(mode => mode switch { 1 => "y", 2 => "full", _ => "none" }));
+        var objects = new GArray();
+        foreach (var o in data.Objects) objects.Add(new GDictionary { ["id"] = o.Id, ["model"] = o.Model, ["position"] = Array3(o.Position), ["rotation_radians"] = new GArray { 0, 0, 0 }, ["sprite"] = false, ["depth_mode"] = o.Mode });
+        document["objects"] = objects;
+        var walkmeshes = new GArray();
+        if (data.TerrainTriangles.Length > 0)
+        {
+            var vertices = new GArray(); var triangles = new GArray(); var t = data.TerrainTriangles;
+            for (int at = 0; at < data.TerrainVertices.Length; at += 3) vertices.Add(new GArray { data.TerrainVertices[at], data.TerrainVertices[at + 1], data.TerrainVertices[at + 2] });
+            for (int at = 0; at < t.Length; at += 7) triangles.Add(new GDictionary { ["vertices"] = new GArray { t[at], t[at + 1], t[at + 2] }, ["neighbours"] = new GArray { t[at + 3], t[at + 4], t[at + 5] }, ["flags"] = t[at + 6], ["walkable"] = true });
+            walkmeshes.Add(new GDictionary { ["vertices"] = vertices, ["triangles"] = triangles });
+        }
+        document["walkmeshes"] = walkmeshes;
+        document["camera"] = new GDictionary { ["target"] = Array3(data.CameraTarget), ["eye"] = Array3(data.CameraEye) };
+        var layers = new GArray();
+        foreach (var layer in data.Layers)
+        {
+            switch (layer)
+            {
+                case ArenaGradient g:
+                {
+                    var colors = new GArray(); foreach (var c in g.Colors) colors.Add(Array3(c));
+                    var item = new GDictionary { ["mode"] = "gradient", ["colors"] = colors, ["reference_size"] = new GArray { 320, 224 }, ["height"] = g.Height, ["distance"] = g.Distance, ["priority"] = -128 };
+                    if (g.BandWidth is { } band) item["band_width"] = band;
+                    if (g.LowerAnchorScale is { } lower) item["lower_anchor_scale"] = lower;
+                    layers.Add(item); break;
+                }
+                case ArenaCloudPlane c:
+                {
+                    var curve = new GArray(); foreach (var p in c.PitchTiltCurve) curve.Add(new GArray { p[0], p[1] });
+                    layers.Add(new GDictionary { ["mode"] = "plane", ["texture"] = c.Texture, ["height"] = c.PlaneHeight, ["camera_height_scale"] = 0.25, ["world_period"] = c.WorldPeriod, ["uv_velocity"] = new GArray { c.UvVelocity[0], c.UvVelocity[1] }, ["pitch_tilt_curve"] = curve, ["priority"] = -127 });
+                    break;
+                }
+                case ArenaPanorama p:
+                {
+                    var item = new GDictionary { ["texture"] = p.Texture, ["pixel_size"] = new GArray { p.Width, p.PixelHeight }, ["reference_size"] = new GArray { 320, 224 }, ["height"] = p.Height, ["distance"] = p.Distance, ["turns"] = p.Turns, ["fill_background"] = false, ["priority"] = -126 };
+                    if (p.DistanceScale is { } scale) item["distance_scale"] = new GDictionary { ["offset"] = scale.Offset, ["step"] = scale.Step, ["levels"] = 256, ["quantum"] = 1 / 64.0 };
+                    layers.Add(item); break;
+                }
+            }
+        }
+        document["background_layers"] = layers;
+        document["environment_model_count"] = data.Models.Count;
+        var textures = new GDictionary(); var names = new GDictionary();
+        foreach (string key in data.Textures.Order) { textures[key] = Texture(data.Textures.Pictures[key]); names[key] = key; }
+        foreach (var (name, picture) in data.LayerPictures) { textures[name] = Texture(picture); names[name] = name; }
         document["textures"] = names;
         return (document, textures);
     }

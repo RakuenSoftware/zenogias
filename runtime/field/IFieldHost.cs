@@ -58,6 +58,11 @@ public interface IFieldHost
     bool FieldRunning { get; }
     /// <summary>8008a558: the disc reader is busy (800adb2c set or 800286cc reading); fe b0 waits (8008aadc).</summary>
     bool DiscBusy { get; }
+    /// <summary>8009cd18: the actor has an open dialogue window (one of the four windows at 800c2aa0, stride 0x498,
+    /// whose owner +0x0e is the actor and whose +0x06 is 0).</summary>
+    bool DialogueWindowOpen(int actor);
+    /// <summary>f4 with operand 0 (8009bf14): starts closing the actor's open dialogue window (window +0x0c = 0).</summary>
+    void CloseDialogueWindow(int actor);
 }
 
 /// <summary>The arguments of 80076ac0 after the actor: VRAM slot, sprite-bank member, CLUT bank, CLUT x, and the two
@@ -82,4 +87,7 @@ public class UnboundFieldHost : IFieldHost
     public bool FieldChangeRequested { get; set; }
     public bool DiscBusy { get; set; }
     public bool FieldRunning { get; set; } = true;
+    public readonly System.Collections.Generic.HashSet<int> OpenWindows = new();
+    public virtual bool DialogueWindowOpen(int actor) => OpenWindows.Contains(actor);
+    public virtual void CloseDialogueWindow(int actor) => OpenWindows.Remove(actor);
 }

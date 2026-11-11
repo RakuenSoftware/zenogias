@@ -29,6 +29,7 @@ public sealed partial class FieldInterpreter
             Entities[actor] = new FieldScriptEntity { ObjectFlags = objectFlags is null ? (ushort)0xf00 : actor < objectFlags.Count ? objectFlags[actor] : (ushort)0 };
         RegisterLogic();
         RegisterSound();
+        RegisterDialogue();
     }
 
     /// <summary>The interpreter of a field archive's script section, its actors flagged from the object table.</summary>

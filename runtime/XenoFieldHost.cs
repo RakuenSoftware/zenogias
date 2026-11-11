@@ -30,10 +30,8 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>The field's input owner: held (masked by d5's enable mask) and accumulated words.</summary>
     public int Buttons => Field.Input.Buttons;
     public int AccumulatedButtons { get => Field.Input.Accumulated; set => Field.Input.Accumulated = value; }
-    /// <summary>Sprite setups requested by scripts (80076ac0). Drawing them is the sprite lane's (its bank decoder feeds
-    /// FieldScene's character binding); until it is merged they are kept here and the actor has no picture.</summary>
+    /// <summary>Sprite setups requested by scripts (80076ac0), in order.</summary>
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
-    public void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
     /// <summary>The game's one sound service (<see cref="XenogearsAssets.Sound"/>).</summary>
     public required IFieldSound Sound { get; init; }
     /// <summary>800adb1c: the transition owner has a field change request.</summary>
@@ -42,4 +40,11 @@ public sealed class XenoFieldHost : IFieldHost
     public bool DiscBusy => false;
     /// <summary>800adbdc: the field runs until its exit (80079514); the disc field view lives exactly that long.</summary>
     public bool FieldRunning => true;
+    /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
+    public FieldSpriteDrawings? Drawings { get; set; }
+    public void ActorSprite(int actor, in FieldSpriteSetup setup) { Sprites.Add((actor, setup)); Drawings?.Bind(Scene, actor, setup); }
+    /// <summary>8009cd18 over the engine's dialogue owner: the actor's window is open while the scene shows it.</summary>
+    public bool DialogueWindowOpen(int actor) => Scene.Dialogues.ContainsKey(actor.ToString());
+    /// <summary>f4 0 (8009bf14): the window closes (the scene's close records the answer and releases waits).</summary>
+    public void CloseDialogueWindow(int actor) => Scene.CloseDialogue(actor.ToString());
 }

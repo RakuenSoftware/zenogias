@@ -41,10 +41,10 @@ public static class FieldModelMeshes
     private static readonly string[] BlendNames = ["mix", "add", "subtract", "add"];
 
     /// <param name="fullPages">Draw with whole 256x256 pages instead of rectangles (models whose UVs scroll).</param>
-    public static MeshModel Build(FieldModel model, VramPictureSet textures, bool fullPages = false, (int X, int Y)? textureOrigin = null)
+    public static MeshModel Build(FieldModel model, VramPictureSet textures, bool fullPages = false, (int X, int Y)? textureOrigin = null, FieldLighting? lighting = null)
     {
         var result = new MeshModel();
-        foreach (var block in model.Blocks) result.Blocks.Add(BuildBlock(block, textures, fullPages, textureOrigin));
+        foreach (var block in model.Blocks) result.Blocks.Add(BuildBlock(block, textures, fullPages, textureOrigin, lighting));
         if (fullPages) return result;
         Pack(result, textures);
         return result;
@@ -52,7 +52,7 @@ public static class FieldModelMeshes
 
     private static int Relocate(int page, (int X, int Y)? origin) => origin is { } o ? (page & ~31) | (o.X / 64 & 15) | ((o.Y & 256) >> 4) : page;
 
-    private static MeshBlock BuildBlock(FieldModelBlock block, VramPictureSet textures, bool fullPages, (int X, int Y)? textureOrigin)
+    private static MeshBlock BuildBlock(FieldModelBlock block, VramPictureSet textures, bool fullPages, (int X, int Y)? textureOrigin, FieldLighting? lighting)
     {
         var groups = new List<MeshGroup>(); var lookup = new Dictionary<(string, string, double, bool), MeshGroup>();
         int shapes = block.Morphs.Length;
@@ -139,7 +139,16 @@ public static class FieldModelMeshes
                 if (!vertexNormals || !AddNormal(target, vertex)) target.Normals.AddRange(flatNormal);
                 if (primitive.Textured) { var (u, v) = primitive.Uv(corner); target.Uv.Add((u - left + 0.5) / width); target.Uv.Add((v - top + 0.5) / height); }
                 else { target.Uv.Add(0); target.Uv.Add(0); }
-                target.Colors.AddRange(color);
+                if (lighting != null && (primitive.MeshType & 2) != 0)
+                {
+                    // Gouraud records are lit per vertex when built: G3/G4 NormalColorCol3 (NCCT 8004a280) with the
+                    // primitive colour, GT3/GT4 NormalColor3 (NCT 8004a1b8) as texture modulation (128 = 1).
+                    var lit = lighting.Light(block.Normals[vertex * 3], block.Normals[vertex * 3 + 1], block.Normals[vertex * 3 + 2],
+                        primitive.Textured ? null : ((int)(primitive.Command & 255), (int)(primitive.Command >> 8 & 255), (int)(primitive.Command >> 16 & 255)));
+                    double scale = primitive.Textured ? 128.0 : 255.0;
+                    target.Colors.AddRange([lit.R / scale * gain, lit.G / scale * gain, lit.B / scale * gain, 1]);
+                }
+                else target.Colors.AddRange(color);
             }
         }
         return new() { Groups = groups, Flags = block.Flags };
