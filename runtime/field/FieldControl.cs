@@ -49,6 +49,8 @@ public sealed class FieldControl
     public byte TurnFlags;
     /// <summary>800749e4..80074a44: the draw's step of <see cref="Turns"/>.</summary>
     public void TurnFrame() { Turns[0] += TurnSteps[0]; Turns[1] += TurnSteps[2]; Turns[2] += TurnSteps[1]; }
+    /// <summary>800b233c (s16): fe 8d writes it (0 at field entry, 80070840); nothing in the field overlay reads it.</summary>
+    public short Word233C;
     /// <summary>The view distance (scene units of 64 field units) up to which <see cref="DrawBoundary"/>'s slots reach: the
     /// ordering-table slot is the view depth / 16, so slot N ends at (N + 1) / 4; the whole table (4095) has no limit.</summary>
     public static float? DrawDistance(int boundary) => boundary == 4095 ? null : (boundary + 1) / 4f;

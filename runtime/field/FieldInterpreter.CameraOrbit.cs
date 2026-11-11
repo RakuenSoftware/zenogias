@@ -95,6 +95,8 @@ public sealed partial class FieldInterpreter
         });
         // fe 22 var (8009b664): the variable at +1 (800acdb8, 800a3074) takes the camera distance 800af9f8; 4 bytes.
         Register(0x122, static vm => { vm.Set(vm.U16(2), vm.Host.Camera.Distance); vm.Advance(4); });
+        // a5 var (8009a534): the variable at +1 (800acdb8, 800a3074) takes the camera's octant (8009a514); 3 bytes.
+        Register(0xa5, static vm => { vm.Set(vm.U16(1), vm.CameraOctant()); vm.Advance(3); });
         // ee from to (80091720): camera track point "to" = point "from" (0 target start 800af8f0, 1 target end 800af900,
         // 2 eye start 800af910, 3 eye end 800af920); 800afc7c + 1; 3 bytes.
         Register(0xee, static vm =>
