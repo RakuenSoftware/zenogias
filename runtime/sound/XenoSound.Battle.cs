@@ -170,6 +170,8 @@ public sealed partial class XenoSound
 
     /// <summary>800b8b68..800b8c04: the battle voice bank (directory 0x2c file 7) becomes the effect bank (800c0f70, 80037fd8).</summary>
     public void LoadVoiceBank() { FreeEffectBank(); EffectBank = Driver.LoadBank(File(BattleBankDirectory, VoiceBankFile)); }
+    /// <summary>800bfba0: the Gear bank (directory 2ch file 5) becomes the effect bank (800c0f70, 80037fd8).</summary>
+    public void LoadGearBank() { FreeEffectBank(); EffectBank = Driver.LoadBank(File(BattleBankDirectory, 5)); }
 
     /// <summary>Directory 0x2d: battle voices (800b838c selects it as 80028470(0x2c, 1)).</summary>
     public const int VoiceDirectory = 0x2d;
