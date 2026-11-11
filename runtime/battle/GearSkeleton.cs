@@ -30,7 +30,7 @@ public sealed class GearSkeleton
 
     public GearSkeleton(int count)
     {
-        if (count < 1 || count > 0x100) throw new ArgumentOutOfRangeException(nameof(count), $"A Gear skeleton of {count} records.");
+        if (count < 1 || count > 0xffff) throw new GearProgramException($"A Gear skeleton of {count} records (+0a is a u16).");
         Records = new byte[count * RecordSize]; Parents = new int[count]; Tracks = new GearTrack?[count, 3];
         Array.Fill(Parents, -1);
         Set16(0, 0xa, count);

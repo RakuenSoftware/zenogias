@@ -1,0 +1,98 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Xeno.Battle;
+using Xeno.Disc;
+
+namespace Xeno.Tests.GearVm;
+
+/// <summary>`dryrun [FRAMES]`: every Gear program on both discs (field rigs, party battle banks, enemy Gears) started on a
+/// controller built from its rig by the one decoder and run for FRAMES frames (800aaa20 each) on a host with no battle:
+/// counts programs that run to their frames, end or stop on themselves, and the first refusal of the others by opcode.
+/// `rig R A [FRAMES]`: field rig R animation A, its pose per frame (bone rotations), for the presentation proof.</summary>
+internal static class DryRun
+{
+    private sealed class Host : IGearHost
+    {
+        public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => (-1, y);
+        public int Random() => 0x1234;
+    }
+
+    public static int Run(string[] discs, int frames)
+    {
+        int programs = 0, ran = 0; var kinds = new SortedDictionary<string, (int Programs, int Ran)>(); var refused = new SortedDictionary<string, (int Count, string Example)>(); long instructions = 0;
+        for (int number = 1; number <= discs.Length; number++)
+        {
+            using var disc = XenoDisc.OpenImage(discs[number - 1]);
+            var overlay = XenoDisc.Unpack(disc.DirectoryFile(GearRigSource.BattleOverlayDirectory, GearRigSource.BattleOverlayFile));
+            foreach (var set in GearPrograms.All(disc))
+            {
+                GearRigData rig;
+                try
+                {
+                    var parts = set.Name.Split('.');
+                    rig = parts[0] switch
+                    {
+                        "field" => GearRigSource.Load(disc, int.Parse(parts[1])),
+                        "party" => GearRigSource.PartyGear(disc, overlay, int.Parse(parts[1])),
+                        _ => GearRigSource.EnemyGear(disc, int.Parse(parts[1]), int.Parse(parts[2])),
+                    };
+                }
+                catch (Exception error) when (error is System.IO.InvalidDataException or ArgumentException or IndexOutOfRangeException) { continue; }
+                for (int animation = 0; animation < rig.Programs.Length; animation++)
+                {
+                    if (rig.Programs[animation].Length == 0) continue;
+                    programs++; string kind = set.Name.Split('.')[0]; kinds.TryGetValue(kind, out var k); kinds[kind] = (k.Programs + 1, k.Ran);
+                    var vm = new Xeno.Battle.GearVm(new Host()) { ConditionValue = Xeno.Battle.GearVm.Distance };
+                    var controller = new GearController { Skeleton = GearSkeleton.FromRig(rig), Name = set.Name, Slot = 0 };
+                    controller.Skeleton.Set8(0, 6, 1);
+                    // A copy: 30/31 count in the program bytes.
+                    var copies = rig.Programs.Select(p => (byte[])p.Clone()).ToArray();
+                    controller.Programs = a => a < copies.Length && copies[a].Length > 0 ? copies[a] : null;
+                    controller.MotionScale = (int)Math.Round(rig.Scale * 4096); controller.Set8(0x34, 1);
+                    try
+                    {
+                        vm.Start(controller, animation);
+                        for (int frame = 0; frame < frames; frame++) vm.Frame(controller, 1, 0);
+                        ran++; kinds[kind] = (kinds[kind].Programs, kinds[kind].Ran + 1);
+                    }
+                    catch (Exception error) when (error is GearProgramException or System.IO.InvalidDataException)
+                    {
+                        string message = error.Message;
+                        int at = message.IndexOf("opcode ", StringComparison.Ordinal);
+                        string key = at >= 0 && message.Contains("not implemented") ? message.Substring(at, 9) : message.Length > 90 ? message[..90] : message;
+                        refused.TryGetValue(key, out var seen);
+                        refused[key] = (seen.Count + 1, seen.Example ?? $"{number}:{set.Name}.{animation}");
+                    }
+                    instructions += vm.Executed;
+                }
+            }
+        }
+        Console.WriteLine($"GEARVM_DRYRUN programs={programs} ran_{frames}_frames={ran} refused={programs - ran} instructions={instructions} " + string.Join(' ', kinds.Select(p => $"{p.Key}={p.Value.Ran}/{p.Value.Programs}")));
+        foreach (var (key, value) in refused.OrderByDescending(item => item.Value.Count).Take(40)) Console.WriteLine($"  {value.Count,6} {key} (e.g. {value.Example})");
+        return 0;
+    }
+
+    public static int Rig(string disc1, int resource, int animation, int frames)
+    {
+        using var disc = XenoDisc.OpenImage(disc1);
+        var rig = GearRigSource.Load(disc, resource);
+        var vm = new Xeno.Battle.GearVm(new Host()) { ConditionValue = Xeno.Battle.GearVm.Distance };
+        var controller = new GearController { Skeleton = GearSkeleton.FromRig(rig), Name = $"field.{resource}" };
+        controller.Skeleton.Set8(0, 6, 1);
+        controller.Programs = a => a < rig.Programs.Length && rig.Programs[a].Length > 0 ? rig.Programs[a] : null;
+        controller.MotionScale = (int)Math.Round(rig.Scale * 4096); controller.Set8(0x34, 1);
+        vm.Start(controller, animation);
+        var poses = new HashSet<string>();
+        for (int frame = 0; frame < frames; frame++)
+        {
+            vm.Frame(controller, 1, 0);
+            var s = controller.Skeleton;
+            string pose = string.Join(",", Enumerable.Range(1, s.Count - 1).Select(r => $"{s.S16(r, 0x54)}/{s.S16(r, 0x56)}/{s.S16(r, 0x58)}"));
+            poses.Add(pose);
+            if (frame % 15 == 0) Console.WriteLine($"  frame {frame} cursor 0x{controller.Cursor:x} bone1 rot {s.S16(Math.Min(1, s.Count - 1), 0x54)},{s.S16(Math.Min(1, s.Count - 1), 0x56)},{s.S16(Math.Min(1, s.Count - 1), 0x58)} root ({s.S32(0, 0x5c)},{s.S32(0, 0x60)},{s.S32(0, 0x64)})");
+        }
+        Console.WriteLine($"GEARVM_RIG rig={resource} animation={animation} frames={frames} distinct_poses={poses.Count} instructions={vm.Executed}");
+        return poses.Count > 1 ? 0 : 1;
+    }
+}
