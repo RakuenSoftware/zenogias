@@ -10,7 +10,7 @@ namespace Xeno.Tests;
 /// picture words and the one VRAM word store did (strip animations, palette uploads, texture movies, screen picture),
 /// with captures of the frame and of a VRAM rectangle at --captures=t1,t2,... seconds.
 /// Args: --disc-root=PATH --field=N [--seconds=S] [--captures=..] [--capture-prefix=P] [--rect=x,y,w,h] (a 16-bit VRAM
-/// rectangle saved with each capture) [--skip=op,op]: opcodes other lanes own, stepped over by their length (analysis
+/// rectangle saved with each capture) [--fade=x,y,w,h] (analysis only: those words scaled to black over 30 frames from 2 s) [--skip=op,op]: opcodes other lanes own, stepped over by their length (analysis
 /// only, reported as DISC_PICTURES skipped) [--request=actor:script:priority]: after startup, the request 07 makes
 /// (analysis only: reaches a script no route reaches yet; reported).
 /// </summary>
@@ -24,7 +24,7 @@ public partial class ValidateDiscPictures : Node
         try
         {
             TitleLoop.DiscFields = true;
-            int field = 378; double seconds = 10; double[] captures = []; string prefix = "user://disc-pictures"; Rect2I? rect = null; int[]? request = null;
+            int field = 378; double seconds = 10; double[] captures = []; string prefix = "user://disc-pictures"; Rect2I? rect = null; int[]? request = null; Rect2I? fade = null;
             string[] skips = [];
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -36,8 +36,10 @@ public partial class ValidateDiscPictures : Node
                 else if (arg.StartsWith("--rect=", StringComparison.Ordinal)) { var v = Value().Split(',').Select(int.Parse).ToArray(); rect = new Rect2I(v[0], v[1], v[2], v[3]); }
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = Value().Split(',');
                 else if (arg.StartsWith("--request=", StringComparison.Ordinal)) request = Value().Split(':').Select(int.Parse).ToArray();
+                else if (arg.StartsWith("--fade=", StringComparison.Ordinal)) { var v = Value().Split(',').Select(int.Parse).ToArray(); fade = new Rect2I(v[0], v[1], v[2], v[3]); }
             }
             var skipped = new System.Collections.Generic.SortedDictionary<string, int>();
+            ushort[]? fadeFrom = null; int fadeStep = 0;
             DiscFieldView.InterpreterCreated = vm =>
             {
                 foreach (var info in FieldOpcodes.All)
@@ -67,6 +69,19 @@ public partial class ValidateDiscPictures : Node
                     GD.Print($"DISC_PICTURES request (analysis only) actor={request[0]} script={request[1]} pc={slot.Pc:x4}");
                 }
                 foreach (var strip in view.State.Pictures.Strips) stripMoves += 2 * strip.Strips;
+                // --fade (analysis only): from t = 2 s the words of the rectangle (sprite palettes) are scaled toward black over
+                // 30 frames with LoadImage, as a palette fade writes them; the live owner must carry it to every sprite frame.
+                if (fade is { } f && t > 2 && fadeStep <= 30 && view.Interpreter.Executed > 0)
+                {
+                    var vramWords = view.Vram.Words;
+                    fadeFrom ??= vramWords.Read(f.Position.X, f.Position.Y, f.Size.X, f.Size.Y);
+                    var scaled = new ushort[fadeFrom.Length]; int weight = 30 - fadeStep;
+                    for (int i = 0; i < scaled.Length; i++) { int w = fadeFrom[i]; scaled[i] = w == 0 ? (ushort)0 : (ushort)((w & 0x8000) | ((w & 31) * weight / 30) | ((w >> 5 & 31) * weight / 30) << 5 | ((w >> 10 & 31) * weight / 30) << 10); if (w != 0 && scaled[i] == 0) scaled[i] = 0x8000; }
+                    long before = view.Vram.Redecoded;
+                    vramWords.Write(f.Position.X, f.Position.Y, f.Size.X, f.Size.Y, scaled);
+                    if (fadeStep % 10 == 0) GD.Print($"DISC_PICTURES fade (analysis only) step={fadeStep} rect={f.Position.X},{f.Position.Y},{f.Size.X},{f.Size.Y} readers={view.Vram.PicturesReading(f).Count} sprite_readers={view.Vram.PicturesReading(f).Count(n => n.StartsWith("sprite-", StringComparison.Ordinal))}");
+                    fadeStep++;
+                }
                 var movie = view.State.ScriptMovie;
                 if (view.Movies.Running && !movieRunning) { movieRunning = true; moviesStarted++; GD.Print($"DISC_PICTURES movie start file={movie.File + 2} state={movie.State} rect={movie.X0},{movie.Y0},{movie.Width},{movie.Height} t={t:0.0}"); }
                 if (movieRunning && !view.Movies.Running) { movieRunning = false; GD.Print($"DISC_PICTURES movie end frame={movie.Frame} t={t:0.0}"); }

@@ -81,4 +81,15 @@ public sealed class FieldScriptEntity
 
     public int Depth { get => (int)(Flags12C >> 6) & 7; set => Flags12C = (Flags12C & ~0x1c0u) | ((uint)(value & 7) << 6); }
     public FieldScriptSlot Current => Slots[CurrentSlot];
+
+    /// <summary>Every word of <paramref name="other"/>'s record (+0x00..+0x137) copied over this one (800a2300 / 800a242c); the
+    /// object flags belong to the field entity (+0x58), not to this record.</summary>
+    public void CopyFrom(FieldScriptEntity other)
+    {
+        for (int slot = 0; slot < SlotCount; slot++) { var to = Slots[slot]; var from = other.Slots[slot]; to.Pc = from.Pc; to.Counter = from.Counter; to.Script = from.Script; to.Flags = from.Flags; }
+        other.Stack.CopyTo(Stack, 0);
+        Flags0 = other.Flags0; Flags4 = other.Flags4; SoundId = other.SoundId; SoundVolume = other.SoundVolume; SoundMode = other.SoundMode;
+        Flags12C = other.Flags12C; Pc = other.Pc; CurrentSlot = other.CurrentSlot; WaitedSlot = other.WaitedSlot; DialoguePortrait = other.DialoguePortrait; DialogueChoice = other.DialogueChoice;
+        WindowX = other.WindowX; WindowY = other.WindowY; WindowWidth = other.WindowWidth; WindowHeight = other.WindowHeight; WindowFlags = other.WindowFlags;
+    }
 }

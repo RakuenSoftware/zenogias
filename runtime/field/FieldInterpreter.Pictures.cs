@@ -15,6 +15,7 @@ public sealed partial class FieldInterpreter
         Register(0xe1, static vm => vm.CopyImage());                                                               // 80091bbc
         Register(0x177, static vm => vm.TextureFile());                                                            // 8008a2e8
         Register(0x1dd, static vm => vm.PaletteRows());                                                            // 800871b0
+        Register(0x1df, static vm => vm.WideDisplay());                                                            // 80086e1c
         Register(0xda, static vm => vm.StartStrips());                                                             // 800921e8
         Register(0x140, static vm =>                                                                               // 80092148
         {
@@ -190,6 +191,28 @@ public sealed partial class FieldInterpreter
     }
 
     /// <summary>fe 9b (mode 1), fe 9c (mode 2), fe 9d (mode 3): 800adb3c = the duration operand, 800adb38 = the mode; 4 bytes.</summary>
+    /// <summary>
+    /// fe df (80086e1c), 4 bytes, one 800acdec operand. Mode 0: ClearImage (0, 0, 0x500, 0x200) in black, DrawSync,
+    /// SetDispMask(0) (the frame turns the display on again, 8007555c), both draw environments 640x224 at (0,0) and (0,256)
+    /// and both display environments 640x224 at (0,256) and (0,0) (80043928 / 800439e0), screen ranges (0,10,256,216)
+    /// (80086d8c). Mode 1 sets and mode 2 clears 800adb54 (the 640-wide picture columns); other modes only advance.
+    /// </summary>
+    private void WideDisplay()
+    {
+        var p = Host.Pictures;
+        switch (ImmediateOrVariable(2))
+        {
+            case 0:
+                Host.ClearImage(0, 0, 0x500, 0x200, 0, 0, 0);
+                short[] draw = [0, 0, 640, 224, 0, 256, 640, 224], display = [0, 256, 640, 224, 0, 0, 640, 224], screen = [0, 10, 256, 216, 0, 10, 256, 216];
+                draw.CopyTo(p.DrawAreas, 0); display.CopyTo(p.Displays, 0); screen.CopyTo(p.Screens, 0);
+                break;
+            case 1: p.WideColumns = true; break;
+            case 2: p.WideColumns = false; break;
+        }
+        Advance(4);
+    }
+
     private void ScreenPicture(int mode)
     {
         var p = Host.Pictures;

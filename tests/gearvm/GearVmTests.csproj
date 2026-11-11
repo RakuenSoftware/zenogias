@@ -1,0 +1,78 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <Optimize>true</Optimize>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <BaseOutputPath>../../.cache/gearvm-tests/bin/</BaseOutputPath>
+    <BaseIntermediateOutputPath>../../.cache/gearvm-tests/obj/</BaseIntermediateOutputPath>
+    <RootNamespace>Xeno.Tests.GearVm</RootNamespace>
+    <NoWarn>CS8618;CS0649</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../addons/wol_engine/runtime/combat/CommandExecutor*.cs" />
+    <Compile Include="../../addons/wol_engine/runtime/combat/CommandSequence.cs" />
+    <Compile Include="../../addons/wol_engine/runtime/party/Roster.cs" />
+    <Compile Include="../../runtime/XenoWorld*.cs" />
+    <Compile Include="../../runtime/TitleSequence.cs" />
+    <Compile Include="../../runtime/ScriptVariables.cs" />
+    <Compile Include="../../runtime/disc/*.cs" />
+    <Compile Include="../../runtime/field/*.cs" />
+    <Compile Include="../../runtime/CharacterState.Disc.cs" />
+    <Compile Include="../../runtime/XenoFieldBindings*.cs" />
+    <Compile Include="../../runtime/XenoFieldState.cs" />
+    <Compile Include="../../runtime/FieldLaunchState.cs" />
+    <Compile Include="../../runtime/worldmap/*.cs" />
+    <Compile Include="../../runtime/FieldTransitionState.cs" />
+    <Compile Include="../../runtime/FieldMovieState.cs" />
+    <Compile Include="../../runtime/BattleHandoffState.cs" />
+    <Compile Include="../../runtime/BattlingState.cs" />
+    <Compile Include="../../runtime/battling/*.cs" />
+    <Compile Include="../../runtime/BattleCinematicState.cs" />
+    <Compile Include="../../runtime/BattleEffectsState.cs" />
+    <Compile Include="../../addons/wol_engine/runtime/world/ActorPhysicsState.cs" />
+    <Compile Include="../../addons/wol_engine/runtime/world/ActorJumpState.cs" />
+    <Compile Include="../../addons/wol_engine/runtime/flow/*.cs" />
+    <Compile Include="../../runtime/InventoryState.cs" />
+    <Compile Include="../../runtime/ShopState.cs" />
+    <Compile Include="../../runtime/GearEquipmentCatalog.cs" />
+    <Compile Include="../../runtime/GearShopState.cs" />
+    <Compile Include="../../runtime/FieldMenuStates.cs" />
+    <Compile Include="../../runtime/MainMenuState.cs" />
+    <Compile Include="../../runtime/MainMenuItems.cs" />
+    <Compile Include="../../runtime/MainMenuDebugItems.cs" />
+    <Compile Include="../../runtime/CharacterEquipment.cs" />
+    <Compile Include="../../runtime/MainMenuStatus.cs" />
+    <Compile Include="../../runtime/MainMenuEquip.cs" />
+    <Compile Include="../../runtime/MainMenuAbilities.cs" />
+    <Compile Include="../../runtime/DialogueNumberFormat.cs" />
+    <Compile Include="../../runtime/GearEquipmentCatalog.Menu.cs" />
+    <Compile Include="../../runtime/MainMenuGear*.cs" />
+    <Compile Include="../../runtime/MainMenuPanel.cs" />
+    <Compile Include="../../runtime/MainMenuFile.cs" />
+    <Compile Include="../../runtime/combat/BattleState.cs" />
+    <Compile Include="../../runtime/combat/FootDeathblows.cs" />
+    <Compile Include="../../runtime/combat/BattleDrawings.cs" />
+    <Compile Include="../../runtime/combat/BattleControls.cs" />
+    <Compile Include="../../runtime/combat/BattleItems.cs" />
+    <Compile Include="../../runtime/combat/BattleDamageDisplays.cs" />
+    <Compile Include="../../runtime/combat/GearPartyWindow.cs" />
+    <Compile Include="../../runtime/combat/GearFuelLine.cs" />
+    <Compile Include="../../runtime/combat/GearSpecialOptions.cs" />
+    <Compile Include="../../runtime/combat/BattlePartyWindow.cs" />
+    <Compile Include="../../runtime/combat/GearCommandPanel.cs" />
+    <Compile Include="../../runtime/combat/GearCockpitDecoration.cs" />
+    <Compile Include="../../runtime/combat/BattleEncounter*.cs" />
+    <Compile Include="../../runtime/combat/AttackProfile.Import.cs" />
+    <Compile Include="../../runtime/combat/BattleDecisions.cs" />
+    <Compile Include="../../runtime/combat/EnemyDecisionBindings.cs" />
+    <Compile Include="../../runtime/combat/EnemyDecisionState.cs" />
+    <Compile Include="../../runtime/combat/BattleRewards*.cs" />
+    <Compile Include="../../runtime/combat/XenogearsCombatRules*.cs" />
+    <Compile Include="../../runtime/combat/ai/*.cs" />
+    <Compile Include="../../runtime/battle/*.cs" />
+    <Compile Include="../battlevm/ArchitectureRules.cs" />
+    <Compile Include="*.cs" />
+  </ItemGroup>
+</Project>

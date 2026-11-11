@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Xeno.Disc;
 using Xeno.Field;
 
@@ -11,7 +12,23 @@ internal static class VramRun
     private sealed class Host : UnboundFieldHost
     {
         public readonly PsxVram Vram;
+        public FieldArchive Archive = null!;
+        /// <summary>Sprite drawings bound (80076ac0): placement, bank and the frames decoded at bind time.</summary>
+        public readonly List<(int Actor, FieldSpritePlacement Placement, SpriteBank Bank, SpriteFrame[] Frames)> Drawings = new();
         public Host(PsxVram vram) : base(0xff, 0xff, 0xff) { Vram = vram; }
+        public override void ActorSprite(int actor, in FieldSpriteSetup setup)
+        {
+            base.ActorSprite(actor, setup);
+            if ((uint)actor >= (uint)Archive.ObjectsCount || !Archive.Object(actor).Sprite) return;
+            var placement = FieldSpritePlacement.For(Archive, setup);
+            var members = FieldArchive.Members(Archive.SpriteBanks);
+            if ((uint)placement.Member >= (uint)members.Count) throw new InvalidOperationException($"Sprite bank member {placement.Member} is outside the field's {members.Count} banks.");
+            var bank = new SpriteBank(members[placement.Member].ToArray());
+            placement.UploadPalettes(bank, Vram);
+            var frames = new SpriteFrame[bank.FrameCount];
+            for (int number = 1; number <= bank.FrameCount; number++) frames[number - 1] = bank.Frame(number, placement.Sheet(Vram), placement.Variant);
+            Drawings.Add((actor, placement, bank, frames));
+        }
         public override void MoveImage(int x, int y, int width, int height, int dx, int dy) { base.MoveImage(x, y, width, height, dx, dy); Vram.Move((short)x, (short)y, (short)width, (short)height, dx, dy); }
         public override void ClearImage(int x, int y, int width, int height, int red, int green, int blue) { base.ClearImage(x, y, width, height, red, green, blue); Vram.Fill(x, y, width, height, red, green, blue); }
         public override ushort[] StoreImage(int x, int y, int width, int height) { base.StoreImage(x, y, width, height); return Vram.Read(x, y, width, height); }
@@ -24,7 +41,7 @@ internal static class VramRun
         var data = FieldSceneSource.Load(disc, field, new FieldSharedResources(disc));
         var before = (ushort[])data.Vram.Words.Clone();
         var overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
-        var host = new Host(data.Vram) { Overlay = address => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))), DialogueBlock = data.Archive.Dialogue };
+        var host = new Host(data.Vram) { Archive = data.Archive, Overlay = address => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))), DialogueBlock = data.Archive.Dialogue };
         var vm = FieldInterpreter.ForArchive(data.Archive, new FieldVariableBank(new ScriptVariables(0, 0x400), new ScriptVariables(0x400, 0x400)), host);
         foreach (var info in FieldOpcodes.All)
             if (!vm.IsImplemented(info.Code) && info.Flow is OpcodeFlow.Next)
@@ -52,6 +69,22 @@ internal static class VramRun
             var a = data.Textures.Pictures[key]; var b = data.Textures.Render(key);
             if (!a.Pixels.AsSpan().SequenceEqual(b.Pixels)) { pictures++; Console.WriteLine($"  changed picture {key}"); }
         }
+        int spriteFrames = 0, spritesChanged = 0;
+        foreach (var (actor, placement, bank, drawn) in host.Drawings)
+        {
+            int changedFrames = 0;
+            foreach (var frame in drawn)
+            {
+                bool reads = false;
+                foreach (var (x, y, w, h) in frame.Reads) reads |= x < right && left < x + w && y < bottom && top < y + h;
+                if (!reads) continue;
+                var again = bank.Frame(frame.Number, placement.Sheet(data.Vram), placement.Variant);
+                if (!again.Image.Pixels.AsSpan().SequenceEqual(frame.Image.Pixels)) changedFrames++;
+            }
+            spriteFrames += drawn.Length; if (changedFrames > 0) spritesChanged++;
+            if (changedFrames > 0) Console.WriteLine($"  changed sprite actor={actor} member={placement.Member} slot={placement.Slot} clut=({placement.Clut.X},{placement.Clut.Y}) frames={changedFrames}/{drawn.Length}");
+        }
+        Console.WriteLine($"VRAM_SPRITES field={field} drawings={host.Drawings.Count} frames={spriteFrames} drawings_changed={spritesChanged}");
         Console.WriteLine($"VRAM_RUN field={field} frames={ran} calls={host.VramCalls.Count} changed_words={changed} (low 15 bits {low15}) box=({left},{top})-({right},{bottom}) word_changes_per_frame_total={changedLow} pictures_changed={pictures} palette_rows={(host.Pictures.Capture?.Length ?? 0) / 256} strips={host.Pictures.Strips.Count}{(stop == "" ? "" : " stopped " + stop)}");
         Console.WriteLine($"  palette rect ({host.Pictures.PaletteX},{host.Pictures.PaletteY},{host.Pictures.PaletteWidth},{host.Pictures.PaletteHeight}) strips [{string.Join(" ", host.Pictures.Strips.ConvertAll(t => $"({t.X},{t.Y},{t.Width},{t.Height})->({t.TargetX},{t.TargetY})"))}]");
         return 0;
