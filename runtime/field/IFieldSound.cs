@@ -13,6 +13,10 @@ public interface IFieldSound
     /// <summary>80085634: sound 0 stops field channel <paramref name="channel"/> &amp; 7; otherwise records the sound
     /// (800b21b8) and plays it there at 0x7f / 0x40.</summary>
     void PlayOrStopSound(int sound, int channel);
+    /// <summary>8003a20c: stops the sound of a driver channel.</summary>
+    void StopChannel(int driverChannel);
+    /// <summary>80039f9c: plays a sound on a driver channel at the volume and pan.</summary>
+    void PlayOnChannel(int sound, int driverChannel, int volume, int pan);
     /// <summary>8003a450: volume ramp of a driver channel.</summary>
     void FadeChannel(int driverChannel, int volume, int ticks);
     /// <summary>8003a344: sets a driver channel's volume at once (track +0x76 = value &lt;&lt; 8, the word 8003a450 ramps).</summary>
@@ -63,6 +67,8 @@ public sealed class RecordingFieldSound : IFieldSound
     public void RequestMusic(int music) => Calls.Add($"request {music}");
     public void PlaySound(int sound, int volume, int pan, int channel) => Calls.Add($"sound {sound} {volume} {pan} {channel}");
     public void PlayOrStopSound(int sound, int channel) => Calls.Add($"sound-or-stop {sound} {channel}");
+    public void StopChannel(int driverChannel) => Calls.Add($"stop-channel {driverChannel}");
+    public void PlayOnChannel(int sound, int driverChannel, int volume, int pan) => Calls.Add($"play-channel {sound} {driverChannel} {volume} {pan}");
     public void FadeChannel(int driverChannel, int volume, int ticks) => Calls.Add($"fade-channel {driverChannel} {volume} {ticks}");
     public void SetChannelVolume(int driverChannel, int volume) => Calls.Add($"channel-volume {driverChannel} {volume}");
     public void PanChannel(int driverChannel, int pan) => Calls.Add($"pan-channel {driverChannel} {pan}");

@@ -113,7 +113,21 @@ internal static class RetailCases
         vm.Yielded = false;
         vm.Budget = 8;
         vm.DialoguesOpened = (int)gates[2];
-        vm.Step();
+        bool soundFrame = false;
+        if (item.TryGetProperty("sources", out var sources))
+        {
+            // Positional sounds: the voice table 800afe88, listener 800b22e0, range 800b21ac, the entities' +0x10a/+0x10c/+0x10d.
+            var voices = sources.GetProperty("voices");
+            for (int voice = 0; voice < FieldSoundSources.Voices; voice++) { vm.SoundSources.Actor[voice] = (ushort)voices[voice * 2].GetInt32(); vm.SoundSources.Sound[voice] = (ushort)voices[voice * 2 + 1].GetInt32(); }
+            vm.SoundSources.ListenerMode = sources.GetProperty("listener").GetInt32(); vm.SoundSources.Range = sources.GetProperty("range").GetInt32();
+            host.ControlledActor = sources.GetProperty("controlled").GetInt32();
+            var fields = sources.GetProperty("entity_sound");
+            for (int actor = 0; actor < ActorCount; actor++) { vm.Entities[actor].SoundId = (ushort)fields[actor][0].GetInt32(); vm.Entities[actor].SoundVolume = (byte)fields[actor][1].GetInt32(); vm.Entities[actor].SoundMode = (byte)fields[actor][2].GetInt32(); }
+            var screen = sources.GetProperty("screen_x");
+            for (int actor = 0; actor < ActorCount; actor++) host.ScreenX[actor] = screen[actor].GetInt32();
+            soundFrame = sources.GetProperty("frame").GetBoolean();
+        }
+        if (soundFrame) vm.SoundSources.Frame(vm); else vm.Step();
         if (instruction[0] == 0xc6 && vm.Budget != 8 + 0x20) return $"budget {vm.Budget}";
         var after = item.GetProperty("after");
         if (after.TryGetProperty("budget", out var budget) && budget.GetInt32() != vm.Budget) return $"budget retail {budget.GetInt32()}, runtime {vm.Budget}";
@@ -166,6 +180,21 @@ internal static class RetailCases
         if (after.TryGetProperty("budget", out var budgetAfter) && budgetAfter.GetInt32() != vm.Budget) return $"budget retail {budgetAfter.GetInt32()}, runtime {vm.Budget}";
         if (after.GetProperty("accumulated").GetInt32() != (host.AccumulatedButtons & 0xffff)) return $"accumulated buttons retail {after.GetProperty("accumulated").GetInt32():x}, runtime {host.AccumulatedButtons:x}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield: retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
+        if (after.TryGetProperty("sources", out var sourcesAfter))
+        {
+            var voices = sourcesAfter.GetProperty("voices");
+            for (int voice = 0; voice < FieldSoundSources.Voices; voice++)
+                if (vm.SoundSources.Actor[voice] != voices[voice * 2].GetInt32() || vm.SoundSources.Sound[voice] != voices[voice * 2 + 1].GetInt32())
+                    return $"voice {voice} retail {voices[voice * 2].GetInt32():x}/{voices[voice * 2 + 1].GetInt32():x}, runtime {vm.SoundSources.Actor[voice]:x}/{vm.SoundSources.Sound[voice]:x}";
+            if (sourcesAfter.GetProperty("listener").GetInt32() != vm.SoundSources.ListenerMode || sourcesAfter.GetProperty("range").GetInt32() != vm.SoundSources.Range) return "listener or range";
+            var fields = sourcesAfter.GetProperty("entity_sound");
+            for (int actor = 0; actor < ActorCount; actor++)
+            {
+                var e = vm.Entities[actor];
+                if (e.SoundId != fields[actor][0].GetInt32() || e.SoundVolume != fields[actor][1].GetInt32() || e.SoundMode != fields[actor][2].GetInt32())
+                    return $"actor {actor} sound fields retail {fields[actor][0]}/{fields[actor][1]}/{fields[actor][2]}, runtime {e.SoundId}/{e.SoundVolume}/{e.SoundMode}";
+            }
+        }
         if (after.TryGetProperty("calls", out var calls))
         {
             var expected = calls.EnumerateArray().Select(c => c.GetString()!).ToArray();

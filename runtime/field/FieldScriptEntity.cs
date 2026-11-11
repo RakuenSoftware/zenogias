@@ -56,6 +56,10 @@ public sealed class FieldScriptEntity
     public uint Flags0;
     /// <summary>+0x04: bit 0x100000 removes the actor from scheduling and requests (800a20c8, 8009ebd4); 0x4000000 = empty entry 2 (800a2e70); 0x800 = default graphics (800a2f84).</summary>
     public uint Flags4;
+    /// <summary>+0x10a: the actor's positional sound (fe 13 / fe 14), +0x10c its volume byte, +0x10d its mode
+    /// (0xff = none, set at entity creation 80080cdc; fe 13 writes 0, fe 14 0x80).</summary>
+    public ushort SoundId;
+    public byte SoundVolume, SoundMode = 0xff;
     /// <summary>+0x12c: bits 6..8 call depth (800a17f4, 800a18b8).</summary>
     public uint Flags12C;
     /// <summary>+0xcc: the PC of the running slot.</summary>

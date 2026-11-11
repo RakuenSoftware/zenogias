@@ -162,13 +162,15 @@ public sealed class XenoFieldHost : IFieldHost
     public bool DialogueSkipsDiscCheck => false;
     /// <summary>8009c154: portraits are not loaded asynchronously here; the window opens with the portrait id in its request.</summary>
     public bool DialoguePortraitReady(int portrait) => true;
-    /// <summary>8007f814: the actor's point <paramref name="lift"/> source units off the ground, on the 320x224 screen.</summary>
+    /// <summary>8007f814 / 80086200 through the one field projection: the view matrix from the drawn camera points, the
+    /// actor matrix from its position (the model rotation of field entity +0xc is not applied; sprites stand upright),
+    /// H from a0's projection distance.</summary>
     public (int X, int Y) ActorScreenPoint(int actor, int lift)
     {
-        if (!Scene.Actors.TryGetValue(actor.ToString(), out var node)) return (160, 112);
-        var point = Scene.Camera.UnprojectPosition(node.GlobalPosition + Godot.Vector3.Up * (-lift / 64f));
-        var size = Scene.GetViewport().GetVisibleRect().Size;
-        return ((int)(point.X * 320 / size.X), (int)(point.Y * 224 / size.Y));
+        Fixed3 eye = CameraDrawn(CameraFocus.Eye).Integer, target = CameraDrawn(CameraFocus.Target).Integer, position = ActorPosition(actor).Integer;
+        var view = FieldProjection.LookAt((eye.X, eye.Y, eye.Z), (target.X, target.Y, target.Z));
+        var model = GteMatrix.Identity with { TX = position.X, TY = position.Y, TZ = position.Z };
+        return FieldProjection.ActorPoint(view, model, lift, Math.Max(1, Camera.Projection));
     }
 
     /// <summary>8007f8dc: the record takes owner and anchor (8007fda8/8007fdb8) and the engine shows the message.</summary>

@@ -60,7 +60,8 @@ public interface IFieldHost
     bool DialogueSkipsDiscCheck { get; }
     /// <summary>8009c154(portrait): false while the portrait is still loading (retail returns -1 and the opener retries).</summary>
     bool DialoguePortraitReady(int portrait);
-    /// <summary>8007f814(actor, &amp;x, &amp;y, lift): the actor's screen point (320x224) <paramref name="lift"/> units above it.</summary>
+    /// <summary>8007f814(actor, &amp;x, &amp;y, lift) and 80086200 (lift 0): the actor's local point (0, lift, 0) on the 320x224
+    /// screen, through the one field projection (<see cref="FieldProjection"/>).</summary>
     (int X, int Y) ActorScreenPoint(int actor, int lift);
     /// <summary>800adbf0: the field's dialogue block (archive section 7) that 8003373c/80033760 size messages from.</summary>
     byte[] DialogueBlock { get; }
@@ -165,7 +166,7 @@ public class UnboundFieldHost : IFieldHost
     public bool PortraitReady = true;
     public virtual bool DialoguePortraitReady(int portrait) => PortraitReady;
     public (int X, int Y) ScreenPoint;
-    public virtual (int X, int Y) ActorScreenPoint(int actor, int lift) => ScreenPoint;
+    public virtual (int X, int Y) ActorScreenPoint(int actor, int lift) => lift == 0 && ScreenX.TryGetValue(actor, out int x) ? (x, 0) : ScreenPoint;
     public byte[] DialogueBlock { get; set; } = [];
     public readonly System.Collections.Generic.List<FieldDialogueRequest> Opened = new();
     public virtual void OpenDialogueWindow(in FieldDialogueRequest request) => Opened.Add(request);
@@ -174,6 +175,8 @@ public class UnboundFieldHost : IFieldHost
     public RecordingFieldSound RecordedSound { get; } = new();
     public virtual IFieldSound Sound => RecordedSound;
     public bool DiscBusy { get; set; }
+    /// <summary>Per-actor screen x for lift 0 (the positional-sound oracle supplies it).</summary>
+    public readonly System.Collections.Generic.Dictionary<int, int> ScreenX = new();
     public bool FieldRunning { get; set; } = true;
 
     /// <summary>Host calls in order, as "name(arguments)" (tests compare them with the retail routines' calls).</summary>

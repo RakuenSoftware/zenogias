@@ -7,8 +7,15 @@ namespace Xeno.Field;
 /// </summary>
 public sealed partial class FieldInterpreter
 {
+    /// <summary>The field's positional sounds (three voices, listener, range); its frame runs after the scripts' frame.</summary>
+    public readonly FieldSoundSources SoundSources = new();
+
     private void RegisterSound()
     {
+        Register(0x113, static vm => vm.ActorSound(0));                                                                     // 8008cd48
+        Register(0x114, static vm => vm.ActorSound(0x80));                                                                  // 8008cdd4
+        Register(0x18a, static vm => { vm.SoundSources.ListenerMode = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });   // 80089f18 (800b22e0)
+        Register(0x198, static vm => { vm.SoundSources.Range = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });          // 800884cc (800b21ac)
         Register(0x72, static vm => vm.FieldMusic(0));                                                                       // 8008f724
         Register(0x75, static vm => vm.FieldMusic(-1));                                                                      // 8008f76c
         Register(0x74, static vm => { vm.Host.Sound.PlayOrStopSound(vm.ImmediateOrVariable(1), 3); vm.Advance(3); });  // 8008f668
@@ -58,6 +65,21 @@ public sealed partial class FieldInterpreter
             if (vm.U8(2) == 1) { vm.Host.Sound.FinishBankChange(); vm.Yielded = true; vm.Advance(3); }                       // 8008ab10
             else { vm.Host.Sound.BeginBankChange(vm.ImmediateOrVariable(3), vm.ImmediateOrVariable(5)); vm.Advance(7); }   // 8008ab9c
         });
+    }
+
+    /// <summary>
+    /// fe 13 / fe 14 (8008cd48 / 8008cdd4): the running actor's positional sound (+0x10a) and volume byte (+0x10c), mode
+    /// +0x10d 0 / 0x80; its voice is released (800863e8); sound 0 turns the source off (+0x10d = 0xff).
+    /// </summary>
+    private void ActorSound(int mode)
+    {
+        var entity = Entity;
+        entity.SoundId = (ushort)ImmediateOrVariable(2);
+        entity.SoundMode = (byte)mode;
+        entity.SoundVolume = (byte)ImmediateOrVariable(4);
+        Advance(6);
+        SoundSources.Release(Host.Sound, Actor);
+        if (entity.SoundId == 0) entity.SoundMode = 0xff;
     }
 
     /// <summary>
