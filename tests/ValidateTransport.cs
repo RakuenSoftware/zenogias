@@ -41,7 +41,8 @@ public partial class ValidateTransport:Node
     }
     private static Vector3 StoryGoal(FieldScene field,string goal)
     {
-        if(goal.EndsWith('!'))goal=goal[..^1];
+        // A talk goal is <actor>![choice]: the optional number picks that line of the answer list (1 = first).
+        if(goal.Contains('!'))goal=goal[..goal.IndexOf('!')];
         if(!goal.Contains('/'))return field.Actors[goal].Position;
         var axes=goal.Split('/');return new Vector3(float.Parse(axes[0],System.Globalization.CultureInfo.InvariantCulture),float.Parse(axes[1],System.Globalization.CultureInfo.InvariantCulture),float.Parse(axes[2],System.Globalization.CultureInfo.InvariantCulture));
     }
@@ -52,7 +53,7 @@ public partial class ValidateTransport:Node
         var loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Paused=true;
         try
         {
-            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");FieldChangeProbe? changeProbe=null;string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;int storyField=-1,storyEntry=0,storyProgress=-1,storyNext=-1;var storyRoute=new System.Collections.Generic.Dictionary<int,string[]>();string[] traceActors=[];bool skipMovies=false,fromShelter=false,repairReturn=false,trace=false,poseCheck=false,sensorRetreat=false,sensorsReturn=false;
+            var assets=GetNode<XenogearsAssets>("/root/XenogearsAssets");FieldChangeProbe? changeProbe=null;string? worldPath=null,capture=null,output=null;Stage stage=Stage.Flyover;int storyField=-1,storyGraphics=0,storyEntry=0,storyProgress=-1,storyNext=-1;var storyRoute=new System.Collections.Generic.Dictionary<int,string[]>();string[] traceActors=[];bool skipMovies=false,fromShelter=false,repairReturn=false,trace=false,poseCheck=false,sensorRetreat=false,sensorsReturn=false;
             foreach(string argument in OS.GetCmdlineUserArgs())
             {
                 if(argument=="--dream")stage=Stage.Dream;
@@ -83,7 +84,7 @@ public partial class ValidateTransport:Node
                 else if(argument.StartsWith("--story="))
                 {
                     // --story=<field>:<entry>:<progress>: play from a source entry like a player and stop at the first field change.
-                    stage=Stage.Story;var parts=argument[8..].Split(':');storyField=int.Parse(parts[0]);storyEntry=int.Parse(parts[1]);storyProgress=int.Parse(parts[2]);
+                    stage=Stage.Story;var parts=argument[8..].Split(':');storyField=int.Parse(parts[0]);storyGraphics=storyField&0xc000;storyField&=0x3fff;storyEntry=int.Parse(parts[1]);storyProgress=int.Parse(parts[2]);
                 }
                 else if(argument.StartsWith("--expect="))storyNext=int.Parse(argument[9..]);
                 else if(argument.StartsWith("--route="))
@@ -149,8 +150,8 @@ public partial class ValidateTransport:Node
             int initial=stage switch {Stage.Dream or Stage.Observer=>56,Stage.Cain=>515,Stage.Attack or Stage.SecondAttack=>287,Stage.Surface=>280,Stage.Desert=>278,Stage.Cell=>60,Stage.Deck=>58,Stage.Hold=>57,Stage.Escape=>59,Stage.Launch=>61,Stage.Duel=>62,Stage.CaveFall=>72,Stage.CaveLanding=>281,Stage.CaveEntrance or Stage.CaveHallSensor=>64,Stage.CavePassage or Stage.CaveRetrace=>67,Stage.CaveChamber or Stage.CaveSensor=>65,Stage.CaveShelter or Stage.CaveReturn or Stage.CaveGenerator or Stage.CaveLift=>66,Stage.CavePower=>69,Stage.CaveCalamity=>70,Stage.CaveExit=>73,Stage.Story=>storyField,_=>63};
             int destination=stage switch {Stage.Dream=>515,Stage.Cain=>56,Stage.Observer=>287,Stage.Attack=>280,Stage.Surface=>278,Stage.Desert=>287,Stage.SecondAttack=>60,Stage.Cell=>58,Stage.Deck=>57,Stage.Hold=>59,Stage.Escape=>61,Stage.Launch=>62,Stage.Duel=>72,Stage.CaveFall=>281,Stage.CaveLanding=>64,Stage.CaveEntrance or Stage.CaveHallSensor=>67,Stage.CavePassage=>65,Stage.CaveRetrace=>64,Stage.CaveChamber=>66,Stage.CaveSensor=>sensorRetreat?67:66,Stage.CaveShelter=>71,Stage.CaveReturn=>65,Stage.CaveGenerator=>69,Stage.CavePower=>66,Stage.CaveLift=>70,Stage.CaveCalamity=>73,Stage.CaveExit=>293,Stage.Story=>storyNext,_=>56};
             var path=new System.Collections.Generic.Queue<Vector3>();Xeno.Combat.BattleState? activeBattle=null;
-            bool storySeen=false,storyTalked=false,storyPressed=false,storyLeft=false;int storyRoom=-1,storyStep=0,storyQuiet=0;var storyLines=new System.Collections.Generic.HashSet<string>();
-            loop.ChangeField(initial|(stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?0x4000:0),stage==Stage.Story?storyEntry:repairReturn?2:stage==Stage.CaveLift?(fromShelter?3:2):stage==Stage.CaveCalamity?0:stage==Stage.Hold?1:stage is Stage.CaveReturn or Stage.CaveGenerator?3:stage==Stage.CaveSensor?2:stage==Stage.CavePower?0:stage is Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?1:0);bool observer=false,preparedOverlay=false,completed=false,captured=false,boulderCaptured=false;int ticks=0,chamberStage=stage==Stage.CaveChamber && sensorsReturn?2:0,chamberChoices=0,chamberQuiet=0,boulderQuiet=0,combatInputs=0,commandedParty=0,playerCameraTicks=0,victories=0,escapes=0,navigationLayer=-1,stationary=0;Vector3 lastPosition=Vector3.Inf,companionOrigin=Vector3.Inf;RouteNavigator? navigator=null;RouteNavigator.Maneuver? pendingLink=null,activeLink=null;RouteNavigator.Route? route=null;ulong waitStarted=0;int savePrompts=0;int linkTicks=0,linkFailures=0,approachTicks=0,offRoute=0,maneuvers=0,jumps=0,unreachable=0,linkHops=0,slopeHops=0;bool linkJumped=false;bool poseSeen=false,followed=false,fighting=false,retreating=false,battleWon=false,battleEscaped=false,duelWon=false,bossWon=false,areaDirections=false,currentSituation=false;ulong speakers=0;
+            bool storySeen=false,storyTalked=false,storyPressed=false,storyLeft=false;int storyAnswer=0;int storyRoom=-1,storyStep=0,storyQuiet=0;var storyLines=new System.Collections.Generic.HashSet<string>();
+            loop.ChangeField(initial|(stage==Stage.Story?storyGraphics:0)|(stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?0x4000:0),stage==Stage.Story?storyEntry:repairReturn?2:stage==Stage.CaveLift?(fromShelter?3:2):stage==Stage.CaveCalamity?0:stage==Stage.Hold?1:stage is Stage.CaveReturn or Stage.CaveGenerator?3:stage==Stage.CaveSensor?2:stage==Stage.CavePower?0:stage is Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?1:0);bool observer=false,preparedOverlay=false,completed=false,captured=false,boulderCaptured=false;int ticks=0,chamberStage=stage==Stage.CaveChamber && sensorsReturn?2:0,chamberChoices=0,chamberQuiet=0,boulderQuiet=0,combatInputs=0,commandedParty=0,playerCameraTicks=0,victories=0,escapes=0,navigationLayer=-1,stationary=0;Vector3 lastPosition=Vector3.Inf,companionOrigin=Vector3.Inf;RouteNavigator? navigator=null;RouteNavigator.Maneuver? pendingLink=null,activeLink=null;RouteNavigator.Route? route=null;ulong waitStarted=0;int savePrompts=0;int linkTicks=0,linkFailures=0,approachTicks=0,offRoute=0,maneuvers=0,jumps=0,unreachable=0,linkHops=0,slopeHops=0;bool linkJumped=false;bool poseSeen=false,followed=false,fighting=false,retreating=false,battleWon=false,battleEscaped=false,duelWon=false,bossWon=false,areaDirections=false,currentSituation=false;ulong speakers=0;
             for(int tick=0;tick<36000;tick++)
             {
                 foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","field_jump","ui_cancel"})Input.ActionRelease(action); // Never carry a held route input into a scene change or battle.
@@ -251,6 +252,8 @@ public partial class ValidateTransport:Node
                     if(chamberQuiet==30){chamberStage++;path.Clear();stationary=0;lastPosition=Vector3.Inf;GD.Print($"CAVE_TERMINAL_STAGE {chamberStage} choices={chamberChoices:x}");}
                 }
                 if(stage==Stage.Story)foreach(var (speaker,dialogue) in field.Dialogues){string text=dialogue.Label.Text.Replace('\n',' ');if(storyLines.Add(speaker+":"+text))GD.Print($"STORY_DIALOGUE field={loop.FieldId} actor={speaker} {text}");}
+                // Move the answer cursor like a player before confirming the conversation the route asked for.
+                if(stage==Stage.Story && storyPressed && storyAnswer>0)foreach(var answer in field.DialogueChoices.Values)if(answer.Selected<answer.First+storyAnswer-1)field.SelectDialogue(1);
                 field.AdvanceDialogue();
                 foreach(string speaker in field.Dialogues.Keys)if(int.TryParse(speaker,out int actor) && (uint)actor<64)speakers|=1UL<<actor;
                 foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","field_jump","ui_cancel"})Input.ActionRelease(action);
@@ -504,7 +507,7 @@ public partial class ValidateTransport:Node
                     if(stage==Stage.CavePower && (tick&15)==0 && !field.PlayerJump.Active && chamberStage==1 && !terminalRead && player.Position.DistanceTo(field.Actors["6"].Position)<1.4f)field.RequestInteraction();
                     if(stage==Stage.CaveHallSensor && !field.PlayerJump.Active && route is {Links:0} && level && chamberStage==0 && !terminalRead && player.Position.DistanceTo(field.Actors["9"].Position)<1.5f)field.RequestInteraction();
                     if(stage==Stage.CaveSensor && !field.PlayerJump.Active && route is {Links:0} && level && chamberStage==0 && !terminalRead && player.Position.DistanceTo(field.Actors["6"].Position)<1.4f)field.RequestInteraction();
-                    if(stage is not (Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity) && (tick&31)==0 && (stage!=Stage.CaveChamber || chamberStage<2 && !terminalRead))field.RequestInteraction();
+                    if(stage is not (Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity) && (tick&31)==0 && (stage!=Stage.CaveChamber || chamberStage<2 && !terminalRead) && !(stage==Stage.Story && storyRoute.TryGetValue(loop.FieldId,out var talkLegs) && storyStep<talkLegs.Length && talkLegs[storyStep].Contains('!')))field.RequestInteraction(); // a talk goal presses only beside its person
                     if(stationary==60)
                     {
                         GD.Print($"TRANSPORT_WALK_WAIT player={player.Position} target={(path.Count>0?path.Peek():Vector3.Inf)} layer={layer} triangle={field.PlayerTriangle} level={level} sliding={navigator.Sliding(layer,field.PlayerTriangle)} slide_speed={field.PlayerSlideSpeed} jumping={field.PlayerJump.Active} maneuver={(activeLink!=null?linkTicks:-99)} flags4={view.ScriptState!.Entities[int.Parse(field.PlayerId)].Flags4:x}");
@@ -520,10 +523,10 @@ public partial class ValidateTransport:Node
                 if(stage==Stage.Story && storyRoute.TryGetValue(loop.FieldId,out var storyLegs) && storyStep<storyLegs.Length && field.ControlEnabled)
                 {
                     string goal=storyLegs[storyStep];var player=field.Actors[field.PlayerId];
-                    if(goal.EndsWith('!'))
+                    if(goal.Contains('!'))
                     {
                         // Talk like a player: within reach, turn to the person and press the action button.
-                        string person=goal[..^1];var reach=field.Actors[person].Position+field.ActorInteractionOffsets.GetValueOrDefault(person)-player.Position;reach.Y=0;
+                        string person=goal[..goal.IndexOf('!')];storyAnswer=goal.Length>person.Length+1?int.Parse(goal[(person.Length+1)..]):0;var reach=field.Actors[person].Position+field.ActorInteractionOffsets.GetValueOrDefault(person)-player.Position;reach.Y=0;
                         // Only a conversation opened after the action button counts; ambient scene lines do not.
                         storyTalked|=storyPressed && field.Dialogues.Count>0;
                         if(storyTalked){storyQuiet=field.Dialogues.Count==0?storyQuiet+1:0;if(storyQuiet>=30){storyStep++;storyTalked=false;storyPressed=false;storyQuiet=0;path.Clear();GD.Print($"STORY_TALKED field={loop.FieldId} actor={person}");}}
