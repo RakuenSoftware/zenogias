@@ -32,7 +32,7 @@ internal static class BattleUses
                 string key = instruction.Sub >= 0 ? $"{instruction.Opcode:x2} {instruction.Sub:x2}" : instruction.Opcode < 0x40 ? "draw" : $"{instruction.Opcode:x2}";
                 counts[key] = counts.GetValueOrDefault(key) + 1;
             }
-        Console.WriteLine($"BATTLEFX_USES battle={battle} banks={banks.Count} opcodes={counts.Count}");
+        Console.WriteLine($"BATTLEFX_USES battle={battle} enemy_set={formation.EnemySet} banks={banks.Count} opcodes={counts.Count}");
         foreach (var (key, count) in counts.OrderByDescending(item => item.Value)) Console.WriteLine($"{key} {count}");
         return 0;
     }

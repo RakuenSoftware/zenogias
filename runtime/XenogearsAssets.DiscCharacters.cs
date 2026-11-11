@@ -17,9 +17,10 @@ public partial class XenogearsAssets
     /// </summary>
     /// <param name="live">When given, every frame picture is bound to this VRAM owner under <paramref name="name"/>: a write
     /// to the words a frame sampled (<see cref="SpriteFrame.Reads"/>) composes it again from <paramref name="sheet"/>.</param>
-    public GDictionary CharacterContent(SpriteBank bank, SpriteHost host, IEnumerable<int>? animations = null, SpriteSheet? sheet = null, int variant = 0, SpritePresentation? presentation = null, XenoVramPictures? live = null, string name = "")
+    public GDictionary CharacterContent(SpriteBank bank, SpriteHost host, IEnumerable<int>? animations = null, SpriteSheet? sheet = null, int variant = 0, SpritePresentation? presentation = null, Action<SpriteCharacterDefinition.Result>? extend = null, XenoVramPictures? live = null, string name = "")
     {
         var built = SpriteCharacterDefinition.Build(bank, host, animations, sheet, variant, presentation);
+        extend?.Invoke(built);
         var images = new GDictionary(); var scaling = SpriteScaling;
         void Bind(string key, ImageTexture texture, SpriteFrame frame, Func<SpriteFrame, RgbaImage> picture)
         {

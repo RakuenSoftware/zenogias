@@ -59,6 +59,45 @@ public sealed partial class FieldInterpreter
             vm.Host.ScreenChanged(1);
             vm.Advance(11);
         });
+        // b4 n (80097364): the fade to black 80071dcc(n), operand 1 through 800acdec. b3 n (8009731c): layer 0 is reset
+        // (8007d93c(0): cleared, so a fade-out in progress or held black ends at once), then the fade from black
+        // 80071e58(n), which starts only while the hold is set. Both advance 3.
+        Register(0xb4, static vm => { if (vm.Host.Screen.FadeOut(vm.ImmediateOrVariable(1))) vm.Host.ScreenChanged(0); vm.Advance(3); });
+        Register(0xb3, static vm => { vm.Host.Screen.Reset(0); vm.Host.Screen.FadeIn(vm.ImmediateOrVariable(1)); vm.Host.ScreenChanged(0); vm.Advance(3); });
+        // fe 26 a b c d e f n (8008b2f0 -> 800a484c(0)): the distortion is drawn (800b2078 = 1; the grid and frame copy are
+        // built once, 800adb24), its six parameters move to the seven 800acdec operands' targets over n frames (800a4cc4),
+        // 800b207a = 0. Advances 16.
+        Register(0x126, static vm =>
+        {
+            var warp = vm.Host.Screen.Warp;
+            warp.Active = 1;
+            System.Span<int> targets = stackalloc int[FieldScreenWarp.Parameters];
+            for (int index = 0; index < FieldScreenWarp.Parameters; index++) targets[index] = vm.ImmediateOrVariable(2 + 2 * index);
+            warp.Retarget(targets, vm.ImmediateOrVariable(14));
+            warp.Release = 0;
+            vm.Host.ScreenWarpChanged(ScreenWarpChange.Started);
+            vm.Advance(16);
+        });
+        // fe 27 mode (8008b328): 0 n: the parameters run to 0 over n frames (800a4cc4) and then end (800b207a = 1), 5 bytes;
+        // 1: waits (PC kept) while the distortion is drawn, 3 bytes; 2: 800b2078 = 0, 3 bytes; 3: 800a47d4 (frees the
+        // buffers, 800b2078 = 0), 3 bytes. Every mode ends the actor's frame.
+        Register(0x127, static vm =>
+        {
+            var warp = vm.Host.Screen.Warp;
+            vm.Yielded = true;
+            switch (vm.U8(2))
+            {
+                case 0:
+                    warp.Retarget(stackalloc int[FieldScreenWarp.Parameters], vm.ImmediateOrVariable(3));
+                    warp.Release = 1;
+                    vm.Host.ScreenWarpChanged(ScreenWarpChange.Releasing);
+                    vm.Advance(5); break;
+                case 1: if (warp.Active == 0) vm.Advance(3); break;
+                case 2: warp.Active = 0; vm.Host.ScreenWarpChanged(ScreenWarpChange.Stopped); vm.Advance(3); break;
+                case 3: warp.Active = 0; vm.Host.ScreenWarpChanged(ScreenWarpChange.Freed); vm.Advance(3); break;
+                default: throw vm.Error($"fe 27: mode {vm.U8(2)} has no case (8008b444 leaves the PC inside the instruction)");
+            }
+        });
         Register(0xe7, static vm =>                                                                  // 80091a78
         {
             var screen = vm.Host.Screen;   // low bytes of three 800acdec operands

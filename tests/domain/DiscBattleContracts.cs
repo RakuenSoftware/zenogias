@@ -70,7 +70,7 @@ internal static class DiscBattleContracts
         public void BattleRoutine9c0e0() => Note("BattleRoutine9c0e0");
     }
 
-    public static void Run(string spec, string image, bool drawn = false)
+    public static void Run(string spec, string image, bool drawn = false, bool menu = false)
     {
         var parts = spec.Split(':'); int field = int.Parse(parts[0].Split('.')[0], CultureInfo.InvariantCulture), formation = int.Parse(parts[0].Split('.')[1], CultureInfo.InvariantCulture);
         using var disc = XenoDisc.OpenImage(image);
@@ -96,7 +96,7 @@ internal static class DiscBattleContracts
         int ticks = 0, attacks = 0, receipts = 0, eventFrames = 0, calls = 0; string stop = ""; bool calling = false;
         // --disc-battle-drawn: every action plays its drawing on the battle effect interpreter instead of being
         // acknowledged at once; the run stops at the first opcode or state the interpreter does not have.
-        var drawing = drawn ? new Xeno.Battle.BattlePlayback(encounter, disc, new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).EnemySet, world.NextRandom) : null;
+        var drawing = drawn ? new Xeno.Battle.BattlePlayback(encounter, disc, new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).EnemySet, arena.Configuration, world.NextRandom) : null;
         Host? host = null;
         if (encounter.EventProgram != null) { host = new Host { State = state.Script, Playback = drawing }; host.Interpreter = encounter.AttachEvent(host); }
         for (; ticks < 36000; ticks++)
@@ -117,7 +117,14 @@ internal static class DiscBattleContracts
                 if (encounter.AdvanceClosing()) { stop = "finished " + state.Phase + (state.Script is { } closed ? $" closing={closed.Closing} end_requested={closed.EndRequested}" : ""); break; }
                 continue;
             }
-            if (encounter.PlayerCanAct)
+            if (menu)
+            {
+                // --disc-battle-menu: the player confirms the command ring (circle, 0x20) as the Godot view does: pressed on
+                // one tick, released on the next, while the party may act.
+                encounter.SetButtons(encounter.PlayerCanAct && ticks % 2 == 0 ? 0x20 : 0);
+                if (encounter.PlayerCanAct && ticks % 2 == 0) attacks++;
+            }
+            else if (encounter.PlayerCanAct)
             {
                 int target = state.Cycle.Enemies.First(slot => state[slot].Hp > 0);
                 if (encounter.Attack(1, target)) attacks++; else if (!encounter.EndAttack()) { stop = "the player has no accepted input"; break; }
@@ -133,6 +140,8 @@ internal static class DiscBattleContracts
             }
             else if (playback.AwaitingPlayback && encounter.CompletePlayback(playback.Requested)) receipts++;
         }
+        if (drawing != null && stop == "" && state.Queue.Playback.AwaitingPlayback)
+            stop = $"tick budget: waiting on {state.Queue.Playback.Current.Kind} of slot {state.Queue.Actor?.Slot}; " + drawing.Describe();
         Console.WriteLine($"DISC_BATTLE_RUN battle={field}.{formation}{(drawn ? $" drawn drawings={drawing!.Drawings} frames={drawing.Frames}" : "")} ticks={ticks} player_attacks={attacks} receipts={receipts} stop=\"{stop}\"");
         if (host != null) Console.WriteLine($"DISC_BATTLE_EVENT battle={field}.{formation} event={new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).Event} calls={calls} event_frames={eventFrames} executed={encounter.Event!.Executed} halted={(state.Script!.Halted ? 1 : 0)} camera_mode={state.Script.CameraMode} routines={string.Join(',', host.Calls.Select(p => $"{p.Key}:{p.Value}"))}");
         world.EndBattle();

@@ -57,6 +57,13 @@ public sealed class FieldActor
     public byte Counter;
     /// <summary>The drawn object's (field entity +4) +0x0c / +0x14, cleared by 5b (80095284).</summary>
     public int ObjectC, Object14;
+    /// <summary>The drawn object's +0x18: the walk speed (16.16 units a frame) the exit walk sets (0x80000, 80092924) and
+    /// clears on arrival (80092a80).</summary>
+    public int ObjectSpeed;
+    /// <summary>Script entity +0x68..+0x6c: the position the exit walk compares against (80092b40), and +0x6e the frames it
+    /// found the actor not moving (0x41 end the walk). On the disc path the walk keeps the position it saw the frame before.</summary>
+    public Fixed3 Previous;
+    public short StuckFrames;
 }
 
 /// <summary>Which actor words an opcode changed, so the host can present them.</summary>

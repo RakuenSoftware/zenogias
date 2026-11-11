@@ -84,6 +84,13 @@ public sealed class FieldCamera
     public int TrackHeight;
     /// <summary>800af9f5: one bit per heading sector where manual rotation may not stop (a1).</summary>
     public int RotationStops;
+    /// <summary>800af9f4: one bit per heading sector the follow camera turns away from by itself (8009a634 writes it;
+    /// field entry 800725f4 clears it); 0xff in it or in <see cref="RotationStops"/> turns the rotation off.</summary>
+    public int RotationAvoid;
+    /// <summary>800af9ec: the heading step of a turn, 16.16 (-0x40 or +0x40 a frame); 800af9f6: its frames left (s16).</summary>
+    public int RotationStep, RotationFrames;
+    /// <summary>Overlay table 800adc1c: the sector bit of each 0x200 heading sector (sectors 4..7 are bits 0..3).</summary>
+    private static readonly byte[] SectorBits = [0x10, 0x20, 0x40, 0x80, 0x01, 0x02, 0x04, 0x08];
     /// <summary>800b21d8: set to 2 by 9a when it hands the camera straight back to the follow update (80072df4 reads it).</summary>
     public int Release;
     /// <summary>800af9e6 heading (s16, 4096 per turn), 800af9f0 heading &lt;&lt; 16, 800afa0c the heading the follow
@@ -111,8 +118,70 @@ public sealed class FieldCamera
     /// </summary>
     public bool Frame(IFieldHost host)
     {
+        int mode = (short)Mode;
         bool rates = Modes(host);
+        // 80073328: modes 0 and 2 (also when 2 just ended) run the follow update; its rotation part is 800726e8.
+        HeadingMoved = mode is 0 or 2 && Rotate(host.Buttons & 0xffff);
         return Tail(host) | rates;
+    }
+
+    /// <summary>The last <see cref="Frame"/> turned the follow heading (the host hands it to the engine).</summary>
+    public bool HeadingMoved { get; private set; }
+
+    /// <summary>
+    /// 800726e8, the follow camera's rotation (modes 0 and 2, first in 80073328). With 800af9f4 and 800af9f5 both other
+    /// than 0xff and no turn running: a heading in an avoided sector starts a turn of +0x200 (unless a turn direction is
+    /// already set, which only restarts the count); then a heading in a stop sector turns toward the nearer free sector
+    /// (8007234c up / 80072398 down; down only when strictly nearer), and with no turn running the held pad turns one
+    /// sector, L1 (4) down and R1 (8) up, when the follow flags lack 0x8000 and the next sector is no stop. A turn adds
+    /// 800af9ec to 800af9f0 for 8 frames, the heading being its integer part; on the last frame (and whenever none runs)
+    /// the heading takes the goal 800afa0c. Returns true when the heading changed.
+    /// </summary>
+    public bool Rotate(int pad)
+    {
+        int heading = Heading;
+        bool enabled = (RotationAvoid & 0xff) != 0xff && (RotationStops & 0xff) != 0xff;
+        if (enabled && (short)RotationFrames == 0)
+        {
+            if ((SectorBits[(Heading & 0xfff) >> 9] & RotationAvoid) != 0)
+            {
+                if (RotationStep != unchecked((int)0xffc00000) && RotationStep != 0x400000) { RotationStep = 0x400000; HeadingGoal += 0x200; }
+                RotationFrames = 8;
+            }
+            int sector = (Heading & 0xfff) >> 9;
+            if ((SectorBits[sector] & RotationStops) != 0)
+            {
+                int up = Free(RotationStops, sector, 1), down = Free(RotationStops, sector, -1);
+                if (down < up) { RotationStep = unchecked((int)0xffc00000); HeadingGoal -= 0x200; }
+                else { RotationStep = 0x400000; HeadingGoal += 0x200; }
+                RotationFrames = 8;
+            }
+        }
+        if (enabled && (pad & 4) != 0 && (FollowFlags & 0x8000) == 0 && (short)RotationFrames == 0
+            && (SectorBits[(((short)Heading - 0x200) & 0xfff) >> 9] & RotationStops) == 0)
+        { RotationStep = unchecked((int)0xffc00000); RotationFrames = 8; HeadingGoal -= 0x200; }
+        if (enabled && (pad & 8) != 0 && (FollowFlags & 0x8000) == 0 && (short)RotationFrames == 0
+            && (SectorBits[(((short)Heading + 0x200) & 0xfff) >> 9] & RotationStops) == 0)
+        { RotationStep = 0x400000; RotationFrames = 8; HeadingGoal += 0x200; }
+        bool goal = true;
+        if ((short)RotationFrames != 0)
+        {
+            HeadingFixed = unchecked(HeadingFixed + RotationStep);
+            Heading = (short)(HeadingFixed >> 16);
+            RotationFrames = (short)(RotationFrames - 1);
+            goal = (RotationFrames & 0xffff) == 0;
+        }
+        if (goal) Heading = (short)HeadingGoal;
+        return Heading != heading;
+    }
+
+    /// <summary>8007234c / 80072398: steps from <paramref name="sector"/> (up or down, wrapping at 8) to the first sector
+    /// without a stop bit; 0 when all eight have one.</summary>
+    private static int Free(int stops, int sector, int direction)
+    {
+        for (int step = 0; step < 8; step++, sector += direction)
+            if ((SectorBits[sector & 7] & stops) == 0) return step;
+        return 0;
     }
 
     private bool Modes(IFieldHost host)

@@ -24,6 +24,11 @@ public interface IBattleEffectHost
     void Fade(int mode, int red, int green, int blue, int duration);
     /// <summary>cb (800c13e4 -> 800b3658): the camera tremor with amplitude (80021b04 from three bytes) and duration.</summary>
     void Shake(int x, int y, int z, int duration);
+    /// <summary>The character id of a combatant slot (800c3eb0 + slot * 1ch + 6).</summary>
+    int Character(int slot);
+    /// <summary>8b (800c1b90 -> 800bd2e4): the hit cue: every slot with a result in the current action shows it (800bd1fc),
+    /// the attacker's own suppressed after a type-7 result.</summary>
+    void HitCue(BattleEffectTask task);
     /// <summary>A spawn (e0) made <paramref name="child"/>.</summary>
     void Spawned(BattleEffectTask child);
     /// <summary>The task's program ended or the task was released (96, 8e on a child).</summary>
@@ -56,6 +61,8 @@ public sealed partial class BattleEffectVm
     public delegate void SubHandler(BattleEffectVm vm, BattleEffectTask task, int at, Operands o);
 
     private static readonly Handler?[] Main = new Handler?[256];
+    /// <summary>Kernel handlers of opcodes the battle table overrides, which only c8 (800c1fc8 -> 8001fbe4) reaches.</summary>
+    private static readonly Handler?[] KernelOnly = new Handler?[256];
     private static readonly SubHandler?[] Subs = new SubHandler?[BattleEffectOpcodes.SubCount + 1];
     public IBattleEffectHost Host { get; }
     public readonly List<BattleEffectTask> Tasks = new();
@@ -101,18 +108,232 @@ public sealed partial class BattleEffectVm
         task.Wait = 1;
     }
 
-    /// <summary>80023210 for one frame: every live task's wait counts down; a task whose wait reaches zero steps.</summary>
+    /// <summary>The arena ground the sprites stand on (800ba8f4); null = no terrain (the ground stays at the sprite's y).</summary>
+    public BattleTerrain? Terrain;
+    /// <summary>800c3622: the battle voice bank is loaded; 800c3626: the slots that spoke in this action.</summary>
+    public bool VoiceLoaded;
+    public int VoicedMask;
+    /// <summary>The common effect bank (directory 44 file 0) bd spawns from.</summary>
+    public Xeno.Disc.SpriteBank? CommonBank;
+    /// <summary>800c3664: the battle sprites are paused (800bac50 skips them).</summary>
+    public bool Paused;
+    private readonly List<Watch> _watches = new();
+
+    /// <summary>One battle frame of every task: the battle sprite tick 800bac50 (the VM countdown 80023210, then the motion
+    /// 80022cdc; again when +ac bit 6 is set), then the per-task watchers (distance task 800bf73c, approach callback
+    /// 800b5854) in the order they were armed.</summary>
     public void Frame()
     {
         if (GlobalPause > 0) { GlobalPause--; return; }
-        foreach (var task in Tasks.ToArray())
-        {
-            if (task.Released || task.Cursor < 0) continue;
-            int wait = task.Wait; if (wait == 0) continue;
-            task.Wait = wait - 1;
-            if (task.Wait == 0) Step(task);
-        }
+        if (!Paused)
+            foreach (var task in Tasks.ToArray())
+            {
+                if (task.Released) continue;
+                for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { Countdown(task); Motion(task); }
+            }
+        TickWatches();
         Tasks.RemoveAll(task => task.Released);
+    }
+
+    /// <summary>Kernel ratan2 8004b32c (octant 80057030 of the boot executable); needed by the facing routines.</summary>
+    public Xeno.Battling.BattlingArctangent? Arctangent;
+
+    /// <summary>80023124(to, from): the heading from (fromX, fromZ) toward (toX, toZ): -ratan2(dz, dx) &amp; fff.</summary>
+    public int Angle(int fromX, int fromZ, int toX, int toZ)
+    {
+        var arctangent = Arctangent ?? throw new BattleEffectException("The battle effect interpreter needs the kernel arctangent (8004b32c) to face a point.");
+        return -arctangent.Atan2((short)toZ - (short)fromZ, (short)toX - (short)fromX) & 0xfff;
+    }
+
+    /// <summary>80021fe0: heading +32 and the velocity from it (80022974).</summary>
+    public void SetHeading(BattleEffectTask task, int heading) { task.Set16(0x32, heading); Velocity(task); }
+
+    /// <summary>800223b0: the drawing direction +80 and, for a sprite with a set (+48), the view: mode 0 one view (mirrored
+    /// past half a turn), 1 three views plus a mirrored one, 2 five views plus three mirrored; the view table +54 and
+    /// index +a8 bits 17..19 follow. A view change after the program has drawn replays it (80022660), not ported.</summary>
+    public void Direction(BattleEffectTask task, int heading)
+    {
+        task.Set16(0x80, heading);
+        uint speed = ((heading + 0x400) & 1) != 0 ? task.SpeedWord | 4u : task.SpeedWord & ~4u; task.SpeedWord = speed;
+        if (task.Animations == null || task.Header < 0) return;
+        int old = (int)((task.VmWord >> 17) & 7), mode = (int)((task.VmWord >> 20) & 3), view, header = task.Header;
+        bool mirror;
+        int Table(int index) => header + index * 2 + 4 + (task.Code[header + index * 2 + 4] | task.Code[header + index * 2 + 5] << 8);
+        switch (mode)
+        {
+            case 0: mirror = ((heading + 0x400) & 0xfff) > 0x800; view = 0; task.ViewTable = Table(0); break;
+            case 1:
+                view = ((short)heading + 0x600) >> 10 & 3;
+                if (view < 3) { mirror = false; task.ViewTable = Table(view); } else { mirror = true; task.ViewTable = Table(1); }
+                break;
+            case 2:
+                view = ((short)heading + 0x500) >> 9 & 7;
+                if (view < 5) { mirror = false; task.ViewTable = Table(view); } else { view = (view - 5) ^ 3; mirror = true; task.ViewTable = Table(view); }
+                break;
+            default: return;
+        }
+        task.SpeedWord = mirror ? task.SpeedWord | 4u : task.SpeedWord & ~4u;
+        task.VmWord = (task.VmWord & 0xfff1ffffu) | (uint)(view & 7) << 17;
+        if (old != (view & 7))
+        {
+            // 800225cc..80022614: the program restarts (view-table index 63, no draws) and 80022660 replays it to the
+            // instruction and draw count it had reached; the wait is kept.
+            int wait = task.Wait, cursor = task.Cursor, draws = (int)((task.VmWord >> 22) & 0x3f);
+            task.VmWord = (task.VmWord | 0x1f800u) & 0xf03fffffu;
+            task.Cursor = BattleEffectDecoder.ProgramOf(task.Code, header);
+            Replay(task, cursor, draws);
+            task.Wait = wait;
+        }
+        uint drawing = task.U32(0x3c) & ~8u; drawing |= (((task.SpeedWord >> 3) ^ (task.SpeedWord >> 2)) & 1u) << 3; task.Set32(0x3c, drawing);
+        Host.Drew(task);
+    }
+
+    /// <summary>80022660: re-runs the program from its start to <paramref name="target"/> with <paramref name="draws"/> draws:
+    /// drawing opcodes draw (holds unscaled), b3 sets the view-table index, be draws its packed frame (advancing by the
+    /// length table's 2, as retail does), e2 calls; 80..82 stop it; 86, 87 and 97 stop at the target; everything else is
+    /// skipped by its length.</summary>
+    private void Replay(BattleEffectTask task, int target, int draws)
+    {
+        for (int guard = 0; guard < 100000; guard++)
+        {
+            int at = task.Cursor;
+            if (at == target && (int)((task.VmWord >> 22) & 0x3f) == draws) return;
+            int op = task.Code[at];
+            if (op < 0x80)
+            {
+                task.Cursor = at + 1;
+                if (op < 0x10) SetFrame(task, task.Frame + 1);
+                else if (op < 0x20) { uint word = task.VmWord; int index = (int)((word >> 11) + 1) & 0x3f; task.VmWord = (word & 0xfffe07ffu) | (uint)index << 11; ViewFrame(task); }
+                else if (op < 0x30) SetFrame(task, task.Frame - 1);
+                if (op >= 0x40) throw new BattleEffectException($"Battle sprite {task.Name}: replay meets opcode {op:x2} at 0x{at:x}, whose hold 80022660 leaves unset.");
+                uint vm = task.VmWord; int count = (int)((vm >> 22) + 1) & 0x3f;
+                vm = (vm & 0xf03fffffu) | (uint)count << 22; task.Wait = task.Wait + (op & 15) + 1;
+                if (count == 0) vm = (vm & 0xf03fffffu) | 63u << 22;
+                task.VmWord = vm; continue;
+            }
+            switch (op)
+            {
+                case 0x80: case 0x81: case 0x82: return;
+                case 0x86: case 0x87: case 0x97: if (at == target) return; break;
+                case 0xb3: task.VmWord = (task.VmWord & 0xfffe07ffu) | (uint)((sbyte)task.Code[at + 1] & 0x3f) << 11; break;
+                case 0xbe:
+                {
+                    int word = S16(task.Code, at + 1);
+                    uint speed = (task.SpeedWord & ~8u) | (uint)((word >> 6) & 8); task.SpeedWord = speed;
+                    task.Set32(0x3c, (task.U32(0x3c) & ~8u) | ((((speed >> 3) ^ (speed >> 2)) & 1u) << 3));
+                    if (task.Frame != (word & 0x1ff)) SetFrame(task, word & 0x1ff);
+                    task.Wait = task.Wait + 1 + ((word >> 11) & 0xf);
+                    break;
+                }
+                case 0xe2:
+                {
+                    int ret = at + 3, sp = task.LocalStack - 3; task.LocalStack = sp;
+                    task.Record[0x8e + sp] = (byte)ret; task.Record[0x8f + sp] = (byte)(ret >> 8); task.Record[0x90 + sp] = (byte)(ret >> 16);
+                    task.Cursor = at + S16(task.Code, at + 1); continue;
+                }
+            }
+            task.Cursor = at + BattleEffectOpcodes.TableLength(op);
+        }
+        throw new BattleEffectException($"Battle sprite {task.Name}: the view replay (80022660) did not reach its instruction 0x{target:x}.");
+    }
+
+    /// <summary>One frame of every armed watcher; true when any ended.</summary>
+    public int TickWatches() { int ended = 0; foreach (var watch in _watches.ToArray()) if (watch.Tick(this)) { _watches.Remove(watch); ended++; } return ended; }
+    public int Watching => _watches.Count;
+
+    /// <summary>80023210: the wait counts down; at zero the step runs.</summary>
+    public void Countdown(BattleEffectTask task)
+    {
+        if (task.Cursor < 0) return;
+        int wait = task.Wait; if (wait == 0) return;
+        task.Wait = wait - 1;
+        if (task.Wait == 0) Step(task);
+    }
+
+    /// <summary>80022cac: a motion term scaled by +3a (1/1024; 0 = unscaled).</summary>
+    internal static int MotionScale(BattleEffectTask task, int value)
+    {
+        int scale = task.U16(0x3a); if (scale == 0) return value;
+        int scaled = value * scale; if (scaled < 0) scaled += 0x3ff; return scaled >> 10;
+    }
+
+    /// <summary>80022cdc: x and z advance by their velocities, then the vertical motion 80022b2c.</summary>
+    public void Motion(BattleEffectTask task, bool verticalOnly = false)
+    {
+        if (!verticalOnly)
+        {
+            task.Set32(0, task.S32(0) + (MotionScale(task, task.S32(0xc) >> 4) << 4));
+            task.Set32(8, task.S32(8) + (MotionScale(task, task.S32(0x14) >> 4) << 4));
+        }
+        int vy = task.S32(0x10), gravity = task.S32(0x1c);
+        if ((task.U32(0x3c) & 0x04000000u) != 0)
+        {
+            task.Set32(4, task.S32(4) + (MotionScale(task, vy >> 4) << 4)); task.Set32(0x10, vy + gravity); return;
+        }
+        Ground(task);
+        int ground = task.S16(0x84);
+        if (vy > 0 && gravity > 0)
+        {
+            if (task.S16(6) == ground) return;
+            int y = task.S32(4) + (MotionScale(task, vy >> 4) << 4); task.Set32(4, y);
+            if ((y >> 16) < ground) { task.Set32(0x10, vy + gravity); return; }
+            // Landing: bounce with the elasticity +a8 bits 1..10 (/256), at rest when slower than gravity.
+            int bounce = -vy * (int)((task.VmWord >> 1) & 0x3ff); if (bounce < 0) bounce += 0xff; bounce >>= 8;
+            task.Set32(4, ground << 16); task.Set32(0x10, Math.Abs(bounce) < Math.Abs(gravity) ? 0 : bounce);
+            return;
+        }
+        int lifted = task.S32(4) + (MotionScale(task, vy >> 4) << 4); task.Set32(4, lifted);
+        if ((lifted >> 16) >= ground) task.Set32(4, ground << 16);
+        task.Set32(0x10, vy + gravity);
+    }
+
+    /// <summary>800ba8f4: the ground triangle (+78) and height (+84) under the task.</summary>
+    public void Ground(BattleEffectTask task)
+    {
+        if (Terrain == null) { task.Set32(0x78, -1); task.Set16(0x84, task.S16(6)); return; }
+        var (triangle, height) = Terrain.Ground(task.S16(2), task.S16(6), task.S16(0xa), task.S32(0x78));
+        task.Set32(0x78, triangle); task.Set16(0x84, height);
+    }
+
+    /// <summary>800b57e4: SquareRoot0 of the squared (s16) differences between the destination +a0/+a2/+a4 and the position.</summary>
+    public static int Distance(BattleEffectTask task)
+    {
+        int dx = (short)(task.S16(0xa0) - task.S16(2)), dy = (short)(task.S16(0xa2) - task.S16(6)), dz = (short)(task.S16(0xa4) - task.S16(0xa));
+        return Xeno.Battling.BattlingMath.SquareRoot0(unchecked(dx * dx + dy * dy + dz * dz));
+    }
+
+    /// <summary>Sets the destination +a0/+a2/+a4 a distance task or approach callback measures to.</summary>
+    public static void SetDestination(BattleEffectTask task, int x, int y, int z) { task.Set16(0xa0, x); task.Set16(0xa2, y); task.Set16(0xa4, z); }
+
+    /// <summary>800bf7c8: a distance task on <paramref name="task"/>: each frame (800bf73c) it measures the distance to the
+    /// destination; when it has grown or fallen below <paramref name="threshold"/>, <paramref name="arrived"/> runs and the
+    /// task ends. Battle events walk sprites with it (801e95e4); sets +ac bit 5.</summary>
+    public void WatchDistance(BattleEffectTask task, int threshold, Action<BattleEffectTask> arrived, int? previous = null)
+    {
+        _watches.Add(new Watch(task, previous ?? Distance(task), threshold, -1, task.Animation, arrived));
+        task.SpeedWord |= 0x20;
+    }
+
+    /// <summary>800b5924 (fb): an approach callback: when the distance to the destination has grown or fallen below the
+    /// radius, the task waits one tick and continues at <paramref name="target"/> (800b5854); the watch ends then, or when
+    /// the task stops (wait 0) or changes animation.</summary>
+    public void WatchApproach(BattleEffectTask task, int radius, int target, int? previous = null, int? animation = null)
+    {
+        _watches.Add(new Watch(task, previous ?? Distance(task), radius, target, animation ?? task.Animation, null));
+        task.SpeedWord |= 0x20;
+    }
+
+    private sealed class Watch(BattleEffectTask task, int previous, int threshold, int target, int animation, Action<BattleEffectTask>? arrived)
+    {
+        private int _previous = previous;
+        public bool Tick(BattleEffectVm vm)
+        {
+            if (task.Released) return true;
+            int distance = Distance(task); bool fired = _previous < distance || distance < threshold; _previous = distance;
+            if (arrived != null) { if (fired) arrived(task); return fired; }
+            if (fired) { task.Wait = 1; task.Cursor = target; }
+            return fired || task.Wait == 0 || task.Animation != animation;
+        }
     }
 
     /// <summary>800c11cc: run instructions until one sets a wait or stops.</summary>

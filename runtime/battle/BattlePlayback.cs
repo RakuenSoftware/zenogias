@@ -24,14 +24,17 @@ public sealed class BattlePlayback : IBattleEffectHost
     /// <summary>Drawings started, frames run and instructions' tasks, for the report.</summary>
     public int Drawings { get; private set; }
     public long Frames { get; private set; }
+    /// <summary>Prints the travelling sprite's motion each frame (diagnostics).</summary>
+    public static bool Trace = Environment.GetEnvironmentVariable("BATTLEFX_TRACE") == "1";
     /// <summary>Interface actions (attack name shown/hidden, queued camera) for the presentation; null when headless.</summary>
     public Action<BattleAction>? Interface;
     /// <summary>The presentation (renderer) the drawings report to; null when headless.</summary>
     public Action<BattleEffectTask>? Presentation;
 
-    public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, Func<int> random)
+    public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, byte[] arenaConfiguration, Func<int> random)
     {
-        _encounter = encounter; _random = random; Vm = new BattleEffectVm(this);
+        _encounter = encounter; _random = random;
+        Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
         var state = encounter.State;
         EnemySpriteRoster? roster = null;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
@@ -40,20 +43,26 @@ public sealed class BattlePlayback : IBattleEffectHost
             SpriteBank primary, alternate;
             if (slot < 3) { primary = BattleSprites.Party(disc, participant.Character.Id); alternate = BattleEffectBanks.PartyAttacks(disc, participant.Character.Id); }
             else { roster ??= EnemySpriteRoster.Load(disc, enemySet); primary = alternate = roster.Drawing(participant.EnemyType).Bank; }
-            var task = new BattleEffectTask { Name = $"slot {slot}" }; task.Slot = slot;
+            var task = new BattleEffectTask { Name = $"slot {slot}", Primary = primary, Alternate = alternate }; task.Slot = slot;
             // 800245d8: animation n from the primary set (+48), ~n from the alternate set (+4c).
             task.Animations = animation => animation >= 0 ? (primary.Data, primary.AnimationHeader(animation)) : (alternate.Data, alternate.AnimationHeader(~animation));
             task.AliasTable = primary.AnimationTable + (primary.AnimationCount + 1) * 2;
             task.Set32(0x3c, 1);                    // a sprite drawing (+3c mode 1)
             task.SpeedWord = 0x100u << 7;            // time factor 1
             task.Set16(0x82, 0x1000);                // speed scale 1
-            task.Set8(0xb0, 0xff);                   // no default animation to fall back to
+            // +b0: the stance the sprite returns to (800b9c00 starts it on arrival): the party's animation 0, an enemy's
+            // roster default.
+            task.Set8(0xb0, slot < 3 ? 0 : roster!.Entries[participant.EnemyType].DefaultAnimation);
+            // Position in retail units (16.16): the combatant's home.
+            task.Set32(0, (int)Math.Round(participant.Position.X * 64) << 16); task.Set32(4, (int)Math.Round(-participant.Position.Y * 64) << 16); task.Set32(8, (int)Math.Round(participant.Position.Z * 64) << 16);
+            task.Set32(0x78, -1);
             if (slot < 3) task.SoundSet = alternate;  // the attack bundle carries the member's seds/wds
             Sprites[slot] = task; Vm.Tasks.Add(task);
         }
     }
 
     public int Random() => _random();
+    public int Character(int slot) => _encounter.State[slot].Filled ? _encounter.State[slot].Character.Id : 0xff;
     /// <summary>800c4928 is set only by the Combo handler 8008c4a8 (8008c570) and cleared at the end of the command phase
     /// (80080ac0); the encounter does not model the Combo command phase yet.</summary>
     public bool ComboActive => throw new BattleEffectException("Battle effect f8 kind 8 reads the Combo flag 800c4928, which the encounter does not model yet.");
@@ -73,6 +82,15 @@ public sealed class BattlePlayback : IBattleEffectHost
         return action.Impact[target.Slot].Type;
     }
     public void Drew(BattleEffectTask task) => Presentation?.Invoke(task);
+    /// <summary>8b: the current action's results show (BattleDamageDisplays.Dispatch is 800bd2e4's order and type-7 rule).</summary>
+    public void HitCue(BattleEffectTask task)
+    {
+        var state = _encounter.State; var playback = state.Queue.Playback;
+        if (!playback.AwaitingPlayback) throw new BattleEffectException($"Battle effect 8b on {task.Name} shows results outside an action.");
+        var actor = state.Queue.Actor ?? throw new BattleEffectException("A hit cue has no acting combatant.");
+        state.Displays.Dispatch(state, actor.Slot, playback.Current.Impact); Hits++;
+    }
+    public int Hits { get; private set; }
     /// <summary>Screen fader and camera tremor requests for the presentation.</summary>
     public Action<int, int, int, int, int>? Fader;
     public Action<int, int, int, int>? Tremor;
@@ -131,17 +149,136 @@ public sealed class BattlePlayback : IBattleEffectHost
         Frames++;
         if (playback.AwaitingPlayback && playback.Requested != _receipt)
         {
-            _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0;
+            _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null;
             Begin(state, playback.Current);
         }
         Vm.Frame();
+        AdvanceTravel();
+        if (Trace && _travel is { } traced && !traced.Arrived) Console.WriteLine($"TRACE frame {Frames} pos ({traced.Task.S32(0) >> 16},{traced.Task.S32(4) >> 16},{traced.Task.S32(8) >> 16}) v ({traced.Task.S32(0xc)},{traced.Task.S32(0x10)},{traced.Task.S32(0x14)}) g {traced.Task.S32(0x1c)} speed {traced.Task.S32(0x18)} anim {traced.Task.Animation} cursor 0x{traced.Task.Cursor:x} wait {traced.Task.Wait} ground {traced.Task.S16(0x84)}");
+        Publish();
         _eventDrawings.RemoveWhere(task => task.Released || task.Cursor < 0);
         if (!playback.AwaitingPlayback || _receipt != playback.Requested) return;
-        bool finished = _drawing == null ? _delay <= 0 : _cycled || _drawing.Cursor < 0;
+        bool finished = _travel != null ? _travel.Arrived : _drawing == null ? _delay <= 0 : _cycled || _drawing.Cursor < 0;
         if (_drawing == null && _delay > 0) _delay--;
         if (!finished) return;
         if (_drawing != null) _drawing.Cycle = null;
         if (!_encounter.CompletePlayback(_receipt)) throw new InvalidOperationException("The drawing no longer owns this playback receipt.");
+    }
+
+    /// <summary>The playback's state for a report: the drawing task (animation, cursor, wait) or the travel leg.</summary>
+    public string Describe()
+    {
+        if (_travel != null) return $"travel leg {_travel.Index}/{_travel.Route.Length} final={_travel.Final} at ({_travel.Task.S16(2)},{_travel.Task.S16(0xa)}) to ({_travel.Task.S16(0xa0)},{_travel.Task.S16(0xa4)}) distance {_travel.Distance} animation {_travel.Task.Animation} cursor 0x{_travel.Task.Cursor:x}";
+        if (_drawing != null) return $"drawing {_drawing.Name} animation {_drawing.Animation} cursor 0x{_drawing.Cursor:x} wait {_drawing.Wait} cycled {_cycled}";
+        return $"delay {_delay}";
+    }
+
+    private static int Retail(float engine) => (int)Math.Round(engine * 64);
+
+    /// <summary>The approach in progress (the battle's action driver 800c3610: route index +2c, state +1c, distance +44).</summary>
+    private sealed class TravelState(BattleEffectTask task, BattleEffectTask target, BattleWaypoint[] route)
+    {
+        public readonly BattleEffectTask Task = task, Target = target;
+        public readonly BattleWaypoint[] Route = route;
+        public int Index, Distance;
+        /// <summary>False: walking to a route waypoint (state 6, then the next leg 800bf4f0); true: the final jump beside
+        /// the target (state 2, then arrival 800b9c00).</summary>
+        public bool Final, Arrived;
+        /// <summary>800b9b30, the movement animation's cycle callback (+68): the state it ended in (+49), handled first
+        /// in the next frame (800ba090: 2 arrival, 6 the next leg).</summary>
+        public bool Cycled;
+    }
+    private TravelState? _travel;
+
+    /// <summary>800bf0c4: the next route waypoint (x, z; jump flag -> animation 3, else walk 2) through 800bf1ec, or past the
+    /// route's end the destination becomes the sprite's own place and the final leg begins (800bf4f0).</summary>
+    private void RouteStep(TravelState travel)
+    {
+        var task = travel.Task;
+        if (travel.Index >= travel.Route.Length) { BattleEffectVm.SetDestination(task, task.S16(2), 0, task.S16(0xa)); FinalLeg(travel); return; }
+        var waypoint = travel.Route[travel.Index++];
+        BattleEffectVm.SetDestination(task, Retail(waypoint.Position.X), 0, Retail(waypoint.Position.Z));
+        Move(travel, waypoint.Animation);
+    }
+
+    /// <summary>800bf1ec: the planar distance to the destination (800c07cc) is kept, the sprite faces it (800bef8c ->
+    /// 80021fe0, 800223b0) and plays the movement animation.</summary>
+    private void Move(TravelState travel, int animation)
+    {
+        var task = travel.Task;
+        travel.Distance = PlanarDistance(task);
+        int heading = Vm.Angle(task.S16(2), task.S16(0xa), task.S16(0xa0), task.S16(0xa4));
+        Vm.SetHeading(task, heading); Vm.Direction(task, heading);
+        // 800b97a8 / 800b8c98: the approach's cycle callback (+68) is 800b9b30.
+        task.Cycle = cycled => { if (ReferenceEquals(cycled, travel.Task)) travel.Cycled = true; };
+        Vm.StartAnimation(task, animation); Drawings++;
+    }
+
+    /// <summary>800bf4f0: at the route's end the sprite is placed on its destination and jumps (animation 3) to the
+    /// target's side, 50h short of it along x, at its z (arriving at once when already there); otherwise the next waypoint.</summary>
+    private void FinalLeg(TravelState travel)
+    {
+        var task = travel.Task; var target = travel.Target;
+        if (travel.Index < travel.Route.Length) { RouteStep(travel); return; }
+        task.Set32(0, task.S16(0xa0) << 16); task.Set32(8, task.S16(0xa4) << 16);
+        int tx = target.S16(2);
+        BattleEffectVm.SetDestination(task, task.S16(2) < tx ? tx - 0x50 : tx + 0x50, 0, target.S16(0xa));
+        if (task.S16(0xa0) == task.S16(2) && task.S16(0xa4) == task.S16(0xa)) { Arrive(travel); return; }
+        travel.Final = true; Move(travel, 3);
+    }
+
+    /// <summary>800b9c00: placed on the destination, the stance (+b0) plays and the pair face each other (800b9b54).</summary>
+    private void Arrive(TravelState travel)
+    {
+        var task = travel.Task;
+        task.Set32(0, task.S16(0xa0) << 16); task.Set32(8, task.S16(0xa4) << 16);
+        task.Cycle = null;
+        Vm.StartAnimation(task, task.S8(0xb0));
+        Face(task, travel.Target);
+        travel.Arrived = true;
+    }
+
+    /// <summary>800b9b54: a faces b (800bef24 -> 800223b0, 80021fe0); b faces a unless it lies dead (animation 15h).</summary>
+    public void Face(BattleEffectTask a, BattleEffectTask b)
+    {
+        if (ReferenceEquals(a, b)) return;
+        int heading = Vm.Angle(a.S16(2), a.S16(0xa), b.S16(2), b.S16(0xa)); Vm.Direction(a, heading); Vm.SetHeading(a, heading);
+        if (b.Animation == 0x15) return;
+        heading = Vm.Angle(b.S16(2), b.S16(0xa), a.S16(2), a.S16(0xa)); Vm.Direction(b, heading); Vm.SetHeading(b, heading);
+    }
+
+    /// <summary>800c07cc: SquareRoot0 of the squared (s16) x and z differences to the destination.</summary>
+    private static int PlanarDistance(BattleEffectTask task)
+    {
+        int dx = (short)(task.S16(2) - task.S16(0xa0)), dz = (short)(task.S16(0xa) - task.S16(0xa4));
+        return Xeno.Battling.BattlingMath.SquareRoot0(unchecked(dx * dx + dz * dz));
+    }
+
+    /// <summary>States 6 and 2 of the action driver (800ba40c, 800ba38c): when the planar distance has grown the leg is
+    /// over (the next leg 800bf4f0, or arrival 800b9c00); otherwise it is kept.</summary>
+    private void AdvanceTravel()
+    {
+        var travel = _travel; if (travel == null || travel.Arrived) return;
+        if (travel.Cycled)
+        {
+            travel.Cycled = false;
+            if (travel.Final) Arrive(travel); else FinalLeg(travel);
+            return;
+        }
+        int distance = PlanarDistance(travel.Task);
+        if (travel.Distance < distance) { if (travel.Final) Arrive(travel); else FinalLeg(travel); }
+        else travel.Distance = distance;
+    }
+
+    /// <summary>The sprites' places are the combatants' positions (engine units).</summary>
+    private void Publish()
+    {
+        var state = _encounter.State;
+        for (int slot = 0; slot < Sprites.Length; slot++)
+        {
+            var task = Sprites[slot]; if (task == null) continue;
+            state[slot].Position = new System.Numerics.Vector3(task.S32(0) / 65536f / 64f, -task.S32(4) / 65536f / 64f, task.S32(8) / 65536f / 64f);
+        }
     }
 
     private void Begin(BattleState state, in BattleAction action)
@@ -155,6 +292,7 @@ public sealed class BattlePlayback : IBattleEffectHost
                 // 800b9a7c: a party attack below 16 starts negated, drawn from the attack bundle (+4c); an enemy attack is
                 // its bank's animation (80078998 -> 800aa7dc).
                 int animation = actor.Slot < 3 ? ~action.Animation : action.Animation;
+                Vm.VoicedMask = 0;   // 800b9904
                 _eventDrawings.Remove(task); // the action's record (800c360c) is read from here on
                 task.Cycle = ended => { if (ReferenceEquals(ended, _drawing)) _cycled = true; };
                 task.Target = Sprites[action.Target];
@@ -174,8 +312,24 @@ public sealed class BattlePlayback : IBattleEffectHost
                 task.Set8(0xb0, action.Argument);
                 break;
             }
-            case BattleActionKind.Approach: case BattleActionKind.Return:
-                throw new BattleEffectException($"Battle playback {action.Kind} of slot {actor.Slot}: the sprite travels under its walk/jump program (animations 2/3/4) while the battle's distance task (800bf7c8 / 800bf73c) and the per-frame motion integration move it; neither is ported yet.");
+            case BattleActionKind.Approach:
+            {
+                var task = Sprites[actor.Slot] ?? throw new BattleEffectException($"Slot {actor.Slot} has no battle sprite task (a mounted body runs the Gear program interpreter).");
+                var target = Sprites[action.Target] ?? throw new BattleEffectException($"The approach target slot {action.Target} has no battle sprite task.");
+                _travel = new TravelState(task, target, action.Route ?? []); RouteStep(_travel);
+                break;
+            }
+            case BattleActionKind.Return:
+            {
+                // 800b96c0: at home the return is over (800b9b30); else the destination is home and animation 4 plays.
+                var task = Sprites[actor.Slot] ?? throw new BattleEffectException($"Slot {actor.Slot} has no battle sprite task.");
+                int x = Retail(action.Home.X), z = Retail(action.Home.Z);
+                if (task.S16(2) == x && task.S16(0xa) == z) break;
+                BattleEffectVm.SetDestination(task, x, 0, z);
+                task.Cycle = ended => { if (ReferenceEquals(ended, _drawing)) _cycled = true; };
+                Vm.StartAnimation(task, 4); _drawing = task; Drawings++;
+                break;
+            }
             default:
                 throw new BattleEffectException($"Battle playback action {action.Kind} (animation {action.Animation}) of slot {actor.Slot} has no drawing yet.");
         }

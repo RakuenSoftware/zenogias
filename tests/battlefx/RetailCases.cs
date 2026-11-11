@@ -21,6 +21,8 @@ internal static class RetailCases
         public bool ComboActive => false;
         public void Drew(BattleEffectTask task) { }
         public void Spawned(BattleEffectTask child) { }
+        public void HitCue(BattleEffectTask task) { }
+        public int Character(int slot) => 0;
         public void Fade(int mode, int red, int green, int blue, int duration) { }
         public void Shake(int x, int y, int z, int duration) { }
         public void Sound(BattleEffectTask task, object soundSet, int sound, uint routine) { }
@@ -57,6 +59,8 @@ internal static class RetailCases
                 if (cursor != task.Cursor) differences.Add($"cursor {task.Cursor:x}!={cursor:x}");
                 if (op == 0x8f && vm.SignalRaised != (item.GetProperty("signal").GetInt32() != 0)) differences.Add("800c3624");
                 if (op == 0xa7 && (task.Code[item.GetProperty("at").GetInt32() + 1] & 0x80) != 0 && vm.GlobalPause != item.GetProperty("global_pause").GetInt32()) differences.Add("80059428");
+                var objectAfter = Convert.FromHexString(item.GetProperty("object_after").GetString()!);
+                for (int i = 0; i < 0xc; i++) if (objectAfter[i] != task.Object[i]) { differences.Add($"object+{i:x} {task.Object[i]:x2}!={objectAfter[i]:x2}"); break; }
                 if (differences.Count > 0) problem = string.Join(' ', differences.Take(8));
             }
             var (pass, fail) = perOp.GetValueOrDefault(op);

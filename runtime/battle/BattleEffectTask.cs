@@ -44,12 +44,19 @@ public sealed class BattleEffectTask
     public bool Released;
     /// <summary>+48 / +4c: the task's animation sets; animation n (negative: the alternate set, ~n) -> its bank and header.</summary>
     public Func<int, (byte[] Bank, int Header)>? Animations;
+    /// <summary>+48 / +4c as sprite banks (the frames a task draws come from the set its animation started from, +44).</summary>
+    public Xeno.Disc.SpriteBank? Primary, Alternate;
+    public bool OnAlternate;
+    public Xeno.Disc.SpriteBank? FrameSet => OnAlternate ? Alternate : Primary;
     /// <summary>+60: the bank offset of the frame alias table (be with bit 15), -1 = none.</summary>
     public int AliasTable = -1;
     /// <summary>+20: the task's drawing object (rotation +00..+04, scale +06/+08/+0a, colour +38..+3c), in retail layout.</summary>
     public readonly byte[] Object = new byte[0x40];
     public short ObjectS16(int at) => BinaryPrimitives.ReadInt16LittleEndian(Object.AsSpan(at));
     public void SetObject16(int at, int value) => BinaryPrimitives.WriteInt16LittleEndian(Object.AsSpan(at), unchecked((short)value));
+    /// <summary>The drawing object's subgroup table (object +34, eight bytes per subgroup): rotations x/y/z at +2/+4/+6;
+    /// the x/y offsets at +0/+1 come from the current frame (<see cref="Xeno.Disc.SpriteBank.Subgroups"/>).</summary>
+    public readonly short[] SubgroupRotations = new short[8 * 3];
     /// <summary>+50: the task's sound set (the drawing bundle's seds/wds), null = none (sounds of the set are skipped).</summary>
     public object? SoundSet;
 

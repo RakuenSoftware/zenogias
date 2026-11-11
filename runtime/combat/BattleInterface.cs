@@ -2,6 +2,7 @@ using Godot;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 using Wol.Engine.Display;
 using Wol.Engine.Ui;
@@ -36,40 +37,153 @@ public sealed class BattleInterface : IDisposable
     private readonly List<ScreenQuad> _drawings=new(512),_rasters=new(256),_fills=new(4);
     private bool _invalid;
     private readonly int[] _partyColumns=[],_partyOffsets=[];
+    /// <summary>The columns start at 800c3068 (<see cref="BattlePartyWindow.Columns"/>, on foot and mounted); a converted
+    /// document holds only the mounted part from 800c3076 (<see cref="GearPartyWindow"/>).</summary>
+    private readonly bool _footRows;
     private readonly CockpitGlyph[] _cockpitGlyphs=new CockpitGlyph[GearCockpit.Capacity];
     private GearCommandPanel? _panel;
     /// <summary>80088b80's state for this battle, on its own generator (never <c>XenoWorld.RandomSeed</c>).</summary>
     private readonly GearCockpitDecoration _decoration=new();
     private long _panelTurn=-1;
     private readonly PartyWindowSprite[] _timeLabels=new PartyWindowSprite[3*BattlePartyWindow.TimeLabelGlyphs];
-    private readonly PartyWindowGlyph[] _partyGlyphs=new PartyWindowGlyph[27],_fuelGlyphs=new PartyWindowGlyph[GearFuelLine.Capacity];
+    private readonly PartyWindowGlyph[] _partyGlyphs=new PartyWindowGlyph[3*BattlePartyWindow.RowGlyphs],_fuelGlyphs=new PartyWindowGlyph[GearFuelLine.Capacity];
     public int MenuQuadCapacity { get; }
     public int PartyQuadCapacity { get; }
     public int FuelQuadCapacity { get; }
     public int DamageQuadCapacity { get; }
     public int ItemQuadCapacity { get; }
 
-    public BattleInterface(FieldScene scene,JsonElement source,IReadOnlyDictionary<string,string> assets,Func<string,TextureScaling>? scaling=null)
+    /// <summary>Everything the interface binds at load, from either source: the glyph atlas (which owns every texture), the
+    /// raster labels by name, the window style and the layout tables (combat) or the result screen's fixed pieces.</summary>
+    private sealed record Source(ScreenGlyphAtlas Atlas,IReadOnlyList<(string Name,Texture2D Texture,Vector2 Size)> Names,Color WindowColor,CanvasItemMaterial.BlendModeEnum WindowBlend,
+        BattleMenuGlyph[][] Menus,int[]? Descriptors,int[]? PartyColumns,int[]? PartyOffsets,bool FootRows,bool Result,IReadOnlyList<(int Id,Texture2D Texture,Vector2 Size)> Portraits,
+        BattleLabelGlyph[] Summary,BattleLabelGlyph[] Progress,Texture2D[] Bars,IReadOnlyList<(string Name,Vector2 Position)> Headings);
+
+    /// <summary>The interface of a converted install (reference pipeline): its document and the textures it names.</summary>
+    public BattleInterface(FieldScene scene,JsonElement source,IReadOnlyDictionary<string,string> assets,Func<string,TextureScaling>? scaling=null):this(scene,FromDocument(source,assets,scaling)) {}
+    /// <summary>The interface decoded from the disc at battle load (<see cref="Xeno.Disc.BattleInterfaceSource"/>).</summary>
+    public BattleInterface(FieldScene scene,Xeno.Disc.BattleInterfaceData data):this(scene,FromDisc(data)) {}
+
+    private static Source FromDocument(JsonElement source,IReadOnlyDictionary<string,string> assets,Func<string,TextureScaling>? scaling)
     {
         if (source.GetProperty("schema").GetInt32()!=1) throw new ArgumentException("Unsupported original battle interface schema.");
-        _scene=scene;var extra=new List<string>();
+        var extra=new List<string>();
         if (source.TryGetProperty("progress_bars",out var bars)) foreach (var bar in bars.EnumerateObject()) extra.Add(bar.Value.GetString()!);
-        _atlas=new(source,assets,extra,scaling);
+        var atlas=new ScreenGlyphAtlas(source,assets,extra,scaling);
         try
         {
-            _result=source.TryGetProperty("portraits",out var portraits);
-            foreach (var label in source.GetProperty("names").EnumerateObject())
+            var names=new List<(string,Texture2D,Vector2)>();
+            if(source.TryGetProperty("names",out var labels))foreach (var label in labels.EnumerateObject())
             {
-                var size=label.Value.GetProperty("size");var quad=new ScreenQuad(_atlas.Textures[label.Value.GetProperty("texture").GetString()!],Vector2.Zero,new(size[0].GetSingle(),size[1].GetSingle()),Colors.White);
-                if (int.TryParse(label.Name,NumberStyles.None,CultureInfo.InvariantCulture,out int id)) { if ((uint)id>=1280) throw new ArgumentException("Invalid original raster label identity.");_names[id]=quad;continue; }
-                var parts=label.Name.Split('.');
+                var size=label.Value.GetProperty("size");names.Add((label.Name,atlas.Textures[label.Value.GetProperty("texture").GetString()!],new(size[0].GetSingle(),size[1].GetSingle())));
+            }
+            var color=Colors.White;var blend=CanvasItemMaterial.BlendModeEnum.Mix;
+            if(source.TryGetProperty("window_style",out var style))
+            {
+                var channels=style.GetProperty("color");color=new(channels[0].GetSingle(),channels[1].GetSingle(),channels[2].GetSingle(),channels[3].GetSingle());
+                blend=style.GetProperty("blend").GetString() switch { "mix"=>CanvasItemMaterial.BlendModeEnum.Mix,"add"=>CanvasItemMaterial.BlendModeEnum.Add,"subtract"=>CanvasItemMaterial.BlendModeEnum.Sub,_=>throw new ArgumentException("Unknown original window blend.") };
+            }
+            BattleMenuGlyph[][] menus=[];int[]? descriptors=null,columns=null,offsets=null;
+            if (source.TryGetProperty("menus",out var menuSource))
+            {
+                var states=menuSource.GetProperty("states");menus=new BattleMenuGlyph[states.GetArrayLength()][];
+                for (int page=0;page<menus.Length;page++)
+                {
+                    var state=states[page];var rows=new List<BattleMenuGlyph>();
+                    for (int batch=0;batch<2;batch++)
+                    {
+                        if (state.GetProperty("batches")[batch].GetInt32()==255) break;
+                        string layout=state.GetProperty("layouts")[batch].GetInt32().ToString(CultureInfo.InvariantCulture);
+                        foreach (var row in menuSource.GetProperty("layouts").GetProperty(layout).EnumerateArray())
+                        {
+                            var position=row.GetProperty("position");rows.Add(new(row.GetProperty("glyph").GetInt32(),new(position[0].GetSingle(),position[1].GetSingle()),row.GetProperty("flags").GetInt32()));
+                        }
+                    }
+                    menus[page]=rows.ToArray();
+                }
+                var table=source.GetProperty("items").GetProperty("descriptors");descriptors=new int[table.GetArrayLength()];
+                for (int item=0;item<descriptors.Length;item++) descriptors[item]=table[item].GetInt32();
+            }
+            if (source.TryGetProperty("party_window",out var party))
+            {
+                columns=party.GetProperty("hp_columns").EnumerateArray().Select(v=>v.GetInt32()).ToArray();offsets=party.GetProperty("offsets").EnumerateArray().Select(v=>v.GetInt32()).ToArray();
+            }
+            bool result=source.TryGetProperty("portraits",out var portraits);
+            var faces=new List<(int,Texture2D,Vector2)>();BattleLabelGlyph[] summary=[],progress=[];var barTextures=new Texture2D[result?4:0];var headings=new List<(string,Vector2)>();
+            if (result)
+            {
+                foreach (var portrait in portraits.EnumerateObject())
+                {
+                    var size=portrait.Value.GetProperty("size");faces.Add((int.Parse(portrait.Name,CultureInfo.InvariantCulture),atlas.Textures[portrait.Value.GetProperty("texture").GetString()!],new(size[0].GetSingle(),size[1].GetSingle())));
+                }
+                foreach (string name in new[]{"summary_labels","progress_labels"})
+                {
+                    var table=source.GetProperty(name);var glyphs=new BattleLabelGlyph[table.GetArrayLength()];int index=0;
+                    foreach (var label in table.EnumerateArray())
+                    {
+                        var position=label.GetProperty("position");var tint=Colors.White;
+                        if (label.TryGetProperty("color",out var channels)) tint=new(channels[0].GetSingle(),channels[1].GetSingle(),channels[2].GetSingle(),channels[3].GetSingle());
+                        glyphs[index++]=new(label.GetProperty("glyph").GetInt32(),new(position[0].GetSingle(),position[1].GetSingle()),tint);
+                    }
+                    if (name=="summary_labels") summary=glyphs;else progress=glyphs;
+                }
+                for (int index=0;index<4;index++) barTextures[index]=atlas.Textures[bars.GetProperty(index.ToString(CultureInfo.InvariantCulture)).GetString()!];
+                foreach (var heading in source.GetProperty("reward_headings").EnumerateArray())
+                {
+                    var position=heading.GetProperty("position");headings.Add((heading.GetProperty("name").GetString()!,new(position[0].GetSingle(),position[1].GetSingle())));
+                }
+            }
+            return new(atlas,names,color,blend,menus,descriptors,columns,offsets,false,result,faces,summary,progress,barTextures,headings);
+        }
+        catch { atlas.Dispose();throw; }
+    }
+
+    private static Source FromDisc(Xeno.Disc.BattleInterfaceData data)
+    {
+        var textures=new Dictionary<string,Texture2D>(StringComparer.Ordinal);
+        Texture2D Upload(string key,Xeno.Disc.RgbaImage image)
+        {
+            using var picture=Image.CreateFromData(image.Width,image.Height,false,Image.Format.Rgba8,image.Pixels);
+            var texture=ImageTexture.CreateFromImage(picture);texture.ResourceName=key;textures.Add(key,texture);return texture;
+        }
+        try
+        {
+            foreach (var (key,image) in data.Textures) Upload(key,image);
+            var glyphs=new ScreenQuad[]?[data.Glyphs.Length];
+            for (int id=0;id<glyphs.Length;id++)
+                if (data.Glyphs[id] is { } quads) glyphs[id]=quads.Select(q=>new ScreenQuad(q.Texture==null?null:textures[q.Texture],new(q.X,q.Y),new(q.Width,q.Height),Colors.White,q.FlipX,q.FlipY)).ToArray();
+            var names=data.Names.Select(pair=>(pair.Key,Upload("names."+pair.Key,pair.Value),new Vector2(pair.Value.Width,pair.Value.Height))).ToList();
+            var faces=new List<(int,Texture2D,Vector2)>();
+            for (int id=0;id<data.Portraits.Length;id++) if (data.Portraits[id] is { } face) faces.Add((id,Upload("portrait."+id,face),new Vector2(face.Width,face.Height)));
+            var bars=data.ProgressBars.Select((bar,index)=>Upload("bar."+index,bar)).ToArray();
+            static BattleLabelGlyph[] Labels(Xeno.Disc.InterfaceLabel[] labels)=>labels.Select(l=>new BattleLabelGlyph(l.Glyph,new(l.X,l.Y),new(l.Red,l.Green,l.Blue,l.Alpha))).ToArray();
+            var menus=data.Menus.Select(page=>page.Select(row=>new BattleMenuGlyph(row.Glyph,new(row.X,row.Y),row.Flags)).ToArray()).ToArray();
+            var atlas=new ScreenGlyphAtlas(glyphs,textures);
+            var (r,g,b)=data.WindowColor;
+            return new(atlas,names,new(r/255f,g/255f,b/255f,1),CanvasItemMaterial.BlendModeEnum.Sub,menus,data.Result?null:data.Descriptors,data.Result?null:data.PartyColumns,data.Result?null:data.PartyOffsets,true,data.Result,faces,
+                Labels(data.SummaryLabels),Labels(data.ProgressLabels),bars,data.RewardHeadings.Select(h=>(h.Name,new Vector2(h.X,h.Y))).ToList());
+        }
+        catch { foreach (var texture in textures.Values) texture.Dispose();throw; }
+    }
+
+    private BattleInterface(FieldScene scene,Source source)
+    {
+        _scene=scene;_atlas=source.Atlas;
+        try
+        {
+            _result=source.Result;var named=new Dictionary<string,ScreenQuad>(StringComparer.Ordinal);
+            foreach (var (name,texture,size) in source.Names)
+            {
+                var quad=new ScreenQuad(texture,Vector2.Zero,size,Colors.White);named[name]=quad;
+                if (int.TryParse(name,NumberStyles.None,CultureInfo.InvariantCulture,out int id)) { if ((uint)id>=1280) throw new ArgumentException("Invalid original raster label identity.");_names[id]=quad;continue; }
+                var parts=name.Split('.');
                 if (parts.Length==3 && parts[0]=="item")
                 {
                     id=int.Parse(parts[2],CultureInfo.InvariantCulture);
                     var table=parts[1] switch { "name"=>_itemNames,"description"=>_itemDescriptions,"label"=>_itemLabels,_=>throw new ArgumentException("Unknown original item label.") };
                     if ((uint)id>=table.Length) throw new ArgumentException("Invalid original item label index.");table[id]=quad;
                 }
-                else if(label.Name=="technique.label.slash")_techniqueSlash=quad;
+                else if(name=="technique.label.slash")_techniqueSlash=quad;
                 else if(parts.Length==5 && parts[0]=="technique")
                 {
                     int form=int.Parse(parts[2],CultureInfo.InvariantCulture),identity=int.Parse(parts[3],CultureInfo.InvariantCulture),ability=int.Parse(parts[4],CultureInfo.InvariantCulture);
@@ -92,38 +206,15 @@ public sealed class BattleInterface : IDisposable
                     if ((uint)kind>=2 || (uint)character>=11 || (uint)ability>=16) throw new ArgumentException("Invalid original ability label.");_abilities[kind,character,ability]=quad;
                 }
                 else if (parts.Length==2 && parts[0]=="quantity") { id=int.Parse(parts[1],CultureInfo.InvariantCulture);if ((uint)id>=9) throw new ArgumentException("Invalid result quantity label.");_quantities[id]=quad; }
-                else if (label.Name=="heading.learned") _learned=quad;
-                else if (label.Name is not ("heading.items" or "heading.gold")) throw new ArgumentException("Unbound original battle raster label: "+label.Name);
+                else if (name=="heading.learned") _learned=quad;
+                else if (name is not ("heading.items" or "heading.gold")) throw new ArgumentException("Unbound original battle raster label: "+name);
             }
-            var style=source.GetProperty("window_style");var color=style.GetProperty("color");_windowColor=new(color[0].GetSingle(),color[1].GetSingle(),color[2].GetSingle(),color[3].GetSingle());
-            _windowBlend=style.GetProperty("blend").GetString() switch { "mix"=>CanvasItemMaterial.BlendModeEnum.Mix,"add"=>CanvasItemMaterial.BlendModeEnum.Add,"subtract"=>CanvasItemMaterial.BlendModeEnum.Sub,_=>throw new ArgumentException("Unknown original window blend.") };
-            if (source.TryGetProperty("menus",out var menus))
+            _windowColor=source.WindowColor;_windowBlend=source.WindowBlend;_menus=source.Menus;
+            if (source.Descriptors is { } descriptors) { if (descriptors.Length!=48) throw new ArgumentException("Invalid original consumable descriptor count.");descriptors.CopyTo(_descriptors,0); }
+            if (source.PartyColumns is { } columns && source.PartyOffsets is { } offsets)
             {
-                var states=menus.GetProperty("states");_menus=new BattleMenuGlyph[states.GetArrayLength()][];
-                for (int page=0;page<_menus.Length;page++)
-                {
-                    var state=states[page];var rows=new List<BattleMenuGlyph>();
-                    for (int batch=0;batch<2;batch++)
-                    {
-                        if (state.GetProperty("batches")[batch].GetInt32()==255) break;
-                        string layout=state.GetProperty("layouts")[batch].GetInt32().ToString(CultureInfo.InvariantCulture);
-                        foreach (var row in menus.GetProperty("layouts").GetProperty(layout).EnumerateArray())
-                        {
-                            var position=row.GetProperty("position");rows.Add(new(row.GetProperty("glyph").GetInt32(),new(position[0].GetSingle(),position[1].GetSingle()),row.GetProperty("flags").GetInt32()));
-                        }
-                    }
-                    _menus[page]=rows.ToArray();
-                }
-                var descriptors=source.GetProperty("items").GetProperty("descriptors");if (descriptors.GetArrayLength()!=48) throw new ArgumentException("Invalid original consumable descriptor count.");
-                for (int item=0;item<48;item++) _descriptors[item]=descriptors[item].GetInt32();
-            }
-            if (source.TryGetProperty("party_window",out var party))
-            {
-                _partyColumns=new int[GearPartyWindow.HpColumns];_partyOffsets=new int[GearPartyWindow.LayoutOffsets];
-                var columns=party.GetProperty("hp_columns");var offsets=party.GetProperty("offsets");
-                if (columns.GetArrayLength()!=_partyColumns.Length || offsets.GetArrayLength()!=_partyOffsets.Length) throw new ArgumentException("Invalid original party window columns.");
-                for (int index=0;index<_partyColumns.Length;index++) _partyColumns[index]=columns[index].GetInt32();
-                for (int index=0;index<_partyOffsets.Length;index++) _partyOffsets[index]=offsets[index].GetInt32();
+                if (columns.Length!=(source.FootRows?BattlePartyWindow.Columns:GearPartyWindow.HpColumns) || offsets.Length!=GearPartyWindow.LayoutOffsets) throw new ArgumentException("Invalid original party window columns.");
+                _partyColumns=columns;_partyOffsets=offsets;_footRows=source.FootRows;
             }
             int largestGlyph=0;foreach (var glyph in _atlas.Glyphs) if (glyph!=null) largestGlyph=Math.Max(largestGlyph,glyph.Length);
             PartyQuadCapacity=(_partyGlyphs.Length+_timeLabels.Length)*largestGlyph;FuelQuadCapacity=GearCockpit.Capacity*largestGlyph;
@@ -136,29 +227,19 @@ public sealed class BattleInterface : IDisposable
             }
             if (_result)
             {
-                foreach (var portrait in portraits.EnumerateObject())
+                foreach (var (id,texture,size) in source.Portraits)
                 {
-                    int id=int.Parse(portrait.Name,CultureInfo.InvariantCulture);var size=portrait.Value.GetProperty("size");
                     if ((uint)id>=11) throw new ArgumentException("Invalid result portrait identity.");
-                    _portraits[id]=new(_atlas.Textures[portrait.Value.GetProperty("texture").GetString()!],Vector2.Zero,new(size[0].GetSingle(),size[1].GetSingle()),Colors.White);
+                    _portraits[id]=new(texture,Vector2.Zero,size,Colors.White);
                 }
-                foreach (string name in new[]{"summary_labels","progress_labels"})
+                _summary=source.Summary;_progress=source.Progress;
+                if (source.Bars.Length!=4) throw new ArgumentException("The result screen needs four progression bars.");
+                for (int index=0;index<4;index++) _bars[index]=source.Bars[index];
+                _headings=new ScreenQuad[source.Headings.Count];int next=0;
+                foreach (var (name,position) in source.Headings)
                 {
-                    var table=source.GetProperty(name);var labels=new BattleLabelGlyph[table.GetArrayLength()];int index=0;
-                    foreach (var label in table.EnumerateArray())
-                    {
-                        var position=label.GetProperty("position");var tint=Colors.White;
-                        if (label.TryGetProperty("color",out var channels)) tint=new(channels[0].GetSingle(),channels[1].GetSingle(),channels[2].GetSingle(),channels[3].GetSingle());
-                        labels[index++]=new(label.GetProperty("glyph").GetInt32(),new(position[0].GetSingle(),position[1].GetSingle()),tint);
-                    }
-                    if (name=="summary_labels") _summary=labels;else _progress=labels;
-                }
-                for (int index=0;index<4;index++) _bars[index]=_atlas.Textures[bars.GetProperty(index.ToString(CultureInfo.InvariantCulture)).GetString()!];
-                var headings=source.GetProperty("reward_headings");_headings=new ScreenQuad[headings.GetArrayLength()];int next=0;
-                foreach (var heading in headings.EnumerateArray())
-                {
-                    var label=source.GetProperty("names").GetProperty(heading.GetProperty("name").GetString()!);var size=label.GetProperty("size");var position=heading.GetProperty("position");
-                    _headings[next++]=new(_atlas.Textures[label.GetProperty("texture").GetString()!],new(position[0].GetSingle(),position[1].GetSingle()),new(size[0].GetSingle(),size[1].GetSingle()),Colors.White);
+                    if (!named.TryGetValue(name,out var label)) throw new ArgumentException("Missing original reward heading: "+name);
+                    _headings[next++]=label with { Offset=position };
                 }
             }
         }
@@ -179,17 +260,26 @@ public sealed class BattleInterface : IDisposable
         }
         return Render(key,Vector2.Zero);
     }
-    /// <summary>The mounted rows of the original party window (see <see cref="GearPartyWindow"/>); on-foot rows are not converted.</summary>
+    /// <summary>
+    /// The party window rows (800742a0) of every filled slot: from a disc interface both forms (<see cref="BattlePartyWindow.AppendRows"/>:
+    /// on foot HP / maximum HP and the AP stock, mounted Gear HP and fuel), from a converted document the mounted rows only
+    /// (<see cref="GearPartyWindow"/>). The AP-or-fuel selector (work+853dh+slot*1e4h) is taken as 2 for a mounted member
+    /// (80082784 stores 2 when a member boards) and 1 on foot; its battle-start value is not established in the overlay.
+    /// </summary>
     public Error DrawPartyWindow(string key,BattleState battle)
     {
         if (_result) return Error.InvalidParameter;
         int count=0,layout=GearPartyWindow.Layout(battle);bool any=false;
         for (int slot=0;slot<3;slot++)
         {
-            var member=battle[slot];if (!member.Filled || !member.Mounted) continue;
+            var member=battle[slot];if (!member.Filled || !member.Mounted && !_footRows) continue;
             if (_partyColumns.Length==0) return Error.FileMissingDependencies;
             any=true;var gear=member.Character.Gear;
-            if (!GearPartyWindow.Append(_partyGlyphs,ref count,_partyColumns,_partyOffsets,layout,slot,gear.Hp,gear.MaxHp,gear.Fuel)) return Error.InvalidData;
+            if (_footRows)
+            {
+                if (!BattlePartyWindow.AppendRows(_partyGlyphs,ref count,_partyColumns,_partyOffsets,layout,slot,member.Mounted,member.Mounted?2:1,member.Mounted?gear.Hp:member.Hp,member.Mounted?gear.MaxHp:member.MaxHp,member.Character.ApStock,gear.Fuel)) return Error.InvalidData;
+            }
+            else if (!GearPartyWindow.Append(_partyGlyphs,ref count,_partyColumns,_partyOffsets,layout,slot,gear.Hp,gear.MaxHp,gear.Fuel)) return Error.InvalidData;
         }
         if (!any) { _scene.HideScreenQuads(key);return Error.Ok; }
         _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
@@ -197,7 +287,7 @@ public sealed class BattleInterface : IDisposable
         int labels=0;
         for(int slot=0;slot<3;slot++)
         {
-            var member=battle[slot];if(!member.Filled || !member.Mounted || battle.Cycle.Stage==TurnStage.Active && battle.Cycle.Slot==slot)continue;
+            var member=battle[slot];if(!member.Filled || !member.Mounted && !_footRows || battle.Cycle.Stage==TurnStage.Active && battle.Cycle.Slot==slot)continue;
             if(!BattlePartyWindow.AppendTimeLabel(_timeLabels,ref labels,_partyOffsets,layout,slot))return Error.InvalidData;
         }
         for(int index=0;index<labels;index++)

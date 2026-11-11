@@ -22,6 +22,8 @@ internal static class XenoDomainContracts
         foreach (string argument in args.Where(static item => item.StartsWith("--battling-match-cases=", StringComparison.Ordinal)))
             BattlingMatchContracts.Run(argument[23..],args.FirstOrDefault(static item => item.StartsWith("--battling-content=", StringComparison.Ordinal))?[19..]??throw new ArgumentException("--battling-match-cases needs --battling-content=<installed battling directory>."));
         foreach (string argument in args.Where(static item => item.StartsWith("--navigation-cases=", StringComparison.Ordinal))) NavigationContracts.Run(argument[19..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--disc-battle-menu=", StringComparison.Ordinal)))
+            DiscBattleContracts.Run(argument[19..], args.Where(static item => item.StartsWith("--battle-image=", StringComparison.Ordinal)).Select(static item => item[15..]).LastOrDefault() ?? "/home/virant/dev/wol/xeno/disc1.bin", drawn: true, menu: true);
         foreach (string argument in args.Where(static item => item.StartsWith("--disc-battle-drawn=", StringComparison.Ordinal)))
             DiscBattleContracts.Run(argument[20..], args.Where(static item => item.StartsWith("--battle-image=", StringComparison.Ordinal)).Select(static item => item[15..]).LastOrDefault() ?? "/home/virant/dev/wol/xeno/disc1.bin", drawn: true);
         foreach (string argument in args.Where(static item => item.StartsWith("--disc-battle=", StringComparison.Ordinal)))
