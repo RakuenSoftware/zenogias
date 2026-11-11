@@ -34,6 +34,8 @@ public sealed partial class XenogearsCombatRules
         offence=attacker.Mounted
             ?gear.EngineOutput*(GearPowerScale(attacker)+(((gear.Status80|gear.Status82)&0x1000)!=0?2:0))
             :a.Attack*(factor&255)/4;
+        // Record flag 20h (800972f4) zeroes this attack term; the power mode then combines only the weapon powers.
+        if((arguments.AttackFlags&0x20)!=0)offence=0;
         int components=arguments.PowerComponents,componentPower=0;
         if(components!=0)
         {

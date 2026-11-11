@@ -20,7 +20,7 @@ public partial class FieldRuntimeOpsContracts : Node, IFlowPresentation<XenoPres
         try
         {
             _audio = new AudioDirector(); AddChild(_audio); _audio.PresentationHz = 30;
-            Clock(); PartyPlacement(); LayerBranch(); BonePoint(); BattleGoals(); NumberedDialogue();
+            Clock(); PartyPlacement(); LayerBranch(); BonePoint(); BattleGoals(); BattleSideGoal(); NumberedDialogue();
             await ClipAndBackground();
             GD.Print("XENO_FIELD_RUNTIME_OPS_CONTRACT_OK clock=1 party_placement=1 layer_branch=1 bone_point=1 clip=1 background=1");
             _audio.Free(); GetTree().Quit();
@@ -192,6 +192,29 @@ public partial class FieldRuntimeOpsContracts : Node, IFlowPresentation<XenoPres
         using (var cue = new Godot.Collections.Dictionary { ["pivot_from_drawing_anchor"] = 3.0 })
             if (SpriteStyle.Load(cue, out var anchored) != Error.Ok || anchored.PivotFromDrawingAnchor != 3) throw new Exception("A character-bank anchor pivot cue did not load.");
         GD.Print("XENO_BATTLE_GOAL_BINDINGS_PASS fixed_speed_ballistic=1 camera_actor_goal=1 container_anchor_cue=1");
+    }
+
+    /// <summary>Battle sprite ec 61 (800b4070): the goal's X offset side follows the target against its home X.</summary>
+    private void BattleSideGoal()
+    {
+        // Target 1 stands at X 3; reference 2 is the target's home; the caster is not mirrored.
+        float Goal(float home)
+        {
+            var field = Scene("""{"schema":1,"presentation_hz":60,"models":[],"walkmeshes":[],"objects":[{"id":0,"position":[0,1,0],"sprite":true},{"id":1,"position":[3,0,4],"sprite":true},{"id":2,"position":[HOME,0,0],"sprite":true}]}""".Replace("HOME", home.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            var world = World(0); XenoSceneBindings bindings;
+            using (var source = JsonDocument.Parse("""
+                {"source":{"field":133},"world":{"vars":{},"entities":{"0":ENTITY,"1":ENTITY,"2":ENTITY}},"catalog":[
+                 {"id":"side","entry":"start","nodes":{"start":{"transitions":[{"automatic":true,"commands":[
+                   {"type":"actor.motion","args":{"actor":"0","destination_from_actor":"1","destination_y":0,"destination_offset":[-1,0,0]},"args_from":{"destination_side_reference":["entities","2","position"]}}],"end":"complete"}]}}}]}
+                """.Replace("ENTITY", Entity))) bindings = Bind(source.RootElement, field, world);
+            _events.Start(0); _events.Drain();
+            float x = field.ActorMotion["0"].Velocity.X / 60;
+            bindings.Field.Events = null; field.Free(); return x;
+        }
+        // On home the unmirrored caster keeps the authored -1 (C2's rule); left of home (3 < 4) the authored -1; right of it +1.
+        float onHome = Goal(3), left = Goal(4), right = Goal(2);
+        if (!Mathf.IsEqualApprox(onHome, 2) || !Mathf.IsEqualApprox(left, 2) || !Mathf.IsEqualApprox(right, 4)) throw new Exception($"ec 61 goal sides: home {onHome} left {left} right {right}");
+        GD.Print("XENO_BATTLE_SIDE_GOAL_PASS on_home_unmirrored=1 left_of_home=1 right_of_home=1");
     }
 
     /// <summary>fe 05 compares the renderer's live walkmesh layer of an actor.</summary>

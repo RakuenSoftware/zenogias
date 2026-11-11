@@ -17,8 +17,16 @@ class BattleRulesTests(unittest.TestCase):
     def test_physical_record_keeps_the_uncounterable_flag(self):
         # Id, Gebler guards, Gimmick: flags a800h; 2000h only stops the counterattack step 800968c0.
         record=bytes.fromhex('0000000000000000000000a800000000001400000000000000000000000000000200000000000000')
-        self.assertEqual(BattleRulesCompiler.attack_record(record),dict(operation='physical',power=0x14,hit_modifier=0,attack_flags=0xa800))
+        # 800h also carries the record's post-hit duration selector (+1d/+1e) for 80095b44.
+        self.assertEqual(BattleRulesCompiler.attack_record(record),dict(operation='physical',power=0x14,hit_modifier=0,attack_flags=0xa800,post_group=0,post_mask=0))
         with self.assertRaisesRegex(ValueError,'Physical record'):BattleRulesCompiler.attack_record(record[:10]+bytes((0,0x42))+record[12:])
+
+    def test_billy_gun_record_zeroes_the_attack_term_and_keeps_the_weapon_status(self):
+        # Billy's basic record 0: flags 8820h (sure hit, weapon status after the hit, no attack term), gun power 80h.
+        record=bytes.fromhex('0020000000000000000020880000000080050000003c000100000000000000000000000000000000')
+        decoded=BattleRulesCompiler.attack_record(record)
+        self.assertEqual((decoded['attack_flags'],decoded['power_components'],decoded['post_group'],decoded['post_mask']),(0x8820,0x80,0,0))
+        with self.assertRaisesRegex(ValueError,'Physical record'):BattleRulesCompiler.attack_record(record[:10]+bytes((0x60,0x88))+record[12:])
 
     def test_special_options_decode_records_37_to_40(self):
         """Weltall's option records: Fix Frame HP (Gear kind 3), System Id (kind 5, Id mode: not converted) and two ether attacks."""

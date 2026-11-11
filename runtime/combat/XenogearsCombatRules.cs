@@ -1055,6 +1055,14 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             kind = packet.Type;
             if ((t.Status86 & 0x80) != 0 && kind == 2) packet.Amount = unchecked((uint)(packet.Amount * 2));
             if ((t.Status8a & 0x200) != 0 && kind == 1) packet.Amount = 0;
+            // On-foot driver 80094510..80094560: while the recipient's result is still 0, record flag 800h runs
+            // 80095b44, the attacker's weapon status selector (80097964: accuracy +02, group +03, mask +00 of its
+            // entity), and on success 800995a0 with the record's group/mask and duration 5.
+            if ((arguments.AttackFlags & 0x800) != 0 && packet.Type == 0 && ApplyStatusSelector(world, battle, target, a.WeaponTrait2, a.WeaponTrait3, a.WeaponTrait0))
+            {
+                var duration = executor.ExecuteChild(world, new CombatCommand(CombatOperation.StatusDuration, attacker, target, Group: arguments.Group, Mask: arguments.Mask, Duration: 5, ModifierTarget: target));
+                if (!duration.Succeeded) return duration;
+            }
             return CommandResult.Success;
         }
         if (arguments.Operation != CombatOperation.ApplyDamage) return new(false, "Unsupported combat operation.");

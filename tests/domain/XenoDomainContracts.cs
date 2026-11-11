@@ -327,7 +327,7 @@ internal static class XenoDomainContracts
                     {
                         if (flow.GetProperty("id").GetString() != $"battle.rules.post.{attacker}.{targetSlot}.{attackId}") continue;
                         var parameters = flow.GetProperty("parameters");
-                        var command = new CombatCommand(CombatOperation.PostAttack, encounter[attacker], encounter[targetSlot], Party: parameters.GetProperty("party").GetBoolean(), Distinct: parameters.GetProperty("distinct").GetBoolean());
+                        var command = new CombatCommand(CombatOperation.PostAttack, encounter[attacker], encounter[targetSlot], Party: parameters.GetProperty("party").GetBoolean(), Distinct: parameters.GetProperty("distinct").GetBoolean(), AttackFlags: parameters.TryGetProperty("attack_flags", out var postFlags) ? postFlags.GetInt32() & 0x800 : 0, Group: parameters.TryGetProperty("group", out var postGroup) ? postGroup.GetInt32() : 0, Mask: parameters.TryGetProperty("mask", out var postMask) ? postMask.GetInt32() : 0);
                         var result = executor.ExecuteImmediate(state, command); if (!result.Succeeded) throw new Exception(result.Error);
                         post = true; break;
                     }
