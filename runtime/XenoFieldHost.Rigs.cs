@@ -1,0 +1,57 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using Xeno.Battle;
+using Xeno.Disc;
+
+namespace Xeno;
+
+/// <summary>
+/// The field's Gear rig bodies (the mecha module's slots): 93 binds an actor to a rig (directory 4 files 0x6ba+2r and
+/// 0x6bb+2r through the one rig decoder and the one rig builder), fe 3c starts a slot's program, and every field frame
+/// the one Gear interpreter runs each slot's controller and the bones show its skeleton.
+/// </summary>
+public sealed partial class XenoFieldHost
+{
+    private readonly Dictionary<int, (int Actor, GearController Controller, Node3D Body)> _rigs = new();
+    private GearVm? _gearVm;
+    private GearVm Gears => _gearVm ??= new GearVm(new FieldGearHost()) { Arctangent = Arctangent, ConditionValue = GearVm.Distance };
+
+    public void ActorRig(int actor, int slot, int resource)
+    {
+        var rig = GearRigSource.Load(resource, ReadFieldFile(0x6bb + resource * 2), ReadFieldFile(0x6ba + resource * 2));
+        string id = actor.ToString();
+        var body = GearRigScene.Build(rig, Scene);
+        if (Scene.PrepareRigBank(id, "gear", body) != Error.Ok || Scene.ActivateRig(Scene.RigBanks[(id, "gear")]) != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot take rig {resource}.");
+        Scene.Rigs[id].Visible = true;
+        var controller = new GearController { Skeleton = GearSkeleton.FromRig(rig), Name = $"field rig slot {slot} (actor {actor})", Slot = slot };
+        controller.Programs = animation => animation < rig.Programs.Length && rig.Programs[animation].Length > 0 ? rig.Programs[animation] : null;
+        controller.MotionScale = (int)Math.Round(rig.Scale * 4096);
+        controller.Set8(0x34, 1);
+        _rigs[slot] = (actor, controller, Scene.Rigs[id]);
+    }
+
+    public void StartRigAnimation(int slot, int animation)
+    {
+        if (!_rigs.TryGetValue(slot, out var rig)) throw new GearProgramException($"Field rig slot {slot} has no rig body (93).");
+        rig.Controller.Set8(0x35, 0);
+        Gears.Start(rig.Controller, animation);
+    }
+
+    /// <summary>One field frame of the rigs: each controller's update and run, then its pose on the bones.</summary>
+    public void RigFrame()
+    {
+        foreach (var (_, (_, controller, body)) in _rigs)
+        {
+            Gears.Run(controller, 0, 1, 0);
+            GearRigScene.Pose(body, controller.Skeleton);
+        }
+    }
+
+    /// <summary>The field's answers to the Gear interpreter.</summary>
+    private sealed class FieldGearHost : IGearHost
+    {
+        public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => throw new GearProgramException("A field Gear's landing (+54) needs the mecha module's ground lookup, not yet traced.");
+        public int Random() => throw new GearProgramException("A field Gear's random branch (35) needs the field's kernel random, not yet wired.");
+    }
+}

@@ -129,6 +129,7 @@ public partial class DiscFieldView : Node3D
         Host.CameraFrame();
         Interpreter.Frame();
         Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
+        Host.RigFrame(); // the mecha module's controllers (801e39f0 per slot; its place in the frame order is not yet traced)
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
         Interpreter.DrawPass(); // 80075c54: field entity +0x40..+0x48 = the drawn position

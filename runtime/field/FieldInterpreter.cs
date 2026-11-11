@@ -38,6 +38,7 @@ public sealed partial class FieldInterpreter
         RegisterWalkTo();
         RegisterBattle();
         RegisterMovies();
+        RegisterRigs();
         RegisterPictures();
         RegisterExits();
     }
@@ -170,7 +171,14 @@ public sealed partial class FieldInterpreter
                 Entity.Flags4 |= 0x800;
             }
         }
+        Started = true;
+        // 800a24c4: with the rigs loaded, each slot starts its animation 800b21e4[slot] (801e8330(slot, 0, animation)).
+        for (int slot = 0; slot < Rigs.Count; slot++) Host.StartRigAnimation(slot, Rigs.Animation[slot]);
     }
+
+    /// <summary>800adb1c: 0 while the startup scripts run (800a23e4 .. 800a2424), 1 after (fe 3c starts rig programs only
+    /// then).</summary>
+    public bool Started { get; private set; }
 
     /// <summary>
     /// One frame of scripts (800a2030): each scheduled actor runs its slot with the lowest priority value (ties go to
