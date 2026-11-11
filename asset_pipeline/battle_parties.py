@@ -191,7 +191,8 @@ STORY_ROSTERS=(
     # Bart's Lair under the Gebler attack. 84 entry 7 removes Fei and Bart and gives Citan Heimdal;
     # 83 removes Fei unless it is entered through entry 0, which mounts all three; 82 removes Citan and Bart.
     ((84,),None,BattleRoster((2,),True)),
-    ((83,),(4,),BattleRoster((0,2,3),True)),
+    # Entry 0 loads Fei, Bart, then Citan (83 actor 0 script 0, pc 0034..0041: fe 18 00, fe 18 03, fe 18 02).
+    ((83,),(4,),BattleRoster((0,3,2),True)),
     ((83,),None,BattleRoster((2,3),True)),
     ((82,),None,BattleRoster((0,),True)),
     # 79:0 carries formation flag 0x10: Bart, from party slot 0, beside the two guest Gears (ESCORT_GUEST_*).

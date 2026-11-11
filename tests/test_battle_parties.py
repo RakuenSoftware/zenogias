@@ -38,7 +38,7 @@ class StoryRosterTests(unittest.TestCase):
     def test_lair_parties_follow_the_launching_field_and_formation(self):
         self.assertEqual(story_roster(84,1).members,(2,))
         self.assertEqual(story_roster(83,3).members,(2,3))
-        self.assertEqual(story_roster(83,4).members,(0,2,3))
+        self.assertEqual(story_roster(83,4).members,(0,3,2))  # fe 18 order: Fei, Bart, Citan
         self.assertEqual(story_roster(82,2).members,(0,))
         self.assertTrue(all(story_roster(field,battle).mounted for field,battle in ((84,1),(83,3),(83,4),(82,2),(79,0))))
 
