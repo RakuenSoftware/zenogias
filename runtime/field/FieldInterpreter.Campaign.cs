@@ -71,6 +71,25 @@ public sealed partial class FieldInterpreter
         // frame word +0x1d32; 4 bytes.
         Register(0x13a, static vm => { int c = vm.CharacterOperand(vm.ImmediateOrVariable(2)); if (c != 0xff) vm.Host.PartyFrameBits = (vm.Host.PartyFrameBits | 1 << (c & 31)) & 0xffff; vm.Advance(4); });
         Register(0x13b, static vm => { int c = vm.CharacterOperand(vm.ImmediateOrVariable(2)); if (c != 0xff) vm.Host.PartyFrameBits = vm.Host.PartyFrameBits & ~(1 << (c & 31)) & 0xffff; vm.Advance(4); });
+        // fe 69 variable character (8008a6e0): the variable at +2 = record +0x77 + +0x78 of the character (8008cf3c of the
+        // operand at +4), or 0 for none (0xff); 6 bytes. fe 6b value character (8008a640): record +0x78 = value - +0x77, not
+        // below 0 (a byte); nothing for none; 6 bytes.
+        Register(0x169, static vm =>
+        {
+            int character = vm.CharacterOperand(vm.ImmediateOrVariable(4));
+            int weight = character == 0xff ? 0 : vm.Host.CharacterWeight(character).Base + vm.Host.CharacterWeight(character).Extra;
+            vm.Set(vm.U16(2), weight); vm.Advance(6);
+        });
+        Register(0x16b, static vm =>
+        {
+            int character = vm.CharacterOperand(vm.ImmediateOrVariable(4));
+            if (character != 0xff)
+            {
+                int extra = vm.ImmediateOrVariable(2) - vm.Host.CharacterWeight(character).Base;
+                vm.Host.SetCharacterWeightExtra(character, extra < 0 ? 0 : extra);
+            }
+            vm.Advance(6);
+        });
         Register(0x79, static vm => { vm.Host.RestoreCharacters(ether: false); vm.Advance(1); });   // 80097264
         Register(0x7a, static vm => { vm.Host.RestoreCharacters(ether: true); vm.Advance(1); });    // 800972ac
         // ba / bb bit (800965a8 / 800965f4): recruited bit (operand byte) set / cleared in the u16 at +0x1d30; 2 bytes.

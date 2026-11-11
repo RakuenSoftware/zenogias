@@ -174,7 +174,7 @@ internal static class RetailCases
             for (int id = 0; id < 11; id++)
             {
                 var record = campaignWords.GetProperty("records")[id];
-                host.Hp[id] = record[0].GetInt32(); host.MaxHp[id] = record[1].GetInt32(); host.Ep[id] = record[2].GetInt32(); host.MaxEp[id] = record[3].GetInt32(); host.Gears[id] = record[4].GetInt32();
+                host.Hp[id] = record[0].GetInt32(); host.MaxHp[id] = record[1].GetInt32(); host.Ep[id] = record[2].GetInt32(); host.MaxEp[id] = record[3].GetInt32(); host.Gears[id] = record[4].GetInt32(); host.WeightBase[id] = record[5].GetInt32(); host.WeightExtra[id] = record[6].GetInt32();
             }
             for (int category = 0; category < 5; category++)
                 for (int index = 0; index < host.Items[category].Length; index++)
@@ -325,8 +325,8 @@ internal static class RetailCases
             for (int id = 0; id < 11; id++)
             {
                 var record = campaignAfter.GetProperty("records")[id];
-                int[] runtime = [host.Hp[id], host.MaxHp[id], host.Ep[id], host.MaxEp[id], host.Gears[id]];
-                for (int word = 0; word < 5; word++) if (record[word].GetInt32() != runtime[word]) return $"character {id} word {word} retail {record[word]}, runtime {runtime[word]}";
+                int[] runtime = [host.Hp[id], host.MaxHp[id], host.Ep[id], host.MaxEp[id], host.Gears[id], host.WeightBase[id], host.WeightExtra[id]];
+                for (int word = 0; word < 7; word++) if (record[word].GetInt32() != runtime[word]) return $"character {id} word {word} retail {record[word]}, runtime {runtime[word]}";
             }
             for (int category = 0; category < 5; category++)
                 for (int index = 0; index < host.Items[category].Length; index++)

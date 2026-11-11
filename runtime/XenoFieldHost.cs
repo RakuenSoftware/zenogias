@@ -365,6 +365,9 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <summary>Character record +0x4c: CharacterState.Hp.</summary>
     public int CharacterHp(int character) => checked((int)Member(character).Hp);
     public void SetCharacterHp(int character, int hp) => Member(character).Hp = hp & 0xffff;
+    /// <summary>Character record +0x77 / +0x78: CharacterState.WeightBase / WeightExtra.</summary>
+    public (int Base, int Extra) CharacterWeight(int character) { var member = Member(character); return (member.WeightBase & 0xff, member.WeightExtra & 0xff); }
+    public void SetCharacterWeightExtra(int character, int extra) => Member(character).WeightExtra = extra & 0xff;
     private CharacterState Member(int character) => (uint)character < 11 && World.Roster.TryGet(character, out var member) ? member
         : throw new InvalidOperationException($"Character {character} has no record.");
     /// <summary>The inventory banks as XenoWorld.Inventory holds them (an empty slot is item 0, count 0).</summary>

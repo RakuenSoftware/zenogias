@@ -302,6 +302,9 @@ public interface IFieldHost
     /// <summary>Character record +0x4c (u16): the character's HP (7b lowers it).</summary>
     int CharacterHp(int character);
     void SetCharacterHp(int character, int hp);
+    /// <summary>Character record +0x77 / +0x78 (bytes): the body weight and the weight added to it (fe 69 reads, fe 6b writes +0x78).</summary>
+    (int Base, int Extra) CharacterWeight(int character);
+    void SetCharacterWeightExtra(int character, int extra);
     int ItemSlots(int category);
     (int Item, int Count) ItemSlot(int category, int index);
     void SetItemSlot(int category, int index, int item, int count);
@@ -380,6 +383,9 @@ public class UnboundFieldHost : IFieldHost
     public readonly (int Item, int Count)[][] Items = System.Array.ConvertAll(BankSizes, size => new (int, int)[size]);
     public int ItemSlots(int category) => Items[category].Length;
     public int CharacterHp(int character) => Hp[character];
+    public readonly int[] WeightBase = new int[11], WeightExtra = new int[11];
+    public (int Base, int Extra) CharacterWeight(int character) => (WeightBase[character], WeightExtra[character]);
+    public virtual void SetCharacterWeightExtra(int character, int extra) => WeightExtra[character] = extra & 0xff;
     public virtual void SetCharacterHp(int character, int hp) => Hp[character] = hp & 0xffff;
     public (int Item, int Count) ItemSlot(int category, int index) => Items[category][index];
     public virtual void SetItemSlot(int category, int index, int item, int count) => Items[category][index] = (item, count);
