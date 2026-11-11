@@ -39,6 +39,11 @@ public sealed partial class BattleGears
         r.Width = d[at + 0x10] | d[at + 0x11] << 8;
     }
 
+    /// <summary>1b / 1c run on the controllers' screen slots (800abccc / 800abefc).</summary>
+    public bool HasScreenSlots => true;
+    /// <summary>800ae854..800ae928: below +10c the emitter starts (800a32d8).</summary>
+    public void StartEmitter(GearController c, int index, int mode, byte[] d, int at) { if (index < c.U8(0x10c)) c.Emitters[index].Set(d[at + 5], mode, d, at); }
+
     /// <summary>1a -> 8004495c: the presentation owns VRAM (the disc view's decoded textures); headless there is none.</summary>
     public void MoveImage(int x, int y, int width, int height, int toX, int toY) => VramMove?.Invoke(x, y, width, height, toX, toY);
     public Action<int, int, int, int, int, int>? VramMove;

@@ -152,7 +152,7 @@ public partial class ValidateDiscBattle : Node
                     if (!IsInstanceValid(view) || loop.DiscBattle == null)
                     {
                         for (int frame = 0; frame < 240 && !IsInstanceValid(loop.DiscField) && loop.Failure == ""; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                        GD.Print($"DISC_BATTLE_VIEW returned tick={tick} exit={view.Exit} field_id={loop.FieldId} field_scene={(IsInstanceValid(loop.DiscField) ? "running" : "stopped")} gold={world.Gold} fei_exp={world.Roster.Get(0).PhysicalExp} battle_cleared={loop.Campaign!.Battle == null} field_stop=\"{(loop.Failure == "" ? "" : loop.Failure.Split('\n')[0])}\"");
+                        GD.Print($"DISC_BATTLE_VIEW returned tick={tick} exit={view.Exit} field_id={loop.FieldId} field_scene={(IsInstanceValid(loop.DiscField) ? "running" : "stopped")} gold={world.Gold} fei_exp={world.Roster.Get(0).PhysicalExp} battle_cleared={loop.Campaign?.Battle == null} campaign={(loop.Campaign == null ? "ended" : "kept")} failure=\"{(loop.Failure == "" ? "" : loop.Failure.Split('\n')[0])}\" field_stop=\"{(loop.Failure == "" ? "" : loop.Failure.Split('\n')[0])}\"");
                         returned = true; break;
                     }
                 }

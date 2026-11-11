@@ -14,6 +14,7 @@ internal sealed partial class GearCaseHost
     private readonly List<int[]> _moves = new();
     private bool[]? _activeBefore;
 
+    public bool HasScreenSlots => true;
     public void MoveImage(int x, int y, int width, int height, int toX, int toY) => _moves.Add([x, y, width, height, toX, toY]);
 
     partial void PrepareScreen(GearController controller, Xeno.Battle.GearVm vm)

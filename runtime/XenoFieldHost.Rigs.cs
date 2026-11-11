@@ -85,5 +85,35 @@ public sealed partial class XenoFieldHost
         public int LandingGround(GearController controller, int x, int z) => controller.S16(0x60);
         public int FollowGround(GearController controller, int x, int y, int z) => controller.S16(0x60);
         public int Random() => throw new GearProgramException("A field Gear's random branch (35) needs the field's kernel random, not yet wired.");
+        /// <summary>801dc040: 1b and 1c are the loop's continuation 801e5974 in the field copy.</summary>
+        public bool HasScreenSlots => false;
+        /// <summary>801e5fd0 / 801e5974: the field copy passes record 6 and 3f (no hit display).</summary>
+        public void HitCue() { }
+        /// <summary>801e5fa8: the field copy stops the emitter and passes an enabled record 3/4 (no start).</summary>
+        public void StartEmitter(GearController controller, int index, int mode, byte[] data, int offset) { }
+        /// <summary>The field copy's timeline records (801e5d44, table 801dc208): 1 (801e5de4) and 5 (801e5fc4) only pass their
+        /// records (no effect spawn, no sound); 2 (801e5df0) sets one of the field's two ribbons (801e864e..); 8 (801e6004)
+        /// starts reactions on the other mecha slots (801e8330 / 801e8394 over 801f8670 by the +10a mask).</summary>
+        public void TimelineEvent(GearController controller, int type, byte[] data, int offset)
+        {
+            switch (type)
+            {
+                case 1 or 5: return;
+                case 2:
+                {
+                    int n = data[offset + 3];
+                    if (data[offset + 4] == 0) { if (n >= Ribbons.Length) throw new GearProgramException($"Field rig {controller.Name}: ribbon {n} switched off past the field's two (801e5f74 writes outside them)."); Ribbons[n].Width = 0; return; }
+                    if (n >= Ribbons.Length) return;
+                    var r = Ribbons[n];
+                    r.Owner = data[offset + 5] != 0 ? -1 : controller.Slot; r.Bone = data[offset + 6];
+                    for (int i = 0; i < 3; i++) { r.Colour[i] = data[offset + 7 + i] << 4; r.Offset[i] = (short)(data[offset + 0xa + i * 2] | data[offset + 0xb + i * 2] << 8); }
+                    r.Width = data[offset + 0x10] | data[offset + 0x11] << 8;
+                    return;
+                }
+                default: throw new GearProgramException($"Field rig {controller.Name}: timeline record type {type} at 0x{offset:x} (field copy 801e5d44 table 801dc208{(type == 8 ? ": reactions 801e6004 on the mecha slots 801f8670" : "")}) is not modelled yet.");
+            }
+        }
+        /// <summary>The field's two ribbons (801e864e.., the field copy of 800d330a).</summary>
+        public readonly GearRibbon[] Ribbons = [new(), new()];
     }
 }

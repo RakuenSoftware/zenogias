@@ -18,10 +18,12 @@ public sealed partial class GearVm
             }
             Host.MoveImage((short)x, (short)y, (short)width, (short)height, (short)toX, (short)toY);
         });
-        // 1b 800abccc: with the argument below +10e, screen slot argument starts (800a3640) from the operands; else the
+        // 1b 800abccc (the field copy's table maps 1b and 1c to the loop's continuation 801e5974: a two-byte no-op, see
+        // IGearHost.HasScreenSlots): with the argument below +10e, screen slot argument starts (800a3640) from the operands; else the
         // 15 operand words are passed over (800abef4).
         Set(0x1b, (c, f) =>
         {
+            if (!Host.HasScreenSlots) return;
             if (f.Argument >= c.U8(0x10e)) { f.Cursor += 0x1e; return; }
             int word = f.U16(), source = word & 0xff, mode = (sbyte)(word >> 8);
             int curveWord = f.U16(), flags = curveWord & 0xff, curve = curveWord >> 8;
@@ -39,7 +41,7 @@ public sealed partial class GearVm
             StartScreen(c, f.Argument, source, mode, flags, curve, arguments);
         });
         // 1c 800abefc: with the argument below +10e the screen slot is released (800a429c).
-        Set(0x1c, (c, f) => { if (f.Argument < c.U8(0x10e)) c.ScreenSlots[f.Argument].Active = false; });
+        Set(0x1c, (c, f) => { if (Host.HasScreenSlots && f.Argument < c.U8(0x10e)) c.ScreenSlots[f.Argument].Active = false; });
     }
 
     /// <summary>800a3640 for 1b and record 9: an inactive slot (+1a clear) becomes active with the parameters; the source
@@ -54,15 +56,15 @@ public sealed partial class GearVm
         slot.Arguments = arguments;
     }
 
-    /// <summary>800ae824 (records 3 and 4): emitter +3 stops (800a3484); enabled (+4) and below +10c it starts (800a32d8)
-    /// with mode type - 3. Returns the record's size.</summary>
-    private static int TimelineEmitter(GearController c, int type, byte[] d, int at)
+    /// <summary>800ae824 (records 3 and 4; field copy 801e5f88): emitter +3 stops (800a3484 / 801e0844); enabled (+4) the host
+    /// starts it (the battle's 800a32d8 below +10c; the field copy has no start). Returns the record's size.</summary>
+    private int TimelineEmitter(GearController c, int type, byte[] d, int at)
     {
         int index = d[at + 3];
         if (index >= c.Emitters.Length) throw new GearProgramException($"Gear {c.Name}: timeline emitter {index} at 0x{at:x}, past its {c.Emitters.Length} (+10c); 800a3484 would write outside +110.");
         c.Emitters[index].Stop();
         if (d[at + 4] == 0) return 6;
-        c.Emitters[index].Set(d[at + 5], type - 3, d, at);
+        Host.StartEmitter(c, index, type - 3, d, at);
         return 0x1c;
     }
 
