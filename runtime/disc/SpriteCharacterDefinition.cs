@@ -135,6 +135,35 @@ public static class SpriteCharacterDefinition
         return new(definition, frames, layers, children);
     }
 
+    /// <summary>
+    /// Single-frame clips for a drawing whose frames a program chooses at run time (the battle effect interpreter): every
+    /// frame of <paramref name="bank"/> as "{prefix}.N" (and mirrored "{prefix}.N.m"), held, numbered in the frame table
+    /// from <paramref name="numberOffset"/> + N so a second set (an attack bundle) can share one drawing.
+    /// </summary>
+    public static void AddFrameClips(Result result, SpriteBank bank, string prefix, int numberOffset, SpriteSheet? sheet = null, int variant = 0)
+    {
+        var animations = (Dictionary<string, object?>)result.Definition["animations"]!; var frameTable = (Dictionary<string, object?>)result.Definition["frames"]!;
+        var loops = (Dictionary<string, object?>)result.Definition["loops"]!; var completion = (Dictionary<string, object?>)result.Definition["completion"]!;
+        for (int number = 1; number <= bank.FrameCount; number++)
+        {
+            var frame = bank.Frame(number, sheet, variant); int key = numberOffset + number;
+            result.Frames[key] = frame;
+            var item = new Dictionary<string, object?> { ["size"] = new List<object?> { frame.Image.Width, frame.Image.Height } };
+            if (frame.Empty) item["offset"] = new List<object?> { 0, 0 };
+            else { item["offset"] = new List<object?> { frame.Left + frame.Image.Width / 2.0, -frame.Top - frame.Image.Height / 2.0 }; item["source_extent"] = frame.SourceExtent; item["source_height"] = frame.SourceHeight; }
+            frameTable[key.ToString()] = item;
+            foreach (bool mirrored in new[] { false, true })
+            {
+                string name = $"{prefix}.{number}{(mirrored ? ".m" : "")}";
+                for (int direction = 0; direction < SpriteAnimations.Views; direction++)
+                {
+                    animations[$"{name}.{direction}"] = new List<object?> { new Dictionary<string, object?> { ["frame"] = key, ["ticks"] = 1, ["flip_x"] = mirrored, ["flip_y"] = false } };
+                    loops[$"{name}.{direction}"] = false; completion[$"{name}.{direction}"] = "hold";
+                }
+            }
+        }
+    }
+
     private static IEnumerable<object?> Markers(SpriteCue cue)
     {
         Dictionary<string, object?> Command(string type, Dictionary<string, object?> args) => new() { ["tick"] = cue.Tick, ["type"] = "command", ["command"] = new Dictionary<string, object?> { ["type"] = type, ["args"] = args } };

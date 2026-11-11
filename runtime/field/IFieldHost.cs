@@ -192,6 +192,8 @@ public interface IFieldHost
     void ScreenChanged(int layer);
     /// <summary>e7 changed the clear colour (<see cref="FieldScreen.BackgroundRed"/>..).</summary>
     void BackgroundChanged();
+    /// <summary>fe 26 / fe 27 changed the screen distortion (<see cref="FieldScreen.Warp"/>).</summary>
+    void ScreenWarpChanged(ScreenWarpChange change);
     /// <summary>Light and depth-cue words (<see cref="FieldLighting"/>); <see cref="LightingChanged"/> hands them to the engine.</summary>
     FieldLighting Lighting { get; }
     void LightingChanged(bool fog);
@@ -212,12 +214,38 @@ public interface IFieldHost
     /// <summary>The position of an actor that has one in the scene.</summary>
     bool TryActorPosition(int actor, out Fixed3 position);
 
+    // ---- pictures (FieldInterpreter.Pictures.cs) -------------------------------------------------------------------
+
+    /// <summary>The field's picture words (palette capture, strips, screen picture, particle page, background).</summary>
+    FieldPictures Pictures { get; }
+    /// <summary>MoveImage (libgpu 8004495c) on the one VRAM word store: rectangle (s16 x, y, w, h) to (dx, dy).</summary>
+    void MoveImage(int x, int y, int width, int height, int dx, int dy);
+    /// <summary>ClearImage (libgpu 80044764): the rectangle filled with the colour.</summary>
+    void ClearImage(int x, int y, int width, int height, int red, int green, int blue);
+    /// <summary>StoreImage (libgpu 800448f8): the rectangle's words.</summary>
+    ushort[] StoreImage(int x, int y, int width, int height);
+    /// <summary>LoadImage (libgpu 80044894): words into the rectangle.</summary>
+    void LoadImage(int x, int y, int width, int height, ushort[] words);
+    /// <summary>80028470(4, 0) + 800295d8: directory-4 file <paramref name="number"/> in the engine's numbering.</summary>
+    byte[] ReadFieldFile(int number);
+    /// <summary>80070340(tim, x, y, clut x, clut y, clut w, clut h): the TIM's pixels to (x, y); its CLUT to (clut x, clut y)
+    /// unless clut y is -1 (its own place), a non-zero clut w / h replacing its size.</summary>
+    void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight);
+    /// <summary>fe 1b (8008b5d4): every textured triangle and quad of the actor's model, in both primitive buffers, adds
+    /// <paramref name="du"/> / <paramref name="dv"/> to its texel u / v bytes (wrapping inside the 256-texel page).</summary>
+    void ShiftModelTexture(int actor, int du, int dv);
+    /// <summary>fe 80 / fe 81 / fe 82 changed the background words of <see cref="Pictures"/>.</summary>
+    void BackgroundPictureChanged(FieldBackgroundChange change);
+
     // ---- battle requests (FieldInterpreter.Battle.cs) ---------------------------------------------------------------
 
     /// <summary>A battle launch (71 / fe 84): 8005954c = the scripted entry mode (800b2356), 80059508 = <paramref name="formation"/>,
     /// 800594f8 = 0, 800adb88 = 1; with <paramref name="destination"/> (fe 84, 800adb18 = 1) the battle returns to that field.</summary>
     void RequestBattle(int formation, FieldBattleReturn? destination);
 }
+
+/// <summary>Which background words an opcode changed: the panorama (fe 80), its anchor (fe 81) or the gradient (fe 82).</summary>
+public enum FieldBackgroundChange { Panorama, Anchor, Gradient }
 
 /// <summary>Where a battle returns to instead of resuming the field that launched it (fe 84: 8004f34c and variable 2).</summary>
 public readonly record struct FieldBattleReturn(int Field, int Entry);
@@ -362,9 +390,37 @@ public class UnboundFieldHost : IFieldHost
     public bool CompassHidden { get; set; }
     public virtual void ScreenChanged(int layer) { }
     public virtual void BackgroundChanged() { }
+    public virtual void ScreenWarpChanged(ScreenWarpChange change) { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
     public virtual bool TryActorPosition(int actor, out Fixed3 position) => Positions.TryGetValue(actor, out position);
     public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
+    public FieldPictures Pictures { get; } = new();
+    /// <summary>VRAM calls in order, as libgpu receives them (rectangles s16, MoveImage targets u16).</summary>
+    public readonly System.Collections.Generic.List<string> VramCalls = new();
+    public virtual void MoveImage(int x, int y, int width, int height, int dx, int dy) => VramCalls.Add($"move({(short)x},{(short)y},{(short)width},{(short)height},{dx & 0xffff},{dy & 0xffff})");
+    public virtual void ClearImage(int x, int y, int width, int height, int red, int green, int blue) => VramCalls.Add($"clear({(short)x},{(short)y},{(short)width},{(short)height},{red},{green},{blue})");
+    /// <summary>StoreImage returns the rectangle's words from <see cref="Stored"/> (zeros when unset).</summary>
+    public System.Func<int, int, int, int, ushort[]>? Stored;
+    public virtual ushort[] StoreImage(int x, int y, int width, int height) { VramCalls.Add($"store({(short)x},{(short)y},{(short)width},{(short)height})"); return Stored?.Invoke(x, y, width, height) ?? new ushort[System.Math.Max(0, (short)width * (short)height)]; }
+    public virtual void LoadImage(int x, int y, int width, int height, ushort[] words) => VramCalls.Add($"load({(short)x},{(short)y},{(short)width},{(short)height})");
+    public virtual byte[] ReadFieldFile(int number) { VramCalls.Add($"read({(uint)number})"); return System.BitConverter.GetBytes(number); }
+    public virtual void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight) => VramCalls.Add($"tim({System.BitConverter.ToUInt32(file)},{(short)x},{(short)y},{(short)clutX},{(short)clutY},{(short)clutWidth},{(short)clutHeight})");
+    public virtual void ShiftModelTexture(int actor, int du, int dv) => VramCalls.Add($"uv({actor},{du & 0xff},{dv & 0xff})");
+    public int BackgroundChanges;
+    public virtual void BackgroundPictureChanged(FieldBackgroundChange change) => BackgroundChanges++;
     public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
     public virtual void RequestBattle(int formation, FieldBattleReturn? destination) { Battles.Add((formation, destination)); Calls.Add($"battle({formation},{destination?.Field ?? -1},{destination?.Entry ?? -1})"); }
+}
+
+/// <summary>What fe 26 / fe 27 did to the screen distortion.</summary>
+public enum ScreenWarpChange
+{
+    /// <summary>fe 26: drawn, its parameters moving to new targets.</summary>
+    Started,
+    /// <summary>fe 27 0: the parameters run to 0 over the frames, then the distortion ends.</summary>
+    Releasing,
+    /// <summary>fe 27 2: ends at once.</summary>
+    Stopped,
+    /// <summary>fe 27 3: ends at once and its buffers are freed (800a47d4).</summary>
+    Freed,
 }

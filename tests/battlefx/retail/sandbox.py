@@ -42,8 +42,64 @@ class Sandbox:
         # BIOS vectors and a null function pointer (a callback slot left 0) return to $ra.
         for bios in (0x0, 0xa0, 0xb0, 0xc0): cpu.mem_write(bios, struct.pack('<2I', 0x03e00008, 0))
         self.cpu = cpu
+        self._gte_hooks()
         self.snapshot = bytes(cpu.mem_read(0, 0x200000))
         self.scratch = bytes(cpu.mem_read(0x1f800000, 0x10000))
+
+    # Kernel routines with COP2 code, run on the modelled coprocessor (tests/validate_battling_math.Gte; Unicorn has no
+    # COP2): SquareRoot0 / VectorNormal(S) 80048c4c..80048e94, Square0 8004a414, OuterProduct12/0 8004a480..8004a530,
+    # ApplyMatrixLV 8004947c, SetRotMatrix 80049efc, SetTransMatrix 80049f8c, RotTrans 8004a54c.
+    GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a480, 0x8004a530), (0x8004947c, 0x800495e0),
+                  (0x80049d9c, 0x80049dc0), (0x80049efc, 0x80049f28), (0x80049f8c, 0x80049fa8), (0x8004a54c, 0x8004a57c))
+
+    def _gte_hooks(self):
+        sys.path.insert(0, os.path.join(ROOT, 'tests'))
+        from validate_battling_math import Gte
+
+        class Translated(Gte):
+            """The modelled coprocessor plus the translation vector TR (control 5..7) for MVMVA with cv = 0 (RotTrans)."""
+            def __init__(self): super().__init__(); self.translation = [0, 0, 0]
+            def write_control(self, register, value):
+                if 5 <= register <= 7: self.translation[register - 5] = struct.unpack('<i', struct.pack('<I', value & 0xffffffff))[0]
+                else: super().write_control(register, value)
+            def read_control(self, register):
+                if register == 31: return 0   # FLAG: RotTrans hands it to a scratch word no caller here reads
+                return self.translation[register - 5] & 0xffffffff if 5 <= register <= 7 else super().read_control(register)
+            def command(self, word):
+                shift, matrix, vector, translation, positive = 12 * (word >> 19 & 1), word >> 17 & 3, word >> 15 & 3, word >> 13 & 3, bool(word >> 10 & 1)
+                if (word & 0x3f) == 0x12 and translation == 0 and matrix == 0 and vector in (0, 3):
+                    source = self.vector if vector == 0 else self.ir[1:]
+                    for row in range(3):
+                        total = self.translation[row] << 12
+                        for column in range(3):
+                            total += self.rotation[row * 3 + column] * source[column]
+                            total = ((total + (1 << 43)) & ((1 << 44) - 1)) - (1 << 43)
+                        self._store(row + 1, total, shift, positive)
+                else: super().command(word)
+        self.gte = Translated(); self.gte_words = {}
+        for begin, end in self.GTE_RANGES:
+            for address in range(begin, end, 4):
+                w = word(address)
+                if w >> 26 in (0x12, 0x32, 0x3a):
+                    self.gte_words[address] = w
+                    self.cpu.hook_add(UC_HOOK_CODE, self._coprocessor, begin=address, end=address)
+
+    def _coprocessor(self, cpu, address, size, user):
+        w, gte = self.gte_words[address], self.gte
+        operation, target, register = w >> 26, UC_MIPS_REG_0 + (w >> 16 & 31), w >> 11 & 31
+        if operation == 0x12:
+            kind = w >> 21 & 31
+            if w & 1 << 25: gte.command(w)
+            elif kind == 0: cpu.reg_write(target, gte.read_data(register))
+            elif kind == 2: cpu.reg_write(target, gte.read_control(register))
+            elif kind == 4: gte.write_data(register, cpu.reg_read(target))
+            elif kind == 6: gte.write_control(register, cpu.reg_read(target))
+            else: raise NotImplementedError(f'COP2 {w:#x}')
+        else:
+            memory = (cpu.reg_read(UC_MIPS_REG_0 + (w >> 21 & 31)) + ((w & 0xffff) ^ 0x8000) - 0x8000) & 0x1fffffff
+            if operation == 0x32: gte.write_data(w >> 16 & 31, struct.unpack('<I', cpu.mem_read(memory, 4))[0])
+            else: cpu.mem_write(memory, struct.pack('<I', gte.read_data(w >> 16 & 31)))
+        cpu.reg_write(UC_MIPS_REG_PC, address + 4)
 
     def reset(self):
         self.cpu.mem_write(0, self.snapshot); self.cpu.mem_write(0x1f800000, self.scratch)

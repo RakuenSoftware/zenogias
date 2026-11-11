@@ -32,8 +32,31 @@ public partial class ValidateNativeBattleInterface : Node
             }
             using var normalSource=JsonDocument.Parse(Godot.FileAccess.GetFileAsString(assets.ResolvedAssets[definition.BattleInterface]));
             using var resultSource=JsonDocument.Parse(Godot.FileAccess.GetFileAsString(assets.ResolvedAssets[definition.ResultInterface]));
-            using var normal=new BattleInterface(field,normalSource.RootElement,assets.ResolvedAssets);
-            using var results=new BattleInterface(field,resultSource.RootElement,assets.ResolvedAssets);
+            // --disc-interface: both interfaces decoded from the copied disc (BattleInterfaceSource) instead of the converted documents.
+            bool fromDisc=Array.IndexOf(OS.GetCmdlineUserArgs(),"--disc-interface")>=0;BattleInterface normal,results;
+            if(fromDisc)
+            {
+                var disc=DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);var font=Xeno.Disc.XenoFont.Load(disc);
+                int set=new Xeno.Disc.BattleFormation(Xeno.Disc.BattleArenaSource.Formation(Xeno.Disc.FieldArchive.Load(disc,15).Encounters,0)).EnemySet;
+                normal=new BattleInterface(field,Xeno.Disc.BattleInterfaceSource.Combat(disc,set,new Dictionary<int,int>(),font));results=new BattleInterface(field,Xeno.Disc.BattleInterfaceSource.Result(disc,font));
+                GD.Print($"XENO_NATIVE_BATTLE_INTERFACE_SOURCE disc enemy_set={set}");
+            }
+            else
+            {
+                normal=new BattleInterface(field,normalSource.RootElement,assets.ResolvedAssets);
+                results=new BattleInterface(field,resultSource.RootElement,assets.ResolvedAssets);
+            }
+            using var disposeNormal=normal;using var disposeResults=results;
+            // The disc interface names its textures by what they are: glyph crops battle[.result].ui.SSSS-CCCC-u-v-w-h, labels
+            // names.ID, portraits portrait.N, bars bar.N; the fixture names the converted files.
+            string Key(string converted)
+            {
+                if(!fromDisc)return converted;
+                foreach(var (from,to) in new[]{("graphics/battle.ui.texture-","battle.ui."),("graphics/battle.result.ui.texture-","battle.result.ui."),("graphics/battle.result.portrait.","portrait."),("graphics/battle.result.bar.","bar."),("graphics/battle.result.names.","names.")})
+                    if(converted.StartsWith(from,StringComparison.Ordinal))return to+converted[from.Length..];
+                var names=System.Text.RegularExpressions.Regex.Match(converted,@"^graphics/battle\.names\.\d+\.(.*)$");
+                return names.Success?"names."+names.Groups[1].Value:converted;
+            }
             int menus=0,items=0,resultCases=0,names=0;int[] mapping=[];
             foreach (var test in source.GetProperty("menu_cases").EnumerateArray())
             {
@@ -70,7 +93,7 @@ public partial class ValidateNativeBattleInterface : Node
                 var drawings=field.ScreenQuads["test.items"].Drawings;var matched=new HashSet<ulong>();int visible=0;foreach (var quad in drawings) if (quad.Visible) visible++;
                 foreach (var label in test.GetProperty("labels").EnumerateArray())
                 {
-                    var point=label.GetProperty("position");var size=label.GetProperty("size");string texture=label.GetProperty("texture").GetString()!;bool found=false;
+                    var point=label.GetProperty("position");var size=label.GetProperty("size");string texture=Key(label.GetProperty("texture").GetString()!);bool found=false;
                     foreach (var quad in drawings)
                     {
                         if (!quad.Visible || matched.Contains(quad.GetInstanceId()) || quad.Position!=new Vector2(point[0].GetSingle(),point[1].GetSingle()) || quad.Size!=new Vector2(size[0].GetSingle(),size[1].GetSingle()) || quad.Texture.ResourceName!=texture) continue;
@@ -124,7 +147,7 @@ public partial class ValidateNativeBattleInterface : Node
                 var drawings=field.ScreenQuads["test.result"].Drawings;var matched=new HashSet<ulong>();int visible=0;foreach (var quad in drawings) if (quad.Visible) visible++;
                 foreach (string group in new[]{"rectangles","bars"}) foreach (var rectangle in test.GetProperty(group).EnumerateArray())
                 {
-                    var point=rectangle.GetProperty("position");var size=rectangle.GetProperty("size");string texture=rectangle.GetProperty("texture").GetString()!;var tint=Colors.White;
+                    var point=rectangle.GetProperty("position");var size=rectangle.GetProperty("size");string texture=Key(rectangle.GetProperty("texture").GetString()!);var tint=Colors.White;
                     if (rectangle.TryGetProperty("color",out var channels)) tint=new(channels[0].GetSingle(),channels[1].GetSingle(),channels[2].GetSingle(),channels[3].GetSingle());
                     bool found=false;foreach (var quad in drawings)
                     {

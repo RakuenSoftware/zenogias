@@ -46,6 +46,24 @@ def main():
         case['after'] = dict(camera=box.r(base.CAMERA, base.CAMERA_SIZE).hex(), release=struct.unpack('<I', box.r(base.RELEASE, 4))[0],
                              counters=list(struct.unpack('<2I', box.r(COUNTERS, 8))))
         cases.append(case)
+    # The follow update's rotation 800726e8 alone (modes 0 and 2 call it first, 80073328): the camera block, the held pad
+    # 800afe9c; 800c268c is set so its debug draw call 80284ea4 (outside the loaded code) is skipped.
+    for _ in range(count):
+        data = bytearray.fromhex(block(rng))
+        struct.pack_into('<h', data, 0xb4, rng.choice([0, 2]))
+        data[0x174] = rng.choice([0, 0, 0xff, 1 << rng.randrange(8), rng.randrange(256)])                  # avoided sectors 800af9f4
+        data[0x175] = rng.choice([0, 0, 0xff, 1 << rng.randrange(8), rng.randrange(256)])                  # stop sectors 800af9f5
+        struct.pack_into('<h', data, 0x176, rng.choice([0, 0, 0, 1, 8, 3]))                                # turn frames 800af9f6
+        struct.pack_into('<i', data, 0x16c, rng.choice([-0x400000, 0x400000, 0, rng.randrange(-0x1000000, 0x1000000)]))
+        struct.pack_into('<i', data, 0x158, struct.unpack_from('<i', data, 0x158)[0] & ~0x8000 if rng.random() < 0.7 else struct.unpack_from('<i', data, 0x158)[0] | 0x8000)
+        case = dict(camera=data.hex(), release=0, counters=[0, 0], seed=0, rotate=rng.choice([0, 4, 8, 12, 0, rng.randrange(0x10000)]))
+        cpu.mem_write(0, box.snapshot)
+        box.w(base.CAMERA, bytes(data)); box.w(0x800afe9c, struct.pack('<H', case['rotate'])); box.w(0x800c268c, struct.pack('<I', 1))
+        cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, base.RETURN)
+        cpu.emu_start(0x800726e8, base.RETURN, count=200000)
+        if cpu.reg_read(UC_MIPS_REG_PC) != base.RETURN: raise RuntimeError('800726e8 did not return')
+        case['after'] = dict(camera=box.r(base.CAMERA, base.CAMERA_SIZE).hex(), release=0, counters=[0, 0])
+        cases.append(case)
     Path(out).write_text(json.dumps(cases))
     print(f'{len(cases)} retail camera frame cases')
 

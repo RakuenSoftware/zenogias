@@ -14,6 +14,8 @@ namespace Xeno;
 /// </summary>
 public static class FieldDiscDocument
 {
+    /// <summary>The disc field's background layers and the panorama's picture name.</summary>
+    public const string PanoramaLayer = "field.panorama", GradientLayer = "field.gradient", PanoramaTexture = "field-panorama";
     public static (GDictionary Document, GDictionary Textures) Build(FieldSceneData data)
     {
         var document = new GDictionary { ["schema"] = 1, ["field"] = data.Field };
@@ -84,6 +86,14 @@ public static class FieldDiscDocument
         document["source"] = new GDictionary { ["archive_sha256"] = data.ArchiveSha256 };
         var textures = new GDictionary(); var names = new GDictionary();
         foreach (var (name, picture) in FieldScenePictures.Collect(data)) { textures[name] = Texture(picture); names[name] = name; }
+        // The field's background (800b0080..800b00b2): one panorama and one gradient layer, hidden until fe 80 / fe 82 set
+        // their words; the panorama's picture is decoded from VRAM when fe 80 names it.
+        textures[PanoramaTexture] = Texture(new RgbaImage(1, 1)); names[PanoramaTexture] = PanoramaTexture;
+        document["background_layers"] = new GArray
+        {
+            new GDictionary { ["resource"] = PanoramaLayer, ["mode"] = "panorama", ["texture"] = PanoramaTexture, ["enabled"] = false, ["reference_size"] = new GArray { 320, 224 }, ["pixel_size"] = new GArray { 1, 1 }, ["distance"] = 64, ["height"] = 0, ["turns"] = 0, ["priority"] = -127 },
+            new GDictionary { ["resource"] = GradientLayer, ["mode"] = "gradient", ["enabled"] = false, ["reference_size"] = new GArray { 320, 224 }, ["distance"] = 64, ["height"] = 0, ["colors"] = new GArray { new GArray { 0, 0, 0 }, new GArray { 0, 0, 0 }, new GArray { 0, 0, 0 } }, ["priority"] = -128 },
+        };
         document["textures"] = names;
         return (document, textures);
     }

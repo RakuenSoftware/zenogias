@@ -31,8 +31,9 @@ public static class FieldProjection
 
     private static int Saturate16(long value) => (int)Math.Clamp(value, -0x8000, 0x7fff);
 
-    /// <summary>RotTransPers 8004a64c (RTPS, sf=1, lm=0): the screen point of <paramref name="vector"/>.</summary>
-    public static (int X, int Y) RotTransPers(in GteMatrix m, (int X, int Y, int Z) vector, int h)
+    /// <summary>RotTransPers 8004a64c (RTPS, sf=1, lm=0): the screen point of <paramref name="vector"/> with the GTE screen
+    /// offset (OFX, OFY) of the caller's draw context (the field's by default).</summary>
+    public static (int X, int Y) RotTransPers(in GteMatrix m, (int X, int Y, int Z) vector, int h, int offsetX = OffsetX, int offsetY = OffsetY)
     {
         long[] mac = new long[3]; int[] tr = [m.TX, m.TY, m.TZ]; int[] v = [vector.X, vector.Y, vector.Z];
         for (int row = 0; row < 3; row++) { long sum = (long)tr[row] * 0x1000; for (int k = 0; k < 3; k++) sum += (long)m[row, k] * v[k]; mac[row] = sum >> 12; }
@@ -48,8 +49,8 @@ public static class FieldProjection
             n = Math.Min(0x1ffff, (numerator * divisor + 0x8000) >> 16);
         }
         else n = 0x1ffff;
-        int sx = (int)Math.Clamp((n * ir1 + ((long)OffsetX << 16)) >> 16, -0x400, 0x3ff);
-        int sy = (int)Math.Clamp((n * ir2 + ((long)OffsetY << 16)) >> 16, -0x400, 0x3ff);
+        int sx = (int)Math.Clamp((n * ir1 + ((long)offsetX << 16)) >> 16, -0x400, 0x3ff);
+        int sy = (int)Math.Clamp((n * ir2 + ((long)offsetY << 16)) >> 16, -0x400, 0x3ff);
         return (sx, sy);
     }
 

@@ -18,6 +18,63 @@ public sealed class FieldScreen
     public readonly ScreenEffect[] Effects = [new(), new()];
     /// <summary>800b219c..800b219e: the clear colour of the frame (e7; the draw 800756f0 clears to it), black on field entry (80070770).</summary>
     public byte BackgroundRed, BackgroundGreen, BackgroundBlue;
+    /// <summary>The fe 26 / fe 27 screen distortion (800b2078..800b20b2).</summary>
+    public readonly FieldScreenWarp Warp = new();
+
+    /// <summary>800adc08 (s16): 1 keeps a finished layer active (the screen stays black after a fade out). Field init
+    /// sets it (80070980); the fade out 80071dcc sets it, the fade in 80071e58 clears it.</summary>
+    public short Hold = 1;
+    /// <summary>800adc04: the field loop's screen state, 2 while a field runs (80078028); the fades and the frame update
+    /// 80071cb4 touch the layers only then.</summary>
+    public int Loop = 2;
+
+    /// <summary>
+    /// 80071dcc(frames), the fade to black (b4; leaving styles 0 / 6): nothing while the hold is 1; else the hold
+    /// becomes 1 and, in a running field, layer 0 starts from 0 towards 0xff00 (step 0xff00 / frames) in mode 2
+    /// (subtractive) over the frames. Returns whether the layer started.
+    /// </summary>
+    public bool FadeOut(int frames)
+    {
+        if (Hold == 1) return false;
+        Hold = 1;
+        if (Loop != 2) return false;
+        int step = Divide(0xff00, frames);
+        Fade(0, step, frames);
+        return true;
+    }
+
+    /// <summary>
+    /// 80071e58(frames), the fade from black (b3; field entry 800a5f0c): nothing while the hold is 0; else the hold
+    /// clears and, in a running field, layer 0 starts at 0xff00 with step 0xffff0000 / frames in mode 2 over the
+    /// frames. Returns whether the layer started.
+    /// </summary>
+    public bool FadeIn(int frames)
+    {
+        if (Hold == 0) return false;
+        Hold = 0;
+        if (Loop != 2) return false;
+        Fade(0xff00, Divide(unchecked((int)0xffff0000), frames), frames);
+        return true;
+    }
+
+    /// <summary>8007d93c(layer): the layer's full-screen primitive is set up again (800b20dc + 0x58 * layer, drawn by the
+    /// engine here) and the layer cleared: colour 0, inactive, no frames left, mode 2.</summary>
+    public void Reset(int layer)
+    {
+        var effect = Effects[layer];
+        effect.Red = effect.Green = effect.Blue = 0; effect.Active = 0; effect.Ticks = 0; effect.Mode = 2;
+    }
+
+    private void Fade(int value, int step, int frames)
+    {
+        var effect = Effects[0];
+        effect.Red = effect.Green = effect.Blue = value;
+        effect.RedStep = effect.GreenStep = effect.BlueStep = step;
+        effect.Ticks = (short)frames; effect.Active = 1; effect.Mode = 2;
+    }
+
+    /// <summary>The R3000 <c>div</c>: a zero divisor leaves LO = -1 for a non-negative dividend, 1 for a negative one.</summary>
+    private static int Divide(int dividend, int divisor) => divisor == 0 ? (dividend >= 0 ? -1 : 1) : dividend == int.MinValue && divisor == -1 ? dividend : dividend / divisor;
 
     /// <summary>
     /// 80071d08(layer, frames, r, g, b, mode): the step of each channel is ((value &lt;&lt; 8) - current) / frames,
