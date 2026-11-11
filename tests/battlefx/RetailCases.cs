@@ -58,6 +58,8 @@ internal static class RetailCases
             if (item.TryGetProperty("error", out var fault) && fault.ValueKind == JsonValueKind.String) { errors++; continue; }
             var vm = new BattleEffectVm(new Host(item.GetProperty("random").GetInt32())) { Arctangent = arctangent, OverlayStep = !kernel, FrameSkip = item.TryGetProperty("skip", out var skip) ? skip.GetInt32() : 0 };
             if (item.TryGetProperty("travel", out var travel)) task.Travel = Convert.FromHexString(travel.GetString()!);
+            var uploads = new List<string>();
+            vm.UploadVram = (x, y, w, h, words) => uploads.Add($"{x},{y},{w},{h},{string.Concat(words.Select(word => $"{word & 0xff:x2}{word >> 8:x2}"))}");
             string problem = "";
             try { vm.Execute(task); }
             catch (BattleEffectException error) { problem = error.Message; }
@@ -73,6 +75,11 @@ internal static class RetailCases
                 if (op == 0x8f && vm.SignalRaised != (item.GetProperty("signal").GetInt32() != 0)) differences.Add("800c3624");
                 if (op == 0xa7 && (task.Code[item.GetProperty("at").GetInt32() + 1] & 0x80) != 0 && vm.GlobalPause != item.GetProperty("global_pause").GetInt32()) differences.Add("80059428");
                 if (item.TryGetProperty("travel_after", out var travelAfter) && !Convert.FromHexString(travelAfter.GetString()!).AsSpan().SequenceEqual(task.Travel)) differences.Add("travel record +7c");
+                if (item.TryGetProperty("uploads", out var retailUploads) && op == 0xfc)
+                {
+                    var expectedUploads = retailUploads.EnumerateArray().Select(u => $"{u[0].GetInt32()},{u[1].GetInt32()},{u[2].GetInt32()},{u[3].GetInt32()},{u[4].GetString()}").ToList();
+                    if (!expectedUploads.SequenceEqual(uploads)) differences.Add($"LoadImage {string.Join(';', uploads)} != {string.Join(';', expectedUploads)}");
+                }
                 if (op == 0x8d && (vm.ModelTexturePage != item.GetProperty("model_page").GetInt32() || vm.ModelTextureMode != item.GetProperty("model_mode").GetInt32())) differences.Add($"80059310/80050108 {vm.ModelTexturePage:x}/{vm.ModelTextureMode}");
                 var objectAfter = Convert.FromHexString(item.GetProperty("object_after").GetString()!);
                 for (int i = 0; i < 0xc; i++) if (objectAfter[i] != task.Object[i]) { differences.Add($"object+{i:x} {task.Object[i]:x2}!={objectAfter[i]:x2}"); break; }

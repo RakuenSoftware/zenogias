@@ -227,6 +227,32 @@ public sealed partial class BattleEffectVm
             var parent = task.Parent ?? throw new BattleEffectException($"Sprite program 94 at 0x{at:x} (task {task.Name}) turns to its parent's heading (+70), and the task has none.");
             task.SetObject16(2, parent.S16(0x32)); task.Set32(0x3c, task.U32(0x3c) | 0x10000000u); vm.Host.Drew(task); return Exit.Advance;
         }, 0x94);
+        // fc 8001fe64 -> 8001fb30 -> 8002dde4(list, 1, +24 +4, +24 +6, 0, 0, 0): an upload list at operand + s24 (count, count
+        // words skipped, then per entry tag 1100h a picture placed at the set's origin + its (dx, dy), tag 1101h a palette at
+        // its own (x + dx, y + dy), each w x h words after the rect; another tag ends the list) goes to VRAM (LoadImage).
+        Register(static (vm, task, at, o) =>
+        {
+            var upload = vm.UploadVram ?? throw new BattleEffectException($"Sprite program fc at 0x{at:x} (task {task.Name}) uploads pictures to VRAM, and the interpreter has no VRAM owner.");
+            int list = at + 1 + (o[0] | o[1] << 8 | (sbyte)o[2] << 16);
+            byte[] code = task.Code;
+            int U16(int offset) => code[offset] | code[offset + 1] << 8;
+            int count = U16(list) | U16(list + 2) << 16, cursor = list + count * 4 + 4;
+            for (int entry = 0; entry < count; entry++)
+            {
+                int tag = U16(cursor) | U16(cursor + 2) << 16; cursor += 4;
+                int x, y;
+                if (tag == 0x1100) { x = task.SetOrigin.X + U16(cursor + 4); y = task.SetOrigin.Y + U16(cursor + 6); }
+                else if (tag == 0x1101) { x = U16(cursor) + U16(cursor + 4); y = U16(cursor + 2) + U16(cursor + 6); }
+                else break;
+                cursor += 8;
+                int w = U16(cursor), h = U16(cursor + 2); cursor += 4;
+                var words = new ushort[w * h];
+                for (int i = 0; i < words.Length; i++) words[i] = (ushort)U16(cursor + 2 * i);
+                upload((short)x, (short)y, w, h, words);
+                cursor += w * h * 2;
+            }
+            return Exit.Advance;
+        }, 0xfc);
         // Kernel a4 80020d9c (the battle's is 800c181c): the task's owner (+74) starts animation s8 n (800245d8).
         KernelOnly[0xa4] = static (vm, task, at, o) =>
         {

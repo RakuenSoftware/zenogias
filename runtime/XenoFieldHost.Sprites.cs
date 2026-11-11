@@ -18,7 +18,11 @@ public sealed partial class XenoFieldHost
 {
     private BattleEffectVm? _spriteVm;
     /// <summary>The one sprite interpreter as the field runs it.</summary>
-    public BattleEffectVm SpriteVm => _spriteVm ??= new BattleEffectVm(new SpriteObjects(this)) { OverlayStep = false, FrameSkip = 1, Arctangent = Arctangent };
+    public BattleEffectVm SpriteVm => _spriteVm ??= new BattleEffectVm(new SpriteObjects(this))
+    {
+        OverlayStep = false, FrameSkip = 1, Arctangent = Arctangent,
+        UploadVram = (x, y, w, h, words) => (Vram ?? throw new InvalidOperationException("Field sprite program fc uploads to VRAM, and the field has no VRAM owner.")).Words.Write(x, y, w, h, words),
+    };
     private readonly Dictionary<int, BattleEffectTask> _spriteTasks = new();
     private readonly Dictionary<BattleEffectTask, int> _spriteActors = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<int> _spritesDrew = new();

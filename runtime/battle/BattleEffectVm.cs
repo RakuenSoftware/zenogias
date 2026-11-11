@@ -420,6 +420,9 @@ public sealed partial class BattleEffectVm
         throw new BattleEffectException($"Battle effect task {task.Name}: 100000 instructions without a wait at bank offset 0x{task.Cursor:x}.");
     }
 
+    /// <summary>LoadImage (80044894) for fc: x, y, width, height and the words; null = no VRAM owner attached.</summary>
+    public Action<int, int, int, int, ushort[]>? UploadVram;
+
     /// <summary>80059310 / 80050108: the texture page and mode the next model build takes (8d, 8002cc10).</summary>
     public int ModelTexturePage, ModelTextureMode;
 

@@ -17,7 +17,7 @@ AT, WINDOW, VIEW, ALIASES = 0x800, 0x400, 0x200, 0x300
 RECORD_SUBS = {0xf9: (0x5b, 0x5c, 0x5d, 0x5e)}
 
 
-def case(box, rng, code, step=STEP, head=HEAD, setup=None, prepare=None, finish=None):
+def case(box, rng, code, step=STEP, head=HEAD, setup=None, prepare=None, finish=None, calls=None):
     record = bytearray(rng.randrange(256) for _ in range(SIZE))
     for p in POINTERS: struct.pack_into('<I', record, p, 0)
     struct.pack_into('<h', record, 0x9e, 0)                       # the step runs
@@ -46,7 +46,7 @@ def case(box, rng, code, step=STEP, head=HEAD, setup=None, prepare=None, finish=
     if setup: setup(box)
     value = rng.randrange(0x8000)
     def rand(b): b.cpu.reg_write(UC_MIPS_REG_V0, value)
-    state = box.run(step, stop=lambda pc, n: pc == head and n >= 2, regs={UC_MIPS_REG_A0: TASK}, limit=200000, calls={0x8003fa38: rand})
+    state = box.run(step, stop=lambda pc, n: pc == head and n >= 2, regs={UC_MIPS_REG_A0: TASK}, limit=200000, calls={0x8003fa38: rand, **(calls or {})})
     after = bytearray(box.read(TASK, SIZE)); cursor = struct.unpack_from('<I', after, 0x64)[0]
     for p in POINTERS: struct.pack_into('<I', after, p, 0)
     object_after = box.read(OBJECT, 0x54).hex()
