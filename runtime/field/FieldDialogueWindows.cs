@@ -1,3 +1,4 @@
+using System;
 namespace Xeno.Field;
 
 /// <summary>
@@ -8,13 +9,32 @@ namespace Xeno.Field;
 public sealed class FieldDialogueWindow
 {
     public ushort Flags;
-    public short Closing;
+    /// <summary>+0x3f6: 0 while the record is in use, -1 once freed (8007f788; field entry 8007e02c).</summary>
+    public short Closing = -1;
     public ushort Age = 0xffff;
-    public short State;
-    public short Owner;
-    public short Actor;
-    /// <summary>+0x364 (800c2a14 + 0x498*i): the window is shown; a7 holds the player's control while any is (8009f5xx).</summary>
-    public int Shown;
+    /// <summary>+0x3fc: 0 asks the frame (800805f4) to free the record; -1 otherwise.</summary>
+    public short State = -1;
+    /// <summary>+0x3fe owner actor (0xff when free), +0x400 the anchor actor (0xff at field entry).</summary>
+    public short Owner = 0xff;
+    public short Actor = 0xff;
+    /// <summary>+0x3f0: frames of the opening transition left (800b21d6 at 8007fdc4); the text waits for 0.</summary>
+    public short Transition;
+    /// <summary>+0x3fa: 1 when the style flags had 0x800 (8007fdd0): the window takes input outside the age order.</summary>
+    public short Independent;
+    /// <summary>+0x3ac: 0 while the text is stopped and no choice runs (the continue marker), else -1.</summary>
+    public short Prompt = -1;
+    /// <summary>+0x366 first choice line, +0x368 choice count, +0x36a cursor (a9 8009bdd8..8009be10, 8007dcf8).</summary>
+    public short ChoiceFirst, ChoiceCount, ChoiceCursor;
+    /// <summary>+0x90: the window's message (8007fd78); queued again whenever the text queue is empty (80080274).</summary>
+    public TextCursor Message;
+    /// <summary>+0x47c: 1 while the window shows a portrait, +0x47d the portrait (0x80 without one; 8007fb98 / 8007fbd8).</summary>
+    public byte PortraitShown, Portrait = 0x80;
+    /// <summary>+0x00..+0x90: the text renderer's part of the record.</summary>
+    public readonly FieldTextWindow Text = new();
+    /// <summary>+0x364 (800c2a14 + 0x498*i), the raw retail word: -1 when no choice runs (field entry 8007e014, the
+    /// initialiser 8007fc3c, a confirm 80080218, the close 8007f77c), 0 while a9 (8009bd84) waits for a choice. a7
+    /// (8009f620..8009f658) holds the player while any window's word is 0.</summary>
+    public short Choice = -1;
 }
 
 /// <summary>
@@ -30,11 +50,103 @@ public sealed class FieldDialogueWindows
     public ushort OpenMask;
 
     public FieldDialogueWindow this[int index] => Windows[index];
+    /// <summary>The portrait cache 8009c154 keeps beside the windows.</summary>
+    public readonly FieldPortraits Portraits = new();
 
-    /// <summary>Any window is shown (+0x364 of a record nonzero).</summary>
-    public bool AnyShown()
+    /// <summary>8009c538: a window in use shows <paramref name="portrait"/>.</summary>
+    public bool Showing(int portrait)
     {
-        foreach (var window in Windows) if (window.Shown != 0) return true;
+        foreach (var window in Windows) if (window.Closing == 0 && window.PortraitShown == 1 && window.Portrait == portrait) return true;
+        return false;
+    }
+
+    /// <summary>8007f6f8: free window <paramref name="index"/> (its text ends, choice/closing/state -1, age 0xffff, its open
+    /// bit and the whole high byte of the mask cleared, owner 0xff).</summary>
+    public void Free(int index)
+    {
+        var window = Windows[index];
+        if (window.Closing != 0) return;
+        window.Text.EndIfIdle(); window.Text.Confirm(); window.Text.Abort();
+        window.Choice = -1; window.Closing = -1; window.State = -1; window.Age = 0xffff;
+        OpenMask &= (ushort)((1 << index) ^ 0xff);
+        window.Owner = 0xff; window.Independent = 0;
+    }
+
+    /// <summary>
+    /// The windows' frame: 800805f4 (free finished or closed records, count the transition down) then 8008004c without its
+    /// drawing: independent windows first, then the rest by age; the newest takes the confirm (800c2694 bit 0x20: choice off,
+    /// the owner's +0x81 = cursor + first line, 800345e0), the message is queued again while the queue is empty and the text
+    /// runs (80034888); 8007dcf8 moves the choice cursor (800c3900 0x4000 down, 0x1000 up) on the newest window; ages close up.
+    /// </summary>
+    public void Frame(int pressed, int repeated, IFieldTextSource source, System.Action<int, byte> setChoice)
+    {
+        for (int index = 0; index < Count; index++)
+        {
+            var window = Windows[index];
+            if (window.Closing != 0) continue;
+            if (window.Transition == 0 && (window.Text.Flags & 4) == 0) Free(index);
+            if (window.State == 0) Free(index);
+            if (window.Transition != 0) window.Transition--;
+        }
+        int last = 0xff;
+        for (int index = 0; index < Count; index++) if (Windows[index].Independent != 0) last = index;
+        for (int index = 0; index < Count; index++)
+        {
+            var window = Windows[index];
+            if (window.Closing != 0 || window.Independent == 0) continue;
+            window.Prompt = -1;
+            if (window.Transition == 0)
+            {
+                if (window.Text.Stopped != 0 && window.Choice != 0) window.Prompt = 0;
+                if ((pressed & 0x20) != 0) Confirm(window, setChoice);
+                if (window.Text.Queue.Count == 0) window.Text.Enqueue(window.Message);
+                window.Text.Frame(source);
+            }
+            Cursor(index, repeated);
+        }
+        var ages = new ushort[Count]; System.Array.Fill(ages, (ushort)0xffff); ushort next = 0;
+        for (int age = 0; age < Count; age++)
+            for (int index = 0; index < Count; index++)
+            {
+                var window = Windows[index];
+                if (window.Age != age) continue;
+                ages[index] = next++;
+                if (window.Closing != 0 || index == last) continue;
+                window.Prompt = -1;
+                if (window.Transition == 0)
+                {
+                    if ((pressed & 0x20) != 0 && window.Age == 0) Confirm(window, setChoice);
+                    if (window.Text.Queue.Count == 0) window.Text.Enqueue(window.Message);
+                    window.Text.Frame(source);
+                    if (window.Text.Stopped != 0 && window.Choice != 0) window.Prompt = 0;
+                }
+                Cursor(index, repeated);
+            }
+        for (int index = 0; index < Count; index++) Windows[index].Age = ages[index];
+    }
+
+    private static void Confirm(FieldDialogueWindow window, System.Action<int, byte> setChoice)
+    {
+        window.Choice = -1;
+        setChoice(window.Owner, (byte)(window.ChoiceCursor + window.ChoiceFirst));
+        window.Text.Confirm();
+    }
+
+    /// <summary>8007dcf8: the choice cursor of a window whose choice runs and whose transition is over.</summary>
+    private void Cursor(int index, int repeated)
+    {
+        var window = Windows[index];
+        if (window.Choice != 0 || window.Transition != 0) return;
+        if (window.Age != 0) { window.Text.SetHighlight(0xff); return; }
+        if ((repeated & 0x4000) != 0 && ++window.ChoiceCursor > window.ChoiceCount - 1) window.ChoiceCursor = 0;
+        if ((repeated & 0x1000) != 0 && --window.ChoiceCursor < 0) window.ChoiceCursor = (short)(window.ChoiceCount - 1);
+        window.Text.SetHighlight(window.ChoiceCursor + window.ChoiceFirst);
+    }
+
+    /// <summary>8009f620: some window's +0x364 is 0 (a choice is waiting).</summary>
+    public bool AnyChoosing()
+    {
+        foreach (var window in Windows) if (window.Choice == 0) return true;
         return false;
     }
 
@@ -81,3 +193,43 @@ public sealed class FieldDialogueWindows
 /// facing (0 or 0x400: the tail side) and the style flags word.
 /// </summary>
 public readonly record struct FieldDialogueRequest(int X, int Y, int Message, int Window, int Width, int Height, int Owner, int Anchor, int Mode, int Facing, int Flags);
+
+/// <summary>
+/// The dialogue portrait cache (8009c154): three slots at 800b06a4 (id, state 1 read issued / 2 uploaded / 0 resident,
+/// second picture), the round-robin cursor 800adb0c. Field entry (80070c84) sets ids and states to 0xff and the cursor
+/// to 0. Disc reads finish within the frame here, so the poll 80028a60(1) always finds the read done.
+/// </summary>
+public sealed class FieldPortraits
+{
+    public readonly short[] Ids = [0xff, 0xff, 0xff], States = [0xff, 0xff, 0xff], Seconds = [0, 0, 0];
+    public int Cursor;
+
+    /// <summary>
+    /// 8009c154(portrait): first a slot whose read was issued is uploaded (state 2; 80070340, both pictures) or an uploaded
+    /// slot's buffers are freed (state 0), each returning -1; then a resident portrait returns 0 with its slot in the
+    /// running entity's +0x12c (<paramref name="flags12C"/>) bits 2..4; otherwise the next slot round-robin that no window shows (8009c538) takes the
+    /// portrait: +0x12c gets the slot, the read of overlay table 800ae1e0's file pair is issued (a second file only when
+    /// the pair differs) and it returns -1. With every slot shown it returns -1.
+    /// </summary>
+    public int Request(int portrait, ref uint flags12C, FieldDialogueWindows windows, ReadOnlySpan<byte> files, Action<int, int, int, int> upload)
+    {
+        for (int slot = 0; slot < 3; slot++)
+        {
+            if (States[slot] == 1) { States[slot] = 2; upload(slot, Ids[slot], files[2 * Ids[slot]], Seconds[slot] != 0 ? files[2 * Ids[slot] + 1] : files[2 * Ids[slot]]); return -1; }
+            if (States[slot] == 2) { States[slot] = 0; return -1; }
+        }
+        for (int slot = 0; slot < 3; slot++)
+            if (Ids[slot] == portrait) { flags12C = flags12C & ~0x1cu | (uint)(slot & 7) << 2; return 0; }
+        for (int tries = 0; tries < 3; tries++)
+        {
+            if (++Cursor >= 3) Cursor = 0;
+            if (windows.Showing(Ids[Cursor])) continue;
+            flags12C = flags12C & ~0x1cu | (uint)(Cursor & 7) << 2;
+            Ids[Cursor] = (short)portrait; States[Cursor] = 1; Seconds[Cursor] = 0;
+            if ((uint)(2 * portrait + 1) >= (uint)files.Length) throw new InvalidOperationException($"8009c154: portrait {portrait} is outside the file table 800ae1e0.");
+            if (files[2 * portrait + 1] != files[2 * portrait]) Seconds[Cursor] = 1;
+            return -1;
+        }
+        return -1;
+    }
+}

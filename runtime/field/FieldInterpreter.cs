@@ -36,6 +36,7 @@ public sealed partial class FieldInterpreter
         RegisterEncounters();
         RegisterJump();
         RegisterBattle();
+        RegisterMovies();
     }
 
     /// <summary>The interpreter of a field archive's script section, its actors flagged from the object table.</summary>

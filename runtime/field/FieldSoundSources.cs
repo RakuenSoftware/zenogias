@@ -54,15 +54,11 @@ public sealed class FieldSoundSources
     public void Frame(FieldInterpreter vm)
     {
         var host = vm.Host; var sound = host.Sound;
-        Fixed3 listener;
-        switch (ListenerMode)
-        {
-            case 0: listener = host.ActorPosition(host.ControlledActor); break;
-            case 1: listener = host.CameraDrawn(CameraFocus.Eye); break;
-            case 2: listener = host.CameraDrawn(CameraFocus.Target); break;
-            default: return;
-        }
-        listener = listener.Integer;
+        if (ListenerMode is < 0 or > 2) return;
+        // The listener is only read against a source: a field with none (and possibly no controlled actor, a movie
+        // field) has nothing that depends on it.
+        Fixed3 listener = default; bool located = false;
+        Fixed3 Listener() => (ListenerMode switch { 0 => host.ActorPosition(host.ControlledActor), 1 => host.CameraDrawn(CameraFocus.Eye), _ => host.CameraDrawn(CameraFocus.Target) }).Integer;
         // Bins: distance (0xffff), sound (-1), volume byte, actor, the listener-to-actor offset, matched.
         int[] distance = [0xffff, 0xffff, 0xffff], source = [-1, -1, -1], volume = new int[3], actor = new int[3], dx = new int[3];
         bool[] matched = new bool[3], used = new bool[3];
@@ -70,6 +66,7 @@ public sealed class FieldSoundSources
         {
             var entity = vm.Entities[index];
             if (entity.SoundMode == 0xff) continue;
+            if (!located) { listener = Listener(); located = true; }
             var at = host.ActorPosition(index).Integer;
             int x = (short)listener.X - (short)at.X, y = (short)listener.Y - (short)at.Y, z = (short)listener.Z - (short)at.Z;
             int d = BattlingMath.Length(new BattlingVector(x, y, z));                       // 80099a04

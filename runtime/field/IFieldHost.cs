@@ -25,6 +25,11 @@ public interface IFieldHost
     /// <summary>800adb74 == 1 (a movie in the field): the frame's script loop runs actor 0 only (800a2054).</summary>
     bool FirstActorOnly { get; }
 
+    /// <summary>The field movie words (800c3a20.., 800adb70.., 800b06a0) the movie opcodes write (fe 60, fe a0, fe 67,
+    /// fe 61, fe 85, fe cb, fe cc) and the field movie loop (800a7c58) plays. 800adb70 (<see cref="FieldMovie.Request"/>) is also
+    /// what 98 waits on and what lets the dialogue opener 8009c5a8 skip its disc check.</summary>
+    FieldMovie Movie { get; }
+
     /// <summary>
     /// 800b21cc: while set, actors that are mapped to a party slot (8005a444..8005a44c) are not run (800a215c).
     /// </summary>
@@ -51,13 +56,13 @@ public interface IFieldHost
 
     /// <summary>The dialogue window records (800c26b0) the handlers allocate, find and close.</summary>
     FieldDialogueWindows DialogueWindows { get; }
-    /// <summary>A handler set window <paramref name="index"/>'s state to 0 (f4 8009bf14, 9c 8009bc78, 8009c5a8): it starts
-    /// closing; the presenter takes it down.</summary>
-    void DialogueWindowClosing(int index);
     /// <summary>8009c5a8 gates: 800adb2c, 800afd04 set or 800adb64 != 0xff (scene changes and menus that hold dialogue).</summary>
     bool DialogueSuppressed { get; }
-    /// <summary>8009c154(portrait): false while the portrait is still loading (retail returns -1 and the opener retries).</summary>
-    bool DialoguePortraitReady(int portrait);
+    /// <summary>Overlay table 800ae1e0: per portrait id two directory-4 file numbers less 0x46 (picture, mirrored picture).</summary>
+    byte[] PortraitFiles { get; }
+    /// <summary>80070340 for portrait cache slot <paramref name="slot"/>: directory 4 files 0x46 + <paramref name="file"/> and
+    /// 0x46 + <paramref name="second"/> (TIMs) go to the slot's VRAM places (800aeae4).</summary>
+    void UploadPortrait(int slot, int portrait, int file, int second);
     /// <summary>8007f814(actor, &amp;x, &amp;y, lift) and 80086200 (lift 0): the actor's local point (0, lift, 0) on the 320x224
     /// screen, through the one field projection (<see cref="FieldProjection"/>).</summary>
     (int X, int Y) ActorScreenPoint(int actor, int lift);
@@ -175,8 +180,6 @@ public interface IFieldHost
     void LightingChanged(bool fog);
     /// <summary>98 / 12 wait while one of 800adb2c (set), 8004f308 (-1) or 800adb90 (set) says the field is busy.</summary>
     bool FieldBusy { get; }
-    /// <summary>800adb70: a movie start is requested (98 waits for it; the dialogue opener 8009c5a8 then skips its disc check).</summary>
-    bool MovieRequested { get; }
     /// <summary>98 / 12 cleared 800adbec: the field leaves for <see cref="FieldControl.Field"/> at entry variable 2.</summary>
     void FieldChangeRequested();
     /// <summary>Kernel rand() 8003fa38 (seed 8005a1fc): 0..0x7fff.</summary>
@@ -210,7 +213,8 @@ public class UnboundFieldHost : IFieldHost
     private readonly int[] _party;
     public UnboundFieldHost(params int[] party) { _party = party.Length == 3 ? party : [0xff, 0xff, 0xff]; }
     public virtual bool ScriptsSuspended => false;
-    public virtual bool FirstActorOnly => false;
+    public FieldMovie Movie { get; } = new();
+    public virtual bool FirstActorOnly => Movie.State == 1;
     public virtual bool PartyActorsSuspended => false;
     public virtual int PartyActor(int slot) => _party[slot];
     public int Buttons { get; set; }
@@ -218,11 +222,10 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     public virtual void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
     public FieldDialogueWindows DialogueWindows { get; } = new();
-    public readonly System.Collections.Generic.List<int> ClosedWindows = new();
-    public virtual void DialogueWindowClosing(int index) => ClosedWindows.Add(index);
     public bool DialogueSuppressed { get; set; }
-    public bool PortraitReady = true;
-    public virtual bool DialoguePortraitReady(int portrait) => PortraitReady;
+    public byte[] PortraitFiles { get; set; } = new byte[0x200];
+    public readonly System.Collections.Generic.List<(int Slot, int Portrait, int File, int Second)> Uploads = new();
+    public virtual void UploadPortrait(int slot, int portrait, int file, int second) => Uploads.Add((slot, portrait, file, second));
     public (int X, int Y) ScreenPoint;
     public virtual (int X, int Y) ActorScreenPoint(int actor, int lift) => lift == 0 && ScreenX.TryGetValue(actor, out int x) ? (x, 0) : ScreenPoint;
     public byte[] DialogueBlock { get; set; } = [];
@@ -312,7 +315,6 @@ public class UnboundFieldHost : IFieldHost
     public Xeno.Battling.BattlingRandom Random;
     public virtual int KernelRandom() => Random.Next();
     public bool FieldBusy { get; set; }
-    public bool MovieRequested { get; set; }
     public int FieldChanges;
     public virtual void FieldChangeRequested() => FieldChanges++;
     public FieldLighting Lighting { get; } = new();

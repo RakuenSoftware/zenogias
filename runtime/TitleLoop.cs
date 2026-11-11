@@ -79,6 +79,8 @@ public partial class TitleLoop : Node
     /// <summary>Field frames per second on the disc path: the field loop runs every second vertical blank (30 Hz),
     /// the rate the converter also used (presentation_hz 30).</summary>
     public const int DiscFieldHz = 30;
+    /// <summary>The one sound service on the disc path (the installed OGG streams are not used there).</summary>
+    public Xeno.Sound.XenoSound DiscSound() => _assets.Sound(DiscFieldView.Discs(DiscRoot).Disc(1));
     public DiscFieldView? DiscField;
 
     public void DiscFieldReady(DiscFieldView view)
@@ -194,7 +196,8 @@ public partial class TitleLoop : Node
             // title field has none. It plays until the title script's `75 ff 80` in front of the menu.
             if (returning && lost)
             {
-                if (_assets.AudioAsset("music", GameOverMusic) is { } music) { if (Audio.PlayMusic(music, GameOverMusic) != Error.Ok) throw new InvalidOperationException("Cannot play the music of a lost battle."); }
+                if (DiscFields) DiscSound().PlayMusic(int.Parse(GameOverMusic, System.Globalization.CultureInfo.InvariantCulture));
+                else if (_assets.AudioAsset("music", GameOverMusic) is { } music) { if (Audio.PlayMusic(music, GameOverMusic) != Error.Ok) throw new InvalidOperationException("Cannot play the music of a lost battle."); }
                 else GD.PushWarning("This installation predates the music of a lost battle; reinstall the discs to hear it.");
             }
         }

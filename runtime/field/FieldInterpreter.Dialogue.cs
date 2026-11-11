@@ -50,6 +50,26 @@ public sealed partial class FieldInterpreter
             vm.CloseWindow(window);
             vm.Yielded = true;
         });
+        // a9 lines (8009bc98): with a window (8009cd18) the budget gains 8; once its text stopped at the end (80033cd0 == 1)
+        // or a timed close runs (+0x84 and +0x6c set) the choice starts: +0x364 = 0, the actor's +0x81 = 0xff, first line
+        // = high nibble, count = low nibble - first + 1, cursor 0, the lines take colour (0xef, 0x1e, 0xf0) (80034800); then
+        // PC + 2. Until then the instruction waits. Without a window: PC + 2. Either way the actor's frame ends.
+        Register(0xa9, vm =>
+        {
+            int index = vm.Host.DialogueWindows.Find(vm.Actor);
+            if (index >= 0)
+            {
+                vm.Budget += 8;
+                var window = vm.Host.DialogueWindows[index]; var text = window.Text;
+                if (text.Stopped != 1 && (text.Timer == 0 || text.EndPending == 0)) { vm.Yielded = true; return; }
+                window.Choice = 0; vm.Entity.DialogueChoice = 0xff;
+                int lines = vm.U8(1);
+                window.ChoiceFirst = (short)(lines >> 4); window.ChoiceCursor = 0; window.ChoiceCount = (short)((lines & 0xf) - (lines >> 4) + 1);
+                text.Colour(0xef, 0x1e, 0xf0);
+            }
+            vm.Advance(2);
+            vm.Yielded = true;
+        });
         // fe0d portrait (8008cf9c): operand +2 (800acdec) through 8008cf3c: 0xfd/0xfe/0xff = the character of party slot
         // 0/1/2 (80062590..98), 0xfc = 0xff (none), else itself; stored as entity +0x80.
         Register(0x10d, vm =>
@@ -69,6 +89,9 @@ public sealed partial class FieldInterpreter
         // d2 message flags (8009c0b4): open a window for the running actor (8009c5a8 mode 0). f5 (8009c12c): mode 3.
         Register(0xd2, vm => vm.OpenDialogue(vm.Actor, 0));
         Register(0xf5, vm => vm.OpenDialogue(vm.Actor, 3));
+        // d3 (8009c0dc) and 03 (8009c104): modes 1 and 2, the unstyled window (72 cells by 4 lines at the top or bottom).
+        Register(0xd3, vm => vm.OpenDialogue(vm.Actor, 1));
+        Register(0x03, vm => vm.OpenDialogue(vm.Actor, 2));
         // d4 actor message flags (8009c01c): an absent actor (0xff after 8009cdb4) skips six bytes, the d4 and the 9c after
         // it; otherwise PC + 1 and 8009c5a8(actor, 0), and PC - 1 again when it did not open.
         Register(0xd4, vm => vm.OpenAnchored());
@@ -85,11 +108,8 @@ public sealed partial class FieldInterpreter
         });
     }
 
-    private void CloseWindow(int index)
-    {
-        Host.DialogueWindows[index].State = 0;
-        Host.DialogueWindowClosing(index);
-    }
+    /// <summary>State word +0x3fc = 0 (f4 8009bf14, 9c 8009bc78, 8009c5a8): the windows' frame (800805f4) frees the record.</summary>
+    private void CloseWindow(int index) => Host.DialogueWindows[index].State = 0;
 
     private void OpenAnchored()
     {
@@ -108,8 +128,8 @@ public sealed partial class FieldInterpreter
     {
         var windows = Host.DialogueWindows; var entity = Entity;
         Budget += 0x20;
-        if (Host.DialogueSuppressed || DialoguesOpened != 0 || !Host.MovieRequested && Host.DiscBusy
-            || entity.DialoguePortrait != 0xff && !Host.DialoguePortraitReady(entity.DialoguePortrait))
+        if (Host.DialogueSuppressed || DialoguesOpened != 0 || Host.Movie.Request == 0 && Host.DiscBusy
+            || entity.DialoguePortrait != 0xff && windows.Portraits.Request(entity.DialoguePortrait, ref entity.Flags12C, windows, Host.PortraitFiles, Host.UploadPortrait) < 0)
         { Yielded = true; return -1; }
         DialoguesOpened++;
         int previous = windows.Find(Actor);

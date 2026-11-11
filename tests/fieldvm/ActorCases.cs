@@ -75,7 +75,7 @@ internal static class ActorCases
         var characters = Ints("characters"); var inGear = Ints("in_gear");
         for (int slot = 0; slot < 3; slot++) { host.Characters[slot] = characters[slot]; host.InGear[slot] = inGear[slot] != 0; }
         // a7 holds the player while one of the four words 800c2a14 + 0x498*i is 0 (the record's Shown flag).
-        var words800c2a14 = Ints("dialogues"); for (int index = 0; index < words800c2a14.Length; index++) host.DialogueWindows[index].Shown = words800c2a14[index] == 0 ? 1 : 0;
+        var words800c2a14 = Ints("dialogues"); for (int index = 0; index < words800c2a14.Length; index++) host.DialogueWindows[index].Choice = (short)words800c2a14[index];
         // 8009cd18 / 27: the window records' closing (+0x06), state (+0x0c) and owner (+0x0e) words.
         var windows = item.GetProperty("windows").EnumerateArray().Select(w => (Owner: w[0].GetInt32(), Busy: w[1].GetInt32(), State: w[2].GetInt32())).ToArray();
         for (int index = 0; index < windows.Length; index++) { var record = host.DialogueWindows[index]; record.Owner = (short)windows[index].Owner; record.Closing = (short)windows[index].Busy; record.State = (short)windows[index].State; }

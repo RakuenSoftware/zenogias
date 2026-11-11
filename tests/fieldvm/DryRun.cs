@@ -33,8 +33,16 @@ internal static class DryRun
         {
             vm.Start();
             Console.WriteLine($"field {field}: startup done ({vm.Executed} instructions)");
+            var screen = new CountingScreen(); var movies = new FieldMovieLoop(host.Movie, host.RecordedSound, screen);
             for (int frame = 0; frame < frames; frame++)
             {
+                if (movies.Running)
+                {
+                    if (movies.FieldWork != FieldMovieFrame.None) vm.Frame();
+                    screen.Shown = screen.Shown < 0 ? host.Movie.FirstFrame : screen.Shown + 2;   // 15 movie frames a second at 30 field frames
+                    if (movies.Frame(0)) Console.WriteLine($"field {field}: frame {frame}: movie loop ended at movie frame {host.Movie.Frame}");
+                    continue;
+                }
                 vm.Host.Camera.Frame(vm.Host); vm.Frame();   // 80073230 then 800a2030, as the field loop
                 if (host.Calls.Find(call => call.StartsWith("encounter(", StringComparison.Ordinal)) is { } started)
                 {
@@ -42,6 +50,7 @@ internal static class DryRun
                     Console.WriteLine($"field {field}: frame {frame}: {started} (weights {string.Join(',', owner.Weights)}, period {owner.Period}, count {owner.Count}, music {owner.BattleMusic:x}, seed {host.Random.Seed:x8})");
                     break;
                 }
+                if (movies.Begin(1)) { screen.Shown = -1; Console.WriteLine($"field {field}: frame {frame}: movie file {screen.File} sector {screen.Sector} frames {host.Movie.FirstFrame}..{host.Movie.LastFrame} state {host.Movie.State} xa channel {screen.Audio} cues {host.Movie.CueList}"); }
             }
             Console.WriteLine($"field {field}: {frames} frames, {vm.Executed} instructions; encounters period {host.Encounters.Period} count {host.Encounters.Count} countdown {host.Encounters.Countdown}, controlled {host.ControlledActor}");
             for (int actor = 0; actor < vm.Entities.Length; actor++)
@@ -58,5 +67,15 @@ internal static class DryRun
             if (missing.Count > 0) Console.WriteLine("skipped (analysis only): " + string.Join(" ", System.Linq.Enumerable.Select(missing, kv => $"{kv.Key}x{kv.Value}")));
             return 1;
         }
+    }
+
+    /// <summary>A movie screen that shows the frames the dry run hands it.</summary>
+    private sealed class CountingScreen : IFieldMovieScreen
+    {
+        public int File, Sector, Audio; public int Shown = -1;
+        public void Play(int file, int sector, int firstFrame, int audioChannel, FieldMovie request) { File = file; Sector = sector; Audio = audioChannel; }
+        public int ShownFrame => Shown;
+        public bool Ended => false;
+        public void Stop() { }
     }
 }

@@ -37,7 +37,7 @@ public partial class ValidateDiscOpening : Node
             Input.ActionRelease("ui_accept");
             if (!selected) throw new InvalidOperationException("New Game was not reached on the title.");
             GD.Print("DISC_OPENING new_game selected");
-            int lastField = -1; int dialogues = 0;
+            int lastField = -1; int dialogues = 0, opened = -1, still = 0; string lastShown = "";
             string capture = ""; bool play = Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--play");
             string[] directions = ["ui_up", "ui_right", "ui_down", "ui_left"]; string held = "";
             void Press(string action, bool pressed) { var input = new InputEventAction { Action = action, Pressed = pressed }; Input.ParseInputEvent(input); }
@@ -67,12 +67,22 @@ public partial class ValidateDiscOpening : Node
                     var view = loop.DiscField!;
                     if (view.FieldId != lastField) { lastField = view.FieldId; GD.Print($"DISC_OPENING field={view.FieldId} actors={view.Interpreter.Entities.Length} startup_executed={view.Interpreter.Executed} tick={tick}"); }
                     if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} field={view.FieldId} executed={view.Interpreter.Executed}");
-                    // A dialogue window the scripts opened (8009c5a8 -> the engine presenter): report it once, with a capture.
+                    // A dialogue window the scripts opened (8009c5a8 -> the window model -> the presenter): report it, and once its
+                    // text has stood still for 30 ticks (typed out, waiting for the player), print what is shown and capture.
                     if (view.Field.Dialogues.Count > dialogues)
                     {
-                        dialogues = view.Field.Dialogues.Count;
-                        foreach (var (actor, dialogue) in view.Field.Dialogues) GD.Print($"DISC_OPENING dialogue tick={tick} field={view.FieldId} actor={actor} text=\"{dialogue.Label.Text.Replace("\n", " ")}\" box={dialogue.Panel.Position}/{dialogue.Panel.Size}");
-                        if (capture != "") { await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.SavePng(capture); GD.Print("DISC_OPENING capture " + capture); capture = ""; }
+                        dialogues = view.Field.Dialogues.Count; opened = tick;
+                        foreach (var (actor, dialogue) in view.Field.Dialogues) GD.Print($"DISC_OPENING dialogue tick={tick} field={view.FieldId} window={actor} box={dialogue.Panel.Position}/{dialogue.Panel.Size}");
+                    }
+                    if (opened >= 0)
+                    {
+                        string shown = string.Join(" | ", System.Linq.Enumerable.Select(view.Field.Dialogues, entry => entry.Value.Label.Text.Replace("\n", " / ")));
+                        if (shown != lastShown) { lastShown = shown; still = 0; } else still++;
+                        if (still == 30 && shown.Trim().Length > 0)
+                        {
+                            GD.Print($"DISC_OPENING dialogue_text tick={tick} text=\"{shown}\"");
+                            if (capture != "") { await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw); using var image = GetViewport().GetTexture().GetImage(); image.SavePng(capture); GD.Print("DISC_OPENING capture " + capture); capture = ""; }
+                        }
                     }
                 }
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
