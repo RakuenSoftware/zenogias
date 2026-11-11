@@ -38,7 +38,7 @@ public partial class TitleLoop : IFlowPresentation<TitleInstruction>
             case TitleCommand.Menu:
                 if (GetTree().CurrentScene is not TitleScreen title) throw new InvalidOperationException("The native title menu is not ready.");
                 title.SetMenuVisible(true); break;
-            case TitleCommand.MusicStop: Audio.StopMusic(); break;
+            case TitleCommand.MusicStop: if (DiscFields) DiscSound().ReleaseMusic(); else Audio.StopMusic(); break;
             case TitleCommand.Handoff handoff:
                 if (_titleHandoffMode != null) throw new InvalidOperationException("The title requested two application handoffs.");
                 _titleHandoffMode = handoff.Mode; break;

@@ -15,7 +15,7 @@ namespace Xeno.Sound;
 /// Disc files are named as the game names them: (directory table index, file number) is entry
 /// Directories[index] + number - 2 (80028470 selects table[index] - 1, 800295d8 reads base + number - 1).
 /// </summary>
-public sealed class XenoSound : Xeno.Field.IFieldSound
+public sealed partial class XenoSound : Xeno.Field.IFieldSound
 {
     /// <summary>The field overlay (directory 1, file 14), identical on both discs; it holds the music bank table.</summary>
     private const string FieldOverlaySha256 = "38a1ce829a6f094c";
@@ -264,6 +264,7 @@ public sealed class XenoSound : Xeno.Field.IFieldSound
                 if (_holdNext) { if (_held != 0) Driver.CloseMusic(_held, _heldMemory); _held = _music; _heldMemory = _musicMemory; }
                 else Driver.CloseMusic(_music, _musicMemory);
                 _music = 0; _musicMemory = 0; _opened = false;
+                _holdNext = false;                                 // 8001b658: the hold request is consumed
             }
             if (_musicBank != 0) { Driver.FreeBank(_musicBank); _musicBank = 0; }
         }
