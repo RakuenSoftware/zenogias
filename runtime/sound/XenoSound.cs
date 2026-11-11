@@ -1,0 +1,194 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using Xeno.Disc;
+
+namespace Xeno.Sound;
+
+/// <summary>
+/// Xenogears' sound management as the boot loader and the field overlay perform it, over the original driver
+/// (<see cref="XenoSoundDriver"/>) and the original disc files. This is the interface the script interpreters call:
+/// music by number, sound effects with channel/volume/pan, stops and fades, and field sample-bank changes. Loads that
+/// retail spreads over several frames of CD reading complete at once here; their order and the driver calls are retail's.
+/// Disc files are named as the game names them: (directory table index, file number) is entry
+/// Directories[index] + number - 2 (80028470 selects table[index] - 1, 800295d8 reads base + number - 1).
+/// </summary>
+public sealed class XenoSound
+{
+    /// <summary>The field overlay (directory 1, file 14), identical on both discs; it holds the music bank table.</summary>
+    private const string FieldOverlaySha256 = "38a1ce829a6f094c";
+    private const uint FieldOverlayBase = 0x8006faf0, MusicBankTable = 0x800adfcc;
+    private const int MusicDirectory = 0x1c, BootDirectory = 1, FieldDirectory = 4, ExtraBankDirectory = 0x2d;
+
+    private readonly XenoDisc _disc;
+    public XenoSoundDriver Driver { get; }
+    private readonly byte[] _musicBanks;
+
+    // Bank handle registers: boot slots 80059560 / 800595ac, field slots 80062518[0..3].
+    private int _bootSlot1, _bootSlot3;
+    public int[] FieldSlots { get; } = new int[4];
+    // Music state (field overlay 80085b20.., exe 8001b5a8..8001b6b8).
+    private bool _commonBankLoaded = true, _commonBankFreed;   // 80048364 == 1, 80048368
+    private int _musicBank = -1;                               // 80062580c handle of the streamed music bank (80048360 loaded)
+    private int _music, _held;                                 // 80062528 open piece, 800482fc held piece
+    private uint _musicMemory, _heldMemory;
+    private bool _holdNext;                                    // 80048348: the next release holds the piece
+    private uint _fieldSet;                                    // 8006259c common field sound-effect set
+    private readonly Dictionary<int, uint> _cueSets = new();
+    public int CurrentMusic { get; private set; } = -1;        // 80048338
+    public int MusicHandle => _music;
+
+    public XenoSound(XenoDisc disc, XenoSoundDriver driver)
+    {
+        _disc = disc; Driver = driver;
+        byte[] overlay = XenoDisc.Unpack(File(BootDirectory, 14));
+        if (!Convert.ToHexStringLower(SHA256.HashData(overlay)).StartsWith(FieldOverlaySha256, StringComparison.Ordinal))
+            throw new InvalidDataException("The field overlay is not the verified one; its music bank table cannot be read.");
+        _musicBanks = overlay.AsSpan((int)(MusicBankTable - FieldOverlayBase), 0x100 * 2).ToArray();
+    }
+
+    public static XenoSound Open(XenoDisc disc) { var sound = new XenoSound(disc, new XenoSoundDriver(disc.Executable())); sound.Boot(); return sound; }
+
+    private byte[] File(int directory, int number)
+    {
+        int index = _disc.Directories[directory] + number - 2;
+        if (_disc.Directories[directory] < 0 || index < 0 || index >= _disc.Entries.Count) throw new InvalidDataException($"No disc file {number} in directory {directory:x}.");
+        return _disc.File(index);
+    }
+
+    /// <summary>Boot (80019668..80019770): driver initialised, directory 1 files 2..5 (banks 0, 38, 1, 2) loaded; 3 and 5 kept as slots.</summary>
+    public void Boot()
+    {
+        Driver.LoadBank(File(BootDirectory, 2));
+        _bootSlot1 = Driver.LoadBank(File(BootDirectory, 3));
+        Driver.LoadBank(File(BootDirectory, 4));
+        _bootSlot3 = Driver.LoadBank(File(BootDirectory, 5));
+    }
+
+    /// <summary>Field start: slots 1 and 3 take the boot banks (80077f18/80077f20); the common field set is registered (80085890).</summary>
+    public void EnterField()
+    {
+        FieldSlots[1] = _bootSlot1; FieldSlots[3] = _bootSlot3;
+        if (_fieldSet == 0) _fieldSet = Driver.RegisterSoundSet(File(FieldDirectory, 0xa8));
+    }
+
+    /// <summary>Field end (80085988): the common field set is unregistered.</summary>
+    public void LeaveField()
+    {
+        if (_fieldSet != 0) { Driver.UnregisterSoundSet(_fieldSet); _fieldSet = 0; }
+    }
+
+    /// <summary>
+    /// Field sample-bank change (fe b0, 8008aacc): frees slot <paramref name="slot"/>'s bank (80038310) and loads
+    /// <paramref name="resource"/> into it: resources below 0x80 are directory 0x1c file resource+2, others directory 0x2d
+    /// file (resource &amp; 0x7f)+0x1f. Loading slot 3 also replaces the boot slot 3 bank (8008ab68).
+    /// </summary>
+    public void ChangeFieldBank(int slot, int resource)
+    {
+        if (slot is < 0 or > 3 || resource is < 0 or > 0xff) throw new ArgumentOutOfRangeException(nameof(slot), "Field bank slot 0..3, resource 0..255.");
+        Driver.FreeBank(FieldSlots[slot]);
+        FieldSlots[slot] = 0;
+        byte[] bank = resource < 0x80 ? File(MusicDirectory, resource + 2) : File(ExtraBankDirectory, (resource & 0x7f) + 0x1f);
+        FieldSlots[slot] = Driver.LoadBank(bank);
+        if (slot == 3) _bootSlot3 = FieldSlots[3];
+    }
+
+    /// <summary>The music bank table (field overlay 800adfcc): bank resource and "free the common bank first" flag of piece n.</summary>
+    public (int Bank, bool FreesCommonBank) MusicBank(int music) => (_musicBanks[music * 2], _musicBanks[music * 2 + 1] == 1);
+
+    /// <summary>
+    /// Plays music <paramref name="music"/> (field 80085b20/80085c90; 255 stops). The previous piece is released
+    /// (8001b66c) — held instead when <see cref="HoldMusic"/> was called — and its bank freed. When the table flags the
+    /// piece, the common bank 38 (slot 1) is freed first and reloaded after the piece's bank (80086024, 80085fb8/80085f30).
+    /// The piece's bank is streamed (800380d0/8003827c), the sequence opened (80039850) and started at volume 0x7f, or
+    /// silent when <paramref name="silent"/> (8008f724: 80048340 = 0). With <paramref name="resumeHeld"/> a held piece
+    /// resumes from its position, rising from silence over 0xf0 ticks (80039b68), instead of opening the sequence.
+    /// </summary>
+    public void PlayMusic(int music, bool silent = false, bool resumeHeld = false)
+    {
+        ReleaseMusic();
+        if (music == 0xff) return;
+        if (music is < 0 or >= 0x100) throw new ArgumentOutOfRangeException(nameof(music));
+        byte[] sequence = File(MusicDirectory, music * 2 + 0x14);
+        var (bank, freesCommon) = MusicBank(music);
+        if (freesCommon && !_commonBankFreed)
+        {
+            Driver.FreeBank(FieldSlots[1]); _commonBankFreed = true; _commonBankLoaded = false;
+        }
+        if (bank != 0xff) { _musicBank = Driver.LoadBankStreamed(File(MusicDirectory, bank * 2 + 0x13)); }
+        if (!_commonBankLoaded)
+        {
+            FieldSlots[1] = _bootSlot1 = Driver.LoadBank(File(MusicDirectory, 3));
+            _commonBankLoaded = true; _commonBankFreed = false;
+        }
+        if (resumeHeld && _held != 0)
+        {
+            _music = _held; _musicMemory = _heldMemory; _held = 0; _heldMemory = 0;
+            Driver.ResumeMusic(_music, 0x7f, 0xf0);
+        }
+        else
+        {
+            (_music, _musicMemory) = Driver.OpenMusic(sequence);
+            if (!silent) Driver.StartMusic(_music, 0x7f, 0);
+            else { Driver.StartMusic(_music, 0, 0); Driver.SetMusicVolume(_music, 0, 0); }
+        }
+        CurrentMusic = music;
+    }
+
+    /// <summary>Makes the next music change hold the current piece instead of closing it (encounter start, 800783e4).</summary>
+    public void HoldMusic() => _holdNext = _music != 0;
+    public bool HasHeldMusic => _held != 0;
+
+    /// <summary>8001b66c: stops the piece (closing or holding it) and frees its streamed bank.</summary>
+    public void ReleaseMusic()
+    {
+        if (_music != 0)
+        {
+            Driver.StopMusic(_music);
+            if (_holdNext)
+            {
+                if (_held != 0) Driver.CloseMusic(_held, _heldMemory);
+                _held = _music; _heldMemory = _musicMemory;
+            }
+            else Driver.CloseMusic(_music, _musicMemory);
+            _music = 0; _musicMemory = 0;
+        }
+        _holdNext = false;
+        if (_musicBank != 0) { Driver.FreeBank(_musicBank); _musicBank = 0; }
+        CurrentMusic = -1;
+    }
+
+    /// <summary>Music volume ramp (8003a89c): volume 0..127 over <paramref name="ticks"/> driver ticks (240 Hz).</summary>
+    public void FadeMusic(int volume, int ticks) { if (_music != 0) Driver.SetMusicVolume(_music, volume, ticks); }
+    /// <summary>Music pitch/tempo ramp (8008c938 -> 8003a948).</summary>
+    public void ShiftMusic(int semitones, int ticks) { if (_music != 0) Driver.SetMusicTempo(_music, semitones, ticks); }
+
+    /// <summary>Field script sound (800855c8): stops field channel <paramref name="channel"/> (0..7) and plays the sound there.</summary>
+    public void PlaySound(int sound, int channel, int volume = 0x7f, int pan = 0x40)
+    {
+        if (channel is < 0 or > 7) throw new ArgumentOutOfRangeException(nameof(channel));
+        Driver.StopSoundChannel(channel * 2);
+        Driver.PlaySoundOn(sound, channel * 2, volume, pan);
+    }
+    /// <summary>Stops field channel <paramref name="channel"/> (800855c8 with sound 0: 8003a20c).</summary>
+    public void StopSound(int channel) => Driver.StopSoundChannel(channel * 2);
+    public void StopAllSounds() => Driver.StopAllSounds();
+    /// <summary>Channel volume ramp (8008f408 -> 8003a450).</summary>
+    public void FadeSound(int channel, int volume, int ticks) => Driver.SetSoundChannelVolume(channel * 2, volume, ticks);
+    /// <summary>Channel pan (8008f4c4 -> 8003a55c).</summary>
+    public void PanSound(int channel, int pan) => Driver.SetSoundChannelPan(channel * 2, pan);
+
+    /// <summary>Movie cue list n (80085788): directory 0x1c file 0x115+n is registered as a sound set; returns its identifier.</summary>
+    public int RegisterMovieCues(int list)
+    {
+        byte[] set = File(MusicDirectory, 0x115 + list);
+        if (!_cueSets.ContainsKey(list)) _cueSets[list] = Driver.RegisterSoundSet(set);
+        return BinaryPrimitives.ReadUInt16LittleEndian(set.AsSpan(20));
+    }
+    public void UnregisterMovieCues(int list)
+    {
+        if (_cueSets.Remove(list, out uint set)) { Driver.StopAllSounds(); Driver.UnregisterSoundSet(set); }
+    }
+}
