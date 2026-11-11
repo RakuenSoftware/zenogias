@@ -117,6 +117,11 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         return RecordResult(target.Slot, $"Battle effect f8 on {task.Name}");
     }
     public void Drew(BattleEffectTask task) => Presentation?.Invoke(task);
+    /// <summary>MoveImage on the battle's one VRAM (the view's; null when headless: no pictures are kept).</summary>
+    public Action<int, int, int, int, int, int>? VramMove;
+    public void MoveImage(int x, int y, int width, int height, int toX, int toY) { VramMoves++; VramMove?.Invoke(x, y, width, height, toX, toY); }
+    /// <summary>MoveImage calls made (effects and ability loads).</summary>
+    public int VramMoves { get; private set; }
     /// <summary>8b: the current action's results show (BattleDamageDisplays.Dispatch is 800bd2e4's order and type-7 rule).</summary>
     public void HitCue(BattleEffectTask task)
     {
@@ -576,7 +581,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// <summary>800b7c34(resource): the ability's sprite bank (file 2a + 20h) and its pictures (file 2a + 21h).</summary>
     private void LoadAbility(int resource)
     {
-        if (resource == 0xe3) throw new BattleEffectException("800b7c34: ability resource e3h moves VRAM rectangles (800c3668) before it loads; not modelled.");
+        // 800b7c40..800b7ce4: resource e3h first keeps the three Gear texture places (800c3668) at (280h / 240h / 200h, 100h).
+        if (resource == 0xe3)
+            for (int n = 0; n < 3; n++) MoveImage(BattleEffectVm.GearTexturePlaces[n].X, BattleEffectVm.GearTexturePlaces[n].Y, 0x40, 0x100, BattleEffectVm.GearTextureStores[n], 0x100);
         LoadedAbility = resource;
         LoadAbilityPictures?.Invoke(resource);
     }

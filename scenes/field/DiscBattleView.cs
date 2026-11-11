@@ -225,6 +225,12 @@ public partial class DiscBattleView : Node3D
             FieldVram.UploadStream(Pictures.Words, file);
             foreach (var slot in _sheetSetSlots) _staleSheetSlots.Add(slot);
         };
+        // MoveImage (8004495c) from the effects (c3 6b) and the ability load (resource e3h) on the battle's one VRAM.
+        Playback.VramMove = (x, y, width, height, toX, toY) =>
+        {
+            Pictures.Words.Move(x, y, width, height, toX, toY);
+            foreach (var slot in _sheetSetSlots) _staleSheetSlots.Add(slot);
+        };
         Playback.ReloadResidentWaves = () => throw new NotSupportedException("800bf9ec: directory 0x2c file 1's waves are uploaded again through 8002dde4, which the sound host does not model.");
         Playback.LoadGearBank = sound.LoadGearBank;
         // The Gears' sounds (800ae220 sets resolved): play 80039e60, level 8003a2e4, volume 8003a3b8.
