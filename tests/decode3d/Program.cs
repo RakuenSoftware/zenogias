@@ -67,6 +67,7 @@ internal static class Program
                 }
                 return 0;
             }
+            case "gouraud": return LightSurvey.Run(image);
             case "rigs":
             {
                 // Every rig resource pair of directory 4 from 0x6ba: decode or name the failing feature.
