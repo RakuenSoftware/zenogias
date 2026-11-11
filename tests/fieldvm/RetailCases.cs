@@ -69,7 +69,7 @@ internal static class RetailCases
         for (int offset = 0; offset < 0x800; offset += 2) bank.Write(offset, BinaryPrimitives.ReadUInt16LittleEndian(vars.AsSpan(offset)));
         var party = item.GetProperty("party").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var host = new Host(party) { Buttons = item.GetProperty("pad").GetInt32(), AccumulatedButtons = item.GetProperty("accumulated").GetInt32() };
-        host.Ratan2 = Arctangent;
+        if (Arctangent is { } table) host.Atan2 = table.Atan2;
         var windows = item.GetProperty("windows");
         for (int index = 0; index < 4; index++)
         {
@@ -119,7 +119,7 @@ internal static class RetailCases
             for (int actor = 0; actor < ActorCount; actor++)
             {
                 var m = item.GetProperty("motion")[actor]; var o = item.GetProperty("object")[actor]; var motion = host.Actor(actor);
-                motion.Motion30 = m[0].GetInt32(); motion.Motion34 = m[1].GetInt32(); motion.Motion38 = m[2].GetInt32(); motion.Motion40 = m[4].GetInt32(); motion.Motion44 = m[5].GetInt32(); motion.Motion48 = m[6].GetInt32();
+                motion.Velocity = new Fixed3(m[0].GetInt32(), m[1].GetInt32(), m[2].GetInt32()); motion.Motion40 = new Fixed3(m[4].GetInt32(), m[5].GetInt32(), m[6].GetInt32());
                 motion.ObjectC = o[0].GetInt32(); motion.Object14 = o[2].GetInt32();
             }
             var ambient = item.GetProperty("ambient");
@@ -177,7 +177,7 @@ internal static class RetailCases
             for (int actor = 0; actor < ActorCount; actor++)
             {
                 var m = after.GetProperty("motion")[actor]; var o = after.GetProperty("object")[actor]; var w = host.Actor(actor);
-                if (m[0].GetInt32() != w.Motion30 || m[1].GetInt32() != w.Motion34 || m[2].GetInt32() != w.Motion38 || m[4].GetInt32() != w.Motion40 || m[5].GetInt32() != w.Motion44 || m[6].GetInt32() != w.Motion48)
+                if (w.Velocity != new Fixed3(m[0].GetInt32(), m[1].GetInt32(), m[2].GetInt32()) || w.Motion40 != new Fixed3(m[4].GetInt32(), m[5].GetInt32(), m[6].GetInt32()))
                     return $"actor {actor} motion words +0x30..+0x48";
                 if (m[3].GetInt32() != item.GetProperty("motion")[actor][3].GetInt32()) return $"actor {actor} +0x3c changed";
                 if (o[0].GetInt32() != w.ObjectC || o[2].GetInt32() != w.Object14 || o[1].GetInt32() != item.GetProperty("object")[actor][1].GetInt32()) return $"actor {actor} drawn object +0x0c / +0x14";

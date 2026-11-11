@@ -20,8 +20,8 @@ public sealed partial class FieldInterpreter
             vm.Advance(2);
         });
         Register(0x154, static vm => vm.LockControl());                                     // fe 54, 80093b10
-        Register(0x5b, static vm => vm.StopActor());                                       // 80095284: the PC stays (parks)
-        Register(0x5a, static vm => { vm.StopActor(); vm.Advance(1); });                   // 8009524c
+        Register(0x5b, static vm => vm.Halt());                                       // 80095284: the PC stays (parks)
+        Register(0x5a, static vm => { vm.Halt(); vm.Advance(1); });                   // 8009524c
         Register(0x98, static vm => vm.ChangeField());                                      // 800932d0
         Register(0x12, static vm =>                                                         // 80093200
         {
@@ -90,15 +90,16 @@ public sealed partial class FieldInterpreter
     /// <summary>5b (80095284): stops the running actor and ends its frame (yield): script entity +0x30..+0x38 and
     /// +0x40..+0x48 = 0, +0x104 |= 0x8000 and copied to +0x106, the drawn object's +0x0c / +0x14 = 0. 5b leaves the PC on
     /// itself, so the slot parks there; 5a (8009524c) runs it and advances.</summary>
-    private void StopActor()
+    private void Halt()
     {
         var actor = Host.Actor(Actor);
         Yielded = true;
-        actor.Motion30 = actor.Motion34 = actor.Motion38 = actor.Motion40 = actor.Motion44 = actor.Motion48 = 0;
+        actor.Velocity = default; actor.Motion40 = default;
         ushort direction = (ushort)(actor.Direction | 0x8000);
         actor.Direction106 = direction; actor.Direction = direction;
         actor.ObjectC = 0; actor.Object14 = 0;
-        Host.ActorChanged(Actor, ActorChange.Stop);
+        Host.ActorChanged(Actor, ActorChange.Direction);
+        Host.StopMotion(Actor);
     }
 
     /// <summary>fe 54 (80093b10): holds the player (800b2176 = -1), disables the menu and hides the compass, sets 0xc000

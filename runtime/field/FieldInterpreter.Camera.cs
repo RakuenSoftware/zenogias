@@ -338,9 +338,9 @@ public sealed partial class FieldInterpreter
         var camera = Host.Camera; var target = camera.TargetEnd; var eye = camera.EyeEnd;
         int length = BattlingMath.Length(new BattlingVector(unchecked(eye.X - target.X) >> 16, unchecked(eye.Y - target.Y) >> 16, unchecked(eye.Z - target.Z) >> 16));
         camera.SnapshotScale = 0x1000;
-        int heading = ((-Host.Arctangent.Atan2(unchecked(target.Z - eye.Z), unchecked(target.X - eye.X)) & 0xffff) - 0x400) & 0xfff;
+        int heading = ((-Host.Ratan2(unchecked(target.Z - eye.Z), unchecked(target.X - eye.X)) & 0xffff) - 0x400) & 0xfff;
         int horizontal = BattlingMath.Length(new BattlingVector(unchecked(eye.X - target.X) >> 16, unchecked(eye.Z - target.Z) >> 16, 0));
-        int pitch = (unchecked(-Host.Arctangent.Atan2(horizontal, unchecked(target.Y - eye.Y) >> 16) * 360) >> 12) + 0x5b;
+        int pitch = (unchecked(-Host.Ratan2(horizontal, unchecked(target.Y - eye.Y) >> 16) * 360) >> 12) + 0x5b;
         Set(U16(1), heading); Set(U16(3), pitch); Set(U16(5), length / 2);
         Budget++;
         Advance(7);

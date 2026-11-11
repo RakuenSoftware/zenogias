@@ -110,8 +110,25 @@ public interface IFieldHost
     bool IdleMarksSuppressed { get; }
     /// <summary>800b2176: the player's control is held.</summary>
     bool PlayerControlHeld { get; }
-    /// <summary>a7's free path (8009f674..8009f9a4): one frame of the player's control from the pad.</summary>
-    void ControlPlayer(int actor);
+    /// <summary>a7's free path, the part the player's scene owns: 800adb68 = 1 (the player moved this frame) and the idle
+    /// counter / talk check on circle (8009f6a8..8009f90c, 80081f5c).</summary>
+    void PlayerControlStep(int actor);
+    /// <summary>80079288: one step of the field's random encounters (a7 with a direction held).</summary>
+    void EncounterStep();
+    /// <summary>800b2354: the pad uses the second direction table (800adf88).</summary>
+    bool AlternatePadDirections { get; }
+    /// <summary>27: the actor's motion words (+0x30..+0x38, +0x40..+0x48) are cleared.</summary>
+    void StopMotion(int actor);
+    /// <summary>The actor stands at <paramref name="position"/> (script entity +0x20/+0x24/+0x28, 16.16; the field entity
+    /// and model take it, 800990e8..80099174).</summary>
+    void MoveActorTo(int actor, Fixed3 position);
+    /// <summary>80081f80: the model faces <paramref name="direction"/> (+0x104).</summary>
+    void FaceDirection(int actor, int direction);
+    /// <summary>Kernel ratan2 8004b32c(a, b).</summary>
+    int Ratan2(int a, int b);
+    /// <summary>e8/e9: the drawn position (field entity +0x20/+0x24/+0x28, whole units) of the axes given; the script
+    /// position (entity +0x20..) is left as it is.</summary>
+    void SetDrawnPosition(int actor, int? x, int? y, int? z);
     /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
     void BoardGear(int slot);
     /// <summary>8004f34c: the current field number (fe 41 restarts a Gear record at it).</summary>
@@ -138,8 +155,6 @@ public interface IFieldHost
     /// <summary>Light and depth-cue words (<see cref="FieldLighting"/>); <see cref="LightingChanged"/> hands them to the engine.</summary>
     FieldLighting Lighting { get; }
     void LightingChanged(bool fog);
-    /// <summary>Kernel ratan2 8004b32c over the boot executable's octant table (f3).</summary>
-    Xeno.Battling.BattlingArctangent Arctangent { get; }
     /// <summary>98 / 12 wait while one of 800adb2c (set), 8004f308 (-1) or 800adb90 (set) says the field is busy.</summary>
     bool FieldBusy { get; }
     /// <summary>800adb70: a movie start is requested (98 waits for it; the dialogue opener 8009c5a8 then skips its disc check).</summary>
@@ -217,7 +232,15 @@ public class UnboundFieldHost : IFieldHost
     public bool IdleMarksSuppressed { get; set; }
     /// <summary>800b2176 in <see cref="Control"/>.</summary>
     public bool PlayerControlHeld { get => Control.PlayerHold != 0; set => Control.PlayerHold = value ? -1 : 0; }
-    public virtual void ControlPlayer(int actor) => Calls.Add($"control({actor})");
+    public virtual void PlayerControlStep(int actor) => Calls.Add($"control({actor})");
+    public virtual void EncounterStep() => Calls.Add("encounter()");
+    public bool AlternatePadDirections { get; set; }
+    public virtual void StopMotion(int actor) => Calls.Add($"stop({actor})");
+    public virtual void MoveActorTo(int actor, Fixed3 position) => Positions[actor] = position;
+    public virtual void FaceDirection(int actor, int direction) => Calls.Add($"face({actor},{direction})");
+    public System.Func<int, int, int> Atan2 = static (_, _) => throw new System.InvalidOperationException("The test host has no ratan2 table.");
+    public virtual int Ratan2(int a, int b) => Atan2(a, b);
+    public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     /// <summary>8004f34c in <see cref="Control"/>.</summary>
     public int CurrentField { get => Control.Field; set => Control.Field = value; }
@@ -242,8 +265,6 @@ public class UnboundFieldHost : IFieldHost
     public bool MovieRequested { get; set; }
     public int FieldChanges;
     public virtual void FieldChangeRequested() => FieldChanges++;
-    public Xeno.Battling.BattlingArctangent? Ratan2;
-    public Xeno.Battling.BattlingArctangent Arctangent => Ratan2 ?? throw new System.InvalidOperationException("The test host has no ratan2 table.");
     public FieldLighting Lighting { get; } = new();
     public virtual void LightingChanged(bool fog) { }
     public bool MenuDisabled { get; set; }
