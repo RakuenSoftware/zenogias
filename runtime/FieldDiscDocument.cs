@@ -47,9 +47,8 @@ public static class FieldDiscDocument
                     ["vertices"] = new GArray { t.A, t.B, t.C }, ["neighbours"] = new GArray { t.AB, t.BC, t.CA }, ["material_index"] = t.Material, ["material"] = t.MaterialFlags,
                     ["blocked_classes"] = t.BlockedClasses, ["jump_blocked_classes"] = t.JumpBlockedClasses, ["jump_uphill"] = t.Steep, ["walkable"] = t.Walkable, ["flags"] = t.Flags,
                 };
-                // 80082620: grounded bodies slide down steep (0x400000) and slip (0x20000) triangles, 12 or 6 units a 30 Hz frame.
-                if (t.Steep || t.Slip) item["slide_speed"] = (t.Steep ? 12 : 6) * 30 / 64.0;
-                if (t.Pushes) item["surface_push"] = new GDictionary { ["speed"] = t.PushSpeed * 30 / 64.0, ["heading"] = t.PushHeading * Math.Tau / 4096 + Math.PI / 2, ["grounded"] = (t.MaterialFlags & 0x8000) != 0, ["airborne"] = (t.MaterialFlags & 0x4000) != 0 };
+                // No slide or push of the scene's own: the field interpreter's actor update runs 80082620 (FieldInterpreter.SurfaceMotion)
+                // and hands the motion to the one mover with the walk.
                 triangles.Add(item);
             }
             // 8007c9ec stops a body at an unwalkable triangle only on layer 0.

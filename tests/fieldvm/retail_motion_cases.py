@@ -1,10 +1,10 @@
 """Retail oracle for the per-frame actor update (FieldInterpreter.ActorFrame, 8008110c's actor loop).
 
 Runs the loop body 8008120c..80081378 for actor 0 in the actor sandbox of retail_actor_cases.py: the walk 80082bb8 with
-its velocity 80081f80, the still check 8008492c, the zone check 80082494 and the material read 80080968 run live; the
-walkmesh moves 8007b814 / 8007bac0 are stubbed (the step they are handed is recorded, the case says whether the walk is
-blocked), as are 80082620 (push / slope / carrier motion, not ported), 800821f4 (sprite animation) and 800245d8 (model
-animation). Actors 1..3 are left out of the loop (object flags & 0xf80 != 0x200).
+its velocity 80081f80, the surface motion 80082620 (push, slope, slip; the triangle normal +0x50..+0x58, push scale
+800b218c, heading 800b2178 and 800b21cc from the case), the still check 8008492c, the zone check 80082494 and the material
+read 80080968 run live; the walkmesh moves 8007b814 / 8007bac0 are stubbed (the step they are handed is recorded, the
+case says whether the walk is blocked), as are 800821f4 (sprite animation) and 800245d8 (model animation). Actors 1..3 are left out of the loop (object flags & 0xf80 != 0x200).
 
 usage: retail_motion_cases.py disc1.bin out.json [cases]
 """
@@ -17,13 +17,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import retail_field_cases as base
 import retail_actor_cases as actors
 
-EXTRA = {0x80082620: 'push', 0x8007b814: 'walkmesh', 0x8007bac0: 'walkmesh', 0x800245d8: 'model'}
+EXTRA = {0x8007b814: 'walkmesh', 0x8007bac0: 'walkmesh', 0x800245d8: 'model'}
 SETTLED, FREE_MOVE, CONTROL_TICK = 0x800adc0c, 0x800adb98, 0x800adb68
+PUSH_SCALE, PUSH_HEADING, PARTY_SUSPENDED = 0x800b218c, 0x800b2178, 0x800b21cc
 TRIANGLE_TABLES, MATERIALS, TABLES = 0x800afb24, 0x800afb20, 0x80130000
 
 
 class MotionSandbox(actors.ActorSandbox):
-    live = frozenset([0x80081f80])
+    live = frozenset([0x80081f80, 0x80080968])
 
     def __init__(self, image):
         super().__init__(image)
@@ -58,6 +59,7 @@ class MotionSandbox(actors.ActorSandbox):
         self.w(script + 8, struct.pack('<4h', *([m['triangle']] * 4)))
         self.w(script + 0x14, struct.pack('<I', m['material'])); self.w(script + 0x74, bytes([0xff])); self.w(script + 0xe3, bytes([m['counter3']]))
         model = 0x80110000; self.w(model + 0xac, struct.pack('<I', (case['actors'][0]['speed'] & 0xfff) << 7))   # the rate 21 hands the model (80021bcc)
+        self.w(script + 0x50, struct.pack('<3i', *m['normal'])); self.w(PUSH_SCALE, struct.pack('<h', m['push_scale'])); self.w(PUSH_HEADING, struct.pack('<H', m['push_heading'])); self.w(PARTY_SUSPENDED, bytes([m['suspended']]))
         self.w(script + 0xf0, struct.pack('<i', m['fall'])); self.w(script + 0xf4, struct.pack('<hhh', m['scale'][0], 0x1000, m['scale'][1]))
 
     def collect(self, case, after):
@@ -96,7 +98,9 @@ def main():
                     pad=rng.choice([0, 0x40, 0x1040]), alternate=0, view_heading=0, dialogues=[1, 1, 1, 1], in_gear=[0, 0, 0],
                     vars=bytes(0x800).hex(), entities=entities, actors=words,
                     motion=dict(settled=rng.choice([0, 1, 1]), tick=rng.choice([0, 1]), blocked=rng.random() < 0.2, triangle=rng.randrange(8),
-                                materials=[rng.choice([0, 0, 0x100, 0x200000, 0x20000, 0x400000, rng.randrange(1 << 32)]) for _ in range(4)],
+                                materials=[rng.choice([0, 0, 0x100, 0x200000, 0x20000, 0x400000, 0x420000, rng.randrange(1 << 32), rng.choice([0x8000, 0x4000, 0xc000, 0x28000]) | rng.randrange(0x40) << 8]) for _ in range(4)],
+                                normal=rng.choice([[0, -4096, 0], [rng.randrange(-4096, 4097), rng.randrange(-4096, 1), rng.randrange(-4096, 4097)], [rng.randrange(-300, 300), -4000, rng.randrange(-300, 300)]]),
+                                push_scale=rng.choice([0x1000, 0x1000, 0x800, -0x1000, 0]), push_heading=rng.choice([0, 0, 0x400, rng.randrange(0x10000)]), suspended=rng.choice([0, 0, 0, 1]),
                                 material=rng.randrange(1 << 32), counter3=rng.choice([0, 8, 9, 10, 0xff]), fall=rng.randrange(-0x10000, 0x10000), scale=[rng.choice([0x1000, 0x800, 0x2000]), rng.choice([0x1000, 0x800])]))
         case['after'] = box.run_case(case)
         cases.append(case)

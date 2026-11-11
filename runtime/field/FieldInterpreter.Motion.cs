@@ -20,11 +20,65 @@ public sealed partial class FieldInterpreter
             {
                 if ((entity.Flags4 & 0x600) == 0x200) continue;
                 Host.Actor(index).Material = Material(index);                          // 80080968 -> +0x14
+                SurfaceMotion(index);                                                  // 80082620
                 Walk(index);
             }
             else StoppedAnimation(index);
         }
         ActorsSettled = true;                                                          // 8008159c: 800adc0c = 1 after the first frame
+    }
+
+    private const int PushSpeeds = unchecked((int)0x800adfc4), PushHeadings = unchecked((int)0x800adfa8);
+
+    /// <summary>
+    /// 80082620: the surface's own motion added to the motion words +0x40..+0x48 before the walk. The material (+0x14; 0
+    /// while +4 frees the layer or 800b21cc suspends the party's actors) pushes along heading table 800adfa8[bits 11..13]
+    /// + 800b2178 at speed 800adfc4[bits 9..10] * 16 * 800b218c &gt;&gt; 12 (8007b614: cos, 0, -sin). An actor in the air or
+    /// held (+0 &amp; 0x41800) takes the airborne push (0x4000) only. Otherwise a slope (0x400000) or slip (0x20000) triangle
+    /// slides it down its normal (+0x50..+0x58): the fall speed +0xf0 grows by the model's gravity up to 12 (24 on a
+    /// slope) units, the model's lift is half of it, and the slide (normal x/z * (fall &gt;&gt; 17) &lt;&lt; 4) is added (a slope also
+    /// stands the actor, +0x104 | 0x8000); then, standing on no carrier (+0x74 = 0xff, which only the unported
+    /// actor collision 80084158 / 80084a40 changes), a slip slides it again and the grounded push (0x8000) is added.
+    /// +4 bits 0x22000 (a Gear of the field mecha module) subtract the 801f8670 table's velocity: not on the disc path.
+    /// The one push: the scene's walk triangles carry no push or slide of their own.
+    /// </summary>
+    private void SurfaceMotion(int index)
+    {
+        var entity = Entities[index]; var actor = Host.Actor(index);
+        int layer = Host.ActorLayer(index);
+        int material = ((entity.Flags4 >> (layer + 3)) & 1) != 0 || Host.PartyActorsSuspended ? 0 : actor.Material;
+        int speed = (short)Host.OverlayHalf(PushSpeeds + ((material >> 8) & 6));
+        int heading = (Host.OverlayHalf(PushHeadings + ((material >> 10) & 0xe)) + (Host.SurfacePushHeading & 0xffff)) & 0xfff;
+        int scaled = unchecked((speed << 4) * (short)Host.SurfacePushScale) >> 12;       // 8007b614
+        var push = new Fixed3(unchecked(Xeno.Battling.BattlingMath.Cos(heading) * scaled), 0, unchecked(-(Xeno.Battling.BattlingMath.Sin(heading) * scaled)));
+        static Fixed3 Add(Fixed3 a, Fixed3 b) => new(unchecked(a.X + b.X), unchecked(a.Y + b.Y), unchecked(a.Z + b.Z));
+        if ((entity.Flags0 & 0x41800) != 0)
+        {
+            if ((material & 0x4000) != 0) actor.Motion40 = Add(actor.Motion40, push);
+        }
+        else
+        {
+            int slideX = 0, slideZ = 0;
+            if ((material & 0x420000) != 0)
+            {
+                var normal = Host.SurfaceNormal(index);
+                int x = unchecked(-(normal.X * normal.Y)) >> 15, z = unchecked(-(normal.Z * normal.Y)) >> 15;
+                Xeno.Battling.BattlingMath.Normalize(x == 0 ? 1 : x, 1, z == 0 ? 1 : z, out var unit);   // 80048d7c
+                int fall = actor.Fall >> 17;
+                slideX = unchecked((unit.X == 0 ? 1 : unit.X) * fall) << 4; slideZ = unchecked((unit.Z == 0 ? 1 : unit.Z) * fall) << 4;
+                int limit = (material & 0x400000) != 0 ? 0x18 : 0xc;
+                actor.Fall = (actor.Fall >> 16) < limit ? unchecked(actor.Fall + actor.Gravity) : limit << 16;
+                actor.Lift = actor.Fall >> 1;                                                      // model +0x10
+            }
+            if ((material & 0x400000) != 0)
+            {
+                actor.Motion40 = new(unchecked(actor.Motion40.X + slideX), actor.Motion40.Y, unchecked(actor.Motion40.Z + slideZ));
+                actor.Direction |= 0x8000;
+            }
+            if ((material & 0x20000) != 0) actor.Motion40 = new(unchecked(actor.Motion40.X + slideX), actor.Motion40.Y, unchecked(actor.Motion40.Z + slideZ));
+            if ((material & 0x8000) != 0) actor.Motion40 = Add(actor.Motion40, push);
+        }
+        if ((entity.Flags4 & 0x22000) == 0x22000) throw Error($"actor {index} has +4 bits 0x22000 (80082af4: the field mecha module's 801f8670 velocity table), not on the disc path");
     }
 
     /// <summary>The frame's draw pass (80075c54): every actor's field entity +0x40..+0x48 takes its whole drawn position.</summary>

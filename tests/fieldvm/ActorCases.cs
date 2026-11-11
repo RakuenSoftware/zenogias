@@ -116,6 +116,8 @@ internal static class ActorCases
             var materials = moving.GetProperty("materials"); host.Materials[0] = (int)materials[host.Layers.GetValueOrDefault(0)].GetUInt32();
             state.Material = (int)moving.GetProperty("material").GetUInt32(); state.Counter3 = (byte)moving.GetProperty("counter3").GetInt32(); state.Fall = moving.GetProperty("fall").GetInt32();
             state.ScaleX = (short)moving.GetProperty("scale")[0].GetInt32(); state.ScaleZ = (short)moving.GetProperty("scale")[1].GetInt32();
+            if (moving.TryGetProperty("normal", out var normal)) host.Normals[0] = (normal[0].GetInt32(), normal[1].GetInt32(), normal[2].GetInt32());
+            if (moving.TryGetProperty("push_scale", out var pushScale)) { host.SurfacePushScale = pushScale.GetInt32(); host.SurfacePushHeading = moving.GetProperty("push_heading").GetInt32(); host.PartyActorsSuspended = moving.GetProperty("suspended").GetInt32() != 0; }
             host.PlayerControlTicked = moving.GetProperty("tick").GetInt32() == 1; vm.ActorsSettled = moving.GetProperty("settled").GetInt32() == 1;
             if (moving.GetProperty("blocked").GetBoolean()) host.Blocked.Add(0);
             vm.ActorFrame();
@@ -211,6 +213,7 @@ internal static class ActorCases
             }
         }
         if (extra?.Invoke(item, host) is { } different) return different;
+        if (after.TryGetProperty("push", out var pushAfter) && (pushAfter[0].GetInt32() != (short)host.SurfacePushScale || pushAfter[1].GetInt32() != (ushort)host.SurfacePushHeading)) return $"800b218c / 800b2178 retail {pushAfter[0].GetInt32():x} {pushAfter[1].GetInt32():x}, runtime {host.SurfacePushScale:x} {host.SurfacePushHeading:x}";
         if (after.TryGetProperty("field", out var fieldAfter) && fieldAfter.GetInt32() != host.CurrentField) return $"8004f34c retail {fieldAfter.GetInt32():x}, runtime {host.CurrentField:x}";
         if (after.TryGetProperty("gears", out var gearsAfter) && (gearsAfter.GetInt32() != 0) != host.PartyGearGraphics) return $"800b2268 retail {gearsAfter.GetInt32()}, runtime {host.PartyGearGraphics}";
         if (motion)

@@ -151,6 +151,13 @@ public interface IFieldHost
     /// through the one mover; false when it cannot (no triangle under it, or the walk is blocked). With an
     /// <paramref name="elevation"/> (+0 bit 0x40000, 8007b9f4) the actor ends at that height instead of the surface's.</summary>
     bool WalkActor(int actor, Fixed3 step, int? elevation = null);
+    /// <summary>Script entity +0x50..+0x58: the plane normal (8007b07c) of the triangle under the actor on its walk layer, as
+    /// the frame's commit (800815f0) left it.</summary>
+    (int X, int Y, int Z) SurfaceNormal(int actor);
+    /// <summary>800b218c (fe 39; 0x1000 on field entry): the surface push's speed scale (4096 = 1).</summary>
+    int SurfacePushScale { get; set; }
+    /// <summary>800b2178 (7f; 0 on field entry): the angle added to every pushing material's heading.</summary>
+    int SurfacePushHeading { get; set; }
     /// <summary>Script entity +0x10: the actor's walk layer.</summary>
     int ActorLayer(int actor);
     /// <summary>800adb68: the controlled actor had its control step this frame (a7).</summary>
@@ -227,7 +234,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual bool ScriptsSuspended => false;
     public FieldMovie Movie { get; } = new();
     public virtual bool FirstActorOnly => Movie.State == 1;
-    public virtual bool PartyActorsSuspended => false;
+    public virtual bool PartyActorsSuspended { get; set; }
     public virtual int PartyActor(int slot) => _party[slot];
     public int Buttons { get; set; }
     public int AccumulatedButtons { get; set; }
@@ -313,6 +320,10 @@ public class UnboundFieldHost : IFieldHost
     public virtual int SurfaceMaterial(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Materials, actor);
     /// <summary>Walks recorded as "walk(actor,x,y,z)"; <see cref="Blocked"/> actors cannot move.</summary>
     public readonly System.Collections.Generic.HashSet<int> Blocked = new();
+    public readonly System.Collections.Generic.Dictionary<int, (int X, int Y, int Z)> Normals = new();
+    public virtual (int X, int Y, int Z) SurfaceNormal(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Normals, actor);
+    public int SurfacePushScale { get; set; } = 0x1000;
+    public int SurfacePushHeading { get; set; }
     public virtual bool WalkActor(int actor, Fixed3 step, int? elevation = null) { Calls.Add($"walk({actor},{step.X},{step.Y},{step.Z})"); return !Blocked.Contains(actor); }
     public virtual int ActorLayer(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Layers, actor);
     public bool PlayerControlTicked { get; set; }

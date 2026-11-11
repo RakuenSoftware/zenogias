@@ -86,6 +86,7 @@ class ActorSandbox(base.Sandbox):
                                (0x800b0078, ENTITIES), (0x800b06b8, ACTORS), (0x800afd1c, 0), (0x800b00c0, 0), (0x800affec, case['ended']),
                                (GEAR_GRAPHICS, case['gears']), (CONTROLLED, case['controlled']), (CHANGE, case['change']), (CAMPAIGN_POINTER, CAMPAIGN), (CURRENT_FIELD, case['field']), (BANKS_POINTER, BANKS)):
             self.w(address, struct.pack('<I', value))
+        self.w(0x800b218c, struct.pack('<h', 0x1000)); self.w(0x800b2178, struct.pack('<H', 0))
         self.w(PARTY_ACTORS, struct.pack('<3I', *case['party'])); self.w(PARTY_CHARACTERS, struct.pack('<3I', *case['characters']))
         self.w(IDLE_MARKS, bytes([case['idle_marks']])); self.w(HELD, struct.pack('<h', case['held']))
         for window in range(4): self.w(DIALOGUES + window * 0x498, struct.pack('<h', case['dialogues'][window]))
@@ -141,6 +142,7 @@ class ActorSandbox(base.Sandbox):
                     party=list(struct.unpack('<3I', self.r(PARTY_ACTORS, 12))), in_gear=list(self.r(CAMPAIGN + 0x22b1, 3)), controlled=struct.unpack('<I', self.r(CONTROLLED, 4))[0],
                     calls=[call for call in self.calls if call['name'] not in ('sync', 'talk')],
                     yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
+        after['push'] = [struct.unpack('<h', self.r(0x800b218c, 2))[0], struct.unpack('<H', self.r(0x800b2178, 2))[0]]
         after['field'] = struct.unpack('<I', self.r(CURRENT_FIELD, 4))[0]; after['gears'] = struct.unpack('<I', self.r(GEAR_GRAPHICS, 4))[0]
         self.collect(case, after)
         return after
@@ -205,6 +207,8 @@ def instruction(rng, op):
     if op in (0x54, 0x55):
         flags = rng.randrange(256)
         return bytes([op, rng.randrange(4)]) + (struct.pack('<h', rng.randrange(-1500, 1500)) if flags & 0x80 else u16(base.variable(rng))) + bytes([flags]) + (literal_or_variable([0, 1, 2, 5, 30]) if op == 0x55 else b'')
+    if op == 0x139: return bytes([0xfe, 0x39]) + literal_or_variable([0x1000, 0x800, 0, 0x7fff])
+    if op == 0x7f: return bytes([op]) + literal_or_variable([0, 0x400, 0x800, 0x7fff])
     if op == 0x1e: return bytes([op])
     if op == 0x2c: return bytes([op, rng.choice([0, 1, 2, 5, 0x20, 0xff, rng.randrange(256)])])
     if op in (0x6f, 0x1a): return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])]) if op == 0x6f else bytes([op, rng.randrange(4)])
@@ -229,7 +233,7 @@ def instruction(rng, op):
 
 WALK_TO = 0x100000  # pseudo opcode: 80099ac0 called directly with each slot mode
 WALK3D = (0x4c, 0x4d, 0x50, 0x51, 0x45, 0x54, 0x55)
-OPCODES = [*WALK3D, 0x1e, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
+OPCODES = [*WALK3D, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
 
 
 def actor_words(rng):
