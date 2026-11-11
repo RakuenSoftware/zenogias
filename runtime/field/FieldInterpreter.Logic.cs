@@ -27,6 +27,11 @@ public sealed partial class FieldInterpreter
         Register(0x39, static vm => vm.Store(vm.Get(vm.U16(1)) - vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d804
         Register(0x3a, static vm => vm.Store(vm.Get(vm.U16(1)) | 1 << vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d644
         Register(0x3b, static vm => vm.Store(vm.Get(vm.U16(1)) & ~(1 << vm.Operand(3, vm.U8(5), 0x40)), 6)); // 8009d408
+        Register(0xde, static vm => vm.Store(unchecked(vm.Get(vm.U16(1)) * vm.Operand(3, vm.U8(5), 0x40)), 6)); // 8009d6d8
+        // 6d / 6e var angle amplitude flags (8009a6ac / 8009a768): var = (rsin / rcos(angle) * amplitude) >> 12 (8003f8b0 /
+        // 8003f8cc); angle +3 (flags 0x40), amplitude +5 (0x20); 8 bytes.
+        Register(0x6d, static vm => vm.Store(unchecked(Xeno.Battling.BattlingMath.Sin(vm.Operand(3, vm.U8(7), 0x40)) * vm.Operand(5, vm.U8(7), 0x20)) >> 12, 8));
+        Register(0x6e, static vm => vm.Store(unchecked(Xeno.Battling.BattlingMath.Cos(vm.Operand(3, vm.U8(7), 0x40)) * vm.Operand(5, vm.U8(7), 0x20)) >> 12, 8));
         Register(0x3c, static vm => vm.Store(vm.Get(vm.U16(1)) + 1, 3));         // 8009d340
         Register(0x3d, static vm => vm.Store(vm.Get(vm.U16(1)) - 1, 3));         // 8009d3a4
         Register(0x3e, static vm => vm.Store(vm.Get(vm.U16(1)) & vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d5b8
