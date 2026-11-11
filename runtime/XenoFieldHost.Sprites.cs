@@ -110,9 +110,13 @@ public sealed partial class XenoFieldHost
         _spriteAssets[actor] = asset;
         var state = Actor(actor);
         Array.Clear(state.Model);
-        var task = new BattleEffectTask(state.Model) { Name = $"field actor {actor}", Primary = bank, Alternate = bank, Code = bank.Data };
+        var task = new BattleEffectTask(state.Model) { Name = $"field actor {actor}", Primary = bank, Code = bank.Data };
+        _spriteSetups[actor] = (bank, placement);
         task.Initialize();
-        task.Animations = animation => animation >= 0 ? (bank.Data, bank.AnimationHeader(animation)) : throw new BattleEffectException($"Field actor {actor}: sprite animation {animation} names the alternate set (+4c), which 80076ac0 does not give.");
+        // 800245d8: animation n from the primary set (+48), ~n from the alternate (+4c: fe 4b binds the actor's file there).
+        task.Animations = animation => animation >= 0 ? (bank.Data, bank.AnimationHeader(animation))
+            : task.Alternate is { } alternate ? (alternate.Data, alternate.AnimationHeader(~animation))
+            : throw new BattleEffectException($"Field actor {actor}: sprite animation {animation} names the alternate set (+4c), and no file is bound to the object (fe 4a / fe 4b).");
         task.AliasTable = bank.AnimationTable + ((bank.U16(bank.AnimationTable) & 0x3f) + 1) * 2;
         task.SetOrigin = placement.Origin;
         task.Set16(0x2c, 0x1000); task.SetObject16(6, 0x1000); task.SetObject16(8, 0x1000); task.SetObject16(0xa, 0x1000);   // 80022000
@@ -120,6 +124,8 @@ public sealed partial class XenoFieldHost
         task.Set32(0x40, task.U32(0x40) & 0xfffe1fffu);
         task.Travel = new byte[BattleEffectTask.TravelSize]; task.VmWord |= 1u;                         // 8002440c: outside a battle
         _spriteTasks[actor] = task; _spriteActors[task] = actor;
+        task.Set32(0x3c, task.U32(0x3c) | 0x40000000u);                                                 // 800244bc: 800222bc attaches +48
+        AlternateSet(actor);
         SpriteVm.StartAnimation(task, 0);                                                               // 800244ec
         task.Set32(0x40, (task.U32(0x40) & ~0x1f00u) | 3u << 8);                                        // 80021c00(task, 3)
         task.Set16(0x2c, 0xc00); task.Set16(0x82, 0x2000);
@@ -145,6 +151,25 @@ public sealed partial class XenoFieldHost
         }
         _spritesDrew.Add(actor); _shownFrames.Remove(actor);
         PresentSprites();
+    }
+
+    private readonly Dictionary<int, (SpriteBank Bank, FieldSpritePlacement Placement)> _spriteSetups = new();
+
+    /// <summary>fe 4b / fe 4e: the actor's drawn object takes (or loses) its bound file as the alternate set +4c (80021bf0);
+    /// the file is a sprite bank decoded by the one decoder, and the drawing carries its frames beside the primary's.</summary>
+    private void AlternateSet(int actor)
+    {
+        if (!_spriteTasks.TryGetValue(actor, out var task) || !_spriteSetups.TryGetValue(actor, out var setup) || Drawings == null) return;
+        var alternate = BoundActorFiles.TryGetValue(actor, out var file) ? new SpriteBank(file) : null;
+        task.Alternate = alternate;
+        // fe 4e drops the file: +4c goes, but the attached set (+44) stays until the next 800245d8 attaches another, so the
+        // drawing keeps the frames it may still show.
+        if (alternate == null) return;
+        var (asset, _) = Drawings.Bank(setup.Placement, Scene.PresentationHz, alternate);
+        _spriteAssets[actor] = asset;
+        var error = Scene.SetCharacter(Id(actor), asset, preservePresentation: true);
+        if (error != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot take its drawing with the alternate set: {error}");
+        _shownFrames.Remove(actor); _spritesDrew.Add(actor);
     }
 
     /// <summary>A byte of the field overlay (loaded at 8006faf0).</summary>
@@ -227,7 +252,7 @@ public sealed partial class XenoFieldHost
         foreach (int actor in _spritesDrew)
         {
             if (!_spriteTasks.TryGetValue(actor, out var task) || task.Frame == 0) continue;
-            string clip = $"frame.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
+            string clip = $"{(task.OnAlternate && task.Alternate != null ? "alternate" : "frame")}.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
             if (_shownFrames.GetValueOrDefault(actor) == clip) continue;
             var shown = Scene.SetActorAnimation(Id(actor), clip);
             if (shown != Error.Ok) throw new InvalidOperationException($"Field actor {actor}: its drawing has no frame clip {clip} ({shown}).");

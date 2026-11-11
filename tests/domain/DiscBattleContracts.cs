@@ -93,14 +93,11 @@ internal static class DiscBattleContracts
     internal static XenoWorld Campaign(XenoDisc disc, string[] parts, out string newGame)
     {
         var world = XenoNewGame.Create(disc);
-        // --battle-world=SAVE: the campaign a save holds (a route save earned by play) instead of New Game. A record saved
-        // before Gear +f/+74 were typed gets them back from the kernel block (GearEquipmentCatalog.InitializeMenuFields).
+        // --battle-world=SAVE: the campaign a save holds (a route save earned by play) instead of New Game.
         if (World is { } save)
         {
             using var document = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(save));
             world = XenoWorld.ReadSave(document.RootElement);
-            var equipment = DiscMenuCatalogs.For(disc).GearEquipment;
-            for (int id = 0; id < 11; id++) if (world.Roster.TryGet(id, out var member) && (uint)member.Gear.Id < GearEquipmentCatalog.Gears) equipment.InitializeMenuFields(member.Gear);
         }
         newGame = string.Join('+', Enumerable.Range(0, 3).Select(slot => world.PartyIdentity(slot)).Where(id => id != XenoWorld.EmptyPartySlot));
         if (parts.Length > 1)
@@ -119,6 +116,13 @@ internal static class DiscBattleContracts
     private static void Run(XenoDisc disc, XenoWorld world, BattleEncounter encounter, BattleArenaData arena, int field, int formation, string newGame, string[] parts, bool drawn, bool menu, bool items, bool fight)
     {
         var state = encounter.State;
+        // Gear bytes no routine writes (+f, +74): a save that predates them reads the kernel's (GearKernelRecords).
+        foreach (int slot in Enumerable.Range(0, 3)) if (state[slot].Filled && state[slot].Mounted)
+        {
+            var gear = state[slot].Character.Gear; bool saved = gear.SavedAttribute74 >= 0;
+            Console.WriteLine($"DISC_BATTLE_GEAR_KERNEL slot={slot} gear={gear.Id} attribute74={gear.Attribute74} second_gun={gear.SecondGunId} from={(saved ? "record" : "kernel")}");
+            if (gear.Attribute74 < 0 || gear.SecondGunId < 0) throw new Exception($"Gear {gear.Id} has no +74/+f after the battle loaded.");
+        }
         Console.WriteLine($"DISC_BATTLE battle={field}.{formation} new_game_party={newGame} arena_models={arena.Models.Count} arena_objects={arena.Objects.Count}");
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {

@@ -94,11 +94,12 @@ public sealed class BattleStretchDrawing(BattleEffectTask task) : BattleModuleDr
 {
     public readonly BattleEffectTask Task = task;
     public int X, Y, Z;
-    public override void Tick()
+    public override bool Tick()
     {
         int vx = Task.S32(0xc), vy = Task.S32(0x10), vz = Task.S32(0x14);
         X += vx; Y += vy; Z += vz;
         Task.Set32(0, Task.S32(0) - vx); Task.Set32(4, Task.S32(4) - vy); Task.Set32(8, Task.S32(8) - vz);
+        return false;
     }
 }
 
@@ -109,5 +110,5 @@ public sealed class BattleTrailDrawing(BattleEffectTask task, int x, int y, int 
     public readonly BattleEffectTask Task = task;
     public readonly int StartX = x, StartY = y, StartZ = z;
     public int Length;
-    public override void Tick() => Length -= Task.S32(0x18);
+    public override bool Tick() { Length -= Task.S32(0x18); return false; }
 }

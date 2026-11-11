@@ -404,7 +404,7 @@ internal static class XenoDomainContracts
                         else
                         {
                             var actor = participant.Character;
-                            actual = path[2].GetString() switch { "max_hp"=>actor.MaxHp,"gear_max_hp"=>actor.Gear.MaxHp,"gear_hp"=>actor.Gear.Hp, "hp" => actor.Hp, "status7c" => actor.Status7c, "status80" => actor.Status80,"status84"=>actor.Status84,"status88"=>actor.Status88,"status8c"=>actor.Status8c, "commands_enabled" => actor.CommandsEnabled, "kill_tracker" => actor.KillTracker,"gear_status7c"=>actor.Gear.Status7c,"gear_status80"=>actor.Gear.Status80,"fuel"=>actor.Gear.Fuel,"status_timers"=>actor.StatusTimers[int.Parse(path[3].GetString()!)], _ => throw new Exception("Unhandled arithmetic assertion.") };
+                            actual = path[2].GetString() switch { "max_hp"=>actor.MaxHp,"gear_max_hp"=>actor.Gear.MaxHp,"gear_hp"=>actor.Gear.Hp, "hp" => actor.Hp, "status7c" => actor.Status7c, "status80" => actor.Status80,"status84"=>actor.Status84,"status88"=>actor.Status88,"status8c"=>actor.Status8c, "commands_enabled" => actor.CommandsEnabled, "kill_tracker" => actor.KillTracker,"gear_status7c"=>actor.Gear.Status7c,"gear_status80"=>actor.Gear.Status80,"gear_status82"=>actor.Gear.Status82,"gear_status84"=>actor.Gear.Status84,"gear_status86"=>actor.Gear.Status86,"stop_ticks"=>actor.StopTicks,"fuel"=>actor.Gear.Fuel,"status_timers"=>actor.StatusTimers[int.Parse(path[3].GetString()!)], _ => throw new Exception("Unhandled arithmetic assertion.") };
                         }
                     }
                     else if (section == "battle" && path[1].GetString() == "damage")

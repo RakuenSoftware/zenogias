@@ -52,8 +52,19 @@ public partial class DiscBattleView
         if (slot >= 0) { ShowFrame(Encounter.State[slot].ActorId, task, slot); return; }
         if (task.Released) { RetireEffect(task); return; }
         if ((task.U32(0x3c) & 3) != 1 || task.Frame == 0) return;
-        int owner = Array.IndexOf(Playback.Sprites, Root(task));
-        if (owner < 0 || !_slotAssets.ContainsKey(owner)) return;
+        // The owner is the combatant whose entity (800c3eb0 + 8c8ch + slot*4) the task descends from: a sprite, or a Gear's
+        // body, which a Gear program's cast (73 -> 800b8068 -> 800b7e94) spawns an ability's drawing on. A body draws no
+        // sprite of its own: its first drawn set becomes the slot's drawing, which only effect actors carry.
+        int owner = Array.IndexOf(Playback.Bodies, Root(task));
+        if (owner < 0) return;
+        if (!_slotAssets.ContainsKey(owner))
+        {
+            if (Playback.Sprites[owner] != null || task.FrameSet is not { } set) return;
+            // Frame clips only: the effect interpreter chooses the frames; the set's animations run on the interpreter.
+            _drawings[owner] = (set, set.SheetPictures ? new Xeno.Disc.SpriteSheet(Vram, (0, 0)) : null, new SortedSet<int>());
+            if (set.SheetPictures) _sheetSetSlots.Add(owner);
+            Draw(owner, GetNode<XenogearsAssets>("/root/XenogearsAssets"));
+        }
         if (!_effectActors.TryGetValue(task, out var actor))
         {
             if (!_freeEffectActors.TryPop(out actor!)) throw new InvalidOperationException($"Battle effect task {task.Name}: all {EffectActorCount} effect actors are drawing.");
@@ -68,7 +79,8 @@ public partial class DiscBattleView
         _shownEffects.TryGetValue(actor, out var shown);
         if (slot >= 0 && Playback.Sprites[slot] != task && _slotAssets.TryGetValue(slot, out var asset) && !ReferenceEquals(shown.Asset, asset))
         {
-            if (Field.SetCharacter(actor, asset) != Error.Ok) throw new InvalidOperationException($"Effect actor {actor} cannot take the drawing of slot {slot}.");
+            var taken = Field.SetCharacter(actor, asset);
+            if (taken != Error.Ok) throw new InvalidOperationException($"Effect actor {actor} cannot take the drawing of slot {slot} ({taken}).");
             Field.SetCharacterVisibility(actor, true);
             shown = (asset, "", default);
         }

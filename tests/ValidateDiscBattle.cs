@@ -53,11 +53,8 @@ public partial class ValidateDiscBattle : Node
             loop.Campaign = null;
             if (worldSave != "")
             {
-                // A record saved before Gear +f/+74 were typed gets them back from the kernel block (InitializeMenuFields).
-                var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
                 using var document = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(worldSave));
-                var campaign = loop.Campaign = XenoWorld.ReadSave(document.RootElement); var equipment = DiscMenuCatalogs.For(disc).GearEquipment;
-                for (int id = 0; id < 11; id++) if (campaign.Roster.TryGet(id, out var member) && (uint)member.Gear.Id < GearEquipmentCatalog.Gears) equipment.InitializeMenuFields(member.Gear);
+                loop.Campaign = XenoWorld.ReadSave(document.RootElement);
             }
             if (party != "")
             {

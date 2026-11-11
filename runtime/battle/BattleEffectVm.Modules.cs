@@ -9,8 +9,8 @@ namespace Xeno.Battle;
 /// </summary>
 public abstract class BattleModuleDrawing
 {
-    /// <summary>The module's tick (kernel +08), once per battle frame.</summary>
-    public abstract void Tick();
+    /// <summary>The module's tick (kernel +08), once per battle frame; true when the task ends itself (its +0c).</summary>
+    public abstract bool Tick();
 }
 
 /// <summary>
@@ -26,7 +26,7 @@ public sealed class BattleWaveDrawing(BattleEffectTask sprite, int phase, int am
     public int Phase = phase;
     public readonly int Amplitude = amplitude, AmplitudeStep = amplitudeStep, PhaseStep = phaseStep, PhaseStepGrowth = phaseStepGrowth, Speed = speed;
     /// <summary>801fc000: +4c += +50.</summary>
-    public override void Tick() => Phase += Speed;
+    public override bool Tick() { Phase += Speed; return false; }
 }
 
 public sealed partial class BattleEffectVm

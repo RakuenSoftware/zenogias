@@ -626,7 +626,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <summary>fe 4b: the file the actor's drawn object takes as +0x4c (80021bf0); the reader of that word is not traced, so
     /// the file stays with the actor here.</summary>
     public readonly Dictionary<int, byte[]> BoundActorFiles = new();
-    public void BindActorFile(int actor) { if (_actorFiles.Remove(actor, out var words)) BoundActorFiles[actor] = words; }
+    public void BindActorFile(int actor) { if (_actorFiles.Remove(actor, out var words)) { BoundActorFiles[actor] = words; AlternateSet(actor); } }
     /// <summary>98 / 12: the one transition owner takes the change (scripts stop while it is pending, 800adb1c) and
     /// the disc field view hands it to the title loop.</summary>
     public void FieldChangeRequested()
