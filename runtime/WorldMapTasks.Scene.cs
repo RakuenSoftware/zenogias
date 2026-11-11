@@ -123,12 +123,9 @@ public sealed class WorldMapTasks
         if (ground.Ok) at.Y = ground.Position.Y;
         leader.Position = at;
         _scene.UpdateCharacterDirection(_scene.PlayerId, false, (place.Heading & 0xfff) * Mathf.Tau / 4096);
-        Arrived = place;
+        _owner.Arrival = place;
         world.WorldMap.Saved[0] = (ushort)(place.X >> 12); world.WorldMap.Saved[1] = (ushort)(place.Z >> 12); world.WorldMap.Saved[2] = (ushort)place.Heading;
     }
-
-    /// <summary>Where the last arrival placed the party, and by which branch.</summary>
-    public WorldMapArrivalPlace Arrived { get; private set; }
 
     /// <summary>One map frame (update 0x80072238): the party task, the movers and the map loop's checks.</summary>
     public void Frame(XenoWorld world)

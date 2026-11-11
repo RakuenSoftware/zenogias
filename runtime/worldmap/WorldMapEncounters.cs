@@ -27,6 +27,9 @@ public sealed partial class WorldMapEncounters
     private bool _entered, _arrived;
     private int _lastX, _lastZ;
 
+    /// <summary>Where the map's arrival placed the party (<see cref="WorldMapArrivalRoutine"/>), null before the map starts.</summary>
+    public WorldMapArrivalPlace? Arrival { get; set; }
+
     public WorldMapEncounters(WorldMapPackage package, bool armed) { Package = package; Armed = armed; }
 
     /// <summary>80075228: clear the timers; the first step refills them.</summary>
@@ -124,12 +127,12 @@ public sealed partial class WorldMapEncounters
 
     /// <summary>80073448 + 8008e190: an aboard arrival in a scripted mode starts the Yggdrasil at the saved position
     /// when travel flag 0x2000 is set (and clears it), otherwise at the entry point.</summary>
-    public void BeginDeparture(XenoWorld world, int mode, int entryX, int entryZ)
+    public void BeginDeparture(XenoWorld world, int mode, WorldMapArrivalPlace place)
     {
         var travel = world.WorldMap; var rules = Package.Yggdrasil ?? throw new InvalidOperationException("The installed map has no Yggdrasil rules.");
         if (!travel.Aboard) throw new InvalidOperationException($"World-map arrival mode {mode} needs the party aboard the Yggdrasil (travel flag 0x4000).");
-        int x = entryX, z = entryZ;
-        if (travel.ArrivesAtSavedPosition) { x = (short)travel.YggdrasilX; z = (short)travel.YggdrasilZ; travel.Flags = (ushort)(travel.Flags & ~0x2000); }
+        // The place is the one arrival routine's (WorldMapArrivalRoutine: entry point, or with flag 0x2000 the saved place).
+        int x = place.X >> 12, z = place.Z >> 12;
         Departure = new WorldMapYggdrasil(rules, mode, x, z, travel.YggdrasilHeading, travel.YggdrasilType); _departureMode = mode; _entered = true; Enabled = false;
     }
 

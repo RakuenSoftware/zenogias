@@ -16,6 +16,9 @@ namespace Xeno.Tests;
 /// place; then --exit-walk leads to a map exit, entered with confirm (or by contact), which must arrive in a field through
 /// the map's entry table. Args: --disc-root=PATH --field=F --entry=E --walk=... [--map --map-walk=... --exit-walk=...
 /// --exit-field=N] [--capture=PREFIX] [--ticks=N] [--field-battles=N].
+/// A later configuration starts from a campaign earned by real play (--world=SAVE, a campaign written by a route
+/// validator) entering the map as a field's 56 does (--map-arrival=POSITION:MODE[:HEADING], the save record's +0x231e,
+/// +0x2320 and +0x231c; heading -1 is the camera heading 0 + 0x800): nothing in the campaign is changed.
 /// </summary>
 public partial class ValidateDiscWorldMap : Node
 {
@@ -107,6 +110,7 @@ public partial class ValidateDiscWorldMap : Node
         {
             TitleLoop.DiscFields = true;
             int field = 15, entry = 0, ticks = 30000, fieldBattles = 1, exitField = -1; bool map = false, cycle = false;
+            string worldFile = ""; WorldMapArrival? arrival = null; int arrivalPosition = 0;
             Steering? fieldRoute = null, mapRoute = null, exitRoute = null;
             var walk = Walk("up:90,right:90,down:90,left:90"); List<(string?, int)> mapWalk = Walk("up:60,left:60,down:60,right:60"), exitWalk = new();
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -123,12 +127,27 @@ public partial class ValidateDiscWorldMap : Node
                 else if (arg.StartsWith("--route=", StringComparison.Ordinal)) fieldRoute = new Steering(Points(arg[8..]), "field route");
                 else if (arg.StartsWith("--map-route=", StringComparison.Ordinal)) mapRoute = new Steering(Points(arg[12..]), "map route");
                 else if (arg.StartsWith("--exit-route=", StringComparison.Ordinal)) exitRoute = new Steering(Points(arg[13..]), "exit route");
+                else if (arg.StartsWith("--world=", StringComparison.Ordinal)) worldFile = arg[8..];
+                else if (arg.StartsWith("--map-arrival=", StringComparison.Ordinal))
+                {
+                    var parts = arg[14..].Split(':'); arrivalPosition = int.Parse(parts[0]);
+                    int heading = parts.Length > 2 ? int.Parse(parts[2]) : -1;
+                    arrival = new WorldMapArrival(((heading & 0xffff) == 0xffff ? 0 : heading) + 0x800 & 0xfff, parts.Length > 1 ? int.Parse(parts[1]) : 1);
+                }
                 else if (arg == "--map") map = true;
                 else if (arg == "--cycle") cycle = true;
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
-            loop.Campaign = null; loop.ChangeField(field, entry);
+            loop.Campaign = null;
+            if (worldFile != "")
+            {
+                using var saved = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(worldFile));
+                loop.Campaign = XenoWorld.ReadSave(saved.RootElement.TryGetProperty("world", out var inner) ? inner : saved.RootElement);
+                GD.Print($"DISC_WORLDMAP campaign {worldFile} progress={loop.Campaign.Variables.Read(0, false)} flags={loop.Campaign.WorldMap.Flags:x4} party={loop.Campaign.PartyIdentity(0)},{loop.Campaign.PartyIdentity(1)},{loop.Campaign.PartyIdentity(2)}");
+            }
+            if (arrival is { } start) { map = true; field = TitleLoop.WorldMapField; entry = arrivalPosition; loop.ChangeField(TitleLoop.WorldMapField, arrivalPosition, start); }
+            else loop.ChangeField(field, entry);
             // stage: 0 field walk, 1 map walk to a battle, 2 map walk to an exit, 3 arrived in a field
             int stage = 0, step = 0, left = walk[0].Item2, battles = 0, fieldWins = 0, mapWins = 0, mapTicks = 0, confirmAge = 0;
             List<(string?, int)> schedule = walk; int lastField = -1; bool inBattle = false; uint goldBefore = 0; long expBefore = 0; int mapX = 0, mapZ = 0, battleField = -1; WorldMapEncounters? mapOwner = null;
@@ -178,6 +197,11 @@ public partial class ValidateDiscWorldMap : Node
                     if (loop.FieldId == TitleLoop.WorldMapField)
                     {
                         if (stage == 0) { stage = 1; schedule = mapWalk; step = 0; left = schedule[0].Item2; summary += $" entered_map_from={lastField} arrival_entry={loop.FieldEntry}"; }
+                        if (IsInstanceValid(loop.FieldView) && loop.FieldView!.ScriptState?.WorldMap?.Arrival is { } placed)
+                        {
+                            summary += $" arrival={placed.Source}:{placed.X >> 12},{placed.Z >> 12}:h{placed.Heading} configuration={loop.WorldMapConfiguration}";
+                            GD.Print($"DISC_WORLDMAP arrival source={placed.Source} at=({placed.X >> 12},{placed.Z >> 12}) heading={placed.Heading} configuration={loop.WorldMapConfiguration} travel_mode={loop.Campaign!.WorldMap.EntryTravelMode(loop.Campaign.PartyRecord(0)?.Mounted == true)}");
+                        }
                         mapTicks = 0;
                     }
                     else if (stage == 2)
@@ -201,7 +225,7 @@ public partial class ValidateDiscWorldMap : Node
                     mapTicks++;
                     if (mapTicks == 90) await Capture("map");
                     var owner = loop.FieldView.ScriptState!.WorldMap!;
-                    if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} prompt=\"{(loop.FieldView.Field.InputPrompt.Visible ? loop.FieldView.Field.InputPrompt.Text : "")}\"");
+                    if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} prompt=\"{(loop.FieldView.Field.InputPrompt.Visible ? loop.FieldView.Field.InputPrompt.Text : "")}\"");
                     // A shown exit name (stage 2): confirm enters it as a player does.
                     if (stage == 2 && loop.FieldView.Field.InputPrompt.Visible && exitRoute is null or { Done: true }) { confirmAge++; Hold(confirmAge % 12 < 2 ? "ui_accept" : null); loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
                 }
