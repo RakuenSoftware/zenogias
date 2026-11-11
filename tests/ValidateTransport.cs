@@ -303,10 +303,11 @@ public partial class ValidateTransport:Node
                 field.AdvanceDialogue();
                 foreach(string speaker in field.Dialogues.Keys)if(int.TryParse(speaker,out int actor) && (uint)actor<64)speakers|=1UL<<actor;
                 foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right","field_jump","ui_cancel"})Input.ActionRelease(action);
-                if(stage is Stage.Deck or Stage.Hold or Stage.Duel or Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity && loop.NativeBattle is { } battle)
+                if(stage is Stage.Deck or Stage.Hold or Stage.Duel or Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity or Stage.Story && loop.NativeBattle is { } battle)
                 {
                     if(stage==Stage.CavePower && (!fei.Mounted || !world.Roster.Get(3).Mounted))throw new InvalidOperationException("The generator gondola enabled encounters during its original on-foot trip.");
-                    if(battle.Field!=initial && !(stage==Stage.CaveLift && battle.Field==69) || (stage==Stage.Duel?battle.Formation!=2:stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?(battle.Formation is <1 or >5) && !(battle.Field==69 && battle.Formation==0) && !(stage==Stage.CaveCalamity && battle.Formation==15):battle.Formation<0 || battle.Formation>(stage==Stage.Hold?3:2)))throw new InvalidOperationException("The transport entered another battle family.");
+                    // A story stage fights whatever its scenes start (scripted Gear battles chain across fields).
+                    if(stage!=Stage.Story && (battle.Field!=initial && !(stage==Stage.CaveLift && battle.Field==69) || (stage==Stage.Duel?battle.Formation!=2:stage is Stage.CaveEntrance or Stage.CavePassage or Stage.CaveChamber or Stage.CaveShelter or Stage.CaveReturn or Stage.CaveSensor or Stage.CaveRetrace or Stage.CaveHallSensor or Stage.CaveGenerator or Stage.CavePower or Stage.CaveLift or Stage.CaveCalamity?(battle.Formation is <1 or >5) && !(battle.Field==69 && battle.Formation==0) && !(stage==Stage.CaveCalamity && battle.Formation==15):battle.Formation<0 || battle.Formation>(stage==Stage.Hold?3:2))))throw new InvalidOperationException("The transport entered another battle family.");
                     if(!fighting){retreating=initial is >=64 and <=67 && fei.Gear.Hp<fei.Gear.MaxHp/3;battleWon=battleEscaped=false;}fighting=true;
                     if(view.Encounter is { } encounter)
                     {
@@ -359,7 +360,7 @@ public partial class ValidateTransport:Node
                                 buttons=target<0?0x40:selected==target?0x20:selected<target?0x2000:0x8000;
                                 }
                             }
-                            else if(stage==Stage.CaveCalamity && battle.Formation==15 && actor.Mounted)buttons=GearCommand(encounter);
+                            else if((stage==Stage.CaveCalamity && battle.Formation==15 || stage==Stage.Story) && actor.Mounted)buttons=GearCommand(encounter);
                             else if(battle.Formation==5 && actor.Mounted && actor.Character.Id==0 && encounter.TechniqueAvailable(0) && !state.Controls.AttackPage)buttons=state.Controls.TechniqueCommand?0x20:0x1000;
                             else if(battle.Formation==5 && actor.Mounted && actor.Character.Id==3 && !state.Controls.AttackPage)buttons=state.Controls.GuardCommand?0x20:0x8000;
                             else if(!actor.Mounted && state.Controls.ItemsEnabled && actor.Hp<=actor.MaxHp/3 && world.Inventory.Quantity(1)>0 && !state.Controls.AttackPage)buttons=state.Controls.ItemCommand?0x20:0x4000;
@@ -588,7 +589,7 @@ public partial class ValidateTransport:Node
                             foreach(string action in new[]{"ui_up","ui_down","ui_left","ui_right"})Input.ActionRelease(action);
                             // Close and already facing the person: stand still and press, as a player would at a console.
                             bool facingPerson=Math.Abs(Mathf.AngleDifference(field.ActorHeadings.GetValueOrDefault(field.PlayerId),Mathf.Atan2(direction.X,direction.Z)))<.5f;
-                            if(!(facingPerson && reach.Length()<.7f)){if(selected.X!=0)Input.ActionPress(selected.X>0?"ui_right":"ui_left");if(selected.Y!=0)Input.ActionPress(selected.Y>0?"ui_down":"ui_up");}
+                            if(!(facingPerson && reach.Length()<1.2f && Xeno.XenoInteractionReach.Reaches(field,view.ScriptState!.Entities[int.Parse(person)].Flags0,person))){if(selected.X!=0)Input.ActionPress(selected.X>0?"ui_right":"ui_left");if(selected.Y!=0)Input.ActionPress(selected.Y>0?"ui_down":"ui_up");}
                             if((tick&15)==0){field._PhysicsProcess(0);field.RequestInteraction();storyPressed=true;}
                         }
                     }
