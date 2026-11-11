@@ -20,10 +20,13 @@ public sealed class WorldMapPackage
 {
     public int Configuration { get; private set; }
     public WorldMapYggdrasilRules? Yggdrasil { get; private set; }
+    /// <summary>Player control of the Yggdrasil and the map Gears; packages installed before it was converted have none.</summary>
+    public WorldMapControlRules? Controls { get; private set; }
     public int Width { get; private set; }
     public int Depth { get; private set; }
     private byte[] _cells = [];
     private readonly int[] _originX = new int[16], _originZ = new int[16], _normalX = new int[16], _normalZ = new int[16];
+    private int[]? _slideX, _slideZ;
     private readonly bool[] _passable = new bool[8 * 8];
     public WorldMapEntry[] Entries { get; private set; } = [];
     public readonly WorldMapExit[][] ExitGroups = new WorldMapExit[4][];
@@ -53,6 +56,13 @@ public sealed class WorldMapPackage
         {
             package._originX[shape] = origins[shape][0].GetInt32(); package._originZ[shape] = origins[shape][1].GetInt32();
             package._normalX[shape] = normals[shape][0].GetInt32(); package._normalZ[shape] = normals[shape][1].GetInt32();
+        }
+        // 80094088: the slide normals of the split shapes (8009b264); packages installed before the mover was converted have none.
+        if (splits.TryGetProperty("slides", out var slides))
+        {
+            if (slides.GetArrayLength() != 16) throw new ArgumentException("Invalid world-map slide table.");
+            package._slideX = new int[16]; package._slideZ = new int[16];
+            for (int shape = 0; shape < 16; shape++) { package._slideX[shape] = slides[shape][0].GetInt32(); package._slideZ[shape] = slides[shape][1].GetInt32(); }
         }
         var passability = document.GetProperty("passability");
         if (passability.GetArrayLength() != 8) throw new ArgumentException("Invalid world-map passability table.");
@@ -103,6 +113,8 @@ public sealed class WorldMapPackage
         }
         // The Yggdrasil task's rules; packages installed before they were converted have none.
         if (document.TryGetProperty("yggdrasil", out var yggdrasil) && yggdrasil.ValueKind == JsonValueKind.Object) package.Yggdrasil = WorldMapYggdrasilRules.Load(yggdrasil);
+        if (document.TryGetProperty("controls", out var controls) && controls.ValueKind == JsonValueKind.Object)
+            package.Controls = WorldMapControlRules.Load(controls, (package.Yggdrasil ?? throw new ArgumentException("World-map controls need the Yggdrasil rules (the kernel ratan2 octant).")).Arctangent);
         return package;
     }
 
@@ -119,6 +131,14 @@ public sealed class WorldMapPackage
         int cell = Cell(x, z), shape = _cells[cell];
         int side = ((((x >> 3) & 0xffff) - _originX[shape]) * _normalX[shape] >> 12) + ((((z >> 3) & 0xffff) - _originZ[shape]) * _normalZ[shape] >> 12);
         return side > 0 ? _cells[cell + 1] : _cells[cell + 2];
+    }
+
+    /// <summary>80094088 over 80093fe4: the slide normal {x, z} of the split shape of the point's cell.</summary>
+    public (int X, int Z) SlideNormal(int x, int z)
+    {
+        if (_slideX == null || _slideZ == null) throw new InvalidOperationException("The installed world-map package predates the converted terrain mover (no slide normals).");
+        int shape = _cells[Cell(x, z)];
+        return (_slideX[shape], _slideZ[shape]);
     }
 
     /// <summary>80094028: bits 26..29 of the vertex word under the point.</summary>
@@ -151,6 +171,17 @@ public sealed class WorldMapPackage
             if (x >= exit.X && exit.X + exit.Width >= x && z >= exit.Z && exit.Z + exit.Depth >= z) return index;
         }
         return -1;
+    }
+
+    /// <summary>80094238 as its callers see it: the shown exit's name (8009bd24), the message region's text (800a2e68) and the
+    /// exit record (800ad7d8, here its index in the group), each -1 when the point lies in none. The first record that
+    /// contains the point decides; a message region (kind 4) shows its text and no name.</summary>
+    public (int Shown, int Message, int Record) ExitShown(int group, int x, int z)
+    {
+        int index = ExitAt(group, x, z);
+        if (index < 0) return (-1, -1, -1);
+        var exit = ExitGroups[group][index];
+        return exit.Kind == WorldMapExitKind.Message ? (-1, exit.Name, -1) : (exit.Name, -1, index);
     }
 
     /// <summary>80075ecc..80075f04: the weight row for a story progress value.</summary>

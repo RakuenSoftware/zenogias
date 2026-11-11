@@ -1,0 +1,289 @@
+using System;
+using System.Text.Json;
+using Xeno.Battling;
+
+namespace Xeno;
+
+/// <summary>Installed rules of the Yggdrasil and map Gear tasks under player control, every value read from the
+/// world-map program (FAT file 37) by the converter with the instruction words it checked.</summary>
+public sealed class WorldMapControlRules
+{
+    /// <summary>Heading offsets of the pad's direction nibble (held &gt;&gt; 12) 1..12 against the camera heading (jump tables
+    /// 80070bb4 of the Yggdrasil and 80070b84 of the Gear, identical); null keeps the heading.</summary>
+    public required int?[] Directions { get; init; }
+    /// <summary>8008ef80..8008f000: the drawn heading turns at most this far a frame toward the pad's.</summary>
+    public required int ShipTurn { get; init; }
+    /// <summary>8008e0f0: headings 0, step, ... below 0x1000 are tried at this 20.12 distance with this mover row.</summary>
+    public required int DisembarkDistance { get; init; }
+    public required int DisembarkStep { get; init; }
+    public required int DisembarkMover { get; init; }
+    /// <summary>8008f8d0: the hull sinks this much a frame until it reaches the ground.</summary>
+    public required int Descent { get; init; }
+    /// <summary>8008f0bc: the hull's height above the ground after every step (y grows downward); 8008e2dc: on arrival.</summary>
+    public required int DrivingLift { get; init; }
+    public required int ArrivalLift { get; init; }
+    /// <summary>Terrain type the type-1 ship keeps state 3 on (8008f23c); anything else enters state 4.</summary>
+    public required int ShipTerrain { get; init; }
+    /// <summary>8008c580 / 8008c828: the Gear's speed +4a.</summary>
+    public required int GearSpeed { get; init; }
+    /// <summary>8008d1c4..8008d20c: the Gear walks out of the parked ship this far (map units) along the disembark heading.</summary>
+    public required int GearWalkOut { get; init; }
+    /// <summary>8008bec8: a scripted walk steps each axis by speed / 2 until it is within this many map units.</summary>
+    public required int Arrive { get; init; }
+    public required BattlingArctangent Arctangent { get; init; }
+
+    public static WorldMapControlRules Load(JsonElement source, BattlingArctangent arctangent)
+    {
+        var directions = source.GetProperty("directions"); var values = new int?[directions.GetArrayLength()]; int index = 0;
+        if (values.Length != 12) throw new ArgumentException("The pad direction table has twelve entries.");
+        foreach (var direction in directions.EnumerateArray()) values[index++] = direction.ValueKind == JsonValueKind.Null ? null : direction.GetInt32();
+        int Get(string name) => source.GetProperty(name).GetInt32();
+        return new()
+        {
+            Directions = values, ShipTurn = Get("ship_turn"), DisembarkDistance = Get("disembark_distance"), DisembarkStep = Get("disembark_step"), DisembarkMover = Get("disembark_mover"),
+            Descent = Get("descent"), DrivingLift = Get("driving_lift"), ArrivalLift = Get("arrival_lift"), ShipTerrain = Get("ship_terrain"), GearSpeed = Get("gear_speed"),
+            GearWalkOut = Get("gear_walk_out"), Arrive = Get("arrive"), Arctangent = arctangent
+        };
+    }
+
+    /// <summary>80090e14 / 80090c68 (first half): the pad heading from the held direction nibble and the camera heading.
+    /// Returns whether any direction bit is held (the velocity is then (rsin, -rcos) of the heading).</summary>
+    public bool Steer(int held, int camera, ref int heading, out int vx, out int vz)
+    {
+        int nibble = (held & 0xffff) >> 12;
+        if (nibble is >= 1 and <= 12 && Directions[nibble - 1] is int offset) heading = offset == 0 ? camera & 0xffff : (camera + offset) & 0xfff;
+        vx = vz = 0;
+        if ((held & 0xf000) == 0) return false;
+        vx = BattlingMath.Sin((short)heading); vz = -BattlingMath.Cos((short)heading); return true;
+    }
+}
+
+/// <summary>What one ship frame asks of the scene.</summary>
+public enum WorldMapShipEvent { None, Exit, Dock, Bridge, Disembarked }
+
+/// <summary>
+/// The Yggdrasil task (7: init 8008e190, update 8008e76c) under player control: type 1 driving (state 3, 8008ee78),
+/// the disembark (8008e0f0 and state 0x14, 8008f8d0) and the parked ship it leaves (state 1). Positions are 20.12 map
+/// units; Lift is the hull's height relative to the ground under it (y grows downward). One Frame is one 30 Hz frame;
+/// the campaign's saved Yggdrasil cells follow it (80090620 -> 8008e034, +0x1832). The saved height (+0x182e) needs
+/// the altitude routine 80093978, which is not converted: the cell keeps its last value.
+/// </summary>
+public sealed class WorldMapShip
+{
+    private readonly WorldMapPackage _map;
+    private readonly WorldMapControlRules _rules;
+    private readonly int _speed, _mover;
+    public int X { get; private set; }
+    public int Z { get; private set; }
+    /// <summary>+0x48: the pad heading the input writes, turned toward from the saved heading; the drawn heading.</summary>
+    public int Heading { get; private set; }
+    public int Lift { get; private set; }
+    public int State { get; private set; } = 3;
+    /// <summary>+0x78: the heading the disembark search found.</summary>
+    public int DisembarkHeading { get; private set; } = -1;
+    /// <summary>8009bd24 / 800a2e68 / 800ad7d8 after this frame's exit test (80094238, group 2): the shown exit's name,
+    /// the message region's text and the exit record (index into group 2), each -1 when none.</summary>
+    public int ShownName { get; private set; } = -1;
+    public int Message { get; private set; } = -1;
+    public int Record { get; private set; } = -1;
+    public int Frames { get; private set; }
+    private int _vx, _vz;
+
+    /// <summary>8008e2b0..8008e2fc (travel modes 4 and 5): state 3 at the arrival position with the arrival heading and the
+    /// hull 0x40000 above the ground; the type's speed (800709f8).</summary>
+    public WorldMapShip(WorldMapPackage map, WorldMapControlRules rules, int travelMode, int type, int x, int z, int heading)
+    {
+        _map = map; _rules = rules;
+        if (travelMode != 4) throw new InvalidOperationException($"Travel mode {travelMode} (Yggdrasil type {type}) has no converted player control; only type 1 (travel mode 4) is converted.");
+        var ygg = map.Yggdrasil ?? throw new InvalidOperationException("The installed map has no Yggdrasil rules.");
+        if ((uint)type >= (uint)ygg.Speeds.Length || ygg.Speeds[type] is not int speed) throw new InvalidOperationException($"Yggdrasil type {type} has no speed.");
+        _speed = speed; _mover = travelMode; X = x; Z = z; Heading = heading & 0xffff; Lift = rules.ArrivalLift;
+    }
+
+    public void Store(WorldMapTravelState travel)
+    {
+        travel.YggdrasilX = unchecked((ushort)(X >> 12)); travel.YggdrasilZ = unchecked((ushort)(Z >> 12)); travel.YggdrasilHeading = unchecked((ushort)Heading);
+    }
+
+    /// <summary>8008e0f0: the first heading 0, 0x100, ... whose 0x68-unit Gear step (mover row 2) the terrain accepts, or -1.</summary>
+    public static int DisembarkSearch(WorldMapPackage map, WorldMapControlRules rules, int x, int z)
+    {
+        for (int heading = 0; heading < 0x1000; heading += rules.DisembarkStep)
+            if (WorldMapMover.Move(map, rules.DisembarkMover, x, z, BattlingMath.Sin((short)heading), -BattlingMath.Cos((short)heading), rules.DisembarkDistance, out _, out _) == 1) return heading;
+        return -1;
+    }
+
+    private void ExitTest() => (ShownName, Message, Record) = _map.ExitShown(2, X, Z);
+
+    /// <summary>80090e14 (second half): circle in a shown exit -> 1, cross -> 4, triangle outside every exit and message
+    /// region -> the bridge request (8009d804); else 0.</summary>
+    public static int Input(int pressed, int shown, int message, out bool bridge)
+    {
+        bridge = false;
+        if ((pressed & 0x20) != 0 && shown != -1) return 1;
+        if ((pressed & 0x40) != 0) return 4;
+        if ((pressed & 0x10) != 0 && message == -1 && shown == -1) bridge = true;
+        return 0;
+    }
+
+    /// <summary>8008ef80..8008f034: the drawn heading turns from the saved one (+0x1832) toward the pad's by at most the step.</summary>
+    public static int Turn(int heading, int saved, int step)
+    {
+        int difference = (short)heading - (saved & 0xffff);
+        if (Math.Abs(difference) > 0x800) difference += difference < 0 ? 0x1000 : -0x1000;
+        if (Math.Abs(difference) > step) heading = (saved & 0xffff) + (difference < 0 ? -step : step);
+        return heading & 0xfff;
+    }
+
+    /// <summary>One map frame. <paramref name="held"/> and <paramref name="pressed"/> are the retail pad words (8009cd4c,
+    /// 8009bd10); <paramref name="camera"/> the camera heading 8009bd3a; <paramref name="travel"/> the campaign cells.</summary>
+    public WorldMapShipEvent Frame(int held, int pressed, int camera, WorldMapTravelState travel)
+    {
+        var result = WorldMapShipEvent.None; Frames++;
+        if (State == 3)
+        {
+            // 80090e14.
+            int heading = Heading; bool steering = _rules.Steer(held, camera, ref heading, out int vx, out int vz); Heading = heading;
+            if (steering) { _vx = vx; _vz = vz; }
+            int input = Input(pressed, ShownName, Message, out bool bridge);
+            if (bridge) result = WorldMapShipEvent.Bridge;
+            if (input == 1)
+            {
+                // 8008eea0: a dock record (kind 2) starts the docking sequence (8008f2a4); any other exit hands over to the
+                // exit prompt (8008faac).
+                result = _map.ExitGroups[2][Record].Kind == WorldMapExitKind.Dock ? WorldMapShipEvent.Dock : WorldMapShipEvent.Exit;
+            }
+            else if (input == 4)
+            {
+                // 8008eec4: a frame whose search fails does nothing else.
+                int found = DisembarkSearch(_map, _rules, X, Z);
+                if (found >= 0) { State = 0x14; DisembarkHeading = found; Record = ShownName = Message = -1; }
+            }
+            else
+            {
+                // 8008ef80..8008f034: turn the drawn heading toward the pad's from the saved one.
+                Heading = Turn(Heading, travel.YggdrasilHeading, _rules.ShipTurn);
+                if (WorldMapMover.Step(_map, _mover, X, Z, ref _vx, ref _vz, _speed << 12, out int nx, out int nz))
+                {
+                    // 8008f0b4..8008f124: no cylinder of a configuration without object tasks can stop the hull (the parked
+                    // ship registers the only one, type 7, and only while parked).
+                    X = nx; Z = nz; Lift = _rules.DrivingLift;
+                }
+                ExitTest(); _vx = _vz = 0;
+                if (_map.TerrainType(X, Z) != _rules.ShipTerrain) throw new InvalidOperationException($"The Yggdrasil left terrain type {_rules.ShipTerrain} at {X >> 12},{Z >> 12}: state 4 (8008f248) is not converted.");
+            }
+        }
+        else if (State == 0x14)
+        {
+            // 8008f8d0: sink to the ground, then hand the party to its Gears (messages 1:3, 4:3, 2:3/5:3, 3:3/6:3), clear the
+            // aboard and resume bits (8008f9ac) and reset the encounter timers (80075228); the ship parks in state 1.
+            Lift -= _rules.Descent;
+            if (Lift <= 0) { Lift = 0; State = 1; travel.Flags = (ushort)(travel.Flags & 0x3fff); result = WorldMapShipEvent.Disembarked; }
+        }
+        // 80090620: the campaign's saved cells follow the ship in every state.
+        Store(travel);
+        return result;
+    }
+}
+
+/// <summary>
+/// The player's Gear task (4: init 8008c530, update 8008c844) after the party leaves the Yggdrasil: state 0x30 places the
+/// Gear at the saved ship position facing the disembark heading, 0x31 walks it 0x60 units out (8008bec8), 0x32 makes it
+/// the party's mover (travel mode 2, 8008d340), and state 1 drives it with the pad (80090c68, mover 80095414 row 2,
+/// encounter step 8007528c on every accepted step with a velocity, exit group 1).
+/// </summary>
+public sealed class WorldMapGear
+{
+    private readonly WorldMapPackage _map;
+    private readonly WorldMapControlRules _rules;
+    public int X { get; private set; }
+    public int Z { get; private set; }
+    public int Heading { get; private set; }
+    public int State { get; private set; } = 0x30;
+    public int ShownName { get; private set; } = -1;
+    public int Message { get; private set; } = -1;
+    public int Record { get; private set; } = -1;
+    /// <summary>Accepted steps with a velocity: each is one call of the encounter step.</summary>
+    public int Steps { get; private set; }
+    private int _vx, _vz, _targetX, _targetZ;
+    private readonly WorldMapShip _ship;
+
+    /// <summary>Message 3 of the parked ship (8008f90c): the Gear starts from the ship's saved cells and its +0x78.</summary>
+    public WorldMapGear(WorldMapPackage map, WorldMapControlRules rules, WorldMapShip ship)
+    {
+        _map = map; _rules = rules; _ship = ship;
+        if (ship.State != 1 || ship.DisembarkHeading < 0) throw new InvalidOperationException("A map Gear leaves only a parked Yggdrasil.");
+    }
+
+    /// <summary>Travel mode once the Gear has the party (8008d340); 0 before.</summary>
+    public int TravelMode => State == 1 ? 2 : 0;
+
+    private void ExitTest() => (ShownName, Message, Record) = _map.ExitShown(1, X, Z);
+
+    /// <summary>80090c68 (second half): circle within the parked ship's cylinder -> 3 (re-board), circle in a shown exit
+    /// -> 1; triangle outside every exit and message region requests the main menu (8009d804); else 0.</summary>
+    public static int Input(int pressed, int shown, int message, bool cylinder, out bool menu)
+    {
+        menu = false;
+        if ((pressed & 0x20) != 0) { if (cylinder) return 3; if (shown != -1) return 1; }
+        if ((pressed & 0x10) != 0 && message == -1 && shown == -1) menu = true;
+        return 0;
+    }
+
+    /// <summary>One map frame. Returns true when the frame's step calls the encounter step (8008cc14). <paramref name="confirm"/>
+    /// is set when circle asks to enter the shown exit (80090d6c..80090da8 -> 8008c9b4).</summary>
+    public bool Frame(int held, int pressed, int camera, WorldMapTravelState travel, out bool confirm)
+    {
+        confirm = false;
+        switch (State)
+        {
+            case 0x30:
+            {
+                // 8008d194: the saved ship position (8008dff4) and the ship's +0x78; aim 0x60 units out (800941c4).
+                X = (short)travel.YggdrasilX << 12; Z = (short)travel.YggdrasilZ << 12;
+                int heading = _ship.DisembarkHeading;
+                int tx = X + BattlingMath.Sin((short)heading) * _rules.GearWalkOut, tz = Z - BattlingMath.Cos((short)heading) * _rules.GearWalkOut;
+                Heading = (_rules.Arctangent.Atan2(tz - Z, tx - X) + 0x400) & 0xfff; _vx = BattlingMath.Sin(Heading); _vz = -BattlingMath.Cos(Heading);
+                _targetX = tx >> 12; _targetZ = tz >> 12; State = 0x31;
+                goto case 0x31;
+            }
+            case 0x31:
+            {
+                // 8008bec8: each axis steps by speed / 2 until it is within reach; both -> 0x32.
+                int half = _rules.GearSpeed / 2, reached = 0;
+                if (Math.Abs(_targetX - (X >> 12)) < _rules.Arrive) reached |= 1; else X = unchecked(X + _vx * half);
+                if (Math.Abs(_targetZ - (Z >> 12)) < _rules.Arrive) reached |= 2; else Z = unchecked(Z + _vz * half);
+                X &= (1 << 27) - 1; Z &= (1 << 27) - 1;
+                if (reached == 3) { _vx = _vz = 0; State = 0x32; }
+                return false;
+            }
+            case 0x32:
+                // 8008d2c4: the follower trail starts here and the Gear becomes the party's mover.
+                State = 1; return false;
+            case 1:
+            {
+                int heading = Heading; bool steering = _rules.Steer(held, camera, ref heading, out int vx, out int vz); Heading = heading;
+                if (steering) { _vx = vx; _vz = vz; }
+                // 80090d6c: circle within the parked ship's cylinder (8008c040: radius 0x40 registered at 8008eb54, the Gear's
+                // 0x18, near band 0x10) asks to re-board (8008c9cc, state 8). Re-boarding is not converted; the test ignores the
+                // cylinder's height, so it refuses at least every retail re-board.
+                long dx = (X - _ship.X) >> 12, dz = (Z - _ship.Z) >> 12; const int reach = 0x40 + 0x18 + 0x10;
+                int input = Input(pressed, ShownName, Message, dx * dx + dz * dz < reach * reach, out _);
+                if (input == 3) throw new InvalidOperationException("Re-boarding the parked Yggdrasil from a map Gear (8008c9cc, state 8) is not converted.");
+                if (input == 1) { confirm = true; return false; }
+                // 80090a18: L2 and R2 held together raise the boarding toggle the map loop serves (80071568).
+                if ((held & 3) == 3) throw new InvalidOperationException("Leaving the map Gears (L2+R2, 80090a18 -> 80071568) is not converted.");
+                bool stepped = false;
+                if (WorldMapMover.Step(_map, 2, X, Z, ref _vx, ref _vz, _rules.GearSpeed << 12, out int nx, out int nz))
+                {
+                    // 8008cb44..8008cb80: the only cylinder (the parked ship, type 7) never refuses a Gear (8009b180 + 3).
+                    X = nx; Z = nz;
+                    if (_vx != 0 || _vz != 0) { stepped = true; Steps++; }
+                }
+                ExitTest(); _vx = _vz = 0;
+                return stepped;
+            }
+            default: throw new InvalidOperationException($"Map Gear state {State:x} is not converted.");
+        }
+    }
+}
