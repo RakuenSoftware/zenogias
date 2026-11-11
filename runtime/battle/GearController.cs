@@ -35,6 +35,10 @@ public sealed class GearController
     public int ConditionResume = -1, TimerResume = -1, LandingResume = -1;
     /// <summary>+a0: the instruction after the last call (63), resumed by the sub-timeline; -1 = none.</summary>
     public int CallReturn = -1;
+    /// <summary>The buffer +a0 points into: the program after a call (63), or a pose's event list after 800ae1bc (11, 18);
+    /// null = <see cref="Program"/>. <see cref="TimelineStart"/>: +a4, where a repeating pose event list restarts.</summary>
+    public byte[]? TimelineData;
+    public int TimelineStart = -1;
     /// <summary>+0c: the loaded Gear effect bundle (04); null = none loaded.</summary>
     public object? Bundle;
     /// <summary>A name for errors (slot or field actor).</summary>
