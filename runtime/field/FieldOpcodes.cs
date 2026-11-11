@@ -117,8 +117,27 @@ public static partial class FieldOpcodes
     }
 
     /// <summary>Lengths that depend on an operand (handlers that switch on a mode byte).</summary>
-    private static int DynamicLength(OpcodeInfo info, ReadOnlySpan<byte> code, int pc) =>
+    /// Each rule cites the handler (see the table note for addresses).
+    private static int DynamicLength(OpcodeInfo info, ReadOnlySpan<byte> code, int pc)
+    {
+        if (pc + 2 >= code.Length) throw new FieldScriptException("truncated mode operand", pc, info.Code, Bytes(code, pc, code.Length - pc));
+        int first = code[pc + 1], second = code[pc + 2];
+        int length = info.Code switch
+        {
+            0x10 => first == 0 ? 9 : 2,              // 80098cac: start (operands to flags +8) or continuation
+            0x11 => first == 0 ? 9 : 4,              // 80098c3c: continuation carries its tick count
+            0x57 => (first & 3) == 3 ? 2 : 11,       // 80099214: mode & 3
+            0x177 => second switch { 0 or 2 => 3, 1 => 12, _ => 0 }, // 8008a2e8: phase
+            0x1dd => second switch { 0 or 1 => 7, 2 or 3 => 3, _ => 0 }, // 800871b0: mode
+            0x15c => second switch { 0 or 1 => 3, 2 => 5, _ => 0 }, // 800a0fd8: mode
+            0x127 => second switch { 0 => 5, 1 or 2 or 3 => 3, _ => 0 }, // 8008b328: mode
+            0x1b0 => second == 1 ? 3 : 7,               // 8008aacc: mode
+            0x1d4 => second switch { 0 or 2 => 3, 1 or 3 => 11, _ => 0 }, // 80086fd0: mode
+            _ => 0,
+        };
+        if (length > 0) return length;
         throw new FieldScriptException($"operand layout not established from retail (handler {info.Handler:x8})", pc, info.Code, Bytes(code, pc, Math.Min(12, code.Length - pc)));
+    }
 
     /// <summary>Branch/jump/call target of a decoded instruction.</summary>
     public static int Target(ReadOnlySpan<byte> code, FieldInstruction instruction) =>
