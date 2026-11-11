@@ -46,12 +46,18 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     public void RegisterEventSet(byte[] seds)
     {
         if (seds.Length < 4 || !seds.AsSpan(0, 4).SequenceEqual("seds"u8)) throw new InvalidOperationException("The battle event's sound set (directory 0x20 file 4) is not a seds set.");
-        _eventSet = _sound.RegisterSet(seds);
+        // The battle set the sound service registered at battle entry (EnterBattle: the same directory 0x20 file 4) already
+        // names these sounds; the driver refuses a second registration of an identifier (80038428 returns 15), so the event
+        // reads that registration.
+        int identifier = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(seds.AsSpan(0x14));
+        if (identifier == _sound.BattleSetIdentifier) { _eventIdentifier = identifier; return; }
+        _eventSet = _sound.RegisterSet(seds); _eventIdentifier = _eventSet.Identifier;
     }
+    private int _eventIdentifier = -1;
     /// <summary>Battle end: the event's set is released (8003852c).</summary>
     public void ReleaseEventSet() { if (_eventSet.Handle != 0) { _sound.UnregisterSet(_eventSet.Handle); _eventSet = default; } }
     private int SetIdentifier(bool resident) => resident ? _sound.BattleSetIdentifier
-        : _eventSet.Handle != 0 ? _eventSet.Identifier : throw new InvalidOperationException("Battle event sound with bank 0 before the event's set was registered (801e55dc).");
+        : _eventIdentifier >= 0 ? _eventIdentifier : throw new InvalidOperationException("Battle event sound with bank 0 before the event's set was registered (801e55dc).");
 
     /// <summary>The stance each participant's drawing starts in (the animation +0xaf the restart routines replay).</summary>
     public void SetStance(int participant, string animation) => _animation[participant] = animation;
