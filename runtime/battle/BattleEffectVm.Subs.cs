@@ -264,6 +264,34 @@ public sealed partial class BattleEffectVm
             if (task.S16(0x2c) == 0) throw new BattleEffectException($"Battle effect 9c at 0x{at:x} (task {task.Name}): scale +2c is 0 (a division by zero).");
             vm.AlongView(task, at, (camera.SharedDistance << 12) / task.S16(0x2c)); return Exit.Advance;
         }, 0x9c);
+        // subs 0a / 0b (800b6c44 / 800b6c98): the object's z / x rotation = ratan2(vy / vz >> 8, vx >> 8); +3c bit 28.
+        RegisterSub(static (vm, task, at, o) => vm.ObjectFromVelocity(task, 4, task.S32(0x10) >> 8), 0x0a);
+        RegisterSub(static (vm, task, at, o) => vm.ObjectFromVelocity(task, 0, task.S32(0x14) >> 8), 0x0b);
+        // sub 2c 800b4684 -> 800b6438: the drawing routine (kernel task +1c) becomes 80025a88.
+        RegisterSub(static (vm, task, at, o) => { task.DrawRoutine = 0x80025a88; vm.Host.Drew(task); }, 0x2c);
+        // sub 42 800b4530: +ac bit 5 clear.
+        RegisterSub(static (vm, task, at, o) => task.SpeedWord &= ~0x20u, 0x42);
+        // sub 64 800b4008: +b0 bit 9 (children inherit the motion scale), then sub 63 800b4018: with the framing distance
+        // 80059454 above 200h, the motion scale +3a = it, +40 bits 8..12 = 3, +3c bit 28.
+        static void Distance(BattleEffectVm vm, BattleEffectTask task)
+        {
+            var camera = vm.Camera ?? throw new BattleEffectException($"Battle effect sub 63 (task {task.Name}) reads the framing distance 80059454 of the battle camera, which the interpreter does not have.");
+            if (camera.SharedDistance < 0x201) return;
+            task.Set16(0x3a, camera.SharedDistance); task.Set32(0x40, (task.U32(0x40) & ~0x1f00u) | 0x300u); task.Set32(0x3c, task.U32(0x3c) | 0x10000000u);
+        }
+        RegisterSub(static (vm, task, at, o) => Distance(vm, task), 0x63);
+        RegisterSub(static (vm, task, at, o) => { task.Set32(0xb0, task.U32(0xb0) | 0x200u); Distance(vm, task); }, 0x64);
+        // sub 66 800b3ff8: the camera leaves Gear heights out of its framing (800c3688 = 1).
+        RegisterSub(static (vm, task, at, o) => (vm.Camera ?? throw new BattleEffectException($"Battle effect sub 66 (task {task.Name}) needs the battle camera.")).GearHeightsOff = true, 0x66);
+        // subs 69 / 68 (800b3f88 / 800b3fa8): the drawing set again (800222bc): the alternate (+4c, +b0 bit 10) when +b0
+        // bit 10 is set (69) or the animation +af is negative (68), else the primary (+48, bit 10 clear).
+        static void SetAgain(BattleEffectVm vm, BattleEffectTask task, bool alternate)
+        {
+            task.OnAlternate = alternate;
+            task.Set32(0xb0, alternate ? task.U32(0xb0) | 0x400u : task.U32(0xb0) & ~0x400u); vm.Host.Drew(task);
+        }
+        RegisterSub(static (vm, task, at, o) => SetAgain(vm, task, (task.U32(0xb0) & 0x400u) != 0), 0x69);
+        RegisterSub(static (vm, task, at, o) => SetAgain(vm, task, task.S8(0xaf) < 0), 0x68);
         // sub 23 800b4860 -> 800b6518: the task faces its destination (+a0, +a4): heading 80021fe0 and view 800223b0.
         RegisterSub(static (vm, task, at, o) =>
         {
@@ -278,6 +306,13 @@ public sealed partial class BattleEffectVm
             if (task.FrameSet == null) return;
             Array.Clear(task.SubgroupRotations); task.Object[0x3c] = 0; task.Object[0x3d] = 0; vm.Host.Drew(task);
         }, 0x08);
+    }
+
+    private void ObjectFromVelocity(BattleEffectTask task, int rotation, int numerator)
+    {
+        var arctangent = Arctangent ?? throw new BattleEffectException("The battle effect interpreter needs the kernel arctangent (8004b32c).");
+        task.SetObject16(rotation, arctangent.Atan2(numerator, task.S32(0xc) >> 8));
+        task.Set32(0x3c, task.U32(0x3c) | 0x10000000u); Host.Drew(task);
     }
 
     private void AlongView(BattleEffectTask task, int at, int distance)

@@ -68,6 +68,8 @@ public sealed class BattleEffectTask
     /// <summary>f3: the TMD the drawing object draws (object +34 = its first object, packets +2c..+30 built from it), as
     /// the bank and offset of the TMD; null = none.</summary>
     public byte[]? Model;
+    /// <summary>The drawing routine a sub-opcode installed in the kernel task (+1c; sub 2c: 80025a88), 0 = the type's.</summary>
+    public uint DrawRoutine;
     public int ModelAt = -1;
     /// <summary>+50: the task's sound set (the drawing bundle's seds/wds), null = none (sounds of the set are skipped).</summary>
     public object? SoundSet;
