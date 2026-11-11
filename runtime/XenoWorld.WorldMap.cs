@@ -43,6 +43,10 @@ public sealed class WorldMapTravelState
     public bool ArrivesAtSavedPosition => (Flags & 0x2000) != 0;
     /// <summary>Bit 0x4000: the party is aboard the Yggdrasil (8007330c, 80075258).</summary>
     public bool Aboard => (Flags & 0x4000) != 0;
+    /// <summary>80073300..80073344 (travel mode, 8009be10): not aboard -> 1 on foot or 2 when a party member is in
+    /// a Gear; aboard -> Yggdrasil type 1 -> 4, type 2 -> 5, types 3 and 4 -> 7. Mover rows 4..7 of the passability
+    /// table 8009bac8 belong to the ship.</summary>
+    public int TravelMode(bool mounted) => !Aboard ? (mounted ? 2 : 1) : YggdrasilType switch { 1 => 4, 2 => 5, 3 or 4 => 7, _ => throw new InvalidOperationException($"Travel flags {Flags:x4} name no Yggdrasil form.") };
 
     internal void WriteSave(Utf8JsonWriter writer)
     {

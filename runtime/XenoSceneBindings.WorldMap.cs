@@ -34,6 +34,12 @@ public sealed partial class XenoSceneBindings
             {
                 var start = player.Position; encounters.BeginDeparture(world, arrival.Mode & 0x7fff, (int)Math.Floor(start.X * 64), (int)Math.Floor(-start.Z * 64));
             }
+            // Arrival mode 1 aboard (290 actor 12 script 2 writes travel flags 0x6001 at progress 60): the map hands the
+            // party the Yggdrasil under player control (task 7, 8008e76c state 3 for type 1; disembarking in Gears through
+            // state 0x14 and tasks 4..6). Neither the ship's control nor the map Gears are converted: refuse rather than
+            // walk the party on foot from the entry point.
+            if (encounters.Departure == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } normal && (normal.Mode & 0x7fff) == 1 && world.WorldMap.TravelMode(false) >= 4)
+                throw new InvalidOperationException($"World-map travel mode {world.WorldMap.TravelMode(false)} (Yggdrasil type {world.WorldMap.YggdrasilType} under player control, travel flags {world.WorldMap.Flags:x4}) is not converted.");
             if (encounters.Departure is { } ship)
             {
                 encounters.AdvanceDeparture(world);
