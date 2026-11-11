@@ -321,8 +321,8 @@ public class UnboundFieldHost : IFieldHost
     public System.Func<int, int, int, int, ushort[]>? Stored;
     public virtual ushort[] StoreImage(int x, int y, int width, int height) { VramCalls.Add($"store({(short)x},{(short)y},{(short)width},{(short)height})"); return Stored?.Invoke(x, y, width, height) ?? new ushort[System.Math.Max(0, (short)width * (short)height)]; }
     public virtual void LoadImage(int x, int y, int width, int height, ushort[] words) => VramCalls.Add($"load({(short)x},{(short)y},{(short)width},{(short)height})");
-    public virtual byte[] ReadFieldFile(int number) { VramCalls.Add($"read({number})"); return System.BitConverter.GetBytes(number); }
-    public virtual void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight) => VramCalls.Add($"tim({System.BitConverter.ToInt32(file)},{x},{y},{clutX},{clutY},{clutWidth},{clutHeight})");
+    public virtual byte[] ReadFieldFile(int number) { VramCalls.Add($"read({(uint)number})"); return System.BitConverter.GetBytes(number); }
+    public virtual void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight) => VramCalls.Add($"tim({System.BitConverter.ToUInt32(file)},{(short)x},{(short)y},{(short)clutX},{(short)clutY},{(short)clutWidth},{(short)clutHeight})");
     public int BackgroundChanges;
     public virtual void BackgroundPictureChanged() => BackgroundChanges++;
     public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();

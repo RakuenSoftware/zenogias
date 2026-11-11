@@ -21,6 +21,7 @@ public sealed partial class FieldInterpreter
             int bank = vm.ImmediateOrVariable(2), index = vm.ImmediateOrVariable(4), velocity = vm.U16(6) & 0xff;
             var strips = vm.Host.Pictures.Strips;
             if ((uint)bank >= (uint)strips.Count) throw vm.Error($"fe 40 names strip animation {bank} of {strips.Count} (retail reads a stale 800affac entry)");
+            if (index < 0) throw vm.Error($"fe 40 writes velocity {index} of strip animation {bank} (retail writes before its buffer)");
             if (index < strips[bank].Strips) strips[bank].Velocities[index] = (byte)velocity;
             vm.Advance(8);
         });
@@ -118,7 +119,7 @@ public sealed partial class FieldInterpreter
     /// fe dd (800871b0): the run budget grows by 0x20 for modes 0 and 1. Mode 0 (7 bytes): StoreImage of the palette rows
     /// (0, A, 256, B) into a capture, a second buffer for the scaled rows; ends the frame. Mode 1 (7 bytes): captured row
     /// A scaled by min(B, 32)/32 (80026f44) into the second buffer, uploaded by the frame (800adbb4 -> 800757f8). Mode 2
-    /// frees both and mode 3 does nothing (3 bytes, both end the frame); other modes neither advance nor yield. Retail
+    /// frees both and mode 3 does nothing (3 bytes, both end the frame); other modes only take the fe dispatcher's step. Retail
     /// allocates the scaled buffer uninitialised, so rows never scaled upload heap garbage; here they start as the
     /// captured rows (the upload leaves them as they were).
     /// </summary>
@@ -149,11 +150,16 @@ public sealed partial class FieldInterpreter
                 break;
             }
             case 2:
-                p.Capture = p.Scaled = null; p.PaletteUpload = false;
+                // 800320e8 frees both; 800adbb4 stays, so a pending upload still writes the freed rows (the heap block is
+                // unchanged until it is reused).
+                p.Capture = null; if (!p.PaletteUpload) p.Scaled = null;
                 Yielded = true; Advance(3);
                 break;
             case 3:
                 Yielded = true; Advance(3);
+                break;
+            default:
+                Advance(1);                                                                                          // the fe dispatcher's step only
                 break;
         }
     }

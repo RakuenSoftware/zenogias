@@ -112,6 +112,7 @@ public sealed class FieldPictures
         {
             host.LoadImage(PaletteX, PaletteY, PaletteWidth, PaletteHeight, Scaled ?? throw new InvalidOperationException("800adbb4 is set without scaled palette words."));
             PaletteUpload = false;
+            if (Capture == null) Scaled = null;                                                                 // freed by fe dd mode 2
         }
     }
 

@@ -117,6 +117,8 @@ internal static class RetailCases
                 host.RecordedSound.MusicBankLoading = sound.GetProperty("bank_loading").GetBoolean(); host.FieldRunning = sound.GetProperty("running").GetBoolean();
             }
         }
+        bool pictures = item.TryGetProperty("pictures", out var picturesBefore);
+        if (pictures) PictureWords.Load(host, picturesBefore);
         if (item.TryGetProperty("movie", out var movieBefore)) { MovieWords.Load(host.Movie, movieBefore); host.FieldRunning = movieBefore.GetProperty("running").GetBoolean(); }
         bool camera = item.TryGetProperty("camera", out var cameraHex);
         bool lifecycle = item.TryGetProperty("lifecycle", out var lifecycleHex);
@@ -171,7 +173,9 @@ internal static class RetailCases
             for (int actor = 0; actor < ActorCount; actor++) host.ScreenX[actor] = screen[actor].GetInt32();
             soundFrame = sources.GetProperty("frame").GetBoolean();
         }
-        if (soundFrame) vm.SoundSources.Frame(vm); else vm.Step();
+        if (soundFrame) vm.SoundSources.Frame(vm);
+        else if (item.TryGetProperty("frame", out var pictureFrame) && pictureFrame.GetBoolean()) host.Pictures.Frame(host);   // 800920d8, 800757f8
+        else vm.Step();
         if (instruction[0] == 0xc6 && vm.Budget != 8 + 0x20) return $"budget {vm.Budget}";
         var after = item.GetProperty("after");
         if (after.TryGetProperty("budget", out var budget) && budget.GetInt32() != vm.Budget) return $"budget retail {budget.GetInt32()}, runtime {vm.Budget}";
@@ -273,6 +277,7 @@ internal static class RetailCases
         if (after.TryGetProperty("budget", out var budgetAfter) && budgetAfter.GetInt32() != vm.Budget) return $"budget retail {budgetAfter.GetInt32()}, runtime {vm.Budget}";
         if (after.GetProperty("accumulated").GetInt32() != (host.AccumulatedButtons & 0xffff)) return $"accumulated buttons retail {after.GetProperty("accumulated").GetInt32():x}, runtime {host.AccumulatedButtons:x}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield: retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
+        if (pictures && PictureWords.Diff(host, picturesBefore, after.GetProperty("pictures")) is { } pictureDifference) return "pictures " + pictureDifference;
         if (after.TryGetProperty("movie", out var movieAfter) && MovieWords.Diff(host.Movie, movieAfter) is { } movieDifference) return "movie " + movieDifference;
         if (after.TryGetProperty("sources", out var sourcesAfter))
         {
