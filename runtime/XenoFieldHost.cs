@@ -294,7 +294,6 @@ public sealed partial class XenoFieldHost : IFieldHost
         var entry = Field.BattleEntry; var value = BattleEntryRegisters.Mode(mode & 0xff);
         if (scripted) entry.Scripted = value; else entry.Encounter = value;
     }
-    /// <summary>800b234c (fe b7): kept for the battle request's ground byte (80079938 is not on the disc path yet).</summary>
     /// <summary>800b2354 (fe d9).</summary>
     public bool AlternatePadDirections => Field.ControlsReversed != 0;
     /// <summary>27: the actor stops: its integrator state in the scene (velocity, acceleration, destination) is cleared.</summary>
