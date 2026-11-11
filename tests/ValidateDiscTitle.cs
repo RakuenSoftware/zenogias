@@ -27,12 +27,13 @@ public partial class ValidateDiscTitle : Node
         int code = 1;
         try
         {
-            int saveField = -1; string[] skips = []; string saveRoot = "";
+            int saveField = -1, talk = -1; string[] skips = []; string saveRoot = "";
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 string Value() => arg[(arg.IndexOf('=') + 1)..];
                 if (arg.StartsWith("--save=", StringComparison.Ordinal)) saveField = int.Parse(Value());
                 else if (arg.StartsWith("--save-root=", StringComparison.Ordinal)) saveRoot = Value();
+                else if (arg.StartsWith("--talk=", StringComparison.Ordinal)) talk = int.Parse(Value());
                 else if (arg.StartsWith("--capture-prefix=", StringComparison.Ordinal)) _prefix = Value();
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = Value().Split(',');
             }
@@ -52,7 +53,7 @@ public partial class ValidateDiscTitle : Node
             TitleLoop.ChooseStartupPath();
             GD.Print($"DISC_TITLE startup disc_path={TitleLoop.DiscFields} disc_root={TitleLoop.DiscRoot}");
             if (!TitleLoop.DiscFields) throw new Exception("The normal startup did not choose the disc path for the installed discs.");
-            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new Exception(assets.Failure);
+            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); if (assets.Failure != "") throw new Exception(assets.Failure);
 
             if (saveField < 0)
             {
@@ -75,9 +76,17 @@ public partial class ValidateDiscTitle : Node
                     Fail(loop);
                 }
                 await Seconds(2);
-                await Tap("battle_medium");
-                for (int frame = 0; frame < 60 && !loop.MainMenu.IsOpen; frame++) { await Frame(); Fail(loop); }
-                if (!loop.MainMenu.IsOpen) throw new Exception("The menu button did not open the main menu.");
+                if (talk >= 0)
+                {
+                    // The save point's talk (entry 2: fe 99 00, fe 55, fe 87), started as a talk request starts it (analysis:
+                    // the player is not walked to the save point).
+                    var target = view.Interpreter.Entities[talk]; var slot = target.Slots.First(s => s.IsFree && !s.Reserved);
+                    slot.Pc = (ushort)view.Interpreter.Script.Entry(talk, 2); slot.Priority = 3; slot.Script = 2;
+                    GD.Print($"DISC_TITLE talk (analysis only) actor={talk} entry=2 pc={slot.Pc:x4}");
+                }
+                else await Tap("battle_medium");
+                for (int frame = 0; frame < 120 && !loop.MainMenu.IsOpen; frame++) { await Frame(); Fail(loop); }
+                if (!loop.MainMenu.IsOpen) throw new Exception("The main menu did not open.");
                 GD.Print($"DISC_TITLE main_menu open parameter={view.State.Menus.Parameter:x2} time=\"{loop.MainMenu.TimeText}\" play_time={loop.Campaign!.PlayTime}");
                 while (loop.MainMenu.State.Cursor != (int)MainMenuEntry.File) await Tap("ui_up");
                 await Tap("ui_accept"); await Seconds(0.2);

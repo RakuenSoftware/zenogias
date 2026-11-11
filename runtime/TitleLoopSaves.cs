@@ -23,7 +23,11 @@ public partial class TitleLoop
     public void OpenSaveSlots(bool writing)
     {
         if (_saveDialog!=null) return;
-        if (writing)
+        if (writing && DiscFields)
+        {
+            if (_discMenuOwner==null) throw new InvalidOperationException("Saving on the disc path requires the field's save prompt (menu request 6).");
+        }
+        else if (writing)
         {
             var owner=FieldView;
             if (!IsInstanceValid(owner) || owner!.ScriptState?.Menu is not { Mode:1,Receipt:{ } receipt }) throw new InvalidOperationException("Saving requires the original field save-point invocation.");
@@ -62,10 +66,32 @@ public partial class TitleLoop
         if (_savePrompt!=null || _saveDialog!=null) return;
         var owner=FieldView;
         if (!IsInstanceValid(owner) || owner!.ScriptState?.Menu is not { Mode:1,Receipt:{ } receipt,SavePrompt:{ } } || owner.ScriptEvents==null) throw new InvalidOperationException("A save prompt requires its original field invocation.");
-        _saveTreeWasPaused=GetTree().Paused; Paused=true; GetTree().Paused=true;
-        _savePromptOwner=owner; _savePromptReceipt=receipt; _savePromptStep=SavePromptStep.Question; AskSavePrompt(plan);
+        _savePromptOwner=owner; _savePromptReceipt=receipt;
+        AskSavePrompt(plan,step=>
+        {
+            var events=owner.ScriptEvents; _savePromptOwner=null; _savePromptReceipt=null;
+            if (step==SavePromptStep.Save) OpenSaveSlots(true);
+            else if (events!=null) owner.ScriptState!.Menu.Finish(events,receipt);
+        });
     }
-    private void AskSavePrompt(SavePromptPlan plan)
+    /// <summary>The disc field's menu request 6: the same two questions; a save opens the slots, whose close (or a
+    /// declined save) ends the module (<paramref name="closed"/>).</summary>
+    private void OpenDiscSavePrompt(SavePromptPlan plan,Action closed)
+    {
+        if (_savePrompt!=null || _saveDialog!=null) throw new InvalidOperationException("A save prompt is already open.");
+        AskSavePrompt(plan,step=>
+        {
+            if (step==SavePromptStep.Save) { _discSaveClosed=closed; OpenSaveSlots(true); }
+            else closed();
+        });
+    }
+    private Action? _discSaveClosed;
+    private void AskSavePrompt(SavePromptPlan plan,Action<SavePromptStep> answered)
+    {
+        _saveTreeWasPaused=GetTree().Paused; Paused=true; GetTree().Paused=true;
+        _savePromptStep=SavePromptStep.Question; Ask(plan,answered);
+    }
+    private void Ask(SavePromptPlan plan,Action<SavePromptStep> done)
     {
         var question=_savePromptStep==SavePromptStep.Question?plan.Question:plan.Confirmation;
         // OK carries the right answer, where the source's cursor starts; the added button left of it carries the left answer.
@@ -77,17 +103,17 @@ public partial class TitleLoop
             if (answered || _savePrompt!=dialog) return; answered=true;
             _savePrompt=null; dialog.QueueFree();
             _savePromptStep=SavePromptPlan.Answer(_savePromptStep,left,cancelled);
-            if (_savePromptStep==SavePromptStep.Confirmation) { AskSavePrompt(plan); return; }
-            var owner=_savePromptOwner; var receipt=_savePromptReceipt; _savePromptOwner=null; _savePromptReceipt=null;
-            GetTree().Paused=_saveTreeWasPaused; Paused=false;
-            if (_savePromptStep==SavePromptStep.Save) OpenSaveSlots(true);
-            else if (owner?.ScriptEvents is { } events && receipt is { } pending) owner.ScriptState!.Menu.Finish(events,pending);
+            if (_savePromptStep==SavePromptStep.Confirmation) { Ask(plan,done); return; }
+            GetTree().Paused=_saveTreeWasPaused; Paused=_discMenuOwner!=null;
+            done(_savePromptStep);
         }
         dialog.Confirmed+=()=>Answer(false,false);
         dialog.CustomAction+=action=>{ if (action=="left") Answer(true,false); };
         dialog.Canceled+=()=>Answer(false,true);
         _savePrompt=dialog; AddChild(dialog); dialog.PopupCentered(); dialog.GetOkButton().GrabFocus();
     }
+    public string SavePromptText => _savePrompt?.DialogText ?? "";
+    public bool SavePromptOpen => _savePrompt!=null;
     private void CloseSavePrompt()
     {
         if (_savePrompt==null) return;
@@ -103,6 +129,7 @@ public partial class TitleLoop
         // A disc menu (the load screen, the save prompt) keeps the field waiting until it closes itself.
         GetTree().Paused=_saveTreeWasPaused; Paused=_discMenuOwner!=null;
         if (owner?.ScriptEvents is { } events && receipt is { } pending) owner.ScriptState!.Menu.Finish(events,pending);
+        else if (_discSaveClosed is { } saved) { _discSaveClosed=null; saved(); }
         else if (_discLoadLayer!=null) { if (_discLoadLayer.GetChildCount()>0 && _discLoadLayer.GetChild(0) is TitleScreen load) load.Menu.GetNode<Button>("Continue").GrabFocus(); }
         else if (FieldId<0) { MenuActivity(); if (GetTree().CurrentScene is TitleScreen title) title.Menu.GetNode<Button>("Continue").GrabFocus(); }
     }

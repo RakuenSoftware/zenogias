@@ -56,6 +56,8 @@ public sealed class MenuTables
 
     /// <summary>The kernel's 31 name slots (0..10 characters, 11..30 Gears).</summary>
     public string[] Names => XenoNames.Decode(_kernel);
+    /// <summary>The menu program's text (kernel directory file -1, member 3), one plain string per row.</summary>
+    public string[] MenuText() => Messages(XenoDisc.Unpack(_bundleParts[3])).Select(m => m.Text).ToArray();
 
     // 801c531c dispatches the confirmed cursor through the ten words at the program's start (seven entries, then the
     // save-point mode's three); 801c55a0 draws the entries from the (orb, label) glyph pairs at 801ea19c.

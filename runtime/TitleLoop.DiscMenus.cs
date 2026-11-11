@@ -45,6 +45,42 @@ public partial class TitleLoop
                 if (opened != Error.Ok) throw new InvalidOperationException($"fe 59: the merchant screen did not open: {opened}.");
                 break;
             }
+            case FieldMenus.PartyOrganization:
+            {
+                var organization = state.PartyOrganization;
+                if (!organization.Request(world, receipt)) throw new InvalidOperationException("Party organisation (request 1) did not open: no listed member or no installed names.");
+                var opened = PartyOrganization.OpenDisc(organization, receipt, () => DiscMenuClosed(view));
+                if (opened != Error.Ok) throw new InvalidOperationException($"Party organisation did not open: {opened}.");
+                GD.Print($"DISC_MENUS party_organization open party={string.Join(",", organization.Party.ToArray())} reserve={string.Join(",", organization.Reserve.ToArray())}");
+                break;
+            }
+            case FieldMenus.NameEntry:
+            {
+                var names = state.NameEntry ?? throw new InvalidOperationException("The disc field has no name-entry owner.");
+                if (!names.Request(world, receipt, menus.Parameter)) throw new InvalidOperationException($"fe 58: name slot {menus.Parameter} has no name-entry target.");
+                var opened = NameEntry.OpenDisc(names, receipt, () => DiscMenuClosed(view));
+                if (opened != Error.Ok) throw new InvalidOperationException($"Name entry did not open: {opened}.");
+                GD.Print($"DISC_MENUS name_entry open slot={menus.Parameter} name=\"{new string(names.Text)}\"");
+                break;
+            }
+            case FieldMenus.GearShop:
+            {
+                var shop = state.GearShop ?? throw new InvalidOperationException("The disc field has no Gear merchant owner.");
+                var catalogs = DiscMenuCatalogs.For(DiscFieldView.Discs(DiscRoot).Disc(1));
+                if (menus.Parameter < catalogs.GearMerchantErrors.Length && catalogs.GearMerchantErrors[menus.Parameter] is { } refused) throw new InvalidOperationException("fe 5a: " + refused);
+                if (!shop.Request(world, receipt, menus.Parameter)) throw new InvalidOperationException($"fe 5a: Gear merchant {menus.Parameter} did not open (no pilot with a Gear).");
+                var opened = GearShop.OpenDisc(shop, receipt, () => DiscMenuClosed(view));
+                if (opened != Error.Ok) throw new InvalidOperationException($"The Gear merchant did not open: {opened}.");
+                GD.Print($"DISC_MENUS gear_shop open merchant={menus.Parameter} pilot={shop.Pilot!.Id} gold={world.Gold}");
+                break;
+            }
+            case FieldMenus.SavePrompt:
+            {
+                var plan = DiscMenuCatalogs.For(DiscFieldView.Discs(DiscRoot).Disc(1)).SavePrompt;
+                OpenDiscSavePrompt(plan, () => DiscMenuClosed(view));
+                GD.Print($"DISC_MENUS save_prompt open question=\"{string.Join(" ", plan.Question.Lines)}\"");
+                break;
+            }
             case FieldMenus.Load:
                 OpenDiscLoadScreen(view);
                 break;
