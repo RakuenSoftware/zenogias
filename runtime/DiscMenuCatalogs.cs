@@ -25,6 +25,9 @@ public sealed class DiscMenuCatalogs
     public JsonElement NameEntry { get; }
     /// <summary>The kernel's eleven character names (party organisation).</summary>
     public string[] CharacterNames { get; }
+    /// <summary>fe da's two questions (menu request 6, module 11): 801cacf8 -> 801d2f4c draws menu text rows 0x7d..0x7f
+    /// ("Do you want to save?" and the answers) and, after a left answer or cancel, 0x80..0x82.</summary>
+    public SavePromptPlan SavePrompt { get; }
 
     private DiscMenuCatalogs(XenoDisc disc)
     {
@@ -40,6 +43,16 @@ public sealed class DiscMenuCatalogs
         var names = tables.Names;
         NameEntry = tables.NameEntry(Enumerable.Range(0, names.Length).Where(slot => names[slot].Length != 0));
         CharacterNames = names[..11];
+        var menuText = tables.MenuText();
+        SavePromptQuestion Question(int first)
+        {
+            if (first + 2 >= menuText.Length) throw new InvalidOperationException($"Save prompt text {first:x} lies outside the menu text.");
+            var lines = new[] { menuText[first].Trim(), menuText[first + 1].Trim() }.Where(line => line.Length > 0).ToArray();
+            var answers = menuText[first + 2].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (lines.Length == 0 || answers.Length != 2) throw new InvalidOperationException($"Save prompt text {first:x} is not two rows and two answers.");
+            return new(lines, answers[0], answers[1]);
+        }
+        SavePrompt = new(Question(0x7d), Question(0x80));
     }
 
     public static DiscMenuCatalogs For(XenoDisc disc) => Cache.GetValue(disc, static d => new DiscMenuCatalogs(d));

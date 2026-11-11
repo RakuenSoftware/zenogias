@@ -60,6 +60,24 @@ public sealed partial class FieldInterpreter
             if (vm.Host.Menus.Pending == 0) vm.Advance(2);                            // else the PC stays (pc - 1 on the second byte)
             vm.Yielded = true;
         });
+        Register(0x186, static vm => { vm.Host.Menus.ReturnFade = vm.U8(2); vm.Advance(3); });          // fe 86, 80089f94: 800afe84 = byte
+        Register(0x1e0, static vm => { vm.Host.Control.PauseDisabled = vm.U8(2); vm.Advance(3); });     // fe e0, 80086de0: 800b2358 = byte
+        Register(0x1cd, static vm =>                                                 // fe cd, 800a0dfc: variable operand 2 = directory word 60 (80028530: [8004fdf4]+0x78, the disc number)
+        {
+            vm.Set(vm.U16(2), vm.Host.DirectoryWord(60));
+            vm.Advance(4);
+        });
+        Register(0x183, static vm =>                                                 // fe 83, 80092fb4: leave the field mode for game mode operand 2
+        {
+            var control = vm.Host.Control;
+            if (control.ModuleExit != 0)
+            {
+                control.PlayerHold = -1;                                             // 800b2176
+                control.ModuleExit = 0;                                              // 800adbd8
+                control.NextMode = vm.ImmediateOrVariable(2);                        // 800b0064 (800acdec, sign-extended halfword)
+            }
+            vm.Advance(4);
+        });
         Register(0x199, static vm => { vm.Host.Menus.Mode = vm.U8(2) ^ 1; vm.Advance(3); });             // fe 99, 8008848c
         Register(0x1b7, static vm => { vm.Host.Menus.Override = vm.ImmediateOrVariable(2) & 0xffff; vm.Advance(4); }); // fe b7, 80087e5c
     }

@@ -195,6 +195,7 @@ public partial class TitleLoop : Node
     public void Start()
     {
         if (Title != null || Campaign!=null || _assets.Failure != "") return;
+        if (DiscFields) { StartDiscTitle(); return; }
         try
         {
             using var program = System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(_assets.ResolvedAssets["title_events"]));

@@ -41,4 +41,33 @@ internal static class Dis
         }
         return 0;
     }
+
+    /// <summary>`records OP SUB N`: every reached sub-opcode OP SUB (c3 e8 ec f9) with the N bytes of its record at operand + s16.</summary>
+    public static int Records(string image, string op, string sub, int length)
+    {
+        using var disc = XenoDisc.OpenImage(image);
+        int opcode = Convert.ToInt32(op, 16), wanted = sub == "-" ? -1 : Convert.ToInt32(sub, 16);
+        var counts = new System.Collections.Generic.SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach (var bank in BattleEffectBanks.All(disc, EnemySets.Named(disc)))
+        {
+            var data = bank.Bank.Data; var spawned = new System.Collections.Generic.HashSet<int>();
+            foreach (int header in bank.Headers())
+            {
+                try
+                {
+                    foreach (var (at, i) in BattleEffectDecoder.Reachable(data, [header], spawned))
+                    {
+                        if (i.Opcode != opcode || i.Sub != wanted) continue;
+                        int record = wanted < 0 ? at + 1 + (data[at + 1] | data[at + 2] << 8 | (sbyte)data[at + 3] << 16) : at + 2 + BitConverter.ToInt16(data, at + 2);
+                        string bytes = record >= 0 && record + length <= data.Length ? Convert.ToHexString(data, record, length).ToLowerInvariant() : "outside";
+                        string key = $"{bank.Name} 0x{at:x}: {Convert.ToHexString(data, at, i.Length).ToLowerInvariant()} record {bytes}";
+                        counts[key] = (counts.TryGetValue(key, out int seen) ? seen : 0) + 1;
+                    }
+                }
+                catch (System.IO.InvalidDataException) { }
+            }
+        }
+        foreach (var key in counts.Keys) Console.WriteLine(key);
+        return 0;
+    }
 }

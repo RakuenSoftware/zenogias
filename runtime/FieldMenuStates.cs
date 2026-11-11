@@ -88,6 +88,17 @@ public sealed class PartyOrganizationState
     /// <summary>801c9748 packs the slots toward the leader; the same character records move between the roster banks.</summary>
     public bool Finish(IFlowControl<XenoWorld> events,in PresentationReceipt receipt)
     {
+        if(!Commit(receipt) || !events.Complete(receipt))return false;
+        Receipt=null;Campaign=null;Picked=false;return true;
+    }
+    /// <summary>The disc path's close (the menu service's tail runs after the module): the roster moves, the request ends.</summary>
+    public bool Finish(in PresentationReceipt receipt)
+    {
+        if(!Commit(receipt))return false;
+        Receipt=null;Campaign=null;Picked=false;return true;
+    }
+    private bool Commit(in PresentationReceipt receipt)
+    {
         if(Receipt!=receipt || Campaign==null)return false;
         var world=Campaign;Span<int> order=stackalloc int[PartySlots];int count=0;
         foreach(int member in _party)if(member>=0)order[count++]=member;
@@ -101,9 +112,7 @@ public sealed class PartyOrganizationState
         }
         // 801cb038 stores the screen's three slots over the party bytes: the unlisted guest leaves the party.
         if(world.LeaveParty(XenoWorld.FieldGuest))same=false;
-        Changed=!same;
-        if(!events.Complete(receipt))return false;
-        Receipt=null;Campaign=null;Picked=false;return true;
+        Changed=!same;return true;
     }
     public bool Cancel(in PresentationReceipt receipt)
     {
@@ -192,4 +201,6 @@ public sealed class NameEntryState
     {
         if(Receipt!=receipt)return false;Receipt=null;Campaign=null;return true;
     }
+    /// <summary>The disc path's close: the name is already entered (<see cref="Enter"/>); the request ends.</summary>
+    public bool Finish(in PresentationReceipt receipt) => Cancel(receipt);
 }

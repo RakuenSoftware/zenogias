@@ -21,10 +21,20 @@ public sealed class FieldMenus
     public int Mode;
     /// <summary>800b234c: fe b7's override of the main menu's body variant (800798bc); 0xff none.</summary>
     public int Override = None;
+    /// <summary>The save record's resume words ([8005a39c]+0x231a / +0x2320): the campaign's own (<c>XenoWorld.Resume</c>),
+    /// handed to the field when it starts; a field without a campaign keeps its own.</summary>
+    public SaveRecordResume Resume = new();
     /// <summary>[8005a39c]+0x2320: the entry a save resumes at (fe 56 writes it with variable 2; 98 / 12 / the save record too).</summary>
-    public int ResumeEntry = -1;
+    public int ResumeEntry { get => Resume.Entry; set => Resume.Entry = value; }
     /// <summary>[8005a39c]+0x231a: the field a save resumes in (98 / 12 and the load screen write it).</summary>
-    public int ResumeField = -1;
+    public int ResumeField { get => Resume.Field; set => Resume.Field = value; }
+    /// <summary>The save record's variable words ([8005a39c]+0x1930 + n) when they are not the running bank's: after the
+    /// load screen loaded a save the record is the loaded campaign while the field still runs on its bank (80079f88 reads
+    /// +0x1984 = variable 0x54 of the record). Null: the record is the bank (800a31e8 copies it every frame).</summary>
+    public System.Func<int, int>? RecordVariable;
+    /// <summary>800afe84: fe 86's byte; after a menu 8007a168 fades the screen in from black (0x20..0x3e, 800adb50 = 1)
+    /// when it is set, else out (0x1f..0, 800adb50 = 0); the field movie end (800a8248) reads it the same way.</summary>
+    public int ReturnFade;
     /// <summary>8006be2c: the party's in-Gear bytes (+0x22b1 + slot) when the menu opened (80079e4c); 800ace24 turns them
     /// into "changed" flags when it closes.</summary>
     public readonly int[] SeatsAtOpen = new int[3];

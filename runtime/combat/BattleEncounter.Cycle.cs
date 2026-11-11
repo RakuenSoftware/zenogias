@@ -68,6 +68,8 @@ public sealed partial class BattleEncounter
                     }
                     break;
                 case TurnStage.Finished:return CommandResult.Success;
+                // 800bfe48's end poses: the loop waits until the presenter has drawn them.
+                case TurnStage.Poses:if (State.TurnEnd.Requested!=State.TurnEnd.Completed) return CommandResult.Success;break;
                 default:return new(false,"No native handler owns this turn boundary.");
             }
             if (!result.Succeeded) return result;

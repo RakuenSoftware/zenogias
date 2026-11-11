@@ -111,6 +111,14 @@ public sealed class StatusExpiration
     public long Requested, Completed;
 }
 
+/// <summary>The turn routine's end poses (80072238 -> 800bfe48, after the turn's status 80071a38): the battle loop waits while
+/// the sprites take the poses their status names. Requested only when a presenter (the action playback) draws them.</summary>
+public sealed class TurnEndPoses
+{
+    public bool Presented;
+    public long Requested, Completed;
+}
+
 public sealed class BattleTiming
 {
     public BattleParticipant? ReloadTarget;
@@ -151,6 +159,7 @@ public sealed class BattleState
     public FormationRow[] Formations { get; } = new FormationRow[32];
     public StatusExpiration StatusExpiration { get; } = new();
     public BattleTiming Timing { get; } = new();
+    public TurnEndPoses TurnEnd { get; } = new();
     public BattleControls Controls { get; } = new();
     public BattleItems Items { get; } = new();
     public BattleSelection Selection { get; } = new();

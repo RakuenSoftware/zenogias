@@ -23,7 +23,11 @@ public partial class TitleLoop
     public void OpenSaveSlots(bool writing)
     {
         if (_saveDialog!=null) return;
-        if (writing)
+        if (writing && DiscFields)
+        {
+            if (_discMenuOwner==null) throw new InvalidOperationException("Saving on the disc path requires the field's save prompt (menu request 6).");
+        }
+        else if (writing)
         {
             var owner=FieldView;
             if (!IsInstanceValid(owner) || owner!.ScriptState?.Menu is not { Mode:1,Receipt:{ } receipt }) throw new InvalidOperationException("Saving requires the original field save-point invocation.");
@@ -62,10 +66,32 @@ public partial class TitleLoop
         if (_savePrompt!=null || _saveDialog!=null) return;
         var owner=FieldView;
         if (!IsInstanceValid(owner) || owner!.ScriptState?.Menu is not { Mode:1,Receipt:{ } receipt,SavePrompt:{ } } || owner.ScriptEvents==null) throw new InvalidOperationException("A save prompt requires its original field invocation.");
-        _saveTreeWasPaused=GetTree().Paused; Paused=true; GetTree().Paused=true;
-        _savePromptOwner=owner; _savePromptReceipt=receipt; _savePromptStep=SavePromptStep.Question; AskSavePrompt(plan);
+        _savePromptOwner=owner; _savePromptReceipt=receipt;
+        AskSavePrompt(plan,step=>
+        {
+            var events=owner.ScriptEvents; _savePromptOwner=null; _savePromptReceipt=null;
+            if (step==SavePromptStep.Save) OpenSaveSlots(true);
+            else if (events!=null) owner.ScriptState!.Menu.Finish(events,receipt);
+        });
     }
-    private void AskSavePrompt(SavePromptPlan plan)
+    /// <summary>The disc field's menu request 6: the same two questions; a save opens the slots, whose close (or a
+    /// declined save) ends the module (<paramref name="closed"/>).</summary>
+    private void OpenDiscSavePrompt(SavePromptPlan plan,Action closed)
+    {
+        if (_savePrompt!=null || _saveDialog!=null) throw new InvalidOperationException("A save prompt is already open.");
+        AskSavePrompt(plan,step=>
+        {
+            if (step==SavePromptStep.Save) { _discSaveClosed=closed; OpenSaveSlots(true); }
+            else closed();
+        });
+    }
+    private Action? _discSaveClosed;
+    private void AskSavePrompt(SavePromptPlan plan,Action<SavePromptStep> answered)
+    {
+        _saveTreeWasPaused=GetTree().Paused; Paused=true; GetTree().Paused=true;
+        _savePromptStep=SavePromptStep.Question; Ask(plan,answered);
+    }
+    private void Ask(SavePromptPlan plan,Action<SavePromptStep> done)
     {
         var question=_savePromptStep==SavePromptStep.Question?plan.Question:plan.Confirmation;
         // OK carries the right answer, where the source's cursor starts; the added button left of it carries the left answer.
@@ -77,17 +103,17 @@ public partial class TitleLoop
             if (answered || _savePrompt!=dialog) return; answered=true;
             _savePrompt=null; dialog.QueueFree();
             _savePromptStep=SavePromptPlan.Answer(_savePromptStep,left,cancelled);
-            if (_savePromptStep==SavePromptStep.Confirmation) { AskSavePrompt(plan); return; }
-            var owner=_savePromptOwner; var receipt=_savePromptReceipt; _savePromptOwner=null; _savePromptReceipt=null;
-            GetTree().Paused=_saveTreeWasPaused; Paused=false;
-            if (_savePromptStep==SavePromptStep.Save) OpenSaveSlots(true);
-            else if (owner?.ScriptEvents is { } events && receipt is { } pending) owner.ScriptState!.Menu.Finish(events,pending);
+            if (_savePromptStep==SavePromptStep.Confirmation) { Ask(plan,done); return; }
+            GetTree().Paused=_saveTreeWasPaused; Paused=_discMenuOwner!=null;
+            done(_savePromptStep);
         }
         dialog.Confirmed+=()=>Answer(false,false);
         dialog.CustomAction+=action=>{ if (action=="left") Answer(true,false); };
         dialog.Canceled+=()=>Answer(false,true);
         _savePrompt=dialog; AddChild(dialog); dialog.PopupCentered(); dialog.GetOkButton().GrabFocus();
     }
+    public string SavePromptText => _savePrompt?.DialogText ?? "";
+    public bool SavePromptOpen => _savePrompt!=null;
     private void CloseSavePrompt()
     {
         if (_savePrompt==null) return;
@@ -100,8 +126,11 @@ public partial class TitleLoop
         if (_saveDialog==null) return;
         var owner=_saveOwner; var receipt=_saveReceipt; _saveOwner=null; _saveReceipt=null;
         _saveDialog.QueueFree(); _saveDialog=null; _saveSlots=null;
-        GetTree().Paused=_saveTreeWasPaused; Paused=false;
+        // A disc menu (the load screen, the save prompt) keeps the field waiting until it closes itself.
+        GetTree().Paused=_saveTreeWasPaused; Paused=_discMenuOwner!=null;
         if (owner?.ScriptEvents is { } events && receipt is { } pending) owner.ScriptState!.Menu.Finish(events,pending);
+        else if (_discSaveClosed is { } saved) { _discSaveClosed=null; saved(); }
+        else if (_discLoadLayer!=null) { if (_discLoadLayer.GetChildCount()>0 && _discLoadLayer.GetChild(0) is TitleScreen load) load.Menu.GetNode<Button>("Continue").GrabFocus(); }
         else if (FieldId<0) { MenuActivity(); if (GetTree().CurrentScene is TitleScreen title) title.Menu.GetNode<Button>("Continue").GrabFocus(); }
     }
     public void CancelFieldMenu(FieldView owner,in PresentationReceipt receipt)
@@ -112,27 +141,38 @@ public partial class TitleLoop
     public string SaveGame(int slot)
     {
         if (slot is <0 or >=15) return "Invalid save slot.";
+        if (DiscFields) return WriteDiscSave(slot);
         if (_saveReceipt is not { } receipt || _saveOwner!=FieldView || FieldView?.ScriptState?.Menu.Receipt!=receipt || NativeBattle!=null || Campaign==null || Campaign.Battle!=null) return "Save at a save point.";
         return WriteCampaignSave(slot);
     }
     /// <summary>Writes the campaign and the controlled body's place in the current field to a slot.</summary>
     private string WriteCampaignSave(int slot)
     {
+        if (DiscFields) return WriteDiscSave(slot);
         if (FieldView==null || Campaign==null || NativeBattle!=null || Campaign.Battle!=null) return "The party cannot save here.";
         var field=FieldView.Field;
         if (field.PlayerId=="" || !field.Actors.TryGetValue(field.PlayerId,out var actor) || field.PlayerJump.Active) return "The party cannot save here yet.";
+        _scenes.RestorePresentationPoses();
+        return WriteSavePayload(slot,writer=>
+        {
+            writer.WriteNumber("field",FieldId); writer.WriteNumber("entry",FieldEntry); writer.WriteBoolean("gear_graphics",FieldView!.ScriptState!.GearGraphics);
+            writer.WritePropertyName("world"); Campaign.WriteSave(writer);
+            writer.WriteStartObject("checkpoint"); writer.WriteStartArray("position"); var point=actor.Position;
+            writer.WriteNumberValue(point.X); writer.WriteNumberValue(point.Y); writer.WriteNumberValue(point.Z); writer.WriteEndArray();
+            writer.WriteNumber("layer",field.ActorWalkmeshes.GetValueOrDefault(field.PlayerId)); writer.WriteNumber("heading",field.ActorHeadings.GetValueOrDefault(field.PlayerId));
+            writer.WriteNumber("camera_sector",field.OrbitHeading*4/Math.PI); writer.WriteEndObject();
+        });
+    }
+    /// <summary>The one save format (xeno-json-v2): a checksummed payload {schema 2, game, field, entry, gear_graphics,
+    /// world[, checkpoint]} written atomically to the slot; <paramref name="body"/> writes everything after "game".</summary>
+    private string WriteSavePayload(int slot,Action<Utf8JsonWriter> body)
+    {
         try
         {
-            _scenes.RestorePresentationPoses();
             using var payload=new MemoryStream();
             using (var writer=new Utf8JsonWriter(payload))
             {
-                writer.WriteStartObject(); writer.WriteNumber("schema",2); writer.WriteString("game","xeno"); writer.WriteNumber("field",FieldId); writer.WriteNumber("entry",FieldEntry); writer.WriteBoolean("gear_graphics",FieldView!.ScriptState!.GearGraphics);
-                writer.WritePropertyName("world"); Campaign.WriteSave(writer);
-                writer.WriteStartObject("checkpoint"); writer.WriteStartArray("position"); var point=actor.Position;
-                writer.WriteNumberValue(point.X); writer.WriteNumberValue(point.Y); writer.WriteNumberValue(point.Z); writer.WriteEndArray();
-                writer.WriteNumber("layer",field.ActorWalkmeshes.GetValueOrDefault(field.PlayerId)); writer.WriteNumber("heading",field.ActorHeadings.GetValueOrDefault(field.PlayerId));
-                writer.WriteNumber("camera_sector",field.OrbitHeading*4/Math.PI); writer.WriteEndObject(); writer.WriteEndObject();
+                writer.WriteStartObject(); writer.WriteNumber("schema",2); writer.WriteString("game","xeno"); body(writer); writer.WriteEndObject();
             }
             var encoded=payload.GetBuffer().AsSpan(0,checked((int)payload.Length));
             string folder=ProjectSettings.GlobalizePath(SaveRoot),path=Path.Combine(folder,$"slot-{slot+1:00}.json"); Directory.CreateDirectory(folder);
@@ -146,8 +186,29 @@ public partial class TitleLoop
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { return "Could not write save: "+error.Message; }
     }
+    /// <summary>Reads a slot's xeno-json-v2 payload (checksum, schema and game checked).</summary>
+    private string ReadSave(int slot,out JsonDocument? payload)
+    {
+        payload=null;
+        if (slot is <0 or >=SaveSlots) return "Invalid save slot.";
+        try
+        {
+            var info=new FileInfo(SlotPath(slot)); if (!info.Exists) return "This save slot is empty.";
+            if (info.Length>1024*1024) return "Save file is too large.";
+            using var envelope=JsonDocument.Parse(System.IO.File.ReadAllBytes(info.FullName)); var root=envelope.RootElement;
+            if (root.GetProperty("encoding").GetString()!="xeno-json-v2") return "Unsupported save encoding.";
+            var encoded=Encoding.UTF8.GetBytes(root.GetProperty("payload").GetRawText());
+            if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(encoded)),root.GetProperty("sha256").GetString(),StringComparison.Ordinal)) return "Save checksum does not match.";
+            var document=JsonDocument.Parse(encoded); var body=document.RootElement;
+            if (body.GetProperty("schema").GetInt32()!=2 || body.GetProperty("game").GetString()!="xeno") { document.Dispose(); return "Unsupported save format."; }
+            payload=document; return "";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException)
+        { return "Could not read save: "+error.Message; }
+    }
     public string LoadGame(int slot)
     {
+        if (DiscFields) return LoadDiscSave(slot);
         if (slot is <0 or >=15) return "Invalid save slot.";
         try
         {

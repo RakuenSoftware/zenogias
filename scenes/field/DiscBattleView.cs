@@ -30,6 +30,9 @@ public partial class DiscBattleView : Node3D
     /// <summary>The attack bundle's frames are numbered from here in a party drawing.</summary>
     public const int AlternateFrames = 512;
     public Xeno.Battle.BattlePlayback Playback = null!;
+    /// <summary>The battle's one VRAM word store and its live picture owner (arena textures, enemy atlases, ability pictures).</summary>
+    public PsxVram Vram { get; private set; } = null!;
+    public XenoVramPictures Pictures { get; private set; } = null!;
     public int FieldId { get; private set; }
     public int Formation { get; private set; }
     /// <summary>Combatant slot -> the animation its drawing stands in.</summary>
@@ -56,7 +59,7 @@ public partial class DiscBattleView : Node3D
             SpriteCharacterDefinition.AddFrameClips(built, bank, "frame", 0, sheet);
             if (attacks != null) SpriteCharacterDefinition.AddFrameClips(built, attacks, "alternate", AlternateFrames);
             if (_extraSets.TryGetValue(slot, out var extra))
-                for (int k = 0; k < extra.Count; k++) SpriteCharacterDefinition.AddFrameClips(built, extra[k], $"set{k}", AlternateFrames * (k + 2));
+                for (int k = 0; k < extra.Count; k++) SpriteCharacterDefinition.AddFrameClips(built, extra[k], $"set{k}", AlternateFrames * (k + 2), SheetOf(slot, extra[k]));
         });
         using var definition = content["definition"].AsGodotDictionary(); using var images = content["images"].AsGodotDictionary();
         var made = CharacterAsset.Load(definition, images, BattleHz, out var asset);
@@ -79,7 +82,10 @@ public partial class DiscBattleView : Node3D
             var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
             var world = loop.Campaign ??= XenoNewGame.Create(disc);
             var row = BattleArenaSource.Formation(FieldArchive.Load(disc, FieldId).Encounters, Formation);
-            var arena = BattleArenaSource.Load(disc, row);
+            // The battle's one VRAM (one word store, one live picture owner): the arena's textures, then the enemy roster's
+            // atlas strips, then each ability resource's picture stream as the action loads it.
+            Vram = new PsxVram();
+            var arena = BattleArenaSource.Load(disc, row, Vram);
             Encounter = BattleEncounter.FromDisc(world, disc, FieldId, Formation);
             // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
             Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom);
@@ -92,17 +98,23 @@ public partial class DiscBattleView : Node3D
                 objects.Add(new Godot.Collections.Dictionary { ["id"] = slot, ["model"] = -1, ["position"] = new Godot.Collections.Array { actor.Home.X, actor.Home.Y, actor.Home.Z }, ["sprite"] = true, ["grounded"] = true });
             }
             AddTargetMarkers(document, state, disc);
-            AddEffectActors(document);
+            AddEffectActors(document); AddModelActors(document);
             Field = new FieldScene(); AddChild(Field);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
             var loaded = Field.LoadField(document, textures);
             if (loaded != Error.Ok) throw new InvalidOperationException($"Arena of battle {FieldId}.{Formation} did not load: {loaded}");
+            // The arena's pictures are bound live to the battle's VRAM: a write to a rectangle one samples decodes it again.
+            Pictures = XenoVramPictures.ForDisc(Field, arena.Textures, textures);
             Field.PrepareEnvironment();
-            PrepareEffectActors();
+            PrepareEffectActors(); PrepareModelActors();
+            _arenaModelCount = Field.ModelMeshes.Count; PrepareArenaDrawing(arena);
             if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc arena.");
             int enemySet = new BattleFormation(row).EnemySet;
-            var roster = EnemySpriteRoster.Load(disc, enemySet);
+            var roster = EnemySpriteRoster.Load(disc, enemySet, Pictures.Words);
+            // Arena pictures the roster's strips overwrote (decoded again from the one VRAM).
+            if (Pictures.Flush() != Error.Ok) throw new InvalidOperationException("The arena's pictures cannot be decoded from the battle's VRAM.");
+            GD.Print($"XENO_BATTLE_VRAM battle={FieldId}.{Formation} arena_pictures={arena.Textures.Order.Count} redecoded_after_roster={Pictures.Redecoded}");
             byte[]? battleOverlay = null; System.Collections.Generic.Dictionary<int, int>? enemyGears = null;
             for (int slot = 0; slot < BattleState.SlotCount; slot++)
             {
@@ -203,6 +215,15 @@ public partial class DiscBattleView : Node3D
         Playback.MusicFade = sound.FadeMusic;
         Playback.ReleaseBundle = () => { sound.ReleaseBattleBundle(); bundle = null; bundleIdentifier = -1; };
         Playback.LoadVoiceBank = sound.LoadVoiceBank;
+        // 800b7e10..800b7e44: the ability's picture file streamed into the battle's VRAM (sets drawing from it are composed
+        // again when they are next drawn).
+        Playback.LoadAbilityPictures = ability =>
+        {
+            var file = disc.DirectoryFile(Xeno.Battle.BattleEffectBanks.AbilityDirectory, ability * 2 + 0x21);
+            if (file.Length <= 0x10) return;
+            FieldVram.UploadStream(Pictures.Words, file);
+            foreach (var slot in _sheetSetSlots) _staleSheetSlots.Add(slot);
+        };
         Playback.ReloadResidentWaves = () => throw new NotSupportedException("800bf9ec: directory 0x2c file 1's waves are uploaded again through 8002dde4, which the sound host does not model.");
         Playback.LoadGearBank = sound.LoadGearBank;
         // The Gears' sounds (800ae220 sets resolved): play 80039e60, level 8003a2e4, volume 8003a3b8.
@@ -237,7 +258,9 @@ public partial class DiscBattleView : Node3D
             int identifier = ReferenceEquals(set, SoundResident) ? sound.BattleSetIdentifier : ReferenceEquals(set, bundle) ? bundleIdentifier : -1;
             if (identifier < 0) return;
             if (routine == 0x8003a14c) sound.StopSetSound(identifier, number);
-            else if (routine == 0x80039db8) sound.PlayReservedSetSound(identifier, number); else sound.PlaySetSound(identifier, number);
+            else if (routine == 0x80039db8) sound.PlayReservedSetSound(identifier, number);
+            else if (routine == 0x80039ec4) sound.PlaySetSoundOn(identifier, number & 0xff, number >> 8);
+            else sound.PlaySetSound(identifier, number);
         };
         // 800b39c0 through the one fader of the battle host.
         Playback.Fader = (mode, red, green, blue, duration) => Host.Fader(duration, mode, red, green, blue);
@@ -261,7 +284,7 @@ public partial class DiscBattleView : Node3D
         else if (Encounter.State.Cycle.Stage == TurnStage.Finished)
         {
             // Battle end may hand the frame back to the title loop, which leaves this scene: the view is drawn first.
-            PresentEffects(); Camera.StepShake(); AdvanceCamera(); PresentInterface(); Close(); return;
+            PresentEffects(); PresentDrawings(); Camera.StepShake(); AdvanceCamera(); PresentInterface(); Close(); return;
         }
         else
         {
@@ -277,7 +300,8 @@ public partial class DiscBattleView : Node3D
             // ends. An opcode or state the interpreter does not have yet stops the battle with its name and address.
             else Playback.Frame();
         }
-        PoseGears(); PresentEffects(); Camera.StepShake(); AdvanceCamera(); PresentInterface();
+        PoseGears(); PresentEffects(); PresentDrawings(); Camera.StepShake(); AdvanceCamera(); PresentInterface();
+        if (Pictures.Flush() != Error.Ok) throw new InvalidOperationException("The battle's VRAM pictures cannot be decoded again.");
     }
 
     /// <summary>Checks only: each queued action's receipt is acknowledged as soon as it is requested, without drawing it (as the
