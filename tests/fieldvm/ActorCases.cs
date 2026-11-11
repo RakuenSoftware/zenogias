@@ -98,6 +98,8 @@ internal static class ActorCases
             RetailCases.Load(vm.Entities[actor], entities[actor]);
             var words = actors[actor]; var state = host.Actor(actor);
             vm.Entities[actor].ObjectFlags = (ushort)words.GetProperty("object_flags").GetInt32();
+            if (words.TryGetProperty("parts", out var parts)) for (int part = 0; part < 32; part++) state.PartWords[part] = parts[part].GetInt32();
+            if (words.TryGetProperty("tilt", out var tilt)) state.Tilt = (ushort)tilt.GetInt32();
             var rotation = words.GetProperty("rotation"); state.RotationX = (ushort)rotation[0].GetInt32(); state.RotationY = (ushort)rotation[1].GetInt32(); state.RotationZ = (ushort)rotation[2].GetInt32();
             state.Animation = (ushort)words.GetProperty("partner").GetInt32();
             state.ForwardX = (short)words.GetProperty("forward_x").GetInt32(); state.ForwardZ = (short)words.GetProperty("forward_z").GetInt32();
@@ -186,6 +188,8 @@ internal static class ActorCases
             if (words.TryGetProperty("linked", out var linkedAfter) && (linkedAfter.GetInt32() != state.Linked || words.GetProperty("direction11c").GetInt32() != state.Direction11C || words.GetProperty("object_c").GetInt32() != state.ObjectC || words.GetProperty("object_14").GetInt32() != state.Object14))
                 return $"actor {actor} +0x75 / +0x11c / model +0xc / +0x14 retail {linkedAfter} {words.GetProperty("direction11c")} {words.GetProperty("object_c")} {words.GetProperty("object_14")}, runtime {state.Linked} {state.Direction11C} {state.ObjectC} {state.Object14}";
             if (words.TryGetProperty("elevation", out var elevationAfter) && elevationAfter.GetInt32() != state.Elevation) return $"actor {actor} +0xec retail {elevationAfter.GetInt32()}, runtime {state.Elevation}";
+            if (words.TryGetProperty("parts", out var partsAfter) && !partsAfter.EnumerateArray().Select(e => e.GetInt32()).SequenceEqual(state.PartWords)) return $"actor {actor} +0x118 part words retail [{string.Join(',', partsAfter.EnumerateArray())}], runtime [{string.Join(',', state.PartWords)}]";
+            if (words.TryGetProperty("tilt", out var tiltAfter) && tiltAfter.GetInt32() != state.Tilt) return $"actor {actor} +0x70 retail {tiltAfter.GetInt32():x}, runtime {state.Tilt:x}";
             if (words.TryGetProperty("idle", out var idleAfter) && (idleAfter.GetInt32() != (short)state.IdleAnimation || words.GetProperty("walk").GetInt32() != (short)state.WalkAnimation))
                 return $"actor {actor} +0xe6 / +0xea retail {idleAfter} {words.GetProperty("walk")}, runtime {(short)state.IdleAnimation} {(short)state.WalkAnimation}";
             if (words.GetProperty("counter").GetInt32() != state.Counter) return $"actor {actor} +0xe2 retail {words.GetProperty("counter").GetInt32()}, runtime {state.Counter}";

@@ -112,6 +112,9 @@ public interface IFieldHost
     void LeaveParty(int slot);
     /// <summary>fe 4e (8008aa60): the actor's fe 4a file buffer (+0x120) is freed (800320e8).</summary>
     void FreeActorFile(int actor);
+    /// <summary>d7 / d8 / d9: the drawn model turns by <paramref name="angle"/> (+0x70) about axis 1 x / 2 y / 3 z (+0x12c bits
+    /// 0..1) after its rotation (the draw pass 80074b04: 8003f738, 80049bdc).</summary>
+    void ActorTilt(int actor, int axis, int angle);
     /// <summary>8001acf0: the character's Gear byte (campaign +0x30c + 0xa4*character).</summary>
     int CharacterGear(int character);
     /// <summary>8008a7dc: directory 4 file <paramref name="drawing"/> + 5 is read for party slot <paramref name="slot"/>
@@ -422,6 +425,7 @@ public class UnboundFieldHost : IFieldHost
         Characters[2] = 0xff; InGear[2] = false; Drawings[2] = 0xff;
     }
     public virtual void FreeActorFile(int actor) => Calls.Add($"free_file({actor})");
+    public virtual void ActorTilt(int actor, int axis, int angle) => Actor(actor).Tilt = (ushort)angle;
     public virtual int CharacterGear(int character) => Gears[character] & 0xff;   // the s8 +0xa0 of the eleven records (AssignGear)
     public virtual void ReadPartyDrawing(int slot, int drawing) { Drawings[slot] = drawing; Calls.Add($"read-drawing({slot},{drawing})"); }
     public virtual void BindPartyDrawing(int slot) => Calls.Add($"bind-drawing({slot})");

@@ -63,11 +63,24 @@ public partial class ValidateDiscOpening : Node
                 };
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             loop.ReturnToTitle(); bool selected = false;
-            for (int tick = 0; tick < 400 && !selected; tick++)
+            for (int tick = 0; tick < 3600 && !selected; tick++)
             {
                 if (GetTree().Paused) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
                 if (loop.Title?.Movie != null && GetTree().CurrentScene is MovieView movie && !movie.Leaving) movie.OnFinished();
                 else if (loop.MenuVisible && GetTree().CurrentScene is TitleScreen title) { title.Menu.GetNode<Button>("NewGame").EmitSignal(BaseButton.SignalName.Pressed); selected = true; break; }
+                else if (loop.DiscLoadScreenOpen)
+                {
+                    // The disc title (field 490) raised the load screen (menu request 2): the cursor up to New Game, confirm.
+                    Input.ActionRelease("ui_accept");
+                    foreach (string action in new[] { "ui_up", "ui_accept" })
+                    {
+                        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true });
+                        for (int frame = 0; frame < 6; frame++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+                        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false });
+                        for (int frame = 0; frame < 12; frame++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+                    }
+                    selected = true; break;
+                }
                 if (tick % 16 < 2) Input.ActionPress("ui_accept"); else Input.ActionRelease("ui_accept");
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
