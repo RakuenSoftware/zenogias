@@ -22,6 +22,7 @@ public sealed partial class FieldInterpreter
         Register(0x121, static vm => vm.DrawPartyMember());                                  // fe 21, 800a06e8
         Register(0x59, static vm => vm.Wander(true));                                         // 8009f4cc
         Register(0x101, static vm => vm.Wander(false));                                       // fe 01, 8009f424
+        Register(0x1b6, static vm => vm.TakeControl());                                       // fe b6, 80087e98
         Register(0x14a, static vm => vm.LoadActorFile());                                    // fe 4a, 8008ace8
         Register(0x14b, static vm => vm.BindActorFile());                                    // fe 4b, 8008a9ac
         Register(0x147, static vm => { vm.TurnRate = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });   // fe 47, 8008b144: 800b21b4
@@ -580,6 +581,25 @@ public sealed partial class FieldInterpreter
         }
         entity.Flags0 |= 0x20000;
         entity.Flags4 |= 0x400;
+        Advance(3);
+    }
+
+    /// <summary>
+    /// fe b6 (80087e98): the actor of operand +1 (8009cdb4; 0xff does nothing) becomes the controlled actor (800b226c,
+    /// 800b233e): every actor loses +0 bits 0x1000000 / 0x4000, it gains 0x4000; the followers stand (800b234e = 1) unless it
+    /// is party slot 0's actor (8005a444).
+    /// </summary>
+    private void TakeControl()
+    {
+        int target = ActorOperand(2);
+        if (target != 0xff)
+        {
+            Target(target, "fe b6");
+            Trail.FollowersStand = (short)(target == Host.PartyActor(0) ? 0 : 1);
+            Host.ControlledActor = target;
+            foreach (var entity in Entities) entity.Flags0 &= 0xfeffbfff;
+            Entities[target].Flags0 |= 0x4000;
+        }
         Advance(3);
     }
 

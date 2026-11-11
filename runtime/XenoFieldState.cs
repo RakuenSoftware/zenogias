@@ -226,6 +226,8 @@ public sealed class XenoFieldState
     public int? SoundRadius;
     /// <summary>Battle-entry mode registers written by fe b8 and copied at each battle launch.</summary>
     public readonly BattleEntryRegisters BattleEntry = new();
+    /// <summary>800b234c (fe b7; 0xff at field start 80070694).</summary>
+    public short BattleGround = 0xff;
     /// <summary>Ordering-table boundary (800b21d4): slots above it are not drawn, a far cull at (slot + 1) / 4 world
     /// units; 4095 is the whole table. A disc field starts at retail's field-entry value 0x720 (80070984) and fe 6a
     /// replaces it; a battle, the world map or a program without a source field has none and keeps the scene

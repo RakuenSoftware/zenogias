@@ -87,6 +87,7 @@ internal static class ActorCases
         prepare?.Invoke(item, host);
         var vm = new FieldInterpreter(new FieldScript(file), bank, host) { Started = item.GetProperty("change").GetInt32() != 0 };   // 800adb1c
         if (item.TryGetProperty("turn_rate", out var turnRate)) vm.TurnRate = (short)turnRate.GetInt32();
+        if (item.TryGetProperty("stand", out var stand)) vm.Trail.FollowersStand = (short)stand.GetInt32();
         var entities = item.GetProperty("entities"); var actors = item.GetProperty("actors");
         for (int actor = 0; actor < ActorCount; actor++)
         {
@@ -236,6 +237,9 @@ internal static class ActorCases
         }
         if (extra?.Invoke(item, host) is { } different) return different;
         if (after.TryGetProperty("push", out var pushAfter) && (pushAfter[0].GetInt32() != (short)host.SurfacePushScale || pushAfter[1].GetInt32() != (ushort)host.SurfacePushHeading)) return $"800b218c / 800b2178 retail {pushAfter[0].GetInt32():x} {pushAfter[1].GetInt32():x}, runtime {host.SurfacePushScale:x} {host.SurfacePushHeading:x}";
+        if (after.TryGetProperty("stand", out var standAfter) && (standAfter.GetInt32() != vm.Trail.FollowersStand || after.GetProperty("ground_byte").GetInt32() != host.BattleGround
+            || after.GetProperty("entry_modes")[0].GetInt32() != host.EntryModes.Encounter || after.GetProperty("entry_modes")[1].GetInt32() != host.EntryModes.Scripted))
+            return $"800b234e / 800b234c / 800b2355..56 retail {standAfter} {after.GetProperty("ground_byte")} {after.GetProperty("entry_modes")}, runtime {vm.Trail.FollowersStand} {host.BattleGround} {host.EntryModes}";
         if (after.TryGetProperty("seed", out var seedAfter) && seedAfter.GetUInt32() != host.Random.Seed) return $"8005a1fc retail {seedAfter.GetUInt32():x8}, runtime {host.Random.Seed:x8}";
         if (after.TryGetProperty("turn_rate", out var turnAfter) && turnAfter.GetInt32() != vm.TurnRate) return $"800b21b4 retail {turnAfter.GetInt32():x}, runtime {vm.TurnRate:x}";
         if (after.TryGetProperty("field", out var fieldAfter) && fieldAfter.GetInt32() != host.CurrentField) return $"8004f34c retail {fieldAfter.GetInt32():x}, runtime {host.CurrentField:x}";

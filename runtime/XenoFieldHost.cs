@@ -271,6 +271,14 @@ public sealed partial class XenoFieldHost : IFieldHost
         if (!Field.BattleHandoff.Request(new BattleHandoff(CurrentField, formation, true, null, entry.Selected)))
             throw new InvalidOperationException($"Field {CurrentField} encounter formation {formation} while another battle is pending.");
     }
+    /// <summary>fe b8: 800b2355 / 800b2356 in the field's battle entry registers (the byte as a mode).</summary>
+    public void SetBattleEntryMode(bool scripted, int mode)
+    {
+        var entry = Field.BattleEntry; var value = BattleEntryRegisters.Mode(mode & 0xff);
+        if (scripted) entry.Scripted = value; else entry.Encounter = value;
+    }
+    /// <summary>800b234c (fe b7): kept for the battle request's ground byte (80079938 is not on the disc path yet).</summary>
+    public short BattleGround { get => Field.BattleGround; set => Field.BattleGround = value; }
     /// <summary>800b2354 (fe d9).</summary>
     public bool AlternatePadDirections => Field.ControlsReversed != 0;
     /// <summary>27: the actor stops: its integrator state in the scene (velocity, acceleration, destination) is cleared.</summary>

@@ -276,6 +276,11 @@ public interface IFieldHost
     /// <summary>A battle launch (71 / fe 84): 8005954c = the scripted entry mode (800b2356), 80059508 = <paramref name="formation"/>,
     /// 800594f8 = 0, 800adb88 = 1; with <paramref name="destination"/> (fe 84, 800adb18 = 1) the battle returns to that field.</summary>
     void RequestBattle(int formation, FieldBattleReturn? destination);
+    /// <summary>fe b8: the encounter (800b2355) or scripted (800b2356) battle entry mode.</summary>
+    void SetBattleEntryMode(bool scripted, int mode);
+    /// <summary>800b234c (fe b7; 0xff at field start): the battle ground byte a battle request uses instead of the
+    /// controlled actor's material (80079938).</summary>
+    short BattleGround { get; set; }
 }
 
 /// <summary>Which background words an opcode changed: the panorama (fe 80), its anchor (fe 81) or the gradient (fe 82).</summary>
@@ -464,6 +469,9 @@ public class UnboundFieldHost : IFieldHost
     public virtual void StartParticles(int actor) => Calls.Add($"particles({actor})");
     public virtual void StopParticles(int actor, int mode) => Calls.Add($"particles-stop({actor},{mode})");
     public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
+    public (int Encounter, int Scripted) EntryModes = (0, 5);
+    public virtual void SetBattleEntryMode(bool scripted, int mode) { if (scripted) EntryModes.Scripted = mode & 0xff; else EntryModes.Encounter = mode & 0xff; }
+    public short BattleGround { get; set; } = 0xff;
     public virtual void RequestBattle(int formation, FieldBattleReturn? destination) { Battles.Add((formation, destination)); Calls.Add($"battle({formation},{destination?.Field ?? -1},{destination?.Entry ?? -1})"); }
 }
 
