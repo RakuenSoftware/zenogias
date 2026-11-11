@@ -26,6 +26,13 @@ public partial class NameEntryMenu : CanvasLayer
         _restore=()=>{if(owner.ScriptEvents!=null)owner.Field.SetPhysicsProcess(processing);return true;};
         return Present(state,()=>loop.FieldNameEntryFinished(owner,receipt));
     }
+    /// <summary>A disc field's name entry (menu request 3): <paramref name="state"/> already holds the request; the screen ends it and
+    /// <paramref name="closed"/> runs (the menu service's tail).</summary>
+    public Error OpenDisc(NameEntryState state,PresentationReceipt receipt,Action closed)
+    {
+        _restore=null;
+        return Present(state,()=>{state.Finish(receipt);closed();});
+    }
     /// <summary>Presents an accepted invocation; <paramref name="closed"/> completes it once a name is entered.</summary>
     public Error Present(NameEntryState state,Action closed)
     {

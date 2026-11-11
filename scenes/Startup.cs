@@ -32,6 +32,7 @@ public partial class Startup : Control
     {
         _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _loop = GetNode<TitleLoop>("/root/TitleLoop");
         GetNode<Button>("Installer/Disc1/Choose").Pressed += () => Choose(1); GetNode<Button>("Installer/Disc2/Choose").Pressed += () => Choose(2); GetNode<FileDialog>("DiscPicker").FileSelected += Selected; GetNode<Button>("Installer/Install").Pressed += BeginInstall;
+        if (StartWhenInstalled) TitleLoop.ChooseStartupPath();
         if (_assets.Failure == "" && StartWhenInstalled) { GetNode<Control>("Installer").Hide(); _loop.Start(); } else GetNode<Label>("Message").Text = _assets.Failure;
     }
     private void Choose(int disc) { ChoosingDisc = disc; var picker = GetNode<FileDialog>("DiscPicker"); picker.Title = "Choose Xenogears Disc " + disc; picker.PopupCenteredRatio(.75f); }

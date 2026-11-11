@@ -254,6 +254,9 @@ public interface IFieldHost
     void LoadImage(int x, int y, int width, int height, ushort[] words);
     /// <summary>80028470(4, 0) + 800295d8: directory-4 file <paramref name="number"/> in the engine's numbering.</summary>
     byte[] ReadFieldFile(int number);
+    /// <summary>80028530 and its neighbours: word <paramref name="index"/> of the disc's directory table (sector 40, read
+    /// to [8004fdf4] at boot; 61 halfwords). Word 60 (+0x78) is the disc number (1 or 2).</summary>
+    int DirectoryWord(int index);
     /// <summary>80070340(tim, x, y, clut x, clut y, clut w, clut h): the TIM's pixels to (x, y); its CLUT to (clut x, clut y)
     /// unless clut y is -1 (its own place), a non-zero clut w / h replacing its size.</summary>
     void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight);
@@ -467,6 +470,9 @@ public class UnboundFieldHost : IFieldHost
     public System.Func<int, int, int, int, ushort[]>? Stored;
     public virtual ushort[] StoreImage(int x, int y, int width, int height) { VramCalls.Add($"store({(short)x},{(short)y},{(short)width},{(short)height})"); return Stored?.Invoke(x, y, width, height) ?? new ushort[System.Math.Max(0, (short)width * (short)height)]; }
     public virtual void LoadImage(int x, int y, int width, int height, ushort[] words) => VramCalls.Add($"load({(short)x},{(short)y},{(short)width},{(short)height})");
+    /// <summary>The directory table's words <see cref="DirectoryWord"/> reads (zeros when unset).</summary>
+    public short[] Directories = new short[61];
+    public virtual int DirectoryWord(int index) => Directories[index] & 0xffff;
     public virtual byte[] ReadFieldFile(int number) { VramCalls.Add($"read({(uint)number})"); return System.BitConverter.GetBytes(number); }
     public virtual void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight) => VramCalls.Add($"tim({System.BitConverter.ToUInt32(file)},{(short)x},{(short)y},{(short)clutX},{(short)clutY},{(short)clutWidth},{(short)clutHeight})");
     public virtual void ShiftModelTexture(int actor, int du, int dv) => VramCalls.Add($"uv({actor},{du & 0xff},{dv & 0xff})");
