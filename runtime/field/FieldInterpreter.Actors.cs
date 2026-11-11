@@ -391,7 +391,7 @@ public sealed partial class FieldInterpreter
     /// <summary>
     /// a7 (8009f5f4): the player's control step. An actor that is not the controlled one (+0 bit 0x4000 clear) marks
     /// itself idle (+0 |= 0x1000000) unless 800b21ce is set. The controlled actor stands still (+0x104 = 0x8000) while a
-    /// dialogue window is open (800c2a14, four 0x498-byte windows) or 800b2176 holds control; otherwise the host runs
+    /// dialogue choice waits (some 800c2a14 + 0x498*i word is 0, set by a9) or 800b2176 holds control; otherwise the host runs
     /// the frame's control from the pad (8009f674..8009f9a4: pad direction against the camera into +0x104, the talk
     /// check 80081f5c, the run counters).
     /// </summary>
@@ -404,7 +404,7 @@ public sealed partial class FieldInterpreter
             return;
         }
         var actor = Host.Actor(Actor);
-        if (Host.DialogueWindows.AnyShown() || Host.PlayerControlHeld)
+        if (Host.DialogueWindows.AnyChoosing() || Host.PlayerControlHeld)
         {
             actor.Direction = 0x8000;
             Host.ActorChanged(Actor, ActorChange.Direction);

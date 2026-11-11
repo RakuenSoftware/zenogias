@@ -213,7 +213,7 @@ public sealed class XenoFieldHost : IFieldHost
     public void OpenDialogueWindow(in FieldDialogueRequest request)
     {
         var window = DialogueWindows[request.Window];
-        window.Owner = (short)request.Owner; window.Actor = (short)request.Anchor; window.Closing = 0; window.State = 1; window.Shown = 1;
+        window.Owner = (short)request.Owner; window.Actor = (short)request.Anchor; window.Closing = 0; window.State = 1; window.Choice = -1;
         var text = Xeno.Disc.XenoText.Message(DialogueBlock, request.Message, XenogearsAssets.NameResolver(World, KernelNames));
         var message = Messages?.Invoke(text) ?? XenogearsAssets.Dialogue(text);
         var style = new DialogueStyle(new(request.X, request.Y), new(request.Width * 4 + 16, request.Height * 14 + 8), new(8, 8));
@@ -236,7 +236,7 @@ public sealed class XenoFieldHost : IFieldHost
             if (window.Age != 0xffff && !Scene.Dialogues.ContainsKey(window.Owner.ToString())) Free(window);
     }
 
-    private static void Free(FieldDialogueWindow window) { window.Age = 0xffff; window.Owner = -1; window.Actor = -1; window.State = 0; window.Flags = 0; window.Shown = 0; }
+    private static void Free(FieldDialogueWindow window) { window.Age = 0xffff; window.Owner = -1; window.Actor = -1; window.State = 0; window.Flags = 0; window.Choice = -1; }
 
     // ---- field camera (FieldCamera registers -> the engine's field camera) ----------------------------------------
     // Retail field units are 16.16 words with y down; the scene keeps (x, -y, z) / 64 and draws it through the mirrored

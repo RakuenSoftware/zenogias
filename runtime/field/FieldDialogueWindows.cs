@@ -13,8 +13,10 @@ public sealed class FieldDialogueWindow
     public short State;
     public short Owner;
     public short Actor;
-    /// <summary>+0x364 (800c2a14 + 0x498*i): the window is shown; a7 holds the player's control while any is (8009f5xx).</summary>
-    public int Shown;
+    /// <summary>+0x364 (800c2a14 + 0x498*i), the raw retail word: -1 when no choice runs (field entry 8007e014, the
+    /// initialiser 8007fc3c, a confirm 80080218, the close 8007f77c), 0 while a9 (8009bd84) waits for a choice. a7
+    /// (8009f620..8009f658) holds the player while any window's word is 0.</summary>
+    public short Choice = -1;
 }
 
 /// <summary>
@@ -31,10 +33,10 @@ public sealed class FieldDialogueWindows
 
     public FieldDialogueWindow this[int index] => Windows[index];
 
-    /// <summary>Any window is shown (+0x364 of a record nonzero).</summary>
-    public bool AnyShown()
+    /// <summary>8009f620: some window's +0x364 is 0 (a choice is waiting).</summary>
+    public bool AnyChoosing()
     {
-        foreach (var window in Windows) if (window.Shown != 0) return true;
+        foreach (var window in Windows) if (window.Choice == 0) return true;
         return false;
     }
 
