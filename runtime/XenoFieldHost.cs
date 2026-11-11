@@ -166,13 +166,14 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         string id = Id(actor);
         if (!Scene.Actors.TryGetValue(id, out var node)) return false;
+        Relocate(id, node);
         var before = node.Position; bool player = id == Scene.PlayerId;
         int triangle = player ? Scene.PlayerTriangle : Scene.ActorSteering.GetValueOrDefault(id)?.Triangle ?? -1;
         bool hadLayer = Scene.ActorWalkmeshes.TryGetValue(id, out int layer); var walkLayer = Scene.WalkLayer;
         bool hadHeading = Scene.ActorHeadings.TryGetValue(id, out float heading);
         bool moved = Move(id, node, step, elevation);
         var after = node.Position;
-        Scene.SetActorPosition(id, before); node.Position = before;
+        Scene.SetActorPosition(id, before); node.Position = before; _located[id] = before;
         if (player) { Scene.PlayerTriangle = triangle; Scene.WalkLayer = walkLayer; }
         else if (Scene.ActorSteering.TryGetValue(id, out var steering)) steering.Triangle = triangle;
         if (hadLayer) Scene.ActorWalkmeshes[id] = layer; else Scene.ActorWalkmeshes.Remove(id);
@@ -195,7 +196,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// collision is the controlled actor's step (FieldInterpreter.ControlledStep, 80084158).</summary>
     private bool Move(string id, Node3D node, Fixed3 step, int? elevation)
     {
-        RetireSceneCollision();
+        RetireSceneCollision(); Relocate(id, node);
         var move = new Vector3((float)(step.X / FieldUnit), 0, (float)(step.Z / FieldUnit));
         var before = node.Position;
         if (move.LengthSquared() >= 1e-12f)
@@ -205,7 +206,20 @@ public sealed partial class XenoFieldHost : IFieldHost
         }
         bool moved = move.LengthSquared() < 1e-12f || node.Position.DistanceSquaredTo(before) > 1e-12f;
         if (moved && elevation is int y && node.Position.Y != -y / 64f) Scene.SetActorPosition(id, node.Position with { Y = -y / 64f });
+        _located[id] = node.Position;
         return moved;
+    }
+    /// <summary>Where the mover last left each actor. An actor found elsewhere was placed by something else (a script's
+    /// placement, party staging, a battle return): the mover's triangle for it (the scene's start triangle for the next
+    /// projection) belongs to the old place, so it is dropped and the mover locates the actor afresh, as retail's walk
+    /// finds the triangle under the actor's own position (8007b1c4) every time.</summary>
+    private readonly System.Collections.Generic.Dictionary<string, Vector3> _located = new();
+    private void Relocate(string id, Node3D node)
+    {
+        if (_located.TryGetValue(id, out var at) && at == node.Position) return;
+        if (id == Scene.PlayerId) Scene.PlayerTriangle = -1;
+        else if (Scene.ActorSteering.TryGetValue(id, out var steering)) steering.Triangle = -1;
+        _located[id] = node.Position;
     }
     /// <summary>Every scene actor's body takes no part in the scene's own actor collision (ActorPhysicsState.Collision).</summary>
     private void RetireSceneCollision()
