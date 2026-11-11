@@ -353,6 +353,21 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if (queue.Program==BattleProgram.PlayerItem && participant.Slot<3) PublishCommitted(battle,participant,in action);
                     continue;
                 }
+                if (action.Kind == BattleActionKind.CopyEnemy)
+                {
+                    // 80078e24: the source is the first of slots 0..10 in the context's mask (800d2e62 against 800c3448).
+                    // The actor takes its name byte, its four program words and two program flags (all from the type,
+                    // 801e4870) and its whole 170h entity; record fb (+1a source, +03 actor) is queued for the playback.
+                    int source = -1; for (int slot = 0; slot < 11; slot++) if ((action.TargetMask & (1 << slot)) != 0) { source = slot; break; }
+                    if (source < 0) return new(false, $"CopyEnemy of slot {participant.Slot} names no source in its mask {action.TargetMask:x} (80078e24 would read an unset slot).");
+                    var copied = battle[source];
+                    if (!copied.Filled || source < 3 || participant.Slot < 3) return new(false, $"CopyEnemy of slot {participant.Slot} names slot {source}, which holds no enemy program words (800d3400 + (slot-3)*40h).");
+                    participant.EnemyType = copied.EnemyType; participant.ReactionProgram = copied.ReactionProgram; participant.EndTurnProgram = copied.EndTurnProgram;
+                    actor.CopyEntity(copied.Character);
+                    // Entity bytes the participant owns: +54h, +148h, +149h and the Gear's armour loss (+a4h + 99h).
+                    participant.HyperGauge = copied.HyperGauge; participant.AttackLevel = copied.AttackLevel; participant.MaxAttackLevel = copied.MaxAttackLevel; participant.GearDefenceLoss = copied.GearDefenceLoss;
+                    action.Target = source; continue;
+                }
                 if (action.Kind != BattleActionKind.Attack) continue;
                 if ((action.TargetMask & (65535 ^ supportedMask)) != 0) return new(false, $"Unsupported combat packet target: actor={participant.Slot}, targets={action.TargetMask:x}, installed={supportedMask:x}.");
                 if ((uint)action.DamageRecord >= profile.Records.Length || profile.Records[action.DamageRecord] is not { } recipients) return new(false, $"Unsupported combat packet record {action.DamageRecord} of slot {participant.Slot} (character {participant.Character.Id}, mounted {participant.Mounted}, {profile.Records.Length} records).");
@@ -517,9 +532,11 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 }
                 if (cycle.Stage == TurnStage.Post)
                 {
-                    if (cycle.PostIndex >= cycle.EndTurn.Length) { cycle.Stage = TurnStage.Finish; continue; }
-                    int enemy = cycle.EndTurn[cycle.PostIndex++]; var target = battle[enemy];
-                    if ((battle.PlayerHitMask & (1 << enemy)) == 0 || !target.Filled || target.Hp <= 0 && (target.Character.Status34 & 0x800) == 0) continue;
+                    if (cycle.PostIndex >= cycle.Enemies.Length) { cycle.Stage = TurnStage.Finish; continue; }
+                    int enemy = cycle.Enemies[cycle.PostIndex++]; var target = battle[enemy];
+                    // 80079c24: every enemy is visited; the hit byte (800c3d1a) and the end-of-turn flag (800c3d19) are tested
+                    // as they stand, so an enemy that took another's programs (CopyEnemy) runs the copied one.
+                    if ((battle.PlayerHitMask & (1 << enemy)) == 0 || !target.Filled || !target.EndTurnProgram || target.Hp <= 0 && (target.Character.Status34 & 0x800) == 0) continue;
                     battle.Phase = BattlePhase.PlayerEnd; battle.Decisions.ReadySlot = -1; battle.Decisions.ReadyProgram = BattleProgram.None; battle.Decisions.EndTurnSlot = enemy;
                     queue.ExpectedActor = target; queue.ExpectedProgram = BattleProgram.EndTurn; queue.Requested = checked(queue.Requested + 1);
                     cycle.Stage = TurnStage.PostWait; return CommandResult.Success;

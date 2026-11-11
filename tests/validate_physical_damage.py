@@ -104,6 +104,8 @@ def retail_physical(overlay,record,state,attacker,target,*,post=False,handler=No
         result['battle_slots'][str(slot)]['gear_status7c']=struct.unpack('<H',read(0x800ccce8+slot*0x170+0xa4+0x7c,2))[0]
         result['battle_slots'][str(slot)]['gear_status80']=struct.unpack('<H',read(0x800ccce8+slot*0x170+0xa4+0x80,2))[0]
         result['battle_slots'][str(slot)]['gear_defence_loss']=read(0x800ccce8+slot*0x170+0xa4+0x99,1)[0]
+        for offset in (0x82,0x84,0x86):result['battle_slots'][str(slot)][f'gear_status{offset:x}']=struct.unpack('<H',read(0x800ccce8+slot*0x170+0xa4+offset,2))[0]
+        result['battle_slots'][str(slot)]['stop_ticks']=read(0x800ccce8+slot*0x170+0x15c,1)[0]
         result['battle_slots'][str(slot)]['status_timers']={str(timer):read(0x800ccce8+slot*0x170+0x15d+timer,1)[0] for timer in range(13)}
         result['battle_slots'][str(slot)]['gear_max_hp']=struct.unpack('<I',read(0x800ccce8+slot*0x170+0xa4+0x64,4))[0]
     result['battle_slots'][str(attacker)]['attack_level']=read(0x800ccce8+attacker*0x170+0x148,1)[0]
@@ -374,6 +376,27 @@ def main():
                         state=gear_state(seed,changes or {},3,target,18,17,target_mounted=changes is not None)
                         gear_case(f'gear_driver_condition_{mask:x}_{target}_{label}_{seed}',record,state,3,target,69,post=seed%2==1)
                         cases[-1]['expected'].append(dict(path=['battle_slots',str(target),'status7c'],value=retail_physical(overlay,record,state,3,target,post=seed%2==1)['battle_slots'][str(target)]['status7c']))
+        # Every group/mask pair of the common enemy Gear status records (8009dbfc; groups 0ch/0dh are refused by the
+        # decoder), parameters taken from the record bytes as the C# decoder names them: power +11h, accuracy +1ch,
+        # group +1dh, mask +1eh.
+        def selector_case(name,record,state,target):
+            expected=retail_physical(overlay,record,state,3,target)
+            parameters=dict(operation='GearStatus',power=record[0x11],accuracy=record[0x1c],group=record[0x1d],mask=struct.unpack_from('<H',record,0x1e)[0],hit_modifier=0,party=False)
+            add(name,record,state,expected,actor=3,target=target,index=86,catalog=[dict(id=f'battle.rules.physical.3.{target}.86',parameters=parameters)],post=False)
+            cases[-1]['expected'] += [dict(path=['battle_slots',str(slot),field],value=expected['battle_slots'][str(slot)][field]) for slot in (3,target) for field in ('status84','gear_status7c','gear_status80','gear_status82','gear_status84','gear_status86','gear_defence_loss','stop_ticks')]
+            cases[-1]['expected'] += [dict(path=['battle_slots',str(target),'status_timers',str(timer)],value=expected['battle_slots'][str(target)]['status_timers'][str(timer)]) for timer in range(13)]
+        selector_variants=(('plain',{}),('boosting',{'t.gear_status80':0x8000,'t.status84':0x8000}),('raised',{'t.gear_status80':0xa}),('lowered',{'t.gear_status80':5}),
+            ('held84',{'t.gear_status84':0x3300,'t.gear_status80':0x1060,'t.gear_status82':7,'t.gear_status86':0}),('resist86',{'t.gear_status86':0xff00}),('linked',{'t.gear_status7c':0x1401,'t.status7c':0x80}),
+            ('immune',{'t.gear_status7e':0xffff}),('foot',None))
+        for index in (66,68,71,77,78,79,80,81,84,86,87):
+            record=records[index*40:(index+1)*40]
+            for target in (0,1):
+                for seed in (0,3,9):
+                    for label,changes in selector_variants:
+                        selector_case(f'gear_selector_{index}_{target}_{label}_{seed}',record,gear_state(seed,changes or {},3,target,18,17,target_mounted=changes is not None),target)
+            for accuracy in (0,50):
+                low=bytearray(record);low[0x1c]=accuracy;low=bytes(low)
+                for seed in (1,4,6):selector_case(f'gear_selector_{index}_accuracy{accuracy}_{seed}',low,gear_state(seed,{},3,0,18,17),0)
         for loss in (1,20,99):
             for seed in (0,7):
                 gear_case(f'gear_driver_loss_fei_{loss}_{seed}',fei_gear[2*40:3*40],gear_state(seed,{'t.gear_defence_loss':loss},0,3,90,0),0,3,2,post=False)

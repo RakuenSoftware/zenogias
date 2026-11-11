@@ -18,13 +18,6 @@ public static class PsxGte
     /// <summary>MulMatrix 80049bdc (the result replaces the second argument): m0.R * m1.R, m1's translation kept.</summary>
     public static GteMatrix MulMatrix(in GteMatrix m0, in GteMatrix m1) => CompMatrix(m0 with { TX = 0, TY = 0, TZ = 0 }, m1 with { TX = 0, TY = 0, TZ = 0 }) with { TX = m1.TX, TY = m1.TY, TZ = m1.TZ };
     public static GteMatrix ScaleMatrix(in GteMatrix m, int x, int y, int z) { var b = B(m); BattlingMath.ScaleMatrix(ref b, x, y, z); return G(b); }
-    /// <summary>NCLIP (as NormalClip 8004a70c and the walkmesh routines issue it): three packed points (x low half, y high
-    /// half), MAC0 kept to 32 bits.</summary>
-    public static int NormalClip(int a, int b, int c)
-    {
-        long x0 = (short)a, y0 = (short)(a >> 16), x1 = (short)b, y1 = (short)(b >> 16), x2 = (short)c, y2 = (short)(c >> 16);
-        return unchecked((int)(x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1));
-    }
     public static (int X, int Y, int Z) RotTrans(in GteMatrix m, int x, int y, int z) { var v = BattlingMath.ApplyShort(B(m), x, y, z, true); return (v.X, v.Y, v.Z); }
 
     /// <summary>

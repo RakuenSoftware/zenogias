@@ -57,6 +57,13 @@ public partial class DiscBattleView : Node3D
         using var content = assets.CharacterContent(bank, SpriteHost.Battle, animations, sheet, extend: built =>
         {
             SpriteCharacterDefinition.AddFrameClips(built, bank, "frame", 0, sheet);
+            if (animations.Count == 0)
+            {
+                // A carrier of frame clips only (a Gear body's ability set): the clip a drawing starts on is its first frame.
+                var clips = (System.Collections.Generic.Dictionary<string, object?>)built.Definition["animations"]!;
+                var loops = (System.Collections.Generic.Dictionary<string, object?>)built.Definition["loops"]!; var completion = (System.Collections.Generic.Dictionary<string, object?>)built.Definition["completion"]!;
+                for (int view = 0; view < SpriteAnimations.Views; view++) { clips[$"idle.{view}"] = clips[$"frame.1.{view}"]; loops[$"idle.{view}"] = false; completion[$"idle.{view}"] = "hold"; }
+            }
             if (attacks != null) SpriteCharacterDefinition.AddFrameClips(built, attacks, "alternate", AlternateFrames);
             if (_extraSets.TryGetValue(slot, out var extra))
                 for (int k = 0; k < extra.Count; k++) SpriteCharacterDefinition.AddFrameClips(built, extra[k], $"set{k}", AlternateFrames * (k + 2), SheetOf(slot, extra[k]));
@@ -65,6 +72,8 @@ public partial class DiscBattleView : Node3D
         var made = CharacterAsset.Load(definition, images, BattleHz, out var asset);
         if (made != Error.Ok) { asset.Dispose(); throw new InvalidOperationException($"Battle drawing of slot {slot} did not load: {made}"); }
         _assets.Add(asset); _slotAssets[slot] = asset;
+        // A Gear's body has no sprite: its drawing is carried by the effect actors alone (PresentTask).
+        if (Playback.Sprites[slot] == null) return;
         string id = Encounter.State[slot].ActorId;
         var set = Field.SetCharacter(id, asset, preservePresentation: Field.SpriteStates.ContainsKey(id));
         if (set != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its battle drawing ({set}).");

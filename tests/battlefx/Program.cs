@@ -29,6 +29,8 @@ internal static class Program
             "models" => AbilityPictures.Models(discs),
             // `file D N OUT`: writes engine directory D file N of disc 1 (e.g. the battle modules: 14 N) for disassembly.
             "file" => WriteFile(discs[0], int.Parse(args[1]), int.Parse(args[2]), args[3]),
+            // `attack N [mounted]`: common enemy attack record N (battle bank part 3), its bytes and its decode.
+            "attack" => Attack(discs[0], int.Parse(args[1]), args.Contains("mounted")),
             "scan" => Scanner.Run(discs, Option("--report", "/home/virant/dev/wol/xeno-agents/OPCODES_BATTLE.md")),
             _ => Fail(mode),
         };
@@ -39,6 +41,17 @@ internal static class Program
         using var disc = Xeno.Disc.XenoDisc.OpenImage(image);
         var data = disc.DirectoryFile(directory, number); System.IO.File.WriteAllBytes(path, data);
         Console.WriteLine($"directory {directory} file {number}: {data.Length} bytes -> {path}");
+        return 0;
+    }
+
+    private static int Attack(string image, int index, bool mounted)
+    {
+        using var disc = Xeno.Disc.XenoDisc.OpenImage(image);
+        var common = new Xeno.Disc.BattleBank(disc).CommonAttacks;
+        var record = common.AsSpan(index * Xeno.Disc.BattleAttackRecord.Size, Xeno.Disc.BattleAttackRecord.Size);
+        Console.WriteLine($"record {index}: {Convert.ToHexString(record)}");
+        var decoded = Xeno.Disc.BattleAttackRecord.Decode(record, mounted, out var reason);
+        Console.WriteLine(decoded == null ? $"refused: {reason}" : $"{decoded.Operation} {string.Join(' ', decoded.Fields.Select(f => $"{f.Name}={f.Value}"))}");
         return 0;
     }
 

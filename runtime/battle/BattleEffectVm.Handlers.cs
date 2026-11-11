@@ -8,7 +8,7 @@ public sealed partial class BattleEffectVm
 {
     static BattleEffectVm()
     {
-        RegisterAimAndPins(); RegisterFacingAndMotion(); RegisterModules(); RegisterAbilitySubs(); RegisterLateOpcodes(); RegisterVramSubs();
+        RegisterAimAndPins(); RegisterFacingAndMotion(); RegisterModules(); RegisterRibbon(); RegisterAbilitySubs(); RegisterLateOpcodes(); RegisterVramSubs();
         // ---- program flow ----
         // 80 800c1dbc: clear the end state (+a8 &= cfffffff); the cycle callback +68, or else the default animation +b0.
         Register(static (vm, task, at, o) =>
@@ -721,6 +721,8 @@ public sealed partial class BattleEffectVm
         // 80024634 / 8002468c -> 800222bc: the alternate set (+4c) for a negative animation, else the primary (+48); a set
         // other than the attached one (+44) is attached (80022224 copies its tables under the same picture origin, +3c
         // bit 30); an empty set leaves the attached one.
+        if (task.SetRecordOf != null && (animation < 0 ? task.Alternate : task.Primary) is { } next && !ReferenceEquals(next, attached))
+            throw new BattleEffectException($"Sprite task {task.Name} attaches another set (animation {animation}) while its +24 is the set record of {task.SetRecordOf!.Name} (fb, 800b9814): 800222bc would rebuild that shared record; not modelled.");
         AttachSet(task, animation < 0 ? task.Alternate : task.Primary);
         var (bank, header) = task.Animations(animation);
         task.Animation = animation; task.OnAlternate = animation < 0;

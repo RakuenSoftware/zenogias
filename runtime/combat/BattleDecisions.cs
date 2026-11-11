@@ -63,7 +63,6 @@ public sealed class TurnCycle
     public long TimeSeen, Requested, Completed;
     public int[] Party { get; init; } = [0, 1, 2];
     public int[] Enemies { get; init; } = [3, 4, 5, 6, 7, 8, 9, 10];
-    public int[] EndTurn { get; init; } = [];
 }
 
 /// <summary>The source enemy program has sixteen byte and eight word variables.</summary>

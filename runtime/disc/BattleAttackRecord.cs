@@ -47,10 +47,11 @@ public static class BattleAttackRecord
         (Decoded?, string?) Make(string operation) => (new(operation, fields), null);
         if (mounted && kind == 1)
         {
-            // 8009dbfc, group 0: masks 10h, 20h, 80h, 100h, 200h store the power as that condition's timer; group 0bh adds
-            // its byte to the armour-loss percentage (+99h). Masks 400h and 1000h rewrite other conditions.
+            // 8009dbfc: every group/mask pair is the selector's (XenogearsCombatRules.GearStatus); groups 0ch/0dh write the
+            // battle table 800c34b0 + 5f6ch, which no rule models.
             int group = attack[0x1d], mask = U16(attack, 0x1e);
-            if ((flags & ~0x8101) != 0 || !(group == 0 && mask is 0x10 or 0x20 or 0x80 or 0x100 or 0x200) && !(group == 0x0b && mask is > 0 and < 256)) return (null, "Unconverted Gear status selector.");
+            if ((flags & ~0x8101) != 0) return (null, $"Gear status record flags {flags:x4} besides 8101h (8009c198).");
+            if (group is 0x0c or 0x0d) return (null, $"Gear status group {group:x2}h writes 800c34b0 + 5f6ch (8009e0e0..8009e184), not modelled.");
             fields.Add(("power", attack[0x11])); fields.Add(("accuracy", (sbyte)attack[0x1c])); fields.Add(("group", group)); fields.Add(("mask", mask));
             return Make("gear_status");
         }
