@@ -23,6 +23,10 @@ internal static class RetailCases
         public void Spawned(BattleEffectTask child) { }
         public void HitCue(BattleEffectTask task) { }
         public int Character(int slot) => 0;
+        public (int X, int Z) Home(int slot) => (0, 0);
+        public void FrameCamera(int mask) { }
+        public void StopSound(BattleEffectTask task, object soundSet, int sound) { }
+        public void GearAnimation(int slot, int sourceMask, int animation) => throw new InvalidOperationException("no Gear in a retail case");
         public void Fade(int mode, int red, int green, int blue, int duration) { }
         public void Shake(int x, int y, int z, int duration) { }
         public void Sound(BattleEffectTask task, object soundSet, int sound, uint routine) { }

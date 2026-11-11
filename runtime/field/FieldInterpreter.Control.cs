@@ -34,6 +34,17 @@ public sealed partial class FieldInterpreter
             control.TransitionTicks = vm.ImmediateOrVariable(2);
             vm.Advance(4);
         });
+        // fe 3d (8008aec8) / fe 3e (8008afd8): a light direction row / a light colour column; flags byte at +10.
+        Register(0x13d, static vm => vm.LightMatrix(0, 3));
+        Register(0x13e, static vm => vm.LightMatrix(FieldLighting.ColourMatrix, 1));
+        // fe 0c (8008cfec): six u16 into 800b21a0, 21a4, 21a2, 21a6, 21aa, 21a8 (operand order); nothing reads them.
+        Register(0x10c, static vm =>
+        {
+            var words = vm.Host.Lighting.Words21a0;
+            words[0] = (short)vm.U16(2); words[2] = (short)vm.U16(4); words[1] = (short)vm.U16(6);
+            words[3] = (short)vm.U16(8); words[5] = (short)vm.U16(10); words[4] = (short)vm.U16(12);
+            vm.Advance(14);
+        });
         Register(0x13f, static vm =>                                                        // fe 3f, 8008b0e8: low bytes of three 800acdec operands
         {
             var lighting = vm.Host.Lighting;
@@ -122,5 +133,19 @@ public sealed partial class FieldInterpreter
         Host.CameraChanged(CameraChange.Mode);
         if (control.Running != 0 && control.Ready != 0) Advance(2);
         else Yielded = true;
+    }
+
+    /// <summary>fe 3d / fe 3e: the row operand (flag 0x80), then three values (0x40, 0x20, 0x10) into
+    /// <see cref="FieldLighting.Matrices"/>: fe 3d at 3*row, +1, +2 (800b221c + row*6), fe 3e at 16+row, +3, +6
+    /// (800b223c + row*2, +6, +12). Retail writes any row; the runtime rejects rows outside the two matrices.</summary>
+    private void LightMatrix(int first, int rowStep)
+    {
+        int flags = U8(10), row = Operand(2, flags, 0x80);
+        int x = Operand(4, flags, 0x40), y = Operand(6, flags, 0x20), z = Operand(8, flags, 0x10);
+        var words = Host.Lighting.Matrices; int step = rowStep == 3 ? 1 : 3, at = first + row * rowStep;
+        if (row < 0 || at + 2 * step >= words.Length) throw Error($"Light matrix row {row} lands outside 800b221c..800b225b");
+        words[at] = (short)x; words[at + step] = (short)y; words[at + 2 * step] = (short)z;
+        Host.LightRowChanged(row);
+        Advance(11);
     }
 }

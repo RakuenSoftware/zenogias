@@ -43,7 +43,7 @@ public sealed class FieldMovieScreen : IFieldMovieScreen
     /// <summary>
     /// fe 67 (state 2): the decoder (801d3538 with 800c3a36 = 0) writes each frame's 16-bit MDEC words (DecDCTin mode 0
     /// at 801d46a0, STP bit clear) into the request's VRAM rectangle while the field runs; the live VRAM owner decodes
-    /// the texture pages that read it again. The 15-bit word keeps each 8-bit channel's top five bits.
+    /// the texture pages that read it again. The 15-bit words are rounded as the MDEC rounds them (<see cref="Xeno.Disc.PsxVram.MdecWord"/>).
     /// </summary>
     private void PlayIntoVram(StrStream stream, int file, FieldMovie request)
     {
@@ -61,7 +61,7 @@ public sealed class FieldMovieScreen : IFieldMovieScreen
                     for (int column = 0; column < w; column++)
                     {
                         int at = (row * width + column) * 3;
-                        words[row * w + column] = (ushort)(rgb[at] >> 3 | (rgb[at + 1] >> 3) << 5 | (rgb[at + 2] >> 3) << 10);
+                        words[row * w + column] = Xeno.Disc.PsxVram.MdecWord(rgb[at], rgb[at + 1], rgb[at + 2]);
                     }
                 vram.Words.Write(_rectangle.Position.X, _rectangle.Position.Y, w, h, words);
             };

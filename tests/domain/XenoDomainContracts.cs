@@ -281,10 +281,18 @@ internal static class XenoDomainContracts
         if (!executor.ExecuteImmediate(world, apply).Succeeded || fei.Hp != 97 || !ReferenceEquals(world.Roster.Active[0], battle[0].Character)) throw new Exception("Battle has a second character database.");
         for (int i = 0; i < 32; i++) executor.ExecuteImmediate(world, apply);
         fei.Hp = 1000000; fei.Status7c = 0;
-        long allocated = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 10000; i++) { fei.Hp = 100; fei.Status7c = 0; executor.ExecuteImmediate(world, apply); }
-        long bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
-        if (bytes != 0) throw new Exception("Damage application allocates.");
+        // Measured twice, the second pass decides (as the idle-controller check above): the first pass may be where the runtime
+        // tiers up the CoreLib methods the path calls (call-counting threshold after its 100 ms delay, whose timing depends on
+        // what ran before, e.g. --disc-battle-drawn), runtime work that is not the damage application's.
+        long bytes = 0;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            long allocated = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 10000; i++) { fei.Hp = 100; fei.Status7c = 0; executor.ExecuteImmediate(world, apply); }
+            bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+            if (bytes != 0 && pass == 0) Console.WriteLine($"XENO_DAMAGE_ALLOCATION_FIRST_PASS bytes={bytes}");
+        }
+        if (bytes != 0) throw new Exception("Damage application allocates: " + bytes);
         var oldTarget = battle[3]; world.EndBattle(); var nextBattle = world.BeginBattle();
         var stale = new CombatCommand(CombatOperation.Physical, nextBattle[0], oldTarget, Power: 5);
         if (executor.ExecuteImmediate(world, stale).Succeeded) throw new Exception("An old encounter actor was accepted.");

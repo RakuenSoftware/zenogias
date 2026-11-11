@@ -17,6 +17,9 @@ public sealed partial class BattleCamera
     /// <summary>800c354c: the view-space offset the shake adds to this frame's view translation.</summary>
     public BattlePoint ShakeOffset { get; private set; }
     public bool Shaking => _shaking;
+    /// <summary>Task +0x1c..+0x20: the amplitude now; +0x38: the steps left of the move.</summary>
+    public BattlePoint ShakeAmplitude => _shakeNow;
+    public int ShakeStepsLeft => _shakeLeft;
 
     /// <summary>800b3658(&amp;{x, y, z}, ticks): 800b35c0 takes the running task (its amplitude becomes the move's start) or makes
     /// one at rest (start 0); the goal is (x, y, z) over ticks * 2 steps, and 800b3358 steps it once at once.</summary>
@@ -30,7 +33,7 @@ public sealed partial class BattleCamera
     }
 
     /// <summary>800b3358, the shake task's step (once per battle frame while it runs): with steps left the amplitude is
-    /// goal - GPF(sf 0, left &gt;&gt; 1, goal - start) / (steps &gt;&gt; 1) (IR saturated to s16), else the goal; the counter's bit 1
+    /// goal - GPF(sf 0, left &gt;&gt; 1, (s16)(goal - start)) / (steps &gt;&gt; 1) (IR saturated to s16), else the goal; the counter's bit 1
     /// flips the sign of the offset 800c354c; at rest (x, y, z zero and no steps left) the task ends (800b3588: 800c3548 = 0).</summary>
     public void StepShake()
     {
@@ -40,7 +43,8 @@ public sealed partial class BattleCamera
         {
             _shakeLeft--;
             int weight = _shakeLeft >> 1, steps = _shakeSteps >> 1;
-            short Axis(short goal, short from) => (short)(goal - Math.Clamp((goal - from) * weight, -0x8000, 0x7fff) / steps);
+            // The difference enters IR1..3 as its low 16 bits (lwc2), the product saturates to s16 (GPF, lm 0).
+            short Axis(short goal, short from) => (short)(goal - Math.Clamp((short)(goal - from) * weight, -0x8000, 0x7fff) / steps);
             _shakeNow = new(Axis(_shakeGoal.X, _shakeFrom.X), Axis(_shakeGoal.Y, _shakeFrom.Y), Axis(_shakeGoal.Z, _shakeFrom.Z));
         }
         _shakeCounter++;

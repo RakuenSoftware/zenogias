@@ -1,4 +1,4 @@
-"""Retail oracle for the field PICTURE opcodes (e1, fe77, fedd, da, fe40, fe9b, fe9c, fe9d, fea3, fe80, fe81, fe82) and
+"""Retail oracle for the field PICTURE opcodes (e1, fe77, fedd, da, fe40, fe9b, fe9c, fe9d, fea3, fe80, fe81, fe82, fe1b, fedf) and
 the picture part of the frame draw (800920d8 texture strips, 800757f8 palette upload).
 
 Runs the original handlers in the same MIPS sandbox as retail_field_cases.py. The libgpu VRAM calls and the disc and
@@ -24,6 +24,9 @@ LOG, HEAP_POINTER, HEAP = 0x80176000, 0x80175ff0, 0x80180000 + 0x4000
 PALETTE_RECT, CAPTURE, SCALED, UPLOAD = 0x800afc58, 0x800c3a48, 0x800af87c, 0x800adbb4
 STRIPS, RECORDS, VELOCITIES, COUNTS, RERUN = 0x800afea8, 0x800afeac, 0x800aff2c, 0x800affac, 0x800adb8c
 MODE, TICKS, SAVED, FILE, BACKGROUND, BACKGROUND_SIZE = 0x800adb38, 0x800adb3c, 0x800adb34, 0x800b1f74, 0x800b0080, 0x34
+# fe df: the draw environments' clip rectangles, the display environments' display rectangles and screen ranges (+8), and
+# the 640-wide picture flag 800adb54.
+DRAW_ENVS, DISP_ENVS, WIDE = (0x800b249c, 0x800ba590), (0x800b2554, 0x800ba648), 0x800adb54
 FRAME = 0x1ff   # pseudo opcode of the frame cases
 
 
@@ -59,7 +62,7 @@ ALLOCATE = code(lui(T0, HEAP_POINTER >> 16), lw(V0, HEAP_POINTER & 0xffff, T0), 
 RETURN0 = code(jr(RA), ori(V0, ZERO, 0))
 STUBS = {0x8004495c: recorder(1, True), 0x80044764: recorder(2, True), 0x800448f8: recorder(3, True), 0x80044894: recorder(4, True),
          0x80070340: recorder(5, False), 0x800295d8: recorder(7, False), 0x80031bdc: ALLOCATE,
-         0x800445d0: RETURN0, 0x80032498: RETURN0, 0x800320e8: RETURN0, 0x80028470: RETURN0}
+         0x800445d0: RETURN0, 0x8004b54c: RETURN0, 0x80032498: RETURN0, 0x800320e8: RETURN0, 0x80028470: RETURN0}
 
 
 def call_text(entry):
@@ -95,6 +98,10 @@ class PictureSandbox(base.Sandbox):
             original(RERUN, struct.pack('<I', p['rerun']))
             original(MODE, struct.pack('<i', p['mode'])); original(TICKS, struct.pack('<i', p['ticks'])); original(SAVED, struct.pack('<I', p['saved']))
             original(FILE, struct.pack('<I', p['file'])); original(BACKGROUND, bytes.fromhex(p['background']))
+            d = p['display']; original(WIDE, struct.pack('<h', d['wide']))
+            for index in range(2):
+                original(DRAW_ENVS[index], struct.pack('<4h', *d['draw'][4 * index:4 * index + 4]))
+                original(DISP_ENVS[index], struct.pack('<8h', *d['display'][4 * index:4 * index + 4], *d['screen'][4 * index:4 * index + 4]))
             if 'model' in p:   # fe 1b: the running actor's object (field entity +0): +4 mesh header, +8 / +0xc primitive buffers
                 m = p['model']; records = b''.join(struct.pack('<I', r) + (bytes(8 * (r >> 16)) if r & 0xff not in (0xc4, 0xc8) else b'') for r in m['records'])   # each primitive's 8-byte entry follows its record word (s1 += 8)
                 header = put(bytes(6) + struct.pack('<H', len(m['records'])) + bytes(8) + struct.pack('<I', put(records)))
@@ -138,7 +145,9 @@ class PictureSandbox(base.Sandbox):
         same = not freed and p['scaled'] is not None and scaled_pointer == HEAP + 0x40000 + ((len(bytes.fromhex(p['capture'])) + 15) & ~15)
         after['pictures'] = dict(calls=calls, palette_rect=rect, upload=struct.unpack('<I', self.r(UPLOAD, 4))[0], scaled=self.r(scaled_pointer, len(bytes.fromhex(p['scaled']))).hex() if same else None,
                                  strips=strips, mode=struct.unpack('<i', self.r(MODE, 4))[0], ticks=struct.unpack('<i', self.r(TICKS, 4))[0], saved=struct.unpack('<I', self.r(SAVED, 4))[0],
-                                 background=self.r(BACKGROUND, BACKGROUND_SIZE).hex())
+                                 background=self.r(BACKGROUND, BACKGROUND_SIZE).hex(),
+                                 display=dict(wide=struct.unpack('<h', self.r(WIDE, 2))[0], draw=[v for e in DRAW_ENVS for v in struct.unpack('<4h', self.r(e, 8))],
+                                              display=[v for e in DISP_ENVS for v in struct.unpack('<4h', self.r(e, 8))], screen=[v for e in DISP_ENVS for v in struct.unpack('<4h', self.r(e + 8, 8))]))
         return after
 
 
@@ -172,7 +181,8 @@ def pictures_state(rng, op):
     return dict(palette_rect=[0, rng.randrange(0, 480), 256, rows], capture=capture.hex() if have else None, scaled=bytes(rng.randrange(256) for _ in range(rows * 512)).hex() if have else None,
                 upload=rng.choice([0, 1]), strips=[random_strip(rng) for _ in range(rng.choice([0, 1, 2, 3, 0x20] if op == 0xda else [1, 2, 3]))], rerun=1 if rng.random() < 0.1 else 0,
                 mode=rng.choice([0, 1, 2, 3]), ticks=rng.randrange(0x100), saved=rng.choice([0, 1]), file=0x80190000 + rng.randrange(0x1000) * 4,
-                background=bytes(rng.randrange(256) for _ in range(BACKGROUND_SIZE)).hex())
+                background=bytes(rng.randrange(256) for _ in range(BACKGROUND_SIZE)).hex(),
+                display=dict(wide=rng.choice([0, 1]), draw=[rng.randrange(-0x8000, 0x8000) for _ in range(8)], display=[rng.randrange(-0x8000, 0x8000) for _ in range(8)], screen=[rng.randrange(-0x8000, 0x8000) for _ in range(8)]))
 
 
 def instruction(rng, op, state):
@@ -204,6 +214,7 @@ def instruction(rng, op, state):
         # literal bank and strip: a variable one may name a missing bank or a negative strip, which the runtime rejects (retail writes outside its buffers)
         return bytes([0xfe, 0x40]) + u16(0x8000 | bank) + u16(0x8000 | strip) + u16(rng.randrange(0x10000))
     if op in (0x19b, 0x19c, 0x19d): return bytes([0xfe, op & 0xff]) + literal_or_variable(rng, [1, 0x10, 0x20, rng.randrange(0x7fff)])
+    if op == 0x1df: return bytes([0xfe, 0xdf]) + literal_or_variable(rng, [0, 0, 1, 2, rng.randrange(3, 0x7fff)])
     if op == 0x1a3: return bytes([0xfe, 0xa3, rng.choice([0, 0, 1, rng.randrange(256)])])
     if op == 0x180: return bytes([0xfe, 0x80]) + b''.join(u16(rng.choice([0, rng.randrange(0x10000), rng.randrange(1024)])) for _ in range(7))
     if op == 0x181:
@@ -215,7 +226,7 @@ def instruction(rng, op, state):
     raise ValueError(op)
 
 
-OPCODES = [0x11b, 0xe1, 0x177, 0x1dd, 0xda, 0x140, 0x19b, 0x19c, 0x19d, 0x1a3, 0x180, 0x181, 0x182, FRAME]
+OPCODES = [0x11b, 0xe1, 0x177, 0x1dd, 0xda, 0x140, 0x19b, 0x19c, 0x19d, 0x1a3, 0x180, 0x181, 0x182, 0x1df, FRAME]
 
 
 def main():

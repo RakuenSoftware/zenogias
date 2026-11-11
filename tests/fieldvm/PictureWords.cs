@@ -28,7 +28,12 @@ internal static class PictureWords
         p.ParticlePageSaved = e.GetProperty("saved").GetInt32() != 0; if (p.ParticlePageSaved) p.ParticlePage = new ushort[FieldPictures.ParticleWidth * FieldPictures.ParticleHeight];
         p.TextureFile = BitConverter.GetBytes(e.GetProperty("file").GetUInt32());
         Background(p, Convert.FromHexString(e.GetProperty("background").GetString()!));
+        var display = e.GetProperty("display");
+        p.WideColumns = display.GetProperty("wide").GetInt32() != 0;
+        Shorts(display.GetProperty("draw")).CopyTo(p.DrawAreas, 0); Shorts(display.GetProperty("display")).CopyTo(p.Displays, 0); Shorts(display.GetProperty("screen")).CopyTo(p.Screens, 0);
     }
+
+    private static short[] Shorts(JsonElement list) => list.EnumerateArray().Select(v => (short)v.GetInt32()).ToArray();
 
     private static ushort[]? Words(JsonElement hex)
     {
@@ -84,6 +89,10 @@ internal static class PictureWords
         }
         if (e.GetProperty("mode").GetInt32() != p.ScreenMode || e.GetProperty("ticks").GetInt32() != p.ScreenTicks) return $"screen picture 800adb38/800adb3c retail {e.GetProperty("mode").GetInt32()}/{e.GetProperty("ticks").GetInt32()}, runtime {p.ScreenMode}/{p.ScreenTicks}";
         if ((e.GetProperty("saved").GetInt32() != 0) != p.ParticlePageSaved) return $"particle page 800adb34 retail {e.GetProperty("saved").GetInt32()}, runtime {p.ParticlePageSaved}";
+        var display = e.GetProperty("display");
+        if ((display.GetProperty("wide").GetInt32() != 0) != p.WideColumns) return $"wide picture 800adb54 retail {display.GetProperty("wide").GetInt32()}, runtime {p.WideColumns}";
+        foreach (var (name, words) in new[] { ("draw", p.DrawAreas), ("display", p.Displays), ("screen", p.Screens) })
+            if (!Shorts(display.GetProperty(name)).SequenceEqual(words)) return $"{name} environments retail [{string.Join(",", Shorts(display.GetProperty(name)))}], runtime [{string.Join(",", words)}]";
         var background = Convert.FromHexString(e.GetProperty("background").GetString()!);
         var mine = BackgroundBytes(p, Convert.FromHexString(before.GetProperty("background").GetString()!));
         for (int at = 0; at < background.Length; at++) if (background[at] != mine[at]) return $"background word 800b{0x80 + at:x4}: retail {background[at]:x2}, runtime {mine[at]:x2}";

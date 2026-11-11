@@ -104,20 +104,33 @@ public sealed class PsxVram
     }
 
     /// <summary>
-    /// ClearImage (libgpu 80044764, GPU command 0x02 fill): the rectangle filled with the 24-bit colour as a 15-bit word
-    /// (each channel's top five bits, bit 15 clear). The GPU fills from x &amp; 0x3f0 a width rounded up to 16
-    /// (((w &amp; 0x3ff) + 15) &amp; ~15) and height h &amp; 0x1ff, wrapping inside the frame buffer.
+    /// ClearImage (libgpu 80044764 -> _clr 80045e44): the width is clipped to 0..1023 and the height to 0..511 (the VRAM
+    /// size less one, 800568d4/6). A rectangle whose x and width are multiples of 64 is a GPU fill (command 0x02: from
+    /// x &amp; 0x3f0, width ((w &amp; 0x3ff) + 15) &amp; ~15, height h &amp; 0x1ff, wrapping inside the frame buffer); any other is
+    /// drawn as a monochrome rectangle (command 0x60) with the draw area opened to the whole VRAM, offset 0 and no mask:
+    /// exactly (x, y, w, h), x and y as the GPU's signed 11-bit vertex, clipped to the frame buffer. Either way each word is
+    /// the colour's top five bits per channel, bit 15 clear.
     /// </summary>
     public void Fill(int x, int y, int width, int height, int red, int green, int blue)
     {
-        x &= 0x3f0; y &= 0x1ff; width = ((width & 0x3ff) + 15) & ~15; height &= 0x1ff;
+        width = Math.Clamp((int)(short)width, 0, Width - 1); height = Math.Clamp((int)(short)height, 0, Height - 1);
         ushort word = (ushort)((red & 0xff) >> 3 | ((green & 0xff) >> 3) << 5 | ((blue & 0xff) >> 3) << 10);
-        for (int row = 0; row < height; row++)
-            for (int column = 0; column < width; column++) Words[((y + row) & 511) * Width + ((x + column) & 1023)] = word;
-        Changed(x, y, Math.Min(width, Width - x), Math.Min(height, Height - y));
-        if (x + width > Width) Changed(0, y, x + width - Width, Math.Min(height, Height - y));
-        if (y + height > Height) Changed(x, 0, Math.Min(width, Width - x), y + height - Height);
-        if (x + width > Width && y + height > Height) Changed(0, 0, x + width - Width, y + height - Height);
+        if ((x & 0x3f) == 0 && (width & 0x3f) == 0)
+        {
+            x &= 0x3f0; y &= 0x1ff; width = ((width & 0x3ff) + 15) & ~15; height &= 0x1ff;
+            for (int row = 0; row < height; row++)
+                for (int column = 0; column < width; column++) Words[((y + row) & 511) * Width + ((x + column) & 1023)] = word;
+            Changed(x, y, Math.Min(width, Width - x), Math.Min(height, Height - y));
+            if (x + width > Width) Changed(0, y, x + width - Width, Math.Min(height, Height - y));
+            if (y + height > Height) Changed(x, 0, Math.Min(width, Width - x), y + height - Height);
+            if (x + width > Width && y + height > Height) Changed(0, 0, x + width - Width, y + height - Height);
+            return;
+        }
+        int left = (x << 21) >> 21, top = (y << 21) >> 21;
+        int x0 = Math.Max(left, 0), y0 = Math.Max(top, 0), x1 = Math.Min(left + width, Width), y1 = Math.Min(top + height, Height);
+        if (x1 <= x0 || y1 <= y0) return;
+        for (int row = y0; row < y1; row++) Words.AsSpan(row * Width + x0, x1 - x0).Fill(word);
+        Changed(x0, y0, x1 - x0, y1 - y0);
     }
 
     /// <summary>LoadImage: <paramref name="width"/> x <paramref name="height"/> little-endian words at (x, y).</summary>
@@ -160,6 +173,15 @@ public sealed class PsxVram
         Write(px, py, pixels.Width, pixels.Height, pixels.Words.Span);
         written.Insert(0, (px, py, pixels.Width, pixels.Height));
         return written;
+    }
+
+    /// <summary>The MDEC's 15-bit output (depth 3) of an unsigned 8-bit RGB pixel: each channel (c + 4) &gt;&gt; 3, at most 31
+    /// (the hardware rounds; Mednafen's hardware-tested RGB_to_RGB555), bit 15 from the command's STP bit (25), which
+    /// DecDCTin 801d46a0 clears for mode bit 1 clear.</summary>
+    public static ushort MdecWord(byte red, byte green, byte blue, bool stp = false)
+    {
+        static int Five(byte channel) => Math.Min(31, (channel + 4) >> 3);
+        return (ushort)(Five(red) | Five(green) << 5 | Five(blue) << 10 | (stp ? 0x8000 : 0));
     }
 
     /// <summary>15-bit colour to 8-bit channels as the converters scale them: c * 255 / 31, alpha 0 for word 0. Drawn

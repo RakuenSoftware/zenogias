@@ -24,27 +24,38 @@ public static class FieldScenePictures
 
     /// <summary>
     /// Every picture the scene binds, by name: the model atlases (and whole pages of scrolling models), then the
-    /// contact shadow, the particle shapes and the compass art.
+    /// contact shadow, the particle shapes and the compass art. All are read from the field's VRAM through
+    /// <see cref="VramPictureSet"/>, so a write to the words one samples decodes it again.
     /// </summary>
     public static Dictionary<string, RgbaImage> Collect(FieldSceneData data)
     {
-        var result = new Dictionary<string, RgbaImage>(System.StringComparer.Ordinal);
-        foreach (string key in data.Textures.Order) result[key] = data.Textures.Pictures[key];
-        result["actor-shadow"] = data.Vram.DecodePage(ShadowPage, ShadowClut).Crop(0, 224, 16, 16);
-        var particles = data.Vram.DecodePage(ParticlePage, ParticleClut);
+        var set = data.Textures;
+        set.Picture("actor-shadow", vram => vram.DecodePage(ShadowPage, ShadowClut, 0, 224, 16, 16), VramPictureSet.PageWords(ShadowPage, 0, 224, 16, 16), Clut(ShadowClut, 16));
+        var particleWords = VramPictureSet.PageWords(ParticlePage, 0, 64, 256, 192);
         for (int index = 0; index < ParticleShapes.Length; index++)
         {
             var shape = ParticleShapes[index];
-            // Sprite texel coordinates are 8-bit: a shape running past the page edge wraps to its other side (GPU u/v
-            // wrap within the 256x256 page).
-            var image = new RgbaImage(shape.Width, shape.Height);
-            for (int row = 0; row < shape.Height; row++)
-                for (int column = 0; column < shape.Width; column++)
-                    System.Array.Copy(particles.Pixels, (((shape.V + 64 + row) & 255) * 256 + ((shape.U + column) & 255)) * 4, image.Pixels, (row * shape.Width + column) * 4, 4);
-            result["particle-" + index] = image;
+            set.Picture("particle-" + index, vram =>
+            {
+                // Sprite texel coordinates are 8-bit: a shape running past the page edge wraps to its other side (GPU u/v
+                // wrap within the 256x256 page).
+                var particles = vram.DecodePage(ParticlePage, ParticleClut);
+                var image = new RgbaImage(shape.Width, shape.Height);
+                for (int row = 0; row < shape.Height; row++)
+                    for (int column = 0; column < shape.Width; column++)
+                        System.Array.Copy(particles.Pixels, (((shape.V + 64 + row) & 255) * 256 + ((shape.U + column) & 255)) * 4, image.Pixels, (row * shape.Width + column) * 4, 4);
+                return image;
+            }, particleWords, Clut(ParticleClut, 16));
         }
-        result["compass-dial"] = data.Compass.Dial; result["compass-letters"] = data.Compass.Letters;
-        result["compass-pointer"] = data.Compass.Pointer; result["compass-shadow"] = data.Compass.Shadow;
+        var compass = data.Compass;
+        set.Picture("compass-dial", compass.Dial.Decode, compass.Dial.Reads);
+        set.Picture("compass-letters", vram => compass.Glyphs.Decode(vram).Crop(0, 0, 16, 40), compass.Glyphs.Reads);
+        set.Picture("compass-pointer", vram => compass.Glyphs.Decode(vram).Crop(0, 40, 16, 24), compass.Glyphs.Reads);
+        set.Picture("compass-shadow", compass.Shadow.Decode, compass.Shadow.Reads);
+        var result = new Dictionary<string, RgbaImage>(System.StringComparer.Ordinal);
+        foreach (string key in set.Order) result[key] = set.Pictures[key];
         return result;
     }
+
+    private static (int X, int Y, int Width, int Height) Clut(int clut, int colours) => ((clut & 63) * 16, clut >> 6 & 0x3ff, colours, 1);
 }

@@ -15,8 +15,15 @@ public sealed class BattlePlayback : IBattleEffectHost
 {
     private readonly BattleEncounter _encounter;
     private readonly Func<int> _random;
+    private readonly XenoDisc _disc;
     public BattleEffectVm Vm { get; }
+    /// <summary>The battle camera (the one owner of the battle view).</summary>
+    public BattleCamera Camera { get; } = new();
     public readonly BattleEffectTask?[] Sprites = new BattleEffectTask?[BattleState.SlotCount];
+    /// <summary>The sprite table 800ccb3c: each filled slot's drawing record, the sprite task on foot or, for a Gear, the
+    /// record of its body (slot bits, place, drawing height +36), which the Gear interpreter moves. The effect programs read
+    /// the targets through it (target +74, f8, bc).</summary>
+    public readonly BattleEffectTask?[] Bodies = new BattleEffectTask?[BattleState.SlotCount];
     private long _receipt = -1;
     private BattleEffectTask? _drawing;
     private bool _cycled;
@@ -31,41 +38,63 @@ public sealed class BattlePlayback : IBattleEffectHost
     /// <summary>The presentation (renderer) the drawings report to; null when headless.</summary>
     public Action<BattleEffectTask>? Presentation;
 
+    /// <summary>The mounted combatants' Gear controllers, run by the Gear action interpreter; null when no one is mounted.</summary>
+    public BattleGears? Gears { get; }
+
     public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, byte[] arenaConfiguration, Func<int> random)
     {
-        _encounter = encounter; _random = random;
+        _encounter = encounter; _random = random; _disc = disc;
+        Array.Fill(EventResults, 0xff);
         Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
+        // The battle's one camera (800b81fc..800b8260: eye from the arena configuration +0x482, target +0x47c; 800bb7f8),
+        // whose effect controllers (drawing types 0a..0d) the interpreter runs.
+        BattlePoint Point(int at) => new((short)(arenaConfiguration[at] | arenaConfiguration[at + 1] << 8), (short)(arenaConfiguration[at + 2] | arenaConfiguration[at + 3] << 8), (short)(arenaConfiguration[at + 4] | arenaConfiguration[at + 5] << 8));
+        Camera.Start(Point(0x482), Point(0x47c));
+        Vm.Camera = Camera;
         var state = encounter.State;
+        for (int slot = 0; slot < BattleState.SlotCount; slot++)
+            if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, Vm.Terrain!, Vm.Arctangent!, random); break; }
         EnemySpriteRoster? roster = null;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
-            var participant = state[slot]; if (!participant.Filled || participant.Mounted) continue;
+            var participant = state[slot]; if (!participant.Filled) continue;
+            if (participant.Mounted)
+            {
+                var body = new BattleEffectTask { Name = $"gear slot {slot}" }; body.Initialize(); body.Slot = slot; body.Set16(0x2c, 0x1000);
+                Bodies[slot] = body; continue;
+            }
             SpriteBank primary, alternate;
             if (slot < 3) { primary = BattleSprites.Party(disc, participant.Character.Id); alternate = BattleEffectBanks.PartyAttacks(disc, participant.Character.Id); }
             else { roster ??= EnemySpriteRoster.Load(disc, enemySet); primary = alternate = roster.Drawing(participant.EnemyType).Bank; }
-            var task = new BattleEffectTask { Name = $"slot {slot}", Primary = primary, Alternate = alternate }; task.Slot = slot;
+            var task = new BattleEffectTask { Name = $"slot {slot}", Primary = primary, Alternate = alternate }; task.Initialize(); task.Slot = slot;
             // 800245d8: animation n from the primary set (+48), ~n from the alternate set (+4c).
-            task.Animations = animation => animation >= 0 ? (primary.Data, primary.AnimationHeader(animation)) : (alternate.Data, alternate.AnimationHeader(~animation));
+            task.Animations = animation => animation >= 0 ? (task.Primary!.Data, task.Primary.AnimationHeader(animation)) : (task.Alternate!.Data, task.Alternate.AnimationHeader(~animation));
             task.AliasTable = primary.AnimationTable + (primary.AnimationCount + 1) * 2;
             task.Set32(0x3c, 1);                    // a sprite drawing (+3c mode 1)
             task.SpeedWord = 0x100u << 7;            // time factor 1
             task.Set16(0x82, 0x1000);                // speed scale 1
+            // Scale 1 (+2c and the drawing object's x/y/z scale, 80021d9c..80021de0 from the sprite's creation record).
+            task.Set16(0x2c, 0x1000); task.SetObject16(6, 0x1000); task.SetObject16(8, 0x1000); task.SetObject16(0xa, 0x1000);
             // +b0: the stance the sprite returns to (800b9c00 starts it on arrival): the party's animation 0, an enemy's
             // roster default.
             task.Set8(0xb0, slot < 3 ? 0 : roster!.Entries[participant.EnemyType].DefaultAnimation);
             // Position in retail units (16.16): the combatant's home.
             task.Set32(0, (int)Math.Round(participant.Position.X * 64) << 16); task.Set32(4, (int)Math.Round(-participant.Position.Y * 64) << 16); task.Set32(8, (int)Math.Round(participant.Position.Z * 64) << 16);
             task.Set32(0x78, -1);
-            if (slot < 3) task.SoundSet = alternate;  // the attack bundle carries the member's seds/wds
-            Sprites[slot] = task; Vm.Tasks.Add(task);
+            Sprites[slot] = Bodies[slot] = task; Vm.Tasks.Add(task);
+            if (slot < 3) _attackSets[slot] = alternate;
         }
     }
 
     public int Random() => _random();
     public int Character(int slot) => _encounter.State[slot].Filled ? _encounter.State[slot].Character.Id : 0xff;
-    /// <summary>800c4928 is set only by the Combo handler 8008c4a8 (8008c570) and cleared at the end of the command phase
-    /// (80080ac0); the encounter does not model the Combo command phase yet.</summary>
-    public bool ComboActive => throw new BattleEffectException("Battle effect f8 kind 8 reads the Combo flag 800c4928, which the encounter does not model yet.");
+    /// <summary>800aa454 on the battle's Gear controllers (the Gear action interpreter); null until a Gear owner is connected.</summary>
+    public Action<int, int, int>? GearAnimationStart;
+    public void GearAnimation(int slot, int sourceMask, int animation) =>
+        (GearAnimationStart ?? throw new BattleEffectException($"Battle effect a4: the Gear of slot {slot} plays animation {animation} through its controller (800aa454), and no Gear interpreter is connected to the playback."))(slot, sourceMask, animation);
+    public (int X, int Z) Home(int slot) => (Retail(_encounter.State[slot].Home.X), Retail(_encounter.State[slot].Home.Z));
+    /// <summary>800c4928, the battle's Combo flag (<see cref="BattleState.Combo"/>).</summary>
+    public bool ComboActive => _encounter.State.Combo;
     public int ActionResult(BattleEffectTask task)
     {
         // A battle event's sprite drawing (801e9430 sets 800c360c = 1): the result bytes of record 0, 800c3eb0 + 150h +
@@ -86,6 +115,15 @@ public sealed class BattlePlayback : IBattleEffectHost
     public void HitCue(BattleEffectTask task)
     {
         var state = _encounter.State; var playback = state.Queue.Playback;
+        if (_eventDrawings.Contains(Root(task)))
+        {
+            // A battle event's drawing (800c360c = 1): record 0's results, which OP45 prepared (80085388 + the type byte).
+            Span<DamagePacket> packets = stackalloc DamagePacket[BattleState.SlotCount];
+            for (int slot = 0; slot < packets.Length; slot++) packets[slot] = new DamagePacket { Type = EventResults[slot] == 0xff ? -1 : EventResults[slot], Amount = EventAmounts[slot] };
+            int attacker = Array.IndexOf(Sprites, Root(task));
+            state.Displays.Dispatch(state, attacker, packets); Hits++;
+            return;
+        }
         if (!playback.AwaitingPlayback) throw new BattleEffectException($"Battle effect 8b on {task.Name} shows results outside an action.");
         var actor = state.Queue.Actor ?? throw new BattleEffectException("A hit cue has no acting combatant.");
         state.Displays.Dispatch(state, actor.Slot, playback.Current.Impact); Hits++;
@@ -99,6 +137,8 @@ public sealed class BattlePlayback : IBattleEffectHost
     /// <summary>Sounds the drawings asked for (set, number), for the presentation's sound player.</summary>
     public Action<BattleEffectTask, object, int, uint>? Sounds;
     public void Sound(BattleEffectTask task, object soundSet, int sound, uint routine) => Sounds?.Invoke(task, soundSet, sound, routine);
+    /// <summary>8003a14c on a set's sound, for the presentation's sound player (routine 8003a14c).</summary>
+    public void StopSound(BattleEffectTask task, object soundSet, int sound) => Sounds?.Invoke(task, soundSet, sound, 0x8003a14c);
     public void Spawned(BattleEffectTask child) => Presentation?.Invoke(child);
     public void Released(BattleEffectTask task) => Presentation?.Invoke(task);
 
@@ -106,7 +146,9 @@ public sealed class BattlePlayback : IBattleEffectHost
 
     /// <summary>800c4000 + slot: the result byte of action record 0 a battle event's scripted attack reads (OP45 stores the
     /// damage type there every execution, after 80085388 cleared the pending records).</summary>
-    public readonly int[] EventResults = new int[BattleState.SlotCount];
+    public readonly int[] EventResults = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+    /// <summary>800c3fe8 + 2 * slot: record 0's damage amounts (80085388 clears them).</summary>
+    public readonly int[] EventAmounts = new int[BattleState.SlotCount];
     private readonly HashSet<BattleEffectTask> _eventDrawings = new();
     private static BattleEffectTask Root(BattleEffectTask task) { while (task.Parent is { } up) task = up; return task; }
     private BattleEffectTask EventSprite(int slot, string routine) =>
@@ -118,12 +160,40 @@ public sealed class BattlePlayback : IBattleEffectHost
     public void StartEventAnimation(int slot, int animation, int target, Action ended)
     {
         var task = EventSprite(slot, "801e9430");
-        task.Target = target >= 0 ? EventSprite(target, "801e9894") : task.Target;
-        task.Cycle = finished => { if (ReferenceEquals(finished, task)) ended(); };
+        if (target >= 0)
+        {
+            // 801e9894 -> 800bf85c: the attacker becomes the actor (800c3e1c), the target mask 800d3634 = 1 << target, the
+            // attacker's target (+74) and the target list (800d363c) the target alone.
+            var aimed = ((uint)target < (uint)Bodies.Length ? Bodies[target] : null) ?? throw new BattleEffectException($"Battle event 801e9894: slot {target} has no drawing record.");
+            task.Target = aimed; Vm.Actor = task; Vm.Targets.Clear(); Vm.Targets.Add(aimed); Vm.TargetMask = 1 << target;
+        }
+        task.Cycle = finished => { if (ReferenceEquals(finished, task)) { task.Cycle = null; ended(); } };   // 801e93e8 ends with 80021bf8(task, 0)
         Vm.StartAnimation(task, animation);
         task.Set8(0xb0, animation == 1 ? 1 : 0xff);
         _eventDrawings.Add(task);
     }
+    /// <summary>
+    /// 801e95e4 (walk) / 801e9694 (jump)(slot, x, y, z): the destination +a0/+a2/+a4 = (x, y, z). A walk faces it (800bef8c ->
+    /// 80021fe0 heading, 800bef8c -> 800223b0 view), plays animation 2 and starts the distance task 800bf7c8(task, 8, 801e95b0),
+    /// whose arrival plays the stance +b0 (1 when negative); a jump plays animation 3, whose program moves it. Both set the
+    /// cycle callback 801e93e8 (<paramref name="ended"/>: the participant's busy byte clears at the first cycle's end).
+    /// </summary>
+    public void StartEventTravel(int slot, int x, int y, int z, bool walk, Action ended)
+    {
+        var task = EventSprite(slot, walk ? "801e95e4" : "801e9694");
+        BattleEffectVm.SetDestination(task, x, y, z);
+        if (walk)
+        {
+            Vm.SetHeading(task, Vm.Angle(task.S16(2), task.S16(0xa), task.S16(0xa0), task.S16(0xa4)));
+            Vm.Direction(task, Vm.Angle(task.S16(2), task.S16(0xa), task.S16(0xa0), task.S16(0xa4)));
+            Vm.StartAnimation(task, 2);
+            Vm.WatchDistance(task, 8, arrived => { int stance = arrived.S8(0xb0); Vm.StartAnimation(arrived, stance < 0 ? 1 : stance); });
+        }
+        else Vm.StartAnimation(task, 3);
+        task.Cycle = finished => { if (ReferenceEquals(finished, task)) { task.Cycle = null; ended(); } };   // 801e93e8 ends with 80021bf8(task, 0)
+        _eventDrawings.Add(task);
+    }
+
     /// <summary>801e950c: 800245d8 with the sprite's current animation (+af) again.</summary>
     public void RestartEventAnimation(int slot) { var task = EventSprite(slot, "801e950c"); Vm.StartAnimation(task, task.Animation); }
     /// <summary>801e9550: +9e (wait) and +34 (frame base) = 0, +40 &amp;= ~fc.</summary>
@@ -138,6 +208,8 @@ public sealed class BattlePlayback : IBattleEffectHost
     {
         if (_encounter.State.Queue.Playback.AwaitingPlayback) throw new BattleEffectException("Battle event OP45 clears the pending damage records (80085388) while an action still awaits its drawing.");
         if ((uint)target >= (uint)EventResults.Length) throw new BattleEffectException($"Battle event OP45 names target {target}, outside the eleven result bytes 800c4000.");
+        // 80085388: record 0's amounts (800c3fe8) 0 and result types (800c4000) ffh, then the target's type.
+        Array.Fill(EventResults, 0xff); Array.Fill(EventAmounts, 0);
         EventResults[target] = damageType & 0xff;
     }
 
@@ -149,20 +221,89 @@ public sealed class BattlePlayback : IBattleEffectHost
         Frames++;
         if (playback.AwaitingPlayback && playback.Requested != _receipt)
         {
-            _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null;
+            _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null; _gearAction = false;
+            StartDriver(state);
             Begin(state, playback.Current);
         }
+        ReadBodies();
+        if (Vm.CastRequest != null) { Vm.CastRequest = null; Cast(); }
         Vm.Frame();
+        Gears?.Frame();
         AdvanceTravel();
         if (Trace && _travel is { } traced && !traced.Arrived) Console.WriteLine($"TRACE frame {Frames} pos ({traced.Task.S32(0) >> 16},{traced.Task.S32(4) >> 16},{traced.Task.S32(8) >> 16}) v ({traced.Task.S32(0xc)},{traced.Task.S32(0x10)},{traced.Task.S32(0x14)}) g {traced.Task.S32(0x1c)} speed {traced.Task.S32(0x18)} anim {traced.Task.Animation} cursor 0x{traced.Task.Cursor:x} wait {traced.Task.Wait} ground {traced.Task.S16(0x84)}");
         Publish();
         _eventDrawings.RemoveWhere(task => task.Released || task.Cursor < 0);
         if (!playback.AwaitingPlayback || _receipt != playback.Requested) return;
-        bool finished = _travel != null ? _travel.Arrived : _drawing == null ? _delay <= 0 : _cycled || _drawing.Cursor < 0;
+        bool finished = _gearAction ? Gears!.ActionEnded : _travel != null ? _travel.Arrived : _drawing == null ? _delay <= 0 : _cycled || _drawing.Cursor < 0;
         if (_drawing == null && _delay > 0) _delay--;
         if (!finished) return;
         if (_drawing != null) _drawing.Cycle = null;
+        EndDriver();
         if (!_encounter.CompletePlayback(_receipt)) throw new InvalidOperationException("The drawing no longer owns this playback receipt.");
+    }
+
+    // ---- the action driver's start and end (800b89fc / 800b8ebc): camera restore mode, attack bundle, voice bank ----
+
+    /// <summary>800c361c (with 800c3618 loaded): the slot whose attack bundle is loaded, -1 = none; 800d3350: its sound
+    /// set is registered.</summary>
+    private int _bundleSlot = -1;
+    private bool _bundleRegistered;
+    /// <summary>800bf354 -> 800c0fac: register the attack bundle of a party slot's character (seds, wds); returns the sound
+    /// set object the tasks name (+50). 800c1140: its release. 800b8b68..800b8c04: the voice bank load. Null when headless.</summary>
+    public Func<int, object>? RegisterBundle;
+    public Action? ReleaseBundle, LoadVoiceBank;
+    private object? _bundleSet;
+
+    /// <summary>800b89fc: the camera's restore mode becomes 0 (800bc3f8), the signal 800c3624 clears; for an actor on foot
+    /// (battle record +8 clear) whose set draws packed pictures (a party sprite, 8001ee68 = 0) the voice bank flag clears and
+    /// the actor's attack bundle is loaded unless it is the loaded one (800bf2b8, after 800b8d7c freed the other); for one
+    /// whose pictures lie in VRAM (an enemy) the voice bank is loaded once (800c3622 = 1).</summary>
+    private void StartDriver(BattleState state)
+    {
+        Camera.RestoreMode = 0; Vm.SignalRaised = false;
+        var actor = state.Queue.Actor; if (actor == null) return;
+        // 800bf3e8: the action's targets (record +14e) in slot order, each aimed at the actor (+74), the actor at the first.
+        ReadBodies();
+        Vm.Targets.Clear();
+        var actorBody = Bodies[actor.Slot];
+        int mask = state.Queue.Playback.Current.TargetMask; Vm.TargetMask = mask;
+        for (int slot = 0; slot < Bodies.Length; slot++) if ((mask >> slot & 1) != 0 && Bodies[slot] is { } target) { if (actorBody != null) target.Target = actorBody; Vm.Targets.Add(target); }
+        if (Vm.Targets.Count == 0 && actorBody != null) Vm.Targets.Add(actorBody);
+        if (actorBody != null) { actorBody.Target = Vm.Targets[0]; Vm.Actor = actorBody; }
+        if (actor.Mounted || Sprites[actor.Slot] is not { } task) return;
+        if (task.FrameSet is { SheetPictures: false })
+        {
+            Vm.VoiceLoaded = false;
+            if (_bundleSlot != actor.Slot) { FreeBundle(); _bundleSlot = actor.Slot; }
+        }
+        else if (!Vm.VoiceLoaded) { LoadVoiceBank?.Invoke(); Vm.VoiceLoaded = true; }
+    }
+
+    /// <summary>800b9a0c: as a party attack starts, the loaded bundle's sound set is registered once (800bf354; its wds
+    /// replaces the voice bank, 800c3622 = 0) and becomes the attacker's +50.</summary>
+    private void RegisterAttackSounds(BattleEffectTask task)
+    {
+        if (_bundleRegistered || _bundleSlot < 0) return;
+        _bundleSet = RegisterBundle?.Invoke(_bundleSlot) ?? new object();
+        _bundleRegistered = true; Vm.VoiceLoaded = false;
+        task.SoundSet = _bundleSet;
+    }
+
+    /// <summary>800b8d04: the bundle's set is released (800bf3a4) and the bundle freed (800c3618 = 0).</summary>
+    private void FreeBundle()
+    {
+        if (_bundleRegistered) { ReleaseBundle?.Invoke(); _bundleRegistered = false; }
+        if (_bundleSet != null) foreach (var sprite in Sprites) if (sprite != null && ReferenceEquals(sprite.SoundSet, _bundleSet)) sprite.SoundSet = null;
+        _bundleSet = null; _bundleSlot = -1;
+    }
+
+    /// <summary>800b8ebc: the signal 800c3624 and the voice bank flag 800c3622 clear, the bundle is freed (800b8d7c ->
+    /// 800b8d04) and the camera's restore mode becomes 1.</summary>
+    private void EndDriver()
+    {
+        Vm.SignalRaised = false; Vm.VoiceLoaded = false;
+        FreeBundle();
+        Camera.RestoreMode = 1;
     }
 
     /// <summary>The playback's state for a report: the drawing task (animation, cursor, wait) or the travel leg.</summary>
@@ -270,6 +411,49 @@ public sealed class BattlePlayback : IBattleEffectHost
         else travel.Distance = distance;
     }
 
+    /// <summary>A Gear body's record follows the Gear (its place and drawing height, written by the Gear interpreter).</summary>
+    private void ReadBodies()
+    {
+        var state = _encounter.State;
+        for (int slot = 0; slot < Bodies.Length; slot++)
+        {
+            if (Bodies[slot] is not { } body || ReferenceEquals(body, Sprites[slot])) continue;
+            var p = state[slot].Position;
+            body.Set32(0, Retail(p.X) << 16); body.Set32(4, Retail(-p.Y) << 16); body.Set32(8, Retail(p.Z) << 16);
+            if (GearHeight != null) body.Set16(0x36, GearHeight(slot));
+        }
+    }
+    /// <summary>A Gear's drawing height (+36) from the presentation's rig, null when headless (then 0).</summary>
+    public Func<int, int>? GearHeight;
+
+    /// <summary>What the battle camera reads of each slot (800bc460): the sprite table entry's 16.16 place and, for a Gear,
+    /// its drawing height +36, with the battle record's hidden (+7) and mounted (+8) bytes.</summary>
+    public void CameraSubjects(Span<BattleCameraSubject> subjects)
+    {
+        ReadBodies();
+        var state = _encounter.State;
+        for (int slot = 0; slot < BattleState.SlotCount && slot < subjects.Length; slot++)
+        {
+            var body = Bodies[slot]; var actor = state[slot];
+            subjects[slot] = body == null || !actor.Filled ? default : new(true, actor.Hidden, actor.Mounted, body.S32(0), body.S32(4), body.S32(8), actor.Mounted ? body.S16(0x36) : (short)0);
+        }
+    }
+
+    /// <summary>800bbab8, once per drawn frame: the camera's frame update over the sprite table (view angles through the
+    /// kernel arctangent).</summary>
+    public void UpdateCamera()
+    {
+        Span<BattleCameraSubject> subjects = stackalloc BattleCameraSubject[BattleState.SlotCount];
+        CameraSubjects(subjects); Camera.Update(subjects, default, Vm.Arctangent);
+    }
+
+    /// <summary>800bc404(mask) from an effect program (sub 41): the camera frames the masked slots as drawn now.</summary>
+    public void FrameCamera(int mask)
+    {
+        Span<BattleCameraSubject> subjects = stackalloc BattleCameraSubject[BattleState.SlotCount];
+        CameraSubjects(subjects); Camera.Frame(mask, subjects);
+    }
+
     /// <summary>The sprites' places are the combatants' positions (engine units).</summary>
     private void Publish()
     {
@@ -281,12 +465,58 @@ public sealed class BattlePlayback : IBattleEffectHost
         }
     }
 
+    /// <summary>800c3df0 and the ability resource 800b7c34 loaded (word &amp; 1ffh, directory 14) by a PrepareAbility.</summary>
+    public int PreparedVariant, LoadedAbility = -1;
+
+    /// <summary>800b9fb4 -> 800b7e94: the loaded ability (directory 14, <see cref="LoadedAbility"/>) is cast on the actor
+    /// (800c3e1c). A bank whose pictures lie in VRAM (8001ee68 of its frame table) runs its animation 800c3df0 as a child of
+    /// the actor (80023b84), drawing from the ability's own frames; otherwise the bank becomes the actor's alternate set
+    /// (+4c, 80021bf0) and the actor plays its animation 0 (800245d8 with -1).</summary>
+    private void Cast()
+    {
+        var actor = Vm.Actor ?? throw new BattleEffectException("A cast (800c3628) without an actor (800c3e1c).");
+        if (LoadedAbility < 0) throw new BattleEffectException($"{actor.Name} casts (sub 2f) but no ability resource is loaded (800b7c34).");
+        var bank = _abilityBank is { } loaded && _abilityBankNumber == LoadedAbility ? loaded : BattleEffectBanks.Ability(_disc, LoadedAbility);
+        _abilityBank = bank; _abilityBankNumber = LoadedAbility;
+        if (bank.SheetPictures)
+        {
+            var child = Vm.Spawn(actor, bank.Data, bank.AnimationHeader(PreparedVariant));
+            child.Primary = child.Alternate = bank; child.OnAlternate = false; child.AliasTable = bank.AnimationTable + (bank.AnimationCount + 1) * 2;
+            return;
+        }
+        actor.Alternate = bank;
+        Vm.StartAnimation(actor, -1);
+    }
+    /// <summary>The party members' attack bundles (800c3618 once loaded), which an attack makes the alternate set (+4c).</summary>
+    private readonly SpriteBank?[] _attackSets = new SpriteBank?[3];
+    private SpriteBank? _abilityBank;
+    private int _abilityBankNumber = -1;
+    /// <summary>The current action is a Gear program (it ends when the program's 02/03 end the action, 800b9258).</summary>
+    private bool _gearAction;
+
     private void Begin(BattleState state, in BattleAction action)
     {
         var actor = state.Queue.Actor ?? throw new InvalidOperationException("A playback action has no acting combatant.");
+        if (actor.Mounted && Gears != null && action.Kind is BattleActionKind.Attack or BattleActionKind.Animation or BattleActionKind.Approach or BattleActionKind.Return)
+        {
+            // The Gear action player 800b9c84: an action record's kind byte below f3h is the Gear animation it plays
+            // (800b9f04: 800bee2c(slot, target +14e, kind)); fe returns (800b9d8c: 800bee2c(slot, target, 4)).
+            int animation = action.Kind switch
+            {
+                BattleActionKind.Attack or BattleActionKind.Animation => action.Animation,
+                BattleActionKind.Return => 4,
+                _ => throw new BattleEffectException($"Battle playback {action.Kind} of mounted slot {actor.Slot}: the Gear action player's record kind for it is not traced."),
+            };
+            Gears.StartAction(actor.Slot, animation, action.Target);
+            _gearAction = true; Drawings++;
+            return;
+        }
         switch (action.Kind)
         {
+            // An action record's kind byte below f3h is the animation the actor plays (800b9564 -> 800b98f4): an enemy
+            // context's attack (1) or animation (4) alike.
             case BattleActionKind.Attack:
+            case BattleActionKind.Animation:
             {
                 var task = Sprites[actor.Slot] ?? throw new BattleEffectException($"Slot {actor.Slot} has no battle sprite task (a mounted body runs the Gear program interpreter).");
                 // 800b9a7c: a party attack below 16 starts negated, drawn from the attack bundle (+4c); an enemy attack is
@@ -295,11 +525,28 @@ public sealed class BattlePlayback : IBattleEffectHost
                 Vm.VoicedMask = 0;   // 800b9904
                 _eventDrawings.Remove(task); // the action's record (800c360c) is read from here on
                 task.Cycle = ended => { if (ReferenceEquals(ended, _drawing)) _cycled = true; };
-                task.Target = Sprites[action.Target];
+                // 800b98f4..800b9900: the attacking sprite becomes the actor (800b8048); its target (+74) is the first of the
+                // action's targets (800bf3e8).
+                Vm.Actor = task;
+                // 800b9a40..800b9a48: a party attack's sprite takes the loaded attack bundle as its alternate set (+4c).
+                if (actor.Slot < 3) { task.Alternate = _attackSets[actor.Slot]; RegisterAttackSounds(task); }
                 Vm.StartAnimation(task, animation); _drawing = task; Drawings++;
                 break;
             }
             case BattleActionKind.Delay: _delay = action.Delay; break;
+            case BattleActionKind.PrepareAbility:
+            {
+                // 800b9420: the actor (800b8048); 800c3df0 = (word >> 9) &amp; 3f; +af = 11h; 800bf600 plays animation 11h of
+                // the sprite's own set with the cycle callback 800bf5e8 and loads the ability resource word &amp; 1ffh
+                // (800b7c34), stepping battle frames until the program cycles.
+                var task = Sprites[actor.Slot] ?? throw new BattleEffectException($"Battle playback PrepareAbility of slot {actor.Slot}: a mounted body loads the resource for its Gear (800b9eac), which the Gear interpreter owns.");
+                Vm.Actor = task;
+                PreparedVariant = (action.Argument >> 9) & 0x3f; LoadedAbility = action.Argument & 0x1ff;
+                task.Set8(0xaf, 0x11);
+                task.Cycle = ended => { if (ReferenceEquals(ended, _drawing)) _cycled = true; };
+                Vm.StartAnimation(task, 0x11); _drawing = task; Drawings++;
+                break;
+            }
             // The calculation already moved the formation membership; the action draws nothing.
             case BattleActionKind.Relocate: break;
             // The attack name, its removal and the queued camera selection belong to the battle interface and camera,
@@ -315,7 +562,7 @@ public sealed class BattlePlayback : IBattleEffectHost
             case BattleActionKind.Approach:
             {
                 var task = Sprites[actor.Slot] ?? throw new BattleEffectException($"Slot {actor.Slot} has no battle sprite task (a mounted body runs the Gear program interpreter).");
-                var target = Sprites[action.Target] ?? throw new BattleEffectException($"The approach target slot {action.Target} has no battle sprite task.");
+                var target = Bodies[action.Target] ?? throw new BattleEffectException($"The approach target slot {action.Target} has no drawing record.");
                 _travel = new TravelState(task, target, action.Route ?? []); RouteStep(_travel);
                 break;
             }

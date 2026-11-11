@@ -117,7 +117,6 @@ internal static class RetailCases
             host.RecordedSound.MusicActive = sound.GetProperty("music_active").GetBoolean();
             host.RecordedSound.RequestedMusic = sound.GetProperty("requested").GetInt32();
             host.RecordedSound.Tracks = sound.GetProperty("tracks").GetInt32();
-            host.FieldChangePending = sound.GetProperty("field_change").GetBoolean();
             host.DiscBusy = sound.GetProperty("busy").GetBoolean();
             if (sound.TryGetProperty("pending", out var pending))
             {
@@ -165,7 +164,19 @@ internal static class RetailCases
                 host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
         if (item.TryGetProperty("battle", out var battle))
             for (int slot = 0; slot < 3; slot++) host.InGear[slot] = battle.GetProperty("mounts")[slot].GetInt32() != 0;
+        if (item.TryGetProperty("lights", out var lightsHex))
+        {
+            var words = Convert.FromHexString(lightsHex.GetString()!); var others = Convert.FromHexString(item.GetProperty("words21a0").GetString()!);
+            for (int index = 0; index < host.Lighting.Matrices.Length; index++) host.Lighting.Matrices[index] = BinaryPrimitives.ReadInt16LittleEndian(words.AsSpan(2 * index));
+            for (int index = 0; index < 6; index++) host.Lighting.Words21a0[index] = BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index));
+        }
+        int requestedBefore = item.TryGetProperty("battle_requested", out var requestedWord) ? requestedWord.GetInt32() : 0;
+        host.Control.BattleRequested = requestedBefore != 0;
+        if (item.TryGetProperty("seed", out var seed)) host.Random = new(seed.GetUInt32());
+        bool particles = item.TryGetProperty("particles", out _);
+        if (particles) { ParticleWords.Load(host.Particles, item); host.Pictures.ScriptRerun = item.GetProperty("rerun").GetInt32() != 0; }
         var vm = new FieldInterpreter(script, bank, host);
+        vm.Started = item.TryGetProperty("sound", out var soundWords) && soundWords.GetProperty("field_change").GetBoolean();   // 800adb1c (the snapshot's 0 otherwise)
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
         vm.Select(0);
@@ -253,6 +264,16 @@ internal static class RetailCases
             string? difference = Diff(vm.Entities[actor], afterEntities[actor]);
             if (difference is not null) return $"actor {actor}: {difference}";
         }
+        if (after.TryGetProperty("lights", out var lightsAfter))
+        {
+            var words = Convert.FromHexString(lightsAfter.GetString()!); var others = Convert.FromHexString(after.GetProperty("words21a0").GetString()!);
+            for (int index = 0; index < host.Lighting.Matrices.Length; index++)
+                if (BinaryPrimitives.ReadInt16LittleEndian(words.AsSpan(2 * index)) != host.Lighting.Matrices[index]) return $"light matrices 800b{0x221c + 2 * index:x4}: retail {BinaryPrimitives.ReadInt16LittleEndian(words.AsSpan(2 * index))}, runtime {host.Lighting.Matrices[index]}";
+            for (int index = 0; index < 6; index++)
+                if (BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index)) != host.Lighting.Words21a0[index]) return $"800b{0x21a0 + 2 * index:x4}: retail {BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index))}, runtime {host.Lighting.Words21a0[index]}";
+        }
+        if (after.TryGetProperty("seed", out var seedAfter) && seedAfter.GetUInt32() != host.Random.Seed) return $"seed 8005a1fc retail {seedAfter.GetUInt32():x8}, runtime {host.Random.Seed:x8}";
+        if (particles && ParticleWords.Diff(host.Particles, item, after, host) is { } particleDifference) return particleDifference;
         if (after.TryGetProperty("directions", out var directionsAfter))
             for (int actor = 0; actor < ActorCount; actor++)
                 if (host.Actor(actor).Direction != directionsAfter[actor][0].GetInt32() || host.Actor(actor).Direction106 != directionsAfter[actor][1].GetInt32())
@@ -337,6 +358,8 @@ internal static class RetailCases
         if (after.TryGetProperty("battle", out var launch))
         {
             bool requested = launch.GetProperty("requested").GetInt32() != 0, change = launch.GetProperty("change").GetInt32() != 0;
+            if (launch.GetProperty("requested").GetInt32() != (host.Control.BattleRequested ? 1 : 0)) return $"800adb88 retail {launch.GetProperty("requested").GetInt32()}, runtime {host.Control.BattleRequested}";
+            requested = requested && requestedBefore == 0;
             if (requested != (host.Battles.Count == 1) || host.Battles.Count > 1) return $"battle launch retail {requested}, runtime {host.Battles.Count} requests";
             if (requested)
             {

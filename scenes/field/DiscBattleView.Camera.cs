@@ -15,19 +15,18 @@ namespace Xeno;
 /// </summary>
 public partial class DiscBattleView
 {
-    /// <summary>The one battle camera of this battle.</summary>
-    public BattleCamera Camera { get; } = new();
+    /// <summary>The one battle camera of this battle (held by the action playback, whose effect controllers drive it).</summary>
+    public BattleCamera Camera => Playback.Camera;
     private readonly BattleCameraSubject[] _cameraSubjects = new BattleCameraSubject[BattleState.SlotCount];
     private int _cameraTicks, _framedMask = int.MinValue;
     private bool _endFramed;
 
-    /// <summary>800b81fc..800b8260 (eye = arena configuration +0x482, target +0x47c) and 800bb7f8; then the battle start's
+    /// <summary>The battle start's
     /// framing 80071230: 800bc404(800d39dc), the combatants 80072538 counts in (filled, not dead (status 7c &amp; c000),
     /// not hidden).</summary>
     private void StartCamera(BattleArenaData arena)
     {
-        BattlePoint Point(int at) => new(BinaryPrimitives.ReadInt16LittleEndian(arena.Configuration.AsSpan(at)), BinaryPrimitives.ReadInt16LittleEndian(arena.Configuration.AsSpan(at + 2)), BinaryPrimitives.ReadInt16LittleEndian(arena.Configuration.AsSpan(at + 4)));
-        Camera.Start(Point(0x482), Point(0x47c));
+        // The playback started the camera from the arena configuration (800b81fc..800b8260, 800bb7f8).
         // The engine camera follows the battle camera alone, with the battle's projection: H 0x200 and the draw context's GTE
         // origin (0xa0, 0xa4), 0xa4 - 112 = 52 lines below the 224-line centre.
         Field.SetCameraScriptMode(true);
@@ -67,7 +66,7 @@ public partial class DiscBattleView
         }
         else if (Encounter.PlayerCanAct && state.Controls.CameraMask != _framedMask) FrameCamera(state.Controls.CameraMask);
         if ((_cameraTicks++ & 1) != 0) return;
-        ReadCameraSubjects(); Camera.Update(_cameraSubjects);
+        ReadCameraSubjects(); Playback.UpdateCamera();
         ShowCamera();
     }
 
@@ -80,19 +79,11 @@ public partial class DiscBattleView
         Field.SnapCamera(CameraPart.Target, World(Camera.Target) + shake); Field.SnapCamera(CameraPart.Eye, World(Camera.Eye) + shake);
     }
 
-    /// <summary>The sprite table 800ccb3c and battle records as the camera reads them: a drawn slot's position in 16.16 world
-    /// units (y down) and, for a Gear, its drawing height (+0x36).</summary>
+    /// <summary>The sprite table 800ccb3c and battle records as the camera reads them (the playback holds the table; a
+    /// Gear's drawing height +36 comes from its rig).</summary>
     private void ReadCameraSubjects()
     {
-        var state = Encounter.State;
-        for (int slot = 0; slot < BattleState.SlotCount; slot++)
-        {
-            var actor = state[slot];
-            if (!actor.Filled || !Field.Actors.TryGetValue(actor.ActorId, out var body)) { _cameraSubjects[slot] = default; continue; }
-            var p = body.Position;
-            static int Fixed(float value) => (int)Math.Round(value * 64 * 65536);
-            short height = actor.Mounted ? (short)Math.Round(Field.GetRigDrawingHeight(actor.ActorId) * 64) : (short)0;
-            _cameraSubjects[slot] = new(true, actor.Hidden, actor.Mounted, Fixed(p.X), Fixed(-p.Y), Fixed(p.Z), height);
-        }
+        Playback.GearHeight ??= slot => (short)Math.Round(Field.GetRigDrawingHeight(Encounter.State[slot].ActorId) * 64);
+        Playback.CameraSubjects(_cameraSubjects);
     }
 }
