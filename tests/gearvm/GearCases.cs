@@ -16,6 +16,12 @@ internal static class GearCases
     private static readonly int[] RecordPointers = [0x0, 0x70, 0x74, 0x78];
 
 
+    private static readonly Lazy<Xeno.Battling.BattlingArctangent> Arctangent = new(() =>
+    {
+        using var disc = Xeno.Disc.XenoDisc.OpenImage(Environment.GetEnvironmentVariable("XENO_DISC1") ?? "/home/virant/dev/wol/xeno/disc1.bin");
+        return Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable());
+    });
+
     public static int Run(string path)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));
@@ -40,7 +46,7 @@ internal static class GearCases
                 Program = program, Start = item.GetProperty("at").GetInt32(), Cursor = item.GetProperty("at").GetInt32() + 2,
                 Opcode = program[item.GetProperty("at").GetInt32()], Argument = program[item.GetProperty("at").GetInt32() + 1],
             };
-            var vm = new Xeno.Battle.GearVm(new GearCaseHost(item));
+            var vm = new Xeno.Battle.GearVm(new GearCaseHost(item)) { Arctangent = Arctangent.Value };
             var differences = new List<string>();
             try { vm.Step(controller, frame); }
             catch (GearProgramException error) { differences.Add("refused: " + error.Message); }

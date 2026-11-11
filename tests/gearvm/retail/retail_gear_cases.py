@@ -91,7 +91,17 @@ def near_point(rng, ctrl, skel, prog, frame):
 SETUPS = {}
 # Each handler family adds its operand/record setups (and extra recorded state) in its own module: retail_setups_*.py
 # defining SETUPS = {op: fn(rng, ctrl, skel, prog, frame)}.
-FLOW = {0x2c: near_point, 0x2d: near_point, 0x28: record_operand, 0x29: record_operand, 0x31: near_target}
+def small_root(rng, ctrl, skel, prog, frame):
+    """75: the goal sometimes straight along the root's heading (the jump taken)."""
+    import math
+    if rng.random() < 0.5:
+        x, z = struct.unpack_from('<i', skel, 0x5c)[0], struct.unpack_from('<i', skel, 0x64)[0]
+        heading = struct.unpack_from('<H', skel, 0x56)[0] & 0xfff; d = rng.randrange(100, 2000)
+        gx, gz = x - round(d * math.sin(heading * math.tau / 4096)), z - round(d * math.cos(heading * math.tau / 4096))
+        struct.pack_into('<hh', ctrl, 0x88, max(-0x8000, min(0x7fff, gx)), 0); struct.pack_into('<h', ctrl, 0x8c, max(-0x8000, min(0x7fff, gz)))
+
+
+FLOW = {0x75: small_root, 0x2c: near_point, 0x2d: near_point, 0x28: record_operand, 0x29: record_operand, 0x31: near_target}
 
 
 SETUPS.update(FLOW)
