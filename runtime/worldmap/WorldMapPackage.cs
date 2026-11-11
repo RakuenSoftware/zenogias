@@ -1,5 +1,9 @@
 using System;
-using System.Text.Json;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using Xeno.Disc;
 
 namespace Xeno;
 
@@ -12,110 +16,278 @@ public sealed class WorldMapEncounterRegion
 {
     public int Source;
     public readonly byte[] Weights = new byte[4 * 16];
+    /// <summary>The two rows at +0x240 that 80075e7c does not read.</summary>
+    public readonly byte[] UnreadWeights = new byte[2 * 16];
+    /// <summary>The whole 0x260-byte block: sixteen 32-byte formation records, then the weight rows.</summary>
+    public byte[] Block = [];
+    /// <summary>Formation record <paramref name="formation"/> (enemy set, flags, arena, events, ...).</summary>
+    public ReadOnlySpan<byte> Formation(int formation) => (uint)formation < 16 ? Block.AsSpan(formation * 32, 32) : throw new ArgumentOutOfRangeException(nameof(formation));
 }
+/// <summary>One landmark placement (+0x10): model, instance flags, position and rotation (4096 to the turn).</summary>
+public readonly record struct WorldMapPlacement(int Model, int Flags, int X, int Y, int Z, int RotationX, int RotationY, int RotationZ);
 
-/// <summary>Typed tables of one story world map, bound once from the installed package. Positions are the retail
-/// 20.12 map coordinates; a cell is 128 map units.</summary>
+/// <summary>Typed tables of one story world map, decoded from the disc files (the world-map program, map file b+1 metadata
+/// and b+9 terrain). Positions are the retail 20.12 map coordinates; a cell is 128 map units.</summary>
 public sealed class WorldMapPackage
 {
-    public int Configuration { get; private set; }
+    public int Configuration { get; private init; }
+    public WorldMapProgram Program { get; private init; } = null!;
+    /// <summary>Map file base: b+1 metadata, b+2/b+3 textures, b+9 terrain.</summary>
+    public int Base { get; private init; }
+    /// <summary>The story progress range that selects this configuration (0x80071b9c): first value, and the first value of
+    /// the next configuration (null for the last).</summary>
+    public int ProgressFirst { get; private init; }
+    public int? ProgressBefore { get; private init; }
     public WorldMapYggdrasilRules? Yggdrasil { get; private set; }
-    /// <summary>Player control of the Yggdrasil and the map Gears; packages installed before it was converted have none.</summary>
     public WorldMapControlRules? Controls { get; private set; }
-    public int Width { get; private set; }
-    public int Depth { get; private set; }
+    /// <summary>Unpacked metadata (b+1).</summary>
+    public byte[] Metadata { get; private init; } = [];
+    public string TerrainSha256 { get; private set; } = "";
+    /// <summary>Terrain vertex words and material halfwords per cell (z-major, 256 x 256).</summary>
+    public uint[] VertexWords { get; private set; } = [];
+    public ushort[] Materials { get; private set; } = [];
+    public WorldMapPlacement[] Placements { get; private set; } = [];
+    private readonly Dictionary<string, (int Start, int End)> _sections = new();
+    public int Width { get; private init; }
+    public int Depth { get; private init; }
     private byte[] _cells = [];
     private readonly int[] _originX = new int[16], _originZ = new int[16], _normalX = new int[16], _normalZ = new int[16];
-    private int[]? _slideX, _slideZ;
+    private readonly int[] _slideX = new int[16], _slideZ = new int[16];
     private readonly bool[] _passable = new bool[8 * 8];
     public WorldMapEntry[] Entries { get; private set; } = [];
     public readonly WorldMapExit[][] ExitGroups = new WorldMapExit[4][];
     public string[] Names { get; private set; } = [];
-    public int FootPeriod { get; private set; }
-    public int AboardPeriod { get; private set; }
-    public int FadeFrames { get; private set; }
-    public int RemappedTerrain { get; private set; }
+    public int FootPeriod { get; private init; }
+    public int AboardPeriod { get; private init; }
+    public int FadeFrames { get; private init; }
+    public int RemappedTerrain { get; private init; }
     public readonly int[] Stages = new int[3];
     public readonly byte[] RegionRemap = new byte[16];
     public readonly WorldMapEncounterRegion[] Regions = new WorldMapEncounterRegion[16];
 
-    public static WorldMapPackage Load(JsonElement document, byte[] cells)
+    /// <summary>Configuration <paramref name="configuration"/> of an opened disc: the program's tables, the metadata (map file
+    /// b+1, packed) and the terrain (b+9, 256 chunks of one sector) read straight from the disc files.</summary>
+    public static WorldMapPackage Load(XenoDisc disc, int configuration, WorldMapProgram? program = null)
     {
-        if (document.GetProperty("schema").GetInt32() != 1) throw new ArgumentException("Unknown world-map package schema.");
-        var package = new WorldMapPackage { Configuration = document.GetProperty("configuration").GetInt32() };
-        var layout = document.GetProperty("cells"); package.Width = layout.GetProperty("width").GetInt32(); package.Depth = layout.GetProperty("depth").GetInt32();
-        string[] expected = ["split", "positive_terrain", "negative_terrain", "region"]; var columns = layout.GetProperty("layout");
-        if (columns.GetArrayLength() != expected.Length) throw new ArgumentException("Unknown world-map cell layout.");
-        for (int column = 0; column < expected.Length; column++) if (columns[column].GetString() != expected[column]) throw new ArgumentException("Unknown world-map cell layout.");
-        if (document.GetProperty("cell_units").GetInt32() != 128 || package.Width != 256 || package.Depth != 256 || cells.Length != package.Width * package.Depth * 4) throw new ArgumentException("Invalid world-map cell table.");
-        package._cells = cells;
-        for (int cell = 0; cell < cells.Length; cell += 4) if (cells[cell] > 15 || cells[cell + 1] > 7 || cells[cell + 2] > 7 || cells[cell + 3] > 15) throw new ArgumentException("Invalid world-map cell.");
-        var splits = document.GetProperty("splits"); var origins = splits.GetProperty("origins"); var normals = splits.GetProperty("normals");
-        if (origins.GetArrayLength() != 16 || normals.GetArrayLength() != 16) throw new ArgumentException("Invalid world-map split table.");
+        program ??= WorldMapProgram.Load(disc);
+        return Decode(program, configuration, XenoDisc.Unpack(disc.File(program.FileIndex(disc, configuration, 1))), Terrain(disc, program.FileIndex(disc, configuration, 9)));
+    }
+
+    /// <summary>The same from the installed discs, metadata through the set's unpack cache.</summary>
+    public static WorldMapPackage Load(XenoDiscSet set, int disc, int configuration, WorldMapProgram? program = null)
+    {
+        var source = set.Disc(disc);
+        program ??= WorldMapProgram.Load(source);
+        return Decode(program, configuration, set.Unpacked(disc, program.FileIndex(source, configuration, 1)).Span, Terrain(source, program.FileIndex(source, configuration, 9)));
+    }
+
+    private static byte[] Terrain(XenoDisc disc, int index)
+    {
+        if (disc.IsStream(index)) throw new InvalidDataException($"World-map terrain entry {index} is a stream.");
+        return disc.File(index);
+    }
+
+    /// <summary>Metadata: count word 0x1a, 26 section offsets and the end offset; sections in header order.</summary>
+    private static readonly string[] SectionNames = ["tables", "models", "collision", "placements", "section_14", "section_18", "names", "section_20", "section_24", "section_28"];
+    /// <summary>Sections whose consumer is not established; reading them is refused.</summary>
+    public static readonly IReadOnlyDictionary<string, string> Unconverted = new Dictionary<string, string>
+    {
+        ["section_14"] = "+0x14 (0x6800 bytes, read at 0x80085f5c/0x800862d8): content not identified",
+        ["section_18"] = "+0x18 (0xa800 bytes, read by 0x80088f70..0x80089754): content not identified",
+        ["section_20"] = "+0x20 (read at 0x80074e5c): content not identified",
+        ["section_24"] = "+0x24 (read at 0x80075034): content not identified",
+        ["section_28"] = "+0x28: no reader identified",
+    };
+    private static readonly WorldMapExitKind[] ExitKinds = [WorldMapExitKind.Confirm, WorldMapExitKind.Contact, WorldMapExitKind.Dock, WorldMapExitKind.Progress, WorldMapExitKind.Message];
+
+    /// <summary>Decodes one configuration from its unpacked metadata (b+1) and raw terrain (b+9).</summary>
+    public static WorldMapPackage Decode(WorldMapProgram program, int configuration, ReadOnlySpan<byte> metadata, ReadOnlySpan<byte> terrain)
+    {
+        if ((uint)configuration >= (uint)program.Configurations.Length) throw new ArgumentOutOfRangeException(nameof(configuration), configuration, "The world-map program has nine configurations (0x8009b584).");
+        var package = new WorldMapPackage
+        {
+            Configuration = configuration, Program = program, Base = program.Configurations[configuration].Base, Width = 256, Depth = 256,
+            Yggdrasil = program.Yggdrasil, Controls = program.Controls, Metadata = metadata.ToArray(),
+            ProgressFirst = configuration == 0 ? 0 : program.ProgressThresholds[configuration - 1],
+            ProgressBefore = configuration < program.ProgressThresholds.Length ? program.ProgressThresholds[configuration] : null,
+            FootPeriod = program.FootPeriod, AboardPeriod = program.AboardPeriod, FadeFrames = program.FadeFrames, RemappedTerrain = program.RemappedTerrain,
+        };
         for (int shape = 0; shape < 16; shape++)
         {
-            package._originX[shape] = origins[shape][0].GetInt32(); package._originZ[shape] = origins[shape][1].GetInt32();
-            package._normalX[shape] = normals[shape][0].GetInt32(); package._normalZ[shape] = normals[shape][1].GetInt32();
+            (package._originX[shape], package._originZ[shape]) = program.SplitOrigins[shape];
+            (package._normalX[shape], package._normalZ[shape]) = program.SplitNormals[shape];
+            (package._slideX[shape], package._slideZ[shape]) = program.SlideNormals[shape];
         }
-        // 80094088: the slide normals of the split shapes (8009b264); packages installed before the mover was converted have none.
-        if (splits.TryGetProperty("slides", out var slides))
-        {
-            if (slides.GetArrayLength() != 16) throw new ArgumentException("Invalid world-map slide table.");
-            package._slideX = new int[16]; package._slideZ = new int[16];
-            for (int shape = 0; shape < 16; shape++) { package._slideX[shape] = slides[shape][0].GetInt32(); package._slideZ[shape] = slides[shape][1].GetInt32(); }
-        }
-        var passability = document.GetProperty("passability");
-        if (passability.GetArrayLength() != 8) throw new ArgumentException("Invalid world-map passability table.");
-        for (int mode = 0; mode < 8; mode++)
-        {
-            if (passability[mode].GetArrayLength() != 8) throw new ArgumentException("Invalid world-map passability row.");
-            for (int terrain = 0; terrain < 8; terrain++) package._passable[mode * 8 + terrain] = passability[mode][terrain].GetInt32() switch { 0 => false, 1 => true, _ => throw new ArgumentException("Invalid world-map passability entry.") };
-        }
-        var entries = document.GetProperty("entries"); package.Entries = new WorldMapEntry[entries.GetArrayLength()]; int index = 0;
-        foreach (var entry in entries.EnumerateArray()) package.Entries[index++] = new(entry.GetProperty("id").GetInt32(), entry.GetProperty("x").GetInt32(), entry.GetProperty("z").GetInt32());
-        var names = document.GetProperty("names"); package.Names = new string[names.GetArrayLength()]; index = 0;
-        foreach (var name in names.EnumerateArray()) package.Names[index++] = name.GetString()!;
-        var groups = document.GetProperty("exit_groups"); string[] travel = ["foot", "gear", "yggdrasil", "progress"];
-        if (groups.GetArrayLength() != 4) throw new ArgumentException("A world map has four exit groups.");
-        for (int group = 0; group < 4; group++)
-        {
-            if (groups[group].GetProperty("travel").GetString() != travel[group]) throw new ArgumentException("Unknown world-map exit group.");
-            var exits = groups[group].GetProperty("exits"); var records = package.ExitGroups[group] = new WorldMapExit[exits.GetArrayLength()]; index = 0;
-            foreach (var exit in exits.EnumerateArray())
-            {
-                var kind = exit.GetProperty("kind").GetString() switch
-                {
-                    "confirm" => WorldMapExitKind.Confirm, "contact" => WorldMapExitKind.Contact, "dock" => WorldMapExitKind.Dock, "progress" => WorldMapExitKind.Progress, "message" => WorldMapExitKind.Message,
-                    var other => throw new ArgumentException("Unknown world-map exit kind: " + other)
-                };
-                int name = exit.GetProperty("name").GetInt32(); if ((uint)name >= package.Names.Length) throw new ArgumentException("A world-map exit names no installed text.");
-                records[index++] = new(exit.GetProperty("x").GetInt32(), exit.GetProperty("z").GetInt32(), exit.GetProperty("width").GetInt32(), exit.GetProperty("depth").GetInt32(), exit.GetProperty("field").GetInt32(), exit.GetProperty("field_flags").GetInt32(), exit.GetProperty("entry").GetInt32(), name, kind);
-            }
-        }
-        var encounters = document.GetProperty("encounters");
-        package.FootPeriod = encounters.GetProperty("foot_period").GetInt32(); package.AboardPeriod = encounters.GetProperty("aboard_period").GetInt32(); package.FadeFrames = encounters.GetProperty("fade_frames").GetInt32();
-        package.RemappedTerrain = encounters.GetProperty("remapped_terrain").GetInt32();
-        if (package.FootPeriod <= 0 || package.AboardPeriod <= 0 || package.FadeFrames < 0 || (uint)package.RemappedTerrain > 7) throw new ArgumentException("Invalid world-map encounter rules.");
-        var stages = encounters.GetProperty("stages"); if (stages.GetArrayLength() != 3) throw new ArgumentException("A world map has three encounter stage thresholds.");
-        for (int stage = 0; stage < 3; stage++) package.Stages[stage] = stages[stage].GetInt32();
-        var remap = encounters.GetProperty("region_remap"); if (remap.GetArrayLength() != 16) throw new ArgumentException("Invalid world-map region remap.");
-        for (int region = 0; region < 16; region++) { int value = remap[region].GetInt32(); if ((uint)value > 15) throw new ArgumentException("Invalid world-map region remap."); package.RegionRemap[region] = (byte)value; }
-        var regions = encounters.GetProperty("regions"); if (regions.GetArrayLength() != 16) throw new ArgumentException("A world map has sixteen encounter regions.");
+        for (int mode = 0; mode < 8; mode++) for (int terrainType = 0; terrainType < 8; terrainType++) package._passable[mode * 8 + terrainType] = program.Passability[mode, terrainType];
+        program.EncounterStages.CopyTo(package.Stages, 0); program.RegionRemap.CopyTo(package.RegionRemap, 0);
+        package.ReadSections();
+        package.ReadTables();
+        package.ReadRegions();
+        package.ReadPlacements();
+        package.ReadTerrain(terrain);
+        return package;
+    }
+
+    private void ReadSections()
+    {
+        var data = Metadata;
+        if (data.Length < 0x70 || BinaryPrimitives.ReadUInt32LittleEndian(data) != 0x1a) throw new InvalidDataException($"World-map {Configuration} metadata (b+1) does not have 26 sections.");
+        var offsets = new int[27];
+        for (int index = 0; index < 27; index++) offsets[index] = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4 + index * 4));
+        bool sorted = true; for (int index = 1; index < 27; index++) sorted &= offsets[index] >= offsets[index - 1];
+        if (offsets[0] != 0x70 || !sorted || offsets[26] > data.Length || data.Length >= offsets[26] + 8) throw new InvalidDataException($"Invalid world-map {Configuration} metadata section table.");
+        for (int index = 0; index < SectionNames.Length; index++) _sections[SectionNames[index]] = (offsets[index], offsets[index + 1]);
         for (int region = 0; region < 16; region++)
         {
-            var record = package.Regions[region] = new() { Source = regions[region].GetProperty("source").GetInt32() }; var rows = regions[region].GetProperty("weights");
-            if (rows.GetArrayLength() != 4) throw new ArgumentException("An encounter region has four weight rows.");
-            for (int row = 0; row < 4; row++)
+            int start = offsets[10 + region], end = offsets[11 + region];
+            if (end - start != 0x260) throw new InvalidDataException($"World-map {Configuration} encounter region {region} is {end - start:x} bytes, not 0x260.");
+            _sections[$"region.{region}"] = (start, end);
+        }
+    }
+
+    /// <summary>Raw bytes of a decoded metadata section; unidentified sections are refused.</summary>
+    public ReadOnlySpan<byte> Section(string name)
+    {
+        if (Unconverted.TryGetValue(name, out var reason)) throw new InvalidOperationException($"World-map metadata {name} is not converted: {reason}.");
+        var (start, end) = _sections.TryGetValue(name, out var range) ? range : throw new ArgumentException("No world-map metadata section " + name);
+        return Metadata.AsSpan(start, end - start);
+    }
+
+    private void ReadTables()
+    {
+        var (start, end) = _sections["tables"]; var data = Metadata;
+        int entriesOffset = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(start)), groupsOffset = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(start + 4));
+        // 0x80073448: 8-byte records {x, id, z, 0}; the first id match wins and id -1 ends the list.
+        var entries = new List<WorldMapEntry>(); int cursor = start + entriesOffset;
+        while (true)
+        {
+            if (cursor < start || cursor + 8 > end) throw new InvalidDataException($"Unterminated world-map {Configuration} entry table.");
+            short x = Half(cursor), id = Half(cursor + 2), z = Half(cursor + 4), unused = Half(cursor + 6); cursor += 8;
+            if (id == -1) break;
+            if (unused != 0) throw new InvalidDataException($"World-map {Configuration} entry {id} has fourth word {unused}, which no reader uses.");
+            if (entries.Exists(entry => entry.Id == id)) throw new InvalidDataException($"Duplicate world-map {Configuration} entry id {id}.");
+            entries.Add(new(id, x, z));
+        }
+        Entries = entries.ToArray();
+        // 0x80094238: four group pointers; 16-byte records {x, z, width, depth, field, entry, name, kind}, field -1 ends.
+        Names = XenoText.PlainMessages(Section("names"));
+        for (int group = 0; group < 4; group++)
+        {
+            cursor = start + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(start + groupsOffset + group * 4)); var exits = new List<WorldMapExit>();
+            while (true)
             {
-                if (rows[row].GetArrayLength() != 16) throw new ArgumentException("An encounter weight row has sixteen formations.");
-                for (int formation = 0; formation < 16; formation++) record.Weights[row * 16 + formation] = rows[row][formation].GetByte();
+                if (cursor < start || cursor + 16 > end) throw new InvalidDataException($"Unterminated world-map {Configuration} exit group {group}.");
+                int x = Half(cursor), z = Half(cursor + 2), width = Half(cursor + 4), depth = Half(cursor + 6), field = Half(cursor + 8), entry = Half(cursor + 10), name = Half(cursor + 12), kind = Half(cursor + 14);
+                if (field == -1) break;
+                if ((uint)kind >= ExitKinds.Length) throw new InvalidDataException($"World-map {Configuration} exit group {group} record at {cursor:x} has unknown kind {kind}.");
+                if ((uint)name >= (uint)Names.Length || width < 0 || depth < 0) throw new InvalidDataException($"Invalid world-map {Configuration} exit record at {cursor:x} (name {name}, size {width}x{depth}).");
+                if (ExitKinds[kind] == WorldMapExitKind.Message && (field != 0 || entry != 0)) throw new InvalidDataException($"World-map {Configuration} message region at {cursor:x} names a destination.");
+                exits.Add(new(x, z, width, depth, field & 0x3fff, field & 0xc000, entry, name, ExitKinds[kind]));
+                cursor += 16;
+            }
+            ExitGroups[group] = exits.ToArray();
+        }
+        // Kind 3 re-resolves in group 3 by progress (0x80094364); disc 1 has no such record, so its layout is unproven.
+        bool progress = ExitGroups[3].Length > 0;
+        foreach (var group in ExitGroups) foreach (var exit in group) progress |= exit.Kind == WorldMapExitKind.Progress;
+        if (progress) throw new NotSupportedException($"World-map {Configuration} has progress exits (group 3, kind 3, 0x80094364), whose layout is not established.");
+    }
+
+    private void ReadRegions()
+    {
+        for (int region = 0; region < 16; region++)
+        {
+            var block = Section($"region.{region}");
+            // 0x80075f0c..0x80075f50 reads rows 0..3 at +0x200; the two rows at +0x240 have no reader in this routine.
+            var record = Regions[region] = new() { Source = WorldMapProgram.EncounterSource + Configuration * 16 + region, Block = block.ToArray() };
+            block.Slice(0x200, 64).CopyTo(record.Weights);
+            block.Slice(0x240, 32).CopyTo(record.UnreadWeights);
+        }
+    }
+
+    /// <summary>Placements (+0x10: count halfword, 16-byte records {model, flags, x, y, z, rx, ry, rz}). The party stands on a
+    /// landmark mesh (+0x0c) only for a placement with the program's collision flag (0x80084d38); no story map of disc 1 has
+    /// one, and the walk-on-mesh path 0x80095748 it would need is not converted, so such a placement is refused.</summary>
+    private void ReadPlacements()
+    {
+        var (start, end) = _sections["placements"]; int count = BinaryPrimitives.ReadUInt16LittleEndian(Metadata.AsSpan(start));
+        if (start + 2 + count * 16 > end) throw new InvalidDataException($"Truncated world-map {Configuration} placement table.");
+        Placements = new WorldMapPlacement[count];
+        for (int index = 0; index < count; index++)
+        {
+            int at = start + 2 + index * 16;
+            var placement = Placements[index] = new(BinaryPrimitives.ReadUInt16LittleEndian(Metadata.AsSpan(at)), BinaryPrimitives.ReadUInt16LittleEndian(Metadata.AsSpan(at + 2)), Half(at + 4), Half(at + 6), Half(at + 8), Half(at + 10), Half(at + 12), Half(at + 14));
+            if ((placement.Flags & Program.LandmarkCollisionFlag) != 0) throw new NotSupportedException($"World-map {Configuration} placement {index} enables landmark collision (+0x0c); the walk-on-mesh path 0x80095748 is not converted.");
+        }
+    }
+
+    private short Half(int offset) => BinaryPrimitives.ReadInt16LittleEndian(Metadata.AsSpan(offset));
+
+    /// <summary>Terrain b+9: chunk z*16+x is sector z*16+x; four 9x9 tiles of vertex words (row-major tiles z, x), then 16x16
+    /// material halfwords at 0x510 (0x80093660, 0x80093e8c).</summary>
+    private void ReadTerrain(ReadOnlySpan<byte> raw)
+    {
+        if (raw.Length != 256 * 2048) throw new InvalidDataException($"World-map {Configuration} terrain (b+9) is {raw.Length} bytes, not 256 chunks.");
+        TerrainSha256 = Convert.ToHexString(SHA256.HashData(raw)).ToLowerInvariant();
+        VertexWords = new uint[256 * 256]; Materials = new ushort[256 * 256]; _cells = new byte[256 * 256 * 4];
+        for (int chunkZ = 0; chunkZ < 16; chunkZ++) for (int chunkX = 0; chunkX < 16; chunkX++)
+        {
+            var chunk = raw.Slice((chunkZ * 16 + chunkX) * 2048, 2048);
+            for (int tile = 0; tile < 4; tile++) for (int row = 0; row < 8; row++) for (int column = 0; column < 8; column++)
+            {
+                uint word = BinaryPrimitives.ReadUInt32LittleEndian(chunk[(tile * 0x144 + (row * 9 + column) * 4)..]);
+                if ((word & 0xc3000000) != 0) throw new InvalidDataException($"World-map {Configuration} vertex word {word:x8} (chunk {chunkX},{chunkZ}) uses bits 24, 25, 30 or 31, which have no established meaning.");
+                VertexWords[(chunkZ * 16 + tile / 2 * 8 + row) * 256 + chunkX * 16 + tile % 2 * 8 + column] = word;
+            }
+            for (int row = 0; row < 16; row++) for (int column = 0; column < 16; column++)
+            {
+                ushort material = BinaryPrimitives.ReadUInt16LittleEndian(chunk[(0x510 + (row * 16 + column) * 2)..]);
+                if (material >> 10 != 0) throw new InvalidDataException($"World-map {Configuration} material word {material:x4} (chunk {chunkX},{chunkZ}) uses bits 10..15, which no called routine reads.");
+                Materials[(chunkZ * 16 + row) * 256 + chunkX * 16 + column] = material;
             }
         }
-        // The Yggdrasil task's rules; packages installed before they were converted have none.
-        if (document.TryGetProperty("yggdrasil", out var yggdrasil) && yggdrasil.ValueKind == JsonValueKind.Object) package.Yggdrasil = WorldMapYggdrasilRules.Load(yggdrasil);
-        if (document.TryGetProperty("controls", out var controls) && controls.ValueKind == JsonValueKind.Object)
-            package.Controls = WorldMapControlRules.Load(controls, (package.Yggdrasil ?? throw new ArgumentException("World-map controls need the Yggdrasil rules (the kernel ratan2 octant).")).Arctangent);
-        return package;
+        for (int cell = 0; cell < 256 * 256; cell++)
+        {
+            int material = Materials[cell]; uint word = VertexWords[cell];
+            _cells[cell * 4] = (byte)(material & 15); _cells[cell * 4 + 1] = (byte)(material >> 4 & 7); _cells[cell * 4 + 2] = (byte)(material >> 7 & 7); _cells[cell * 4 + 3] = (byte)(word >> 26 & 15);
+        }
+    }
+
+    /// <summary>The cell table as rows of {split, positive terrain, negative terrain, region} (z-major, 256 x 256).</summary>
+    public ReadOnlySpan<byte> Cells => _cells;
+
+    /// <summary>Encounter regions under cells a party on foot can reach from any entry point (flood fill over travel mode 1).</summary>
+    public int[] FootRegions()
+    {
+        var open = new bool[256 * 256];
+        for (int cell = 0; cell < open.Length; cell++) open[cell] = MayEnter(1, _cells[cell * 4 + 1]) || MayEnter(1, _cells[cell * 4 + 2]);
+        var seen = new bool[open.Length]; var pending = new Stack<int>();
+        foreach (var entry in Entries)
+        {
+            int cell = (entry.Z >> 7) * 256 + (entry.X >> 7);
+            if ((uint)cell < (uint)open.Length && open[cell] && !seen[cell]) { seen[cell] = true; pending.Push(cell); }
+        }
+        while (pending.Count > 0)
+        {
+            int cell = pending.Pop(), z = cell / 256, x = cell % 256;
+            foreach (var (nz, nx) in new[] { (z - 1, x), (z + 1, x), (z, x - 1), (z, x + 1) })
+            {
+                if ((uint)nz >= 256 || (uint)nx >= 256) continue;
+                int next = nz * 256 + nx;
+                if (open[next] && !seen[next]) { seen[next] = true; pending.Push(next); }
+            }
+        }
+        var regions = new SortedSet<int>();
+        for (int cell = 0; cell < seen.Length; cell++)
+        {
+            if (!seen[cell]) continue;
+            for (int side = 1; side <= 2; side++)
+            {
+                int kind = _cells[cell * 4 + side], region = _cells[cell * 4 + 3];
+                if (MayEnter(1, kind)) regions.Add(kind == RemappedTerrain ? RegionRemap[region] : region);
+            }
+        }
+        return [.. regions];
     }
 
     private int Cell(int x, int z)
@@ -136,7 +308,6 @@ public sealed class WorldMapPackage
     /// <summary>80094088 over 80093fe4: the slide normal {x, z} of the split shape of the point's cell.</summary>
     public (int X, int Z) SlideNormal(int x, int z)
     {
-        if (_slideX == null || _slideZ == null) throw new InvalidOperationException("The installed world-map package predates the converted terrain mover (no slide normals).");
         int shape = _cells[Cell(x, z)];
         return (_slideX[shape], _slideZ[shape]);
     }

@@ -24,9 +24,9 @@ public partial class XenogearsAssets
         return new GDictionary { ["definition"] = ToVariant(built.Definition), ["images"] = images };
     }
 
-    private static Texture2D Texture(SpriteImage picture, TextureScaling scaling)
+    private static Texture2D Texture(RgbaImage picture, TextureScaling scaling)
     {
-        using var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Rgba);
+        using var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels);
         return ScaledTexture(image, scaling);
     }
 
@@ -59,7 +59,7 @@ public partial class XenogearsAssets
     public Font FontAsset(XenoFont font)
     {
         var atlas = font.Atlas();
-        using var image = Image.CreateFromData(atlas.Width, atlas.Height, false, Image.Format.Rgba8, atlas.Rgba);
+        using var image = Image.CreateFromData(atlas.Width, atlas.Height, false, Image.Format.Rgba8, atlas.Pixels);
         using var definition = System.Text.Json.JsonDocument.Parse(font.DefinitionJson());
         return Wol.Engine.Ui.BitmapFontAsset.Load(definition.RootElement, image, TextScaling.Factor);
     }

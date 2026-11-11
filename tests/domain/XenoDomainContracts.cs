@@ -22,7 +22,10 @@ internal static class XenoDomainContracts
         foreach (string argument in args.Where(static item => item.StartsWith("--battling-match-cases=", StringComparison.Ordinal)))
             BattlingMatchContracts.Run(argument[23..],args.FirstOrDefault(static item => item.StartsWith("--battling-content=", StringComparison.Ordinal))?[19..]??throw new ArgumentException("--battling-match-cases needs --battling-content=<installed battling directory>."));
         foreach (string argument in args.Where(static item => item.StartsWith("--navigation-cases=", StringComparison.Ordinal))) NavigationContracts.Run(argument[19..]);
-        foreach (string argument in args.Where(static item => item.StartsWith("--worldmap-control-cases=", StringComparison.Ordinal))) WorldMapControlContracts.Run(argument[25..]);
+        string? discs = args.Where(static item => item.StartsWith("--discs=", StringComparison.Ordinal)).Select(static item => item[8..]).LastOrDefault();
+        string? worldMapImage = args.Where(static item => item.StartsWith("--worldmap-image=", StringComparison.Ordinal)).Select(static item => item[17..]).LastOrDefault();
+        foreach (string argument in args.Where(static item => item.StartsWith("--worldmap-export=", StringComparison.Ordinal))) WorldMapDiscContracts.Run(argument[18..], worldMapImage == null ? discs : null, worldMapImage);
+        foreach (string argument in args.Where(static item => item.StartsWith("--worldmap-control-cases=", StringComparison.Ordinal))) WorldMapControlContracts.Run(argument[25..], discs ?? throw new ArgumentException("--worldmap-control-cases needs --discs=<installed disc root>: the map is decoded from the disc files."));
         foreach (string argument in args.Where(static item => item.StartsWith("--damage-application-cases=", StringComparison.Ordinal))) DamageContracts.Run(argument[27..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--entry-cases=", StringComparison.Ordinal))) EntryContracts.Run(argument[14..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--item-menu-cases=", StringComparison.Ordinal))) ItemMenuContracts.Run(argument[18..]);
@@ -285,7 +288,7 @@ internal static class XenoDomainContracts
         foreach (string file in args)
         {
             if(file.StartsWith("--gear-equipment=",StringComparison.Ordinal)) { GearEquipmentContracts.Run(file[17..]);continue; }
-            if(file.StartsWith("--dialogue-number-cases=",StringComparison.Ordinal) || file.StartsWith("--worldmap-control-cases=",StringComparison.Ordinal))continue;
+            if(file.StartsWith("--dialogue-number-cases=",StringComparison.Ordinal) || file.StartsWith("--worldmap-control-cases=",StringComparison.Ordinal) || file.StartsWith("--discs=",StringComparison.Ordinal) || file.StartsWith("--worldmap-export=",StringComparison.Ordinal) || file.StartsWith("--worldmap-image=",StringComparison.Ordinal))continue;
             if(file.StartsWith("--gear-decoration-isolation=",StringComparison.Ordinal))continue;
             if(file.StartsWith("--reaction-encounter=",StringComparison.Ordinal) || file.StartsWith("--reaction-ends-encounter=",StringComparison.Ordinal))continue;
             if(file.StartsWith("--main-menu-cases=",StringComparison.Ordinal) || file.StartsWith("--field-item-cases=",StringComparison.Ordinal) || file.StartsWith("--character-equipment-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-equip-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-ability-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-gear-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-panel-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-file-cases=",StringComparison.Ordinal) || file.StartsWith("--debug-item-cases=",StringComparison.Ordinal))continue;

@@ -28,7 +28,7 @@ public sealed record SpritePresentation(string ViewAxis = "camera", bool MirrorP
 /// </summary>
 public static class SpriteCharacterDefinition
 {
-    public sealed record Result(Dictionary<string, object?> Definition, SortedDictionary<int, SpriteFrame> Frames, Dictionary<int, SpriteImage[]> Layers, List<SpriteModelChild> Children);
+    public sealed record Result(Dictionary<string, object?> Definition, SortedDictionary<int, SpriteFrame> Frames, Dictionary<int, RgbaImage[]> Layers, List<SpriteModelChild> Children);
 
     public static Result Build(SpriteBank bank, SpriteHost host, IEnumerable<int>? animationIds = null, SpriteSheet? sheet = null, int variant = 0, SpritePresentation? presentation = null)
     {
@@ -95,7 +95,7 @@ public static class SpriteCharacterDefinition
             }
             locomotion["launches"] = result;
         }
-        var layers = new Dictionary<int, SpriteImage[]>(); var definition = new Dictionary<string, object?>();
+        var layers = new Dictionary<int, RgbaImage[]>(); var definition = new Dictionary<string, object?>();
         if (presentation.Layering is { } layering)
         {
             var layered = new SortedSet<string>(StringComparer.Ordinal);
@@ -106,7 +106,7 @@ public static class SpriteCharacterDefinition
                 foreach (string key in animations.Keys) if (key.StartsWith($"animation.{id}.", StringComparison.Ordinal) || key.StartsWith(stem + ".", StringComparison.Ordinal)) layered.Add(key);
             }
             foreach (int number in layered.SelectMany(key => ((List<object?>)animations[key]!).Select(item => (int)((Dictionary<string, object?>)item!)["frame"]!)).Distinct())
-                layers[number] = layering.Layers.Select(layer => number == 0 ? new SpriteImage(1, 1) : frames[number].Layer(layer.SubgroupMask)).ToArray();
+                layers[number] = layering.Layers.Select(layer => number == 0 ? new RgbaImage(1, 1) : frames[number].Layer(layer.SubgroupMask)).ToArray();
             if (layered.Count > 0)
             {
                 definition["drawing_layers"] = layering.Layers.Select(layer => (object?)new Dictionary<string, object?> { ["tint"] = layer.Secondary ? "secondary" : "primary", ["depth_anchor"] = layer.DepthAnchor.Select(value => (object?)value).ToList(), ["depth_bias"] = layer.DepthBias }).ToList();

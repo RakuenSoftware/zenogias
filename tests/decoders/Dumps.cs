@@ -9,10 +9,10 @@ namespace Xeno.Decoders.Tests;
 
 public static partial class Program
 {
-    public static void WriteImage(string path, SpriteImage image)
+    public static void WriteImage(string path, RgbaImage image)
     {
         using var stream = File.Create(path);
-        stream.Write(BitConverter.GetBytes(image.Width)); stream.Write(BitConverter.GetBytes(image.Height)); stream.Write(image.Rgba);
+        stream.Write(BitConverter.GetBytes(image.Width)); stream.Write(BitConverter.GetBytes(image.Height)); stream.Write(image.Pixels);
     }
 
     static void DumpSprite(XenoDisc disc, string name, string output)

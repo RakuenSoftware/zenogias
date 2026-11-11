@@ -30,20 +30,17 @@ public static partial class Program
         }
     }
 
-    /// <summary>Field archive slots: directory 4 from entry 182, two entries per field, below the special-animation family (entry
-    /// 0x778). Scan tool only; <see cref="HasArchive"/> tells a field archive from an empty or stub slot.</summary>
-    public static int FieldCount(XenoDisc disc) => (0x778 - 182) / 2;
+    public static int FieldCount(XenoDisc disc) => FieldArchive.FieldCount(disc);
+    public static bool HasArchive(byte[] archive) => FieldArchive.IsArchive(archive);
 
-    /// <summary>A slot holds a field archive when its header (sections up to 0x150) fits and every section offset lies inside it.</summary>
-    public static bool HasArchive(byte[] archive)
+    /// <summary>The field VRAM a sheet-picture bank reads: shared field TIMs, the texture stream and the archive images
+    /// (decode3d's FieldVram loaders, the order of FieldSceneSource).</summary>
+    public static PsxVram FieldVramOf(XenoDisc disc, int field, FieldSharedResources shared)
     {
-        if (archive.Length < 0x150) return false;
-        for (int offset = 0x130; offset < 0x150; offset += 4) if (BinaryPrimitives.ReadUInt32LittleEndian(archive.AsSpan(offset)) >= archive.Length) return false;
-        return true;
+        var archive = FieldArchive.Load(disc, field); var vram = shared.SharedVram.Clone();
+        FieldVram.UploadStream(vram, archive.TextureStream); FieldVram.UploadArchiveImages(vram, archive.Images);
+        return vram;
     }
-
-    /// <summary>TEMPORARY until lane fieldvm's FieldArchive lands: field archive section at header offset (LZSS packed).</summary>
-    public static byte[] FieldSection(byte[] archive, int headerOffset) => XenoDisc.Unpack(archive.AsSpan((int)BinaryPrimitives.ReadUInt32LittleEndian(archive.AsSpan(headerOffset))));
 
     /// <summary>The members of a u32-count, u32-offset container.</summary>
     public static (int Start, int End)[] Members(byte[] data)
@@ -62,7 +59,7 @@ public static partial class Program
     public sealed record SpriteSource(string Name, string Kind, Func<byte[]> Data, SpriteHost Host, Func<SpriteSheet>? Sheet = null);
 
     /// <summary>Every sprite bank the disc's loaders address (see HANDOFF.md for the retail addresses).</summary>
-    public static IEnumerable<SpriteSource> SpriteSources(XenoDisc disc, Dictionary<int, VramWords>? vramCache = null)
+    public static IEnumerable<SpriteSource> SpriteSources(XenoDisc disc, Dictionary<int, PsxVram>? vramCache = null)
     {
         // Party on-foot drawings: directory 4, identity + 5 one-based (0x8001ad4c / 0x8008a7dc), packed.
         for (int identity = 0; identity < 12; identity++) { int id = identity; yield return new($"party-{id}", "field-party", () => XenoDisc.Unpack(disc.DirectoryFile(4, id + 3)), SpriteHost.Field); }
@@ -80,6 +77,7 @@ public static partial class Program
             if (raw.Length == 0) continue;
             yield return new($"special-{id}", "field-special", () => disc.DirectoryFile(4, 0x778 + id), SpriteHost.Field);
         }
+        FieldSharedResources? shared = null;
         // Field archive sprite banks: section 0x13c, origin (s16 x, y) per bank at archive offset bank*8.
         int fields = FieldCount(disc);
         for (int field = 0; field < fields; field++)
@@ -87,7 +85,7 @@ public static partial class Program
             byte[] archive = disc.Field(field);
             if (!HasArchive(archive)) continue;
             byte[] banks = []; (int Start, int End)[] members = []; Exception? failure = null;
-            try { banks = FieldSection(archive, 0x13c); members = banks.Length == 0 ? [] : Members(banks); }
+            try { banks = new FieldArchive(archive).SpriteBanks; members = banks.Length == 0 ? [] : Members(banks); }
             catch (Exception error) { failure = error; }
             if (failure != null) { int f0 = field; var thrown = failure; yield return new($"field-{f0}", "field-archive", () => throw thrown, SpriteHost.Field); continue; }
             for (int bank = 0; bank < members.Length; bank++)
@@ -96,8 +94,8 @@ public static partial class Program
                 var origin = (BinaryPrimitives.ReadInt16LittleEndian(archive.AsSpan(b * 8)), BinaryPrimitives.ReadInt16LittleEndian(archive.AsSpan(b * 8 + 2)));
                 yield return new($"field-{f}-{b}", "field-archive", () => banks[start..end], SpriteHost.Field, () =>
                 {
-                    VramWords? vram = null;
-                    if (vramCache == null || !vramCache.TryGetValue(f, out vram)) { vram = FieldVramAdapter.Load(disc, f); if (vramCache != null) { vramCache.Clear(); vramCache[f] = vram; } }
+                    PsxVram? vram = null;
+                    if (vramCache == null || !vramCache.TryGetValue(f, out vram)) { shared ??= new FieldSharedResources(disc); vram = FieldVramOf(disc, f, shared); if (vramCache != null) { vramCache.Clear(); vramCache[f] = vram; } }
                     return new SpriteSheet(vram!, origin);
                 });
             }
@@ -129,7 +127,7 @@ public static partial class Program
     {
         var bankFailures = new Dictionary<string, int>(); var frameFailures = new Dictionary<string, int>(); var clipFailures = new Dictionary<string, int>();
         var perKind = new SortedDictionary<string, int[]>(); // banks, banks failed, frames, frames failed, clips, clips failed, children
-        var cache = new Dictionary<int, VramWords>();
+        var cache = new Dictionary<int, PsxVram>();
         foreach (var source in SpriteSources(disc, cache))
         {
             if (!perKind.TryGetValue(source.Kind, out var counts)) perKind[source.Kind] = counts = new int[7];

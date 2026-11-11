@@ -55,4 +55,6 @@ build/
 /bin/
 /obj/
 /tests/domain/obj/
-/tests/decoders/obj/
+/tests/*/obj/
+/tests/*/bin/
+/tests/domain/*/obj/

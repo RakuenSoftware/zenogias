@@ -38,7 +38,7 @@ public partial class DiscDecoderRender : Node
             using (var fontDocument = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(reference + "/dialogue-font.json")))
             using (var fontImage = Image.LoadFromFile(reference + "/dialogue-font.png")) installedFont = Wol.Engine.Ui.BitmapFontAsset.Load(fontDocument.RootElement, fontImage, 1);
             var names = XenoNames.Load(disc);
-            var message = XenoText.Messages(XenoDisc.Unpack(disc.Field(2).AsSpan((int)BitConverter.ToUInt32(disc.Field(2), 0x14c))), slot => slot < names.Length ? names[slot] : null)[1];
+            var message = XenoText.Messages(new FieldArchive(disc.Field(2)).Dialogue, slot => slot < names.Length ? names[slot] : null)[1];
             var dialogue = XenogearsAssets.Dialogue(message);
             string installedText = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(reference + "/text-2.json")).RootElement[1].GetProperty("text").GetString()!;
             for (int side = 0; side < 2; side++)

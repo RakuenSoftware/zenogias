@@ -12,7 +12,7 @@ public static partial class Program
     static IEnumerable<(string Name, Func<byte[]> Block)> MessageBlocks(XenoDisc disc)
     {
         int fields = FieldCount(disc);
-        for (int field = 0; field < fields; field++) { int f = field; if (!HasArchive(disc.Field(f))) continue; yield return ($"field-{f}", () => FieldSection(disc.Field(f), 0x14c)); }
+        for (int field = 0; field < fields; field++) { int f = field; if (!HasArchive(disc.Field(f))) continue; yield return ($"field-{f}", () => new FieldArchive(disc.Field(f)).Dialogue); }
         // System text bundle (directory 1 file 5, packed): names of deathblows 0..10, accessories 17, ethers 20, items 22, weapons 23, ...
         var system = ResourceContainer.Parts(XenoDisc.Unpack(disc.DirectoryFile(1, 5)));
         for (int member = 0; member < system.Length; member++) { int m = member; if (system[m].Length >= 4) yield return ($"system-{m}", () => system[m]); }
@@ -59,7 +59,7 @@ public static partial class Program
         WriteImage(Path.Combine(Path.GetDirectoryName(output)!, "dialogue-font.rgba"), font.Atlas());
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(output)!, "dialogue-font.json"), font.DefinitionJson());
         var names = XenoNames.Load(disc);
-        var messages = XenoText.Messages(FieldSection(disc.Field(field), 0x14c), slot => slot < names.Length ? names[slot] : null);
+        var messages = XenoText.Messages(new FieldArchive(disc.Field(field)).Dialogue, slot => slot < names.Length ? names[slot] : null);
         File.WriteAllText(output + ".installed.json", XenoTextJson.Serialize(messages));
         File.WriteAllText(output, JsonSerializer.Serialize(messages.Select(message => new
         {

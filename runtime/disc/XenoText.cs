@@ -54,15 +54,41 @@ public static class XenoText
     /// <summary>Two-byte glyphs decode to supplementary private use U+F0000 + page*256 + glyph.</summary>
     public const int WidePlane = 0xf0000;
 
-    public static bool IsEmptyBlock(byte[] block) => block.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(block) == 0xffff;
+    public static bool IsEmptyBlock(ReadOnlySpan<byte> block) => block.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(block) == 0xffff;
 
-    public static int Count(byte[] block)
+    public static int Count(ReadOnlySpan<byte> block)
     {
         if (block.Length < 4) throw new InvalidDataException("Message block has no count.");
         if (IsEmptyBlock(block)) return 0;
         uint last = BinaryPrimitives.ReadUInt32LittleEndian(block);
         if (last > 0x7fff || 4 + (last + 1) * 2 > block.Length) throw new InvalidDataException($"Message block count {last + 1} exceeds its {block.Length} bytes.");
         return (int)last + 1;
+    }
+
+    /// <summary>Every message's plain text (names, prompts): glyphs and line breaks, a page break as a blank line; timing controls
+    /// add nothing. Controls that print live campaign text (0f 04 item, 0f 05 name, 0f 09/0a/0c number) and bytes that are no
+    /// glyph throw: their text comes from the campaign, not the block.</summary>
+    public static string[] PlainMessages(ReadOnlySpan<byte> block)
+    {
+        var data = block.ToArray(); var texts = new string[Count(data)];
+        for (int index = 0; index < texts.Length; index++) texts[index] = Plain(data, index);
+        return texts;
+    }
+
+    /// <summary>Message <paramref name="index"/> (inside the table) as plain text; see <see cref="PlainMessages"/>.</summary>
+    public static string PlainMessage(ReadOnlySpan<byte> block, int index) => Plain(block.ToArray(), index);
+
+    private static string Plain(byte[] block, int index)
+    {
+        int count = Count(block);
+        if ((uint)index >= (uint)count) throw new ArgumentOutOfRangeException(nameof(index), index, $"The block has {count} messages.");
+        var message = Decode(block, BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(4 + index * 2)));
+        foreach (var token in message.Tokens)
+        {
+            if (token.Kind is TextTokenKind.ItemName or TextTokenKind.CharacterName or TextTokenKind.Number) throw new NotSupportedException($"Message {index} has a {token.Kind} control, which prints live campaign text.");
+            if (token.Kind == TextTokenKind.UnknownCharacter) throw new InvalidDataException($"Message {index} has character code {token.Value}, which is no glyph.");
+        }
+        return message.Text;
     }
 
     public static List<TextMessage> Messages(byte[] block, Func<int, string?>? names = null)
@@ -275,14 +301,14 @@ public sealed class XenoFont
     }
 
     /// <summary>All one-byte glyphs as a 256-wide white-on-transparent atlas, 16 per row in 16x12 cells (the installer's layout).</summary>
-    public SpriteImage Atlas()
+    public RgbaImage Atlas()
     {
-        var atlas = new SpriteImage(256, ((Highest - Base) / 16 + 1) * 12);
+        var atlas = new RgbaImage(256, ((Highest - Base) / 16 + 1) * 12);
         for (int code = Base; code <= Highest; code++)
         {
             int index = code - Base, x0 = index % 16 * 16, y0 = index / 16 * 12; var glyph = Glyph(code);
             for (int row = 0; row < 11; row++) for (int column = 0; column < 16; column++)
-                    if (glyph[row, column]) { int at = ((y0 + row) * 256 + x0 + column) * 4; atlas.Rgba[at] = atlas.Rgba[at + 1] = atlas.Rgba[at + 2] = atlas.Rgba[at + 3] = 255; }
+                    if (glyph[row, column]) { int at = ((y0 + row) * 256 + x0 + column) * 4; atlas.Pixels[at] = atlas.Pixels[at + 1] = atlas.Pixels[at + 2] = atlas.Pixels[at + 3] = 255; }
         }
         return atlas;
     }

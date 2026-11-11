@@ -1,0 +1,250 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using Xeno.Battling;
+using Xeno.Disc;
+
+namespace Xeno;
+
+/// <summary>The minimap the map draws while campaign word +0x1842 is 0 (80073e30, 80073fd4, 80074040, 800740b8).</summary>
+public sealed record WorldMapMinimapRules(
+    (int X, int Y, int Width, int Height) Rect, int TexturePage, int TextureClut, (int U, int V, int Width, int Height) TextureUv, int Grey,
+    (int X, int Z)[][] RadarTriangles, (int X, int Y) RadarOrigin, (int X, int Z) RadarDivisors, (int R, int G, int B) RadarColor,
+    int PointVariable, (int X, int Y) PointOrigin, (int X, int Y) MovingOrigin, IReadOnlyDictionary<int, string> MovingPoints, (int X, int Y)[] PointTable, int PointSize, (int R, int G, int B) PointColor);
+
+/// <summary>
+/// The constant tables of the world-map program (private FAT file 37, loaded at 0x8006faf0) and the kernel ratan2
+/// octant, read straight from the installed disc. Every value is guarded by the instruction words that consume it;
+/// a program that differs is refused. The same tables serve every configuration.
+/// </summary>
+public sealed class WorldMapProgram
+{
+    public const int ProgramFile = 37, DataDirectory = 0x24;
+    public const long ProgramBase = 0x8006faf0;
+    public const string ProgramSha256 = "4c15fd32b3a03d7cd5ea4403dcaabc70abaf99b6aaca65d63d6866803edaac70";
+    /// <summary>Battles launched from the map are addressed as source 0x800 + configuration*16 + region.</summary>
+    public const int EncounterSource = 0x800;
+
+    private readonly byte[] _program;
+    /// <summary>0x80071b9c: progress thresholds of configurations 1..8 (ascending).</summary>
+    public int[] ProgressThresholds { get; }
+    /// <summary>0x80071be0: per configuration {base file, chunks x, chunks z, exit mode}.</summary>
+    public (int Base, int ChunksX, int ChunksZ, int ExitMode)[] Configurations { get; }
+    public int[] EncounterStages { get; }
+    public (int X, int Z)[] SplitOrigins { get; } = new (int, int)[16];
+    public (int X, int Z)[] SplitNormals { get; } = new (int, int)[16];
+    public (int X, int Z)[] SlideNormals { get; } = new (int, int)[16];
+    /// <summary>0x80094060: [travel mode, terrain] may enter.</summary>
+    public bool[,] Passability { get; } = new bool[8, 8];
+    public int RemappedTerrain { get; }
+    public byte[] RegionRemap { get; } = new byte[16];
+    public int FootPeriod { get; }
+    public int AboardPeriod { get; }
+    public int FadeFrames { get; }
+    public int FootSpeed { get; }
+    public int CameraDistance { get; }
+    public int CameraPitch { get; }
+    public int Projection { get; }
+    public int LandmarkCollisionFlag { get; }
+    /// <summary>The landmark instance the map's init hides: 800847f0..800847f4 store 1 into instance +0 at offset
+    /// imm / 0x54 (instances are 0x54 bytes, 800847a8), and the draw loop 800848f4 skips an instance whose +0 is set
+    /// (800849bc..800849c4).</summary>
+    public int HiddenPlacement { get; }
+    public WorldMapYggdrasilRules Yggdrasil { get; }
+    public WorldMapControlRules Controls { get; }
+    public WorldMapMinimapRules Minimap { get; }
+
+    /// <summary>The program of an opened disc (its FAT file 37) and the boot executable's ratan2 octant.</summary>
+    public static WorldMapProgram Load(XenoDisc disc) => new(XenoDisc.Unpack(disc.File(ProgramFile)), disc.Executable());
+
+    public WorldMapProgram(byte[] program, byte[] executable)
+    {
+        if (Convert.ToHexString(SHA256.HashData(program)).ToLowerInvariant() != ProgramSha256) throw new InvalidDataException("Unverified world-map program (FAT file 37).");
+        _program = program;
+        // 0x80071b9c: the first compared threshold is 0x8009b566; the list ends with -1.
+        var thresholds = Halves(0x8009b566, 9);
+        if (thresholds[8] != -1) throw new InvalidDataException("Invalid world-map progress thresholds (no -1 at 0x8009b576).");
+        for (int index = 1; index < 8; index++) if (thresholds[index] < thresholds[index - 1]) throw new InvalidDataException("World-map progress thresholds at 0x8009b566 are not ascending.");
+        ProgressThresholds = thresholds[..8];
+        // 0x80071be0: record 0x8009b57c + (index+1)*8 = {base, chunks x, chunks z, exit mode}.
+        Configurations = new (int, int, int, int)[9];
+        for (int index = 0; index < 9; index++)
+        {
+            var record = Halves(0x8009b584 + index * 8, 4);
+            if (record[1] != 16 || record[2] != 16) throw new InvalidDataException($"World-map configuration {index} has {record[1]}x{record[2]} chunks (0x8009b584); only 16x16 is established.");
+            Configurations[index] = (record[0], record[1], record[2], record[3]);
+        }
+        // 0x80075ecc: weight row thresholds start at 0x8009b57a and end with -1.
+        var rows = Halves(0x8009b57a, 4);
+        if (rows[3] != -1) throw new InvalidDataException("Invalid world-map encounter stage thresholds (0x8009b57a).");
+        EncounterStages = rows[..3];
+        for (int shape = 0; shape < 16; shape++)
+        {
+            // 0x80093f18: origin {x,z} at 0x8009b464, normal {x,z} at 0x8009b364 (16-byte records).
+            SplitOrigins[shape] = (Word(0x8009b464 + shape * 16), Word(0x8009b464 + shape * 16 + 8));
+            SplitNormals[shape] = (Word(0x8009b364 + shape * 16), Word(0x8009b364 + shape * 16 + 8));
+            // 0x80094088: slide normal {x, z} at 0x8009b264 (16-byte records), the retry direction of a refused step (0x800951a8).
+            SlideNormals[shape] = (Word(0x8009b264 + shape * 16), Word(0x8009b26c + shape * 16));
+        }
+        // 0x80094060: halfword [travel mode*8 + terrain] at 0x8009bac8, 1 = may enter.
+        for (int mode = 0; mode < 8; mode++)
+        {
+            var row = Halves(0x8009bac8 + mode * 16, 8);
+            for (int terrain = 0; terrain < 8; terrain++) Passability[mode, terrain] = row[terrain] switch { 0 => false, 1 => true, var other => throw new InvalidDataException($"World-map passability [{mode},{terrain}] is {other} (0x8009bac8).") };
+        }
+        // 0x80075eb4..0x80075ec8: on terrain 4 the region is replaced through 0x8009a3a0.
+        Expect("remapped terrain type", (0x80075eb4, 0x24030004));
+        RemappedTerrain = 4;
+        var remap = Halves(0x8009a3a0, 16);
+        for (int region = 0; region < 16; region++) RegionRemap[region] = remap[region] is >= 0 and < 16 ? (byte)remap[region] : throw new InvalidDataException($"Encounter region remap {region} is {remap[region]} (0x8009a3a0).");
+        // 0x80075258..0x80075264: 0x300 steps aboard the Yggdrasil (flag 0x4000 of +0x1834), 0x180 otherwise.
+        Expect("encounter periods", (0x80075258, 0x30424000), (0x80075260, 0x24020300), (0x80075264, 0x24020180));
+        FootPeriod = 0x180; AboardPeriod = 0x300;
+        // 0x800923dc / 0x80072324 / 0x800928f0: the fader starts at 0xf8, loses 4 a frame; the busy flag clears below zero.
+        Expect("world-map fade", (0x800923dc, 0x240200f8), (0x80072324, 0x24020004));
+        FadeFrames = 0xf8 / 4 + 1;
+        // 0x8008a384: the party leader's speed +4a on foot, map units per 30 Hz frame.
+        Expect("world-map walking speed", (0x8008a384, 0x24020008));
+        FootSpeed = 8;
+        // 0x80091ba4..0x80091bb8: camera distance 0x460, pitch -0x260; 0x80072bd8 SetGeomScreen(0x100).
+        Expect("world-map camera", (0x80091ba4, 0x3c020046), (0x80091bb0, 0x2402fda0), (0x80072bd8, 0x24040100));
+        CameraDistance = 0x460; CameraPitch = 0x260; Projection = 0x100;
+        // 0x80084d38..0x80084d44: the landmark collision search (0x80084d00, called at 0x800955f4) tests only placements
+        // whose instance flags (+4, copied from placement +2 at 0x80084698) have bit 0 set.
+        Expect("landmark collision gate", (0x80084d38, 0x96220004), (0x80084d40, 0x30420001), (0x800955f4, 0x0c021340));
+        LandmarkCollisionFlag = 1;
+        Expect("landmark instance init and draw", (0x800847a8, 0x26310054), (0x800847f0, 0x24020001), (0x800849bc, 0x84e20000), (0x800849c4, 0x144000bc));
+        uint hide = Code(0x800847f4);
+        if (hide >> 16 != 0xa462 || (hide & 0xffff) % 0x54 != 0) throw new InvalidDataException($"Unverified landmark hiding: 800847f4 holds {hide:x8}, not sh $v0, n*0x54($v1).");
+        HiddenPlacement = (int)(hide & 0xffff) / 0x54;
+        Minimap = ReadMinimap();
+        Yggdrasil = ReadYggdrasil(executable);
+        Controls = ReadControls(Yggdrasil.Arctangent);
+    }
+
+    private int Offset(long address, int size)
+    {
+        long offset = address - ProgramBase;
+        if (offset < 0 || offset + size > _program.Length) throw new InvalidDataException($"Address {address:x8} lies outside the world-map program.");
+        return (int)offset;
+    }
+    public short Half(long address) => BinaryPrimitives.ReadInt16LittleEndian(_program.AsSpan(Offset(address, 2)));
+    public int Word(long address) => BinaryPrimitives.ReadInt32LittleEndian(_program.AsSpan(Offset(address, 4)));
+    public uint Code(long address) => BinaryPrimitives.ReadUInt32LittleEndian(_program.AsSpan(Offset(address, 4)));
+    private int[] Halves(long address, int count) { var values = new int[count]; for (int index = 0; index < count; index++) values[index] = Half(address + index * 2); return values; }
+    /// <summary>The 16-bit immediate of the instruction at the address when its opcode matches (addiu by default).</summary>
+    private int? Immediate(long address, uint opcode = 9) { uint code = Code(address); return code >> 26 == opcode ? (int)(code & 0xffff) : null; }
+
+    private void Expect(string what, params (long Address, uint Code)[] words)
+    {
+        foreach (var (address, code) in words)
+            if (Code(address) != code) throw new InvalidDataException($"Unverified {what}: {address:x8} holds {Code(address):x8}, expected {code:x8}.");
+    }
+    private void ExpectImmediates(string what, uint opcode, params (long Address, int Value)[] values)
+    {
+        foreach (var (address, value) in values)
+            if (Immediate(address, opcode) != value) throw new InvalidDataException($"Unverified {what}: {address:x8} holds {Code(address):x8}, expected immediate {value:x}.");
+    }
+
+    private WorldMapMinimapRules ReadMinimap()
+    {
+        // 80073e30 builds the background POLY_FT4: screen (0xd0,0x78)..(0x137,0xd7), uv (0,0x80)..(0x7f,0xff), grey 0x80, 4-bit
+        // page (0x380,0x100) with abr 0, clut (0x100,0x1fe). 80073fd4: eight POLY_G3 of the radar (code 0x30) red (0xff,0x40,
+        // 0x40) after a DR_TPAGE abr 1 (80073fa8); 80074040: 64 TILEs 2x2 (code 0x60), colour (0x80,0x80,0x10). 800740b8: the
+        // radar shape 8009a340 at map x/315 + 0x30, z/341 + 0x78; points are bits of the field variable pair 254/255: bit 24
+        // the saved Yggdrasil, 25 the drifting object, 26 the Thames at x/315 + 0xcf, z/341 + 0x77, others table 8009b6f4.
+        ExpectImmediates("minimap background", 9, (0x80073e50, 0xd0), (0x80073e5c, 0x78), (0x80073e60, 0x137), (0x80073e74, 0xd7), (0x80073e88, 0x80), (0x80073e9c, 0x7f), (0x80073eb0, 0xff), (0x80073e3c, 0x380), (0x80073f30, 0x100), (0x80073f44, 0x1fe));
+        ExpectImmediates("minimap radar and points", 9, (0x80073fe4, 0x30), (0x80073fe8, 0xff), (0x80073fec, 0x40), (0x80073fac, 1), (0x80074048, 0x60), (0x8007404c, 0x80), (0x80074050, 0x10), (0x80074054, 2));
+        Expect("minimap placement", (0x8007414c, 0x3c02d00d), (0x80074154, 0x344200d1), (0x80074160, 0x3c06300c), (0x8007416c, 0x34c60301), (0x80072bc8, 0x24020100));
+        ExpectImmediates("minimap placement", 9, (0x80074190, 0x30), (0x800741b4, 0x78), (0x800743b0, 0xcf), (0x800743dc, 0x77), (0x80074488, 0xd0), (0x80074498, 0x78), (0x800740cc, 0xa340), (0x800742dc, 0xb6f4));
+        var shape = Halves(0x8009a340, 48); var triangles = new (int X, int Z)[4][];
+        for (int triangle = 0; triangle < 4; triangle++)
+        {
+            triangles[triangle] = new (int, int)[3];
+            for (int corner = 0; corner < 3; corner++) triangles[triangle][corner] = (shape[triangle * 12 + corner * 4], shape[triangle * 12 + corner * 4 + 1]);
+        }
+        var points = new (int X, int Y)[32];
+        for (int index = 0; index < 32; index++) points[index] = (Half(0x8009b6f4 + index * 4), Half(0x8009b6f6 + index * 4));
+        return new((0xd0, 0x78, 0x137 - 0xd0 + 1, 0xd7 - 0x78 + 1), 0x1e, (0x1fe << 6) | (0x100 >> 4), (0, 0x80, 0x80, 0x80), 0x80,
+            triangles, (0xd0, 0x78), (315, 341), (0xff, 0x40, 0x40),
+            254, (0xd0, 0x78), (0xcf, 0x77), new Dictionary<int, string> { [24] = "yggdrasil", [25] = "drift", [26] = "thames" }, points, 2, (0x80, 0x80, 0x10));
+    }
+
+    private WorldMapYggdrasilRules ReadYggdrasil(byte[] executable)
+    {
+        // Yggdrasil task (init 8008e190, update 8008e76c): speed +4a by type through 800709f8 (none, 0xc at 8008e23c, 0x20 at
+        // 8008e244); arrival mode 3 (8008e4bc) starts state 0x28 over the waypoints of 8009b1ac; state 0x29 steps until within
+        // 5 units (8008bef8/8008bf58); the heading turns 0x10 a frame (8008fe0c); state 0x2a waits 0x40 then names field 0x50
+        // entry 1 (8008fef8..8008ff38).
+        Expect("Yggdrasil departure", (0x8008e4c0, 0x24020028), (0x8008fcc8, 0x8422b1ac), (0x8008fcec, 0x8422b1b0), (0x8008fd44, 0x24020004), (0x8008fd58, 0x24030040),
+            (0x8008fef8, 0x24020050), (0x8008ff0c, 0x24020001), (0x8008fe0c, 0x2442fff0), (0x8008fe1c, 0x24420010), (0x8008fdc0, 0x28420801), (0x8008fdec, 0x28420011),
+            (0x8008bef8, 0x28420005), (0x8008bf58, 0x28420005), (0x8008e240, 0x2402000c), (0x8008e244, 0x24020020));
+        var speeds = new int?[5];
+        for (int type = 0; type < 5; type++)
+            speeds[type] = Code(0x800709f8 + type * 4) switch
+            {
+                0x8008e234 => null, 0x8008e23c => 0xc, 0x8008e244 => 0x20,
+                var target => throw new InvalidDataException($"Yggdrasil type {type} jumps to {target:x8} (800709f8), which sets no established speed."),
+            };
+        var waypoints = new (int X, int Z)[4];
+        for (int index = 0; index < 4; index++) waypoints[index] = (Half(0x8009b1ac + index * 8), Half(0x8009b1b0 + index * 8));
+        // The kernel ratan2 octant (8004b32c reads 80057030, 1025 halfwords) that 800941c4 aims with.
+        if (executable.Length < 2048 + 28) throw new InvalidDataException("The boot executable has no header.");
+        long load = BinaryPrimitives.ReadUInt32LittleEndian(executable.AsSpan(24));
+        long octantOffset = 2048 + 0x80057030L - load;
+        if (octantOffset < 2048 || octantOffset + BattlingArctangent.OctantEntries * 2 > executable.Length) throw new InvalidDataException("The ratan2 octant 80057030 lies outside the boot executable.");
+        var octant = new short[BattlingArctangent.OctantEntries];
+        for (int index = 0; index < octant.Length; index++) octant[index] = BinaryPrimitives.ReadInt16LittleEndian(executable.AsSpan((int)octantOffset + index * 2));
+        return new()
+        {
+            Speeds = speeds, Arrive = 5, Turn = 0x10, Arctangent = new BattlingArctangent(octant), Octant = octant,
+            Departures = new() { [3] = new(waypoints, 0x40, 0x50, 1) },
+        };
+    }
+
+    private WorldMapControlRules ReadControls(BattlingArctangent arctangent)
+    {
+        // Player control of the Yggdrasil (task 7 state 3, 8008ee78) and the map Gear (task 4 state 1, 8008c95c); see
+        // WorldMapControlRules for each value's consumer.
+        Expect("world-map player control", (0x8008efcc, 0x28420081), (0x8008efec, 0x2442ff80), (0x8008effc, 0x24420080), (0x8008eec8, 0x3c060006), (0x8008eed0, 0x34c68000),
+            (0x8008e15c, 0x26100100), (0x8008e160, 0x2a021000), (0x8008e110, 0x24140002), (0x8008f8d8, 0x2442f800), (0x8008f0bc, 0x3c030001), (0x8008f0c0, 0x34638000),
+            (0x8008e2dc, 0x3c03fffc), (0x8008f23c, 0x24030003), (0x8008c57c, 0x2403000c), (0x8008d1c4, 0x21840), (0x8008d1d0, 0x31940), (0x8008d340, 0x24020002), (0x8008f9a4, 0x30423fff));
+        var ship = Directions(0x80070bb4, 0x80090ee0); var gear = Directions(0x80070b84, 0x80090d34);
+        for (int index = 0; index < 12; index++) if (ship[index] != gear[index]) throw new InvalidDataException($"The Gear (80070b84) and Yggdrasil (80070bb4) pad tables differ at direction {index + 1}.");
+        // Party Gears (tasks 5 and 6, update 8008d678) stand 0xf and 0x1f records behind the leader's 32-record trail cursor.
+        Expect("world-map party Gears", (0x8008d438, 0x2403000f), (0x8008ddb4, 0x2403001f), (0x8008dbe8, 0x21840), (0x8008dbf4, 0x31940), (0x8008dc20, 0x21840), (0x8008dc2c, 0x31940), (0x8008d2f4, 0x2406001f));
+        return new()
+        {
+            Directions = ship, ShipTurn = 0x80, DisembarkDistance = 0x68000, DisembarkStep = 0x100, DisembarkMover = 2, Descent = 0x800, DrivingLift = 0x18000, ArrivalLift = -0x40000,
+            ShipTerrain = 3, GearSpeed = 0xc, GearWalkOut = 0x60, Arrive = 5, Arctangent = arctangent, FollowerSpacing = [0xf, 0x1f], Trail = 32,
+        };
+    }
+
+    /// <summary>The pad's direction nibble jump table: each target loads the camera heading and either stores it (sw, 0) or
+    /// adds the immediate of the addiu at target + 0xc; <paramref name="keep"/> keeps the heading (null).</summary>
+    private int?[] Directions(long table, uint keep)
+    {
+        var values = new int?[12];
+        for (int index = 0; index < 12; index++)
+        {
+            uint target = Code(table + index * 4);
+            if (target == keep) continue;
+            if (Code(target) >> 16 != 0x3c02 || Code(target + 4) >> 16 != 0x9442) throw new InvalidDataException($"Pad direction {index + 1} of {table:x8} jumps to {target:x8}, which does not load the camera heading.");
+            uint last = Code(target + 0xc);
+            values[index] = (last >> 26) switch { 9 => (short)(last & 0xffff), 0x29 => 0, _ => throw new InvalidDataException($"Pad direction {index + 1} of {table:x8}: {target + 0xc:x8} holds {last:x8}, neither addiu nor sh.") };
+        }
+        return values;
+    }
+
+    /// <summary>0x80071b9c for arrival modes below 8.</summary>
+    public int Configuration(int progress) { int index = 0; foreach (int threshold in ProgressThresholds) if (progress >= threshold) index++; return index; }
+
+    /// <summary>The disc files of a configuration: directory 0x24 entry base + n - 2 is map file b+n.</summary>
+    public int FileIndex(XenoDisc disc, int configuration, int number)
+    {
+        if ((uint)configuration >= (uint)Configurations.Length) throw new ArgumentOutOfRangeException(nameof(configuration), configuration, "The world-map program has nine configurations (0x8009b584).");
+        return disc.Directories[DataDirectory] + Configurations[configuration].Base + number - 2;
+    }
+}
