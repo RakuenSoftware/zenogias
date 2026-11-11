@@ -16,7 +16,6 @@ public sealed partial class FieldInterpreter
         {
             vm.Host.Control.PlayerHold = 0; vm.Host.MenuDisabled = false; vm.Host.CompassHidden = false;
             vm.Host.Camera.FollowFlags &= 0x3fff;
-            vm.Host.CameraChanged(CameraChange.Mode);
             vm.Advance(2);
         });
         Register(0x154, static vm => vm.LockControl());                                     // fe 54, 80093b10
@@ -65,7 +64,6 @@ public sealed partial class FieldInterpreter
         Register(0x125, static vm =>                                                        // fe 25, 8008d5c8
         {
             vm.Host.Camera.TrackHeight = vm.U8(2);
-            vm.Host.CameraChanged(CameraChange.TrackHeight);
             vm.Advance(3);
         });
     }
@@ -130,7 +128,6 @@ public sealed partial class FieldInterpreter
         var control = Host.Control;
         control.PlayerHold = -1; Host.MenuDisabled = true; Host.CompassHidden = true;
         Host.Camera.FollowFlags |= 0xc000;
-        Host.CameraChanged(CameraChange.Mode);
         if (control.Running != 0 && control.Ready != 0) Advance(2);
         else Yielded = true;
     }

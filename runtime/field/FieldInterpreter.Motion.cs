@@ -242,16 +242,10 @@ public sealed partial class FieldInterpreter
         int point = unchecked(((unchecked(at.X + step.X) >> 16) << 16) + (unchecked(at.Z + step.Z) >> 16));
         int Corner(int i) => unchecked((zone[2 * i] << 16) + zone[2 * i + 1]);
         for (int edge = 0; edge < 4; edge++)
-            if (NormalClip(Corner(edge), Corner((edge + 1) & 3), point) < 0) return false;
+            if (PsxGte.NormalClip(Corner(edge), Corner((edge + 1) & 3), point) < 0) return false;
         return true;
     }
 
-    /// <summary>NormalClip 8004a70c: NCLIP of three packed screen points (x low half, y high half), MAC0.</summary>
-    private static int NormalClip(int a, int b, int c)
-    {
-        long x0 = (short)a, y0 = (short)(a >> 16), x1 = (short)b, y1 = (short)(b >> 16), x2 = (short)c, y2 = (short)(c >> 16);
-        return unchecked((int)(x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1));
-    }
 
     /// <summary>8008492c: -1 unless the actor stands still on its own layer: no surface flags 0x420000, 800adb98 clear, no
     /// velocity, 800adc0c = 1, no carrier (+0x74), +0 &amp; 0x401800 clear; then by +4 bits 1/2/4 and the layer +0x10.</summary>
