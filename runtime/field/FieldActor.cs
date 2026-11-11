@@ -32,6 +32,8 @@ public sealed class FieldActor
     public short Frames;
     /// <summary>Script entity +0xe2: the frame counter of c4/c5/e8/e9.</summary>
     public byte Counter;
+    /// <summary>The drawn object's (field entity +4) +0x0c / +0x14, cleared by 5b (80095284).</summary>
+    public int ObjectC, Object14;
 }
 
 /// <summary>Which actor words an opcode changed, so the host can present them.</summary>

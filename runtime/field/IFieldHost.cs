@@ -53,8 +53,6 @@ public interface IFieldHost
     FieldDialogueWindows DialogueWindows { get; }
     /// <summary>8009c5a8 gates: 800adb2c, 800afd04 set or 800adb64 != 0xff (scene changes and menus that hold dialogue).</summary>
     bool DialogueSuppressed { get; }
-    /// <summary>800adb70 != 0: the dialogue opener skips its disc check (8008a558 / <see cref="DiscBusy"/>).</summary>
-    bool DialogueSkipsDiscCheck { get; }
     /// <summary>Overlay table 800ae1e0: per portrait id two directory-4 file numbers less 0x46 (picture, mirrored picture).</summary>
     byte[] PortraitFiles { get; }
     /// <summary>80070340 for portrait cache slot <paramref name="slot"/>: directory 4 files 0x46 + <paramref name="file"/> and
@@ -154,6 +152,23 @@ public interface IFieldHost
     void ScreenChanged(int layer);
     /// <summary>e7 changed the clear colour (<see cref="FieldScreen.BackgroundRed"/>..).</summary>
     void BackgroundChanged();
+    /// <summary>Light and depth-cue words (<see cref="FieldLighting"/>); <see cref="LightingChanged"/> hands them to the engine.</summary>
+    FieldLighting Lighting { get; }
+    void LightingChanged(bool fog);
+    /// <summary>98 / 12 wait while one of 800adb2c (set), 8004f308 (-1) or 800adb90 (set) says the field is busy.</summary>
+    bool FieldBusy { get; }
+    /// <summary>800adb70: a movie start is requested (98 waits for it; the dialogue opener 8009c5a8 then skips its disc check).</summary>
+    bool MovieRequested { get; }
+    /// <summary>98 / 12 cleared 800adbec: the field leaves for <see cref="FieldControl.Field"/> at entry variable 2.</summary>
+    void FieldChangeRequested();
+    /// <summary>Kernel rand() 8003fa38 (seed 8005a1fc): 0..0x7fff.</summary>
+    int KernelRandom();
+    /// <summary>Field lifecycle and control words (<see cref="FieldControl"/>).</summary>
+    FieldControl Control { get; }
+    /// <summary>800b21d0: the menu button does not open the main menu (fe 4f clears, fe 50 / fe 54 set, fe 53 clears).</summary>
+    bool MenuDisabled { get; set; }
+    /// <summary>800b21d1: the compass is not drawn (fe 51 clears, fe 52 / fe 54 set, fe 53 clears).</summary>
+    bool CompassHidden { get; set; }
     /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
     Fixed3 ActorPosition(int actor);
 }
@@ -177,7 +192,6 @@ public class UnboundFieldHost : IFieldHost
     public virtual void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
     public FieldDialogueWindows DialogueWindows { get; } = new();
     public bool DialogueSuppressed { get; set; }
-    public bool DialogueSkipsDiscCheck { get; set; }
     public byte[] PortraitFiles { get; set; } = new byte[0x200];
     public readonly System.Collections.Generic.List<(int Slot, int Portrait, int File, int Second)> Uploads = new();
     public virtual void UploadPortrait(int slot, int portrait, int file, int second) => Uploads.Add((slot, portrait, file, second));
@@ -193,7 +207,8 @@ public class UnboundFieldHost : IFieldHost
     public bool DiscBusy { get; set; }
     /// <summary>Per-actor screen x for lift 0 (the positional-sound oracle supplies it).</summary>
     public readonly System.Collections.Generic.Dictionary<int, int> ScreenX = new();
-    public bool FieldRunning { get; set; } = true;
+    /// <summary>800adbdc in <see cref="Control"/> (one word for every family).</summary>
+    public bool FieldRunning { get => Control.Running != 0; set => Control.Running = value ? -1 : 0; }
 
     /// <summary>Host calls in order, as "name(arguments)" (tests compare them with the retail routines' calls).</summary>
     public readonly System.Collections.Generic.List<string> Calls = new();
@@ -216,7 +231,8 @@ public class UnboundFieldHost : IFieldHost
     public virtual void AbsentPartyMember(int actor) => Calls.Add($"absent({actor})");
     public virtual void PlaceAtEntry(int actor, int entry) => Calls.Add($"entry({actor},{entry})");
     public bool IdleMarksSuppressed { get; set; }
-    public bool PlayerControlHeld { get; set; }
+    /// <summary>800b2176 in <see cref="Control"/>.</summary>
+    public bool PlayerControlHeld { get => Control.PlayerHold != 0; set => Control.PlayerHold = value ? -1 : 0; }
     public virtual void PlayerControlStep(int actor) => Calls.Add($"control({actor})");
     public virtual void EncounterStep() => Calls.Add("encounter()");
     public bool AlternatePadDirections { get; set; }
@@ -227,7 +243,8 @@ public class UnboundFieldHost : IFieldHost
     public virtual int Ratan2(int a, int b) => Atan2(a, b);
     public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
-    public int CurrentField { get; set; }
+    /// <summary>8004f34c in <see cref="Control"/>.</summary>
+    public int CurrentField { get => Control.Field; set => Control.Field = value; }
     public FieldCamera Camera { get; } = new();
     public readonly System.Collections.Generic.List<CameraChange> CameraChanges = new();
     /// <summary>Records the change; a snap puts the drawn point on the track start, as ac does (800af890 / 800af880).</summary>
@@ -244,6 +261,18 @@ public class UnboundFieldHost : IFieldHost
     public virtual bool CameraMoving(CameraFocus focus) => Camera.Ticks(focus) != 0;
     public virtual CameraFollow CameraFollow => new(Camera.Heading, Camera.Pitch, Camera.Distance, Zoom);
     public FieldScreen Screen { get; } = new();
+    public FieldControl Control { get; } = new();
+    /// <summary>The kernel generator's seed (8005a1fc).</summary>
+    public Xeno.Battling.BattlingRandom Random;
+    public virtual int KernelRandom() => Random.Next();
+    public bool FieldBusy { get; set; }
+    public bool MovieRequested { get; set; }
+    public int FieldChanges;
+    public virtual void FieldChangeRequested() => FieldChanges++;
+    public FieldLighting Lighting { get; } = new();
+    public virtual void LightingChanged(bool fog) { }
+    public bool MenuDisabled { get; set; }
+    public bool CompassHidden { get; set; }
     public virtual void ScreenChanged(int layer) { }
     public virtual void BackgroundChanged() { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();

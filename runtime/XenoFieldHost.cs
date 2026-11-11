@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using Wol.Engine.Flow;
 using Wol.Engine.World;
 using Xeno.Field;
 
@@ -41,7 +42,8 @@ public sealed class XenoFieldHost : IFieldHost
     public bool DiscBusy => false;
     /// <summary>800adbdc: set at field start (80077fe4), cleared when the field is left (80079514): the transition owner's
     /// committed handoff (phase Ready) is that exit.</summary>
-    public bool FieldRunning => Field.Transition.Phase != FieldTransitionPhase.Ready;
+    /// <summary>800adbdc: the field control word (set at field start, cleared when the field leaves).</summary>
+    public bool FieldRunning => Control.Running != 0;
 
     // ---- actor family -------------------------------------------------------------------------------------------
 
@@ -152,8 +154,8 @@ public sealed class XenoFieldHost : IFieldHost
 
     /// <summary>800b21ce: set by opcodes not yet on the disc path; clear.</summary>
     public bool IdleMarksSuppressed => false;
-    /// <summary>800b2176: the control-lock word (XenoFieldState.EncountersEnabled mirrors it being 0).</summary>
-    public bool PlayerControlHeld => !Field.EncountersEnabled;
+    /// <summary>800b2176: the control hold in FieldControl (fe 54 / 98 set it, fe 53 releases).</summary>
+    public bool PlayerControlHeld => Control.PlayerHold != 0;
     /// <summary>a7's scene part: 800adb68 = 1 (the player had its control step). Talking is the scene's interaction
     /// owner (InteractionRequested), the retail talk check 80081f5c's equivalent.</summary>
     public void PlayerControlStep(int actor) => Field.PlayerControlTick = true;
@@ -176,7 +178,8 @@ public sealed class XenoFieldHost : IFieldHost
     {
         if (World.PartyRecord(slot) is { } member) member.Mounted = true;
     }
-    public int CurrentField => Field.FieldId;
+    /// <summary>8004f34c: the field control word (the disc field view starts it at the loaded field).</summary>
+    public int CurrentField => Control.Field;
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
     public FieldSpriteDrawings? Drawings { get; set; }
     public void ActorSprite(int actor, in FieldSpriteSetup setup) { Sprites.Add((actor, setup)); Drawings?.Bind(Scene, actor, setup); }
@@ -200,9 +203,6 @@ public sealed class XenoFieldHost : IFieldHost
     /// <summary>800adb2c: the sound service (<see cref="XenogearsAssets.Sound"/>) reads a music bank whole when it is
     /// requested, so no stream is ever pending (as <see cref="DiscBusy"/>).</summary>
     public bool MusicStreaming => false;
-    /// <summary>800adb70: a scripted battle is requested (fea0 8008ec0c, fe60 8008edf0, fe67 8008ef3c; cleared at 800789b4
-    /// when the launcher runs): the battle handoff's request.</summary>
-    public bool DialogueSkipsDiscCheck => Field.BattleHandoff.Active.HasValue;
     /// <summary>Overlay table 800ae1e0 (two portrait file numbers per id).</summary>
     public byte[] PortraitFiles => _portraitFiles ??= Overlay[(int)(0x800ae1e0u - Xeno.Disc.FieldVram.OverlayBase)..];
     private byte[]? _portraitFiles;
@@ -238,7 +238,8 @@ public sealed class XenoFieldHost : IFieldHost
     /// registers take variables 0x16/0x18/0x1a/0x1c and the item selector the low half of 0x1c (8007f9c8..8007fa3c), the
     /// message (8007fd40), frameless bit 2, owner, anchor, transition 800b21d6, the 0x800 independent input and 0x400 right
     /// portrait (+0x3f4 |= 0x20); an anchor off screen (+4 bit 0x200) closes it at once unless the flags keep it (bit 0).
-    /// The presenter shows the window at the request's rectangle (8007e114: w*4 + 16 by h*14 + 16).
+    /// The presenter shows the window at the request's rectangle (8007e114: w*4 + 16 by h*14 + 16), without its frame when
+    /// the record's flags have 0x40 (the drawer 8007e1c0 skips the frame parts at 8007e47c, 8007e7f8 and 8007ed30).
     /// </summary>
     public void OpenDialogueWindow(in FieldDialogueRequest request)
     {
@@ -269,7 +270,7 @@ public sealed class XenoFieldHost : IFieldHost
         }
         else Scene.SetDialoguePortrait(channel, default);
         var style = new DialogueStyle(new(request.X, request.Y), new(request.Width * 4 + 16, request.Height * 14 + 16), new(shown && !right ? 8 + 0x44 - 64 : 8, 8),
-            ShowPortrait: shown, PortraitRight: right, DismissOnConfirm: false, Wrap: false);
+            Frameless: (window.Flags & 0x40) != 0, ShowPortrait: shown, PortraitRight: right, DismissOnConfirm: false, Wrap: false);
         var opened = Scene.OpenDialogue(channel, new DialogueMessage(" "), style);
         if (opened != Godot.Error.Ok) throw new System.InvalidOperationException($"Dialogue window {request.Window} for actor {request.Owner} did not open: {opened}");
         _shown[request.Window] = null;
@@ -315,7 +316,8 @@ public sealed class XenoFieldHost : IFieldHost
     public FieldCamera Camera => Field.Camera;
     public Fixed3 CameraGoal(CameraFocus focus) => FromScene(focus == CameraFocus.Target ? Scene.CameraTargetGoal : Scene.CameraEyeGoal);
     public Fixed3 CameraDrawn(CameraFocus focus) => FromScene(focus == CameraFocus.Target ? Scene.CameraTarget : Scene.CameraEye);
-    public bool CameraMoving(CameraFocus focus) => Scene.CameraTracks[(int)Part(focus)].Active;
+    /// <summary>800af93e / 800af960 as the frame update counts them (FieldCamera.Frame); the engine track only draws.</summary>
+    public bool CameraMoving(CameraFocus focus) => Camera.Ticks(focus) != 0;
     /// <summary>The engine's follow camera in retail units: heading 4096 per turn (unwrapped, as 800af9e6 accumulates),
     /// pitch in degrees, distance (scene distance * 32, see a0) and the 4096-based zoom.</summary>
     public CameraFollow CameraFollow => new((short)Math.Round(Scene.OrbitHeading * 4096 / Math.Tau), (short)Math.Round(Mathf.RadToDeg(Scene.OrbitPitch)),
@@ -327,7 +329,25 @@ public sealed class XenoFieldHost : IFieldHost
 
     /// <summary>The frame update's mode bookkeeping (80073230) before the scripts run; rate changes reach the engine.</summary>
     /// <summary>Kernel ratan2 (8004b32c) over the boot executable's octant.</summary>
-    public Xeno.Battling.BattlingArctangent? Arctangent { get; set; }
+    public Xeno.Battling.BattlingArctangent Arctangent { get; set; } = null!;
+    /// <summary>
+    /// The actor draw pass's screen test (80075b44, 80075e84..80075ecc): every sprite actor (+0x58 bit 0x40) whose script
+    /// entity lacks +4 bit 0x2000 projects its local (0, -2 * (h / 3), 0), h = (s16)800af9fc, and +4 bit 0x200 says the
+    /// point is off screen (x + 9 or y + 0x27 outside 0x143 / 0x18f, unsigned). 9c and the initialiser (8007ff70) read it.
+    /// </summary>
+    public void ScreenBounds()
+    {
+        if (Drawings == null || Interpreter == null) return;
+        int lift = -2 * ((short)Camera.Pitch / 3);
+        for (int actor = 0; actor < Interpreter.Entities.Length; actor++)
+        {
+            var entity = Interpreter.Entities[actor];
+            if (!Drawings.IsSprite(actor) || (entity.Flags4 & 0x2000) != 0 || !Scene.Actors.ContainsKey(actor.ToString())) continue;
+            var (x, y) = ActorScreenPoint(actor, lift);
+            entity.Flags4 = (uint)(x + 9) >= 0x143 || (uint)(y + 0x27) >= 0x18f ? entity.Flags4 | 0x200 : entity.Flags4 & ~0x200u;
+        }
+    }
+
     public void CameraFrame()
     {
         if (Camera.Frame(this)) CameraChanged(CameraChange.Response);
@@ -343,6 +363,39 @@ public sealed class XenoFieldHost : IFieldHost
     }
 
     public FieldScreen Screen => Field.Screen;
+    public FieldControl Control => Field.Control;
+    /// <summary>8003fa38 on the campaign's one kernel seed (XenoWorld.NextRandom).</summary>
+    public int KernelRandom() => World.NextRandom();
+    /// <summary>800adb2c / 8004f308 / 800adb90 have no owner on the disc path yet (sound load, CD and the fe 4a family
+    /// set them in retail); none of them is raised, so the field is never busy.</summary>
+    public bool FieldBusy => false;
+    /// <summary>800adb70: the movie owner has a movie starting or running (98 waits; the dialogue opener skips its disc check).</summary>
+    public bool MovieRequested => Field.Movie.Active != null;
+    /// <summary>98 / 12: the one transition owner takes the change (scripts stop while it is pending, 800adb1c) and
+    /// the disc field view hands it to the title loop.</summary>
+    public void FieldChangeRequested()
+    {
+        var control = Control;
+        if (!Field.Transition.Request(new FieldDestination(control.Field, World.Variables.Read(2, false), control.TransitionMode, control.TransitionTicks), new PresentationReceipt(0, 0, 0), approach: false))
+            throw new InvalidOperationException($"Field change to {control.Field}: the transition owner already has one ({Field.Transition.Phase}).");
+    }
+    public FieldLighting Lighting => Field.Lighting;
+    /// <summary>fe 3f: the back colour lights every model (the scene's ambient light, in the document's linear space);
+    /// e5: the depth cue colour as ambient and the fog colour between near and far (field units / 64), as the
+    /// converter's environment.fog lowering did (minimum span 100 units).</summary>
+    public void LightingChanged(bool fog)
+    {
+        var lighting = Lighting; var error = Error.Ok;
+        if (!fog) error = Scene.SetAmbientLight(Color.Color8(lighting.AmbientRed, lighting.AmbientGreen, lighting.AmbientBlue), true);
+        else
+        {
+            error = Scene.SetAmbientLight(Color.Color8(lighting.CueRed, lighting.CueGreen, lighting.CueBlue), true);
+            if (error == Error.Ok) error = Scene.SetDepthFog(Color.Color8(lighting.FogRed, lighting.FogGreen, lighting.FogBlue), lighting.FogNear / 64f, lighting.FogFar / 64f, 100 / 64f);
+        }
+        if (error != Error.Ok) throw new InvalidOperationException($"Field lighting: the engine refused {(fog ? "e5" : "fe 3f")} ({error}).");
+    }
+    public bool MenuDisabled { get => Field.MenuDisabled; set => Field.MenuDisabled = value; }
+    public bool CompassHidden { get => Field.CompassHidden; set => Field.CompassHidden = value; }
     /// <summary>f1 started a screen colour layer: the engine's screen effect moves to the colour the layer reaches
     /// (current + step * frames) over the same frames. Modes 0 mix at half opacity, 1 add, 2 subtract, 3 add at a
     /// quarter: the PSX semi-transparency rates, as the converter's screen.color_effect lowering mapped them.</summary>
@@ -417,6 +470,9 @@ public sealed class XenoFieldHost : IFieldHost
                 error = Scene.ShakeCamera(new Vector3(amplitude.X, -amplitude.Y, amplitude.Z), Math.Max(1, camera.ShakeTicks));
                 break;
             }
+            case CameraChange.TrackHeight:
+                Scene.CameraFollowHeightHold = camera.TrackHeight == 0;
+                break;
             case CameraChange.RotationStops:
                 Scene.SetCameraOrbitStops((byte)camera.RotationStops);
                 break;

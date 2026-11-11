@@ -89,6 +89,9 @@ public sealed partial class FieldInterpreter
         // d2 message flags (8009c0b4): open a window for the running actor (8009c5a8 mode 0). f5 (8009c12c): mode 3.
         Register(0xd2, vm => vm.OpenDialogue(vm.Actor, 0));
         Register(0xf5, vm => vm.OpenDialogue(vm.Actor, 3));
+        // d3 (8009c0dc) and 03 (8009c104): modes 1 and 2, the unstyled window (72 cells by 4 lines at the top or bottom).
+        Register(0xd3, vm => vm.OpenDialogue(vm.Actor, 1));
+        Register(0x03, vm => vm.OpenDialogue(vm.Actor, 2));
         // d4 actor message flags (8009c01c): an absent actor (0xff after 8009cdb4) skips six bytes, the d4 and the 9c after
         // it; otherwise PC + 1 and 8009c5a8(actor, 0), and PC - 1 again when it did not open.
         Register(0xd4, vm => vm.OpenAnchored());
@@ -125,7 +128,7 @@ public sealed partial class FieldInterpreter
     {
         var windows = Host.DialogueWindows; var entity = Entity;
         Budget += 0x20;
-        if (Host.DialogueSuppressed || DialoguesOpened != 0 || !Host.DialogueSkipsDiscCheck && Host.DiscBusy
+        if (Host.DialogueSuppressed || DialoguesOpened != 0 || !Host.MovieRequested && Host.DiscBusy
             || entity.DialoguePortrait != 0xff && windows.Portraits.Request(entity.DialoguePortrait, ref entity.Flags12C, windows, Host.PortraitFiles, Host.UploadPortrait) < 0)
         { Yielded = true; return -1; }
         DialoguesOpened++;

@@ -31,6 +31,13 @@ ACTOR_COUNT, START = 4, 0x200
 # Field camera block 800af880..800afa10 (FieldCamera), 800b21d8, the run budget 800afc7c.
 CAMERA, CAMERA_SIZE, RELEASE, BUDGET = 0x800af880, 0x1c8, 0x800b21d8, 0x800afc7c
 SCREEN, SCREEN_SIZE = 0x800b20fc, 0xa4   # screen colour effect layers and the clear colour 800b219c (FieldScreen)
+# Control words: player hold 800b2176, menu / compass 800b21d0 / 800b21d1, lifecycle 800adbd8..800adbec (FieldControl).
+HOLD, SWITCHES, LIFECYCLE, LIFECYCLE_SIZE = 0x800b2176, 0x800b21d0, 0x800adbd8, 0x18
+# Field change: busy words 8004f308 / 800adb90 (800adb2c and the movie request 800adb70 are the dialogue gates), field 8004f34c, leaving style
+# 800b0048 / 800afd14, controlled actor 800b226c (its entity +0x106 is the direction).
+BUSY, FIELD, STYLE, CONTROLLED = (0x8004f308, 0x800adb90), 0x8004f34c, (0x800b0048, 0x800afd14), 0x800b226c
+OBJECTS = 0x801b0000   # drawn objects the actor records point at (+4)
+AMBIENT, TRACK_HEIGHT = 0x800b225c, 0x800b21cd   # fe 3f back colour, fe 25 follow height byte
 # COP2 code the camera handlers reach: SquareRoot0 / VectorNormal (80048c4c..), Square0 (8004a414), SetGeomScreen (8004a14c).
 GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a14c, 0x8004a150))
 WINDOWS, STUB, BLOCK = 0x800c26b0, 0x80170000, 0x80171000
@@ -124,6 +131,16 @@ class Sandbox:
         screen = bytearray.fromhex(case['screen']); struct.pack_into('<H', screen, 0x78, case['mask']); struct.pack_into('<I', screen, 0x80, case['transition'][0] & 0xffffffff)
         case['screen'] = screen.hex()
         self.w(SCREEN, bytes.fromhex(case['screen']))
+        if 'lifecycle' in case:   # control words (FieldControl); oracles without them leave the snapshot
+            self.w(HOLD, struct.pack('<h', case['hold'])); self.w(SWITCHES, bytes(case['switches'])); self.w(LIFECYCLE, bytes.fromhex(case['lifecycle']))
+            for address, value in zip(BUSY, case['busy']): self.w(address, struct.pack('<i', value))
+            self.w(FIELD, struct.pack('<i', case['field']))
+            for address, value in zip(STYLE, case['style']): self.w(address, struct.pack('<i', value))
+            self.w(CONTROLLED, struct.pack('<i', case['controlled']))
+            for actor in range(ACTOR_COUNT):   # motion words (script entity +0x30..+0x48) and the drawn object (field entity +4)
+                self.w(ENTITIES + actor * 0x200 + 0x30, struct.pack('<7i', *case['motion'][actor]))
+                self.w(ACTORS + actor * 0x5c + 4, struct.pack('<I', OBJECTS + actor * 0x40)); self.w(OBJECTS + actor * 0x40 + 0xc, struct.pack('<3i', *case['object'][actor]))
+            self.w(AMBIENT, bytes(case['ambient'])); self.w(TRACK_HEIGHT, bytes([case['track_height']]))
         self.gte = Gte(); self.projection = None
         for index, window in enumerate(case['windows']):
             for name, offset, kind in WINDOW_FIELDS: self.w(WINDOWS + index * 0x498 + offset, struct.pack('<' + kind, window.get(name, DIALOGUE_DEFAULTS['windows'][0][name])))
@@ -159,7 +176,7 @@ class Sandbox:
                     request=list(struct.unpack('<11i', self.r(STUB + 0x20, 44))) if struct.unpack('<I', self.r(STUB + 0x60, 4))[0] else None,
                     transition=[struct.unpack('<I', self.r(0x800b217c, 4))[0], struct.unpack('<H', self.r(0x800b21d6, 2))[0]], 
                     accumulated=struct.unpack('<H', self.r(0x800afc6c, 2))[0], yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0],
-                    camera=self.r(CAMERA, CAMERA_SIZE).hex(), screen=self.r(SCREEN, SCREEN_SIZE).hex(), release=struct.unpack('<I', self.r(RELEASE, 4))[0], budget=struct.unpack('<I', self.r(BUDGET, 4))[0], projection=self.projection)
+                    camera=self.r(CAMERA, CAMERA_SIZE).hex(), screen=self.r(SCREEN, SCREEN_SIZE).hex(), release=struct.unpack('<I', self.r(RELEASE, 4))[0], budget=struct.unpack('<I', self.r(BUDGET, 4))[0], projection=self.projection, hold=struct.unpack('<h', self.r(HOLD, 2))[0], switches=list(self.r(SWITCHES, 2)), lifecycle=self.r(LIFECYCLE, LIFECYCLE_SIZE).hex(), ambient=list(self.r(AMBIENT, 3)), field=struct.unpack('<i', self.r(FIELD, 4))[0], style=[struct.unpack('<i', self.r(a, 4))[0] for a in STYLE], track_height=self.r(TRACK_HEIGHT, 1)[0], motion=[list(struct.unpack('<7i', self.r(ENTITIES + a * 0x200 + 0x30, 28))) for a in range(ACTOR_COUNT)], object=[list(struct.unpack('<3i', self.r(OBJECTS + a * 0x40 + 0xc, 12))) for a in range(ACTOR_COUNT)])
 
     def write_entity(self, base, e):
         self.w(base, struct.pack('<I', e['flags0'])); self.w(base + 4, struct.pack('<I', e['flags4']))
@@ -250,12 +267,12 @@ def instruction(rng, op):
     if op == 0xf4: return bytes([op, rng.choice([0, 0, 1, rng.randrange(256)])])
     if op == 0x9c: return bytes([op])
     if op == 0xa9: return bytes([op, rng.choice([0x02, 0x13, 0x24, 0x01, rng.randrange(256)])])
-    if op in (0xd2, 0xf5): return bytes([op]) + u16(rng.randrange(0, 12)) + bytes([no_placement3(rng.choice([0, 0, rng.randrange(256), rng.choice([0x10, 0x20, 0x40, 0x04, 0x08, 0x02, 0x12, 0x22])]))])
+    if op in (0xd2, 0xf5, 0xd3, 0x03): return bytes([op]) + u16(rng.randrange(0, 12)) + bytes([no_placement3(rng.choice([0, 0, rng.randrange(256), rng.choice([0x10, 0x20, 0x40, 0x04, 0x08, 0x02, 0x12, 0x22])]))])
     if op in (0xd4, 0xfc): return bytes([op, rng.choice([0, 1, 2, 3, 0xff, 0xfb])]) + u16(rng.randrange(0, 12)) + bytes([no_placement3(rng.choice([0, 0, rng.randrange(256), rng.choice([0x10, 0x20, 0x40, 0x04, 0x08, 0x02])]))])
     if op == 0x10d: return bytes([0xfe, 0x0d]) + (u16(0x8000 | rng.choice([0xfc, 0xfd, 0xfe, 0xff, rng.randrange(0x100), rng.randrange(0x8000)])) if rng.random() < 0.7 else u16(variable(rng)))
     if op == 0xd6: return bytes([op]) + (u16(0x8000 | rng.choice([0, 1, 2, 3, rng.randrange(0x8000)])) if rng.random() < 0.7 else u16(variable(rng)))
     if op == 0x107: return bytes([0xfe, 0x07, rng.choice([0, 1, 2, rng.randrange(256)])])
-    if op in CAMERA_OPS: return camera_instruction(rng, op)
+    if op in CAMERA_OPS or op in CONTROL_OPS: return camera_instruction(rng, op)
     raise ValueError(op)
 
 
@@ -279,7 +296,7 @@ def camera_instruction(rng, op):
         if kind & 0xf in (2, 3): return bytes([op, kind]) + struct.pack('<H', 0x8000 | rng.randrange(1, 300))
         return bytes([op, kind]) + literal_or_variable(rng, [0, 1, 15, 30, 100])
     if op == 0xef: return bytes([op]) + literal_or_variable(rng, [0, 1, 2, 3])
-    if op in (0xad, 0xae, 0xf0): return bytes([op]) + struct.pack('<3H', variable(rng), variable(rng), variable(rng))
+    if op in (0xad, 0xae, 0xf0, 0xf3): return bytes([op]) + struct.pack('<3H', variable(rng), variable(rng), variable(rng))
     if op in (0x1a8, 0x1a9): return bytes([0xfe, op & 0xff]) + struct.pack('<3H', variable(rng), variable(rng), variable(rng))
     if op in (0xaf, 0xb0, 0xb1):
         mode = rng.choice([0, 0, 1, 0x40])
@@ -290,12 +307,20 @@ def camera_instruction(rng, op):
     if op == 0xe7: return bytes([op]) + b''.join(literal_or_variable(rng, [0, 0x40, 0xff, 0x1ff]) for _ in range(3))
     if op == 0x9d: return bytes([op]) + literal_or_variable(rng, [0x1000, 0x800, 0x2000, 0]) + bytes([rng.choice([0, 1, 30, 255])])
     if op == 0xf2: return bytes([op]) + b''.join(literal_or_variable(rng, [0, 1, 8, 100]) for _ in range(3)) + literal_or_variable(rng, [0, 1, 30])
+    if op == 0x13f: return bytes([0xfe, 0x3f]) + b''.join(literal_or_variable(rng, [0, 0x1e, 0xff, 0x17f]) for _ in range(3))
+    if op == 0x125: return bytes([0xfe, 0x25, rng.choice([0, 1, rng.randrange(256)])])
+    if op == 0xe5: return bytes([op]) + b''.join(literal_or_variable(rng, [0, 0x40, 0xff]) for _ in range(6)) + literal_or_variable(rng, [0, 100, 0x800]) + literal_or_variable(rng, [0x1000, 0x2000])
+    if op == 0x98: return bytes([op]) + literal_or_variable(rng, [1, 4, 200]) + literal_or_variable(rng, [0, 3])
+    if op == 0x12: return bytes([op]) + literal_or_variable(rng, [1, 4, 200]) + literal_or_variable(rng, [0, 3]) + literal_or_variable(rng, [0, 1, 6]) + literal_or_variable(rng, [1, 30])
+    if op in (0x5a, 0x5b): return bytes([op])
+    if op in CONTROL_OPS: return bytes([0xfe, op & 0xff])
     if op == 0xa1: return bytes([op]) + literal_or_variable(rng, [0, 1, 0x81, 0xff])
     raise ValueError(op)
 
 
+CONTROL_OPS = [0x14f, 0x150, 0x151, 0x152, 0x153, 0x154, 0x13f, 0x125, 0xe5, 0x98, 0x12, 0x5a, 0x5b]
 CAMERA_OPS = [0xa0, 0x63, 0xa3, 0x9b, 0x99, 0x60, 0x64, 0xac, 0x61, 0x62, 0x65, 0x66, 0xab, 0x9a, 0xef, 0xad, 0xae, 0x1a8, 0x1a9,
-              0xaf, 0xb0, 0xb1, 0xf0, 0x16d, 0x16e, 0x76, 0x77, 0xa1, 0xf1, 0x9d, 0xf2, 0xe7]
+              0xaf, 0xb0, 0xb1, 0xf0, 0x16d, 0x16e, 0x76, 0x77, 0xa1, 0xf1, 0x9d, 0xf2, 0xe7, 0xf3]
 
 
 def screen_block(rng):
@@ -318,7 +343,7 @@ def camera_block(rng):
 
 
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd4, 0xfc] + CAMERA_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc] + CAMERA_OPS + CONTROL_OPS
 
 
 def main():
@@ -337,7 +362,11 @@ def main():
                                                                       seconds=[rng.randrange(2) for _ in range(3)], cursor=rng.randrange(3)),
                         screen_point=[rng.randrange(-40, 360), rng.randrange(-40, 260)], block=random_block(rng).hex(),
                         characters=[rng.choice([0, 1, 2, 5, 0xff, rng.randrange(256)]) for _ in range(3)], transition=[rng.randrange(4), rng.randrange(1, 16)],
+                        hold=rng.choice([0, -1, 5]), switches=[rng.choice([0, 1]), rng.choice([0, 1])], ambient=[rng.randrange(256) for _ in range(3)],
+                        busy=[rng.choice([0, 0, 0, -1]), rng.choice([0, 0, 0, 1])], field=rng.randrange(0x10000), style=[rng.randrange(8), rng.randrange(60)],
+                        controlled=rng.randrange(ACTOR_COUNT), motion=[[rng.randrange(-0x10000, 0x10000) for _ in range(7)] for _ in range(ACTOR_COUNT)], object=[[rng.randrange(-0x10000, 0x10000) for _ in range(3)] for _ in range(ACTOR_COUNT)], track_height=rng.randrange(256), lifecycle=b''.join(struct.pack('<i', rng.choice([0, -1, -1, 1])) for _ in range(6)).hex(),
                         camera=camera_block(rng), screen=screen_block(rng), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(ACTOR_COUNT)])
+            if op == 0x12: case['gates'][4] = 0   # with a movie request (800adb70) 98 waits and 12 reads its own opcode bytes as operands (the runtime refuses)
             if op in (0x62, 0x66):  # 8009cd7c: an operand that resolves to no actor reads memory past the actor table
                 case['party'][0] = rng.randrange(ACTOR_COUNT)
             case['after'] = box.run(case)

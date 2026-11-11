@@ -21,7 +21,10 @@ internal static class Program
             case "architecture": return ArchitectureRules.Run(Option("--root", Root()));
             case "archives": return ArchiveChecks.Run(new[] { disc1, disc2 });
             case "dump": return Dump.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "0")), Convert.ToInt32(Option("--pc", "0"), 16), int.Parse(Option("--count", "40")));
-            case "cases": return RetailCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/fieldvm-work/retail_cases.json"), disc1);
+            case "cases":
+                using (var disc = Xeno.Disc.XenoDisc.OpenImage(disc1)) RetailCases.Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable());
+                return RetailCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/fieldvm-work/retail_cases.json"), disc1);
+            case "camera-frame": return CameraRegisters.RunFrames(Option("--cases", "/home/virant/dev/wol/xeno-agents/fieldcamera-work/camera_frame.json"));
             case "text": return TextCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/dialogue2-work/text.json"));
             case "actors": return ActorCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/worldmapdisc-work/fvm/actors.json"), disc1);
             case "run": return DryRun.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "4")), int.Parse(Option("--frames", "300")));

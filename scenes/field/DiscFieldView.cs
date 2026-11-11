@@ -53,6 +53,7 @@ public partial class DiscFieldView : Node3D
                 Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
                 Entrances = FieldSceneSource.Entrances(archive.Script), EncounterTable = archive.Encounters, DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
+            State.Control.Field = loop.FieldId;
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             Host.Interpreter = Interpreter;
             Host.PortraitFile = file => DialoguePortraitPictures.File(disc, file);
@@ -75,7 +76,15 @@ public partial class DiscFieldView : Node3D
         Host.CameraFrame();
         Interpreter.Frame();
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
+        Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
+        // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.
+        if (State.Transition.Phase == FieldTransitionPhase.Ready)
+        {
+            var destination = State.Transition.Destination;
+            // 800a5c40: the field leaves in the style 12 chose (800b0048 / 800afd14; 2 over 0x20 frames by default).
+            GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, destination);
+        }
     }
 }
