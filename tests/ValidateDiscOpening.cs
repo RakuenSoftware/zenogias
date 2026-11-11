@@ -180,6 +180,8 @@ public partial class ValidateDiscOpening : Node
                 // A player taps confirm through windows and scenes that wait for a button; with control and a walk
                 // schedule, the schedule's direction is held instead.
                 bool control = !window && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold == 0;
+                // A scene took control away: the camera may have turned, so the player learns the buttons again.
+                if (!control && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold != 0) learnField = -1;
                 bool walking = control && walk.Count > 0;
                 if (control && routeIndex < route.Count)
                 {
