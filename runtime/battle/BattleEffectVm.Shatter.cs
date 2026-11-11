@@ -8,7 +8,8 @@ namespace Xeno.Battle;
 /// parent (8001d1d8 with a1 = 0) that takes over a model's TMD object (+6c) and gives every polygon a fragment of 54h bytes
 /// (+70): rotation +00..+04, spin +08..+0c, place +10..+18 (16.16), velocity +20..+28, gravity +30, and the corner offsets
 /// from the polygon's centre +34.. (four SVECTORs; a triangle repeats its third corner). The model's matrix (object +0c, 20h
-/// bytes) is kept at +38..+54 and the life (+5c) counts down each frame; below zero the task ends (its +0c, 801fc074).
+/// bytes) is kept at +38..+54 and the life (+5c) counts down each frame; below zero the task ends (its +0c, 801fc074). The
+/// draw (801fc1a8): <see cref="FragmentMatrix"/> and <see cref="FragmentCorners"/>.
 /// </summary>
 public sealed class BattleShatterDrawing : BattleModuleDrawing
 {
@@ -25,11 +26,38 @@ public sealed class BattleShatterDrawing : BattleModuleDrawing
     public readonly int Count;
     /// <summary>+5c: frames left (b5 &lt;&lt; 2 at the start).</summary>
     public int Life;
+    /// <summary>Each fragment's TMD primitive mode byte (bit 3: a quad, four corners; else three).</summary>
+    public readonly byte[] Modes;
 
     public BattleShatterDrawing(BattleEffectTask source, byte[] model, int modelAt, byte[] matrix, int count, int life)
     {
         Source = source; Model = model; ModelAt = modelAt; Matrix = matrix; Count = count; Life = life;
-        Fragments = new byte[count * FragmentSize];
+        Fragments = new byte[count * FragmentSize]; Modes = new byte[count];
+    }
+
+    /// <summary>The model's matrix as kept (+38: 3 x 3 s16, pad, translation s32 x 3).</summary>
+    public Xeno.Field.GteMatrix ModelMatrix()
+    {
+        short S(int at) => BinaryPrimitives.ReadInt16LittleEndian(Matrix.AsSpan(at)); int I(int at) => BinaryPrimitives.ReadInt32LittleEndian(Matrix.AsSpan(at));
+        return new(S(0), S(2), S(4), S(6), S(8), S(0xa), S(0xc), S(0xe), S(0x10), I(0x14), I(0x18), I(0x1c));
+    }
+
+    /// <summary>801fc1a8 for fragment <paramref name="n"/>: the GTE matrix its corners are projected with: the frame's view
+    /// (8004fbb8) composed with the kept model matrix (8004931c), composed with the fragment's own: the rotation of its angles
+    /// +00..+04 (8003f738) and the whole part of its place (+12, +16, +1a; 80049d9c).</summary>
+    public Xeno.Field.GteMatrix FragmentMatrix(in Xeno.Field.GteMatrix view, int n)
+    {
+        var own = Xeno.Field.PsxGte.RotMatrix(S16(n, 0), S16(n, 2), S16(n, 4)) with { TX = S16(n, 0x12), TY = S16(n, 0x16), TZ = S16(n, 0x1a) };
+        return Xeno.Field.PsxGte.CompMatrix(Xeno.Field.PsxGte.CompMatrix(view, ModelMatrix()), own);
+    }
+
+    /// <summary>The corner vectors 801fc1a8 projects for fragment <paramref name="n"/> (8004a73c for a quad, 8004a67c for a
+    /// triangle), in the GPU packet's vertex order: +34, +3c, +44 (and +4c).</summary>
+    public (int X, int Y, int Z)[] FragmentCorners(int n)
+    {
+        var corners = new (int, int, int)[(Modes[n] & 8) != 0 ? 4 : 3];
+        for (int k = 0; k < corners.Length; k++) corners[k] = (S16(n, 0x34 + k * 8), S16(n, 0x36 + k * 8), S16(n, 0x38 + k * 8));
+        return corners;
     }
 
     public int S32(int fragment, int at) => BinaryPrimitives.ReadInt32LittleEndian(Fragments.AsSpan(fragment * FragmentSize + at));
@@ -54,6 +82,45 @@ public sealed class BattleShatterDrawing : BattleModuleDrawing
 
 public sealed partial class BattleEffectVm
 {
+    /// <summary>The model draws of the frame (80025718 / 800257f0, a model task: +3c mode 2, drawing type 2, 7 or 15): the
+    /// object's matrix +0c as they leave it, which the shatter keeps. 80022038 rebuilds its rotation when +3c bit 28 is set
+    /// (then clears it): 80022090, RotMatrix of the object's angles +00..+04 (8003f738) with row i scaled by +06 / +08 / +0a
+    /// (ScaleMatrixL 8004974c), or with +40 bit 0 column j (MulMatrix0 8004920c with the identity at 80018644 rows-scaled);
+    /// the draw then puts the place's whole parts in its translation (80049d9c). Not modelled (the matrix is left as it was):
+    /// the motion scale +3a (800221c4), which the shatter refuses.</summary>
+    private void DrawModelMatrices()
+    {
+        foreach (var task in Tasks)
+        {
+            if (task.Released || task.Model == null || (task.U32(0x3c) & 3) != 2 || task.DrawRoutine != 0) continue;
+            int type = (int)((task.U32(0x40) >> 13) & 0xf);
+            if (type is not (2 or 7 or 15)) continue;
+            var o = task.Object;
+            void S16(int at, int v) => BinaryPrimitives.WriteInt16LittleEndian(o.AsSpan(at), unchecked((short)v));
+            if ((task.U32(0x3c) & 0x10000000u) != 0 && task.U16(0x3a) == 0) { ObjectRotation(task); task.Set32(0x3c, task.U32(0x3c) & ~0x10000000u); }
+            BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x20), task.S16(2)); BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x24), task.S16(6)); BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x28), task.S16(0xa));
+        }
+    }
+
+    /// <summary>80022090 without the motion scale: the object's matrix +0c rotation (see <see cref="DrawModelMatrices"/>).</summary>
+    public static void ObjectRotation(BattleEffectTask task)
+    {
+        var o = task.Object;
+        void S16(int at, int v) => BinaryPrimitives.WriteInt16LittleEndian(o.AsSpan(at), unchecked((short)v));
+        var m = new Xeno.Battling.BattlingMatrix();
+        Xeno.Battling.BattlingMath.RotMatrix(task.ObjectS16(0), task.ObjectS16(2), task.ObjectS16(4), ref m);
+        Xeno.Field.GteMatrix g;
+        if ((task.U32(0x40) & 1) == 0) { Xeno.Battling.BattlingMath.ScaleMatrixRows(ref m, task.ObjectS16(6), task.ObjectS16(8), task.ObjectS16(0xa)); g = new(m.M00, m.M01, m.M02, m.M10, m.M11, m.M12, m.M20, m.M21, m.M22, 0, 0, 0); }
+        else
+        {
+            // 80018644 holds the identity: its rows scaled (8004974c) make diag(+06, +08, +0a), and MulMatrix0
+            // (8004920c) puts the rotation before it.
+            var scaled = new Xeno.Field.GteMatrix(task.ObjectS16(6), 0, 0, 0, task.ObjectS16(8), 0, 0, 0, task.ObjectS16(0xa), 0, 0, 0);
+            g = Xeno.Field.PsxGte.MulMatrix(new(m.M00, m.M01, m.M02, m.M10, m.M11, m.M12, m.M20, m.M21, m.M22, 0, 0, 0), scaled);
+        }
+        S16(0xc, g.M11); S16(0xe, g.M12); S16(0x10, g.M13); S16(0x12, g.M21); S16(0x14, g.M22); S16(0x16, g.M23); S16(0x18, g.M31); S16(0x1a, g.M32); S16(0x1c, g.M33);
+    }
+
     /// <summary>The module 3 file, matched whole (3612 bytes: the shatter's entry, tick and draw 801fc000..801fce1c).</summary>
     private const string ShatterModule = "8c303aab8a88012d916e8d033f2e4cda36f388ecbb3d684a8d4729c1af3a78a3";
 
@@ -103,7 +170,7 @@ public sealed partial class BattleEffectVm
         ushort H(int at) => BinaryPrimitives.ReadUInt16LittleEndian(model.AsSpan(at));
         for (int n = 0; n < count; n++)
         {
-            int flag = model[cursor + 2], mode = model[cursor + 3], key = (mode & 0x1c) | ((flag & 1) ^ 1) << 8;
+            int flag = model[cursor + 2], mode = model[cursor + 3]; drawing.Modes[n] = (byte)mode; int key = (mode & 0x1c) | ((flag & 1) ^ 1) << 8;
             var corners = ShatterCorners(key) ?? throw new BattleEffectException($"Battle effect f9 1d on {task.Name}: TMD primitive {n} (flag {flag:x2}, mode {mode:x2}) is not one 801fc4c4 shatters (it would reuse the previous corners).");
             var points = new int[4];
             for (int k = 0; k < 4; k++) points[k] = vertices + H(cursor + corners[Math.Min(k, corners.Length - 1)]) * 8;
@@ -136,6 +203,6 @@ public sealed partial class BattleEffectVm
             cursor += (model[cursor + 1] + 1) * 4;
         }
         var shatter = new BattleEffectTask { Name = $"{task.Name}/module 3 shatter", Ticker = BattleEffectTicker.ModuleDrawing, ModuleDrawing = drawing };
-        Add(shatter); ModuleDrawingsStarted++; Host.Spawned(shatter);
+        Add(shatter); CountModule("shatter"); Host.Spawned(shatter);
     }
 }

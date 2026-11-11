@@ -30,6 +30,9 @@ public sealed partial class XenoWorld
         else if (minutes!=0) { seconds=0x3b; minutes--; }
         word=(minutes<<8|seconds&0xff)&0xffff; return true;
     }
+    /// <summary>The kernel's rotating picture slots (80059194 / 80059196), which every sprite interpreter (field and battle)
+    /// takes from and the game keeps for as long as it runs (not saved).</summary>
+    public RotatingPictureSlots PictureSlots { get; } = new();
     public uint RandomSeed;
     public uint PartyFrameMask=65535;
     public FieldGeometryRegisters GeometryRegisters;
@@ -239,3 +242,4 @@ public sealed partial class GearState
         InEncounter=false;_status7c.Retire();_status7e.Retire();_status80.Retire();_status82.Retire();_status84.Retire();_status86.Retire();
     }
 }
+

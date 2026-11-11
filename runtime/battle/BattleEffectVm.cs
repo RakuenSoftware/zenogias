@@ -175,6 +175,7 @@ public sealed partial class BattleEffectVm
         TickWatches();
         TickPins();
         TickArenaTint();
+        DrawModelMatrices();
         Tasks.RemoveAll(task => task.Released);
         BuildFrames();
         if (Tasks.Count > MostTasks)
@@ -532,19 +533,9 @@ public sealed partial class BattleEffectVm
     }
 
     private long _buildSequence;
-    /// <summary>80059196 / 80059194 (gp+26h / gp+24h with gp 80059170; only 8001f530 writes them; 0 in the executable's image): the next
-    /// column and row of the rotating picture slots. Kernel state the game keeps between battles; this interpreter starts
-    /// them at the image's 0.</summary>
-    public int SlotColumn, SlotRow;
-    /// <summary>8001f530(width): a frame <paramref name="width"/> words wide takes the next column of the strip (300h + column,
-    /// 140h + 40h * row); a strip past 40h words moves to the next row (after the third, the first).</summary>
-    public (int X, int Y) RotatingSlot(int width)
-    {
-        if ((short)(SlotColumn + width) > 0x40) { SlotColumn = 0; SlotRow = (short)(SlotRow + 1); if (SlotRow >= 3) SlotRow = 0; }
-        var place = ((short)(SlotColumn + 0x300), (short)((SlotRow << 6) + 0x140));
-        SlotColumn = (short)(SlotColumn + width);
-        return place;
-    }
+    /// <summary>The kernel's rotating picture slots 8001f530 takes from: the campaign's (<see cref="XenoWorld.PictureSlots"/>,
+    /// set by the field and battle hosts); a standalone interpreter starts its own at the image's 0.</summary>
+    public RotatingPictureSlots PictureSlots = new();
     /// <summary>The VRAM writes the last frame build queued (800251c8), applied at the end of the next battle frame
     /// (80025044 after its VSync): the effects' MoveImage calls of a frame see the builds of the frame before.</summary>
     private readonly List<Xeno.Disc.SpriteUpload> _queuedVram = new();
@@ -586,7 +577,7 @@ public sealed partial class BattleEffectVm
         var place = task.Place; var origin = place.Origin;
         // 8001dc74: a packed frame of drawing type 0eh is placed by 8001f530 instead (the record keeps its origin).
         if (((word40 >> 13) & 0xf) == 0xe && !set.SheetPictures && frame <= (set.U16(set.FrameTable) & 0x1ff))
-            origin = RotatingSlot(set.U8(set.FrameTable + set.U16(set.FrameTable + frame * 2) + 4));
+            origin = PictureSlots.Take(set.U8(set.FrameTable + set.U16(set.FrameTable + frame * 2) + 4));
         int count = set.BuildParts(frame, task.Parts, new Xeno.Disc.SpritePlace(origin, place.Clut), task.U8(0x3c) >> 5, task.U32(0x28), task.S16(0x2c),
             palettes, (int)((mode >> 20) & 0xf), null, _queuedVram, out int height, out int extent);
         task.Set16(0x36, height); task.Set16(0x38, extent);

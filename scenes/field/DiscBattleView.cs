@@ -67,6 +67,10 @@ public partial class DiscBattleView : Node3D
             if (attacks != null) SpriteCharacterDefinition.AddFrameClips(built, attacks, "alternate", AlternateFrames);
             if (_extraSets.TryGetValue(slot, out var extra))
                 for (int k = 0; k < extra.Count; k++) SpriteCharacterDefinition.AddFrameClips(built, extra[k], $"set{k}", AlternateFrames * (k + 2), SheetOf(slot, extra[k]));
+            // The VRAM the composed frames sampled: a later write into it composes the slot again (SheetWritten).
+            var reads = new System.Collections.Generic.List<Rect2I>();
+            foreach (var frame in built.Frames.Values) foreach (var (x, y, width, height) in frame.Reads) reads.Add(new Rect2I(x, y, width, height));
+            _sheetReads[slot] = reads;
         });
         using var definition = content["definition"].AsGodotDictionary(); using var images = content["images"].AsGodotDictionary();
         var made = CharacterAsset.Load(definition, images, BattleHz, out var asset);
@@ -102,6 +106,7 @@ public partial class DiscBattleView : Node3D
             Encounter = BattleEncounter.FromDisc(world, disc, FieldId, encounters, Formation);
             // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
             Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom, request.Entry);
+            Playback.Vm.PictureSlots = world.PictureSlots;
             var state = Encounter.State;
             var (document, textures) = FieldDiscDocument.BuildArena(arena);
             var objects = document["objects"].AsGodotArray();
@@ -243,9 +248,12 @@ public partial class DiscBattleView : Node3D
             foreach (var slot in _sheetSetSlots) _staleSheetSlots.Add(slot);
         };
         // The frame builds' VRAM writes (8001dae8 queue, applied by 80025044) and sprite program fc's uploads on the same VRAM:
-        // a packed set's pictures and palettes. Sheet sets composed from VRAM are not composed again for them.
-        Playback.Vm.UploadVram = (x, y, width, height, words) => Pictures.Words.Write(x, y, width, height, words);
-        Playback.Vm.ClearVram = (x, y, width, height) => Pictures.Words.Fill(x, y, width, height, 0, 0, 0);
+        // a packed set's pictures and palettes; a set composed from VRAM words they write is composed again when next drawn.
+        // c3 54 keeps VRAM rectangles (StoreImage) and copies the frame on screen.
+        Playback.Vm.UploadVram = (x, y, width, height, words) => { Pictures.Words.Write(x, y, width, height, words); SheetWritten(x, y, width, height); };
+        Playback.Vm.ClearVram = (x, y, width, height) => { Pictures.Words.Fill(x, y, width, height, 0, 0, 0); SheetWritten(x, y, width, height); };
+        Playback.Vm.StoreVram = (x, y, width, height) => Pictures.Words.Read(x, y, width, height);
+        Playback.Vm.CaptureDisplay = () => XenoVramPictures.CaptureDisplay(Field) is { } frame ? XenoVramPictures.FrameWords(frame) : null;
         Playback.ReloadResidentWaves = () => throw new NotSupportedException("800bf9ec: directory 0x2c file 1's waves are uploaded again through 8002dde4, which the sound host does not model.");
         Playback.LoadGearBank = sound.LoadGearBank;
         // The Gears' sounds (800ae220 sets resolved): play 80039e60, level 8003a2e4, volume 8003a3b8.
@@ -296,6 +304,10 @@ public partial class DiscBattleView : Node3D
     public void Tick(int buttons)
     {
         _pressed = buttons & ~_held; _held = buttons;
+        // c3 54's screen warp runs a VSync loop of its own: the battle frame (presentation clock, events, rules, tasks,
+        // camera) waits for it.
+        if (Playback.Vm.ScreenWarp != null) { HoldWarpFrame(); return; }
+        EndWarp();
         // The battle's drawn frame (800716d8 draws before each event slice and in every loop pass): the scene's one
         // presentation clock steps once per battle frame (sprite animations, screen effect, dialogue reveal).
         Field.AdvancePresentation();
@@ -322,6 +334,8 @@ public partial class DiscBattleView : Node3D
             // ends. An opcode or state the interpreter does not have yet stops the battle with its name and address.
             else Playback.Frame();
         }
+        // A c3 54 in this frame: its loop's first frame is what the screen shows next.
+        if (Playback.Vm.ScreenWarp != null) { HoldWarpFrame(); return; }
         PoseGears(); PresentEffects(); PresentDrawings(); Camera.StepShake(); AdvanceCamera(); PresentInterface();
         if (Pictures.Flush() != Error.Ok) throw new InvalidOperationException("The battle's VRAM pictures cannot be decoded again.");
     }

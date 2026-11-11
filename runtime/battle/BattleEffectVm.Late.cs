@@ -13,6 +13,29 @@ public sealed partial class BattleEffectVm
 
     /// <summary>The module 4 / 5 files, matched whole (directory 14 file 4 / 5, both discs).</summary>
     private const string StretchModule = "6b53e33996d44b095b1264a6301956672547550c877a9589b50f05460b8c54ab", TrailModule = "f47e5565d4b6159c48bbe1ca09c4c9ca12948d65d1324739f120e5fe4cd80d32";
+    /// <summary>The module 6 file, matched whole (directory 14 file 6, both discs).</summary>
+    private const string WarpModule = "a647bafc3608e0d86dd5f72d6f867aef0e4004bc1f3b2a2079d5392dfce84d01";
+
+    /// <summary>The screen warp c3 54 runs (module 6), while its loop holds the battle frame; null otherwise.</summary>
+    public BattleScreenWarp? ScreenWarp;
+    /// <summary>StoreImage (800448f8) on the battle's one VRAM: the words of (x, y, width, height).</summary>
+    public Func<int, int, int, int, ushort[]>? StoreVram;
+    /// <summary>StoreImage of the frame on screen (0, 0, 320, 224) as 15-bit words, row by row; null when nothing is drawn
+    /// (headless runs).</summary>
+    public Func<ushort[]?>? CaptureDisplay;
+
+    /// <summary>One frame of the battle frame held by the screen warp's own VSync loop (801fcad8..801fcc5c): its tick, which
+    /// the presenter draws; then the three frames after the loop, the last loading the kept places back and clearing (0, 0,
+    /// 320, 448) to black (801fcccc..801fcd44); the battle frame then goes on.</summary>
+    public void HoldFrame()
+    {
+        var warp = ScreenWarp ?? throw new BattleEffectException("The battle frame is held without a screen warp.");
+        if (warp.FramesLeft > 0) { warp.Tick(); return; }
+        if (++warp.After < 3) return;
+        for (int n = 0; n < BattleScreenWarp.Kept.Length; n++) UploadVram?.Invoke(BattleScreenWarp.Kept[n].X, BattleScreenWarp.Kept[n].Y, 0x40, 0x100, warp.KeptWords[n]);
+        ClearVram?.Invoke(0, 0, 320, 448);
+        ScreenWarp = null;
+    }
 
     /// <summary>800ba59c: heading +32 and the velocity from +18 &gt;&gt; 3 (cos/sin &gt;&gt; 1, &gt;&gt; 8).</summary>
     private static void JumpHeading(BattleEffectTask task, int heading)
@@ -78,6 +101,21 @@ public sealed partial class BattleEffectVm
             task.SpeedWord |= 0x20;
             vm.StartModuleDrawing(task, new BattleStretchDrawing(task), "stretch");
         }, 0x24);
+        // c3 54 800b4270 -> 801fc898 (module 6): the screen warp (BattleScreenWarp). The frame on screen goes to VRAM (2c0h,
+        // 100h) with bit 15 set, the two Gear texture places it covers kept aside; the battle frame then waits while the
+        // warp's own loop runs (HoldFrame).
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            if (vm.ModuleIdentity() != WarpModule) throw new BattleEffectException($"Battle effect c3 54 on {task.Name} calls 801fc898 of module {vm.ModuleLoaded}, whose code is not module 6's (the routine at that address is not ported).");
+            var store = vm.StoreVram ?? throw new BattleEffectException($"Battle effect c3 54 on {task.Name} keeps VRAM rectangles (StoreImage 800448f8), and the interpreter has no VRAM owner.");
+            var warp = new BattleScreenWarp(vm.ModuleByte(0xe14) != 0) { KeptWords = System.Array.ConvertAll(BattleScreenWarp.Kept, k => store(k.X, k.Y, 0x40, 0x100)) };
+            if (vm.CaptureDisplay?.Invoke() is { } screen)
+            {
+                for (int n = 0; n < screen.Length; n++) screen[n] |= 0x8000;
+                vm.UploadVram?.Invoke(BattleScreenWarp.CopyX, BattleScreenWarp.CopyY, 320, 224, screen);
+            }
+            vm.ScreenWarp = warp; vm.CountModule("warp");
+        }, 0x54);
         // c3 25 800b4cf0 -> 801fc6fc (module 5): a module drawing task (tick 801fc0ec, draw 801fc5c4) holding the task (+58),
         // +38..+40 = 0 and +48..+50 the task's place; +ac bit 5 set. Each frame +38 -= the task's forward speed +18.
         RegisterSub(static (vm, task, at, o) =>
@@ -89,11 +127,52 @@ public sealed partial class BattleEffectVm
     }
 }
 
-/// <summary>Module 4's drawing (801fc7b0; tick 801fc0ec): offset +38..+40 += the task's velocity, the task's place -= it.</summary>
+/// <summary>Module 4's drawing (801fc7b0; tick 801fc0ec): offset +38..+40 += the task's velocity, the task's place -= it.
+/// The draw (801fc508): the sprite's built parts repeated along x, their bounding width apart, from the offset's whole part
+/// (+3a) right while a copy's left edge projects left of x 141h, then from +3a again left while a copy's right edge projects
+/// at x 0 or more (the copy at +3a is drawn twice); see <see cref="Copies"/> and <see cref="PartCorners"/>.</summary>
 public sealed class BattleStretchDrawing(BattleEffectTask task) : BattleModuleDrawing
 {
     public readonly BattleEffectTask Task = task;
     public int X, Y, Z;
+
+    /// <summary>801fc000: the bounding rectangle of the first <paramref name="count"/> built parts (x from 400h / -400h down
+    /// and up, y alike): (min x, min y, max x + w, max y + h).</summary>
+    public static (int Left, int Top, int Right, int Bottom) Bounds(byte[] parts, int count)
+    {
+        int left = 0x400, top = 0x400, right = -0x400, bottom = -0x400;
+        for (int n = 0; n < count; n++)
+        {
+            int at = n * Xeno.Disc.SpriteBank.PartSize, x = (short)(parts[at] | parts[at + 1] << 8), y = (short)(parts[at + 2] | parts[at + 3] << 8);
+            if (y < top) top = y; if (x < left) left = x; if (bottom < y + parts[at + 7]) bottom = y + parts[at + 7]; if (right < x + parts[at + 6]) right = x + parts[at + 6];
+        }
+        return ((short)left, (short)top, (short)right, (short)bottom);
+    }
+
+    /// <summary>801fc6c0..801fc77c: the x offsets the parts are drawn at, in draw order; <paramref name="screenX"/> projects a
+    /// sprite-local point (x, y, 0) to its screen x (8004a64c). Stops after <paramref name="limit"/> copies (retail loops
+    /// for as long as the projection allows, without end for a width of 0).</summary>
+    public System.Collections.Generic.List<int> Copies(byte[] parts, int count, Func<int, int, int> screenX, int limit = 256)
+    {
+        var (left, top, right, _) = Bounds(parts, count); int width = right - left;
+        var offsets = new System.Collections.Generic.List<int>();
+        for (int x = (short)(X >> 16); offsets.Count < limit && screenX((short)(left + x), top) < 0x141; x = (short)(x + width)) offsets.Add(x);
+        for (int x = (short)(X >> 16); offsets.Count < limit && screenX((short)(right + x), top) >= 0; x = (short)(x - width)) offsets.Add(x);
+        return offsets;
+    }
+
+    /// <summary>801fc168 for part <paramref name="n"/> at (<paramref name="dx"/>, <paramref name="dy"/>): the four corners
+    /// (x, y), (x + w, y), (x, y + h), (x + w, y + h), the two x swapped when mirrored (+14 bit 4) and the two y when flipped
+    /// (bit 5), plus the offset, each axis kept to 16 bits and shifted by the sprite's +40 bits 8..12 (RotTransPers4 8004a7bc
+    /// projects them with z 0); u .. u + w - 1 and v .. v + h - 1 across them.</summary>
+    public static (int X, int Y)[] PartCorners(byte[] parts, int n, int dx, int dy, int shift)
+    {
+        int at = n * Xeno.Disc.SpriteBank.PartSize, x = (short)(parts[at] | parts[at + 1] << 8), y = (short)(parts[at + 2] | parts[at + 3] << 8);
+        int w = parts[at + 6], h = parts[at + 7]; uint flags = BitConverter.ToUInt32(parts, at + 0x14);
+        int x0 = (flags & 0x10) != 0 ? x + w : x, x1 = (flags & 0x10) != 0 ? x : x + w, y0 = (flags & 0x20) != 0 ? y + h : y, y1 = (flags & 0x20) != 0 ? y : y + h;
+        int X(int v) => (short)((short)(v + dx) << shift); int Y(int v) => (short)((short)(v + dy) << shift);
+        return [(X(x0), Y(y0)), (X(x1), Y(y0)), (X(x0), Y(y1)), (X(x1), Y(y1))];
+    }
     public override bool Tick()
     {
         int vx = Task.S32(0xc), vy = Task.S32(0x10), vz = Task.S32(0x14);

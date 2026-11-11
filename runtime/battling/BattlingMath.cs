@@ -164,6 +164,16 @@ public static class BattlingMath
         result=composed;
     }
 
+    /// <summary>Kernel ScaleMatrixL 8004974c: row i of the rotation times scale i (32-bit product, shifted right by 12, kept to
+    /// its low 16 bits).</summary>
+    public static void ScaleMatrixRows(ref BattlingMatrix matrix, int x, int y, int z)
+    {
+        static short Scale(short value, int factor) => unchecked((short)(value * factor >> 12));
+        matrix.M00=Scale(matrix.M00,x); matrix.M01=Scale(matrix.M01,x); matrix.M02=Scale(matrix.M02,x);
+        matrix.M10=Scale(matrix.M10,y); matrix.M11=Scale(matrix.M11,y); matrix.M12=Scale(matrix.M12,y);
+        matrix.M20=Scale(matrix.M20,z); matrix.M21=Scale(matrix.M21,z); matrix.M22=Scale(matrix.M22,z);
+    }
+
     /// <summary>Kernel ScaleMatrix 80049dcc: column j of the rotation times scale j (32-bit product), shifted right by
     /// 12 and kept to its low 16 bits (no saturation, unlike 800731f8).</summary>
     public static void ScaleMatrix(ref BattlingMatrix matrix, int x, int y, int z)

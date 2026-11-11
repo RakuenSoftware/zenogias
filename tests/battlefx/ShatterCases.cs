@@ -13,7 +13,7 @@ namespace Xeno.Tests.BattleFx;
 /// ticked to its end and the frame count checked against the life.</summary>
 internal static class ShatterCases
 {
-    private sealed class Host(Queue<int> randoms) : IBattleEffectHost
+    internal sealed class Host(Queue<int> randoms) : IBattleEffectHost
     {
         public int Random() => randoms.Count > 0 ? randoms.Dequeue() : throw new InvalidOperationException("the C# shatter drew more kernel randoms than retail");
         public int ActionResult(BattleEffectTask task) => throw new InvalidOperationException("no action in a retail case");

@@ -119,6 +119,18 @@ public partial class DiscBattleView
     /// <summary>Slots whose drawing carries a set composed from VRAM, and those whose VRAM was written since it was composed.</summary>
     private readonly HashSet<int> _sheetSetSlots = new(), _staleSheetSlots = new();
 
+    /// <summary>The VRAM rectangles each slot's composed frames sampled (SpriteFrame.Reads).</summary>
+    private readonly Dictionary<int, List<Rect2I>> _sheetReads = new();
+
+    /// <summary>A write of (x, y, width, height) makes stale the sheet-set slots whose composed frames sampled a word of it.</summary>
+    private void SheetWritten(int x, int y, int width, int height)
+    {
+        var area = new Rect2I(x, y, width, height);
+        foreach (int slot in _sheetSetSlots)
+            if (_sheetReads.TryGetValue(slot, out var reads)) { foreach (var read in reads) if (read.Intersects(area)) { _staleSheetSlots.Add(slot); break; } }
+            else _staleSheetSlots.Add(slot);
+    }
+
     /// <summary>A VRAM set drawn after the battle's VRAM changed is composed again (the GPU samples the words as they are).</summary>
     private void RefreshSheets(int slot, Xeno.Disc.SpriteBank set)
     {

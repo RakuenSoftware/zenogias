@@ -44,7 +44,7 @@ public partial class DiscBattleView
 
     private void PresentModuleDrawings()
     {
-        _waveQuads.Clear(); int waves = 0;
+        _waveQuads.Clear(); _partPictures.Clear(); int waves = 0;
         var frame = FrameView();
         foreach (var task in Playback.Vm.Tasks)
         {
@@ -80,6 +80,7 @@ public partial class DiscBattleView
             waves++;
         }
         WavesDrawing = waves;
+        PresentStretches(frame);
         PresentTrails(frame);
         if (_waveQuads.Count > 0)
         {
@@ -97,7 +98,7 @@ public partial class DiscBattleView
     /// part's colour word, texture page and CLUT. Projected in the camera-facing frame at the start (as the waves).</summary>
     private void PresentTrails(GteMatrix frame)
     {
-        int trails = 0; _partPictures.Clear();
+        int trails = 0;
         foreach (var task in Playback.Vm.Tasks)
         {
             if (task.Released || task.ModuleDrawing is not BattleTrailDrawing trail) continue;
@@ -138,6 +139,46 @@ public partial class DiscBattleView
             _wavesShown = true;
         }
     }
+    /// <summary>Module 4's stretch draw (801fc508): the sprite's built parts in the camera-facing frame at its place (8001e148:
+    /// scaled by +2c), repeated along x (<see cref="BattleStretchDrawing.Copies"/>) at the offset's whole y (+3e), each part a
+    /// POLY_FT4 (<see cref="BattleStretchDrawing.PartCorners"/>, axis-aligned in that frame) with its texture page, CLUT,
+    /// u/v and colour word. Not drawn: a sprite in screen space (+3c bit 24: its own matrix, 80022038); the OT depth gate
+    /// (depth - 1 below fffh) is not modelled.</summary>
+    private void PresentStretches(GteMatrix frame)
+    {
+        int stretches = 0;
+        foreach (var task in Playback.Vm.Tasks)
+        {
+            if (task.Released || task.ModuleDrawing is not BattleStretchDrawing stretch) continue;
+            var sprite = stretch.Task; int count = sprite.PartCount;
+            if (sprite.Released || !sprite.PartsBuilt || count == 0) continue;
+            if ((sprite.U32(0x3c) & 0x01000000u) != 0) { Report("stretch-screen", $"stretch task={sprite.Name} reason=\"801fc508 draws a screen-space sprite (+3c bit 24) through its own matrix (80022038)\""); continue; }
+            int shift = (int)((sprite.U32(0x40) >> 8) & 0x1f), scale = sprite.S16(0x2c);
+            var centre = PsxGte.RotTrans(frame, sprite.S16(2), sprite.S16(6), sprite.S16(0xa));
+            var at = new GteMatrix((short)scale, 0, 0, 0, (short)scale, 0, 0, 0, (short)scale, centre.X, centre.Y, centre.Z);
+            var copies = stretch.Copies(sprite.Parts, count, (x, y) => Screen(at, x, y, 0).X);
+            if (copies.Count >= 256) Report("stretch-copies", $"stretch task={sprite.Name} reason=\"801fc508 keeps copying while the projection allows (stopped at 256)\"");
+            var p = sprite.Parts; int dy = (short)(stretch.Y >> 16);
+            foreach (int dx in copies)
+                for (int n = 0; n < count; n++)
+                {
+                    var c = BattleStretchDrawing.PartCorners(p, n, dx, dy, shift);
+                    var a = Screen(at, c[0].X, c[0].Y, 0); var b = Screen(at, c[3].X, c[3].Y, 0);
+                    int sx = Math.Min(a.X, b.X), sy = Math.Min(a.Y, b.Y), sw = Math.Abs(b.X - a.X), sh = Math.Abs(b.Y - a.Y);
+                    if (sw == 0 || sh == 0) continue;
+                    int at2 = n * Xeno.Disc.SpriteBank.PartSize;
+                    var picture = PartPicture(p[at2 + 4], p[at2 + 5], p[at2 + 6], p[at2 + 7], p[at2 + 0xa] | p[at2 + 0xb] << 8, p[at2 + 0xc] | p[at2 + 0xd] << 8);
+                    if (picture == null) continue;
+                    _waveQuads.Add(new(picture, new Vector2(sx, sy), new Vector2(sw, sh), PartTint(p, at2), FlipX: a.X > b.X, FlipY: a.Y > b.Y, Blend: PartBlend(p, at2)));
+                }
+            stretches++;
+        }
+        if (stretches > 0 && StretchesDrawing == 0) GD.Print($"XENO_BATTLE_STRETCH stretches={stretches} quads={_waveQuads.Count} frame={Engine.GetProcessFrames()}");
+        StretchesDrawing = stretches;
+    }
+    /// <summary>Module 4 stretches drawn by the last presentation.</summary>
+    public int StretchesDrawing { get; private set; }
+
     /// <summary>Module 5 trails drawn by the last presentation.</summary>
     public int TrailsDrawing { get; private set; }
     private readonly Dictionary<(int, int, int, int, int, int), ImageTexture?> _partPictures = new();
@@ -169,15 +210,14 @@ public partial class DiscBattleView
     /// <summary>Semi-transparent (code bit 1) with the page's rate (bits 5..6): 0 half, 1 add, 2 subtract, 3 add a quarter.</summary>
     private static CanvasItemMaterial.BlendModeEnum PartBlend(byte[] p, int at) => (p[at + 0x13] & 2) == 0 ? CanvasItemMaterial.BlendModeEnum.Mix : ((p[at + 0xa] >> 5) & 3) switch { 1 or 3 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub, _ => CanvasItemMaterial.BlendModeEnum.Mix };
 
-    /// <summary>The sprite's primitive colour and blend (8001f6b0: texel × colour / 128 unless raw; semi-transparency rate).</summary>
+    /// <summary>The sprite's primitive look (<see cref="SpritePrimitiveLook"/>, 8001f6b0) as a screen quad's colour and blend.</summary>
     private static (Color Tint, CanvasItemMaterial.BlendModeEnum Blend) SpriteLookOf(BattleEffectTask sprite)
     {
-        bool raw = (sprite.U8(0x2b) & 1) != 0;
-        float r = raw ? 1 : Math.Min(2f, sprite.U8(0x28) / 128f), g = raw ? 1 : Math.Min(2f, sprite.U8(0x29) / 128f), b = raw ? 1 : Math.Min(2f, sprite.U8(0x2a) / 128f);
-        if ((sprite.U8(0x2b) & 2) == 0) return (new Color(r, g, b, 1), CanvasItemMaterial.BlendModeEnum.Mix);
-        int bits = (int)((sprite.U32(0x3c) >> 5) & 7), rate = bits == 0 ? 0 : bits - 1;
-        return rate switch
+        var look = SpritePrimitiveLook.Of(sprite);
+        float r = look.Raw ? 1 : Math.Min(2f, look.Red / 128f), g = look.Raw ? 1 : Math.Min(2f, look.Green / 128f), b = look.Raw ? 1 : Math.Min(2f, look.Blue / 128f);
+        return look.Rate switch
         {
+            -1 => (new Color(r, g, b, 1), CanvasItemMaterial.BlendModeEnum.Mix),
             1 => (new Color(r, g, b, 1), CanvasItemMaterial.BlendModeEnum.Add),
             2 => (new Color(r, g, b, 1), CanvasItemMaterial.BlendModeEnum.Sub),
             3 => (new Color(r * .25f, g * .25f, b * .25f, 1), CanvasItemMaterial.BlendModeEnum.Add),
