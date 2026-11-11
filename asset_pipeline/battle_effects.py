@@ -1643,6 +1643,16 @@ class BattleEffectCompiler:
                 # submits a drawing has no affected presentation; reject an
                 # actual drawing until its depth policy has been converted.
                 state['depth_order_requested']=True;pc+=1
+            elif op==0xc3 and data[pc]==0x1e:
+                # 800b61b0 sets +34 (no drawing until a frame op clears it, as for C3 05), replaces the draw callback
+                # (task +1c +8, 8001cd64) with 800b6004 and stores 40h (flat line) in the colour code +2b. 800b6004
+                # draws a one-pixel line in colour +28 from the object's projected position (+2/+6/+a) to its
+                # creator's (+70), linked at the object's own depth.
+                if parent is None:raise ValueError('A line to the creator in a root drawing.')
+                pc+=1;state['motion_line']=True;frame=1
+                emit([dict(type='actor.visible',args=dict(actor=actor,visible=False)),dict(type='sprite.style',args=dict(actor=actor,color=[value/255 for value in state['color']]+[state['opacity']],motion_line_to_actor=parent,motion_line_reference_height=224,motion_line_quantum=1/64))])
+                reset=dict(type='sprite.style',args=dict(actor=actor,motion_line_to_actor=''))
+                if reset not in flow['end_commands']:flow['end_commands'].append(reset)
             elif op==0xc3 and data[pc]==0x05:
                 if mode not in (4,9):raise ValueError('Unverified motion-line task layout.')
                 pc+=1;state['motion_line']=True;frame=1
@@ -1717,7 +1727,20 @@ class BattleEffectCompiler:
                 # SUBGROUP_LAYERS). Only the part drawer 8001e3d8 reads it, the draw callback of modes 0 and 14.
                 kind=data[pc];pc+=1
                 if kind==0x35 and mode not in (0,14):raise ValueError('Subgroup drawing order outside a part-drawn sprite task.')
-                state['subgroup_depth']=kind==0x35
+                state['subgroup_depth']=kind==0x35;state['subgroup_at']=(identifier,start)
+            elif op==0xc3 and data[pc] in (0x3b,0x3c):
+                # C3 3B (800b4828) / C3 3C (800b4834) set / clear +3c bit 20000000h. Mode 0's draw callback 80025258
+                # (mode 14 installs the same one) reads it at 800253c0: set, the drawing is linked at its creator's
+                # (+70) ordering-table entry +2e, which the creator stored when it was drawn (800252ec / 800254bc),
+                # instead of at its own depth plus bias (+30); the part drawer 8001e298 -> 8001e3d8 then links the
+                # subgroups relative to that entry. 80023804 zeroes +3c in every new child, so a pooled actor drops
+                # the binding at its end.
+                kind=data[pc];pc+=1
+                if mode not in (0,14):raise ValueError('Creator drawing order outside a part-drawn sprite task.')
+                if parent is None:raise ValueError('Creator drawing order in a root drawing.')
+                emit([dict(type='sprite.style',args=dict(actor=actor,depth_from_actor=parent if kind==0x3b else ''))])
+                reset=dict(type='sprite.style',args=dict(actor=actor,depth_from_actor=''))
+                if kind==0x3b and reset not in flow['end_commands']:flow['end_commands'].append(reset)
             elif op==0xc3 and data[pc]==0x3f:
                 # 800b481c sets +3c bit 04000000h, the bit C3 1F (800b47f8) clears. Its one reader, the vertical
                 # integrator 80022b2c, then skips the floor branch (the clamp at +84 and the bounce, 80022b7c..
@@ -1746,8 +1769,18 @@ class BattleEffectCompiler:
             elif op==0xf9 and data[pc]==0x3a:
                 pc+=1;offset=pc+struct.unpack_from('<h',data,pc)[0];pc+=2
                 red,green,blue,ticks,mode_value,weight=data[offset:offset+6]
-                if (red,green,blue)!=(0,0,0) or mode_value!=4 or weight>32 or ticks==0:raise ValueError('Untranslated geometry palette transform.')
-                emit([dict(type='environment.tint',args=dict(weight=weight,ticks=ticks*2))])
+                # 800b451c -> 800b3cd4: one shared task (800c3560) ramps its weight from the current one to this one
+                # over ticks*2 frames (800b3b94) and gives slot 0 mode m and 32 - weight (800b3c74 -> 800a6444).
+                # Mode 4 scales each colour by (32 - weight) / 32. Mode 3 moves each colour toward its own grey: the
+                # stage palette's 15-bit entries (80025d4c, refreshed from 800d3604 each frame at 800a6b70) to
+                # g + floor((c - g) * (32 - weight) / 32), g = (r + g + b) / 3 in 5-bit levels (GTE GPF at 80025f2c),
+                # and the background primitives' 8-bit colours (800a6884, mean at 800a697c, step truncated). Not
+                # reproduced: 80025d4c masks a negative step per field (80025f44..80025f70), which also sets the next
+                # field's lowest bit. Mode 0 targets the colour itself plus the offsets (80025dd0, 800a6910), so with
+                # zero offsets nothing changes while the weight still ramps. Colour offsets (non-zero r, g, b) and
+                # modes 1 and 2 (half and quarter colour) are not converted.
+                if (red,green,blue)!=(0,0,0) or mode_value not in (0,3,4) or weight>32 or ticks==0:raise ValueError(f'Untranslated geometry palette transform {(red,green,blue,ticks,mode_value,weight)}.')
+                emit([dict(type='environment.tint',args=dict(weight=weight,ticks=ticks*2,**({3:dict(target='grey',levels=32),0:dict(target='own')}.get(mode_value,{}))))])
             elif op==0xca:
                 offset=pc+struct.unpack_from('<h',data,pc)[0];pc+=2
                 red,green,blue,ticks,mode_value=data[offset:offset+5]
@@ -1758,7 +1791,7 @@ class BattleEffectCompiler:
         if polls:raise ValueError('A shared sprite polling loop never reaches its back jump.')
         # The party sprite object outlives its drawing and only C3 36 clears the bit, so a root left ordered would
         # change that sprite's later drawings, which this compiler starts unordered.
-        if parent is None and task_owner is None and state.get('subgroup_depth'):raise ValueError('A root drawing leaves subgroup drawing order set.')
+        if parent is None and task_owner is None and state.get('subgroup_depth'):raise ValueError('A root drawing leaves subgroup drawing order set (C3 35 at {1:#x} in {0}).'.format(*state['subgroup_at']))
         nodes[str(step)]=dict(transitions=[dict(automatic=True,end='complete')])
         if parent is not None and mode not in (9,10,11,15) and approach is None:
             # Literal drawing runs are character animations, not per-frame
@@ -1883,7 +1916,7 @@ class BattleEffectCompiler:
                 for edge in node['transitions']:commands.extend(edge.get('commands',[]))
             for command in commands:
                 args=command.get('args',{})
-                for key in ('target','facing_from_actor','angle_from_actor','scale_from_actor','velocity_from_actor'):
+                for key in ('target','facing_from_actor','angle_from_actor','scale_from_actor','velocity_from_actor','depth_from_actor','motion_line_to_actor'):
                     if args.get(key)==parent:
                         command.setdefault('args_from',{})[key]=own+['parent_actor'];args.pop(key)
         flow['enter_commands']=enter_commands

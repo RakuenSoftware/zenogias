@@ -120,6 +120,73 @@ class SubgroupOrderTests(unittest.TestCase):
         with self.assertRaises(ValueError):compiler.controller('t','character.0',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3',origin='0')))
 
 
+class CreatorDrawingOrderTests(unittest.TestCase):
+    def compile(self,body,parent='1000',header=0):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        if parent is not None:compiler.owner_by_actor[parent]='actor.0'
+        compiler.sources['character.0']=struct.pack('<2H',header,2)+bytes(body);compiler.sprites['character.0']=FakeSprite(20)
+        compiler.controller('t','character.0',0,parent,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(context=dict(target='3',origin='0')))
+        return compiler
+
+    def test_c3_3b_takes_the_creators_order_until_c3_3c(self):
+        # 800b4828 / 800b4834 set / clear +3c bit 20000000h; 800253c0 then draws at the creator's (+70) entry +2e.
+        compiler=self.compile([0xc3,0x3b, 0xbe,3,0, 0xc3,0x3c, 0x8e])
+        found=[command['args'].get('depth_from_actor') for _,command in commands(compiler) if command['type']=='sprite.style' and 'depth_from_actor' in command['args']]
+        self.assertEqual(found,['1000',''])
+
+    def test_the_binding_ends_with_the_drawing(self):
+        # 80023804 zeroes a new child's +3c, so a pooled actor must not keep its last creator's order.
+        compiler=self.compile([0xc3,0x3b, 0xbe,3,0, 0x8e])
+        flow=next(item for item in compiler.catalog if item['id']=='t')
+        self.assertIn(dict(type='sprite.style',args=dict(actor=next(command['args']['actor'] for _,command in commands(compiler) if command['type']=='sprite.style' and 'depth_from_actor' in command['args']),depth_from_actor='')),flow['end_commands'])
+
+    def test_a_root_has_no_creator(self):
+        # Roots (80023918 / 8002406c) store 0 at +70.
+        with self.assertRaisesRegex(ValueError,'root drawing'):self.compile([0xc3,0x3b, 0x8e],parent=None)
+
+    def test_only_the_part_drawn_callback_reads_it(self):
+        with self.assertRaisesRegex(ValueError,'part-drawn'):self.compile([0xc3,0x3b, 0x8e],header=0x0400)
+
+
+class CreatorLineTests(unittest.TestCase):
+    def test_c3_1e_draws_a_line_to_the_creator_once_a_frame_shows_it(self):
+        # 800b61b0: +34 set and draw callback 800b6004 (flat line, colour +28, own position to the creator's +70).
+        compiler=CreatorDrawingOrderTests().compile([0xc3,0x1e, 0xbe,0,0, 0x8e])
+        found=[command for _,command in commands(compiler)]
+        line=[command['args'] for command in found if command['type']=='sprite.style' and 'motion_line_to_actor' in command['args']]
+        self.assertEqual(line[0]['motion_line_to_actor'],'1000')
+        self.assertEqual((line[0]['motion_line_reference_height'],line[0]['motion_line_quantum']),(224,1/64))
+        self.assertEqual(line[0]['color'][:3],[128/255]*3)
+        self.assertEqual([command['args']['visible'] for command in found if command['type']=='actor.visible'][-2:],[False,True])
+        flow=next(item for item in compiler.catalog if item['id']=='t')
+        self.assertTrue(any(command['args'].get('motion_line_to_actor')=='' for command in flow['end_commands'] if command['type']=='sprite.style'))
+
+    def test_a_root_has_no_creator_line(self):
+        with self.assertRaisesRegex(ValueError,'root drawing'):CreatorDrawingOrderTests().compile([0xc3,0x1e, 0x8e],parent=None)
+
+
+class GeometryGreyTests(unittest.TestCase):
+    def tints(self,mode,red=0):
+        # F9 3A with its table 3 bytes past the operand: r, g, b, ticks 24, mode, weight 32 (Emeralda / char 10 row 5).
+        compiler=compile_body([0xf9,0x3a,0x03,0x00,0x8e,red,0,0,24,mode,32])
+        return [command['args'] for _,command in commands(compiler) if command['type']=='environment.tint']
+
+    def test_mode_3_moves_the_stage_palette_toward_grey_in_32_levels(self):
+        # 800b3cd4 ramps over ticks*2 frames; 80025d4c works on 5-bit palette fields (tests/validate_geometry_grey.py).
+        self.assertEqual(self.tints(3),[dict(weight=32,ticks=48,target='grey',levels=32)])
+
+    def test_mode_4_stays_the_darkening_tint(self):
+        self.assertEqual(self.tints(4),[dict(weight=32,ticks=48)])
+
+    def test_mode_0_without_offsets_keeps_the_colours_on_the_same_clock(self):
+        # 80025dd0 / 800a6910: the target is the colour itself (plus the zero offsets).
+        self.assertEqual(self.tints(0),[dict(weight=32,ticks=48,target='own')])
+
+    def test_colour_offsets_and_other_modes_stay_rejected(self):
+        for mode,red in ((3,1),(0,1),(1,0),(2,0)):
+            with self.assertRaisesRegex(ValueError,'palette transform'):self.tints(mode,red)
+
+
 class PrimarySetBoundTests(unittest.TestCase):
     def test_a_child_on_the_primary_set_draws_nothing_past_it_until_a_frame_in_range(self):
         # Root: op 90 (primary set, 30 frames), E0 child header 3 bytes past its operand. Child: BE 64 (bank has it, the primary set not),

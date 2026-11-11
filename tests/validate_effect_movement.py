@@ -157,15 +157,15 @@ def main():
                 identity=f'prewarm_{prewarm_cases}';catalogs[identity]=compiler.catalog
                 state=dict(random_seed=0,presentation=dict(effects_active=0),battle_effects=copy.deepcopy(compiler.world))
                 cases.append(dict(name=identity,catalog_id=identity,world=state,ticks=0,expected=[],motion_step=dict(ticks=ticks,velocity=[velocity[0]*60/(65536*64),-velocity[1]*60/(65536*64),velocity[2]*60/(65536*64)],gravity=-gravity*3600/(65536*64)),expected_actor_position=[expected[0]/(65536*64),-expected[1]/(65536*64),expected[2]/(65536*64)]));prewarm_cases+=1
-    for ticks,weight in ((1,0),(1,18),(120,18),(255,32)):
-        code=bytes.fromhex('f93a03008e')+bytes((0,0,0,ticks,4,weight));observed=[]
+    for ticks,weight,mode in ((1,0,4),(1,18,4),(120,18,4),(255,32,4),(24,32,3),(1,0,3)):
+        code=bytes.fromhex('f93a03008e')+bytes((0,0,0,ticks,mode,weight));observed=[]
         if executable is not None:
             retail_movement(executable,overlay,0,0,False,code,geometry_result=observed)
-            assert observed==[(weight,ticks,4,0,0,0)],observed
+            assert observed==[(weight,ticks,mode,0,0,0)],observed
         compiler=BattleEffectCompiler(None);compiler.sources[None]=struct.pack('<3H',0x500,4,0)+code;compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
         compiler.controller('effect',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),{})
         commands=[c for f in compiler.catalog for n in f['nodes'].values() for e in n['transitions'] for c in e.get('commands',[]) if c['type']=='environment.tint']
-        assert commands==[dict(type='environment.tint',args=dict(weight=weight,ticks=ticks*2))]
+        assert commands==[dict(type='environment.tint',args=dict(weight=weight,ticks=ticks*2,**(dict(target='grey',levels=32) if mode==3 else {})))]
     steering_cases=0
     if executable is not None:
         for velocity,target in (((65536,0,0),(0,0,100)),((65536,-32768,0),(100,-50,0)),((-65536,0,65536),(100,100,-100)),((0,65536,65536),(-100,-100,0))):
