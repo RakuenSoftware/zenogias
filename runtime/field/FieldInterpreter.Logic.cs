@@ -30,6 +30,7 @@ public sealed partial class FieldInterpreter
         // fe 0a / fe 0b packed (8008d684 / 8008d700): bit (packed &amp; 15) of the variable packed &gt;&gt; 4 set / cleared; 4 bytes.
         Register(0x10a, static vm => { int packed = vm.U16(2), variable = packed >> 4; vm.Set(variable, vm.Get(variable) | 1 << (packed & 15)); vm.Advance(4); });
         Register(0x10b, static vm => { int packed = vm.U16(2), variable = packed >> 4; vm.Set(variable, vm.Get(variable) & ~(1 << (packed & 15))); vm.Advance(4); });
+        Register(0xdf, static vm => { int divisor = vm.Operand(3, vm.U8(5), 0x40); vm.Store(vm.Get(vm.U16(1)) / (divisor == 0 ? 1 : divisor), 6); }); // 8009d768: 0 divides by 1
         Register(0xde, static vm => vm.Store(unchecked(vm.Get(vm.U16(1)) * vm.Operand(3, vm.U8(5), 0x40)), 6)); // 8009d6d8
         // 6d / 6e var angle amplitude flags (8009a6ac / 8009a768): var = (rsin / rcos(angle) * amplitude) >> 12 (8003f8b0 /
         // 8003f8cc); angle +3 (flags 0x40), amplitude +5 (0x20); 8 bytes.
