@@ -34,6 +34,10 @@ public sealed partial class FieldInterpreter
         Register(0x40, static vm => vm.Store(vm.Get(vm.U16(1)) ^ vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d4a0
         Register(0x41, static vm => vm.Store(vm.Get(vm.U16(1)) << vm.ImmediateOrVariable(3), 5)); // 8009d2d0 (sllv)
         Register(0x42, static vm => vm.Store(vm.Get(vm.U16(1)) >> vm.ImmediateOrVariable(3), 5)); // 8009d260 (srav)
+        Register(0x43, static vm => { int variable = vm.U16(1); vm.Set(variable, vm.Host.KernelRandom()); vm.Advance(3); });   // 8009d198: rand()
+        // a8 (8009d1f0): rand() first, then the limit operand: variable = rand * (limit + 1) >> 15.
+        Register(0xa8, static vm => { int draw = vm.Host.KernelRandom(); vm.Set(vm.U16(1), (int)((long)draw * (vm.ImmediateOrVariable(3) + 1)) >> 15); vm.Advance(5); });
+        Register(0x92, static vm => vm.ResetSlots());                              // 800a19b0
         Register(0x84, static vm => vm.Branch(vm.Get(0) < vm.ImmediateOrVariable(1), 5, 3));  // 80096644
         Register(0x85, static vm => vm.Branch(vm.ImmediateOrVariable(1) < vm.Get(0), 5, 3));  // 800966b4
         Register(0x86, static vm => vm.Branch(vm.Get(0) == vm.ImmediateOrVariable(1), 5, 3)); // 80096724
@@ -162,6 +166,16 @@ public sealed partial class FieldInterpreter
     }
 
     /// <summary>04 (800a1a8c): every slot at priority 7 restarts at entry 1; the running slot ends and the frame yields.</summary>
+    /// <summary>92 (800a19b0): every slot reset (as 800a2364), running and waited slot 0, +0x84 = 0, call depth 0, the
+    /// actor's frame ends; the PC stays, so entry 1 restarts on the next frame.</summary>
+    private void ResetSlots()
+    {
+        var entity = Entity;
+        foreach (var slot in entity.Slots) slot.Reset();
+        entity.CurrentSlot = 0; entity.WaitedSlot = 0; entity.WindowFlags = 0; entity.Depth = 0;
+        Yielded = true;
+    }
+
     private void RestartMainScripts()
     {
         var entity = Entity;

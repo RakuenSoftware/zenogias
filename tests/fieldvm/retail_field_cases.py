@@ -44,6 +44,9 @@ WARP, WARP_SIZE, WARP_BUFFERS = 0x800b2078, 0x3c, 0x800adb24   # fe 26 / fe 27 d
 # arguments at STUB+0x80 (FieldParticles; the engine runs the groups).
 PARTICLES, PARTICLES_SIZE, SELECTION, BANK_ACTOR, WORD44, RERUN = 0x800b02cc, 0x3c0, 0x800b2374, 0x800adb40, 0x800b0044, 0x800adb8c
 GROUP_STUB = 0x80
+# Light and colour matrices 800b221c..800b225b and the fe 0c words 800b21a0..800b21ab (FieldLighting); the kernel seed
+# 8005a1fc (43 / a8 draw from rand 8003fa38).
+LIGHTS, LIGHTS_SIZE, WORDS21A0, SEED = 0x800b221c, 0x40, 0x800b21a0, 0x8005a1fc
 FADE = (0x800adc04, 0x800adc08)   # the field loop's screen state (i32, 2 while a field runs) and the fader hold (s16)
 # COP2 code the camera handlers reach: SquareRoot0 / VectorNormal (80048c4c..), Square0 (8004a414), SetGeomScreen (8004a14c).
 GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a14c, 0x8004a150))
@@ -157,6 +160,8 @@ class Sandbox:
             self.w(AMBIENT, bytes(case['ambient'])); self.w(TRACK_HEIGHT, bytes([case['track_height']]))
             if 'warp' in case: self.w(WARP, bytes.fromhex(case['warp'])); self.w(WARP_BUFFERS, struct.pack('<I', case['warp_buffers']))
             if 'fade' in case: self.w(FADE[0], struct.pack('<i', case['fade'][0])); self.w(FADE[1], struct.pack('<h', case['fade'][1]))
+        if 'lights' in case: self.w(LIGHTS, bytes.fromhex(case['lights'])); self.w(WORDS21A0, bytes.fromhex(case['words21a0']))
+        if 'seed' in case: self.w(SEED, struct.pack('<I', case['seed']))
         if 'particles' in case:
             self.w(PARTICLES, bytes.fromhex(case['particles'])); self.w(SELECTION, struct.pack('<5i', *case['selection']))
             self.w(BANK_ACTOR, struct.pack('<i', case['bank_actor'])); self.w(WORD44, struct.pack('<i', case['word44'])); self.w(RERUN, struct.pack('<i', case['rerun']))
@@ -198,6 +203,8 @@ class Sandbox:
         launch = dict(mode=self.r(0x8005954c, 1)[0], formation=self.r(0x80059508, 1)[0], music=self.r(0x800594f8, 1)[0],
                       requested=struct.unpack('<I', self.r(0x800adb88, 4))[0], change=struct.unpack('<I', self.r(0x800adb18, 4))[0], mounts=list(self.r(CAMPAIGN + 0x22b1, 3)))
         result = {}
+        if 'lights' in case: result |= dict(lights=self.r(LIGHTS, LIGHTS_SIZE).hex(), words21a0=self.r(WORDS21A0, 12).hex())
+        if 'seed' in case: result |= dict(seed=struct.unpack('<I', self.r(SEED, 4))[0])
         if 'particles' in case:
             kind, a0, a1, done = struct.unpack('<4i', self.r(STUB + GROUP_STUB, 16))
             result = dict(particles=self.r(PARTICLES, PARTICLES_SIZE).hex(), selection=list(struct.unpack('<5i', self.r(SELECTION, 20))),
@@ -311,6 +318,13 @@ def instruction(rng, op):
     if op == 0xd6: return bytes([op]) + (u16(0x8000 | rng.choice([0, 1, 2, 3, rng.randrange(0x8000)])) if rng.random() < 0.7 else u16(variable(rng)))
     if op == 0x107: return bytes([0xfe, 0x07, rng.choice([0, 1, 2, rng.randrange(256)])])
     if op in PARTICLE_OPS: return particle_instruction(rng, op)
+    if op == 0x43: return bytes([op]) + u16(variable(rng))
+    if op == 0xa8: return bytes([op]) + u16(variable(rng)) + (u16(0x8000 | rng.choice([0, 1, 7, 100, 0x7fff])) if rng.random() < 0.7 else u16(variable(rng)))
+    if op == 0x92: return bytes([op])
+    if op == 0x10c: return bytes([0xfe, 0x0c]) + b''.join(u16(rng.randrange(0x10000)) for _ in range(6))
+    if op in (0x13d, 0x13e):
+        flags = rng.randrange(0x100); row = rng.choice([0, 1, 2, 3, 4, 9])
+        return bytes([0xfe, op & 0xff]) + (struct.pack('<h', row) if flags & 0x80 else u16(variable(rng))) + b''.join(struct.pack('<h', rng.randrange(-0x1000, 0x1000)) if flags & m else u16(variable(rng)) for m in (0x40, 0x20, 0x10)) + bytes([flags])
     if op in CAMERA_OPS or op in CONTROL_OPS: return camera_instruction(rng, op)
     if op == 0x71: return bytes([op]) + literal_or_variable(rng, list(range(16)) + [0x123])
     if op == 0x184:
@@ -417,7 +431,7 @@ def camera_block(rng):
 
 
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS
 
 
 def main():
@@ -463,6 +477,12 @@ def main():
                     case['positions'][c] = [(x0 + round(40 * math.cos(angle)) + rng.randrange(-8, 9)) << 16, case['positions'][c][1], (z0 - round(40 * math.sin(angle)) + rng.randrange(-8, 9)) << 16]
                 elif kind < 0.6:   # standing still: the compared position is the actor's own
                     case['stuck'][c][:3] = [v >> 16 for v in case['positions'][c]]
+            if op in (0x10c, 0x13d, 0x13e):
+                case['lights'] = bytes(rng.randrange(256) for _ in range(LIGHTS_SIZE)).hex(); case['words21a0'] = bytes(rng.randrange(256) for _ in range(12)).hex()
+                if op != 0x10c and not bytes.fromhex(case['code'])[10] & 0x80:   # a variable row: one of the rows the runtime takes
+                    offset = struct.unpack('<H', bytes.fromhex(case['code'])[2:4])[0]; vars_ = bytearray.fromhex(case['vars'])
+                    vars_[offset:offset + 2] = struct.pack('<h', rng.choice([0, 1, 2, 3, 9])); case['vars'] = vars_.hex()
+            if op in (0x43, 0xa8): case['seed'] = rng.randrange(1 << 32)
             if op in PARTICLE_OPS:   # templates, a bank selection inside the eight banks, the rerun gate
                 case['particles'] = bytes(rng.randrange(256) for _ in range(PARTICLES_SIZE)).hex()
                 case['selection'] = [rng.choice([0, 1, 3, 0xff]), rng.choice([0, 0x10, 0x20, 0x30, 5]), rng.randrange(4), rng.randrange(20), rng.randrange(8)]

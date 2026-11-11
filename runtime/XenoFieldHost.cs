@@ -468,6 +468,15 @@ public sealed partial class XenoFieldHost : IFieldHost
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field lighting: the engine refused {(fog ? "e5" : "fe 3f")} ({error}).");
     }
+    /// <summary>fe 3d / fe 3e: lights 0..2 of the document take their row (y up: the direction's y negated, 4096 = 1) and
+    /// colour column (4096 = 1, linear); rows past the three lights change words no light reads.</summary>
+    public void LightRowChanged(int row)
+    {
+        if ((uint)row > 2) return;
+        var m = Lighting.Matrices; int c = FieldLighting.ColourMatrix + row;
+        var error = Scene.SetDirectionalLight(Id(row), new Color(m[c] / 4096f, m[c + 3] / 4096f, m[c + 6] / 4096f), new Vector3(m[3 * row] / 4096f, -m[3 * row + 1] / 4096f, m[3 * row + 2] / 4096f), linearColor: true);
+        if (error != Error.Ok) throw new InvalidOperationException($"Field light {row}: the engine refused fe 3d / fe 3e ({error}).");
+    }
     public bool MenuDisabled { get => Field.MenuDisabled; set => Field.MenuDisabled = value; }
     public bool CompassHidden { get => Field.CompassHidden; set => Field.CompassHidden = value; }
     /// <summary>f1 started a screen colour layer: the engine's screen effect moves to the colour the layer reaches

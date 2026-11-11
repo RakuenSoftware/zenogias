@@ -189,6 +189,8 @@ public interface IFieldHost
     /// <summary>Light and depth-cue words (<see cref="FieldLighting"/>); <see cref="LightingChanged"/> hands them to the engine.</summary>
     FieldLighting Lighting { get; }
     void LightingChanged(bool fog);
+    /// <summary>fe 3d / fe 3e changed light <paramref name="row"/>'s direction or colour (<see cref="FieldLighting.Matrices"/>).</summary>
+    void LightRowChanged(int row);
     /// <summary>98 / 12 wait while one of 800adb2c (set), 8004f308 (-1) or 800adb90 (set) says the field is busy.</summary>
     bool FieldBusy { get; }
     /// <summary>98 / 12 cleared 800adbec: the field leaves for <see cref="FieldControl.Field"/> at entry variable 2.</summary>
@@ -376,6 +378,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual void FieldChangeRequested() => FieldChanges++;
     public FieldLighting Lighting { get; } = new();
     public virtual void LightingChanged(bool fog) { }
+    public virtual void LightRowChanged(int row) { }
     public bool MenuDisabled { get; set; }
     public bool CompassHidden { get; set; }
     public virtual void ScreenChanged(int layer) { }

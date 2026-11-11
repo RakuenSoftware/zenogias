@@ -165,6 +165,13 @@ internal static class RetailCases
                 host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
         if (item.TryGetProperty("battle", out var battle))
             for (int slot = 0; slot < 3; slot++) host.InGear[slot] = battle.GetProperty("mounts")[slot].GetInt32() != 0;
+        if (item.TryGetProperty("lights", out var lightsHex))
+        {
+            var words = Convert.FromHexString(lightsHex.GetString()!); var others = Convert.FromHexString(item.GetProperty("words21a0").GetString()!);
+            for (int index = 0; index < host.Lighting.Matrices.Length; index++) host.Lighting.Matrices[index] = BinaryPrimitives.ReadInt16LittleEndian(words.AsSpan(2 * index));
+            for (int index = 0; index < 6; index++) host.Lighting.Words21a0[index] = BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index));
+        }
+        if (item.TryGetProperty("seed", out var seed)) host.Random = new(seed.GetUInt32());
         bool particles = item.TryGetProperty("particles", out _);
         if (particles) { ParticleWords.Load(host.Particles, item); host.Pictures.ScriptRerun = item.GetProperty("rerun").GetInt32() != 0; }
         var vm = new FieldInterpreter(script, bank, host);
@@ -255,6 +262,15 @@ internal static class RetailCases
             string? difference = Diff(vm.Entities[actor], afterEntities[actor]);
             if (difference is not null) return $"actor {actor}: {difference}";
         }
+        if (after.TryGetProperty("lights", out var lightsAfter))
+        {
+            var words = Convert.FromHexString(lightsAfter.GetString()!); var others = Convert.FromHexString(after.GetProperty("words21a0").GetString()!);
+            for (int index = 0; index < host.Lighting.Matrices.Length; index++)
+                if (BinaryPrimitives.ReadInt16LittleEndian(words.AsSpan(2 * index)) != host.Lighting.Matrices[index]) return $"light matrices 800b{0x221c + 2 * index:x4}: retail {BinaryPrimitives.ReadInt16LittleEndian(words.AsSpan(2 * index))}, runtime {host.Lighting.Matrices[index]}";
+            for (int index = 0; index < 6; index++)
+                if (BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index)) != host.Lighting.Words21a0[index]) return $"800b{0x21a0 + 2 * index:x4}: retail {BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index))}, runtime {host.Lighting.Words21a0[index]}";
+        }
+        if (after.TryGetProperty("seed", out var seedAfter) && seedAfter.GetUInt32() != host.Random.Seed) return $"seed 8005a1fc retail {seedAfter.GetUInt32():x8}, runtime {host.Random.Seed:x8}";
         if (particles && ParticleWords.Diff(host.Particles, item, after, host) is { } particleDifference) return particleDifference;
         if (after.TryGetProperty("directions", out var directionsAfter))
             for (int actor = 0; actor < ActorCount; actor++)
