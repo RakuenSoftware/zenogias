@@ -44,9 +44,9 @@ internal static class DiscBattleContracts
         public void ReturnDestination(int field, int yaw, int entry, int mode) => Note("ReturnDestination");
         public void Movie(int mode, int file, int fade, int frames) => Note("Movie");
         public void SceneShake(int x, int y, int z, int ticks) => Note("SceneShake");
-        public void Choreography(int handle, int clip) => Note("Choreography");
-        public (int Resource, int Handle) BindChoreography(int participant, int asset) { Note("BindChoreography"); return (asset, participant); }
-        public void RemoveChoreography(int handle, int resource) => Note("RemoveChoreography");
+        public void Choreography(int handle, int clip) { Note("Choreography"); Playback?.PlayChoreography(handle, clip); }
+        public (int Resource, int Handle) BindChoreography(int participant, int asset) { Note("BindChoreography"); return Playback?.BindChoreography(participant, asset) ?? (asset, participant); }
+        public void RemoveChoreography(int handle, int resource) { Note("RemoveChoreography"); Playback?.RemoveChoreography(handle); }
         public void ResetCamera() => Note("ResetCamera");
         public void MusicFade(int volume, int ticks) => Note("MusicFade");
         public void Sound(bool resident, int sound, int volume, int pan) => Note("Sound");

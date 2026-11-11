@@ -37,6 +37,10 @@ public sealed partial class BattleCamera
     public const int FrameRadius = 0x78;
     public static readonly BattlePoint Up = new(0, 0x1000, 0);
 
+    /// <summary>The GTE's geometry offset (OFX, OFY): the draw context's 800b8288 (0xa0, 0xa4) unless an effect's sub 31
+    /// (800b45dc: SetGeomOffset 0xa0, 0x70) or sub 32 (800b45f0: 0xa0, 0xa4) changed it. Projections (the framing radius
+    /// 800bc7d4, bc case 17h) and the drawn view read it.</summary>
+    public int GeomOffsetX = OffsetX, GeomOffsetY = OffsetY;
     public int Rate = 0x200, Mask = -1, Smoothing = 1, Mode, RestoreMode;
     public bool Locked, GearHeightsOff;
     public short Pitch = 0xc0, Yaw, Roll;
@@ -130,9 +134,9 @@ public sealed partial class BattleCamera
     }
 
     // 800bc7d4..800bc85c: RotTransPers, then ((sx - a0) * 4)^2 + ((sy - a4) * 4)^2 with 14-bit wrap of each offset.
-    private static int Radius(in GteMatrix view, short x, short y, short z)
+    private int Radius(in GteMatrix view, short x, short y, short z)
     {
-        var (sx, sy) = FieldProjection.RotTransPers(view, (x, y, z), ScreenDistance, OffsetX, OffsetY);
+        var (sx, sy) = FieldProjection.RotTransPers(view, (x, y, z), ScreenDistance, GeomOffsetX, GeomOffsetY);
         int dx = (short)((sx - FrameCentreX) << 18 >> 16), dy = (short)((sy - FrameCentreY) << 18 >> 16);
         return unchecked(dx * dx + dy * dy);
     }
