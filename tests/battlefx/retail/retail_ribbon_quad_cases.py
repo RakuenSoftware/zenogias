@@ -2,7 +2,8 @@
 segments with random 3D points (equal points skipped by the routine), the projection 8004a67c stubbed to hand random screen
 points, a random width (800c3e9c), semi bits (800c3d4c), layer bytes (800d2fd8) and owner depth (800d3334). Recorded per
 call: whether a POLY_FT4 was made, its four corners, u/v, texture page, CLUT, code byte, and the segment counter
-800d2fcc. The C# runner (`ribboncases`) runs BattleRibbonDrawing.Quad on the same.
+800d2fcc, and the order-table entry AddPrim (80043b48, recorded) files it at. The owner depth includes the gate's edges
+(0, 1, fffh, 1000h, negative). The C# runner (`ribboncases`) runs BattleRibbonDrawing.Quad on the same.
 Usage: retail_ribbon_quad_cases.py OUT.json [count]"""
 import json, os, random, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -21,7 +22,7 @@ def main():
         layers = bytes(rng.choice([0, 0, rng.randrange(256)]) for _ in range(4))
         box.write(OPERAND, layers)
         box.w32(0x80059580, BUFFER); box.w32(0x80059534, BUFFER + 0x10000); box.w32(0x8005956c, OT)
-        box.w16(0x800c3e9c, width); box.w16(0x800c3d4c, semi); box.w32(0x800d2fd8, OPERAND); box.w16(0x800d3334, rng.randrange(0x10, 0x400))
+        box.w16(0x800c3e9c, width); box.w16(0x800c3d4c, semi); box.w32(0x800d2fd8, OPERAND); depth = rng.choice([rng.randrange(0x10, 0x400), 0, 1, 2, 3, 0xffd, 0xffe, 0xfff, 0x1000, 0x1001, rng.randrange(-0x8000, 0x8000)]); box.w16(0x800d3334, depth)
         box.w32(0x800d2fcc, 0)
         calls_out = []
         span = rng.choice([8, 64, 300])
@@ -34,18 +35,20 @@ def main():
                 bx.write(bx.cpu.reg_read(UC_MIPS_REG_A3), struct.pack('<hh', *s0))
                 bx.write(bx.r32(bx.cpu.reg_read(UC_MIPS_REG_SP) + 0x10), struct.pack('<hh', *s1))
                 bx.cpu.reg_write(UC_MIPS_REG_V0, 0x80)
+            filed = []
+            def add_prim(bx): filed.append((bx.cpu.reg_read(UC_MIPS_REG_A0) - OT) // 4)
             before = box.r32(0x80059580)
-            state = box.run(0x800b51b0, regs={UC_MIPS_REG_A0: A, UC_MIPS_REG_A1: B}, limit=200000, calls={0x8004a67c: project})
+            state = box.run(0x800b51b0, regs={UC_MIPS_REG_A0: A, UC_MIPS_REG_A1: B}, limit=200000, calls={0x8004a67c: project, 0x80043b48: add_prim})
             after = box.r32(0x80059580)
-            prim = box.read(before + 0x10, 0x28) if after - before == 0x38 else None
+            prim = box.read(before + 0x10, 0x28) if after - before == 0x38 and filed else None
             entry = dict(a=a, b=b, s0=s0, s1=s1, error=state['error'], counter=box.r32(0x800d2fcc), made=prim is not None)
             if prim:
                 h = lambda o: struct.unpack_from('<h', prim, o)[0]
                 entry.update(corners=[[h(8), h(10)], [h(0x10), h(0x12)], [h(0x18), h(0x1a)], [h(0x20), h(0x22)]],
                              uv=[[prim[0xc], prim[0xd]], [prim[0x14], prim[0x15]], [prim[0x1c], prim[0x1d]], [prim[0x24], prim[0x25]]],
-                             tpage=struct.unpack_from('<H', prim, 0x16)[0], clut=struct.unpack_from('<H', prim, 0xe)[0], code=prim[7])
+                             tpage=struct.unpack_from('<H', prim, 0x16)[0], clut=struct.unpack_from('<H', prim, 0xe)[0], code=prim[7], entry=filed[-1])
             calls_out.append(entry)
-        cases.append(dict(width=width, semi=semi, layers=list(layers), calls=calls_out))
+        cases.append(dict(width=width, semi=semi, layers=list(layers), depth=depth, calls=calls_out))
     json.dump(cases, open(out, 'w'))
     print(f'{len(cases)} runs, segments {sum(len(c["calls"]) for c in cases)}, made {sum(1 for c in cases for e in c["calls"] if e["made"])}, errors {sum(1 for c in cases for e in c["calls"] if e["error"])}')
 

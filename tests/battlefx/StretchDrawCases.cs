@@ -9,13 +9,14 @@ namespace Xeno.Tests.BattleFx;
 /// <summary>`stretchdrawcases FILE`: each retail case (retail/retail_stretch_draw_cases.py: module 4's draw 801fc508 in the
 /// MIPS sandbox, the projection a known line) run as BattleStretchDrawing.Copies with the same projection and PartCorners
 /// per copy and part: the corner vectors handed to RotTransPers4, in order, must match (handed as vertices 0, 1, 3, 2), and each POLY_FT4's u/v (u .. u + w -
-/// 1, v .. v + h - 1), texture page (+0a), CLUT (+0c) and colour word (+10) must be its part's.</summary>
+/// 1, v .. v + h - 1), texture page (+0a), CLUT (+0c) and colour word (+10) must be its part's, filed at the sprite's entry +2e (nothing outside
+/// entries 1 .. fffh).</summary>
 internal static class StretchDrawCases
 {
     public static int Run(string path)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));
-        int total = 0, failed = 0, quads = 0;
+        int total = 0, failed = 0, quads = 0, entries = 0, gated = 0;
         foreach (var item in document.RootElement.EnumerateArray())
         {
             total++;
@@ -27,6 +28,11 @@ internal static class StretchDrawCases
             var copies = drawing.Copies(parts, count, (x, y) => Math.Clamp(x * k + b, -0x8000, 0x7fff));
             var retail = item.GetProperty("corners").EnumerateArray().ToArray(); var packets = item.GetProperty("packets").EnumerateArray().ToArray();
             string? problem = item.GetProperty("error").ValueKind == JsonValueKind.String ? "retail run: " + item.GetProperty("error").GetString() : null;
+            // 801fc57c..801fc5c0: the sprite's entry +2e; 801fc674: nothing is drawn outside entries 1 .. fffh.
+            int entry = BattleCamera.OtzEntry(item.GetProperty("otz").GetInt32(), (short)item.GetProperty("bias").GetInt32());
+            bool drawn = BattleCamera.EntryDrawn(entry);
+            if (drawn) entries++; else { gated++; copies = []; }
+            if (problem == null && item.GetProperty("depth").GetInt32() != entry) problem = $"entry +2e {entry} retail {item.GetProperty("depth").GetInt32()}";
             if (problem == null && retail.Length != copies.Count * count) problem = $"retail drew {retail.Length} parts, C# {copies.Count} copies of {count}";
             int index = 0;
             foreach (int dx in copies)
@@ -43,11 +49,12 @@ internal static class StretchDrawCases
                     if (!uv.Zip(want).All(z => z.First.SequenceEqual(z.Second)) || p.GetProperty("tpage").GetInt32() != (parts[at + 0xa] | parts[at + 0xb] << 8)
                         || p.GetProperty("clut").GetInt32() != (parts[at + 0xc] | parts[at + 0xd] << 8) || (p.GetProperty("colour").GetUInt32() & 0xffffff) != (BitConverter.ToUInt32(parts, at + 0x10) & 0xffffff))
                         problem = $"copy at {dx} part {n}: packet {p} differs from the part";
+                    if (p.GetProperty("entry").GetInt32() != entry) problem = $"copy at {dx} part {n}: filed at entry {p.GetProperty("entry").GetInt32()}, C# {entry}";
                     quads++;
                 }
             if (problem != null) { failed++; if (failed <= 10) Console.WriteLine($"case {total}: {problem}"); }
         }
-        Console.WriteLine($"BATTLEFX_STRETCH_DRAW cases={total} failed={failed} quads={quads}");
+        Console.WriteLine($"BATTLEFX_STRETCH_DRAW cases={total} failed={failed} quads={quads} drawn_entries={entries} gated={gated}");
         return failed == 0 ? 0 : 1;
     }
 }

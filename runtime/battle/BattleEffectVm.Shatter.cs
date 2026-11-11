@@ -87,7 +87,8 @@ public sealed partial class BattleEffectVm
     /// (then clears it): 80022090, RotMatrix of the object's angles +00..+04 (8003f738) with row i scaled by +06 / +08 / +0a
     /// (ScaleMatrixL 8004974c), or with +40 bit 0 column j (MulMatrix0 8004920c with the identity at 80018644 rows-scaled);
     /// then a non-zero motion scale +3a scales every column by +3a &gt;&gt; 1 (800221c4: ScaleMatrix 80049dcc); the draw then puts
-    /// the place's whole parts in its translation (80049d9c).</summary>
+    /// the place's whole parts in its translation (80049d9c). Then each module drawing's draw writes its state
+    /// (<see cref="BattleModuleDrawing.Draw"/>).</summary>
     private void DrawModelMatrices()
     {
         foreach (var task in Tasks)
@@ -95,11 +96,18 @@ public sealed partial class BattleEffectVm
             if (task.Released || task.Model == null || (task.U32(0x3c) & 3) != 2 || task.DrawRoutine != 0) continue;
             int type = (int)((task.U32(0x40) >> 13) & 0xf);
             if (type is not (2 or 7 or 15)) continue;
-            var o = task.Object;
-            void S16(int at, int v) => BinaryPrimitives.WriteInt16LittleEndian(o.AsSpan(at), unchecked((short)v));
-            if ((task.U32(0x3c) & 0x10000000u) != 0) { ObjectRotation(task); task.Set32(0x3c, task.U32(0x3c) & ~0x10000000u); }
-            BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x20), task.S16(2)); BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x24), task.S16(6)); BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x28), task.S16(0xa));
+            RebuildObjectMatrix(task);
         }
+        foreach (var task in Tasks) if (!task.Released && task.ModuleDrawing is { } drawing) drawing.Draw();
+    }
+
+    /// <summary>80022038 (rebuild the object's matrix +0c when +3c bit 28 is set, then clear it) and 80049d9c (the place's whole
+    /// parts as its translation +20..+28).</summary>
+    public static void RebuildObjectMatrix(BattleEffectTask task)
+    {
+        var o = task.Object;
+        if ((task.U32(0x3c) & 0x10000000u) != 0) { ObjectRotation(task); task.Set32(0x3c, task.U32(0x3c) & ~0x10000000u); }
+        BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x20), task.S16(2)); BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x24), task.S16(6)); BinaryPrimitives.WriteInt32LittleEndian(o.AsSpan(0x28), task.S16(0xa));
     }
 
     /// <summary>80022090: the object's matrix +0c rotation (see <see cref="DrawModelMatrices"/>).</summary>

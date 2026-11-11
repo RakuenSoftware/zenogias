@@ -76,6 +76,12 @@ public sealed class BattleRibbonDrawing : BattleModuleDrawing
         return ((0xc0 + (n & 7)) & 0xff, (0xc1 + (n & 7)) & 0xff, 0xf0, 0xf7, page, 0x1ee << 6 | (0x3f0 >> 4 & 0x3f));
     }
 
+    /// <summary>800b52bc..800b5334: segment <paramref name="n"/>'s order-table entry, the owner's +2e (800d3334, set by 800b5588)
+    /// plus 2 (behind) when operand byte n &gt;&gt; 3 (800d2fd8) is not 0, else minus 2 (in front); the segment is drawn only at an
+    /// entry 1 .. fffh (<see cref="BattleCamera.EntryDrawn"/>), and an undrawn one neither counts (800d2fcc) nor chains its
+    /// corners.</summary>
+    public static int Entry(int ownerEntry, int layerByte) => (short)ownerEntry + (layerByte != 0 ? 2 : -2);
+
     /// <summary>800b5588; true when the ribbon ends (its +0c, the default free).</summary>
     public override bool Tick()
     {

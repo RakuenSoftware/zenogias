@@ -183,11 +183,65 @@ public sealed class BattleStretchDrawing(BattleEffectTask task) : BattleModuleDr
 }
 
 /// <summary>Module 5's drawing (801fc6fc; tick 801fc0ec): +48..+50 the place it started from, +38 -= the task's forward
-/// speed +18 each frame.</summary>
+/// speed +18 each frame. Its draw (801fc5c4) puts the task back at the start, rebuilds the task's object matrix (80022038)
+/// with the place's whole parts as its translation (80049d9c), composes the frame's view 8004fbb8 with it (CompMatrix
+/// 8004931c) and draws the task's built parts 16 times side by side (<see cref="Offsets"/>, <see cref="PartCorners"/>), each
+/// part a POLY_FT4 filed at its own entry (<see cref="BattleCamera.QuadEntry"/>).</summary>
 public sealed class BattleTrailDrawing(BattleEffectTask task, int x, int y, int z) : BattleModuleDrawing
 {
     public readonly BattleEffectTask Task = task;
     public readonly int StartX = x, StartY = y, StartZ = z;
     public int Length;
     public override bool Tick() { Length -= Task.S32(0x18); return false; }
+
+    /// <summary>801fc5e4..801fc654: the task's place becomes the start (+48..+50), 80022038 rebuilds its object matrix when +3c
+    /// bit 28 is set, and 80049d9c puts the place's whole parts in the matrix's translation.</summary>
+    public override void Draw()
+    {
+        Task.Set32(0, StartX); Task.Set32(4, StartY); Task.Set32(8, StartZ);
+        BattleEffectVm.RebuildObjectMatrix(Task);
+    }
+
+    /// <summary>The matrix the parts are projected with (801fc658..801fc680): CompMatrix(the frame's view, the task's object
+    /// matrix at its place).</summary>
+    public Xeno.Field.GteMatrix Matrix(in Xeno.Field.GteMatrix view) => Xeno.Field.PsxGte.CompMatrix(view, BattleEffectVm.ObjectMatrix(Task) with { TX = Task.S16(2), TY = Task.S16(6), TZ = Task.S16(0xa) });
+
+    /// <summary>801fc000: the parts' bounding width (right - left of x .. x + w).</summary>
+    public static int Width(byte[] parts, int count)
+    {
+        int left = 0x400, right = -0x400;
+        for (int n = 0; n < count; n++)
+        {
+            int at = n * Xeno.Disc.SpriteBank.PartSize, x = (short)(parts[at] | parts[at + 1] << 8);
+            left = Math.Min(left, x); right = Math.Max(right, x + parts[at + 6]);
+        }
+        return (short)right - (short)left;
+    }
+
+    /// <summary>801fc684..801fc6cc: the 16 x offsets the parts are drawn at: (+38 &gt;&gt; 16) % width - width, then a width
+    /// further each time; none for a width of 0 (the division is undefined).</summary>
+    public int[] Offsets(int width)
+    {
+        if (width == 0) return [];
+        var offsets = new int[16]; int x = (short)(Length >> 16) % width - width;
+        for (int copy = 0; copy < 16; copy++, x += width) offsets[copy] = x;
+        return offsets;
+    }
+
+    /// <summary>801fc110 for part <paramref name="n"/> at x offset <paramref name="dx"/>: the corner vectors v0..v3 handed to
+    /// RotTransPers4 (z 0): (x, y), (x + w, y), (x + w, y + h), (x, y + h) with the two x swapped when mirrored (+14 bit 4)
+    /// and the two y when flipped (bit 5), plus the offset, kept to 16 bits and shifted by +40 bits 8..12 (as s16); none when
+    /// v1's x is negative, and v0 / v3 start at x 0 when v0's is. Packet corners 0, 1, 2, 3 are v0, v1, v3, v2 (u .. u + w - 1,
+    /// v .. v + h - 1 across them).</summary>
+    public static (short X, short Y)[]? PartCorners(byte[] parts, int n, int dx, int shift)
+    {
+        int at = n * Xeno.Disc.SpriteBank.PartSize, x = (short)(parts[at] | parts[at + 1] << 8), y = (short)(parts[at + 2] | parts[at + 3] << 8);
+        int w = parts[at + 6], h = parts[at + 7]; uint flags = BitConverter.ToUInt32(parts, at + 0x14);
+        int x0 = (flags & 0x10) != 0 ? x + w : x, x1 = (flags & 0x10) != 0 ? x : x + w, y0 = (flags & 0x20) != 0 ? y + h : y, y1 = (flags & 0x20) != 0 ? y : y + h;
+        short X(int v) => (short)((short)(v + dx) << shift); short Y(int v) => (short)((short)v << shift);
+        short left = X(x0), right = X(x1);
+        if (right < 0) return null;
+        if (left < 0) left = 0;
+        return [(left, Y(y0)), (right, Y(y0)), (right, Y(y1)), (left, Y(y1))];
+    }
 }

@@ -11,6 +11,9 @@ public abstract class BattleModuleDrawing
 {
     /// <summary>The module's tick (kernel +08), once per battle frame; true when the task ends itself (its +0c).</summary>
     public abstract bool Tick();
+    /// <summary>What the module's draw (kernel +04) writes into task state before it draws (once per battle frame, in the
+    /// frame's draw pass); nothing by default.</summary>
+    public virtual void Draw() { }
 }
 
 /// <summary>
