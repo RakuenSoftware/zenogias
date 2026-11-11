@@ -214,6 +214,8 @@ class Sandbox:
         if 'lights' in case: self.w(LIGHTS, bytes.fromhex(case['lights'])); self.w(WORDS21A0, bytes.fromhex(case['words21a0']))
         if 'seed' in case: self.w(SEED, struct.pack('<I', case['seed']))
         if 'started' in case: self.w(0x800adb1c, struct.pack('<I', case['started']))
+        if 'start_frames' in case:   # fe 02: 800adc18, and 80095a7c returns the case's screen point (its GTE projection is the projection oracle's)
+            self.w(0x800adc18, struct.pack('<I', case['start_frames'])); self.w(0x80095a7c, words(0x3c088017, 0x8d090008, 0xac890000, 0x8d09000c, 0x03e00008, 0xaca90000))
         if 'campaign' in case:
             c = case['campaign']
             self.w(CAMPAIGN + 0x1924, struct.pack('<i', c['gold'])); self.w(CAMPAIGN + 0x1d30, struct.pack('<2H', c['recruited'], c['frame'])); self.w(0x8004f308, struct.pack('<i', c['music_step']))
@@ -430,6 +432,7 @@ def instruction(rng, op):
     if op == 0x183: return bytes([0xfe, 0x83]) + literal_or_variable(rng, [1, 3, 0x81, 0])
     if op == 0x1cf: return bytes([0xfe, 0xcf]) + literal_or_variable(rng, [2, 70, 0x200, 0x4046]) + literal_or_variable(rng, [0, 1, 3])
     if op in TRIGGER_OPS: return bytes([op, 0]) + u16(rng.randrange(0x10000))   # quad index set by the case
+    if op == 0x102: return bytes([0xfe, 0x02, rng.choice([0, 1, 2, 3, 0xfb, 0xff])]) + u16(rng.randrange(0x10000))
     if op in (0x13a, 0x13b): return bytes([0xfe, op & 0xff]) + literal_or_variable(rng, [0, 1, 5, 10, 11, 0xfc, 0xfd, 0xfe, 0xff])
     if op in (0x10a, 0x10b): return bytes([0xfe, op & 0xff]) + u16(variable(rng) << 4 | rng.randrange(16))
     if op == 0x8e: return bytes([op]) + struct.pack('<I', rng.choice([0, 1, 50, 9999999, rng.randrange(1 << 32)])) + u16(rng.randrange(0x10000))
@@ -562,7 +565,7 @@ MENU_OPS = [0x155, 0x1da, 0x157, 0x158, 0x159, 0x15a, 0x156, 0x1cf, 0x187, 0x199
 # The title field's words: fe e0, fe 86, fe cd, fe 83.
 TITLE_OPS = [0x1e0, 0x186, 0x1cd, 0x183]
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb, 0xde, 0xdf, 0x6d, 0x6e, 0x10a, 0x10b] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS + TITLE_OPS + TRIGGER_OPS + CAMPAIGN_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb, 0xde, 0xdf, 0x6d, 0x6e, 0x10a, 0x10b, 0x102] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS + TITLE_OPS + TRIGGER_OPS + CAMPAIGN_OPS
 
 
 def main():
@@ -614,7 +617,13 @@ def main():
                     offset = struct.unpack('<H', bytes.fromhex(case['code'])[2:4])[0]; vars_ = bytearray.fromhex(case['vars'])
                     vars_[offset:offset + 2] = struct.pack('<h', rng.choice([0, 1, 2, 3, 9])); case['vars'] = vars_.hex()
             if op == 0x17f: case['battle_requested'] = rng.choice([0, 1])
-            if op == 0xb5: case['started'] = rng.choice([0, 1, 1])
+            if op == 0xb5:
+                case['started'] = rng.choice([0, 1, 1])
+                if not int(case['code'][2:6], 16) & 0x80:   # a variable sector: within reach of the overlay's turn table 800aea64 (farther reads leave the overlay; the runtime refuses)
+                    offset = struct.unpack('<H', bytes.fromhex(case['code'][2:6]))[0]; vars_ = bytearray.fromhex(case['vars'])
+                    vars_[offset:offset + 2] = struct.pack('<h', rng.randrange(-0x40, 0x40)); case['vars'] = vars_.hex()
+            if op == 0x102:
+                case['start_frames'] = rng.choice([0, 0, 0, 1, 4]); case['screen_point'] = [rng.choice([0x20, 0x21, 0x11f, 0x120, rng.randrange(-40, 360)]), rng.choice([0x20, 0x21, 0xbf, 0xc0, rng.randrange(-40, 260)])]
             if op in (0x43, 0xa8): case['seed'] = rng.randrange(1 << 32)
             if op in PARTICLE_OPS:   # templates, a bank selection inside the eight banks, the rerun gate
                 case['particles'] = bytes(rng.randrange(256) for _ in range(PARTICLES_SIZE)).hex()

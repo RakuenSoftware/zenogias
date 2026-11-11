@@ -118,6 +118,17 @@ public sealed partial class FieldInterpreter
             camera.AreaX = (short)vm.S16(1); camera.AreaZ = (short)vm.S16(3); camera.AreaWidth = (short)vm.S16(5); camera.AreaDepth = (short)-vm.S16(7);
             vm.Advance(9);
         });
+        // fe 02 actor target (80095b3c): while 800adc18 counts the field's first frames, or while the actor (8009cd7c, byte
+        // +2) projects (80095a7c: CompMatrix of the view and the actor, RotTransPers of its origin) to 0x21 &lt;= x &lt; 0x120,
+        // 0x21 &lt;= y &lt; 0xc0, the PC moves past (+5); otherwise it jumps to the u16 at +3. The frame ends unless the
+        // counter was running.
+        Register(0x102, static vm =>
+        {
+            if (vm.Host.Control.StartFrames != 0) { vm.Advance(5); return; }
+            var (x, y) = vm.Host.ActorScreenPoint(vm.ActorOperandOrLeader(2), 0);
+            vm.Yielded = true;
+            if ((uint)(y - 0x21) < 0x9f && (uint)(x - 0x21) < 0xff) vm.Advance(5); else vm.JumpTo(vm.U16(3));
+        });
         Register(0x97, static vm => { vm.Host.Camera.RotationAvoid = (byte)vm.ImmediateOrVariable(1); vm.Advance(3); });
         Register(0xa1, static vm =>                                                                  // 8009a670
         {
