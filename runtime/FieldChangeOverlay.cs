@@ -128,6 +128,12 @@ public sealed partial class FieldChangeOverlay : CanvasLayer
             field.ScreenEffect.Color = Colors.White;
             if (field.SetScreenColorEffect(new(0, 0, 0, 1), Scaled(Ticks + 1), CanvasItemMaterial.BlendModeEnum.Add, releaseWhenZero: true) != Error.Ok) throw new InvalidOperationException("Cannot release the white field change fader.");
         }
+        Entered();
+    }
+    /// <summary>The new field runs: the remaining frames are drawn over it (its fade-in is the caller's).</summary>
+    public void Entered()
+    {
+        if (Phase != Stage.Loading) throw new InvalidOperationException("The field change entered a field before leaving the old one.");
         Phase = Stage.Entering; Frame = 0; Fader = 0;
         if (EnteringFrames == 0) { Phase = Stage.Done; Completed?.Invoke(); Stepped?.Invoke(this); QueueFree(); return; }
         Apply(); Stepped?.Invoke(this);

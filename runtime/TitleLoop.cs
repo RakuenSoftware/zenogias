@@ -86,6 +86,17 @@ public partial class TitleLoop : Node
     public void DiscFieldReady(DiscFieldView view)
     {
         DiscField = view; SceneTickHz = DiscFieldHz; SceneTickAccumulator = 0; Audio.PresentationHz = SceneTickHz; Paused = false;
+        // 800a5c40 after the load: the old frame is drawn over the new field's first frames (modes 2 to 5); mode 5 first
+        // moves it into the new field's VRAM at (320,255). The fade-in itself is the field's screen layer (DiscFieldView).
+        if (_fieldChange is { Phase: FieldChangeOverlay.Stage.Loading } change)
+        {
+            if (change.Mode == 5 && change.Picture is { } old)
+            {
+                using var frame = old.GetImage(); var written = view.Vram.WriteOldFrame(frame);
+                if (written != Error.Ok) { FieldFailed("The mode-5 field change could not move the old frame: " + written); return; }
+            }
+            if (change.Mode == 1) change.Enter(view.Field, SceneTickHz); else change.Entered();
+        }
     }
 
     public void ChangeField(int id, int entry = 0, WorldMapArrival? worldMap = null)
