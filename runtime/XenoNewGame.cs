@@ -222,7 +222,8 @@ public static class XenoNewGame
         }
         if (party.Count == 0) throw new InvalidDataException("The initial party is empty.");
         int available = BinaryPrimitives.ReadUInt16LittleEndian(data[0x1d30..]), locked = BinaryPrimitives.ReadUInt16LittleEndian(data[0x2318..]);
-        var availableParty = new JsonArray(); for (int character = 0; character < Characters; character++) if ((available & 1 << character) != 0) availableParty.Add(character);
+        // Bit 11 of the recruited word is the field guest (XenoWorld.FieldGuest): membership, no record; the loader reads it as such.
+        var availableParty = new JsonArray(); for (int character = 0; character <= XenoWorld.FieldGuest; character++) if ((available & 1 << character) != 0) availableParty.Add(character);
         var gears = new JsonObject(); var stats = new JsonObject();
         for (int character = 0; character < Characters; character++)
         {

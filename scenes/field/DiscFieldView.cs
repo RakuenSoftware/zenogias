@@ -57,7 +57,7 @@ public partial class DiscFieldView : Node3D
             Host = new XenoFieldHost(Field, world, State)
             {
                 Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
-                Entrances = FieldSceneSource.Entrances(archive.Script), DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
+                Entrances = FieldSceneSource.Entrances(archive.Script), EncounterTable = archive.Encounters, DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
             Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, disc));
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);

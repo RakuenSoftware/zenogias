@@ -60,9 +60,35 @@ public sealed class XenoFieldHost : IFieldHost
     /// by the actor motion owner (not yet on the disc path).</summary>
     public void ActorChanged(int actor, ActorChange change)
     {
+        if (change == ActorChange.Direction) { Walk(actor); return; }
+        if (change == ActorChange.Animation) { Animate(actor); return; }
         if (change != ActorChange.Rotation || !Scene.Actors.TryGetValue(Id(actor), out var node)) return;
         var words = Actor(actor);
         node.Rotation = new(-(short)words.RotationX * Mathf.Tau / 4096, (short)words.RotationY * Mathf.Tau / 4096, -(short)words.RotationZ * Mathf.Tau / 4096);
+    }
+
+    /// <summary>800821f4: the actor's drawing plays animation +0xe8 through the engine's character owner (the sprite bank's
+    /// clip "animation.N"). An actor without a sprite drawing (a model, nothing bound yet) has no clip to change; a bank
+    /// without the clip stops with the actor, animation and bank.</summary>
+    private void Animate(int actor)
+    {
+        int animation = (short)Actor(actor).Animation;
+        var result = Scene.SetActorAnimation(Id(actor), "animation." + animation.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (result is Error.Ok or Error.DoesNotExist) return;
+        throw new InvalidOperationException($"Field actor {actor}: its sprite bank has no animation {animation} (800821f4): {result}.");
+    }
+
+    /// <summary>The one actor mover is the scene's (MoveActor, walk surface and collision): the controlled actor walks one
+    /// 30 Hz frame along its walk direction +0x104 unless bit 15 (stand) is set. The direction's axes (x += sin, z -= cos,
+    /// 4096 per turn) follow the kernel convention the world-map movers use; not yet checked against a field capture.</summary>
+    private void Walk(int actor)
+    {
+        if (actor != Field.ControlledEntity || !Scene.Actors.ContainsKey(Id(actor))) return;
+        int direction = Actor(actor).Direction;
+        Scene.EventControlledInput = true;
+        if ((direction & 0x8000) != 0) return;
+        float angle = (direction & 0xfff) * Mathf.Tau / 4096;
+        Scene.MoveActor(new Vector3(Mathf.Sin(angle), 0, -Mathf.Cos(angle)), 1.0 / 30, Id(actor));
     }
 
     /// <summary>8009e574: the actor stands at (x, z) on the walk surface (height from the surface under it, 0 off it).</summary>
@@ -126,15 +152,25 @@ public sealed class XenoFieldHost : IFieldHost
         PlaceActor(actor, row.X, row.Z);
     }
 
-    /// <summary>800b21ce / 800b2176: set by opcodes not yet on the disc path; clear.</summary>
+    /// <summary>800b21ce: set by opcodes not yet on the disc path; clear.</summary>
     public bool IdleMarksSuppressed => false;
-    public bool PlayerControlHeld => false;
-    /// <summary>a7's free path: the scene's player control runs from the pad this frame (800adb68 = 1).</summary>
-    public void ControlPlayer(int actor)
+    /// <summary>800b2176: the control-lock word (XenoFieldState.EncountersEnabled mirrors it being 0).</summary>
+    public bool PlayerControlHeld => !Field.EncountersEnabled;
+    /// <summary>a7's scene part: 800adb68 = 1 (the player had its control step). Talking is the scene's interaction
+    /// owner (InteractionRequested), the retail talk check 80081f5c's equivalent.</summary>
+    public void PlayerControlStep(int actor) => Field.PlayerControlTick = true;
+    /// <summary>The field archive's encounter section (80079288 steps it).</summary>
+    public byte[] EncounterTable { get; init; } = [];
+    /// <summary>80079288: field random encounters are not on the disc path yet; a field that has an encounter table stops
+    /// here with the routine's address, one without has nothing to step.</summary>
+    public void EncounterStep()
     {
-        Field.PlayerControlTick = true;
-        if (!Scene.ControlEnabled) Scene.ControlEnabled = true;
+        if (EncounterTable.Length != 0) throw new NotSupportedException("Field random encounters (80079288, called by a7 while a direction is held) are not on the disc path yet.");
     }
+    /// <summary>800b2354 (fe d9).</summary>
+    public bool AlternatePadDirections => Field.ControlsReversed != 0;
+    /// <summary>27: the actor stops: its integrator state in the scene (velocity, acceleration, destination) is cleared.</summary>
+    public void StopMotion(int actor) { if (Scene.ActorMotion.TryGetValue(Id(actor), out var motion)) motion.Reset(); }
     /// <summary>fe 41: the slot's in-Gear byte (campaign +0x22b1 + slot) is set. The campaign keeps that byte on the slot's
     /// roster record; an empty slot or the guest's slot has none, and a member who joins later starts on foot
     /// (XenoWorld.JoinParty clears it), so retail's write to an empty slot leaves nothing to observe.</summary>
@@ -321,5 +357,28 @@ public sealed class XenoFieldHost : IFieldHost
                 break;
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused {change} ({error}).");
+    }
+    /// <summary>The actor stands at the 16.16 point (the scene node takes it; the engine keeps the position).</summary>
+    public void MoveActorTo(int actor, Fixed3 position)
+    {
+        var placed = Scene.SetActorPosition(Id(actor), ToScene(position));
+        if (placed != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot move: {placed}.");
+    }
+    /// <summary>80081f80: the model faces the walk direction (as rotation y, 4096 per turn).</summary>
+    public void FaceDirection(int actor, int direction)
+    {
+        if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Rotation = node.Rotation with { Y = (short)direction * Mathf.Tau / 4096 };
+    }
+    /// <summary>Kernel ratan2 8004b32c over the executable's octant (BattlingArctangent.FromExecutable).</summary>
+    public int Ratan2(int a, int b) => (Arctangent ?? throw new InvalidOperationException("The field host has no ratan2 table.")).Atan2(a, b);
+    /// <summary>e8/e9: the drawn position of the given axes (whole field units; y grows downward).</summary>
+    public void SetDrawnPosition(int actor, int? x, int? y, int? z)
+    {
+        if (!Scene.Actors.TryGetValue(Id(actor), out var node)) throw new InvalidOperationException($"Field actor {actor} has no scene node.");
+        var at = node.Position;
+        if (x is int px) at.X = px / 64f;
+        if (y is int py) at.Y = -py / 64f;
+        if (z is int pz) at.Z = pz / 64f;
+        Scene.SetActorPosition(Id(actor), at);
     }
 }
