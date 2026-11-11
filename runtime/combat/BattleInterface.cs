@@ -37,13 +37,16 @@ public sealed class BattleInterface : IDisposable
     private readonly List<ScreenQuad> _drawings=new(512),_rasters=new(256),_fills=new(4);
     private bool _invalid;
     private readonly int[] _partyColumns=[],_partyOffsets=[];
+    /// <summary>The columns start at 800c3068 (<see cref="BattlePartyWindow.Columns"/>, on foot and mounted); a converted
+    /// document holds only the mounted part from 800c3076 (<see cref="GearPartyWindow"/>).</summary>
+    private readonly bool _footRows;
     private readonly CockpitGlyph[] _cockpitGlyphs=new CockpitGlyph[GearCockpit.Capacity];
     private GearCommandPanel? _panel;
     /// <summary>80088b80's state for this battle, on its own generator (never <c>XenoWorld.RandomSeed</c>).</summary>
     private readonly GearCockpitDecoration _decoration=new();
     private long _panelTurn=-1;
     private readonly PartyWindowSprite[] _timeLabels=new PartyWindowSprite[3*BattlePartyWindow.TimeLabelGlyphs];
-    private readonly PartyWindowGlyph[] _partyGlyphs=new PartyWindowGlyph[27],_fuelGlyphs=new PartyWindowGlyph[GearFuelLine.Capacity];
+    private readonly PartyWindowGlyph[] _partyGlyphs=new PartyWindowGlyph[3*BattlePartyWindow.RowGlyphs],_fuelGlyphs=new PartyWindowGlyph[GearFuelLine.Capacity];
     public int MenuQuadCapacity { get; }
     public int PartyQuadCapacity { get; }
     public int FuelQuadCapacity { get; }
@@ -53,7 +56,7 @@ public sealed class BattleInterface : IDisposable
     /// <summary>Everything the interface binds at load, from either source: the glyph atlas (which owns every texture), the
     /// raster labels by name, the window style and the layout tables (combat) or the result screen's fixed pieces.</summary>
     private sealed record Source(ScreenGlyphAtlas Atlas,IReadOnlyList<(string Name,Texture2D Texture,Vector2 Size)> Names,Color WindowColor,CanvasItemMaterial.BlendModeEnum WindowBlend,
-        BattleMenuGlyph[][] Menus,int[]? Descriptors,int[]? PartyColumns,int[]? PartyOffsets,bool Result,IReadOnlyList<(int Id,Texture2D Texture,Vector2 Size)> Portraits,
+        BattleMenuGlyph[][] Menus,int[]? Descriptors,int[]? PartyColumns,int[]? PartyOffsets,bool FootRows,bool Result,IReadOnlyList<(int Id,Texture2D Texture,Vector2 Size)> Portraits,
         BattleLabelGlyph[] Summary,BattleLabelGlyph[] Progress,Texture2D[] Bars,IReadOnlyList<(string Name,Vector2 Position)> Headings);
 
     /// <summary>The interface of a converted install (reference pipeline): its document and the textures it names.</summary>
@@ -130,7 +133,7 @@ public sealed class BattleInterface : IDisposable
                     var position=heading.GetProperty("position");headings.Add((heading.GetProperty("name").GetString()!,new(position[0].GetSingle(),position[1].GetSingle())));
                 }
             }
-            return new(atlas,names,color,blend,menus,descriptors,columns,offsets,result,faces,summary,progress,barTextures,headings);
+            return new(atlas,names,color,blend,menus,descriptors,columns,offsets,false,result,faces,summary,progress,barTextures,headings);
         }
         catch { atlas.Dispose();throw; }
     }
@@ -157,7 +160,7 @@ public sealed class BattleInterface : IDisposable
             var menus=data.Menus.Select(page=>page.Select(row=>new BattleMenuGlyph(row.Glyph,new(row.X,row.Y),row.Flags)).ToArray()).ToArray();
             var atlas=new ScreenGlyphAtlas(glyphs,textures);
             var (r,g,b)=data.WindowColor;
-            return new(atlas,names,new(r/255f,g/255f,b/255f,1),CanvasItemMaterial.BlendModeEnum.Sub,menus,data.Result?null:data.Descriptors,data.Result?null:data.PartyColumns,data.Result?null:data.PartyOffsets,data.Result,faces,
+            return new(atlas,names,new(r/255f,g/255f,b/255f,1),CanvasItemMaterial.BlendModeEnum.Sub,menus,data.Result?null:data.Descriptors,data.Result?null:data.PartyColumns,data.Result?null:data.PartyOffsets,true,data.Result,faces,
                 Labels(data.SummaryLabels),Labels(data.ProgressLabels),bars,data.RewardHeadings.Select(h=>(h.Name,new Vector2(h.X,h.Y))).ToList());
         }
         catch { foreach (var texture in textures.Values) texture.Dispose();throw; }
@@ -210,8 +213,8 @@ public sealed class BattleInterface : IDisposable
             if (source.Descriptors is { } descriptors) { if (descriptors.Length!=48) throw new ArgumentException("Invalid original consumable descriptor count.");descriptors.CopyTo(_descriptors,0); }
             if (source.PartyColumns is { } columns && source.PartyOffsets is { } offsets)
             {
-                if (columns.Length!=GearPartyWindow.HpColumns || offsets.Length!=GearPartyWindow.LayoutOffsets) throw new ArgumentException("Invalid original party window columns.");
-                _partyColumns=columns;_partyOffsets=offsets;
+                if (columns.Length!=(source.FootRows?BattlePartyWindow.Columns:GearPartyWindow.HpColumns) || offsets.Length!=GearPartyWindow.LayoutOffsets) throw new ArgumentException("Invalid original party window columns.");
+                _partyColumns=columns;_partyOffsets=offsets;_footRows=source.FootRows;
             }
             int largestGlyph=0;foreach (var glyph in _atlas.Glyphs) if (glyph!=null) largestGlyph=Math.Max(largestGlyph,glyph.Length);
             PartyQuadCapacity=(_partyGlyphs.Length+_timeLabels.Length)*largestGlyph;FuelQuadCapacity=GearCockpit.Capacity*largestGlyph;
@@ -257,17 +260,26 @@ public sealed class BattleInterface : IDisposable
         }
         return Render(key,Vector2.Zero);
     }
-    /// <summary>The mounted rows of the original party window (see <see cref="GearPartyWindow"/>); on-foot rows are not converted.</summary>
+    /// <summary>
+    /// The party window rows (800742a0) of every filled slot: from a disc interface both forms (<see cref="BattlePartyWindow.AppendRows"/>:
+    /// on foot HP / maximum HP and the AP stock, mounted Gear HP and fuel), from a converted document the mounted rows only
+    /// (<see cref="GearPartyWindow"/>). The AP-or-fuel selector (work+853dh+slot*1e4h) is taken as 2 for a mounted member
+    /// (80082784 stores 2 when a member boards) and 1 on foot; its battle-start value is not established in the overlay.
+    /// </summary>
     public Error DrawPartyWindow(string key,BattleState battle)
     {
         if (_result) return Error.InvalidParameter;
         int count=0,layout=GearPartyWindow.Layout(battle);bool any=false;
         for (int slot=0;slot<3;slot++)
         {
-            var member=battle[slot];if (!member.Filled || !member.Mounted) continue;
+            var member=battle[slot];if (!member.Filled || !member.Mounted && !_footRows) continue;
             if (_partyColumns.Length==0) return Error.FileMissingDependencies;
             any=true;var gear=member.Character.Gear;
-            if (!GearPartyWindow.Append(_partyGlyphs,ref count,_partyColumns,_partyOffsets,layout,slot,gear.Hp,gear.MaxHp,gear.Fuel)) return Error.InvalidData;
+            if (_footRows)
+            {
+                if (!BattlePartyWindow.AppendRows(_partyGlyphs,ref count,_partyColumns,_partyOffsets,layout,slot,member.Mounted,member.Mounted?2:1,member.Mounted?gear.Hp:member.Hp,member.Mounted?gear.MaxHp:member.MaxHp,member.Character.ApStock,gear.Fuel)) return Error.InvalidData;
+            }
+            else if (!GearPartyWindow.Append(_partyGlyphs,ref count,_partyColumns,_partyOffsets,layout,slot,gear.Hp,gear.MaxHp,gear.Fuel)) return Error.InvalidData;
         }
         if (!any) { _scene.HideScreenQuads(key);return Error.Ok; }
         _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
@@ -275,7 +287,7 @@ public sealed class BattleInterface : IDisposable
         int labels=0;
         for(int slot=0;slot<3;slot++)
         {
-            var member=battle[slot];if(!member.Filled || !member.Mounted || battle.Cycle.Stage==TurnStage.Active && battle.Cycle.Slot==slot)continue;
+            var member=battle[slot];if(!member.Filled || !member.Mounted && !_footRows || battle.Cycle.Stage==TurnStage.Active && battle.Cycle.Slot==slot)continue;
             if(!BattlePartyWindow.AppendTimeLabel(_timeLabels,ref labels,_partyOffsets,layout,slot))return Error.InvalidData;
         }
         for(int index=0;index<labels;index++)

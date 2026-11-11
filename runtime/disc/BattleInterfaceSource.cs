@@ -31,6 +31,7 @@ public sealed class BattleInterfaceData
     public (int Red, int Green, int Blue) WindowColor { get; init; } = (136, 118, 84);
     public InterfaceMenuRow[][] Menus { get; init; } = [];
     public int[] Descriptors { get; init; } = [];
+    /// <summary>800c3068: 72 HP digit columns (24 per slot; on foot 0..6, mounted 7..11).</summary>
     public int[] PartyColumns { get; init; } = [];
     public int[] PartyOffsets { get; init; } = [];
     public RgbaImage?[] Portraits { get; init; } = [];
@@ -46,10 +47,11 @@ public static class BattleInterfaceSource
     public const int CombatDirectory = 12, CombatFile = 1, ResultDirectory = 18, ResultFile = 0, SystemDirectory = 1, SystemFile = 5;
 
     /// <summary>The combat interface: glyphs, menus (states 800c2f98, layouts 800c2f4c), Item descriptors (records part +4),
-    /// party window columns (800c3076, 72 s16) and offsets (800c3254, 9 s16), and the labels: the enemy set's attack names
+    /// party window columns (800c3068, 72 s16) and offsets (800c3254, 9 s16), and the labels: the enemy set's attack names
     /// (directory 13 file 2s, name bundle at u16 +0x30), Item names/descriptions/labels, Chi/Ether names and description lines
     /// for every character (form 0: system bank c, lines file 35/-1) and every piloted Gear (form 1: system bank 20 at
-    /// pilot*16+n, lines file 35/0), Special Option names (system bank 52 at Gear*4+i) and lines (file 35/+1).</summary>
+    /// pilot*16+n, lines file 35/0), Special Option names (system bank 52 at Gear*4+i) and lines (file 35/+1). The party
+    /// window columns start at 800c3068 (24 per slot: on foot 0..6, mounted 7..11).</summary>
     public static BattleInterfaceData Combat(XenoDisc disc, int enemySet, IReadOnlyDictionary<int, int> pilots, XenoFont font)
     {
         var banks = ResourceContainer.Split(disc.DirectoryFile(CombatDirectory, CombatFile), maxCount: 1024);
@@ -81,7 +83,7 @@ public static class BattleInterfaceSource
         var descriptors = new int[48];
         for (int item = 0; item < 48; item++) descriptors[item] = BinaryPrimitives.ReadUInt16LittleEndian(records.AsSpan(item * 16 + 4));
         var columns = new int[72]; var offsets = new int[9];
-        for (int index = 0; index < 72; index++) columns[index] = overlay.Half(0x800c3076 + (uint)index * 2);
+        for (int index = 0; index < 72; index++) columns[index] = overlay.Half(0x800c3068 + (uint)index * 2);
         for (int index = 0; index < 9; index++) offsets[index] = overlay.Half(0x800c3254 + (uint)index * 2);
 
         var labels = new Dictionary<string, byte[]>(StringComparer.Ordinal);
