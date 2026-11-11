@@ -63,6 +63,7 @@ public partial class DiscFieldView : Node3D
     {
         Host.CameraFrame();
         Interpreter.Frame();
+        Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
     }
 }
