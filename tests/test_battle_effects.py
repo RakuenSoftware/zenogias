@@ -215,6 +215,55 @@ class BattleEffectsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'absolute world'):
             compiler.controller('world',None,0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='3',target='0')))
 
+    @staticmethod
+    def ribbon_sprite(palette_number=0,tile=(8,8),fill=None):
+        # One streamed frame with one 4-bit tile, and a bank of two 16-colour palettes.
+        frames=bytearray(struct.pack('<2H',1,4))+bytes([1,0,0,0,0,0])+struct.pack('<2H',4,0)+bytes([palette_number])+bytes(1)
+        width,height=tile;frames+=struct.pack('<BBH',width,height,0)+bytes((x//2)%16*17 if fill is None else fill for y in range(height) for x in range(0,width,2))
+        palette=struct.pack('<2H',2,0)+struct.pack('<32H',0,*[0x8000|index for index in range(1,16)],*[0x0400|index for index in range(16)])
+        data=bytes(16)+bytes(frames)+palette
+        return SimpleNamespace(prebacked=False,frame_count=1,data=data,frames=16,palette=16+len(frames),frame=lambda number:None,frame_aliases=())
+
+    def test_ribbon_captures_its_swatch_and_follows_its_live_layer_bytes(self):
+        # f9 3d (800b4edc, 4 bytes) captures the first tile; ec 01 (800b572c) starts the ribbon on the
+        # window bytes; df to those bytes moves its layers; c3 02 (800b4d04) ends it.
+        program=bytes.fromhex('cc 15 00 be 01 08 f9 3d 00 00 ec 01 80 df 81 01 c3 02 8e')+bytes(5)
+        compiler=BattleEffectCompiler(None,{})
+        compiler.disc=SimpleNamespace(file=lambda number:None)
+        compiler._ribbon_samples=[0.0]*85
+        compiler.sources['party.base.3']=struct.pack('<2H',0,2)+program
+        compiler.sprites['party.base.3']=self.ribbon_sprite()
+        result=compiler.controller('whip','party.base.3',0,None,dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0),dict(context=dict(origin='3',target='0')),task_owner='actor.3')
+        commands=[command for node in result['flow']['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type'].startswith('sprite.ribbon')]
+        self.assertEqual([command['type'] for command in commands],['sprite.ribbon','sprite.ribbon.layer','sprite.ribbon.clear'])
+        ribbon=commands[0]
+        self.assertEqual(ribbon['args']['id'],'ribbon.actor.3');self.assertEqual(ribbon['args']['actor'],result['actor'])
+        self.assertEqual(ribbon['args']['anchors'],[1,2,3,5,6]);self.assertEqual((ribbon['args']['blend'],ribbon['args']['color']),('mix',[1.875]*3+[0.5]))
+        shared=['battle_effects','_shared','bytes']
+        self.assertEqual(ribbon['args_from'],dict(width_byte=shared+['0'],layer_0=shared+['0'],layer_1=shared+['1']))
+        texels=bytes.fromhex(ribbon['args']['texture']['rgba'])
+        self.assertEqual(texels[:8],bytes(8))  # texels 0 and 1 (byte 0x00) use colour 0: transparent
+        self.assertEqual(texels[8:16],bytes((255//31,0,0,255))*2)  # byte 0x11: entry 1 = 0x8001 for both nibbles
+        self.assertEqual(commands[1]['args'],dict(id='ribbon.actor.3',layer=1,behind=True))
+        self.assertIn(dict(type='sprite.ribbon.clear',args=dict(id='ribbon.actor.3')),result['flow']['end_commands'])
+        # Palette 1 is read from the palette number's column (x = clut & 0x3f): entries 1-15 of palette 0
+        # and entry 0 of palette 1. Those mix STP states, which a ribbon cannot draw in one blend.
+        compiler=BattleEffectCompiler(None,{});compiler.sprites['b']=self.ribbon_sprite(palette_number=1,fill=0x1f)
+        with self.assertRaisesRegex(ValueError,'mixes opaque'):compiler.ribbon_swatch('b',1)
+        compiler.sprites['b']=self.ribbon_sprite(tile=(6,8))
+        with self.assertRaisesRegex(ValueError,'outside its first tile'):compiler.ribbon_swatch('b',1)
+
+    def test_ribbon_samples_are_the_retail_spline_rows(self):
+        from asset_pipeline.xenogears_disc import XenogearsDisc
+        import os
+        if not os.path.exists('disc1.bin'):self.skipTest('owned disc not linked')
+        with XenogearsDisc('disc1.bin') as disc:
+            samples=BattleEffectCompiler(disc,{}).ribbon_samples(0.25)
+        rows=[samples[index*5:index*5+5] for index in range(17)]
+        self.assertEqual(rows[0],[1.0,0,0,0,0]);self.assertEqual(rows[16],[0,0,0,0,0.25])
+        self.assertEqual([round(value*16384) for value in rows[8]],[0,2730,9557,4096,0])
+        self.assertTrue(all(abs(sum(row)-1)<.001 for row in rows[:16]))
+
     def test_serial_attack_binds_live_target_without_recompiling_sprite_program(self):
         source=bytearray(68)
         struct.pack_into('<H',source,0,30)

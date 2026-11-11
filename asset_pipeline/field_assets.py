@@ -95,6 +95,8 @@ class FieldAssetImporter:
             assets.update(cls.install_fields(disc,destination,(4,2,3,14,13,1,5,6,7,8,9,10,11,12,15,16,17,18,19,20,21,22,25,23,27,28,24,26,29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,62,72,281,*CAVE_FIELDS,71,293,*YGGDRASIL_FIELDS,*LAIR_FIELDS,*S03_FIELDS)))
             from . import route_s06_s09
             assets.update(cls.install_fields(disc,destination,route_s06_s09.FIELDS))
+            from .castle_nisan_route import FIELDS as castle_nisan_fields,FIELD_PARTIES as castle_nisan_parties,BATTLES as castle_nisan_battles
+            assets.update(cls.install_fields(disc,destination,castle_nisan_fields))
             assets.update(cls.install_party_drawings(disc,destination))
             assets.update(BattleAssetImporter(disc,2,1).install(destination))
             from .worldmap_assets import WorldMapAssetImporter
@@ -109,6 +111,7 @@ class FieldAssetImporter:
             programs += [compile_disc_field(disc,field,party=[0,2],reachable_only=True) for field in (29,30,31,32,33,34,35,36,37,38,39,40,45,49,50,53,54,55,63,56,515,287,280,278,60,58,57,59,61,72,281,*CAVE_FIELDS,71,293,*YGGDRASIL_FIELDS,*LAIR_FIELDS,*S03_FIELDS)]
             programs.append(compile_disc_field(disc,62,initial_progress=43,party=[0,2],reachable_only=True))
             programs += route_s06_s09.programs(disc)
+            programs += [compile_disc_field(disc,field,party=list(party),reachable_only=True) for field,party in castle_nisan_parties]
             special_resources={command['args']['asset'] for program in programs for flow in program['catalog'] for node in flow['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.special_animation'}
             for resource in sorted(special_resources):
                 assets.update(CharacterAssetImporter(disc.file(disc.dirs[4]+0x77a+resource-2),drawing_layers=SPECIAL_ANIMATION_LAYERS).install(destination,f'special-{resource}'))
@@ -185,6 +188,7 @@ class FieldAssetImporter:
                 encounters=BattleAssetImporter(disc,field,0)
                 for formation,weight in enumerate(encounters.encounter_weights):
                     if formation and weight:assets.update(BattleAssetImporter(disc,field,formation).install(destination,audio_cache=audio_cache))
+            for field,formation in castle_nisan_battles:assets.update(BattleAssetImporter(disc,field,formation).install(destination,audio_cache=audio_cache))
             # Field 70's script plays the Calamity (battle 15) after main power.
             assets.update(BattleAssetImporter(disc,70,15).install(destination,audio_cache=audio_cache))
             # Field 131 launches the first tournament round (Gonzalez) itself.

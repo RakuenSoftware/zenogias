@@ -24,6 +24,8 @@ VERIFIED_FIELDS|=frozenset((326,327,328,329,330,331,332,333,334,335,336,337,338,
 # Route segments S06-S09 (desert sortie and border fleet, Kislev, Goliath Factory, the Thames).
 from .route_s06_s09 import FIELDS as _S06_S09_FIELDS
 VERIFIED_FIELDS=VERIFIED_FIELDS|frozenset(_S06_S09_FIELDS)
+from .castle_nisan_route import FIELDS as _CASTLE_NISAN_FIELDS
+VERIFIED_FIELDS=VERIFIED_FIELDS|frozenset(_CASTLE_NISAN_FIELDS)
 
 # Campaign cells at [8005a39c] (0x8006d634) that field scripts share with the world-map program
 # (private FAT file 37). The map readers and writers are cited in runtime/WorldMapTravelState.cs.
