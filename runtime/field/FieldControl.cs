@@ -20,6 +20,7 @@ public sealed class FieldControl
     public int Exit = -1;
     /// <summary>8004f34c: the field number (with its 0x4000 / 0x8000 graphics flags); 98 writes the destination.</summary>
     public int Field;
-    /// <summary>800b0048 / 800afd14: the leaving style 12 selects (800a5c40 serves modes 0..6) and its frames.</summary>
-    public int TransitionMode, TransitionTicks;
+    /// <summary>800b0048 / 800afd14: the leaving style 12 selects (800a5c40 serves modes 0..6) and its frames; mode 2
+    /// over 0x20 frames at field start (80070868 / 80070874) and again after each change (800a63bc).</summary>
+    public int TransitionMode = 2, TransitionTicks = 0x20;
 }

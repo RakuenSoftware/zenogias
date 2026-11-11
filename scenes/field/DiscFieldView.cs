@@ -77,7 +77,8 @@ public partial class DiscFieldView : Node3D
         if (State.Transition.Phase == FieldTransitionPhase.Ready)
         {
             var destination = State.Transition.Destination;
-            GetNode<TitleLoop>("/root/TitleLoop").ChangeField(destination.Field, destination.Entry);
+            // 800a5c40: the field leaves in the style 12 chose (800b0048 / 800afd14; 2 over 0x20 frames by default).
+            GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, destination);
         }
     }
 }
