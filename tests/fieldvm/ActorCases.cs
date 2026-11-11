@@ -59,11 +59,12 @@ internal static class ActorCases
             Overlay = address => BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))),
             FieldChangePending = item.GetProperty("change").GetInt32() != 0, ControlledActor = item.GetProperty("controlled").GetInt32(),
             PartyGearGraphics = item.GetProperty("gears").GetInt32() != 0, IdleMarksSuppressed = item.GetProperty("idle_marks").GetInt32() != 0,
-            PlayerControlHeld = item.GetProperty("held").GetInt32() != 0, DialogueOpen = Ints("dialogues").Any(word => word != 0),
+            PlayerControlHeld = item.GetProperty("held").GetInt32() != 0,
             CurrentField = item.GetProperty("field").GetInt32(),
         };
         var characters = Ints("characters"); var inGear = Ints("in_gear");
         for (int slot = 0; slot < 3; slot++) { host.Characters[slot] = characters[slot]; host.InGear[slot] = inGear[slot] != 0; }
+        var shown = Ints("dialogues"); for (int index = 0; index < shown.Length; index++) host.DialogueWindows[index].Shown = shown[index];
         var vm = new FieldInterpreter(new FieldScript(file), bank, host);
         var entities = item.GetProperty("entities"); var actors = item.GetProperty("actors");
         for (int actor = 0; actor < ActorCount; actor++)
@@ -132,7 +133,7 @@ internal static class ActorCases
         }
         var runtimeCalls = host.Calls.Where(call => !call.StartsWith("party(", StringComparison.Ordinal) && !call.StartsWith("control(", StringComparison.Ordinal) && !call.StartsWith("board(", StringComparison.Ordinal)).ToList();
         if (!retailCalls.SequenceEqual(runtimeCalls)) return $"calls retail [{string.Join(' ', retailCalls)}], runtime [{string.Join(' ', runtimeCalls)}]";
-        if (instruction[0] is 0xa7 or 0x0c && controlled && !host.DialogueOpen && !host.PlayerControlHeld) return "the oracle has no free control step";
+        if (instruction[0] is 0xa7 or 0x0c && controlled && !host.DialogueWindows.AnyShown() && !host.PlayerControlHeld) return "the oracle has no free control step";
         return null;
     }
 }

@@ -216,15 +216,10 @@ public sealed class WorldMapProgram
         var waypoints = new (int X, int Z)[4];
         for (int index = 0; index < 4; index++) waypoints[index] = (Half(0x8009b1ac + index * 8), Half(0x8009b1b0 + index * 8));
         // The kernel ratan2 octant (8004b32c reads 80057030, 1025 halfwords) that 800941c4 aims with.
-        if (executable.Length < 2048 + 28) throw new InvalidDataException("The boot executable has no header.");
-        long load = BinaryPrimitives.ReadUInt32LittleEndian(executable.AsSpan(24));
-        long octantOffset = 2048 + 0x80057030L - load;
-        if (octantOffset < 2048 || octantOffset + BattlingArctangent.OctantEntries * 2 > executable.Length) throw new InvalidDataException("The ratan2 octant 80057030 lies outside the boot executable.");
-        var octant = new short[BattlingArctangent.OctantEntries];
-        for (int index = 0; index < octant.Length; index++) octant[index] = BinaryPrimitives.ReadInt16LittleEndian(executable.AsSpan((int)octantOffset + index * 2));
+        var arctangent = BattlingArctangent.FromExecutable(executable);
         return new()
         {
-            Speeds = speeds, Arrive = 5, Turn = 0x10, Arctangent = new BattlingArctangent(octant), Octant = octant,
+            Speeds = speeds, Arrive = 5, Turn = 0x10, Arctangent = arctangent, Octant = arctangent.Octant,
             Departures = new() { [3] = new(waypoints, 0x40, 0x50, 1) },
         };
     }

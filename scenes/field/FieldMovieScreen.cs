@@ -38,7 +38,7 @@ public sealed class FieldMovieScreen : IFieldMovieScreen
 
     public void Stop()
     {
-        GD.Print($"XENO_FIELD_MOVIE end frame={ShownFrame}");
+        GD.Print($"XENO_FIELD_MOVIE end frame={ShownFrame} shown={_view?.Disc?.FramesShown} xa_frames={_view?.Disc?.AudioFramesPushed}");
         _view?.Disc?.Stop();
         _layer?.QueueFree(); _layer = null; _view = null;
     }

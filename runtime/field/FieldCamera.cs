@@ -81,6 +81,9 @@ public sealed class FieldCamera
     /// <summary>800af9e6 heading (s16, 4096 per turn), 800af9f0 heading &lt;&lt; 16, 800afa0c the heading the follow
     /// update turns toward (a0 writes sector &lt;&lt; 9 to all three, fe 6e the first and last).</summary>
     public int Heading = 0x800, HeadingFixed = 0x800 << 16, HeadingGoal = 0x800;
+    /// <summary>800af98c: the view heading the frame update derives from the goals (80073a80: ratan2(target.z - eye.z,
+    /// target.x - eye.x) - 0x400, s16); the dialogue opener's camera octant (8009a514) reads it.</summary>
+    public int ViewHeading;
     /// <summary>800af9fc pitch in degrees (s16) and 800af9f8 distance (s32), written by a0.</summary>
     public int Pitch, Distance;
     /// <summary>GTE H (SetGeomScreen 8004a14c), the projection plane distance; a0 sets it to the distance operand.</summary>
