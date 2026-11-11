@@ -330,6 +330,13 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         ReadBodies();
         Vm.HeldButtons = state.Controls.Buttons;   // 800bec18: the battle frame reads pad 1 into 800cbb08
         Vm.LoadModule();   // 800bea48: the battle frame loads the module the sets name (800beb04)
+        // 800bea8c..800beaa0: a resource a Gear program's 73 asked for (800591b4) is loaded (800b7c34) and cast on the actor
+        // 800c3e1c (800b7e94), then 800591b1 = 1 (800b8068); 800591b4 clears.
+        if (Gears is { PendingMessage: not 0 } gears)
+        {
+            int resource = gears.PendingMessage; gears.PendingMessage = 0;
+            LoadAbility(resource); Cast(); gears.MessageDone = true;
+        }
         if (Vm.CastRequest != null && Vm.Actor != null) { Vm.CastRequest = null; RunCast(); }
         Vm.Frame();
         Gears?.Frame();
@@ -717,6 +724,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
                 BattleActionKind.Return => 4,
                 _ => throw new BattleEffectException($"Battle playback {action.Kind} of mounted slot {actor.Slot}: the Gear action player's record kind for it is not traced."),
             };
+            // 800b9f04..800b9f14: the slot's body (800c3eb0 + 8c8ch + slot*4) becomes the actor 800c3e1c (800b8048).
+            Vm.Actor = Bodies[actor.Slot];
             // 800c3e30 is the record's target mask (+14e); a return names its slot.
             Gears.StartAction(actor.Slot, animation, action.TargetMask != 0 ? action.TargetMask : 1 << action.Target);
             // A return (record fe, 800b9d8c) sets the driver state 0ah, which ends the action (800b8ebc) once nothing is

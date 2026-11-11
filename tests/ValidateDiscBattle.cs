@@ -16,6 +16,8 @@ namespace Xeno.Tests;
 /// </summary>
 public partial class ValidateDiscBattle : Node
 {
+    /// <summary>Controller masks and the input actions TitleLoop.SourceButtons reads for them.</summary>
+    private static readonly (int Mask, string Action)[] Buttons = [(0x20, "ui_accept"), (0x40, "ui_cancel"), (0x80, "field_jump"), (0x10, "battle_medium"), (0x1000, "ui_up"), (0x2000, "ui_right"), (0x4000, "ui_down"), (0x8000, "ui_left"), (0x04, "field_camera_left"), (0x08, "field_camera_right")];
     public override async void _Ready()
     {
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -24,7 +26,7 @@ public partial class ValidateDiscBattle : Node
         try
         {
             TitleLoop.DiscFields = true;
-            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false; System.Collections.Generic.HashSet<int> shots = new(); string lastFx = "";
+            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false, gearPlayer = false; string worldSave = ""; System.Collections.Generic.HashSet<int> shots = new(); string lastFx = "";
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--battle=", StringComparison.Ordinal)) battle = arg[9..];
@@ -36,6 +38,11 @@ public partial class ValidateDiscBattle : Node
                 else if (arg.StartsWith("--wait=", StringComparison.Ordinal)) wait = int.Parse(arg[7..]);
                 // --fight: the player confirms the ring's command at every turn and confirms through the result screen.
                 else if (arg == "--fight") fight = true;
+                // --gear-player: in a fight a mounted fighter's turn is played on the Gear pages with the controller buttons a
+                // player would press (GearPlayer: Booster, Wild Smile, attack levels, Deathblows, Charge).
+                else if (arg == "--gear-player") gearPlayer = true;
+                // --world=SAVE: the campaign a save holds (a route save earned by play) instead of New Game.
+                else if (arg.StartsWith("--world=", StringComparison.Ordinal)) worldSave = arg[8..];
                 // --acknowledge: action receipts are acknowledged without drawings (DiscBattleView.AcknowledgePlayback).
                 else if (arg == "--acknowledge") acknowledge = true;
                 // --shots=T1,T2..: captures at those ticks (PNG with -tN), with the effect tasks drawn then.
@@ -44,6 +51,14 @@ public partial class ValidateDiscBattle : Node
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             loop.Campaign = null;
+            if (worldSave != "")
+            {
+                // A record saved before Gear +f/+74 were typed gets them back from the kernel block (InitializeMenuFields).
+                var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
+                using var document = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(worldSave));
+                var campaign = loop.Campaign = XenoWorld.ReadSave(document.RootElement); var equipment = DiscMenuCatalogs.For(disc).GearEquipment;
+                for (int id = 0; id < 11; id++) if (campaign.Roster.TryGet(id, out var member) && (uint)member.Gear.Id < GearEquipmentCatalog.Gears) equipment.InitializeMenuFields(member.Gear);
+            }
             if (party != "")
             {
                 // --party=OPS: the launching field's party instructions, which the disc path does not reach yet (fe 19 -id leaves,
@@ -75,13 +90,18 @@ public partial class ValidateDiscBattle : Node
                 var body = view.Field.Actors[actor.ActorId];
                 GD.Print($"  slot={slot} {(slot < 3 ? $"character={actor.Character.Id} live_record={live}" : $"enemy_type={actor.EnemyType}")} hp={actor.Hp}/{actor.MaxHp} drawing={view.Field.SpriteStates.ContainsKey(actor.ActorId)} rig={view.Field.Rigs.ContainsKey(actor.ActorId)} mounted={actor.Mounted} stance={view.Stances[slot]} at=({body.Position.X:0.##},{body.Position.Y:0.##},{body.Position.Z:0.##})");
             }
-            int tick = 0, stage = 0, turnTick = -1; bool captured = false, pressed = false, returned = false, dialogueCaptured = false; int reported = 0, eventFrames = 0;
+            int tick = 0, stage = 0, turnTick = -1, gearInputs = 0; long lastRequest = -1; bool captured = false, pressed = false, returned = false, dialogueCaptured = false; int reported = 0, eventFrames = 0;
             var host = view.Host;
             GD.Print($"DISC_BATTLE_EVENT battle={battle} program={(view.Encounter.EventProgram != null ? $"actors={view.Encounter.EventProgram.ActorCount}" : "none")}");
             for (; tick < ticks && (loop.Failure == "" || escape && pressed || fight); tick++)
             {
                 for (; reported < host.Calls.Count; reported++) GD.Print($"DISC_BATTLE_EVENT tick={tick} {host.Calls[reported]}");
                 if (IsInstanceValid(view) && view.Encounter.Event is { Calling: true }) eventFrames++;
+                if (IsInstanceValid(view) && state.Queue.Playback is { AwaitingPlayback: true } current && current.Requested != lastRequest)
+                {
+                    lastRequest = current.Requested; var acting = state.Queue.Actor;
+                    if (acting is { Mounted: true } && acting.Slot < 3) GD.Print($"DISC_BATTLE_GEAR_ACTION tick={tick} slot={acting.Slot} kind={current.Current.Kind} animation={current.Current.Animation} fuel={acting.Character.Gear.Fuel} level={acting.AttackLevel} enemy_hp={string.Join(',', Enumerable.Range(3, BattleState.SlotCount - 3).Where(e => state[e].Filled).Select(e => state[e].Hp))}");
+                }
                 if (IsInstanceValid(view))
                 {
                     // The effect drawings this view presents beyond sprites: reported whenever their counts change.
@@ -153,12 +173,19 @@ public partial class ValidateDiscBattle : Node
                         GD.Print($"DISC_BATTLE_RESULT tick={tick} stage={view.ResultStage} gold={world.Gold} fei_exp={world.Roster.Get(0).PhysicalExp} fei_level={world.Roster.Get(0).Level} captured={shot}");
                         resultShown = view.ResultStage;
                     }
-                    if (watching) Input.ActionRelease("ui_accept");
+                    if (gearPlayer && IsInstanceValid(view) && view.ResultStage < 0 && state.Cycle.Stage != Xeno.Combat.TurnStage.Finished && view.Encounter.PlayerCanAct && state[state.Cycle.Slot].Mounted)
+                    {
+                        // Held for two frames, released for two: the battle reads one edge per press (DiscBattleView.Tick).
+                        int buttons = tick % 4 == 0 ? Xeno.Tests.GearPlayer.Command(view.Encounter, booster: true) : 0;
+                        if (tick % 4 == 0) { foreach (var (mask, action) in Buttons) if ((buttons & mask) != 0) Input.ActionPress(action); if (buttons != 0) gearInputs++; }
+                        else if (tick % 4 == 2) foreach (var (_, action) in Buttons) Input.ActionRelease(action);
+                    }
+                    else if (watching) Input.ActionRelease("ui_accept");
                     else if (tick % 4 == 0) Input.ActionPress("ui_accept"); else if (tick % 4 == 2) Input.ActionRelease("ui_accept");
                     if (!IsInstanceValid(view) || loop.DiscBattle == null)
                     {
                         for (int frame = 0; frame < 240 && !IsInstanceValid(loop.DiscField) && loop.Failure == ""; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                        GD.Print($"DISC_BATTLE_VIEW returned tick={tick} exit={view.Exit} field_id={loop.FieldId} field_scene={(IsInstanceValid(loop.DiscField) ? "running" : "stopped")} gold={world.Gold} fei_exp={world.Roster.Get(0).PhysicalExp} battle_cleared={loop.Campaign?.Battle == null} campaign={(loop.Campaign == null ? "ended" : "kept")} failure=\"{(loop.Failure == "" ? "" : loop.Failure.Split('\n')[0])}\" field_stop=\"{(loop.Failure == "" ? "" : loop.Failure.Split('\n')[0])}\"");
+                        GD.Print($"DISC_BATTLE_VIEW returned tick={tick} exit={view.Exit} gear_inputs={gearInputs} field_id={loop.FieldId} field_scene={(IsInstanceValid(loop.DiscField) ? "running" : "stopped")} gold={world.Gold} fei_exp={world.Roster.Get(0).PhysicalExp} battle_cleared={loop.Campaign?.Battle == null} campaign={(loop.Campaign == null ? "ended" : "kept")} failure=\"{(loop.Failure == "" ? "" : loop.Failure.Split('\n')[0])}\" field_stop=\"{(loop.Failure == "" ? "" : loop.Failure.Split('\n')[0])}\"");
                         returned = true; break;
                     }
                 }

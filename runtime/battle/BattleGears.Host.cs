@@ -33,6 +33,15 @@ public sealed partial class BattleGears
         var home = _encounter.State[slot].Home;
         return ((int)Math.Round(home.X * 64), (int)Math.Round(-home.Y * 64), (int)Math.Round(home.Z * 64));
     }
+    /// <summary>800d39e4: the ability resource the next 73 casts (71 sets it; a mounted PrepareAbility stores its word &amp; 1ffh,
+    /// 800b9ef4..800b9f00).</summary>
+    public int MessageId { get; set; }
+    /// <summary>800591b4: the resource 73 asked for (800b8054); the battle frame casts it (800bea8c -> 800b8068) and clears it.</summary>
+    public int PendingMessage { get; set; }
+    /// <summary>800591b1: cleared by 73 (800b8054), set once the battle frame has loaded and cast the resource (800b808c).</summary>
+    public bool MessageDone { get; set; }
+    /// <summary>73 -> 800b8054(id): 800591b4 = id (halfword), 800591b1 = 0.</summary>
+    public void ShowMessage(int id) { PendingMessage = id & 0xffff; MessageDone = false; }
     /// <summary>800bf6cc: the action's hit display; the battle's receipt carries the damage, the interface shows it.</summary>
     public void HitCue() { Hits++; HitDisplay?.Invoke(); }
     /// <summary>800c4000 + (800c360c - 1) * 48h + slot: the current record's result byte for the slot (the playback's).</summary>
