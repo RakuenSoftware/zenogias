@@ -88,9 +88,21 @@ internal static class ActorCases
         if (item.TryGetProperty("seed", out var seed)) host.Random = new(seed.GetUInt32());
         if (item.TryGetProperty("party_words", out var partyWords)) { host.PartyPlacing = partyWords[0].GetInt32(); host.PartyActorsSuspended = partyWords[1].GetInt32() != 0; host.IdleMarksSuppressed = partyWords[2].GetInt32() != 0; }
         if (item.TryGetProperty("gear_bytes", out var gearBytes)) for (int character = 0; character < gearBytes.GetArrayLength(); character++) host.Gears[character] = (sbyte)gearBytes[character].GetInt32();
+        if (item.TryGetProperty("walk", out var walk))
+            for (int actor = 0; actor < walk.GetProperty("triangles").GetArrayLength(); actor++)
+            {
+                int layer = item.GetProperty("actors")[actor].GetProperty("layer").GetInt32();
+                host.MaterialIndexes[actor] = walk.GetProperty("materials")[layer][walk.GetProperty("triangles")[actor][layer].GetInt32()].GetInt32();
+            }
         if (item.TryGetProperty("material_table", out var table)) for (int index = 0; index < table.GetArrayLength(); index++) host.MaterialTable[index] = table[index].GetUInt32();
         prepare?.Invoke(item, host);
         var vm = new FieldInterpreter(new FieldScript(file), bank, host) { Started = item.GetProperty("change").GetInt32() != 0 };   // 800adb1c
+        if (item.TryGetProperty("jump", out var jumpSetup))
+        {
+            vm.StillFrames = (short)jumpSetup.GetProperty("still").GetInt32(); host.PressedButtons = jumpSetup.GetProperty("pressed").GetInt32();
+            host.LaunchTicks = jumpSetup.GetProperty("ticks").GetInt32(); host.LaunchCounter = jumpSetup.GetProperty("counter").GetInt32(); host.LaunchEnabled = jumpSetup.GetProperty("enabled").GetInt32();
+            host.Menus.Request = jumpSetup.GetProperty("menu").GetInt32(); host.Actor(0).Material = (int)jumpSetup.GetProperty("material").GetUInt32(); vm.JumpTrailIndex = 0x5a5a;
+        }
         machine?.Invoke(vm);
         if (item.TryGetProperty("turn_rate", out var turnRate)) vm.TurnRate = (short)turnRate.GetInt32();
         if (item.TryGetProperty("stand", out var stand)) vm.Trail.FollowersStand = (short)stand.GetInt32();
@@ -281,6 +293,11 @@ internal static class ActorCases
         if (after.TryGetProperty("turn_rate", out var turnAfter) && turnAfter.GetInt32() != vm.TurnRate) return $"800b21b4 retail {turnAfter.GetInt32():x}, runtime {vm.TurnRate:x}";
         if (after.TryGetProperty("field", out var fieldAfter) && fieldAfter.GetInt32() != host.CurrentField) return $"8004f34c retail {fieldAfter.GetInt32():x}, runtime {host.CurrentField:x}";
         if (after.TryGetProperty("gears", out var gearsAfter) && (gearsAfter.GetInt32() != 0) != host.PartyGearGraphics) return $"800b2268 retail {gearsAfter.GetInt32()}, runtime {host.PartyGearGraphics}";
+        if (instruction.Length > 1 && instruction[0] == 0xfe && instruction[1] == 0xae && after.TryGetProperty("launch", out var launchAfter)
+            && (launchAfter[0].GetInt32() != (ushort)host.LaunchTicks || launchAfter[1].GetInt32() != (short)host.LaunchCounter || launchAfter[2].GetInt32() != (short)host.LaunchEnabled || launchAfter[3].GetInt32() != (short)host.LaunchAnimation))
+            return $"800b2340..46 retail {launchAfter}, runtime {host.LaunchTicks} {host.LaunchCounter} {host.LaunchEnabled} {host.LaunchAnimation}";
+        if (after.TryGetProperty("jump", out var jumpWordsAfter) && (jumpWordsAfter.GetProperty("still").GetInt32() != vm.StillFrames || jumpWordsAfter.GetProperty("counter").GetInt32() != (short)host.LaunchCounter || jumpWordsAfter.GetProperty("index").GetInt32() != vm.JumpTrailIndex))
+            return $"800adb02 / 800b2342 / 800adb28 retail {jumpWordsAfter}, runtime {vm.StillFrames} {(short)host.LaunchCounter} {vm.JumpTrailIndex:x}";
         if (collision && CollisionCases.Compare(item, vm, host) is { } collided) return collided;
         if (motion)
         {

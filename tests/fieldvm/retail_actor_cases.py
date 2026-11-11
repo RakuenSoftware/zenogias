@@ -24,7 +24,7 @@ CURRENT_FIELD = 0x8004f34c
 # 800afb1c: the sprite-bank section (u32 count, u32 offsets): a table of 0x40 members at 0x80120000.
 BANKS_POINTER, BANKS = 0x800afb1c, 0x80120000
 PAD, ALTERNATE, VIEW_HEADING, WINDOWS = 0x800afe9c, 0x800b2354, 0x800af98c, 0x800c2aa0
-STUBS = {0x80085634: 'sound', 0x800821f4: 'animate', 0x80081f80: 'face', 0x80079288: 'encounter', 0x80081f5c: 'talk', 0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn', 0x8007b1c4: 'surface', 0x80080968: 'material', 0x80031bdc: 'alloc', 0x8001ad1c: 'graphics', 0x8001b044: 'graphics', 0x8001b3a8: 'graphics'}
+STUBS = {0x80085634: 'sound', 0x800821f4: 'animate', 0x80081f80: 'face', 0x80079288: 'encounter', 0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn', 0x8007b1c4: 'surface', 0x80080968: 'material', 0x80031bdc: 'alloc', 0x8001ad1c: 'graphics', 0x8001b044: 'graphics', 0x8001b3a8: 'graphics'}
 LAYER_COUNT = 0x800afb54
 ZONES = 0x80140000   # script entity +0x114 of actor a: ZONES + 0x10 * a (the zone 17 writes)
 PARTS = 0x80144000   # script entity +0x118 of actor a: PARTS + 0x80 * a (db's 32 part words)
@@ -64,7 +64,7 @@ class ActorSandbox(base.Sandbox):
         args = [cpu.reg_read(r) for r in (UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)] + list(struct.unpack('<3I', self.r(sp + 0x10, 12)))
         ra = cpu.reg_read(UC_MIPS_REG_RA)
         self.calls.append(dict(name=STUBS[address], args=[a - (1 << 32) if a & 0x80000000 else a for a in args], ra=ra))
-        result = 1 if STUBS[address] == 'talk' else 0
+        result = 0
         if STUBS[address] == 'alloc': result = ZONES + 0x100   # 80031bdc(size, 0): a fresh block (17's zone)
         if STUBS[address] == 'surface':
             # 8007b1c4(x, z, layer, &point): the case's surface of the layer (triangle, height into point +2). A layer the
@@ -134,6 +134,20 @@ class ActorSandbox(base.Sandbox):
             self.w(script + 0x68, struct.pack('<4h', *words.get('previous', [0, 0, 0]), words.get('stuck', 0)))
             self.w(script + 0x114, struct.pack('<I', ZONES + 0x10 * actor)); self.w(ZONES + 0x10 * actor, struct.pack('<8h', *words.get('zone', [0] * 8)))
             self.w(script + 0xe6, struct.pack('<h', words['idle'])); self.w(script + 0xe8, struct.pack('<H', words['partner'])); self.w(script + 0xea, struct.pack('<h', words['walk']))
+        if 'jump' in case:
+            # a7's jump (8009f6a8): 800adb02, the pressed word 800c2694, the launch words 800b2340..800b2346, the menu request
+            # 800adb64, the running actor's material +0x14 (80081f5c runs live).
+            j = case['jump']
+            self.w(0x800adb02, struct.pack('<h', j['still'])); self.w(0x800c2694, struct.pack('<H', j['pressed']))
+            self.w(0x800b2340, struct.pack('<Hhhh', j['ticks'], j['counter'], j['enabled'], 3)); self.w(0x800adb64, struct.pack('<I', j['menu']))
+            self.w(ENTITIES + 0x14, struct.pack('<I', j['material'])); self.w(0x800adb28, struct.pack('<I', 0x5a5a))
+        if 'walk' in case:
+            # fe 06: each actor's triangle per layer (script entity +8), layer l's triangle table 800afb24[l] (14-byte rows,
+            # material index byte +0xc).
+            for layer, materials in enumerate(case['walk']['materials']):
+                table = 0x80130000 + 0x100 * layer; self.w(0x800afb24 + 4 * layer, struct.pack('<I', table))
+                for triangle, material in enumerate(materials): self.w(table + 14 * triangle + 0xc, bytes([material]))
+            for actor, triangles in enumerate(case['walk']['triangles']): self.w(ENTITIES + actor * 0x200 + 8, struct.pack('<4h', *triangles))
         self.prepare(case)
         cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
         op = code[case['entities'][0]['pc'] - START]
@@ -168,6 +182,8 @@ class ActorSandbox(base.Sandbox):
                     yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
         after['push'] = [struct.unpack('<h', self.r(0x800b218c, 2))[0], struct.unpack('<H', self.r(0x800b2178, 2))[0]]
         after['ground_byte'], after['stand'] = struct.unpack('<hh', self.r(0x800b234c, 4)); after['entry_modes'] = list(self.r(0x800b2355, 2))
+        after['launch'] = list(struct.unpack('<Hhhh', self.r(0x800b2340, 8)))
+        if 'jump' in case: after['jump'] = dict(still=struct.unpack('<h', self.r(0x800adb02, 2))[0], counter=struct.unpack('<h', self.r(0x800b2342, 2))[0], index=struct.unpack('<I', self.r(0x800adb28, 4))[0])
         after['material_table'] = list(struct.unpack('<4I', self.r(0x80141000, 16)))
         after['party_words'] = [struct.unpack('<H', self.r(0x800b2348, 2))[0], self.r(0x800b21cc, 1)[0], self.r(0x800b21ce, 1)[0], self.r(0x800b21cf, 1)[0]]
         after['seed'] = struct.unpack('<I', self.r(0x8005a1fc, 4))[0]; after['turn_rate'] = struct.unpack('<h', self.r(0x800b21b4, 2))[0]
@@ -180,6 +196,11 @@ def instruction(rng, op):
     if op == 0x100000: op = 0x4a
     def u16(v): return struct.pack('<H', v & 0xffff)
     def literal_or_variable(values): return u16(0x8000 | rng.choice(values)) if rng.random() < 0.7 else u16(base.variable(rng))
+    if op == 0x1ae: return bytes([0xfe, 0xae]) + literal_or_variable([0, 1, 0xff]) + literal_or_variable([3, 5, 0x20]) + literal_or_variable([0, 4, 0x10, 0x7fff])
+    if op == 0x91: return bytes([op, rng.choice([0, 1, 2, 3, 5, 11, 0xff])]) + u16(rng.randrange(0x400))
+    if op == 0x1c3: return bytes([0xfe, 0xc3])
+    if op == 0x1c4: return bytes([0xfe, 0xc4, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe, 0xfd])])
+    if op == 0x106: return bytes([0xfe, 0x06, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe, 0xfd])]) + literal_or_variable([0, 1, 2, 3]) + u16(rng.randrange(0x400))
     if op == 0x16: return bytes([op]) + literal_or_variable([0, 1, 2, 3, 5, 0xfc, 0xfd, 0xfe, 0xff, 11, 0x40])
     if op in (0x59,): return bytes([op])
     if op == 0x80: return bytes([op, rng.randrange(4), rng.choice([0, 1, 2, 3, 4, 0xff])]) + literal_or_variable([0, 1, 0x80, 0xff, 0x100, 0x7fff])
@@ -293,7 +314,7 @@ def instruction(rng, op):
 
 WALK_TO = 0x100000  # pseudo opcode: 80099ac0 called directly with each slot mode
 WALK3D = (0x4c, 0x4d, 0x50, 0x51, 0x45, 0x54, 0x55)
-OPCODES = [0x80, 0x1b6, 0x1b8, 0x59, 0x101, 0x147, 0x121, 0xf8, 0xf9, 0xf6, *WALK3D, 0x103, 0x108, 0x104, 0x109, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x1b5, 0x143, 0x144, 0x124, 0x123, 0x58, 0x5c, 0x5d, 0x5e, 0x145, 0x14d, 0x14c, 0x2e, 0x70, 0xd7, 0xd8, 0xd9, 0xfa, 0x89, 0xdb, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
+OPCODES = [0x1ae, 0x91, 0x1c3, 0x1c4, 0x106, 0x80, 0x1b6, 0x1b8, 0x59, 0x101, 0x147, 0x121, 0xf8, 0xf9, 0xf6, *WALK3D, 0x103, 0x108, 0x104, 0x109, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x1b5, 0x143, 0x144, 0x124, 0x123, 0x58, 0x5c, 0x5d, 0x5e, 0x145, 0x14d, 0x14c, 0x2e, 0x70, 0xd7, 0xd8, 0xd9, 0xfa, 0x89, 0xdb, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
 
 
 def actor_words(rng):
@@ -334,6 +355,20 @@ def main():
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=entities, actors=[actor_words(rng) for _ in range(ACTOR_COUNT)])
             case['material_table'] = [rng.randrange(1 << 32) for _ in range(4)]
             case['seed'] = rng.randrange(1 << 32); case['turn_rate'] = rng.randrange(-0x8000, 0x8000); case['stand'] = rng.choice([0, 1])
+            if op == 0xa7 and rng.random() < 0.7:
+                case['jump'] = dict(still=rng.choice([0, 0x1f, 0x20, 0x21, 5]), pressed=rng.choice([0, 0x80, 0x80, rng.randrange(0x10000)]), ticks=rng.choice([0, 3, 0x10]),
+                                    counter=rng.choice([0, 0, 1, 5]), enabled=rng.choice([0, 0, 1, -1]), menu=rng.choice([0xff, 0xff, 0xff, 0, 2]),
+                                    material=rng.choice([0, 0x400000, 0x400000 | rng.randrange(0x100), rng.randrange(0x100), rng.randrange(1 << 32)]))
+                if rng.random() < 0.5: case['pad'] |= 0x80
+                # Mostly the controlled actor with control free (no choice waiting, 800b2176 clear), not already jumping.
+                if rng.random() < 0.8:
+                    entities[0]['flags0'] |= 0x4000; case['held'] = 0; case['dialogues'] = [1] * 4
+                    if rng.random() < 0.7: entities[0]['flags0'] &= ~0x1e00
+                if rng.random() < 0.5:
+                    w = case['actors'][0]; w['previous'] = [((p + 0x80000000 & 0xffffffff) - 0x80000000) >> 16 for p in w['position']]; w['stuck'] = 0
+            if op == 0x106:
+                case['walk'] = dict(materials=[[rng.randrange(4) for _ in range(8)] for _ in range(4)], triangles=[[rng.randrange(8) for _ in range(4)] for _ in range(ACTOR_COUNT)])
+                for words in case['actors']: words['layer'] = rng.randrange(4)
             if op in (0x1b5, 0x143, 0x144, 0x124, 0x123):
                 # The party walk words (800b2348, 800b21cc / ce / cf), the party actors distinct, positions near each other,
                 # usable speeds (+0x76) and model speeds; +0x68..+0x6e sometimes the position itself (standing still).

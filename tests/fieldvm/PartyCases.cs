@@ -15,6 +15,7 @@ internal static class PartyCases
         _vm = vm;
         var staging = Staging!.Value;
         vm.StagedLoad = staging.GetProperty("staged").GetInt32(); vm.StagedCharacter = staging.GetProperty("character").GetInt32(); vm.StagedSlot = staging.GetProperty("slot").GetInt32();
+        if (staging.TryGetProperty("gear_actors", out var gearActors)) for (int slot = 0; slot < 3; slot++) vm.GearActors[slot] = gearActors[slot].GetInt32();
     });
 
     private static JsonElement? Staging;

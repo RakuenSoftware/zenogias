@@ -121,6 +121,16 @@ public sealed partial class XenoFieldHost : IFieldHost
         var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
         return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? (int)Walkmesh.Materials[Walkmesh.Layers[layer].Triangles[hit.Triangle].Material] : 0;
     }
+    /// <summary>fe 06: the material index of the walkmesh triangle under the actor on its layer (the scene's triangles are the
+    /// walkmesh's, in order).</summary>
+    public int SurfaceMaterialIndex(int actor)
+    {
+        if (Walkmesh == null || !Scene.Actors.TryGetValue(Id(actor), out var node)) return 0;
+        int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
+        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length || layer >= Walkmesh.Layers.Length) return 0;
+        var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
+        return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? Walkmesh.Layers[layer].Triangles[hit.Triangle].Material : 0;
+    }
     /// <summary>80: the material table word changes (the one walkmesh's <see cref="Xeno.Disc.FieldWalkmesh.Materials"/>), and
     /// every scene triangle of that material takes its walk rules again (as FieldDiscDocument made them).</summary>
     public void SetSurfaceMaterial(int material, int part, int value)
@@ -136,8 +146,13 @@ public sealed partial class XenoFieldHost : IFieldHost
                     target[index] = target[index] with { Walkable = (word & 0x800000) == 0, BlockedClasses = (int)(word >> 5 & 7), JumpBlockedClasses = (int)(word >> 3 & 3), JumpUpHill = (word & 0x400000) != 0 };
         }
     }
+    /// <summary>A model surface's plane normal the controlled actor's step wrote (+0x50..+0x58, 80084338); the actor's next move
+    /// takes the walk surface's again.</summary>
+    private readonly Dictionary<int, (int X, int Y, int Z)> _surfaceNormals = new();
+    public void SetSurfaceNormal(int actor, (int X, int Y, int Z) normal) => _surfaceNormals[actor] = normal;
     public (int X, int Y, int Z) SurfaceNormal(int actor)
     {
+        if (_surfaceNormals.TryGetValue(actor, out var written)) return written;
         if (Walkmesh == null || !Scene.Actors.TryGetValue(Id(actor), out var node)) return default;
         int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
         if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length || layer >= Walkmesh.Layers.Length) return default;
@@ -186,6 +201,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <summary>80084a40: the actor moves by its velocity through the scene's one mover.</summary>
     public void CommitActor(int actor, Fixed3 velocity, int? elevation)
     {
+        _surfaceNormals.Remove(actor);
         string id = Id(actor);
         if (Scene.Actors.TryGetValue(id, out var node)) Move(id, node, velocity, elevation);
     }
@@ -289,7 +305,14 @@ public sealed partial class XenoFieldHost : IFieldHost
     public bool PlayerControlHeld => Control.PlayerHold != 0;
     /// <summary>a7's scene part: 800adb68 = 1 (the player had its control step). Talking is the scene's interaction
     /// owner (InteractionRequested), the retail talk check 80081f5c's equivalent.</summary>
-    public void PlayerControlStep(int actor) => Field.PlayerControlTick = true;
+    /// <summary>800b2340 / 800b2342 (<see cref="XenoFieldState.Launch"/>).</summary>
+    public int LaunchTicks => Field.Launch.Ticks;
+    public int LaunchCounter { get => Field.Launch.Counter; set => Field.Launch.Counter = (short)value; }
+    public void SetLaunch(int enabled, int animation, int ticks)
+    {
+        var launch = Field.Launch;
+        launch.Enabled = (short)enabled; launch.Animation = (ushort)animation; launch.Ticks = (ushort)ticks; launch.Counter = 0;
+    }
     /// <summary>The field's one random-encounter owner (XenoFieldState.RandomEncounters).</summary>
     public FieldEncounters Encounters => Field.RandomEncounters;
     /// <summary>800adb04: set by the field view once the field's startup scripts have run (the field loop runs).</summary>

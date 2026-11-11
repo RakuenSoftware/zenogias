@@ -25,6 +25,13 @@ public static class PsxGte
         long x0 = (short)a, y0 = (short)(a >> 16), x1 = (short)b, y1 = (short)(b >> 16), x2 = (short)c, y2 = (short)(c >> 16);
         return unchecked((int)(x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1));
     }
+    /// <summary>8004a54c (MVMVA RT*V0+TR, sf=1, lm=0): the point's IR1..IR3, each saturated to s16 (the SVECTOR it stores).</summary>
+    public static (short X, short Y, short Z) RotTransShort(in GteMatrix m, int x, int y, int z)
+    {
+        var v = RotTrans(m, x, y, z);
+        static short S(int value) => (short)System.Math.Clamp(value, -0x8000, 0x7fff);
+        return (S(v.X), S(v.Y), S(v.Z));
+    }
     public static (int X, int Y, int Z) RotTrans(in GteMatrix m, int x, int y, int z) { var v = BattlingMath.ApplyShort(B(m), x, y, z, true); return (v.X, v.Y, v.Z); }
 
     /// <summary>

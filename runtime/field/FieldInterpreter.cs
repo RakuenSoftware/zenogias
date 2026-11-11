@@ -56,6 +56,16 @@ public sealed partial class FieldInterpreter
         var flags = new ushort[archive.ObjectsCount];
         for (int index = 0; index < flags.Length; index++) flags[index] = archive.Object(index).Flags;
         var interpreter = new FieldInterpreter(new FieldScript(archive.Script), variables, host, flags);
+        Xeno.Disc.FieldModel[]? models = null;
+        interpreter.ObjectModel = actor =>
+        {
+            if ((uint)actor >= (uint)flags.Length) return null;
+            var row = archive.Object(actor);
+            if (row.Sprite) return null;
+            models ??= Xeno.Disc.FieldModelDecoder.DecodeSet(archive.Models);
+            if (row.Model >= models.Length) throw new InvalidOperationException($"object {actor} names model {row.Model} of the field's {models.Length}");
+            return models[row.Model].Blocks.Length > 0 ? models[row.Model].Blocks[0] : null;
+        };
         interpreter.CreateEntities(flags.Length);
         return interpreter;
     }
