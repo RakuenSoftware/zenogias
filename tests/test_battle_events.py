@@ -160,6 +160,14 @@ class BattleEventsTests(unittest.TestCase):
         self.assertEqual(changed,[dict(type='battle.field_return_mode',args=dict(mode=mode),**{'await':False}) for mode in (1,0)])
         with self.assertRaisesRegex(ValueError,'field return mode'):BattleEventCompiler(self.routine(bytes.fromhex('49 02 80 00')),2,1,0,2).compile()
 
+    def test_chained_battle_queues_formation_and_entry_mode(self):
+        # 801e7700: 24 <formation> <mode>, both through the operand decoder 801e57f8.
+        flow=BattleEventCompiler(self.routine(bytes.fromhex('24 0d 80 00 80 22 00')),174,14,0,2,combat_events=True).compile()
+        self.assertEqual(self.commands(flow)[0],dict(type='battle.chain',args=dict(formation=13,entry=0),**{'await':False}))
+        self.assertEqual(flow['nodes']['pc.0001']['transitions'][0]['to'],'pc.0006')
+        for code,message in (('24 10 80 00 80 00','chained battle formation'),('24 06 80 06 80 00','chained battle entry mode')):
+            with self.assertRaisesRegex(ValueError,message):BattleEventCompiler(self.routine(bytes.fromhex(code)),2,1,0,2).compile()
+
     def test_damaged_pose_suppression_writes_the_combat_record(self):
         code=bytes.fromhex('4b 11 80 4b 03 80 00')
         flow=BattleEventCompiler(self.routine(code),152,13,0,2,combat_events=True,party=(3,0)).compile()

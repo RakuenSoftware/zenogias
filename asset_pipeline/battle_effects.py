@@ -246,7 +246,7 @@ class BattleEffectCompiler:
         except ValueError:return False
         return True
 
-    def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False,movement=False,destination_path=None,profile=None,dynamic_target=False,custom_program=None,grapple=None,opening=False,combo=None):
+    def on_foot_action(self,character,actor,target,attack,damage_type,*,reaction=False,movement=False,destination_path=None,profile=None,dynamic_target=False,custom_program=None,grapple=None,opening=False,combo=None,event_travel=False):
         """Compile an on-foot attack, reaction, enemy death or travel pose.
 
         The serial actor pool must finish before another attack starts. This
@@ -261,6 +261,10 @@ class BattleEffectCompiler:
         # attack setters do, and the reader 800aa7dc treats only f7h and ffh specially; no lower bound applies.
         death=reaction and attack==21 and damage_type==0 and isinstance(character,str) and character.startswith('enemy.') and character in self.sources
         if opening and (reaction or movement or custom_program is not None or destination_path is not None or damage_type!=-1 or not isinstance(character,str) or not character.startswith('party.base.') or attack!=23):raise ValueError('Unverified party opening program.')
+        # A battle event's OP3E (801e95e4) walks a sprite with its own distance task: 800bf7c8(sprite, 8, 801e95b0)
+        # measures the three-dimensional distance to the target registers every tick (800bf73c, 800b57e4) and,
+        # once it is below 8 or has grown, only restores the standing animation (801e95b0): no snap to the point.
+        if event_travel and not (movement and attack==2):raise ValueError('Only the walk (animation 2) is an event travel.')
         if movement:
             if reaction or character not in self.sources or attack not in (2,3,4) or not isinstance(destination_path,(tuple,list)) or not destination_path:raise ValueError('Unverified on-foot movement program.')
         # Reaction poses are the party/enemy bank programs a hit or an A4 (target animation) selects. Pose 7
@@ -272,7 +276,7 @@ class BattleEffectCompiler:
         self.world.setdefault('_voices',dict(enabled=True,seen=0))
         actor,target=str(actor),str(target);bank=character if reaction or isinstance(character,str) else f'character.{character}'
         shared_target=self.actor_pool is not None and (not reaction or dynamic_target) and not opening
-        action_key=(bank,actor,attack,damage_type,profile,tuple(destination_path or ()),dynamic_target,custom_program,grapple,combo)
+        action_key=(bank,actor,attack,damage_type,profile,tuple(destination_path or ()),dynamic_target,custom_program,grapple,combo,event_travel)
         if shared_target and action_key in self.action_roots:return self.action_roots[action_key]
         if bank not in self.sources:
             if isinstance(character,str):raise ValueError('Battle sprite bank is not installed: '+character)
@@ -289,8 +293,9 @@ class BattleEffectCompiler:
             if not reaction or not bank.startswith(('party.base.','enemy.')) or script_bank not in self.sources or not 0<=header<len(self.sources[script_bank])-4:raise ValueError('Invalid installed target drawing program.')
         identifier=f'battle.{"movement" if movement else "reaction" if reaction else "opening" if opening else "playback"}.{actor}.{"target" if shared_target else target}.{attack}.{damage_type}'
         if profile is not None:identifier+=f'.character.{profile}'
+        if event_travel:identifier+='.event'
         if custom_program is not None:identifier+=f'.script.{script_bank}.{header}'+('.grapple.'+'.'.join(map(str,grapple)) if grapple is not None else '')
-        root=self.controller(identifier,script_bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(**(dict(drawing_bank=bank) if custom_program is not None else {}),pool_group='reaction.'+actor if reaction else 'opening.'+actor if opening else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,one_cycle=isinstance(character,str) and character.startswith('party.base.') and attack==17,recipient_iteration=shared_target and not reaction,looping_travel=movement and attack==2,source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,**(dict(combo=False) if not reaction and not movement and not isinstance(character,(str,bool)) and character in range(11) else dict(combo=combo) if isinstance(combo,bool) else {}),context=dict(target=target,origin=actor),terrain_contact=True,**(dict(target_slot_path=['battle','attack_origin_slot' if reaction else 'attack_drawing_target'],target_path=['battle','attack_origin_actor' if reaction else 'attack_target_actor'],target_extent_path=['battle','attack_origin_extent' if reaction else 'attack_target_extent'],target_height_path=['battle','attack_origin_height' if reaction else 'attack_target_height'],target_camera_path=['battle','attack_origin_camera_actors' if reaction else 'attack_camera_actors']) if shared_target else {})))
+        root=self.controller(identifier,script_bank,header,None,dict(color=[128]*3,scale=2,velocity=[0,0,0]),dict(**(dict(drawing_bank=bank) if custom_program is not None else {}),pool_group='reaction.'+actor if reaction else 'opening.'+actor if opening else 'movement' if movement else 'attack',camera_mode='fit',damage_display_path=['battle','display','requested'],sound=dict(kind='sprite_sound') if reaction or isinstance(character,str) else dict(kind='character_sound',character=character),damage_type=damage_type,one_cycle=isinstance(character,str) and character.startswith('party.base.') and attack==17,recipient_iteration=shared_target and not reaction,looping_travel=movement and attack==2,**(dict(travel_arrival=8/64,count_cycles=True) if event_travel else {}),source_scale_path=self.geometry.get(actor,{}).get('source_scale_path'),voice_character=int(bank.rsplit('.',1)[1]) if isinstance(bank,str) and bank.startswith('party.base.') else None,**(dict(combo=False) if not reaction and not movement and not isinstance(character,(str,bool)) and character in range(11) else dict(combo=combo) if isinstance(combo,bool) else {}),context=dict(target=target,origin=actor),terrain_contact=True,**(dict(target_slot_path=['battle','attack_origin_slot' if reaction else 'attack_drawing_target'],target_path=['battle','attack_origin_actor' if reaction else 'attack_target_actor'],target_extent_path=['battle','attack_origin_extent' if reaction else 'attack_target_extent'],target_height_path=['battle','attack_origin_height' if reaction else 'attack_target_height'],target_camera_path=['battle','attack_origin_camera_actors' if reaction else 'attack_camera_actors']) if shared_target else {})))
         if shared_target and not reaction:root['flow']['enter'].append(dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target']))
         source_scale_path=self.geometry.get(actor,{}).get('source_scale_path')
         if source_scale_path:
@@ -327,7 +332,7 @@ class BattleEffectCompiler:
             root['enter_commands'].append(dict(type='actor.face_point',args=dict(actor=root['actor'],motion_destination=True)))
             # Approach completion snaps to mA0 (battleAnimationCallback_2);
             # return cleanup restores the formation (cancelJumpAnim).
-            root['flow']['end_commands'][:0]=[dict(type='actor.position',args=dict(actor=root['actor']),args_from=dict(position=list(destination_path))),dict(type='actor.ground',args=dict(actor=root['actor']))]
+            if not event_travel:root['flow']['end_commands'][:0]=[dict(type='actor.position',args=dict(actor=root['actor']),args_from=dict(position=list(destination_path))),dict(type='actor.ground',args=dict(actor=root['actor']))]
         self.roots.append(identifier)
         if shared_target:
             root['target_bound']=True
@@ -543,7 +548,12 @@ class BattleEffectCompiler:
                 # nodes. The external travel callback ends it on horizontal
                 # overshoot, independently of the drawing-cycle boundary.
                 key=str(step);emit();nodes[key]['transitions'][0]['to']=pc_nodes[header+2+relative]
-                approach=dict(callback=None,first=0,monitor=identifier+'.approach',radius=0,watched=list(nodes),entry=str(step),index=1)
+                if context.get('count_cycles'):
+                    # 82 (800c1e5c) calls the drawing's cycle callback (+0x68) before it restarts the walk; an
+                    # event's callback (801e93e8) releases the routine that started it at the first one.
+                    self.world[identifier]['cycles']=0;flow['enter'].append(dict(op='set',path=own+['cycles'],value=0))
+                    nodes[key]['transitions'][0]['effects'].append(dict(op='add',path=own+['cycles'],value=1))
+                approach=dict(callback=None,first=0,monitor=identifier+'.approach',radius=context.get('travel_arrival',0),spatial='travel_arrival' in context,watched=list(nodes),entry=str(step),index=1)
                 self.interruptions[identifier]=[approach]
                 flow['enter'].append(dict(op='set',path=own+['approach_watch'],value=1))
                 break
@@ -1860,7 +1870,7 @@ class BattleEffectCompiler:
                 when={'all':[dict(path=own+['approach_watch'],value=approach['index']),dict(path=own+['running'],op='ne',value_path=monitor_own+['completed'])]},
                 sustain={'all':[dict(path=own+['approach_watch'],value=approach['index']),dict(path=own+['requested'],op='gt',value_path=own+['completed'])]},
                 enter=[dict(op='copy',path=monitor_own+['completed'],value_path=own+['running'])],entry='wait',nodes={
-                    'wait':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.distance_wait',args=dict(actor=actor,motion_destination=True,radius=approach['radius'],**(dict(axes='xz') if approach['callback'] is None else {}),comparison='lt',or_increasing=True,position_quantum=1/64),**{'await':True})],to='received')]),
+                    'wait':dict(transitions=[dict(automatic=True,commands=[dict(type='actor.distance_wait',args=dict(actor=actor,motion_destination=True,radius=approach['radius'],**(dict(axes='xz') if approach['callback'] is None and not approach.get('spatial') else {}),comparison='lt',or_increasing=True,position_quantum=1/64),**{'await':True})],to='received')]),
                     'received':dict(transitions=[dict(action='event.complete',when=dict(scope='facts',path=['command_id'],value_path=['_event_pending',monitor]),effects=[dict(op='set',path=own+['approach_interrupt'],value=1),dict(op='copy',path=own+['approach_tick'],value_path=self.clock_path,offset=1)],end='complete')]),
                 }))
         if self.actor_pool is not None and parent is not None:
@@ -2116,7 +2126,7 @@ class BattleEffectCompiler:
             symbols=aliases
             program['catalog']=rename([flow for flow in program['catalog'] if flow['id'] not in discard])
             self.world=rename({key:value for key,value in self.world.items() if key not in discard})
-            for section in ('actions','battle_reactions','battle_clips','cases'):
+            for section in ('actions','battle_reactions','battle_clips','battle_event_links','cases'):
                 if section in program:program[section]=rename(program[section])
         catalog=program['catalog']
         def predicates(condition):
@@ -2210,7 +2220,7 @@ class BattleEffectCompiler:
             for identifier in self.world:
                 if identifier not in symbols and identifier not in ('_voices','_owners','_pool','_shared'):symbols[identifier]='p'+hashlib.sha256(identifier.encode()).hexdigest()[:16] if stable_identifiers else f'p{len(symbols)}'
             if len(set(symbols.values()))!=len(symbols):raise ValueError('Native battle identifier collision.')
-            for key in ('catalog','actions','world','battle_reactions','battle_clips','cases'):
+            for key in ('catalog','actions','world','battle_reactions','battle_clips','battle_event_links','cases'):
                 if key in program:program[key]=rename(program[key])
             program.setdefault('source',{})['symbols']={short:original for original,short in symbols.items()}
 

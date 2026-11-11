@@ -257,6 +257,32 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual(sum(flow['id'].endswith('.pool_release') for flow in program['catalog']),1)
         self.assertEqual(set(compiler.world)-{'_voices','_pool','_owners'},{retained[0]['id']})
 
+    def test_event_walk_counts_cycles_and_stops_on_its_own_distance_task(self):
+        data=bytearray(56)
+        struct.pack_into('<H',data,6,48)
+        struct.pack_into('<2H',data,48,0,2)
+        data[52:]=bytes.fromhex('be010082')
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
+        compiler.sources['party.base.0']=bytes(data)
+        compiler.sprites['party.base.0']=SimpleNamespace(frame=lambda number:None,frame_count=2)
+        native=compiler.on_foot_action('party.base.0',0,3,2,0,movement=True,destination_path=['battle','movement_goal'],profile=0)
+        event=compiler.on_foot_action('party.base.0',0,3,2,0,movement=True,destination_path=['battle','movement_goal'],profile=0,event_travel=True)
+        self.assertNotEqual(native['request'],event['request'])
+        identifier=event['request'][1];flow=event['flow']
+        self.assertEqual(compiler.world[identifier]['cycles'],0)
+        self.assertIn(dict(op='set',path=['battle_effects',identifier,'cycles'],value=0),flow['enter'])
+        cycle=[edge for node in flow['nodes'].values() for edge in node['transitions'] if dict(op='add',path=['battle_effects',identifier,'cycles'],value=1) in edge.get('effects',[])]
+        self.assertEqual(len(cycle),1)
+        # 801e95b0 restores the standing animation only: no snap to the target registers.
+        self.assertFalse(any(command['type']=='actor.position' for command in flow['end_commands']))
+        self.assertTrue(any(command['type']=='actor.position' for command in native['flow']['end_commands']))
+        compiler.link_timelines()
+        waits={monitor['id']:command['args'] for monitor in compiler.catalog if monitor['id'].endswith('.approach') for node in monitor['nodes'].values() for edge in node['transitions'] for command in edge.get('commands',[]) if command['type']=='actor.distance_wait'}
+        self.assertEqual(waits[identifier+'.approach']['radius'],8/64)
+        self.assertNotIn('axes',waits[identifier+'.approach'])
+        self.assertEqual(waits[native['request'][1]+'.approach']['axes'],'xz')
+        with self.assertRaisesRegex(ValueError,'walk'):compiler.on_foot_action('party.base.0',0,3,3,0,movement=True,destination_path=['battle','movement_goal'],profile=0,event_travel=True)
+
     def test_serial_target_camera_programs_do_not_merge(self):
         compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'],serial_actor_pool=True)
         compiler.sources[None]=struct.pack('<3H',0x500,4,0)+bytes.fromhex('c307 8e')

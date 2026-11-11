@@ -298,6 +298,13 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             var mode=args.GetProperty("mode").GetInt32() switch {0=>BattleReturnMode.Reveal,1=>BattleReturnMode.BrightnessRamp,_=>throw new ArgumentException("Unknown field return mode.")};
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{cinematic.FieldReturn=mode;return Error.Ok;});return _=>prepared;
         }
+        if(type=="battle.chain")
+        {
+            var cinematic=Field.Cinematic??throw new ArgumentException("A chained battle needs its battle event owner.");
+            foreach(var property in args.EnumerateObject())if(property.Name is not ("formation" or "entry"))throw new ArgumentException("Unbound chained battle argument: "+property.Name);
+            var chain=ChainedBattle.Queue(args.GetProperty("formation").GetInt64(),args.GetProperty("entry").GetInt64());
+            var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt __)=>{cinematic.Chain=chain;return Error.Ok;});return _=>prepared;
+        }
         if(type=="light.point")
         {
             foreach(var property in args.EnumerateObject())if(property.Name is not ("actor" or "enabled" or "color" or "radius"))throw new ArgumentException("Unbound point-light argument: "+property.Name);

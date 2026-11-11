@@ -34,6 +34,8 @@ public class BattleEffectMotion
 public sealed class BattleEffectInvocation : BattleEffectMotion
 {
     public long Requested,Running,Completed,Generation,ReactionGeneration,ClockStart,Deadline,VoiceAt,WaitDuration,ApproachWatch,ApproachInterrupt,ApproachTick;
+    /// <summary>Cycle callbacks (+0x68) the drawing made since it started: drawing op 82 (800c1e5c) calls it before it restarts.</summary>
+    public long Cycles;
     public bool Protected;
     public BattleEffectOperands[] Bound=[];
 }

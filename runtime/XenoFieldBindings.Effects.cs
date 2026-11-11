@@ -161,6 +161,7 @@ public partial class XenoFieldBindings<TPresentation> where TPresentation:struct
                             case "wait_duration":effect.WaitDuration=field.Value.GetInt64();Integer(prefix+"wait_duration",_=>effect.WaitDuration,(_,value)=>effect.WaitDuration=value);break;
                             case "approach_watch":effect.ApproachWatch=field.Value.GetInt64();Integer(prefix+"approach_watch",_=>effect.ApproachWatch,(_,value)=>effect.ApproachWatch=value);break;
                             case "approach_interrupt":effect.ApproachInterrupt=field.Value.GetInt64();Integer(prefix+"approach_interrupt",_=>effect.ApproachInterrupt,(_,value)=>effect.ApproachInterrupt=value);break;
+                            case "cycles":effect.Cycles=field.Value.GetInt64();Integer(prefix+"cycles",_=>effect.Cycles,(_,value)=>effect.Cycles=value);break;
                             case "approach_tick":effect.ApproachTick=field.Value.GetInt64();Integer(prefix+"approach_tick",_=>effect.ApproachTick,(_,value)=>effect.ApproachTick=value);break;
                             case "protected":effect.Protected=field.Value.GetBoolean();Boolean(prefix+"protected",_=>effect.Protected,(_,value)=>effect.Protected=value);break;
                             case "bound":
