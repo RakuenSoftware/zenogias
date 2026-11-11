@@ -161,8 +161,10 @@ public sealed partial class XenoFieldHost
     {
         if (!_spriteTasks.TryGetValue(actor, out var task) || !_spriteSetups.TryGetValue(actor, out var setup) || Drawings == null) return;
         var alternate = BoundActorFiles.TryGetValue(actor, out var file) ? new SpriteBank(file) : null;
-        if (alternate == null && task.Alternate == null) return;
         task.Alternate = alternate;
+        // fe 4e drops the file: +4c goes, but the attached set (+44) stays until the next 800245d8 attaches another, so the
+        // drawing keeps the frames it may still show.
+        if (alternate == null) return;
         var (asset, _) = Drawings.Bank(setup.Placement, Scene.PresentationHz, alternate);
         _spriteAssets[actor] = asset;
         var error = Scene.SetCharacter(Id(actor), asset, preservePresentation: true);
