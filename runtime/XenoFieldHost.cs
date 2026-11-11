@@ -38,8 +38,9 @@ public sealed class XenoFieldHost : IFieldHost
     public bool FieldChangeRequested => Field.Transition.Phase != FieldTransitionPhase.Idle;
     /// <summary>8008a558: disc reads complete synchronously at runtime, so the reader is never busy.</summary>
     public bool DiscBusy => false;
-    /// <summary>800adbdc: the field runs until its exit (80079514); the disc field view lives exactly that long.</summary>
-    public bool FieldRunning => true;
+    /// <summary>800adbdc: set at field start (80077fe4), cleared when the field is left (80079514): the transition owner's
+    /// committed handoff (phase Ready) is that exit.</summary>
+    public bool FieldRunning => Field.Transition.Phase != FieldTransitionPhase.Ready;
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
     public FieldSpriteDrawings? Drawings { get; set; }
     public void ActorSprite(int actor, in FieldSpriteSetup setup) { Sprites.Add((actor, setup)); Drawings?.Bind(Scene, actor, setup); }

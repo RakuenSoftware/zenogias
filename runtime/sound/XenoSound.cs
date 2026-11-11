@@ -22,7 +22,7 @@ public sealed class XenoSound : Xeno.Field.IFieldSound
     private const uint FieldOverlayBase = 0x8006faf0, MusicBankTable = 0x800adfcc;
     private const int MusicDirectory = 0x1c, BootDirectory = 1, FieldDirectory = 4, ExtraBankDirectory = 0x2d;
 
-    private readonly XenoDisc _disc;
+    private XenoDisc _disc;
     public XenoSoundDriver Driver { get; }
     private readonly byte[] _musicBanks;
 
@@ -48,6 +48,20 @@ public sealed class XenoSound : Xeno.Field.IFieldSound
         if (!Convert.ToHexStringLower(SHA256.HashData(overlay)).StartsWith(FieldOverlaySha256, StringComparison.Ordinal))
             throw new InvalidDataException("The field overlay is not the verified one; its music bank table cannot be read.");
         _musicBanks = overlay.AsSpan((int)(MusicBankTable - FieldOverlayBase), 0x100 * 2).ToArray();
+    }
+
+    /// <summary>The disc whose files the service reads (music, banks, sound sets). The driver and the field overlay's
+    /// tables are byte-identical on both discs (both verified by hash), so a disc change only re-points the files.</summary>
+    public XenoDisc Disc
+    {
+        get => _disc;
+        set
+        {
+            if (value == _disc) return;
+            if (!Convert.ToHexStringLower(SHA256.HashData(XenoDisc.Unpack(value.File(value.Directories[BootDirectory] + 14 - 2)))).StartsWith(FieldOverlaySha256, StringComparison.Ordinal))
+                throw new InvalidDataException("The other disc's field overlay is not the verified one.");
+            _disc = value;
+        }
     }
 
     public static XenoSound Open(XenoDisc disc) { var sound = new XenoSound(disc, new XenoSoundDriver(disc.Executable())); sound.Boot(); return sound; }

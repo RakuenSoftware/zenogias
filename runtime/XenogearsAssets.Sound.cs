@@ -22,6 +22,7 @@ public partial class XenogearsAssets
             AddChild(_soundPlayer);
             GD.Print($"XENO_SOUND_SERVICE disc={disc.Identifier} driver={XenoSoundDriver.DriverSha256[..16]} live=1");
         }
+        _sound.Disc = disc; // the active disc's files (8004xxxx state and loaded banks stay, as on the console)
         return _sound;
     }
 }
