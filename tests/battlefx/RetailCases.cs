@@ -34,8 +34,10 @@ internal static class RetailCases
         public BattleEffectTask? SlotSprite(int slot) => null;
     }
 
-    public static int Run(string path)
+    public static int Run(string path, string disc = "/home/virant/dev/wol/xeno/disc1.bin")
     {
+        // The kernel arctangent table (8004b32c) of the boot executable, for the handlers that aim (88, 89).
+        Xeno.Battling.BattlingArctangent arctangent; using (var image = Xeno.Disc.XenoDisc.OpenImage(disc)) arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(image.Executable());
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         int total = 0, failed = 0, errors = 0; var perOp = new SortedDictionary<int, (int Pass, int Fail)>();
         foreach (var item in document.RootElement.EnumerateArray())
@@ -54,7 +56,7 @@ internal static class RetailCases
             // counted apart.
             bool kernel = item.TryGetProperty("step", out var step) && step.GetString() == "kernel";
             if (item.TryGetProperty("error", out var fault) && fault.ValueKind == JsonValueKind.String) { errors++; continue; }
-            var vm = new BattleEffectVm(new Host(item.GetProperty("random").GetInt32())) { OverlayStep = !kernel, FrameSkip = item.TryGetProperty("skip", out var skip) ? skip.GetInt32() : 0 };
+            var vm = new BattleEffectVm(new Host(item.GetProperty("random").GetInt32())) { Arctangent = arctangent, OverlayStep = !kernel, FrameSkip = item.TryGetProperty("skip", out var skip) ? skip.GetInt32() : 0 };
             if (item.TryGetProperty("travel", out var travel)) task.Travel = Convert.FromHexString(travel.GetString()!);
             string problem = "";
             try { vm.Execute(task); }
@@ -74,6 +76,8 @@ internal static class RetailCases
                 if (op == 0x8d && (vm.ModelTexturePage != item.GetProperty("model_page").GetInt32() || vm.ModelTextureMode != item.GetProperty("model_mode").GetInt32())) differences.Add($"80059310/80050108 {vm.ModelTexturePage:x}/{vm.ModelTextureMode}");
                 var objectAfter = Convert.FromHexString(item.GetProperty("object_after").GetString()!);
                 for (int i = 0; i < 0xc; i++) if (objectAfter[i] != task.Object[i]) { differences.Add($"object+{i:x} {task.Object[i]:x2}!={objectAfter[i]:x2}"); break; }
+                // Cases recorded with the whole object: type 15's light words +44..+51 too.
+                if (objectAfter.Length >= 0x52) for (int i = 0x44; i < 0x52; i++) if (objectAfter[i] != task.Object[i]) { differences.Add($"object+{i:x} {task.Object[i]:x2}!={objectAfter[i]:x2}"); break; }
                 if (differences.Count > 0) problem = string.Join(' ', differences.Take(8));
             }
             var (pass, fail) = perOp.GetValueOrDefault(op);

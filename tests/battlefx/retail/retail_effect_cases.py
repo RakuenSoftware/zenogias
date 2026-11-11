@@ -13,6 +13,8 @@ SIZE = 0xb4
 # children +6c, parent +70, target +74, travel +7c, window +88, sound set +50.
 POINTERS = (0x20, 0x24, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, 0x7c, 0x88)
 AT, WINDOW, VIEW, ALIASES = 0x800, 0x400, 0x200, 0x300
+# Subs reading a record at operand + s16 (the offset is kept inside the random bank).
+RECORD_SUBS = {0xf9: (0x5b, 0x5c, 0x5d, 0x5e)}
 
 
 def case(box, rng, code, step=STEP, head=HEAD, setup=None, prepare=None, finish=None):
@@ -40,14 +42,14 @@ def case(box, rng, code, step=STEP, head=HEAD, setup=None, prepare=None, finish=
     box.reset()
     full = bytearray(record); struct.pack_into('<I', full, 0x64, BANK + AT); struct.pack_into('<I', full, 0x88, BANK + WINDOW)
     struct.pack_into('<I', full, 0x20, OBJECT); struct.pack_into('<I', full, 0x54, BANK + VIEW); struct.pack_into('<I', full, 0x60, BANK + ALIASES)
-    box.write(TASK, full); box.write(BANK, bank); box.write(OBJECT, bytes(0x40))
+    box.write(TASK, full); box.write(BANK, bank); box.write(OBJECT, bytes(0x54))
     if setup: setup(box)
     value = rng.randrange(0x8000)
     def rand(b): b.cpu.reg_write(UC_MIPS_REG_V0, value)
     state = box.run(step, stop=lambda pc, n: pc == head and n >= 2, regs={UC_MIPS_REG_A0: TASK}, limit=200000, calls={0x8003fa38: rand})
     after = bytearray(box.read(TASK, SIZE)); cursor = struct.unpack_from('<I', after, 0x64)[0]
     for p in POINTERS: struct.pack_into('<I', after, p, 0)
-    object_after = box.read(OBJECT, 0x10).hex()
+    object_after = box.read(OBJECT, 0x54).hex()
     more = finish(box) if finish else {}
     return dict(**more, object_after=object_after, record=record.hex(), bank=bank.hex(), at=AT, window=WINDOW, view=VIEW, aliases=ALIASES, base=BANK & 0xffffff, random=value, error=state['error'],
                 after=after.hex(), cursor=(cursor - BANK) if cursor else -1, global_pause=box.r32(0x80059428), signal=box.r8(0x800c3624))
@@ -64,6 +66,8 @@ def main():
             operands = bytes(rng.randrange(256) for _ in range(3))
             if op in (0xb8,): operands = bytes([rng.choice([1, 2, 3, 0xff, 0xfe])]) + operands[1:]
             if op in subs: operands = bytes([rng.choice(subs[op])]) + operands[1:]
+            if op in subs and operands[0] in RECORD_SUBS.get(op, ()):   # a record at operand + s16 inside the bank
+                offset = rng.randrange(-0x700, 0x700) & 0xffff; operands = bytes([operands[0], offset & 0xff, offset >> 8])
             if op == 0xc8: operands = bytes([rng.choice([0xa0, 0xa5, 0xbb, 0xb5, 0xbf, 0xb4, 0xa7, 0xac, 0xad])]) + operands[1:]
             cases.append(dict(op=op, **case(box, rng, bytes([op]) + operands)))
     for op in (0x00, 0x05, 0x13, 0x2f, 0x3a):

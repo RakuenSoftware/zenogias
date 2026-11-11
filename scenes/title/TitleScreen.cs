@@ -14,6 +14,9 @@ public partial class TitleScreen : Control
     public AcceptDialog Settings = null!;
     public ConfirmationDialog Sound = null!;
     public bool MenuWasVisible;
+    /// <summary>The disc path's load screen (menu request 2) over the title field: the field draws the title picture,
+    /// New Game returns result 0 and Continue loads a save (result 2) through the native slots.</summary>
+    public bool LoadScreen;
     public Tween? FadeTween { get; private set; }
     private Task<(int Code, string Output)>? _packWorker;
     private TitleLoop _loop = null!;
@@ -27,16 +30,17 @@ public partial class TitleScreen : Control
         Settings.Confirmed += OnSettingsClosed; Settings.Canceled += OnSettingsClosed; GetNode<Godot.Range>("Settings/Scroll/Options/Volume").ValueChanged += OnVolumeChanged;
         Menu.AddToGroup("wol_ui"); Menu.TextureFilter = GetNode<DisplaySettings>("/root/DisplaySettings").SmoothUi ? TextureFilterEnum.Linear : TextureFilterEnum.Nearest;
         foreach (var child in Menu.GetChildren()) ((Button)child).FocusEntered += OnMenuFocusChanged;
+        if (LoadScreen) { GetNode<CanvasItem>("Black").Visible = false; Picture.Visible = false; }
         Menu.Visible = false; Picture.Material = null; Sound.Confirmed += OnSoundConfirmed; Sound.Canceled += OnSoundClosed; GetNode<OptionButton>("Sound/Choice").Select(_loop.SoundMode);
     }
     public void SetMenuVisible(bool enabled)
     {
-        if (MenuWasVisible == enabled) return; MenuWasVisible = enabled; Menu.Visible = enabled; Picture.Material = enabled ? GetNode<CanvasItem>("BackdropMaterialHolder").Material : null;
+        if (MenuWasVisible == enabled) return; MenuWasVisible = enabled; Menu.Visible = enabled; Picture.Material = enabled && !LoadScreen ? GetNode<CanvasItem>("BackdropMaterialHolder").Material : null;
         if (enabled) { Menu.RevealTicks = 0; Menu.SetPhysicsProcess(true); Menu.GetNode<Button>("Continue").GrabFocus(); }
     }
     public void FadeScreen(string direction, int ticks) { FadeTween?.Kill(); FadeTween = CreateTween(); FadeTween.TweenProperty(GetNode<ColorRect>("Fade"), "color:a", direction == "in" ? 0f : 1f, ticks / (double)_loop.SceneTickHz); }
     private void OnMenuFocusChanged() => _loop.MenuActivity();
-    private void OnNewGamePressed() { _loop.MenuActivity(); _loop.MenuSelected(0); }
+    private void OnNewGamePressed() { if (LoadScreen) { _loop.DiscLoadSelected(0); return; } _loop.MenuActivity(); _loop.MenuSelected(0); }
     private void OnContinuePressed() { _loop.MenuActivity(); _loop.OpenSaveSlots(false); }
     private void OnSoundPressed() { _loop.MenuActivity(); GetNode<OptionButton>("Sound/Choice").Select(_loop.SoundMode); Sound.PopupCentered(); _loop.Paused = true; }
     private void OnSoundConfirmed() { _loop.SoundMode = GetNode<OptionButton>("Sound/Choice").Selected; _loop.ApplyAudio(); _loop.SavePreferences(); OnSoundClosed(); }

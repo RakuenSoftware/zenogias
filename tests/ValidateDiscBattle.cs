@@ -24,7 +24,7 @@ public partial class ValidateDiscBattle : Node
         try
         {
             TitleLoop.DiscFields = true;
-            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false; System.Collections.Generic.HashSet<int> shots = new();
+            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false; System.Collections.Generic.HashSet<int> shots = new(); string lastFx = "";
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--battle=", StringComparison.Ordinal)) battle = arg[9..];
@@ -82,11 +82,17 @@ public partial class ValidateDiscBattle : Node
             {
                 for (; reported < host.Calls.Count; reported++) GD.Print($"DISC_BATTLE_EVENT tick={tick} {host.Calls[reported]}");
                 if (IsInstanceValid(view) && view.Encounter.Event is { Calling: true }) eventFrames++;
+                if (IsInstanceValid(view))
+                {
+                    // The effect drawings this view presents beyond sprites: reported whenever their counts change.
+                    string fx = $"primitives={view.PrimitivesDrawn} arena_hidden={view.Playback.Vm.ArenaHidden} tint={view.Playback.Vm.ArenaTint?.Shown ?? 0} models={view.ModelsDrawing} waves={view.WavesDrawing}";
+                    if (fx != lastFx) { GD.Print($"DISC_BATTLE_FX tick={tick} {fx}"); lastFx = fx; }
+                }
                 if (shots.Contains(tick) && IsInstanceValid(view) && capture != "")
                 {
                     await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                     GetViewport().GetTexture().GetImage().SavePng(capture.Replace(".png", $"-t{tick}.png"));
-                    GD.Print($"DISC_BATTLE_SHOT tick={tick} tasks={view.Playback.Vm.Tasks.Count} effect_actors={view.EffectActorsDrawing} camera_mode={view.Camera.Mode} controllers={view.Camera.ControllerCount} playback=\"{view.Playback.Describe()}\"");
+                    GD.Print($"DISC_BATTLE_SHOT tick={tick} tasks={view.Playback.Vm.Tasks.Count} effect_actors={view.EffectActorsDrawing} primitives={view.PrimitivesDrawn} arena_hidden={view.Playback.Vm.ArenaHidden} tint={view.Playback.Vm.ArenaTint?.Shown ?? 0} camera_mode={view.Camera.Mode} controllers={view.Camera.ControllerCount} playback=\"{view.Playback.Describe()}\"");
                 }
                 if (IsInstanceValid(view) && view.Field.Dialogues.TryGetValue(DiscBattleEventHost.DialogueChannel, out var window))
                 {

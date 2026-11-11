@@ -38,22 +38,31 @@ public static class FieldMenuDispatch
         var host = vm.Host; var menus = host.Menus; int request = menus.Request & 0x7f;
         if (request == FieldMenus.Load && menus.LoadResult == 0)                                     // 80079ec4
         {
+            host.Control.RecordFrozen = true;                                                          // 800b02c8 = 1
             vm.Set(0x46, 0); vm.Set(4, 4); host.Control.Field = 4;
             menus.ResumeEntry = 0; vm.Set(2, 0); menus.ResumeField = 4;
         }
         if (menus.LoadResult == 2)                                                                     // 80079f20
         {
+            host.Control.RecordFrozen = true;                                                          // 800b02c8 = 1
             vm.Set(0x46, 2); vm.Set(4, menus.ResumeField & 0x3fff);
-            if ((menus.ResumeField & 0x3fff) < 0x400) menus.ResumeEntry = vm.Get(0x54) & 0xffff;
+            // 80079f88: +0x2320 = the record's +0x1984 (variable 0x54 of the loaded save).
+            if ((menus.ResumeField & 0x3fff) < 0x400) menus.ResumeEntry = (menus.RecordVariable?.Invoke(0x54) ?? vm.Get(0x54)) & 0xffff;
         }
         if (request == FieldMenus.PartyOrganization)                                                    // 8007a308
         {
             // 8001b044 / 8001b3a8 reload the party's banks (drawings are decoded per field here); 800adbec = 0 leaves for
             // 8004f34c, 800adb05 = 1 holds the field's drawing until it goes.
-            host.Control.Exit = 0;
+            host.Control.Exit = 0; host.Control.DrawHeld = true;                                       // 800adbec = 0, 800adb05 = 1
             host.FieldChangeRequested();
         }
-        else vm.Rerun();                                                                                // 8007a3ec (the party slots' sprites 8007a370 are decoded live)
+        else
+        {
+            // 8007a370: the three party slots' sprite files (8006fabc[slot] + 5) are read back into their buffers
+            // (8005a414[slot], 80032eb4): the menu module's load overwrote them. The disc path decodes the party's drawings
+            // from the field's own files and the menu never evicts them, so they are already what the reload restores.
+            vm.Rerun();                                                                                 // 8007a3ec
+        }
         menus.Served();                                                                                 // 8007a400..8007a414
     }
 }
