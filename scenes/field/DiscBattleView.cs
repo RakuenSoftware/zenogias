@@ -40,7 +40,6 @@ public partial class DiscBattleView : Node3D
     public DiscBattleEventHost Host { get; private set; } = null!;
     /// <summary>Battle end's closing run (the event's included) has finished.</summary>
     public bool Closed => _closed;
-    private int _buttons;
     /// <summary>Combatant slot -> its drawing bank, sheet and the animations decoded into its drawing so far.</summary>
     private readonly Dictionary<int, (SpriteBank Bank, SpriteSheet? Sheet, SortedSet<int> Animations)> _drawings = new();
     private readonly Dictionary<int, SpriteBank> _attackBanks = new();
@@ -98,6 +97,7 @@ public partial class DiscBattleView : Node3D
                 var actor = state[slot]; if (!actor.Filled) continue;
                 objects.Add(new Godot.Collections.Dictionary { ["id"] = slot, ["model"] = -1, ["position"] = new Godot.Collections.Array { actor.Home.X, actor.Home.Y, actor.Home.Z }, ["sprite"] = true, ["grounded"] = true });
             }
+            AddTargetMarkers(document, state, disc);
             Field = new FieldScene(); AddChild(Field);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
@@ -152,15 +152,16 @@ public partial class DiscBattleView : Node3D
                 var participant = state[slot];
                 if (participant.Filled && participant.CurrentTarget >= 0 && Field.AimActor(participant.ActorId, new(ActorAimKind.Actor, Target: state[participant.CurrentTarget].ActorId)) != Error.Ok) throw new InvalidOperationException("Cannot face the combatant's target.");
             }
-            var target = new Vector3((float)arena.CameraTarget[0], (float)arena.CameraTarget[1], (float)arena.CameraTarget[2]);
-            var eye = new Vector3((float)arena.CameraEye[0], (float)arena.CameraEye[1], (float)arena.CameraEye[2]);
-            Field.SnapCamera(CameraPart.Target, target); Field.SnapCamera(CameraPart.Eye, eye);
+            StartCamera(arena);
+            StartInterface(disc, enemySet);
             // The battle's sound on the one sound service: entry sounds (8001bbac, entry mode 0 as an encounter starts,
             // 8005954c), the field's battle piece with the field piece held (800783a0), the battle event set.
             _sound = assets.Sound(disc);
             _sound.BattleEntry(0); _sound.StartBattleMusic(_sound.BattleMusic); _sound.EnterBattle();
             GD.Print($"XENO_BATTLE_SOUND battle={FieldId}.{Formation} music={_sound.CurrentMusic} held={(_sound.HasHeldMusic ? 1 : 0)} field_music={_sound.FieldMusicBeforeBattle}");
-            Host = new DiscBattleEventHost(Field, Encounter, _sound, XenoNames.Load(disc), target, eye, EnsureAnimation, Playback);
+            Host = new DiscBattleEventHost(Field, Encounter, _sound, XenoNames.Load(disc), Camera, EnsureAnimation, Playback);
+            // The effect interpreter's tremor (cb, 800c1410) starts the one scene shake (800b3658), as the event's does.
+            Playback.Tremor = Camera.Shake;
             foreach (var (slot, stance) in _stances) if (stance >= 0) Host.SetStance(slot, stance == 0 ? "idle" : "animation." + stance);
             if (Encounter.EventProgram != null)
             {
@@ -180,7 +181,7 @@ public partial class DiscBattleView : Node3D
 
     /// <summary>Connects the action playback to the scene: a combatant sprite's drawn frame (its set, number, mirror +3c bit 3)
     /// becomes its held frame clip, the sprites' sound sets play through the one sound service (80039e60 PlaySetSound,
-    /// 80039db8 PlayReservedSetSound; b0 the resident battle set), the fader (800b39c0) and the camera tremor (800b3658).
+    /// 80039db8 PlayReservedSetSound; b0 the resident battle set), and the fader (800b39c0); the tremor is BattleCamera's shake (set in _Ready).
     /// Spawned effect tasks are not drawn yet.</summary>
     private void Present(XenoDisc disc)
     {
@@ -210,33 +211,49 @@ public partial class DiscBattleView : Node3D
         };
         // 800b39c0 through the one fader of the battle host.
         Playback.Fader = (mode, red, green, blue, duration) => Host.Fader(duration, mode, red, green, blue);
-        Playback.Tremor = (x, y, z, duration) =>
-        {
-            if (Field.ShakeCamera(new Vector3(x / 64f, -y / 64f, z / 64f), duration * 2, CameraShakePattern.Alternate, 2) != Error.Ok) throw new InvalidOperationException("Cannot present the camera tremor.");
-        };
     }
     private static readonly object SoundResident = new();
     private readonly List<uint> _soundSets = new();
 
-    /// <summary>One battle frame: the player's buttons, one tick of the typed rules, then one frame of the action playback.</summary>
+    /// <summary>One battle frame, in one order: the player's buttons (one edge variable, <see cref="_pressed"/>), the scene's
+    /// presentation clock, the event host's frame (a confirm press drives the event dialogue), then the event slice while the
+    /// battle loop called the event (opening, call sites), else battle end (closing run, result program) or one tick of the
+    /// typed rules; the action playback; the scene shake task (800b3358); the camera (800bbab8) and the interface.</summary>
     public void Tick(int buttons)
     {
-        int pressed = buttons & ~_buttons; _buttons = buttons;
-        Encounter.SetButtons(buttons);
+        _pressed = buttons & ~_held; _held = buttons;
         // The battle's drawn frame (800716d8 draws before each event slice and in every loop pass): the scene's one
-        // presentation clock steps once per battle frame (sprite animations, screen effect, dialogue reveal, shake).
+        // presentation clock steps once per battle frame (sprite animations, screen effect, dialogue reveal).
         Field.AdvancePresentation();
-        Host.Frame(pressed);
-        // One battle frame: the event slice while the battle loop called the event (opening, call sites, closing run),
-        // else the typed tick (or battle end), then the action playback.
-        if (Encounter.AdvanceEvent()) { Playback.Frame(); return; }
-        if (Encounter.State.Cycle.Stage == TurnStage.Finished) { Close(); return; }
-        var result = Encounter.AdvanceTick();
-        if (!result.Succeeded) throw new InvalidOperationException(result.Error);
-        // The current action's drawing runs on the battle effect interpreter; its receipt is acknowledged when the drawing
-        // ends. An opcode or state the interpreter does not have yet stops the battle with its name and address.
-        Playback.Frame();
+        Host.Frame(_pressed);
+        if (Encounter.AdvanceEvent()) Playback.Frame();
+        else if (Encounter.State.Cycle.Stage == TurnStage.Finished)
+        {
+            // Battle end may hand the frame back to the title loop, which leaves this scene: the view is drawn first.
+            Camera.StepShake(); AdvanceCamera(); PresentInterface(); Close(); return;
+        }
+        else
+        {
+            Encounter.SetButtons(buttons);
+            var result = Encounter.AdvanceTick();
+            if (!result.Succeeded) throw new InvalidOperationException(result.Error);
+            var playback = Encounter.State.Queue.Playback;
+            if (playback.AwaitingPlayback && AcknowledgePlayback)
+            {
+                if (!Encounter.CompletePlayback(playback.Requested)) throw new InvalidOperationException("The playback receipt is no longer current.");
+            }
+            // The current action's drawing runs on the battle effect interpreter; its receipt is acknowledged when the drawing
+            // ends. An opcode or state the interpreter does not have yet stops the battle with its name and address.
+            else Playback.Frame();
+        }
+        Camera.StepShake(); AdvanceCamera(); PresentInterface();
     }
+
+    /// <summary>Checks only: each queued action's receipt is acknowledged as soon as it is requested, without drawing it (as the
+    /// headless disc-battle contract does), for battles whose drawings stop at an opcode the effect interpreter lacks.</summary>
+    public bool AcknowledgePlayback { get; set; }
+    /// <summary>The victory result screen's stage (0 summary .. 3 rewards), or -1 while it is not shown.</summary>
+    public int ResultStage => _result?.Stage ?? -1;
 
     private bool _closed, _finalized;
     private int _leaveTicks;
@@ -245,8 +262,9 @@ public partial class DiscBattleView : Node3D
     /// Battle end as the converted battle scene runs it (FieldView.Battle): the event's closing run (800713d4..80071558,
     /// <see cref="BattleEncounter.AdvanceClosing"/>), then the result program (801e252c). A silent victory and an escape need
     /// no result screen: an escape raises the fader to black over 0x28 frames and steps 0x28 frames (800b85f4); a lost
-    /// battle steps two frames (801e211c). The victory result screen (EXP, levels, items) has no disc-path presentation
-    /// yet and stops here with its name. Then the title loop returns to the field.
+    /// battle steps two frames (801e211c). The victory result screen (EXP, levels, items)
+    /// is the result program over the result interface from the disc (<see cref="AdvanceResultScreen"/>). Then the title loop
+    /// returns to the field.
     /// </summary>
     private void Close()
     {
@@ -256,9 +274,12 @@ public partial class DiscBattleView : Node3D
         {
             if (state.Phase == BattlePhase.Victory && !state.Rewards.Cancelled)
             {
-                if (!state.Rewards.SilentResult) throw new NotSupportedException($"Battle {FieldId}.{Formation} won: the result program (801e252c: EXP, levels, items) has no disc-path presentation yet.");
-                var prepared = Encounter.PrepareResults(); if (!prepared.Succeeded) throw new InvalidOperationException(prepared.Error);
-                var delivered = Encounter.DeliverResults(); if (!delivered.Succeeded) throw new InvalidOperationException(delivered.Error);
+                if (!state.Rewards.SilentResult) { if (!AdvanceResultScreen()) return; }
+                else
+                {
+                    var prepared = Encounter.PrepareResults(); if (!prepared.Succeeded) throw new InvalidOperationException(prepared.Error);
+                    var delivered = Encounter.DeliverResults(); if (!delivered.Succeeded) throw new InvalidOperationException(delivered.Error);
+                }
             }
             if (state.Phase == BattlePhase.Escaped)
             {
@@ -278,6 +299,7 @@ public partial class DiscBattleView : Node3D
     public override void _ExitTree()
     {
         if (Encounter != null && ReferenceEquals(Encounter.World.Battle, Encounter.State)) Encounter.World.EndBattle();
+        RetireInterface();
         foreach (var asset in _assets) asset.Dispose();
         _assets.Clear();
         // Battle end: the sets are released and the field piece returns (800790b0).

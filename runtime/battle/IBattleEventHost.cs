@@ -34,7 +34,8 @@ public interface IBattleEventHost
     (int Resource, int Handle) BindChoreography(int participant, int asset);
     /// <summary>801e9ad4(handle) + 800320e8(resource): removes a bound choreography.</summary>
     void RemoveChoreography(int handle, int resource);
-    /// <summary>801e9b2c: the battle camera returns to its combat setup.</summary>
+    /// <summary>801e9b2c: restore mode 0 (800bc3f8), camera mode 0 (800bc2f0) and the camera lock 800c37c8 = 1 (the camera
+    /// holds its view until a choreography removal 801e9ad4 unlocks it).</summary>
     void ResetCamera();
     /// <summary>801e7de4(volume, ticks): music fade.</summary>
     void MusicFade(int volume, int ticks);

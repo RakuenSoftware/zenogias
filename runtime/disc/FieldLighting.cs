@@ -30,12 +30,11 @@ public sealed class FieldLighting
         Bk[0] = view.AmbientRed << 4; Bk[1] = view.AmbientGreen << 4; Bk[2] = view.AmbientBlue << 4;
     }
 
-    /// <summary>VectorNormalSS: the vector scaled to length 4096 (rounded toward zero).</summary>
+    /// <summary>80048d68 (VectorNormalS): the one kernel normalization, <see cref="Xeno.Battling.BattlingMath.Normalize"/>.</summary>
     private static (int, int, int) Normalize(int x, int y, int z)
     {
-        double length = Math.Sqrt((double)x * x + (double)y * y + (double)z * z);
-        if (length == 0) return (0, 0, 0);
-        return ((int)(x * 4096 / length), (int)(y * 4096 / length), (int)(z * 4096 / length));
+        Xeno.Battling.BattlingMath.Normalize(x, y, z, out var normal);
+        return (normal.X, normal.Y, normal.Z);
     }
 
     /// <summary>

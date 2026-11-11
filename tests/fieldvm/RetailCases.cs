@@ -25,6 +25,14 @@ internal static class RetailCases
     /// <summary>ratan2 over the disc's boot executable (set by the caller).</summary>
     public static Xeno.Battling.BattlingArctangent? Arctangent;
 
+    /// <summary>800b2078..800b20b3 into the distortion owner: +0 active, +2 release, +4 frames, +8.. parameters, +0x20.. steps, +0x38/+0x3a phases.</summary>
+    private static void LoadWarp(FieldScreenWarp warp, byte[] block)
+    {
+        warp.Active = BinaryPrimitives.ReadInt16LittleEndian(block); warp.Release = BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(2)); warp.Ticks = BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(4));
+        for (int index = 0; index < FieldScreenWarp.Parameters; index++) { warp.Values[index] = BinaryPrimitives.ReadInt32LittleEndian(block.AsSpan(8 + 4 * index)); warp.Steps[index] = BinaryPrimitives.ReadInt32LittleEndian(block.AsSpan(0x20 + 4 * index)); }
+        warp.PhaseX = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(0x38)); warp.PhaseY = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(0x3a));
+    }
+
     private static byte[] _portraitFiles = [];
 
     public static int Run(string path, string disc1)
@@ -117,6 +125,8 @@ internal static class RetailCases
                 host.RecordedSound.MusicBankLoading = sound.GetProperty("bank_loading").GetBoolean(); host.FieldRunning = sound.GetProperty("running").GetBoolean();
             }
         }
+        bool pictures = item.TryGetProperty("pictures", out var picturesBefore);
+        if (pictures) PictureWords.Load(host, picturesBefore);
         if (item.TryGetProperty("movie", out var movieBefore)) { MovieWords.Load(host.Movie, movieBefore); host.FieldRunning = movieBefore.GetProperty("running").GetBoolean(); }
         bool camera = item.TryGetProperty("camera", out var cameraHex);
         bool lifecycle = item.TryGetProperty("lifecycle", out var lifecycleHex);
@@ -141,9 +151,15 @@ internal static class RetailCases
             host.Lighting.AmbientRed = (byte)ambient[0].GetInt32(); host.Lighting.AmbientGreen = (byte)ambient[1].GetInt32(); host.Lighting.AmbientBlue = (byte)ambient[2].GetInt32();
             host.Camera.TrackHeight = item.GetProperty("track_height").GetInt32();
             host.MenuDisabled = item.GetProperty("switches")[0].GetInt32() != 0; host.CompassHidden = item.GetProperty("switches")[1].GetInt32() != 0;
+            if (item.TryGetProperty("warp", out var warpHex)) LoadWarp(host.Screen.Warp, Convert.FromHexString(warpHex.GetString()!));
+            if (item.TryGetProperty("fade", out var fade)) { host.Screen.Loop = fade[0].GetInt32(); host.Screen.Hold = (short)fade[1].GetInt32(); }
         }
         if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, host.Lighting, Convert.FromHexString(screenHex.GetString()!));
         if (camera) CameraRegisters.Load(host, Convert.FromHexString(cameraHex.GetString()!), item.GetProperty("release").GetInt32());
+        if (item.TryGetProperty("stuck", out var stuck))
+            for (int actor = 0; actor < ActorCount; actor++) { var w = host.Actor(actor); w.Previous = new Fixed3(stuck[actor][0].GetInt32(), stuck[actor][1].GetInt32(), stuck[actor][2].GetInt32()); w.StuckFrames = (short)stuck[actor][3].GetInt32(); }
+        if (item.TryGetProperty("rotation", out var rotation))
+            for (int actor = 0; actor < ActorCount; actor++) host.Actor(actor).RotationY = (ushort)rotation[actor].GetInt32();
         if (item.TryGetProperty("positions", out var positions))
             for (int actor = 0; actor < ActorCount; actor++)
                 host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
@@ -171,7 +187,9 @@ internal static class RetailCases
             for (int actor = 0; actor < ActorCount; actor++) host.ScreenX[actor] = screen[actor].GetInt32();
             soundFrame = sources.GetProperty("frame").GetBoolean();
         }
-        if (soundFrame) vm.SoundSources.Frame(vm); else vm.Step();
+        if (soundFrame) vm.SoundSources.Frame(vm);
+        else if (item.TryGetProperty("frame", out var pictureFrame) && pictureFrame.GetBoolean()) host.Pictures.Frame(host);   // 800920d8, 800757f8
+        else vm.Step();
         if (instruction[0] == 0xc6 && vm.Budget != 8 + 0x20) return $"budget {vm.Budget}";
         var after = item.GetProperty("after");
         if (after.TryGetProperty("budget", out var budget) && budget.GetInt32() != vm.Budget) return $"budget retail {budget.GetInt32()}, runtime {vm.Budget}";
@@ -194,6 +212,21 @@ internal static class RetailCases
             var ambientAfter = after.GetProperty("ambient");
             if (ambientAfter[0].GetInt32() != host.Lighting.AmbientRed || ambientAfter[1].GetInt32() != host.Lighting.AmbientGreen || ambientAfter[2].GetInt32() != host.Lighting.AmbientBlue) return "back colour 800b225c";
             if (after.GetProperty("track_height").GetInt32() != host.Camera.TrackHeight) return "follow height 800b21cd";
+            if (item.TryGetProperty("stuck", out _))
+                for (int actor = 0; actor < ActorCount; actor++)
+                    if (after.GetProperty("stuck")[actor][3].GetInt32() != host.Actor(actor).StuckFrames) return $"actor {actor} +0x6e retail {after.GetProperty("stuck")[actor][3].GetInt32()}, runtime {host.Actor(actor).StuckFrames}";
+            if (item.TryGetProperty("warp", out _))
+            {
+                var expected = new FieldScreenWarp(); LoadWarp(expected, Convert.FromHexString(after.GetProperty("warp").GetString()!)); var actual = host.Screen.Warp;
+                if (expected.Active != actual.Active || expected.Release != actual.Release || expected.Ticks != actual.Ticks || !expected.Values.AsSpan().SequenceEqual(actual.Values) || !expected.Steps.AsSpan().SequenceEqual(actual.Steps) || expected.PhaseX != actual.PhaseX || expected.PhaseY != actual.PhaseY)
+                    return $"distortion 800b2078: retail {after.GetProperty("warp").GetString()}";
+            }
+            if (item.TryGetProperty("fade", out var fadeBefore))
+            {
+                var fadeAfter = after.GetProperty("fade");
+                if (fadeAfter[0].GetInt32() != fadeBefore[0].GetInt32()) return "retail changed 800adc04";
+                if (fadeAfter[1].GetInt32() != host.Screen.Hold) return $"fader hold 800adc08 retail {fadeAfter[1].GetInt32()}, runtime {host.Screen.Hold}";
+            }
             for (int actor = 0; actor < ActorCount; actor++)
             {
                 var m = after.GetProperty("motion")[actor]; var o = after.GetProperty("object")[actor]; var w = host.Actor(actor);
@@ -273,6 +306,7 @@ internal static class RetailCases
         if (after.TryGetProperty("budget", out var budgetAfter) && budgetAfter.GetInt32() != vm.Budget) return $"budget retail {budgetAfter.GetInt32()}, runtime {vm.Budget}";
         if (after.GetProperty("accumulated").GetInt32() != (host.AccumulatedButtons & 0xffff)) return $"accumulated buttons retail {after.GetProperty("accumulated").GetInt32():x}, runtime {host.AccumulatedButtons:x}";
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield: retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
+        if (pictures && PictureWords.Diff(host, picturesBefore, after.GetProperty("pictures")) is { } pictureDifference) return "pictures " + pictureDifference;
         if (after.TryGetProperty("movie", out var movieAfter) && MovieWords.Diff(host.Movie, movieAfter) is { } movieDifference) return "movie " + movieDifference;
         if (after.TryGetProperty("sources", out var sourcesAfter))
         {
