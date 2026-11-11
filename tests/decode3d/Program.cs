@@ -85,6 +85,38 @@ internal static class Program
                 foreach (var (message, list) in failures) Console.WriteLine($"  FAIL {list.Count,3} {message} [{string.Join(' ', list.Take(10))}]");
                 return 0;
             }
+            case "battle":
+            {
+                using var disc = XenoDisc.OpenImage(image); string output = Option("--out", ".");
+                foreach (string spec in positional.Skip(1))
+                {
+                    var parts = spec.Split('.'); int field = int.Parse(parts[0], CultureInfo.InvariantCulture), battle = int.Parse(parts[1], CultureInfo.InvariantCulture);
+                    var source = BattleSource.Load(disc, BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, battle));
+                    System.IO.Directory.CreateDirectory(output);
+                    using var stream = System.IO.File.Create(System.IO.Path.Combine(output, spec + ".json")); using var w = new System.Text.Json.Utf8JsonWriter(stream);
+                    var f = source.Formation; var layout = BattleLayout.Read(source.ArenaConfiguration, true);
+                    w.WriteStartObject(); w.WriteStartArray("enemies");
+                    for (int index = 0; index < 8; index++)
+                    {
+                        if (!f.HasEnemy(index)) continue; var enemy = source.Enemies[f.EnemyType(index)];
+                        w.WriteStartObject(); w.WriteNumber("slot", 3 + index); w.WriteNumber("type", enemy.Type); w.WriteNumber("row", f.EnemyRow(index)); w.WriteBoolean("hidden", f.EnemyHidden(index)); w.WriteBoolean("mounted", f.EnemyMounted(index));
+                        using var fields = CharacterRecordLayout.Fields(enemy.Character, enemy.Gear); w.WritePropertyName("fields"); fields.WriteTo(w);
+                        w.WriteNumber("exp", enemy.Exp); w.WriteNumber("gold", enemy.Gold); w.WriteNumber("entity_flags", enemy.EntityFlags); w.WriteNumber("stop_ticks", enemy.StopTicks);
+                        w.WriteStartArray("status_timers"); foreach (byte t in enemy.StatusTimers) w.WriteNumberValue(t); w.WriteEndArray();
+                        w.WriteStartArray("drops"); for (int p = 0; p < 2; p++) { var (c, i, k) = enemy.Drop(p); w.WriteStartObject(); w.WriteNumber("category", k); w.WriteNumber("item", i); w.WriteNumber("chance", c); w.WriteEndObject(); } w.WriteEndArray();
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                    w.WriteStartArray("positions"); foreach (var row in layout.Positions) { w.WriteStartArray(); foreach (var (x, z) in row) { w.WriteStartObject(); w.WriteNumber("x", x); w.WriteNumber("y", 0); w.WriteNumber("z", z); w.WriteEndObject(); } w.WriteEndArray(); } w.WriteEndArray();
+                    w.WriteStartArray("gear_positions"); foreach (var row in layout.GearPositions) { w.WriteStartArray(); foreach (var (x, z) in row) { w.WriteStartObject(); w.WriteNumber("x", x); w.WriteNumber("y", 0); w.WriteNumber("z", z); w.WriteEndObject(); } w.WriteEndArray(); } w.WriteEndArray();
+                    w.WriteStartArray("routes"); foreach (var origin in layout.Routes) { w.WriteStartArray(); foreach (var route in origin) { w.WriteStartArray(); foreach (var (x, z, jump) in route) { w.WriteStartObject(); w.WriteStartObject("position"); w.WriteNumber("x", x); w.WriteNumber("y", 0); w.WriteNumber("z", z); w.WriteEndObject(); w.WriteNumber("animation", jump ? 3 : 2); w.WriteEndObject(); } w.WriteEndArray(); } w.WriteEndArray(); } w.WriteEndArray();
+                    w.WriteStartArray("accessible"); foreach (var origin in layout.Accessible) { w.WriteStartArray(); foreach (bool a in origin) w.WriteBooleanValue(a); w.WriteEndArray(); } w.WriteEndArray();
+                    w.WriteStartArray("party_rows"); for (int slot = 0; slot < 3; slot++) w.WriteNumberValue(f.PartyRow(slot)); w.WriteEndArray();
+                    w.WriteEndObject(); w.Flush();
+                    Console.WriteLine($"DECODE3D_BATTLE battle={spec} set={f.EnemySet} arena={f.Arena} flags={f.Flags:x2} event={f.Event}");
+                }
+                return 0;
+            }
             case "arena":
             {
                 using var disc = XenoDisc.OpenImage(image); string output = Option("--out", ".");
