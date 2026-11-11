@@ -105,7 +105,8 @@ class BattleAssetImporter(RigAssetImporter):
     def assigned_gear(self,character):
         """The Gear linked for a character: the roster's, else the New Game assignment (state+26c+a0)."""
         roster=getattr(self,'roster',None)
-        if roster is not None and character in roster.members:return roster.gear(self.disc,character)
+        if isinstance(roster,MountedPartyChoice) and character in roster.pool:return roster.gear(self.disc,character)
+        if isinstance(roster,BattleRoster) and character in roster.members:return roster.gear(self.disc,character)
         gear=self.disc.initial_campaign_state()['assigned_gears'][str(character)]
         if gear<0:raise ValueError('Mounted character has no assigned Gear.')
         return gear
@@ -116,7 +117,13 @@ class BattleAssetImporter(RigAssetImporter):
         return bool(self.configuration[1]&ESCORT_FLAG)
 
     def gear_slots(self):
-        """(party slot, character, Gear) for every party slot that owns a Gear body in this battle."""
+        """(party slot, character, Gear) for every party slot that owns a Gear body in this battle.
+
+        For a MountedPartyChoice linked per slot this is the first ordering, the default body of each slot; every
+        other body a slot can hold is in slot_pilots().
+        """
+        if isinstance(getattr(self,'roster',None),MountedPartyChoice) and not self.escort:
+            return tuple((slot,character,self.assigned_gear(character)) for slot,character in enumerate(self.roster.orderings()[0]))
         roster=self.declared_roster()
         if self.escort:
             # Only party slot 0 fights for the party; every slot is mounted (801e4120) and slots 1 and 2 are the
@@ -254,10 +261,18 @@ class BattleAssetImporter(RigAssetImporter):
     EVENTLESS={(2,2):'the closing OP24 (801e7700) chains into the scripted formation 2:0, which has no installed cinematic, and the opening needs OP42/OP43',
                (70,15):"the closing scene plays Calamity's Gear action 22, whose bone transform track (Gear opcode 1d) has no rig command"}
 
+    def slot_pilots(self):
+        """{party slot: ((character, Gear), ...)} of every body each mounted party slot can hold here."""
+        roster=getattr(self,'roster',None)
+        if isinstance(roster,MountedPartyChoice) and not self.escort:return roster.slot_pilots(self.disc)
+        return {slot:((character,gear),) for slot,character,gear in self.gear_slots()}
+
     def rig_importers(self):
         # The Lahan nightmare formations keep the sound and auxiliary bank bindings their
         # scripted scenes were linked with; every other Gear roster is read from its own data.
-        campaign=(self.field,self.battle) not in ((2,1),(2,2),(2,3));bodies=self.gear_slots()
+        campaign=(self.field,self.battle) not in ((2,1),(2,2),(2,3))
+        # Every Gear any party slot can hold (one rig per Gear, shared by the slots).
+        bodies=[(None,None,gear) for gear in dict.fromkeys(gear for pilots in self.slot_pilots().values() for _,gear in pilots)]
         enemy=self.disc.file(self.disc.dirs[13]+self.configuration[0]*2+1)
         from .xenogears_disc import unpack
         overlay=unpack(self.disc.file(self.disc.dirs[1]+0x10-2))
@@ -312,28 +327,31 @@ class BattleAssetImporter(RigAssetImporter):
         return rigs
 
     def event_context(self,rigs):
-        actors={}
+        """Battle geometry per slot. `party_choices` holds {slot: {Gear: geometry}} for each party slot that can
+        hold more than one Gear (a MountedPartyChoice linked per slot); `actors` then has the default body."""
+        actors={};choices={}
         party={slot:gear for slot,_,gear in self.gear_slots()}
         slots=tuple(party)+tuple(slot for slot in range(3,11) if self.configuration[slot+5]&127!=127)
-        for slot in slots:
+        def body(slot,gear):
             layout=slot if slot<3 else self.configuration[24+slot-3]&127
             px,pz,ex,ez=struct.unpack_from('<4h',self.config,0x100+layout*8)
             x,z=(px,pz) if slot<3 else (ex,ez)
-            gear=party[slot] if slot<3 else -1
             rig=self.rig_namespace+(('-weltall' if gear==0 else f'-gear{gear}') if slot<3 else f'-enemy{self.enemy_gear_model(self.configuration[slot+5]&127) if self.configuration[slot+5]&128 else self.configuration[slot+5]&127}')
             if rig not in rigs:
-                actors[str(slot)]=dict(rig=None,position=dict(x=x/64,y=0,z=z/64),layout=layout,center=dict(x=(px+ex)/128,y=0,z=(pz+ez)/128),radius=0,height=0)
-                continue
+                return dict(rig=None,position=dict(x=x/64,y=0,z=z/64),layout=layout,center=dict(x=(px+ex)/128,y=0,z=(pz+ez)/128),radius=0,height=0)
             definition=self.parts(rigs[rig].data1[3])[0]
             bounds=struct.unpack_from('<3h',definition,2)
             flags=struct.unpack_from('<H',definition,12)[0]
             scale=rigs[rig].scale
-            actors[str(slot)]=dict(rig=rig,position=dict(x=x/64,y=0,z=z/64),layout=layout,center=dict(x=(px+ex)/128,y=0,z=(pz+ez)/128),radius=int(bounds[0 if flags&8 else 2]*scale)/64,height=int(bounds[0]*scale)/64,extent=(int(bounds[0]*scale)>>1)/64)
+            return dict(rig=rig,position=dict(x=x/64,y=0,z=z/64),layout=layout,center=dict(x=(px+ex)/128,y=0,z=(pz+ez)/128),radius=int(bounds[0 if flags&8 else 2]*scale)/64,height=int(bounds[0]*scale)/64,extent=(int(bounds[0]*scale)>>1)/64)
+        for slot in slots:actors[str(slot)]=body(slot,party[slot] if slot<3 else -1)
+        for slot,pilots in self.slot_pilots().items():
+            if len(pilots)>1:choices[str(slot)]={gear:body(slot,gear) for _,gear in pilots}
         points=[]
         for index in range(12):
             x,y,z=struct.unpack_from('<3h',self.config,0x47c+index*12)
             points.append(dict(x=x/64,y=-y/64,z=z/64))
-        return dict(actors=actors,camera_points=points,camera_scale=struct.unpack_from('<h',self.config,0x344)[0]/4096,cinematic_without_damage_display=True)
+        return dict(actors=actors,**(dict(party_choices=choices) if choices else {}),camera_points=points,camera_scale=struct.unpack_from('<h',self.config,0x344)[0]/4096,cinematic_without_damage_display=True)
 
     def enemy_decisions(self):
         """Convert this encounter's enemy turn routines, gated by live turn slot.
@@ -363,7 +381,7 @@ class BattleAssetImporter(RigAssetImporter):
                     configuration=dict(transition_budget=1024,journal_lifecycle=False),
                     source=dict(enemy_set=self.configuration[0],sha256=hashlib.sha256(source).hexdigest()))
 
-    def native_combat(self,character_library=(0,2),*,mounted_party=(),both_forms=(),combat_events=False):
+    def native_combat(self,character_library=(0,2),*,mounted_party=(),both_forms=(),combat_events=False,seated=None):
         """Install native encounter records and decisions without damage/event graphs.
 
         Party placement contains no stats. Runtime participants refer to the
@@ -386,7 +404,8 @@ class BattleAssetImporter(RigAssetImporter):
         decisions=self.enemy_decisions()
         # Party slots are placeholders the live roster replaces on entry, so a library larger than the three
         # slots seats its first three members here; every member's attack kit is still installed below.
-        original=self.battle_state(character_library[:3] if not mounted_party else character_library,mounted_party=mounted_party)
+        # A mounted pool the player picks from (MountedPartyChoice) seats its first ordering (`seated`).
+        original=self.battle_state(seated if seated is not None else character_library[:3] if not mounted_party else character_library,mounted_party=[character for character in mounted_party if seated is None or character in seated])
         enemies=[]
         for key,actor in original['battle_slots'].items():
             slot=int(key)
@@ -916,7 +935,7 @@ class BattleAssetImporter(RigAssetImporter):
         if audio_cache is None:audio_cache={}
         base=f'battle.{self.field}.{self.battle}';shared={};installed={};orderings=[]
         for roster in choice.rosters():
-            importer=type(self)(self.disc,self.field,self.battle,roster=roster);importer.party_suffix=party_key(roster.members)
+            importer=type(self)(self.disc,self.field,self.battle,roster=roster);importer.party_suffix=party_key(roster.members);importer.party_linking='ordering'
             assets=importer.install(destination,audio_cache=audio_cache)
             own={key for key in assets if key in (base+importer.party_suffix,base+importer.party_suffix+'.combat',base+importer.party_suffix+'.cinematic')}
             if len(own)!=3:raise ValueError('A mounted ordering did not install its formation, combat and program.')
@@ -944,7 +963,11 @@ class BattleAssetImporter(RigAssetImporter):
         # battle_parties). The declared roster says which bodies can stand there; the formation's own
         # data (event script, flags) selects the linker.
         roster=getattr(self,'roster',None)
-        if isinstance(roster,MountedPartyChoice):return self.install_party_choice(destination,audio_cache=audio_cache,encounters=encounters)
+        # A player-chosen mounted party is linked once per (slot, Gear) into one battle (below); the per-ordering
+        # install (install_party_choice) stays as its cross-check.
+        if isinstance(roster,MountedPartyChoice):
+            if self.party_linking=='ordering' or self.escort:return self.install_party_choice(destination,audio_cache=audio_cache,encounters=encounters)
+            if encounters is not None:raise ValueError('A player-chosen mounted party is installed one formation at a time.')
         if self.escort and (roster is None or not roster.mounted):raise ValueError('This formation fields party slot 0 beside two guest Gears (801e5384); it needs a mounted party.')
         scripted=bool(self.configuration[1]&0x20)
         if roster is not None and roster.scene is None and not roster.mounted and not roster.both_forms and (not scripted or self.on_foot_event() is not None):
@@ -1163,10 +1186,23 @@ class BattleAssetImporter(RigAssetImporter):
             # A formation with an event (flag 0x20) keeps it: the opening runs to its OP22 before
             # combat and battle end runs it once more (800712e4, 80071548).
             scripted=interactive or bool(self.configuration[1]&0x20) and (self.field,self.battle) not in self.EVENTLESS
-            document=self.export(destination);combat=self.native_combat(roster.members,mounted_party=roster.members if roster.mounted else (),both_forms=roster.both_forms,combat_events=scripted)
+            # A MountedPartyChoice is linked once per (slot, Gear): every pool member's kit is installed, the
+            # first ordering seats the placeholder slots, and each player-filled slot gets one body (rig bank)
+            # per Gear it can hold; the live pilot's is activated at entry.
+            choice=isinstance(roster,MountedPartyChoice)
+            seated=roster.orderings()[0] if choice else roster.members;library=roster.pool if choice else roster.members
+            slot_pilots=self.slot_pilots()
+            if choice:
+                from .battle_events import BattleEventCompiler
+                # Battle events name party members by character (801e5a98 resolves the slot holding it), so the
+                # event program must not depend on the order the player picked.
+                linked={json.dumps(BattleEventCompiler.from_disc(self.disc,self.field,self.battle,compact_invocations=True,native_encounter=not scripted,combat_events=scripted,party=order),sort_keys=True) for order in roster.orderings()}
+                if len(linked)!=1:raise ValueError('The battle event names a party member whose slot the player picks.')
+            document=self.export(destination);combat=self.native_combat(library,mounted_party=library if roster.mounted else (),both_forms=roster.both_forms,combat_events=scripted,seated=seated)
             context=self.event_context(self.rig_importers())
-            document['combatants']=[dict(id=int(actor),rig=record['rig'],position=list(record['position'].values())) for actor,record in context['actors'].items() if record.get('rig')]
-            cinematic=BattleCinematicCompiler(self.disc,self.field,self.battle,compact_identifiers=False,native_encounter=not scripted,combat_events=scripted,arena=self,party=roster.members)
+            choices=context.get('party_choices',{})
+            document['combatants']=[dict(id=int(actor),rig=body['rig'],position=list(body['position'].values()),**(dict(gear=gear) if actor in choices else {})) for actor,record in context['actors'].items() if record.get('rig') for gear,body in (choices[actor].items() if actor in choices else ((None,record),))]
+            cinematic=BattleCinematicCompiler(self.disc,self.field,self.battle,compact_identifiers=False,native_encounter=not scripted,combat_events=scripted,arena=self,party=seated)
             cinematic.context['cinematic_without_damage_display']=False
             if interactive:
                 for slot in party_slots:cinematic.context['actors'][str(slot)]['mixed']=True
@@ -1234,23 +1270,34 @@ class BattleAssetImporter(RigAssetImporter):
             for index,clip in enumerate(clips):
                 identifier=f'battle.drawing.request.{index}';clip['starter']=identifier
                 cinematic.program['catalog'].append(dict(id=identifier,repeatable=True,entry='start',nodes={'start':dict(transitions=[dict(automatic=True,effects=[dict(op='add',path=clip['request'],value=1)],end='complete')])}))
-            def drawing(actor,target,animation,damage,kind,ability=None):
-                identifier=f'battle.drawing.{kind}.{actor}.{target}.{animation}.{damage}'
-                cinematic.program['catalog'].append(dict(id=identifier,repeatable=True,entry='start',nodes=dict(
-                    start=dict(transitions=[dict(automatic=True,commands=[dict(type='battle.rig_action',args=dict(actor=str(actor),origin=str(actor),target=str(target),action=animation,damage_type=damage,**(dict(ability=ability) if ability is not None else {})),**{'await':True})],to='finished')]),
-                    finished=dict(transitions=[dict(action='event.complete',end='complete')]))))
-                clips.append(dict(kind=kind,actor=actor,character=pilots[actor][0] if actor<3 else -1,gear=pilots[actor][1] if actor<3 else -1,target=-1 if kind=='death' else target,animation=animation,damage=damage,starter=identifier))
-            pilots={slot:(character,gear) for slot,character,gear in bodies}
-            for actor in party_slots+tuple(enemy['slot'] for enemy in combat['enemies']):
+            def drawing(actor,target,animation,damage,kind,ability=None,pilot=None):
+                # A party drawing belongs to one pilot and Gear (BattleDrawings filters clips by the live Gear);
+                # a slot the player fills has one per Gear, and the request inside resolves every other named
+                # player-filled slot by the Gear it holds when the drawing runs.
+                fixed=str(actor) in cinematic.gear_choices
+                identifier=f'battle.drawing.{kind}.{actor}.{target}.{animation}.{damage}'+(f'.gear.{pilot[1]}' if fixed else '')
+                def action(selected):
+                    return dict(automatic=True,commands=[dict(type='battle.rig_action',args=dict(actor=str(actor),origin=str(actor),target=str(target),action=animation,damage_type=damage,**(dict(ability=selected) if selected is not None else {})),**{'await':True})],to='finished')
+                nodes=dict(finished=dict(transitions=[dict(action='event.complete',end='complete')]))
+                if isinstance(ability,tuple) and not cinematic.ability_needed(actor,target,animation,(damage,),gears={str(actor):pilot[1]} if fixed else None):ability=None
+                if isinstance(ability,tuple):
+                    nodes['start']=dict(transitions=[dict(automatic=True,when=dict(path=['battle','prepared_ability'],value=selected),to=f'ability.{selected}') for selected in ability])
+                    for selected in ability:nodes[f'ability.{selected}']=dict(transitions=[action(selected)])
+                else:nodes['start']=dict(transitions=[action(ability)])
+                cinematic.program['catalog'].append(dict(id=identifier,repeatable=True,entry='start',nodes=nodes))
+                if fixed:cinematic.program['catalog'][-1]['source']=dict(gears={str(actor):pilot[1]})
+                clips.append(dict(kind=kind,actor=actor,character=pilot[0] if actor<3 else -1,gear=pilot[1] if actor<3 else -1,target=-1 if kind=='death' else target,animation=animation,damage=damage,starter=identifier))
+            for actor,pilot in [(slot,pilot) for slot in party_slots for pilot in slot_pilots[slot]]+[(enemy['slot'],None) for enemy in combat['enemies']]:
+                gears={str(actor):pilot[1]} if str(actor) in cinematic.gear_choices else {}
                 if actor<3:
-                    profile=next(profile for profile in combat['party_attacks'] if profile['character']==pilots[actor][0] and profile['gear']==pilots[actor][1])
+                    profile=next(profile for profile in combat['party_attacks'] if profile['character']==pilot[0] and profile['gear']==pilot[1])
                     targets=[enemy['slot'] for enemy in combat['enemies'] if context['actors'][str(enemy['slot'])].get('rig') or context['actors'][str(enemy['slot'])].get('reaction_animations')]
                     # Tier Deathblows (records 3..11) share the basic-attack action bank. One whose
                     # drawing is not yet convertible stays in the record table but is marked
                     # uninstalled, so the command refuses it instead of playing nothing.
                     deathblows=[]
                     for entry in profile.get('gear_attacks',[]):
-                        entry['installed']=entry['record']<3 or 3<=entry['record']<12 and all(cinematic.convertible(actor,target,entry['animation']) for target in targets)
+                        entry['installed']=entry['record']<3 or 3<=entry['record']<12 and all(cinematic.convertible(actor,target,entry['animation'],gears=gears) for target in targets)
                         if 3<=entry['record']<12 and entry['installed']:deathblows.append(entry['animation'])
                     animations=[entry['animation'] for entry in profile['inputs'][0]]+deathblows+[entry['animation'] for entry in profile.get('techniques',[])]
                     # A Gear status record publishes no damage result when applied (FFh) and result 6 otherwise.
@@ -1261,30 +1308,33 @@ class BattleAssetImporter(RigAssetImporter):
                     for entry in profile.get('special_options',[]):
                         if entry is None or entry.get('installed') is False:continue
                         recipients=[actor] if entry['descriptor']&0x4000 else targets
-                        if not all(cinematic.convertible(actor,target,entry['animation'],with_effects=True) for target in recipients):
+                        if not all(cinematic.convertible(actor,target,entry['animation'],with_effects=True,gears=gears) for target in recipients):
                             entry.update(installed=False,reason='Unconverted Special Option drawing.');continue
                         entry['installed']=True
                         if entry['descriptor']&0x4000:self_drawn.append(entry['animation'])
                         elif entry['animation'] not in animations:animations.append(entry['animation'])
                     for animation in self_drawn:
-                        for damage in (0,2,4,5):drawing(actor,actor,animation,damage,'attack')
+                        for damage in (0,2,4,5):drawing(actor,actor,animation,damage,'attack',pilot=pilot)
                 else:
                     if not context['actors'][str(actor)].get('rig'):continue
                     animations=sorted({animation for flow in combat['decisions'] if flow['source']['slot']==actor for animation in flow['source']['animation_ids']})
                     targets=[int(target) for target,body in context['actors'].items() if body.get('rig') or body.get('reaction_animations')]
                     status_animations=set()
                 preloaded={ability for flow in combat['decisions'] if flow['source']['slot']==actor for ability in flow['source'].get('ability_ids',())}
-                if len(preloaded)>1 or any(ability>=512 for ability in preloaded):raise ValueError('Multiple queued ability resources need explicit original preparation branches.')
-                ability=next(iter(preloaded),None)
-                if not animations:cinematic.variant(str(actor),str(actor),'0',10,0)
-                if actor<3:drawing(actor,actor,21,0,'death')
+                # 800b9eac..800b9f00 keeps the low nine bits of a queued context 13 (800d39e4).
+                if any(ability>=512 for ability in preloaded):raise ValueError('A queued ability resource exceeds the nine bits its preparation keeps.')
+                # With several, an action that plays the prepared resource (OP73) selects its variant by the one the
+                # last context 13 loaded (battle/prepared_ability); one that does not plays without any.
+                ability=next(iter(preloaded)) if len(preloaded)==1 else tuple(sorted(preloaded)) if preloaded else None
+                if not animations:cinematic.variant(str(actor),str(actor),'0',10,0,gears=dict(gears,**{slot:min(cinematic.gear_choices[slot]) for slot in cinematic.named_choices('0') if slot not in gears}))
+                if actor<3:drawing(actor,actor,21,0,'death',pilot=pilot)
                 else:
                     for animation in sorted({pose for flow in combat['decisions'] if flow['source']['slot']==actor for pose in flow['source']['pose_animation_ids']}):drawing(actor,actor,animation,0,'pose')
                 for target in targets:
                     if animations:
-                        drawing(actor,target,2,0,'approach');drawing(actor,target,4,0,'return')
+                        drawing(actor,target,2,0,'approach',pilot=pilot);drawing(actor,target,4,0,'return',pilot=pilot)
                     for animation in animations:
-                        for damage in (-1,6) if animation in status_animations else (0,2,4,5) if actor<3 else (-1,0,2,4,5,6):drawing(actor,target,animation,damage,'attack',ability=ability)
+                        for damage in (-1,6) if animation in status_animations else (0,2,4,5) if actor<3 else (-1,0,2,4,5,6):drawing(actor,target,animation,damage,'attack',ability=ability,pilot=pilot)
             cinematic.program.update(battle_clips=clips,battle_reactions=reactions)
             if effects is None and (self.field,self.battle)==(70,15):
                 # Each Calamity attack variant nests its falling-debris drawings six
@@ -1296,7 +1346,7 @@ class BattleAssetImporter(RigAssetImporter):
                 if clip['kind']=='opening':clip['program']=indexes[clip['request'][1]]
             for reaction in reactions:reaction['program']=indexes[reaction.get('program',reaction['request'][1])]
             if interactive:program['party_poses']=self.party_pose_program()
-            program.update(battle_clips=clips,battle_controllers=list(range(len(program['catalog']))),battle_reactions=reactions,interactions={},embedded_deaths=[int(actor) for actor,record in cinematic.context['actors'].items() if record.get('rig') and 3<=int(actor)<11],battle_heights=[[int(actor),int(record['height']*64)] for actor,record in cinematic.context['actors'].items() if int(actor)<11])
+            program.update(battle_clips=clips,battle_controllers=list(range(len(program['catalog']))),battle_reactions=reactions,interactions={},embedded_deaths=[int(actor) for actor,record in cinematic.context['actors'].items() if record.get('rig') and 3<=int(actor)<11],battle_heights=[[int(actor),int(record['height']*64)] for actor,record in cinematic.context['actors'].items() if int(actor)<11 and actor not in cinematic.gear_choices]+[[int(actor),int(record['height']*64),gear,record['rig']] for actor,bodies in cinematic.gear_choices.items() for gear,record in bodies.items()])
             # Detached Gear parts are hidden copies of their source's model, not combatants.
             document['combatants'].extend(dict(id=int(actor),rig=record['rig'],position=list(record['position'].values()),hidden=True) for actor,record in cinematic.context['actors'].items() if 'clone_of' in record)
             program['battle_camera']=deepcopy(BattleRulesCompiler.CAMERA_FIT_COMMAND)
@@ -1314,7 +1364,8 @@ class BattleAssetImporter(RigAssetImporter):
             characters=([dict(id=slot,roster_slot=slot,assets={str(character):self.party_sprite_identifier(character)},position=document['party_slots'][slot]['position']) for slot,character,_ in bodies]+document['enemy_characters']) if interactive else [character for character in document['enemy_characters'] if any(enemy['slot']==character['id'] for enemy in foot_enemies)]
             document.update(presentation_hz=60,interface='battle.interface.'+str(self.configuration[0]),result_interface='battle.result_interface',effect_actors=cinematic.effects.actors,characters=characters)
             for actor in document['combatants']:
-                actor['target']=(3 if interactive else 4) if actor['id']==0 else 0;document['objects'].append(dict(id=actor['id'],model=-1,position=actor['position']))
+                actor['target']=(3 if interactive else 4) if actor['id']==0 else 0
+                if not any(item['id']==actor['id'] for item in document['objects']):document['objects'].append(dict(id=actor['id'],model=-1,position=actor['position']))
             for character in characters:
                 existing=next((item for item in document['objects'] if item['id']==character['id']),None)
                 if existing is None:document['objects'].append(dict(id=character['id'],model=-1,position=character['position'],sprite=True))
@@ -1406,6 +1457,9 @@ class BattleAssetImporter(RigAssetImporter):
     def __init__(self,disc,field=2,battle=1,*,roster=None):
         self.disc,self.field,self.battle = disc,field,battle
         if roster is not None and not isinstance(roster,(BattleRoster,MountedPartyChoice)):raise ValueError('A battle roster must be declared as a BattleRoster or a MountedPartyChoice.')
+        # How a MountedPartyChoice is linked: 'slot' (once per slot and Gear, one battle) or 'ordering' (one
+        # battle per slot order, install_party_choice).
+        self.party_linking='slot'
         # Asset key suffix of the one ordering a MountedPartyChoice install links (see install_party_choice).
         # Effect assets are linked against the bodies in the slots (target heights, recipients), so they are
         # namespaced per ordering as well.

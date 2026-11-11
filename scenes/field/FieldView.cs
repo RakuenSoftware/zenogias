@@ -84,17 +84,32 @@ public partial class FieldView : Node3D, IScenePresentation
             // to the 224-line viewport center, hence 164 - 112 = 52.
             Field.Camera.SetFrustum(224f * .05f / 512f, new Vector2(0, 52f * .05f / 512f), .05f, 2000);
             foreach (string component in new[] { "eye", "target" }) { var point = Document["camera"].AsGodotDictionary()[component].AsGodotArray(); Field.SnapCamera(component == "eye" ? CameraPart.Eye : CameraPart.Target, new(point[0].AsSingle(), point[1].AsSingle(), point[2].AsSingle())); }
+            var pilotBodies=new HashSet<int>();
             foreach (var value in Document["combatants"].AsGodotArray())
             {
                 var combatant = value.AsGodotDictionary(); string actor = combatant["id"].AsInt32().ToString(), rigId = combatant["rig"].ToString(); var rig = _assets.RigContent(rigId);
                 if (rig == null || Field.PrepareRigBank(actor,rigId,rig.Scene,rig.Plans) != Error.Ok) { _loop.FieldFailed("Missing opening battle rig: " + rigId); return; }
-                foreach (var plan in rig.Plans) if (Field.PrepareRigAnimation(actor,plan.Value) != Error.Ok) { _loop.FieldFailed("Invalid opening battle rig plan: " + rigId); return; }
+                foreach (var plan in rig.Plans) if (Field.PrepareRigAnimation(actor,plan.Value,rigId) != Error.Ok) { _loop.FieldFailed("Invalid opening battle rig plan: " + rigId); return; }
+                // A party slot the player fills carries one body per Gear it can hold (combatant "gear"); every one is a
+                // bank of the slot actor and the live pilot's Gear is the one shown (the loader seats the packed party's
+                // own Gear records, 801e54e0..801e55f8).
+                if (combatant.TryGetValue("gear", out var bodyGear))
+                {
+                    var campaign=_loop.Campaign??throw new InvalidOperationException("A party slot with several Gear bodies needs the live campaign party.");
+                    if (campaign.BattlePartyMember(combatant["id"].AsInt32()) is not { } pilot || pilot.Gear.Id!=bodyGear.AsInt32()) continue;
+                    if (!pilotBodies.Add(combatant["id"].AsInt32())) throw new InvalidOperationException("Two installed bodies match one live party Gear.");
+                }
                 if (Field.ActivateRig(Field.RigBanks[(actor,rigId)])!=Error.Ok) throw new InvalidOperationException("Cannot activate installed combatant rig.");
                 var idle = new RigAnimation { Clips = rig.Plans["0"].Clips, Loop = true };
                 if (Field.PrepareRigAnimation(actor,idle) != Error.Ok || Field.PlayRigAnimation(actor,idle) != Error.Ok) { _loop.FieldFailed("Invalid opening battle stance: " + rigId); return; }
                 Field.AimActor(actor, new(ActorAimKind.Actor, Target: combatant["target"].AsInt32().ToString()));
                 // A detached Gear part stays hidden until its source copies its pose into it.
                 if (combatant.TryGetValue("hidden", out var hidden) && hidden.AsBool() && Field.SetRigVisibility(actor,false) != Error.Ok) throw new InvalidOperationException("Cannot hide detached Gear part.");
+            }
+            foreach (var value in Document["combatants"].AsGodotArray())
+            {
+                using var combatant = value.AsGodotDictionary();
+                if (combatant.ContainsKey("gear") && !pilotBodies.Contains(combatant["id"].AsInt32())) { _loop.FieldFailed("No installed Gear body for the live pilot of party slot " + combatant["id"].AsInt32()); return; }
             }
             foreach (var value in Document.GetValueOrDefault("characters", new GArray()).AsGodotArray())
             {

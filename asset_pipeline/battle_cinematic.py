@@ -12,7 +12,29 @@ from .battle_choreography import BattleChoreographyCompiler
 from .gear_events import GearEventCompiler
 
 
+class SlotBodies(dict):
+    """The battle geometry one Gear link sees: the bodies in the slots it names, and no other party slot.
+
+    A party slot the player fills (BattleCinematicCompiler.gear_choices) has one body per Gear it can hold. A
+    link fixes the Gear of every such slot it names (actor, origin, target, script source); reading the body of
+    any other one of them is refused, because nothing in the link says which Gear stands there. Positions do
+    not depend on the Gear and stay readable through items().
+    """
+    def __init__(self,bodies,blocked=()):
+        super().__init__(bodies);self.blocked=frozenset(blocked)
+    def _check(self,key):
+        if key in self.blocked:raise ValueError(f'A Gear link reads party slot {key}, which it does not name; that slot holds a Gear the player picks.')
+    def __getitem__(self,key):
+        self._check(key);return super().__getitem__(key)
+    def get(self,key,default=None):
+        self._check(key);return super().get(key,default)
+    def __deepcopy__(self,memo):
+        return SlotBodies(deepcopy(dict(self),memo),self.blocked)
+
+
 class BattleCinematicCompiler:
+    # Defaults for compilers built without __init__ (unit tests): no player-filled party slot, no Gear fixed.
+    gear_choices={};_gears={};effect_rigs={}
     def __init__(self,disc,field=2,battle=1,*,compact_identifiers=True,native_encounter=False,transition=0,actors=None,combat_events=False,arena=None,party=None):
         self.disc=disc
         self._arguments=(field,battle,dict(compact_identifiers=compact_identifiers,native_encounter=native_encounter,transition=transition,actors=actors,combat_events=combat_events,party=party))
@@ -25,7 +47,11 @@ class BattleCinematicCompiler:
         if actors is not None:self.context['actors']=deepcopy(actors)
         # The party Gear loader (800a9854) marks its separately loaded mesh.
         # Encounter and cinematic model banks keep the constructor's mode0.
-        for actor,body in self.context['actors'].items():
+        # A party slot the player fills holds one of several Gears: {slot: {Gear: geometry}} (event_context).
+        self.gear_choices=self.context.pop('party_choices',{})
+        self._gears={}
+        self.effect_rigs={}
+        for actor,body in [*self.context['actors'].items(),*((actor,body) for actor,bodies in self.gear_choices.items() for body in bodies.values())]:
             body['model_mode']=int((native_encounter or combat_events) and int(actor)<3)
             if body.get('rig'):body['rig_flags']=struct.unpack_from('<H',self.rigs[body['rig']].parts(self.rigs[body['rig']].data1[3])[0],12)[0]
             if native_encounter or combat_events:
@@ -54,16 +80,42 @@ class BattleCinematicCompiler:
             world['gear_home'][actor]=deepcopy(geometry['position'])
             if geometry.get('rig'):world['gear_timelines'][actor]=dict(key='',serial=0,active=False,hit_type=0,volume=1.0)
 
-    def variant(self,actor,origin,target,action,damage_type=None,bank=None,ability=None,script_actor=None,event=False):
+    def named_choices(self,*slots):
+        """The party slots among `slots` that hold a Gear the player picks, in first-named order."""
+        return [slot for slot in dict.fromkeys(str(slot) for slot in slots if slot is not None) if slot in self.gear_choices]
+
+    def body(self,slot,gears=None):
+        """The geometry of the body in `slot` under a link's Gear assignment (the current one by default)."""
+        slot=str(slot);gears=self._gears if gears is None else gears
+        if slot in self.gear_choices:
+            if slot not in gears:raise ValueError(f'A Gear link reads party slot {slot}, which it does not name; that slot holds a Gear the player picks.')
+            return self.gear_choices[slot][gears[slot]]
+        return self.context['actors'][slot]
+
+    def has_rig(self,slot):
+        slot=str(slot)
+        return all(body.get('rig') for body in self.gear_choices[slot].values()) if slot in self.gear_choices else bool(self.context['actors'][slot].get('rig'))
+
+    def slot_bodies(self,gears):
+        """The geometry a link under `gears` reads (SlotBodies)."""
+        bodies=dict(self.context['actors'])
+        for slot,gear in gears.items():bodies[slot]=self.gear_choices[slot][gear]
+        return SlotBodies(bodies,set(self.gear_choices)-set(gears))
+
+    def variant(self,actor,origin,target,action,damage_type=None,bank=None,ability=None,script_actor=None,event=False,gears=None):
         # An event's OP23/OP38 prepare the Gear through setupMechaForEvent,
         # which zeroes the target's damage type and evaluates no attack: such
         # an action and everything it requests has no hit display, also
         # inside an encounter. It is a separate variant of the action.
         actor,origin,target=str(actor),str(origin),str(target)
+        # A variant is linked per Gear of every player-filled party slot it names (gear_choices) and of no other.
+        named=self.named_choices(actor,origin,target,script_actor)
+        gears=dict(gears or {})
+        if set(gears)!=set(named) or any(gear not in self.gear_choices[slot] for slot,gear in gears.items()):raise ValueError('A Gear variant must fix the Gear of exactly the player-filled slots it names.')
         selected_bank=bank
-        bank=bank if bank is not None else 226 if action==85 else self.rigs[self.context['actors'][actor]['rig']].basic_attack_bank if 32<=action<48 else None
+        bank=bank if bank is not None else 226 if action==85 else self.rigs[self.body(actor,gears)['rig']].basic_attack_bank if 32<=action<48 else None
         if bank is None and action>=80:
-            rig=self.rigs[self.context['actors'][actor]['rig']]
+            rig=self.rigs[self.body(actor,gears)['rig']]
             candidates=[]
             for resource,data in rig.auxiliary_data.items():
                 actions=rig.parts(rig.parts(data)[0]);index=action-80+1
@@ -71,9 +123,9 @@ class BattleCinematicCompiler:
             if len(candidates)!=1:raise ValueError('Gear auxiliary action has no unambiguous installed resource.')
             bank=candidates[0]
         if damage_type is not None and damage_type not in (-1,0,1,2,3,4,5,6,7):raise ValueError('Invalid native Gear damage result.')
-        identity=f'gear.{actor}.from.{origin}.to.{target}.action.{action}'+('' if damage_type is None else f'.damage.{damage_type}')+('' if selected_bank is None else f'.bank.{selected_bank}')+('' if ability is None else f'.ability.{ability}')+('' if script_actor is None else f'.source.{script_actor}')+('.event' if event else '')
+        identity=f'gear.{actor}.from.{origin}.to.{target}.action.{action}'+('' if damage_type is None else f'.damage.{damage_type}')+('' if selected_bank is None else f'.bank.{selected_bank}')+('' if ability is None else f'.ability.{ability}')+('' if script_actor is None else f'.source.{script_actor}')+('.event' if event else '')+''.join(f'.gear.{slot}.{gears[slot]}' for slot in sorted(gears,key=int))
         if identity not in self.variants:
-            self.variants[identity]=(actor,origin,target,action,bank,damage_type,ability,script_actor,event)
+            self.variants[identity]=(actor,origin,target,action,bank,damage_type,ability,script_actor,event,tuple(sorted(gears.items())))
             self.pending.append(identity)
         return identity
 
@@ -83,7 +135,15 @@ class BattleCinematicCompiler:
         actor=str(args['actor'])
         path=['rig_resources',actor]
         event=bool(args.get('event',flow.get('source',{}).get('event_action',False)))
-        identity=self.variant(actor,args.get('origin',actor),args.get('attack_target',args['target']),args.get('action',args.get('animation')),None if event else args.get('damage_type',flow.get('source',{}).get('damage_type')),args.get('bank'),args.get('ability'),args.get('script_actor'),event)
+        origin,target=args.get('origin',actor),args.get('attack_target',args['target'])
+        # Retail resolves the slots an action names when it runs (800aefd4 through 800d3368). A named
+        # player-filled slot whose Gear the requesting link does not fix is resolved here, at the request, by
+        # the Gear that slot holds (battle_slots/<slot>/gear_id); each Gear has its own linked variant.
+        named=self.named_choices(actor,origin,target,args.get('script_actor'))
+        fixed={slot:self._gears[slot] for slot in named if slot in self._gears};free=[slot for slot in named if slot not in self._gears]
+        from itertools import product
+        assignments=[dict(fixed,**dict(zip(free,combination))) for combination in product(*(sorted(self.gear_choices[slot]) for slot in free))]
+        identities=[(gears,self.variant(actor,origin,target,args.get('action',args.get('animation')),None if event else args.get('damage_type',flow.get('source',{}).get('damage_type')),args.get('bank'),args.get('ability'),args.get('script_actor'),event,gears=gears)) for gears in assignments]
         tail=bool(args.get('tail',False))
         prefix=key+f'.invoke.{index}'
         suffix=prefix+'.continue'
@@ -102,19 +162,28 @@ class BattleCinematicCompiler:
         edge.setdefault('effects',[]).extend([dict(op='add',path=['gear_ticket'],value=1),dict(op='copy',path=local,value_path=['gear_ticket'])])
         ticket=[dict(op='copy',path=path+['ticket'],value_path=local)] if awaited else [dict(op='set',path=path+['ticket'],value=0)]
         if tail:ticket=[] # Original awaited owner follows the recovery tail.
-        activation=[dict(op='set',path=path+['owner'],value=identity),dict(op='add',path=path+['generation'],value=1)]+ticket
-        choices=[dict(automatic=True,when={} if tail else dict(path=path+['defer'],value=False),effects=activation,to=prefix+'.initialized')]
-        mixed_roots={actor}|({str(args['script_actor'])} if 'script_actor' in args else set())
-        absent=[dict(path=['battle_slots',root,'mounted'],value=False) for root in sorted(mixed_roots) if self.context['actors'][root].get('mixed')]
-        if absent:
-            choices.insert(0,dict(automatic=True,when={'any':absent},effects=[dict(op='copy',path=path+['completed_ticket'],value_path=local)] if awaited else [],to=suffix))
-        if not tail:
-            for slot in range(4):
-                queue=path+['queue',str(slot)]
-                condition={'all':[dict(path=path+['defer'],value=True)]+([dict(path=queue+['variant'],value='')] if slot<3 else [])}
-                effects=[dict(op='set',path=queue+['variant'],value=identity),dict(op='set',path=queue+['action'],value=args.get('action',args.get('animation'))),dict(op='copy',path=queue+['ticket'],value_path=local) if awaited else dict(op='set',path=queue+['ticket'],value=0)]
-                choices.append(dict(automatic=True,when=condition,effects=effects,to=suffix))
-        nodes[prefix]=dict(transitions=choices)
+        def allocation(identity):
+            activation=[dict(op='set',path=path+['owner'],value=identity),dict(op='add',path=path+['generation'],value=1)]+ticket
+            choices=[dict(automatic=True,when={} if tail else dict(path=path+['defer'],value=False),effects=activation,to=prefix+'.initialized')]
+            mixed_roots={actor}|({str(args['script_actor'])} if 'script_actor' in args else set())
+            absent=[dict(path=['battle_slots',root,'mounted'],value=False) for root in sorted(mixed_roots) if self.context['actors'][root].get('mixed')]
+            if absent:
+                choices.insert(0,dict(automatic=True,when={'any':absent},effects=[dict(op='copy',path=path+['completed_ticket'],value_path=local)] if awaited else [],to=suffix))
+            if not tail:
+                for slot in range(4):
+                    queue=path+['queue',str(slot)]
+                    condition={'all':[dict(path=path+['defer'],value=True)]+([dict(path=queue+['variant'],value='')] if slot<3 else [])}
+                    effects=[dict(op='set',path=queue+['variant'],value=identity),dict(op='set',path=queue+['action'],value=args.get('action',args.get('animation'))),dict(op='copy',path=queue+['ticket'],value_path=local) if awaited else dict(op='set',path=queue+['ticket'],value=0)]
+                    choices.append(dict(automatic=True,when=condition,effects=effects,to=suffix))
+            return choices
+        if not free:nodes[prefix]=dict(transitions=allocation(identities[0][1]))
+        else:
+            dispatch=[]
+            for gears,identity in identities:
+                branch=prefix+''.join(f'.gear.{slot}.{gears[slot]}' for slot in free)
+                nodes[branch]=dict(transitions=allocation(identity))
+                dispatch.append(dict(automatic=True,when={'all':[dict(path=['battle_slots',slot,'gear_id'],value=gears[slot]) for slot in free]},to=branch))
+            nodes[prefix]=dict(transitions=dispatch)
         nodes[prefix+'.initialized']=dict(transitions=[dict(automatic=True,when=dict(path=path+['initialized'],value_path=path+['generation']),to=suffix)])
         if awaited:
             waiting=remaining.get('to')
@@ -134,6 +203,7 @@ class BattleCinematicCompiler:
         for actor,body in self.context['actors'].items():
             if body.get('clone_of')==(parent,bone):return actor
         if not 0<bone<50 or not 0<=int(parent)<11:raise ValueError('Unverified detached Gear part.')
+        if str(parent) in self.gear_choices:raise ValueError('A detached part of a Gear the player picks for its slot is not linked per Gear.')
         # Runtime Gear tables index actors below 256; slots end at 10.
         actor=str(32+sum('clone_of' in body for body in self.context['actors'].values()));source=self.context['actors'][parent]
         if not source.get('rig') or source.get('mixed') or actor in self.context['actors']:raise ValueError('A detached Gear part needs its own installed model.')
@@ -147,11 +217,14 @@ class BattleCinematicCompiler:
         """Compile every requested Gear action and the drawings those actions request in turn."""
         while self.pending:
             identity=self.pending.pop(0)
-            actor,origin,target,action,bank,damage_type,ability,script_actor,event=self.variants[identity]
-            rig=self.rigs[self.context['actors'][actor]['rig']]
+            actor,origin,target,action,bank,damage_type,ability,script_actor,event,gears=self.variants[identity]
+            # Everything this variant links (its flows, timelines, reactions and drawings) sees the Gears it fixes.
+            self._gears=dict(gears)
+            rig=self.rigs[self.body(actor)['rig']]
             try:
-                program=GearEventCompiler(rig,action,actor,bank,target,origin=origin,script_rig=self.rigs[self.context['actors'][script_actor]['rig']] if script_actor is not None else None,context=dict(self.context,**(dict(ability_resource=ability) if ability is not None else {}),**(dict(damage_type=damage_type) if damage_type is not None else {}),**(dict(cinematic_without_damage_display=True) if event else {})),identity=identity).compile()
+                program=GearEventCompiler(rig,action,actor,bank,target,origin=origin,script_rig=self.rigs[self.body(script_actor)['rig']] if script_actor is not None else None,context=dict(self.context,**(dict(actors=self.slot_bodies(self._gears)) if self.gear_choices else {}),**(dict(ability_resource=ability) if ability is not None else {}),**(dict(damage_type=damage_type) if damage_type is not None else {}),**(dict(cinematic_without_damage_display=True) if event else {})),identity=identity).compile()
             except ValueError as error:
+                self._gears={}
                 raise ValueError(f'{identity}: {error}') from error
             self.audio_requests.update(program['audio_requests'])
             if event:
@@ -186,6 +259,7 @@ class BattleCinematicCompiler:
             main.setdefault('end_when',[]).append(dict(when=cancelled,reason='replaced'))
             self.program['catalog'].extend(program['catalog'])
             for timeline_id,timeline in program['timelines'].items():self.timeline(actor,timeline_id,timeline)
+            self._gears={}
 
     def event_bank(self,actor,target,action,current):
         """The auxiliary resource one event-issued Gear action starts from and leaves bound.
@@ -201,6 +275,7 @@ class BattleCinematicCompiler:
             field,battle,options=self._arguments
             # The dry run links against the same declared roster (the installer passed as arena).
             self._probe=BattleCinematicCompiler(self.disc,field,battle,arena=self.arena,**options);self._probed={}
+        if actor in self.gear_choices:raise ValueError('An event-issued Gear action of a party slot the player fills is not linked per Gear.')
         probe=self._probe;rig=self.rigs[self.context['actors'][actor]['rig']]
         if 32<=action<48 or action>=80:return None,current
         def attempt(bank):
@@ -245,7 +320,13 @@ class BattleCinematicCompiler:
                         if left is not None:carried[actor]=left
                     break
 
-    def convertible(self,actor,target,action,damage_types=(0,2,4,5),with_effects=False):
+    def ability_needed(self,actor,target,action,damage_types=(0,2,4,5),gears=None):
+        """True when an action plays the prepared ability resource (OP73 without its own OP71, see
+        GearEventCompiler) and links only once that resource is named; False when it links without one."""
+        if self.convertible(actor,target,action,damage_types,gears=gears):return False
+        return self._probe_errors.get((str(actor),str(target),action,tuple(damage_types),False,tuple(sorted(dict(gears or {}).items()))),'').endswith('A Gear ability needs its original resource binding.')
+
+    def convertible(self,actor,target,action,damage_types=(0,2,4,5),with_effects=False,gears=None):
         """Dry-run one root action with all requests it makes; installs nothing into this program.
 
         with_effects also compiles the Gear effect programs the action requests (normally compiled only when the
@@ -256,20 +337,22 @@ class BattleCinematicCompiler:
             field,battle,options=self._arguments
             # The dry run links against the same declared roster (the installer passed as arena).
             self._probe=BattleCinematicCompiler(self.disc,field,battle,arena=self.arena,**options);self._probed={}
-        probe=self._probe;key=(str(actor),str(target),action,tuple(damage_types),with_effects)
+        self.__dict__.setdefault('_probe_errors',{})
+        probe=self._probe;gears=dict(gears or {});key=(str(actor),str(target),action,tuple(damage_types),with_effects,tuple(sorted(gears.items())))
         if key in self._probed:return self._probed[key]
         requested=set(probe.effect_requests)
         probe.context=deepcopy({name:value for name,value in self.context.items() if name!='declare_clone'});probe.context['declare_clone']=probe.declare_clone
         known=set(probe.variants);probe.pending=[]
         try:
-            for damage_type in damage_types:probe.variant(key[0],key[0],key[1],action,damage_type)
+            for damage_type in damage_types:probe.variant(key[0],key[0],key[1],action,damage_type,gears=gears)
             probe.compile_variants();result=True
             if with_effects:
                 from .battle_effects import BattleEffectCompiler
                 scratch=BattleEffectCompiler(self.disc,probe.context['actors'],asset_namespace=f'{self.arena.field}.{self.arena.battle}'+getattr(self.arena,'party_suffix','').replace('.party.','.party')+getattr(self.arena,'party_suffix','').replace('.party.','.party')+'.probe',clock_path=['presentation','actor_tick'])
                 for identifier,args in list(probe.effect_requests.items()):
-                    if identifier not in requested:scratch.compile(identifier,args,probe.rigs[probe.context['actors'][args['actor']]['rig']])
-        except ValueError:
+                    if identifier not in requested:scratch.compile(identifier,args,probe.rigs[probe.effect_rigs.get(identifier) or probe.context['actors'][args['actor']]['rig']])
+        except ValueError as error:
+            self._probe_errors[key]=str(error)
             # A failed closure must not leave half-registered drawings for a later probe to trust.
             for identity in set(probe.variants)-known:del probe.variants[identity]
             for identifier in set(probe.effect_requests)-requested:del probe.effect_requests[identifier]
@@ -283,6 +366,8 @@ class BattleCinematicCompiler:
         self.program['world'].update(deepcopy(choreography['world']))
         if not self.context.get('cinematic_without_damage_display',False):self.carry_event_banks()
         for flow in list(self.program['catalog']):
+            # A drawing of one Gear of a player-filled slot links under that Gear (source.gears).
+            self._gears=dict(flow.get('source',{}).get('gears',{}))
             for key,node in list(flow['nodes'].items()):
                 for edge in node['transitions']:
                     for index,command in enumerate(edge.get('commands',[])):
@@ -291,8 +376,9 @@ class BattleCinematicCompiler:
                             self.request(flow,key,edge,index,dict(command['args'],event=True) if scripted else command['args'],command.get('await',False))
                             break
             self.link_flow(flow)
+            self._gears={}
         for actor in self.context['actors']:
-            if self.context['actors'][actor].get('rig') and not any(variant[0]==actor for variant in self.variants.values()):self.variant(actor,actor,'0',10,0)
+            if self.has_rig(actor) and not any(variant[0]==actor for variant in self.variants.values()):self.variant(actor,actor,'0',10,0,gears={slot:min(self.gear_choices[slot]) for slot in self.named_choices(actor,'0')})
         self.compile_variants()
         for actor in self.program['world']['rig_resources']:self.director(actor)
         # Gear positions bind the actual native actor roots; the clock transports no position table.
@@ -304,7 +390,14 @@ class BattleCinematicCompiler:
             self.program['catalog'].insert(0,dict(id='gear.anchor.'+actor,auto_start=True,journal_transitions=False,entry='sample',nodes={'sample':dict(transitions=choices)}))
         from .battle_effects import BattleEffectCompiler
         self.effects=effects if effects is not None else BattleEffectCompiler(self.disc,self.context['actors'],asset_namespace=f'{self.arena.field}.{self.arena.battle}'+getattr(self.arena,'party_suffix','').replace('.party.','.party'),clock_path=['presentation','actor_tick'])
-        effect_paths={identifier:self.effects.compile(identifier,args,self.rigs[self.context['actors'][args['actor']]['rig']]) for identifier,args in self.effect_requests.items()}
+        effect_paths={}
+        for identifier,args in self.effect_requests.items():
+            # An effect linked for one Gear assignment of player-filled slots shares actors with the other assignments of
+            # the same slots (BattleEffectCompiler.exclusive); only one of them can stand in a battle.
+            gears=getattr(self,'effect_gears',{}).get(identifier)
+            self.effects.exclusive=(tuple(sorted(gears,key=int)),tuple(sorted(gears.items()))) if gears else None
+            effect_paths[identifier]=self.effects.compile(identifier,args,self.rigs[self.effect_rigs.get(identifier) or self.context['actors'][args['actor']]['rig']])
+        self.effects.exclusive=None
         self.effects.link_timelines()
         for flow in self.program['catalog']:
             for node in flow['nodes'].values():
@@ -513,7 +606,7 @@ class BattleCinematicCompiler:
                             # recipient itself. A recipient with rig flag 2 always takes the plain path.
                             animated=bool(record['animated']);source=str(args['actor']) if animated else None
                             recipient=str(args['context']['target'])
-                            rig_id=self.context['actors'][recipient].get('rig')
+                            rig_id=self.body(recipient).get('rig')
                             damage=args['context'].get('damage_type',0)
                             # Retail800aeb78..800aebfc selects the original reaction
                             # by damage result before dispatching its drawing.
@@ -526,14 +619,14 @@ class BattleCinematicCompiler:
                             animation=record['reactions'][choice]
                             if not rig_id:
                                 if animated:raise ValueError('Untranslated animated Gear reaction on a sprite recipient.')
-                                translations=self.context['actors'][recipient].get('reaction_animations',{})
+                                translations=self.body(recipient).get('reaction_animations',{})
                                 if animation not in translations:raise ValueError(f'A mixed target needs its authored reaction drawing: actor={recipient}, animation={animation}.')
                                 animation=translations[animation]
                                 if animation<=1:edge['commands'].remove(command)
                                 else:command.update(type='actor.animation',args=dict(actor=recipient,animation=animation))
                                 continue
                             args=dict(actor=recipient,origin=recipient,target=str(args['context']['origin']),action=animation,**(dict(script_actor=source) if animated else {}))
-                        if not self.context['actors'][str(args['actor'])].get('rig') or 'script_actor' in args and not self.context['actors'][str(args['script_actor'])].get('rig'):
+                        if not self.has_rig(args['actor']) or 'script_actor' in args and not self.has_rig(args['script_actor']):
                             # US800aa934 returns for either null mecha pointer,
                             # regardless of action. On-foot reactions are linked
                             # separately above, using their actual sprite data.
@@ -557,13 +650,16 @@ class BattleCinematicCompiler:
                     elif kind=='compiler.gear_effect':
                         effect_id=flow['id']+'.'+key
                         self.effect_requests[effect_id]=args
+                        # The effect draws for the Gear in its actor's slot under this link.
+                        if str(args['actor']) in self.gear_choices:self.__dict__.setdefault('effect_rigs',{})[effect_id]=self.body(args['actor'])['rig']
+                        if self._gears:self.__dict__.setdefault('effect_gears',{})[effect_id]=dict(self._gears)
                         command['type']='compiler.effect_request'
                         command['args']=dict(effect=effect_id)
                     elif kind=='battle.choreography':
                         edge.setdefault('effects',[]).append(dict(op='add',path=['choreography','requests',str(args['clip'])],value=1))
                         edge['commands'].remove(command)
                     elif kind=='battle.mount':
-                        actor=str(args['slot']);bank=self.context['actors'][actor].get('rig')
+                        actor=str(args['slot']);bank=self.body(actor).get('rig')
                         if not bank:raise ValueError('The mounted party member has no installed Gear.')
                         args['bank']=bank
                     elif kind=='battle.choreography_bind':

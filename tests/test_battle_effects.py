@@ -45,6 +45,23 @@ class BattleEffectsTests(unittest.TestCase):
         self.assertEqual(sprite['actor'],again['actor'])
         self.assertEqual([actor['sprite'] for actor in compiler.actors],[True,False])
 
+    def test_exclusive_gear_assignments_share_actors_and_concurrent_ones_do_not(self):
+        compiler=BattleEffectCompiler(None,clock_path=['presentation','actor_tick'])
+        compiler.sources[None]=struct.pack('<2H',0,2)+b'\x8e'
+        compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
+        inherited=dict(color=[128]*3,scale=2,velocity=[0,0,0],gravity=0)
+        def actor(identifier,exclusive):
+            compiler.exclusive=exclusive
+            try:return compiler.controller(identifier,None,0,None,inherited,dict(context=dict(origin='0')))['actor']
+            finally:compiler.exclusive=None
+        weltall=[actor('w.a',(('0',),(('0',0),))),actor('w.b',(('0',),(('0',0),)))]
+        renmazuy=[actor('r.a',(('0',),(('0',6),))),actor('r.b',(('0',),(('0',6),)))]
+        other_slot=actor('s1',(('1',),(('1',0),)))
+        plain=actor('plain',None)
+        self.assertEqual(len(set(weltall)),2);self.assertEqual(weltall,renmazuy)
+        self.assertNotIn(other_slot,weltall);self.assertNotIn(plain,weltall+[other_slot])
+        self.assertEqual(len(compiler.actors),4)
+
     def test_gear_requests_ignore_either_missing_native_mecha_pointer(self):
         compiler=BattleCinematicCompiler.__new__(BattleCinematicCompiler)
         compiler.context=dict(actors={'0':dict(rig=None),'3':dict(rig='gear')})

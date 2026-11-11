@@ -358,6 +358,8 @@ public partial class FieldView
                     // Native context13 only loads the immutable FX resource for
                     // a Gear. Its OP73 starts playback later in the action.
                     if(!actor.Mounted)throw new InvalidOperationException("On-foot ability preparation needs its original casting animation.");
+                    // 800b9eac..800b9f00: the loaded resource is the context's ability (low nine bits), read by OP73.
+                    state.PreparedAbility=action.Argument&0x1ff;
                     break;
                 case BattleActionKind.Delay:if (Field.ActorPresentationTick<_battleDeadline) return;break;
                 case BattleActionKind.DefaultAnimation:

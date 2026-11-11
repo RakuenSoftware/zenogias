@@ -121,7 +121,11 @@ public sealed partial class XenoSceneBindings
         else
         {
             var request = RigAnimation.Load(args,type == "rig.stop");
-            if (scene.PrepareRigAnimation(actor,request) != Error.Ok) throw new ArgumentException("Cannot bind installed rig animation for actor " + actor);
+            // A party slot the player fills holds one bank per Gear it can hold; a Gear's linked variants name that Gear's
+            // clips and run only while its bank is active, so the clip is prepared on every bank of the actor that has it.
+            bool bound=scene.PrepareRigAnimation(actor,request)==Error.Ok;
+            foreach (var bank in scene.RigBanks) if (bank.Key.Actor==actor && scene.PrepareRigAnimation(actor,request,bank.Key.Bank)==Error.Ok) bound=true;
+            if (!bound) throw new ArgumentException("Cannot bind installed rig animation for actor " + actor);
             if (awaited && request.Loop && !request.Stop) throw new ArgumentException("A looping rig clip cannot complete a receipt.");
             apply = (XenoWorld _,in PresentationReceipt receipt) => scene.PlayRigAnimation(actor,request,receipt,completed);
         }

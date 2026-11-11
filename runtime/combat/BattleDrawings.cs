@@ -51,7 +51,12 @@ public sealed class BattleDrawings
         }
         Entries=entries.ToArray();
         if(source.TryGetProperty("battle_heights",out var heights))foreach(var entry in heights.EnumerateArray())
-        {int actor=entry[0].GetInt32(),height=entry[1].GetInt32();if((uint)actor>=BattleState.SlotCount || (uint)height>65535)throw new ArgumentException("Invalid combatant drawing height.");Heights[actor]=height;}
+        {
+            int actor=entry[0].GetInt32(),height=entry[1].GetInt32();if((uint)actor>=BattleState.SlotCount || (uint)height>65535)throw new ArgumentException("Invalid combatant drawing height.");
+            // A slot with one body per Gear lists [slot, height, Gear, rig]: the live pilot's Gear applies.
+            if(entry.GetArrayLength()>2 && !(state[actor].Filled && state[actor].Mounted && state[actor].Character.Gear.Id==entry[2].GetInt32()))continue;
+            Heights[actor]=height;
+        }
 
         if(source.TryGetProperty("party_poses",out var poses))
         {

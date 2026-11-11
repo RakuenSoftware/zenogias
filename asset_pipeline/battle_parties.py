@@ -123,6 +123,36 @@ class MountedPartyChoice(namedtuple('MountedPartyChoice','pool locked sizes gear
                 result.append(tuple(order))
         return tuple(result)
 
+    # A choice is always a mounted party with no scripted scene and no boarding members (BattleRoster fields).
+    mounted=property(lambda self:True)
+    both_forms=property(lambda self:())
+    scene=property(lambda self:None)
+
+    def gear(self,disc,character):
+        """The Gear a pool member pilots here: the declared one, else the New Game assignment."""
+        gears=dict(self.gears)
+        gear=gears[character] if character in gears else disc.initial_campaign_state()['assigned_gears'][str(character)]
+        if gear<0:raise ValueError('Mounted character has no assigned Gear.')
+        return gear
+
+    def slot_pilots(self,disc):
+        """{party slot: ((character, Gear), ...)}: every body a slot can hold over all orderings, in pool order.
+
+        A Gear action links only against the bodies in the slots it names (see BattleCinematicCompiler), so the
+        per-slot install compiles each (slot, Gear) once instead of once per ordering. Bodies are keyed by Gear;
+        two pilots of one Gear in a slot are refused.
+        """
+        if len(self.sizes)!=1:raise ValueError('A choice of party sizes is linked per ordering.')
+        pilots={}
+        for order in self.orderings():
+            for slot,character in enumerate(order):
+                pilot=(character,self.gear(disc,character))
+                if pilot not in pilots.setdefault(slot,[]):pilots[slot].append(pilot)
+        for slot,bodies in pilots.items():
+            if len({gear for _,gear in bodies})!=len(bodies):raise ValueError('Two pilots of one Gear can stand in one party slot.')
+            pilots[slot]=tuple(sorted(bodies,key=lambda pilot:self.pool.index(pilot[0])))
+        return pilots
+
     def rosters(self):
         gears=dict(self.gears)
         return tuple(BattleRoster(order,True,gears={character:gear for character,gear in gears.items() if character in order}) for order in self.orderings())
