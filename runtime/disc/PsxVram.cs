@@ -59,6 +59,67 @@ public sealed class PsxVram
 
     public ushort this[int x, int y] => Words[y * Width + x];
 
+    /// <summary>Raised after every write with the written rectangle (x, y, width, height): the live owner re-decodes the
+    /// pictures that read it. Load-time writes happen before anything listens.</summary>
+    public event Action<int, int, int, int>? Written;
+    private void Changed(int x, int y, int width, int height) { if (width > 0 && height > 0) Written?.Invoke(x, y, width, height); }
+
+    /// <summary>LoadImage of 16-bit words, row by row (libgpu 80044894).</summary>
+    public void Write(int x, int y, int width, int height, ReadOnlySpan<ushort> words)
+    {
+        if (x < 0 || y < 0 || width < 0 || height < 0 || x + width > Width || y + height > Height) throw new InvalidDataException($"VRAM upload ({x},{y},{width},{height}) leaves the frame buffer.");
+        if (words.Length < width * height) throw new InvalidDataException($"VRAM upload ({x},{y},{width},{height}) has only {words.Length} words.");
+        for (int row = 0; row < height; row++) words.Slice(row * width, width).CopyTo(Words.AsSpan((y + row) * Width + x, width));
+        Changed(x, y, width, height);
+    }
+
+    /// <summary>StoreImage (libgpu 800448f8): the words of a rectangle, row by row.</summary>
+    public ushort[] Read(int x, int y, int width, int height)
+    {
+        if (x < 0 || y < 0 || width < 0 || height < 0 || x + width > Width || y + height > Height) throw new InvalidDataException($"VRAM read ({x},{y},{width},{height}) leaves the frame buffer.");
+        var words = new ushort[width * height];
+        for (int row = 0; row < height; row++) Array.Copy(Words, (y + row) * Width + x, words, row * width, width);
+        return words;
+    }
+
+    /// <summary>
+    /// MoveImage (libgpu 8004495c, GPU command 0x80): returns without a copy when the width or height is 0; otherwise the
+    /// GPU reads the whole source and writes it, each coordinate wrapping inside the 1024x512 frame buffer and the size
+    /// masked as the GPU masks it ((n - 1) &amp; 0x3ff / 0x1ff, plus 1).
+    /// </summary>
+    public void Move(int sx, int sy, int width, int height, int dx, int dy)
+    {
+        if ((short)width == 0 || (short)height == 0) return;
+        width = ((width - 1) & 0x3ff) + 1; height = ((height - 1) & 0x1ff) + 1;
+        var buffer = new ushort[width * height];
+        for (int row = 0; row < height; row++)
+            for (int column = 0; column < width; column++) buffer[row * width + column] = Words[((sy + row) & 511) * Width + ((sx + column) & 1023)];
+        for (int row = 0; row < height; row++)
+            for (int column = 0; column < width; column++) Words[((dy + row) & 511) * Width + ((dx + column) & 1023)] = buffer[row * width + column];
+        int x = dx & 1023, y = dy & 511;
+        Changed(x, y, Math.Min(width, Width - x), Math.Min(height, Height - y));
+        if (x + width > Width) Changed(0, y, x + width - Width, Math.Min(height, Height - y));
+        if (y + height > Height) Changed(x, 0, Math.Min(width, Width - x), y + height - Height);
+        if (x + width > Width && y + height > Height) Changed(0, 0, x + width - Width, y + height - Height);
+    }
+
+    /// <summary>
+    /// ClearImage (libgpu 80044764, GPU command 0x02 fill): the rectangle filled with the 24-bit colour as a 15-bit word
+    /// (each channel's top five bits, bit 15 clear). The GPU fills from x &amp; 0x3f0 a width rounded up to 16
+    /// (((w &amp; 0x3ff) + 15) &amp; ~15) and height h &amp; 0x1ff, wrapping inside the frame buffer.
+    /// </summary>
+    public void Fill(int x, int y, int width, int height, int red, int green, int blue)
+    {
+        x &= 0x3f0; y &= 0x1ff; width = ((width & 0x3ff) + 15) & ~15; height &= 0x1ff;
+        ushort word = (ushort)((red & 0xff) >> 3 | ((green & 0xff) >> 3) << 5 | ((blue & 0xff) >> 3) << 10);
+        for (int row = 0; row < height; row++)
+            for (int column = 0; column < width; column++) Words[((y + row) & 511) * Width + ((x + column) & 1023)] = word;
+        Changed(x, y, Math.Min(width, Width - x), Math.Min(height, Height - y));
+        if (x + width > Width) Changed(0, y, x + width - Width, Math.Min(height, Height - y));
+        if (y + height > Height) Changed(x, 0, Math.Min(width, Width - x), y + height - Height);
+        if (x + width > Width && y + height > Height) Changed(0, 0, x + width - Width, y + height - Height);
+    }
+
     /// <summary>LoadImage: <paramref name="width"/> x <paramref name="height"/> little-endian words at (x, y).</summary>
     public void Write(int x, int y, int width, int height, ReadOnlySpan<byte> words)
     {
@@ -67,6 +128,7 @@ public sealed class PsxVram
         for (int row = 0; row < height; row++)
             for (int column = 0; column < width; column++)
                 Words[(y + row) * Width + x + column] = BinaryPrimitives.ReadUInt16LittleEndian(words[((row * width + column) * 2)..]);
+        Changed(x, y, width, height);
     }
 
     /// <summary>MoveImage (GPU 0x80 VRAM-to-VRAM copy).</summary>
@@ -76,6 +138,7 @@ public sealed class PsxVram
         var buffer = new ushort[width * height];
         for (int row = 0; row < height; row++) Array.Copy(Words, (sy + row) * Width + sx, buffer, row * width, width);
         for (int row = 0; row < height; row++) Array.Copy(buffer, row * width, Words, (dy + row) * Width + dx, width);
+        Changed(dx, dy, width, height);
     }
 
     /// <summary>

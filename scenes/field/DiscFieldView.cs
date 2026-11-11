@@ -22,6 +22,8 @@ public partial class DiscFieldView : Node3D
     private Xeno.Sound.XenoSound _sound = null!;
     /// <summary>The field movie loop (800a7c58) over the field's movie words and the movie screen.</summary>
     public FieldMovieLoop Movies = null!;
+    /// <summary>The field's live VRAM owner: the one word store and the pictures decoded from it.</summary>
+    public XenoVramPictures Vram = null!;
 
     /// <summary>Validators only: called with each new interpreter before its startup scripts run (analysis skips of
     /// opcodes other lanes own are registered here and reported by the validator).</summary>
@@ -44,6 +46,8 @@ public partial class DiscFieldView : Node3D
             Field = new FieldScene { MirrorView = XenoHandedness.MirrorView }; AddChild(Field);
             var loaded = Field.LoadField(document, textures);
             if (loaded != Error.Ok) throw new InvalidOperationException($"Field {FieldId} from the disc did not load: {loaded}");
+            // The VRAM the loader built stays the field's one live word store (scripts, strips, palettes, movies write it).
+            Vram = XenoVramPictures.ForDisc(Field, data.Textures, textures);
             Field.PrepareEnvironment();
             if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc field.");
             using var program = System.Text.Json.JsonDocument.Parse($"{{\"source\":{{\"field\":{FieldId}}},\"world\":{{}}}}");
@@ -56,7 +60,7 @@ public partial class DiscFieldView : Node3D
             Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
             Host = new XenoFieldHost(Field, world, State)
             {
-                Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
+                Sound = sound, Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Vram = Vram, FieldFile = number => disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
                 Entrances = FieldSceneSource.Entrances(archive.Script), EncounterTable = archive.Encounters, DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
             State.Control.Field = loop.FieldId;
@@ -111,6 +115,8 @@ public partial class DiscFieldView : Node3D
         Interpreter.Frame();
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
+        State.Pictures.Frame(Host); // the draw (800757f0 / 800757f8): texture strips, then the palette upload
+        var flushed = Vram.Flush(); if (flushed != Error.Ok) throw new InvalidOperationException($"The field's VRAM pictures did not update: {flushed}.");
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
         // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.

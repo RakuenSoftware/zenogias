@@ -177,6 +177,26 @@ public interface IFieldHost
     /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
     Fixed3 ActorPosition(int actor);
 
+    // ---- pictures (FieldInterpreter.Pictures.cs) -------------------------------------------------------------------
+
+    /// <summary>The field's picture words (palette capture, strips, screen picture, particle page, background).</summary>
+    FieldPictures Pictures { get; }
+    /// <summary>MoveImage (libgpu 8004495c) on the one VRAM word store: rectangle (s16 x, y, w, h) to (dx, dy).</summary>
+    void MoveImage(int x, int y, int width, int height, int dx, int dy);
+    /// <summary>ClearImage (libgpu 80044764): the rectangle filled with the colour.</summary>
+    void ClearImage(int x, int y, int width, int height, int red, int green, int blue);
+    /// <summary>StoreImage (libgpu 800448f8): the rectangle's words.</summary>
+    ushort[] StoreImage(int x, int y, int width, int height);
+    /// <summary>LoadImage (libgpu 80044894): words into the rectangle.</summary>
+    void LoadImage(int x, int y, int width, int height, ushort[] words);
+    /// <summary>80028470(4, 0) + 800295d8: directory-4 file <paramref name="number"/> in the engine's numbering.</summary>
+    byte[] ReadFieldFile(int number);
+    /// <summary>80070340(tim, x, y, clut x, clut y, clut w, clut h): the TIM's pixels to (x, y); its CLUT to (clut x, clut y)
+    /// unless clut y is -1 (its own place), a non-zero clut w / h replacing its size.</summary>
+    void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight);
+    /// <summary>fe 80 / fe 81 / fe 82 changed the background words of <see cref="Pictures"/>.</summary>
+    void BackgroundPictureChanged();
+
     // ---- battle requests (FieldInterpreter.Battle.cs) ---------------------------------------------------------------
 
     /// <summary>A battle launch (71 / fe 84): 8005954c = the scripted entry mode (800b2356), 80059508 = <paramref name="formation"/>,
@@ -292,6 +312,19 @@ public class UnboundFieldHost : IFieldHost
     public virtual void BackgroundChanged() { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
     public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
+    public FieldPictures Pictures { get; } = new();
+    /// <summary>VRAM calls in order, as libgpu receives them (rectangles s16, MoveImage targets u16).</summary>
+    public readonly System.Collections.Generic.List<string> VramCalls = new();
+    public virtual void MoveImage(int x, int y, int width, int height, int dx, int dy) => VramCalls.Add($"move({(short)x},{(short)y},{(short)width},{(short)height},{dx & 0xffff},{dy & 0xffff})");
+    public virtual void ClearImage(int x, int y, int width, int height, int red, int green, int blue) => VramCalls.Add($"clear({(short)x},{(short)y},{(short)width},{(short)height},{red},{green},{blue})");
+    /// <summary>StoreImage returns the rectangle's words from <see cref="Stored"/> (zeros when unset).</summary>
+    public System.Func<int, int, int, int, ushort[]>? Stored;
+    public virtual ushort[] StoreImage(int x, int y, int width, int height) { VramCalls.Add($"store({(short)x},{(short)y},{(short)width},{(short)height})"); return Stored?.Invoke(x, y, width, height) ?? new ushort[System.Math.Max(0, (short)width * (short)height)]; }
+    public virtual void LoadImage(int x, int y, int width, int height, ushort[] words) => VramCalls.Add($"load({(short)x},{(short)y},{(short)width},{(short)height})");
+    public virtual byte[] ReadFieldFile(int number) { VramCalls.Add($"read({number})"); return System.BitConverter.GetBytes(number); }
+    public virtual void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight) => VramCalls.Add($"tim({System.BitConverter.ToInt32(file)},{x},{y},{clutX},{clutY},{clutWidth},{clutHeight})");
+    public int BackgroundChanges;
+    public virtual void BackgroundPictureChanged() => BackgroundChanges++;
     public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
     public virtual void RequestBattle(int formation, FieldBattleReturn? destination) { Battles.Add((formation, destination)); Calls.Add($"battle({formation},{destination?.Field ?? -1},{destination?.Entry ?? -1})"); }
 }

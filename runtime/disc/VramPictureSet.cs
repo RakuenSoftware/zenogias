@@ -53,14 +53,53 @@ public sealed class VramPictureSet
         string key = $"texture-{status:x4}-{clut:x4}-atlas-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(Repr(layout))))[..16];
         if (Pictures.ContainsKey(key)) return key;
         Layouts[key] = layout;
-        var image = new RgbaImage(layout.Width, layout.Height);
-        foreach (var region in layout.Regions)
-        {
-            var tile = Pictures[Page(status, clut, (region.U, region.V, region.Width, region.Height))];
-            image.Paste(tile.EdgePadded(8), region.X, region.Y);
-        }
-        Add(key, image);
+        foreach (var region in layout.Regions) Page(status, clut, (region.U, region.V, region.Width, region.Height));
+        Add(key, Compose(status, clut, layout));
         return key;
+    }
+
+    private RgbaImage Compose(int status, int clut, AtlasLayout layout)
+    {
+        var image = new RgbaImage(layout.Width, layout.Height);
+        foreach (var region in layout.Regions) image.Paste(_vram.DecodePage(status, clut, region.U, region.V, region.Width, region.Height).EdgePadded(8), region.X, region.Y);
+        return image;
+    }
+
+    /// <summary>The picture <paramref name="key"/> decoded again from the VRAM as it is now (same name, same size).</summary>
+    public RgbaImage Render(string key)
+    {
+        var (status, clut, rect) = ParseAny(key);
+        if (Layouts.TryGetValue(key, out var layout)) return Compose(status, clut, layout);
+        var (u, v, width, height) = rect ?? (0, 0, 256, 256);
+        return _vram.DecodePage(status, clut, u, v, width, height);
+    }
+
+    /// <summary>The VRAM rectangles (x, y, width, height in words) picture <paramref name="key"/> samples: its texels and,
+    /// for 4/8-bit pages, its CLUT row. A write that touches one of them changes the picture.</summary>
+    public IReadOnlyList<(int X, int Y, int Width, int Height)> Reads(string key)
+    {
+        var (status, clut, rect) = ParseAny(key);
+        var result = new List<(int, int, int, int)>();
+        IEnumerable<(int U, int V, int Width, int Height)> rects = Layouts.TryGetValue(key, out var layout)
+            ? layout.Regions.Select(r => (r.U, r.V, r.Width, r.Height)) : [rect ?? (0, 0, 256, 256)];
+        foreach (var r in rects) result.Add(PageWords(status, r.U, r.V, r.Width, r.Height));
+        int depth = status >> 7 & 3;
+        if (depth < 2) result.Add(((clut & 63) * 16, clut >> 6 & 0x3ff, Math.Min(depth == 0 ? 16 : 256, PsxVram.Width - (clut & 63) * 16), 1));
+        return result;
+    }
+
+    /// <summary>The words texels (u..u+w, v..v+h) of a page occupy.</summary>
+    public static (int X, int Y, int Width, int Height) PageWords(int status, int u, int v, int width, int height)
+    {
+        int packing = (status >> 7 & 3) switch { 0 => 4, 1 => 2, _ => 1 };
+        int left = u / packing, right = (u + width + packing - 1) / packing;
+        return ((status & 15) * 64 + left, (status >> 4 & 1) * 256 + v, right - left, height);
+    }
+
+    private static (int Status, int Clut, (int U, int V, int Width, int Height)? Rect) ParseAny(string key)
+    {
+        int atlas = key.IndexOf("-atlas-", StringComparison.Ordinal);
+        return Parse(atlas < 0 ? key : key[..atlas]);
     }
 
     /// <summary>Python's repr of the converter's layout tuple, so atlas names agree between the two paths.</summary>

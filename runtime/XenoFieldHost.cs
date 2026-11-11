@@ -13,7 +13,7 @@ namespace Xeno;
 /// field-local words (party actors, transitions) are <see cref="XenoFieldState"/>'s; presentation is the engine's
 /// <see cref="FieldScene"/>. Family lanes add members to <see cref="IFieldHost"/> and implement them here.
 /// </summary>
-public sealed class XenoFieldHost : IFieldHost
+public sealed partial class XenoFieldHost : IFieldHost
 {
     public XenoFieldHost(FieldScene scene, XenoWorld world, XenoFieldState field)
     {
