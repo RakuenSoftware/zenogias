@@ -244,11 +244,11 @@ internal static class UnitTests
 
     private static void UnimplementedOpcodeNamesItself()
     {
-        var (vm, _, _) = Build(1, new() { [(0, 0)] = 0 }, Code(0xc7, 0x00, 0x00, 0x00));
+        var (vm, _, _) = Build(1, new() { [(0, 0)] = 0 }, Code(0x8c, 0x00, 0x00, 0x00));
         try { vm.Start(); Check(false, "unimplemented opcode must throw"); }
         catch (FieldScriptException error)
         {
-            Check(error.Code == 0xc7 && error.Pc == 0 && error.Operands == "c70000" && error.Message.Contains("field interpreter") && error.Message.Contains("8009b824"),
+            Check(error.Code == 0x8c && error.Pc == 0 && error.Operands == "8c0000" && error.Message.Contains("field interpreter") && error.Message.Contains("8009631c"),
                 $"unimplemented opcode names interpreter, opcode, operands, address and handler: {error.Message}");
         }
     }
