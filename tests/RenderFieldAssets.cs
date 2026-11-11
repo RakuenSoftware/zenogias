@@ -10,7 +10,7 @@ namespace Xeno.Tests;
 
 /// <summary>Renders converted field assets straight from a converter output folder, without an installation.</summary>
 /// <remarks>
-/// Arguments: --assets=FILE (asset key to {file}, as the converters return it), --field=N,
+/// Arguments: --assets=FILE or --disc=IMAGE (decode the field from the disc at load time), (asset key to {file}, as the converters return it), --field=N,
 /// --character=ID:ACTOR:ANIMATION (repeatable; binds `character.ID` to field actor ACTOR),
 /// --focus=ACTOR, --ticks=N, --every=K, --capture=PREFIX (writes PREFIX-TTTT.png every K ticks), --tints=ACTOR:R,G,B:R2,G2,B2.
 /// The run fails when the field or a character does not load, so a capture always shows converted data.
@@ -56,8 +56,19 @@ public partial class RenderFieldAssets : FieldView
                 else if (arg.StartsWith("--focus=", StringComparison.Ordinal)) focus = arg[8..];
                 else if (arg.StartsWith("--character=", StringComparison.Ordinal)) characters.Add(arg[12..].Split(':'));
             }
-            var document = Json("field." + fieldId).AsGodotDictionary(); var textures = new GDictionary();
-            foreach (var pair in document["textures"].AsGodotDictionary()) textures[pair.Key] = Texture(pair.Value.AsString());
+            GDictionary document, textures;
+            string disc = Array.Find(OS.GetCmdlineUserArgs(), arg => arg.StartsWith("--disc=", StringComparison.Ordinal))?[7..] ?? "";
+            if (disc != "")
+            {
+                // --disc=IMAGE: the field decoded from the original files at load time instead of a converter folder.
+                using var source = Xeno.Disc.XenoDisc.OpenImage(disc);
+                (document, textures) = FieldDiscDocument.Build(Xeno.Disc.FieldSceneSource.Load(source, fieldId, new Xeno.Disc.FieldSharedResources(source)));
+            }
+            else
+            {
+                document = Json("field." + fieldId).AsGodotDictionary(); textures = new GDictionary();
+                foreach (var pair in document["textures"].AsGodotDictionary()) textures[pair.Key] = Texture(pair.Value.AsString());
+            }
             var field = Field = new FieldScene(); AddChild(field); field.SetPhysicsProcess(false);
             if (field.LoadField(document, textures) != Error.Ok) throw new InvalidOperationException("Converted field " + fieldId + " failed to load.");
             using var emptyDefinition = new GDictionary(); Definition = new(emptyDefinition);

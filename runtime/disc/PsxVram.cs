@@ -1,0 +1,165 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+
+namespace Xeno.Disc;
+
+/// <summary>One rectangle of a TIM: its stored position and size in VRAM words, and its words.</summary>
+public readonly record struct TimBlock(int X, int Y, int Width, int Height, ReadOnlyMemory<byte> Words);
+
+/// <summary>A PlayStation TIM (magic 0x10): flags bits 0-1 the pixel mode (4/8/15/24 bit), bit 3 a CLUT block first.</summary>
+public sealed class PsxTim
+{
+    public int PixelMode { get; }
+    public TimBlock? Clut { get; }
+    public TimBlock Pixels { get; }
+    /// <summary>Bytes the TIM occupies from its start (header, CLUT and pixel blocks).</summary>
+    public int Length { get; }
+
+    public PsxTim(byte[] file, int start)
+    {
+        var memory = file.AsMemory(start); var data = memory;
+        if (data.Length < 8 || BinaryPrimitives.ReadUInt32LittleEndian(data.Span) != 0x10) throw new InvalidDataException("TIM: missing magic 0x10.");
+        uint flags = BinaryPrimitives.ReadUInt32LittleEndian(data.Span[4..]);
+        if ((flags & ~0xbu) != 0) throw new InvalidDataException($"TIM: unknown flag bits {flags:#x}.");
+        PixelMode = (int)(flags & 3);
+        int offset = 8;
+        TimBlock Block()
+        {
+            if (offset + 12 > data.Length) throw new InvalidDataException("TIM: truncated block header.");
+            var span = data.Span;
+            int size = BinaryPrimitives.ReadInt32LittleEndian(span[offset..]);
+            int x = BinaryPrimitives.ReadUInt16LittleEndian(span[(offset + 4)..]), y = BinaryPrimitives.ReadUInt16LittleEndian(span[(offset + 6)..]);
+            int width = BinaryPrimitives.ReadUInt16LittleEndian(span[(offset + 8)..]), height = BinaryPrimitives.ReadUInt16LittleEndian(span[(offset + 10)..]);
+            if (size != 12 + 2 * width * height || offset + size > data.Length) throw new InvalidDataException($"TIM: block size {size} does not match {width}x{height} words.");
+            var block = new TimBlock(x, y, width, height, memory.Slice(offset + 12, width * height * 2));
+            offset += size; return block;
+        }
+        if ((flags & 8) != 0) Clut = Block();
+        Pixels = Block();
+        Length = offset;
+    }
+
+    public static PsxTim Read(byte[] file, int start = 0) => new(file, start);
+}
+
+/// <summary>
+/// The 1024x512 16-bit PlayStation frame buffer the field loaders fill, and the texture-page decoder every model,
+/// sprite and background picture reads through. One implementation for fields, battles and maps.
+/// </summary>
+public sealed class PsxVram
+{
+    public const int Width = 1024, Height = 512;
+    public ushort[] Words { get; }
+
+    public PsxVram() { Words = new ushort[Width * Height]; }
+    private PsxVram(ushort[] words) { Words = words; }
+    public PsxVram Clone() => new((ushort[])Words.Clone());
+
+    public ushort this[int x, int y] => Words[y * Width + x];
+
+    /// <summary>LoadImage: <paramref name="width"/> x <paramref name="height"/> little-endian words at (x, y).</summary>
+    public void Write(int x, int y, int width, int height, ReadOnlySpan<byte> words)
+    {
+        if (x < 0 || y < 0 || width < 0 || height < 0 || x + width > Width || y + height > Height) throw new InvalidDataException($"VRAM upload ({x},{y},{width},{height}) leaves the frame buffer.");
+        if (words.Length < width * height * 2) throw new InvalidDataException($"VRAM upload ({x},{y},{width},{height}) has only {words.Length} bytes.");
+        for (int row = 0; row < height; row++)
+            for (int column = 0; column < width; column++)
+                Words[(y + row) * Width + x + column] = BinaryPrimitives.ReadUInt16LittleEndian(words[((row * width + column) * 2)..]);
+    }
+
+    /// <summary>MoveImage (GPU 0x80 VRAM-to-VRAM copy).</summary>
+    public void Copy(int sx, int sy, int width, int height, int dx, int dy)
+    {
+        if (sx < 0 || sy < 0 || dx < 0 || dy < 0 || sx + width > Width || dx + width > Width || sy + height > Height || dy + height > Height) throw new InvalidDataException($"VRAM copy ({sx},{sy},{width},{height})->({dx},{dy}) leaves the frame buffer.");
+        var buffer = new ushort[width * height];
+        for (int row = 0; row < height; row++) Array.Copy(Words, (sy + row) * Width + sx, buffer, row * width, width);
+        for (int row = 0; row < height; row++) Array.Copy(buffer, row * width, Words, (dy + row) * Width + dx, width);
+    }
+
+    /// <summary>
+    /// Uploads a TIM as PsyQ OpenTIM/ReadTIM/LoadImage do: the CLUT block, then the pixel block, each at its stored
+    /// rectangle unless replaced. Returns the written rectangles, pixels first.
+    /// </summary>
+    public IReadOnlyList<(int X, int Y, int Width, int Height)> Upload(PsxTim tim, (int X, int Y)? pixelsAt = null, (int X, int Y)? clutAt = null, (int Width, int Height)? clutSize = null)
+    {
+        var written = new List<(int, int, int, int)>();
+        if (tim.Clut is { } clut)
+        {
+            var (x, y) = clutAt ?? (clut.X, clut.Y);
+            var (width, height) = clutSize ?? (clut.Width, clut.Height);
+            if (width * height > clut.Width * clut.Height) throw new InvalidDataException($"TIM CLUT upload {width}x{height} exceeds the stored {clut.Width}x{clut.Height} block.");
+            Write(x, y, width, height, clut.Words.Span);
+            written.Add((x, y, width, height));
+        }
+        var pixels = tim.Pixels; var (px, py) = pixelsAt ?? (pixels.X, pixels.Y);
+        Write(px, py, pixels.Width, pixels.Height, pixels.Words.Span);
+        written.Insert(0, (px, py, pixels.Width, pixels.Height));
+        return written;
+    }
+
+    /// <summary>15-bit colour to 8-bit channels as the converters scale them: c * 255 / 31, alpha 0 for word 0.</summary>
+    public static void Color(ushort word, Span<byte> rgba)
+    {
+        rgba[0] = (byte)((word & 31) * 255 / 31); rgba[1] = (byte)((word >> 5 & 31) * 255 / 31); rgba[2] = (byte)((word >> 10 & 31) * 255 / 31);
+        rgba[3] = word == 0 ? (byte)0 : (byte)255;
+    }
+
+    /// <summary>
+    /// The texels (u..u+w, v..v+h) of texture page <paramref name="status"/> (GPU draw-mode bits: x/64 in 0-3, y/256
+    /// in 4, colour depth in 7-8) through CLUT <paramref name="clut"/> (x/16 in 0-5, y in 6-14). Black word 0 is
+    /// transparent, as the GPU skips it.
+    /// </summary>
+    public RgbaImage DecodePage(int status, int clut, int u = 0, int v = 0, int width = 256, int height = 256)
+    {
+        if (u < 0 || v < 0 || width < 1 || height < 1 || u + width > 256 || v + height > 256) throw new InvalidDataException($"Texture rectangle ({u},{v},{width},{height}) leaves its 256x256 page.");
+        int tx = (status & 15) * 64, ty = (status >> 4 & 1) * 256, depth = status >> 7 & 3;
+        int px = (clut & 63) * 16, py = clut >> 6 & 0x3ff;
+        if (depth == 3) throw new InvalidDataException($"Texture page {status:#06x}: colour depth 3 is reserved.");
+        if (depth < 2 && py >= Height) throw new InvalidDataException($"CLUT {clut:#06x} row {py} is outside VRAM.");
+        var image = new RgbaImage(width, height); var pixels = image.Pixels;
+        if (depth < 2)
+        {
+            int packing = depth == 0 ? 4 : 2, bits = depth == 0 ? 4 : 8, mask = (1 << bits) - 1;
+            int colors = Math.Min(1 << bits, Width - px);
+            for (int row = 0; row < height; row++)
+                for (int column = 0; column < width; column++)
+                {
+                    int x = u + column;
+                    int wordX = tx + x / packing;
+                    if (wordX >= Width) throw new InvalidDataException($"Texture page {status:#06x} reads past VRAM column {Width}.");
+                    int index = Words[(ty + v + row) * Width + wordX] >> (x % packing * bits) & mask;
+                    var target = pixels.AsSpan((row * width + column) * 4, 4);
+                    if (index < colors) Color(Words[py * Width + px + index], target);
+                    else { target[0] = target[1] = target[2] = 0; target[3] = 255; }
+                }
+        }
+        else
+        {
+            for (int row = 0; row < height; row++)
+                for (int column = 0; column < width; column++)
+                {
+                    int wordX = tx + u + column;
+                    if (wordX >= Width) throw new InvalidDataException($"Texture page {status:#06x} reads past VRAM column {Width}.");
+                    Color(Words[(ty + v + row) * Width + wordX], pixels.AsSpan((row * width + column) * 4, 4));
+                }
+        }
+        return image;
+    }
+
+    /// <summary>A 15-bit rectangle as colours (no transparency), each channel (c &lt;&lt; 3) | (c &gt;&gt; 2).</summary>
+    public RgbaImage DecodeDirect(int x, int y, int width, int height)
+    {
+        if (x < 0 || y < 0 || x + width > Width || y + height > Height) throw new InvalidDataException($"Picture ({x},{y},{width},{height}) leaves VRAM.");
+        var image = new RgbaImage(width, height);
+        for (int row = 0; row < height; row++)
+            for (int column = 0; column < width; column++)
+            {
+                ushort word = Words[(y + row) * Width + x + column]; int at = (row * width + column) * 4;
+                for (int channel = 0; channel < 3; channel++) { int c = word >> (channel * 5) & 31; image.Pixels[at + channel] = (byte)(c << 3 | c >> 2); }
+                image.Pixels[at + 3] = 255;
+            }
+        return image;
+    }
+}
