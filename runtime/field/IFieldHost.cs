@@ -102,6 +102,27 @@ public interface IFieldHost
     void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1);
     /// <summary>16's drawing of an absent member: 80076ac0(actor, 0, [8005a414], 1, 0, 0, 1).</summary>
     void AbsentPartyMember(int actor);
+    /// <summary>fe 18 / fe c6: party slot <paramref name="slot"/> (empty, 8008a790) takes the character (80062590 + 4*slot)
+    /// with its in-Gear byte cleared (campaign +0x22b1 + slot).</summary>
+    void JoinParty(int slot, int character);
+    /// <summary>fe 19: party slot <paramref name="slot"/> empties; the later slots move down one with their characters,
+    /// in-Gear bytes and drawings (8005a414 banks, 8006fabc files); the last slot ends empty (0xff, in-Gear byte 0).</summary>
+    void LeaveParty(int slot);
+    /// <summary>Campaign +0x1d30 |= 1 &lt;&lt; character: the character is recruited (8008b978, fe 18 / fe c6 when not placed).</summary>
+    void Recruit(int character);
+    /// <summary>8001acf0: the character's Gear byte (campaign +0x30c + 0xa4*character).</summary>
+    int CharacterGear(int character);
+    /// <summary>8008a7dc: directory 4 file <paramref name="drawing"/> + 5 is read for party slot <paramref name="slot"/>
+    /// (8006fabc + 4*slot = drawing).</summary>
+    void ReadPartyDrawing(int slot, int drawing);
+    /// <summary>fe 1a: the read drawing is decoded into the slot's bank (80032eb4 into 8005a414 + 4*slot; 800320e8 frees it).</summary>
+    void BindPartyDrawing(int slot);
+    /// <summary>80080a74's placement of a re-created actor: its object's position (field entity +0x20..+0x28), the triangle
+    /// under it on each walk layer (8007b1c4), layer 0, its material (80080968) and the surface normal.</summary>
+    void RecreateActor(int actor);
+    /// <summary>8008d380: the actor takes the leader's walk-layer triangles, layer, normal, position, held height, ground
+    /// (model +0x84), model position and field entity position.</summary>
+    void PlaceAtActor(int actor, int leader);
     /// <summary>8009fa54(entry) + 800a0c94: the actor stands at the field's entry point <paramref name="entry"/>.</summary>
     void PlaceAtEntry(int actor, int entry);
     /// <summary>800b21ce: actors that are not controlled do not mark themselves idle (a7).</summary>
@@ -354,6 +375,32 @@ public class UnboundFieldHost : IFieldHost
     public virtual bool PartySlotInGear(int slot) => InGear[slot];
     public virtual void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1) => Calls.Add(clutBank == 1 ? $"member({actor},{character},{slot})" : $"member({actor},{character},{slot},{clutBank})");
     public virtual void AbsentPartyMember(int actor) => Calls.Add($"absent({actor})");
+    /// <summary>8006fabc + 4*slot: the drawing file each party slot holds (0xff none).</summary>
+    public readonly int[] Drawings = [0xff, 0xff, 0xff];
+    /// <summary>Campaign +0x1d30.</summary>
+    public int Recruited;
+    /// <summary>8001acf0's bytes (campaign +0x30c + 0xa4*character).</summary>
+    public readonly int[] Gears = new int[12];
+    public virtual void JoinParty(int slot, int character) { Characters[slot] = character; InGear[slot] = false; }
+    public virtual void LeaveParty(int slot)
+    {
+        for (int index = slot; index < 2; index++) { Characters[index] = Characters[index + 1]; InGear[index] = InGear[index + 1]; Drawings[index] = Drawings[index + 1]; }
+        Characters[2] = 0xff; InGear[2] = false; Drawings[2] = 0xff;
+    }
+    public virtual void Recruit(int character) => Recruited |= 1 << character;
+    public virtual int CharacterGear(int character) => Gears[character];
+    public virtual void ReadPartyDrawing(int slot, int drawing) { Drawings[slot] = drawing; Calls.Add($"read-drawing({slot},{drawing})"); }
+    public virtual void BindPartyDrawing(int slot) => Calls.Add($"bind-drawing({slot})");
+    /// <summary>Object positions (field entity +0x20..+0x28 &gt;&gt; 16); an object not listed stands at 0.</summary>
+    public readonly System.Collections.Generic.Dictionary<int, Fixed3> ObjectPositions = new();
+    public virtual void RecreateActor(int actor) { Layers[actor] = 0; Positions[actor] = ObjectPositions.TryGetValue(actor, out var at) ? at : default; Calls.Add($"recreate({actor})"); }
+    /// <summary>8008d380: position and layer of the leader.</summary>
+    public virtual void PlaceAtActor(int actor, int leader)
+    {
+        Calls.Add($"place-at({actor},{leader})");
+        if (Positions.TryGetValue(leader, out var at)) Positions[actor] = at;
+        Layers[actor] = Layers.TryGetValue(leader, out int layer) ? layer : 0;
+    }
     public virtual void PlaceAtEntry(int actor, int entry) => Calls.Add($"entry({actor},{entry})");
     public bool IdleMarksSuppressed { get; set; }
     /// <summary>800b2176 in <see cref="Control"/>.</summary>

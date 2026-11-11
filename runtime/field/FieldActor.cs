@@ -30,6 +30,12 @@ public sealed class FieldActor
     /// opcodes not yet ported).</summary>
     public Fixed3 Motion40;
     public short Frames;
+    /// <summary>The actor's last drawing (80076ac0's arguments as it keeps them): +0x127 the VRAM slot, +0x126 the bank member
+    /// or party slot (bit 0x80 = from the field's sprite-bank section), +0x130 bits 28..29 the CLUT bank, +0x134 bits 0..3 /
+    /// bit 4 the CLUT x and mode. 8008bf38 draws a moved party actor again from it.</summary>
+    public FieldSpriteSetup Drawing;
+    /// <summary>The drawing is 16's party member taken from the field's bank (800b2268 set: +0x126 = member | 0x80).</summary>
+    public bool DrawnAsMember;
     /// <summary>Script entity +0x18 / +0x1a / +0x1c / +0x1e: the collision sizes 18 writes (twice its bytes).</summary>
     public ushort Width, Height, Depth, Radius;
     /// <summary>Script entity +0x14: the material word of the actor's triangle (80080968), taken each frame by the actor update.</summary>

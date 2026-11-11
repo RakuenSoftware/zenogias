@@ -44,6 +44,7 @@ public sealed partial class FieldInterpreter
         RegisterExits();
         RegisterParticles();
         RegisterMenus();
+        RegisterParty();
     }
 
     /// <summary>The interpreter of a field archive's script section, its actors flagged from the object table.</summary>
@@ -58,12 +59,13 @@ public sealed partial class FieldInterpreter
 
     /// <summary>
     /// The field load's object loop (8007138c..80071598) hands every object to 80080f44, which creates the script entity of
-    /// each one below the script's actor count (800afbfc); its initialiser 80080a74 draws the kernel random (8003fa38 at
-    /// 80080cb8) once into +0x102. The draws come in object order, before the startup scripts, and advance the one seed.
+    /// each one below the script's actor count (800afbfc); its initialiser 80080a74 (<see cref="CreateEntity"/>) sets the
+    /// creation words and draws the kernel random (8003fa38 at 80080cb8) once into +0x102. The draws come in object order,
+    /// before the startup scripts, and advance the one seed; the scene placed the objects.
     /// </summary>
     public void CreateEntities(int objects)
     {
-        for (int actor = 0; actor < Math.Min(objects, Entities.Length); actor++) Host.Actor(actor).Frames = (short)Host.KernelRandom();
+        for (int actor = 0; actor < Math.Min(objects, Entities.Length); actor++) CreateEntity(actor);
     }
 
     public FieldScript Script { get; }
@@ -182,7 +184,8 @@ public sealed partial class FieldInterpreter
             Run(Unlimited);
             if (!ActorInitialized)
             {
-                Host.ActorSprite(actor, new FieldSpriteSetup(0, 0, 0, 0, 0x80, 0)); // 800a2f68
+                var setup = new FieldSpriteSetup(0, 0, 0, 0, 0x80, 0);
+                Host.ActorSprite(actor, setup); Host.Actor(actor).Drawing = setup; Host.Actor(actor).DrawnAsMember = false; // 800a2f68
                 Entity.Flags4 |= 0x800;
             }
         }

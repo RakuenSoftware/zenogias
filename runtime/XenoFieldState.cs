@@ -205,6 +205,8 @@ public sealed class FieldEncounterState
 public sealed class XenoFieldState
 {
     public bool GearGraphics;
+    /// <summary>8006fabc + 4*slot: the drawing file each party slot's bank holds (fe 18's read, fe 19 moves them; 0xff none).</summary>
+    public readonly int[] PartyDrawings = [0xff, 0xff, 0xff];
     /// <summary>Character staged by fe 18/fe c6 for the fe 1a that binds it (800adbc8); 0xff while none is staged (800adbc4).</summary>
     public int StagedPartyCharacter = 0xff;
     /// <summary>Positional-sound listener selected by fe 8a: 0 player, 1 camera eye, 2 camera target.</summary>

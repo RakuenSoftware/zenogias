@@ -512,6 +512,7 @@ public sealed partial class FieldInterpreter
         var entity = Entity;
         entity.ObjectFlags = (ushort)((entity.ObjectFlags & 0xf07f) | 0x200);
         Host.ActorSprite(Actor, setup);
+        var words = Host.Actor(Actor); words.Drawing = setup; words.DrawnAsMember = false;
         entity.Flags0 = (entity.Flags0 | 0x100) & ~0x80u;
         entity.Flags4 &= ~0x800u;
         entity.ObjectFlags &= 0xffdf;
@@ -559,6 +560,7 @@ public sealed partial class FieldInterpreter
         if (slot < 0)
         {
             Host.AbsentPartyMember(Actor);                                    // 80076ac0(actor, 0, [8005a414], 1, 0, 0, 1)
+            actor.Drawing = new FieldSpriteSetup(0, 0, 1, 0, 0, 1); actor.DrawnAsMember = false;
             entity.Flags0 |= 1;
             SlotEnded = true; Yielded = true;                                 // 800affec, 800b00c0
             entity.Flags4 |= 0x100000;
@@ -574,6 +576,7 @@ public sealed partial class FieldInterpreter
             Host.SetPartyActor(slot, Actor);                                  // 8005a444 + 4*slot
             bool gears = Host.PartyGearGraphics;                              // 800b2268
             Host.PartyMemberSprite(Actor, character, slot);                   // 80076ac0 (800a09fc / 800a0afc)
+            actor.Drawing = new FieldSpriteSetup(slot, slot, 1, 0, gears ? 0x80 : slot, 1); actor.DrawnAsMember = gears;
             entity.Flags0 = (entity.Flags0 | 0x400) & ~0x301u;
             if (gears && Host.PartySlotInGear(slot)) entity.Flags0 = (entity.Flags0 | 0x200) & ~0x501u; // +0x22b1 + slot
             entity.ObjectFlags &= 0xffdf;
@@ -678,6 +681,7 @@ public sealed partial class FieldInterpreter
         if (slot < 0)
         {
             Host.AbsentPartyMember(Actor);
+            Host.Actor(Actor).Drawing = new FieldSpriteSetup(0, 0, 1, 0, 0, 1); Host.Actor(Actor).DrawnAsMember = false;
             entity.Flags0 |= 1;
             SlotEnded = true; Yielded = true;                                 // 800affec, 800b00c0
             entity.Flags4 |= 0x100000;
@@ -685,6 +689,7 @@ public sealed partial class FieldInterpreter
         else
         {
             Host.PartyMemberSprite(Actor, character, slot, 2);
+            Host.Actor(Actor).Drawing = new FieldSpriteSetup(slot, slot, 2, 0, slot, 1); Host.Actor(Actor).DrawnAsMember = false;
             entity.ObjectFlags &= 0xffdf;
             entity.Flags0 = (entity.Flags0 | 0x100) & ~0x80u;
         }

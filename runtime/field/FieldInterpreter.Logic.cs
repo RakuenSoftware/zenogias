@@ -61,7 +61,8 @@ public sealed partial class FieldInterpreter
         Register(0x107, static vm => vm.Flag4Switch(0x400));                       // 8008d604
         Register(0xbc, static vm =>                                                 // 800a0d3c
         {
-            vm.Host.ActorSprite(vm.Actor, new FieldSpriteSetup(0, 0, 0, 0, 0x80, 1));
+            var setup = new FieldSpriteSetup(0, 0, 0, 0, 0x80, 1);
+            vm.Host.ActorSprite(vm.Actor, setup); vm.Host.Actor(vm.Actor).Drawing = setup; vm.Host.Actor(vm.Actor).DrawnAsMember = false;
             vm.Entity.Flags0 |= 0x100; vm.Entity.Flags4 |= 0x800;
             vm.Advance(1);
         });
