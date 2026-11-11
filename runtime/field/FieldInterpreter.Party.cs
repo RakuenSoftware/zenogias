@@ -220,6 +220,7 @@ public sealed partial class FieldInterpreter
         words.Direction = words.Direction106 = words.Direction108 = 0x8000;
         words.File = -1;
         System.Array.Fill(words.Colours, (byte)0x80);                                                  // 80080bb8..80080bcc
+        words.RigRecord = 0xffff;                                                                      // 80080bd4
         words.Frames = (short)Host.KernelRandom();
     }
 

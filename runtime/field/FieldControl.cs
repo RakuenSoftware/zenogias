@@ -40,6 +40,15 @@ public sealed class FieldControl
     /// (+0x40d0) only while 800adb4c is set (a field with an object of flag 0x8000, 8007469c), otherwise they are not
     /// drawn.</summary>
     public int DrawBoundary = 0x720;
+    /// <summary>800b21ae / 800b21b0 / 800b21b2 (s16): the per-frame steps fe 1d writes (0 at field entry, 80070740..80070750).
+    /// The draw (800749e4..80074a44) adds them to the words 800b21bc (+= 800b21ae), 800b21c0 (+= 800b21b2) and 800b21c4
+    /// (+= 800b21b0) every frame (0 at field entry, 800706b8..800706c8).</summary>
+    public readonly short[] TurnSteps = new short[3];
+    public readonly int[] Turns = new int[3];
+    /// <summary>800b21d2: fe 70 stores its operand - 0x80, fe 1d sets bit 0x80 (0 at field entry, 80070798).</summary>
+    public byte TurnFlags;
+    /// <summary>800749e4..80074a44: the draw's step of <see cref="Turns"/>.</summary>
+    public void TurnFrame() { Turns[0] += TurnSteps[0]; Turns[1] += TurnSteps[2]; Turns[2] += TurnSteps[1]; }
     /// <summary>The view distance (scene units of 64 field units) up to which <see cref="DrawBoundary"/>'s slots reach: the
     /// ordering-table slot is the view depth / 16, so slot N ends at (N + 1) / 4; the whole table (4095) has no limit.</summary>
     public static float? DrawDistance(int boundary) => boundary == 4095 ? null : (boundary + 1) / 4f;

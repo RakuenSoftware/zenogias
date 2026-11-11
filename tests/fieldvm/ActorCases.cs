@@ -116,6 +116,11 @@ internal static class ActorCases
             vm.Entities[actor].ObjectFlags = (ushort)words.GetProperty("object_flags").GetInt32();
             if (words.TryGetProperty("parts", out var parts)) for (int part = 0; part < 32; part++) state.PartWords[part] = parts[part].GetInt32();
             if (words.TryGetProperty("tilt", out var tilt)) state.Tilt = (ushort)tilt.GetInt32();
+            if (words.TryGetProperty("look", out var look))
+            {
+                state.RigRecord = (ushort)look.GetProperty("rig").GetInt32(); state.TurnRate11E = (short)look.GetProperty("rate").GetInt32();
+                state.SpriteDrawMode = (int)(look.GetProperty("w134").GetUInt32() >> 5) & 3; state.SpriteLift = (short)look.GetProperty("lift").GetInt32();
+            }
             if (words.TryGetProperty("sprite", out var sprite))
             {
                 host.Signals[actor] = sprite.GetProperty("signal").GetInt32();
@@ -290,6 +295,14 @@ internal static class ActorCases
         if (after.TryGetProperty("drawn_objects", out var drawnObjects))
             for (int actor = 0; actor < ActorCount; actor++)
                 if (drawnObjects[actor].GetInt32() != host.DrawnObjects[actor]) return $"actor {actor} drawn object (field entity +4) retail {drawnObjects[actor].GetInt32()}, runtime {host.DrawnObjects[actor]}";
+        if (after.TryGetProperty("looks", out var looksAfter))
+            for (int actor = 0; actor < ActorCount; actor++)
+            {
+                var look = looksAfter[actor]; var words = host.Actor(actor); var before = actors[actor].GetProperty("look");
+                if (look.GetProperty("rig").GetInt32() != words.RigRecord || look.GetProperty("rate").GetInt32() != words.TurnRate11E || look.GetProperty("lift").GetInt32() != words.SpriteLift
+                    || (int)(look.GetProperty("w134").GetUInt32() >> 5 & 3) != words.SpriteDrawMode || (look.GetProperty("w134").GetUInt32() & ~0x60u) != (before.GetProperty("w134").GetUInt32() & ~0x60u))
+                    return $"actor {actor} +0x128 / +0x11e / +0x134 / +0xee retail {look}, runtime {words.RigRecord:x} {words.TurnRate11E:x} {words.SpriteDrawMode} {words.SpriteLift:x}";
+            }
         if (after.TryGetProperty("sprites", out var spritesAfter))
             for (int actor = 0; actor < ActorCount; actor++)
             {

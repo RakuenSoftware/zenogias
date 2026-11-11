@@ -131,6 +131,14 @@ public sealed class FieldActor
     /// flags byte has bit 0, the second when it has bit 1. The draw pass hands them to 80021b98 for an actor whose
     /// animation +0xe8 is 0xffde / 0xffdf (80076148, 800761a4).</summary>
     public readonly byte[] Colours = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80];
+    /// <summary>Script entity +0x128 (u16): the rig record the actor's model is drawn on, rig slot &lt;&lt; 12 | record (0xffff none,
+    /// entity creation 80080bd4; fe c5 writes it). The draw pass (80074bf4..80074c68) composes the record's world frame
+    /// (801e72cc) with the actor's own matrix.</summary>
+    public ushort RigRecord = 0xffff;
+    /// <summary>Script entity +0x134 bits 5..6 (dd): how the draw pass (800761f8..) draws the sprite: 0 at its place tinted by
+    /// the first colour triple (80075b08), otherwise the forms that lift it by <see cref="SpriteLift"/> (+0xee, dd).</summary>
+    public int SpriteDrawMode;
+    public short SpriteLift;
 }
 
 /// <summary>Which actor words an opcode changed, so the host can present them.</summary>
@@ -152,4 +160,8 @@ public enum ActorChange
     Bounds,
     /// <summary>+0xf4 / +0xf6 / +0xf8 (fe 03, fe 08): the model's scales, then 80072254 rebuilds its matrix.</summary>
     Scale,
+    /// <summary>+0x128 (fe c5): the rig record the model is drawn on.</summary>
+    RigRecord,
+    /// <summary>+0xfc..+0x101 (fe 5f / fe 9a), +0x134 bits 5..6 and +0xee (dd): the sprite's tint and drawing form.</summary>
+    SpriteLook,
 }

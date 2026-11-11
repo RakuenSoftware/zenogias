@@ -83,6 +83,16 @@ public sealed partial class FieldInterpreter
             camera.FollowFlags &= 0xdfff;
             vm.Advance(5);
         });
+        // fe 48 x z y flags (8008b518): the view's roll angles 800af9d0 (8009cf78, 0x80), 800af9d4 (8009cfbc, 0x40), 800af9d2
+        // (8009d000, 0x20); 9 bytes.
+        Register(0x148, static vm =>
+        {
+            var camera = vm.Host.Camera; int flags = vm.U8(8);
+            camera.RollX = (short)vm.Operand(2, flags, 0x80);
+            camera.RollZ = (short)vm.Operand(4, flags, 0x40);
+            camera.RollY = (short)vm.Operand(6, flags, 0x20);
+            vm.Advance(9);
+        });
         // ee from to (80091720): camera track point "to" = point "from" (0 target start 800af8f0, 1 target end 800af900,
         // 2 eye start 800af910, 3 eye end 800af920); 800afc7c + 1; 3 bytes.
         Register(0xee, static vm =>

@@ -64,6 +64,18 @@ public sealed partial class XenoFieldHost : IFieldHost
         if (change == ActorChange.Animation) { if (!AnimateSprite(actor)) Animate(actor); return; }
         // +0xea and the collision sizes are read by the per-frame actor update (80081184..80081394), not on the disc path yet.
         if (change is ActorChange.WalkAnimation or ActorChange.Bounds) return;
+        if (change == ActorChange.RigRecord)
+        {
+            if (Actor(actor).RigRecord != 0xffff) GD.Print($"XENO_FIELD_DRAWING unpresented actor={actor} rig_record={Actor(actor).RigRecord:x4} reason=\"a model drawn on a rig record (80074bf4, 801e72cc) is not presented\"");
+            return;
+        }
+        if (change == ActorChange.SpriteLook)
+        {
+            var look = Actor(actor);
+            if (look.SpriteDrawMode != 0 || System.Array.Exists(look.Colours, channel => channel != 0x80))
+                GD.Print($"XENO_FIELD_DRAWING unpresented actor={actor} form={look.SpriteDrawMode} lift={look.SpriteLift} colours={System.Convert.ToHexString(look.Colours)} reason=\"the sprite tint (80075b08, 80021b98) and drawing forms (800761f8) are not presented\"");
+            return;
+        }
         if (change == ActorChange.Scale)
         {
             // 80072254: ScaleMatrix (80049dcc) of the model's rotation by +0xf4 / +0xf6 / +0xf8 (4096 = 1).
@@ -396,6 +408,24 @@ public sealed partial class XenoFieldHost : IFieldHost
             World.GuestRecruited = (value & 1 << XenoWorld.FieldGuest) != 0;
         }
     }
+    /// <summary>[8005a39c]+0x2318: bits 0..10 the roster's PartyLocked flags. Bits 11..15 have no owner yet: a write that sets
+    /// one is refused.</summary>
+    public int PartyLockBits
+    {
+        get
+        {
+            int bits = 0;
+            for (int id = 0; id < 11; id++) if (World.Roster.TryGet(id, out var member) && member.PartyLocked) bits |= 1 << id;
+            return bits;
+        }
+        set
+        {
+            if ((value & 0xf800) != 0) throw new InvalidOperationException($"Party lock bits {value:x4}: bits 11..15 have no campaign owner.");
+            for (int id = 0; id < 11; id++) World.Roster.Get(id).PartyLocked = (value & 1 << id) != 0;
+        }
+    }
+    /// <summary>800b217a: the field input's enabled mask (<see cref="FieldInputState.EnabledMask"/>).</summary>
+    public int ButtonMask { get => Field.Input.EnabledMask; set => Field.Input.EnabledMask = value & 0xffff; }
     /// <summary>[8005a39c]+0x1d32: XenoWorld.PartyFrameMask (u16).</summary>
     public int PartyFrameBits { get => (int)(World.PartyFrameMask & 0xffff); set => World.PartyFrameMask = (uint)(value & 0xffff); }
     /// <summary>fe a1 (80088360): character record +0xa0 = the Gear byte (s8).</summary>
@@ -624,6 +654,7 @@ public sealed partial class XenoFieldHost : IFieldHost
         // it, b3 and the field entry clear it) keeps a finished layer active.
         if (Screen.Loop == 2) for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: Screen.Hold == 1);
         DrawBoundaryFrame();
+        Control.TurnFrame();                                                          // 800749e4..80074a44
         Scene.SetCameraScriptMode(true);
         var placed = Scene.SetCameraView(ToScene(Camera.EyeDrawn), ToScene(Camera.TargetDrawn));
         if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.EyeDrawn}, target {Camera.TargetDrawn}): {placed}.");

@@ -174,7 +174,12 @@ internal static class RetailCases
             if (item.TryGetProperty("warp", out var warpHex)) LoadWarp(host.Screen.Warp, Convert.FromHexString(warpHex.GetString()!));
             if (item.TryGetProperty("fade", out var fade)) { host.Screen.Loop = fade[0].GetInt32(); host.Screen.Hold = (short)fade[1].GetInt32(); }
         }
-        if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, host.Lighting, Convert.FromHexString(screenHex.GetString()!));
+        if (item.TryGetProperty("screen", out var screenHex))
+        {
+            var screenBlock = Convert.FromHexString(screenHex.GetString()!);
+            CameraRegisters.LoadScreen(host.Screen, host.Lighting, screenBlock);
+            host.ButtonMask = BinaryPrimitives.ReadUInt16LittleEndian(screenBlock.AsSpan(0x7e));
+        }
         if (camera) CameraRegisters.Load(host, Convert.FromHexString(cameraHex.GetString()!), item.GetProperty("release").GetInt32());
         if (item.TryGetProperty("stuck", out var stuck))
             for (int actor = 0; actor < ActorCount; actor++) { var w = host.Actor(actor); w.Previous = new Fixed3(stuck[actor][0].GetInt32(), stuck[actor][1].GetInt32(), stuck[actor][2].GetInt32()); w.StuckFrames = (short)stuck[actor][3].GetInt32(); }
@@ -237,6 +242,11 @@ internal static class RetailCases
             int index = 0; foreach (var word in item.GetProperty("directories").EnumerateArray()) host.Directories[index++] = (short)word.GetInt32();
         }
         var vm = new FieldInterpreter(script, bank, host);
+        if (item.TryGetProperty("words", out var stateWords))
+        {
+            host.PartyLockBits = stateWords.GetProperty("lock").GetInt32(); host.Control.TurnFlags = (byte)stateWords.GetProperty("flags").GetInt32();
+            for (int word = 0; word < 3; word++) host.Control.TurnSteps[word] = (short)stateWords.GetProperty("steps")[word].GetInt32();
+        }
         if (item.TryGetProperty("draw", out var draw)) { host.Control.DrawBoundary = draw[0].GetInt32(); vm.ObjectTurnX = (short)draw[1].GetInt32(); vm.ObjectTurnY = (short)draw[2].GetInt32(); vm.ObjectTurnZ = (short)draw[3].GetInt32(); }
         vm.Started = item.TryGetProperty("sound", out var soundWords) && soundWords.GetProperty("field_change").GetBoolean() || item.TryGetProperty("started", out var started) && started.GetInt32() != 0;   // 800adb1c (the snapshot's 0 otherwise)
         var entities = item.GetProperty("entities");
@@ -312,6 +322,8 @@ internal static class RetailCases
             }
             }
             difference = CameraRegisters.DiffScreen(host.Screen, host.Lighting, Convert.FromHexString(screenHex.GetString()!), Convert.FromHexString(after.GetProperty("screen").GetString()!));
+            int maskAfter = BinaryPrimitives.ReadUInt16LittleEndian(Convert.FromHexString(after.GetProperty("screen").GetString()!).AsSpan(0x7e));
+            if (difference == null && maskAfter != host.ButtonMask) difference = $"pad mask 800b217a retail {maskAfter:x}, runtime {host.ButtonMask:x}";
             if (difference is not null) return "screen " + difference;
             if (after.GetProperty("projection").ValueKind == JsonValueKind.Number && (uint)after.GetProperty("projection").GetInt64() != (uint)host.Camera.Projection)
                 return $"projection retail {after.GetProperty("projection").GetInt64():x}, runtime {host.Camera.Projection:x}";
@@ -344,6 +356,9 @@ internal static class RetailCases
                 || !expected.DistanceRange.AsSpan().SequenceEqual(l.DistanceRange) || !expected.DistanceActor.AsSpan().SequenceEqual(l.DistanceActor))
                 return $"distance lights 800b22e2..800b2339 differ: retail {distanceAfter.GetString()}";
         }
+        if (after.TryGetProperty("words", out var wordsAfter) && (wordsAfter.GetProperty("lock").GetInt32() != host.PartyLockBits || wordsAfter.GetProperty("flags").GetInt32() != host.Control.TurnFlags
+            || Enumerable.Range(0, 3).Any(word => wordsAfter.GetProperty("steps")[word].GetInt32() != host.Control.TurnSteps[word])))
+            return $"+0x2318 / 800b21ae..b2 / 800b21d2 retail {wordsAfter}, runtime {host.PartyLockBits:x} {string.Join(',', host.Control.TurnSteps)} {host.Control.TurnFlags:x}";
         if (after.TryGetProperty("draw", out var drawAfter) && (drawAfter[0].GetInt32() != (short)host.Control.DrawBoundary || drawAfter[1].GetInt32() != vm.ObjectTurnX || drawAfter[2].GetInt32() != vm.ObjectTurnY || drawAfter[3].GetInt32() != vm.ObjectTurnZ))
             return $"800b21d4 / 800b2184..88 retail {drawAfter}, runtime {host.Control.DrawBoundary} {vm.ObjectTurnX} {vm.ObjectTurnY} {vm.ObjectTurnZ}";
         if (after.TryGetProperty("margins", out var marginsAfter) && (marginsAfter[0].GetInt32() != host.Control.ScreenMarginX || marginsAfter[1].GetInt32() != host.Control.ScreenMarginY))
