@@ -667,6 +667,7 @@ class BattleEffectCompiler:
                 if not 0<=target<len(data):raise ValueError('Battle model binding exceeds its bundle.')
                 key=(bank,target)
                 if key not in self.model_offsets:
+                    if bank not in self.model_contexts:raise ValueError(f'Untranslated battle model task (F3) in bank {bank}, which has no model texture context.')
                     self.model_offsets[key]=len(self.models)
                     geometry=self.model_contexts[bank].tmd_model(data[target:],vertex_scale=1/64)
                     for block in geometry['blocks']:
