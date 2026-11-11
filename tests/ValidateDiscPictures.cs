@@ -86,6 +86,9 @@ public partial class ValidateDiscPictures : Node
                         // the largest picture that samples the rectangle, as the material shows it
                         string? shown = readers.OrderByDescending(n => view.Vram.Texture(n)!.GetWidth() * view.Vram.Texture(n)!.GetHeight()).FirstOrDefault(n => !n.StartsWith("screen-picture", StringComparison.Ordinal)) ?? readers.FirstOrDefault();
                         if (shown != null) { using var live = view.Vram.Texture(shown)!.GetImage(); live.SavePng(name + "-texture.png"); }
+                        int saved = 0;
+                        foreach (var reader in readers.Take(8)) { using var live = view.Vram.Texture(reader)!.GetImage(); live.SavePng($"{name}-texture{saved++}.png"); }
+                        if (next == 0) GD.Print("DISC_PICTURES readers " + string.Join(" ", readers.Take(8)));
                         GD.Print($"DISC_PICTURES picture {next} readers={readers.Count} saved={shown ?? "none"}");
                         GD.Print($"DISC_PICTURES capture {next} t={t:0.0} vram_hash={hash:x16} redecoded={view.Vram.Redecoded - redecodedAtStart} movie_frame={movie.Frame}");
                     }
