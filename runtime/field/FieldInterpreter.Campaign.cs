@@ -74,6 +74,14 @@ public sealed partial class FieldInterpreter
             }
             vm.Advance(4);
         });
+        // fe c7 character var (800882b8): the variable at +3 (800acdb8, 800a3074) takes the character's Gear byte (campaign
+        // +0x30c + 0xa4 * character; 8008cf3c of 800acdec +1), 0xff for none; 6 bytes.
+        Register(0x1c7, static vm =>
+        {
+            int character = vm.CharacterOperand(vm.ImmediateOrVariable(2));
+            vm.Set(vm.U16(4), character == 0xff ? 0xff : vm.Host.CharacterGear(character));
+            vm.Advance(6);
+        });
         // fe ac amount flags (8008dd6c): 7b for the Gears: the party slots of mask 800aea2c[flags &amp; 3] whose character is not
         // 0xff and whose Gear (8001acf0) is not 0xff: the Gear's HP (+0x60, s32) loses amount, never below 1 (8008dbf0);
         // amount s16 at +2 (flags +4 bit 0x80) or the variable; 5 bytes.
