@@ -30,6 +30,14 @@ public struct BattlingMatrix
 /// s16.</summary>
 public static class BattlingMath
 {
+    /// <summary>NCLIP (as NormalClip 8004a70c and the walkmesh routines issue it): three packed points (x low half, y high
+    /// half), MAC0 kept to 32 bits.</summary>
+    public static int NormalClip(int a, int b, int c)
+    {
+        long x0 = (short)a, y0 = (short)(a >> 16), x1 = (short)b, y1 = (short)(b >> 16), x2 = (short)c, y2 = (short)(c >> 16);
+        return unchecked((int)(x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1));
+    }
+
     static readonly short[] Sine=new short[4096], Cosine=new short[4096], Root=new short[192], InverseRoot=new short[192];
 
     static BattlingMath()

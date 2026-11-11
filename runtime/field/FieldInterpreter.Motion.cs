@@ -1,3 +1,5 @@
+using Xeno.Battling;
+
 namespace Xeno.Field;
 
 /// <summary>
@@ -267,7 +269,7 @@ public sealed partial class FieldInterpreter
         int point = unchecked(((unchecked(at.X + step.X) >> 16) << 16) + (unchecked(at.Z + step.Z) >> 16));
         int Corner(int i) => unchecked((zone[2 * i] << 16) + zone[2 * i + 1]);
         for (int edge = 0; edge < 4; edge++)
-            if (PsxGte.NormalClip(Corner(edge), Corner((edge + 1) & 3), point) < 0) return false;
+            if (BattlingMath.NormalClip(Corner(edge), Corner((edge + 1) & 3), point) < 0) return false;
         return true;
     }
 
