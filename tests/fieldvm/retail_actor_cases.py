@@ -11,7 +11,7 @@ usage: retail_actor_cases.py disc1.bin out.json [cases per opcode]
 """
 import json, random, struct, sys
 from pathlib import Path
-from unicorn import UC_HOOK_CODE
+from unicorn import UcError, UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_V0
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -327,7 +327,7 @@ def actor_words(rng):
 def main():
     image, out = sys.argv[1], sys.argv[2]
     per = int(sys.argv[3]) if len(sys.argv) > 3 else 100
-    box = ActorSandbox(image); rng = random.Random(20261112); cases = []
+    box = ActorSandbox(image); rng = random.Random(20261112); cases = []; skipped = {}
     for op in OPCODES:
         for _ in range(per):
             entities = [base.random_entity(rng) for _ in range(ACTOR_COUNT)]
@@ -457,11 +457,16 @@ def main():
                     code = bytearray.fromhex(case['code']); code[1] = rng.choice([0, 1, 2, 3, 0xff, 0xfb]); case['code'] = code.hex()
                 if op == WALK_TO: case['call'] = [0x80099ac0, rng.choice([0, 0xffff, 5])]
             if op in (0x10, 0x11): case['actors'][0]['speed'] = rng.choice([0x40, 0x100, 0x200, 0x1000])
-            case['after'] = box.run_case(case)
+            try: case['after'] = box.run_case(case)
+            except UcError:
+                # A random state the sandbox cannot read back (57 leaving +0x114, the zone pointer, outside memory): not a case.
+                skipped[op] = skipped.get(op, 0) + 1
+                if skipped[op] > per // 10: raise
+                continue
             if box.undefined: continue
             cases.append(case)
     Path(out).write_text(json.dumps(cases))
-    print(f'{len(cases)} retail actor cases for {len(OPCODES)} opcodes')
+    print(f'{len(cases)} retail actor cases for {len(OPCODES)} opcodes' + (f'; skipped (unreadable after): {skipped}' if skipped else ''))
 
 
 if __name__ == '__main__':
