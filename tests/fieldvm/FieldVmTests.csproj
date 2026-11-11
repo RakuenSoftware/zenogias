@@ -12,6 +12,7 @@
   <ItemGroup>
     <Compile Include="../../runtime/disc/*.cs" />
     <Compile Include="../../runtime/ScriptVariables.cs" />
+    <Compile Include="../../runtime/field/*.cs" />
     <Compile Include="*.cs" />
   </ItemGroup>
 </Project>
