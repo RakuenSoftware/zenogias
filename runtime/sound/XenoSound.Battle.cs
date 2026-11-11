@@ -110,8 +110,27 @@ public sealed partial class XenoSound
         Driver.PlayReservedSound(_eventIdentifier << 16 | sound & 0xff);
     }
 
+    /// <summary>
+    /// A sound set an overlay loads for itself (a battle event program's bank, a battle effect's set, the menu's set,
+    /// registered by 80038428): returns its handle and the identifier (+0x14) its sounds are named by.
+    /// </summary>
+    public (uint Handle, int Identifier) RegisterSet(byte[] seds) => (Driver.RegisterSoundSet(seds), BinaryPrimitives.ReadUInt16LittleEndian(seds.AsSpan(0x14)));
+    /// <summary>8003852c: releases a set from <see cref="RegisterSet"/>.</summary>
+    public void UnregisterSet(uint handle) => Driver.UnregisterSoundSet(handle);
     /// <summary>800b4260 / 801cb038: a set sound on a free channel (80039e60), as the battle effect programs and the menu play them.</summary>
     public void PlaySetSound(int identifier, int sound) => Driver.PlaySetSound(identifier << 16 | sound & 0xffff);
+    /// <summary>801e7f70 (battle event OP31): 80039f18(identifier &lt;&lt; 16 | sound, volume, pan) on a free channel.</summary>
+    public void PlaySetSound(int identifier, int sound, int volume, int pan) => Driver.PlaySound(identifier << 16 | sound & 0xffff, volume, pan);
+    /// <summary>800b429c / 8008aa40: 80039db8, the reserved last channel.</summary>
+    public void PlayReservedSetSound(int identifier, int sound) => Driver.PlayReservedSound(identifier << 16 | sound & 0xffff);
+    /// <summary>800b42cc: 80039ec4 on driver channel (channel &amp; 0xfe) ^ 8.</summary>
+    public void PlaySetSoundOn(int identifier, int sound, int channel) => Driver.PlayCue(identifier << 16 | sound & 0xffff, channel);
+    /// <summary>800b4318: 8003a14c stops the channels playing the sound.</summary>
+    public void StopSetSound(int identifier, int sound) => Driver.StopSound(identifier << 16 | sound & 0xffff);
+    /// <summary>801e7ff4 (battle event OP41): 8003a2e4(identifier &lt;&lt; 16 | sound, value) on the channels playing it.</summary>
+    public void SetSetSoundLevel(int identifier, int sound, int value) => Driver.SetSoundLevel(identifier << 16 | sound & 0xffff, value);
+    /// <summary>The resident battle event set's identifier (after <see cref="EnterBattle"/>), for OP31/OP41 with a nonzero bank operand.</summary>
+    public int BattleSetIdentifier => _eventSet != 0 ? _eventIdentifier : throw new InvalidOperationException("No battle set registered (EnterBattle).");
 
     /// <summary>Battle end: the battle's sets are unregistered (8003852c) after every sound stops (80039ff8).</summary>
     public void LeaveBattle()
