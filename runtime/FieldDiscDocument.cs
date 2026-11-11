@@ -67,11 +67,7 @@ public static class FieldDiscDocument
         document["lighting"] = new GDictionary
         {
             ["color_space"] = "linear", ["ambient"] = new GArray { 30 / 255.0, 30 / 255.0, 30 / 255.0 },
-            // Field init's light and colour matrices (80071618..80071674): light 0 at half white, lights 1 and 2 dark until
-            // fe 3d / fe 3e set them (FieldLighting.Matrices).
-            ["lights"] = new GArray { new GDictionary { ["color_space"] = "linear", ["id"] = "0", ["direction"] = new GArray { 504 / 4096.0, 4033 / 4096.0, -504 / 4096.0 }, ["color"] = new GArray { 0.5, 0.5, 0.5 } },
-                                      new GDictionary { ["color_space"] = "linear", ["id"] = "1", ["direction"] = new GArray { 0.0, 1.0, 0.0 }, ["color"] = new GArray { 0.0, 0.0, 0.0 } },
-                                      new GDictionary { ["color_space"] = "linear", ["id"] = "2", ["direction"] = new GArray { 0.0, 1.0, 0.0 }, ["color"] = new GArray { 0.0, 0.0, 0.0 } } },
+            ["lights"] = new GArray { new GDictionary { ["color_space"] = "linear", ["id"] = "0", ["direction"] = new GArray { 504 / 4096.0, 4033 / 4096.0, -504 / 4096.0 }, ["color"] = new GArray { 0.5, 0.5, 0.5 } } },
         };
         document["shadow"] = new GDictionary { ["texture"] = "actor-shadow", ["size"] = new GArray { 0.75, 0.75 } };
         // 80070cc8 / 80074108: compass geometry (GTE offset 266,166, H 128, 0x80 + 0x1000 in front of the eye).
