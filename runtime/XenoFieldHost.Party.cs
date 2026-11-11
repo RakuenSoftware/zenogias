@@ -22,23 +22,8 @@ public sealed partial class XenoFieldHost
         for (int index = slot; index < 2; index++) drawings[index] = drawings[index + 1];
         drawings[2] = 0xff;
     }
-    /// <summary>Campaign +0x1d30: the roster record's Available (bit 11 the field guest).</summary>
-    public void SetRecruited(int character, bool recruited)
-    {
-        if (character == XenoWorld.FieldGuest) { World.GuestRecruited = recruited; return; }
-        if (character > XenoWorld.FieldGuest) throw new InvalidOperationException($"Campaign +0x1d30 bit {character} has no character (records 0..10, guest 11).");
-        World.Roster.Get(character).Available = recruited;
-    }
-    /// <summary>Campaign +0x30c + 0xa4*character: the roster record's Gear (0xff none).</summary>
-    public void SetCharacterGear(int character, int gear)
-    {
-        if ((uint)character >= XenoWorld.FieldGuest) throw new InvalidOperationException($"fe a1: character {character} has no record (campaign +0x30c + 0xa4*{character}).");
-        World.Roster.Get(character).Gear.Id = (gear & 0xff) == 0xff ? -1 : gear & 0xff;
-    }
     /// <summary>fe 4e: the actor's file (fe 4a / fe 4b) is dropped.</summary>
     public void FreeActorFile(int actor) { _actorFiles.Remove(actor); BoundActorFiles.Remove(actor); }
-    /// <summary>800adbf4 (archive section 8).</summary>
-    public byte[] TriggerQuads { get; init; } = [];
     public int CharacterGear(int character) => character == XenoWorld.FieldGuest
         ? throw new InvalidOperationException("8001acf0: the field guest has no character record (campaign +0x30c + 0xa4*11).")
         : World.Roster.Get(character).Gear.Id & 0xff;

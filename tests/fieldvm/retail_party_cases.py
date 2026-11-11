@@ -130,7 +130,8 @@ def main():
                 words['velocity'] = [0, 0, 0]; words['object_flags'] &= ~0x200
                 words['position'] = [rng.randrange(-350, 350) << 16 | rng.randrange(0x10000) for _ in range(3)]; words['bounds'] = [rng.randrange(0x100) for _ in range(4)]
                 words['character'] = rng.choice([0, 1, 2, 3, 5, 0xff])
-            if op == 0x11a: case['field'] = rng.randrange(0x4000)   # a Gear field's 8006f990 actor is not ported
+            if op == 0x11a: case['field'] = rng.randrange(0x4000)
+            if op in (0x118, 0x1c6) and character == 11: case['field'] &= 0x3fff   # the guest has no Gear byte (8001acf0 reads past the records)   # a Gear field's 8006f990 actor is not ported
             if op in (0xc9, 0xcb) and rng.random() < 0.7:
                 # The controlled actor near (often inside) the tested quad, its feet below the quad's height and its top above.
                 q = staging['triggers'][code[1]]; xs, zs = [q[0], q[3], q[6], q[9]], [q[2], q[5], q[8], q[11]]
@@ -140,7 +141,9 @@ def main():
                 words['position'] = [x << 16 | rng.randrange(0x10000), y << 16 | rng.randrange(0x10000), z << 16 | rng.randrange(0x10000)]
             if op == 0x1c6 and variable is not None:
                 # A variable operand holds a character (the party's identities 0..11) or 0xff.
-                vars = bytearray.fromhex(case['vars']); struct.pack_into('<H', vars, variable, rng.choice([0, 1, 2, 3, 5, 11, 0xff])); case['vars'] = vars.hex()
+                held = rng.choice([0, 1, 2, 3, 5, 11, 0xff])
+                vars = bytearray.fromhex(case['vars']); struct.pack_into('<H', vars, variable, held); case['vars'] = vars.hex()
+                if held == 11: case['field'] &= 0x3fff
             case['seed'] = rng.randrange(1 << 32); case['layers'] = 1
             case['after'] = box.run_case(case)
             if box.undefined: continue

@@ -33,12 +33,15 @@ internal static class RetailCases
         warp.PhaseX = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(0x38)); warp.PhaseY = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(0x3a));
     }
 
-    private static byte[] _portraitFiles = [];
+    private static byte[] _portraitFiles = [], _overlay = [];
 
     public static int Run(string path, string disc1)
     {
         using (var disc = Xeno.Disc.XenoDisc.OpenImage(disc1))
-            _portraitFiles = Xeno.Disc.XenoDisc.Unpack(disc.DirectoryFile(Xeno.Disc.FieldVram.OverlayDirectory, Xeno.Disc.FieldVram.OverlayFile))[(int)(0x800ae1e0u - Xeno.Disc.FieldVram.OverlayBase)..];
+        {
+            _overlay = Xeno.Disc.XenoDisc.Unpack(disc.DirectoryFile(Xeno.Disc.FieldVram.OverlayDirectory, Xeno.Disc.FieldVram.OverlayFile));
+            _portraitFiles = _overlay[(int)(0x800ae1e0u - Xeno.Disc.FieldVram.OverlayBase)..];
+        }
         using var document = JsonDocument.Parse(File.ReadAllBytes(path));
         int passed = 0, failed = 0;
         var perOpcode = new SortedDictionary<string, (int Pass, int Fail)>();
@@ -99,6 +102,7 @@ internal static class RetailCases
         host.Movie.Request = (int)gates[4];
         host.DiscBusy = gates[0] != 0 || item.GetProperty("disc").GetInt64() != 0; // 8008a558
         host.PortraitFiles = _portraitFiles;
+        host.Overlay = address => BinaryPrimitives.ReadUInt16LittleEndian(_overlay.AsSpan((int)((uint)address - Xeno.Disc.FieldVram.OverlayBase)));
         if (item.TryGetProperty("portraits", out var cache))
         {
             var portraits = host.DialogueWindows.Portraits;
@@ -163,6 +167,24 @@ internal static class RetailCases
         if (item.TryGetProperty("positions", out var positions))
             for (int actor = 0; actor < ActorCount; actor++)
                 host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
+        if (item.TryGetProperty("campaign", out var campaignWords))
+        {
+            host.Gold = campaignWords.GetProperty("gold").GetInt32(); host.RecruitedBits = campaignWords.GetProperty("recruited").GetInt32(); host.PartyFrameBits = campaignWords.GetProperty("frame").GetInt32();
+            host.RecordedSound.PendingMusic = campaignWords.GetProperty("music_step").GetInt32();
+            for (int id = 0; id < 11; id++)
+            {
+                var record = campaignWords.GetProperty("records")[id];
+                host.Hp[id] = record[0].GetInt32(); host.MaxHp[id] = record[1].GetInt32(); host.Ep[id] = record[2].GetInt32(); host.MaxEp[id] = record[3].GetInt32(); host.Gears[id] = record[4].GetInt32();
+            }
+            for (int category = 0; category < 5; category++)
+                for (int index = 0; index < host.Items[category].Length; index++)
+                { var slot = campaignWords.GetProperty("items")[category][index]; host.Items[category][index] = (slot[0].GetInt32(), slot[1].GetInt32()); }
+        }
+        if (item.TryGetProperty("triggers", out var triggers))
+        {
+            host.TriggerBlock = Convert.FromHexString(triggers.GetString()!);
+            for (int actor = 0; actor < ActorCount; actor++) host.Actor(actor).Height = (ushort)item.GetProperty("heights")[actor].GetInt32();
+        }
         if (item.TryGetProperty("battle", out var battle))
             for (int slot = 0; slot < 3; slot++) host.InGear[slot] = battle.GetProperty("mounts")[slot].GetInt32() != 0;
         if (item.TryGetProperty("lights", out var lightsHex))
@@ -186,7 +208,7 @@ internal static class RetailCases
             int index = 0; foreach (var word in item.GetProperty("directories").EnumerateArray()) host.Directories[index++] = (short)word.GetInt32();
         }
         var vm = new FieldInterpreter(script, bank, host);
-        vm.Started = item.TryGetProperty("sound", out var soundWords) && soundWords.GetProperty("field_change").GetBoolean();   // 800adb1c (the snapshot's 0 otherwise)
+        vm.Started = item.TryGetProperty("sound", out var soundWords) && soundWords.GetProperty("field_change").GetBoolean() || item.TryGetProperty("started", out var started) && started.GetInt32() != 0;   // 800adb1c (the snapshot's 0 otherwise)
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
         vm.Select(0);
@@ -283,6 +305,23 @@ internal static class RetailCases
                 if (BinaryPrimitives.ReadInt16LittleEndian(words.AsSpan(2 * index)) != host.Lighting.Matrices[index]) return $"light matrices 800b{0x221c + 2 * index:x4}: retail {BinaryPrimitives.ReadInt16LittleEndian(words.AsSpan(2 * index))}, runtime {host.Lighting.Matrices[index]}";
             for (int index = 0; index < 6; index++)
                 if (BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index)) != host.Lighting.Words21a0[index]) return $"800b{0x21a0 + 2 * index:x4}: retail {BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index))}, runtime {host.Lighting.Words21a0[index]}";
+        }
+        if (after.TryGetProperty("campaign", out var campaignAfter))
+        {
+            if (campaignAfter.GetProperty("gold").GetInt32() != host.Gold || campaignAfter.GetProperty("recruited").GetInt32() != host.RecruitedBits || campaignAfter.GetProperty("frame").GetInt32() != host.PartyFrameBits)
+                return $"gold / recruited retail {campaignAfter.GetProperty("gold")} / {campaignAfter.GetProperty("recruited")}, runtime {host.Gold} / {host.RecruitedBits}";
+            for (int id = 0; id < 11; id++)
+            {
+                var record = campaignAfter.GetProperty("records")[id];
+                int[] runtime = [host.Hp[id], host.MaxHp[id], host.Ep[id], host.MaxEp[id], host.Gears[id]];
+                for (int word = 0; word < 5; word++) if (record[word].GetInt32() != runtime[word]) return $"character {id} word {word} retail {record[word]}, runtime {runtime[word]}";
+            }
+            for (int category = 0; category < 5; category++)
+                for (int index = 0; index < host.Items[category].Length; index++)
+                {
+                    var slot = campaignAfter.GetProperty("items")[category][index];
+                    if ((slot[0].GetInt32(), slot[1].GetInt32()) != host.Items[category][index]) return $"item slot {category}/{index} retail {slot}, runtime {host.Items[category][index]}";
+                }
         }
         if (after.TryGetProperty("seed", out var seedAfter) && seedAfter.GetUInt32() != host.Random.Seed) return $"seed 8005a1fc retail {seedAfter.GetUInt32():x8}, runtime {host.Random.Seed:x8}";
         if (particles && ParticleWords.Diff(host.Particles, item, after, host) is { } particleDifference) return particleDifference;

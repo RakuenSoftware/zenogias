@@ -62,6 +62,8 @@ public interface IFieldHost
     (int X, int Y) ActorScreenPoint(int actor, int lift);
     /// <summary>800adbf0: the field's dialogue block (archive section 7) that 8003373c/80033760 size messages from.</summary>
     byte[] DialogueBlock { get; }
+    /// <summary>800adbf4: the field's trigger quads (archive section 8, read by c9 / cb / 0a / cc).</summary>
+    byte[] TriggerBlock { get; }
     /// <summary>8007f8dc: initialise window <see cref="FieldDialogueRequest.Window"/> and show the message.</summary>
     void OpenDialogueWindow(in FieldDialogueRequest request);
     /// <summary>80062590 + 4*slot: the character identity in party slot 0..2 (0xff empty); fe0d portraits 0xfd..0xff.</summary>
@@ -108,15 +110,8 @@ public interface IFieldHost
     /// <summary>fe 19: party slot <paramref name="slot"/> empties; the later slots move down one with their characters,
     /// in-Gear bytes and drawings (8005a414 banks, 8006fabc files); the last slot ends empty (0xff, in-Gear byte 0).</summary>
     void LeaveParty(int slot);
-    /// <summary>Campaign +0x1d30 bit <paramref name="character"/> (0..15): the character is recruited (8008b978, fe 18 / fe c6
-    /// when not placed) or not (bb).</summary>
-    void SetRecruited(int character, bool recruited);
-    /// <summary>fe a1 (80088360): the character's Gear byte (campaign +0x30c + 0xa4*character).</summary>
-    void SetCharacterGear(int character, int gear);
     /// <summary>fe 4e (8008aa60): the actor's fe 4a file buffer (+0x120) is freed (800320e8).</summary>
     void FreeActorFile(int actor);
-    /// <summary>800adbf4: the field's trigger quads (archive section 8): 24 bytes each, four (x, y, z) s16 corners.</summary>
-    byte[] TriggerQuads { get; }
     /// <summary>8001acf0: the character's Gear byte (campaign +0x30c + 0xa4*character).</summary>
     int CharacterGear(int character);
     /// <summary>8008a7dc: directory 4 file <paramref name="drawing"/> + 5 is read for party slot <paramref name="slot"/>
@@ -312,7 +307,25 @@ public interface IFieldHost
     void RequestBattle(int formation, FieldBattleReturn? destination);
     /// <summary>fe b8: the encounter (800b2355) or scripted (800b2356) battle entry mode.</summary>
     void SetBattleEntryMode(bool scripted, int mode);
-
+    // ---- campaign words ([8005a39c] + offset), the one campaign state ----
+    /// <summary>+0x1924 (s32): the gold 8f / 90 change.</summary>
+    int Gold { get; set; }
+    /// <summary>79 / 7a: each of the eleven character records gets its HP (+0x4c = +0x4e) or EP (+0x50 = +0x52) back.</summary>
+    void RestoreCharacters(bool ether);
+    /// <summary>+0x1d30 (u16): the recruited bits (bits 0..10 the characters, 11 the field guest) ba / bb set and clear.</summary>
+    int RecruitedBits { get; set; }
+    /// <summary>+0x1d32 (u16): the party frame bits fe 3a / fe 3b set and clear (XenoWorld.PartyFrameMask).</summary>
+    int PartyFrameBits { get; set; }
+    /// <summary>fe a1: character record +0xa0 (s8), the character's Gear.</summary>
+    void AssignGear(int character, int gear);
+    /// <summary>The inventory banks (category 0..4: ids / counts at +0x2026 / +0x1f90 (150), +0x1d9c / +0x1d38 (100), +0x1ec8 /
+    /// +0x1e00 (200), +0x2120 / +0x20bc (100), +0x221a / +0x2184 (150)): the slot count, one slot's (id, count), a slot written.</summary>
+    /// <summary>Character record +0x4c (u16): the character's HP (7b lowers it).</summary>
+    int CharacterHp(int character);
+    void SetCharacterHp(int character, int hp);
+    int ItemSlots(int category);
+    (int Item, int Count) ItemSlot(int category, int index);
+    void SetItemSlot(int category, int index, int item, int count);
 }
 
 /// <summary>Which background words an opcode changed: the panorama (fe 80), its anchor (fe 81) or the gradient (fe 82).</summary>
@@ -346,6 +359,7 @@ public class UnboundFieldHost : IFieldHost
     public (int X, int Y) ScreenPoint;
     public virtual (int X, int Y) ActorScreenPoint(int actor, int lift) => lift == 0 && ScreenX.TryGetValue(actor, out int x) ? (x, 0) : ScreenPoint;
     public byte[] DialogueBlock { get; set; } = [];
+    public byte[] TriggerBlock { get; set; } = [];
     public readonly System.Collections.Generic.List<FieldDialogueRequest> Opened = new();
     public virtual void OpenDialogueWindow(in FieldDialogueRequest request) => Opened.Add(request);
     public (int Mode, int Ticks) Transition = (0, 8);
@@ -376,6 +390,20 @@ public class UnboundFieldHost : IFieldHost
     }
     public System.Func<int, int> Overlay = static _ => throw new System.InvalidOperationException("The test host has no field overlay.");
     public virtual int OverlayHalf(int address) => Overlay(address);
+    // The campaign words as plain memory (the retail oracle compares them).
+    public int Gold { get; set; }
+    public readonly int[] Hp = new int[11], MaxHp = new int[11], Ep = new int[11], MaxEp = new int[11], Gears = new int[11];
+    public virtual void RestoreCharacters(bool ether) { for (int id = 0; id < 11; id++) if (ether) Ep[id] = MaxEp[id]; else Hp[id] = MaxHp[id]; }
+    public int RecruitedBits { get; set; }
+    public int PartyFrameBits { get; set; }
+    public virtual void AssignGear(int character, int gear) => Gears[character] = (sbyte)gear;
+    public static readonly int[] BankSizes = [150, 100, 200, 100, 150];
+    public readonly (int Item, int Count)[][] Items = System.Array.ConvertAll(BankSizes, size => new (int, int)[size]);
+    public int ItemSlots(int category) => Items[category].Length;
+    public int CharacterHp(int character) => Hp[character];
+    public virtual void SetCharacterHp(int character, int hp) => Hp[character] = hp & 0xffff;
+    public (int Item, int Count) ItemSlot(int category, int index) => Items[category][index];
+    public virtual void SetItemSlot(int category, int index, int item, int count) => Items[category][index] = (item, count);
     public readonly int[] Characters = [0xff, 0xff, 0xff];
     public virtual int PartyCharacter(int slot) => Characters[slot];
     public virtual void SetPartyActor(int slot, int actor) { _party[slot] = actor; Calls.Add($"party({slot},{actor})"); }
@@ -387,21 +415,14 @@ public class UnboundFieldHost : IFieldHost
     public virtual void AbsentPartyMember(int actor) => Calls.Add($"absent({actor})");
     /// <summary>8006fabc + 4*slot: the drawing file each party slot holds (0xff none).</summary>
     public readonly int[] Drawings = [0xff, 0xff, 0xff];
-    /// <summary>Campaign +0x1d30.</summary>
-    public int Recruited;
-    /// <summary>8001acf0's bytes (campaign +0x30c + 0xa4*character).</summary>
-    public readonly int[] Gears = new int[12];
     public virtual void JoinParty(int slot, int character) { Characters[slot] = character; InGear[slot] = false; }
     public virtual void LeaveParty(int slot)
     {
         for (int index = slot; index < 2; index++) { Characters[index] = Characters[index + 1]; InGear[index] = InGear[index + 1]; Drawings[index] = Drawings[index + 1]; }
         Characters[2] = 0xff; InGear[2] = false; Drawings[2] = 0xff;
     }
-    public virtual void SetRecruited(int character, bool recruited) { if (recruited) Recruited |= 1 << character; else Recruited &= ~(1 << character); }
-    public virtual void SetCharacterGear(int character, int gear) => Gears[character] = gear;
     public virtual void FreeActorFile(int actor) => Calls.Add($"free_file({actor})");
-    public byte[] TriggerQuads { get; set; } = [];
-    public virtual int CharacterGear(int character) => Gears[character];
+    public virtual int CharacterGear(int character) => Gears[character] & 0xff;   // the s8 +0xa0 of the eleven records (AssignGear)
     public virtual void ReadPartyDrawing(int slot, int drawing) { Drawings[slot] = drawing; Calls.Add($"read-drawing({slot},{drawing})"); }
     public virtual void BindPartyDrawing(int slot) => Calls.Add($"bind-drawing({slot})");
     /// <summary>Object positions (field entity +0x20..+0x28 &gt;&gt; 16); an object not listed stands at 0.</summary>

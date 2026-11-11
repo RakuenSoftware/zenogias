@@ -256,9 +256,9 @@ internal static class ActorCases
         }
         if (extra?.Invoke(item, host) is { } different) return different;
         if (after.TryGetProperty("push", out var pushAfter) && (pushAfter[0].GetInt32() != (short)host.SurfacePushScale || pushAfter[1].GetInt32() != (ushort)host.SurfacePushHeading)) return $"800b218c / 800b2178 retail {pushAfter[0].GetInt32():x} {pushAfter[1].GetInt32():x}, runtime {host.SurfacePushScale:x} {host.SurfacePushHeading:x}";
-        if (after.TryGetProperty("stand", out var standAfter) && (standAfter.GetInt32() != vm.Trail.FollowersStand
+        if (after.TryGetProperty("stand", out var standAfter) && (standAfter.GetInt32() != vm.Trail.FollowersStand || after.GetProperty("ground_byte").GetInt32() != (short)host.Menus.Override
             || after.GetProperty("entry_modes")[0].GetInt32() != host.EntryModes.Encounter || after.GetProperty("entry_modes")[1].GetInt32() != host.EntryModes.Scripted))
-            return $"800b234e / 800b2355..56 retail {standAfter} {after.GetProperty("entry_modes")}, runtime {vm.Trail.FollowersStand} {host.EntryModes}";
+            return $"800b234e / 800b234c / 800b2355..56 retail {standAfter} {after.GetProperty("ground_byte")} {after.GetProperty("entry_modes")}, runtime {vm.Trail.FollowersStand} {(short)host.Menus.Override} {host.EntryModes}";
         if (item.TryGetProperty("material_table", out _) && after.TryGetProperty("material_table", out var tableAfter))
             for (int index = 0; index < tableAfter.GetArrayLength(); index++)
                 if (tableAfter[index].GetUInt32() != host.MaterialTable[index]) return $"material {index} (800afb20) retail {tableAfter[index].GetUInt32():x8}, runtime {host.MaterialTable[index]:x8}";

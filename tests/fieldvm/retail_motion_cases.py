@@ -29,18 +29,9 @@ class MotionSandbox(actors.ActorSandbox):
     def __init__(self, image):
         super().__init__(image)
         actors.STUBS.update(EXTRA)
-        self.cpu.hook_add(UC_HOOK_CODE, self.normal_clip, begin=0x8004a70c, end=0x8004a70c)
         for address in EXTRA:
             self.cpu.hook_add(UC_HOOK_CODE, self.walkmesh, begin=address, end=address, user_data=address)
             self.cpu.hook_add(UC_HOOK_CODE, self.stub, begin=address, end=address, user_data=address)
-
-    def normal_clip(self, cpu, address, size, user):
-        # NormalClip 8004a70c (mtc2 SXY0..2, NCLIP, mfc2 MAC0): Unicorn has no COP2, so the coprocessor's NCLIP is modelled:
-        # MAC0 = SX0*SY1 + SX1*SY2 + SX2*SY0 - SX0*SY2 - SX1*SY0 - SX2*SY1 (x = low half, y = high half), low 32 bits.
-        def split(word): return ((word & 0xffff) ^ 0x8000) - 0x8000, (((word >> 16) & 0xffff) ^ 0x8000) - 0x8000
-        (x0, y0), (x1, y1), (x2, y2) = (split(cpu.reg_read(r)) for r in (actors.UC_MIPS_REG_A0, actors.UC_MIPS_REG_A1, actors.UC_MIPS_REG_A2))
-        cpu.reg_write(actors.UC_MIPS_REG_V0, (x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1) & 0xffffffff)
-        cpu.reg_write(actors.UC_MIPS_REG_PC, cpu.reg_read(actors.UC_MIPS_REG_RA))
 
     def walkmesh(self, cpu, address, size, user):
         if actors.STUBS[address] == 'walkmesh':

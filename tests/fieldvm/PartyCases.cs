@@ -24,9 +24,9 @@ internal static class PartyCases
         var staging = item.GetProperty("staging"); Staging = staging;
         host.DiscBusy = staging.GetProperty("busy").GetInt32() != 0; host.MusicStreaming = staging.GetProperty("stream").GetInt32() != 0;
         var drawings = staging.GetProperty("drawings"); for (int slot = 0; slot < 3; slot++) host.Drawings[slot] = drawings[slot].GetInt32();
-        host.Recruited = staging.GetProperty("recruited").GetInt32();
-        var gears = staging.GetProperty("gears"); for (int character = 0; character < 12; character++) host.Gears[character] = gears[character].GetInt32();
-        host.TriggerQuads = staging.GetProperty("triggers").EnumerateArray().SelectMany(q => q.EnumerateArray().SelectMany(v => System.BitConverter.GetBytes((short)v.GetInt32()))).ToArray();
+        host.RecruitedBits = staging.GetProperty("recruited").GetInt32();
+        var gears = staging.GetProperty("gears"); for (int character = 0; character < 11; character++) host.Gears[character] = (sbyte)gears[character].GetInt32();
+        host.TriggerBlock = staging.GetProperty("triggers").EnumerateArray().SelectMany(q => q.EnumerateArray().SelectMany(v => System.BitConverter.GetBytes((short)v.GetInt32()))).ToArray();
         host.Camera.FollowFlags = staging.GetProperty("follow").GetInt32();
         host.Actor(0).File = (short)staging.GetProperty("file").GetInt32();
     }
@@ -42,10 +42,10 @@ internal static class PartyCases
         var drawings = after.GetProperty("drawings").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         for (int slot = 0; slot < 3; slot++)
             if (characters[slot] != 0xff && drawings[slot] != host.Drawings[slot]) return $"8006fabc retail [{string.Join(',', drawings)}], runtime [{string.Join(',', host.Drawings)}]";
-        if (after.GetProperty("recruited").GetInt32() != host.Recruited) return $"+0x1d30 retail {after.GetProperty("recruited").GetInt32():x}, runtime {host.Recruited:x}";
+        if (after.GetProperty("recruited").GetInt32() != host.RecruitedBits) return $"+0x1d30 retail {after.GetProperty("recruited").GetInt32():x}, runtime {host.RecruitedBits:x}";
         if (after.GetProperty("follow").GetInt32() != host.Camera.FollowFlags) return $"800af9d8 retail {after.GetProperty("follow").GetInt32():x}, runtime {host.Camera.FollowFlags:x}";
         if (after.GetProperty("file").GetInt32() != host.Actor(0).File) return $"+0x124 retail {after.GetProperty("file").GetInt32()}, runtime {host.Actor(0).File}";
-        var gearsAfter = after.GetProperty("gears").EnumerateArray().Select(e => e.GetInt32()).ToArray();
+        var gearsAfter = after.GetProperty("gears").EnumerateArray().Take(11).Select(e => (int)(sbyte)e.GetInt32()).ToArray();
         if (!gearsAfter.SequenceEqual(host.Gears)) return $"+0x30c gears retail [{string.Join(',', gearsAfter)}], runtime [{string.Join(',', host.Gears)}]";
         return null;
     }

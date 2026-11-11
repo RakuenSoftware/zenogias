@@ -161,7 +161,7 @@ public sealed partial class FieldInterpreter
             case 2: lower = true; break;
             case 0:
             {
-                int camera = (7 - (((short)Host.Camera.ViewHeading - 0x100) >> 9)) & 7;
+                int camera = CameraOctant();
                 bool near = ((((int)(entity.Flags12C >> 9) & 7) - camera) & 7) < 5;
                 lower = near ? (activeFlags & 0x80) == 0 : (activeFlags & 0x80) != 0 || active != 0;
                 break;
@@ -195,7 +195,7 @@ public sealed partial class FieldInterpreter
         int facing;
         if ((flags & 0xc) == 0)
         {
-            int camera = (7 - (((short)Host.Camera.ViewHeading - 0x100) >> 9)) & 7;
+            int camera = CameraOctant();
             if ((uint)anchor >= (uint)Entities.Length) throw Error($"8009c5a8: anchor actor {anchor} has no script entity");
             int direction = (short)Host.Actor(anchor).Direction106 >> 9; // anchor +0x106 (8009cbe0)
             facing = ((direction - camera + 1) & 7) < 4 ? 0 : 0x400;
