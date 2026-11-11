@@ -197,20 +197,15 @@ internal static class UnitTests
         try { vm.Get(0x800); Check(false, "past the bank"); } catch (ArgumentOutOfRangeException) { Check(true, ""); }
     }
 
-    private sealed class SuspendingHost : UnboundFieldHost
-    {
-        public bool Suspended;
-        public override bool ScriptsSuspended => Suspended;
-    }
-
     private static void SuspendedHostStopsTheFrame()
     {
-        var host = new SuspendingHost();
+        var host = new UnboundFieldHost();
         var (vm, _, field) = Build(1, new() { [(0, 1)] = 1 }, Code(0x00, 0x3c, W(0x412), 0x01, W(1)), host);
         vm.Start();
-        host.Suspended = true;
+        Check(vm.Started, "800adb1c is set after the startup run (80071780)");
+        host.Control.Exit = 0;   // 98 / 12 cleared 800adbec
         vm.Frame();
-        Check(field.Read(0x412, false) == 0, "a pending field change stops the frame's scripts (800a20d4)");
+        Check(field.Read(0x412, false) == 0, "a field change (800adbec clear) stops the frame's scripts (800a20d4)");
     }
 
     private sealed class MovieScreen : IFieldMovieScreen

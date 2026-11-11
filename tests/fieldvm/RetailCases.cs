@@ -117,7 +117,6 @@ internal static class RetailCases
             host.RecordedSound.MusicActive = sound.GetProperty("music_active").GetBoolean();
             host.RecordedSound.RequestedMusic = sound.GetProperty("requested").GetInt32();
             host.RecordedSound.Tracks = sound.GetProperty("tracks").GetInt32();
-            host.FieldChangePending = sound.GetProperty("field_change").GetBoolean();
             host.DiscBusy = sound.GetProperty("busy").GetBoolean();
             if (sound.TryGetProperty("pending", out var pending))
             {
@@ -177,6 +176,7 @@ internal static class RetailCases
         bool particles = item.TryGetProperty("particles", out _);
         if (particles) { ParticleWords.Load(host.Particles, item); host.Pictures.ScriptRerun = item.GetProperty("rerun").GetInt32() != 0; }
         var vm = new FieldInterpreter(script, bank, host);
+        vm.Started = item.TryGetProperty("sound", out var soundWords) && soundWords.GetProperty("field_change").GetBoolean();   // 800adb1c (the snapshot's 0 otherwise)
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
         vm.Select(0);

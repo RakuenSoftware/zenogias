@@ -16,12 +16,6 @@ namespace Xeno.Field;
 /// </summary>
 public interface IFieldHost
 {
-    /// <summary>
-    /// Field change in progress (800adb1c set) with one of 800adbe0/800adbe4/800adbec still clear: the frame's
-    /// script loop stops before the next actor (800a20d4) and a running script stops after its instruction (800a1f94).
-    /// </summary>
-    bool ScriptsSuspended { get; }
-
     /// <summary>800adb74 == 1 (a movie in the field): the frame's script loop runs actor 0 only (800a2054).</summary>
     bool FirstActorOnly { get; }
 
@@ -95,8 +89,6 @@ public interface IFieldHost
     void SetActorHeight(int actor, int y);
     /// <summary>A halfword of the loaded field overlay (constant tables the handlers index).</summary>
     int OverlayHalf(int address);
-    /// <summary>800adb1c: a field change is pending (5f leaves +0x108 then; the music opcodes 72/75, fe0e/fe0f read it).</summary>
-    bool FieldChangePending { get; }
     /// <summary>Makes an actor party slot's actor (8005a444 + 4*slot).</summary>
     void SetPartyActor(int slot, int actor);
     /// <summary>The controlled actor (800b226c / 800b233e).</summary>
@@ -284,7 +276,6 @@ public class UnboundFieldHost : IFieldHost
 {
     private readonly int[] _party;
     public UnboundFieldHost(params int[] party) { _party = party.Length == 3 ? party : [0xff, 0xff, 0xff]; }
-    public virtual bool ScriptsSuspended => false;
     public FieldMovie Movie { get; } = new();
     public virtual bool FirstActorOnly => Movie.State == 1;
     public virtual bool PartyActorsSuspended { get; set; }
@@ -331,7 +322,6 @@ public class UnboundFieldHost : IFieldHost
     }
     public System.Func<int, int> Overlay = static _ => throw new System.InvalidOperationException("The test host has no field overlay.");
     public virtual int OverlayHalf(int address) => Overlay(address);
-    public bool FieldChangePending { get; set; }
     public readonly int[] Characters = [0xff, 0xff, 0xff];
     public virtual int PartyCharacter(int slot) => Characters[slot];
     public virtual void SetPartyActor(int slot, int actor) { _party[slot] = actor; Calls.Add($"party({slot},{actor})"); }
