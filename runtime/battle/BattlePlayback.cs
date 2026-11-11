@@ -158,7 +158,7 @@ public sealed class BattlePlayback : IBattleEffectHost
             // 801e9894 -> 800bf85c: the attacker becomes the actor (800c3e1c), the target mask 800d3634 = 1 << target, the
             // attacker's target (+74) and the target list (800d363c) the target alone.
             var aimed = ((uint)target < (uint)Bodies.Length ? Bodies[target] : null) ?? throw new BattleEffectException($"Battle event 801e9894: slot {target} has no drawing record.");
-            task.Target = aimed; Vm.Actor = task; Vm.Targets.Clear(); Vm.Targets.Add(aimed);
+            task.Target = aimed; Vm.Actor = task; Vm.Targets.Clear(); Vm.Targets.Add(aimed); Vm.TargetMask = 1 << target;
         }
         task.Cycle = finished => { if (ReferenceEquals(finished, task)) ended(); };
         Vm.StartAnimation(task, animation);
@@ -236,7 +236,7 @@ public sealed class BattlePlayback : IBattleEffectHost
         ReadBodies();
         Vm.Targets.Clear();
         var actorBody = Bodies[actor.Slot];
-        int mask = state.Queue.Playback.Current.TargetMask;
+        int mask = state.Queue.Playback.Current.TargetMask; Vm.TargetMask = mask;
         for (int slot = 0; slot < Bodies.Length; slot++) if ((mask >> slot & 1) != 0 && Bodies[slot] is { } target) { if (actorBody != null) target.Target = actorBody; Vm.Targets.Add(target); }
         if (Vm.Targets.Count == 0 && actorBody != null) Vm.Targets.Add(actorBody);
         if (actorBody != null) { actorBody.Target = Vm.Targets[0]; Vm.Actor = actorBody; }
@@ -407,6 +407,14 @@ public sealed class BattlePlayback : IBattleEffectHost
             var body = Bodies[slot]; var actor = state[slot];
             subjects[slot] = body == null || !actor.Filled ? default : new(true, actor.Hidden, actor.Mounted, body.S32(0), body.S32(4), body.S32(8), actor.Mounted ? body.S16(0x36) : (short)0);
         }
+    }
+
+    /// <summary>800bbab8, once per drawn frame: the camera's frame update over the sprite table (view angles through the
+    /// kernel arctangent).</summary>
+    public void UpdateCamera()
+    {
+        Span<BattleCameraSubject> subjects = stackalloc BattleCameraSubject[BattleState.SlotCount];
+        CameraSubjects(subjects); Camera.Update(subjects, default, Vm.Arctangent);
     }
 
     /// <summary>800bc404(mask) from an effect program (sub 41): the camera frames the masked slots as drawn now.</summary>

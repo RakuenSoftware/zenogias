@@ -80,6 +80,8 @@ public sealed partial class BattleEffectVm
     /// <summary>800d363c / 800d3678: the action's target sprites in slot order (800beeb4 over the action's target mask),
     /// or the actor alone when the mask names none (800bf3e8).</summary>
     public readonly List<BattleEffectTask> Targets = new();
+    /// <summary>800d3634: the action's target mask (record +14e, or 1 &lt;&lt; target of an event attack).</summary>
+    public int TargetMask;
     /// <summary>For reports: tasks spawned, camera controllers started, the most tasks alive at once.</summary>
     public int Spawns, ControllersStarted, MostTasks;
     /// <summary>800c3624: set by 8f.</summary>

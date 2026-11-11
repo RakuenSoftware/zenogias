@@ -42,6 +42,12 @@ public sealed partial class BattleEffectVm
             var actor = vm.Actor ?? throw new BattleEffectException($"Battle effect sub 41 at 0x{at:x} (task {task.Name}): no actor (800c3e1c).");
             vm.Host.FrameCamera((1 << target.Slot) | (1 << actor.Slot));
         }, 0x41);
+        // subs 06 / 07 / 55 / 65 (800b4db4 / 800b4e04 / 800b4dc4 / 800b4e38): the camera frames the actor, the task's
+        // target, the actor with the action's target mask 800d3634, or that mask (800bc404).
+        RegisterSub(static (vm, task, at, o) => vm.Host.FrameCamera(1 << (vm.Actor ?? throw new BattleEffectException($"Battle effect sub 06 at 0x{at:x} (task {task.Name}): no actor (800c3e1c).")).Slot), 0x06);
+        RegisterSub(static (vm, task, at, o) => vm.Host.FrameCamera(1 << (task.Target ?? throw new BattleEffectException($"Battle effect sub 07 at 0x{at:x} (task {task.Name}) has no target (+74).")).Slot), 0x07);
+        RegisterSub(static (vm, task, at, o) => vm.Host.FrameCamera((1 << (vm.Actor ?? throw new BattleEffectException($"Battle effect sub 55 at 0x{at:x} (task {task.Name}): no actor (800c3e1c).")).Slot) | vm.TargetMask), 0x55);
+        RegisterSub(static (vm, task, at, o) => vm.Host.FrameCamera(vm.TargetMask), 0x65);
         // sub 03 800b4d38 -> 800b5c18: a pin of the task's target: the operand's low nibble names the task's subgroup,
         // the high nibble the target's; it runs once at once (800b5b3c).
         RegisterSub(static (vm, task, at, o) =>
@@ -118,11 +124,11 @@ public sealed partial class BattleEffectVm
         // sub 2f 800b4674 -> 800bf730: the task asks for the loaded ability's cast (800c3628), which the action driver
         // starts on its next frame (800b9fb4 -> 800b7e94).
         RegisterSub(static (vm, task, at, o) => vm.CastRequest = task, 0x2f);
-        // sub 17 800b4988: the velocity +0c/+10/+14 is scaled by (s8 * 4) / 256 (each rounded toward zero).
+        // sub 17 800b4988: the velocity +0c/+10/+14 is scaled by (s8 * 4) / 256 (32-bit products, rounded toward zero).
         RegisterSub(static (vm, task, at, o) =>
         {
             int factor = (sbyte)o[0] << 2;
-            for (int axis = 0; axis < 3; axis++) { long v = (long)task.S32(0xc + axis * 4) * factor; if (v < 0) v += 0xff; task.Set32(0xc + axis * 4, (int)(v >> 8)); }
+            for (int axis = 0; axis < 3; axis++) { int v = unchecked(task.S32(0xc + axis * 4) * factor); if (v < 0) v += 0xff; task.Set32(0xc + axis * 4, v >> 8); }
         }, 0x17);
         // 9b 800c154c: scale +2c = (the framing distance 80059454 &lt;&lt; 12) / the view range 800d30b8.
         Register(static (vm, task, at, o) =>

@@ -106,7 +106,7 @@ internal static class DiscBattleContracts
                 host.Frame();
                 try
                 {
-                    if (encounter.AdvanceEvent()) { drawing?.Frame(); eventFrames++; if (!calling) calls++; calling = encounter.Event!.Calling; continue; }
+                    if (encounter.AdvanceEvent()) { drawing?.Frame(); if ((ticks & 1) == 0) drawing?.UpdateCamera(); eventFrames++; if (!calling) calls++; calling = encounter.Event!.Calling; continue; }
                 }
                 catch (Xeno.Battle.BattleEventException error) { stop = "event: " + error.Message; break; }
                 catch (Xeno.Battle.BattleEffectException error) { stop = "event drawing: " + error.Message; break; }
@@ -135,7 +135,7 @@ internal static class DiscBattleContracts
             if (drawing != null)
             {
                 long before = playback.Completed;
-                try { drawing.Frame(); } catch (Xeno.Battle.BattleEffectException error) { stop = error.Message; break; }
+                try { drawing.Frame(); if ((ticks & 1) == 0) drawing.UpdateCamera(); } catch (Xeno.Battle.BattleEffectException error) { stop = error.Message; break; }
                 if (playback.Completed != before) receipts++;
             }
             else if (playback.AwaitingPlayback && encounter.CompletePlayback(playback.Requested)) receipts++;

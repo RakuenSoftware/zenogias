@@ -66,7 +66,7 @@ public partial class DiscBattleView
         }
         else if (Encounter.PlayerCanAct && state.Controls.CameraMask != _framedMask) FrameCamera(state.Controls.CameraMask);
         if ((_cameraTicks++ & 1) != 0) return;
-        ReadCameraSubjects(); Camera.Update(_cameraSubjects);
+        ReadCameraSubjects(); Playback.UpdateCamera();
         ShowCamera();
     }
 
