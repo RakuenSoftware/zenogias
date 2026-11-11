@@ -37,6 +37,7 @@ public partial class TitleLoop
             if (view.BattleReturnToTitle) { _startupAction="title.return";_titleAfterDefeat=true;ReturnToTitle();return; }
             var battle=NativeBattle??throw new InvalidOperationException("A native combat return has no campaign handoff.");
             if (ChainedBattle.Next(battle,state.Cinematic?.Chain,view.BattleExit) is { } chained) { EnterChainedBattle(view,chained); return; }
+            if (state.Cinematic?.SelectedEntry is { } written) state.BattleEntry.Selected=written; // event OP24's 8005954c
             BattleReturnMode=state.Cinematic?.FieldReturn??BattleReturnMode.Reveal;
             // 800a3148: the field publishes the battle result byte 800594d0 as script variable 0x46.
             (Campaign??throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(Combat.BattleEncounter.FieldResultVariable,(int)view.BattleExit);
@@ -50,6 +51,7 @@ public partial class TitleLoop
             if (state.Cinematic.ReturnToTitle) { _startupAction="title.return"; _titleAfterDefeat=true; ReturnToTitle(); return; }
             if (NativeBattle is not { } battle) throw new InvalidOperationException("A native battle return has no owning field invocation.");
             if (ChainedBattle.Next(battle,state.Cinematic.Chain,Combat.BattleExit.Victory) is { } chained) { EnterChainedBattle(view,chained); return; }
+            if (state.Cinematic.SelectedEntry is { } written) state.BattleEntry.Selected=written; // event OP24's 8005954c
             BattleReturnMode=state.Cinematic.FieldReturn;
             // A scripted battle leaves through OP37 (801e74b8: end byte 1), which battle end reports as result 0 (8007148c).
             (Campaign??throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(Combat.BattleEncounter.FieldResultVariable,(int)Combat.BattleExit.Victory);
