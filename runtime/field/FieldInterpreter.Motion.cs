@@ -125,17 +125,36 @@ public sealed partial class FieldInterpreter
         Host.ActorChanged(index, ActorChange.Direction);
     }
 
-    /// <summary>80081f80 for a sprite actor (object flags bit 0x40 clear): speed ((0x40000 / +0x76) &gt;&gt; 8) * 32 along the
-    /// direction, x by cos and z by -sin (&gt;&gt; 12), scaled by +0xf4 / +0xf8, low 12 bits cleared.</summary>
+    /// <summary>
+    /// 80081f80: the walk velocity of the direction (x by cos, z by -sin, low 12 bits cleared). A sprite actor (object flags
+    /// bit 0x40 clear), or a model with +4 bit 0x2000 (rate 0x80000) or 0x80000 (rate 0x40000, and model +0x18 =
+    /// 0x4000000 / +0x76), moves at ((rate / +0x76) &gt;&gt; 8) * 32, scaled by +0xf4 / +0xf8. Any other model turns to the
+    /// direction (model +0x32) and moves at its own speed (80022974): ((model +0x18 &gt;&gt; 4) &lt;&lt; 8) / its rate (model +0xac
+    /// bits 7..18, the +0x76 that 21 hands it through 80021bcc), cos and -sin &gt;&gt; 2, the product &gt;&gt; 6.
+    /// </summary>
     private Fixed3 ModelVelocity(int index, int direction)
     {
         var entity = Entities[index]; var actor = Host.Actor(index);
-        if ((entity.ObjectFlags & 0x40) != 0) throw Error($"actor {index} is a model; its walk velocity (80081f80 model forms 80021fe0 / 801f8670) is not on the disc path");
-        if (actor.AnimationSpeed == 0) throw Error($"actor {index} walks with speed +0x76 = 0 (80081fc0 divides by it)");
-        int speed = ((0x40000 / actor.AnimationSpeed) >> 8) << 5;
-        int angle = direction & 0xfff;
-        int x = unchecked((Xeno.Battling.BattlingMath.Cos(angle) * speed >> 12) * actor.ScaleX);
-        int z = unchecked((-(Xeno.Battling.BattlingMath.Sin(angle) * speed) >> 12) * actor.ScaleZ);
+        int angle = direction & 0xfff, rate;
+        if ((entity.ObjectFlags & 0x40) == 0) rate = 0x40000;
+        else if ((entity.Flags4 & 0x2000) != 0)
+        {
+            if ((entity.Flags4 & 0x20000) != 0) throw Error($"actor {index} walks with +4 bits 0x2000 | 0x20000 (80082158: the 801f8670 carrier table), not on the disc path");
+            rate = 0x80000;
+        }
+        else if ((entity.Flags4 & 0x80000) != 0) { rate = 0x40000; actor.ModelSpeed = 0x4000000 / Speed(actor); }
+        else
+        {
+            int modelRate = actor.AnimationSpeed & 0xfff;
+            if (modelRate == 0) throw Error($"actor {index}: model walk divides by its rate (model +0xac bits 7..18), which is 0");
+            int speed = (actor.ModelSpeed >> 4 << 8) / modelRate;
+            int mx = unchecked((Xeno.Battling.BattlingMath.Cos(angle) >> 2) * speed) >> 6;
+            int mz = unchecked(-((Xeno.Battling.BattlingMath.Sin(angle) >> 2) * speed)) >> 6;
+            return new(mx & ~0xfff, 0, mz & ~0xfff);
+        }
+        int step = ((rate / Speed(actor)) >> 8) << 5;
+        int x = unchecked((Xeno.Battling.BattlingMath.Cos(angle) * step >> 12) * actor.ScaleX);
+        int z = unchecked((-(Xeno.Battling.BattlingMath.Sin(angle) * step) >> 12) * actor.ScaleZ);
         return new(x & ~0xfff, 0, z & ~0xfff);
     }
 

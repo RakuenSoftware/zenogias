@@ -57,6 +57,7 @@ class MotionSandbox(actors.ActorSandbox):
         script = actors.ENTITIES
         self.w(script + 8, struct.pack('<4h', *([m['triangle']] * 4)))
         self.w(script + 0x14, struct.pack('<I', m['material'])); self.w(script + 0x74, bytes([0xff])); self.w(script + 0xe3, bytes([m['counter3']]))
+        model = 0x80110000; self.w(model + 0xac, struct.pack('<I', (case['actors'][0]['speed'] & 0xfff) << 7))   # the rate 21 hands the model (80021bcc)
         self.w(script + 0xf0, struct.pack('<i', m['fall'])); self.w(script + 0xf4, struct.pack('<hhh', m['scale'][0], 0x1000, m['scale'][1]))
 
     def collect(self, case, after):
@@ -77,17 +78,18 @@ def main():
             e['flags0'] = (e['flags0'] | bit) if rng.random() < 0.3 else (e['flags0'] & ~bit)
         e['flags0'] &= ~0x800
         if rng.random() < 0.25: e['flags0'] |= rng.choice([1, 0x10000, 0x10001])   # stopped: the +0xea animation branch
-        e['flags4'] = rng.choice([0, 0, 0x8, 0x10, 0x1, 0x2, 0x4, 0x1000, 0x400, 0x200]) | rng.choice([0, 0x200000, 0x1000000])
+        e['flags4'] = rng.choice([0, 0, 0x8, 0x10, 0x1, 0x2, 0x4, 0x1000, 0x400, 0x200]) | rng.choice([0, 0x200000, 0x1000000]) | rng.choice([0, 0, 0x2000, 0x80000])
         words = [actors.actor_words(rng) for _ in range(actors.ACTOR_COUNT)]
         for index, w in enumerate(words):
-            w['object_flags'] = (0x200 | (rng.randrange(0x10000) & ~0xfc0)) if index == 0 else 0
+            w['object_flags'] = (0x200 | (rng.randrange(0x10000) & ~0xfc0) | (0x40 if rng.random() < 0.4 else 0)) if index == 0 else 0
             w['layer'] = rng.randrange(4); w['bounds'] = [0, 0, 0, 0]
         w = words[0]
         w['direction'][0] = rng.choice([rng.randrange(0x1000), rng.randrange(0x1000) | 0x8000])
-        w['speed'] = rng.choice([0x100, 0x100, 0x80, 0x200, 0x40, 0x1000])
+        w['speed'] = rng.choice([0x100, 0x100, 0x80, 0x200, 0x40] + ([] if w['object_flags'] & 0x40 else [0x1000]))
         w['partner'] = rng.choice([0, 1, 2, 6, 0xff]); w['walk'] = rng.choice([0xff, 0xff, 3]); w['idle'] = rng.choice([0, 2])
         if rng.random() < 0.5: w['motion40'] = [0, 0, 0]
         if rng.random() < 0.5: w['velocity'] = [0, 0, 0]
+        w['model_speed'] = rng.choice([0, 0x40000, 0x20000, 0x80000])
         w['lift'] = rng.choice([0, 0, rng.randrange(-0x40000, 0x40000)])
         case = dict(code='a7', bitmap=bytes(0x80).hex(), entries=[[0] * 32 for _ in range(actors.ACTOR_COUNT)], party=[0xff, 0xff, 0xff], characters=[0, 1, 2],
                     ended=0, gears=0, controlled=rng.choice([0, 1]), change=0, idle_marks=0, held=0, field=0, windows=[(0, 0, 0)] * 4,
