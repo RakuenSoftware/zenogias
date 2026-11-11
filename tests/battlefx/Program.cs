@@ -23,6 +23,7 @@ internal static class Program
             "records" => Dis.Records(discs[0], args[1], args[2], int.Parse(args[3])),
             "uses" => BattleUses.Run(discs[0], args[1], args[2]),
             "sets" => EnemySets.Run(discs),
+            "fieldsprites" => FieldSpriteScan.Run(discs),
             "pictures" => AbilityPictures.Run(discs),
             "models" => AbilityPictures.Models(discs),
             "scan" => Scanner.Run(discs, Option("--report", "/home/virant/dev/wol/xeno-agents/OPCODES_BATTLE.md")),

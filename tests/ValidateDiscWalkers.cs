@@ -25,7 +25,10 @@ public partial class ValidateDiscWalkers : Node
         try
         {
             TitleLoop.DiscFields = true;
-            int field = 141, entry = 0, ticks = 600; string capture = ""; bool roam = false; string held = "";
+            int field = 141, entry = 0, ticks = 600; string capture = ""; bool roam = false; string held = ""; int seek = -1;
+            // --seek=A: the player first learns which way each direction button walks (held 10 ticks each), then holds the
+            // button whose walk points most toward actor A, tapping circle as it goes (a player steering to an NPC).
+            var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default;
             string[] directions = ["ui_up", "ui_right", "ui_down", "ui_left"]; var talking = new HashSet<(int, int)>(); var captureTicks = new HashSet<int>();
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -35,6 +38,7 @@ public partial class ValidateDiscWalkers : Node
                 else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) capture = arg[10..];
                 else if (arg.StartsWith("--capture-ticks=", StringComparison.Ordinal)) foreach (var t in arg[16..].Split(',')) captureTicks.Add(int.Parse(t));
                 else if (arg == "--roam") roam = true;
+                else if (arg.StartsWith("--seek=", StringComparison.Ordinal)) { roam = true; seek = int.Parse(arg[7..]); }
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
@@ -54,6 +58,28 @@ public partial class ValidateDiscWalkers : Node
                     if (roam)
                     {
                         string direction = view.Field.Dialogues.Count > 0 ? "" : directions[tick / 45 % 4];
+                        int player = view.Host.ControlledActor;
+                        if (seek >= 0 && view.Field.Dialogues.Count == 0 && view.Host.TryActorPosition(player, out var me))
+                        {
+                            int phase = tick / 10;
+                            if (phase < 4)
+                            {
+                                direction = directions[phase];
+                                if (tick % 10 == 0) learnFrom = me;
+                                if (tick % 10 == 9) learned[direction] = ((me.X - learnFrom.X) / 65536.0, (me.Z - learnFrom.Z) / 65536.0);
+                            }
+                            else if (view.Host.TryActorPosition(seek, out var goal))
+                            {
+                                double gx = (goal.X - me.X) / 65536.0, gz = (goal.Z - me.Z) / 65536.0, best = double.MinValue;
+                                foreach (var (button, way) in learned)
+                                {
+                                    double length = Math.Sqrt(way.X * way.X + way.Z * way.Z); if (length < 1e-6) continue;
+                                    double score = (way.X * gx + way.Z * gz) / length;
+                                    if (score > best) { best = score; direction = button; }
+                                }
+                                if (Math.Sqrt(gx * gx + gz * gz) < 24) direction = "";   // close enough: stand and talk
+                            }
+                        }
                         if (held != direction) { if (held != "") Press(held, false); if (direction != "") Press(direction, true); held = direction; }
                     }
                     var vm = view.Interpreter; frames++;
