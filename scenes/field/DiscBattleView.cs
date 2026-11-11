@@ -205,6 +205,31 @@ public partial class DiscBattleView : Node3D
         Playback.LoadVoiceBank = sound.LoadVoiceBank;
         Playback.ReloadResidentWaves = () => throw new NotSupportedException("800bf9ec: directory 0x2c file 1's waves are uploaded again through 8002dde4, which the sound host does not model.");
         Playback.LoadGearBank = sound.LoadGearBank;
+        // The Gears' sounds (800ae220 sets resolved): play 80039e60, level 8003a2e4, volume 8003a3b8.
+        if (Playback.Gears is { } gears)
+        {
+            gears.ResidentSet = () => sound.BattleSetIdentifier;
+            // 05 800ab33c..800ab368: the bundle's sound set (+b4 entry 1) is registered (80038428) unless it already is;
+            // 06 -> 800b0060 unregisters it (8003852c).
+            var bundleSets = new System.Collections.Generic.Dictionary<Xeno.Battle.GearBundle, uint>();
+            gears.BundlePresentation = (slot, bundle) =>
+            {
+                var drawing = bundle.Drawing;
+                if (drawing.Length < 2 || drawing[1].Length == 0) return false;
+                bundleSets[bundle] = sound.RegisterSet(drawing[1]).Handle; return true;
+            };
+            gears.BundleRelease = (slot, bundle) => { if (bundleSets.Remove(bundle, out uint handle)) sound.UnregisterSet(handle); };
+            gears.Sounds = request =>
+            {
+                switch (request.Routine)
+                {
+                    case 0x80039e60: sound.PlaySetSound(request.Identifier, request.Sound); break;
+                    case 0x8003a2e4: sound.SetSetSoundLevel(request.Identifier, request.Sound, request.Value); break;
+                    case 0x8003a3b8: sound.SetSetSoundVolume(request.Identifier, request.Sound, request.Value, request.Ticks); break;
+                    default: throw new InvalidOperationException($"Gear sound routine {request.Routine:x8} has no sound service call.");
+                }
+            };
+        }
         Playback.Vm.CommonSounds = SoundResident;
         Playback.Sounds = (task, set, number, routine) =>
         {

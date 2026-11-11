@@ -135,6 +135,9 @@ public sealed partial class XenoSound
     public void PlaySetSoundOn(int identifier, int sound, int channel) => Driver.PlayCue(identifier << 16 | sound & 0xffff, channel);
     /// <summary>800b4318: 8003a14c stops the channels playing the sound.</summary>
     public void StopSetSound(int identifier, int sound) => Driver.StopSound(identifier << 16 | sound & 0xffff);
+    /// <summary>8003a3b8(identifier &lt;&lt; 16 | sound, volume, ticks): the set sound's channels move to the volume (Gear 3c fades
+    /// out with 0).</summary>
+    public void SetSetSoundVolume(int identifier, int sound, int volume, int ticks) => Driver.SetSoundVolume(identifier << 16 | sound & 0xffff, volume, ticks);
     /// <summary>801e7ff4 (battle event OP41): 8003a2e4(identifier &lt;&lt; 16 | sound, value) on the channels playing it.</summary>
     public void SetSetSoundLevel(int identifier, int sound, int value) => Driver.SetSoundLevel(identifier << 16 | sound & 0xffff, value);
     /// <summary>The resident battle set's (8005919c) identifier (after <see cref="EnterBattle"/>), for OP31/OP41 with a nonzero bank operand.</summary>

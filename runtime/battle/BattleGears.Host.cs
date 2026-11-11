@@ -115,4 +115,7 @@ public sealed partial class BattleGears
         else throw new GearProgramException("Gear 74 (800bf998): the effect interpreter (800d36bc) is not connected.");
         if (ProgramsEnded == 2) Vm.Release(0xb);
     }
+    /// <summary>07 -> 8002a498(0): the CD stream's stop (80050e34 = 1, 80050e38 = 0, the read cancelled through 8004c338
+    /// while one runs, 80050e4c); the runtime's battles stream nothing from the CD, so there is nothing to stop.</summary>
+    public void StopEffectSounds() { }
 }
