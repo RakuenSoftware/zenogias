@@ -32,8 +32,21 @@ public partial class ValidateNativeBattleInterface : Node
             }
             using var normalSource=JsonDocument.Parse(Godot.FileAccess.GetFileAsString(assets.ResolvedAssets[definition.BattleInterface]));
             using var resultSource=JsonDocument.Parse(Godot.FileAccess.GetFileAsString(assets.ResolvedAssets[definition.ResultInterface]));
-            using var normal=new BattleInterface(field,normalSource.RootElement,assets.ResolvedAssets);
-            using var results=new BattleInterface(field,resultSource.RootElement,assets.ResolvedAssets);
+            // --disc-interface: both interfaces decoded from the copied disc (BattleInterfaceSource) instead of the converted documents.
+            bool fromDisc=Array.IndexOf(OS.GetCmdlineUserArgs(),"--disc-interface")>=0;BattleInterface normal,results;
+            if(fromDisc)
+            {
+                var disc=DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);var font=Xeno.Disc.XenoFont.Load(disc);
+                int set=new Xeno.Disc.BattleFormation(Xeno.Disc.BattleArenaSource.Formation(Xeno.Disc.FieldArchive.Load(disc,15).Encounters,0)).EnemySet;
+                normal=new BattleInterface(field,Xeno.Disc.BattleInterfaceSource.Combat(disc,set,new Dictionary<int,int>(),font));results=new BattleInterface(field,Xeno.Disc.BattleInterfaceSource.Result(disc,font));
+                GD.Print($"XENO_NATIVE_BATTLE_INTERFACE_SOURCE disc enemy_set={set}");
+            }
+            else
+            {
+                normal=new BattleInterface(field,normalSource.RootElement,assets.ResolvedAssets);
+                results=new BattleInterface(field,resultSource.RootElement,assets.ResolvedAssets);
+            }
+            using var disposeNormal=normal;using var disposeResults=results;
             int menus=0,items=0,resultCases=0,names=0;int[] mapping=[];
             foreach (var test in source.GetProperty("menu_cases").EnumerateArray())
             {
