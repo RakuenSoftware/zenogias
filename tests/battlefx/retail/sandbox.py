@@ -42,8 +42,41 @@ class Sandbox:
         # BIOS vectors and a null function pointer (a callback slot left 0) return to $ra.
         for bios in (0x0, 0xa0, 0xb0, 0xc0): cpu.mem_write(bios, struct.pack('<2I', 0x03e00008, 0))
         self.cpu = cpu
+        self._gte_hooks()
         self.snapshot = bytes(cpu.mem_read(0, 0x200000))
         self.scratch = bytes(cpu.mem_read(0x1f800000, 0x10000))
+
+    # Kernel routines with COP2 code, run on the modelled coprocessor (tests/validate_battling_math.Gte; Unicorn has no
+    # COP2): SquareRoot0 / VectorNormal(S) 80048c4c..80048e94, Square0 8004a414, OuterProduct12/0 8004a480..8004a530.
+    GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a480, 0x8004a530))
+
+    def _gte_hooks(self):
+        sys.path.insert(0, os.path.join(ROOT, 'tests'))
+        from validate_battling_math import Gte
+        self.gte = Gte(); self.gte_words = {}
+        for begin, end in self.GTE_RANGES:
+            for address in range(begin, end, 4):
+                w = word(address)
+                if w >> 26 in (0x12, 0x32, 0x3a):
+                    self.gte_words[address] = w
+                    self.cpu.hook_add(UC_HOOK_CODE, self._coprocessor, begin=address, end=address)
+
+    def _coprocessor(self, cpu, address, size, user):
+        w, gte = self.gte_words[address], self.gte
+        operation, target, register = w >> 26, UC_MIPS_REG_0 + (w >> 16 & 31), w >> 11 & 31
+        if operation == 0x12:
+            kind = w >> 21 & 31
+            if w & 1 << 25: gte.command(w)
+            elif kind == 0: cpu.reg_write(target, gte.read_data(register))
+            elif kind == 2: cpu.reg_write(target, gte.read_control(register))
+            elif kind == 4: gte.write_data(register, cpu.reg_read(target))
+            elif kind == 6: gte.write_control(register, cpu.reg_read(target))
+            else: raise NotImplementedError(f'COP2 {w:#x}')
+        else:
+            memory = (cpu.reg_read(UC_MIPS_REG_0 + (w >> 21 & 31)) + ((w & 0xffff) ^ 0x8000) - 0x8000) & 0x1fffffff
+            if operation == 0x32: gte.write_data(w >> 16 & 31, struct.unpack('<I', cpu.mem_read(memory, 4))[0])
+            else: cpu.mem_write(memory, struct.pack('<I', gte.read_data(w >> 16 & 31)))
+        cpu.reg_write(UC_MIPS_REG_PC, address + 4)
 
     def reset(self):
         self.cpu.mem_write(0, self.snapshot); self.cpu.mem_write(0x1f800000, self.scratch)

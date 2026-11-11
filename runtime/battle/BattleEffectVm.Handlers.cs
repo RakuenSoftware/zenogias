@@ -91,6 +91,9 @@ public sealed partial class BattleEffectVm
             task.Cursor = at + o.S16(0); return Exit.Continue;
         }, 0xf8);
 
+        // fb 800c1454: an approach callback (800b5924) at instruction + s16 with radius byte 3 * 2.
+        Register(static (vm, task, at, o) => { vm.WatchApproach(task, o[2] << 1, at + o.S16(0)); return Exit.Advance; }, 0xfb);
+
         // ---- sub-opcodes ----
         // c3 / ec / f9 800c1488: sub-opcode (operand byte 1) through 800b3f04 with the bytes after it; e8 800c136c: the
         // same with the local its byte 2 names (8001fba4). The dispatcher then advances by 8004fc40[op].

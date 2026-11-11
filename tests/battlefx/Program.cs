@@ -16,6 +16,7 @@ internal static class Program
         {
             "unit" => UnitTests.Run(Root()),
             "dis" => Dis.Run(discs[0], args[1], args[2], int.Parse(args[3])),
+            "motion" => MotionCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx-work/motion_cases.json"), discs[0]),
             "cases" => RetailCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx-work/effect_cases.json")),
             "uses" => BattleUses.Run(discs[0], args[1], args[2]),
             "scan" => Scanner.Run(discs, Option("--report", "/home/virant/dev/wol/xeno-agents/OPCODES_BATTLE.md")),

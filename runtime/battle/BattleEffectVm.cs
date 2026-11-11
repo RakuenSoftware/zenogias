@@ -101,18 +101,122 @@ public sealed partial class BattleEffectVm
         task.Wait = 1;
     }
 
-    /// <summary>80023210 for one frame: every live task's wait counts down; a task whose wait reaches zero steps.</summary>
+    /// <summary>The arena ground the sprites stand on (800ba8f4); null = no terrain (the ground stays at the sprite's y).</summary>
+    public BattleTerrain? Terrain;
+    /// <summary>800c3664: the battle sprites are paused (800bac50 skips them).</summary>
+    public bool Paused;
+    private readonly List<Watch> _watches = new();
+
+    /// <summary>One battle frame of every task: the battle sprite tick 800bac50 (the VM countdown 80023210, then the motion
+    /// 80022cdc; again when +ac bit 6 is set), then the per-task watchers (distance task 800bf73c, approach callback
+    /// 800b5854) in the order they were armed.</summary>
     public void Frame()
     {
         if (GlobalPause > 0) { GlobalPause--; return; }
-        foreach (var task in Tasks.ToArray())
-        {
-            if (task.Released || task.Cursor < 0) continue;
-            int wait = task.Wait; if (wait == 0) continue;
-            task.Wait = wait - 1;
-            if (task.Wait == 0) Step(task);
-        }
+        if (!Paused)
+            foreach (var task in Tasks.ToArray())
+            {
+                if (task.Released) continue;
+                for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { Countdown(task); Motion(task); }
+            }
+        TickWatches();
         Tasks.RemoveAll(task => task.Released);
+    }
+
+    /// <summary>One frame of every armed watcher; true when any ended.</summary>
+    public int TickWatches() { int ended = 0; foreach (var watch in _watches.ToArray()) if (watch.Tick(this)) { _watches.Remove(watch); ended++; } return ended; }
+    public int Watching => _watches.Count;
+
+    /// <summary>80023210: the wait counts down; at zero the step runs.</summary>
+    public void Countdown(BattleEffectTask task)
+    {
+        if (task.Cursor < 0) return;
+        int wait = task.Wait; if (wait == 0) return;
+        task.Wait = wait - 1;
+        if (task.Wait == 0) Step(task);
+    }
+
+    /// <summary>80022cac: a motion term scaled by +3a (1/1024; 0 = unscaled).</summary>
+    private static int MotionScale(BattleEffectTask task, int value)
+    {
+        int factor = task.U16(0x3a); if (factor == 0) return value;
+        int scaled = value * factor; if (scaled < 0) scaled += 0x3ff; return scaled >> 10;
+    }
+
+    /// <summary>80022cdc: x and z advance by their velocities, then the vertical motion 80022b2c.</summary>
+    public void Motion(BattleEffectTask task)
+    {
+        task.Set32(0, task.S32(0) + (MotionScale(task, task.S32(0xc) >> 4) << 4));
+        task.Set32(8, task.S32(8) + (MotionScale(task, task.S32(0x14) >> 4) << 4));
+        int vy = task.S32(0x10), gravity = task.S32(0x1c);
+        if ((task.U32(0x3c) & 0x04000000u) != 0)
+        {
+            task.Set32(4, task.S32(4) + (MotionScale(task, vy >> 4) << 4)); task.Set32(0x10, vy + gravity); return;
+        }
+        Ground(task);
+        int ground = task.S16(0x84);
+        if (vy > 0 && gravity > 0)
+        {
+            if (task.S16(6) == ground) return;
+            int y = task.S32(4) + (MotionScale(task, vy >> 4) << 4); task.Set32(4, y);
+            if ((y >> 16) < ground) { task.Set32(0x10, vy + gravity); return; }
+            // Landing: bounce with the elasticity +a8 bits 1..10 (/256), at rest when slower than gravity.
+            int bounce = -vy * (int)((task.VmWord >> 1) & 0x3ff); if (bounce < 0) bounce += 0xff; bounce >>= 8;
+            task.Set32(4, ground << 16); task.Set32(0x10, Math.Abs(bounce) < Math.Abs(gravity) ? 0 : bounce);
+            return;
+        }
+        int lifted = task.S32(4) + (MotionScale(task, vy >> 4) << 4); task.Set32(4, lifted);
+        if ((lifted >> 16) >= ground) task.Set32(4, ground << 16);
+        task.Set32(0x10, vy + gravity);
+    }
+
+    /// <summary>800ba8f4: the ground triangle (+78) and height (+84) under the task.</summary>
+    public void Ground(BattleEffectTask task)
+    {
+        if (Terrain == null) { task.Set32(0x78, -1); task.Set16(0x84, task.S16(6)); return; }
+        var (triangle, height) = Terrain.Ground(task.S16(2), task.S16(6), task.S16(0xa), task.S32(0x78));
+        task.Set32(0x78, triangle); task.Set16(0x84, height);
+    }
+
+    /// <summary>800b57e4: SquareRoot0 of the squared (s16) differences between the destination +a0/+a2/+a4 and the position.</summary>
+    public static int Distance(BattleEffectTask task)
+    {
+        int dx = (short)(task.S16(0xa0) - task.S16(2)), dy = (short)(task.S16(0xa2) - task.S16(6)), dz = (short)(task.S16(0xa4) - task.S16(0xa));
+        return Xeno.Battling.BattlingMath.SquareRoot0(unchecked(dx * dx + dy * dy + dz * dz));
+    }
+
+    /// <summary>Sets the destination +a0/+a2/+a4 a distance task or approach callback measures to.</summary>
+    public static void SetDestination(BattleEffectTask task, int x, int y, int z) { task.Set16(0xa0, x); task.Set16(0xa2, y); task.Set16(0xa4, z); }
+
+    /// <summary>800bf7c8: a distance task on <paramref name="task"/>: each frame (800bf73c) it measures the distance to the
+    /// destination; when it has grown or fallen below <paramref name="threshold"/>, <paramref name="arrived"/> runs and the
+    /// task ends. Battle events walk sprites with it (801e95e4); sets +ac bit 5.</summary>
+    public void WatchDistance(BattleEffectTask task, int threshold, Action<BattleEffectTask> arrived, int? previous = null)
+    {
+        _watches.Add(new Watch(task, previous ?? Distance(task), threshold, -1, task.Animation, arrived));
+        task.SpeedWord |= 0x20;
+    }
+
+    /// <summary>800b5924 (fb): an approach callback: when the distance to the destination has grown or fallen below the
+    /// radius, the task waits one tick and continues at <paramref name="target"/> (800b5854); the watch ends then, or when
+    /// the task stops (wait 0) or changes animation.</summary>
+    public void WatchApproach(BattleEffectTask task, int radius, int target, int? previous = null, int? animation = null)
+    {
+        _watches.Add(new Watch(task, previous ?? Distance(task), radius, target, animation ?? task.Animation, null));
+        task.SpeedWord |= 0x20;
+    }
+
+    private sealed class Watch(BattleEffectTask task, int previous, int threshold, int target, int animation, Action<BattleEffectTask>? arrived)
+    {
+        private int _previous = previous;
+        public bool Tick(BattleEffectVm vm)
+        {
+            if (task.Released) return true;
+            int distance = Distance(task); bool fired = _previous < distance || distance < threshold; _previous = distance;
+            if (arrived != null) { if (fired) arrived(task); return fired; }
+            if (fired) { task.Wait = 1; task.Cursor = target; }
+            return fired || task.Wait == 0 || task.Animation != animation;
+        }
     }
 
     /// <summary>800c11cc: run instructions until one sets a wait or stops.</summary>
