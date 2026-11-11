@@ -64,6 +64,14 @@ public sealed partial class XenoFieldHost : IFieldHost
         if (change == ActorChange.Animation) { Animate(actor); return; }
         // +0xea and the collision sizes are read by the per-frame actor update (80081184..80081394), not on the disc path yet.
         if (change is ActorChange.WalkAnimation or ActorChange.Bounds) return;
+        if (change == ActorChange.Scale)
+        {
+            // 80072254: ScaleMatrix (80049dcc) of the model's rotation by +0xf4 / +0xf6 / +0xf8 (4096 = 1).
+            if (Scene.Actors.TryGetValue(Id(actor), out var scaled)) { var w = Actor(actor); scaled.Scale = new(Factor(w.ScaleX), Factor(w.ScaleY), Factor(w.ScaleZ)); }
+            // A zero scale collapses the retail matrix; the scene keeps an invertible node (a vanishing factor).
+            static float Factor(short scale) => scale == 0 ? 1e-4f : scale / 4096f;
+            return;
+        }
         if (change != ActorChange.Rotation || !Scene.Actors.TryGetValue(Id(actor), out var node)) return;
         var words = Actor(actor);
         node.Rotation = new(-(short)words.RotationX * Mathf.Tau / 4096, (short)words.RotationY * Mathf.Tau / 4096, -(short)words.RotationZ * Mathf.Tau / 4096);
@@ -99,19 +107,45 @@ public sealed partial class XenoFieldHost : IFieldHost
         var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
         return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? (int)Walkmesh.Layers[layer].Triangles[hit.Triangle].MaterialFlags : 0;
     }
+    public (int X, int Y, int Z) SurfaceNormal(int actor)
+    {
+        if (Walkmesh == null || !Scene.Actors.TryGetValue(Id(actor), out var node)) return default;
+        int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
+        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length || layer >= Walkmesh.Layers.Length) return default;
+        var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
+        return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? Walkmesh.Layers[layer].Normal(hit.Triangle) : default;
+    }
+    public int ActorGround(int actor)
+    {
+        if (!Scene.Actors.TryGetValue(Id(actor), out var node) || Scene.WalkmeshLayers.Length == 0) return 0;
+        int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
+        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length) return 0;
+        var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
+        return hit.Ok ? (int)Math.Round(-hit.Position.Y * 64) : 0;
+    }
+    /// <summary>800b2344 / 800b2346 (<see cref="XenoFieldState.Launch"/>).</summary>
+    public int LaunchEnabled => Field.Launch.Enabled;
+    public int LaunchAnimation => Field.Launch.Animation;
+    /// <summary>800b218c / 800b2178 (<see cref="XenoFieldState.SurfacePushScale"/>, <see cref="XenoFieldState.SurfacePushHeading"/>).</summary>
+    public int SurfacePushScale { get => Field.SurfacePushScale; set => Field.SurfacePushScale = value; }
+    public int SurfacePushHeading { get => Field.SurfacePushHeading; set => Field.SurfacePushHeading = value; }
     /// <summary>8007b814 / 8007bac0 through the scene's one mover (FieldScene.MoveActor: walk surface, slides, collision):
     /// the retail step (x, z per frame, 16.16 field units) at its own length. False when the actor has no surface under
     /// it or did not move.</summary>
-    public bool WalkActor(int actor, Fixed3 step)
+    public bool WalkActor(int actor, Fixed3 step, int? elevation = null)
     {
         string id = Id(actor);
         if (!Scene.Actors.TryGetValue(id, out var node)) return false;
         var move = new Vector3((float)(step.X / FieldUnit), 0, (float)(step.Z / FieldUnit));
-        if (move.LengthSquared() < 1e-12f) return true;
-        float baseSpeed = id == Scene.PlayerId ? Scene.MovementSpeed : Scene.ActorSpeeds.GetValueOrDefault(id, Scene.DefaultActorSpeed) * Scene.ActorTimeScales.GetValueOrDefault(id, 1);
         var before = node.Position;
-        Scene.MoveActor(move.Normalized(), 1.0 / 30, id, speedScale: move.Length() * 30 / baseSpeed);
-        return node.Position.DistanceSquaredTo(before) > 1e-12f;
+        if (move.LengthSquared() >= 1e-12f)
+        {
+            float baseSpeed = id == Scene.PlayerId ? Scene.MovementSpeed : Scene.ActorSpeeds.GetValueOrDefault(id, Scene.DefaultActorSpeed) * Scene.ActorTimeScales.GetValueOrDefault(id, 1);
+            Scene.MoveActor(move.Normalized(), 1.0 / 30, id, speedScale: move.Length() * 30 / baseSpeed);
+        }
+        bool moved = move.LengthSquared() < 1e-12f || node.Position.DistanceSquaredTo(before) > 1e-12f;
+        if (moved && elevation is int y && node.Position.Y != -y / 64f) Scene.SetActorPosition(id, node.Position with { Y = -y / 64f });
+        return moved;
     }
     public int ActorLayer(int actor) => Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
     /// <summary>800adb68 (XenoFieldState.PlayerControlTick).</summary>

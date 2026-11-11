@@ -36,6 +36,7 @@ public sealed partial class FieldInterpreter
         RegisterEncounters();
         RegisterJump();
         RegisterWalkTo();
+        RegisterWalkTo3D();
         RegisterBattle();
         RegisterMovies();
         RegisterRigs();
@@ -48,7 +49,19 @@ public sealed partial class FieldInterpreter
     {
         var flags = new ushort[archive.ObjectsCount];
         for (int index = 0; index < flags.Length; index++) flags[index] = archive.Object(index).Flags;
-        return new FieldInterpreter(new FieldScript(archive.Script), variables, host, flags);
+        var interpreter = new FieldInterpreter(new FieldScript(archive.Script), variables, host, flags);
+        interpreter.CreateEntities(flags.Length);
+        return interpreter;
+    }
+
+    /// <summary>
+    /// The field load's object loop (8007138c..80071598) hands every object to 80080f44, which creates the script entity of
+    /// each one below the script's actor count (800afbfc); its initialiser 80080a74 draws the kernel random (8003fa38 at
+    /// 80080cb8) once into +0x102. The draws come in object order, before the startup scripts, and advance the one seed.
+    /// </summary>
+    public void CreateEntities(int objects)
+    {
+        for (int actor = 0; actor < Math.Min(objects, Entities.Length); actor++) Host.Actor(actor).Frames = (short)Host.KernelRandom();
     }
 
     public FieldScript Script { get; }
