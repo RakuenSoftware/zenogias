@@ -446,7 +446,10 @@ public sealed partial class BattleEffectVm
     {
         if (sub < 1 || sub > BattleEffectOpcodes.SubCount) throw new BattleEffectException($"Battle effect sub-opcode {sub:x2} at 0x{at:x} (task {task.Name}) is outside 800b3f04's 1..6b.");
         var handler = Subs[sub] ?? throw Unimplemented(task, at, task.Code[at], sub);
+        _repeat = false;
         handler(this, task, at, operands);
+        // A sub that moved the cursor back by the dispatcher's advance (800c1ffc) runs again: the cursor stays.
+        if (_repeat) { task.Cursor = at; return Exit.Continue; }
         return Exit.Advance;
     }
 

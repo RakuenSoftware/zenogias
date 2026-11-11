@@ -207,7 +207,8 @@ public partial class DiscBattleView : Node3D
             // A set the driver no longer holds (a bundle released at its action's end) plays nothing.
             int identifier = ReferenceEquals(set, SoundResident) ? sound.BattleSetIdentifier : ReferenceEquals(set, bundle) ? bundleIdentifier : -1;
             if (identifier < 0) return;
-            if (routine == 0x80039db8) sound.PlayReservedSetSound(identifier, number); else sound.PlaySetSound(identifier, number);
+            if (routine == 0x8003a14c) sound.StopSetSound(identifier, number);
+            else if (routine == 0x80039db8) sound.PlayReservedSetSound(identifier, number); else sound.PlaySetSound(identifier, number);
         };
         // 800b39c0 through the one fader of the battle host.
         Playback.Fader = (mode, red, green, blue, duration) => Host.Fader(duration, mode, red, green, blue);

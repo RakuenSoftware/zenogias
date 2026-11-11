@@ -20,6 +20,8 @@ public interface IBattleEffectHost
     /// <summary>A sound of a sound set: set (task +50, or the battle's common set 8005919c), number, and the sound driver
     /// routine retail calls (80039db8 / 80039e60).</summary>
     void Sound(BattleEffectTask task, object soundSet, int sound, uint routine);
+    /// <summary>8003a14c: the channels playing a sound of a set stop.</summary>
+    void StopSound(BattleEffectTask task, object soundSet, int sound);
     /// <summary>ca (800c1390 -> 800b39c0): the screen fader with blend mode, colour and duration byte (record +3 &gt;&gt; 1).</summary>
     void Fade(int mode, int red, int green, int blue, int duration);
     /// <summary>cb (800c13e4 -> 800b3658): the camera tremor with amplitude (80021b04 from three bytes) and duration.</summary>

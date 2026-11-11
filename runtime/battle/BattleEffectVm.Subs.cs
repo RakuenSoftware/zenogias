@@ -15,6 +15,8 @@ public sealed partial class BattleEffectVm
         public readonly int OwnerGroup = ownerGroup, TargetGroup = targetGroup, Animation = animation;
     }
     private readonly List<Pin> _pins = new();
+    /// <summary>Set by a sub-opcode that steps the cursor back by the dispatcher's advance (it runs again).</summary>
+    private bool _repeat;
 
     private static void RegisterAimAndPins()
     {
@@ -165,6 +167,103 @@ public sealed partial class BattleEffectVm
             int record = o.At + o.S16(0); var d = o.Data;
             for (int axis = 0; axis < 3; axis++) task.Set32(axis * 4, (short)(d[record + axis * 2] | d[record + axis * 2 + 1] << 8) << 16);
         }, 0x2d);
+        // eb 800213dc: the object's z scale (+0a) += s16 * 2 (with an object), then +3c bit 28 (800215a4).
+        Register(static (vm, task, at, o) => { task.SetObject16(0xa, task.ObjectS16(0xa) + (o.S16(0) << 1)); task.Set32(0x3c, task.U32(0x3c) | 0x10000000u); vm.Host.Drew(task); return Exit.Advance; }, 0xeb);
+        // ed 80021a44: x = s16 (whole units); ee 80021a60: y = ground +84 + s16 * +2c / 4096.
+        Register(static (vm, task, at, o) => { task.Set32(0, o.S16(0) << 16); return Exit.Advance; }, 0xed);
+        Register(static (vm, task, at, o) =>
+        {
+            int lift = o.S16(0) * task.S16(0x2c); if (lift < 0) lift += 0xfff;
+            task.Set32(4, (task.S16(0x84) + (lift >> 12)) << 16); return Exit.Advance;
+        }, 0xee);
+        // 90 800210f0: the drawing switches set: from the primary (+44 == +48) to the alternate (+4c, +b0 bit 10 set), else
+        // back to the primary (bit 10 clear), through 800222bc.
+        Register(static (vm, task, at, o) =>
+        {
+            if (!task.OnAlternate) { task.OnAlternate = true; task.Set32(0xb0, task.U32(0xb0) | 0x400u); }
+            else { task.OnAlternate = false; task.Set32(0xb0, task.U32(0xb0) & ~0x400u); }
+            vm.Host.Drew(task); return Exit.Advance;
+        }, 0x90);
+        // d6 80020c50: local (8001fba4) += operand byte 2.
+        Register(static (vm, task, at, o) => { var local = Local(task, o[0]); WriteLocal(task, local, ReadLocal(task, local) + o[1]); return Exit.Advance; }, 0xd6);
+        // a2 8001ff00: +3d (the drawing byte, +3c bits 8..15) = operand.
+        Register(static (vm, task, at, o) => { task.Set8(0x3d, o[0]); return Exit.Advance; }, 0xa2);
+        // 8c 8001fd50: the task faces its target (+74): heading 80021fe0 and view 800223b0 of 80023124.
+        Register(static (vm, task, at, o) =>
+        {
+            var target = task.Target ?? throw new BattleEffectException($"Battle effect 8c at 0x{at:x} (task {task.Name}) has no target (+74).");
+            int heading = (short)vm.Angle(task.S16(2), task.S16(0xa), target.S16(2), target.S16(0xa));
+            vm.SetHeading(task, heading); vm.Direction(task, heading); return Exit.Advance;
+        }, 0x8c);
+        // e6 80020dcc: the 16-bit local (8001fba4) = operand byte 2 (high byte 0).
+        Register(static (vm, task, at, o) =>
+        {
+            var local = Local(task, o[0]); WriteLocal(task, local, o[1]); WriteLocal(task, (local.Local, local.Address + 1), 0); return Exit.Advance;
+        }, 0xe6);
+        // db 80020d0c: the 16-bit local (8001fba4) shifted left by the signed operand byte 2.
+        Register(static (vm, task, at, o) =>
+        {
+            var local = Local(task, o[0]); var high = (local.Local, local.Address + 1);
+            int value = (ReadLocal(task, local) | ReadLocal(task, high) << 8) << (sbyte)o[1];
+            WriteLocal(task, local, value); WriteLocal(task, high, value >> 8); return Exit.Advance;
+        }, 0xdb);
+        // sub 0f 800b4b44: not mirrored (+ac bits 2/3, +3c bits 3/4 clear) and heading 0 (80021fe0).
+        RegisterSub(static (vm, task, at, o) => { task.SpeedWord &= ~0xcu; task.Set32(0x3c, task.U32(0x3c) & ~0x18u); vm.SetHeading(task, 0); vm.Host.Drew(task); }, 0x0f);
+        // sub 0e 800b4b84: heading = s8 &lt;&lt; 4 (80021fe0).
+        RegisterSub(static (vm, task, at, o) => vm.SetHeading(task, (sbyte)o[0] << 4), 0x0e);
+        // sub 4e 800b42f8: the battle's common set (8005919c) stops its sound n (8003a14c), when there is one.
+        RegisterSub(static (vm, task, at, o) => { if (vm.CommonSounds != null) vm.Host.StopSound(task, vm.CommonSounds, o[0]); }, 0x4e);
+        // sub 0c 800b4c6c -> 800b6cec: the object turns along the velocity: v = velocity &gt;&gt; 8 (z 4 when 0), yaw (object
+        // +2) = -ratan2(vz, vx), pitch (+4) = ratan2(vy, planar length) (Square0, SquareRoot0), roll (+0) 0; +3c bit 28.
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            var arctangent = vm.Arctangent ?? throw new BattleEffectException("The battle effect interpreter needs the kernel arctangent (8004b32c).");
+            int vx = task.S32(0xc) >> 8, vy = task.S32(0x10) >> 8, vz = task.S32(0x14) >> 8; if (vz == 0) vz = 4;
+            int planar = Xeno.Battling.BattlingMath.SquareRoot0(unchecked((short)vx * (short)vx + (short)vz * (short)vz));
+            task.SetObject16(2, -arctangent.Atan2(vz, vx)); task.SetObject16(4, arctangent.Atan2(vy, planar)); task.SetObject16(0, 0);
+            task.Set32(0x3c, task.U32(0x3c) | 0x10000000u); vm.Host.Drew(task);
+        }, 0x0c);
+        // 98 800c1e14: while the parent (+70) still runs the animation the task was spawned in (+8d) with its program
+        // running (end state 2), the task waits a tick on this instruction; otherwise it goes on (no parent: on).
+        Register(static (vm, task, at, o) =>
+        {
+            var parent = task.Parent; if (parent == null) return Exit.Advance;
+            task.Wait = 1;
+            if (parent.S8(0xaf) != task.S8(0x8d)) return Exit.Advance;
+            if (((parent.VmWord >> 28) & 3) == 2) return Exit.Stop;
+            return Exit.Advance;
+        }, 0x98);
+        // sub 67 800b4350: a tick's wait; the instruction repeats (cursor - 2, 800b4464) until the camera's drawn eye and
+        // target (800d3354 / 800d335c) lie within 4 of their goals (800d30a0 / 800d30a8) (Square0, SquareRoot0).
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            var camera = vm.Camera ?? throw new BattleEffectException($"Battle effect sub 67 at 0x{at:x} (task {task.Name}) waits on the battle camera, which the interpreter does not have.");
+            task.Wait = task.Wait + 1;
+            static int Gap(BattlePoint goal, BattlePoint drawn)
+            {
+                int dx = (short)(goal.X - drawn.X), dy = (short)(goal.Y - drawn.Y), dz = (short)(goal.Z - drawn.Z);
+                return Xeno.Battling.BattlingMath.SquareRoot0(unchecked(dx * dx + dy * dy + dz * dz));
+            }
+            if (Gap(camera.EyeGoal, camera.Eye) >= 4 || Gap(camera.TargetGoal, camera.Target) >= 4) vm._repeat = true;
+        }, 0x67);
+        // 99 800c14f4: the object's rotation = the camera's view angles (800d30b0 pitch, 800d30b2 yaw, 800d30b4 - never
+        // written: 0).
+        Register(static (vm, task, at, o) =>
+        {
+            var camera = vm.Camera ?? throw new BattleEffectException($"Battle effect 99 at 0x{at:x} (task {task.Name}) reads the battle camera, which the interpreter does not have.");
+            task.SetObject16(0, camera.ViewPitch); task.SetObject16(2, camera.ViewYaw); task.SetObject16(4, 0); vm.Host.Drew(task);
+            return Exit.Advance;
+        }, 0x99);
+        // 9a 800c1528 / 9c 800c1570: a camera controller is placed along the view (RotMatrix of 800d30b0, 80049cec) at the
+        // view range 800d30b8 (9a) or at (the framing distance 80059454 &lt;&lt; 12) / +2c (9c): an eye controller (type 10)
+        // that far from the target controller, a target controller (type 11) that far from the eye controller.
+        Register(static (vm, task, at, o) => { vm.AlongView(task, at, vm.Camera!.ViewRange); return Exit.Advance; }, 0x9a);
+        Register(static (vm, task, at, o) =>
+        {
+            var camera = vm.Camera ?? throw new BattleEffectException($"Battle effect 9c at 0x{at:x} (task {task.Name}) reads the battle camera, which the interpreter does not have.");
+            if (task.S16(0x2c) == 0) throw new BattleEffectException($"Battle effect 9c at 0x{at:x} (task {task.Name}): scale +2c is 0 (a division by zero).");
+            vm.AlongView(task, at, (camera.SharedDistance << 12) / task.S16(0x2c)); return Exit.Advance;
+        }, 0x9c);
         // sub 23 800b4860 -> 800b6518: the task faces its destination (+a0, +a4): heading 80021fe0 and view 800223b0.
         RegisterSub(static (vm, task, at, o) =>
         {
@@ -179,6 +278,23 @@ public sealed partial class BattleEffectVm
             if (task.FrameSet == null) return;
             Array.Clear(task.SubgroupRotations); task.Object[0x3c] = 0; task.Object[0x3d] = 0; vm.Host.Drew(task);
         }, 0x08);
+    }
+
+    private void AlongView(BattleEffectTask task, int at, int distance)
+    {
+        var camera = Camera ?? throw new BattleEffectException($"Battle effect at 0x{at:x} (task {task.Name}) places a camera controller but the interpreter has no battle camera.");
+        var matrix = new Xeno.Battling.BattlingMatrix(); Xeno.Battling.BattlingMath.RotMatrix(camera.ViewPitch, camera.ViewYaw, 0, ref matrix);
+        short d = (short)distance;
+        int ox = (int)(((long)matrix.M00 * d) >> 12), oy = (int)(((long)matrix.M10 * d) >> 12), oz = (int)(((long)matrix.M20 * d) >> 12);
+        int type = (int)((task.U32(0x40) >> 13) & 0xf);
+        if (type == BattleCamera.EyeType)
+        {
+            var t = camera.TargetController; task.Set32(0, t.X - (ox << 16)); task.Set32(4, t.Y - (oy << 16)); task.Set32(8, t.Z - (oz << 16));
+        }
+        else if (type == BattleCamera.TargetType)
+        {
+            var e = camera.EyeController; task.Set32(0, e.X + (ox << 16)); task.Set32(4, e.Y + (oy << 16)); task.Set32(8, e.Z + (oz << 16));
+        }
     }
 
     /// <summary>800b5b3c for one pin; false when it ended.</summary>

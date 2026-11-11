@@ -132,6 +132,8 @@ public sealed class BattlePlayback : IBattleEffectHost
     /// <summary>Sounds the drawings asked for (set, number), for the presentation's sound player.</summary>
     public Action<BattleEffectTask, object, int, uint>? Sounds;
     public void Sound(BattleEffectTask task, object soundSet, int sound, uint routine) => Sounds?.Invoke(task, soundSet, sound, routine);
+    /// <summary>8003a14c on a set's sound, for the presentation's sound player (routine 8003a14c).</summary>
+    public void StopSound(BattleEffectTask task, object soundSet, int sound) => Sounds?.Invoke(task, soundSet, sound, 0x8003a14c);
     public void Spawned(BattleEffectTask child) => Presentation?.Invoke(child);
     public void Released(BattleEffectTask task) => Presentation?.Invoke(task);
 
