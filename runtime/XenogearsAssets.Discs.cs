@@ -20,6 +20,8 @@ public partial class XenogearsAssets
         get
         {
             if (_discs != null) return _discs;
+            // The disc path has one disc set (the copy install at TitleLoop.DiscRoot) shared with its fields and battles.
+            if (TitleLoop.DiscFields) return _discs = DiscFieldView.Discs(TitleLoop.DiscRoot);
             string root = ProjectSettings.GlobalizePath(DiscRoot);
             if (!XenoDiscSet.IsInstalled(root)) throw new InvalidOperationException($"The Xenogears discs are not installed at {root} (disc1/ and disc2/ with disc.json).");
             return _discs = XenoDiscSet.Open(root);

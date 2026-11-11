@@ -1,0 +1,255 @@
+using Godot;
+using System;
+using System.Collections.Generic;
+
+namespace Xeno.Tests;
+
+/// <summary>
+/// Random battles and the world map on the disc path, played like a player with real input (Godot input actions the
+/// title loop reads into the pad word). Start: New Game's campaign from the kernel image (no story variables, wins,
+/// positions or damage are set), field F at entry E, run by its own scripts. The player holds the directions of --walk
+/// (DIR:TICKS,..., the last entry repeats; --cycle repeats the whole list) while no dialogue is up and taps confirm while
+/// one is; in a battle confirm is tapped (attack) until the battle returns.
+/// Stages: a field random encounter (80079288) is fought and must return to its field with rewards from the disc battle
+/// data; with --map the field's world-map exit (56) is walked into, the map is walked (--map-walk) until its random
+/// battle (8007528c / 80075e7c) starts through TitleLoop.StartDiscBattle, is fought and returns to the map at the same
+/// place; then --exit-walk leads to a map exit, entered with confirm (or by contact), which must arrive in a field through
+/// the map's entry table. Args: --disc-root=PATH --field=F --entry=E --walk=... [--map --map-walk=... --exit-walk=...
+/// --exit-field=N] [--capture=PREFIX] [--ticks=N] [--field-battles=N].
+/// </summary>
+public partial class ValidateDiscWorldMap : Node
+{
+    private static readonly Dictionary<string, string> Directions = new() { ["up"] = "ui_up", ["down"] = "ui_down", ["left"] = "ui_left", ["right"] = "ui_right" };
+    private string _capture = ""; private int _captures;
+    private string? _held;
+
+    private static List<(string? Action, int Ticks)> Walk(string text)
+    {
+        var walk = new List<(string?, int)>();
+        foreach (string step in text.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = step.Split(':');
+            if (parts.Length != 2 || !(parts[0] == "none" || parts[0] == "confirm" || Directions.ContainsKey(parts[0])) || !int.TryParse(parts[1], out int count) || count <= 0) throw new ArgumentException("Bad walk step: " + step);
+            walk.Add((parts[0] == "none" ? null : parts[0] == "confirm" ? "ui_accept" : Directions[parts[0]], count));
+        }
+        return walk;
+    }
+
+    /// <summary>Holds the actions of <paramref name="action"/> ("a" or "a+b", a diagonal) and releases the others.</summary>
+    private void Hold(string? action)
+    {
+        if (action == _held) return;
+        var now = action?.Split('+') ?? []; var before = _held?.Split('+') ?? [];
+        foreach (string a in before) if (Array.IndexOf(now, a) < 0) Input.ParseInputEvent(new InputEventAction { Action = a, Pressed = false });
+        foreach (string a in now) if (Array.IndexOf(before, a) < 0) Input.ParseInputEvent(new InputEventAction { Action = a, Pressed = true });
+        _held = action;
+    }
+
+    /// <summary>
+    /// Goal-directed walking as a player steers: in each scene the player first learns where each direction button moves
+    /// the party (12 frames per button), then holds the button or diagonal that best closes on the next point.
+    /// </summary>
+    private sealed class Steering(List<(double X, double Z)> points, string what)
+    {
+        private static readonly string[] Buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
+        private readonly Dictionary<string, (double X, double Z)> _learned = new();
+        private int _learnTick, _index, _stuck; private (double X, double Z) _from; private double _best = double.MaxValue;
+        public bool Done => _index >= points.Count;
+        public void Relearn() { _learnTick = 0; _learned.Clear(); }
+        public string? Want((double X, double Z) me, int tick)
+        {
+            if (Done) return null;
+            if (_learned.Count < 8)
+            {
+                int phase = _learnTick / 12;
+                if (_learnTick % 12 == 2) _from = me;
+                if (_learnTick % 12 == 11) _learned[Buttons[phase]] = (me.X - _from.X, me.Z - _from.Z);
+                if (++_learnTick == 48)
+                {
+                    foreach (var (a, b) in new[] { (0, 1), (1, 2), (2, 3), (3, 0) }) _learned[Buttons[a] + "+" + Buttons[b]] = (_learned[Buttons[a]].X + _learned[Buttons[b]].X, _learned[Buttons[a]].Z + _learned[Buttons[b]].Z);
+                    GD.Print($"DISC_WORLDMAP {what} learned " + string.Join(" ", System.Linq.Enumerable.Select(_learned, pair => $"{pair.Key}=({pair.Value.X:0.#},{pair.Value.Z:0.#})")));
+                }
+                return Buttons[Math.Min(phase, 3)];
+            }
+            var (px, pz) = points[_index]; double gx = px - me.X, gz = pz - me.Z, distance = Math.Sqrt(gx * gx + gz * gz);
+            if (distance < _best - 1) { _best = distance; _stuck = 0; } else _stuck++;
+            if (distance < 12 || _stuck > 720)
+            {
+                GD.Print($"DISC_WORLDMAP {what} {(_stuck > 720 ? "gave up" : "reached")} point={_index} ({px},{pz}) at=({me.X:0},{me.Z:0}) tick={tick}");
+                _index++; _best = double.MaxValue; _stuck = 0; return Done ? null : Want(me, tick);
+            }
+            // Held against something (a person, a corner): side-step for a while, as a player does, then aim again.
+            if (_stuck > 45 && _stuck % 90 < 40) return Buttons[(_stuck / 90 + _index) % 4];
+            string? want = null; double bestScore = double.MinValue;
+            foreach (var (button, way) in _learned)
+            {
+                double length = Math.Sqrt(way.X * way.X + way.Z * way.Z); if (length < 1e-6) continue;
+                double score = (way.X * gx + way.Z * gz) / length;
+                if (score > bestScore) { bestScore = score; want = button; }
+            }
+            return want;
+        }
+    }
+
+    private static List<(double X, double Z)> Points(string text)
+    {
+        var points = new List<(double, double)>();
+        foreach (string point in text.Split(',', StringSplitOptions.RemoveEmptyEntries)) { var p = point.Split(':'); points.Add((double.Parse(p[0]), double.Parse(p[1]))); }
+        return points;
+    }
+
+    public override async void _Ready()
+    {
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        GetTree().CurrentScene = null;
+        int code = 1;
+        try
+        {
+            TitleLoop.DiscFields = true;
+            int field = 15, entry = 0, ticks = 30000, fieldBattles = 1, exitField = -1; bool map = false, cycle = false;
+            Steering? fieldRoute = null, mapRoute = null, exitRoute = null;
+            var walk = Walk("up:90,right:90,down:90,left:90"); List<(string?, int)> mapWalk = Walk("up:60,left:60,down:60,right:60"), exitWalk = new();
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--field=", StringComparison.Ordinal)) field = int.Parse(arg[8..]);
+                else if (arg.StartsWith("--entry=", StringComparison.Ordinal)) entry = int.Parse(arg[8..]);
+                else if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
+                else if (arg.StartsWith("--field-battles=", StringComparison.Ordinal)) fieldBattles = int.Parse(arg[16..]);
+                else if (arg.StartsWith("--exit-field=", StringComparison.Ordinal)) exitField = int.Parse(arg[13..]);
+                else if (arg.StartsWith("--walk=", StringComparison.Ordinal)) walk = Walk(arg[7..]);
+                else if (arg.StartsWith("--map-walk=", StringComparison.Ordinal)) mapWalk = Walk(arg[11..]);
+                else if (arg.StartsWith("--exit-walk=", StringComparison.Ordinal)) exitWalk = Walk(arg[12..]);
+                else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) _capture = arg[10..];
+                else if (arg.StartsWith("--route=", StringComparison.Ordinal)) fieldRoute = new Steering(Points(arg[8..]), "field route");
+                else if (arg.StartsWith("--map-route=", StringComparison.Ordinal)) mapRoute = new Steering(Points(arg[12..]), "map route");
+                else if (arg.StartsWith("--exit-route=", StringComparison.Ordinal)) exitRoute = new Steering(Points(arg[13..]), "exit route");
+                else if (arg == "--map") map = true;
+                else if (arg == "--cycle") cycle = true;
+            }
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
+            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
+            loop.Campaign = null; loop.ChangeField(field, entry);
+            // stage: 0 field walk, 1 map walk to a battle, 2 map walk to an exit, 3 arrived in a field
+            int stage = 0, step = 0, left = walk[0].Item2, battles = 0, fieldWins = 0, mapWins = 0, mapTicks = 0, confirmAge = 0;
+            List<(string?, int)> schedule = walk; int lastField = -1; bool inBattle = false; uint goldBefore = 0; long expBefore = 0; int mapX = 0, mapZ = 0, battleField = -1; WorldMapEncounters? mapOwner = null;
+            string summary = "";
+            for (int tick = 0; tick < ticks; tick++)
+            {
+                if (loop.Failure != "") throw new InvalidOperationException(loop.Failure.Split('\n')[0]);
+                var world = loop.Campaign;
+                bool battle = IsInstanceValid(loop.DiscBattle) || loop.DiscBattleRequest != null;
+                if (battle)
+                {
+                    if (!inBattle)
+                    {
+                        inBattle = true; battles++; battleField = lastField; var request = loop.DiscBattleRequest!.Value;
+                        goldBefore = world!.Gold; expBefore = world.Roster.Get(0).PhysicalExpRemaining;
+                        GD.Print($"DISC_WORLDMAP battle start tick={tick} from={(battleField == TitleLoop.WorldMapField ? "map" : "field")} field={request.Field} formation={request.Formation} entry={request.Entry} resume={request.Resume} map_block={(request.Encounters != null ? 1 : 0)} gold={goldBefore} fei_exp_to_next={expBefore}");
+                    }
+                    if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Field.Visible && (tick % 900 == 300)) await Capture("battle");
+                    confirmAge++; Hold(confirmAge % 12 < 2 ? "ui_accept" : null);
+                    loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    continue;
+                }
+                if (inBattle)
+                {
+                    if (loop.Paused) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
+                    inBattle = false; Hold(null);
+                    var result = (Combat.BattleExit)world!.Variables.Read(Combat.BattleEncounter.FieldResultVariable, false);
+                    long exp = world.Roster.Get(0).PhysicalExpRemaining;
+                    GD.Print($"DISC_WORLDMAP battle end tick={tick} result={result} back_in={loop.FieldId} gold={goldBefore}->{world.Gold} fei_exp_to_next={expBefore}->{exp}");
+                    if (loop.FieldId != battleField) throw new InvalidOperationException($"The battle returned to {loop.FieldId}, not {battleField}.");
+                    if (result != Combat.BattleExit.Victory) throw new InvalidOperationException("The battle was not won: " + result);
+                    if (world.Gold <= goldBefore && exp >= expBefore) throw new InvalidOperationException("The victory awarded neither gold nor experience.");
+                    if (battleField != TitleLoop.WorldMapField) { fieldWins++; summary += $" field_battle={battleField}:won gold+{world.Gold - goldBefore} exp+{expBefore - exp}"; }
+                    else
+                    {
+                        mapWins++; var owner = loop.FieldView!.ScriptState!.WorldMap!;
+                        summary += $" map_battle=won gold+{world.Gold - goldBefore} exp+{expBefore - exp}";
+                        if (owner.X != mapX || owner.Z != mapZ) throw new InvalidOperationException($"The map did not resume where its battle started: ({owner.X >> 12},{owner.Z >> 12}) after, ({mapX >> 12},{mapZ >> 12}) before.");
+                        await Capture("map-after-battle");
+                        stage = 2; schedule = exitWalk.Count > 0 ? exitWalk : mapWalk; step = 0; left = schedule[0].Item2;
+                        GD.Print($"DISC_WORLDMAP map resumed at ({owner.X >> 12},{owner.Z >> 12}) battle at ({mapX >> 12},{mapZ >> 12}) enabled={owner.Enabled}");
+                    }
+                }
+                if (loop.FieldId != lastField && !loop.Paused)
+                {
+                    GD.Print($"DISC_WORLDMAP scene field={loop.FieldId} entry={loop.FieldEntry} tick={tick}");
+                    if (loop.FieldId == TitleLoop.WorldMapField)
+                    {
+                        if (stage == 0) { stage = 1; schedule = mapWalk; step = 0; left = schedule[0].Item2; summary += $" entered_map_from={lastField} arrival_entry={loop.FieldEntry}"; }
+                        mapTicks = 0;
+                    }
+                    else if (stage == 2)
+                    {
+                        summary += $" left_map_to={loop.FieldId}:{loop.FieldEntry}";
+                        if (exitField >= 0 && loop.FieldId != exitField) throw new InvalidOperationException($"The map exit arrived in {loop.FieldId}, not {exitField}.");
+                        stage = 3; mapTicks = 0; fieldWins = 0; schedule = walk; step = 0; left = schedule[0].Item2;
+                    }
+                    lastField = loop.FieldId;
+                }
+                if (stage == 0 && fieldWins >= fieldBattles && !map) { code = 0; break; }
+                if (stage == 3)
+                {
+                    if (IsInstanceValid(loop.DiscField) && loop.DiscField!.Interpreter.Executed > 0 && ++mapTicks == 120) await Capture("field-after-map");
+                    if (mapTicks >= 120 && fieldWins >= fieldBattles) { code = 0; break; }
+                }
+                bool window = IsInstanceValid(loop.DiscField) && loop.DiscField!.Field.Dialogues.Count > 0;
+                bool control = IsInstanceValid(loop.DiscField) ? loop.DiscField!.State.Control.PlayerHold == 0 : IsInstanceValid(loop.FieldView) && loop.FieldView!.WorldMapTasks != null;
+                if (IsInstanceValid(loop.FieldView) && loop.FieldView!.WorldMapTasks != null)
+                {
+                    mapTicks++;
+                    if (mapTicks == 90) await Capture("map");
+                    var owner = loop.FieldView.ScriptState!.WorldMap!;
+                    if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} prompt=\"{(loop.FieldView.Field.InputPrompt.Visible ? loop.FieldView.Field.InputPrompt.Text : "")}\"");
+                    // A shown exit name (stage 2): confirm enters it as a player does.
+                    if (stage == 2 && loop.FieldView.Field.InputPrompt.Visible && exitRoute is null or { Done: true }) { confirmAge++; Hold(confirmAge % 12 < 2 ? "ui_accept" : null); loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
+                }
+                if (window || !control) { confirmAge++; Hold(window && confirmAge % 12 < 2 ? "ui_accept" : null); }
+                else if ((stage == 0 ? fieldRoute : stage == 1 ? mapRoute : stage == 2 ? exitRoute : null) is { Done: false } route && Position(loop) is { } me)
+                {
+                    confirmAge = 0; Hold(route.Want(me, tick));
+                }
+                else
+                {
+                    confirmAge = 0; Hold(schedule[step].Item1);
+                    if (--left <= 0 && (step < schedule.Count - 1 || cycle)) { step = (step + 1) % schedule.Count; left = schedule[step].Item2; }
+                }
+                if (tick % 120 == 0 && IsInstanceValid(loop.DiscField))
+                {
+                    var view = loop.DiscField!; var enc = view.Host.Encounters; var at = Position(loop) ?? (0, 0);
+                    GD.Print($"DISC_WORLDMAP field tick={tick} field={view.FieldId} at=({at.Item1:0},{at.Item2:0}) held={_held} executed={view.Interpreter.Executed} hold={view.State.Control.PlayerHold} period={enc.Period} countdown={enc.Countdown}");
+                }
+                loop._PhysicsProcess(1.0 / 60);
+                // Where the party stands after the frame (the frame that chose a battle moved it first).
+                // The map owner keeps the party's place (20.12) of the frame that chose a battle.
+                if (mapOwner != null) { mapX = mapOwner.X; mapZ = mapOwner.Z; }
+                mapOwner = IsInstanceValid(loop.FieldView) ? loop.FieldView!.ScriptState?.WorldMap : null;
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+            Hold(null);
+            if (code == 0) GD.Print($"DISC_WORLDMAP_PASS start={field}:{entry} battles={battles} field_wins={fieldWins} map_wins={mapWins}{summary}");
+            else GD.Print($"DISC_WORLDMAP incomplete stage={stage} field={loop.FieldId} battles={battles}{summary}");
+        }
+        catch (Exception error) { GD.PrintErr("DISC_WORLDMAP error " + error); await Capture("error"); }
+        Hold(null);
+        GetTree().Quit(code);
+    }
+
+    /// <summary>The controlled party member's place: field units (the interpreter's actor words) in a field, map units on the map.</summary>
+    private static (double X, double Z)? Position(TitleLoop loop)
+    {
+        if (IsInstanceValid(loop.DiscField) && loop.DiscField!.Host.TryActorPosition(loop.DiscField.Host.ControlledActor, out var me)) return (me.X / 65536.0, me.Z / 65536.0);
+        if (IsInstanceValid(loop.FieldView) && loop.FieldView!.ScriptState?.WorldMap is { } owner) return (owner.X / 4096.0, owner.Z / 4096.0);
+        return null;
+    }
+
+    private async System.Threading.Tasks.Task Capture(string what)
+    {
+        if (_capture == "" || DisplayServer.GetName() == "headless") return;
+        await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+        using var image = GetViewport().GetTexture().GetImage();
+        string path = $"{_capture}-{++_captures:d2}-{what}.png";
+        image.SavePng(path); GD.Print("DISC_WORLDMAP capture " + path);
+    }
+}
