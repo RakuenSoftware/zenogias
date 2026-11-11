@@ -110,6 +110,7 @@ internal static class DiscBattleContracts
                 }
                 catch (Xeno.Battle.BattleEventException error) { stop = "event: " + error.Message; break; }
                 catch (Xeno.Battle.BattleEffectException error) { stop = "event drawing: " + error.Message; break; }
+                catch (Xeno.Battle.GearProgramException error) { stop = "event Gear: " + error.Message; break; }
                 calling = false;
             }
             if (state.Cycle.Stage == TurnStage.Finished)
@@ -135,7 +136,7 @@ internal static class DiscBattleContracts
             if (drawing != null)
             {
                 long before = playback.Completed;
-                try { drawing.Frame(); } catch (Xeno.Battle.BattleEffectException error) { stop = error.Message; break; }
+                try { drawing.Frame(); } catch (Xeno.Battle.BattleEffectException error) { stop = error.Message; break; } catch (Xeno.Battle.GearProgramException error) { stop = error.Message; break; }
                 if (playback.Completed != before) receipts++;
             }
             else if (playback.AwaitingPlayback && encounter.CompletePlayback(playback.Requested)) receipts++;
