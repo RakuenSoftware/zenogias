@@ -142,6 +142,13 @@ public interface IFieldHost
     void FaceDirection(int actor, int direction);
     /// <summary>Kernel ratan2 8004b32c(a, b).</summary>
     int Ratan2(int a, int b);
+    /// <summary>8007b1c4(x, z, layer, &amp;point): the triangle of walk layer <paramref name="layer"/> under (x, z) (-1 off the
+    /// layer) and the surface height there (point +2, y down).</summary>
+    int SurfaceAt(int layer, int x, int z, out int height);
+    /// <summary>800afb54: the field's walk layer count.</summary>
+    int WalkLayers { get; }
+    /// <summary>Script entity +0x10: the walk layer the actor stands on.</summary>
+    void SetActorLayer(int actor, int layer);
     /// <summary>e8/e9: the drawn position (field entity +0x20/+0x24/+0x28, whole units) of the axes given; the script
     /// position (entity +0x20..) is left as it is.</summary>
     void SetDrawnPosition(int actor, int? x, int? y, int? z);
@@ -247,6 +254,17 @@ public class UnboundFieldHost : IFieldHost
     public virtual void FaceDirection(int actor, int direction) => Calls.Add($"face({actor},{direction})");
     public System.Func<int, int, int> Atan2 = static (_, _) => throw new System.InvalidOperationException("The test host has no ratan2 table.");
     public virtual int Ratan2(int a, int b) => Atan2(a, b);
+    /// <summary>Surface heights per layer (the jump oracle supplies them); a layer without one is off the surface.</summary>
+    public readonly System.Collections.Generic.Dictionary<int, (int Triangle, int Height)> Surfaces = new();
+    public virtual int SurfaceAt(int layer, int x, int z, out int height)
+    {
+        Calls.Add($"surface({layer},{x},{z})");
+        var found = Surfaces.TryGetValue(layer, out var surface) ? surface : (-1, 0);
+        height = found.Item2; return found.Item1;
+    }
+    public int WalkLayers { get; set; } = 1;
+    public readonly System.Collections.Generic.Dictionary<int, int> Layers = new();
+    public virtual void SetActorLayer(int actor, int layer) => Layers[actor] = layer;
     public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     public int CurrentField { get; set; }

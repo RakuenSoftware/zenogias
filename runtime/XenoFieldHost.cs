@@ -382,6 +382,19 @@ public sealed class XenoFieldHost : IFieldHost
     }
     /// <summary>Kernel ratan2 8004b32c over the executable's octant (BattlingArctangent.FromExecutable).</summary>
     public int Ratan2(int a, int b) => (Arctangent ?? throw new InvalidOperationException("The field host has no ratan2 table.")).Atan2(a, b);
+    /// <summary>8007b1c4: the scene's walk layer <paramref name="layer"/> under (x, z): its triangle and height (field units,
+    /// y down). Retail finds the triangle by the point's x/z alone; the scene projects from above the highest walk height.</summary>
+    public int SurfaceAt(int layer, int x, int z, out int height)
+    {
+        height = 0;
+        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length) return -1;
+        var hit = Scene.SurfacePosition(new Vector3(x / 64f, 0, z / 64f), -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
+        if (!hit.Ok) return -1;
+        height = (int)MathF.Round(-hit.Position.Y * 64); return hit.Triangle;
+    }
+    public int WalkLayers => Scene.WalkmeshLayers.Length;
+    /// <summary>Entity +0x10: the actor's walk layer in the scene (as 8009fa54's entrance layer).</summary>
+    public void SetActorLayer(int actor, int layer) => Scene.ActorWalkmeshes[Id(actor)] = layer;
     /// <summary>e8/e9: the drawn position of the given axes (whole field units; y grows downward).</summary>
     public void SetDrawnPosition(int actor, int? x, int? y, int? z)
     {
