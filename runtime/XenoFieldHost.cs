@@ -360,11 +360,17 @@ public sealed partial class XenoFieldHost : IFieldHost
         if ((uint)character >= 11) throw new InvalidOperationException($"fe a1: character {character} has no record (retail writes past the eleven).");
         World.Roster.Get(character).Gear.Id = (sbyte)gear;
     }
+    /// <summary>Character record +0x4c: CharacterState.Hp.</summary>
+    public int CharacterHp(int character) => checked((int)Member(character).Hp);
+    public void SetCharacterHp(int character, int hp) => Member(character).Hp = hp & 0xffff;
+    private CharacterState Member(int character) => (uint)character < 11 && World.Roster.TryGet(character, out var member) ? member
+        : throw new InvalidOperationException($"Character {character} has no record.");
     /// <summary>The inventory banks as XenoWorld.Inventory holds them (an empty slot is item 0, count 0).</summary>
     public int ItemSlots(int category) => World.Inventory.Categories[category].Length;
     public (int Item, int Count) ItemSlot(int category, int index) { var slot = World.Inventory.Categories[category][index]; return (slot.Item, slot.Quantity); }
     public void SetItemSlot(int category, int index, int item, int count)
     {
+        if (item == 0xff && count == 0) { World.Inventory.Categories[category][index] = default; return; }   // 8009640c's emptied slot (id 0xff)
         if (item is <= 0 or > 255 || count is < 0 or > 99) throw new InvalidOperationException($"Item slot {category}/{index}: id {item} count {count} has no inventory form.");
         World.Inventory.Categories[category][index] = new ItemStack { Item = item, Quantity = count };
     }

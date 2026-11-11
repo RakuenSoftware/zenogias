@@ -25,6 +25,48 @@ public sealed partial class FieldInterpreter
         });
         // 8c item (8009631c -> 8009635c): one more of the item (800acdec; category = item >> 8, id = its low byte).
         Register(0x8c, static vm => { vm.GiveItem(vm.ImmediateOrVariable(1)); vm.Advance(3); });
+        // 8e amount target (80095f24): gold (u32) at least the u32 at +1: PC + 7, else PC = u16 at +5.
+        Register(0x8e, static vm =>
+        {
+            uint amount = (uint)(vm.U16(1) | vm.U16(3) << 16);
+            if ((uint)vm.Host.Gold >= amount) vm.Advance(7); else vm.JumpTo(vm.U16(5));
+        });
+        // 34 item variable (80096214): the variable at +3 = the count of the item's slot (the first holding it with a count),
+        // or 0; 5 bytes.
+        Register(0x34, static vm =>
+        {
+            int item = vm.ImmediateOrVariable(1), slot = vm.ItemSlotOf(item);
+            vm.Set(vm.U16(3), slot < 0 ? 0 : vm.Host.ItemSlot(item >> 8, slot).Count);
+            vm.Advance(5);
+        });
+        // 8d item (8009640c): one fewer of it in its slot; at 0 the slot's id becomes 0xff; 3 bytes.
+        Register(0x8d, static vm =>
+        {
+            int item = vm.ImmediateOrVariable(1), slot = vm.ItemSlotOf(item);
+            if (slot >= 0)
+            {
+                var (held, count) = vm.Host.ItemSlot(item >> 8, slot);
+                count = (count - 1) & 0xff;
+                vm.Host.SetItemSlot(item >> 8, slot, count == 0 ? 0xff : held, count);
+            }
+            vm.Advance(3);
+        });
+        // 7b amount flags (800969fc): the party slots of mask 800aea2c[flags &amp; 3] (7, 1, 2, 4) whose character
+        // (80062590) is not 0xff lose amount HP (+0x4c, u16), never below 1 (800968cc); amount s16 at +1 (flags 0x80) or the
+        // variable; 4 bytes.
+        Register(0x7b, static vm =>
+        {
+            int amount = vm.Operand(1, vm.U8(3), 0x80);
+            int mask = (short)vm.Host.OverlayHalf(PartySlotMasks + 2 * (vm.U8(3) & 3));
+            for (int slot = 0; slot < 3; slot++, mask >>= 1)
+            {
+                int character = vm.Host.PartyCharacter(slot);
+                if (character == 0xff || (mask & 1) == 0) continue;
+                int hp = (vm.Host.CharacterHp(character) & 0xffff) - amount;
+                vm.Host.SetCharacterHp(character, hp > 0 ? hp : 1);
+            }
+            vm.Advance(4);
+        });
         Register(0x79, static vm => { vm.Host.RestoreCharacters(ether: false); vm.Advance(1); });   // 80097264
         Register(0x7a, static vm => { vm.Host.RestoreCharacters(ether: true); vm.Advance(1); });    // 800972ac
         // ba / bb bit (800965a8 / 800965f4): recruited bit (operand byte) set / cleared in the u16 at +0x1d30; 2 bytes.
@@ -36,6 +78,23 @@ public sealed partial class FieldInterpreter
         Register(0x1a2, static vm => { vm.Yielded = true; if (vm.Host.Sound.PendingMusic != -1) vm.Advance(2); });
     }
 
+    /// <summary>Overlay table 800aea2c: the party-slot masks 7b selects with its flags (7, 1, 2, 4).</summary>
+    private const int PartySlotMasks = unchecked((int)0x800aea2c);
+
+    /// <summary>80095124 and its bank siblings: the first slot of the item's bank (item &gt;&gt; 8, 0..4) holding its id with a
+    /// count, or -1.</summary>
+    private int ItemSlotOf(int item)
+    {
+        int category = item >> 8, id = item & 0xff;
+        if ((uint)category >= 5) return -1;
+        for (int index = 0, slots = Host.ItemSlots(category); index < slots; index++)
+        {
+            var (held, count) = Host.ItemSlot(category, index);
+            if (held == id && count != 0) return index;
+        }
+        return -1;
+    }
+
     /// <summary>
     /// 8009635c(item): category = item &gt;&gt; 8 (0..4, else nothing happens). The first slot holding the id with a count
     /// (80094e8c and its bank siblings) gets one more while below 99; with none, the first slot whose count or id is 0
@@ -45,12 +104,11 @@ public sealed partial class FieldInterpreter
     {
         int category = item >> 8, id = item & 0xff;
         if ((uint)category >= 5) return;
-        int slots = Host.ItemSlots(category);
-        for (int index = 0; index < slots; index++)
+        int slots = Host.ItemSlots(category), found = ItemSlotOf(item);
+        if (found >= 0)
         {
-            var (held, count) = Host.ItemSlot(category, index);
-            if (held != id || count == 0) continue;
-            if (count < 99) Host.SetItemSlot(category, index, held, count + 1);
+            int count = Host.ItemSlot(category, found).Count;
+            if (count < 99) Host.SetItemSlot(category, found, id, count + 1);
             return;
         }
         for (int index = 0; index < slots; index++)
