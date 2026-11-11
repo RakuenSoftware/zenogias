@@ -54,6 +54,7 @@ class Sandbox:
                                (0x800b0078, ENTITIES), (0x800b06b8, ACTORS), (0x800afd1c, 0), (0x800b00c0, 0), (0x800affec, case['ended'])):
             self.w(address, struct.pack('<I', value))
         self.w(0x8005a444, struct.pack('<3I', *case['party']))
+        self.w(0x800afe9c, struct.pack('<H', case['pad'])); self.w(0x800afc6c, struct.pack('<H', case['accumulated']))
         self.w(VARS, bytes.fromhex(case['vars']))
         for actor, entity in enumerate(case['entities']):
             self.w(ACTORS + actor * 0x5c + 0x4c, struct.pack('<I', ENTITIES + actor * 0x200))
@@ -62,10 +63,10 @@ class Sandbox:
         cpu.emu_start(self.table[code[0]], RETURN, count=100000)
         if cpu.reg_read(UC_MIPS_REG_PC) != RETURN: raise RuntimeError(f"handler for {code[0]:02x} did not return")
         return dict(vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
-                    yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
+                    accumulated=struct.unpack('<H', self.r(0x800afc6c, 2))[0], yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
 
     def write_entity(self, base, e):
-        self.w(base + 4, struct.pack('<I', e['flags4']))
+        self.w(base, struct.pack('<I', e['flags0'])); self.w(base + 4, struct.pack('<I', e['flags4']))
         self.w(base + 0x78, struct.pack('<4H', *e['stack']))
         for i, s in enumerate(e['slots']):
             self.w(base + 0x8c + 8 * i, struct.pack('<HBBI', s['pc'], s['counter'], s['script'], s['flags']))
@@ -73,7 +74,7 @@ class Sandbox:
         self.w(base + 0x12c, struct.pack('<I', e['flags12c']))
 
     def read_entity(self, base):
-        flags4, = struct.unpack('<I', self.r(base + 4, 4))
+        flags0, flags4 = struct.unpack('<2I', self.r(base, 8))
         stack = list(struct.unpack('<4H', self.r(base + 0x78, 8)))
         slots = []
         for i in range(8):
@@ -81,7 +82,7 @@ class Sandbox:
             slots.append(dict(pc=pc, counter=counter, script=script, flags=flags))
         pc, current, waited = struct.unpack('<HBB', self.r(base + 0xcc, 4))
         flags12c, = struct.unpack('<I', self.r(base + 0x12c, 4))
-        return dict(flags4=flags4, stack=stack, slots=slots, pc=pc, current=current, waited=waited, flags12c=flags12c)
+        return dict(flags0=flags0, flags4=flags4, stack=stack, slots=slots, pc=pc, current=current, waited=waited, flags12c=flags12c)
 
 
 def variable(rng):
@@ -95,7 +96,7 @@ def random_slot(rng, free_bias=0.5):
 
 
 def random_entity(rng):
-    return dict(flags4=(0x100000 if rng.random() < 0.1 else 0), stack=[rng.randrange(0x400) for _ in range(4)],
+    return dict(flags0=rng.randrange(1 << 32) & ~1, flags4=(0x100000 if rng.random() < 0.1 else 0) | rng.randrange(0, 0x800), stack=[rng.randrange(0x400) for _ in range(4)],
                 slots=[random_slot(rng) for _ in range(8)], pc=START, current=rng.randrange(8), waited=rng.randrange(8),
                 flags12c=rng.randrange(0, 4) << 6)
 
@@ -119,12 +120,17 @@ def instruction(rng, op):
         return bytes([op]) + u16(variable(rng)) + second + bytes([flags])
     if op in (0x41, 0x42): return bytes([op]) + u16(variable(rng)) + (u16(0x8000 | rng.randrange(0, 40)) if rng.random() < 0.7 else u16(variable(rng)))
     if op in (0x84, 0x85, 0x86): return bytes([op]) + (u16(0x8000 | rng.randrange(0, 0x8000)) if rng.random() < 0.7 else u16(variable(rng))) + u16(rng.randrange(0x400))
-    if op in (0x00, 0x04, 0x0d, 0x13, 0xfd, 0xff): return bytes([op])
+    if op in (0x00, 0x04, 0x0d, 0x13, 0xfd, 0xff, 0x2a, 0x2b, 0xcd, 0xce, 0xc6): return bytes([op])
+    if op in (0x31, 0x32, 0xe2, 0xe3): return bytes([op]) + u16(rng.choice([1 << rng.randrange(16), rng.randrange(0x10000)])) + u16(rng.randrange(0x400))
+    if op == 0x33: return bytes([op])
+    if op == 0x1f: return bytes([op, rng.randrange(256)])
+    if op == 0x20: return bytes([op]) + (u16(0x8000 | rng.randrange(0, 0x8000)) if rng.random() < 0.7 else u16(variable(rng)))
+    if op == 0x107: return bytes([0xfe, 0x07, rng.choice([0, 1, 2, rng.randrange(256)])])
     raise ValueError(op)
 
 
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff]
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3]
 
 
 def main():
@@ -135,7 +141,7 @@ def main():
         for _ in range(per):
             case = dict(code=instruction(rng, op).hex(), bitmap=bytes(rng.randrange(256) for _ in range(0x80)).hex(),
                         entries=[[rng.randrange(0x400) for _ in range(32)] for _ in range(ACTOR_COUNT)],
-                        party=[rng.choice([0, 1, 2, 3, 0xff]) for _ in range(3)], ended=rng.randrange(2),
+                        party=[rng.choice([0, 1, 2, 3, 0xff]) for _ in range(3)], pad=rng.choice([0, 1 << rng.randrange(16), rng.randrange(0x10000)]), accumulated=rng.choice([0, rng.randrange(0x10000)]), ended=rng.randrange(2),
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=[random_entity(rng) for _ in range(ACTOR_COUNT)])
             case['after'] = box.run(case)
             cases.append(case)

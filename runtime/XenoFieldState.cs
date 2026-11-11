@@ -229,6 +229,9 @@ public sealed class XenoFieldState
         return (int)((uint)(_squareRoots[normalized-64]<<((31-leading)/2))>>12);
     }
     public readonly ScriptVariables Variables = new(0x400,0x400);
+    /// <summary>8005a444..8005a44c: the field actor standing for party slot 0..2 (0xff while empty); set by 16 (800a08b8)
+    /// and read by actor operands 0xff/0xfe/0xfd (8009cdb4).</summary>
+    public readonly int[] PartyActors = [0xff, 0xff, 0xff];
     public readonly ScriptEntityState[] Entities;
     public readonly ScriptRequestState[] Requests;
     public readonly FieldParticleOperands ParticleOperands = new();

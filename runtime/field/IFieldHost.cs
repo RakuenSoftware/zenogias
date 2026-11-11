@@ -17,12 +17,6 @@ namespace Xeno.Field;
 public interface IFieldHost
 {
     /// <summary>
-    /// Whether the actor's field entity takes part in script scheduling this frame: field entity +0x58 &amp; 0xf00
-    /// non-zero (800a20a4). Actors outside that state keep their slots but do not run.
-    /// </summary>
-    bool ActorScheduled(int actor);
-
-    /// <summary>
     /// Field change in progress (800adb1c set) with one of 800adbe0/800adbe4/800adbec still clear: the frame's
     /// script loop stops before the next actor (800a20d4) and a running script stops after its instruction (800a1f94).
     /// </summary>
@@ -43,21 +37,34 @@ public interface IFieldHost
     int PartyActor(int slot);
 
     /// <summary>
-    /// After an actor's entry-0 script ran at field start without setting up its graphics (800a2f40), retail
-    /// gives it the default setup 80076ac0(actor, 0, [800afb1c] model 0, 0, 0, 0x80, 0) and flag 0x800 in +4.
+    /// 80076ac0(actor, vram slot, sprite setup, clut bank, clut x, p6, p7): gives the actor its sprite drawing from
+    /// member <see cref="FieldSpriteSetup.BankMember"/> of the archive's sprite-bank section and places it at the
+    /// actor's position (800a0c94). Callers: bc (800a0d74), field start for actors whose entry 0 did not set up
+    /// graphics (800a2f68), the 0b/16 initialisers.
     /// </summary>
-    void DefaultActorGraphics(int actor);
+    void ActorSprite(int actor, in FieldSpriteSetup setup);
+
+    /// <summary>Pad-1 words as the field reads them: the held buttons (800afe9c, read by 31/e2 at 800961a4) and the
+    /// buttons pressed since the last 33 (800afc6c, read by 32/e3, cleared by 33 at 80096204).</summary>
+    int Buttons { get; }
+    int AccumulatedButtons { get; set; }
 }
+
+/// <summary>The arguments of 80076ac0 after the actor: VRAM slot, sprite-bank member, CLUT bank, CLUT x, and the two
+/// trailing words (0x80 and 0/1 at every caller read so far).</summary>
+public readonly record struct FieldSpriteSetup(int VramSlot, int BankMember, int ClutBank, int ClutX, int Scale, int Mode);
 
 /// <summary>A minimal host with no engine behind it (every actor scheduled, nothing suspended): for scripts and tests that only use the interpreter's own opcodes.</summary>
 public class UnboundFieldHost : IFieldHost
 {
     private readonly int[] _party;
     public UnboundFieldHost(params int[] party) { _party = party.Length == 3 ? party : [0xff, 0xff, 0xff]; }
-    public virtual bool ActorScheduled(int actor) => true;
     public virtual bool ScriptsSuspended => false;
     public virtual bool FirstActorOnly => false;
     public virtual bool PartyActorsSuspended => false;
     public virtual int PartyActor(int slot) => _party[slot];
-    public virtual void DefaultActorGraphics(int actor) { }
+    public int Buttons { get; set; }
+    public int AccumulatedButtons { get; set; }
+    public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
+    public virtual void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
 }

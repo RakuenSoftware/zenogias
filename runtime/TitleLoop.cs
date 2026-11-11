@@ -65,12 +65,35 @@ public partial class TitleLoop : Node
         for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
         // 800790a8: a field that starts with battle result 1 frees the piece an encounter kept (80085eec).
         Audio.StopMusic(); Audio.DiscardSuspendedMusic();
-        FieldId = -1; FieldGearGraphics=false; FieldEntry = 0; FieldView = null; Failure = ""; Paused = false; TitleConfirmConsumed = false; SceneTickAccumulator = 0;
+        FieldId = -1; FieldGearGraphics=false; FieldEntry = 0; FieldView = null; DiscField = null; Failure = ""; Paused = false; TitleConfirmConsumed = false; SceneTickAccumulator = 0;
         if (MovieOverlay != null) { MovieOverlay.QueueFree(); MovieOverlay = null; }
         _ = _scenes.ChangeScene("res://scenes/startup.tscn", 0);
     }
+    /// <summary>
+    /// The single switch for the disc path: fields load from the copied disc and run their original scripts
+    /// (<see cref="DiscFieldView"/>) instead of installed converted events. On with XENO_DISC_FIELDS=1 or the user
+    /// argument --disc-fields; the copy install's root is <see cref="DiscRoot"/> (--disc-root=PATH).
+    /// </summary>
+    public static bool DiscFields = OS.GetEnvironment("XENO_DISC_FIELDS") == "1" || Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--disc-fields");
+    public static string DiscRoot = Array.Find(OS.GetCmdlineUserArgs(), a => a.StartsWith("--disc-root=", StringComparison.Ordinal))?[12..] ?? ProjectSettings.GlobalizePath("user://xenogears/");
+    /// <summary>Field frames per second on the disc path: the field loop runs every second vertical blank (30 Hz),
+    /// the rate the converter also used (presentation_hz 30).</summary>
+    public const int DiscFieldHz = 30;
+    public DiscFieldView? DiscField;
+
+    public void DiscFieldReady(DiscFieldView view)
+    {
+        DiscField = view; SceneTickHz = DiscFieldHz; SceneTickAccumulator = 0; Audio.PresentationHz = SceneTickHz; Paused = false;
+    }
+
     public void ChangeField(int id, int entry = 0, WorldMapArrival? worldMap = null)
     {
+        if (DiscFields)
+        {
+            RetireTitle(); DiscField = null; FieldId = id & 0x3fff; FieldEntry = entry; FieldView = null; SceneTickAccumulator = 0; Paused = true;
+            _ = _scenes.ChangeScene("res://scenes/field/disc_field.tscn", 0);
+            return;
+        }
         RetireTitle();
         if (IsInstanceValid(FieldView)) FieldView!.RetireTypedEvents();
         if(_nativeSuspendedField is { } retained) {retained.View.RetireTypedEvents();_nativeSuspendedField=null;}
@@ -190,6 +213,16 @@ public partial class TitleLoop : Node
                 Title.SetInput((Input.IsActionPressed(AcceptAction) ? 0x20 : 0) | (Input.IsActionPressed(CancelAction) ? 0x40 : 0) | (Input.IsActionPressed(UpAction) ? 0x1000 : 0) | (Input.IsActionPressed(RightAction) ? 0x2000 : 0) | (Input.IsActionPressed(DownAction) ? 0x4000 : 0) | (Input.IsActionPressed(LeftAction) ? 0x8000 : 0));
                 Title.AdvanceTick(); ApplyTitleHandoff();
             }
+            return;
+        }
+        if (DiscFields && IsInstanceValid(DiscField))
+        {
+            try
+            {
+                SceneTickAccumulator += delta * SceneTickHz;
+                while (SceneTickAccumulator >= 1 - .000001 && !Paused && !GetTree().Paused && IsInstanceValid(DiscField)) { SceneTickAccumulator -= 1; DiscField!.Tick(); }
+            }
+            catch (Exception error) { FieldFailed("Disc field tick failed: " + error.Message); }
             return;
         }
         if (!IsInstanceValid(FieldView) || FieldView!.ScriptEvents==null) return;
