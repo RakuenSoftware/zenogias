@@ -38,6 +38,8 @@ HOLD, SWITCHES, LIFECYCLE, LIFECYCLE_SIZE = 0x800b2176, 0x800b21d0, 0x800adbd8, 
 BUSY, FIELD, STYLE, CONTROLLED = (0x8004f308, 0x800adb90), 0x8004f34c, (0x800b0048, 0x800afd14), 0x800b226c
 OBJECTS = 0x801b0000   # drawn objects the actor records point at (+4)
 AMBIENT, TRACK_HEIGHT = 0x800b225c, 0x800b21cd   # fe 3f back colour, fe 25 follow height byte
+WARP, WARP_SIZE, WARP_BUFFERS = 0x800b2078, 0x3c, 0x800adb24   # fe 26 / fe 27 distortion words (FieldScreenWarp), its buffers flag
+FADE = (0x800adc04, 0x800adc08)   # the field loop's screen state (i32, 2 while a field runs) and the fader hold (s16)
 # COP2 code the camera handlers reach: SquareRoot0 / VectorNormal (80048c4c..), Square0 (8004a414), SetGeomScreen (8004a14c).
 GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a14c, 0x8004a150))
 WINDOWS, STUB, BLOCK = 0x800c26b0, 0x80170000, 0x80171000
@@ -148,6 +150,8 @@ class Sandbox:
                 self.w(ENTITIES + actor * 0x200 + 0x30, struct.pack('<7i', *case['motion'][actor]))
                 self.w(ACTORS + actor * 0x5c + 4, struct.pack('<I', OBJECTS + actor * 0x40)); self.w(OBJECTS + actor * 0x40 + 0xc, struct.pack('<3i', *case['object'][actor]))
             self.w(AMBIENT, bytes(case['ambient'])); self.w(TRACK_HEIGHT, bytes([case['track_height']]))
+            if 'warp' in case: self.w(WARP, bytes.fromhex(case['warp'])); self.w(WARP_BUFFERS, struct.pack('<I', case['warp_buffers']))
+            if 'fade' in case: self.w(FADE[0], struct.pack('<i', case['fade'][0])); self.w(FADE[1], struct.pack('<h', case['fade'][1]))
         self.gte = Gte(); self.projection = None
         for index, window in enumerate(case['windows']):
             for name, offset, kind in WINDOW_FIELDS: self.w(WINDOWS + index * 0x498 + offset, struct.pack('<' + kind, window.get(name, DIALOGUE_DEFAULTS['windows'][0][name])))
@@ -155,6 +159,7 @@ class Sandbox:
         for (address, kind), value in zip(GATES, case['gates']): self.w(address, struct.pack('<' + kind, value))
         self.w(STUB, words(case['disc'], 0, case['screen_point'][0], case['screen_point'][1]) + bytes(0x70))
         self.w(BLOCK, bytes.fromhex(case['block'])); self.w(0x800adbf0, struct.pack('<I', BLOCK))
+        if code[0] == 0x47: self.w(0x800821f4, words(0x03e00008, 0))   # the exit walk's animation call (drawing; not compared)
         # 8009c154 runs; its disc and memory calls are stubbed: the read poll 80028a60 finds the read done, 80070340 (upload)
         # counts at STUB+0x70, 800288ec sizes, 80031bdc allocates, 80028470 / 80029afc / 800320e8 return.
         self.w(0x80028a60, words(0x03e00008, 0x00001021)); self.w(0x800288ec, words(0x03e00008, 0x24020800)); self.w(0x80031bdc, words(0x03e00008, 0x3c028016))
@@ -170,6 +175,8 @@ class Sandbox:
             self.write_entity(ENTITIES + actor * 0x200, entity)
             self.w(ENTITIES + actor * 0x200 + 0x20, struct.pack('<3i', *case['positions'][actor]))
             self.w(ENTITIES + actor * 0x200 + 0x104, struct.pack('<2H', *case['directions'][actor]))
+            if 'rotation' in case: self.w(ACTORS + actor * 0x5c + 0x52, struct.pack('<H', case['rotation'][actor]))
+            if 'stuck' in case: self.w(ENTITIES + actor * 0x200 + 0x68, struct.pack('<4h', *case['stuck'][actor]))
         battle = case.get('battle', BATTLE_DEFAULTS)
         self.w(0x800b2356, bytes([battle['scripted']]))
         for address in (0x8005954c, 0x80059508, 0x800594f8): self.w(address, b'\xee')
@@ -190,7 +197,7 @@ class Sandbox:
                     request=list(struct.unpack('<11i', self.r(STUB + 0x20, 44))) if struct.unpack('<I', self.r(STUB + 0x60, 4))[0] else None,
                     transition=[struct.unpack('<I', self.r(0x800b217c, 4))[0], struct.unpack('<H', self.r(0x800b21d6, 2))[0]], 
                     accumulated=struct.unpack('<H', self.r(0x800afc6c, 2))[0], yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0],
-                    camera=self.r(CAMERA, CAMERA_SIZE).hex(), screen=self.r(SCREEN, SCREEN_SIZE).hex(), release=struct.unpack('<I', self.r(RELEASE, 4))[0], budget=struct.unpack('<I', self.r(BUDGET, 4))[0], projection=self.projection, hold=struct.unpack('<h', self.r(HOLD, 2))[0], switches=list(self.r(SWITCHES, 2)), lifecycle=self.r(LIFECYCLE, LIFECYCLE_SIZE).hex(), ambient=list(self.r(AMBIENT, 3)), field=struct.unpack('<i', self.r(FIELD, 4))[0], style=[struct.unpack('<i', self.r(a, 4))[0] for a in STYLE], track_height=self.r(TRACK_HEIGHT, 1)[0], motion=[list(struct.unpack('<7i', self.r(ENTITIES + a * 0x200 + 0x30, 28))) for a in range(ACTOR_COUNT)], object=[list(struct.unpack('<3i', self.r(OBJECTS + a * 0x40 + 0xc, 12))) for a in range(ACTOR_COUNT)])
+                    camera=self.r(CAMERA, CAMERA_SIZE).hex(), screen=self.r(SCREEN, SCREEN_SIZE).hex(), release=struct.unpack('<I', self.r(RELEASE, 4))[0], budget=struct.unpack('<I', self.r(BUDGET, 4))[0], projection=self.projection, hold=struct.unpack('<h', self.r(HOLD, 2))[0], switches=list(self.r(SWITCHES, 2)), lifecycle=self.r(LIFECYCLE, LIFECYCLE_SIZE).hex(), ambient=list(self.r(AMBIENT, 3)), field=struct.unpack('<i', self.r(FIELD, 4))[0], style=[struct.unpack('<i', self.r(a, 4))[0] for a in STYLE], track_height=self.r(TRACK_HEIGHT, 1)[0], warp=self.r(WARP, WARP_SIZE).hex(), stuck=[list(struct.unpack('<4h', self.r(ENTITIES + a * 0x200 + 0x68, 8))) for a in range(ACTOR_COUNT)], fade=[struct.unpack('<i', self.r(FADE[0], 4))[0], struct.unpack('<h', self.r(FADE[1], 2))[0]], motion=[list(struct.unpack('<7i', self.r(ENTITIES + a * 0x200 + 0x30, 28))) for a in range(ACTOR_COUNT)], object=[list(struct.unpack('<3i', self.r(OBJECTS + a * 0x40 + 0xc, 12))) for a in range(ACTOR_COUNT)])
 
     def write_entity(self, base, e):
         self.w(base, struct.pack('<I', e['flags0'])); self.w(base + 4, struct.pack('<I', e['flags4']))
@@ -332,12 +339,19 @@ def camera_instruction(rng, op):
     if op == 0x98: return bytes([op]) + literal_or_variable(rng, [1, 4, 200]) + literal_or_variable(rng, [0, 3])
     if op == 0x12: return bytes([op]) + literal_or_variable(rng, [1, 4, 200]) + literal_or_variable(rng, [0, 3]) + literal_or_variable(rng, [0, 1, 6]) + literal_or_variable(rng, [1, 30])
     if op in (0x5a, 0x5b): return bytes([op])
+    # 0 frames divide by zero (80071dcc / 80071e58); Unicorn's div does not leave the R3000's LO (-1 / +1), so no case uses it.
+    if op == 0x126: return bytes([0xfe, 0x26]) + b''.join(literal_or_variable(rng, [0, 1, 4, 16, 0x40, 0x100]) for _ in range(6)) + literal_or_variable(rng, [0, 1, 30, 120])
+    if op == 0x127:
+        mode = rng.randrange(4)
+        return bytes([0xfe, 0x27, mode]) + (literal_or_variable(rng, [0, 1, 30]) if mode == 0 else b'')
+    if op == 0x47: return bytes([op, rng.randrange(256)]) + literal_or_variable(rng, [1, 4, 200]) + literal_or_variable(rng, [0, 3])
+    if op in (0xb3, 0xb4): return bytes([op]) + (struct.pack('<H', 0x8000 | rng.choice([1, 0x20, 0x3c, 0x7fff])) if rng.random() < 0.7 else struct.pack('<H', variable(rng)))
     if op in CONTROL_OPS: return bytes([0xfe, op & 0xff])
     if op == 0xa1: return bytes([op]) + literal_or_variable(rng, [0, 1, 0x81, 0xff])
     raise ValueError(op)
 
 
-CONTROL_OPS = [0x14f, 0x150, 0x151, 0x152, 0x153, 0x154, 0x13f, 0x125, 0xe5, 0x98, 0x12, 0x5a, 0x5b]
+CONTROL_OPS = [0x14f, 0x150, 0x151, 0x152, 0x153, 0x154, 0x13f, 0x125, 0xe5, 0x98, 0x12, 0x5a, 0x5b, 0xb3, 0xb4, 0x47, 0x126, 0x127]
 CAMERA_OPS = [0xa0, 0x63, 0xa3, 0x9b, 0x99, 0x60, 0x64, 0xac, 0x61, 0x62, 0x65, 0x66, 0xab, 0x9a, 0xef, 0xad, 0xae, 0x1a8, 0x1a9,
               0xaf, 0xb0, 0xb1, 0xf0, 0x16d, 0x16e, 0x76, 0x77, 0xa1, 0xf1, 0x9d, 0xf2, 0xe7, 0xf3]
 
@@ -383,8 +397,29 @@ def main():
                         characters=[rng.choice([0, 1, 2, 5, 0xff, rng.randrange(256)]) for _ in range(3)], transition=[rng.randrange(4), rng.randrange(1, 16)],
                         hold=rng.choice([0, -1, 5]), switches=[rng.choice([0, 1]), rng.choice([0, 1])], ambient=[rng.randrange(256) for _ in range(3)],
                         busy=[rng.choice([0, 0, 0, -1]), rng.choice([0, 0, 0, 1])], field=rng.randrange(0x10000), style=[rng.randrange(8), rng.randrange(60)],
-                        controlled=rng.randrange(ACTOR_COUNT), motion=[[rng.randrange(-0x10000, 0x10000) for _ in range(7)] for _ in range(ACTOR_COUNT)], object=[[rng.randrange(-0x10000, 0x10000) for _ in range(3)] for _ in range(ACTOR_COUNT)], track_height=rng.randrange(256), lifecycle=b''.join(struct.pack('<i', rng.choice([0, -1, -1, 1])) for _ in range(6)).hex(),
+                        controlled=rng.randrange(ACTOR_COUNT), motion=[[rng.randrange(-0x10000, 0x10000) for _ in range(7)] for _ in range(ACTOR_COUNT)], object=[[rng.randrange(-0x10000, 0x10000) for _ in range(3)] for _ in range(ACTOR_COUNT)], track_height=rng.randrange(256), fade=[rng.choice([2, 2, 2, 0, 1]), rng.choice([0, 1, 1, 0, 5, -1])], lifecycle=b''.join(struct.pack('<i', rng.choice([0, -1, -1, 1])) for _ in range(6)).hex(),
                         camera=camera_block(rng), screen=screen_block(rng), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(ACTOR_COUNT)])
+            if op in (0xb3, 0xb4) and not int(case['code'][2:6], 16) & 0x80:   # a variable operand: give it frames
+                offset = struct.unpack('<H', bytes.fromhex(case['code'][2:6]))[0]; vars_ = bytearray.fromhex(case['vars'])
+                vars_[offset:offset + 2] = struct.pack('<H', rng.randrange(1, 0x8000)); case['vars'] = vars_.hex()
+            if op in (0x126, 0x127):   # distortion words: parameters in range, buffers built or not
+                block = bytearray(rng.randrange(256) for _ in range(WARP_SIZE))
+                struct.pack_into('<hhh', block, 0, rng.choice([0, 1, 1]), rng.choice([0, 1]), rng.choice([0, 1, 5, -1]))
+                for index in range(12): struct.pack_into('<i', block, 8 + 4 * index, rng.randrange(-0x1000000, 0x1000000))
+                case['warp'] = block.hex(); case['warp_buffers'] = 1 if op == 0x126 else rng.choice([0, 1])   # building the grid writes the stubbed allocator's buffers over sandbox memory
+            if op == 0x47:   # facings for the exit actor; some cases place the controlled actor at the goal or let it stand
+                case['rotation'] = [rng.randrange(0x10000) for _ in range(ACTOR_COUNT)]
+                case['positions'] = [[rng.randrange(-0x100, 0x100) << 16 | rng.randrange(0x10000) for _ in range(3)] for _ in range(ACTOR_COUNT)]
+                case['gates'][0] = rng.choice([0] * 5 + [1])
+                case['stuck'] = [[rng.randrange(-0x100, 0x100) for _ in range(3)] + [rng.choice([0, 0x3f, 0x40, 0x41, 5])] for _ in range(ACTOR_COUNT)]
+                c = case['controlled']; kind = rng.random()
+                if kind < 0.3 and c != 0:   # at the goal: 40 units from the exit actor along its facing - 0x20
+                    import math
+                    angle = ((case['rotation'][0] + 0x3e0 - 0x400) & 0xfff) * math.tau / 4096
+                    x0, y0, z0 = (v >> 16 for v in case['positions'][0])
+                    case['positions'][c] = [(x0 + round(40 * math.cos(angle)) + rng.randrange(-8, 9)) << 16, case['positions'][c][1], (z0 - round(40 * math.sin(angle)) + rng.randrange(-8, 9)) << 16]
+                elif kind < 0.6:   # standing still: the compared position is the actor's own
+                    case['stuck'][c][:3] = [v >> 16 for v in case['positions'][c]]
             if op in (0x71, 0x184, 0x141, 0x142):
                 case['battle'] = dict(scripted=rng.randrange(6), mounts=[rng.randrange(2) for _ in range(3)])
             if op == 0x12: case['gates'][4] = 0   # with a movie request (800adb70) 98 waits and 12 reads its own opcode bytes as operands (the runtime refuses)
