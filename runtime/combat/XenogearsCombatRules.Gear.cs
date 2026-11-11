@@ -15,10 +15,10 @@ public sealed partial class XenogearsCombatRules
     // writes) plus +56, so the value a recalculation left in +3f (801d6150: the engine's byte 14) never reaches a party Gear's offence.
     internal static int GearArmour(BattleParticipant actor)=>actor.Slot<3?unchecked((ushort)(actor.Character.Gear.Armour+actor.Character.Gear.ArmourBonus)):actor.Character.Gear.Armour;
     internal static int GearEtherDefence(BattleParticipant actor)=>actor.Slot<3?unchecked((ushort)(actor.Character.Gear.EtherDefence+actor.Character.Gear.EtherDefenceBonus)):actor.Character.Gear.EtherDefence;
+    private static int GearAttribute74(GearState gear)=>gear.Attribute74>=0?gear.Attribute74:throw new InvalidOperationException($"Gear {gear.Id} has no +74 power attribute: its save predates the field and no kernel block has been read (GearKernelRecords).");
     internal static int GearPowerScale(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(GearAttribute74(actor.Character.Gear)+actor.Character.Gear.Attribute56)):actor.Character.Gear.PowerScale;
     /// <summary>800982bc..800982d0: Gear +98 gains +4e less the weight penalty +4a; 80098af8 reads it for the reload roll.</summary>
     internal static int GearAgility(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(actor.Character.Gear.Agility+actor.Character.Gear.Attribute4e-actor.Character.Gear.WeightPenalty)):actor.Character.Gear.Agility;
-    private static int GearAttribute74(GearState gear)=>gear.Attribute74>=0?gear.Attribute74:throw new InvalidOperationException($"Gear {gear.Id} has no +74 power attribute (a record saved before the field was typed; GearEquipmentCatalog.InitializeMenuFields recovers it).");
     internal static int GearAim(BattleParticipant actor)=>unchecked((sbyte)(actor.Slot<3?actor.Character.Gear.FrameAttribute9f+actor.Character.Gear.PowerBonus:actor.Character.Gear.FrameAttribute9f));
     internal static int GearGrazeGuard(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(actor.Character.Gear.FrameAttribute9c+actor.Character.Gear.AccuracyBonus)):actor.Character.Gear.FrameAttribute9c;
     internal static int GearEtherAmplifier(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(actor.Character.Gear.FrameAttribute9e+actor.Character.Gear.Attribute54)):actor.Character.Gear.FrameAttribute9e;

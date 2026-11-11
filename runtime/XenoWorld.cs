@@ -214,11 +214,17 @@ public sealed partial class GearState
     public int[] Accessories { get; } = new int[3];
     public int[] StatusDurations { get; } = new int[16];
     /// <summary>Gear +0xf: the second gun of a two-gun Gear (5 and 13). The Gear Equip screen pairs ammunition row 3 with it
-    /// (801deb98) and the menu recalculation copies it into the linked record (801e40cc). -1: a save made before it was typed.</summary>
-    public int SecondGunId=-1;
-    /// <summary>Gear +0x74: the attack multiplier's own term (801e3c2c: +0x3c * (+0x74 + +0x56)). No menu or shop routine
-    /// writes it. -1: a save made before it was typed.</summary>
-    public int Attribute74=-1;
+    /// (801deb98) and the menu recalculation copies it into the linked record (801e40cc). A record saved before it was typed
+    /// reads the kernel block's New Game value (<see cref="GearKernelRecords"/>).</summary>
+    public int SecondGunId { get => _secondGunId >= 0 ? _secondGunId : _secondGunId = GearKernelRecords.SecondGun(Id, _secondGunId); set => _secondGunId = value; }
+    /// <summary>Gear +0x74: the Gear's own power attribute (801e3c2c: +0x3c * (+0x74 + +0x56); the battle initializer 80098460
+    /// makes +3f = +74 + +56). No routine writes it, so a record saved before it was typed reads the kernel block's New Game
+    /// value (<see cref="GearKernelRecords"/>).</summary>
+    public int Attribute74 { get => _attribute74 >= 0 ? _attribute74 : _attribute74 = GearKernelRecords.Attribute74(Id, _attribute74); set => _attribute74 = value; }
+    /// <summary>The saved values (-1: absent from the save).</summary>
+    internal int SavedSecondGunId => _secondGunId;
+    internal int SavedAttribute74 => _attribute74;
+    private int _secondGunId = -1, _attribute74 = -1;
 
     public long Hp, MaxHp, Fuel, MaxFuel;
     public int Agility;

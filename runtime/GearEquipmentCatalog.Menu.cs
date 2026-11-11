@@ -22,13 +22,9 @@ public sealed partial class GearEquipmentCatalog
     /// </summary>
     public static int Pilot(int gear,bool patched) => gear==PatchedGear && patched?PatchedPilot:PilotMap[gear];
 
-    /// <summary>Recovers Gear +0xf and +0x74 for a record saved before they were typed; neither is written by any routine.</summary>
-    public void InitializeMenuFields(GearState gear)
-    {
-        InitializeEquipment(gear);
-        if(gear.SecondGunId<0)gear.SecondGunId=_defaults[gear.Id].SecondGun;
-        if(gear.Attribute74<0)gear.Attribute74=_defaults[gear.Id].Attribute74;
-    }
+    /// <summary>Recovers the part identities of a record saved before Gear equipment was playable (+0xf and +0x74 resolve
+    /// themselves from the kernel block, <see cref="GearKernelRecords"/>).</summary>
+    public void InitializeMenuFields(GearState gear) => InitializeEquipment(gear);
 
     /// <summary>The record of Gear <paramref name="id"/>: the campaign's one table record (XenoWorld.Gears), which every
     /// character naming it shares; a record nothing has written yet starts with the menu fields initialised.</summary>

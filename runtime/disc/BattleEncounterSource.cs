@@ -35,7 +35,7 @@ public static class BattleEncounterSource
         var f = source.Formation; bool escort = (f.Flags & EscortFlag) != 0;
         if (fighters.Count is < 1 or > 3) throw new ArgumentException($"A battle seats one to three fighters, not {fighters.Count}.");
         if (escort && (fighters.Count != 1 || !fighters[0].Mounted)) throw new ArgumentException("A guest-Gear formation seats party slot 0 alone, mounted (801e4120).");
-        var bank = new BattleBank(disc); var overlay = new BattleOverlayTables(disc); var kernel = disc.DirectoryFile(KernelDirectory, KernelFile);
+        var bank = new BattleBank(disc); var overlay = new BattleOverlayTables(disc); var kernel = disc.DirectoryFile(KernelDirectory, KernelFile); GearKernelRecords.Register(kernel);
         bool anyOnFoot = false;
         foreach (var fighter in fighters) anyOnFoot |= !fighter.Mounted;
         for (int index = 0; index < 8; index++) anyOnFoot |= f.HasEnemy(index) && !f.EnemyMounted(index);
