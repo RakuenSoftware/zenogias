@@ -71,16 +71,8 @@ public sealed partial class FieldInterpreter
             vm.SpriteFromBank(member, new FieldSpriteSetup(member, member, 0, vm.ImmediateOrVariable(4), member | 0x80, 1));
             vm.Advance(6);
         });
-        Register(0x141, static vm =>                                                         // fe 41, 8009fc48
-        {
-            int slot = vm.ImmediateOrVariable(2);
-            if (slot >= 3) slot = 2;
-            if (slot < 0) throw vm.Error($"fe 41 boards party slot {slot}: retail writes the campaign byte before +0x22b1");
-            vm.Host.BoardGear(slot);                                                         // campaign +0x22b1 + slot = 1
-            // 8009fd10: the slot's Gear record {field, x, z} (words 21..29) restarts at the current field (8004f34c).
-            vm.Set(0x2a + slot * 6, vm.Host.CurrentField & 0xfff); vm.Set(0x2c + slot * 6, 0); vm.Set(0x2e + slot * 6, 0);
-            vm.Advance(4);
-        });
+        Register(0x141, static vm => vm.GearSeat(true));                                    // fe 41, 8009fc48
+        Register(0x142, static vm => vm.GearSeat(false));                                   // fe 42, 8009fcac
         // bd/be (80094a5c/80094acc) turn x, bf/c0 (80094b3c/80094bac) y, c1/c2 (80094c1c/80094c8c) z by the operand.
         Register(0xbd, static vm => vm.Rotate(0, 1));
         Register(0xbe, static vm => vm.Rotate(0, -1));
@@ -559,5 +551,17 @@ public sealed partial class FieldInterpreter
         if ((direction & 0x8000) == 0) direction = (direction - Host.Camera.ViewHeading) & 0xfff; // 800af98c
         actor.Direction = (ushort)direction;
         Host.ActorChanged(Actor, ActorChange.Direction);
+    }
+    /// <summary>fe 41 / fe 42 (8009fc48 / 8009fcac): the party slot's member sits in (1) or leaves (0) its Gear (campaign
+    /// +0x22b1 + slot; operands of 3 or more name slot 2), then 8009fd10 restarts the slot's Gear record {field, x, z}
+    /// (words 21..29) at the current field (8004f34c).</summary>
+    private void GearSeat(bool boarded)
+    {
+        int slot = ImmediateOrVariable(2);
+        if (slot >= 3) slot = 2;
+        if (slot < 0) throw Error($"fe {(boarded ? 0x41 : 0x42):x2} seats party slot {slot}: retail writes the campaign byte before +0x22b1");
+        if (boarded) Host.BoardGear(slot); else Host.LeaveGear(slot);
+        Set(0x2a + slot * 6, Host.CurrentField & 0xfff); Set(0x2c + slot * 6, 0); Set(0x2e + slot * 6, 0);
+        Advance(4);
     }
 }

@@ -76,6 +76,19 @@ public sealed class BattleHandoffState
         if (returned==null && !events.Complete(receipt)) return false;
         Active=null; Receipt=default; _returned=null; ReturnMode=mode; returned?.Invoke(); return true;
     }
+    /// <summary>The disc path: the field interpreter's launch (71 / fe 84) hands the battle over directly; there is no flow
+    /// receipt, the script has already advanced past the instruction and continues when the field resumes.</summary>
+    public bool Request(in BattleHandoff battle)
+    {
+        if (Active.HasValue) return false;
+        Active=battle; Receipt=default; _returned=null; return true;
+    }
+    /// <summary>The disc path's return to a resumed field: the request is retired with the battle's return mode.</summary>
+    public bool Return(BattleReturnMode mode=BattleReturnMode.Reveal)
+    {
+        if (Active is not { Resume:true } || Receipt!=default) return false;
+        Active=null; ReturnMode=mode; return true;
+    }
     public bool Cancel(in PresentationReceipt receipt)
     {
         if (!Active.HasValue || Receipt!=receipt) return false;

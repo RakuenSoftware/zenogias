@@ -147,6 +147,8 @@ public interface IFieldHost
     void SetDrawnPosition(int actor, int? x, int? y, int? z);
     /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
     void BoardGear(int slot);
+    /// <summary>fe 42: the slot's member leaves its Gear (campaign +0x22b1 + slot = 0).</summary>
+    void LeaveGear(int slot);
     /// <summary>8004f34c: the current field number (fe 41 restarts a Gear record at it).</summary>
     int CurrentField { get; }
     /// <summary>The script-written field camera registers (800af880..800afa10). Camera opcodes change them and then
@@ -187,7 +189,16 @@ public interface IFieldHost
     bool CompassHidden { get; set; }
     /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
     Fixed3 ActorPosition(int actor);
+
+    // ---- battle requests (FieldInterpreter.Battle.cs) ---------------------------------------------------------------
+
+    /// <summary>A battle launch (71 / fe 84): 8005954c = the scripted entry mode (800b2356), 80059508 = <paramref name="formation"/>,
+    /// 800594f8 = 0, 800adb88 = 1; with <paramref name="destination"/> (fe 84, 800adb18 = 1) the battle returns to that field.</summary>
+    void RequestBattle(int formation, FieldBattleReturn? destination);
 }
+
+/// <summary>Where a battle returns to instead of resuming the field that launched it (fe 84: 8004f34c and variable 2).</summary>
+public readonly record struct FieldBattleReturn(int Field, int Entry);
 
 /// <summary>The arguments of 80076ac0 after the actor: VRAM slot, sprite-bank member, CLUT bank, CLUT x, and the two
 /// trailing words (0x80 and 0/1 at every caller read so far).</summary>
@@ -277,6 +288,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual void ActorVisible(int actor, bool visible) => Visible[actor] = visible;
     public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
+    public virtual void LeaveGear(int slot) { InGear[slot] = false; Calls.Add($"leave({slot})"); }
     /// <summary>8004f34c in <see cref="Control"/>.</summary>
     public int CurrentField { get => Control.Field; set => Control.Field = value; }
     public FieldCamera Camera { get; } = new();
@@ -311,4 +323,6 @@ public class UnboundFieldHost : IFieldHost
     public virtual void BackgroundChanged() { }
     public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
     public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
+    public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
+    public virtual void RequestBattle(int formation, FieldBattleReturn? destination) { Battles.Add((formation, destination)); Calls.Add($"battle({formation},{destination?.Field ?? -1},{destination?.Entry ?? -1})"); }
 }

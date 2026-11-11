@@ -83,5 +83,8 @@ public partial class DiscFieldView : Node3D
             // 800a5c40: the field leaves in the style 12 chose (800b0048 / 800afd14; 2 over 0x20 frames by default).
             GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, destination);
         }
+        // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
+        var loop = GetNode<TitleLoop>("/root/TitleLoop");
+        if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) loop.StartDiscBattle(battle);
     }
 }

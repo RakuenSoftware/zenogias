@@ -45,6 +45,13 @@ WINDOW_FIELDS = (('flags', 0x3f4, 'H'), ('closing', 0x3f6, 'h'), ('age', 0x3f8, 
 GATES = ((0x800adb2c, 'I'), (0x800afd04, 'I'), (0x800c4268, 'I'), (0x800adb64, 'I'), (0x800adb70, 'I'))
 
 
+# Battle launch (71 80093568, fe 84 800933f8): the guard and 800adbdc / 800adbe0 are lifecycle words, 8004f34c the field
+# word; besides them the scripted entry mode 800b2356 and the outputs 8005954c / 80059508 / 800594f8 (bytes), 800adb88 and
+# 800adb18. fe 41 / fe 42 (8009fc48 / 8009fcac): the campaign pointer 8005a39c and its mount bytes +0x22b1.
+CAMPAIGN = 0x80160000
+BATTLE_DEFAULTS = dict(scripted=5, mounts=[0, 0, 0])
+
+
 # Dialogue state for cases made by other generators (sound): every window free, no gate set, the disc check skipped.
 DIALOGUE_DEFAULTS = dict(windows=[dict(flags=0, closing=0, age=0xffff, state=0, owner=-1, actor=0) for _ in range(4)], mask=0, gates=[0, 0, 0, 0xff, 1],
                          disc=0, portrait_load=0, screen_point=[0, 0], block=(struct.pack('<I', 0) + bytes(8)).hex(), characters=[0xff, 0xff, 0xff], transition=[0, 8], directions=[[0, 0]] * 4)
@@ -147,10 +154,17 @@ class Sandbox:
             self.write_entity(ENTITIES + actor * 0x200, entity)
             self.w(ENTITIES + actor * 0x200 + 0x20, struct.pack('<3i', *case['positions'][actor]))
             self.w(ENTITIES + actor * 0x200 + 0x104, struct.pack('<2H', *case['directions'][actor]))
+        battle = case.get('battle', BATTLE_DEFAULTS)
+        self.w(0x800b2356, bytes([battle['scripted']]))
+        for address in (0x8005954c, 0x80059508, 0x800594f8): self.w(address, b'\xee')
+        for address in (0x800adb88, 0x800adb18): self.w(address, struct.pack('<I', 0))
+        self.w(0x8005a39c, struct.pack('<I', CAMPAIGN)); self.w(CAMPAIGN + 0x22b1, bytes(battle['mounts']))
         cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
         cpu.emu_start(self.table[code[0]], RETURN, count=200000)
         if cpu.reg_read(UC_MIPS_REG_PC) != RETURN: raise RuntimeError(f"handler for {code[0]:02x} did not return")
-        return dict(directions=[list(struct.unpack('<2H', self.r(ENTITIES + a * 0x200 + 0x104, 4))) for a in range(ACTOR_COUNT)], vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
+        launch = dict(mode=self.r(0x8005954c, 1)[0], formation=self.r(0x80059508, 1)[0], music=self.r(0x800594f8, 1)[0],
+                      requested=struct.unpack('<I', self.r(0x800adb88, 4))[0], change=struct.unpack('<I', self.r(0x800adb18, 4))[0], mounts=list(self.r(CAMPAIGN + 0x22b1, 3)))
+        return dict(battle=launch, directions=[list(struct.unpack('<2H', self.r(ENTITIES + a * 0x200 + 0x104, 4))) for a in range(ACTOR_COUNT)], vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
                     windows=[{name: struct.unpack('<' + kind, self.r(WINDOWS + i * 0x498 + offset, struct.calcsize(kind)))[0] for name, offset, kind in WINDOW_FIELDS} for i in range(4)],
                     mask=struct.unpack('<H', self.r(0x800b2174, 2))[0], opened=struct.unpack('<I', self.r(0x800c4268, 4))[0],
                     request=list(struct.unpack('<11i', self.r(STUB + 0x20, 44))) if struct.unpack('<I', self.r(STUB + 0x60, 4))[0] else None,
@@ -249,6 +263,11 @@ def instruction(rng, op):
     if op == 0xd6: return bytes([op]) + (u16(0x8000 | rng.choice([0, 1, 2, 3, rng.randrange(0x8000)])) if rng.random() < 0.7 else u16(variable(rng)))
     if op == 0x107: return bytes([0xfe, 0x07, rng.choice([0, 1, 2, rng.randrange(256)])])
     if op in CAMERA_OPS or op in CONTROL_OPS: return camera_instruction(rng, op)
+    if op == 0x71: return bytes([op]) + literal_or_variable(rng, list(range(16)) + [0x123])
+    if op == 0x184:
+        destination = struct.pack('<H', 0xffff) if rng.random() < 0.4 else literal_or_variable(rng, [2, 15, 70, 0x200])
+        return bytes([0xfe, 0x84]) + literal_or_variable(rng, list(range(16))) + bytes(2) + destination + literal_or_variable(rng, [0, 1, 3, 7])
+    if op in (0x141, 0x142): return bytes([0xfe, op & 0xff]) + struct.pack('<H', 0x8000 | rng.randrange(0, 6))
     raise ValueError(op)
 
 
@@ -319,7 +338,7 @@ def camera_block(rng):
 
 
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0x10d, 0xd6, 0xd2, 0xf5, 0xd4, 0xfc] + CAMERA_OPS + CONTROL_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0x10d, 0xd6, 0xd2, 0xf5, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142] + CAMERA_OPS + CONTROL_OPS
 
 
 def main():
@@ -341,6 +360,8 @@ def main():
                         busy=[rng.choice([0, 0, 0, -1]), rng.choice([0, 0, 0, 1])], field=rng.randrange(0x10000), style=[rng.randrange(8), rng.randrange(60)],
                         controlled=rng.randrange(ACTOR_COUNT), motion=[[rng.randrange(-0x10000, 0x10000) for _ in range(7)] for _ in range(ACTOR_COUNT)], object=[[rng.randrange(-0x10000, 0x10000) for _ in range(3)] for _ in range(ACTOR_COUNT)], track_height=rng.randrange(256), lifecycle=b''.join(struct.pack('<i', rng.choice([0, -1, -1, 1])) for _ in range(6)).hex(),
                         camera=camera_block(rng), screen=screen_block(rng), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(ACTOR_COUNT)])
+            if op in (0x71, 0x184, 0x141, 0x142):
+                case['battle'] = dict(scripted=rng.randrange(6), mounts=[rng.randrange(2) for _ in range(3)])
             if op == 0x12: case['gates'][4] = 0   # with a movie request (800adb70) 98 waits and 12 reads its own opcode bytes as operands (the runtime refuses)
             if op in (0x62, 0x66):  # 8009cd7c: an operand that resolves to no actor reads memory past the actor table
                 case['party'][0] = rng.randrange(ACTOR_COUNT)

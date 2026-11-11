@@ -165,16 +165,16 @@ public sealed class XenoFieldHost : IFieldHost
     public bool MusicStreaming => false;
     /// <summary>800adb04: set by the field view once the field's startup scripts have run (the field loop runs).</summary>
     public bool FieldLoopRunning { get; set; }
-    /// <summary>80079288's battle request through the field's one battle handoff: the encounter entry mode register
-    /// (800b2355) is the launch's mode (800783a4), the battle returns to this field. TitleLoop starts it on the disc path.</summary>
+    /// <summary>80079288's battle request through the field's one battle owner: the encounter entry mode register (800b2355)
+    /// is the launch's mode (800783a4) and the field resumes beneath the battle; the title loop starts it after the frame
+    /// (<see cref="TitleLoop.StartDiscBattle"/>).</summary>
     public void StartEncounter(int formation)
     {
         Control.Running = 0;                                                         // 800adbdc = 0 (80079514)
-        Field.BattleEntry.Selected = Field.BattleEntry.Encounter;
-        var requested = Field.RequestBattle(World, Field.FieldId, formation, true, 0, 0, new Wol.Engine.Flow.PresentationReceipt(-1, -1, ++_encounterSequence, 0), () => { });
-        if (requested != true) throw new InvalidOperationException($"Field {Field.FieldId} encounter formation {formation} could not be requested ({(requested == null ? "invalid" : "busy")}).");
+        var entry = Field.BattleEntry; entry.Selected = entry.Encounter;
+        if (!Field.BattleHandoff.Request(new BattleHandoff(CurrentField, formation, true, null, entry.Selected)))
+            throw new InvalidOperationException($"Field {CurrentField} encounter formation {formation} while another battle is pending.");
     }
-    private long _encounterSequence;
     /// <summary>800b2354 (fe d9).</summary>
     public bool AlternatePadDirections => Field.ControlsReversed != 0;
     /// <summary>27: the actor stops: its integrator state in the scene (velocity, acceleration, destination) is cleared.</summary>
@@ -185,6 +185,22 @@ public sealed class XenoFieldHost : IFieldHost
     public void BoardGear(int slot)
     {
         if (World.PartyRecord(slot) is { } member) member.Mounted = true;
+    }
+    public void LeaveGear(int slot)
+    {
+        if (World.PartyRecord(slot) is { } member) member.Mounted = false;
+    }
+
+    // ---- battle requests ----------------------------------------------------------------------------------------
+
+    /// <summary>71 / fe 84: the scripted entry mode becomes the selected one (8005954c = 800b2356) and the battle is
+    /// handed to the field's battle owner; the title loop starts it after the frame (<see cref="TitleLoop.StartDiscBattle"/>).
+    /// fe 84 with a destination returns to that field; otherwise this field resumes.</summary>
+    public void RequestBattle(int formation, FieldBattleReturn? destination)
+    {
+        var entry = Field.BattleEntry; entry.Selected = entry.Scripted;
+        var handoff = new BattleHandoff(CurrentField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected);
+        if (!Field.BattleHandoff.Request(handoff)) throw new InvalidOperationException($"Field {CurrentField} requested battle {formation} while another is pending.");
     }
     /// <summary>8004f34c: the field control word (the disc field view starts it at the loaded field).</summary>
     public int CurrentField => Control.Field;
