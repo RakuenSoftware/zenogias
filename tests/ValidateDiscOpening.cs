@@ -29,12 +29,13 @@ public partial class ValidateDiscOpening : Node
         try
         {
             TitleLoop.DiscFields = true;
-            int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = [];
+            int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
                 else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) _capture = arg[10..];
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = arg[7..].Split(',');
+                else if (arg == "--battles") battles = true;
                 else if (arg.StartsWith("--walk=", StringComparison.Ordinal))
                     foreach (string step in arg[7..].Split(',', StringSplitOptions.RemoveEmptyEntries))
                     {
@@ -79,9 +80,17 @@ public partial class ValidateDiscOpening : Node
             {
                 if (loop.DiscBattle != null || loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField))
                 {
-                    GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}");
-                    break;
+                    if (!battles) { GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}"); break; }
+                    // --battles: the battle plays with the same player (confirm taps), as the battle lanes' host runs it.
+                    if (!inBattle) { inBattle = true; GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}"); await Capture("battle"); }
+                    if (loop.Failure != "") { GD.Print("DISC_OPENING stop battle reason=" + loop.Failure.Split('\n')[0]); await Capture("stop"); break; }
+                    confirmAge++; string? tap = confirmAge % 12 < 2 ? "ui_accept" : null;
+                    if (tap != held) { if (held != null) Press(held, false); if (tap != null) Press(tap, true); held = tap; }
+                    if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} battle formation={loop.DiscBattleFormation}");
+                    loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    continue;
                 }
+                if (inBattle) { inBattle = false; GD.Print($"DISC_OPENING battle end tick={tick} field={loop.FieldId}"); }
                 if (loop.Failure != "")
                 {
                     GD.Print("DISC_OPENING stop field=" + loop.FieldId + " executed=" + (IsInstanceValid(loop.DiscField) ? loop.DiscField!.Interpreter.Executed : 0) + " reason=" + loop.Failure.Split('\n')[0]);
