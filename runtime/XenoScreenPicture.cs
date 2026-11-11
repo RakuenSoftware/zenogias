@@ -18,7 +18,18 @@ public sealed partial class XenoScreenPicture : Control
     private readonly ColorRect _backdrop;
     private Texture2D? _current;
     private Stage _stage;
-    private int _request, _requestTicks, _ticks, _step, _frame;
+    private int _ticks, _step, _frame;
+    /// <summary>The request words 800adb38 (mode) / 800adb3c (frames): the field's <see cref="Xeno.Field.FieldPictures"/>
+    /// on the disc path (fe 9b / fe 9c / fe 9d write them), the picture's own on the converted path.</summary>
+    private readonly Xeno.Field.FieldPictures _words;
+    private int _request { get => _words.ScreenMode; set => _words.ScreenMode = value; }
+    private int _requestTicks { get => _words.ScreenTicks; set => _words.ScreenTicks = value; }
+    /// <summary>Disc path: the live VRAM owner whose words (704,256,320,224) are the picture.</summary>
+    private readonly XenoVramPictures? _vram;
+    private Action? _began, _ended;
+    /// <summary>The frame on screen for the next displayed-frame copy when the scene does not draw it (the last frame of a
+    /// full-screen movie, which its own view showed).</summary>
+    public Image? NextCapture { get; set; }
     /// <summary>Texel scale of the frame now on screen, 0x80 being the picture itself.</summary>
     public int Brightness { get; private set; }
     public bool Shown => Visible;
@@ -28,9 +39,9 @@ public sealed partial class XenoScreenPicture : Control
     public Texture2D? Current => _current;
     /// <summary>The field's scripts use fe 9b, whose picture is the frame on screen.</summary>
     public bool Captures { get; private set; }
-    private XenoScreenPicture(FieldScene scene)
+    private XenoScreenPicture(FieldScene scene, Xeno.Field.FieldPictures? words = null, XenoVramPictures? vram = null)
     {
-        _scene = scene; MouseFilter = MouseFilterEnum.Ignore; Visible = false; Name = "ScreenPicture";
+        _scene = scene; _words = words ?? new Xeno.Field.FieldPictures(); _vram = vram; MouseFilter = MouseFilterEnum.Ignore; Visible = false; Name = "ScreenPicture";
         Material = new CanvasItemMaterial { BlendMode = CanvasItemMaterial.BlendModeEnum.Add };
         if (scene.ScreenLayer == null) scene.CreateScreenLayer();
         SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
@@ -50,6 +61,26 @@ public sealed partial class XenoScreenPicture : Control
             picture._pictures.Add(entry.Key.AsString(), texture);
         }
         if (picture._pictures.Count == 0 && !picture.Captures) throw new ArgumentException("The field installs no screen picture.");
+        return picture;
+    }
+    /// <summary>The picture rectangle in VRAM: five 64-wide 16-bit columns from (704,256) (800a663c).</summary>
+    public const int PictureX = 704, PictureY = 256, PictureWidth = 320, PictureHeight = 224;
+
+    /// <summary>
+    /// The disc path: the picture is the VRAM words at (704,256,320,224), decoded directly (16-bit) by the live owner
+    /// whenever a write touches them (fe 77 uploads, movies, the displayed-frame copy of mode 1); the request words are the
+    /// field's (<paramref name="words"/>).
+    /// </summary>
+    public static XenoScreenPicture ForDisc(FieldScene scene, Xeno.Field.IFieldHost host, XenoVramPictures vram)
+    {
+        var words = host.Pictures;
+        // 800a5924 saves the particle page under the last column before it serves a request (800a915c) and restores it
+        // when the mode register is cleared (800a5c14 -> 800a91f0).
+        var picture = new XenoScreenPicture(scene, words, vram) { Captures = true, _began = () => words.SaveParticlePage(host), _ended = () => words.RestoreParticlePage(host) };
+        var vramWords = vram.Words;
+        var texture = FieldDiscDocument.Texture(vramWords.DecodeDirect(PictureX, PictureY, PictureWidth, PictureHeight));
+        vram.Bind("screen-picture", texture, [new Rect2I(PictureX, PictureY, PictureWidth, PictureHeight)], () => vramWords.DecodeDirect(PictureX, PictureY, PictureWidth, PictureHeight).Pixels);
+        picture._current = texture;
         return picture;
     }
     public bool Has(string picture) => _pictures.ContainsKey(picture);
@@ -73,14 +104,17 @@ public sealed partial class XenoScreenPicture : Control
     /// <summary>800a5924 reads the request once the frame that stored it has been drawn; its own frames follow.</summary>
     private void Arm()
     {
+        _began?.Invoke();
         _ticks = _requestTicks; _step = 0x800000 / _ticks; _frame = -1;
         if (_request == 1) Capture();
+        else if (_request == 3 && _vram is { } vram) SetSemiTransparent(vram);
         _stage = _request == 3 ? Stage.In : Stage.Still;
     }
     /// <summary>800a476c: MoveImage of the displayed 320x224 frame to (704,256). The last frame the viewport drew is read
     /// back and cropped to the field frame; a display without frames (headless) leaves an empty, black picture.</summary>
     private void Capture()
     {
+        if (_vram is { } vram) { CaptureIntoVram(vram); return; }
         _current = null;
         if (DisplayServer.GetName() == "headless") return;
         using var image = GetViewport().GetTexture().GetImage(); if (image == null || image.IsEmpty()) return;
@@ -89,6 +123,23 @@ public sealed partial class XenoScreenPicture : Control
         var frame = new Rect2I((Vector2I)shown.Position.Round(), (Vector2I)shown.Size.Round());
         frame = frame.Intersection(new Rect2I(Vector2I.Zero, image.GetSize())); if (frame.Size.X <= 0 || frame.Size.Y <= 0) return;
         _current = ImageTexture.CreateFromImage(image.GetRegion(frame));
+    }
+    /// <summary>Disc path of 800a476c: the displayed frame's 15-bit words written to (704,256); a display without frames
+    /// (headless) leaves black words, as the converted path leaves an empty picture.</summary>
+    private void CaptureIntoVram(XenoVramPictures vram)
+    {
+        using var frame = NextCapture ?? XenoVramPictures.CaptureDisplay(_scene); NextCapture = null;
+        var words = frame != null ? XenoVramPictures.FrameWords(frame) : new ushort[PictureWidth * PictureHeight];
+        vram.Words.Write(PictureX, PictureY, PictureWidth, PictureHeight, words);
+        if (vram.Flush() != Error.Ok) throw new InvalidOperationException("The screen picture's VRAM did not decode.");
+    }
+    /// <summary>800a5774 (mode 3): bit 15 of every picture word is set before the additive columns draw it.</summary>
+    private static void SetSemiTransparent(XenoVramPictures vram)
+    {
+        var words = vram.Words.Read(PictureX, PictureY, PictureWidth, PictureHeight);
+        for (int index = 0; index < words.Length; index++) words[index] |= 0x8000;
+        vram.Words.Write(PictureX, PictureY, PictureWidth, PictureHeight, words);
+        if (vram.Flush() != Error.Ok) throw new InvalidOperationException("The screen picture's VRAM did not decode.");
     }
     private int Rising(int frame) => Math.Max(0, frame) * _step >> 16;
     /// <summary>Step the picture once a tick's scripts have run, or for a frame in which retail runs none.</summary>
@@ -122,7 +173,7 @@ public sealed partial class XenoScreenPicture : Control
                 if (++_frame == 0) { _backdrop.Visible = false; _scene.ScreenFade.Color = new(0, 0, 0, 1); _scene.FadeScreen(true, _ticks); }
                 Show(_frame == 0 ? 0x80 : Math.Max(0, 0x800000 - (_frame - 1) * _step) >> 16);
                 // 800a5c0c clears the mode register: a request stored during the fade is lost.
-                if (_frame == _ticks - 1) { _stage = Stage.Leaving; _request = 0; }
+                if (_frame == _ticks - 1) { _stage = Stage.Leaving; _request = 0; _ended?.Invoke(); }
                 break;
             case Stage.Leaving:
                 _stage = Stage.Idle; Brightness = 0; Visible = false;

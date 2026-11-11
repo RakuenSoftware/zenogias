@@ -25,8 +25,11 @@ public sealed class XenoVramPictures
     public const int Width = Xeno.Disc.PsxVram.Width, Height = Xeno.Disc.PsxVram.Height;
     private sealed class Picture
     {
-        public required string Name; public required ImageTexture Texture; public required int[] Map; public required int Depth, Palette, PictureWidth, PictureHeight;
+        public required string Name; public required ImageTexture Texture; public int[] Map = []; public required int PictureWidth, PictureHeight; public int Depth, Palette;
         public required Image.Format Format; public required bool Mipmaps; public Rect2I Words, Colours; public byte[] Pixels = []; public bool Dirty;
+        /// <summary>A picture decoded by its own reader (disc path: a page rectangle or atlas through its CLUT) and the
+        /// VRAM rectangles that reader samples.</summary>
+        public Func<byte[]>? Render; public Rect2I[] Reads = [];
     }
     private sealed class Movie { public required string Data; public required Rect2I Rectangle; public required int[] Ticks; public ushort[]? Frames; }
     public enum MovieWait : byte { Started, Stopped }
@@ -56,7 +59,36 @@ public sealed class XenoVramPictures
     /// <summary>Reads the displayed 320x224 frame as RGBA8 (draw-buffer copies, mode-5 field change); null when no frame is drawn.</summary>
     public Func<Image?>? Display;
 
-    private XenoVramPictures(FieldScene scene, Func<string, byte[]?> data, Xeno.Disc.PsxVram? words = null) { _scene = scene; _data = data; Words = words ?? new Xeno.Disc.PsxVram(); }
+    private XenoVramPictures(FieldScene scene, Func<string, byte[]?> data, Xeno.Disc.PsxVram? words = null)
+    {
+        _scene = scene; _data = data; Words = words ?? new Xeno.Disc.PsxVram();
+        Words.Written += (x, y, width, height) => Written(new Rect2I(x, y, width, height));
+    }
+
+    /// <summary>The disc path: the field's VRAM as its loader left it (<see cref="Xeno.Disc.FieldSceneData.Vram"/>) becomes
+    /// the live word store. Every picture of <paramref name="set"/> is bound to the texture the scene loaded under its
+    /// name; a write to a rectangle it samples decodes it again (<see cref="Xeno.Disc.VramPictureSet.Render"/>) and
+    /// updates that texture in place, so every material drawing it shows the new texels.</summary>
+    public static XenoVramPictures ForDisc(FieldScene scene, Xeno.Disc.VramPictureSet set, GDictionary textures)
+    {
+        var owner = new XenoVramPictures(scene, static _ => null, set.Vram);
+        foreach (string key in set.Order)
+        {
+            if (!textures.TryGetValue(key, out var resource) || resource.AsGodotObject() is not ImageTexture texture) throw new ArgumentException("A VRAM picture has no loaded texture: " + key);
+            var reads = new List<Rect2I>(); foreach (var (x, y, width, height) in set.Reads(key)) reads.Add(new Rect2I(x, y, width, height));
+            owner.Bind(key, texture, reads.ToArray(), () => set.Render(key).Pixels);
+        }
+        return owner;
+    }
+
+    /// <summary>Binds a live picture: <paramref name="render"/> decodes it from the words (RGBA8, the texture's size) whenever
+    /// a write touches one of <paramref name="reads"/>.</summary>
+    public void Bind(string name, ImageTexture texture, Rect2I[] reads, Func<byte[]> render)
+    {
+        _pictures.RemoveAll(picture => picture.Name == name);
+        using var image = texture.GetImage();
+        _pictures.Add(new Picture { Name = name, Texture = texture, PictureWidth = texture.GetWidth(), PictureHeight = texture.GetHeight(), Format = image.GetFormat(), Mipmaps = image.HasMipmaps(), Render = render, Reads = reads });
+    }
 
     private static byte[] Inflate(byte[] packed)
     {
@@ -129,10 +161,30 @@ public sealed class XenoVramPictures
     public ushort Word(int x, int y) => _words[y * Width + x];
     /// <summary>The RGBA8 pixels of a composed picture as last flushed, or null.</summary>
     public byte[]? Pixels(string texture) { foreach (var picture in _pictures) if (picture.Name == texture) return picture.Pixels; return null; }
+    /// <summary>Names of the live pictures that sample a word of <paramref name="area"/> (diagnostics).</summary>
+    public List<string> PicturesReading(Rect2I area)
+    {
+        var names = new List<string>();
+        foreach (var picture in _pictures)
+        {
+            bool reads = picture.Words.Intersects(area) || picture.Colours.Size.X > 0 && picture.Colours.Intersects(area);
+            foreach (var read in picture.Reads) reads |= read.Intersects(area);
+            if (reads) names.Add(picture.Name);
+        }
+        return names;
+    }
+    /// <summary>The texture a live picture updates.</summary>
+    public ImageTexture? Texture(string name) { foreach (var picture in _pictures) if (picture.Name == name) return picture.Texture; return null; }
     public IEnumerable<string> PictureNames { get { foreach (var picture in _pictures) yield return picture.Name; } }
 
     private void Decode(Picture picture)
     {
+        if (picture.Render is { } render)
+        {
+            picture.Pixels = render();
+            if (picture.Pixels.Length != picture.PictureWidth * picture.PictureHeight * 4) throw new InvalidOperationException("A live VRAM picture changed size: " + picture.Name);
+            return;
+        }
         var pixels = picture.Pixels.Length == picture.Map.Length * 4 ? picture.Pixels : new byte[picture.Map.Length * 4];
         int bits = picture.Depth == 0 ? 4 : 8, mask = (1 << bits) - 1;
         for (int index = 0; index < picture.Map.Length; index++)
@@ -156,13 +208,19 @@ public sealed class XenoVramPictures
     private Error Written(Rect2I area)
     {
         foreach (var picture in _pictures)
-            if (picture.Words.Intersects(area) || picture.Colours.Size.X > 0 && picture.Colours.Intersects(area)) picture.Dirty = true;
+        {
+            if (picture.Dirty) continue;
+            if (picture.Words.Intersects(area) || picture.Colours.Size.X > 0 && picture.Colours.Intersects(area)) { picture.Dirty = true; continue; }
+            foreach (var read in picture.Reads) if (read.Intersects(area)) { picture.Dirty = true; break; }
+        }
         return Error.Ok;
     }
     /// <summary>Decode the pictures written since the last flush; the GPU samples them when the frame is drawn.</summary>
+    /// <summary>Pictures decoded again since the owner was made (diagnostics).</summary>
+    public long Redecoded { get; private set; }
     public Error Flush()
     {
-        foreach (var picture in _pictures) if (picture.Dirty) { picture.Dirty = false; var shown = Present(picture); if (shown != Error.Ok) return shown; }
+        foreach (var picture in _pictures) if (picture.Dirty) { picture.Dirty = false; Redecoded++; var shown = Present(picture); if (shown != Error.Ok) return shown; }
         return Error.Ok;
     }
     /// <summary>MoveImage: the source words are read whole before any is written.</summary>
@@ -170,14 +228,15 @@ public sealed class XenoVramPictures
     {
         if (source.Position.X < 0 || source.Position.Y < 0 || source.End.X > Width || source.End.Y > Height || target.X < 0 || target.Y < 0 || target.X + source.Size.X > Width || target.Y + source.Size.Y > Height) return Error.InvalidParameter;
         Words.Copy(source.Position.X, source.Position.Y, source.Size.X, source.Size.Y, target.X, target.Y);
-        return Written(new Rect2I(target, source.Size));
+        return Error.Ok;
     }
     /// <summary>LoadImage of 16-bit words, row by row.</summary>
     public Error LoadImage(Rect2I area, ReadOnlySpan<ushort> words, bool present = true)
     {
         if (area.Position.X < 0 || area.Position.Y < 0 || area.End.X > Width || area.End.Y > Height || words.Length != area.Size.X * area.Size.Y) return Error.InvalidParameter;
+        if (present) { Words.Write(area.Position.X, area.Position.Y, area.Size.X, area.Size.Y, words); return Error.Ok; }
         for (int row = 0; row < area.Size.Y; row++) words.Slice(row * area.Size.X, area.Size.X).CopyTo(_words.AsSpan((area.Position.Y + row) * Width + area.Position.X, area.Size.X));
-        return present ? Written(area) : Error.Ok;
+        return Error.Ok;
     }
     /// <summary>The 15-bit words of a 320x224 frame: each channel keeps its top five bits, bit 15 clear.</summary>
     public static ushort[] FrameWords(Image frame)
