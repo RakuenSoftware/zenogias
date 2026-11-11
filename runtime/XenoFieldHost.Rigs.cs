@@ -15,7 +15,7 @@ public sealed partial class XenoFieldHost
 {
     private readonly Dictionary<int, (int Actor, GearController Controller, Node3D Body)> _rigs = new();
     private GearVm? _gearVm;
-    private GearVm Gears => _gearVm ??= new GearVm(new FieldGearHost()) { Arctangent = Arctangent, ConditionValue = GearVm.Distance };
+    private GearVm Gears => _gearVm ??= new GearVm(new FieldGearHost(slot => _rigs.TryGetValue(slot, out var rig) ? rig.Controller : null)) { Arctangent = Arctangent, ConditionValue = GearVm.Distance };
 
     public void ActorRig(int actor, int slot, int resource)
     {
@@ -97,7 +97,7 @@ public sealed partial class XenoFieldHost
     }
 
     /// <summary>The field's answers to the Gear interpreter.</summary>
-    private sealed class FieldGearHost : IGearHost
+    private sealed class FieldGearHost(Func<int, GearController?> slots) : IGearHost
     {
         public (int Triangle, int Height) Ground(int x, int y, int z, int hint) => throw new GearProgramException("A field Gear's ground follow / goal height needs the mecha module's ground lookup, not yet traced.");
         /// <summary>801e3c6c / 801e7298: the field copy stands on the controller's own s16 +60, which the actor draw pass writes
@@ -113,7 +113,7 @@ public sealed partial class XenoFieldHost
         public void StartEmitter(GearController controller, int index, int mode, byte[] data, int offset) { }
         /// <summary>The field copy's timeline records (801e5d44, table 801dc208): 1 (801e5de4) and 5 (801e5fc4) only pass their
         /// records (no effect spawn, no sound); 2 (801e5df0) sets one of the field's two ribbons (801e864e..); 8 (801e6004)
-        /// starts reactions on the other mecha slots (801e8330 / 801e8394 over 801f8670 by the +10a mask).</summary>
+        /// starts reactions on the other mecha slots (801e8330 / 801e8394 over 801f8670 by the +10a mask; see case 8).</summary>
         public void TimelineEvent(GearController controller, int type, byte[] data, int offset)
         {
             switch (type)
@@ -130,7 +130,21 @@ public sealed partial class XenoFieldHost
                     r.Width = data[offset + 0x10] | data[offset + 0x11] << 8;
                     return;
                 }
-                default: throw new GearProgramException($"Field rig {controller.Name}: timeline record type {type} at 0x{offset:x} (field copy 801e5d44 table 801dc208{(type == 8 ? ": reactions 801e6004 on the mecha slots 801f8670" : "")}) is not modelled yet.");
+                case 8:
+                {
+                    // 801e6004: for each of the eight mecha slots (801f8670) whose bit is set in the program's mask +10a, that
+                    // holds a controller, with record +5 (the animation) above 0, a reaction starts: 801e8394 (the source's
+                    // animation, unless the slot is the first of the mask) or 801e8330 (its own). The choice reads the
+                    // halfword at 0x50($sp) of 801e5d44's frame (801e6014), which that routine never writes: stack left over
+                    // from earlier calls, not modelled. The mask is the target mask 801f863c at the program's start
+                    // (801e36a0), written only by these reactions, so a program fe 3c started has none and the record passes.
+                    int mask = controller.U16(0x10a);
+                    for (int slot = 0; slot < 8; slot++)
+                        if ((mask >> slot & 1) != 0 && slots(slot) != null && data[offset + 5] > 0)
+                            throw new GearProgramException($"Field rig {controller.Name}: timeline record 8 at 0x{offset:x} starts a reaction on mecha slot {slot} (mask {mask:x}), whose kind 801e6014 reads from 801e5d44's never-written stack halfword 0x50($sp).");
+                    return;
+                }
+                default: throw new GearProgramException($"Field rig {controller.Name}: timeline record type {type} at 0x{offset:x} (field copy 801e5d44 table 801dc208) is not modelled yet.");
             }
         }
         /// <summary>The field's two ribbons (801e864e.., the field copy of 800d330a).</summary>
