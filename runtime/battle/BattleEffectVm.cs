@@ -24,6 +24,8 @@ public interface IBattleEffectHost
     void Fade(int mode, int red, int green, int blue, int duration);
     /// <summary>cb (800c13e4 -> 800b3658): the camera tremor with amplitude (80021b04 from three bytes) and duration.</summary>
     void Shake(int x, int y, int z, int duration);
+    /// <summary>The character id of a combatant slot (800c3eb0 + slot * 1ch + 6).</summary>
+    int Character(int slot);
     /// <summary>8b (800c1b90 -> 800bd2e4): the hit cue: every slot with a result in the current action shows it (800bd1fc),
     /// the attacker's own suppressed after a type-7 result.</summary>
     void HitCue(BattleEffectTask task);
@@ -108,6 +110,11 @@ public sealed partial class BattleEffectVm
 
     /// <summary>The arena ground the sprites stand on (800ba8f4); null = no terrain (the ground stays at the sprite's y).</summary>
     public BattleTerrain? Terrain;
+    /// <summary>800c3622: the battle voice bank is loaded; 800c3626: the slots that spoke in this action.</summary>
+    public bool VoiceLoaded;
+    public int VoicedMask;
+    /// <summary>The common effect bank (directory 44 file 0) bd spawns from.</summary>
+    public Xeno.Disc.SpriteBank? CommonBank;
     /// <summary>800c3664: the battle sprites are paused (800bac50 skips them).</summary>
     public bool Paused;
     private readonly List<Watch> _watches = new();

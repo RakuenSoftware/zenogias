@@ -202,6 +202,17 @@ public sealed partial class BattleEffectVm
             int ticks = (n + 1) * task.TimeFactor; if (ticks < 0) ticks += 0xff; ticks >>= 8; if (ticks == 0) ticks = 1;
             task.Wait = task.Wait + ticks; return Exit.Advance;
         };
+        // sub 56 800b41b8: the attack voice: with the voice bank loaded (800c3622) and the task's slot not yet voiced in this
+        // action (800c3626, cleared as an attack starts, 800b9904), the slot's character (ids 9, 10, 8 use 2, 6, 15) speaks
+        // sound id + 52h of the resident battle set (80039e60).
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            if (!vm.VoiceLoaded) return;
+            int slot = task.Slot; if ((vm.VoicedMask >> slot & 1) != 0) return;
+            int character = vm.Host.Character(slot); character = character switch { 9 => 2, 10 => 6, 8 => 15, _ => character };
+            vm.VoicedMask |= 1 << slot;
+            if (vm.CommonSounds != null) vm.Host.Sound(task, vm.CommonSounds, character + 0x52, 0x80039e60);
+        }, 0x56);
         // sub 4f 800b4280: a sound of the task's sound set (+50, its id word +14 << 16 | operand byte) through 80039db8;
         // nothing without a set.
         RegisterSub(static (vm, task, at, o) => { if (task.SoundSet != null) vm.Host.Sound(task, task.SoundSet, o[0], 0x80039db8); }, 0x4f);
@@ -229,6 +240,13 @@ public sealed partial class BattleEffectVm
         // parent (+70) and its owner (+74), inheriting position, velocity, speed, heading, scale, frame, speed scale, sound
         // set, time factor and the parent's animation (+8d).
         Register(static (vm, task, at, o) => { vm.Spawn(task, task.Code, at + 1 + o.S16(0)); return Exit.Advance; }, 0xe0);
+        // bd 80021410: a child task (80023b84) on animation n of the common effect bank (the table at 8006be20, directory 44
+        // file 0), drawing from the parent's set (+24).
+        Register(static (vm, task, at, o) =>
+        {
+            var common = vm.CommonBank ?? throw new BattleEffectException($"Battle effect bd at 0x{at:x} (task {task.Name}) needs the common effect bank (directory 44).");
+            vm.Spawn(task, common.Data, common.AnimationHeader(o[0])); return Exit.Advance;
+        }, 0xbd);
         // 96 8001feec -> 8001ce74: release the tasks the task spawned.
         Register(static (vm, task, at, o) => { vm.ReleaseChildren(task); return Exit.Advance; }, 0x96);
 

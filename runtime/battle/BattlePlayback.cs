@@ -34,7 +34,7 @@ public sealed class BattlePlayback : IBattleEffectHost
     public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, byte[] arenaConfiguration, Func<int> random)
     {
         _encounter = encounter; _random = random;
-        Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()), Terrain = new BattleTerrain(arenaConfiguration) };
+        Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
         var state = encounter.State;
         EnemySpriteRoster? roster = null;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
@@ -62,6 +62,7 @@ public sealed class BattlePlayback : IBattleEffectHost
     }
 
     public int Random() => _random();
+    public int Character(int slot) => _encounter.State[slot].Filled ? _encounter.State[slot].Character.Id : 0xff;
     /// <summary>800c4928 is set only by the Combo handler 8008c4a8 (8008c570) and cleared at the end of the command phase
     /// (80080ac0); the encounter does not model the Combo command phase yet.</summary>
     public bool ComboActive => throw new BattleEffectException("Battle effect f8 kind 8 reads the Combo flag 800c4928, which the encounter does not model yet.");
@@ -136,6 +137,9 @@ public sealed class BattlePlayback : IBattleEffectHost
         /// <summary>False: walking to a route waypoint (state 6, then the next leg 800bf4f0); true: the final jump beside
         /// the target (state 2, then arrival 800b9c00).</summary>
         public bool Final, Arrived;
+        /// <summary>800b9b30, the movement animation's cycle callback (+68): the state it ended in (+49), handled first
+        /// in the next frame (800ba090: 2 arrival, 6 the next leg).</summary>
+        public bool Cycled;
     }
     private TravelState? _travel;
 
@@ -158,7 +162,9 @@ public sealed class BattlePlayback : IBattleEffectHost
         travel.Distance = PlanarDistance(task);
         int heading = Vm.Angle(task.S16(2), task.S16(0xa), task.S16(0xa0), task.S16(0xa4));
         Vm.SetHeading(task, heading); Vm.Direction(task, heading);
-        task.Cycle = null; Vm.StartAnimation(task, animation); Drawings++;
+        // 800b97a8 / 800b8c98: the approach's cycle callback (+68) is 800b9b30.
+        task.Cycle = cycled => { if (ReferenceEquals(cycled, travel.Task)) travel.Cycled = true; };
+        Vm.StartAnimation(task, animation); Drawings++;
     }
 
     /// <summary>800bf4f0: at the route's end the sprite is placed on its destination and jumps (animation 3) to the
@@ -179,6 +185,7 @@ public sealed class BattlePlayback : IBattleEffectHost
     {
         var task = travel.Task;
         task.Set32(0, task.S16(0xa0) << 16); task.Set32(8, task.S16(0xa4) << 16);
+        task.Cycle = null;
         Vm.StartAnimation(task, task.S8(0xb0));
         Face(task, travel.Target);
         travel.Arrived = true;
@@ -205,6 +212,12 @@ public sealed class BattlePlayback : IBattleEffectHost
     private void AdvanceTravel()
     {
         var travel = _travel; if (travel == null || travel.Arrived) return;
+        if (travel.Cycled)
+        {
+            travel.Cycled = false;
+            if (travel.Final) Arrive(travel); else FinalLeg(travel);
+            return;
+        }
         int distance = PlanarDistance(travel.Task);
         if (travel.Distance < distance) { if (travel.Final) Arrive(travel); else FinalLeg(travel); }
         else travel.Distance = distance;
@@ -232,6 +245,7 @@ public sealed class BattlePlayback : IBattleEffectHost
                 // 800b9a7c: a party attack below 16 starts negated, drawn from the attack bundle (+4c); an enemy attack is
                 // its bank's animation (80078998 -> 800aa7dc).
                 int animation = actor.Slot < 3 ? ~action.Animation : action.Animation;
+                Vm.VoicedMask = 0;   // 800b9904
                 task.Cycle = ended => { if (ReferenceEquals(ended, _drawing)) _cycled = true; };
                 task.Target = Sprites[action.Target];
                 Vm.StartAnimation(task, animation); _drawing = task; Drawings++;

@@ -22,6 +22,7 @@ internal static class RetailCases
         public void Drew(BattleEffectTask task) { }
         public void Spawned(BattleEffectTask child) { }
         public void HitCue(BattleEffectTask task) { }
+        public int Character(int slot) => 0;
         public void Fade(int mode, int red, int green, int blue, int duration) { }
         public void Shake(int x, int y, int z, int duration) { }
         public void Sound(BattleEffectTask task, object soundSet, int sound, uint routine) { }
