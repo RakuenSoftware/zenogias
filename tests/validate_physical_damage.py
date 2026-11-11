@@ -22,6 +22,7 @@ def battle_world():
     for actor in state['battle_slots'].values():
         actor.update(ether=10,ether_defence=7,attack=21,defence=11,armour=3,hit=85,evade=10,command_loadout=0,entity_flags=0,status32=0,status34=0,status38=0,status80=0,status84=0,status86=0,status8c=0,status8e=0)
         actor.update({f'power_trait{i}':0 for i in range(4)})
+        actor.update(weapon_trait0=0,weapon_trait2=0,weapon_trait3=0)
     return state
 
 
@@ -44,6 +45,8 @@ def retail_physical(overlay,record,state,attacker,target,*,post=False,handler=No
     fields=[(int(key[6:],16),key,'H') for key in ('status32','status34','status38','status7c','status80','status84','status86','status88','status8a','status8c','status8e')]
     fields += [(offset,key,fmt) for offset,key,fmt in ((0x5b,'ether','B'),(0x5c,'ether_defence','B'),(0x60,'special_accuracy','B'),(0x4c,'hp','H'),(0x4e,'max_hp','H'),(0x50,'ep','H'),(0x56,'command_loadout','B'),(0x58,'attack','B'),(0x59,'defence','B'),(0x2d,'armour','B'),(0x5e,'hit','B'),(0x5f,'evade','B'),(0x15a,'entity_flags','B'),(0x36,'status36','H'),(0x3a,'kill_tracker','H'),(0x7a,'commands_enabled','H'))]
     fields += [(4+i*8,f'power_trait{i}','B') for i in range(4)]
+    # The weapon status selector 80095b44 reads (entity +00 mask, +02 accuracy, +03 group).
+    fields += [(0,'weapon_trait0','H'),(2,'weapon_trait2','B'),(3,'weapon_trait3','B')]
     for i in range(11):
         for offset,key,fmt in fields:
             number(0x800ccce8+i*0x170+offset,state['battle_slots'][str(i)][key],fmt)
@@ -85,12 +88,17 @@ def retail_physical(overlay,record,state,attacker,target,*,post=False,handler=No
         if read(0x800d2c88+target,1)[0]==0 and flags&0x4800:call(0x8009dbfc,1 if flags&0x800 else 0)
         if post:
             call(0x8009c4b4);call(0x8009cb68,target)
-    elif post:call(0x800946f4)
+    elif post:
+        call(0x800946f4)
+        # On-foot driver 80094510..80094560 after the post step: flag 800h runs 80095b44 while the recipient's
+        # result is 0 (4000h and 4 select 80095a78 / 800958d8, which physical records never carry).
+        flags=struct.unpack_from('<H',record,10)[0]
+        if read(0x800d2c88+target,1)[0]==0 and flags&0x800:call(0x80095b44)
     result=copy.deepcopy(state);result['random_seed']=seed
     kinds=struct.unpack('<11b',read(0x800d2c88,11));amounts=struct.unpack('<11I',read(0x800d2c54,44))
     result['battle']['damage']={str(i):dict(type=kinds[i],amount=amounts[i]) for i in range(11)}
     for slot in range(11):
-        for offset,key in ((0x4e,'max_hp'),(0x80,'status80'),(0x7c,'status7c'),(0x7a,'commands_enabled'),(0x3a,'kill_tracker'),(0x84,'status84')):
+        for offset,key in ((0x4e,'max_hp'),(0x80,'status80'),(0x7c,'status7c'),(0x7a,'commands_enabled'),(0x3a,'kill_tracker'),(0x84,'status84'),(0x88,'status88'),(0x8c,'status8c')):
             result['battle_slots'][str(slot)][key]=struct.unpack('<H',read(0x800ccce8+slot*0x170+offset,2))[0]
         result['battle_slots'][str(slot)]['gear_status7c']=struct.unpack('<H',read(0x800ccce8+slot*0x170+0xa4+0x7c,2))[0]
         result['battle_slots'][str(slot)]['gear_status80']=struct.unpack('<H',read(0x800ccce8+slot*0x170+0xa4+0x80,2))[0]
@@ -428,6 +436,19 @@ def main():
                 if seed==0:
                     state.update(copy.deepcopy(paired['initial_world']))
                     add(f'installed_citan_{index}',record,state,retail_physical(overlay,record,state,1,3,post=True),actor=1,target=3,index=index,catalog=paired['catalog'])
+        # Billy's gun records (character 4): flags 8820h / 8c20h. 20h leaves the gun power alone (800972f4), 800h
+        # rolls the gun's status selector after the post step (80095b44), 8000h is a sure hit.
+        billy_records=unpack(banks[8])
+        for index in (0,1,2,3,6,7,10,13):
+            record=billy_records[index*40:(index+1)*40]
+            for seed in (0,7,31):
+                for label,(accuracy,group,mask) in (('plain',(0,0,0)),('sure_status',(100,5,0x8000)),('half_status',(50,5,0x8000)),('other_group',(100,7,0x4000)),('barrier',(100,5,0x100))):
+                    state=battle_world();state['random_seed']=seed
+                    state['battle_slots']['0'].update(power_trait0=40,weapon_trait2=accuracy,weapon_trait3=group,weapon_trait0=mask)
+                    expected=retail_physical(overlay,record,state,0,3,post=True)
+                    add(f'billy_{index}_{seed}_{label}',record,state,expected,actor=0,target=3,index=index,post=True)
+                    cases[-1]['expected'] += [dict(path=['battle_slots','3',field],value=expected['battle_slots']['3'][field]) for field in ('status84','status88','status8c')]
+                    cases[-1]['expected'] += [dict(path=['battle_slots','3','status_timers',str(timer)],value=expected['battle_slots']['3']['status_timers'][str(timer)]) for timer in range(13)]
         record=records[3*40:4*40]
         for label,changes in (('minimum',{'t.defence':255,'t.armour':255}),('low_damage',{'a.attack':12,'t.defence':14,'t.armour':0}),('cap',{'a.attack':255,'a.hp':1,'a.status84':0x400,'a.status88':10,'a.status8c':0x1000,'a.status32':16,'t.defence':0,'t.armour':0,'t.status38':0x41})):
             state=battle_world()
