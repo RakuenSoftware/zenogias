@@ -34,4 +34,10 @@ public sealed class XenoFieldHost : IFieldHost
     /// FieldScene's character binding); until it is merged they are kept here and the actor has no picture.</summary>
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     public void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
+    /// <summary>The game's one sound service (<see cref="XenogearsAssets.Sound"/>).</summary>
+    public required IFieldSound Sound { get; init; }
+    /// <summary>800adb1c: the transition owner has a field change request.</summary>
+    public bool FieldChangeRequested => Field.Transition.Phase != FieldTransitionPhase.Idle;
+    /// <summary>8008a558: disc reads complete synchronously at runtime, so the reader is never busy.</summary>
+    public bool DiscBusy => false;
 }

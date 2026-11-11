@@ -48,6 +48,13 @@ public interface IFieldHost
     /// buttons pressed since the last 33 (800afc6c, read by 32/e3, cleared by 33 at 80096204).</summary>
     int Buttons { get; }
     int AccumulatedButtons { get; set; }
+
+    /// <summary>The one sound service (sound opcodes: 74, fe0e, fe0f, fe5d, fe62..fe66, fe8c, feb0).</summary>
+    IFieldSound Sound { get; }
+    /// <summary>800adb1c: a field change has been requested (read by the music opcodes fe0e/fe0f at 8008c8d0).</summary>
+    bool FieldChangeRequested { get; }
+    /// <summary>8008a558: the disc reader is busy (800adb2c set or 800286cc reading); fe b0 waits (8008aadc).</summary>
+    bool DiscBusy { get; }
 }
 
 /// <summary>The arguments of 80076ac0 after the actor: VRAM slot, sprite-bank member, CLUT bank, CLUT x, and the two
@@ -67,4 +74,8 @@ public class UnboundFieldHost : IFieldHost
     public int AccumulatedButtons { get; set; }
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     public virtual void ActorSprite(int actor, in FieldSpriteSetup setup) => Sprites.Add((actor, setup));
+    public RecordingFieldSound RecordedSound { get; } = new();
+    public virtual IFieldSound Sound => RecordedSound;
+    public bool FieldChangeRequested { get; set; }
+    public bool DiscBusy { get; set; }
 }

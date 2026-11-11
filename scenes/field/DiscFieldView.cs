@@ -40,7 +40,9 @@ public partial class DiscFieldView : Node3D
             using var program = System.Text.Json.JsonDocument.Parse($"{{\"source\":{{\"field\":{FieldId}}},\"world\":{{}}}}");
             State = new XenoFieldState(program.RootElement);
             var world = loop.Campaign ??= new XenoWorld();
-            Host = new XenoFieldHost(Field, world, State);
+            var sound = GetNode<XenogearsAssets>("/root/XenogearsAssets").Sound(disc);
+            sound.EnterField(); // 80077f18/80077f20 slots, 80085890 common field set
+            Host = new XenoFieldHost(Field, world, State) { Sound = sound };
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();
