@@ -87,7 +87,13 @@ public partial class ValidateLahanDetails : Node
                     }
                 }
                 if(!ReferenceEquals(collision,field.WalkVertices)||!entrances.AsSpan().SequenceEqual(view.Definition.Entries)||!sourceBytes.AsSpan().SequenceEqual(SHA256.HashData(FileAccess.GetFileAsBytes(path))))throw new Exception("Interior source, entrance or collision data changed.");
-                GD.Print("XENO_INTERIOR_DETAIL_PASS field=",room," original_bytes=1 entrances=1 collision=1");
+                int rounded=0;
+                for(int model=0;model<field.ModelMeshes.Count;model++)
+                {
+                    bool curved=field.ModelCurvatureOf(model)?.Curved==true;if(curved)rounded++;
+                    if(curved==(field.DisplayedModelMesh(model)==field.ModelMeshes[model]))throw new Exception($"Interior {room} model {model}: display does not follow its geometry (curved={curved}).");
+                }
+                GD.Print("XENO_INTERIOR_DETAIL_PASS field=",room," rounded_models=",rounded," original_bytes=1 entrances=1 collision=1");
             }
             loop.Paused=true;await scenes.RetireRenderedNode(GetTree().CurrentScene);GD.Print($"XENO_LAHAN_DETAILS_PASS interiors=10 procedural_props=1 original_assets_unchanged=1 ambience_checked={!visualsOnly}");GetTree().Quit();
         }
