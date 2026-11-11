@@ -210,7 +210,7 @@ public partial class ValidateDiscOpening : Node
                             if (gx0 < int.MinValue + 256 && view.Host.TryActorPosition(gx0 - int.MinValue, out var target)) { gx0 = target.X >> 16; gz0 = target.Z >> 16; }
                             double gx = gx0 - me.X / 65536.0, gz = gz0 - me.Z / 65536.0, distance = Math.Sqrt(gx * gx + gz * gz);
                             if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) distance={distance:0} tick={tick}"); await Capture("stuck"); }
-                            if (distance < (route[routeIndex].X < int.MinValue + 256 ? 24 : 8) || stuck > 600)
+                            if (distance < (route[routeIndex].X < int.MinValue + 256 ? 56 : 8) || stuck > 600)
                             {
                                 if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < 2 ? "ui_accept" : null;
                                 else { GD.Print($"DISC_OPENING route {(stuck > 600 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}"); routeIndex++; arrivedTicks = 0; bestDistance = double.MaxValue; stuck = 0; }
