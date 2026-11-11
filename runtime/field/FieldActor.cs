@@ -30,6 +30,8 @@ public sealed class FieldActor
     /// opcodes not yet ported).</summary>
     public Fixed3 Motion40;
     public short Frames;
+    /// <summary>Script entity +0xe2: the frame counter of c4/c5/e8/e9.</summary>
+    public byte Counter;
 }
 
 /// <summary>Which actor words an opcode changed, so the host can present them.</summary>

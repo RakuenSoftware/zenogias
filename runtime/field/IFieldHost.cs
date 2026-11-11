@@ -114,6 +114,9 @@ public interface IFieldHost
     void FaceDirection(int actor, int direction);
     /// <summary>Kernel ratan2 8004b32c(a, b).</summary>
     int Arctangent(int a, int b);
+    /// <summary>e8/e9: the drawn position (field entity +0x20/+0x24/+0x28, whole units) of the axes given; the script
+    /// position (entity +0x20..) is left as it is.</summary>
+    void SetDrawnPosition(int actor, int? x, int? y, int? z);
     /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
     void BoardGear(int slot);
     /// <summary>8004f34c: the current field number (fe 41 restarts a Gear record at it).</summary>
@@ -202,6 +205,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual void FaceDirection(int actor, int direction) => Calls.Add($"face({actor},{direction})");
     public System.Func<int, int, int> Atan2 = static (_, _) => throw new System.InvalidOperationException("The test host has no ratan2 table.");
     public virtual int Arctangent(int a, int b) => Atan2(a, b);
+    public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     public int CurrentField { get; set; }
     public FieldCamera Camera { get; } = new();

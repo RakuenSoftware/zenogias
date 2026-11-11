@@ -315,4 +315,14 @@ public sealed class XenoFieldHost : IFieldHost
         if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Rotation = node.Rotation with { Y = (short)direction * Mathf.Tau / 4096 };
     }
     public int Arctangent(int a, int b) => Ratan2.Atan2(a, b);
+    /// <summary>e8/e9: the drawn position of the given axes (whole field units; y grows downward).</summary>
+    public void SetDrawnPosition(int actor, int? x, int? y, int? z)
+    {
+        if (!Scene.Actors.TryGetValue(Id(actor), out var node)) throw new InvalidOperationException($"Field actor {actor} has no scene node.");
+        var at = node.Position;
+        if (x is int px) at.X = px / 64f;
+        if (y is int py) at.Y = -py / 64f;
+        if (z is int pz) at.Z = pz / 64f;
+        Scene.SetActorPosition(Id(actor), at);
+    }
 }
