@@ -61,6 +61,11 @@ public partial class ValidateGearEncounter:Node
             // entry under the cursor, walks the cursor to the last entry and cancels back to the ring (8008cfb8).
             bool specialOptions=Array.Exists(OS.GetCmdlineUserArgs(),static argument=>argument=="--special-options");int specialStage=0,specialWait=0,specialListed=0,specialRefusals=0;
             string capturePrefix="";foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--capture-prefix="))capturePrefix=argument[17..];
+            // --decoration-hold=<ticks>: on the first mounted command ring the player waits that long without input (menu time);
+            // the cockpit decoration (80088b80) keeps running and <prefix>-decoration<i>.png is saved at each quarter. The battle
+            // seed must not move while waiting: the decoration rolls its own generator (docs/BOOT_RUNTIME.md).
+            int decorationHold=0,decorationStage=0,decorationStart=0,decorationShots=0;uint decorationSeed=0;
+            foreach(string argument in OS.GetCmdlineUserArgs())if(argument.StartsWith("--decoration-hold="))decorationHold=int.Parse(argument[18..],System.Globalization.CultureInfo.InvariantCulture);
             // --expect-order=<c0,c1,..>: the formation is linked once per party slot order (MountedPartyChoice). The scene checks
             // that the live packed party opened its own ordering (key, seated pilots, each slot's active rig), lets slot 0 strike
             // under player input, captures the drawing (--capture=<png>) and passes without fighting on to the result.
@@ -151,6 +156,23 @@ public partial class ValidateGearEncounter:Node
                         int animation=pendingShots[shot].Action;pendingShots.RemoveAt(shot);await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
                         using var image=GetViewport().GetTexture().GetImage();image.SavePng($"{capturePrefix}-action{animation}.png");GD.Print($"GEAR_ACTION_CAPTURE action={animation} file={capturePrefix}-action{animation}.png");
                     }
+                    bool holding=false;
+                    if(decorationHold>0 && decorationStage==0 && encounter.PlayerCanAct && final[final.Cycle.Slot].Mounted && final.Controls.Menu==0x10 && final.Selection.Stage==BattleSelectionStage.Idle)
+                    {
+                        decorationStage=1;decorationStart=tick;decorationSeed=encounter.World.RandomSeed;
+                    }
+                    if(decorationStage==1)
+                    {
+                        holding=true;
+                        if(!encounter.PlayerCanAct || final.Controls.Menu!=0x10)throw new InvalidOperationException("The command ring closed while the player waited.");
+                        if(encounter.World.RandomSeed!=decorationSeed)throw new InvalidOperationException($"The battle seed moved while the player waited in the menu: {decorationSeed:x8} -> {encounter.World.RandomSeed:x8} after {tick-decorationStart} ticks.");
+                        if(capturePrefix!="" && tick-decorationStart>=(decorationShots+1)*decorationHold/4)
+                        {
+                            decorationShots++;await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
+                            using var image=GetViewport().GetTexture().GetImage();image.SavePng($"{capturePrefix}-decoration{decorationShots}.png");GD.Print($"GEAR_DECORATION_CAPTURE file={capturePrefix}-decoration{decorationShots}.png waited={tick-decorationStart}");
+                        }
+                        if(tick-decorationStart>=decorationHold){decorationStage=2;GD.Print($"GEAR_DECORATION_HOLD ticks={tick-decorationStart} slot={final.Cycle.Slot} battle_seed={decorationSeed:x8} unchanged=1");}
+                    }
                     int buttons=0;
                     if(booster && boosterStage<2 && (tick&1)==0 && encounter.PlayerCanAct && final.Cycle.Slot==1 && final[1].Mounted)
                     {
@@ -204,6 +226,7 @@ public partial class ValidateGearEncounter:Node
                         buttons=mixed?(final.Controls.AttackPage?(final.Cycle.Slot==0?0x20:0x80):0x20):final[final.Cycle.Slot].Mounted?ValidateTransport.GearCommand(encounter):final.Controls.AttackPage?0x80:0x20;
                     }
                     else if(final.Phase==BattlePhase.Victory && tick%10==0)buttons=0x20;
+                    if(holding)buttons=0;
                     view.SetSourceInput(buttons);
                     if(final.Phase==BattlePhase.Defeat)
                     {
@@ -244,7 +267,8 @@ public partial class ValidateGearEncounter:Node
                     if(mixed)GD.Print($"XENO_MIXED_SCENE_PASS mounted_party=1 on_foot_party=1 mounted_enemy=1 on_foot_enemy=1 cross_form_actors={crossFormHits} original_drawings=1 shared_results=1 retained_field_return=1");
                     if(booster && (boosterStage!=2 || drains==0))throw new InvalidOperationException("The Booster was not engaged or drained no fuel at a turn end.");
                     if(specialOptions && specialStage!=10)throw new InvalidOperationException("The Special Options list was never opened and cancelled.");
-                    GD.Print($"XENO_GEAR_ENCOUNTER_PASS booster={(booster?1:0)} special_options={(specialOptions?1:0)} fuel_drains={drains} battle={battle} pilot={pilot} gear={fei.Gear.Id} player_input=1 attacks={attacks} fuel_spent={initialFuel-fei.Gear.Fuel} canonical_pilot=1 retained_field_return=1 original_results=1");
+                    if(decorationHold>0 && decorationStage!=2)throw new InvalidOperationException("The player never waited on a mounted command ring.");
+                    GD.Print($"XENO_GEAR_ENCOUNTER_PASS booster={(booster?1:0)} special_options={(specialOptions?1:0)} decoration_hold={decorationHold} fuel_drains={drains} battle={battle} pilot={pilot} gear={fei.Gear.Id} player_input=1 attacks={attacks} fuel_spent={initialFuel-fei.Gear.Fuel} canonical_pilot=1 retained_field_return=1 original_results=1");
                     GetNode<SceneManager>("/root/SceneManager")._Notification((int)NotificationWMCloseRequest);return;
                 }
                 loop._PhysicsProcess(1d/loop.SceneTickHz);if(tick%4==0)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
