@@ -217,6 +217,21 @@ public sealed class BattlingArctangent
     public const int OctantEntries=1025;
     readonly short[] _octant;
 
+    /// <summary>The octant from the boot executable (80057030, 1025 halfwords), the one place it is read.</summary>
+    public static BattlingArctangent FromExecutable(byte[] executable)
+    {
+        if (executable.Length < 2048 + 28) throw new System.IO.InvalidDataException("The boot executable has no header.");
+        long load = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(executable.AsSpan(24));
+        long offset = 2048 + 0x80057030L - load;
+        if (offset < 2048 || offset + OctantEntries * 2 > executable.Length) throw new System.IO.InvalidDataException("The ratan2 octant 80057030 lies outside the boot executable.");
+        var octant = new short[OctantEntries];
+        for (int index = 0; index < octant.Length; index++) octant[index] = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(executable.AsSpan((int)offset + index * 2));
+        return new(octant);
+    }
+
+    /// <summary>The octant table (a copy).</summary>
+    public short[] Octant => (short[])_octant.Clone();
+
     public BattlingArctangent(ReadOnlySpan<short> octant)
     {
         if (octant.Length!=OctantEntries) throw new ArgumentException("The ratan2 octant table has 1025 entries.",nameof(octant));

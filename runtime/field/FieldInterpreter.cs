@@ -28,6 +28,8 @@ public sealed partial class FieldInterpreter
         for (int actor = 0; actor < Entities.Length; actor++)
             Entities[actor] = new FieldScriptEntity { ObjectFlags = objectFlags is null ? (ushort)0xf00 : actor < objectFlags.Count ? objectFlags[actor] : (ushort)0 };
         RegisterLogic();
+        RegisterActors();
+        RegisterCamera();
         RegisterDialogue();
     }
 
@@ -248,6 +250,14 @@ public sealed partial class FieldInterpreter
             0xfb => Actor,
             _ => value,
         };
+    }
+
+    /// <summary>8009cd7c: <see cref="ActorOperand"/>, with 0xff (an empty party slot, or none) read as the actor of
+    /// party slot 0 (8005a444).</summary>
+    public int ActorOperandOrLeader(int offset)
+    {
+        int actor = ActorOperand(offset);
+        return actor == 0xff ? Host.PartyActor(0) : actor;
     }
 
     public void Advance(int length) => Entity.Pc = (ushort)(Entity.Pc + length);

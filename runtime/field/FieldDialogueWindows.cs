@@ -13,6 +13,8 @@ public sealed class FieldDialogueWindow
     public short State;
     public short Owner;
     public short Actor;
+    /// <summary>+0x364 (800c2a14 + 0x498*i): the window is shown; a7 holds the player's control while any is (8009f5xx).</summary>
+    public int Shown;
 }
 
 /// <summary>
@@ -28,6 +30,13 @@ public sealed class FieldDialogueWindows
     public ushort OpenMask;
 
     public FieldDialogueWindow this[int index] => Windows[index];
+
+    /// <summary>Any window is shown (+0x364 of a record nonzero).</summary>
+    public bool AnyShown()
+    {
+        foreach (var window in Windows) if (window.Shown != 0) return true;
+        return false;
+    }
 
     /// <summary>8009cd18: the first window whose owner is <paramref name="actor"/> and whose closing word is 0; -1 when none.</summary>
     public int Find(int actor)

@@ -33,17 +33,23 @@ public partial class DiscFieldView : Node3D
             var archive = FieldArchive.Load(disc, FieldId);
             var data = FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc));
             var (document, textures) = FieldDiscDocument.Build(data);
-            Field = new FieldScene(); AddChild(Field);
+            // Retail's views are proper rotations of its y-down coordinates (look-at 80073750): draw mirrored.
+            Field = new FieldScene { MirrorView = XenoHandedness.MirrorView }; AddChild(Field);
             var loaded = Field.LoadField(document, textures);
             if (loaded != Error.Ok) throw new InvalidOperationException($"Field {FieldId} from the disc did not load: {loaded}");
             Field.PrepareEnvironment();
             if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc field.");
             using var program = System.Text.Json.JsonDocument.Parse($"{{\"source\":{{\"field\":{FieldId}}},\"world\":{{}}}}");
             State = new XenoFieldState(program.RootElement);
-            var world = loop.Campaign ??= new XenoWorld();
+            // New Game starts from the kernel's initial game state on the disc (XenoNewGame).
+            var world = loop.Campaign ??= XenoNewGame.Create(disc);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
-            Host = new XenoFieldHost(Field, world, State) { Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc) };
+            Host = new XenoFieldHost(Field, world, State)
+            {
+                Drawings = new FieldSpriteDrawings(archive, data.Vram, assets), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
+                Entrances = FieldSceneSource.Entrances(archive.Script), DialogueBlock = archive.Dialogue, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
+            };
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();
@@ -53,5 +59,10 @@ public partial class DiscFieldView : Node3D
     }
 
     /// <summary>One field frame of scripts (800a2030).</summary>
-    public void Tick() { Host.SyncDialogueWindows(); Interpreter.Frame(); }
+    public void Tick()
+    {
+        Host.CameraFrame();
+        Host.SyncDialogueWindows();
+        Interpreter.Frame();
+    }
 }

@@ -60,8 +60,6 @@ public interface IFieldHost
     bool DialogueDiscBusy { get; }
     /// <summary>8009c154(portrait): false while the portrait is still loading (retail returns -1 and the opener retries).</summary>
     bool DialoguePortraitReady(int portrait);
-    /// <summary>800af98c: the camera angle (4096 per turn) whose octant 8009a514 gives: (7 - ((angle - 0x100) &gt;&gt; 9)) &amp; 7.</summary>
-    int CameraAngle { get; }
     /// <summary>8007f814(actor, &amp;x, &amp;y, lift): the actor's screen point (320x224) <paramref name="lift"/> units above it.</summary>
     (int X, int Y) ActorScreenPoint(int actor, int lift);
     /// <summary>800adbf0: the field's dialogue block (archive section 7) that 8003373c/80033760 size messages from.</summary>
@@ -73,6 +71,66 @@ public interface IFieldHost
     /// <summary>d6 (800925a0): the dialogue window transition mode (800b217c) and, for modes 0/1/2, its length in frames
     /// (800b21d6 = 8/6/4); <paramref name="ticks"/> is -1 when the mode leaves the length.</summary>
     void DialogueTransition(int mode, int ticks);
+
+    // ---- actor family (FieldInterpreter.Actors.cs) ------------------------------------------------------------------
+
+    /// <summary>The script-written words of an actor outside the interpreter (<see cref="FieldActor"/>).</summary>
+    FieldActor Actor(int actor);
+    /// <summary>An actor opcode changed <paramref name="change"/> in <see cref="Actor"/>; the host presents it.</summary>
+    void ActorChanged(int actor, ActorChange change);
+    /// <summary>8009e574(x, z): the actor stands at (x, z) on the walk surface (19, 1d).</summary>
+    void PlaceActor(int actor, int x, int z);
+    /// <summary>8009e810(y): the actor's height (entity +0x24 = y &lt;&lt; 16, +0xec, +0x72) (1d).</summary>
+    void SetActorHeight(int actor, int y);
+    /// <summary>A halfword of the loaded field overlay (constant tables the handlers index).</summary>
+    int OverlayHalf(int address);
+    /// <summary>800adb1c: a field change is pending (5f leaves +0x108 then).</summary>
+    bool FieldChangePending { get; }
+    /// <summary>Makes an actor party slot's actor (8005a444 + 4*slot).</summary>
+    void SetPartyActor(int slot, int actor);
+    /// <summary>The controlled actor (800b226c / 800b233e).</summary>
+    int ControlledActor { get; set; }
+    /// <summary>800b2268: party members are drawn with their Gear graphics where they sit in their Gears.</summary>
+    bool PartyGearGraphics { get; }
+    /// <summary>Campaign +0x22b1 + slot: the slot's member sits in its Gear.</summary>
+    bool PartySlotInGear(int slot);
+    /// <summary>16's drawing of a present member (80076ac0 from the member's bank, or its Gear's).</summary>
+    void PartyMemberSprite(int actor, int character, int slot);
+    /// <summary>16's drawing of an absent member: 80076ac0(actor, 0, [8005a414], 1, 0, 0, 1).</summary>
+    void AbsentPartyMember(int actor);
+    /// <summary>8009fa54(entry) + 800a0c94: the actor stands at the field's entry point <paramref name="entry"/>.</summary>
+    void PlaceAtEntry(int actor, int entry);
+    /// <summary>800b21ce: actors that are not controlled do not mark themselves idle (a7).</summary>
+    bool IdleMarksSuppressed { get; }
+    /// <summary>800b2176: the player's control is held.</summary>
+    bool PlayerControlHeld { get; }
+    /// <summary>a7's free path (8009f674..8009f9a4): one frame of the player's control from the pad.</summary>
+    void ControlPlayer(int actor);
+    /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
+    void BoardGear(int slot);
+    /// <summary>8004f34c: the current field number (fe 41 restarts a Gear record at it).</summary>
+    int CurrentField { get; }
+    /// <summary>The script-written field camera registers (800af880..800afa10). Camera opcodes change them and then
+    /// call <see cref="CameraChanged"/>, which hands the change to the engine's field camera.</summary>
+    FieldCamera Camera { get; }
+    /// <summary>A camera opcode changed <paramref name="change"/> in <see cref="Camera"/>.</summary>
+    void CameraChanged(CameraChange change);
+    /// <summary>The goal the drawn point eases toward: target 800af8c0, eye 800af8b0 (read by 60/64/ab, ad/ae).</summary>
+    Fixed3 CameraGoal(CameraFocus focus);
+    /// <summary>The drawn point: target 800af890, eye 800af880 (read by fe a8 / fe a9; ac's snap writes them).</summary>
+    Fixed3 CameraDrawn(CameraFocus focus);
+    /// <summary>A track of the part still runs: target 800af93e, eye 800af960 nonzero (read by ef, 8008fa38).</summary>
+    bool CameraMoving(CameraFocus focus);
+    /// <summary>The follow camera the frame update keeps (heading 800af9e6, pitch 800af9fc, distance 800af9f8,
+    /// zoom 800af9fe), read by 99 and fe 6d into the snapshot.</summary>
+    CameraFollow CameraFollow { get; }
+    /// <summary>The screen colour effects (800b20fc, f1); <see cref="ScreenChanged"/> hands a started layer to the engine.</summary>
+    FieldScreen Screen { get; }
+    void ScreenChanged(int layer);
+    /// <summary>e7 changed the clear colour (<see cref="FieldScreen.BackgroundRed"/>..).</summary>
+    void BackgroundChanged();
+    /// <summary>The position of an actor (its entity +0x20/+0x24/+0x28 through 800afb10 + 0x5c*actor, +0x4c), read by 62/66.</summary>
+    Fixed3 ActorPosition(int actor);
 }
 
 /// <summary>The arguments of 80076ac0 after the actor: VRAM slot, sprite-bank member, CLUT bank, CLUT x, and the two
@@ -99,14 +157,57 @@ public class UnboundFieldHost : IFieldHost
     public bool DialogueDiscBusy { get; set; }
     public bool PortraitReady = true;
     public virtual bool DialoguePortraitReady(int portrait) => PortraitReady;
-    public int CameraAngle { get; set; }
     public (int X, int Y) ScreenPoint;
     public virtual (int X, int Y) ActorScreenPoint(int actor, int lift) => ScreenPoint;
     public byte[] DialogueBlock { get; set; } = [];
     public readonly System.Collections.Generic.List<FieldDialogueRequest> Opened = new();
     public virtual void OpenDialogueWindow(in FieldDialogueRequest request) => Opened.Add(request);
-    public int[] PartyCharacters = [0xff, 0xff, 0xff];
-    public virtual int PartyCharacter(int slot) => PartyCharacters[slot];
     public (int Mode, int Ticks) Transition = (0, 8);
     public virtual void DialogueTransition(int mode, int ticks) => Transition = (mode, ticks < 0 ? Transition.Ticks : ticks);
+
+    /// <summary>Host calls in order, as "name(arguments)" (tests compare them with the retail routines' calls).</summary>
+    public readonly System.Collections.Generic.List<string> Calls = new();
+    public readonly System.Collections.Generic.Dictionary<int, FieldActor> Actors = new();
+    public virtual FieldActor Actor(int actor) => Actors.TryGetValue(actor, out var found) ? found : Actors[actor] = new FieldActor();
+    public virtual void ActorChanged(int actor, ActorChange change) { }
+    public virtual void PlaceActor(int actor, int x, int z) => Calls.Add($"place({actor},{x},{z})");
+    public virtual void SetActorHeight(int actor, int y) => Calls.Add($"height({actor},{y})");
+    public System.Func<int, int> Overlay = static _ => throw new System.InvalidOperationException("The test host has no field overlay.");
+    public virtual int OverlayHalf(int address) => Overlay(address);
+    public bool FieldChangePending { get; set; }
+    public readonly int[] Characters = [0xff, 0xff, 0xff];
+    public virtual int PartyCharacter(int slot) => Characters[slot];
+    public virtual void SetPartyActor(int slot, int actor) { _party[slot] = actor; Calls.Add($"party({slot},{actor})"); }
+    public int ControlledActor { get; set; } = -1;
+    public bool PartyGearGraphics { get; set; }
+    public readonly bool[] InGear = new bool[3];
+    public virtual bool PartySlotInGear(int slot) => InGear[slot];
+    public virtual void PartyMemberSprite(int actor, int character, int slot) => Calls.Add($"member({actor},{character},{slot})");
+    public virtual void AbsentPartyMember(int actor) => Calls.Add($"absent({actor})");
+    public virtual void PlaceAtEntry(int actor, int entry) => Calls.Add($"entry({actor},{entry})");
+    public bool IdleMarksSuppressed { get; set; }
+    public bool PlayerControlHeld { get; set; }
+    public virtual void ControlPlayer(int actor) => Calls.Add($"control({actor})");
+    public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
+    public int CurrentField { get; set; }
+    public FieldCamera Camera { get; } = new();
+    public readonly System.Collections.Generic.List<CameraChange> CameraChanges = new();
+    /// <summary>Records the change; a snap puts the drawn point on the track start, as ac does (800af890 / 800af880).</summary>
+    public virtual void CameraChanged(CameraChange change)
+    {
+        CameraChanges.Add(change);
+        if (change == CameraChange.TargetSnap) TargetDrawn = Camera.TargetStart;
+        if (change == CameraChange.EyeSnap) EyeDrawn = Camera.EyeStart;
+    }
+    public Fixed3 TargetGoal, EyeGoal, TargetDrawn, EyeDrawn;
+    public int Zoom = 0x1000;
+    public virtual Fixed3 CameraGoal(CameraFocus focus) => focus == CameraFocus.Target ? TargetGoal : EyeGoal;
+    public virtual Fixed3 CameraDrawn(CameraFocus focus) => focus == CameraFocus.Target ? TargetDrawn : EyeDrawn;
+    public virtual bool CameraMoving(CameraFocus focus) => Camera.Ticks(focus) != 0;
+    public virtual CameraFollow CameraFollow => new(Camera.Heading, Camera.Pitch, Camera.Distance, Zoom);
+    public FieldScreen Screen { get; } = new();
+    public virtual void ScreenChanged(int layer) { }
+    public virtual void BackgroundChanged() { }
+    public readonly System.Collections.Generic.Dictionary<int, Fixed3> Positions = new();
+    public virtual Fixed3 ActorPosition(int actor) => Positions.TryGetValue(actor, out var position) ? position : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no position.");
 }

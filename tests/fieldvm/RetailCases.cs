@@ -78,11 +78,17 @@ internal static class RetailCases
         host.DialogueSuppressed = gates[0] != 0 || gates[1] != 0 || gates[3] != 0xff;
         host.DialogueDiscBusy = gates[4] == 0 && item.GetProperty("disc").GetInt64() != 0;
         host.PortraitReady = item.GetProperty("portrait_load").GetInt64() != 0xffffffff;
-        host.CameraAngle = item.GetProperty("camera").GetInt32();
-        host.ScreenPoint = (item.GetProperty("screen")[0].GetInt32(), item.GetProperty("screen")[1].GetInt32());
+        host.ScreenPoint = (item.GetProperty("screen_point")[0].GetInt32(), item.GetProperty("screen_point")[1].GetInt32());
         host.DialogueBlock = Convert.FromHexString(item.GetProperty("block").GetString()!);
-        host.PartyCharacters = item.GetProperty("characters").EnumerateArray().Select(e => e.GetInt32()).ToArray();
+        var characters = item.GetProperty("characters").EnumerateArray().Select(e => e.GetInt32()).ToArray();
+        for (int slot = 0; slot < 3; slot++) host.Characters[slot] = characters[slot];
         host.Transition = (item.GetProperty("transition")[0].GetInt32(), item.GetProperty("transition")[1].GetInt32());
+        bool camera = item.TryGetProperty("camera", out var cameraHex);
+        if (item.TryGetProperty("screen", out var screenHex)) CameraRegisters.LoadScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!));
+        if (camera) CameraRegisters.Load(host, Convert.FromHexString(cameraHex.GetString()!), item.GetProperty("release").GetInt32());
+        if (item.TryGetProperty("positions", out var positions))
+            for (int actor = 0; actor < ActorCount; actor++)
+                host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
         var vm = new FieldInterpreter(script, bank, host);
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
@@ -94,6 +100,16 @@ internal static class RetailCases
         vm.Step();
         if (instruction[0] == 0xc6 && vm.Budget != 8 + 0x20) return $"budget {vm.Budget}";
         var after = item.GetProperty("after");
+        if (after.TryGetProperty("budget", out var budget) && budget.GetInt32() != vm.Budget) return $"budget retail {budget.GetInt32()}, runtime {vm.Budget}";
+        if (camera)
+        {
+            string? difference = CameraRegisters.Diff(host, Convert.FromHexString(cameraHex.GetString()!), Convert.FromHexString(after.GetProperty("camera").GetString()!), after.GetProperty("release").GetInt32());
+            if (difference is not null) return "camera " + difference;
+            difference = CameraRegisters.DiffScreen(host.Screen, Convert.FromHexString(screenHex.GetString()!), Convert.FromHexString(after.GetProperty("screen").GetString()!));
+            if (difference is not null) return "screen " + difference;
+            if (after.GetProperty("projection").ValueKind == JsonValueKind.Number && (uint)after.GetProperty("projection").GetInt64() != (uint)host.Camera.Projection)
+                return $"projection retail {after.GetProperty("projection").GetInt64():x}, runtime {host.Camera.Projection:x}";
+        }
         var expectedVars = Convert.FromHexString(after.GetProperty("vars").GetString()!);
         for (int offset = 0; offset < 0x800; offset += 2)
         {
@@ -134,7 +150,7 @@ internal static class RetailCases
         return null;
     }
 
-    private static void Load(FieldScriptEntity entity, JsonElement e)
+    internal static void Load(FieldScriptEntity entity, JsonElement e)
     {
         entity.Flags0 = e.GetProperty("flags0").GetUInt32();
         entity.Flags4 = e.GetProperty("flags4").GetUInt32();
@@ -157,7 +173,7 @@ internal static class RetailCases
         }
     }
 
-    private static string? Diff(FieldScriptEntity entity, JsonElement e)
+    internal static string? Diff(FieldScriptEntity entity, JsonElement e)
     {
         if (entity.Flags0 != e.GetProperty("flags0").GetUInt32()) return $"flags0 retail {e.GetProperty("flags0").GetUInt32():x}, runtime {entity.Flags0:x}";
         if (entity.Flags4 != e.GetProperty("flags4").GetUInt32()) return $"flags4 retail {e.GetProperty("flags4").GetUInt32():x}, runtime {entity.Flags4:x}";

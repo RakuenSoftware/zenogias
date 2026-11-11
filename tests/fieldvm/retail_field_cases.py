@@ -17,15 +17,22 @@ usage: retail_field_cases.py disc1.bin out.json
 """
 import json, random, struct, sys
 from pathlib import Path
-from unicorn import Uc, UcError, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_MEM_UNMAPPED
-from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC
+from unicorn import Uc, UcError, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_MEM_UNMAPPED, UC_HOOK_CODE
+from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, UC_MIPS_REG_0
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from validate_battling_math import Gte  # the modelled geometry coprocessor (Unicorn has no COP2)
 
 BASE, RETURN = 0x8006faf0, 0x80001000
 SCRIPT_FILE, ACTORS, ENTITIES, VARS = 0x80180000, 0x80190000, 0x801a0000, 0x800c3a68
 ACTOR_COUNT, START = 4, 0x200
+# Field camera block 800af880..800afa10 (FieldCamera), 800b21d8, the run budget 800afc7c.
+CAMERA, CAMERA_SIZE, RELEASE, BUDGET = 0x800af880, 0x1c8, 0x800b21d8, 0x800afc7c
+SCREEN, SCREEN_SIZE = 0x800b20fc, 0xa4   # screen colour effect layers and the clear colour 800b219c (FieldScreen)
+# COP2 code the camera handlers reach: SquareRoot0 / VectorNormal (80048c4c..), Square0 (8004a414), SetGeomScreen (8004a14c).
+GTE_RANGES = ((0x80048c4c, 0x80048e94), (0x8004a414, 0x8004a438), (0x8004a14c, 0x8004a150))
 WINDOWS, STUB, BLOCK = 0x800c26b0, 0x80170000, 0x80171000
 WINDOW_FIELDS = (('flags', 0x3f4, 'H'), ('closing', 0x3f6, 'h'), ('age', 0x3f8, 'H'), ('state', 0x3fc, 'h'), ('owner', 0x3fe, 'h'), ('actor', 0x400, 'h'))
 GATES = ((0x800adb2c, 'I'), (0x800afd04, 'I'), (0x800c4268, 'I'), (0x800adb64, 'I'), (0x800adb70, 'I'))
@@ -35,7 +42,7 @@ def words(*values): return b''.join(struct.pack('<I', v & 0xffffffff) for v in v
 # lui v0,0x8017; jr ra; lw v0,off(v0)
 def returning(offset): return words(0x3c028017, 0x03e00008, 0x8c420000 | offset)
 # 8007f814: *a1 = [STUB+8], *a2 = [STUB+12]
-SCREEN = words(0x3c088017, 0x8d090008, 0xaca90000, 0x8d09000c, 0x03e00008, 0xacc90000)
+SCREEN_STUB = words(0x3c088017, 0x8d090008, 0xaca90000, 0x8d09000c, 0x03e00008, 0xacc90000)
 # 8007f8dc: record a0..a3 and the seven stack arguments at STUB+0x20.., flag STUB+0x60 = 1
 RECORD = words(0x3c088017, 0xad040020, 0xad050024, 0xad060028, 0xad07002c,
                *[w for k in range(7) for w in (0x8fa90010 + 4 * k, 0xad090030 + 4 * k)], 0x24090001, 0xad090060, 0x03e00008, 0)
@@ -51,10 +58,35 @@ class Sandbox:
         cpu.mem_map(0, 0x200000); cpu.mem_map(0x1f800000, 0x10000)
         cpu.mem_write(load & 0x1fffffff, exe[2048:2048 + size]); cpu.mem_write(BASE & 0x1fffffff, overlay)
         for bios in (0xa0, 0xb0, 0xc0): cpu.mem_write(bios, struct.pack('<2I', 0x03e00008, 0))
+        self.gte = Gte(); self.projection = None; self.words = {}
+        for begin, end in GTE_RANGES:
+            for address in range(begin, end, 4):
+                word = struct.unpack('<I', bytes(cpu.mem_read(address & 0x1fffffff, 4)))[0]
+                if word >> 26 in (0x12, 0x32, 0x3a):
+                    self.words[address] = word
+                    cpu.hook_add(UC_HOOK_CODE, self.coprocessor, begin=address, end=address)
         self.snapshot = bytes(cpu.mem_read(0, 0x200000))
         def unmapped(uc, access, address, size, value, data):
             uc.mem_map(address & ~0xfff, 0x1000); return True
         cpu.hook_add(UC_HOOK_MEM_UNMAPPED, unmapped)
+
+    def coprocessor(self, cpu, address, size, user):
+        word, gte = self.words[address], self.gte
+        operation, target, register = word >> 26, UC_MIPS_REG_0 + (word >> 16 & 31), word >> 11 & 31
+        if operation == 0x12:
+            kind = word >> 21 & 31
+            if word & 1 << 25: gte.command(word)
+            elif kind == 0: cpu.reg_write(target, gte.read_data(register))
+            elif kind == 2: cpu.reg_write(target, gte.read_control(register))
+            elif kind == 4: gte.write_data(register, cpu.reg_read(target))
+            elif kind == 6 and register == 26: self.projection = cpu.reg_read(target)   # H (SetGeomScreen)
+            elif kind == 6: gte.write_control(register, cpu.reg_read(target))
+            else: raise NotImplementedError(f'COP2 {word:#x}')
+        else:
+            memory = (cpu.reg_read(UC_MIPS_REG_0 + (word >> 21 & 31)) + ((word & 0xffff) ^ 0x8000) - 0x8000) & 0x1fffffff
+            if operation == 0x32: gte.write_data(word >> 16 & 31, struct.unpack('<I', cpu.mem_read(memory, 4))[0])
+            else: cpu.mem_write(memory, struct.pack('<I', gte.read_data(word >> 16 & 31)))
+        cpu.reg_write(UC_MIPS_REG_PC, address + 4)
 
     def w(self, address, data): self.cpu.mem_write(address & 0x1fffffff, bytes(data))
     def r(self, address, size): return bytes(self.cpu.mem_read(address & 0x1fffffff, size))
@@ -74,28 +106,31 @@ class Sandbox:
         self.w(0x8005a444, struct.pack('<3I', *case['party']))
         self.w(0x800afe9c, struct.pack('<H', case['pad'])); self.w(0x800afc6c, struct.pack('<H', case['accumulated']))
         self.w(VARS, bytes.fromhex(case['vars']))
+        self.w(CAMERA, bytes.fromhex(case['camera'])); self.w(RELEASE, struct.pack('<I', case['release'])); self.w(BUDGET, struct.pack('<I', 8))
+        self.w(SCREEN, bytes.fromhex(case['screen']))
+        self.gte = Gte(); self.projection = None
         for index, window in enumerate(case['windows']):
             for name, offset, kind in WINDOW_FIELDS: self.w(WINDOWS + index * 0x498 + offset, struct.pack('<' + kind, window[name]))
         self.w(0x800b2174, struct.pack('<H', case['mask']))
         for (address, kind), value in zip(GATES, case['gates']): self.w(address, struct.pack('<' + kind, value))
-        self.w(0x800af98c, struct.pack('<h', case['camera']))
-        self.w(STUB, words(case['disc'], case['portrait_load'], case['screen'][0], case['screen'][1]) + bytes(0x60))
+        self.w(STUB, words(case['disc'], case['portrait_load'], case['screen_point'][0], case['screen_point'][1]) + bytes(0x60))
         self.w(BLOCK, bytes.fromhex(case['block'])); self.w(0x800adbf0, struct.pack('<I', BLOCK))
-        self.w(0x800286cc, returning(0)); self.w(0x8009c154, returning(4)); self.w(0x8007f814, SCREEN); self.w(0x8007f8dc, RECORD)
+        self.w(0x800286cc, returning(0)); self.w(0x8009c154, returning(4)); self.w(0x8007f814, SCREEN_STUB); self.w(0x8007f8dc, RECORD)
         self.w(0x80062590, struct.pack('<3I', *case['characters'])); self.w(0x800b217c, struct.pack('<I', case['transition'][0])); self.w(0x800b21d6, struct.pack('<H', case['transition'][1]))
-        self.w(0x800afc7c, struct.pack('<I', 8))
         for actor, entity in enumerate(case['entities']):
             self.w(ACTORS + actor * 0x5c + 0x4c, struct.pack('<I', ENTITIES + actor * 0x200))
             self.write_entity(ENTITIES + actor * 0x200, entity)
+            self.w(ENTITIES + actor * 0x200 + 0x20, struct.pack('<3i', *case['positions'][actor]))
         cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
-        cpu.emu_start(self.table[code[0]], RETURN, count=100000)
+        cpu.emu_start(self.table[code[0]], RETURN, count=200000)
         if cpu.reg_read(UC_MIPS_REG_PC) != RETURN: raise RuntimeError(f"handler for {code[0]:02x} did not return")
         return dict(vars=self.r(VARS, 0x800).hex(), entities=[self.read_entity(ENTITIES + a * 0x200) for a in range(ACTOR_COUNT)],
                     windows=[{name: struct.unpack('<' + kind, self.r(WINDOWS + i * 0x498 + offset, struct.calcsize(kind)))[0] for name, offset, kind in WINDOW_FIELDS} for i in range(4)],
                     mask=struct.unpack('<H', self.r(0x800b2174, 2))[0], opened=struct.unpack('<I', self.r(0x800c4268, 4))[0],
                     request=list(struct.unpack('<11i', self.r(STUB + 0x20, 44))) if struct.unpack('<I', self.r(STUB + 0x60, 4))[0] else None,
-                    transition=[struct.unpack('<I', self.r(0x800b217c, 4))[0], struct.unpack('<H', self.r(0x800b21d6, 2))[0]], budget=struct.unpack('<I', self.r(0x800afc7c, 4))[0],
-                    accumulated=struct.unpack('<H', self.r(0x800afc6c, 2))[0], yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
+                    transition=[struct.unpack('<I', self.r(0x800b217c, 4))[0], struct.unpack('<H', self.r(0x800b21d6, 2))[0]], 
+                    accumulated=struct.unpack('<H', self.r(0x800afc6c, 2))[0], yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0],
+                    camera=self.r(CAMERA, CAMERA_SIZE).hex(), screen=self.r(SCREEN, SCREEN_SIZE).hex(), release=struct.unpack('<I', self.r(RELEASE, 4))[0], budget=struct.unpack('<I', self.r(BUDGET, 4))[0], projection=self.projection)
 
     def write_entity(self, base, e):
         self.w(base, struct.pack('<I', e['flags0'])); self.w(base + 4, struct.pack('<I', e['flags4']))
@@ -187,11 +222,70 @@ def instruction(rng, op):
     if op == 0x10d: return bytes([0xfe, 0x0d]) + (u16(0x8000 | rng.choice([0xfc, 0xfd, 0xfe, 0xff, rng.randrange(0x100), rng.randrange(0x8000)])) if rng.random() < 0.7 else u16(variable(rng)))
     if op == 0xd6: return bytes([op]) + (u16(0x8000 | rng.choice([0, 1, 2, 3, rng.randrange(0x8000)])) if rng.random() < 0.7 else u16(variable(rng)))
     if op == 0x107: return bytes([0xfe, 0x07, rng.choice([0, 1, 2, rng.randrange(256)])])
+    if op in CAMERA_OPS: return camera_instruction(rng, op)
     raise ValueError(op)
 
 
+def literal_or_variable(rng, literals):
+    return struct.pack('<H', 0x8000 | rng.choice(literals)) if rng.random() < 0.7 else struct.pack('<H', variable(rng))
+
+
+def camera_instruction(rng, op):
+    def word(): return struct.pack('<H', rng.randrange(0x10000))
+    def point():
+        flags = rng.randrange(256)
+        return b''.join(struct.pack('<h', rng.randrange(-4000, 4000)) if flags & mask else struct.pack('<H', variable(rng)) for mask in (0x80, 0x40, 0x20)) + bytes([flags])
+    if op == 0xa0: return bytes([op]) + literal_or_variable(rng, list(range(16))) + literal_or_variable(rng, [0, 10, 30, 45, 60]) + literal_or_variable(rng, [1, 0x100, 0x200, 0x300])
+    if op in (0x99, 0x60, 0x64, 0xab, 0x76, 0x77): return bytes([op])
+    if op == 0x9a: return bytes([op]) + literal_or_variable(rng, [0, 1, 4, 12])
+    if op == 0x9b: return bytes([op]) + literal_or_variable(rng, [0, 1, 8, 12]) + literal_or_variable(rng, [0, 1, 8, 12])
+    if op in (0x61, 0x63, 0x65, 0xa3): return bytes([op]) + point()
+    if op in (0x62, 0x66): return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe, 0xfd])])
+    if op == 0xac:
+        kind = rng.choice([0, 1, 2, 3, 4, 7]) | rng.choice([0, 0x80])
+        if kind & 0xf in (2, 3): return bytes([op, kind]) + struct.pack('<H', 0x8000 | rng.randrange(1, 300))
+        return bytes([op, kind]) + literal_or_variable(rng, [0, 1, 15, 30, 100])
+    if op == 0xef: return bytes([op]) + literal_or_variable(rng, [0, 1, 2, 3])
+    if op in (0xad, 0xae, 0xf0): return bytes([op]) + struct.pack('<3H', variable(rng), variable(rng), variable(rng))
+    if op in (0x1a8, 0x1a9): return bytes([0xfe, op & 0xff]) + struct.pack('<3H', variable(rng), variable(rng), variable(rng))
+    if op in (0xaf, 0xb0, 0xb1):
+        mode = rng.choice([0, 0, 1, 0x40])
+        return bytes([op]) + (struct.pack('<H', variable(rng)) if mode == 0 else word()) + bytes([mode])
+    if op == 0x16d: return bytes([0xfe, 0x6d])
+    if op == 0x16e: return bytes([0xfe, 0x6e]) + (struct.pack('<h', rng.randrange(-0x1000, 0x1000)) + bytes([0x80]) if rng.random() < 0.6 else struct.pack('<H', variable(rng)) + bytes([0]))
+    if op == 0xf1: return bytes([op]) + literal_or_variable(rng, [0, 1, 2, 3]) + b''.join(literal_or_variable(rng, [0, 0x40, 0xff]) for _ in range(3)) + struct.pack('<H', 0x8000 | rng.randrange(1, 60))
+    if op == 0xe7: return bytes([op]) + b''.join(literal_or_variable(rng, [0, 0x40, 0xff, 0x1ff]) for _ in range(3))
+    if op == 0x9d: return bytes([op]) + literal_or_variable(rng, [0x1000, 0x800, 0x2000, 0]) + bytes([rng.choice([0, 1, 30, 255])])
+    if op == 0xf2: return bytes([op]) + b''.join(literal_or_variable(rng, [0, 1, 8, 100]) for _ in range(3)) + literal_or_variable(rng, [0, 1, 30])
+    if op == 0xa1: return bytes([op]) + literal_or_variable(rng, [0, 1, 0x81, 0xff])
+    raise ValueError(op)
+
+
+CAMERA_OPS = [0xa0, 0x63, 0xa3, 0x9b, 0x99, 0x60, 0x64, 0xac, 0x61, 0x62, 0x65, 0x66, 0xab, 0x9a, 0xef, 0xad, 0xae, 0x1a8, 0x1a9,
+              0xaf, 0xb0, 0xb1, 0xf0, 0x16d, 0x16e, 0x76, 0x77, 0xa1, 0xf1, 0x9d, 0xf2, 0xe7]
+
+
+def screen_block(rng):
+    block = bytearray(rng.randrange(256) for _ in range(SCREEN_SIZE))
+    for layer in range(2):
+        for channel in range(3): struct.pack_into('<i', block, layer * 0x58 + 4 * channel, rng.randrange(-0x100, 0x10000))
+    return block.hex()
+
+
+def camera_block(rng):
+    """A field camera block with points in a sane range (curved moves square 16-bit differences)."""
+    block = bytearray(rng.randrange(256) for _ in range(CAMERA_SIZE))
+    def fixed(offset):
+        struct.pack_into('<3i', block, offset, *((rng.randrange(-4000, 4000) << 16) | rng.randrange(0x10000) for _ in range(3)))
+    for offset in (0x00, 0x10, 0x30, 0x40, 0x70, 0x80, 0x90, 0xa0, 0x1b0): fixed(offset)
+    struct.pack_into('<h', block, 0xb4, rng.choice([0, 1, 2, 3, -1, 1, 0]))
+    for offset in (0xbe, 0xe0): struct.pack_into('<h', block, offset, rng.choice([0, 0, 1, 5, rng.randrange(-0x8000, 0x8000)]))
+    struct.pack_into('<h', block, 0x17e, rng.choice([0x1000, 0x800, rng.randrange(-0x8000, 0x8000)]))
+    return block.hex()
+
+
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0x10d, 0xd6, 0xd2, 0xf5, 0xd4, 0xfc]
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0x10d, 0xd6, 0xd2, 0xf5, 0xd4, 0xfc] + CAMERA_OPS
 
 
 def main():
@@ -206,9 +300,12 @@ def main():
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=[random_entity(rng) for _ in range(ACTOR_COUNT)],
                         windows=[random_window(rng) for _ in range(4)], mask=rng.randrange(0x10000),
                         gates=[rng.choice([0] * 6 + [1]), rng.choice([0] * 6 + [1]), rng.choice([0] * 5 + [1]), rng.choice([0xff] * 6 + [0]), rng.choice([0, 1])],
-                        camera=rng.randrange(-0x8000, 0x8000), disc=rng.choice([0] * 5 + [1]), portrait_load=rng.choice([0] * 4 + [0xffffffff]),
-                        screen=[rng.randrange(-40, 360), rng.randrange(-40, 260)], block=random_block(rng).hex(),
-                        characters=[rng.choice([0, 1, 2, 5, 0xff, rng.randrange(256)]) for _ in range(3)], transition=[rng.randrange(4), rng.randrange(1, 16)])
+                        disc=rng.choice([0] * 5 + [1]), portrait_load=rng.choice([0] * 4 + [0xffffffff]),
+                        screen_point=[rng.randrange(-40, 360), rng.randrange(-40, 260)], block=random_block(rng).hex(),
+                        characters=[rng.choice([0, 1, 2, 5, 0xff, rng.randrange(256)]) for _ in range(3)], transition=[rng.randrange(4), rng.randrange(1, 16)],
+                        camera=camera_block(rng), screen=screen_block(rng), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(ACTOR_COUNT)])
+            if op in (0x62, 0x66):  # 8009cd7c: an operand that resolves to no actor reads memory past the actor table
+                case['party'][0] = rng.randrange(ACTOR_COUNT)
             case['after'] = box.run(case)
             cases.append(case)
     Path(out).write_text(json.dumps(cases))
