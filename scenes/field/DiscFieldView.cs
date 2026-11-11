@@ -44,7 +44,7 @@ public partial class DiscFieldView : Node3D
             // New Game starts from the kernel's initial game state on the disc (XenoNewGame).
             var world = loop.Campaign ??= XenoNewGame.Create(disc);
             Host = new XenoFieldHost(Field, world, State) { Drawings = new FieldSpriteDrawings(archive, data.Vram, GetNode<XenogearsAssets>("/root/XenogearsAssets")), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)), Entrances = FieldSceneSource.Entrances(archive.Script),
-                EncounterTable = archive.Encounters, Arctangent = new Xeno.Battling.BattlingArctangent(WorldMapProgram.KernelOctant(disc.Executable())) };
+                EncounterTable = archive.Encounters, Ratan2 = new Xeno.Battling.BattlingArctangent(KernelTables.Ratan2Octant(disc.Executable())) };
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();

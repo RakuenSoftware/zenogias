@@ -153,11 +153,11 @@ public sealed class XenoFieldHost : IFieldHost
         get
         {
             var target = CameraGoal(CameraFocus.Target); var eye = CameraGoal(CameraFocus.Eye);
-            return (short)(Arctangent.Atan2(target.Z - eye.Z, target.X - eye.X) - 0x400);
+            return (short)(Ratan2.Atan2(target.Z - eye.Z, target.X - eye.X) - 0x400);
         }
     }
     /// <summary>The kernel ratan2 (8004b32c over the executable's octant 80057030).</summary>
-    public Xeno.Battling.BattlingArctangent Arctangent { get; init; } = null!;
+    public Xeno.Battling.BattlingArctangent Ratan2 { get; init; } = null!;
     /// <summary>800b2354 (fe d9).</summary>
     public bool AlternatePadDirections => Field.ControlsReversed != 0;
     /// <summary>27: the actor stops: its integrator state in the scene (velocity, acceleration, destination) is cleared.</summary>
@@ -288,4 +288,17 @@ public sealed class XenoFieldHost : IFieldHost
     public bool DialogueWindowOpen(int actor) => Scene.Dialogues.ContainsKey(actor.ToString());
     /// <summary>f4 0 (8009bf14): the window closes (the scene's close records the answer and releases waits).</summary>
     public void CloseDialogueWindow(int actor) => Scene.CloseDialogue(actor.ToString());
+
+    /// <summary>The actor stands at the 16.16 point (the scene node takes it; the engine keeps the position).</summary>
+    public void MoveActorTo(int actor, Fixed3 position)
+    {
+        var placed = Scene.SetActorPosition(Id(actor), ToScene(position));
+        if (placed != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot move: {placed}.");
+    }
+    /// <summary>80081f80: the model faces the walk direction (as rotation y, 4096 per turn).</summary>
+    public void FaceDirection(int actor, int direction)
+    {
+        if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Rotation = node.Rotation with { Y = (short)direction * Mathf.Tau / 4096 };
+    }
+    public int Arctangent(int a, int b) => Ratan2.Atan2(a, b);
 }

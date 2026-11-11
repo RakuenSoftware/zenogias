@@ -97,6 +97,13 @@ public interface IFieldHost
     bool AlternatePadDirections { get; }
     /// <summary>27: the actor's motion words (+0x30..+0x38, +0x40..+0x48) are cleared.</summary>
     void StopMotion(int actor);
+    /// <summary>The actor stands at <paramref name="position"/> (script entity +0x20/+0x24/+0x28, 16.16; the field entity
+    /// and model take it, 800990e8..80099174).</summary>
+    void MoveActorTo(int actor, Fixed3 position);
+    /// <summary>80081f80: the model faces <paramref name="direction"/> (+0x104).</summary>
+    void FaceDirection(int actor, int direction);
+    /// <summary>Kernel ratan2 8004b32c(a, b).</summary>
+    int Arctangent(int a, int b);
     /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
     void BoardGear(int slot);
     /// <summary>8004f34c: the current field number (fe 41 restarts a Gear record at it).</summary>
@@ -175,6 +182,10 @@ public class UnboundFieldHost : IFieldHost
     public int CameraViewHeading { get; set; }
     public bool AlternatePadDirections { get; set; }
     public virtual void StopMotion(int actor) => Calls.Add($"stop({actor})");
+    public virtual void MoveActorTo(int actor, Fixed3 position) => Positions[actor] = position;
+    public virtual void FaceDirection(int actor, int direction) => Calls.Add($"face({actor},{direction})");
+    public System.Func<int, int, int> Atan2 = static (_, _) => throw new System.InvalidOperationException("The test host has no ratan2 table.");
+    public virtual int Arctangent(int a, int b) => Atan2(a, b);
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     public int CurrentField { get; set; }
     public FieldCamera Camera { get; } = new();

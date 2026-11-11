@@ -88,15 +88,92 @@ public sealed partial class FieldInterpreter
         Register(0xc2, static vm => vm.Rotate(2, -1));
         Register(0x6a, static vm =>                                                          // 8009acb4 -> 8009ab08: against the camera
             vm.Stand((vm.Host.OverlayHalf(WalkDirections + 2 * vm.ImmediateOrVariable(1)) - vm.Host.CameraViewHeading) & 0xfff, 3));
-        Register(0x27, static vm => vm.StopActor());                                        // 8009dc4c
+        Register(0x27, static vm => vm.StopActor());
+        Register(0x10, static vm => { vm.Entity.Current.State = 0xffff; vm.MoveTo(false); });      // 80098c00
+        Register(0x11, static vm =>                                                                  // 80098c3c
+        {
+            if (vm.Entity.Current.State == 0xffff) vm.Entity.Current.State = (ushort)vm.ImmediateOrVariable(0xb);
+            vm.MoveTo(true);
+        });                                        // 8009dc4c
         Register(0x69, static vm => vm.Stand(vm.Host.OverlayHalf(WalkDirections + 2 * vm.ImmediateOrVariable(1)), 3)); // 8009ac7c -> 8009a904
         Register(0x22, static vm =>                                                          // 8009df10
         {
             vm.Entity.ObjectFlags &= 0xffdf;
-            vm.Host.Actor(vm.Actor).Partner = 0xff;
+            vm.Host.Actor(vm.Actor).Animation = 0xff;
             vm.Entity.Flags4 &= ~0x2000000u;
             vm.Advance(1);
         });
+    }
+
+    /// <summary>
+    /// 80098cac: a straight move to a point. The start form (byte +1 = 0: x, z, y operands at +2/+4/+6 with literal flags
+    /// 0x80/0x40/0x20 at +8) aims the actor: frames = distance (80099a04: SquareRoot0 of the squared delta) / speed (0x4000000,
+    /// or 0x8000000 with +4 bit 0x2000, divided by +0x76, &gt;&gt; 16, at least 1), a per-frame step, the walk direction
+    /// -ratan2(step z, step x) unless the point is the current x/z cell, and continues with the next instruction. The
+    /// continuation (byte +1 nonzero, 10 two bytes, 11 four with its frame count) steps once a frame and yields until
+    /// the frames run out (or 11's count, the slot's state word), then the start form's point is set exactly (unless 11's
+    /// count ran out first) and the script goes on past the continuation. Every form ends with the walk / end animation
+    /// (+0xea if set, else 1 / +0xe6) and the model facing +0x104.
+    /// </summary>
+    private void MoveTo(bool counted)
+    {
+        var entity = Entity; var actor = Host.Actor(Actor); var slot = entity.Current;
+        if (actor.AnimationSpeed == 0) throw Error("10/11 divide by the animation speed +0x76, which is 0");
+        int speed = (((entity.Flags4 & 0x2000) != 0 ? 0x8000000 : 0x4000000) / actor.AnimationSpeed) >> 16;
+        if (speed == 0) speed = 1;
+        entity.Flags0 |= 0x10000;
+        int animation = 1;
+        var position = Host.ActorPosition(Actor);
+        if (U8(1) == 0)
+        {
+            int flags = U8(8);
+            int x = Operand(2, flags, 0x80), z = Operand(4, flags, 0x40), y = Operand(6, flags, 0x20);
+            int dx = unchecked((x << 16) - position.X) >> 16, dy = unchecked((y << 16) - position.Y) >> 16, dz = unchecked((z << 16) - position.Z) >> 16;
+            int distance = Xeno.Battling.BattlingMath.SquareRoot0(unchecked(dx * dx + dy * dy + dz * dz));
+            actor.Frames = (short)(distance / speed);
+            if (actor.Frames == 0) actor.Frames = (short)(distance / speed + 1);
+            actor.Step = new(unchecked((x << 16) - position.X) / actor.Frames, unchecked((y << 16) - position.Y) / actor.Frames, unchecked((z << 16) - position.Z) / actor.Frames);
+            if ((short)x != (short)(position.X >> 16) || (short)z != (short)(position.Z >> 16))
+            {
+                ushort direction = (ushort)-Host.Arctangent(actor.Step.Z >> 16, (short)(actor.Step.X >> 16));
+                actor.Direction = direction; actor.Direction106 = direction;
+            }
+            Advance(9);
+        }
+        else
+        {
+            if (actor.Frames <= 0 || slot.State == 0)
+            {
+                Entity.Pc = (ushort)(Entity.Pc - 9);
+                if (slot.State != 0)
+                {
+                    int flags = U8(8);
+                    var exact = new Fixed3(Operand(2, flags, 0x80) << 16, Operand(6, flags, 0x20) << 16, Operand(4, flags, 0x40) << 16);
+                    actor.Velocity = new(unchecked(exact.X - position.X), unchecked(exact.Y - position.Y), unchecked(exact.Z - position.Z));
+                    position = exact;
+                }
+                animation = (short)actor.IdleAnimation;
+                Advance(counted ? 0xd : 0xb);
+                slot.State = 0xffff;
+            }
+            else
+            {
+                position = new(unchecked(position.X + actor.Step.X), unchecked(position.Y + actor.Step.Y), unchecked(position.Z + actor.Step.Z));
+                actor.Velocity = actor.Step;
+                Yielded = true;
+                slot.State = (ushort)(slot.State - 1);
+            }
+            actor.Frames--;
+            Host.MoveActorTo(Actor, position);
+        }
+        // 80099178: the walk animation +0xea overrides; the model takes it unless +0 bit 0x2000000 holds it.
+        if ((short)actor.WalkAnimation != 0xff) animation = (short)actor.WalkAnimation;
+        if ((short)actor.Animation != animation && (entity.Flags0 & 0x2000000) == 0)
+        {
+            actor.Animation = (ushort)animation;
+            Host.ActorChanged(Actor, ActorChange.Animation);              // 800821f4
+        }
+        Host.FaceDirection(Actor, (short)actor.Direction);                   // 80081f80
     }
 
     /// <summary>
@@ -111,7 +188,8 @@ public sealed partial class FieldInterpreter
         {
             if ((uint)target >= (uint)Entities.Length) throw Error($"27 stops actor {target} of {Entities.Length}");
             var other = Host.Actor(target);
-            Host.StopMotion(target);                                        // +0x30/+0x34/+0x38, +0x40/+0x44/+0x48 = 0
+            other.Velocity = default; other.Motion40 = default;             // +0x30/+0x34/+0x38, +0x40/+0x44/+0x48 = 0
+            Host.StopMotion(target);
             Entities[target].Flags0 |= 1;
             ushort direction = (ushort)(other.Direction | 0x8000);
             other.Direction = direction; other.Direction106 = direction;

@@ -24,7 +24,7 @@ CURRENT_FIELD = 0x8004f34c
 # 800afb1c: the sprite-bank section (u32 count, u32 offsets): a table of 0x40 members at 0x80120000.
 BANKS_POINTER, BANKS = 0x800afb1c, 0x80120000
 PAD, ALTERNATE, VIEW_HEADING, WINDOWS = 0x800afe9c, 0x800b2354, 0x800af98c, 0x800c2aa0
-STUBS = {0x80079288: 'encounter', 0x80081f5c: 'talk', 0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn'}
+STUBS = {0x800821f4: 'animate', 0x80081f80: 'face', 0x80079288: 'encounter', 0x80081f5c: 'talk', 0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn'}
 
 
 class ActorSandbox(base.Sandbox):
@@ -71,13 +71,19 @@ class ActorSandbox(base.Sandbox):
             self.w(script + 0x60, struct.pack('<h', words['forward_x'])); self.w(script + 0x64, struct.pack('<h', words['forward_z']))
             self.w(script + 0x76, struct.pack('<H', words['speed'])); self.w(script + 0xe4, struct.pack('<H', words['character'])); self.w(script + 0xe8, struct.pack('<H', words['partner']))
             self.w(script + 0x104, struct.pack('<3H', *words['direction']))
+            self.w(script + 0x20, struct.pack('<3i', *words['position'])); self.w(script + 0x30, struct.pack('<3i', *words['velocity'])); self.w(script + 0x40, struct.pack('<3i', *words['motion40']))
+            self.w(script + 0xd0, struct.pack('<3i', *words['step'])); self.w(script + 0x102, struct.pack('<h', words['frames']))
+            self.w(script + 0xe6, struct.pack('<h', words['idle'])); self.w(script + 0xe8, struct.pack('<H', words['partner'])); self.w(script + 0xea, struct.pack('<h', words['walk']))
         cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
-        cpu.emu_start(self.table[code[0]], RETURN, count=200000)
-        if cpu.reg_read(UC_MIPS_REG_PC) != RETURN: raise RuntimeError(f"handler for {code[0]:02x} did not return")
+        op = code[case['entities'][0]['pc'] - START]
+        cpu.emu_start(self.table[op], RETURN, count=400000)
+        if cpu.reg_read(UC_MIPS_REG_PC) != RETURN: raise RuntimeError(f"handler for {op:02x} did not return")
         actors = []
         for actor in range(ACTOR_COUNT):
             field, script = ACTORS + actor * 0x5c, ENTITIES + actor * 0x200
-            actors.append(dict(rotation=list(struct.unpack('<3H', self.r(field + 0x50, 6))), partner=struct.unpack('<H', self.r(script + 0xe8, 2))[0], object_flags=struct.unpack('<H', self.r(field + 0x58, 2))[0],
+            motion = dict(position=list(struct.unpack('<3i', self.r(script + 0x20, 12))), velocity=list(struct.unpack('<3i', self.r(script + 0x30, 12))), motion40=list(struct.unpack('<3i', self.r(script + 0x40, 12))),
+                          step=list(struct.unpack('<3i', self.r(script + 0xd0, 12))), frames=struct.unpack('<h', self.r(script + 0x102, 2))[0])
+            actors.append(dict(**motion, rotation=list(struct.unpack('<3H', self.r(field + 0x50, 6))), partner=struct.unpack('<H', self.r(script + 0xe8, 2))[0], object_flags=struct.unpack('<H', self.r(field + 0x58, 2))[0],
                                forward_x=struct.unpack('<h', self.r(script + 0x60, 2))[0], forward_z=struct.unpack('<h', self.r(script + 0x64, 2))[0],
                                speed=struct.unpack('<H', self.r(script + 0x76, 2))[0], character=struct.unpack('<H', self.r(script + 0xe4, 2))[0],
                                direction=list(struct.unpack('<3H', self.r(script + 0x104, 6)))))
@@ -103,6 +109,12 @@ def instruction(rng, op):
     if op == 0x69: return bytes([op]) + u16(0x8000 | rng.randrange(16))
     if op == 0x22: return bytes([op])
     if op == 0x6a: return bytes([op]) + u16(0x8000 | rng.randrange(16))
+    if op in (0x10, 0x11):
+        # Variable operands only where the variable bank's random words keep the squared distance inside 32 bits; a
+        # larger sum makes SquareRoot0 index outside its table, which the runtime refuses.
+        flags = rng.randrange(256) | 0xe0
+        start = bytes([op, 0]) + b''.join(struct.pack('<h', rng.randrange(-2000, 2000)) if flags & mask else u16(base.variable(rng)) for mask in (0x80, 0x40, 0x20)) + bytes([flags])
+        return start + (bytes([op, 1]) if op == 0x10 else bytes([op, 1]) + u16(0x8000 | rng.choice([1, 3, 10, 40])))
     if op == 0x27: return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])])
     if op == 0x0b: return bytes([op]) + literal_or_variable([0, 1, 2, 5, 9])
     if op == 0x115: return bytes([0xfe, 0x15]) + literal_or_variable([0, 1, 2, 5]) + literal_or_variable([0, 1, 3, 0x10])
@@ -110,11 +122,13 @@ def instruction(rng, op):
     raise ValueError(op)
 
 
-OPCODES = [0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27]
+OPCODES = [0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11]
 
 
 def actor_words(rng):
-    return dict(rotation=[rng.randrange(0x10000) for _ in range(3)], partner=rng.randrange(0x10000), object_flags=rng.randrange(0x10000), forward_x=rng.randrange(-0x8000, 0x8000),
+    return dict(position=[rng.randrange(-2000, 2000) << 16 | rng.randrange(0x10000) for _ in range(3)], velocity=[rng.randrange(-0x40000, 0x40000) for _ in range(3)], motion40=[rng.randrange(-0x40000, 0x40000) for _ in range(3)],
+                step=[rng.randrange(-0x40000, 0x40000) for _ in range(3)], frames=rng.choice([0, 1, 2, 5, 30, -1]), idle=rng.choice([0, 2, 0xff]), walk=rng.choice([0xff, 0xff, 3]),
+                rotation=[rng.randrange(0x10000) for _ in range(3)], partner=rng.choice([0, 1, 2, 0xff, rng.randrange(0x10000)]), object_flags=rng.randrange(0x10000), forward_x=rng.randrange(-0x8000, 0x8000),
                 forward_z=rng.randrange(-0x8000, 0x8000), speed=rng.randrange(0x10000), character=rng.randrange(0x10000), direction=[rng.randrange(0x10000) for _ in range(3)])
 
 
@@ -137,12 +151,17 @@ def main():
                 if roll < 0.25: dialogues[rng.randrange(4)] = 0
                 elif roll < 0.5: held_word = rng.choice([1, -1, 3])
             windows = [(rng.choice([0, 0, 1, 2, 5]), rng.choice([0, 0, 1]), rng.choice([0, 1, 7])) for _ in range(4)]
+            if op in (0x10, 0x11):
+                # Start form at the instruction or its continuation 9 bytes on; a usable speed (+0x76).
+                if rng.random() < 0.5: entities[0]['pc'] = START + 9
+                for slot in entities[0]['slots']: slot['flags'] = (slot['flags'] & ~0xffff) | rng.choice([0, 1, 5, 0xffff])
             case = dict(code=instruction(rng, op).hex(), bitmap=bytes(rng.randrange(256) for _ in range(0x80)).hex(),
                         entries=[[rng.randrange(0x400) for _ in range(32)] for _ in range(ACTOR_COUNT)],
                         party=[rng.choice([0, 1, 2, 3, 0xff]) for _ in range(3)], characters=members, ended=rng.randrange(2),
                         gears=rng.choice([0, 1]), controlled=rng.randrange(4), change=rng.choice([0, 0, 1]), idle_marks=rng.choice([0, 0, 1]),
                         held=held_word, field=rng.randrange(0x10000), windows=windows, pad=rng.choice([0, rng.randrange(0x10000), (rng.randrange(16) << 12) | rng.randrange(0x1000)]), alternate=rng.choice([0, 0, 1]), view_heading=rng.randrange(-0x800, 0x1000), dialogues=dialogues, in_gear=[rng.randrange(2) for _ in range(3)],
                         vars=bytes(rng.randrange(256) for _ in range(0x800)).hex(), entities=entities, actors=[actor_words(rng) for _ in range(ACTOR_COUNT)])
+            if op in (0x10, 0x11): case['actors'][0]['speed'] = rng.choice([0x40, 0x100, 0x200, 0x1000])
             case['after'] = box.run_case(case)
             cases.append(case)
     Path(out).write_text(json.dumps(cases))

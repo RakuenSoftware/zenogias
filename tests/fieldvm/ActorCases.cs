@@ -22,16 +22,23 @@ internal static class ActorCases
     // 0b (800a16a0) and fe 15 (800a1588) draw a bank member; the member index is the VRAM slot argument (a1).
     private const long BankA = 0x800a16a8, BankB = 0x800a1590;
 
+    private static Xeno.Battling.BattlingArctangent Arctangent = null!;
+
     public static int Run(string path, string disc1)
     {
         byte[] overlay;
-        using (var disc = XenoDisc.OpenImage(disc1)) overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
+        using (var disc = XenoDisc.OpenImage(disc1))
+        {
+            overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
+            Arctangent = new Xeno.Battling.BattlingArctangent(KernelTables.Ratan2Octant(disc.Executable()));
+        }
         using var document = JsonDocument.Parse(File.ReadAllBytes(path));
         int passed = 0, failed = 0; var per = new SortedDictionary<string, (int Pass, int Fail)>();
         foreach (var item in document.RootElement.EnumerateArray())
         {
             var code = Convert.FromHexString(item.GetProperty("code").GetString()!);
-            string name = code[0] == 0xfe ? $"fe{code[1]:x2}" : $"{code[0]:x2}"; string? mismatch;
+            int at = item.GetProperty("entities")[0].GetProperty("pc").GetInt32() - Start;
+            string name = (code[at] == 0xfe ? $"fe{code[at + 1]:x2}" : $"{code[at]:x2}") + (at > 0 ? "+" : ""); string? mismatch;
             try { mismatch = Compare(item, code, overlay); } catch (Exception error) { mismatch = "threw " + error.Message; }
             var tally = per.GetValueOrDefault(name);
             if (mismatch is null) { passed++; tally.Pass++; } else { failed++; tally.Fail++; if (tally.Fail <= 3) Console.WriteLine($"MISMATCH {name} {Convert.ToHexStringLower(code)}: {mismatch}"); }
@@ -56,6 +63,7 @@ internal static class ActorCases
         int[] Ints(string name) => item.GetProperty(name).EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var host = new UnboundFieldHost(Ints("party"))
         {
+            Atan2 = (a, b) => Arctangent.Atan2(a, b),
             Overlay = address => BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))),
             FieldChangePending = item.GetProperty("change").GetInt32() != 0, ControlledActor = item.GetProperty("controlled").GetInt32(),
             PartyGearGraphics = item.GetProperty("gears").GetInt32() != 0, IdleMarksSuppressed = item.GetProperty("idle_marks").GetInt32() != 0,
@@ -77,9 +85,12 @@ internal static class ActorCases
             var words = actors[actor]; var state = host.Actor(actor);
             vm.Entities[actor].ObjectFlags = (ushort)words.GetProperty("object_flags").GetInt32();
             var rotation = words.GetProperty("rotation"); state.RotationX = (ushort)rotation[0].GetInt32(); state.RotationY = (ushort)rotation[1].GetInt32(); state.RotationZ = (ushort)rotation[2].GetInt32();
-            state.Partner = (ushort)words.GetProperty("partner").GetInt32();
+            state.Animation = (ushort)words.GetProperty("partner").GetInt32();
             state.ForwardX = (short)words.GetProperty("forward_x").GetInt32(); state.ForwardZ = (short)words.GetProperty("forward_z").GetInt32();
             state.AnimationSpeed = (ushort)words.GetProperty("speed").GetInt32(); state.Character = (ushort)words.GetProperty("character").GetInt32();
+            Fixed3 Triple(string name) { var t = words.GetProperty(name); return new(t[0].GetInt32(), t[1].GetInt32(), t[2].GetInt32()); }
+            host.Positions[actor] = Triple("position"); state.Velocity = Triple("velocity"); state.Motion40 = Triple("motion40"); state.Step = Triple("step");
+            state.Frames = (short)words.GetProperty("frames").GetInt32(); state.IdleAnimation = (ushort)words.GetProperty("idle").GetInt32(); state.WalkAnimation = (ushort)words.GetProperty("walk").GetInt32();
             var direction = words.GetProperty("direction"); state.Direction = (ushort)direction[0].GetInt32(); state.Direction106 = (ushort)direction[1].GetInt32(); state.Direction108 = (ushort)direction[2].GetInt32();
         }
         vm.Select(0); vm.SlotEnded = item.GetProperty("ended").GetInt32() != 0; vm.Yielded = false; vm.Budget = 8;
@@ -99,12 +110,19 @@ internal static class ActorCases
             (string Name, int Retail, int Runtime)[] fields =
             [
                 ("rotation x", words.GetProperty("rotation")[0].GetInt32(), state.RotationX), ("rotation y", words.GetProperty("rotation")[1].GetInt32(), state.RotationY),
-                ("rotation z", words.GetProperty("rotation")[2].GetInt32(), state.RotationZ), ("+0xe8", words.GetProperty("partner").GetInt32(), state.Partner),
+                ("rotation z", words.GetProperty("rotation")[2].GetInt32(), state.RotationZ), ("+0xe8", words.GetProperty("partner").GetInt32(), state.Animation),
                 ("forward x", words.GetProperty("forward_x").GetInt32(), state.ForwardX), ("forward z", words.GetProperty("forward_z").GetInt32(), state.ForwardZ),
                 ("speed", words.GetProperty("speed").GetInt32(), state.AnimationSpeed), ("character", words.GetProperty("character").GetInt32(), state.Character),
                 ("+0x104", direction[0].GetInt32(), state.Direction), ("+0x106", direction[1].GetInt32(), state.Direction106), ("+0x108", direction[2].GetInt32(), state.Direction108),
             ];
             foreach (var (field, retail, runtime) in fields) if (retail != runtime) return $"actor {actor} {field} retail {retail:x}, runtime {runtime:x}";
+            static string Show(Fixed3 v) => $"({v.X:x},{v.Y:x},{v.Z:x})";
+            Fixed3 After(string name) { var t = words.GetProperty(name); return new(t[0].GetInt32(), t[1].GetInt32(), t[2].GetInt32()); }
+            if (After("position") != host.Positions[actor]) return $"actor {actor} position retail {Show(After("position"))}, runtime {Show(host.Positions[actor])}";
+            if (After("velocity") != state.Velocity) return $"actor {actor} velocity retail {Show(After("velocity"))}, runtime {Show(state.Velocity)}";
+            if (After("motion40") != state.Motion40) return $"actor {actor} +0x40 retail {Show(After("motion40"))}, runtime {Show(state.Motion40)}";
+            if (After("step") != state.Step) return $"actor {actor} step retail {Show(After("step"))}, runtime {Show(state.Step)}";
+            if (words.GetProperty("frames").GetInt32() != state.Frames) return $"actor {actor} frames retail {words.GetProperty("frames").GetInt32()}, runtime {state.Frames}";
         }
         var party = after.GetProperty("party");
         for (int slot = 0; slot < 3; slot++) if (party[slot].GetInt32() != host.PartyActor(slot)) return $"party actor {slot} retail {party[slot].GetInt32():x}, runtime {host.PartyActor(slot):x}";
@@ -135,11 +153,15 @@ internal static class ActorCases
                         return $"sprite retail ({string.Join(',', a)}), runtime {host.Sprites[0]}";
                     break;
                 case "encounter": retailCalls.Add("encounter()"); break;
+                case "face": retailCalls.Add($"face(0,{(short)a[1]})"); break;
+                case "animate": break; // +0xe8 is compared
                 case "speed" or "turn": break; // presented through ActorChanged
                 default: return $"unexpected retail call {call.GetProperty("name").GetString()} from {ra:x}";
             }
         }
-        var runtimeCalls = host.Calls.Where(call => !call.StartsWith("party(", StringComparison.Ordinal) && !call.StartsWith("control(", StringComparison.Ordinal) && !call.StartsWith("board(", StringComparison.Ordinal) && !call.StartsWith("stop(", StringComparison.Ordinal)).ToList();
+        var runtimeCalls = host.Calls.Where(call => !call.StartsWith("party(", StringComparison.Ordinal) && !call.StartsWith("control(", StringComparison.Ordinal) && !call.StartsWith("board(", StringComparison.Ordinal) && !call.StartsWith("stop(", StringComparison.Ordinal) && !call.StartsWith("face(", StringComparison.Ordinal)).ToList();
+        foreach (var call in host.Calls) if (call.StartsWith("face(", StringComparison.Ordinal)) runtimeCalls.Add(call);
+        retailCalls = retailCalls.Where(call => !call.StartsWith("face(", StringComparison.Ordinal)).Concat(retailCalls.Where(call => call.StartsWith("face(", StringComparison.Ordinal))).ToList();
         if (!retailCalls.SequenceEqual(runtimeCalls)) return $"calls retail [{string.Join(' ', retailCalls)}], runtime [{string.Join(' ', runtimeCalls)}]";
         return null;
     }
