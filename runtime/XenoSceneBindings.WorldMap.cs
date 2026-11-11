@@ -63,7 +63,7 @@ public sealed partial class XenoSceneBindings
                     var at = new Vector3(gear.X / 4096f / 64f, 0, -gear.Z / 4096f / 64f); var ground = scene.SurfacePosition(at);
                     if (ground.Ok) at.Y = ground.Position.Y;
                     bool walking = player.Position.DistanceSquaredTo(at) > 1e-8f;
-                    player.Position = at; if (player.GetNodeOrNull<Node3D>("Sprite") is { } shown) shown.Visible = true;
+                    player.Position = at; player.Visible = true;
                     scene.UpdateCharacterDirection(scene.PlayerId, walking, gear.Heading * Mathf.Tau / 4096);
                     // Tasks 5 and 6: the party Gears of slots 1 and 2 (actors 2 and 3).
                     for (int slot = 1; slot < 3; slot++)
@@ -79,7 +79,8 @@ public sealed partial class XenoSceneBindings
                 }
                 else
                 {
-                    player.Position = hull with { Y = hullGround.Ok ? hullGround.Position.Y : 0 }; if (player.GetNodeOrNull<Node3D>("Sprite") is { } sprite) sprite.Visible = false;
+                    // The party rides inside the hull (task 1 draws nothing while aboard); the camera keeps following actor 1.
+                    player.Position = hull with { Y = hullGround.Ok ? hullGround.Position.Y : 0 }; player.Visible = false;
                     foreach (string idle in new[] { "2", "3" }) if (scene.Actors.TryGetValue(idle, out var hidden)) hidden.Visible = false;
                 }
                 return Error.Ok;
