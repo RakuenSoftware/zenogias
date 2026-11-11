@@ -41,6 +41,7 @@ public sealed partial class FieldInterpreter
         RegisterMovies();
         RegisterPictures();
         RegisterExits();
+        RegisterMenus();
     }
 
     /// <summary>The interpreter of a field archive's script section, its actors flagged from the object table.</summary>
@@ -192,6 +193,7 @@ public sealed partial class FieldInterpreter
     public void Frame()
     {
         Yielded = false;
+        Host.PlayerControlTicked = false; // 800a2070
         DialoguesOpened = 0; // 800a2078
         int actors = Host.FirstActorOnly ? Math.Min(1, Entities.Length) : Entities.Length;
         for (int actor = 0; actor < actors; actor++)

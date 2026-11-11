@@ -165,6 +165,10 @@ internal static class RetailCases
                 host.Positions[actor] = new Fixed3(positions[actor][0].GetInt32(), positions[actor][1].GetInt32(), positions[actor][2].GetInt32());
         if (item.TryGetProperty("battle", out var battle))
             for (int slot = 0; slot < 3; slot++) host.InGear[slot] = battle.GetProperty("mounts")[slot].GetInt32() != 0;
+        // Menu words (FieldMenus): the request 800adb64 is gates[3]; 8004f350, 80059171, 800b236c, 800b234c, campaign +0x2320.
+        host.Menus.Request = (int)gates[3];
+        int[] menuWords = item.TryGetProperty("menus", out var menuCase) ? menuCase.EnumerateArray().Select(e => e.GetInt32()).ToArray() : [0, 0, 0, 0xff, 0];
+        host.Menus.Pending = menuWords[0]; host.Menus.Parameter = menuWords[1]; host.Menus.Mode = menuWords[2]; host.Menus.Override = menuWords[3]; host.Menus.ResumeEntry = menuWords[4];
         var vm = new FieldInterpreter(script, bank, host);
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
@@ -333,6 +337,13 @@ internal static class RetailCases
                     return $"music state retail {requested}/{pendingAfter}/{start}, runtime {r.RequestedMusic}/{r.PendingMusic}/{r.MusicStartVolume}";
             }
             if (!expected.SequenceEqual(host.RecordedSound.Calls)) return $"sound calls retail [{string.Join("; ", expected)}], runtime [{string.Join("; ", host.RecordedSound.Calls)}]";
+        }
+        if (after.TryGetProperty("menus", out var menusAfter))
+        {
+            var m = menusAfter.EnumerateArray().Select(e => e.GetInt32()).ToArray();
+            var r = host.Menus;
+            int[] runtime = [r.Request, r.Pending, r.Parameter & 0xff, r.Mode & 0xffff, r.Override & 0xffff, r.ResumeEntry & 0xffff];
+            if (!m.SequenceEqual(runtime)) return $"menu words (800adb64 8004f350 80059171 800b236c 800b234c +0x2320) retail [{string.Join(' ', m)}], runtime [{string.Join(' ', runtime)}]";
         }
         if (after.TryGetProperty("battle", out var launch))
         {

@@ -167,8 +167,11 @@ public interface IFieldHost
     int SurfacePushHeading { get; set; }
     /// <summary>Script entity +0x10: the actor's walk layer.</summary>
     int ActorLayer(int actor);
-    /// <summary>800adb68: the controlled actor had its control step this frame (a7).</summary>
-    bool PlayerControlTicked { get; }
+    /// <summary>800adb68: the controlled actor had its control step this frame (a7); the script frame clears it first (800a2070).</summary>
+    bool PlayerControlTicked { get; set; }
+    /// <summary>The menu request words (800adb64, 8004f350, 80059171, 800b236c, 800b234c) the menu opcodes write and the
+    /// field main loop serves.</summary>
+    FieldMenus Menus { get; }
     /// <summary>Field entity +0x58 bit 0x20 changed (22/24 clear it, 23/25/29 set it): the actor is drawn or not.</summary>
     void ActorVisible(int actor, bool visible);
     /// <summary>e8/e9: the drawn position (field entity +0x20/+0x24/+0x28, whole units) of the axes given; the script
@@ -366,6 +369,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual bool WalkActor(int actor, Fixed3 step, int? elevation = null) { Calls.Add($"walk({actor},{step.X},{step.Y},{step.Z})"); return !Blocked.Contains(actor); }
     public virtual int ActorLayer(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Layers, actor);
     public bool PlayerControlTicked { get; set; }
+    public FieldMenus Menus { get; } = new();
     public virtual void ActorVisible(int actor, bool visible) => Visible[actor] = visible;
     public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
