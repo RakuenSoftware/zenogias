@@ -617,7 +617,11 @@ def main():
                     offset = struct.unpack('<H', bytes.fromhex(case['code'])[2:4])[0]; vars_ = bytearray.fromhex(case['vars'])
                     vars_[offset:offset + 2] = struct.pack('<h', rng.choice([0, 1, 2, 3, 9])); case['vars'] = vars_.hex()
             if op == 0x17f: case['battle_requested'] = rng.choice([0, 1])
-            if op == 0xb5: case['started'] = rng.choice([0, 1, 1])
+            if op == 0xb5:
+                case['started'] = rng.choice([0, 1, 1])
+                if not int(case['code'][2:6], 16) & 0x80:   # a variable sector: within reach of the overlay's turn table 800aea64 (farther reads leave the overlay; the runtime refuses)
+                    offset = struct.unpack('<H', bytes.fromhex(case['code'][2:6]))[0]; vars_ = bytearray.fromhex(case['vars'])
+                    vars_[offset:offset + 2] = struct.pack('<h', rng.randrange(-0x40, 0x40)); case['vars'] = vars_.hex()
             if op == 0x102:
                 case['start_frames'] = rng.choice([0, 0, 0, 1, 4]); case['screen_point'] = [rng.choice([0x20, 0x21, 0x11f, 0x120, rng.randrange(-40, 360)]), rng.choice([0x20, 0x21, 0xbf, 0xc0, rng.randrange(-40, 260)])]
             if op in (0x43, 0xa8): case['seed'] = rng.randrange(1 << 32)
