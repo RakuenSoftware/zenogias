@@ -180,6 +180,11 @@ internal static class RetailCases
                 for (int index = 0; index < host.Items[category].Length; index++)
                 { var slot = campaignWords.GetProperty("items")[category][index]; host.Items[category][index] = (slot[0].GetInt32(), slot[1].GetInt32()); }
         }
+        if (item.TryGetProperty("resume", out var resumeWords))
+        {
+            var r = host.Menus.Resume; r.Field = resumeWords[0].GetInt32(); r.Camera = resumeWords[1].GetInt32(); r.Position = resumeWords[2].GetInt32(); r.Entry = resumeWords[3].GetInt32(); r.Music = resumeWords[4].GetInt32();
+            host.Control.RecordFrozen = item.GetProperty("frozen").GetInt32() != 0;
+        }
         if (item.TryGetProperty("start_frames", out var startFrames)) host.Control.StartFrames = startFrames.GetInt32();
         if (item.TryGetProperty("triggers", out var triggers))
         {
@@ -306,6 +311,12 @@ internal static class RetailCases
                 if (BinaryPrimitives.ReadInt16LittleEndian(words.AsSpan(2 * index)) != host.Lighting.Matrices[index]) return $"light matrices 800b{0x221c + 2 * index:x4}: retail {BinaryPrimitives.ReadInt16LittleEndian(words.AsSpan(2 * index))}, runtime {host.Lighting.Matrices[index]}";
             for (int index = 0; index < 6; index++)
                 if (BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index)) != host.Lighting.Words21a0[index]) return $"800b{0x21a0 + 2 * index:x4}: retail {BinaryPrimitives.ReadInt16LittleEndian(others.AsSpan(2 * index))}, runtime {host.Lighting.Words21a0[index]}";
+        }
+        if (after.TryGetProperty("resume", out var resumeAfter))
+        {
+            var r = host.Menus.Resume; int[] runtime = [r.Field, r.Camera, r.Position, r.Entry, r.Music];
+            for (int word = 0; word < 5; word++) if (resumeAfter[word].GetInt32() != (runtime[word] & 0xffff)) return $"resume word +0x{0x231a + 2 * word:x} retail {resumeAfter[word]}, runtime {runtime[word]}";
+            if ((after.GetProperty("frozen").GetInt32() != 0) != host.Control.RecordFrozen) return $"800b02c8 retail {after.GetProperty("frozen")}, runtime {host.Control.RecordFrozen}";
         }
         if (after.TryGetProperty("campaign", out var campaignAfter))
         {

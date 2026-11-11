@@ -55,6 +55,7 @@ public sealed partial class FieldInterpreter
         {
             var actor = vm.Host.Actor(vm.Actor);
             actor.AnimationSpeed = (ushort)vm.ImmediateOrVariable(1);
+            actor.ModelRate = actor.AnimationSpeed;                                           // 80021bcc: model +0xac bits 7..18
             vm.Host.ActorChanged(vm.Actor, ActorChange.AnimationSpeed);                       // 80021bcc(model, speed)
             vm.Advance(3);
         });

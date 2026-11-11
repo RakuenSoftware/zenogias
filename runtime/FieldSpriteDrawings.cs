@@ -23,6 +23,7 @@ public sealed class FieldSpriteDrawings : IDisposable
     private readonly XenogearsAssets _assets;
     private readonly IReadOnlyList<ReadOnlyMemory<byte>> _members;
     private readonly Dictionary<FieldSpritePlacement, CharacterAsset> _decoded = new();
+    private readonly Dictionary<int, SpriteBank> _banks = new();
 
     public FieldSpriteDrawings(FieldArchive archive, XenoVramPictures vram, XenogearsAssets assets)
     {
@@ -32,32 +33,49 @@ public sealed class FieldSpriteDrawings : IDisposable
     }
 
     /// <summary>The drawing of <paramref name="placement"/>: its palettes go to VRAM first (80076ac0 makes a new sprite
-    /// record, so its first draw uploads them, 8001db70), then its frames are decoded from that VRAM.</summary>
-    public CharacterAsset Bank(in FieldSpritePlacement placement, double hz)
+    /// record, so its first draw uploads them, 8001db70), then every frame is decoded from that VRAM as a held clip
+    /// ("frame.N", mirrored "frame.N.m"). No animation is decoded ahead of time: the actor's sprite program (run by the one
+    /// sprite interpreter, <see cref="XenoFieldHost"/>) chooses the frame each tick, and the children its spawns make are
+    /// that interpreter's tasks.</summary>
+    public (CharacterAsset Asset, SpriteBank Bank) Bank(in FieldSpritePlacement placement, double hz)
     {
         int member = placement.Member;
         if ((uint)member >= (uint)_members.Count) throw new InvalidOperationException($"Sprite bank member {member} is outside the field's {_members.Count} banks.");
-        var bank = new SpriteBank(_members[member].ToArray());
+        if (!_banks.TryGetValue(member, out var bank)) _banks[member] = bank = new SpriteBank(_members[member].ToArray());
         placement.UploadPalettes(bank, _vram.Words);
-        if (_decoded.TryGetValue(placement, out var asset)) return asset;
+        if (_decoded.TryGetValue(placement, out var asset)) return (asset, bank);
         string name = $"sprite-{member}-{placement.Slot}-{placement.Clut.X}-{placement.Clut.Y}";
-        using var content = _assets.CharacterContent(bank, SpriteHost.Field, null, placement.Sheet(_vram.Words), placement.Variant, live: _vram, name: name);
+        var sheet = placement.Sheet(_vram.Words); int variant = placement.Variant;
+        using var content = _assets.CharacterContent(bank, SpriteHost.Field, [], sheet, placement.Variant, live: _vram, name: name,
+            extend: built =>
+            {
+                SpriteCharacterDefinition.AddFrameClips(built, bank, "frame", 0, sheet, variant);
+                // The engine binds a drawing at its "idle" clip; the sprite program replaces it with its own frame in the same
+                // setup (80076ac0 starts animation 0 and ticks it), so the binding holds frame 1 until then.
+                var animations = (Dictionary<string, object?>)built.Definition["animations"]!; var loops = (Dictionary<string, object?>)built.Definition["loops"]!; var completion = (Dictionary<string, object?>)built.Definition["completion"]!;
+                for (int direction = 0; direction < SpriteAnimations.Views && bank.FrameCount > 0; direction++)
+                { animations[$"idle.{direction}"] = animations[$"frame.1.{direction}"]; loops[$"idle.{direction}"] = false; completion[$"idle.{direction}"] = "hold"; }
+            });
         using var definition = content["definition"].AsGodotDictionary(); using var images = content["images"].AsGodotDictionary();
         var loaded = CharacterAsset.Load(definition, images, hz, out asset);
         if (loaded != Error.Ok) { asset.Dispose(); throw new InvalidOperationException($"Sprite bank member {member} did not load into the engine: {loaded}"); }
         _decoded.Add(placement, asset);
-        return asset;
+        return (asset, bank);
     }
 
     /// <summary>The actor is a sprite object (object-table flag 0x40, actor record +0x58 bit 0x40).</summary>
     public bool IsSprite(int actor) => (uint)actor < (uint)_archive.ObjectsCount && _archive.Object(actor).Sprite;
 
-    /// <summary>Binds the requested drawing to a sprite actor (object-table flag 0x40). A model object keeps its model.</summary>
-    public void Bind(FieldScene scene, int actor, in FieldSpriteSetup setup)
+    /// <summary>Binds the requested drawing to a sprite actor (object-table flag 0x40) and hands back its bank and placement
+    /// for the actor's sprite task; a model object keeps its model (null).</summary>
+    public (SpriteBank Bank, FieldSpritePlacement Placement)? Bind(FieldScene scene, int actor, in FieldSpriteSetup setup)
     {
-        if ((uint)actor >= (uint)_archive.ObjectsCount || !_archive.Object(actor).Sprite) return;
-        var error = scene.SetCharacter(actor.ToString(), Bank(FieldSpritePlacement.For(_archive, setup), scene.PresentationHz));
+        if ((uint)actor >= (uint)_archive.ObjectsCount || !_archive.Object(actor).Sprite) return null;
+        var placement = FieldSpritePlacement.For(_archive, setup);
+        var (asset, bank) = Bank(placement, scene.PresentationHz);
+        var error = scene.SetCharacter(actor.ToString(), asset);
         if (error != Error.Ok) throw new InvalidOperationException($"Actor {actor} cannot take sprite bank member {setup.BankMember}: {error}");
+        return (bank, placement);
     }
 
     public void Dispose() { foreach (var asset in _decoded.Values) asset.Dispose(); _decoded.Clear(); }

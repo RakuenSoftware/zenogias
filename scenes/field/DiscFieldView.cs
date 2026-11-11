@@ -149,10 +149,12 @@ public partial class DiscFieldView : Node3D
         Host.CameraFrame();
         Interpreter.Frame();
         Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
-        Host.RigFrame(); // the mecha module's controllers (801e39f0 per slot; its place in the frame order is not yet traced)
+        Interpreter.FacingPass(); // 800739c0 -> 80073c84: facing +0x108 eases; the drawn objects face it
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
+        Host.SpriteFrame(); // 800752c8 -> 80075360: each sprite object's program runs (80023210), the drawings show its frame
         Interpreter.DrawPass(); // 80075c54: field entity +0x40..+0x48 = the drawn position
+        Host.RigFrame(); // 8007554c: after the draw pass 800752c8 (80075b44 hands each rig its actor's place), 8007520c -> 801e7d14 runs the mecha slots
         State.Pictures.Frame(Host); // the draw (800757f0 / 800757f8): texture strips, then the palette upload
         var flushed = Vram.Flush(); if (flushed != Error.Ok) throw new InvalidOperationException($"The field's VRAM pictures did not update: {flushed}.");
         ScreenPicture.EndTick(); // 800782e4 -> 800a5924 after the frame's scripts and draw
@@ -175,6 +177,8 @@ public partial class DiscFieldView : Node3D
         var loop = GetNode<TitleLoop>("/root/TitleLoop");
         // 80078670..800786ec: fe 83 cleared 800adbd8; on a frame whose draw buffer is 1 with nothing busy (80078bc8: no music
         // change pending, 8004f308) the main loop leaves with reason 3 and 8007954c hands 800b0064 to the next game mode.
+        // 80078558..800785cc: 56 cleared 800adbe4; on such a frame the main loop leaves with reason 1: the world map.
+        if (!_leftMode && State.Control.Ready == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; loop.LeaveForWorldMap(this); return; }
         if (!_leftMode && State.Control.ModuleExit == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; loop.LeaveFieldMode(this, State.Control.NextMode); return; }
         // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
         if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) loop.StartDiscBattle(battle);

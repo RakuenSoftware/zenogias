@@ -1,15 +1,18 @@
 using System;
+using Xeno.Combat;
 
 namespace Xeno.Battle;
 
 /// <summary>The battle's answers to the Gear interpreter (IGearHost battle members), from the one battle state.</summary>
 public sealed partial class BattleGears
 {
-    /// <summary>800bf6f8: 80059464 counts the frame's draw callbacks (800b3aac) and 800d2d68 is the drawing environment;
-    /// the runtime's frame is drawn within the frame, so nothing is pending.</summary>
-    public int Pending() => 0;
-    /// <summary>02/03 -> 80080c6c(slot): the slot's action is over; the playback of the acting combatant completes.</summary>
-    public void EndAction(int slot) => ActionDone(slot);
+    /// <summary>800bf6f8: 80059464 - (800d2d68 != 0): the tasks the action allocated that are still alive (the effect
+    /// interpreter's count, <see cref="BattleEffectVm.CountedTasks"/>); the hit display's task 800d2d68 is not one of the
+    /// effect interpreter's tasks here, so nothing is subtracted.</summary>
+    public int Pending() => (Effects ?? throw new GearProgramException("Gear 800bf6f8: the effect interpreter's task count (80059464) is not connected.")).CountedTasks;
+    /// <summary>02/03 with +35 -> 800ab1d8: the count closes (80059464 = 800591ac = 0), then 80080c6c(slot): the slot's
+    /// action is over; the playback of the acting combatant completes.</summary>
+    public void EndAction(int slot) { Effects?.CloseTaskCount(); ActionDone(slot); }
     /// <summary>800d3368[slot] (20h entries; slots past the combatants hold no Gear here).</summary>
     public GearController? Gear(int slot) => (uint)slot < (uint)Controllers.Length ? Controllers[slot] : throw new GearProgramException($"Gear slot {slot} is outside the battle's controllers (800d3368, 20h).");
     /// <summary>800ab8ac..800ab8d8: the first empty slot from 13h below 1fh.</summary>
@@ -36,6 +39,10 @@ public sealed partial class BattleGears
     public int ActionResult(int slot) => (Results ?? throw new GearProgramException("The Gear host has no action records (800c4000) connected."))(slot);
     /// <summary>The playback's answers: the result byte of the current record for a slot, and the hit display (800bd2e4).</summary>
     public Func<int, int>? Results;
+    /// <summary>800aa7dc(record): the kind byte of the first action record from <paramref name="record"/> that is not f7h
+    /// (ffh read as feh), from the playback's action records.</summary>
+    public int NextActionKind(int record) => (RecordKind ?? throw new GearProgramException("The Gear host has no action records (800c3eb0) connected.")) (record);
+    public Func<int, int>? RecordKind;
     public Action? HitDisplay;
     public int Hits { get; private set; }
 
@@ -77,21 +84,29 @@ public sealed partial class BattleGears
     }
 
     /// <summary>800af518 for ffh: the stance +2a from the combatant's state (8009c050: bit 0 status 7c bit 400h, bit 1 HP
-    /// below an eighth of the maximum unless entity +36 bit 0, bit 2 attack level 4): bit 2 without +4a bit 100h stance
+    /// below an eighth of the maximum unless entity +36 bit 0, bit 2 attack level 4): bit 2 with +4a bit 100h stance
     /// 1bh; else bit 1 with +4a bit 80h stance 6; else without +4a bit 400h stance 1 (otherwise +2a stays); bit 0 marks it
     /// held (bit 80h).</summary>
     private void Stance(GearController controller)
     {
         var who = _encounter.State[controller.Slot];
-        bool low = (ulong)who.Hp < (ulong)who.MaxHp >> 3;
-        if (low) throw new GearProgramException($"Gear {controller.Name}: the low-HP stance (8009c050 bit 1) also tests entity +36 bit 0 (800ccce8 + slot*170h + 36h), not yet traced.");
-        int status = ((who.Status7c & 0x400) != 0 ? 1 : 0) | (who.AttackLevel == 4 ? 4 : 0);
+        // 8009c0a0..8009c0c0: bit 1 when the Gear's HP (entity +a4 +60) is below its maximum (+64) >> 3 and the entity's
+        // halfword +36 (the character record's, 8009c0ac) has bit 0 clear.
+        bool low = (ulong)who.Hp < (ulong)who.MaxHp >> 3 && (who.Character.Status36 & 1) == 0;
+        int status = ((who.Status7c & 0x400) != 0 ? 1 : 0) | (low ? 2 : 0) | (who.AttackLevel == 4 ? 4 : 0);
         int flags = controller.U16(0x4a), stance = -1;
-        if ((status & 4) != 0 && (flags & 0x100) == 0) stance = 0x1b;
+        if ((status & 4) != 0 && (flags & 0x100) != 0) stance = 0x1b;   // 800af574: bnez with 1bh in its delay slot
+        else if ((status & 2) != 0 && (flags & 0x80) != 0) stance = 6;
         else if ((flags & 0x400) == 0) stance = 1;
         if (stance >= 0) controller.Set8(0x2a, stance);
         if ((status & 1) != 0) controller.Set8(0x2a, controller.U8(0x2a) | 0x80);
     }
+
+    /// <summary>800d36b8: the battle-entry mode (8005954c via 800b8098); 33 jumps while it is nonzero.</summary>
+    public int EntryMode { get; set; }
+    public bool JumpFlag => EntryMode != 0;
+    /// <summary>800c48e8: the slots the last commit found defeated (80085618), the battle state's <see cref="BattleState.DefeatedMask"/>.</summary>
+    public int SlotMask => _encounter.State.DefeatedMask & 0xffff;
 
     /// <summary>800c3eb4 + slot*1ch: the combatant's row byte (60: its rectangle at arena +100).</summary>
     public int Station(int slot) => _encounter.State[slot].Row & 0xff;

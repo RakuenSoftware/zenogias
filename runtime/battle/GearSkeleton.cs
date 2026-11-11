@@ -55,6 +55,8 @@ public sealed class GearSkeleton
             }
             skeleton.Set8(record, 4, 1); skeleton.Set8(record, 5, 1);
         }
+        // 8009edd8: every record starts drawn (+7 = 1; timeline 7, 72 and the clone moves change it).
+        for (int record = 0; record < skeleton.Count; record++) skeleton.Set8(record, 7, 1);
         return skeleton;
     }
 

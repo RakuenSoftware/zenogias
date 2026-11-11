@@ -50,7 +50,7 @@ public sealed partial class GearVm
         {
             Skeleton = copy, Name = $"{c.Name} clone", Programs = c.Programs, Program = c.Program, Cursor = -1, Bundle = c.Bundle,
             ConditionResume = c.ConditionResume, TimerResume = c.TimerResume, LandingResume = c.LandingResume, CallReturn = c.CallReturn,
-            TimelineData = c.TimelineData, TimelineStart = c.TimelineStart, Animation = c.Animation,
+            TimelineData = c.TimelineData, TimelineStart = c.TimelineStart, Animation = c.Animation, Emitters = c.Emitters,
         };
         Array.Copy(c.Record, clone.Record, GearController.RecordSize);
         clone.Set16(0x3c, 0xffff); clone.Set16(0x98, -1); clone.Set16(0x40, 0); clone.Set16(0x58, 0); clone.Set8(0x5c, 0xff);

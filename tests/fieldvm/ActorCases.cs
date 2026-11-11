@@ -104,7 +104,7 @@ internal static class ActorCases
             var rotation = words.GetProperty("rotation"); state.RotationX = (ushort)rotation[0].GetInt32(); state.RotationY = (ushort)rotation[1].GetInt32(); state.RotationZ = (ushort)rotation[2].GetInt32();
             state.Animation = (ushort)words.GetProperty("partner").GetInt32();
             state.ForwardX = (short)words.GetProperty("forward_x").GetInt32(); state.ForwardZ = (short)words.GetProperty("forward_z").GetInt32();
-            state.AnimationSpeed = (ushort)words.GetProperty("speed").GetInt32(); state.Character = (ushort)words.GetProperty("character").GetInt32();
+            state.AnimationSpeed = (ushort)words.GetProperty("speed").GetInt32(); state.ModelRate = state.AnimationSpeed; /* the sandbox gives model +0xac the same rate (80021bcc) */ state.Character = (ushort)words.GetProperty("character").GetInt32();
             Fixed3 Triple(string name) { var t = words.GetProperty(name); return new(t[0].GetInt32(), t[1].GetInt32(), t[2].GetInt32()); }
             host.Positions[actor] = Triple("position"); state.Velocity = Triple("velocity"); state.Motion40 = Triple("motion40"); state.Step = Triple("step");
             state.Frames = (short)words.GetProperty("frames").GetInt32(); state.Counter = (byte)words.GetProperty("counter").GetInt32(); state.IdleAnimation = (ushort)words.GetProperty("idle").GetInt32(); state.WalkAnimation = (ushort)words.GetProperty("walk").GetInt32();

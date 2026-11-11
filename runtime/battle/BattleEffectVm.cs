@@ -161,7 +161,7 @@ public sealed partial class BattleEffectVm
                 // task's end callback runs (the default release, or the controller's 800bbee0); with +ac bit 6 a second pass.
                 for (int pass = 0; pass < 2; pass++)
                 {
-                    Countdown(task); Motion(task);
+                    Tick(task); Motion(task);
                     if (task.Ticker == BattleEffectTicker.CameraController) Camera!.PublishController(task);
                     if (task.Cursor < 0) { EndTask(task); break; }
                     if ((task.SpeedWord & 0x40) == 0) break;
@@ -205,7 +205,7 @@ public sealed partial class BattleEffectVm
     public void Release(BattleEffectTask task)
     {
         if (task.Released) return;
-        task.Released = true; task.Cursor = -1; task.Parent?.Children.Remove(task); Host.Released(task);
+        task.Released = true; task.Cursor = -1; task.Parent?.Children.Remove(task); Uncount(task); Host.Released(task);
     }
 
     /// <summary>Kernel ratan2 8004b32c (octant 80057030 of the boot executable); needed by the facing routines.</summary>
@@ -420,12 +420,24 @@ public sealed partial class BattleEffectVm
         throw new BattleEffectException($"Battle effect task {task.Name}: 100000 instructions without a wait at bank offset 0x{task.Cursor:x}.");
     }
 
-    /// <summary>One instruction of 800c11cc (from the loop head 800c11f4); false when it left the step (800c201c).</summary>
+    /// <summary>LoadImage (80044894) for fc: x, y, width, height and the words; null = no VRAM owner attached.</summary>
+    public Action<int, int, int, int, ushort[]>? UploadVram;
+
+    /// <summary>80059310 / 80050108: the texture page and mode the next model build takes (8d, 8002cc10).</summary>
+    public int ModelTexturePage, ModelTextureMode;
+
+    /// <summary>800591ad: the battle overlay's step 800c11cc stands in for the kernel's own step 800248d4 (800248f4 tests the
+    /// byte on every step). The battle sets it; outside a battle (field, world map, menus) every sprite program runs on the
+    /// kernel step.</summary>
+    public bool OverlayStep { get; init; } = true;
+
+    /// <summary>One instruction of the step (800c11cc from its loop head 800c11f4, or the kernel's 800248d4 from 8002490c);
+    /// false when it left the step (800c201c / 80024f00).</summary>
     public bool Execute(BattleEffectTask task)
     {
         int at = task.Cursor, op = task.Code[at];
         if (op < 0x80) { Draw(task, op); return false; }
-        var handler = Main[op] ?? throw Unimplemented(task, at, op, -1);
+        var handler = (OverlayStep ? Main[op] : KernelStepHandler(op)) ?? throw Unimplemented(task, at, op, -1);
         switch (handler(this, task, at, new Operands(task.Code, at + 1)))
         {
             case Exit.Advance: task.Cursor = at + BattleEffectOpcodes.TableLength(op); return true;
@@ -434,13 +446,39 @@ public sealed partial class BattleEffectVm
         }
     }
 
+    /// <summary>
+    /// The kernel step 800248d4 (table 800186e0, opcodes 80..fa): 80 81 82 85 86 87 8e 98 a7 be c8 d4 e1 e2 e4 fa are inline
+    /// and do what the battle step's entries do (the same handlers serve both); every other opcode goes to the kernel handler
+    /// 8001fbe4 (<see cref="KernelHandlerOf"/>), and the cursor advances by 8004fc40[op].
+    /// </summary>
+    private static Handler? KernelStepHandler(int op) => BattleEffectOpcodes.KernelStepInline(op) ? Main[op] : KernelHandlerOf(op);
+
+    /// <summary>The port of kernel handler 8001fbe4 for <paramref name="op"/>: an opcode outside its table (below 8a, past
+    /// fc) or whose entry is the common exit 80021ab8 does nothing; one the battle table leaves to the kernel (800c1fe4) is
+    /// the <see cref="Main"/> handler; one the battle overrides has its kernel port in <see cref="KernelOnly"/>.</summary>
+    private static Handler? KernelHandlerOf(int op)
+    {
+        uint kernel = BattleEffectOpcodes.KernelHandler(op);
+        if (kernel is 0 or BattleEffectOpcodes.KernelExit) return NoOperation;
+        return BattleEffectOpcodes.BattleHandler(op) == BattleEffectOpcodes.DefaultHandler ? Main[op] : KernelOnly[op];
+    }
+    /// <summary>The kernel step has a handler for <paramref name="op"/> (draws 00..3f included).</summary>
+    public static bool KernelStepImplemented(int op) => op < 0x40 || op >= 0x80 && KernelStepHandler(op) != null;
+    private static readonly Handler NoOperation = static (vm, task, at, o) => Exit.Advance;
+
+    /// <summary>80023210: (80059198 + 1) passes of the countdown; a pass that brings the wait to zero runs the step.</summary>
+    public void Tick(BattleEffectTask task)
+    {
+        for (int pass = 0; pass <= FrameSkip; pass++) Countdown(task);
+    }
+
     internal BattleEffectException Unimplemented(BattleEffectTask task, int at, int op, int sub)
     {
         int length = Math.Min(BattleEffectOpcodes.Length(op), task.Code.Length - at);
         string operands = Convert.ToHexString(task.Code, at + 1, Math.Max(0, length - 1)).ToLowerInvariant();
-        string handler = sub >= 0 ? $"sub {sub:x2} handler {BattleEffectOpcodes.SubHandler(sub):x8}" : $"handler {BattleEffectOpcodes.BattleHandler(op):x8}" + (BattleEffectOpcodes.KernelHandler(op) != 0 && BattleEffectOpcodes.BattleHandler(op) == BattleEffectOpcodes.DefaultHandler ? $" -> kernel {BattleEffectOpcodes.KernelHandler(op):x8}" : "");
+        string handler = sub >= 0 ? $"sub {sub:x2} handler {BattleEffectOpcodes.SubHandler(sub):x8}" : !OverlayStep ? $"kernel step 800248d4 -> 8001fbe4 handler {BattleEffectOpcodes.KernelHandler(op):x8}" : $"handler {BattleEffectOpcodes.BattleHandler(op):x8}" + (BattleEffectOpcodes.KernelHandler(op) != 0 && BattleEffectOpcodes.BattleHandler(op) == BattleEffectOpcodes.DefaultHandler ? $" -> kernel {BattleEffectOpcodes.KernelHandler(op):x8}" : "");
         if (Environment.GetEnvironmentVariable("BATTLEFX_DUMP") is { } dump) System.IO.File.WriteAllBytes(dump, task.Code);
-        return new BattleEffectException($"Battle effect interpreter: opcode {op:x2}{(sub >= 0 ? $" {sub:x2}" : "")} ({handler}) not implemented; operands {operands}; task {task.Name} at bank offset 0x{at:x}.");
+        return new BattleEffectException($"{(OverlayStep ? "Battle effect interpreter" : "Sprite program interpreter")}: opcode {op:x2}{(sub >= 0 ? $" {sub:x2}" : "")} ({handler}) not implemented; operands {operands}; task {task.Name} at bank offset 0x{at:x}.");
     }
 
     /// <summary>800c11cc for 00..3f: 00 frame + 1, 10 next view-table entry (80022d44), 20 frame - 1, 30 hold; the drawing

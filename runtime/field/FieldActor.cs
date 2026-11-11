@@ -8,6 +8,28 @@ namespace Xeno.Field;
 /// </summary>
 public sealed class FieldActor
 {
+    /// <summary>The drawn object (field entity +4): the kernel sprite task record (0xb4 bytes, 80023804 / 8002435c) the
+    /// sprite setup 80076ac0 makes for the actor. It is the one store of the object's words: the properties below that
+    /// name a model / object offset read and write it, and the host runs the actor's sprite program (the one sprite
+    /// interpreter, kernel step) over these same bytes. Until a setup makes the object: rate 0x100 (+0xac bits 7..18) and
+    /// gravity 0x10000 (+0x1c), as a new sprite has them.</summary>
+    public readonly byte[] Model = new byte[ModelSize];
+    public const int ModelSize = 0xb4;
+    public FieldActor() { ModelRate = 0x100; Gravity = 0x10000; }
+    private int ModelS32(int at) => System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(System.MemoryExtensions.AsSpan(Model, at));
+    private ushort ModelU16(int at) => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(System.MemoryExtensions.AsSpan(Model, at));
+    private void SetModel32(int at, int value) => System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(System.MemoryExtensions.AsSpan(Model, at), value);
+    private void SetModel16(int at, int value) => System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(System.MemoryExtensions.AsSpan(Model, at), unchecked((ushort)value));
+    /// <summary>Model +0xac bits 7..18: the rate 21 hands the object (80021bcc), by which its walk speed divides (80022974).</summary>
+    public int ModelRate
+    {
+        get => (int)((uint)ModelS32(0xac) >> 7) & 0xfff;
+        set => SetModel32(0xac, (int)(((uint)ModelS32(0xac) & 0xfff8007fu) | (uint)(value & 0xfff) << 7));
+    }
+    /// <summary>Script entity +0x11e: the turn rate of the facing pass (0x200 from entity creation 80080ba0; fe 5b writes it).</summary>
+    public short TurnRate11E = 0x200;
+    /// <summary>Model +0x32: the heading 80021fe0 sets (the walk velocity follows it, 80022974).</summary>
+    public short ModelHeading { get => (short)ModelU16(0x32); set => SetModel16(0x32, value); }
     /// <summary>Script entity +0x104: the walk direction the actor's motion follows (4096 per turn; bit 15 = stand still).
     /// 5f writes it with +0x106 and, outside a field change, +0x108; a7 writes the player's from the pad.</summary>
     public ushort Direction, Direction106, Direction108;
@@ -55,9 +77,10 @@ public sealed class FieldActor
     public short ScaleY = 0x1000;
     /// <summary>Model (field entity +4) +0x2c (fe 03: three quarters of the scale; fe 08: 0xc00) and +0x82 (fe 04: twice its
     /// operand; the airborne walk speed of the +0 bit 0x800 pair, 80082ff8).</summary>
-    public ushort Model2C, Model82;
+    public ushort Model2C { get => ModelU16(0x2c); set => SetModel16(0x2c, value); }
+    public ushort Model82 { get => ModelU16(0x82); set => SetModel16(0x82, value); }
     /// <summary>Model (field entity +4) +0x18: the walk speed word the walk-to family sets from +0x76 (80099b7c).</summary>
-    public int ModelSpeed;
+    public int ModelSpeed { get => ModelS32(0x18); set => SetModel32(0x18, value); }
     /// <summary>Field entity +0x40 / +0x44 / +0x48: the whole drawn position as the last draw pass left it (80075c54 copies
     /// +0x20..+0x28 there each frame; the placement sync 800a0cd0 and the field load 800713f8 write both). Null until the
     /// actor's first frame: the drawn position itself.</summary>
@@ -68,7 +91,8 @@ public sealed class FieldActor
     public short JumpFrames;
     /// <summary>Model (field entity +4) +0x10: the vertical speed a 57 jump adds to y each frame (16.16, y down); +0x1c the
     /// gravity added to it each frame, 0x10000 from the sprite setup (80076ac0, 80076ec8).</summary>
-    public int Lift, Gravity = 0x10000;
+    public int Lift { get => ModelS32(0x10); set => SetModel32(0x10, value); }
+    public int Gravity { get => ModelS32(0x1c); set => SetModel32(0x1c, value); }
     /// <summary>Script entity +0xe2: the frame counter of c4/c5/e8/e9.</summary>
     public byte Counter;
     /// <summary>Script entity +0xec: the height the actor is held at while +0 bit 0x40000 is set (the walk surface's mover
@@ -82,10 +106,11 @@ public sealed class FieldActor
     /// the first time); the walk keeps the actor inside it while +0x12c bit 0x1000 is set (80082494).</summary>
     public short[] Zone = new short[8];
     /// <summary>The drawn object's (field entity +4) +0x0c / +0x14, cleared by 5b (80095284).</summary>
-    public int ObjectC, Object14;
+    public int ObjectC { get => ModelS32(0xc); set => SetModel32(0xc, value); }
+    public int Object14 { get => ModelS32(0x14); set => SetModel32(0x14, value); }
     /// <summary>The drawn object's +0x18: the walk speed (16.16 units a frame) the exit walk sets (0x80000, 80092924) and
     /// clears on arrival (80092a80).</summary>
-    public int ObjectSpeed;
+    public int ObjectSpeed { get => ModelSpeed; set => ModelSpeed = value; }
     /// <summary>Script entity +0x68..+0x6c: the position the exit walk compares against (80092b40), and +0x6e the frames it
     /// found the actor not moving (0x41 end the walk). On the disc path the walk keeps the position it saw the frame before.</summary>
     public Fixed3 Previous;

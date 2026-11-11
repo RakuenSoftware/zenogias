@@ -59,7 +59,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void ActorChanged(int actor, ActorChange change)
     {
         if (change == ActorChange.Direction) { Walk(actor); return; }
-        if (change == ActorChange.Animation) { Animate(actor); return; }
+        if (change == ActorChange.Animation) { if (!AnimateSprite(actor)) Animate(actor); return; }
         // +0xea and the collision sizes are read by the per-frame actor update (80081184..80081394), not on the disc path yet.
         if (change is ActorChange.WalkAnimation or ActorChange.Bounds) return;
         if (change == ActorChange.Scale)
@@ -394,7 +394,11 @@ public sealed partial class XenoFieldHost : IFieldHost
     public int CurrentField => Control.Field;
     /// <summary>The field's sprite drawings (the one sprite-bank decoder over the archive's banks and the field VRAM).</summary>
     public FieldSpriteDrawings? Drawings { get; set; }
-    public void ActorSprite(int actor, in FieldSpriteSetup setup) { Sprites.Add((actor, setup)); Drawings?.Bind(Scene, actor, setup); }
+    public void ActorSprite(int actor, in FieldSpriteSetup setup)
+    {
+        Sprites.Add((actor, setup));
+        if (Drawings?.Bind(Scene, actor, setup) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement);
+    }
     /// <summary>d6: the engine's dialogue transition length (FieldScene.SetDialogueTransition); the mode word has no other reader yet.</summary>
     public int DialogueTransitionMode { get; private set; }
     public void DialogueTransition(int mode, int ticks) { DialogueTransitionMode = mode; if (ticks >= 0) { TransitionTicks = ticks; Scene.SetDialogueTransition(ticks); } }
@@ -582,7 +586,11 @@ public sealed partial class XenoFieldHost : IFieldHost
         Camera.Frame(this);
         // 80073a80: the view heading from the goals, as the frame update stores it (the opener's camera octant reads it).
         if (Arctangent != null)
+        {
             Camera.ViewHeading = (short)(Arctangent.Atan2(Camera.TargetGoal.Z - Camera.EyeGoal.Z, Camera.TargetGoal.X - Camera.EyeGoal.X) - 0x400);
+            // 80073a4c: the same from the drawn eye and target (800af880 / 800af890), which the sprites' facing adds (80073d98).
+            Camera.DrawnViewHeading = (short)(Arctangent.Atan2(Camera.TargetDrawn.Z - Camera.EyeDrawn.Z, Camera.TargetDrawn.X - Camera.EyeDrawn.X) - 0x400);
+        }
         // 80071cb4 -> 80071a8c: the layers advance while the field loop's screen state is 2; the 800adc08 hold (b4 sets
         // it, b3 and the field entry clear it) keeps a finished layer active.
         if (Screen.Loop == 2) for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: Screen.Hold == 1);

@@ -240,11 +240,13 @@ public sealed partial class FieldInterpreter
         else if ((entity.Flags4 & 0x80000) != 0) { rate = 0x40000; actor.ModelSpeed = 0x4000000 / Speed(actor); }
         else
         {
-            int modelRate = actor.AnimationSpeed & 0xfff;
+            int modelRate = actor.ModelRate;
             if (modelRate == 0) throw Error($"actor {index}: model walk divides by its rate (model +0xac bits 7..18), which is 0");
+            // 80021fe0: model +0x32 = the direction, then 80022974 writes the velocity +0x0c / +0x14 from +0x18.
             int speed = (actor.ModelSpeed >> 4 << 8) / modelRate;
             int mx = unchecked((Xeno.Battling.BattlingMath.Cos(angle) >> 2) * speed) >> 6;
             int mz = unchecked(-((Xeno.Battling.BattlingMath.Sin(angle) >> 2) * speed)) >> 6;
+            actor.ModelHeading = (short)direction; actor.ObjectC = mx; actor.Object14 = mz;
             return new(mx & ~0xfff, 0, mz & ~0xfff);
         }
         int step = ((rate / Speed(actor)) >> 8) << 5;

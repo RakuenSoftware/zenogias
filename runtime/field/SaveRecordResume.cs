@@ -22,6 +22,8 @@ public sealed class SaveRecordResume
     public int Entry = -1;
     /// <summary>+0x2322: the field's music (8004f324).</summary>
     public int Music;
+    /// <summary>+0x231e: the world-map entry point 56 names (operand 3); 800a30fc does not write it.</summary>
+    public int Position;
 
     /// <summary>800a30fc's resume words from the running field (800a31e8 calls it every frame unless 800b02c8 froze the
     /// record): +0x231a = 8004f34c, +0x2322 = 8004f324, +0x2320 = variable 2, +0x231c = variable 8 &lt;&lt; 9. (Its variable
@@ -35,13 +37,14 @@ public sealed class SaveRecordResume
 
     public void WriteSave(Utf8JsonWriter writer)
     {
-        writer.WriteStartObject(); writer.WriteNumber("field", Field); writer.WriteNumber("camera", Camera); writer.WriteNumber("entry", Entry); writer.WriteNumber("music", Music); writer.WriteEndObject();
+        writer.WriteStartObject(); writer.WriteNumber("field", Field); writer.WriteNumber("camera", Camera); writer.WriteNumber("entry", Entry); writer.WriteNumber("music", Music); writer.WriteNumber("position", Position); writer.WriteEndObject();
     }
 
     public void ReadSave(JsonElement source)
     {
         Field = source.GetProperty("field").GetInt32(); Camera = source.GetProperty("camera").GetInt32();
         Entry = source.GetProperty("entry").GetInt32(); Music = source.GetProperty("music").GetInt32();
+        Position = source.TryGetProperty("position", out var position) ? position.GetInt32() : 0;   // saves before +0x231e was kept
         if (Field is < -1 or > 0xffff || Entry is < -1 or > 0xffff || (uint)Camera > 0xffff || Music is < -1 or > 0xffff) throw new ArgumentException("A save has invalid resume words.");
     }
 }

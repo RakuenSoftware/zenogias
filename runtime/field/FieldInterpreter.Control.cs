@@ -28,6 +28,28 @@ public sealed partial class FieldInterpreter
             if (control.Running == 0 || control.Ready == 0) { vm.Yielded = true; return; }
             control.PlayerHold = -1; vm.Advance(1);
         });
+        // 56 field position heading mode flags (80093014): waits (PC kept, the frame ends) until 800adbdc and 800adbe4 are set,
+        // nothing is busy (800adb2c, 8004f308 != -1, 800adb90). Then 800a31e8 (the resume words from the running field unless
+        // the record is frozen), 800b2176 = -1, 800adbe4 = 0 (the main loop leaves for the world map, 8007954c reason 1), and
+        // the save record's resume words: +0x231a = field (8009cf78, flags 0x80), +0x231e = position (0x40), +0x231c =
+        // (heading (0x20; -1 / 0xffff: the camera heading 800af9e6) + 0x800) &amp; 0xfff, +0x2320 = mode (0x10); 800b02c8 = 1
+        // (the record frozen). The frame ends; 10 bytes.
+        Register(0x56, static vm =>
+        {
+            var control = vm.Host.Control;
+            if (control.Running == 0 || control.Ready == 0 || vm.Host.FieldBusy) { vm.Yielded = true; return; }
+            var resume = vm.Host.Menus.Resume;
+            if (!control.RecordFrozen) resume.Store(vm);                                                     // 800a31e8
+            control.PlayerHold = -1; control.Ready = 0;
+            int flags = vm.U8(9);
+            resume.Field = vm.Operand(1, flags, 0x80) & 0xffff;
+            resume.Position = vm.Operand(3, flags, 0x40) & 0xffff;
+            int heading = vm.Operand(5, flags, 0x20);
+            resume.Camera = (((heading & 0xffff) == 0xffff ? vm.Host.Camera.Heading & 0xffff : heading) + 0x800) & 0xfff;
+            resume.Entry = vm.Operand(7, flags, 0x10) & 0xffff;
+            control.RecordFrozen = true;
+            vm.Yielded = true; vm.Advance(10);
+        });
         Register(0x5b, static vm => vm.Halt());                                       // 80095284: the PC stays (parks)
         Register(0x5a, static vm => { vm.Halt(); vm.Advance(1); });                   // 8009524c
         Register(0x98, static vm => vm.ChangeField());                                      // 800932d0
