@@ -27,4 +27,18 @@ internal static class Dis
             Console.WriteLine($"  {i.Offset:x5}: {Convert.ToHexString(bank.Data, i.Offset, i.Length).ToLowerInvariant(),-10} {i.Flow}{(i.Target >= 0 ? $" -> {i.Target:x}" : "")}{(i.Child >= 0 ? $" child {i.Child:x}" : "")}");
         return 0;
     }
+
+    /// <summary>`find HEX`: the banks (as the scan lists them) holding the byte string, with each offset.</summary>
+    public static int Find(string image, string hex)
+    {
+        using var disc = XenoDisc.OpenImage(image);
+        var needle = Convert.FromHexString(hex);
+        foreach (var bank in BattleEffectBanks.All(disc, EnemySets.Named(disc)))
+        {
+            var data = bank.Bank.Data;
+            for (int at = data.AsSpan().IndexOf(needle), from = 0; at >= 0; from = at + 1, at = data.AsSpan(from).IndexOf(needle) is var next && next >= 0 ? from + next : -1)
+                Console.WriteLine($"{bank.Name} 0x{at:x} length 0x{data.Length:x} animation-table halfword 0x{bank.Bank.U16(bank.Bank.AnimationTable):x4}");
+        }
+        return 0;
+    }
 }

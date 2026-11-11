@@ -431,6 +431,7 @@ public sealed partial class BattleEffectVm
         int length = Math.Min(BattleEffectOpcodes.Length(op), task.Code.Length - at);
         string operands = Convert.ToHexString(task.Code, at + 1, Math.Max(0, length - 1)).ToLowerInvariant();
         string handler = sub >= 0 ? $"sub {sub:x2} handler {BattleEffectOpcodes.SubHandler(sub):x8}" : $"handler {BattleEffectOpcodes.BattleHandler(op):x8}" + (BattleEffectOpcodes.KernelHandler(op) != 0 && BattleEffectOpcodes.BattleHandler(op) == BattleEffectOpcodes.DefaultHandler ? $" -> kernel {BattleEffectOpcodes.KernelHandler(op):x8}" : "");
+        if (Environment.GetEnvironmentVariable("BATTLEFX_DUMP") is { } dump) System.IO.File.WriteAllBytes(dump, task.Code);
         return new BattleEffectException($"Battle effect interpreter: opcode {op:x2}{(sub >= 0 ? $" {sub:x2}" : "")} ({handler}) not implemented; operands {operands}; task {task.Name} at bank offset 0x{at:x}.");
     }
 

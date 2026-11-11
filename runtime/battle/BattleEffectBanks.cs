@@ -31,7 +31,15 @@ public static class BattleEffectBanks
     public const int PartyDirectory = 45, EnemyDirectory = 13, CommonDirectory = 44, AbilityDirectory = 14, GearBundleDirectory = 42;
     private static readonly int[] PartyFiles = [1, 2, 4, 3, 5, 6, 7, 8, 9, 10, 11];
 
-    public static int DirectorySize(XenoDisc disc, int directory) => disc.Directories[directory + 1] - disc.Directories[directory];
+    /// <summary>The files of a directory: up to the next directory start above its own (the table is not in disc order:
+    /// directory 14 starts after 32..35, so the next entry in the table is no bound).</summary>
+    public static int DirectorySize(XenoDisc disc, int directory)
+    {
+        int start = disc.Directories[directory], end = int.MaxValue;
+        if (start < 0) throw new System.ArgumentException($"Directory {directory} is not on the disc.");
+        foreach (int other in disc.Directories) if (other > start && other < end) end = other;
+        return end == int.MaxValue ? throw new System.ArgumentException($"Directory {directory} is the last one; its size is not bounded by the table.") : end - start;
+    }
 
     /// <summary>The directory 45 file number of a character's attack bundle (the loader table entry + 17).</summary>
     public static int PartyAttackFile(int character) => PartyFiles[character] + 15;
