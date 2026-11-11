@@ -58,9 +58,9 @@ public sealed partial class BattleGears : IGearHost
             var skeleton = GearSkeleton.FromRig(rig);
             var controller = new GearController { Skeleton = skeleton, Name = $"slot {slot}", Slot = slot };
             controller.Programs = animation => animation < 0x50 ? rig.Program(animation) : BundleProgram(controller, animation);
-            // 800a9124: +1c = the rig configuration's scale (+8) when the setup flag 40h is set; else that scale times
-            // the s16 at [800658c8]+344 (not yet traced: taken as 4096).
-            controller.MotionScale = (int)Math.Round(rig.Scale * 4096);
+            // 800a8bf0 from 800bb540 -> 800a979c (setup flags 0): the configuration record, the motion scale times the
+            // arena configuration's s16 +344 ([800658c8]+344, 800a90f8..800a9118).
+            controller.Configure(rig.Configuration, (short)ArenaWord(0x344));
             controller.Set8(0x34, 1);
             skeleton.Set8(0, 6, 1);   // 8009ec4c: the root's rotation order
             // The root: the combatant's home in retail units (x, -y, z), its heading towards its current target.

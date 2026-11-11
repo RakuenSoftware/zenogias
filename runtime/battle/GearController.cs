@@ -61,6 +61,25 @@ public sealed class GearController
     /// <summary>+3c: the track group the waits (21) test.</summary>
     public int Group { get => U16(0x3c); set => Set16(0x3c, value); }
 
+    /// <summary>
+    /// 800a8d80..800a8db8 / 800a9128..800a9140 (field copy 801e75c4..801e75f4 / 801e7924..801e7948): the rig configuration
+    /// record (the model resource's part 3) gives the height +24 (+2), the extents +26 / +28 (+4 / +6), the stance +2a (+a),
+    /// the flags +4a (+c), the emitter count +10c (+e) and the screen-slot count +10e (+10); the motion scale +1c is its s16
+    /// +8 (the battle's times the arena's s16 +344 &gt;&gt; 12 unless the setup flag 40h, 800a90ec..800a9124).
+    /// </summary>
+    public void Configure(byte[] config, int arenaScale = 0x1000)
+    {
+        if (config.Length < 0x12) throw new GearProgramException($"Gear {Name}: the rig configuration record has {config.Length} bytes; 800a8d80 reads up to +11.");
+        Set16(0x24, BinaryPrimitives.ReadInt16LittleEndian(config.AsSpan(2)));
+        Set16(0x26, BinaryPrimitives.ReadInt16LittleEndian(config.AsSpan(4)));
+        Set16(0x28, BinaryPrimitives.ReadInt16LittleEndian(config.AsSpan(6)));
+        Set8(0x2a, config[0xa]);
+        Set16(0x4a, BinaryPrimitives.ReadInt16LittleEndian(config.AsSpan(0xc)));
+        MotionScale = (short)(BinaryPrimitives.ReadInt16LittleEndian(config.AsSpan(8)) * (short)arenaScale >> 12);
+        Set8(0x10c, config[0xe]);
+        Set8(0x10e, config[0x10]);
+    }
+
     /// <summary>800aa600: the Gear's height: +24 in its motion scale (+1c) times the root's y scale (record 0 +4e).</summary>
     public int Height() => S16(0x24) * (MotionScale * Skeleton.S16(0, GearSkeleton.Scale + 2) >> 12) >> 12;
     /// <summary>800aa650: the Gear's radius: +26 times root scale x when +4a bit 3, else +28 times root scale z, in its

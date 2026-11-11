@@ -29,6 +29,8 @@ public sealed class GearRigData
     public required RigBone[] Bones { get; init; }
     /// <summary>Config s16 at +8 / 4096.</summary>
     public required double Scale { get; init; }
+    /// <summary>The configuration record (model part 3, entry 0) the Gear setup reads (800a8d80, 801e75c4).</summary>
+    public byte[] Configuration { get; init; } = [];
     /// <summary>Config flag 4 clear: textures and pages move to (576,256) / CLUT row 252.</summary>
     public required bool Relocated { get; init; }
     public required int DefaultPose { get; init; }
@@ -237,7 +239,7 @@ public static class GearRigSource
         {
             Resource = resource, Vram = vram, Textures = textures, Geometry = geometry, Bones = bones, Scale = BinaryPrimitives.ReadInt16LittleEndian(config.AsSpan(8)) / 4096.0,
             Relocated = relocate, DefaultPose = config[10] & 127, DefaultPoseDynamic = (config[10] & 128) != 0, Animation = programs, ModelParts = model,
-            TableEnd = TableEndPart(animation),
+            TableEnd = TableEndPart(animation), Configuration = config,
         };
     }
 

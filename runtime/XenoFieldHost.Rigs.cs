@@ -26,7 +26,7 @@ public sealed partial class XenoFieldHost
         Scene.Rigs[id].Visible = true;
         var controller = new GearController { Skeleton = GearSkeleton.FromRig(rig), Name = $"field rig slot {slot} (actor {actor}, rig {resource} with {rig.Programs.Length} animations)", Slot = slot };
         controller.Programs = rig.Program;
-        controller.MotionScale = (int)Math.Round(rig.Scale * 4096);
+        controller.Configure(rig.Configuration);   // 801e75c4..801e7948: +1c is the configuration's +8 itself
         controller.Set8(0x34, 1);
         controller.Skeleton.Set8(0, 6, 1);   // 8009ec4c: the root's rotation order
         _rigs[slot] = (actor, controller, Scene.Rigs[id]);
