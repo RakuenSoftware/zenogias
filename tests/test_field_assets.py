@@ -449,3 +449,39 @@ class AtomicTextureRunTests(unittest.TestCase):
                'b':dict(transitions=[dict(to='c',commands=[dict(type='textures.patch',args=dict(patch='2'))])])}
         runs=FieldAssetImporter.atomic_texture_runs(self.program(nodes))
         self.assertEqual(runs['1'],('1',))
+
+
+class BoardingFunnelTests(unittest.TestCase):
+    def test_field_79_boarding_funnel_admits_the_player_class_only(self):
+        # 8007c9b0..8007c9e4: a crossed triangle stops the body when ((flags0 >> 8) & 7) & (material >> 5)
+        # is nonzero (mask 800b21cc / flags4 layer bit aside). A party body on foot has flags0 0x400
+        # (class 4). Field 79's Yggdrasil hatch (actor 38, opcode cb at 800958c0: inside the polygon with
+        # the feet below and the head above the plane) is reached only down the 0x200020 sliver 354/355,
+        # which stops class 1 (NPCs) but not the player; the 0xd8 ring around it stops class 2|4.
+        import os
+        from asset_pipeline.xenogears_disc import XenogearsDisc
+        from asset_pipeline.field_events import compile_disc_field
+        path=os.environ.get('XENO_DISC1','disc1.bin')
+        if not os.path.exists(path):self.skipTest('owned disc not linked')
+        with XenogearsDisc(path) as disc:
+            layer=FieldAssetImporter(disc,79).walkmesh()[0]
+            program=compile_disc_field(disc,79,party=[0,2],reachable_only=True)
+        flow=next(flow for flow in program['catalog'] if flow['id']=='field.79.actor.38.script.1')
+        condition=next(edge['when'] for node in flow['nodes'].values() for edge in node['transitions'] if edge['when'].get('op')=='inside_polygon')
+        triangles=layer['triangles'];player=4
+        self.assertEqual([triangles[i]['material'] for i in (354,355,395,396)],[0x200020,0x200020,0xd8,0xd8])
+        self.assertEqual([bool(triangles[i]['blocked_classes']&player) for i in (354,355,395,396)],[False,False,True,True])
+        self.assertTrue(all(triangles[i]['blocked_classes']&1 for i in (354,355)))
+        # Walking from the dock floor (417) over player-passable triangles reaches the sliver.
+        seen={417};queue=[417]
+        while queue:
+            for n in triangles[queue.pop()]['neighbours']:
+                if n>=0 and n not in seen and triangles[n]['walkable'] and not triangles[n]['blocked_classes']&player:seen.add(n);queue.append(n)
+        self.assertTrue({354,355}<=seen)
+        self.assertFalse({395,396}&seen)
+        # A point down the sliver lies inside the trigger with its feet below the plane.
+        xs=[p[0] for p in condition['value']];zs=[p[1] for p in condition['value']]
+        a,b,c=(layer['vertices'][i] for i in triangles[355]['vertices'])
+        point=[(a[k]+b[k]+c[k])/3 for k in range(3)]
+        self.assertTrue(min(xs)<=point[0]<=max(xs) and min(zs)<=point[2]<=max(zs))
+        self.assertLess(point[1],condition['plane_height'])
