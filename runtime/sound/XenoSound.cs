@@ -31,7 +31,7 @@ public sealed class XenoSound
     public int[] FieldSlots { get; } = new int[4];
     // Music state (field overlay 80085b20.., exe 8001b5a8..8001b6b8).
     private bool _commonBankLoaded = true, _commonBankFreed;   // 80048364 == 1, 80048368
-    private int _musicBank = -1;                               // 80062580c handle of the streamed music bank (80048360 loaded)
+    private int _musicBank;                                    // 8006258c handle of the streamed music bank (0 = none; 80048360)
     private int _music, _held;                                 // 80062528 open piece, 800482fc held piece
     private uint _musicMemory, _heldMemory;
     private bool _holdNext;                                    // 80048348: the next release holds the piece
@@ -39,6 +39,7 @@ public sealed class XenoSound
     private readonly Dictionary<int, uint> _cueSets = new();
     public int CurrentMusic { get; private set; } = -1;        // 80048338
     public int MusicHandle => _music;
+    public bool StreamMusicBanks { get; set; } = true;
 
     public XenoSound(XenoDisc disc, XenoSoundDriver driver)
     {
@@ -117,7 +118,7 @@ public sealed class XenoSound
         {
             Driver.FreeBank(FieldSlots[1]); _commonBankFreed = true; _commonBankLoaded = false;
         }
-        if (bank != 0xff) { _musicBank = Driver.LoadBankStreamed(File(MusicDirectory, bank * 2 + 0x13)); }
+        if (bank != 0xff) { var data = File(MusicDirectory, bank * 2 + 0x13); _musicBank = StreamMusicBanks ? Driver.LoadBankStreamed(data) : Driver.LoadBank(data); }
         if (!_commonBankLoaded)
         {
             FieldSlots[1] = _bootSlot1 = Driver.LoadBank(File(MusicDirectory, 3));
