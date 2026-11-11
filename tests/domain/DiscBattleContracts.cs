@@ -146,6 +146,8 @@ internal static class DiscBattleContracts
         {
             // c3 54's screen warp holds the battle frame for its own loop (BattleEffectVm.HoldFrame).
             if (drawing?.Vm.ScreenWarp != null) { drawing.Vm.HoldFrame(); warpFrames++; continue; }
+            // Then the battle frame the warp stopped goes on (the rest of the effect tasks and of the playback's frame).
+            if (drawing?.Vm.FrameHeld == true) { drawing.Frame(); continue; }
             if (host != null)
             {
                 host.Frame();

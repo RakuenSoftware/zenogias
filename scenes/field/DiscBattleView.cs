@@ -300,10 +300,19 @@ public partial class DiscBattleView : Node3D
     public void Tick(int buttons)
     {
         _pressed = buttons & ~_held; _held = buttons;
-        // c3 54's screen warp runs a VSync loop of its own: the battle frame (presentation clock, events, rules, tasks,
-        // camera) waits for it.
+        // c3 54's screen warp runs a VSync loop of its own inside the opcode: the battle frame waits for it.
         if (Playback.Vm.ScreenWarp != null) { HoldWarpFrame(); return; }
         EndWarp();
+        // The warp ran inside a task's step (c3 54): the battle frame it stopped goes on with the rest of the effect tasks and
+        // the frame's other work, then draws.
+        if (Playback.Vm.FrameHeld)
+        {
+            Playback.Frame();
+            if (Playback.Vm.ScreenWarp != null) { HoldWarpFrame(); return; }
+            PoseGears(); PresentEffects(); PresentDrawings(); Camera.StepShake(); AdvanceCamera(); PresentInterface();
+            if (Pictures.Flush() != Error.Ok) throw new InvalidOperationException("The battle's VRAM pictures cannot be decoded again.");
+            return;
+        }
         // The battle's drawn frame (800716d8 draws before each event slice and in every loop pass): the scene's one
         // presentation clock steps once per battle frame (sprite animations, screen effect, dialogue reveal).
         Field.AdvancePresentation();

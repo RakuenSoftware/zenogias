@@ -24,6 +24,13 @@ public sealed partial class BattleEffectVm
     /// (headless runs).</summary>
     public Func<ushort[]?>? CaptureDisplay;
 
+    /// <summary>c3 54 runs the warp's loop inside the opcode: in the frame's own task step the step stops after it and the frame
+    /// waits (<see cref="Frame"/>); met elsewhere (a nested step, a step outside the task loop) the frame cannot stop there,
+    /// and the warp holds the frames that follow.</summary>
+    private void HoldStep() { if (_inTaskLoop && _stepDepth == 1) _stepHeld = true; else WarpOutsideFrame++; }
+    /// <summary>c3 54s met outside the frame's own task step (reports).</summary>
+    public int WarpOutsideFrame;
+
     /// <summary>One frame of the battle frame held by the screen warp's own VSync loop (801fcad8..801fcc5c): its tick, which
     /// the presenter draws; then the three frames after the loop, the last loading the kept places back and clearing (0, 0,
     /// 320, 448) to black (801fcccc..801fcd44); the battle frame then goes on.</summary>
@@ -115,6 +122,7 @@ public sealed partial class BattleEffectVm
                 vm.UploadVram?.Invoke(BattleScreenWarp.CopyX, BattleScreenWarp.CopyY, 320, 224, screen);
             }
             vm.ScreenWarp = warp; vm.CountModule("warp");
+            vm.HoldStep();
         }, 0x54);
         // c3 25 800b4cf0 -> 801fc6fc (module 5): a module drawing task (tick 801fc0ec, draw 801fc5c4) holding the task (+58),
         // +38..+40 = 0 and +48..+50 the task's place; +ac bit 5 set. Each frame +38 -= the task's forward speed +18.

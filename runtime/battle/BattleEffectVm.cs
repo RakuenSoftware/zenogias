@@ -148,10 +148,42 @@ public sealed partial class BattleEffectVm
 
     /// <summary>One battle frame of every task: the battle sprite tick 800bac50 (the VM countdown 80023210, then the motion
     /// 80022cdc; again when +ac bit 6 is set), then the per-task watchers (distance task 800bf73c, approach callback
-    /// 800b5854) in the order they were armed.</summary>
+    /// 800b5854) in the order they were armed. A c3 54 met in a task's step runs the screen warp's own VSync loop inside the
+    /// opcode (801fc898): the frame stops right after it (<see cref="FrameHeld"/>) while <see cref="HoldFrame"/> plays the
+    /// warp, and the next call goes on from there: the rest of that task's step and tick, then the frame's other tasks.</summary>
     public void Frame()
     {
-        if (GlobalPause > 0) { GlobalPause--; return; }
+        if (_frameRun == null)
+        {
+            if (GlobalPause > 0) { GlobalPause--; return; }
+            _inTaskLoop = false; _stepHeld = false; _frameRun = FrameRun().GetEnumerator();
+        }
+        else if (ScreenWarp != null) throw new BattleEffectException("The battle frame is resumed while the screen warp still holds it.");
+        if (_frameRun.MoveNext()) return;
+        _frameRun.Dispose(); _frameRun = null;
+    }
+
+    /// <summary>The frame stopped inside a task's step at a c3 54 and goes on with the next <see cref="Frame"/> call.</summary>
+    public bool FrameHeld => _frameRun != null;
+    private IEnumerator<bool>? _frameRun;
+    /// <summary>A c3 54 in the frame's own task step (not a nested one) stopped the step; set by the handler.</summary>
+    private bool _stepHeld;
+    private int _stepDepth;
+    private bool _inTaskLoop;
+
+    /// <summary>The countdown passes of a task (80023210 / the sprite tick's one), each yielding while a c3 54 holds the frame
+    /// and then finishing the step it stopped.</summary>
+    private IEnumerable<bool> Countdowns(BattleEffectTask task, int passes)
+    {
+        for (int pass = 0; pass < passes; pass++)
+        {
+            Countdown(task);
+            while (_stepHeld) { yield return true; _stepHeld = false; Step(task); }
+        }
+    }
+
+    private IEnumerable<bool> FrameRun()
+    {
         if (!Paused)
             foreach (var task in Tasks.ToArray())
             {
@@ -161,16 +193,23 @@ public sealed partial class BattleEffectVm
                 // 800bac50 / 800bab0c do nothing while 800c3664 is set (sub 11).
                 if (task.Ticker == BattleEffectTicker.Sprite && CombatantsFrozen) continue;
                 if (task.Ticker == BattleEffectTicker.Orbit) { Orbit(task); if (task.Cursor < 0) EndTask(task); continue; }
-                if (task.Ticker == BattleEffectTicker.Sprite) { for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { Countdown(task); Motion(task); } continue; }
+                _inTaskLoop = true;
+                if (task.Ticker == BattleEffectTicker.Sprite)
+                {
+                    for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { foreach (bool held in Countdowns(task, 1)) yield return held; Motion(task); }
+                    _inTaskLoop = false; continue;
+                }
                 // 80022df4 / 800bc018: countdown and motion (a controller publishes its position); at the program's end the
                 // task's end callback runs (the default release, or the controller's 800bbee0); with +ac bit 6 a second pass.
                 for (int pass = 0; pass < 2; pass++)
                 {
-                    Tick(task); Motion(task);
+                    foreach (bool held in Countdowns(task, FrameSkip + 1)) yield return held;
+                    Motion(task);
                     if (task.Ticker == BattleEffectTicker.CameraController) Camera!.PublishController(task);
                     if (task.Cursor < 0) { EndTask(task); break; }
                     if ((task.SpeedWord & 0x40) == 0) break;
                 }
+                _inTaskLoop = false;
             }
         TickWatches();
         TickPins();
@@ -425,11 +464,17 @@ public sealed partial class BattleEffectVm
     /// <summary>800c11cc: run instructions until one sets a wait or stops.</summary>
     public void Step(BattleEffectTask task)
     {
-        for (int guard = 0; guard < 100000; guard++)
+        _stepDepth++;
+        try
         {
-            if (task.Wait != 0 || task.Cursor < 0) return;
-            if (!Execute(task)) return;
+            for (int guard = 0; guard < 100000; guard++)
+            {
+                if (task.Wait != 0 || task.Cursor < 0) return;
+                if (!Execute(task)) return;
+                if (_stepHeld) return;
+            }
         }
+        finally { _stepDepth--; }
         throw new BattleEffectException($"Battle effect task {task.Name}: 100000 instructions without a wait at bank offset 0x{task.Cursor:x}.");
     }
 

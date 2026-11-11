@@ -57,8 +57,31 @@ internal static class WarpCases
             if (problem != null) { failed++; Console.WriteLine($"frame {frame}: {problem}"); }
         }
         failed += Hold(disc, ref frames);
+        failed += Order(disc);
         Console.WriteLine($"BATTLEFX_WARP frames={frames} failed={failed} triangles={triangles}");
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>c3 54 inside the battle frame (800bac50's task loop -> the step -> 801fc898, whose VSync loop runs in the
+    /// opcode): the frame stops right after it; the rest of that task's step and the tasks after it in the list run when the
+    /// warp has ended (a: c3 54, e9 1, hold; b: e9 1, hold; e9 adds 2 to the object's x scale +06).</summary>
+    private static int Order(string image)
+    {
+        byte[] module; using (var disc = Xeno.Disc.XenoDisc.OpenImage(image)) module = disc.DirectoryFile(BattleEffectBanks.ModuleDirectory, 6);
+        var vm = new BattleEffectVm(new ShatterCases.Host(new())) { ModuleFile = _ => module, ModuleWanted = 6 };
+        vm.StoreVram = (x, y, w, h) => new ushort[w * h]; vm.CaptureDisplay = () => null; vm.UploadVram = (x, y, w, h, words) => { }; vm.ClearVram = (x, y, w, h) => { };
+        vm.LoadModule();
+        BattleEffectTask Task(string name, byte[] code) { var t = new BattleEffectTask { Name = name, Code = code, Cursor = 0, Ticker = BattleEffectTicker.EndsWithProgram }; t.Wait = 1; t.Set32(0x3c, 0x04000000); vm.Add(t); return t; }
+        var a = Task("a", [0xc3, 0x54, 0xe9, 1, 0, 0x30]); var b = Task("b", [0xe9, 1, 0, 0x30]);
+        vm.Frame();
+        string at = $"after c3 54: held {vm.FrameHeld} warp {vm.ScreenWarp != null} a {a.ObjectS16(6)} b {b.ObjectS16(6)}";
+        int held = 0; while (vm.ScreenWarp != null && held < 1000) { vm.HoldFrame(); held++; }
+        string during = $"after the warp: held {vm.FrameHeld} a {a.ObjectS16(6)} b {b.ObjectS16(6)}";
+        vm.Frame();
+        string after = $"resumed: held {vm.FrameHeld} a {a.ObjectS16(6)} b {b.ObjectS16(6)} waits {a.Wait},{b.Wait}";
+        bool ok = at == "after c3 54: held True warp True a 0 b 0" && during == "after the warp: held True a 0 b 0" && after == "resumed: held False a 2 b 2 waits 1,1";
+        Console.WriteLine($"BATTLEFX_WARP_ORDER {(ok ? "ok" : "FAILED")} {at}; {during}; {after}");
+        return ok ? 0 : 1;
     }
 
     /// <summary>c3 54 on the interpreter with module 6 loaded: the two Gear texture places kept (StoreImage), the frame on

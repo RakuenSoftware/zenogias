@@ -338,10 +338,13 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     }
 
     /// <summary>One battle frame of the playback: start the current action's drawing, run the effect tasks, and
-    /// acknowledge the receipt when the drawing has ended.</summary>
+    /// acknowledge the receipt when the drawing has ended. While a c3 54's warp stopped the effect tasks inside the frame
+    /// (<see cref="BattleEffectVm.FrameHeld"/>) the frame ends there; the next call goes on with the effect tasks and the rest
+    /// of the frame.</summary>
     public void Frame()
     {
         var state = _encounter.State; var playback = state.Queue.Playback;
+        if (Vm.FrameHeld) { Vm.Frame(); if (!Vm.FrameHeld) FrameAfterTasks(state, playback); return; }
         Frames++;
         if (playback.AwaitingPlayback && playback.Requested != _receipt)
         {
@@ -363,6 +366,13 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         }
         if (Vm.CastRequest != null && Vm.Actor != null) { Vm.CastRequest = null; RunCast(); }
         Vm.Frame();
+        if (!Vm.FrameHeld) FrameAfterTasks(state, playback);
+    }
+
+    /// <summary>The battle frame after the effect tasks: the Gears, travel, turn end, the published sprite table and the
+    /// drawing's end.</summary>
+    private void FrameAfterTasks(BattleState state, Wol.Engine.Combat.CommandSequence<BattleAction> playback)
+    {
         Gears?.Frame();
         AdvanceTravel();
         AdvanceTurnEnd();
