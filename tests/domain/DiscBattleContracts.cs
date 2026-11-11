@@ -16,7 +16,7 @@ namespace Xeno.Tests.Domain;
 /// </summary>
 internal static class DiscBattleContracts
 {
-    public static void Run(string spec, string image, bool drawn = false)
+    public static void Run(string spec, string image, bool drawn = false, bool menu = false)
     {
         var parts = spec.Split(':'); int field = int.Parse(parts[0].Split('.')[0], CultureInfo.InvariantCulture), formation = int.Parse(parts[0].Split('.')[1], CultureInfo.InvariantCulture);
         using var disc = XenoDisc.OpenImage(image);
@@ -45,7 +45,14 @@ internal static class DiscBattleContracts
         var drawing = drawn ? new Xeno.Battle.BattlePlayback(encounter, disc, new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).EnemySet, arena.Configuration, world.NextRandom) : null;
         for (; ticks < 36000; ticks++)
         {
-            if (encounter.PlayerCanAct)
+            if (menu)
+            {
+                // --disc-battle-menu: the player confirms the command ring (circle, 0x20) as the Godot view does: pressed on
+                // one tick, released on the next, while the party may act.
+                encounter.SetButtons(encounter.PlayerCanAct && ticks % 2 == 0 ? 0x20 : 0);
+                if (encounter.PlayerCanAct && ticks % 2 == 0) attacks++;
+            }
+            else if (encounter.PlayerCanAct)
             {
                 int target = state.Cycle.Enemies.First(slot => state[slot].Hp > 0);
                 if (encounter.Attack(1, target)) attacks++; else if (!encounter.EndAttack()) { stop = "the player has no accepted input"; break; }

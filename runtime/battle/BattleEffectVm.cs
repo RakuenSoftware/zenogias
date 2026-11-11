@@ -174,10 +174,67 @@ public sealed partial class BattleEffectVm
         }
         task.SpeedWord = mirror ? task.SpeedWord | 4u : task.SpeedWord & ~4u;
         task.VmWord = (task.VmWord & 0xfff1ffffu) | (uint)(view & 7) << 17;
-        if (old != (view & 7) && ((task.VmWord >> 22) & 0x3f) != 0)
-            throw new BattleEffectException($"Battle sprite {task.Name}: its view changes from {old} to {view} after the program drew; 80022660 replays the program to the same draw, which is not ported.");
+        if (old != (view & 7))
+        {
+            // 800225cc..80022614: the program restarts (view-table index 63, no draws) and 80022660 replays it to the
+            // instruction and draw count it had reached; the wait is kept.
+            int wait = task.Wait, cursor = task.Cursor, draws = (int)((task.VmWord >> 22) & 0x3f);
+            task.VmWord = (task.VmWord | 0x1f800u) & 0xf03fffffu;
+            task.Cursor = BattleEffectDecoder.ProgramOf(task.Code, header);
+            Replay(task, cursor, draws);
+            task.Wait = wait;
+        }
         uint drawing = task.U32(0x3c) & ~8u; drawing |= (((task.SpeedWord >> 3) ^ (task.SpeedWord >> 2)) & 1u) << 3; task.Set32(0x3c, drawing);
         Host.Drew(task);
+    }
+
+    /// <summary>80022660: re-runs the program from its start to <paramref name="target"/> with <paramref name="draws"/> draws:
+    /// drawing opcodes draw (holds unscaled), b3 sets the view-table index, be draws its packed frame (advancing by the
+    /// length table's 2, as retail does), e2 calls; 80..82 stop it; 86, 87 and 97 stop at the target; everything else is
+    /// skipped by its length.</summary>
+    private void Replay(BattleEffectTask task, int target, int draws)
+    {
+        for (int guard = 0; guard < 100000; guard++)
+        {
+            int at = task.Cursor;
+            if (at == target && (int)((task.VmWord >> 22) & 0x3f) == draws) return;
+            int op = task.Code[at];
+            if (op < 0x80)
+            {
+                task.Cursor = at + 1;
+                if (op < 0x10) SetFrame(task, task.Frame + 1);
+                else if (op < 0x20) { uint word = task.VmWord; int index = (int)((word >> 11) + 1) & 0x3f; task.VmWord = (word & 0xfffe07ffu) | (uint)index << 11; ViewFrame(task); }
+                else if (op < 0x30) SetFrame(task, task.Frame - 1);
+                if (op >= 0x40) throw new BattleEffectException($"Battle sprite {task.Name}: replay meets opcode {op:x2} at 0x{at:x}, whose hold 80022660 leaves unset.");
+                uint vm = task.VmWord; int count = (int)((vm >> 22) + 1) & 0x3f;
+                vm = (vm & 0xf03fffffu) | (uint)count << 22; task.Wait = task.Wait + (op & 15) + 1;
+                if (count == 0) vm = (vm & 0xf03fffffu) | 63u << 22;
+                task.VmWord = vm; continue;
+            }
+            switch (op)
+            {
+                case 0x80: case 0x81: case 0x82: return;
+                case 0x86: case 0x87: case 0x97: if (at == target) return; break;
+                case 0xb3: task.VmWord = (task.VmWord & 0xfffe07ffu) | (uint)((sbyte)task.Code[at + 1] & 0x3f) << 11; break;
+                case 0xbe:
+                {
+                    int word = S16(task.Code, at + 1);
+                    uint speed = (task.SpeedWord & ~8u) | (uint)((word >> 6) & 8); task.SpeedWord = speed;
+                    task.Set32(0x3c, (task.U32(0x3c) & ~8u) | ((((speed >> 3) ^ (speed >> 2)) & 1u) << 3));
+                    if (task.Frame != (word & 0x1ff)) SetFrame(task, word & 0x1ff);
+                    task.Wait = task.Wait + 1 + ((word >> 11) & 0xf);
+                    break;
+                }
+                case 0xe2:
+                {
+                    int ret = at + 3, sp = task.LocalStack - 3; task.LocalStack = sp;
+                    task.Record[0x8e + sp] = (byte)ret; task.Record[0x8f + sp] = (byte)(ret >> 8); task.Record[0x90 + sp] = (byte)(ret >> 16);
+                    task.Cursor = at + S16(task.Code, at + 1); continue;
+                }
+            }
+            task.Cursor = at + BattleEffectOpcodes.TableLength(op);
+        }
+        throw new BattleEffectException($"Battle sprite {task.Name}: the view replay (80022660) did not reach its instruction 0x{target:x}.");
     }
 
     /// <summary>One frame of every armed watcher; true when any ended.</summary>

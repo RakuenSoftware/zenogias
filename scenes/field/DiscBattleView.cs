@@ -150,12 +150,16 @@ public partial class DiscBattleView : Node3D
             if (sprites[slot]?.SoundSet is { } set && !sets.ContainsKey(set))
             {
                 var parts = ResourceContainer.Split(disc.DirectoryFile(Xeno.Battle.BattleEffectBanks.PartyDirectory, Xeno.Battle.BattleEffectBanks.PartyAttackFile(Encounter.State[slot].Character.Id)));
-                var (handle, identifier) = sound.RegisterSet(parts[3]); _soundSets.Add(handle); sets[set] = identifier;
+                // The driver refuses some attack bundle sets (its error hook, code 15h); the bundle's sounds then stay silent
+                // and the refusal is printed with the set (open question for the sound lane: 800c0fac's order / slots).
+                try { var (handle, identifier) = sound.RegisterSet(parts[3]); _soundSets.Add(handle); sets[set] = identifier; }
+                catch (Xeno.Sound.XenoSoundDriverException error) { GD.Print($"XENO_BATTLE_SOUND set_refused slot={slot} character={Encounter.State[slot].Character.Id} reason=\"{error.Message}\""); sets[set] = -1; }
             }
         Playback.Vm.CommonSounds = SoundResident;
         Playback.Sounds = (task, set, number, routine) =>
         {
             int identifier = ReferenceEquals(set, SoundResident) ? sound.BattleSetIdentifier : sets.TryGetValue(set, out int known) ? known : throw new InvalidOperationException($"Battle sound set of {task.Name} is not registered.");
+            if (identifier < 0) return;
             if (routine == 0x80039db8) sound.PlayReservedSetSound(identifier, number); else sound.PlaySetSound(identifier, number);
         };
         Playback.Fader = (mode, red, green, blue, duration) =>

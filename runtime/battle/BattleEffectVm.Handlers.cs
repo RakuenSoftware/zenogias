@@ -213,6 +213,22 @@ public sealed partial class BattleEffectVm
             vm.VoicedMask |= 1 << slot;
             if (vm.CommonSounds != null) vm.Host.Sound(task, vm.CommonSounds, character + 0x52, 0x80039e60);
         }, 0x56);
+        // sub 1f 800b47f8: ground following on (+3c bit 26 cleared), then the ground lookup 800ba8f4.
+        RegisterSub(static (vm, task, at, o) => { task.Set32(0x3c, task.U32(0x3c) & ~0x04000000u); vm.Ground(task); }, 0x1f);
+        // sub 30 800b4604: a drawn sprite's object pivot (+3c / +3d) = subgroup n's x / y of the current frame (object +34 table).
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            if ((task.U32(0x3c) & 3) != 1 || task.FrameSet == null) return;
+            var groups = task.FrameSet.Subgroups(task.Frame); int n = o[0];
+            if ((uint)n >= groups.Length) throw new BattleEffectException($"Battle effect sub 30 at 0x{at:x} (task {task.Name}) names subgroup {n} of 8.");
+            task.Object[0x3c] = (byte)groups[n].X; task.Object[0x3d] = (byte)groups[n].Y;
+        }, 0x30);
+        // sub 34 800b4568: gravity +1c = ((s8 * 2 * +82) >> 12 << 5) * (skip + 1)^2.
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            int g = ((sbyte)o[0] << 1) * task.S16(0x82); if (g < 0) g += 0xfff;
+            task.Set32(0x1c, ((g >> 12) << 5) * (vm.FrameSkip + 1) * (vm.FrameSkip + 1));
+        }, 0x34);
         // sub 4f 800b4280: a sound of the task's sound set (+50, its id word +14 << 16 | operand byte) through 80039db8;
         // nothing without a set.
         RegisterSub(static (vm, task, at, o) => { if (task.SoundSet != null) vm.Host.Sound(task, task.SoundSet, o[0], 0x80039db8); }, 0x4f);
@@ -247,6 +263,29 @@ public sealed partial class BattleEffectVm
             var common = vm.CommonBank ?? throw new BattleEffectException($"Battle effect bd at 0x{at:x} (task {task.Name}) needs the common effect bank (directory 44).");
             vm.Spawn(task, common.Data, common.AnimationHeader(o[0])); return Exit.Advance;
         }, 0xbd);
+        // 93 80020e30: a drawn child takes its parent's (+70) drawing: a set without sheet pictures (8001ee68: frame table
+        // byte 1 bit 7 clear) makes it drawing type 14 (+40 bits 13..16); the parent's subgroup table is copied; the frame
+        // counter is set again (8001d2b0).
+        Register(static (vm, task, at, o) =>
+        {
+            var parent = task.Parent; if (parent == null || (task.U32(0x3c) & 3) == 0) return Exit.Advance;
+            if (task.FrameSet is { SheetPictures: false }) task.Set32(0x40, (task.U32(0x40) & 0xfffe1fffu) | 0xeu << 13);
+            Array.Copy(parent.SubgroupRotations, task.SubgroupRotations, task.SubgroupRotations.Length);
+            task.Object[0x3c] = parent.Object[0x3c]; task.Object[0x3d] = parent.Object[0x3d];
+            vm.SetFrame(task, task.Frame); return Exit.Advance;
+        }, 0x93);
+        // a9 80021698 / aa 800216f4 / ab 80021730: x / y / z += (s8 * +2c >> 12, scaled by +3a) << 16; x negated when
+        // mirrored (+ac bit 2).
+        for (int axis = 0; axis < 3; axis++)
+        {
+            int a = axis;
+            Register((vm, task, at, o) =>
+            {
+                int v = (sbyte)o[0] * task.S16(0x2c); if (v < 0) v += 0xfff;
+                int step = MotionScale(task, v >> 12) << 16; if (a == 0 && (task.SpeedWord & 4) != 0) step = -step;
+                task.Set32(a * 4, task.S32(a * 4) + step); return Exit.Advance;
+            }, 0xa9 + a);
+        }
         // 96 8001feec -> 8001ce74: release the tasks the task spawned.
         Register(static (vm, task, at, o) => { vm.ReleaseChildren(task); return Exit.Advance; }, 0x96);
 

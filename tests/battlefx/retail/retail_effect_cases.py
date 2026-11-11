@@ -48,12 +48,16 @@ def case(box, rng, code):
 
 
 def main():
-    out = sys.argv[1]; ops = [int(x, 16) for x in sys.argv[2:]]
+    out = sys.argv[1]; ops = [int(x[:2], 16) for x in sys.argv[2:]]; subs = {int(x[:2], 16): [] for x in sys.argv[2:] if len(x) == 4}
+    for x in sys.argv[2:]:
+        if len(x) == 4: subs[int(x[:2], 16)].append(int(x[2:], 16))
+    ops = list(dict.fromkeys(ops))
     rng = random.Random(7); box = Sandbox(); cases = []
     for op in ops:
         for k in range(12):
             operands = bytes(rng.randrange(256) for _ in range(3))
             if op in (0xb8,): operands = bytes([rng.choice([1, 2, 3, 0xff, 0xfe])]) + operands[1:]
+            if op in subs: operands = bytes([rng.choice(subs[op])]) + operands[1:]
             if op == 0xc8: operands = bytes([rng.choice([0xa0, 0xa5, 0xbb, 0xb5, 0xbf, 0xb4, 0xa7, 0xac, 0xad])]) + operands[1:]
             cases.append(dict(op=op, **case(box, rng, bytes([op]) + operands)))
     for op in (0x00, 0x05, 0x13, 0x2f, 0x3a):
