@@ -42,4 +42,4 @@ public sealed class BattleEffectInvocation : BattleEffectMotion
     public bool Protected;
     public BattleEffectOperands[] Bound=[];
 }
-public sealed class BattleEffectOperands { public double VelocityX,Radians,SpeedTowardDestination;public long Actors,Ticks; }
+public sealed class BattleEffectOperands { public double VelocityX,Radians,SpeedTowardDestination;public long Actors,Ticks,Seed;public Vector3 VelocityRotation; }

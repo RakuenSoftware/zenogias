@@ -14,7 +14,7 @@ class BattleEffectsTests(unittest.TestCase):
             compiler=BattleEffectCompiler(None)
             compiler.sources[None]=struct.pack('<4H',1,4,0,2)+bytes.fromhex('f8 0700 05 be0100 8e')
             drawn=[];compiler.sprites[None]=SimpleNamespace(frame=drawn.append)
-            args=dict(actor='3',record=dict(auxiliary_bundle=False,animation=0,scale=256,bone=0,offset=[0,0,0],flags=0,placement=0,absolute_yaw=False),context=dict(origin='3',target='0',damage_type=damage))
+            args=dict(actor='3',record=dict(auxiliary_bundle=False,animation=0,scale=256,bone=0,offset=[0,0,0],flags=0,placement=0,absolute_yaw=False,yaw=0),context=dict(origin='3',target='0',damage_type=damage))
             compiler.compile('gear.effect',args,SimpleNamespace(scale=1))
             self.assertEqual(drawn,frames)
 
@@ -407,16 +407,16 @@ class BattleEffectsTests(unittest.TestCase):
         compiler=BattleEffectCompiler(None)
         compiler.sources[None]=struct.pack('<2H',1,4)+struct.pack('<3H',0x500,4,0)+bytes.fromhex('8e')
         compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
-        record=dict(animation=0,auxiliary_bundle=False,scale=256,bone=0,offset=[0,0,0],flags=0,placement=0,absolute_yaw=False)
+        record=dict(animation=0,auxiliary_bundle=False,scale=256,bone=0,offset=[0,0,0],flags=0,placement=0,absolute_yaw=False,yaw=0)
         request=compiler.compile('gear.effect',dict(record=record,actor='0'),SimpleNamespace(scale=1))
         self.assertEqual(request,['battle_effects','gear.effect','requested'])
-        self.assertEqual(compiler.catalog[0]['enter_commands'][0]['args']['node'],'Gear')
+        self.assertEqual([command['args']['node'] for command in compiler.catalog[0]['enter_commands'] if command['type']=='actor.attach' and 'node' in command['args']],['Gear'])
 
     def test_gear_effect_uses_live_target_form_for_its_original_basis(self):
         compiler=BattleEffectCompiler(None)
         compiler.sources[None]=struct.pack('<2H',1,4)+struct.pack('<3H',0x500,4,0)+bytes.fromhex('8e')
         compiler.sprites[None]=SimpleNamespace(frame=lambda number:None)
-        record=dict(animation=0,auxiliary_bundle=False,scale=256,bone=0,offset=[0,-64,0],flags=0,placement=128,absolute_yaw=False)
+        record=dict(animation=0,auxiliary_bundle=False,scale=256,bone=0,offset=[0,-64,0],flags=0,placement=128,absolute_yaw=False,yaw=0)
         compiler.compile('gear.effect',dict(record=record,actor='3',context=dict(target='0')),SimpleNamespace(scale=1))
         transitions=compiler.catalog[0]['nodes']['placement']['transitions']
         self.assertEqual(transitions[0]['when'],dict(path=['battle_slots','0','mounted'],value=True))

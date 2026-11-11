@@ -17,6 +17,10 @@ from .rig_assets import RigAssetImporter as Rig
 from .character_assets import CharacterAssetImporter
 
 
+class RecipientLoopError(ValueError):
+    """A drawing loops over its action's recipients (effect f8 kind 7) but was compiled for one fixed recipient."""
+
+
 def fixed_scale(state,axis=None):
     """The sprite's compile-time scale; a scale drawn from a random local (indexed E7) is only known at run time."""
     value=state['scale'] if axis is None else state['axes_scale'][axis]
@@ -173,7 +177,7 @@ class BattleEffectCompiler:
             self.sprites[bank]=CharacterAssetImporter(data,textures.texture_words,(896,256),motion_hz=60)
         return self.sources[bank]
 
-    def compile(self,identifier,args,rig):
+    def compile(self,identifier,args,rig,recipient_probe=False):
         if 'ability' in args:
             ability=args['ability'];bank=f'ability.{ability}';data=self.source(bank)
             header=struct.unpack_from('<H',data,2)[0]
@@ -189,7 +193,13 @@ class BattleEffectCompiler:
         if animation>=count:raise ValueError('Missing original battle effect animation.')
         header=struct.unpack_from('<H',data,2+animation*2)[0]
         scale=int(record['scale']*int(rig.scale*4096))>>8
-        root=self.controller(identifier,bank,header,None,dict(color=[128,128,128],scale=2.0,velocity=[0,0,0],gravity=0.0),dict(args,damage_type=args.get('context',{}).get('damage_type'),damage_display_path=['battle','display','requested']),root_scale=scale/4096,task_owner='actor.'+str(args['actor']))
+        recipients=not recipient_probe and self.gear_recipient_loop(identifier,args,rig)
+        controller_context=dict(args,damage_type=args.get('context',{}).get('damage_type'),damage_display_path=['battle','display','requested'])
+        if recipients:controller_context.update(self.RECIPIENT_PATHS,recipient_iteration=True)
+        root=self.controller(identifier,bank,header,None,dict(color=[128,128,128],scale=2.0,velocity=[0,0,0],gravity=0.0),controller_context,root_scale=scale/4096,task_owner='actor.'+str(args['actor']))
+        # The drawing starts on the action's first recipient: the one the Gear drawing was selected for (FieldView
+        # plays the variant of action.Target), which 800bf3e8's list holds first.
+        if recipients:root['flow']['enter'].append(dict(op='copy',path=['battle','attack_drawing_target'],value_path=['battle','attack_initial_target']));self.dynamic_controllers.add(identifier)
         attachment=dict(actor=root['actor'],target=args['actor'],node='Bone'+str(record['bone']-1) if record['bone'] else 'Gear',offset=[record['offset'][0]/64,-record['offset'][1]/64,record['offset'][2]/64],follow=bool(record['flags']&1))
         if record['placement']&128:
             recipient=str(args['context']['target']);flow=root['flow'];entry=flow['entry'];flow['entry']='placement'
@@ -200,11 +210,48 @@ class BattleEffectCompiler:
         else:root['enter_commands'].insert(0,dict(type='actor.attach',args=attachment))
         if record['placement']&127==1:root['enter_commands'].insert(1,dict(type='actor.ground',args=dict(actor=root['actor'])))
         elif record['placement']&127!=0:raise ValueError('Untranslated battle effect placement mode.')
-        if record['absolute_yaw']:raise ValueError('Untranslated absolute battle effect heading.')
+        # 800ae5d8: record +0d set -> yaw = record +0e (absolute); clear -> yaw = the owner Gear's heading (+56 of the object
+        # at task+4) + 400h + record +0e. 800afb4c gives it to the new task as heading (80021fe0, +32) and sprite
+        # direction (800223b0). An effect task's heading is the angle in 1/4096 turns (as ec 0e sets it); a Gear's engine
+        # heading is its +56 minus the rig's model yaw (Gear op 40h, 800acbdc -> 800adf1c), so the relative form is the
+        # Gear's engine heading plus the model yaw plus 400h + record +0e. The turn follows an attachment on no axis, which
+        # only copies the Gear's heading; it precedes the placement, whose attachment may follow.
+        if record['absolute_yaw']:heading=[dict(type='actor.face',args=dict(actor=root['actor'],radians=record['yaw']*math.tau/4096))]
+        else:heading=[dict(type='actor.attach',args=dict(actor=root['actor'],target=str(args['actor']),follow=False,inherit_heading=True,axes=[])),dict(type='actor.turn',args=dict(actor=root['actor'],radians=getattr(rig,'model_yaw',math.pi)+(0x400+record['yaw'])*math.tau/4096))]
+        root['enter_commands'][:0]=heading
         flow=root['flow']
         flow['enter_commands']=root['enter_commands']
         self.roots.append(identifier)
         return root['request']
+
+    # The live recipient a drawing that loops over its action's recipients reads (BattleState.CurrentDrawingRecipient).
+    RECIPIENT_PATHS=dict(target_slot_path=['battle','attack_drawing_target'],target_path=['battle','attack_target_actor'],target_extent_path=['battle','attack_target_extent'],target_height_path=['battle','attack_target_height'],target_camera_path=['battle','attack_camera_actors'])
+
+    def gear_recipient_loop(self,identifier,args,rig):
+        """Whether a Gear effect record's drawing loops over its action's recipients (effect f8 kind 7).
+
+        Retail 800c1a2c: count = h[800d3678], index = 800bf954(task+74) (the place of the task's target in the
+        list 800d363c that 800bf3e8 builds from the acting slot's action mask, actor record +14e, via 800beeb4),
+        branch while index + 1 < count; 800bf8cc then stores the next entry (entry 0 past the end) in task+74.
+        The Gear effect (800ae5d8 -> 800afb4c) is the same sprite task as an on-foot drawing, so it reads the same
+        list. Such a drawing is compiled against the live recipient (battle/attack_drawing_target) instead of the
+        one its variant was linked for. A drawing in an event playback (setupMechaForEvent, no queued action and
+        so no action mask) keeps the fixed recipient and is rejected at the loop.
+        """
+        if self.clock_path is None or args.get('context',{}).get('cinematic_without_damage_display'):return False
+        record=args['record'];data=self.source(args['bank'] if record['auxiliary_bundle'] else None)
+        if not any(data[index]==0xf8 and data[index+3]&127==7 for index in range(len(data)-3)):return False
+        probe=BattleEffectCompiler.__new__(BattleEffectCompiler);probe.__dict__.update(self.__dict__)
+        for name in ('models','actors','catalog','roots','live_sounds'):setattr(probe,name,list(getattr(self,name)) if name=='models' else [])
+        for name in ('owner_by_actor','owner_by_identifier','target_animations','interruptions','pool_ordinals','action_roots','model_offsets','model_textures'):setattr(probe,name,dict(getattr(self,name)) if name in ('model_offsets','model_textures') else {})
+        for name in ('audio_requests','dynamic_controllers','cancellable_owners','casting_roots'):setattr(probe,name,set())
+        probe.actor_pool={} if self.actor_pool is not None else None
+        probe.world={name:deepcopy(self.world[name]) for name in ('_shared','_voices') if name in self.world}
+        for name in ('frame_styles','frame_view_counts','directional_banks','shared_locals','constant_locals','pause_locals','stored_locals','_exclusive_ordinals','_exclusive_actors'):setattr(probe,name,deepcopy(getattr(self,name)))
+        try:BattleEffectCompiler.compile(probe,identifier,args,rig,recipient_probe=True)
+        except RecipientLoopError:return True
+        except ValueError:return False
+        return False
 
     def party_death(self,character,actor,descriptor):
         """Play the imported held death drawing and its source-timed voice."""
@@ -821,7 +868,7 @@ class BattleEffectCompiler:
             elif op==0xf8:
                 damage=context.get('damage_type');kind=data[pc+2]&127
                 if kind==7:
-                    if not context.get('recipient_iteration') or data[pc+2]&128:raise ValueError('A drawing recipient loop needs its actual action mask.')
+                    if not context.get('recipient_iteration') or data[pc+2]&128:raise RecipientLoopError('A drawing recipient loop needs its actual action mask.')
                     destination=start+struct.unpack_from('<h',data,pc)[0];pc+=3
                     if destination not in pc_nodes:raise ValueError('Unconverted forward drawing recipient loop.')
                     key=str(step);emit()
@@ -1658,6 +1705,31 @@ class BattleEffectCompiler:
                 if not any(command['type']=='actor.camera_space' for command in flow['end_commands']):
                     flow['end_commands'].insert(0,dict(type='actor.camera_space',args=dict(actor=actor,enabled=False)))
                 emit([dict(type='actor.camera_space',args=dict(actor=actor,enabled=True))])
+            elif op==0xf9 and data[pc]==0x1d:
+                # 800b494c -> 800b6a7c -> battle module 801fc4c4 (model_fragments): the model task's primitives fly apart
+                # from the object matrix it has now, and the task stops drawing the model (geometry pointers cleared).
+                from . import model_fragments
+                offset=pc+1+struct.unpack_from('<h',data,pc+1)[0];pc+=3
+                if mode!=15:raise ValueError('Model fragments need a model task (render mode 15).')
+                # With +3a set, 800b6a7c scales the record through 80022cac: not converted.
+                if state.get('radius_scaled'):raise ValueError('Untranslated scaled model fragment record (task +3a).')
+                placement=next(item for item in self.actors if item['id']==int(actor))
+                key=next((key for key,index in self.model_offsets.items() if index==placement['model']),None)
+                if key is None or key[0]!=bank:raise ValueError('Model fragments need the model this task built (F3).')
+                tmd=data[key[1]:]
+                if struct.unpack_from('<I',tmd,8)[0]!=1:raise ValueError('Model fragments of a TMD with several objects.')
+                # 80022224 names the module from bits 6..11 of the bank's first halfword; 800beb04 loads it.
+                module=(struct.unpack_from('<H',data)[0]>>6)&63
+                if module==0 or not model_fragments.module_matches(self.disc.file(self.disc.dirs[14]+module)):raise ValueError(f'Unconverted battle module {module} for model fragments.')
+                if not hasattr(self,'_fixed_math'):self._fixed_math=model_fragments.FixedMath(self.disc.executable())
+                record=model_fragments.fragment_record(data,offset);centres=model_fragments.fragment_centres(tmd)
+                speeds,spins=model_fragments.random_tables(record)
+                geometry=self.model_contexts[bank].tmd_model(tmd,vertex_scale=1/64,primitive_indices=True)
+                surfaces=[group['primitives'] for block in geometry['blocks'] for group in block['groups'] if group['vertices']]
+                emit([dict(type='model.fragments',args=dict(actor=actor,surfaces=surfaces,centres=centres,directions=[self._fixed_math.launch_row(centre) for centre in centres],
+                    unit=[1/64,-1/64,1/64],angle_scale=[-math.tau/4096,math.tau/4096,-math.tau/4096],gravity=record['gravity'],lifetime=record['lifetime'],speeds=speeds,spins=spins),
+                    args_from=dict(seed=own+['random'])),dict(type='actor.visible',args=dict(actor=actor,visible=False))],
+                    [dict(op='random',path=own+['random'],seed_path=['random_seed'],maximum=32767)])
             elif op==0xf9 and data[pc]==0x2d:
                 # Retail800b48c4 -> 800b6930 stores the int16 triple at the
                 # relative operand as the object's 16.16 position.
@@ -2136,7 +2208,10 @@ class BattleEffectCompiler:
                             bound={}
                             for name,path in command.get('args_from',{}).items():
                                 storage=['battle_effects',root,'bound',str(command_serial),name]
-                                self.world[root].setdefault('bound',{}).setdefault(str(command_serial),{})[name]=0
+                                # A record operand (a velocity rotation) is captured whole, so its storage has the record's shape.
+                                source=self.world.get(path[1]) if path[:1]==['battle_effects'] and len(path)==3 else None
+                                shape=source.get(path[2]) if isinstance(source,dict) else None
+                                self.world[root].setdefault('bound',{}).setdefault(str(command_serial),{})[name]=dict(x=0,y=0,z=0) if isinstance(shape,dict) and set(shape)=={'x','y','z'} else 0
                                 bucket['effects'].append(dict(op='copy',path=storage,value_path=path))
                                 bound[name]=storage
                             if bound:command['args_from']=bound
@@ -2224,10 +2299,15 @@ class BattleEffectCompiler:
                             prior['args'].update(command['args'])
                             continue
                     commands.append(command)
-                edge=dict(automatic=True,effects=bucket['effects'],commands=commands)
-                if index+1<len(bins):edge['to']=str(index+1)
-                else:edge['end']='complete'
-                flow['nodes'][emit]=dict(transitions=[edge])
+                # A presentation batch holds at most 256 commands (FlowPresentationBatch); a larger instant continues
+                # through automatic edges in the same tick, after the instant's effects.
+                chunks=[commands[start:start+256] for start in range(0,len(commands),256)] or [[]]
+                for part,chunk in enumerate(chunks):
+                    edge=dict(automatic=True,effects=bucket['effects'] if part==0 else [],commands=chunk)
+                    if part+1<len(chunks):edge['to']=f'{emit}.part.{part+1}'
+                    elif index+1<len(bins):edge['to']=str(index+1)
+                    else:edge['end']='complete'
+                    flow['nodes'][emit if part==0 else f'{emit}.part.{part}']=dict(transitions=[edge])
                 previous=clock
             linked.append(flow)
         if self.actor_pool is not None:linked.extend(flow for flow in definitions.values() if flow['id'].endswith('.pool_release'))
