@@ -102,7 +102,7 @@ public sealed partial class GearVm
         {
             int offset = f.S16();
             c.Set16(0x9a, -1); c.Set16(0x98, 0); c.Set16(0x9c, 0); c.Set16(0x9e, f.Argument);
-            c.CallReturn = f.Cursor; f.Cursor = f.Start + offset;
+            c.CallReturn = f.Cursor; c.TimelineData = null; f.Cursor = f.Start + offset;
         });
         // 64 800ad714: +3e = operand.
         Set(0x64, static (c, f) => c.Set16(0x3e, f.U16()));

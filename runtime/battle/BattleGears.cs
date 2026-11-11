@@ -50,6 +50,7 @@ public sealed partial class BattleGears : IGearHost
             // the s16 at [800658c8]+344 (not yet traced: taken as 4096).
             controller.MotionScale = (int)Math.Round(rig.Scale * 4096);
             controller.Set8(0x34, 1);
+            skeleton.Set8(0, 6, 1);   // 8009ec4c: the root's rotation order
             // The root: the combatant's home in retail units (x, -y, z), its heading towards its current target.
             var home = participant.Home;
             skeleton.Set32(0, GearSkeleton.Translation, (int)Math.Round(home.X * 64));
@@ -79,8 +80,7 @@ public sealed partial class BattleGears : IGearHost
     /// <summary>One battle frame: every controller (800a9d88, 800aaa20 with one update).</summary>
     public void Frame()
     {
-        // 800aaa20 (pose matrices, track updates, sub-timeline, then the run) joins once the track engine is in; the run alone until then.
-        foreach (var controller in Controllers) if (controller != null) Vm.Run(controller, 0, 1, 0);
+        foreach (var controller in Controllers) if (controller != null) Vm.Frame(controller, 1, 0);
         Publish();
     }
 

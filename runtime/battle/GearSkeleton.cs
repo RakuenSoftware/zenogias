@@ -45,7 +45,9 @@ public sealed class GearSkeleton
         for (int bone = 0; bone < rig.Bones.Length; bone++)
         {
             int record = bone + 1;
-            skeleton.Parents[record] = rig.Bones[bone].Parent + 1;
+            // 8009ec4c: a bone whose link names parent ffffh has no parent pointer (0), not record 0: its matrix is its own
+            // local one (8009ef3c copies +0c to +2c), the root's transform applies when the Gear is drawn.
+            skeleton.Parents[record] = rig.Bones[bone].Parent >= 0 ? rig.Bones[bone].Parent + 1 : -1;
             for (int axis = 0; axis < 3; axis++)
             {
                 skeleton.Set16(record, Rotation + axis * 2, pose.Rotations[bone, axis]);

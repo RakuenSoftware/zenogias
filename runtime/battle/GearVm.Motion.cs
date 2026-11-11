@@ -12,7 +12,7 @@ public sealed partial class GearVm
     {
         // 41 800acc24: turn the root (record 0) to its rotation + the three s16 operands over `argument` updates
         // (800adf1c); the frame's flags become -1, so a following wait yields this frame.
-        Set(0x41, static (c, f) =>
+        Set(0x41, (c, f) =>
         {
             int dx = f.U16(), dy = f.U16(), dz = f.U16();
             f.Flags = -1;
@@ -68,12 +68,14 @@ public sealed partial class GearVm
     /// becomes kind 3 (linear over ticks: +00 1, +01 0, +02 3, +03 fe, start +04..+08 the current rotation, delta
     /// +0a..+0e the shortest turn to the target (12 bits, -800h..7ffh), elapsed +10 0, ticks +12).
     /// </summary>
-    public static void Turn(GearSkeleton s, int record, int ticks, short x, short y, short z)
+    public void Turn(GearSkeleton s, int record, int ticks, short x, short y, short z)
     {
         int at = GearSkeleton.Rotation;
         if (ticks < 2) { s.Set16(record, at, x); s.Set16(record, at + 2, y); s.Set16(record, at + 4, z); s.Set8(record, 5, 1); return; }
         if (s.S16(record, at) == x && s.S16(record, at + 2) == y && s.S16(record, at + 4) == z) return;
-        var track = s.Track(record, 0) ?? (s.Tracks[record, 0] = new GearTrack());
+        var track = s.Track(record, 0) ?? TrackPool.Allocate();
+        if (track == null) return;   // the pool is exhausted (800a2330 returns 0)
+        s.Tracks[record, 0] = track;
         track.Set8(0, 1); track.Set8(1, 0); track.Set8(2, 3); track.Set8(3, 0xfe);
         int[] target = [x, y, z];
         for (int axis = 0; axis < 3; axis++)

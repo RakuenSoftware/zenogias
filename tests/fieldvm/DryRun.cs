@@ -54,6 +54,7 @@ internal static class DryRun
                 if (movies.Begin(1)) { screen.Shown = -1; Console.WriteLine($"field {field}: frame {frame}: movie file {screen.File} sector {screen.Sector} frames {host.Movie.FirstFrame}..{host.Movie.LastFrame} state {host.Movie.State} xa channel {screen.Audio} cues {host.Movie.CueList}"); }
             }
             Console.WriteLine($"field {field}: {frames} frames, {vm.Executed} instructions; encounters period {host.Encounters.Period} count {host.Encounters.Count} countdown {host.Encounters.Countdown}, controlled {host.ControlledActor}");
+            foreach (string call in host.Calls) if (call.StartsWith("rig", StringComparison.Ordinal)) Console.WriteLine($"  {call}");
             var pictures = host.Pictures;
             Console.WriteLine($"  pictures: vram calls {host.VramCalls.Count} [{string.Join(" ", System.Linq.Enumerable.Take(host.VramCalls, 6))}] strips {pictures.Strips.Count} palette rows {(pictures.Capture?.Length ?? 0) / 256} screen mode {pictures.ScreenMode}");
             for (int actor = 0; actor < vm.Entities.Length; actor++)
@@ -67,6 +68,7 @@ internal static class DryRun
         catch (FieldScriptException error)
         {
             Console.WriteLine($"field {field}: stopped after {vm.Executed} instructions: {error.Message}");
+            foreach (string call in host.Calls) if (call.StartsWith("rig", StringComparison.Ordinal)) Console.WriteLine($"  {call}");
             if (missing.Count > 0) Console.WriteLine("skipped (analysis only): " + string.Join(" ", System.Linq.Enumerable.Select(missing, kv => $"{kv.Key}x{kv.Value}")));
             return 1;
         }

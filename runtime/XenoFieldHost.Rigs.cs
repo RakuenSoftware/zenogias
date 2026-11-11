@@ -28,6 +28,7 @@ public sealed partial class XenoFieldHost
         controller.Programs = animation => animation < rig.Programs.Length && rig.Programs[animation].Length > 0 ? rig.Programs[animation] : null;
         controller.MotionScale = (int)Math.Round(rig.Scale * 4096);
         controller.Set8(0x34, 1);
+        controller.Skeleton.Set8(0, 6, 1);   // 8009ec4c: the root's rotation order
         _rigs[slot] = (actor, controller, Scene.Rigs[id]);
     }
 
@@ -47,7 +48,7 @@ public sealed partial class XenoFieldHost
     {
         foreach (var (_, (_, controller, body)) in _rigs)
         {
-            Gears.Run(controller, 0, 1, 0);
+            Gears.Frame(controller, 1, 0);
             GearRigScene.Pose(body, controller.Skeleton);
         }
     }

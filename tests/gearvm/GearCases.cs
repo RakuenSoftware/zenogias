@@ -16,7 +16,7 @@ internal static class GearCases
     private static readonly int[] RecordPointers = [0x0, 0x70, 0x74, 0x78];
 
 
-    private static readonly Lazy<Xeno.Battling.BattlingArctangent> Arctangent = new(() =>
+    internal static readonly Lazy<Xeno.Battling.BattlingArctangent> Arctangent = new(() =>
     {
         using var disc = Xeno.Disc.XenoDisc.OpenImage(Environment.GetEnvironmentVariable("XENO_DISC1") ?? "/home/virant/dev/wol/xeno/disc1.bin");
         return Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable());
@@ -46,12 +46,14 @@ internal static class GearCases
                 Program = program, Start = item.GetProperty("at").GetInt32(), Cursor = item.GetProperty("at").GetInt32() + 2,
                 Opcode = program[item.GetProperty("at").GetInt32()], Argument = program[item.GetProperty("at").GetInt32() + 1],
             };
-            var vm = new Xeno.Battle.GearVm(new GearCaseHost(item)) { Arctangent = Arctangent.Value };
+            var host = new GearCaseHost(item);
+            var vm = new Xeno.Battle.GearVm(host) { Arctangent = Arctangent.Value };
             var differences = new List<string>();
-            try { vm.Step(controller, frame); }
+            try { host.Prepare(controller, vm); vm.Step(controller, frame); }
             catch (GearProgramException error) { differences.Add("refused: " + error.Message); }
             if (differences.Count == 0)
             {
+                host.Compare(controller, vm, differences);
                 foreach (int pointer in ControllerPointers) for (int b = 0; b < 4; b++) controller.Record[pointer + b] = 0;
                 for (int record = 0; record < count; record++) foreach (int pointer in RecordPointers) for (int b = 0; b < 4; b++) skeleton.Records[record * GearSkeleton.RecordSize + pointer + b] = 0;
                 var expected = Convert.FromHexString(item.GetProperty("ctrl_after").GetString()!);
