@@ -624,7 +624,15 @@ class BattleAssetImporter(RigAssetImporter):
             identifier={0:'battle-fei',2:'battle-citan'}.get(character,f'battle-character-{character}')
             # The authored party drawing faces right; keep its visual basis
             # separate from the source-space movement/facing bit.
-            character_sprite=CharacterAssetImporter(raw,battle_attack_voice_enabled=battle_attack_voice_enabled,motion_hz=60,view_axis="x",mirror_positive=True)
+            # A party sprite whose attack bundle can set C3 35 may keep the bit after a drawing (only C3 36 clears it,
+            # 800b4848), and the part drawer then orders its later frames by subgroup too: those frames carry latent
+            # subgroup layers (BattleEffectCompiler.SUBGROUP_LAYERS), drawn while the actor's draw_layers is set. Without
+            # drawing programs nothing can set the bit.
+            from .battle_effects import BattleEffectCompiler
+            latent=None
+            if effects is not None and BattleEffectCompiler.party_subgroup_order_possible(self.disc,character):
+                latent=dict(animations=list(animation_ids) if animation_ids is not None else list(range(64)),latent=True,layers=[dict(layer,subgroups=(7-index,)) for index,layer in enumerate(BattleEffectCompiler.SUBGROUP_LAYERS)])
+            character_sprite=CharacterAssetImporter(raw,battle_attack_voice_enabled=battle_attack_voice_enabled,motion_hz=60,view_axis="x",mirror_positive=True,drawing_layers=latent)
             character_sprite.battle_voice_character=character
             if effects is not None:
                 bank=f'party.base.{character}';effects.sources[bank]=self.parts(raw)[0];effects.sprites[bank]=character_sprite

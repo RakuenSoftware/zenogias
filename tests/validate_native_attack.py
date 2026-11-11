@@ -62,7 +62,8 @@ def main():
                 for entry in kit['foot_deathblows']:
                     if kit['records'][entry['record']] is None or not effects.foot_action_convertible(character,actor,3,entry['animation'],(0,4,5),profile=character):continue
                     rows.append(f"{character}:{entry['row']}")
-                    for damage in (0,4,5):
+                    # Sure-hit records (8000h) never graze a guarding target (80094ee4): no kind 5.
+                    for damage in (0,4) if kit['records'][entry['record']].get('attack_flags',0)&0x8000 else (0,4,5):
                         clip=effects.on_foot_action(character,actor,3,entry['animation'],damage,profile=character)
                         cases.append(dict(actor=actor,target=3,animation=entry['animation'],record=entry['record'],damage=damage,request=clip['request']))
             if not cases:raise ValueError('No on-foot Deathblow drawing converts for these characters.')

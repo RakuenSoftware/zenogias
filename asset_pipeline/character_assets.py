@@ -57,7 +57,8 @@ class CharacterAssetImporter:
         return assets
 
     def __init__(self, data, vram=None, origin=(0,0), *, battle_attack_voice_enabled=None, palette_variant=0, motion_hz=30, view_axis="camera", mirror_positive=False, model_context=None, page_origins=None, drawing_layers=None):
-        # drawing_layers: dict(animations=ids, layers=[dict(subgroups=..., tint=..., depth_anchor=..., depth_bias=...)])
+        # drawing_layers: dict(animations=ids, layers=[dict(subgroups=..., tint=..., depth_anchor=..., depth_bias=...)],
+        # latent=False); latent layers are installed for those animations' frames without making them layered.
         # draws those animations as one picture per layer (the engine's layered drawing).
         self.drawing_layers=drawing_layers
         if motion_hz not in (30,60):raise ValueError("Unsupported sprite motion clock.")
@@ -586,6 +587,7 @@ class CharacterAssetImporter:
             image.save(destination / metadata['file'])
             frames[str(number)] = metadata
         if layered:
-            layer_document=dict(drawing_layers=[{key:value for key,value in layer.items() if key!='subgroups'} for layer in layering['layers']],layered_animations=layered)
+            # Latent layers are drawn only while the actor's draw_layers style is set (an object flag such as C3 35's).
+            layer_document=dict(drawing_layers=[{key:value for key,value in layer.items() if key!='subgroups'} for layer in layering['layers']],**({} if layering.get('latent') else dict(layered_animations=layered)))
         else:layer_document={}
         return dict(**layer_document,**(dict(view_axis=self.view_axis) if getattr(self,"view_axis","camera")!="camera" else {}),schema=1,frames=frames,animations=animations,loops=loops,loop_starts=loop_starts,motions=motions,events=events,completion=completion,instant_animations=instant,**(dict(model_effects=model_effects) if model_effects['children'] else {}),locomotion=locomotion,physics=physics,animation_hz=60,pixel_size=1/32,mirror_positive=getattr(self,"mirror_positive",False))
