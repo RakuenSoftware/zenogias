@@ -24,7 +24,9 @@ public sealed class VramPictureSet
     public Dictionary<string, AtlasLayout> Layouts { get; } = new(StringComparer.Ordinal);
     public List<string> Order { get; } = new();
 
-    public VramPictureSet(PsxVram vram) { _vram = vram; }
+    public VramPictureSet(PsxVram vram, bool relocate = false) { _vram = vram; Relocate = relocate; }
+    /// <summary>Every page and CLUT is moved as a relocated rig's are (<see cref="ModelTextures.RelocatePage"/>).</summary>
+    public bool Relocate { get; }
     public PsxVram Vram => _vram;
 
     private void Add(string key, RgbaImage image) { Pictures[key] = image; Order.Add(key); }
@@ -36,6 +38,7 @@ public sealed class VramPictureSet
     /// <summary>The page rectangle through the CLUT (the whole page when <paramref name="rect"/> is null).</summary>
     public string Page(int status, int clut, (int U, int V, int Width, int Height)? rect = null)
     {
+        if (Relocate) (status, clut) = ModelTextures.RelocatePage(status, clut);
         string key = Name(status, clut, rect);
         if (Pictures.ContainsKey(key)) return key;
         var (u, v, width, height) = rect ?? (0, 0, 256, 256);
@@ -46,6 +49,7 @@ public sealed class VramPictureSet
     /// <summary>Rectangles of one page and CLUT packed into one picture, each with an 8-pixel edge-repeated gutter.</summary>
     public string Atlas(int status, int clut, AtlasLayout layout)
     {
+        if (Relocate) (status, clut) = ModelTextures.RelocatePage(status, clut);
         string key = $"texture-{status:x4}-{clut:x4}-atlas-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(Repr(layout))))[..16];
         if (Pictures.ContainsKey(key)) return key;
         Layouts[key] = layout;

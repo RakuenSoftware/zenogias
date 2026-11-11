@@ -31,7 +31,8 @@ public partial class DiscFieldView : Node3D
             FieldId = loop.FieldId;
             var disc = Discs(TitleLoop.DiscRoot).Disc(1);
             var archive = FieldArchive.Load(disc, FieldId);
-            var (document, textures) = FieldDiscDocument.Build(FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc)));
+            var data = FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc));
+            var (document, textures) = FieldDiscDocument.Build(data);
             // Retail's views are proper rotations of its y-down coordinates (look-at 80073750): draw mirrored.
             Field = new FieldScene { MirrorView = XenoHandedness.MirrorView }; AddChild(Field);
             var loaded = Field.LoadField(document, textures);
@@ -41,7 +42,7 @@ public partial class DiscFieldView : Node3D
             using var program = System.Text.Json.JsonDocument.Parse($"{{\"source\":{{\"field\":{FieldId}}},\"world\":{{}}}}");
             State = new XenoFieldState(program.RootElement);
             var world = loop.Campaign ??= new XenoWorld();
-            Host = new XenoFieldHost(Field, world, State);
+            Host = new XenoFieldHost(Field, world, State) { Drawings = new FieldSpriteDrawings(archive, data.Vram, GetNode<XenogearsAssets>("/root/XenogearsAssets")) };
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Start();

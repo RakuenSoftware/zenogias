@@ -1,0 +1,180 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text.Json;
+using Godot;
+using Wol.Engine.Flow;
+using Wol.Engine.World;
+
+namespace Xeno;
+
+/// <summary>
+/// The playable world map as the world-map program runs it. The program (directory 0 file 15) has no script
+/// interpreter: the map is the mode table 0x8009a058 (modes 0..7 share init 0x80071cdc and update 0x80072238) driving
+/// the fixed task list 0x80099e8c (fader, player, party members, Gears, Yggdrasil, camera, minimap, exit prompt 0x80092be4
+/// / 0x80092c70, ...) and the map loop 0x80071774. <see cref="WorldMapProgram"/> verifies both tables. This owner runs
+/// that loop once per 30 Hz map frame over the typed rules (<see cref="WorldMapEncounters"/>, <see cref="WorldMapShip"/>,
+/// <see cref="WorldMapYggdrasil"/>) and makes its engine calls through the scene's one binder per call path. It reads
+/// and changes the one campaign state; the party it draws is the campaign's live party.
+/// </summary>
+public sealed class WorldMapTasks
+{
+    /// <summary>800725d8..80072628: an arrival plays the map piece b+5, byte for byte field music 40 with its bank (b+4);
+    /// 800711b0..80071258: a battle from the map plays b+8, field music 29 (checked by the reference converter).</summary>
+    public const string MapMusic = "40", BattleMusic = "29";
+    /// <summary>Exit prompt task (0x80092c70): circle (pad bit 0x20) enters a confirm exit.</summary>
+    public const int ConfirmButton = 0x20;
+
+    private readonly XenoFieldState _field;
+    private readonly FieldScene _scene;
+    private readonly WorldMapEncounters _owner;
+    private readonly WorldMapPackage _map;
+    private readonly Func<XenoWorld, Error> _step;
+    private readonly List<JsonDocument> _documents;
+    private readonly Func<XenoWorld, XenoPresentation> _party, _camera, _follow, _fade, _music, _orbit, _update, _battleMusic, _resumeMusic, _hidePrompt;
+    private readonly Dictionary<(string Actor, int Bank), Func<XenoWorld, XenoPresentation>> _characters = new();
+    private readonly Dictionary<int, Func<XenoWorld, XenoPresentation>> _prompts = new();
+    private readonly Dictionary<(int Field, int Entry), Func<XenoWorld, XenoPresentation>> _changes = new();
+    private (int Group, int Record) _inside = (-1, -1);
+    private bool _prompted, _leaving, _mounted, _battle;
+    private long _sequence;
+
+    internal WorldMapTasks(XenoSceneBindings bindings, XenoFieldState field, FieldScene scene, WorldMapEncounters owner, int[] characterBanks,
+        Func<string, Func<XenoWorld, XenoPresentation>> command, Func<XenoWorld, Error> step, List<JsonDocument> documents)
+    {
+        _field = field; _scene = scene; _owner = owner; _map = owner.Package; _step = step; _documents = documents;
+        var program = _map.Program; string Invariant(FormattableString text) => FormattableString.Invariant(text);
+        // 0x80091ba4..0x80091bb8 / 0x80072bd8: distance 0x460, pitch 0x260, projection 0x100 (4096 to the turn, 64 units).
+        _camera = command(Invariant($"{{\"type\":\"camera.geometry\",\"args\":{{\"distance\":{program.CameraDistance / 64.0},\"vertical_fov\":{Mathf.RadToDeg(2 * Math.Atan(112.0 / program.Projection))},\"azimuth\":0,\"pitch\":{program.CameraPitch * 360.0 / 4096}}}}}"));
+        // 8008c364 -> 8008c28c: the map draws a party member whose in-Gear byte is set with its Gear sprite; no shadow.
+        _party = command("{\"type\":\"party.graphics\",\"args\":{\"gears\":true,\"shadow_scale\":0}}");
+        _follow = command("{\"type\":\"camera.follow\",\"args\":{\"actor\":\"1\"}}");
+        // 0x800923dc: the fader opens the map.
+        _fade = command("{\"type\":\"screen.fade\",\"args\":{\"direction\":\"in\",\"ticks\":15}}");
+        _music = command($"{{\"type\":\"music.play\",\"args\":{{\"asset\":\"{MapMusic}\"}}}}");
+        // 0x8009161c..0x80091648: the shoulder buttons move the camera heading by 0x200 at 0x40 a frame.
+        _orbit = command(Invariant($"{{\"type\":\"camera.orbit_control\",\"args\":{{\"enabled\":true,\"step_radians\":{Math.PI / 4},\"ticks\":8}}}}"));
+        _update = command("{\"type\":\"actor.update\",\"args\":{\"actor\":\"1\",\"continuous\":true}}");
+        // 800711b0..80071258 keep the map piece's handle and play b+8; 800723a4..800726bc resume the kept piece over 0xf0.
+        _battleMusic = command($"{{\"type\":\"music.play\",\"args\":{{\"asset\":\"{BattleMusic}\",\"suspend\":true}}}}");
+        _resumeMusic = command("{\"type\":\"music.resume\",\"args\":{\"volume\":1,\"ticks\":240}}");
+        _hidePrompt = command("{\"type\":\"screen.prompt\",\"args\":{\"visible\":false}}");
+        for (int name = 0; name < _map.Names.Length; name++)
+            _prompts[name] = command("{\"type\":\"screen.prompt\",\"args\":{\"text\":" + JsonSerializer.Serialize(_map.Names[name]) + ",\"visible\":true}}");
+        void Change(int target, int entry)
+        {
+            if (!_changes.ContainsKey((target, entry))) _changes[(target, entry)] = command(Invariant($"{{\"type\":\"field.change\",\"args\":{{\"field\":{target},\"entry\":{entry}}},\"await\":true}}"));
+        }
+        for (int group = 0; group < 3; group++) foreach (var exit in _map.ExitGroups[group]) if (exit.Kind is WorldMapExitKind.Confirm or WorldMapExitKind.Contact) Change(exit.Field | exit.FieldFlags, exit.Entry);
+        if (_map.Yggdrasil is { } ygg) foreach (var departure in ygg.Departures.Values) Change(departure.Field, departure.Entry);
+        // The party's sprite banks (party members 0..2: actors 1..3).
+        foreach (string actor in new[] { "1", "2", "3" })
+        {
+            if (!scene.Actors.ContainsKey(actor)) continue;
+            foreach (int bank in characterBanks) _characters[(actor, bank)] = command(Invariant($"{{\"type\":\"actor.character\",\"args\":{{\"actor\":\"{actor}\",\"asset\":{bank}}}}}"));
+        }
+    }
+
+    private PresentationReceipt Receipt() => new(-1, -1, ++_sequence, 0);
+
+    private void Run(XenoWorld world, Func<XenoWorld, XenoPresentation> command, string what)
+    {
+        var error = command(world).Execute(world, Receipt());
+        if (error != Error.Ok) throw new InvalidOperationException($"World-map {what} failed: {error}.");
+    }
+
+    private void Character(XenoWorld world, string actor, int slot)
+    {
+        int identity = world.PartyIdentity(slot);
+        if (!_characters.TryGetValue((actor, identity), out var command)) throw new InvalidOperationException($"The map has no sprite bank for party member {identity} (slot {slot}, actor {actor}).");
+        Run(world, command, $"party member {identity}");
+    }
+
+    /// <summary>Mode init 0x80071cdc: graphics, the leader's sprite (the campaign's party slot 0), camera, fade, music.</summary>
+    public void Start(XenoWorld world)
+    {
+        Run(world, _party, "party graphics");
+        Character(world, "1", 0);
+        Run(world, _camera, "camera geometry"); Run(world, _follow, "camera follow"); Run(world, _fade, "fade"); Run(world, _music, "music"); Run(world, _orbit, "camera control");
+    }
+
+    /// <summary>One map frame (update 0x80072238): the party task, the movers and the map loop's checks.</summary>
+    public void Frame(XenoWorld world)
+    {
+        if (_leaving || _battle) return;
+        Run(world, _update, "party update");
+        var stepped = _step(world); if (stepped != Error.Ok) throw new InvalidOperationException("World-map frame failed: " + stepped);
+        // 8008fef8..8008ff38: a scripted departure names its field when it is done.
+        if (_owner.DepartureFinished != 0 && _owner.Departure is { } ship) { Leave(world, ship.Departure.Field, ship.Departure.Entry); return; }
+        // 80071774..80071858: a chosen formation starts the battle with entry mode 0 (8005954c); the map resumes at the
+        // same place afterwards (arrival bit 0x8000).
+        if (_owner.Formation >= 0)
+        {
+            _field.BattleEntry.Selected = BattleEntryMode.Encounter;
+            Run(world, _battleMusic, "battle music");
+            var requested = _field.RequestBattle(world, _owner.Source, _owner.Formation, true, 0, 0, Receipt(), () => Returned(world));
+            if (requested != true) throw new InvalidOperationException($"The map battle {_owner.Source:x}:{_owner.Formation} could not start ({(requested == null ? "invalid" : "busy")}).");
+            _battle = true; return;
+        }
+        Exits(world);
+        // 8008f918..8008f980: once the party sits in its Gears every present member is drawn as its Gear (8008c28c).
+        if (!_mounted && _owner.Mounted == 1)
+        {
+            _mounted = true;
+            for (int slot = 1; slot < 3; slot++) if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot) Character(world, (slot + 1).ToString(CultureInfo.InvariantCulture), slot);
+            Character(world, "1", 0);
+        }
+    }
+
+    private void Returned(XenoWorld world)
+    {
+        _battle = false; _owner.Enter();
+        Run(world, _resumeMusic, "music resume");
+    }
+
+    private void Leave(XenoWorld world, int target, int entry)
+    {
+        if (!_changes.TryGetValue((target, entry), out var change)) throw new InvalidOperationException($"The map has no bound exit to {target}:{entry}.");
+        Prompt(world, -1);
+        var error = change(world).Execute(world, Receipt());
+        if (error == Error.Busy) return;
+        if (error != Error.Ok) throw new InvalidOperationException($"World-map exit to {target}:{entry} failed: {error}.");
+        _leaving = true;
+    }
+
+    private void Prompt(XenoWorld world, int name)
+    {
+        if (name < 0) { if (_prompted) Run(world, _hidePrompt, "prompt"); _prompted = false; return; }
+        Run(world, _prompts[name], "prompt"); _prompted = true;
+    }
+
+    /// <summary>The exit test 80094238 over the active mover's group (0 on foot, 1 Gear, 2 Yggdrasil): the first record
+    /// containing the party shows its name (kinds 0, 2 and, for the movers, 4 show; a message region, kind 4, shows its
+    /// text and leads nowhere); a contact exit leaves at once, a confirm exit on circle (on foot) or on the mover's
+    /// confirm (8008c9b4 / 8008faac); a dock (kind 2) is the ship's own sequence.</summary>
+    private void Exits(XenoWorld world)
+    {
+        int group = _owner.ExitGroup, record = group >= 0 ? _map.ExitAt(group, _owner.X, _owner.Z) : -1;
+        if ((group, record) != _inside)
+        {
+            Prompt(world, -1); _inside = (group, record);
+            if (record >= 0)
+            {
+                var shown = _map.ExitGroups[group][record];
+                if (shown.Kind is WorldMapExitKind.Confirm or WorldMapExitKind.Message || group > 0 && shown.Kind == WorldMapExitKind.Dock) Prompt(world, shown.Name);
+            }
+        }
+        if (record < 0) return;
+        var exit = _map.ExitGroups[group][record];
+        bool enter = exit.Kind switch
+        {
+            WorldMapExitKind.Contact => true,
+            WorldMapExitKind.Confirm => group == 0 ? (_field.Input.Buttons & ConfirmButton) != 0 : _owner.Confirmed == 1,
+            _ => false,
+        };
+        if (enter) Leave(world, exit.Field | exit.FieldFlags, exit.Entry);
+    }
+
+    /// <summary>The scene closes: the bound command sources are released.</summary>
+    public void Retire() { foreach (var document in _documents) document.Dispose(); _documents.Clear(); }
+}

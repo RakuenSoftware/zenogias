@@ -170,7 +170,7 @@ public sealed class WorldMapPackage
         }
         Entries = entries.ToArray();
         // 0x80094238: four group pointers; 16-byte records {x, z, width, depth, field, entry, name, kind}, field -1 ends.
-        Names = XenoText.Messages(Section("names"));
+        Names = XenoText.PlainMessages(Section("names"));
         for (int group = 0; group < 4; group++)
         {
             cursor = start + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(start + groupsOffset + group * 4)); var exits = new List<WorldMapExit>();

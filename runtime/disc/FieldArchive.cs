@@ -58,9 +58,39 @@ public sealed class FieldArchive
         if (ObjectTable + count * ObjectSize > archive.Length) throw new InvalidDataException($"Field object table ({count} rows) runs past the archive.");
     }
 
-    /// <summary>Field <paramref name="index"/> of <paramref name="disc"/> with its texture upload stream.</summary>
-    public static FieldArchive Load(XenoDisc disc, int index) =>
-        new(disc.Field(index), disc.File(disc.Directories[XenoDisc.FileTableDirectory] + FirstFieldEntry + 1 + index * 2));
+    /// <summary>
+    /// Field <paramref name="index"/> of <paramref name="disc"/> with its texture upload stream. Both discs number fields
+    /// alike: the archive is directory 4 file 2n+0xb8 (8001b53c), the stream 2n+0xb9 (800704e8; the disc's file numbers
+    /// start at 2). A field kept only on the other disc is a 24-byte "CDMAKE Dummy" placeholder.
+    /// </summary>
+    public static FieldArchive Load(XenoDisc disc, int index)
+    {
+        var archive = disc.Field(index);
+        switch (Classify(archive))
+        {
+            case SlotKind.Placeholder: throw new InvalidDataException($"Field {index} is not on disc {disc.DiscNumber}: its slot holds the CDMAKE placeholder (the field is on the other disc).");
+            case SlotKind.Empty: throw new InvalidDataException($"Field {index} has an empty slot on disc {disc.DiscNumber}.");
+            case SlotKind.Other: throw new InvalidDataException($"Directory 4 file {2 * index + 0xb8} on disc {disc.DiscNumber} is not a field archive.");
+        }
+        return new(archive, disc.File(disc.Directories[XenoDisc.FileTableDirectory] + FirstFieldEntry + 1 + index * 2));
+    }
+
+    public enum SlotKind { Archive, Placeholder, Empty, Other }
+
+    /// <summary>What a field slot holds: an archive, the CDMAKE placeholder of a field on the other disc, nothing, or other data.</summary>
+    public static SlotKind Classify(byte[] data)
+    {
+        if (data.Length == 0) return SlotKind.Empty;
+        if (data.Length < 64 && System.Text.Encoding.ASCII.GetString(data).Contains("CDMAKE Dummy", StringComparison.Ordinal)) return SlotKind.Placeholder;
+        return IsArchive(data) ? SlotKind.Archive : SlotKind.Other;
+    }
+
+    /// <summary>The first of <paramref name="discs"/> that holds field <paramref name="index"/>.</summary>
+    public static FieldArchive Find(IEnumerable<XenoDisc> discs, int index)
+    {
+        foreach (var disc in discs) if (Classify(disc.Field(index)) == SlotKind.Archive) return Load(disc, index);
+        throw new InvalidDataException($"No disc holds field {index}.");
+    }
 
     /// <summary>Number of field slots in directory 4 (two entries per field from entry 182).</summary>
     public static int FieldCount(XenoDisc disc)

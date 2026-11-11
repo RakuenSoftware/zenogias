@@ -141,7 +141,8 @@ public static class FieldModelDecoder
             bool quad = (kind & 8) != 0, textured = (kind & 4) != 0; int corners = quad ? 4 : 3;
             ushort i0 = U16(mp), i1 = U16(mp + 2), i2 = U16(mp + 4), i3 = U16(mp + 6); mp += 8; remaining--;
             if (i0 >= vertexCount || i1 >= vertexCount || i2 >= vertexCount || quad && i3 >= vertexCount) throw new InvalidDataException($"primitive {primitives.Count} vertex index beyond {vertexCount}.");
-            if ((flags & 0x10) != 0 && separateNormals) maxNormal = Math.Max(maxNormal, Math.Max(Math.Max(i0, i1), Math.Max(i2, quad ? i3 : (ushort)0)));
+            // Gouraud records (2, 3, 6, 7, 0xa, 0xb, 0xe, 0xf) are lit from the vertex normals when built (8002d6ac..).
+            if ((flags & 0x10) != 0 && separateNormals || (meshType & 2) != 0) maxNormal = Math.Max(maxNormal, Math.Max(Math.Max(i0, i1), Math.Max(i2, quad ? i3 : (ushort)0)));
             byte[] uv = new byte[8];
             if (textured)
             {

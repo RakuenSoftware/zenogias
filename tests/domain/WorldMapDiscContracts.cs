@@ -9,7 +9,7 @@ using Xeno.Disc;
 namespace Xeno.Tests.Domain;
 
 /// <summary>
-/// Decodes every world-map configuration of Disc 1 from the disc files (an installed disc root or a disc image) and writes
+/// Decodes every world-map configuration of a disc (--worldmap-disc=1 or 2, default 1) from the disc files (an installed disc root or a disc image) and writes
 /// each in the old converter's package schema (worldmap-N-package.json, worldmap-N-cells.bin, assets.json), so that
 /// tests/compare_worldmap_packages.py can compare it with the old pipeline's packages and tests/validate_worldmap_package.py
 /// --installation can run its retail ports against the decoded tables. Arguments: --worldmap-export=&lt;folder&gt; with
@@ -17,20 +17,20 @@ namespace Xeno.Tests.Domain;
 /// </summary>
 internal static class WorldMapDiscContracts
 {
-    public static void Run(string output, string? discs, string? image)
+    public static void Run(string output, string? discs, string? image, int discNumber = 1)
     {
         Directory.CreateDirectory(output);
         XenoDiscSet? set = null; XenoDisc? disc = null;
         try
         {
             if (discs != null) set = XenoDiscSet.Open(discs); else disc = XenoDisc.OpenImage(image ?? throw new ArgumentException("--worldmap-export needs --discs or --worldmap-image."));
-            var source = set?.Disc(1) ?? disc!;
+            var source = set?.Disc(discNumber) ?? disc!;
             var program = WorldMapProgram.Load(source);
             var assets = new SortedDictionary<string, object>(StringComparer.Ordinal);
             int cells = 0, exits = 0, entries = 0, triangles = 0, landmarks = 0, pictureCount = 0;
             for (int configuration = 0; configuration < program.Configurations.Length; configuration++)
             {
-                var map = set != null ? WorldMapPackage.Load(set, 1, configuration, program) : WorldMapPackage.Load(disc!, configuration, program);
+                var map = set != null ? WorldMapPackage.Load(set, discNumber, configuration, program) : WorldMapPackage.Load(disc!, configuration, program);
                 byte[] table = map.Cells.ToArray(), document = JsonSerializer.SerializeToUtf8Bytes(Document(map));
                 string cellsFile = $"worldmap-{configuration}-cells.bin", packageFile = $"worldmap-{configuration}-package.json";
                 File.WriteAllBytes(Path.Combine(output, cellsFile), table); File.WriteAllBytes(Path.Combine(output, packageFile), document);
@@ -50,7 +50,7 @@ internal static class WorldMapDiscContracts
                 triangles += scene.WalkTriangles.Count; landmarks += scene.Landmarks.Count; pictureCount += pictures.Count;
             }
             File.WriteAllBytes(Path.Combine(output, "assets.json"), JsonSerializer.SerializeToUtf8Bytes(assets));
-            Console.WriteLine($"XENO_WORLDMAP_DISC_EXPORT configurations={program.Configurations.Length} cells={cells} entries={entries} exits={exits} walk_triangles={triangles} landmarks={landmarks} pictures={pictureCount} source={(set != null ? "install" : "image")} output={output}");
+            Console.WriteLine($"XENO_WORLDMAP_DISC_EXPORT configurations={program.Configurations.Length} cells={cells} entries={entries} exits={exits} walk_triangles={triangles} landmarks={landmarks} pictures={pictureCount} disc={source.DiscNumber} source={(set != null ? "install" : "image")} output={output}");
         }
         finally { set?.Dispose(); disc?.Dispose(); }
     }

@@ -15,13 +15,16 @@ public sealed record WorldMapMinimapRules(
     int PointVariable, (int X, int Y) PointOrigin, (int X, int Y) MovingOrigin, IReadOnlyDictionary<int, string> MovingPoints, (int X, int Y)[] PointTable, int PointSize, (int R, int G, int B) PointColor);
 
 /// <summary>
-/// The constant tables of the world-map program (private FAT file 37, loaded at 0x8006faf0) and the kernel ratan2
+/// The constant tables of the world-map program (directory 0 file 15, loaded at 0x8006faf0) and the kernel ratan2
 /// octant, read straight from the installed disc. Every value is guarded by the instruction words that consume it;
 /// a program that differs is refused. The same tables serve every configuration.
 /// </summary>
 public sealed class WorldMapProgram
 {
-    public const int ProgramFile = 37, DataDirectory = 0x24;
+    /// <summary>The program is directory 0 file 15, beside the field overlay (directory 0 file 14): the directory table
+    /// (disc sector 40) starts directory 0 at entry 22 on Disc 1 and 17 on Disc 2, so it is entry 37 and entry 32, and
+    /// both hold the same bytes (packed 92180 bytes, unpacked SHA-256 below).</summary>
+    public const int ProgramDirectory = 0, ProgramFile = 15, DataDirectory = 0x24;
     public const long ProgramBase = 0x8006faf0;
     public const string ProgramSha256 = "4c15fd32b3a03d7cd5ea4403dcaabc70abaf99b6aaca65d63d6866803edaac70";
     /// <summary>Battles launched from the map are addressed as source 0x800 + configuration*16 + region.</summary>
@@ -52,16 +55,20 @@ public sealed class WorldMapProgram
     /// imm / 0x54 (instances are 0x54 bytes, 800847a8), and the draw loop 800848f4 skips an instance whose +0 is set
     /// (800849bc..800849c4).</summary>
     public int HiddenPlacement { get; }
+    /// <summary>The mode table 0x8009a058: per arrival mode (+0x2320 &amp; 0x7fff) its {init, update, free} routines.</summary>
+    public (uint Init, uint Update, uint Free)[] Modes { get; } = new (uint, uint, uint)[19];
+    /// <summary>The playable map's task list 0x80099e8c: {init, update} per task, ended by a zero record.</summary>
+    public (uint Init, uint Update)[] Tasks { get; }
     public WorldMapYggdrasilRules Yggdrasil { get; }
     public WorldMapControlRules Controls { get; }
     public WorldMapMinimapRules Minimap { get; }
 
     /// <summary>The program of an opened disc (its FAT file 37) and the boot executable's ratan2 octant.</summary>
-    public static WorldMapProgram Load(XenoDisc disc) => new(XenoDisc.Unpack(disc.File(ProgramFile)), disc.Executable());
+    public static WorldMapProgram Load(XenoDisc disc) => new(XenoDisc.Unpack(disc.DirectoryFile(ProgramDirectory, ProgramFile)), disc.Executable());
 
     public WorldMapProgram(byte[] program, byte[] executable)
     {
-        if (Convert.ToHexString(SHA256.HashData(program)).ToLowerInvariant() != ProgramSha256) throw new InvalidDataException("Unverified world-map program (FAT file 37).");
+        if (Convert.ToHexString(SHA256.HashData(program)).ToLowerInvariant() != ProgramSha256) throw new InvalidDataException("Unverified world-map program (directory 0 file 15).");
         _program = program;
         // 0x80071b9c: the first compared threshold is 0x8009b566; the list ends with -1.
         var thresholds = Halves(0x8009b566, 9);
@@ -119,6 +126,24 @@ public sealed class WorldMapProgram
         uint hide = Code(0x800847f4);
         if (hide >> 16 != 0xa462 || (hide & 0xffff) % 0x54 != 0) throw new InvalidDataException($"Unverified landmark hiding: 800847f4 holds {hide:x8}, not sh $v0, n*0x54($v1).");
         HiddenPlacement = (int)(hide & 0xffff) / 0x54;
+        // The map runs native routines, not scripts: the mode table and the task list are code addresses of this program.
+        bool Code_(uint address) => address >= ProgramBase && address < ProgramBase + program.Length && (address & 3) == 0;
+        for (int mode = 0; mode < Modes.Length; mode++)
+        {
+            Modes[mode] = ((uint)Word(0x8009a058 + mode * 12), (uint)Word(0x8009a05c + mode * 12), (uint)Word(0x8009a060 + mode * 12));
+            if (!Code_(Modes[mode].Init) || !Code_(Modes[mode].Update) || !Code_(Modes[mode].Free)) throw new InvalidDataException($"World-map mode {mode} (0x8009a058) names a routine outside the program.");
+            if (mode < 8 && Modes[mode] != (0x80071cdc, 0x80072238, 0x8007299c)) throw new InvalidDataException($"World-map mode {mode} is not the playable map (0x80071cdc / 0x80072238 / 0x8007299c).");
+        }
+        var tasks = new System.Collections.Generic.List<(uint, uint)>();
+        for (int task = 0; ; task++)
+        {
+            uint init = (uint)Word(0x80099e8c + task * 8), update = (uint)Word(0x80099e90 + task * 8);
+            if (init == 0 && update == 0) break;
+            if (!Code_(init) || !Code_(update)) throw new InvalidDataException($"World-map task {task} (0x80099e8c) names a routine outside the program.");
+            tasks.Add((init, update));
+        }
+        Tasks = tasks.ToArray();
+        if (Tasks.Length != 15 || Tasks[7] != (0x8008e190, 0x8008e76c) || Tasks[12] != (0x80092be4, 0x80092c70)) throw new InvalidDataException("Unverified world-map task list (0x80099e8c): 15 tasks with the Yggdrasil at 7 and the exit prompt at 12.");
         Minimap = ReadMinimap();
         Yggdrasil = ReadYggdrasil(executable);
         Controls = ReadControls(Yggdrasil.Arctangent);

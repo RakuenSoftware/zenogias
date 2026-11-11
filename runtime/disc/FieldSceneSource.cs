@@ -115,10 +115,11 @@ public static class FieldSceneSource
         int archiveImages = FieldVram.UploadArchiveImages(vram, archive.Images);
         var textures = new VramPictureSet(vram);
         var sourceModels = FieldModelDecoder.DecodeSet(archive.Models);
+        var view = FieldViewSetup.Read(archive.View); var lighting = new FieldLighting(view);
         var models = new List<MeshModel>(sourceModels.Length);
         for (int index = 0; index < sourceModels.Length; index++)
         {
-            try { models.Add(FieldModelMeshes.Build(sourceModels[index], textures, scrollingModels?.Contains(index) ?? false)); }
+            try { models.Add(FieldModelMeshes.Build(sourceModels[index], textures, scrollingModels?.Contains(index) ?? false, lighting: lighting)); }
             catch (InvalidDataException error) { throw new InvalidDataException($"Model {index}: {error.Message}", error); }
         }
         var objects = new List<FieldSceneObject>();
@@ -141,7 +142,7 @@ public static class FieldSceneSource
         return new()
         {
             Field = field, Archive = archive, Vram = vram, Textures = textures, SourceModels = sourceModels, Models = models, Objects = objects,
-            Walkmesh = new FieldWalkmesh(archive.Walkmesh), Entrances = Entrances(archive.Script), View = FieldViewSetup.Read(archive.View),
+            Walkmesh = new FieldWalkmesh(archive.Walkmesh), Entrances = Entrances(archive.Script), View = view,
             Compass = shared.Compass, ArchiveImages = archiveImages, ArchiveSha256 = Convert.ToHexStringLower(SHA256.HashData(archive.Raw)),
         };
     }

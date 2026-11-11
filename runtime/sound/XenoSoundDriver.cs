@@ -1,0 +1,197 @@
+using Godot;
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+
+namespace Xeno.Sound;
+
+/// <summary>A sound-driver call failed: the driver's own error code (its fatal handler 8003f6b0) or a sandbox fault.</summary>
+public sealed class XenoSoundDriverException(string message) : Exception(message);
+
+/// <summary>
+/// The original Xenogears sound driver, taken from the disc's boot executable, running at runtime in WoL Engine's
+/// PlayStation CPU/SPU sandbox (<c>NativePs1AudioSandbox</c>). One instance is the console's one driver: every bank,
+/// sequence, music piece and sound effect shares its SPU, voices and reverb, as on the console.
+/// Each method is one retail driver entry point (addresses in the US executable; the driver code is byte-identical on
+/// both discs and is verified by hash). Volumes and pans are the driver's 0..127 operands.
+/// </summary>
+public sealed class XenoSoundDriver : IDisposable
+{
+    public const int SampleRate = 44100, TickRate = 240;
+    /// <summary>SHA-256 of executable bytes 0x80037b88..0x8004e000 (the driver and the library routines it calls).</summary>
+    public const string DriverSha256 = "28666b68e17afc6f55d61dc6278429d716e3574a51b1341670bd2533fd650097";
+    private const uint DriverStart = 0x80037b88, DriverEnd = 0x8004e000;
+    private const long Budget = 2_000_000;
+
+    // Driver entry points (US executable).
+    private const uint Initialize = 0x80037b88;         // (mode)
+    private const uint BankLoad = 0x80037fd8;           // (wds, 0) -> bank handle; whole bank in memory
+    private const uint BankStreamOpen = 0x800380d0;     // (wds header, header bytes, 0) -> handle; refuses a loaded bank id (0x16)
+    private const uint BankStreamWrite = 0x8003827c;    // (bytes, length): next sample bytes of the open stream
+    private const uint BankFree = 0x80038310;           // (handle)
+    private const uint SetRegister = 0x80038428;        // (seds): sound-effect set, kept in memory while registered
+    private const uint SetUnregister = 0x8003852c;      // (seds)
+    private const uint MusicOpen = 0x80039850;          // (smds) -> music handle (kept in memory while open)
+    private const uint MusicStart = 0x80039a80;         // (handle, volume, ticks)
+    private const uint MusicResume = 0x80039b68;        // (handle, volume, ticks): from its position
+    private const uint MusicStop = 0x80039c4c;          // (handle)
+    private const uint MusicClose = 0x800399d4;         // (handle)
+    private const uint MusicVolume = 0x8003a89c;        // (handle, volume, ticks)
+    private const uint MusicTempo = 0x8003a948;         // (handle, semitones, ticks)
+    private const uint SoundPlay = 0x80039f18;          // (sound, volume, pan): free channel
+    private const uint SoundPlayOn = 0x80039f9c;        // (sound, channel, volume, pan)
+    private const uint SoundStopChannel = 0x8003a20c;   // (channel)
+    private const uint SoundStopAll = 0x80039ff8;       // ()
+    private const uint SoundChannelVolume = 0x8003a450; // (channel, volume, ticks)
+    private const uint SoundChannelPan = 0x8003a55c;    // (channel, pan)
+    private const uint SoundVolume = 0x8003a3b8;        // (sound, volume, ticks)
+    private const uint SoundActive = 0x8003a5d0;        // (sound or -1) -> mask of channels playing it
+    private const uint Tick = 0x8003c020;               // timer handler, 240 Hz
+
+    // Sandbox memory for data the driver keeps referencing (sequences, sets, music); banks are staged and copied.
+    private const uint HeapStart = 0x80100000, HeapEnd = 0x80180000, Staging = 0x80180000, StagingEnd = 0x801f0000;
+    private readonly GodotObject _sandbox;
+    private readonly SortedDictionary<uint, uint> _used = new();
+    private long _tick;
+
+    public XenoSoundDriver(byte[] executable)
+    {
+        if (executable.Length < 2048 || BinaryPrimitives.ReadUInt32LittleEndian(executable.AsSpan(24)) != 0x80010000) throw new XenoSoundDriverException("The boot executable is not the Xenogears executable.");
+        int from = (int)(DriverStart - 0x80010000 + 2048), to = (int)(DriverEnd - 0x80010000 + 2048);
+        if (executable.Length < to || Convert.ToHexStringLower(SHA256.HashData(executable.AsSpan(from, to - from))) != DriverSha256)
+            throw new XenoSoundDriverException("The boot executable does not contain the verified Xenogears sound driver.");
+        if (!ClassDB.ClassExists("NativePs1AudioSandbox")) throw new XenoSoundDriverException("WoL Engine's native PlayStation audio sandbox is not loaded.");
+        _sandbox = ClassDB.Instantiate("NativePs1AudioSandbox").AsGodotObject();
+        if (!_sandbox.Call("load_executable", executable).AsBool()) throw new XenoSoundDriverException("The sound-driver executable could not be loaded.");
+        // Library routines outside the driver (timers, events, critical sections) have no effect in the sandbox.
+        foreach (long address in new long[] { 0x800404d4, 0x800404e4, 0x800404f4, 0x80040514, 0x80040474, 0x800405f4, 0x800406c8, 0x8004d600 })
+            _sandbox.Call("add_return", address, 1);
+        // 8003f6b0 is the driver's fatal error (it disables the driver and plays its error tone): report it instead.
+        _sandbox.Call("add_failure", 0x8003f6b0L);
+        // SpuSetTransferStartAddr / SpuWrite pair, resuming after the transfer wait.
+        _sandbox.Call("add_spu_transfer", 0x8004d8d8L, 0x8004d878L, 0x8003bb64L);
+        Call(Initialize, 0);
+        _sandbox.Call("spu_write", 0x1aa / 2, 0xc000); // SPU control: enabled, unmuted (SpuInit)
+    }
+
+    public long Ticks => _tick;
+
+    private int Call(uint address, params int[] arguments)
+    {
+        int result = (int)_sandbox.Call("call", (long)address, arguments, Budget).AsInt64();
+        string error = _sandbox.Call("get_last_error").AsString();
+        if (error.Length != 0) throw new XenoSoundDriverException($"Sound driver {address:x8}({string.Join(", ", Array.ConvertAll(arguments, a => a.ToString("x")))}): {error}");
+        return result;
+    }
+
+    private uint Allocate(byte[] data)
+    {
+        uint size = (uint)(data.Length + 3) & ~3u, at = HeapStart;
+        foreach (var (start, length) in _used) { if (start - at >= size) break; at = start + length; }
+        if (at + size > HeapEnd) throw new XenoSoundDriverException($"Sound memory is full ({data.Length} bytes requested).");
+        _used[at] = size;
+        _sandbox.Call("write_memory", (long)at, data);
+        return at;
+    }
+
+    private void Release(uint address) { if (!_used.Remove(address)) throw new XenoSoundDriverException($"Sound memory {address:x8} is not allocated."); }
+
+    private void Stage(ReadOnlySpan<byte> data)
+    {
+        if (data.Length > StagingEnd - Staging) throw new XenoSoundDriverException("Sample bank larger than the staging area.");
+        _sandbox.Call("write_memory", (long)Staging, data.ToArray());
+    }
+
+    private static void CheckBank(byte[] wds)
+    {
+        if (wds.Length < 0x30 || !wds.AsSpan(0, 4).SequenceEqual("wds "u8)) throw new XenoSoundDriverException("Not a sample bank (wds).");
+    }
+
+    /// <summary>Bank id (wds +0x20).</summary>
+    public static int BankId(byte[] wds) { CheckBank(wds); return BinaryPrimitives.ReadUInt16LittleEndian(wds.AsSpan(0x20)); }
+
+    /// <summary>80037fd8: loads a whole bank (header kept by the driver, samples uploaded to SPU RAM).</summary>
+    public int LoadBank(byte[] wds) { CheckBank(wds); Stage(wds); return Call(BankLoad, unchecked((int)Staging), 0); }
+
+    /// <summary>
+    /// 800380d0 + 8003827c: the streamed bank load the field uses for music banks: the first <paramref name="headerBytes"/>
+    /// open the bank, then the samples arrive in <paramref name="chunk"/>-byte sectors.
+    /// </summary>
+    public int LoadBankStreamed(byte[] wds, int headerBytes = 0x2000, int chunk = 0x800)
+    {
+        CheckBank(wds);
+        if (wds.Length < headerBytes) throw new XenoSoundDriverException("Streamed bank is shorter than its header.");
+        Stage(wds.AsSpan(0, headerBytes));
+        int handle = Call(BankStreamOpen, unchecked((int)Staging), headerBytes, 0);
+        for (int at = headerBytes; at < wds.Length; at += chunk)
+        {
+            int length = Math.Min(chunk, wds.Length - at);
+            Stage(wds.AsSpan(at, length));
+            Call(BankStreamWrite, unchecked((int)Staging), length);
+        }
+        return handle;
+    }
+
+    public void FreeBank(int handle) => Call(BankFree, handle);
+
+    /// <summary>80038428: registers a sound-effect set; the set stays in sandbox memory until unregistered.</summary>
+    public uint RegisterSoundSet(byte[] seds)
+    {
+        if (seds.Length < 24 || !seds.AsSpan(0, 4).SequenceEqual("seds"u8)) throw new XenoSoundDriverException("Not a sound-effect set (seds).");
+        uint at = Allocate(seds); Call(SetRegister, unchecked((int)at)); return at;
+    }
+    public void UnregisterSoundSet(uint set) { Call(SetUnregister, unchecked((int)set)); Release(set); }
+
+    /// <summary>80039850: opens a music sequence; returns (handle, memory) — both are released by <see cref="CloseMusic"/>.</summary>
+    public (int Handle, uint Memory) OpenMusic(byte[] smds)
+    {
+        if (smds.Length < 24 || !smds.AsSpan(0, 4).SequenceEqual("smds"u8)) throw new XenoSoundDriverException("Not a music sequence (smds).");
+        uint at = Allocate(smds);
+        int handle = Call(MusicOpen, unchecked((int)at));
+        if (handle == 0) { Release(at); throw new XenoSoundDriverException("The driver could not open the music sequence."); }
+        return (handle, at);
+    }
+    public void StartMusic(int handle, int volume, int ticks) => Call(MusicStart, handle, volume, ticks);
+    public void ResumeMusic(int handle, int volume, int ticks) => Call(MusicResume, handle, volume, ticks);
+    public void StopMusic(int handle) => Call(MusicStop, handle);
+    public void CloseMusic(int handle, uint memory) { Call(MusicClose, handle); Release(memory); }
+    public void SetMusicVolume(int handle, int volume, int ticks) => Call(MusicVolume, handle, volume, ticks);
+    public void SetMusicTempo(int handle, int semitones, int ticks) => Call(MusicTempo, handle, semitones, ticks);
+
+    public void PlaySound(int sound, int volume, int pan) => Call(SoundPlay, sound, volume, pan);
+    public void PlaySoundOn(int sound, int channel, int volume, int pan) => Call(SoundPlayOn, sound, channel, volume, pan);
+    public void StopSoundChannel(int channel) => Call(SoundStopChannel, channel);
+    public void StopAllSounds() => Call(SoundStopAll);
+    public void SetSoundChannelVolume(int channel, int volume, int ticks) => Call(SoundChannelVolume, channel, volume, ticks);
+    public void SetSoundChannelPan(int channel, int pan) => Call(SoundChannelPan, channel, pan);
+    public void SetSoundVolume(int sound, int volume, int ticks) => Call(SoundVolume, sound, volume, ticks);
+    public int SoundChannels(int sound) => Call(SoundActive, sound);
+
+    /// <summary>Raw driver memory (for state checks).</summary>
+    public byte[] ReadMemory(uint address, int length) => _sandbox.Call("read_memory", (long)address, length).AsByteArray();
+    public uint ReadWord(uint address) => (uint)_sandbox.Call("read_word", (long)address).AsInt64();
+
+    /// <summary>Runs one 240 Hz driver tick and renders its share of 44.1 kHz stereo (interleaved int16) into <paramref name="output"/>.</summary>
+    public int Step(List<short> output)
+    {
+        Call(Tick);
+        int frames = (int)((_tick + 1) * SampleRate / TickRate - _tick * SampleRate / TickRate);
+        _tick++;
+        byte[] pcm = _sandbox.Call("render", frames).AsByteArray();
+        for (int i = 0; i < pcm.Length; i += 2) output.Add(BinaryPrimitives.ReadInt16LittleEndian(pcm.AsSpan(i)));
+        return frames;
+    }
+
+    /// <summary>Same as <see cref="Step(List{short})"/> but returns the raw little-endian PCM bytes.</summary>
+    public byte[] StepBytes()
+    {
+        Call(Tick);
+        int frames = (int)((_tick + 1) * SampleRate / TickRate - _tick * SampleRate / TickRate);
+        _tick++;
+        return _sandbox.Call("render", frames).AsByteArray();
+    }
+
+    public void Dispose() => _sandbox.Dispose();
+}
