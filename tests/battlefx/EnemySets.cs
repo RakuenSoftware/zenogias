@@ -9,6 +9,25 @@ namespace Xeno.Tests.BattleFx;
 /// roster (sets whose enemies are all Gears read no sprite roster in the battle).</summary>
 internal static class EnemySets
 {
+    /// <summary>The enemy sets the disc's field formations name (directory 13 holds a set's AI file and roster at 2s / 2s+1
+    /// for these; its later files are other data).</summary>
+    public static SortedSet<int> Named(XenoDisc disc)
+    {
+        var sets = new SortedSet<int>();
+        for (int field = 0; field < 800; field++)
+        {
+            byte[] encounters;
+            try { encounters = FieldArchive.Load(disc, field).Encounters; } catch (Exception) { continue; }
+            if (encounters.Length < 0x210) continue;
+            for (int battle = 0; battle < 16; battle++)
+            {
+                var row = new BattleFormation(BattleArenaSource.Formation(encounters, battle));
+                if (Enumerable.Range(0, 8).Any(row.HasEnemy)) sets.Add(row.EnemySet);
+            }
+        }
+        return sets;
+    }
+
     public static int Run(string[] discs)
     {
         int failures = 0;

@@ -24,7 +24,7 @@ internal static class Scanner
         for (int number = 1; number <= discs.Length; number++)
         {
             using var disc = XenoDisc.OpenImage(discs[number - 1]);
-            foreach (var bank in BattleEffectBanks.All(disc, (name, why) => refusedBanks.Add($"{number}:{name} ({why})")))
+            foreach (var bank in BattleEffectBanks.All(disc, EnemySets.Named(disc), (name, why) => refusedBanks.Add($"{number}:{name} ({why})")))
             {
                 banks++; var seen = new HashSet<int>(); var spawned = new HashSet<int>();
                 foreach (int header in bank.Headers())
