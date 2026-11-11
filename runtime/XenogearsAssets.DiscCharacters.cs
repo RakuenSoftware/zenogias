@@ -15,9 +15,10 @@ public partial class XenogearsAssets
     /// so every existing consumer (<c>CharacterAsset.Load</c> in the field and battle views) takes it unchanged. One decoder serves
     /// field, battle and world-map banks; <paramref name="host"/> picks the sprite VM.
     /// </summary>
-    public GDictionary CharacterContent(SpriteBank bank, SpriteHost host, IEnumerable<int>? animations = null, SpriteSheet? sheet = null, int variant = 0, SpritePresentation? presentation = null)
+    public GDictionary CharacterContent(SpriteBank bank, SpriteHost host, IEnumerable<int>? animations = null, SpriteSheet? sheet = null, int variant = 0, SpritePresentation? presentation = null, Action<SpriteCharacterDefinition.Result>? extend = null)
     {
         var built = SpriteCharacterDefinition.Build(bank, host, animations, sheet, variant, presentation);
+        extend?.Invoke(built);
         var images = new GDictionary(); var scaling = SpriteScaling;
         foreach (var (number, frame) in built.Frames) images[number.ToString()] = Texture(frame.Image, scaling);
         foreach (var (number, layers) in built.Layers) for (int index = 0; index < layers.Length; index++) images[$"{number}.layer.{index}"] = Texture(layers[index], scaling);

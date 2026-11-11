@@ -88,6 +88,13 @@ public partial class ValidateDiscBattle : Node
                     if (escape && state.Controls.Menu != 9 && stage < 40) { if (stage++ % 2 == 0) Input.ActionPress("ui_left"); else Input.ActionRelease("ui_left"); }
                     else { Input.ActionPress("ui_accept"); pressed = true; }
                 }
+                else if (pressed && !escape)
+                {
+                    // Every later turn of the party: confirm the ring's command again (press, release) while the party may act.
+                    if (Input.IsActionPressed("ui_accept")) Input.ActionRelease("ui_accept");
+                    else if (view.Encounter.PlayerCanAct) Input.ActionPress("ui_accept");
+                    if (state.Cycle.Stage == Xeno.Combat.TurnStage.Finished) { GD.Print($"DISC_BATTLE_VIEW finished tick={tick} phase={state.Phase} drawings={view.Playback.Drawings} hits={view.Playback.Hits}"); break; }
+                }
                 else if (pressed) Input.ActionRelease("ui_accept");
                 if (escape && pressed && loop.DiscBattle == null && !IsInstanceValid(view))
                 {
