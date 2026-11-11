@@ -62,6 +62,8 @@ public interface IFieldHost
     (int X, int Y) ActorScreenPoint(int actor, int lift);
     /// <summary>800adbf0: the field's dialogue block (archive section 7) that 8003373c/80033760 size messages from.</summary>
     byte[] DialogueBlock { get; }
+    /// <summary>800adbf4: the field's trigger quads (archive section 8, read by c9 / cb / 0a / cc).</summary>
+    byte[] TriggerBlock { get; }
     /// <summary>8007f8dc: initialise window <see cref="FieldDialogueRequest.Window"/> and show the message.</summary>
     void OpenDialogueWindow(in FieldDialogueRequest request);
     /// <summary>80062590 + 4*slot: the character identity in party slot 0..2 (0xff empty); fe0d portraits 0xfd..0xff.</summary>
@@ -97,8 +99,9 @@ public interface IFieldHost
     bool PartyGearGraphics { get; set; }
     /// <summary>Campaign +0x22b1 + slot: the slot's member sits in its Gear.</summary>
     bool PartySlotInGear(int slot);
-    /// <summary>16's drawing of a present member (80076ac0 from the member's bank, or its Gear's).</summary>
-    void PartyMemberSprite(int actor, int character, int slot);
+    /// <summary>16's drawing of a present member (80076ac0 from the member's bank, or its Gear's; CLUT bank 1), and fe 21's
+    /// (CLUT bank 2).</summary>
+    void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1);
     /// <summary>16's drawing of an absent member: 80076ac0(actor, 0, [8005a414], 1, 0, 0, 1).</summary>
     void AbsentPartyMember(int actor);
     /// <summary>8009fa54(entry) + 800a0c94: the actor stands at the field's entry point <paramref name="entry"/>.</summary>
@@ -130,19 +133,30 @@ public interface IFieldHost
     void FaceDirection(int actor, int direction);
     /// <summary>Kernel ratan2 8004b32c(a, b).</summary>
     int Ratan2(int a, int b);
-    /// <summary>8007b1c4(x, z, layer, &amp;point): the triangle of walk layer <paramref name="layer"/> under (x, z) (-1 off the
-    /// layer) and the surface height there (point +2, y down).</summary>
+    /// <summary>8007b1c4(x, z, layer, &amp;point): the triangle of walk layer <paramref name="layer"/> under (x, z) and the surface
+    /// height there (point +2, y down). Off the layer the host returns -1 (retail returns triangle 0 with the point and
+    /// normal zeroed, 8007b444; callers that use the height take 0).</summary>
     int SurfaceAt(int layer, int x, int z, out int height);
+    /// <summary>80 (800924d4): byte <paramref name="part"/> (0..3) of material word <paramref name="material"/> of the walk
+    /// surface's table (800afb20) takes <paramref name="value"/> (byte 0: the word's low byte cleared, the value ORed in).</summary>
+    void SetSurfaceMaterial(int material, int part, int value);
     /// <summary>800afb54: the field's walk layer count.</summary>
     int WalkLayers { get; }
     /// <summary>Script entity +0x10: the walk layer the actor stands on.</summary>
     void SetActorLayer(int actor, int layer);
     /// <summary>80080968: the material word of the actor's triangle on its layer (0 when +4 marks the layer free).</summary>
     int SurfaceMaterial(int actor);
-    /// <summary>8007b814 / 8007bac0: the actor walks one frame by <paramref name="step"/> (16.16, y down) on its walk layer
-    /// through the one mover; false when it cannot (no triangle under it, or the walk is blocked). With an
-    /// <paramref name="elevation"/> (+0 bit 0x40000, 8007b9f4) the actor ends at that height instead of the surface's.</summary>
-    bool WalkActor(int actor, Fixed3 step, int? elevation = null);
+    /// <summary>8007b814 / 8007bac0: the step <paramref name="step"/> (16.16, y down) one frame of the actor's walk takes on
+    /// its walk surface, handed back along the surface (to the surface's height, or with an <paramref name="elevation"/>,
+    /// +0 bit 0x40000 / 8007b9f4, to that height); false when it cannot be taken (no triangle, blocked). The actor does
+    /// not move: its move commits with <see cref="CommitActor"/>.</summary>
+    bool WalkActor(int actor, ref Fixed3 step, int? elevation = null);
+    /// <summary>80084a40's move: the actor moves by its velocity (+0x30..+0x38) through the one mover on the walk surface
+    /// (the per-layer triangles 8007d3d4 and the layer choice), ending at <paramref name="elevation"/> when given (a
+    /// carrier's top, or +0xec while +0 bit 0x40000 holds it).</summary>
+    void CommitActor(int actor, Fixed3 velocity, int? elevation);
+    /// <summary>800c2694: the buttons pressed in this field frame (80074700), read by the talk check (8008399c).</summary>
+    int PressedButtons { get; }
     /// <summary>Script entity +0x50..+0x58: the plane normal (8007b07c) of the triangle under the actor on its walk layer, as
     /// the frame's commit (800815f0) left it.</summary>
     (int X, int Y, int Z) SurfaceNormal(int actor);
@@ -174,6 +188,16 @@ public interface IFieldHost
     void ActorRig(int actor, int slot, int resource);
     /// <summary>801e8330(slot, 0, animation): the slot's Gear controller starts the program (the one Gear interpreter).</summary>
     void StartRigAnimation(int slot, int animation);
+    /// <summary>fe 4a (800295d8): directory 4 file <paramref name="file"/> is read for the actor.</summary>
+    void ReadActorFile(int actor, int file);
+    /// <summary>fe 4b (80021bf0): the file read for the actor becomes its drawn object's +0x4c.</summary>
+    void BindActorFile(int actor);
+    /// <summary>The s32 at <paramref name="offset"/> of Gear slot <paramref name="slot"/>'s controller (801e8670[slot]).</summary>
+    int RigWord(int slot, int offset);
+    /// <summary>801e8030: the slot's Gear (801e8670[slot]) is freed.</summary>
+    void RemoveRig(int slot);
+    /// <summary>fe 5c 0: the slot's controller +0x34 = 0.</summary>
+    void PauseRig(int slot);
     /// <summary>fe 41: the slot's member sits in its Gear (campaign +0x22b1 + slot = 1).</summary>
     void BoardGear(int slot);
     /// <summary>fe 42: the slot's member leaves its Gear (campaign +0x22b1 + slot = 0).</summary>
@@ -232,6 +256,9 @@ public interface IFieldHost
     void LoadImage(int x, int y, int width, int height, ushort[] words);
     /// <summary>80028470(4, 0) + 800295d8: directory-4 file <paramref name="number"/> in the engine's numbering.</summary>
     byte[] ReadFieldFile(int number);
+    /// <summary>80028530 and its neighbours: word <paramref name="index"/> of the disc's directory table (sector 40, read
+    /// to [8004fdf4] at boot; 61 halfwords). Word 60 (+0x78) is the disc number (1 or 2).</summary>
+    int DirectoryWord(int index);
     /// <summary>80070340(tim, x, y, clut x, clut y, clut w, clut h): the TIM's pixels to (x, y); its CLUT to (clut x, clut y)
     /// unless clut y is -1 (its own place), a non-zero clut w / h replacing its size.</summary>
     void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight);
@@ -257,6 +284,27 @@ public interface IFieldHost
     /// <summary>A battle launch (71 / fe 84): 8005954c = the scripted entry mode (800b2356), 80059508 = <paramref name="formation"/>,
     /// 800594f8 = 0, 800adb88 = 1; with <paramref name="destination"/> (fe 84, 800adb18 = 1) the battle returns to that field.</summary>
     void RequestBattle(int formation, FieldBattleReturn? destination);
+    /// <summary>fe b8: the encounter (800b2355) or scripted (800b2356) battle entry mode.</summary>
+    void SetBattleEntryMode(bool scripted, int mode);
+    // ---- campaign words ([8005a39c] + offset), the one campaign state ----
+    /// <summary>+0x1924 (s32): the gold 8f / 90 change.</summary>
+    int Gold { get; set; }
+    /// <summary>79 / 7a: each of the eleven character records gets its HP (+0x4c = +0x4e) or EP (+0x50 = +0x52) back.</summary>
+    void RestoreCharacters(bool ether);
+    /// <summary>+0x1d30 (u16): the recruited bits (bits 0..10 the characters, 11 the field guest) ba / bb set and clear.</summary>
+    int RecruitedBits { get; set; }
+    /// <summary>+0x1d32 (u16): the party frame bits fe 3a / fe 3b set and clear (XenoWorld.PartyFrameMask).</summary>
+    int PartyFrameBits { get; set; }
+    /// <summary>fe a1: character record +0xa0 (s8), the character's Gear.</summary>
+    void AssignGear(int character, int gear);
+    /// <summary>The inventory banks (category 0..4: ids / counts at +0x2026 / +0x1f90 (150), +0x1d9c / +0x1d38 (100), +0x1ec8 /
+    /// +0x1e00 (200), +0x2120 / +0x20bc (100), +0x221a / +0x2184 (150)): the slot count, one slot's (id, count), a slot written.</summary>
+    /// <summary>Character record +0x4c (u16): the character's HP (7b lowers it).</summary>
+    int CharacterHp(int character);
+    void SetCharacterHp(int character, int hp);
+    int ItemSlots(int category);
+    (int Item, int Count) ItemSlot(int category, int index);
+    void SetItemSlot(int category, int index, int item, int count);
 }
 
 /// <summary>Which background words an opcode changed: the panorama (fe 80), its anchor (fe 81) or the gradient (fe 82).</summary>
@@ -290,6 +338,7 @@ public class UnboundFieldHost : IFieldHost
     public (int X, int Y) ScreenPoint;
     public virtual (int X, int Y) ActorScreenPoint(int actor, int lift) => lift == 0 && ScreenX.TryGetValue(actor, out int x) ? (x, 0) : ScreenPoint;
     public byte[] DialogueBlock { get; set; } = [];
+    public byte[] TriggerBlock { get; set; } = [];
     public readonly System.Collections.Generic.List<FieldDialogueRequest> Opened = new();
     public virtual void OpenDialogueWindow(in FieldDialogueRequest request) => Opened.Add(request);
     public (int Mode, int Ticks) Transition = (0, 8);
@@ -320,6 +369,20 @@ public class UnboundFieldHost : IFieldHost
     }
     public System.Func<int, int> Overlay = static _ => throw new System.InvalidOperationException("The test host has no field overlay.");
     public virtual int OverlayHalf(int address) => Overlay(address);
+    // The campaign words as plain memory (the retail oracle compares them).
+    public int Gold { get; set; }
+    public readonly int[] Hp = new int[11], MaxHp = new int[11], Ep = new int[11], MaxEp = new int[11], Gears = new int[11];
+    public virtual void RestoreCharacters(bool ether) { for (int id = 0; id < 11; id++) if (ether) Ep[id] = MaxEp[id]; else Hp[id] = MaxHp[id]; }
+    public int RecruitedBits { get; set; }
+    public int PartyFrameBits { get; set; }
+    public virtual void AssignGear(int character, int gear) => Gears[character] = (sbyte)gear;
+    public static readonly int[] BankSizes = [150, 100, 200, 100, 150];
+    public readonly (int Item, int Count)[][] Items = System.Array.ConvertAll(BankSizes, size => new (int, int)[size]);
+    public int ItemSlots(int category) => Items[category].Length;
+    public int CharacterHp(int character) => Hp[character];
+    public virtual void SetCharacterHp(int character, int hp) => Hp[character] = hp & 0xffff;
+    public (int Item, int Count) ItemSlot(int category, int index) => Items[category][index];
+    public virtual void SetItemSlot(int category, int index, int item, int count) => Items[category][index] = (item, count);
     public readonly int[] Characters = [0xff, 0xff, 0xff];
     public virtual int PartyCharacter(int slot) => Characters[slot];
     public virtual void SetPartyActor(int slot, int actor) { _party[slot] = actor; Calls.Add($"party({slot},{actor})"); }
@@ -327,7 +390,7 @@ public class UnboundFieldHost : IFieldHost
     public bool PartyGearGraphics { get; set; }
     public readonly bool[] InGear = new bool[3];
     public virtual bool PartySlotInGear(int slot) => InGear[slot];
-    public virtual void PartyMemberSprite(int actor, int character, int slot) => Calls.Add($"member({actor},{character},{slot})");
+    public virtual void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1) => Calls.Add(clutBank == 1 ? $"member({actor},{character},{slot})" : $"member({actor},{character},{slot},{clutBank})");
     public virtual void AbsentPartyMember(int actor) => Calls.Add($"absent({actor})");
     public virtual void PlaceAtEntry(int actor, int entry) => Calls.Add($"entry({actor},{entry})");
     public bool IdleMarksSuppressed { get; set; }
@@ -354,6 +417,18 @@ public class UnboundFieldHost : IFieldHost
         height = found.Item2; return found.Item1;
     }
     public int WalkLayers { get; set; } = 1;
+    /// <summary>The walk surface's material table (800afb20).</summary>
+    public readonly System.Collections.Generic.Dictionary<int, uint> MaterialTable = new();
+    public virtual void SetSurfaceMaterial(int material, int part, int value) => MaterialTable[material] = MaterialWord(System.Collections.Generic.CollectionExtensions.GetValueOrDefault(MaterialTable, material), part, value);
+    /// <summary>800924d4's change of one word.</summary>
+    public static uint MaterialWord(uint word, int part, int value) => part switch
+    {
+        0 => (word & 0xffffff00) | (uint)value,
+        1 => (word & 0xffff00ff) | (uint)(value << 8),
+        2 => (word & 0xff00ffff) | (uint)(value << 16),
+        3 => (word & 0x00ffffff) | (uint)(value << 24),
+        _ => word,
+    };
     public readonly System.Collections.Generic.Dictionary<int, int> Layers = new();
     public virtual void SetActorLayer(int actor, int layer) => Layers[actor] = layer;
     public readonly System.Collections.Generic.Dictionary<int, bool> Visible = new();
@@ -369,7 +444,16 @@ public class UnboundFieldHost : IFieldHost
     public int LaunchAnimation { get; set; } = 3;
     public int SurfacePushScale { get; set; } = 0x1000;
     public int SurfacePushHeading { get; set; }
-    public virtual bool WalkActor(int actor, Fixed3 step, int? elevation = null) { Calls.Add($"walk({actor},{step.X},{step.Y},{step.Z})"); return !Blocked.Contains(actor); }
+    public virtual bool WalkActor(int actor, ref Fixed3 step, int? elevation = null) { Calls.Add($"walk({actor},{step.X},{step.Y},{step.Z})"); return !Blocked.Contains(actor); }
+    /// <summary>Records "commit(actor,x,y,z,elevation)"; the position takes the velocity (+0x20 += +0x30) and the elevation.</summary>
+    public virtual void CommitActor(int actor, Fixed3 velocity, int? elevation)
+    {
+        Calls.Add($"commit({actor},{velocity.X},{velocity.Y},{velocity.Z},{elevation?.ToString() ?? "-"})");
+        if (!Positions.TryGetValue(actor, out var at)) return;
+        at = new(unchecked(at.X + velocity.X), unchecked(at.Y + velocity.Y), unchecked(at.Z + velocity.Z));
+        Positions[actor] = elevation is int y ? at with { Y = y << 16 } : at;
+    }
+    public int PressedButtons { get; set; }
     public virtual int ActorLayer(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Layers, actor);
     public bool PlayerControlTicked { get; set; }
     public FieldMenus Menus { get; } = new();
@@ -377,6 +461,12 @@ public class UnboundFieldHost : IFieldHost
     public virtual void SetDrawnPosition(int actor, int? x, int? y, int? z) => Calls.Add($"drawn({actor},{x?.ToString() ?? "-"},{y?.ToString() ?? "-"},{z?.ToString() ?? "-"})");
     public virtual void ActorRig(int actor, int slot, int resource) => Calls.Add($"rig({actor},{slot},{resource})");
     public virtual void StartRigAnimation(int slot, int animation) => Calls.Add($"rig_animation({slot},{animation})");
+    public virtual void RemoveRig(int slot) => Calls.Add($"rig_remove({slot})");
+    public readonly System.Collections.Generic.Dictionary<(int Slot, int Offset), int> RigWords = new();
+    public virtual int RigWord(int slot, int offset) => RigWords.TryGetValue((slot, offset), out int word) ? word : throw new System.InvalidOperationException($"Gear slot {slot} has no controller word +0x{offset:x}.");
+    public virtual void ReadActorFile(int actor, int file) => Calls.Add($"read_file({actor},{file})");
+    public virtual void BindActorFile(int actor) => Calls.Add($"bind_file({actor})");
+    public virtual void PauseRig(int slot) => Calls.Add($"rig_pause({slot})");
     public virtual void BoardGear(int slot) { InGear[slot] = true; Calls.Add($"board({slot})"); }
     public virtual void LeaveGear(int slot) { InGear[slot] = false; Calls.Add($"leave({slot})"); }
     /// <summary>8004f34c in <see cref="Control"/>.</summary>
@@ -415,6 +505,9 @@ public class UnboundFieldHost : IFieldHost
     public System.Func<int, int, int, int, ushort[]>? Stored;
     public virtual ushort[] StoreImage(int x, int y, int width, int height) { VramCalls.Add($"store({(short)x},{(short)y},{(short)width},{(short)height})"); return Stored?.Invoke(x, y, width, height) ?? new ushort[System.Math.Max(0, (short)width * (short)height)]; }
     public virtual void LoadImage(int x, int y, int width, int height, ushort[] words) => VramCalls.Add($"load({(short)x},{(short)y},{(short)width},{(short)height})");
+    /// <summary>The directory table's words <see cref="DirectoryWord"/> reads (zeros when unset).</summary>
+    public short[] Directories = new short[61];
+    public virtual int DirectoryWord(int index) => Directories[index] & 0xffff;
     public virtual byte[] ReadFieldFile(int number) { VramCalls.Add($"read({(uint)number})"); return System.BitConverter.GetBytes(number); }
     public virtual void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight) => VramCalls.Add($"tim({System.BitConverter.ToUInt32(file)},{(short)x},{(short)y},{(short)clutX},{(short)clutY},{(short)clutWidth},{(short)clutHeight})");
     public virtual void ShiftModelTexture(int actor, int du, int dv) => VramCalls.Add($"uv({actor},{du & 0xff},{dv & 0xff})");
@@ -424,6 +517,8 @@ public class UnboundFieldHost : IFieldHost
     public virtual void StartParticles(int actor) => Calls.Add($"particles({actor})");
     public virtual void StopParticles(int actor, int mode) => Calls.Add($"particles-stop({actor},{mode})");
     public readonly System.Collections.Generic.List<(int Formation, FieldBattleReturn? Destination)> Battles = new();
+    public (int Encounter, int Scripted) EntryModes = (0, 5);
+    public virtual void SetBattleEntryMode(bool scripted, int mode) { if (scripted) EntryModes.Scripted = mode & 0xff; else EntryModes.Encounter = mode & 0xff; }
     public virtual void RequestBattle(int formation, FieldBattleReturn? destination) { Battles.Add((formation, destination)); Calls.Add($"battle({formation},{destination?.Field ?? -1},{destination?.Entry ?? -1})"); }
 }
 

@@ -58,6 +58,7 @@ internal static class UnitTests
         MovieLoopPlaysTheRequest();
         MenuRerunSetsTheRerunWord();
         MenuRequestIsServedOnce();
+        LoadScreenTailWritesTheRecord();
         MenuRidingFlagsMarkChangedSeats();
         PartyOrganizationLeavesTheField();
         Console.WriteLine($"unit tests: {_passes} passed, {_failures} failed");
@@ -96,6 +97,30 @@ internal static class UnitTests
 
     // fe 59 raises request 4 and yields; fe 87 waits while 8004f350 is set; the service (800799d4) frees the windows in use,
     // reruns entry 3 and clears the words, after which fe 87 continues.
+    private static void LoadScreenTailWritesTheRecord()
+    {
+        // The title's shape: fe 57, fe 87, then fe 83 8001 and 5b (field 490 0x00a9..0x00e3).
+        var code = new List<byte>(Code(0x00));
+        int main = code.Count;
+        code.AddRange(Code(0xfe, 0x57, 0xfe, 0x87, 0xfe, 0x83, W(0x8001), 0x00));
+        int rerun = code.Count; code.AddRange(Code(0x00));
+        var host = new UnboundFieldHost();
+        var (vm, campaign, _) = Build(1, new() { [(0, 0)] = 0, [(0, 1)] = main, [(0, 3)] = rerun }, code.ToArray(), host);
+        vm.Start(); vm.Frame();
+        Check(host.Menus.Request == FieldMenus.Load && host.Menus.Pending == 1, "fe 57 raises request 2 (module 7)");
+        Check(FieldMenuDispatch.Begin(vm), "the load screen is served");
+        host.Menus.LoadResult = 0; FieldMenuDispatch.End(vm);
+        Check(campaign.Read(0x46, false) == 0 && campaign.Read(4, false) == 4 && host.Control.Field == 4 && host.Menus.ResumeField == 4 && host.Menus.ResumeEntry == 0 && host.Control.RecordFrozen,
+            "New Game (80079ec4): variable 0x46 = 0, variable 4 = 4, 8004f34c = 4, +0x231a = 4, +0x2320 = 0, 800b02c8 = 1");
+        vm.Frame(); vm.Frame();
+        Check(host.Control.ModuleExit == 0 && host.Control.NextMode == 1 && host.Control.PlayerHold == -1, "fe 83 8001 clears 800adbd8 and names game mode 1 (800b0064), holding the player");
+        // A loaded save: the record is the loaded campaign; +0x2320 = its variable 0x54 below field 0x400 (80079f88).
+        var loaded = new SaveRecordResume { Field = 6, Entry = 9 };
+        host.Menus.Resume = loaded; host.Menus.RecordVariable = variable => variable == 0x54 ? 3 : 0; host.Menus.Request = FieldMenus.Load; host.Menus.LoadResult = 2;
+        FieldMenuDispatch.End(vm);
+        Check(campaign.Read(0x46, false) == 2 && campaign.Read(4, false) == 6 && loaded.Entry == 3, "a loaded save (80079f20): variable 0x46 = 2, variable 4 = +0x231a, +0x2320 = the record's variable 0x54");
+    }
+
     private static void MenuRequestIsServedOnce()
     {
         var code = new List<byte>(Code(0x00));                                                    // entry 0: STOP
@@ -244,11 +269,11 @@ internal static class UnitTests
 
     private static void UnimplementedOpcodeNamesItself()
     {
-        var (vm, _, _) = Build(1, new() { [(0, 0)] = 0 }, Code(0xc7, 0x00, 0x00, 0x00));
+        var (vm, _, _) = Build(1, new() { [(0, 0)] = 0 }, Code(0x2f, 0x00, 0x00, 0x00));
         try { vm.Start(); Check(false, "unimplemented opcode must throw"); }
         catch (FieldScriptException error)
         {
-            Check(error.Code == 0xc7 && error.Pc == 0 && error.Operands == "c70000" && error.Message.Contains("field interpreter") && error.Message.Contains("8009b824"),
+            Check(error.Code == 0x2f && error.Pc == 0 && error.Operands == "2f0000" && error.Message.Contains("field interpreter") && error.Message.Contains("80099ef8"),
                 $"unimplemented opcode names interpreter, opcode, operands, address and handler: {error.Message}");
         }
     }

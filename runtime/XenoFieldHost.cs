@@ -103,7 +103,22 @@ public sealed partial class XenoFieldHost : IFieldHost
         int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
         if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length || layer >= Walkmesh.Layers.Length) return 0;
         var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
-        return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? (int)Walkmesh.Layers[layer].Triangles[hit.Triangle].MaterialFlags : 0;
+        return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? (int)Walkmesh.Materials[Walkmesh.Layers[layer].Triangles[hit.Triangle].Material] : 0;
+    }
+    /// <summary>80: the material table word changes (the one walkmesh's <see cref="Xeno.Disc.FieldWalkmesh.Materials"/>), and
+    /// every scene triangle of that material takes its walk rules again (as FieldDiscDocument made them).</summary>
+    public void SetSurfaceMaterial(int material, int part, int value)
+    {
+        if (Walkmesh == null || (uint)material >= (uint)Walkmesh.Materials.Length) throw new InvalidOperationException($"80 changes material {material} of a walk surface with {Walkmesh?.Materials.Length ?? 0}.");
+        uint word = UnboundFieldHost.MaterialWord(Walkmesh.Materials[material], part, value);
+        Walkmesh.Materials[material] = word;
+        for (int layer = 0; layer < Math.Min(Walkmesh.Layers.Length, Scene.WalkmeshLayers.Length); layer++)
+        {
+            var source = Walkmesh.Layers[layer].Triangles; var target = Scene.WalkmeshLayers[layer].Triangles;
+            for (int index = 0; index < Math.Min(source.Length, target.Length); index++)
+                if (source[index].Material == material)
+                    target[index] = target[index] with { Walkable = (word & 0x800000) == 0, BlockedClasses = (int)(word >> 5 & 7), JumpBlockedClasses = (int)(word >> 3 & 3), JumpUpHill = (word & 0x400000) != 0 };
+        }
     }
     public (int X, int Y, int Z) SurfaceNormal(int actor)
     {
@@ -127,13 +142,44 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <summary>800b218c / 800b2178 (<see cref="XenoFieldState.SurfacePushScale"/>, <see cref="XenoFieldState.SurfacePushHeading"/>).</summary>
     public int SurfacePushScale { get => Field.SurfacePushScale; set => Field.SurfacePushScale = value; }
     public int SurfacePushHeading { get => Field.SurfacePushHeading; set => Field.SurfacePushHeading = value; }
-    /// <summary>8007b814 / 8007bac0 through the scene's one mover (FieldScene.MoveActor: walk surface, slides, collision):
-    /// the retail step (x, z per frame, 16.16 field units) at its own length. False when the actor has no surface under
-    /// it or did not move.</summary>
-    public bool WalkActor(int actor, Fixed3 step, int? elevation = null)
+    /// <summary>8007b814 / 8007bac0: the step along the walk surface as the scene's one mover (FieldScene.MoveActor:
+    /// walk surface, slides, layers) would take it, handed back without moving the actor (its node, triangle, layer and
+    /// heading are restored); the move commits in <see cref="CommitActor"/> after the controlled actor's step. False when
+    /// the actor has no surface under it or the mover cannot take the step.</summary>
+    public bool WalkActor(int actor, ref Fixed3 step, int? elevation = null)
     {
         string id = Id(actor);
         if (!Scene.Actors.TryGetValue(id, out var node)) return false;
+        var before = node.Position; bool player = id == Scene.PlayerId;
+        int triangle = player ? Scene.PlayerTriangle : Scene.ActorSteering.GetValueOrDefault(id)?.Triangle ?? -1;
+        bool hadLayer = Scene.ActorWalkmeshes.TryGetValue(id, out int layer); var walkLayer = Scene.WalkLayer;
+        bool hadHeading = Scene.ActorHeadings.TryGetValue(id, out float heading);
+        bool moved = Move(id, node, step, elevation);
+        var after = node.Position;
+        Scene.SetActorPosition(id, before); node.Position = before;
+        if (player) { Scene.PlayerTriangle = triangle; Scene.WalkLayer = walkLayer; }
+        else if (Scene.ActorSteering.TryGetValue(id, out var steering)) steering.Triangle = triangle;
+        if (hadLayer) Scene.ActorWalkmeshes[id] = layer; else Scene.ActorWalkmeshes.Remove(id);
+        if (hadHeading) Scene.ActorHeadings[id] = heading; else Scene.ActorHeadings.Remove(id);
+        if (!moved) return false;
+        // The step the mover took (16.16 field units, y down); an unchanged step keeps its exact words.
+        int x = (int)Math.Round((after.X - before.X) * FieldUnit), z = (int)Math.Round((after.Z - before.Z) * FieldUnit), y = (int)Math.Round(-(after.Y - before.Y) * FieldUnit);
+        if (Math.Abs(x - step.X) > 0x10 || Math.Abs(z - step.Z) > 0x10) step = new(x, y, z); else step = step with { Y = y };
+        return true;
+    }
+    /// <summary>80084a40: the actor moves by its velocity through the scene's one mover.</summary>
+    public void CommitActor(int actor, Fixed3 velocity, int? elevation)
+    {
+        string id = Id(actor);
+        if (Scene.Actors.TryGetValue(id, out var node)) Move(id, node, velocity, elevation);
+    }
+    /// <summary>800c2694 (<see cref="XenoFieldState.Input"/>).</summary>
+    public int PressedButtons => Field.Input.FramePressed;
+    /// <summary>One step of the scene's mover. The scene's own actor collision is off for every disc actor: the field's
+    /// collision is the controlled actor's step (FieldInterpreter.ControlledStep, 80084158).</summary>
+    private bool Move(string id, Node3D node, Fixed3 step, int? elevation)
+    {
+        RetireSceneCollision();
         var move = new Vector3((float)(step.X / FieldUnit), 0, (float)(step.Z / FieldUnit));
         var before = node.Position;
         if (move.LengthSquared() >= 1e-12f)
@@ -144,6 +190,15 @@ public sealed partial class XenoFieldHost : IFieldHost
         bool moved = move.LengthSquared() < 1e-12f || node.Position.DistanceSquaredTo(before) > 1e-12f;
         if (moved && elevation is int y && node.Position.Y != -y / 64f) Scene.SetActorPosition(id, node.Position with { Y = -y / 64f });
         return moved;
+    }
+    /// <summary>Every scene actor's body takes no part in the scene's own actor collision (ActorPhysicsState.Collision).</summary>
+    private void RetireSceneCollision()
+    {
+        foreach (var id in Scene.Actors.Keys)
+        {
+            if (!Scene.ActorPhysics.TryGetValue(id, out var body)) Scene.ActorPhysics[id] = body = new ActorPhysicsState();
+            if (body.Collision != false) body.Collision = false;
+        }
     }
     public int ActorLayer(int actor) => Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
     /// <summary>800adb68 (XenoFieldState.PlayerControlTick).</summary>
@@ -199,7 +254,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     public bool PartySlotInGear(int slot) => World.PartyRecord(slot) is { Mounted: true };
     /// <summary>Party drawings requested by 16, kept for the sprite lane's bank decoder (as <see cref="Sprites"/>).</summary>
     public readonly List<(int Actor, int Character, int Slot)> PartySprites = new();
-    public void PartyMemberSprite(int actor, int character, int slot) => PartySprites.Add((actor, character, slot));
+    public void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1) => PartySprites.Add((actor, character, slot));
     public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
 
     /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor.</summary>
@@ -230,8 +285,14 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         Control.Running = 0;                                                         // 800adbdc = 0 (80079514)
         var entry = Field.BattleEntry; entry.Selected = entry.Encounter;
-        if (!Field.BattleHandoff.Request(new BattleHandoff(CurrentField, formation, true, null, entry.Selected)))
+        if (!Field.BattleHandoff.Request(new BattleHandoff(ArchiveField, formation, true, null, entry.Selected)))
             throw new InvalidOperationException($"Field {CurrentField} encounter formation {formation} while another battle is pending.");
+    }
+    /// <summary>fe b8: 800b2355 / 800b2356 in the field's battle entry registers (the byte as a mode).</summary>
+    public void SetBattleEntryMode(bool scripted, int mode)
+    {
+        var entry = Field.BattleEntry; var value = BattleEntryRegisters.Mode(mode & 0xff);
+        if (scripted) entry.Scripted = value; else entry.Encounter = value;
     }
     /// <summary>800b2354 (fe d9).</summary>
     public bool AlternatePadDirections => Field.ControlsReversed != 0;
@@ -257,8 +318,63 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void RequestBattle(int formation, FieldBattleReturn? destination)
     {
         var entry = Field.BattleEntry; entry.Selected = entry.Scripted;
-        var handoff = new BattleHandoff(CurrentField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected);
+        var handoff = new BattleHandoff(ArchiveField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected);
         if (!Field.BattleHandoff.Request(handoff)) throw new InvalidOperationException($"Field {CurrentField} requested battle {formation} while another is pending.");
+    }
+    /// <summary>The field whose archive is loaded: its encounter block is the formation buffer 800658dc (copied at field
+    /// load, 80071060), which every battle request of this field reads, also after fe 84 has set 8004f34c to the field
+    /// the battle returns to.</summary>
+    public int ArchiveField { get; init; }
+    // ---- campaign words: XenoWorld ----
+    /// <summary>[8005a39c]+0x1924: XenoWorld.Gold (retail an s32).</summary>
+    public int Gold { get => unchecked((int)World.Gold); set => World.Gold = unchecked((uint)value); }
+    /// <summary>79 / 7a (80097264 / 800972ac): records 0..10 get HP = max HP (+0x4c = +0x4e) or EP = max EP (+0x50 = +0x52).</summary>
+    public void RestoreCharacters(bool ether)
+    {
+        for (int id = 0; id < 11; id++)
+        {
+            if (!World.Roster.TryGet(id, out var member)) throw new InvalidOperationException($"Character record {id} has no roster entry.");
+            if (ether) member.Ep = member.MaxEp; else member.Hp = member.MaxHp;
+        }
+    }
+    /// <summary>[8005a39c]+0x1d30: bits 0..10 are the roster's Available flags, bit 11 the field guest (XenoWorld.GuestRecruited).
+    /// Bits 12..15 have no owner yet: a write that sets one is refused.</summary>
+    public int RecruitedBits
+    {
+        get
+        {
+            int bits = World.GuestRecruited ? 1 << XenoWorld.FieldGuest : 0;
+            for (int id = 0; id < 11; id++) if (World.Roster.TryGet(id, out var member) && member.Available) bits |= 1 << id;
+            return bits;
+        }
+        set
+        {
+            if ((value & 0xf000) != 0) throw new InvalidOperationException($"Recruited bits {value:x4}: bits 12..15 have no campaign owner.");
+            for (int id = 0; id < 11; id++) World.Roster.Get(id).Available = (value & 1 << id) != 0;
+            World.GuestRecruited = (value & 1 << XenoWorld.FieldGuest) != 0;
+        }
+    }
+    /// <summary>[8005a39c]+0x1d32: XenoWorld.PartyFrameMask (u16).</summary>
+    public int PartyFrameBits { get => (int)(World.PartyFrameMask & 0xffff); set => World.PartyFrameMask = (uint)(value & 0xffff); }
+    /// <summary>fe a1 (80088360): character record +0xa0 = the Gear byte (s8).</summary>
+    public void AssignGear(int character, int gear)
+    {
+        if ((uint)character >= 11) throw new InvalidOperationException($"fe a1: character {character} has no record (retail writes past the eleven).");
+        World.Roster.Get(character).Gear.Id = (sbyte)gear;
+    }
+    /// <summary>Character record +0x4c: CharacterState.Hp.</summary>
+    public int CharacterHp(int character) => checked((int)Member(character).Hp);
+    public void SetCharacterHp(int character, int hp) => Member(character).Hp = hp & 0xffff;
+    private CharacterState Member(int character) => (uint)character < 11 && World.Roster.TryGet(character, out var member) ? member
+        : throw new InvalidOperationException($"Character {character} has no record.");
+    /// <summary>The inventory banks as XenoWorld.Inventory holds them (an empty slot is item 0, count 0).</summary>
+    public int ItemSlots(int category) => World.Inventory.Categories[category].Length;
+    public (int Item, int Count) ItemSlot(int category, int index) { var slot = World.Inventory.Categories[category][index]; return (slot.Item, slot.Quantity); }
+    public void SetItemSlot(int category, int index, int item, int count)
+    {
+        if (item == 0xff && count == 0) { World.Inventory.Categories[category][index] = default; return; }   // 8009640c's emptied slot (id 0xff)
+        if (item is <= 0 or > 255 || count is < 0 or > 99) throw new InvalidOperationException($"Item slot {category}/{index}: id {item} count {count} has no inventory form.");
+        World.Inventory.Categories[category][index] = new ItemStack { Item = item, Quantity = count };
     }
     /// <summary>8004f34c: the field control word (the disc field view starts it at the loaded field).</summary>
     public int CurrentField => Control.Field;
@@ -273,6 +389,8 @@ public sealed partial class XenoFieldHost : IFieldHost
     public FieldDialogueWindows DialogueWindows { get; } = new();
     /// <summary>The field's dialogue block (archive section 7, 800adbf0).</summary>
     public byte[] DialogueBlock { get; set; } = [];
+    /// <summary>800adbf4 (8007110c): the field's trigger quads.</summary>
+    public byte[] TriggerBlock { get; set; } = [];
     /// <summary>Kernel name slots (directory 16 file 1) for name controls; entered names come from XenoWorld.Names.</summary>
     public string[] KernelNames { get; set; } = [];
     /// <summary>
@@ -471,10 +589,16 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// 8004f308 == -1, the field music step has work left (XenoSound.PendingMusic: 80085b20 arms it, 80078b5c steps it);
     /// 800adb2c, the overlay file loader 80085560 has a read in flight (its one caller is the music bank load 80085bcc):
     /// <see cref="MusicStreaming"/>;
-    /// 800adb90, fe 4a's sound file read waits for fe 4b (set 8008ae10, cleared 8008aa04; neither opcode runs on the disc
-    /// path yet, so it is never set: their owner adds the word here).
+    /// 800adb90, fe 4a's file read waits for fe 4b (set 8008ae10, cleared 8008aa04): FieldInterpreter.FileReadPending.
     /// </summary>
-    public bool FieldBusy => MusicStreaming || Sound.PendingMusic == -1;
+    public bool FieldBusy => MusicStreaming || Sound.PendingMusic == -1 || (Interpreter?.FileReadPending ?? 0) != 0;
+    private readonly Dictionary<int, byte[]> _actorFiles = new();
+    /// <summary>fe 4a: the file's words (the copy install's directory 4).</summary>
+    public void ReadActorFile(int actor, int file) => _actorFiles[actor] = ReadFieldFile(file);
+    /// <summary>fe 4b: the file the actor's drawn object takes as +0x4c (80021bf0); the reader of that word is not traced, so
+    /// the file stays with the actor here.</summary>
+    public readonly Dictionary<int, byte[]> BoundActorFiles = new();
+    public void BindActorFile(int actor) { if (_actorFiles.Remove(actor, out var words)) BoundActorFiles[actor] = words; }
     /// <summary>98 / 12: the one transition owner takes the change (scripts stop while it is pending, 800adb1c) and
     /// the disc field view hands it to the title loop.</summary>
     public void FieldChangeRequested()

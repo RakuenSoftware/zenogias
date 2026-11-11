@@ -55,6 +55,6 @@ public partial class DiscBattleView
     private static void AddCloneActors(Godot.Collections.Dictionary document)
     {
         var objects = document["objects"].AsGodotArray();
-        for (int slot = 0x13; slot < 0x1f; slot++) objects.Add(new Godot.Collections.Dictionary { ["id"] = CloneActorBase + slot - 0x13, ["model"] = -1, ["position"] = new Godot.Collections.Array { 0, 0, 0 } });
+        for (int slot = 0x13; slot < 0x1f; slot++) objects.Add(new Godot.Collections.Dictionary { ["id"] = CloneActorBase + slot - 0x13, ["model"] = -1, ["position"] = new Godot.Collections.Array { 0, 0, 0 }, ["sprite"] = false });
     }
 }

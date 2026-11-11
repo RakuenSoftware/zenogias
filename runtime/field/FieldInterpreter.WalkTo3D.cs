@@ -96,6 +96,9 @@ public sealed partial class FieldInterpreter
             vm.Advance(2);
         });
         Register(0x139, static vm => { vm.Host.SurfacePushScale = (short)vm.ImmediateOrVariable(2); vm.Advance(4); });   // fe 39, 8008d230: 800b218c
+        // 80 (80092664 -> 800924d4): byte (+2: 0..3) of the walk surface's material word +1 (800afb20) takes the operand
+        // (800acdec +3; byte 0 ORs it in whole); other bytes change nothing.
+        Register(0x80, static vm => { vm.Host.SetSurfaceMaterial(vm.U8(1), vm.U8(2), vm.ImmediateOrVariable(3)); vm.Advance(5); });
         Register(0x7f, static vm => { vm.Host.SurfacePushHeading = (ushort)vm.ImmediateOrVariable(1); vm.Advance(3); });    // 80095300: 800b2178
         Register(0x54, static vm => { vm.WalkAt3D(); vm.Entity.Current.State = 0xffff; if (vm.WalkTo3D(0xffff)) vm.Advance(5); });     // 800975c0: to the actor of +1 at height +2
         Register(0x55, static vm =>                                                           // 8009749c: the same, at most +5 frames

@@ -27,6 +27,15 @@ public sealed partial class FieldInterpreter
         Register(0x39, static vm => vm.Store(vm.Get(vm.U16(1)) - vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d804
         Register(0x3a, static vm => vm.Store(vm.Get(vm.U16(1)) | 1 << vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d644
         Register(0x3b, static vm => vm.Store(vm.Get(vm.U16(1)) & ~(1 << vm.Operand(3, vm.U8(5), 0x40)), 6)); // 8009d408
+        // fe 0a / fe 0b packed (8008d684 / 8008d700): bit (packed &amp; 15) of the variable packed &gt;&gt; 4 set / cleared; 4 bytes.
+        Register(0x10a, static vm => { int packed = vm.U16(2), variable = packed >> 4; vm.Set(variable, vm.Get(variable) | 1 << (packed & 15)); vm.Advance(4); });
+        Register(0x10b, static vm => { int packed = vm.U16(2), variable = packed >> 4; vm.Set(variable, vm.Get(variable) & ~(1 << (packed & 15))); vm.Advance(4); });
+        Register(0xdf, static vm => { int divisor = vm.Operand(3, vm.U8(5), 0x40); vm.Store(vm.Get(vm.U16(1)) / (divisor == 0 ? 1 : divisor), 6); }); // 8009d768: 0 divides by 1
+        Register(0xde, static vm => vm.Store(unchecked(vm.Get(vm.U16(1)) * vm.Operand(3, vm.U8(5), 0x40)), 6)); // 8009d6d8
+        // 6d / 6e var angle amplitude flags (8009a6ac / 8009a768): var = (rsin / rcos(angle) * amplitude) >> 12 (8003f8b0 /
+        // 8003f8cc); angle +3 (flags 0x40), amplitude +5 (0x20); 8 bytes.
+        Register(0x6d, static vm => vm.Store(unchecked(Xeno.Battling.BattlingMath.Sin(vm.Operand(3, vm.U8(7), 0x40)) * vm.Operand(5, vm.U8(7), 0x20)) >> 12, 8));
+        Register(0x6e, static vm => vm.Store(unchecked(Xeno.Battling.BattlingMath.Cos(vm.Operand(3, vm.U8(7), 0x40)) * vm.Operand(5, vm.U8(7), 0x20)) >> 12, 8));
         Register(0x3c, static vm => vm.Store(vm.Get(vm.U16(1)) + 1, 3));         // 8009d340
         Register(0x3d, static vm => vm.Store(vm.Get(vm.U16(1)) - 1, 3));         // 8009d3a4
         Register(0x3e, static vm => vm.Store(vm.Get(vm.U16(1)) & vm.Operand(3, vm.U8(5), 0x40), 6)); // 8009d5b8
@@ -38,6 +47,9 @@ public sealed partial class FieldInterpreter
         // a8 (8009d1f0): rand() first, then the limit operand: variable = rand * (limit + 1) >> 15.
         Register(0xa8, static vm => { int draw = vm.Host.KernelRandom(); vm.Set(vm.U16(1), (int)((long)draw * (vm.ImmediateOrVariable(3) + 1)) >> 15); vm.Advance(5); });
         Register(0x92, static vm => vm.ResetSlots());                              // 800a19b0
+        // fb (8008d780): bit (u16 +1 & 0xf) of the variable at byte offset u16 +1 >> 4 (800a3018): set falls through 5
+        // bytes, clear jumps to u16 +3.
+        Register(0xfb, static vm => vm.Branch((vm.Get(vm.U16(1) >> 4 & ~1) & (1 << (vm.U16(1) & 0xf))) != 0, 5, 3));
         Register(0x84, static vm => vm.Branch(vm.Get(0) < vm.ImmediateOrVariable(1), 5, 3));  // 80096644
         Register(0x85, static vm => vm.Branch(vm.ImmediateOrVariable(1) < vm.Get(0), 5, 3));  // 800966b4
         Register(0x86, static vm => vm.Branch(vm.Get(0) == vm.ImmediateOrVariable(1), 5, 3)); // 80096724

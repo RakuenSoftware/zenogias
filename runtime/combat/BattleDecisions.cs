@@ -52,7 +52,7 @@ public sealed class BattleActionQueue
     public bool NameNext;
 }
 
-public enum TurnStage : byte { Start, Initialized, Check, Time, Selected, Status, Active, PostWait, Post, Finish, Reloaded, Finished }
+public enum TurnStage : byte { Start, Initialized, Check, Time, Selected, Status, Active, PostWait, Post, Finish, Reloaded, Finished, Poses }
 public enum BattlePhase : byte { Initializing, Waiting, Player, Enemy, PlayerEnd, Defeat, Victory, Escaped }
 
 public sealed class TurnCycle

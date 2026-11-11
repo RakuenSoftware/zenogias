@@ -20,14 +20,16 @@ public sealed class EnemySpriteRoster
     public required PsxVram Vram { get; init; }
     public required IReadOnlyList<Entry> Entries { get; init; }
 
-    public static EnemySpriteRoster Load(XenoDisc disc, int enemySet) => Read(disc.DirectoryFile(BattleSource.EnemyDirectory, enemySet * 2 + 1));
+    /// <summary>The set's roster; its atlas strips are written into <paramref name="vram"/> (the battle's one VRAM) or, without
+    /// one, into a VRAM of its own.</summary>
+    public static EnemySpriteRoster Load(XenoDisc disc, int enemySet, PsxVram? vram = null) => Read(disc.DirectoryFile(BattleSource.EnemyDirectory, enemySet * 2 + 1), vram);
 
-    public static EnemySpriteRoster Read(byte[] data)
+    public static EnemySpriteRoster Read(byte[] data, PsxVram? vram = null)
     {
         if (data.Length < 8) throw new InvalidDataException("Truncated battle sprite roster.");
         int count = data[0], column = data[1];
         if (count is < 1 or > 8 || 8 + count * 12 > data.Length) throw new InvalidDataException($"Invalid battle sprite roster count {count}.");
-        var vram = new PsxVram(); var origins = new List<(int, int)>(); var entries = new List<Entry>(); int x = column * 64 + 320;
+        vram ??= new PsxVram(); var origins = new List<(int, int)>(); var entries = new List<Entry>(); int x = column * 64 + 320;
         for (int index = 0; index < count; index++)
         {
             int at = 8 + index * 12, control = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(at)), atlas = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(at + 4));
