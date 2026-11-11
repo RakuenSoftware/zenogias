@@ -177,3 +177,19 @@ class WorldMapPackageTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class PlayerControlRulesTests(unittest.TestCase):
+    """The Yggdrasil and map Gear control constants read from the owned program (FAT file 37); needs XENO_DISC1."""
+    def test_control_tables_match_the_program(self):
+        import os
+        path=os.environ.get('XENO_DISC1')
+        if not path:self.skipTest('XENO_DISC1 is not set.')
+        from asset_pipeline.xenogears_disc import XenogearsDisc
+        with XenogearsDisc(path) as disc:
+            rules=WorldMapRules.load(disc)
+        # 80070bb4: up keeps the camera heading, right +0x400, up+right +0x200, ...; impossible pairs keep the heading.
+        self.assertEqual(rules.controls['directions'],[0,0x400,0x200,0x800,None,0x600,None,-0x400,-0x200,None,None,-0x600])
+        self.assertEqual((rules.controls['ship_turn'],rules.controls['disembark_distance'],rules.controls['descent'],rules.controls['gear_walk_out']),(0x80,0x68000,0x800,0x60))
+        self.assertEqual(rules.slide_normals[10],(0,4096))
+        self.assertEqual([row[3] for row in rules.passability[1:5]],[1,1,1,1])

@@ -32,7 +32,8 @@ class StoryRosterTests(unittest.TestCase):
             for battle in (1,5,15):self.assertEqual(story_roster(field,battle),BattleRoster((0,3),True))
         for field in (15,53,57,58):self.assertEqual(story_roster(field,7),BattleRoster((0,2)))
         for source in (0x800,0x80f,0x810,0x812,0x81f):self.assertEqual(story_roster(source,0),BattleRoster((0,2)))
-        self.assertIsNone(story_roster(0x820,0))
+        for source in (0x820,0x821,0x82f):self.assertEqual(story_roster(source,1),BattleRoster((0,3,2),True))
+        self.assertIsNone(story_roster(0x830,0))
         for field in (22,23,24):self.assertEqual(story_roster(field,0),BattleRoster((0,1,2)))
 
     def test_lair_parties_follow_the_launching_field_and_formation(self):

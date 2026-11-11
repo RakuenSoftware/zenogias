@@ -241,6 +241,15 @@ class WorldMapAssetImporter(FieldAssetImporter):
         for region,formation in self.selectable_formations(package):regions.setdefault(region,[]).append(formation)
         for region,formations in sorted(regions.items()):
             source=WORLD_MAP_ENCOUNTER_SOURCE+package.configuration*16+region;usable=[]
+            roster=getattr(BattleAssetImporter(self.disc,source,formations[0]),'roster',None)
+            if roster is not None and getattr(roster,'mounted',False):
+                # A mounted party (configuration 2: the party leaves the Yggdrasil in its Gears) installs one formation
+                # at a time, each its own complete battle; a failure leaves that formation out and the map unarmed.
+                for formation in formations:
+                    try:assets.update(BattleAssetImporter(self.disc,source,formation).install(destination,audio_cache=audio_cache));usable.append(formation)
+                    except Exception as error:missing.append(dict(source=source,region=region,formation=formation,error=(type(error).__name__+': '+str(error)).splitlines()[0]))
+                installed.extend(dict(source=source,region=region,formation=formation) for formation in usable)
+                continue
             with tempfile.TemporaryDirectory(prefix='xeno-worldmap-battle-') as temporary:
                 for formation in formations:
                     try:BattleAssetImporter(self.disc,source,formation).install(Path(temporary)/str(formation),audio_cache=audio_cache,encounters=(formation,));usable.append(formation)
