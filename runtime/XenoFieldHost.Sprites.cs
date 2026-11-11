@@ -28,6 +28,71 @@ public sealed partial class XenoFieldHost
     private readonly HashSet<int> _spritesDrew = new();
     private readonly Dictionary<int, string> _shownFrames = new();
 
+    /// <summary>Pools of scene actors the spawned children draw on (laid into the field document, <see cref="AddChildActors"/>):
+    /// sprite children 9100 + n, model children 9400 + n.</summary>
+    public const int ChildSpriteBase = 9100, ChildSpriteCount = 64, ChildModelBase = 9400, ChildModelCount = 16;
+    private readonly Dictionary<int, Wol.Engine.World.CharacterAsset> _spriteAssets = new();
+    private readonly Dictionary<BattleEffectTask, string> _childActors = new(ReferenceEqualityComparer.Instance);
+    private readonly Stack<string> _freeChildActors = new();
+    private readonly Dictionary<string, (Wol.Engine.World.CharacterAsset Asset, string Clip)> _shownChildren = new();
+    private readonly HashSet<string> _reported = new();
+    private SpriteTaskModels? _childModels;
+
+    /// <summary>The child pools, added to the field document before it loads.</summary>
+    public static void AddChildActors(Godot.Collections.Dictionary document)
+    {
+        var objects = document["objects"].AsGodotArray();
+        for (int n = 0; n < ChildSpriteCount; n++) objects.Add(new Godot.Collections.Dictionary { ["id"] = ChildSpriteBase + n, ["model"] = -1, ["position"] = new Godot.Collections.Array { 0, 0, 0 }, ["sprite"] = true });
+        SpriteTaskModels.AddActors(document, ChildModelBase, ChildModelCount);
+    }
+
+    /// <summary>Spawned children drawn in the last frame: sprite children, model children.</summary>
+    public (int Sprites, int Models) ChildrenDrawing => (_childActors.Count, _childModels?.Drawing ?? 0);
+
+    private void Report(string key, string message) { if (_reported.Add(key)) GD.Print($"XENO_FIELD_SPRITES undrawn {message}"); }
+
+    /// <summary>A spawned child's place: its task position (16.16 field units; the field never moves an actor's own task, so
+    /// a child starts where its parent's object was set up, 80023b84).</summary>
+    private static Vector3 ChildPlace(BattleEffectTask task) => ToScene(new Fixed3(task.S32(0), task.S32(4), task.S32(8)));
+
+    /// <summary>Spawned children on screen: a sprite child (+3c mode 1) shows the frame clip of the set it draws from (its
+    /// root actor's drawing, the same bank) at its place; a model child (mode 2) goes to the one model presenter over the
+    /// field's VRAM. Colour, blend and object scale of sprite children (8001f6b0) are not applied yet (reported).</summary>
+    private void PresentChildren()
+    {
+        var tasks = SpriteVm.Tasks;
+        if (_childModels == null && Vram != null) _childModels = new SpriteTaskModels(Scene, Vram.Words, Vram, ChildPlace, Report, ChildModelBase, ChildModelCount);
+        _childModels?.Present(tasks);
+        if (_freeChildActors.Count == 0 && _childActors.Count == 0) for (int n = ChildSpriteCount - 1; n >= 0; n--) _freeChildActors.Push((ChildSpriteBase + n).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var live = new HashSet<BattleEffectTask>(tasks, ReferenceEqualityComparer.Instance);
+        foreach (var (task, actor) in new List<KeyValuePair<BattleEffectTask, string>>(_childActors))
+            if (task.Released || !live.Contains(task) || (task.U32(0x3c) & 3) != 1 || task.Frame == 0) { Scene.SetCharacterVisibility(actor, false); _childActors.Remove(task); _freeChildActors.Push(actor); }
+        foreach (var task in tasks)
+        {
+            if (task.Released || (task.U32(0x3c) & 3) != 1 || task.Frame == 0) continue;
+            var root = task; while (root.Parent is { } parent) root = parent;
+            if (!_spriteActors.TryGetValue(root, out int owner) || !_spriteAssets.TryGetValue(owner, out var asset)) continue;
+            if (!ReferenceEquals(task.FrameSet, root.Primary)) { Report($"set{owner}", $"child_set task={task.Name} reason=\"a child drawing from another set than its actor bank\""); continue; }
+            if (!_childActors.TryGetValue(task, out var actor))
+            {
+                if (!_freeChildActors.TryPop(out actor!)) throw new InvalidOperationException($"Field sprite child {task.Name}: all {ChildSpriteCount} child actors are drawing.");
+                _childActors[task] = actor;
+            }
+            _shownChildren.TryGetValue(actor, out var shown);
+            if (!ReferenceEquals(shown.Asset, asset))
+            {
+                if (Scene.SetCharacter(actor, asset) != Error.Ok) throw new InvalidOperationException($"Child actor {actor} cannot take the drawing of actor {owner}.");
+                shown = (asset, "");
+            }
+            Scene.SetCharacterVisibility(actor, true);
+            string clip = $"frame.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
+            if (clip != shown.Clip && Scene.SetActorAnimation(actor, clip) != Error.Ok) throw new InvalidOperationException($"Field sprite child {task.Name} has no frame {clip}.");
+            _shownChildren[actor] = (asset, clip);
+            Scene.SetActorPosition(actor, ChildPlace(task));
+            if ((task.U32(0x3c) & 0xe0) != 0 || task.U8(0x28) != 0x80 || task.U8(0x29) != 0x80 || task.U8(0x2a) != 0x80) Report("look", $"child_look task={task.Name} reason=\"colour and blend of sprite children (8001f6b0) are not applied\"");
+        }
+    }
+
     /// <summary>The sprite task of an actor's drawn object, or null (no setup yet, or a model object).</summary>
     public BattleEffectTask? SpriteTask(int actor) => _spriteTasks.GetValueOrDefault(actor);
 
@@ -40,8 +105,9 @@ public sealed partial class XenoFieldHost
     /// the travel record's +14 = the actor, the cycle callback 80076a74; unless the setup's mode defers it, one tick at once
     /// (80023210), after which a travel word +0c of 0xff makes the object model-like (+4 |= 0x1000000, +0xea = 0xff).
     /// </summary>
-    private void SetUpSprite(int actor, in FieldSpriteSetup setup, SpriteBank bank, FieldSpritePlacement placement)
+    private void SetUpSprite(int actor, in FieldSpriteSetup setup, SpriteBank bank, FieldSpritePlacement placement, Wol.Engine.World.CharacterAsset asset)
     {
+        _spriteAssets[actor] = asset;
         var state = Actor(actor);
         Array.Clear(state.Model);
         var task = new BattleEffectTask(state.Model) { Name = $"field actor {actor}", Primary = bank, Alternate = bank, Code = bank.Data };
@@ -60,6 +126,9 @@ public sealed partial class XenoFieldHost
         var at = ActorPosition(actor);
         task.Set32(0, at.X); task.Set32(4, at.Y); task.Set32(8, at.Z);
         task.Set32(0xc, 0); task.Set32(0x10, 0); task.Set32(0x14, 0); task.Set32(0x1c, 0x10000);
+        // 80076ea0: +84 = the low half of field entity +0x24, the translation y (whole units) of the actor's model matrix
+        // (field entity +0x0c; the field load 800713f8, the placement sync 800a0cd0 and each frame's actor update write it
+        // from the position, and 80075c34 copies +0x0c..+0x28 to +0x2c..+0x48): the actor's whole y.
         task.Set16(0x84, at.Y >> 16);
         SpriteVm.StartAnimation(task, 0);                                                               // 80076f38
         SpriteVm.SetHeading(task, 0);                                                                   // 80076f44
@@ -96,9 +165,11 @@ public sealed partial class XenoFieldHost
     public void SpriteFrame()
     {
         if (Interpreter is not { } vm) return;
+        if (Control.DrawHeld) return;   // 800752d0: while 800adb05 holds the field's drawing, 800752c8 returns at once
         // 80075328 -> 8001c964: the kernel task list first: the children the actors' programs spawned (e0) run their own
         // tick (80022df4: 80023210, then the motion 80022cdc). They are not drawn yet.
         if (_spriteVm != null && _spriteVm.Tasks.Count > 0) _spriteVm.Frame();
+        if (_spriteVm != null && (_spriteVm.Tasks.Count > 0 || _childActors.Count > 0)) PresentChildren();
         foreach (var (actor, task) in _spriteTasks)
         {
             if ((uint)actor >= (uint)vm.Entities.Length) continue;
@@ -109,6 +180,18 @@ public sealed partial class XenoFieldHost
             if (run) SpriteVm.Tick(task);
         }
         PresentSprites();
+    }
+
+    /// <summary>
+    /// 800739c0 after the actor update 8008110c: 80073a4c stores the drawn view heading 800af98e = ratan2(target.z - eye.z,
+    /// target.x - eye.x) - 0x400 of the drawn eye and target (800af880 / 800af890) before this frame's camera step 80073230;
+    /// the facing pass then adds it (80073d98). Retail steps the camera after the scripts; the disc field steps it before
+    /// them (<see cref="CameraFrame"/>), so the drawn points here are the ones retail's 80073a4c reads.
+    /// </summary>
+    public void DrawnViewHeading()
+    {
+        if (Arctangent != null)
+            Camera.DrawnViewHeading = (short)(Arctangent.Atan2(Camera.TargetDrawn.Z - Camera.EyeDrawn.Z, Camera.TargetDrawn.X - Camera.EyeDrawn.X) - 0x400);
     }
 
     /// <summary>The facing pass's object step (<see cref="IFieldHost.ObjectFacing"/>): a sprite takes its drawing direction

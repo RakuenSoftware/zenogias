@@ -108,6 +108,7 @@ public partial class ValidateDiscWalkers : Node
                         last[actor] = at;
                     }
                     if (tick % 30 == 0 && moved.Count > 0) GD.Print($"DISC_WALKERS tick={tick} field={view.FieldId} {string.Join(" ", moved)}");
+                    if (tick % 30 == 0 && view.Host.ChildrenDrawing is { } children && children != (0, 0)) GD.Print($"DISC_WALKERS tick={tick} field={view.FieldId} children sprites={children.Sprites} models={children.Models} tasks={view.Host.SpriteVm.Tasks.Count}");
                     if (captureTicks.Contains(tick) && capture != "" && DisplayServer.GetName() != "headless")
                     {
                         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);

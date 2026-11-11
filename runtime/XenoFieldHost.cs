@@ -397,7 +397,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void ActorSprite(int actor, in FieldSpriteSetup setup)
     {
         Sprites.Add((actor, setup));
-        if (Drawings?.Bind(Scene, actor, setup) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement);
+        if (Drawings?.Bind(Scene, actor, setup) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement, bound.Asset);
     }
     /// <summary>d6: the engine's dialogue transition length (FieldScene.SetDialogueTransition); the mode word has no other reader yet.</summary>
     public int DialogueTransitionMode { get; private set; }
@@ -588,8 +588,6 @@ public sealed partial class XenoFieldHost : IFieldHost
         if (Arctangent != null)
         {
             Camera.ViewHeading = (short)(Arctangent.Atan2(Camera.TargetGoal.Z - Camera.EyeGoal.Z, Camera.TargetGoal.X - Camera.EyeGoal.X) - 0x400);
-            // 80073a4c: the same from the drawn eye and target (800af880 / 800af890), which the sprites' facing adds (80073d98).
-            Camera.DrawnViewHeading = (short)(Arctangent.Atan2(Camera.TargetDrawn.Z - Camera.EyeDrawn.Z, Camera.TargetDrawn.X - Camera.EyeDrawn.X) - 0x400);
         }
         // 80071cb4 -> 80071a8c: the layers advance while the field loop's screen state is 2; the 800adc08 hold (b4 sets
         // it, b3 and the field entry clear it) keeps a finished layer active.

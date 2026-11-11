@@ -68,14 +68,14 @@ public sealed class FieldSpriteDrawings : IDisposable
 
     /// <summary>Binds the requested drawing to a sprite actor (object-table flag 0x40) and hands back its bank and placement
     /// for the actor's sprite task; a model object keeps its model (null).</summary>
-    public (SpriteBank Bank, FieldSpritePlacement Placement)? Bind(FieldScene scene, int actor, in FieldSpriteSetup setup)
+    public (SpriteBank Bank, FieldSpritePlacement Placement, CharacterAsset Asset)? Bind(FieldScene scene, int actor, in FieldSpriteSetup setup)
     {
         if ((uint)actor >= (uint)_archive.ObjectsCount || !_archive.Object(actor).Sprite) return null;
         var placement = FieldSpritePlacement.For(_archive, setup);
         var (asset, bank) = Bank(placement, scene.PresentationHz);
         var error = scene.SetCharacter(actor.ToString(), asset);
         if (error != Error.Ok) throw new InvalidOperationException($"Actor {actor} cannot take sprite bank member {setup.BankMember}: {error}");
-        return (bank, placement);
+        return (bank, placement, asset);
     }
 
     public void Dispose() { foreach (var asset in _decoded.Values) asset.Dispose(); _decoded.Clear(); }

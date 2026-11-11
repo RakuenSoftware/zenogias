@@ -44,6 +44,7 @@ public partial class DiscFieldView : Node3D
             var archive = FieldArchive.Load(disc, FieldId);
             var data = FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc));
             var (document, textures) = FieldDiscDocument.Build(data);
+            XenoFieldHost.AddChildActors(document); // the actors the sprite programs' spawned children draw on
             // Retail's views are proper rotations of its y-down coordinates (look-at 80073750): draw mirrored.
             // The player is held by the scripts' own rule (a7: a choice waits or 800b2176), not by an open window.
             Field = new FieldScene { MirrorView = XenoHandedness.MirrorView, DialoguesHoldPlayer = false }; AddChild(Field);
@@ -149,6 +150,7 @@ public partial class DiscFieldView : Node3D
         Host.CameraFrame();
         Interpreter.Frame();
         Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
+        Host.DrawnViewHeading(); // 800739c0 -> 80073a4c after 8008110c: 800af98e
         Interpreter.FacingPass(); // 800739c0 -> 80073c84: facing +0x108 eases; the drawn objects face it
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen

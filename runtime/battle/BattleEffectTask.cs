@@ -25,6 +25,9 @@ namespace Xeno.Battle;
 /// controller's (800bc018).</summary>
 public enum BattleEffectTicker : byte { Sprite, EndsWithProgram, CameraController, ModuleDrawing, Orbit }
 
+/// <summary>The model format of a sprite task's drawing object.</summary>
+public enum SpriteModelKind : byte { Tmd, FieldModelBlock, FieldModel }
+
 public sealed class BattleEffectTask
 {
     public BattleEffectTicker Ticker;
@@ -88,6 +91,10 @@ public sealed class BattleEffectTask
     /// <summary>The drawing routine a sub-opcode installed in the kernel task (+1c; sub 2c: 80025a88), 0 = the type's.</summary>
     public uint DrawRoutine;
     public int ModelAt = -1;
+    /// <summary>What <see cref="Model"/> holds at <see cref="ModelAt"/>: a TMD (f3, the battle's 800c1a84), one sprite-model
+    /// block (f5, prepared by 8002c59c) or a field model whose first block header object +34 names (f6, 8002c3e8, the
+    /// model starting 10h before).</summary>
+    public SpriteModelKind ModelKind;
     /// <summary>+7c: the travel record a sprite made outside a battle carries (8002435c sets +a8 bit 0 and clears its +18 when
     /// 800591ad is clear; in a battle it clears the bit and the record's +8 / +0c). Kernel handlers read it while the bit is
     /// set: +00 the vertical speed a1 takes, +04 the gravity a3 takes (each when non-zero), +0c the word c6 / c9 write
