@@ -37,6 +37,13 @@ public sealed class XenoFieldHost : IFieldHost
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
     /// <summary>The game's one sound service (<see cref="XenogearsAssets.Sound"/>).</summary>
     public required IFieldSound Sound { get; init; }
+    /// <summary>80086200: the actor's drawn position projected by the scene camera, in the 320-pixel retail screen.</summary>
+    public int ActorScreenX(int actor)
+    {
+        if (!Scene.Actors.TryGetValue(actor.ToString(System.Globalization.CultureInfo.InvariantCulture), out var node) || Scene.Camera == null) return 160;
+        float x = Scene.Camera.UnprojectPosition(node.GlobalPosition).X, width = Scene.GetViewport().GetVisibleRect().Size.X;
+        return (int)(x * 320 / width);
+    }
     /// <summary>8008a558: disc reads complete synchronously at runtime, so the reader is never busy.</summary>
     public bool DiscBusy => false;
     /// <summary>800adbdc: set at field start (80077fe4), cleared when the field is left (80079514): the transition owner's

@@ -48,6 +48,9 @@ class SoundSandbox(base.Sandbox):
             0x80028a60: lambda a: 0,
             0x80037fd8: lambda a: self.calls.append('bank-finish') or 0x7777,
             0x80085eec: lambda a: self.calls.append('close-held'),
+            0x8003a20c: lambda a: self.calls.append(f'stop-channel {a[0]}'),
+            0x80039f9c: lambda a: self.calls.append(f'play-channel {a[0]} {a[1]} {a[2]} {a[3]}'),
+            0x80086200: self.project,
             0x8001b66c: lambda a: self.calls.append('release'),
             0x80085b20: lambda a: self.calls.append(f'request {a[0]}'),
             0x8003bdfc: lambda a: 0,
@@ -69,6 +72,10 @@ class SoundSandbox(base.Sandbox):
         if a[0] & 0xffffffff != MUSIC_HANDLE: raise RuntimeError(f'{name} on {a[0]:x}, not the music handle')
         self.calls.append(f'{name} {a[1]} {a[2]}')
 
+    def project(self, a):
+        x = self.case['sources']['screen_x'][a[0]]
+        self.w(a[1] & 0xffffffff, struct.pack('<i', x)); self.w(a[2] & 0xffffffff, struct.pack('<i', 112))
+
     def free(self, a):
         self.read['freed'] = a[0] & 0xffffffff
 
@@ -84,6 +91,14 @@ class SoundSandbox(base.Sandbox):
             original(0x80062528, struct.pack('<I', MUSIC_HANDLE))
             original(SLOTS, struct.pack('<4I', *(0x5100 + slot for slot in range(4))))
             original(0x800afd18, struct.pack('<I', sound['phase_slot']))
+            if 'sources' in case:
+                src = case['sources']
+                for k in range(3): original(0x800afe88 + 6 * k, struct.pack('<3H', src['voices'][2 * k], src['voices'][2 * k + 1], 0))
+                original(0x800b22e0, struct.pack('<h', src['listener'])); original(0x800b21ac, struct.pack('<h', src['range']))
+                original(0x800b226c, struct.pack('<i', src['controlled']))
+                for actor, (sid, vol, mode) in enumerate(src['entity_sound']):
+                    base_address = base.ENTITIES + actor * 0x200
+                    original(base_address + 0x10a, struct.pack('<H', sid)); original(base_address + 0x10c, bytes([vol, mode]))
             original(0x8004f308, struct.pack('<i', sound['pending']))
             original(0x8004f340, struct.pack('<i', sound['start_volume']))
             original(0x8004f354, struct.pack('<I', 1 if sound['bank_loading'] else 0))
@@ -93,8 +108,10 @@ class SoundSandbox(base.Sandbox):
         def emu_start(*args, **kwargs):
             prepare(); return start(*args, **kwargs)
         self.cpu.emu_start = emu_start
+        saved = self.table[0x13]
+        if case.get('sources', {}).get('frame'): self.table[0x13] = 0x80086908
         try: after = super().run(case)
-        finally: self.cpu.emu_start = start
+        finally: self.cpu.emu_start = start; self.table[0x13] = saved
         if 'freed' in self.read:
             slot = struct.unpack('<I', self.r(0x800afd18, 4))[0]
             if self.read['freed'] != 0x5100 + slot: raise RuntimeError('fe b0 freed another slot than it names')
@@ -106,6 +123,10 @@ class SoundSandbox(base.Sandbox):
             slot = sound['phase_slot']
             if struct.unpack('<I', self.r(SLOTS + 4 * slot, 4))[0] != 0x7777: raise RuntimeError('fe b0 phase 1 stored the bank elsewhere')
         after['calls'] = self.calls
+        if 'sources' in case:
+            after['sources'] = dict(voices=[v for k in range(3) for v in struct.unpack('<2H', self.r(0x800afe88 + 6 * k, 4))], listener=struct.unpack('<h', self.r(0x800b22e0, 2))[0],
+                                   range=struct.unpack('<h', self.r(0x800b21ac, 2))[0],
+                                   entity_sound=[[struct.unpack('<H', self.r(base.ENTITIES + a * 0x200 + 0x10a, 2))[0], *self.r(base.ENTITIES + a * 0x200 + 0x10c, 2)] for a in range(base.ACTOR_COUNT)])
         after['music'] = list(struct.unpack('<i', self.r(0x8004f324, 4))) + list(struct.unpack('<i', self.r(0x8004f308, 4))) + list(struct.unpack('<i', self.r(0x8004f340, 4)))
         return after
 
@@ -131,6 +152,11 @@ def instruction(rng, op):
         b = struct.pack('<h', rng.randrange(0, 0x200)) if flags & 0x40 else struct.pack('<H', base.variable(rng))
         return bytes([0xfe, sub]) + a + b + bytes([flags])
     if op in (0x72, 0x75): return bytes([op]) + (struct.pack('<H', 0x8000 | rng.choice([0xff, rng.randrange(0, 0x60)])) if rng.random() < 0.7 else struct.pack('<H', base.variable(rng)))
+    if op == 0x13: return bytes([0x13])
+    if sub in (0x13, 0x14): return bytes([0xfe, sub]) + (struct.pack('<H', 0x8000) if rng.random() < 0.2 else operand(rng)) + operand(rng)
+    if sub == 0x8a: return bytes([0xfe, sub]) + struct.pack('<H', 0x8000 | rng.randrange(0, 4))
+    if sub == 0x98: return bytes([0xfe, sub]) + struct.pack('<H', 0x8000 | rng.choice([0x3ff, 0x200, 0x100, rng.randrange(1, 0x800)]))
+    if op == 0x13: return bytes([0x13])
     if sub == 0xb0:
         if rng.random() < 0.5: return bytes([0xfe, sub, 1])
         resource = rng.choice([rng.randrange(0, 0x40), 0x80 | rng.randrange(0, 0x40)])
@@ -138,7 +164,7 @@ def instruction(rng, op):
     raise ValueError(op)
 
 
-OPCODES = [0x72, 0x75, 0x74, 0x15d, 0x162, 0x163, 0x164, 0x165, 0x166, 0x18c, 0x10e, 0x10f, 0x1b0]
+OPCODES = [0x13, 0x113, 0x114, 0x18a, 0x198, 0x72, 0x75, 0x74, 0x15d, 0x162, 0x163, 0x164, 0x165, 0x166, 0x18c, 0x10e, 0x10f, 0x1b0]
 
 
 def main():
@@ -154,6 +180,14 @@ def main():
                         camera=base.camera_block(rng), screen=base.screen_block(rng), release=rng.randrange(4), positions=[[rng.randrange(-0x40000000, 0x40000000) for _ in range(3)] for _ in range(base.ACTOR_COUNT)],
                         sound=dict(music_active=rng.random() < 0.5, requested=rng.choice([0xff, rng.randrange(0, 0x60)]), field_change=rng.random() < 0.5,
                                    busy=rng.random() < 0.2, pending=rng.choice([-1, 0, 0]), start_volume=rng.choice([-1, 0]), bank_loading=rng.random() < 0.2, running=rng.random() < 0.8, tracks=rng.choice([0, rng.randrange(1 << 24)]), phase_slot=rng.randrange(4)))
+            if op in (0x13, 0x113, 0x114, 0x18a, 0x198):
+                def voice(): return [rng.randrange(4), rng.randrange(1, 400)] if rng.random() < 0.5 else [0xffff, 0xffff]
+                case['sources'] = dict(frame=op == 0x13, voices=voice() + voice() + voice(), listener=rng.choice([0, 0, 1, 2, 3]),
+                                       range=rng.choice([0x3ff, 0x200, rng.randrange(0x40, 0x800)]), controlled=rng.randrange(4),
+                                       entity_sound=[[rng.randrange(1, 400), rng.randrange(256), rng.choice([0xff, 0, 0x80])] for _ in range(base.ACTOR_COUNT)],
+                                       screen_x=[rng.randrange(-40, 360) for _ in range(base.ACTOR_COUNT)])
+                for actor in range(base.ACTOR_COUNT):
+                    case['positions'][actor] = [rng.randrange(-0x2000000, 0x2000000) for _ in range(3)]
             case['after'] = box.run(case)
             cases.append(case)
     Path(out).write_text(json.dumps(cases))

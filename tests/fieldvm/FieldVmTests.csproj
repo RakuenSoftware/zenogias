@@ -15,6 +15,7 @@
     <Compile Include="../../runtime/battling/BattlingMath.cs" />
     <Compile Include="../../runtime/battling/BattlingRandom.cs" />
     <Compile Include="../../runtime/field/*.cs" />
+    <Compile Include="../../runtime/battling/BattlingMath.cs" />
     <Compile Include="*.cs" />
   </ItemGroup>
   <!-- The architecture rules fail the build when interpreter/decoder code conditions on field, actor or battle numbers. -->

@@ -54,6 +54,9 @@ public interface IFieldHost
     /// <summary>800adbdc != 0: the field is running (set -1 at field start 80077fe4, cleared on leaving 80079514); the music
     /// opcodes 72/75 wait for it (8008f728).</summary>
     bool FieldRunning { get; }
+    /// <summary>80086200: the actor's screen x through the field camera (its drawn position, RotTransPers), for the pan of
+    /// its positional sound.</summary>
+    int ActorScreenX(int actor);
     /// <summary>8008a558: the disc reader is busy (800adb2c set or 800286cc reading); fe b0 waits (8008aadc).</summary>
     bool DiscBusy { get; }
     // ---- actor family (FieldInterpreter.Actors.cs) ------------------------------------------------------------------
@@ -163,6 +166,8 @@ public class UnboundFieldHost : IFieldHost
     public RecordingFieldSound RecordedSound { get; } = new();
     public virtual IFieldSound Sound => RecordedSound;
     public bool DiscBusy { get; set; }
+    public readonly System.Collections.Generic.Dictionary<int, int> ScreenX = new();
+    public virtual int ActorScreenX(int actor) => ScreenX.TryGetValue(actor, out int x) ? x : throw new System.ArgumentOutOfRangeException(nameof(actor), $"Actor {actor} has no screen position.");
     public bool FieldRunning { get; set; } = true;
 
     /// <summary>Host calls in order, as "name(arguments)" (tests compare them with the retail routines' calls).</summary>
