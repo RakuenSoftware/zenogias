@@ -57,6 +57,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         // The item command's drawing (f5, 800b93ac) runs on this playback: the command ring offers Items (the converter
         // path's view enabled it only with installed item drawings).
         state.Controls.ItemsEnabled = true;
+        // The turn routine's end poses (800bfe48) are drawn here: the battle loop waits for them.
+        state.TurnEnd.Presented = true;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
             if (state[slot].Filled && state[slot].Mounted) { Gears = new BattleGears(encounter, disc, enemySet, arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, random); GearAnimationStart = Gears.TargetAnimation; Gears.Results = GearResult; Gears.HitDisplay = GearHits; break; }
         EnemySpriteRoster? roster = null;
@@ -283,14 +285,18 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         {
             _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null; _gearAction = false;
             StartDriver(state);
+            // 800b94ac: the action's defeated record ORs its mask (+172) into 800c3608.
+            DefeatedPoses |= playback.Current.DefeatedMask;
             Begin(state, playback.Current);
         }
         ReadBodies();
+        Vm.HeldButtons = state.Controls.Buttons;   // 800bec18: the battle frame reads pad 1 into 800cbb08
         Vm.LoadModule();   // 800bea48: the battle frame loads the module the sets name (800beb04)
         if (Vm.CastRequest != null && Vm.Actor != null) { Vm.CastRequest = null; RunCast(); }
         Vm.Frame();
         Gears?.Frame();
         AdvanceTravel();
+        AdvanceTurnEnd();
         if (Trace && _travel is { } traced && !traced.Arrived) Console.WriteLine($"TRACE frame {Frames} pos ({traced.Task.S32(0) >> 16},{traced.Task.S32(4) >> 16},{traced.Task.S32(8) >> 16}) v ({traced.Task.S32(0xc)},{traced.Task.S32(0x10)},{traced.Task.S32(0x14)}) g {traced.Task.S32(0x1c)} speed {traced.Task.S32(0x18)} anim {traced.Task.Animation} cursor 0x{traced.Task.Cursor:x} wait {traced.Task.Wait} ground {traced.Task.S16(0x84)}");
         Publish();
         _eventDrawings.RemoveWhere(task => task.Released || task.Cursor < 0);
@@ -325,6 +331,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     {
         Camera.RestoreMode = 0; Vm.SignalRaised = false; PreparedVariant = 0;   // 800b8ab0: 800c3df0 = 0
         var actor = state.Queue.Actor; if (actor == null) return;
+        DefeatedPoses &= ~(1 << actor.Slot);   // 800b8a74
         // 800bf3e8: the action's targets (record +14e) in slot order, each aimed at the actor (+74), the actor at the first.
         ReadBodies();
         Vm.Targets.Clear();

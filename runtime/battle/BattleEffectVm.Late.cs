@@ -1,0 +1,85 @@
+using System;
+
+namespace Xeno.Battle;
+
+/// <summary>
+/// 9e, the object's light words (f9 5b..5e), the cue sound f9 52 and the module 4 / 5 drawings (c3 24 / 25).
+/// </summary>
+public sealed partial class BattleEffectVm
+{
+    /// <summary>800cbb08: pad 1's held buttons as 800bec18 reads them each battle frame (8003569c: low byte L2 R2 L1 R1
+    /// triangle circle cross square, high byte select L3 R3 start up right down left).</summary>
+    public int HeldButtons;
+
+    /// <summary>The module 4 / 5 files, matched whole (directory 14 file 4 / 5, both discs).</summary>
+    private const string StretchModule = "6b53e33996d44b095b1264a6301956672547550c877a9589b50f05460b8c54ab", TrailModule = "f47e5565d4b6159c48bbe1ca09c4c9ca12948d65d1324739f120e5fe4cd80d32";
+
+    private static void RegisterLateOpcodes()
+    {
+        // 9e 800c188c: +9e = 1; while select (800cbb08 bit 100h) is not held the cursor stays and the step ends, else the
+        // cursor advances and the step goes on (its wait ends it at the loop head).
+        Register(static (vm, task, at, o) =>
+        {
+            task.Wait = 1;
+            return (vm.HeldButtons & 0x100) != 0 ? Exit.Advance : Exit.Stop;
+        }, 0x9e);
+        // f9 5b / 5c (800b48ec / 800b4904 -> 800b6990): the drawing object's +44 / +4c (three s16) = the record at operand +
+        // s16; 5d / 5e (800b491c / 800b4934 -> 800b69e4): += it.
+        for (int k = 0; k < 4; k++)
+        {
+            int field = (k & 1) == 0 ? 0x44 : 0x4c; bool add = k >= 2;
+            RegisterSub((vm, task, at, o) =>
+            {
+                int record = o.At + o.S16(0); var d = o.Data;
+                for (int axis = 0; axis < 3; axis++)
+                {
+                    int value = (short)(d[record + axis * 2] | d[record + axis * 2 + 1] << 8);
+                    task.SetObject16(field + axis * 2, add ? task.ObjectS16(field + axis * 2) + value : value);
+                }
+            }, 0x5b + k);
+        }
+        // f9 52 800b42ac: with a sound set (+50), 80039ec4(set +14 << 16 | u8, u8 channel): the sound on driver channel
+        // (channel & fe) ^ 8 (the host gets the channel in bits 8.. of the sound).
+        RegisterSub(static (vm, task, at, o) => { if (task.SoundSet != null) vm.Host.Sound(task, task.SoundSet, o[0] | o[1] << 8, 0x80039ec4); }, 0x52);
+        // c3 24 800b4cdc -> 801fc7b0 (module 4): a module drawing task (8001d1d8, tick 801fc0ec, draw 801fc508) holding the
+        // task (+48), its offset +38..+40 = 0; the task's +ac bit 5 is set. Each frame the offset gathers the task's velocity
+        // and the task's place gives it back (the drawing stretches from the place).
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            if (vm.ModuleIdentity() != StretchModule) throw new BattleEffectException($"Battle effect c3 24 on {task.Name} calls 801fc7b0 of module {vm.ModuleLoaded}, whose code is not module 4's (the routine at that address is not ported).");
+            task.SpeedWord |= 0x20;
+            vm.StartModuleDrawing(task, new BattleStretchDrawing(task), "stretch");
+        }, 0x24);
+        // c3 25 800b4cf0 -> 801fc6fc (module 5): a module drawing task (tick 801fc0ec, draw 801fc5c4) holding the task (+58),
+        // +38..+40 = 0 and +48..+50 the task's place; +ac bit 5 set. Each frame +38 -= the task's forward speed +18.
+        RegisterSub(static (vm, task, at, o) =>
+        {
+            if (vm.ModuleIdentity() != TrailModule) throw new BattleEffectException($"Battle effect c3 25 on {task.Name} calls 801fc6fc of module {vm.ModuleLoaded}, whose code is not module 5's (the routine at that address is not ported).");
+            task.SpeedWord |= 0x20;
+            vm.StartModuleDrawing(task, new BattleTrailDrawing(task, task.S32(0), task.S32(4), task.S32(8)), "trail");
+        }, 0x25);
+    }
+}
+
+/// <summary>Module 4's drawing (801fc7b0; tick 801fc0ec): offset +38..+40 += the task's velocity, the task's place -= it.</summary>
+public sealed class BattleStretchDrawing(BattleEffectTask task) : BattleModuleDrawing
+{
+    public readonly BattleEffectTask Task = task;
+    public int X, Y, Z;
+    public override void Tick()
+    {
+        int vx = Task.S32(0xc), vy = Task.S32(0x10), vz = Task.S32(0x14);
+        X += vx; Y += vy; Z += vz;
+        Task.Set32(0, Task.S32(0) - vx); Task.Set32(4, Task.S32(4) - vy); Task.Set32(8, Task.S32(8) - vz);
+    }
+}
+
+/// <summary>Module 5's drawing (801fc6fc; tick 801fc0ec): +48..+50 the place it started from, +38 -= the task's forward
+/// speed +18 each frame.</summary>
+public sealed class BattleTrailDrawing(BattleEffectTask task, int x, int y, int z) : BattleModuleDrawing
+{
+    public readonly BattleEffectTask Task = task;
+    public readonly int StartX = x, StartY = y, StartZ = z;
+    public int Length;
+    public override void Tick() => Length -= Task.S32(0x18);
+}

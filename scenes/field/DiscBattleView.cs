@@ -232,7 +232,9 @@ public partial class DiscBattleView : Node3D
             int identifier = ReferenceEquals(set, SoundResident) ? sound.BattleSetIdentifier : ReferenceEquals(set, bundle) ? bundleIdentifier : -1;
             if (identifier < 0) return;
             if (routine == 0x8003a14c) sound.StopSetSound(identifier, number);
-            else if (routine == 0x80039db8) sound.PlayReservedSetSound(identifier, number); else sound.PlaySetSound(identifier, number);
+            else if (routine == 0x80039db8) sound.PlayReservedSetSound(identifier, number);
+            else if (routine == 0x80039ec4) sound.PlaySetSoundOn(identifier, number & 0xff, number >> 8);
+            else sound.PlaySetSound(identifier, number);
         };
         // 800b39c0 through the one fader of the battle host.
         Playback.Fader = (mode, red, green, blue, duration) => Host.Fader(duration, mode, red, green, blue);

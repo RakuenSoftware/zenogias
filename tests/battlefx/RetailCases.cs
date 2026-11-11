@@ -66,6 +66,8 @@ internal static class RetailCases
                 if (op == 0xa7 && (task.Code[item.GetProperty("at").GetInt32() + 1] & 0x80) != 0 && vm.GlobalPause != item.GetProperty("global_pause").GetInt32()) differences.Add("80059428");
                 var objectAfter = Convert.FromHexString(item.GetProperty("object_after").GetString()!);
                 for (int i = 0; i < 0xc; i++) if (objectAfter[i] != task.Object[i]) { differences.Add($"object+{i:x} {task.Object[i]:x2}!={objectAfter[i]:x2}"); break; }
+                // Cases recorded with the whole object: type 15's light words +44..+51 too.
+                if (objectAfter.Length >= 0x52) for (int i = 0x44; i < 0x52; i++) if (objectAfter[i] != task.Object[i]) { differences.Add($"object+{i:x} {task.Object[i]:x2}!={objectAfter[i]:x2}"); break; }
                 if (differences.Count > 0) problem = string.Join(' ', differences.Take(8));
             }
             var (pass, fail) = perOp.GetValueOrDefault(op);

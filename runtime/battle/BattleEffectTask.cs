@@ -60,8 +60,9 @@ public sealed class BattleEffectTask
     public Xeno.Disc.SpriteBank? FrameSet => OnAlternate ? Alternate : Primary;
     /// <summary>+60: the bank offset of the frame alias table (be with bit 15), -1 = none.</summary>
     public int AliasTable = -1;
-    /// <summary>+20: the task's drawing object (rotation +00..+04, scale +06/+08/+0a, colour +38..+3c), in retail layout.</summary>
-    public readonly byte[] Object = new byte[0x40];
+    /// <summary>+20: the task's drawing object (rotation +00..+04, scale +06/+08/+0a, colour +38..+3c, type 15's light angles
+    /// +44..+48 and colour +4c..+50), in retail layout.</summary>
+    public readonly byte[] Object = new byte[0x54];
     public short ObjectS16(int at) => BinaryPrimitives.ReadInt16LittleEndian(Object.AsSpan(at));
     public void SetObject16(int at, int value) => BinaryPrimitives.WriteInt16LittleEndian(Object.AsSpan(at), unchecked((short)value));
     /// <summary>The drawing object's subgroup table (object +34, eight bytes per subgroup): rotations x/y/z at +2/+4/+6;

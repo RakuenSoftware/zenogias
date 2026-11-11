@@ -526,6 +526,13 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 if (cycle.Stage == TurnStage.Finish)
                 {
                     var tick = TurnEndStatus(battle, participant); if (!tick.Succeeded) return tick;
+                    // 80072238: the end poses (800bfe48) run before the turn's reload; the presenter completes them.
+                    if (battle.TurnEnd.Presented) { battle.TurnEnd.Requested = checked(battle.TurnEnd.Requested + 1); cycle.Stage = TurnStage.Poses; return CommandResult.Success; }
+                    cycle.Stage = TurnStage.Poses;
+                }
+                if (cycle.Stage == TurnStage.Poses)
+                {
+                    if (battle.TurnEnd.Requested != battle.TurnEnd.Completed) return CommandResult.Success;
                     if (!participant.Filled || participant.Hp <= 0) { participant.ReadinessReady = -1; cycle.Stage = TurnStage.Check; continue; }
                     timing.ReloadCompletedSlot = -1; timing.ReloadTarget = participant; cycle.Stage = TurnStage.Reloaded; return CommandResult.Success;
                 }
