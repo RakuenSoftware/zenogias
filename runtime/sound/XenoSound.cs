@@ -86,6 +86,7 @@ public sealed partial class XenoSound : Xeno.Field.IFieldSound
     /// <summary>Field start: slots 1 and 3 take the boot banks (80077f18/80077f20); the common field set is registered (80085890).</summary>
     public void EnterField()
     {
+        BattleMusic = DefaultBattleMusic; // 80070a28
         FieldSlots[1] = _bootSlot1; FieldSlots[3] = _bootSlot3;
         if (_fieldSet == 0) _fieldSet = Driver.RegisterSoundSet(File(FieldDirectory, 0xa8));
     }

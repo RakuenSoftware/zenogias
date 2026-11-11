@@ -14,6 +14,10 @@ public sealed partial class XenoSound
     /// <summary>800b2290's field-start value (80070a28): the field's battle piece unless a script changes it.</summary>
     public const int DefaultBattleMusic = 0x1d;
 
+    /// <summary>800b2290: the field's battle piece, 0x1d at field start (80070a28; <see cref="EnterField"/>).</summary>
+    public int BattleMusic { get; set; } = DefaultBattleMusic;
+    /// <summary>800afc78: the field piece requested when the battle started (800783cc), requested again on return.</summary>
+    public int FieldMusicBeforeBattle { get; private set; } = 0xff;
     private uint _entrySet, _eventSet;
     private int _entryIdentifier, _eventIdentifier;
     private byte[]? _entryTable;
@@ -39,6 +43,7 @@ public sealed partial class XenoSound
     /// </summary>
     public void StartBattleMusic(int music)
     {
+        FieldMusicBeforeBattle = RequestedMusic;
         if (CurrentMusic == music) return;
         if (CurrentMusic != -1) HoldMusic();
         ReleaseMusic();
@@ -53,6 +58,7 @@ public sealed partial class XenoSound
     /// a held piece is marked to resume (8004f348 = 1 when 8004f2fc is set) and the field piece requested (80085b20), so the
     /// step resumes the held piece over 0xf0 ticks (80085e74 -> 80039b68) or starts the piece afresh.
     /// </summary>
+    public void EndBattleMusic() => EndBattleMusic(FieldMusicBeforeBattle);
     public void EndBattleMusic(int fieldMusic)
     {
         if (CurrentMusic == fieldMusic) return;
