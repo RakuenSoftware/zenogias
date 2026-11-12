@@ -23,10 +23,14 @@ public sealed record GearShopGear(int Gear, int Rig, int Animation, int Ground, 
     /// 546h) (one light, toward the light, retail y down: from above), the colour matrix work+2b8h with column 0 = (600h,
     /// 600h, 600h) (light 0 white at 600h / 1000h), the other rows and columns 0, and SetBackColor (8004a0ec) (3ch, 3ch, 3ch),
     /// i.e. BK 3c0h / 1000h. The mecha module draws each record with the light matrix times its rotation (801dd31c..801dd36c,
-    /// SetLightMatrix 80049f2c) and lights the faces by NCS / NCT (8002f464 / 8002f660): colour = RGBC x (BK + LCM x
-    /// max(0, L . n)).</summary>
+    /// SetLightMatrix 80049f2c) and lights the faces by NCS / NCT (8002f464 / 8002f660, command words 0c8041eh / 0d80420h:
+    /// sf 12, lm on): IR = max(0, L . n) (4.12), MAC = BK x 1000h + LCM x IR >> 12, colour = MAC >> 4 saturated; RGBC's colour
+    /// is not read (only its code byte passes on). The texel is modulated by colour / 80h (the GPU), so the face's factor is
+    /// (BK + LCM x max(0, L . n)) / <see cref="ColourUnit"/>: 3ch/80h facing away, 9ch/80h facing the light.</summary>
     public static readonly (int X, int Y, int Z) LightDirection = (0x546, -0xe39, 0x546);
     public const int LightColour = 0x600, BackColour = 0x3c0;
+    /// <summary>The GTE value of an unchanged texel: 80h after NCS's >> 4.</summary>
+    public const int ColourUnit = 0x800;
 
     public static GearShopGear? For(MenuProgram program, int gear)
     {
