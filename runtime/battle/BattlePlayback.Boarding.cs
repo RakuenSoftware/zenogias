@@ -21,6 +21,8 @@ public sealed partial class BattlePlayback
         var gears = new BattleGears(_encounter, _disc, _enemySet, _arenaConfiguration, Vm.Terrain!, Camera, Vm.Arctangent!, _random);
         GearAnimationStart = gears.TargetAnimation; gears.Results = GearResult; gears.RecordKind = RecordKind; gears.HitDisplay = GearHits;
         gears.Effects = Vm; gears.CommonSet = Vm.CommonBank; gears.EntryMode = (int)EntryMode;
+        // 1a (800abc08): the Gears' MoveImage on the battle's one VRAM.
+        gears.VramMove = MoveImage;
         Gears = gears;
     }
 

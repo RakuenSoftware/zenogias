@@ -85,12 +85,15 @@ public sealed class FieldWindowPackets
     }
 
     /// <summary>80033698(0x100, 0xf0): LoadImage of the executable's 32 text colours (80050190) at (256, 240).</summary>
-    public static void UploadTextPalette(Xeno.Disc.PsxVram vram, byte[] executable)
+    public static void UploadTextPalette(Xeno.Disc.PsxVram vram, byte[] executable) => UploadTextPalette(vram, executable, PaletteX, PaletteY);
+
+    /// <summary>80033698(x, y): LoadImage of the executable's 32 text colours (80050190) at (x, y).</summary>
+    public static void UploadTextPalette(Xeno.Disc.PsxVram vram, byte[] executable, int x, int y)
     {
         uint load = BinaryPrimitives.ReadUInt32LittleEndian(executable.AsSpan(24));
         var palette = new ushort[32];
         for (int i = 0; i < 32; i++) palette[i] = BinaryPrimitives.ReadUInt16LittleEndian(executable.AsSpan((int)(0x80050190u - load) + 2048 + i * 2));
-        vram.Write(PaletteX, PaletteY, 32, 1, palette);
+        vram.Write(x, y, 32, 1, palette);
     }
 
     /// <summary>80045c10 (SetDrawMode's texture window): E2h from the rectangle, 0 without one.</summary>

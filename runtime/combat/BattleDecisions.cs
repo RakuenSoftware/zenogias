@@ -20,6 +20,10 @@ public record struct BattleAction(BattleActionKind Kind, int DamageRecord = 0, i
     public Vector3 StartHome, Home;
     public BattleWaypoint[]? Route;
     public DamagePackets Impact;
+    /// <summary>The record's +172h for a name row (fah, 80078658: the label the name was rendered into, 800c3e8c before it
+    /// counts on) or a hide row (f8h, 8007887c: 800c3e8c - 1, the label rendered last); -1 when 80078658 found the counter at 9
+    /// (no label).</summary>
+    public int Label;
     public ushort DefeatedMask;
     /// <summary>Slot + 1 of the combatant that queued this action when it is not the sequence actor (an enemy reaction, 800793f0); zero for the actor.</summary>
     public int Owner;

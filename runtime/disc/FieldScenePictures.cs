@@ -13,10 +13,12 @@ public static class FieldScenePictures
     /// <summary>Character contact shadow: page 0x5a (640,256, 4-bit, additive) CLUT (256,243), texels (0,224)-(16,240).</summary>
     public const int ShadowPage = 26 | 2 << 5, ShadowClut = 243 * 64 + 16;
 
-    /// <summary>Particle shapes; dimensions and UVs per Noah field/particles/particles.cpp (MIT).</summary>
+    /// <summary>Particle shapes: the field overlay's table at 800af27c (0x18 bytes a shape: half-width and half-height, the
+    /// anchor offset, then the four texel corners), which 800a8eac reads to build a particle's quad (corners (offset +-
+    /// half) * 16 model units, texels v + 0x40 on the shared particle page). Shape 2 is (32, 32) at (0, 64).</summary>
     public static readonly FieldParticleShape[] ParticleShapes =
     [
-        new(64,64,0,0,0,0), new(64,64,0,-64,64,0), new(64,64,0,-64,64,0), new(32,32,0,0,32,64), new(32,32,0,0,64,64), new(254,31,256,0,0,96),
+        new(64,64,0,0,0,0), new(64,64,0,-64,64,0), new(32,32,0,0,0,64), new(32,32,0,0,32,64), new(32,32,0,0,64,64), new(254,31,256,0,0,96),
         new(16,32,0,-32,224,0), new(16,96,0,-96,240,0), new(96,16,-96,0,240,1), new(64,64,0,0,128,0), new(32,32,0,0,96,64), new(64,64,0,0,0,128),
         new(64,64,0,0,64,128), new(32,32,0,0,128,64), new(32,32,0,0,160,64), new(32,32,0,0,192,0), new(32,32,0,0,192,32), new(64,64,0,-64,128,128),
         new(32,32,0,0,192,64), new(64,64,0,0,192,128), new(16,16,0,0,224,32),
