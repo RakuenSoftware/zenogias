@@ -77,10 +77,12 @@ public partial class ValidateDiscTitle : Node
             else if (saveField < 0)
             {
                 await Title(loop);
-                await Tap("ui_up"); await Seconds(0.2); await Capture("new-game-cursor"); LoadScreenFrame(loop, "new_game");
-                // The port's Settings entry: the arc's fourth entry above New Game (Up), and back (Down).
-                await Tap("ui_up"); await Seconds(0.2); await Capture("settings-cursor"); LoadScreenFrame(loop, "settings");
-                await Tap("ui_down"); await Seconds(0.2); LoadScreenFrame(loop, "new_game"); await Tap("ui_accept");
+                // The port's Settings entry: the fourth row underneath Sound (Down twice from Continue), then Up to New Game.
+                await Tap("ui_down"); await Seconds(0.2); LoadScreenFrame(loop, "sound");
+                await Tap("ui_down"); await Seconds(0.2); await Capture("settings-cursor"); LoadScreenFrame(loop, "settings");
+                await Tap("ui_up"); await Seconds(0.2); LoadScreenFrame(loop, "sound");
+                await Tap("ui_up"); await Seconds(0.2); LoadScreenFrame(loop, "continue");
+                await Tap("ui_up"); await Seconds(0.2); await Capture("new-game-cursor"); LoadScreenFrame(loop, "new_game"); await Tap("ui_accept");
                 await FieldStarts(loop, 4, 240);
                 GD.Print($"DISC_TITLE new_game field={loop.FieldId} entry={loop.FieldEntry} resume={loop.Campaign!.Resume.Field}/{loop.Campaign.Resume.Entry} var46={loop.Campaign.Variables.Read(0x46, false)} play_time={loop.Campaign.PlayTime}");
                 await Seconds(3); await Capture("field4");

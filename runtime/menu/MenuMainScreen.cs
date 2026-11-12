@@ -42,8 +42,14 @@ public static class MenuMainScreen
     /// </summary>
     public static void Cursor(MenuProgram program, int index, Action<MenuPacket> add, uint xTable = 0x801e9a00, uint yTable = 0x801e9a2c)
     {
+        CursorAt(program, program.Word(xTable + (uint)index * 4), program.Word(yTable + (uint)index * 4), add);
+    }
+
+    /// <summary>The cursor's packets (its draw mode, then glyph 108h) at (<paramref name="x"/>, <paramref name="y"/>).</summary>
+    public static void CursorAt(MenuProgram program, int x, int y, Action<MenuPacket> add)
+    {
         add(MenuPacket.DrawMode(5, false, false, 0));
-        program.Glyphs.Emit(add, 0x108, program.Word(xTable + (uint)index * 4), program.Word(yTable + (uint)index * 4));
+        program.Glyphs.Emit(add, 0x108, x, y);
     }
 
     /// <summary>The settled origin of party slot <paramref name="slot"/> (801d29a8 slides slot s to (60h+8s, 6+38h*s)).</summary>
@@ -134,12 +140,13 @@ public static class MenuMainScreen
     /// </summary>
     /// <remarks><paramref name="extra"/>: an entry after the table's (the title's added Settings, see
     /// <see cref="MenuTitleScreen"/>), its label linked after the labels and its orb after the orbs.</remarks>
+    /// <param name="raise">Lines the whole arc is drawn above its place (the title's four rows, see <see cref="MenuTitleScreen"/>).</param>
     public static void Arc(MenuProgram program, int cursor, Action<MenuPacket> add, int entries = 7, uint table = ArcTable,
-        (Action<Action<MenuPacket>> Labels, Action<Action<MenuPacket>, bool> Orb)? extra = null)
+        (Action<Action<MenuPacket>> Labels, Action<Action<MenuPacket>, bool> Orb)? extra = null, int raise = 0)
     {
-        for (int entry = 0; entry < entries; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8 + 4), 0xa0, 0x96);
+        for (int entry = 0; entry < entries; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8 + 4), 0xa0, 0x96 - raise);
         extra?.Labels(add);
-        for (int entry = 0; entry < entries; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8) + (entry == cursor ? 0xd : 0), 0xa0, 0x96);
+        for (int entry = 0; entry < entries; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8) + (entry == cursor ? 0xd : 0), 0xa0, 0x96 - raise);
         extra?.Orb(add, cursor == entries);
     }
 
