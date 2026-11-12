@@ -132,8 +132,20 @@ public sealed partial class XenoSound : Xeno.Field.IFieldSound, Xeno.Media.ICdVo
 
     /// <summary>8004f308: -1 while the per-frame step (80078b5c -> 80085c90) still has work; its result otherwise.</summary>
     public int PendingMusic { get; set; } = -1;
-    /// <summary>8004f354: the requested piece's bank is still streaming (always complete at once here).</summary>
-    public bool MusicBankLoading => false;
+    /// <summary>8004f354 (and 800adb2c, the same lifetime): the requested piece's bank is still streaming. 80085560 reads
+    /// the bank file through the CD ring buffer (800295d8 mode 0x100) and every music step's poll (80085c3c) takes up to
+    /// five sectors (800854d0 -> 80028b14, one per call; the call that finds the ring empty with the drive idle ends the
+    /// stream), so a bank of S sectors streams for ceil((S + 1) / 5) steps, the drive's double speed (150 sectors a
+    /// second, five per 30 Hz frame). The driver receives the bank at the request (<see cref="XenoSoundDriver.LoadBankStreamed"/>);
+    /// only the step's timing waits for the stream.</summary>
+    public bool MusicBankLoading => _bankSectors >= 0;
+    /// <summary>Sectors of the streaming bank not yet taken by a poll; -1 when no bank streams.</summary>
+    private int _bankSectors = -1;
+    /// <summary>80085c3c: the polls of one music step.</summary>
+    public const int StreamPolls = 5, CdSector = 0x800;
+    /// <summary>Synchronous callers (title, battles) step the music this many times at most (a bank of 0x80000 bytes
+    /// streams in 52 steps).</summary>
+    public const int SynchronousSteps = 256;
     /// <summary>8004f340: 0 makes the next start silent (72, 8008f724); reset to -1 after each step (80085ebc).</summary>
     public int MusicStartVolume { get; set; } = -1;
     private int _currentBank = -1;                    // 8004f33c
@@ -159,6 +171,7 @@ public sealed partial class XenoSound : Xeno.Field.IFieldSound, Xeno.Media.ICdVo
             var data = File(MusicDirectory, bank * 2 + 0x13);
             _musicBank = StreamMusicBanks ? Driver.LoadBankStreamed(data) : Driver.LoadBank(data);
             _currentBank = bank;                      // 80085d04 at completion
+            if (StreamMusicBanks) _bankSectors = (data.Length + CdSector - 1) / CdSector;   // 80085bdc: 8004f354 = 1
         }
         _sequenceRequest = true;
         PendingMusic = -1;
@@ -178,6 +191,16 @@ public sealed partial class XenoSound : Xeno.Field.IFieldSound, Xeno.Media.ICdVo
     /// </summary>
     private int StepMusic(int music)
     {
+        // 80085ca4..80085ce8: while the bank streams, the step polls it (80085c3c) and stays pending (-1).
+        if (_bankSectors >= 0)
+        {
+            for (int poll = 0; poll < StreamPolls; poll++)
+            {
+                if (_bankSectors > 0) { _bankSectors--; continue; }
+                _bankSectors = -1; break;             // 80085548: the ring is freed, 800adb2c cleared
+            }
+            if (_bankSectors >= 0) return -1;
+        }
         if (_musicBanks[(music & 0xff) * 2 + 1] == 0 && !_commonBankLoaded)
         {
             FieldSlots[1] = _bootSlot1 = Driver.LoadBank(File(MusicDirectory, 3));
@@ -217,7 +240,7 @@ public sealed partial class XenoSound : Xeno.Field.IFieldSound, Xeno.Media.ICdVo
         RequestedMusic = music;
         if (silent) MusicStartVolume = 0;
         RequestMusic(music);
-        for (int step = 0; step < 8 && PendingMusic == -1; step++) FieldFrame();
+        for (int step = 0; step < SynchronousSteps && PendingMusic == -1; step++) FieldFrame();
         if (PendingMusic == -1) throw new InvalidOperationException($"Music {music} did not start.");
     }
 

@@ -49,7 +49,7 @@ public sealed partial class XenoSound
         ReleaseMusic();
         PendingMusic = -1; RequestedMusic = music;
         RequestMusic(music);
-        for (int step = 0; step < 8 && PendingMusic == -1; step++) FieldFrame();
+        for (int step = 0; step < SynchronousSteps && PendingMusic == -1; step++) FieldFrame();
         if (PendingMusic == -1) throw new InvalidOperationException($"Battle music {music} did not start.");
     }
 
@@ -67,7 +67,7 @@ public sealed partial class XenoSound
         if (_held != 0) _holdNext = true;
         RequestedMusic = fieldMusic;
         RequestMusic(fieldMusic);
-        for (int step = 0; step < 8 && PendingMusic == -1; step++) FieldFrame();
+        for (int step = 0; step < SynchronousSteps && PendingMusic == -1; step++) FieldFrame();
         if (PendingMusic == -1) throw new InvalidOperationException($"Field music {fieldMusic} did not return.");
     }
 

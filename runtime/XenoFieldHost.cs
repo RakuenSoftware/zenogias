@@ -453,9 +453,9 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <see cref="MusicStreaming"/>.
     /// </summary>
     public bool DialogueSuppressed => MusicStreaming || Field.Transition.Phase != FieldTransitionPhase.Idle || Field.MainMenuRequested || Field.MenuOpen;
-    /// <summary>800adb2c: the sound service (<see cref="XenogearsAssets.Sound"/>) reads a music bank whole when it is
-    /// requested, so no stream is ever pending (as <see cref="DiscBusy"/>).</summary>
-    public bool MusicStreaming => false;
+    /// <summary>800adb2c: a music bank streams (set by 80085580, cleared by the poll that ends it, 80085548); the sound
+    /// service owns the stream (<see cref="IFieldSound.MusicBankLoading"/>, the same lifetime).</summary>
+    public bool MusicStreaming => Sound.MusicBankLoading;
     /// <summary>Overlay table 800ae1e0 (two portrait file numbers per id).</summary>
     public byte[] PortraitFiles => _portraitFiles ??= Overlay[(int)(0x800ae1e0u - Xeno.Disc.FieldVram.OverlayBase)..];
     private byte[]? _portraitFiles;
