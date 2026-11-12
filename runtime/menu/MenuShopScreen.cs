@@ -37,6 +37,22 @@ public static class MenuShopScreen
         MenuMainScreen.Backdrop(table);
     }
 
+    /// <summary>The merchant's unfold: 801cc024(4, 801d1f54), four steps over the three entries.</summary>
+    public const int UnfoldSteps = 4;
+
+    /// <summary>
+    /// The merchant's opening, frame by frame: the arc unfold (801cc024 = 801e8474, two frames a step, the cursor's draw mode
+    /// alone), one more frame as it left the arc, then the loop (<see cref="Main"/>). Returns false while it lasts.
+    /// </summary>
+    public static bool Opening(MenuProgram program, XenoFont font, int cursor, int frame, MenuOrderTable table)
+    {
+        if (frame > UnfoldSteps * 2) { Main(program, font, cursor, table); return true; }
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        MenuMainScreen.ArcUnfold(program, Math.Min(frame / 2 + 1, UnfoldSteps), UnfoldSteps, Add, 3, ArcTable);
+        MenuMainScreen.Backdrop(table); return false;
+    }
+
     /// <summary>Sell's categories (801d1ca4): the option rows of 801cc278 (801d1f6c, row variant 0 + the first screen's
     /// cursor), the text items 801d1fd0 placed by 801cbcf0 at the cursor places from index 3 (offsets 801d1fe8).</summary>
     public const uint OptionTable = 0x801d1f6c, CategoryTexts = 0x801d1fd0, CategoryOffsets = 0x801d1fe8;

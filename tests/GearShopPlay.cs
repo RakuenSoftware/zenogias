@@ -29,11 +29,22 @@ public static class GearShopPlay
     };
     public const int TuneUp=3,Fuel=3;
 
+    /// <summary>Waits out the merchant's opening (the arc unfolding): a press during it is lost, as in the original.</summary>
+    public static async Task Opened(Node node,GearShopMenu menu)
+    {
+        for(int frame=0;menu.Opening;frame++)
+        {
+            if(frame>600)throw new InvalidOperationException("The Gear merchant's opening never ended.");
+            await node.ToSignal(node.GetTree(),SceneTree.SignalName.ProcessFrame);
+        }
+    }
+
     /// <summary>From the first screen or any entry's options: back to the first screen, Up to <paramref name="entry"/>,
     /// Confirm, Down to <paramref name="option"/>, Confirm (the option's sub-screen opens).</summary>
     public static async Task Choose(Node node,GearShopMenu menu,int entry,int option)
     {
         var shop=menu.State??throw new InvalidOperationException("The Gear merchant is not open.");
+        await Opened(node,menu);
         for(int i=0;i<4 && shop.Options;i++)await Tap(node,"ui_cancel");
         for(int i=0;i<4 && shop.Selection!=entry;i++)await Tap(node,"ui_up");
         if(shop.Selection!=entry)throw new InvalidOperationException($"The Gear merchant's arc did not reach entry {entry}.");
@@ -47,6 +58,7 @@ public static class GearShopPlay
     public static async Task Pilot(Node node,GearShopMenu menu,int pilot)
     {
         var shop=menu.State??throw new InvalidOperationException("The Gear merchant is not open.");
+        await Opened(node,menu);
         for(int i=0;i<12 && shop.Pilot!.Id!=pilot;i++)await Tap(node,"ui_page_down");
         if(shop.Pilot!.Id!=pilot)throw new InvalidOperationException($"R1 never showed pilot {pilot}.");
     }
@@ -85,6 +97,7 @@ public static class GearShopPlay
     /// <summary>Cancel until the merchant closes.</summary>
     public static async Task Leave(Node node,GearShopMenu menu)
     {
+        await Opened(node,menu);
         for(int i=0;i<6 && menu.IsOpen;i++)await Tap(node,"ui_cancel");
         if(menu.IsOpen)throw new InvalidOperationException("The Gear merchant did not close on Cancel.");
     }

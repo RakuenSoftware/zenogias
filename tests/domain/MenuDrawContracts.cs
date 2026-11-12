@@ -324,6 +324,8 @@ internal static class MenuDrawContracts
         switch (name)
         {
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
+            case "shop-main": MenuShopScreen.Opening(MenuProgram.Load(disc, 7), XenoFont.Load(disc), 2, frame, table); break;
+            case "gear-main": MenuGearShopScreen.Opening(MenuProgram.Load(disc, 8), XenoFont.Load(disc), MenuGearShopScreen.View(GearMerchant(disc, world, screen)), frame, table); break;
             default: return null;
         }
         return table.Drawn().SelectMany(static packet => packet.Lines()).ToArray();

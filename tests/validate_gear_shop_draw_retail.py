@@ -153,7 +153,9 @@ def main():
         settled = machine.frames[-1] == machine.frames[-2]
         text = [line for words in frame for line in lines(words)]
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
-        screens.append(dict(name=name, merchant=merchant, script=script, frames=len(machine.frames), settled=settled, gear_lines=gear, list_cursor_calls=ticks[1], decoration_frames=deco['drawn'][0], decoration_random=deco['random'][:deco['drawn'][1]], lines=text, vram=rects, save=SAVES.get(name)))
+        # 'gear-main' frame by frame (the menu's part of each frame): the opening (801cd310, the arc unfold; the marks; the loop).
+        every = [[l for p in f[s:] for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f, s in zip(machine.frames, machine.splits)] if name == 'gear-main' else None
+        screens.append(dict(name=name, merchant=merchant, script=script, frames=len(machine.frames), settled=settled, gear_lines=gear, frame_lines=every, list_cursor_calls=ticks[1], decoration_frames=deco['drawn'][0], decoration_random=deco['random'][:deco['drawn'][1]], lines=text, vram=rects, save=SAVES.get(name)))
         print('GEAR_SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s menu_lines=%d gear_lines=%d vram_rects=%d gte_ops=%d' % (name, len(machine.frames), settled, len(text), gear, len(rects), machine.cop2.count))
     if export:
         Path(export).write_text(json.dumps(dict(disc=image, screens=screens)))

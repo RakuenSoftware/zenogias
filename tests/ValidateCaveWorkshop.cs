@@ -73,6 +73,8 @@ public partial class ValidateCaveWorkshop : Node
                 if(loop.Shop.IsOpen)
                 {
                     if(!purchased || loop.Shop.State?.Catalog.Merchant!=1)throw new InvalidOperationException("The shelter opened the wrong character merchant.");
+                    // The merchant's opening loses presses until the arc has unfolded.
+                    for(int frame=0;loop.Shop.Opening && frame<600;frame++)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
                     Input.ParseInputEvent(new InputEventKey {Keycode=Key.Escape,PhysicalKeycode=Key.Escape,Pressed=true});
                     await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
                     Input.ParseInputEvent(new InputEventKey {Keycode=Key.Escape,PhysicalKeycode=Key.Escape,Pressed=false});

@@ -88,6 +88,26 @@ public static class MenuGearShopScreen
         program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
     }
 
+    /// <summary>The Gear merchant's unfold: 801cd310(5, its arc table), five steps over the four entries.</summary>
+    public const int UnfoldSteps = 5;
+
+    /// <summary>
+    /// The Gear merchant's opening, frame by frame: the arc unfold (801cd310 = 801e8474, two frames a step) under the panel and
+    /// the merchant's mark, the cursor's draw mode alone; a frame with the two marks 164h / 165h added; then the loop
+    /// (<see cref="Main"/>). Returns false while it lasts.
+    /// </summary>
+    public static bool Opening(MenuProgram program, XenoFont font, MenuGearShopView view, int frame, MenuOrderTable table)
+    {
+        if (frame > UnfoldSteps * 2) { Main(program, font, view, table); return true; }
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        if (frame == UnfoldSteps * 2) for (int i = 0; i < 2; i++) program.Glyphs.Emit(Add, 0x164 + i, program.Word(MarkX + (uint)i * 4), 0x64);
+        MenuMainScreen.ArcUnfold(program, Math.Min(frame / 2 + 1, UnfoldSteps), UnfoldSteps, Add, Entries, ArcTable);
+        Panel(program, view, Add);
+        program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
+        return false;
+    }
+
     /// <summary>
     /// 801ce82c's panel (while [work+33ch]+66h is set), in its link order: the name (801c7340's packet: raw off, colour 80h,
     /// page 6, the even text CLUT), the fourteen labels (+12a0h), then 801cf448's figures, each from the nine digits of

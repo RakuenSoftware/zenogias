@@ -65,7 +65,9 @@ public partial class ShopMenu
             case ShopPage.Main:
                 // 801cbc88(1, 4, ..., 801d1fcc) -> 801c5cbc: the first screen's text items (vbase 2).
                 if (_drawnPage != ShopPage.Main) vram.MenuTexts(MenuShopScreen.ItemTextIds(program), MenuShopScreen.ItemRowBase);
-                MenuShopScreen.Main(program, _merchantFont!, state.Selection, table); break;
+                if (_openingFrame >= 0) { if (MenuShopScreen.Opening(program, _merchantFont!, state.Selection, _openingFrame, table)) _openingFrame = -1; }
+                else MenuShopScreen.Main(program, _merchantFont!, state.Selection, table);
+                break;
             case ShopPage.Categories:
                 // 801d1ca4: 801cbc88(1, 4, ..., 801d1fd0), Sell's text items over the same strips.
                 if (_drawnPage != ShopPage.Categories) vram.MenuTexts(MenuShopScreen.CategoryTextIds(program), MenuShopScreen.ItemRowBase);
