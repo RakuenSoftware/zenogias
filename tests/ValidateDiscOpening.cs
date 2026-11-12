@@ -192,6 +192,7 @@ public partial class ValidateDiscOpening : Node
                     string party = loop.Campaign == null ? "" : string.Join(" ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, loop.Campaign.PartyCount), k => loop.Campaign.PartyRecord(k) is { } c ? $"{c.Hp}/{c.MaxHp}" : "-"));
                     GD.Print($"DISC_OPENING battle end tick={tick} field={loop.FieldId} party={party}" + (battlePlayer == null ? "" : $" turns={battlePlayer.Turns} inputs={battlePlayer.Attacks} deathblows={battlePlayer.Deathblows} items={battlePlayer.Items} ethers={battlePlayer.Ethers} escapes={battlePlayer.Escapes} combo_ends={battlePlayer.Ends}"));
                     battlePlayer = null; battleOf = null;
+                    if (loop.FieldId < 0 || loop.FieldId == TitleLoop.TitleField) { GD.Print($"DISC_OPENING game_over tick={tick}"); await Capture("game-over"); break; }
                 }
                 if (loop.Failure != "")
                 {
