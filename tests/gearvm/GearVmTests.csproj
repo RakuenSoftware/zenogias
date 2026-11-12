@@ -12,7 +12,6 @@
   </PropertyGroup>
   <Import Project="../BattleRuntime.props" />
   <ItemGroup>
-    <Compile Include="../../addons/wol_engine/runtime/install/ContentPack.cs" />
     <Compile Include="../battlevm/ArchitectureRules.cs" />
     <Compile Include="*.cs" />
   </ItemGroup>

@@ -13,7 +13,6 @@
   <Import Project="../BattleRuntime.props" />
   <!-- The Godot-free runtime set of the battle interpreter tests (tests/battlevm), plus this console. -->
   <ItemGroup>
-    <Compile Include="../../addons/wol_engine/runtime/install/ContentPack.cs" />
     <Compile Include="../decode3d/Png.cs" />
     <Compile Include="*.cs" />
     <Compile Include="../../runtime/menu/MenuGlyphTable.cs" />
