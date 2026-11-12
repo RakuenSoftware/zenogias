@@ -75,7 +75,10 @@ public partial class ValidateDiscMenus : Node
             async Task Enter(MainMenuEntry entry, string name)
             {
                 while (loop.MainMenu.State.Cursor != (int)entry) await Tap("ui_up");
-                await Tap("ui_accept"); await Seconds(0.3);
+                await Tap("ui_accept");
+                // The entry's opening (MenuEntry: the build, the slide-out, the zoom, the options' unfold): presses are lost.
+                for (int frame = 0; loop.MainMenu.Entering; frame++) { if (frame is 4 or 12 or 24) await Capture($"{name}-entering-{frame}"); await Frame(); if (frame > 600) throw new Exception("The entry's opening never ended."); }
+                await Seconds(0.3);
                 GD.Print($"DISC_MENUS {name} status=\"{loop.MainMenu.Status.Replace('\n', ' ')}\"");
                 await Capture(name);
                 // Equip's list over the third row (Martial Cap: the blank row that removes it previewed against the snapshot).
@@ -148,7 +151,7 @@ public partial class ValidateDiscMenus : Node
                 if (!loop.MainMenu.IsOpen) throw new Exception("The menu button did not open the main menu after the merchant.");
                 while (loop.MainMenu.Opening) await Frame();
                 while (loop.MainMenu.State.Cursor != (int)MainMenuEntry.Items) await Tap("ui_up");
-                await Tap("ui_accept"); await Seconds(0.5); await Capture("items-bag");
+                await Tap("ui_accept"); for (int frame = 0; loop.MainMenu.Entering && frame < 600; frame++) await Frame(); await Seconds(0.5); await Capture("items-bag");
                 await Tap("ui_right"); await Seconds(0.3); await Capture("items-bag-right");
                 while (loop.MainMenu.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
                 GD.Print($"DISC_MENUS items after shop drawn={loop.MainMenu.DrawnFrame?.Drawn().Count() ?? 0}");

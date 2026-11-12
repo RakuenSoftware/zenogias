@@ -64,9 +64,26 @@ public partial class MainMenu
     /// <summary>The opening's frames are on show: the arc unfolds, the panels slide in, the windows open; presses are lost.</summary>
     public bool Opening => _openingFrame >= 0 && _program != null;
 
+    /// <summary>The frame of an entry's opening on show (<see cref="MenuEntry"/>), -1 once its loop runs; the top level it
+    /// opened over.</summary>
+    private int _entryFrame = -1;
+    private MainMenuView? _entryTop;
+    /// <summary>An entry's opening frames are on show: presses are lost.</summary>
+    public bool Entering => _entryFrame >= 0 && _program != null;
+
+    private void BeginEntry(MainMenuView? top) { if (top != null && _program != null) { _entryTop = top; _entryFrame = 0; } }
+
+    /// <summary>The entry's frame: its opening while it lasts (the loop's frame after), the opening done once it says so.</summary>
+    private void EntryFrame(Func<MainMenuView, int, bool> opening, Action settled, MenuOrderTable table)
+    {
+        if (_entryFrame >= 0 && _entryTop is { } top) { if (opening(top, _entryFrame)) _entryFrame = -1; }
+        else settled();
+    }
+
     /// <summary>The top level (mode 0): 801d1b20's elements over the darkened frame; while opening, the opening's frame.</summary>
     private void DrawTop()
     {
+        _entryFrame = -1;
         if (_program == null || State.Campaign is not { } world) return;
         if (_menuVram == null) LoadMenuVram();
         var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
@@ -83,7 +100,8 @@ public partial class MainMenu
         if (_menuVram == null) LoadMenuVram();
         var record = screen.Character; _menuVram!.StatusPage(record.WeaponId, record.Accessories); _presenter.Invalidate();
         var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
-        MenuStatusScreen.Draw(_program, MenuStatusScreen.View(_drawingDisc!, screen, State.Cursor, State.Members, world.PlayTime), table);
+        var view = MenuStatusScreen.View(_drawingDisc!, screen, State.Cursor, State.Members, world.PlayTime);
+        EntryFrame((top, frame) => MenuStatusScreen.Entering(_program, top, view, frame, table), () => MenuStatusScreen.Draw(_program, view, table), table);
         Show(table);
     }
 
@@ -95,7 +113,7 @@ public partial class MainMenu
         var view = MenuEquipScreen.View(_drawingDisc!, _program, equip, State.Cursor, State.Members, _equipListTicks);
         _menuVram!.EquipPage(equip.Named, equip.Page); _menuVram.EquipList(view, MenuText.For(_drawingDisc!)); _presenter.Invalidate();
         var table = new MenuOrderTable();
-        MenuEquipScreen.Draw(_program, view, table);
+        EntryFrame((top, frame) => MenuEquipScreen.Entering(_program, top, view, frame, table), () => MenuEquipScreen.Draw(_program, view, table), table);
         Show(table);
     }
 
@@ -110,7 +128,8 @@ public partial class MainMenu
         if (_menuVram == null) LoadMenuVram();
         var gear = screen.Gear; _menuVram!.GearPage(screen.Mounted, gear.WeaponId, gear.SecondGunId, gear.Accessories); _presenter.Invalidate();
         var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
-        MenuGearScreen.Draw(_program, MenuGearScreen.View(_drawingDisc!, _program, screen, State, world.PlayTime), table);
+        var view = MenuGearScreen.View(_drawingDisc!, _program, screen, State, world.PlayTime);
+        EntryFrame((top, frame) => MenuGearScreen.Entering(_program, top, view, frame, table), () => MenuGearScreen.Draw(_program, view, table), table);
         Show(table);
     }
 
@@ -131,7 +150,7 @@ public partial class MainMenu
         var text = MenuText.For(_drawingDisc!);
         _menuVram!.ItemsPage(view, text.ItemName, text.ItemDescription, text.Quantity); _presenter.Invalidate();
         var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
-        MenuItemsScreen.Draw(_program, view, table);
+        EntryFrame((top, frame) => MenuItemsScreen.Entering(_program, top, view, frame, table), () => MenuItemsScreen.Draw(_program, view, table), table);
         Show(table);
     }
 
@@ -151,7 +170,7 @@ public partial class MainMenu
         var text = MenuText.For(_drawingDisc!);
         _menuVram!.AbilitiesPage(view, text.EtherName, text.EtherDescription, text.Quantity); _presenter.Invalidate();
         var table = new MenuOrderTable();
-        MenuAbilitiesScreen.Draw(_program, view, table, fromStatus: State.Cursor == (int)MainMenuEntry.Status);
+        EntryFrame((top, frame) => MenuAbilitiesScreen.Entering(_program, top, view, frame, table), () => MenuAbilitiesScreen.Draw(_program, view, table, fromStatus: State.Cursor == (int)MainMenuEntry.Status), table);
         Show(table);
     }
 
@@ -186,6 +205,13 @@ public partial class MainMenu
         if (_program == null || _canvas == null || !IsInstanceValid(_canvas) || State.Campaign is not { } world) return;
         _menuTicks++;
         if (_openingFrame >= 0) { _openingFrame++; DrawTop(); return; }
+        if (_entryFrame >= 0)
+        {
+            _entryFrame++;
+            if (_gearScreen != null) DrawGear(); else if (_equip != null) DrawEquip(); else if (_items != null) DrawItems();
+            else if (_abilities != null) DrawAbilities(); else if (_statusScreen != null) DrawStatus(); else _entryFrame = -1;
+            return;
+        }
         if (_save != null) { FileFrame(); return; }
         // The Items list cursor steps its glyph every sixth call (801db0a8): redraw when the step changes.
         if (_items != null && _file == null && !_items.Targeting && ++_itemListTicks % 6 == 0) { DrawItems(); return; }

@@ -333,7 +333,7 @@ for _name in ('file-block','file-block-moved','file-ask','file-ask-yes','file-fi
 # the party panels' slide 801d29a8(1) -> 801c81e0 / 801c8324; the gold window, then the play-time window; then the loop).
 # 'main-party': the same opening over the 74bledavik route save (three listed members sliding on their three paths).
 SCRIPTS['main-party']=[8]*60
-ANIMATED={'main','main-party','status'}
+ANIMATED={'main','main-party','status','gear','equip','items','abilities'}
 def alphabet_rects(image):
     """The menu bundle's 8 x 8 alphabet (glyphs 10..61 of the glyph table, part 2): the VRAM rectangles its quads sample and
     their CLUT rows. Recorded with the title so the port's added Settings label (MenuTitleScreen) is checked against the

@@ -30,6 +30,49 @@ public static class MenuEquipScreen
 {
     private const int Entry = MenuMainScreen.ElementEntry;
 
+    /// <summary>
+    /// The Equip entry's opening frame by frame (801e0f78 from the top level's Confirm), <paramref name="frame"/> 0 the first:
+    /// the top level with the markers (801d3488) through the far screen matrix; then the screen built (801e05d0) with 801d1e80
+    /// and 801d29a8(0, 0): the panels slide out while the screen matrix zooms in, its windows (+714h) and pieces drawn
+    /// through it; a frame without panels or the gold window (801d2cb4); Equip's loop (801e0b14) while the zoom finishes,
+    /// the play-time window still linked; then the loop (<see cref="Draw"/>).
+    /// </summary>
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuEquipView view, int frame, MenuOrderTable table)
+    {
+        const int Build = 1;
+        int slide = MenuEntry.SlideOutFrames(main), top = Build + slide;
+        var matrix = MenuEntry.Matrix(frame, Build);
+        if (frame > top && MenuEntry.Matrix(frame - 1, Build).Settled) { Draw(program, view, table); return true; }
+        void Add(MenuPacket packet) => table.Add(Entry, packet);
+        var through = matrix.Through(Add);
+        var status = view.Status;
+        bool built = frame >= Build, panels = frame < top;
+        if (built) LabelStrips(program, view, through);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        if (panels) MenuEntry.Panels(program, main, Math.Max(0, frame - Build), Add);
+        if (built)
+        {
+            MenuStatBlock.Draw(program, 0x80, 0x90, 0, status.Shown, status.Shown, through);
+            MenuStatusScreen.EquipmentNames(program, status, 0x28, view.Page == 0 ? 5 : 9, 4, through);
+        }
+        if (panels) MenuMainScreen.Money(program, main.Gold, Add);
+        MenuMainScreen.PlayTime(program, status.PlayTicks, Add);
+        if (built)
+        {
+            Rows(view, through);
+            MemberName(program, status, through);
+            Description(view, through);
+            Scrollbar(program, view.Top, view.Count, through);
+        }
+        MenuMarkers.Draw(program, 1, status.ListedMembers, through);
+        var windows = new List<MenuWindow>(panels ? MenuMainScreen.Windows : [MenuMainScreen.Windows[1]]);
+        if (built) windows.AddRange(Windows(view.Page));
+        MenuWindows.Link(program, table, windows, matrix);
+        MenuArcs.Dimmed(program, status.MainCursor, Add);
+        MenuMainScreen.Backdrop(table);
+        return false;
+    }
+
     public static void Draw(MenuProgram program, MenuEquipView view, MenuOrderTable table)
     {
         void Add(MenuPacket packet) => table.Add(Entry, packet);

@@ -380,7 +380,7 @@ internal static class MenuDrawContracts
         switch (name)
         {
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
-            case "status": MainFrame(disc, program, world, state, screen, frame, table); break;
+            case "status" or "gear" or "equip" or "items" or "abilities": MainFrame(disc, program, world, state, screen, frame, table); break;
             case "shop-main" or "shop-sell-categories": ShopFrame(disc, world, screen, frame, table); break;
             case "gear-main" or "gear-buy" or "gear-tune": GearFrame(disc, world, screen, frame, table); break;
             default: return null;
@@ -415,9 +415,38 @@ internal static class MenuDrawContracts
                 if (!status.Open(state)) throw new Exception("Status did not open.");
                 MenuStatusScreen.Entering(program, main, MenuStatusScreen.View(disc, status, state.Cursor, listed, 0), frame - entered, table); break;
             }
+            case MainMenuEntry.Gear:
+            {
+                var gear = new GearScreenState(DiscMenuCatalogs.For(disc).MainMenu.Gear!);
+                if (!gear.Open(state)) throw new Exception("Gear did not open.");
+                MenuGearScreen.Entering(program, main, MenuGearScreen.View(disc, program, gear, state, 0), frame - entered, table); break;
+            }
+            case MainMenuEntry.Equip:
+            {
+                var equip = new EquipScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
+                if (!equip.Open(state, state.Member)) throw new Exception("Equip did not open.");
+                while (equip.Settling) equip.Frame(EquipScreenState.NoInput);
+                MenuEquipScreen.Entering(program, main, MenuEquipScreen.View(disc, program, equip, state.Cursor, listed), frame - entered, table); break;
+            }
+            case MainMenuEntry.Items:
+            {
+                var items = new ItemsScreenState(DiscMenuCatalogs.For(disc).MainMenu.Items);
+                if (!items.Open(state)) throw new Exception("Items did not open.");
+                MenuItemsScreen.Entering(program, main, MenuItemsScreen.View(disc, program, items, state.Cursor, EntryTicks(main, frame - entered), 0), frame - entered, table); break;
+            }
+            case MainMenuEntry.Abilities:
+            {
+                var abilities = new AbilitiesScreenState(DiscMenuCatalogs.For(disc).MainMenu.Abilities!);
+                if (!abilities.Open(state, state.Member)) throw new Exception("Abilities did not open.");
+                MenuAbilitiesScreen.Entering(program, main, MenuAbilitiesScreen.View(disc, program, abilities, state.Cursor, listed, EntryTicks(main, frame - entered - 1)), frame - entered, table); break;
+            }
             default: throw new Exception($"No frame-by-frame entry for main entry {state.Cursor}.");
         }
     }
+
+    /// <summary>The list cursor's calls (801db0a8) an entry's loop has made by entry frame <paramref name="frame"/>: none
+    /// while it builds and the panels slide out, one a loop frame after (Abilities' loop starts a frame later, after 801de0ec's frame).</summary>
+    private static int EntryTicks(MainMenuView main, int frame) => Math.Max(0, frame - 1 - MenuEntry.SlideOutFrames(main));
 
     private static string[]? Draw(string name, XenoDisc disc, MenuProgram program, JsonElement screen)
     {

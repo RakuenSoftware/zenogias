@@ -41,4 +41,44 @@ public static class MenuEntry
         for (int f = 0; f <= frame; f++) { if (f == zoomFrom) matrix.ZoomIn(); matrix.Step(); }
         return matrix;
     }
+
+    /// <summary>
+    /// The pieces of an entry built like Status's (801d2ec0's page): the strips (801d11f0) and the markers (801d14b0) from
+    /// their first frames, the page (801ce660) a frame after the first, the stat block (801ceb5c) the next, the names / parts
+    /// (801cebb4) with the zoom; each drawn through the screen matrix. <see cref="Settled"/> draws the loop's frame.
+    /// </summary>
+    public sealed record PagePieces(Action<Action<MenuPacket>> Strips, int StripsFrom, Action<Action<MenuPacket>> Page, Action<Action<MenuPacket>> Stats,
+        Action<Action<MenuPacket>> Names, Action<Action<MenuPacket>> Markers, uint PlayTicks, int MainCursor, int Options, Action<MenuOrderTable> Settled);
+
+    /// <summary>The frames a page entry builds before its zoom starts (801d1e80) and the panels slide out.</summary>
+    public const int PageBuild = 3;
+
+    /// <summary>
+    /// An entry built like Status (Status 801e2be4, Gear 801e23cc), frame by frame from its first frame: the top level still
+    /// shown with the arc dimmed, the pieces built (<see cref="PageBuild"/> frames), then 801d1e80 and 801d29a8(0, 0): the
+    /// panels' slide-out while the screen matrix zooms in; a frame without panels or the gold window (801d2cb4); the options'
+    /// unfold 801e86c8(0) (<see cref="MenuArcs.OptionsUnfold"/>); then the loop. Returns false while the opening lasts.
+    /// </summary>
+    public static bool PageOpening(MenuProgram program, MainMenuView main, PagePieces pieces, int frame, MenuOrderTable table)
+    {
+        int slide = SlideOutFrames(main), unfold = PageBuild + slide;
+        if (frame > unfold + MenuArcs.OptionFrames(pieces.Options)) { pieces.Settled(table); return true; }
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        var through = Matrix(frame, PageBuild).Through(Add);
+        if (frame >= pieces.StripsFrom) pieces.Strips(through);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        bool top = frame < unfold;
+        if (top) Panels(program, main, Math.Max(0, frame - PageBuild), Add);
+        if (frame >= 1) pieces.Page(through);
+        if (frame >= 2) pieces.Stats(through);
+        if (frame >= PageBuild) pieces.Names(through);
+        if (top) MenuMainScreen.Money(program, main.Gold, Add);
+        MenuMainScreen.PlayTime(program, pieces.PlayTicks, Add);
+        pieces.Markers(through);
+        MenuWindows.Link(program, table, top ? MenuMainScreen.Windows : [MenuMainScreen.Windows[1]]);
+        MenuArcs.Dimmed(program, pieces.MainCursor, Add);
+        MenuArcs.OptionsUnfold(program, 0x801ea1ec + (uint)(pieces.MainCursor * 32), frame - unfold, Add);
+        MenuMainScreen.Backdrop(table);
+        return false;
+    }
 }

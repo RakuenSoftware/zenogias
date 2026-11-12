@@ -31,7 +31,27 @@ public static class MenuItemsScreen
     public const uint LabelTexts = 0x801ea548;
     public const int Labels = 8;
 
-    public static void Draw(MenuProgram program, MenuItemsView view, MenuOrderTable table)
+    /// <summary>
+    /// The Items entry's opening frame by frame (801dbe54 from the top level's Confirm), <paramref name="frame"/> 0 the first
+    /// (the top level, the arc dimmed); then the screen built with 801d1e80 and 801d29a8(0, 0): the panels slide out while
+    /// the screen matrix zooms in, its windows (+714h) and pieces through it; a frame without panels or the gold window
+    /// (801d2cb4); then Items' loop (801dbec4), drawn through the matrix until the zoom has finished.
+    /// </summary>
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuItemsView view, int frame, MenuOrderTable table)
+    {
+        const int Build = 1;
+        int top = Build + MenuEntry.SlideOutFrames(main);
+        var matrix = MenuEntry.Matrix(frame, Build);
+        bool built = frame >= Build, panels = frame < top;
+        Frame(program, view, table, built ? matrix : null, built, panels ? (main, Math.Max(0, frame - Build)) : null);
+        return frame > top && matrix.Settled;
+    }
+
+    public static void Draw(MenuProgram program, MenuItemsView view, MenuOrderTable table) => Frame(program, view, table, null, true, null);
+
+    /// <summary>The loop's frame (<see cref="Draw"/>); while the entry opens, through the screen matrix, before the build
+    /// (<paramref name="built"/> false) only the top level's, with the panels and gold while they slide out.</summary>
+    private static void Frame(MenuProgram program, MenuItemsView view, MenuOrderTable table, MenuScreenMatrix? matrix, bool built, (MainMenuView Main, int Calls)? panels)
     {
         void Add(MenuPacket packet) => table.Add(Entry, packet);
         if (view.Description is { TargetRow: >= 0 } labels)
@@ -41,14 +61,23 @@ public static class MenuItemsScreen
             Add(Label(program, labels.RangeRow, labels.RangeWidth));
         }
         Add(MenuPacket.DrawMode(5, false, false, 0));
+        var through = matrix?.Through(Add) ?? Add;
+        if (panels is { } top) MenuEntry.Panels(program, top.Main, top.Calls, Add);
+        if (panels is { } gold) MenuMainScreen.Money(program, gold.Main.Gold, Add);
         MenuMainScreen.PlayTime(program, view.PlayTicks, Add);
-        ListCursor(program, view.Cursor, view.CursorTicks, Add);
-        Rows(view, Add);
-        // 801dbed4..801dbf18: 801d3344(ch, 12h + scroll*step/100, height), the height and step of 801dbdb4 (801ea724 /
-        // 801ea72c): 74h and 0 below sixteen occupied slots, else 4ah and 1068h / limit.
-        int height = view.Limit == 0 ? 0x74 : 0x4a, step = view.Limit == 0 ? 0 : 0x1068 / view.Limit;
-        MenuEquipScreen.Bar(program, 0xc, 0x12 + view.Scroll * step / 100, height, Add);
-        MenuWindows.Link(program, table, Windows);
+        var windows = new System.Collections.Generic.List<MenuWindow>(panels != null ? [MenuMainScreen.Windows[0]] : []);
+        if (built)
+        {
+            ListCursor(program, view.Cursor, view.CursorTicks, through);
+            Rows(view, through);
+            // 801dbed4..801dbf18: 801d3344(ch, 12h + scroll*step/100, height), the height and step of 801dbdb4 (801ea724 /
+            // 801ea72c): 74h and 0 below sixteen occupied slots, else 4ah and 1068h / limit.
+            int height = view.Limit == 0 ? 0x74 : 0x4a, step = view.Limit == 0 ? 0 : 0x1068 / view.Limit;
+            MenuEquipScreen.Bar(program, 0xc, 0x12 + view.Scroll * step / 100, height, through);
+            windows.AddRange(Windows);
+        }
+        else windows.Add(MenuMainScreen.Windows[1]);
+        MenuWindows.Link(program, table, windows, matrix);
         MenuArcs.Dimmed(program, view.MainCursor, Add);
         MenuMainScreen.Backdrop(table);
     }

@@ -83,6 +83,8 @@ public partial class ValidateMainMenuField : Node
             int steps=((int)MainMenuEntry.Items-menu.State.Cursor+MainMenuState.Entries)%MainMenuState.Entries;
             for(int step=0;step<steps;step++)await Key(Godot.Key.Up);
             await Key(Godot.Key.Enter);
+            // The entry's opening (MenuEntry) loses presses until it ends.
+            for(int frame=0;menu.Entering && frame<600;frame++)await Frames(1);
             var items=menu.Items??throw new Exception("Items did not open from the field menu.");
             if(items.Stack(0).Item!=57)throw new Exception("The first slot is not the campaign's Hob-Jerky.");
             await Key(Godot.Key.Enter);await Key(Godot.Key.Enter);
@@ -108,6 +110,7 @@ public partial class ValidateMainMenuField : Node
             // Gear: the leader's own Gear is recalculated (801e3ecc) and shown; Get on and Get off write the mounted state only.
             if(leader.Gear.Id<0 || menu.State.GearMembers==0)throw new Exception("The campaign leader has no Gear for the Gear entry.");
             await Key(Godot.Key.Down);await Key(Godot.Key.Down);await Key(Godot.Key.Enter);
+            for(int frame=0;menu.Entering && frame<600;frame++)await Frames(1);
             var gear=menu.GearScreen??throw new Exception("The Gear entry did not open from the field menu.");
             if(gear.Character!=leader || gear.Shown.MaxHp!=leader.Gear.MaxHp || gear.Gear.FrameId<0 || gear.Gear.Attribute74<0)throw new Exception("The Gear page did not show the leader's recalculated Gear.");
             await Capture(capture,"field-gear-page");

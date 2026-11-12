@@ -47,29 +47,10 @@ public static class MenuStatusScreen
     /// <see cref="MenuArcs.OptionsUnfold"/>, four frames an option); then the loop (<see cref="Draw"/>). Returns false while
     /// the opening lasts.
     /// </summary>
-    public static bool Entering(MenuProgram program, MainMenuView main, MenuStatusView view, int frame, MenuOrderTable table)
-    {
-        const int Build = 3, Options = 3;
-        int slide = MenuEntry.SlideOutFrames(main), unfold = Build + slide;
-        if (frame > unfold + MenuArcs.OptionFrames(Options)) { Draw(program, view, table); return true; }
-        void Add(MenuPacket packet) => table.Add(Entry, packet);
-        var matrix = MenuEntry.Matrix(frame, Build);
-        var through = matrix.Through(Add);
-        LabelStrips(program, view.LabelWidths, through);
-        Add(MenuPacket.DrawMode(5, false, false, 0));
-        if (frame < Build + slide) MenuEntry.Panels(program, main, Math.Max(0, frame - Build), Add);
-        if (frame >= 1) Page(program, view, through);
-        if (frame >= 2) MenuStatBlock.Draw(program, 0x98, 0x26, 0, view.Shown, view.Shown, through);
-        if (frame >= Build) EquipmentNames(program, view, 0xd0, 0, 5, through);
-        if (frame < Build + slide) MenuMainScreen.Money(program, main.Gold, Add);
-        MenuMainScreen.PlayTime(program, view.PlayTicks, Add);
-        MenuMarkers.Draw(program, 0, view.ListedMembers, through);
-        MenuWindows.Link(program, table, frame < Build + slide ? MenuMainScreen.Windows : [MenuMainScreen.Windows[1]]);
-        MenuArcs.Dimmed(program, view.MainCursor, Add);
-        MenuArcs.OptionsUnfold(program, 0x801ea1ec + (uint)(view.MainCursor * 32), frame - unfold, Add);
-        MenuMainScreen.Backdrop(table);
-        return false;
-    }
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuStatusView view, int frame, MenuOrderTable table) =>
+        MenuEntry.PageOpening(program, main, new(add => LabelStrips(program, view.LabelWidths, add), 0, add => Page(program, view, add),
+            add => MenuStatBlock.Draw(program, 0x98, 0x26, 0, view.Shown, view.Shown, add), add => EquipmentNames(program, view, 0xd0, 0, 5, add),
+            add => MenuMarkers.Draw(program, 0, view.ListedMembers, add), view.PlayTicks, view.MainCursor, 3, t => Draw(program, view, t)), frame, table);
 
     /// <summary>
     /// 801d249c(1): menu text 12h, 11h, 10h, 13h, 14h, 15h (table 801ea534) rendered by 801e7e68 into the strip records

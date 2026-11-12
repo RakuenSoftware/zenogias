@@ -100,6 +100,9 @@ public partial class MainMenu : CanvasLayer
         if(!IsOpen)return MainMenuResult.None;
         // The opening (801d2dxx) reads the pad every frame (801c7bf4) but acts on none of it: a press is lost.
         if(Opening)return MainMenuResult.None;
+        // An entry's opening (the build, the panels' slide-out 801d29a8, the zoom, the options' unfold) reads the pad in its
+        // own loops and acts on none of it.
+        if(Entering)return MainMenuResult.None;
         if(_file!=null)return PressFile(input);
         if(_gearEquip!=null)return PressGearEquip(input);
         if(_gearAbilities!=null)return PressGearAbilities(input);
@@ -109,6 +112,7 @@ public partial class MainMenu : CanvasLayer
         if(_skills!=null)return PressSkills(input);
         if(_items!=null)return PressItems(input);
         if(_statusScreen!=null)return PressStatus(input);
+        var top=State.Campaign is { } campaign?Xeno.Menu.MenuViews.Main(campaign,State.Party,State.Cursor,campaign.PlayTime):null;
         var result=State.Press(input switch
         {
             "up"=>MainMenuInput.Up,"down"=>MainMenuInput.Down,"left"=>MainMenuInput.Left,"right"=>MainMenuInput.Right,
@@ -116,6 +120,8 @@ public partial class MainMenu : CanvasLayer
             _=>throw new ArgumentException("Unknown main-menu input: "+input)
         });
         if(result==MainMenuResult.Closed){Close();return result;}
+        // Status, Equip, Items, Abilities and Gear open over the top level frame by frame (MenuEntry); a refusal redraws it.
+        if(result==MainMenuResult.Entered && State.Entry is MainMenuEntry.Status or MainMenuEntry.Equip or MainMenuEntry.Items or MainMenuEntry.Abilities or MainMenuEntry.Gear)BeginEntry(top);
         if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.Items)
         {
             _items=new ItemsScreenState(Catalog!.Items);

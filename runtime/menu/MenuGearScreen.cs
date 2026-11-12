@@ -115,6 +115,14 @@ public static class MenuGearScreen
 {
     private const int Entry = MenuMainScreen.ElementEntry;
 
+    /// <summary>The Gear entry's opening frame by frame (801e23cc: 801e2450's first frame with the markers, the page and stat
+    /// block through 801d2ec0, the strips with the parts; <see cref="MenuEntry.PageOpening"/>, four options).</summary>
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuGearView view, int frame, MenuOrderTable table) =>
+        MenuEntry.PageOpening(program, main, new(add => LabelStrips(program, view.LabelWidths, add), MenuEntry.PageBuild,
+            add => MenuCharacterPage.Draw(program, 1, view.Slot, view.Character, view.Gear, view.Mounted, view.Values, add),
+            add => MenuStatBlock.Draw(program, 0x98, 0x26, 1, view.Stats, view.Stats, add), add => Parts(program, view.EquipmentWidths, add),
+            add => MenuMarkers.Draw(program, 0, view.GearMembers, add), view.PlayTicks, view.MainCursor, 4, t => Draw(program, view, t)), frame, table);
+
     public static void Draw(MenuProgram program, MenuGearView view, MenuOrderTable table)
     {
         void Add(MenuPacket packet) => table.Add(Entry, packet);

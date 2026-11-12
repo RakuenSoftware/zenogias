@@ -41,7 +41,10 @@ public partial class ValidateDiscWorldMap
         async Task Enter(MainMenuEntry entry)
         {
             while (menu.State.Cursor != (int)entry) await Tap("ui_up");
-            await Tap("ui_accept"); await Pause(0.3);
+            await Tap("ui_accept");
+            // The entry's opening (MenuEntry) loses presses until it ends.
+            for (int frame = 0; menu.Entering && frame < 600; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            await Pause(0.3);
         }
         async Task Leave(MainMenuEntry entry) { for (int i = 0; i < 6 && menu.IsOpen && !(menu.State.Cursor == (int)entry && TopLevel(menu)); i++) await Tap("ui_cancel"); }
         // Items: the first listed item on the first member (the cursor starts on the list; confirm picks it, confirm uses it).

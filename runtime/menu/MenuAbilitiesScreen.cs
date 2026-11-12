@@ -33,15 +33,48 @@ public static class MenuAbilitiesScreen
 
     /// <summary>The Abilities entry; opened from Status's options (<paramref name="fromStatus"/>), Status's three options stay
     /// linked after the dimmed arc with the cursor's orb on Abilities (801e8b4c's row of the main cursor, option 1).</summary>
-    public static void Draw(MenuProgram program, MenuAbilitiesView view, MenuOrderTable table, bool fromStatus = false)
+    /// <summary>
+    /// The Abilities entry's opening frame by frame (801ddf24 from the top level's Confirm), <paramref name="frame"/> 0 the
+    /// first (the top level, the arc dimmed, the markers through the far matrix); then the screen built with 801d1e80 and
+    /// 801d29a8(0, 0): the panels slide out while the screen matrix zooms in, its windows (+714h) and pieces through it; a
+    /// frame without panels or the gold window (801d2cb4); a frame (801de0ec) with the play-time window still linked; then
+    /// the loop (801ddf9c) through the matrix until the zoom has finished.
+    /// </summary>
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuAbilitiesView view, int frame, MenuOrderTable table)
+    {
+        const int Build = 1;
+        int top = Build + MenuEntry.SlideOutFrames(main);
+        var matrix = MenuEntry.Matrix(frame, Build);
+        Frame(program, view, table, false, matrix, frame >= Build, frame < top ? (main, Math.Max(0, frame - Build)) : null, frame <= top + 1);
+        return frame > top + 1 && matrix.Settled;
+    }
+
+    public static void Draw(MenuProgram program, MenuAbilitiesView view, MenuOrderTable table, bool fromStatus = false) => Frame(program, view, table, fromStatus, null, true, null, false);
+
+    /// <summary>The loop's frame (<see cref="Draw"/>); while the entry opens, through the screen matrix, before the build
+    /// (<paramref name="built"/> false) only the top level's, with the panels and gold while they slide out and the
+    /// play-time window while <paramref name="clock"/>.</summary>
+    private static void Frame(MenuProgram program, MenuAbilitiesView view, MenuOrderTable table, bool fromStatus, MenuScreenMatrix? matrix, bool built,
+        (MainMenuView Main, int Calls)? panels, bool clock)
     {
         void Add(MenuPacket packet) => table.Add(Entry, packet);
-        foreach (var label in view.Labels) Add(Label(program, label));
+        var through = matrix?.Through(Add) ?? Add;
+        if (built) foreach (var label in view.Labels) through(Label(program, label));
         Add(MenuPacket.DrawMode(5, false, false, 0));
-        MenuItemsScreen.ListCursor(program, view.Cell, view.CursorTicks, Add, mode: 2);
-        RowsAndDescription(program, view, Add);
-        MenuMarkers.Draw(program, 2, view.ListedMembers, Add);
-        MenuWindows.Link(program, table, Windows(program, view.Kind));
+        if (panels is { } top) MenuEntry.Panels(program, top.Main, top.Calls, Add);
+        if (panels is { } gold) MenuMainScreen.Money(program, gold.Main.Gold, Add);
+        if (clock) MenuMainScreen.PlayTime(program, 0, Add);
+        if (built)
+        {
+            MenuItemsScreen.ListCursor(program, view.Cell, view.CursorTicks, through, mode: 2);
+            RowsAndDescription(program, view, through);
+        }
+        MenuMarkers.Draw(program, 2, view.ListedMembers, through);
+        var windows = new System.Collections.Generic.List<MenuWindow>();
+        if (panels != null) windows.Add(MenuMainScreen.Windows[0]);
+        if (clock) windows.Add(MenuMainScreen.Windows[1]);
+        if (built) windows.AddRange(Windows(program, view.Kind));
+        MenuWindows.Link(program, table, windows, matrix);
         MenuArcs.Dimmed(program, view.MainCursor, Add);
         if (fromStatus) MenuArcs.Options(program, 0, view.MainCursor, (int)StatusOption.Abilities, StatusScreenState.Options, Add);
         MenuMainScreen.Backdrop(table);
