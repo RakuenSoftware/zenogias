@@ -53,8 +53,7 @@ class Merchant(Machine):
     def __init__(self, disc_path, merchant=MERCHANT):
         super().__init__(disc_path, mode=4)
         with XenogearsDisc(disc_path) as disc:
-            self.overlay = disc.file(disc.dirs[16] + 7)
-        self.cpu.mem_write(P(BASE), self.overlay)
+            self.load_program(disc.file(disc.dirs[16] + 7))
         self.cpu.mem_write(P(0x80059171), bytes((merchant,)))
         # The main menu program's pad reader and sound routine addresses hold other code in this overlay.
         for address in (0x801c7d78, 0x801c8574):

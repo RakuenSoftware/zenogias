@@ -5,9 +5,8 @@ Mode 5 makes the launcher call the Gear merchant's entry 801ce024; merchant 8005
 program shows the pilot's Gear turning beside the menu: it calls the field mecha module (disc file 2604, resident at
 801dc000 while the field runs; 801d5d38 -> 801e738c set-up, 801cfab8 / 801cf9bc load the Gear's model from directory 4,
 801ce7e0 -> 801e7d14 draws it each frame) and the executable's part renderer (8002c700), which run on the GTE: every COP2
-instruction runs on the one GTE model (tests/fieldvm/psx_gte_full.py, through tests/psx_gte.py), the boot's InitGeom settings (80048bc4 from 800195f0:
-ZSF3, ZSF4, H, DQA, DQB, offsets) set first. The module's GTE wrappers are not stubbed here (SetRotMatrix, RotTransPers4..
-run as retail code).
+instruction runs on the one GTE model (Machine.load_program: tests/fieldvm/psx_gte_full.py through tests/psx_gte.py, the
+boot's InitGeom settings first), as for the main menu.
 The program has its own pad reader 801cb4e4 (it leaves the scripted code at work+0x325) and its frame routine 801cc1c4:
 ClearOTagR of the 16-entry menu table [work+1d4]+70h and the 400h-entry table [[work+1d4]+b0h], the element list 801cb3d0,
 AddPrims of the menu table into entry 0 of the large one (80043b84), DrawOTag from its last entry. The walk passes entry 0
@@ -23,7 +22,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validate_menu_draw_retail import Machine, P, BASE, lines, texel_rects
 from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
-from psx_gte import Gte
 from unicorn import UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_V0, UC_MIPS_REG_SP, UC_MIPS_REG_RA
 
@@ -80,21 +78,13 @@ class GearMerchant(Machine):
         try: module = unpack(raw)
         except Exception: module = raw
         cpu = self.cpu
-        cpu.mem_write(P(BASE), self.overlay); cpu.mem_write(P(0x80059171), bytes((merchant,))); cpu.mem_write(P(MECHA), module)
-        # The main menu program's pad reader and sound routine addresses hold other code here; the GTE wrappers run as code.
-        for address in (0x801c7d78, 0x801c8574, 0x8004a12c, 0x8004a14c, 0x80049efc, 0x80049f8c, 0x8004960c, 0x800496ac, 0x8004a73c, 0x8004a67c):
+        self.load_program(self.overlay, ((MECHA, module),)); cpu.mem_write(P(0x80059171), bytes((merchant,)))
+        # The main menu program's pad reader and sound routine addresses hold other code here.
+        for address in (0x801c7d78, 0x801c8574):
             self.stubs.pop(address, None)
         self.stubs[0x801cb4e4] = self.pad
         self.stubs[0x80039db8] = lambda m: m.reg_write(UC_MIPS_REG_V0, 0)
-        self.cop2 = Gte()
-        for start, end in ((0x80010000, 0x80059800), (BASE, BASE + len(self.overlay)), (MECHA, MECHA + len(module))): self.cop2.patch(cpu, start, end)
-        cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000); cpu.reg_write(UC_MIPS_REG_RA, 0x801ff000); cpu.emu_start(0x80048bf4, 0x801ff000, count=100)
         self.splits = []
-
-    def code(self, m, address, size, _):
-        cop2 = getattr(self, 'cop2', None)
-        if cop2 is not None: cop2.step(m, address)
-        Machine.code(self, m, address, size, _)
 
     def draw_ot(self, m):
         # The large table's entry 0 (DrawOTag starts at its last entry, 0xffc on): where the menu's table is linked in.
