@@ -1594,6 +1594,36 @@ fills the 320x224 frame; the title's actor has object flag 0x20 and is not drawn
 comparison; `validate_disc_title.tscn -- --boot` plays the launch from the main
 scene and captures each stage.
 
+The title's attract movies rotate (the owner's decision of 2026-11-12): when the
+title sits idle its script raises Eldridge (`fe 60`, file 13 + 2, pc 0104 after the
+count-down 007a..0094 jumps to 00ef), and the disc path plays the attract showings
+alternately as Eldridge and Star of Tears (disc 2 movie 8, from the disc 2 copy),
+Eldridge first. New Game raises Eldridge from its own `fe 60` (pc 00c0 / 00cf) after
+the load screen, whose result freezes the save record (800b02c8); a request for
+Eldridge in the title field with the record not frozen is an attract showing. That
+is the one rule (`TitleLoop.FieldMovieSource`, the field movie screen's source) and
+its one state is the converted title's `_titleExtraAmvNext`; New Game's Eldridge
+plays as retail plays it and does not turn the rotation. The rest is retail's: the
+idle count-down, `fe 61` / `fe 85` after the movie and the return to the title
+script's wait. Star of Tears ends with its stream (about 2650 frames, below fe 60's
+last frame 0x116e), so the title script's full-showing count (variable 0x402,
+which only chooses between the two identical New Game `fe 60` sites) is not raised
+for it.
+
+Movie skips follow retail. The field movie loop (800c268c is 1 in the retail build:
+the word at 80010000 is -1) reads the pad with mode bit 0x80 (80074700) and skips
+on 0x20 in the repeat word 800c3900; the skip fades the CD-input volume to 0 over 10
+driver ticks (80038d18(0, 10)) and the loop leaves six vertical blanks (three field
+frames) later. The boot movie's cross/start skip makes the same call (80076a74 /
+80076acc). The CD-input volume is the sound driver's (SpuCommonAttr at 8005a3c0,
++0x10/+0x12), ramped by its 240 Hz tick and called in the driver sandbox; the movie
+player's XA output follows it. The movie decoder's own calls are modelled with it:
+0 when a stream starts or stops (801d41e0, 801d4324), a ramp to 0x7fff over 0x28
+ticks once a frame after the first is shown (801d3fd0) and to 0 from three frames
+before the last (801d4014); game mode 6 starts at 0 (8007384c).
+`validate_disc_title.tscn -- --boot --attract=3` sits idle on the title for three
+attract showings and checks they alternate.
+
 ## Community content packs
 
 See [the pack format](CONTENT_PACKS.md). Ordered, independently enabled packs

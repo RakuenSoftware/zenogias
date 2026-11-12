@@ -60,6 +60,10 @@ public sealed class XenoSoundDriver : IDisposable
     private const uint VoicesMute = 0x80037ee4;         // (): status 8005957c |= 0x40, every voice's volume and ADSR cleared (pause)
     private const uint VoicesUnmute = 0x80037e8c;       // (): every live channel marks its voice registers dirty (|= 0x1f5), status &= ~0x40
     private const uint Tick = 0x8003c020;               // timer handler, 240 Hz
+    private const uint CdVolumeRamp = 0x80038d18;       // (volume 0..0x7fff, ticks): CD-input volume, at once when ticks is 0
+    /// <summary>8005a3c0: the driver's SpuCommonAttr; +0x10 / +0x12 the CD-input volume left / right, which the tick
+    /// (8003c0cc..8003c110) ramps and hands to SpuSetCommonAttr (8003c124 -> 8004d988, mask 0xc0).</summary>
+    private const uint CdVolumeLeft = 0x8005a3d0;
 
     // Sandbox memory for data the driver keeps referencing (sequences, sets, music); banks are staged and copied.
     private const uint HeapStart = 0x80100000, HeapEnd = 0x80180000, Staging = 0x80180000, StagingEnd = 0x801f0000;
@@ -193,6 +197,12 @@ public sealed class XenoSoundDriver : IDisposable
     public void MuteVoices() => Call(VoicesMute);
     /// <summary>80037e8c: the voices are written again from their channels and the driver runs on.</summary>
     public void UnmuteVoices() => Call(VoicesUnmute);
+
+    /// <summary>80038d18: the SPU's CD-input volume (it scales the XA audio a movie streams) to <paramref name="volume"/>
+    /// (0..0x7fff), at once when <paramref name="ticks"/> is 0, else ramped over that many driver ticks.</summary>
+    public void SetCdVolume(int volume, int ticks) => Call(CdVolumeRamp, volume, ticks);
+    /// <summary>The CD-input volume the driver last handed to the SPU (left; 0..0x7fff).</summary>
+    public int CdVolume => (short)(ReadWord(CdVolumeLeft) & 0xffff);
 
     /// <summary>Raw driver memory (for state checks).</summary>
     public byte[] ReadMemory(uint address, int length) => _sandbox.Call("read_memory", (long)address, length).AsByteArray();

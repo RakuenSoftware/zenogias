@@ -42,6 +42,11 @@ public sealed class StrStream
         Start = _sector = startSector; _firstFrame = firstFrame; _withAudio = audioChannel != -2; _filtered = audioChannel >= 0; _audioChannel = _filtered ? audioChannel : -1;
     }
 
+    /// <summary>The first frame the sector filter keeps (801d37cc's start frame, 801e8984).</summary>
+    public int FirstFrame => _firstFrame;
+    /// <summary>801d37cc's last frame (801d68cc): the decoder fades the XA audio out from three frames before it
+    /// (801d3fd8..801d4018). The field movie loop also ends there (800a8098); the boot movie's frame callback (800768d8).</summary>
+    public int LastFrame { get; init; } = int.MaxValue;
     /// <summary>Total sectors of the file; <see cref="Start"/> is the first one read.</summary>
     public int Sectors { get; }
     public int Start { get; }

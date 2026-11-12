@@ -37,6 +37,7 @@ public partial class ValidateDiscTitle : Node
                 else if (arg.StartsWith("--talk=", StringComparison.Ordinal)) talk = int.Parse(Value());
                 else if (arg == "--save-word") saveWord = true;
                 else if (arg == "--boot") boot = true;
+                else if (arg.StartsWith("--attract=", StringComparison.Ordinal)) _attract = int.Parse(Value());
                 else if (arg.StartsWith("--movie-seconds=", StringComparison.Ordinal)) _movieSeconds = double.Parse(Value(), System.Globalization.CultureInfo.InvariantCulture);
                 else if (arg.StartsWith("--menus=", StringComparison.Ordinal))
                 {
@@ -70,7 +71,11 @@ public partial class ValidateDiscTitle : Node
 
             if (boot)
             {
+                string before = PreferencesHash();
                 await Boot(loop);
+                string after = PreferencesHash();
+                GD.Print($"DISC_TITLE preferences {ProjectSettings.GlobalizePath(Wol.Engine.Display.DisplaySettings.Preferences)} before={before[..Math.Min(16, before.Length)]} after={after[..Math.Min(16, after.Length)]} unchanged={before == after}");
+                if (before != after) throw new Exception("The player's preferences file changed.");
             }
             else if (mapSave != "")
             {
@@ -355,6 +360,56 @@ public partial class ValidateDiscTitle : Node
     }
 
     private double _movieSeconds = 20;
+    private int _attract;
+
+    private static string PreferencesHash()
+    {
+        string path = ProjectSettings.GlobalizePath(Wol.Engine.Display.DisplaySettings.Preferences);
+        return System.IO.File.Exists(path) ? Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.IO.File.ReadAllBytes(path))) : "absent";
+    }
+
+    /// <summary>
+    /// --attract=N: the title sits with no input until N attract showings have played to their end (the title script's
+    /// count-down raises its fe 60; the port alternates Eldridge and Star of Tears, Eldridge first). Each showing's movie,
+    /// last frame and length are printed and captured; the sequence must alternate.
+    /// </summary>
+    private async Task Attract(TitleLoop loop)
+    {
+        ulong end = Time.GetTicksMsec() + 60000;
+        while (Time.GetTicksMsec() < end && !(loop.FieldId == TitleLoop.TitleField && IsInstanceValid(loop.DiscField) && loop.DiscField!.Interpreter != null)) { await Frame(); Fail(loop); }
+        if (loop.FieldId != TitleLoop.TitleField) throw new Exception($"The title field did not start (field {loop.FieldId}).");
+        await Seconds(2); await Capture("title-idle");
+        ulong idleFrom = Time.GetTicksMsec();
+        for (int showing = 1; showing <= _attract; showing++)
+        {
+            end = Time.GetTicksMsec() + 180000;
+            while (Time.GetTicksMsec() < end && !(IsInstanceValid(loop.DiscField) && loop.DiscField!.Movies.Running)) { await Frame(); Fail(loop); }
+            if (!(IsInstanceValid(loop.DiscField) && loop.DiscField!.Movies.Running)) throw new Exception($"No attract movie {showing} after {(Time.GetTicksMsec() - idleFrom) / 1000.0:0.0} s idle.");
+            var field = loop.DiscField!; var movie = field.State.ScriptMovie;
+            if (loop.AttractMovies.Count != showing) throw new Exception($"The movie that started is not attract showing {showing} (showings {loop.AttractMovies.Count}).");
+            string name = loop.AttractMovies[showing - 1];
+            ulong started = Time.GetTicksMsec();
+            GD.Print($"DISC_TITLE attract showing={showing} movie={name} idle_seconds={(started - idleFrom) / 1000.0:0.0} request_file={movie.File + 2} last={movie.LastFrame} mode_flags={movie.Flags:x2}");
+            bool early = false, late = false;
+            end = started + 420000;
+            while (Time.GetTicksMsec() < end && field.Movies.Running)
+            {
+                double seconds = (Time.GetTicksMsec() - started) / 1000.0;
+                if (!early && seconds >= 8) { early = true; await Capture($"attract{showing}-{name}-8s"); GD.Print($"DISC_TITLE attract showing={showing} seconds=8 frame={movie.Frame}"); }
+                if (!late && seconds >= 60) { late = true; await Capture($"attract{showing}-{name}-60s"); GD.Print($"DISC_TITLE attract showing={showing} seconds=60 frame={movie.Frame}"); }
+                await Frame(); Fail(loop);
+            }
+            if (field.Movies.Running) throw new Exception($"Attract showing {showing} did not end.");
+            if (field.Movies.Skipped) throw new Exception($"Attract showing {showing} was skipped without input.");
+            idleFrom = Time.GetTicksMsec();
+            GD.Print($"DISC_TITLE attract_end showing={showing} movie={name} last_frame={movie.Frame} seconds={(idleFrom - started) / 1000.0:0.0}");
+            await Seconds(2); await Capture($"attract{showing}-back-to-title");
+            if (loop.FieldId != TitleLoop.TitleField || !IsInstanceValid(loop.DiscField)) throw new Exception($"The title did not return after attract showing {showing} (field {loop.FieldId}).");
+        }
+        for (int i = 0; i < loop.AttractMovies.Count; i++)
+            if (loop.AttractMovies[i] != (i % 2 == 0 ? "eldridge" : "star_of_tears")) throw new Exception("The attract showings do not alternate Eldridge and Star of Tears: " + string.Join(",", loop.AttractMovies));
+        GD.Print("DISC_TITLE attract_sequence " + string.Join(",", loop.AttractMovies));
+    }
 
     /// <summary>
     /// --boot: the launch as a player sees it, from process start: the startup scene (the game's main scene, which picks the
@@ -386,6 +441,7 @@ public partial class ValidateDiscTitle : Node
         if (loop.Boot == program) throw new Exception($"The boot movie did not end (frame {lastFrame}).");
         GD.Print($"DISC_TITLE boot_movie_end file={program.MovieFile} last_frame={lastFrame} skipped={program.Skipped} ended={program.Ended}");
         if (program.Skipped || lastFrame < XenoBootProgram.LastFrame - 1) throw new Exception($"The boot movie ended at frame {lastFrame}, before its last frame {XenoBootProgram.LastFrame}.");
+        if (_attract > 0) await Attract(loop);
         // The title field and its load screen (the title script waits for confirm, then raises it).
         end = Time.GetTicksMsec() + 60000; bool captured = false;
         while (Time.GetTicksMsec() < end && !loop.DiscLoadScreenOpen)
@@ -419,6 +475,7 @@ public partial class ValidateDiscTitle : Node
         }
         finally { if (kept != null) System.IO.File.WriteAllBytes(preferences, kept); else if (System.IO.File.Exists(preferences)) System.IO.File.Delete(preferences); }
         await Tap("ui_up"); await Tap("ui_up"); await Seconds(0.2); await Capture("new-game-cursor"); LoadScreenFrame(loop, "new_game");
+        int attractBefore = loop.AttractShowings;
         await Tap("ui_accept");
         // The opening movie: the title script's fe 60 after New Game.
         end = Time.GetTicksMsec() + 30000;
@@ -434,6 +491,8 @@ public partial class ValidateDiscTitle : Node
             if (!field.Movies.Running) throw new Exception($"The opening movie ended after {(Time.GetTicksMsec() - started) / 1000.0:0.0} s, before the player skipped it.");
             frameNow = movie.Frame; await Capture($"opening-{mark:0}s"); GD.Print($"DISC_TITLE opening_movie seconds={mark:0.0} frame={frameNow}");
         }
+        if (loop.AttractShowings != attractBefore) throw new Exception("New Game's Eldridge was taken as an attract showing.");
+        GD.Print($"DISC_TITLE opening_movie movie=eldridge attract_showings={loop.AttractShowings} rotation_next={(loop.AttractShowings % 2 == 0 ? "eldridge" : "star_of_tears")}");
         if (frameNow < (int)(_movieSeconds * 15) - 30) throw new Exception($"The opening movie shows frame {frameNow} after {_movieSeconds} s (15 frames a second expected).");
         await Tap("ui_accept");
         await FieldStarts(loop, 4, 240);

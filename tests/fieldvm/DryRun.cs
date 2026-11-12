@@ -43,7 +43,7 @@ internal static class DryRun
                 {
                     if (movies.FieldWork != FieldMovieFrame.None) vm.Frame();
                     screen.Shown = screen.Shown < 0 ? host.Movie.FirstFrame : screen.Shown + 2;   // 15 movie frames a second at 30 field frames
-                    if (movies.Frame(0)) Console.WriteLine($"field {field}: frame {frame}: movie loop ended at movie frame {host.Movie.Frame}");
+                    if (movies.Frame(() => 0)) Console.WriteLine($"field {field}: frame {frame}: movie loop ended at movie frame {host.Movie.Frame}");
                     continue;
                 }
                 host.Pictures.BeginFrame();                  // 80073f50: the swap clears the ordering table

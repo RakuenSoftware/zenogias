@@ -40,8 +40,11 @@ public sealed class FieldDefinition
             var position=new Vector3(point[0].AsSingle(),point[1].AsSingle(),point[2].AsSingle());int layer=entry["layer"].AsInt32();
             if (!position.IsFinite() || layer<0) throw new ArgumentException("Invalid original field spawn.");MissingEntry=new(position,layer);
         }
-        for (int id=0;id<CharacterAssets.Length;id++) CharacterAssets[id]=id switch { 0=>"fei",2=>"citan",_=>"party-"+id.ToString(CultureInfo.InvariantCulture) };
         using var library=source.GetValueOrDefault("character_assets",new GDictionary()).AsGodotDictionary();
+        // A document decoded from the disc names its own banks (disc:...); a character it does not name has no bank, rather
+        // than falling back to the converted install's party-N banks, which the disc path does not load.
+        bool fromDisc=false;foreach(var entry in library)if(entry.Value.AsString().StartsWith(XenogearsAssets.DiscBankPrefix,StringComparison.Ordinal))fromDisc=true;
+        for (int id=0;id<CharacterAssets.Length;id++) CharacterAssets[id]=fromDisc?"":id switch { 0=>"fei",2=>"citan",_=>"party-"+id.ToString(CultureInfo.InvariantCulture) };
         foreach (var entry in library)
         {
             int id=int.Parse(entry.Key.AsString(),CultureInfo.InvariantCulture);string asset=entry.Value.AsString();

@@ -58,6 +58,9 @@ public interface IFieldSound
     void StepMovieCues(int firstFrame, int frame);
     /// <summary>80085738: stops the sounds and releases the cue set when the movie loop ends.</summary>
     void EndMovieCues();
+    /// <summary>80038d18: the CD-input volume (XA audio) to <paramref name="volume"/> (0..0x7fff) over
+    /// <paramref name="ticks"/> driver ticks (0: at once).</summary>
+    void RampCdVolume(int volume, int ticks);
 }
 
 /// <summary>Records every call (for retail cases and scripts run without a sound service).</summary>
@@ -89,4 +92,5 @@ public sealed class RecordingFieldSound : IFieldSound
     public void StartMovieCues(int list) => Calls.Add($"cues-start {list}");
     public void StepMovieCues(int firstFrame, int frame) => Calls.Add($"cues {firstFrame} {frame}");
     public void EndMovieCues() => Calls.Add("cues-end");
+    public void RampCdVolume(int volume, int ticks) => Calls.Add($"cd-volume {volume} {ticks}");
 }
