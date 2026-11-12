@@ -12,7 +12,7 @@ namespace Xeno.Tests.Domain;
 /// 1f8000f0, and <see cref="WorldMapShipParts.Hull"/> against instance 0 as the Yggdrasil task left it).</summary>
 internal static class WorldMapPartsContracts
 {
-    public static int ScreenRows, LocalRows, DrawnRows, HullRows, HiddenRows;
+    public static int ScreenRows, LocalRows, DrawnRows, HullRows, HiddenRows, OwnDrawnRows, HiddenHullRows;
 
     private static string? _lastKind;
 
@@ -58,6 +58,7 @@ internal static class WorldMapPartsContracts
         // The init writes the 20.12 place (8008e3f0 / 8008e534); the set-up of a battle's return leaves the placement (8007244c)
         // until the ship's resume runs.
         string kind = f.GetProperty("kind").GetString()!;
+        BattlingMatrix? hullOwn = null; string mover = "";
         if (owner.Ship is { } ship && kind != "init")
         {
             var hull = WorldMapShipParts.Hull(ship.Pitch, ship.Heading, ship.Roll, ship.X, ship.Y, ship.Z);
@@ -70,17 +71,36 @@ internal static class WorldMapPartsContracts
             // The frame after it runs the ship's resume 8008e4f4 instead of its update, which stores +0x28..+0x30 as they are
             // (8008e524..8008e540, 20.12) and turns instance 0 (8008e614..8008e654).
             else if (_lastKind == "resume") { hull.Tx = ship.X; hull.Ty = ship.Y; hull.Tz = -ship.Z; }
+            hullOwn = hull; mover = $"ship state {ship.State:x}";
+        }
+        // The scripted departure (WorldMapYggdrasil states 0x28..0x2a, 0x30..0x39).
+        else if (owner.Departure is { } departure && kind != "init") { hullOwn = departure.Hull(); mover = $"departure state {departure.State:x}"; }
+        // A hidden hull (instance 0's +0 set: the dock's 0x21 / 0x22, the surfacing's 0x24) is not drawn, and the states that hide it
+        // stop turning it (its matrix keeps the last write): only a drawn hull is compared.
+        if (hullOwn is { } && instances.GetProperty("0").GetProperty("hidden").GetInt32() != 0) { HiddenHullRows++; hullOwn = null; }
+        if (hullOwn is { } hullMatrix)
+        {
             var zero = instances.GetProperty("0");
-            int[] ours = [.. Rotation(hull), hull.Tx, hull.Ty, -hull.Tz];
+            int[] mine = [.. Rotation(hullMatrix), hullMatrix.Tx, hullMatrix.Ty, -hullMatrix.Tz];
             int[] retail = [.. zero.GetProperty("matrix").EnumerateArray().Select(v => v.GetInt32()), .. zero.GetProperty("place").EnumerateArray().Select(v => v.GetInt32())];
-            if (!ours.SequenceEqual(retail)) throw new Exception($"{at}: instance 0 [{string.Join(',', ours)}], retail [{string.Join(',', retail)}] (ship state {ship.State}).");
+            if (!mine.SequenceEqual(retail)) throw new Exception($"{at}: instance 0 [{string.Join(',', mine)}], retail [{string.Join(',', retail)}] ({mover}).");
             HullRows++;
+            // The parts as the scene draws them: composed over our own instance 0.
+            foreach (int index in new[] { 2, 3 })
+            {
+                var drawn = composed.GetProperty(index.ToString());
+                if (drawn.ValueKind == JsonValueKind.Null) continue;
+                parts.Drawn(map, index, hullMatrix, out var result);
+                int[] full = [.. Rotation(result), result.Tx, result.Ty, result.Tz];
+                if (!full.SequenceEqual(drawn.EnumerateArray().Select(v => v.GetInt32()))) throw new Exception($"{at}: instance {index} drawn over our hull [{string.Join(',', full)}], retail {drawn} ({mover}).");
+                OwnDrawnRows++;
+            }
         }
         _lastKind = kind;
     }
 
     public static void Report()
     {
-        if (ScreenRows + LocalRows > 0) Console.WriteLine($"XENO_WORLDMAP_PARTS_CONTRACT_PASS screen_rows={ScreenRows} local_rows={LocalRows} drawn_rows={DrawnRows} hull_rows={HullRows} hidden_rows={HiddenRows}");
+        if (ScreenRows + LocalRows > 0) Console.WriteLine($"XENO_WORLDMAP_PARTS_CONTRACT_PASS screen_rows={ScreenRows} local_rows={LocalRows} drawn_rows={DrawnRows} hull_rows={HullRows} own_drawn_rows={OwnDrawnRows} hidden_rows={HiddenRows} hidden_hull_rows={HiddenHullRows}");
     }
 }

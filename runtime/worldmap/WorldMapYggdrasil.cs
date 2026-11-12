@@ -77,6 +77,7 @@ public sealed partial class WorldMapYggdrasil
         // 8008e33c..8008e344 (travel modes 4 and 5, 8008e2b0): the init hides landmark instances 1..3; mode 7 (8008e358) does not.
         PartsHidden = travelMode is 4 or 5;
         _departure = departure; _speed = speed; X = x << 12; Z = z << 12; Heading = heading & 0xffff; _saved = Heading;
+        Turned = (Heading, 0);
     }
 
     /// <summary>800941c4.</summary>
@@ -125,7 +126,7 @@ public sealed partial class WorldMapYggdrasil
     {
         Calls.Clear(); Messages.Clear();
         if (Done) return false;
-        if (State >= 0x30) { SeaFrame(); return Done; }
+        if (State >= 0x30) { bool turns = State <= 0x32 || State == 0x34; SeaFrame(); if (turns) Turned = (Heading, Camera?.Roll ?? 0); return Done; }
         bool moving = State is 0x28 or 0x29;
         if (State == 0x28)
         {
@@ -144,10 +145,22 @@ public sealed partial class WorldMapYggdrasil
         // 8008fe44..8008fe8c: the wake (group 1) starts at the place (1f8000a8, its height +0x2c) turned by -(+0x70 >> 12) (cleared
         // at the init, 8008e1f0), the heading and the camera roll 8009bd3c (1f8000a0).
         if (Y is int y) Calls.Add(new(WorldMapCutsceneRoutines.EmitterStart, [1, 1, (short)(X >> 12), (short)(y >> 12), (short)(Z >> 12), 0x1f8000a0, 0, (short)Heading, Camera?.Roll ?? 0]));
+        // 8008fe90..8008fed4: instances 0 and 1 turned by the drawn heading.
+        Turned = (Heading, Camera?.Roll ?? 0);
         return Done;
     }
 
     public WorldMapDeparture Departure => _departure;
+
+    /// <summary>The heading and roll instance 0's matrix (+0x20) and instance 1's (+0x74) were last turned by: RotMatrixYXZ(
+    /// -(+0x70 &gt;&gt; 12), +0x48, 8009bd3c) at the init (8008e43c / 8008e450), every frame of states 0x28..0x2a (8008febc /
+    /// 8008fed0) and 0x30..0x32 (80090194 / 800901a8), and once in state 0x34 (800902a0 / 800902b4); states 0x35..0x39 leave it.
+    /// +0x70 is only ever cleared (8008e1f0).</summary>
+    public (int Heading, int Roll) Turned { get; private set; }
+
+    /// <summary>Instance 0 as the departure leaves it for the landmark draw (<see cref="WorldMapShipParts.Hull"/>): the last
+    /// matrix (<see cref="Turned"/>) at the place +0x28..+0x30 &gt;&gt; 12 every frame (800905e8 -&gt; 80090620..80090660).</summary>
+    public Xeno.Battling.BattlingMatrix Hull() => WorldMapShipParts.Hull(0, Turned.Heading, Turned.Roll, X, Y ?? 0, Z);
 
     /// <summary>800905e8..8009066c (8008e034): the campaign keeps the position and height in map units and the heading.</summary>
     public void Store(WorldMapTravelState travel)

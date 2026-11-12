@@ -357,6 +357,18 @@ def foot_by_hull(disc):
     return case(t,'foot_by_hull',(0,1,2),(0,0,0),((0x400,x+0x20,z+0x40),(0x400,x-0x30,z+0x50),(0x400,x+0x50,z+0x60)),0x0001,(sx,0,sz,0x300),1,(x<<12,z<<12),0x800,{0:0,1:1,2:2},(0x123,0x456,0x789),steps,checks)
 
 
+def foot_hull_camera(disc):
+    """The leader walks round the parked sand cruiser with the camera tasks and slots 8 and 11 running (camera=True): the
+    hull's task updates while the leader is the mover (8008eb30, then 800905e8 -> 80090620..80090660 stores instance 0's place
+    every frame; its matrix stays the init's RotMatrixYXZ, 8008e43c), and the draw composes instances 2 and 3 on it at rest."""
+    t=Tasks(disc,camera=True);sx,sz=21900,14700;x,z=sx,sz+0xa0
+    def checks(rows):
+        assert all(row['tasks'][6][1] in (0,1) for row in rows[1:]) and all(row['parts_draw']['composed']['2'] for row in rows[1:]),('The parked hull or its parts',rows[-1]['tasks'][6])
+        return f'ship_state={rows[-1]["tasks"][6][1]} leader=({rows[-1]["tasks"][0][4]>>12},{rows[-1]["tasks"][0][6]>>12}) hull_place={rows[-1]["parts_draw"]["instances"]["0"]["place"]}'
+    steps=[(0x2000,0)]*30+[(0x1000,0)]*20+[(0x8000,0)]*30+[(0,0)]*4
+    return case(t,'foot_hull_camera',(0,1,2),(0,0,0),((0x400,x+0x30,z+0x40),(0x400,x-0x30,z+0x50),(0x400,x+0x50,z+0x60)),0x0001,(sx,0,sz,0x300),1,(x<<12,z<<12),0x800,{0:0,1:1,2:2},(0x123,0x456,0x789),steps,checks)
+
+
 def reboard_foot(disc):
     """Party slot 1 walks (in-Gear byte 0, its Gear parked on the map) while the leader and slot 2 ride: the re-board's
     phase 8 (8008cd5c) sends the walker (task 2) message 1 with the hull as its +6 and its parked Gear (task 5) message 8;
@@ -647,10 +659,10 @@ def main():
               lambda:reboard_type(disc,4),lambda:disembark(disc),lambda:battle_return(disc),lambda:battle_return_aboard(disc),
               lambda:foot_reboard(disc,'foot_reboard',(0,1,7),{0:0,1:1,7:0xff},0x400,101),lambda:foot_reboard(disc,'foot_reboard_gearless',(0,1,2),{0:0xff,1:1,2:0xff},101,101),
               lambda:member_messages(disc),lambda:guest_toggle(disc,0x34),lambda:guest_toggle(disc,0xff),lambda:battle_return_gears(disc),lambda:fly_launch(disc),lambda:fly(disc),
-              lambda:leader_messages(disc),lambda:gear_messages(disc),lambda:walk_to_gears(disc)]
+              lambda:leader_messages(disc),lambda:gear_messages(disc),lambda:walk_to_gears(disc),lambda:foot_hull_camera(disc)]
         names=['foot','reboard','foot_vacant','foot_gearless','foot_by_hull','reboard_foot','reboard_type3','reboard_type4','disembark','battle_return','battle_return_aboard',
                'foot_reboard','foot_reboard_gearless','member_messages','guest_toggle_34','guest_toggle_ff','battle_return_gears','fly_launch','fly',
-               'leader_messages','gear_messages','walk_to_gears']
+               'leader_messages','gear_messages','walk_to_gears','foot_hull_camera']
         only=set(args.only.split(',')) if args.only else None
         cases=[run() for name,run in zip(names,runs) if only is None or name in only]
     if args.export_cases:args.export_cases.write_text(json.dumps(dict(configuration=2,cases=cases),separators=(',',':'))+'\n')

@@ -27,6 +27,7 @@ internal static class WorldMapShipSequenceContracts
             if (!maps.TryGetValue(configuration, out var map)) maps[configuration] = map = WorldMapPackage.Load(set, 1, configuration);
             var (f, k, r, m) = Case(map, c); frames += f; calls += k; refused += r; cameras += m; cases++; names.Add(c.GetProperty("name").GetString()!);
         }
+        WorldMapPartsContracts.Report();
         Console.WriteLine($"XENO_WORLDMAP_SHIP_SEQUENCES_PASS cases={cases} frames={frames} camera_rows={cameras} object_rows={_objectRows} ship_calls={calls} refused={refused} names={string.Join(',', names)}");
     }
 
@@ -47,7 +48,9 @@ internal static class WorldMapShipSequenceContracts
         if (travel.TravelMode(false) != travelMode) throw new Exception($"{name}: the flags give travel mode {travel.TravelMode(false)}, retail {travelMode}.");
         travel.Saved[2] = (ushort)heading;
         var place = c.GetProperty("place");
-        var arrival = new WorldMapArrivalPlace(I(place, 0), 0, I(place, 1), heading, WorldMapArrivalSource.SavedPlace);
+        // Travel mode 7: the arrival's height 8009c5b0 (8008e388).
+        int? placeY = c.TryGetProperty("place_y", out var py) ? py.GetInt32() : 0;
+        var arrival = new WorldMapArrivalPlace(I(place, 0), placeY, I(place, 1), heading, WorldMapArrivalSource.SavedPlace);
         var owner = new WorldMapEncounters(map, false) { Arrival = arrival };
         owner.StartEffects(1);
         bool scripted = mode is 3 or 4 or 5;
@@ -146,5 +149,7 @@ internal static class WorldMapShipSequenceContracts
         var parts = f.GetProperty("spin"); var p = owner.ShipParts!;
         int[] ownParts = [p.State, p.Message, p.AngleTwo, p.AngleThree, p.SpeedTwo, p.SpeedThree];
         if (!Enumerable.Range(0, 6).All(i => ownParts[i] == I(parts, i))) throw new Exception($"{at}: slot 8 [{string.Join(',', ownParts)}], retail {parts}.");
+        // Slot 11 and the landmark draw's matrices of instances 0, 2 and 3 (WorldMapPartsContracts).
+        WorldMapPartsContracts.Check(at, f, owner);
     }
 }

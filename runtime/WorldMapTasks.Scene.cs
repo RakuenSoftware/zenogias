@@ -289,7 +289,7 @@ public sealed partial class WorldMapTasks
         // camera's view), the landmark draw 800848f4 over the object tasks' instances (80071ac0), then the draw clock (80071b44).
         // Slots 9 and 10 after the movers (the held pad turns the heading by L1/R1), then the draw task's view 80097440.
         _owner.CameraFrame(_field.Input.Buttons, _owner.Arrival!.Value.Heading);
-        if (_owner.Ship is { } turning) TurnParts(turning);
+        if (_owner.Ship is { } turning) TurnParts(turning); else if (_owner.Departure is { } departing) TurnParts(departing);
         PresentCamera();
         var camera = _owner.Camera!;
         // The draw task projects about the GTE offset the previous pass set (8007199c after the runner).

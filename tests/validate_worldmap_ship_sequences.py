@@ -19,6 +19,8 @@ Cases:
     instances 0..3, moves to (0x4b40, 0x1c00) (0x21) and ends in state 0x40 with 8009d554 = 8009d7cc = 0 (0x22, 8008faac);
   * sail: arrival mode 4 (state 0x30..0x32 over the waypoints 8009b1d4 at the sea surface, message 0x10 to slot 9 at the
     second, field 0x120 entry 6 after 0x40 frames at the seventh: 8008ff44..80090214);
+  * depart: arrival mode 3 (states 0x28..0x2a over the waypoints 8009b1ac, 8008fc90..8008ff38) from the desert; depart_flying the
+    same in travel mode 7 (type 3, its parts shown and spinning);
   * dive: arrival mode 5 (states 0x34..0x39: message 0x11 to slot 10 then 9, the dust 0x3f, the sound 0x38, group 0x2b, the
     fader, field 0x1f0 entry 0: 8009021c..800905bc).
 Every row carries validate_worldmap_gears' snapshot plus the leave words (8009bbc4, 8006f94e, 8006f954, 8009d554, 8009d7cc,
@@ -72,10 +74,12 @@ class Sequence:
         return row
 
 
-def run(disc,name,mode,x,z,heading,script,until,configuration=2,progress=None):
-    """The aboard arrival at (x, z), then the script's pad steps, then idle frames until until(row) (at most 3000)."""
+def run(disc,name,mode,x,z,heading,script,until,configuration=2,progress=None,flags=0x4002,travel_mode=5,lift=None):
+    """The aboard arrival at (x, z), then the script's pad steps, then idle frames until until(row) (at most 3000). lift: travel
+    mode 7's arrival height 8009c5b0 as the ground there plus lift (8008e388)."""
     s=Sequence(disc,mode,configuration,progress);t=s.t
-    t.campaign((0,1,2),(0,0,0),((0x400,x,z),)*3,0x4002,(x,0,z,heading),5,(x<<12,z<<12),heading,{0:0,1:1,2:2})
+    place=(x<<12,z<<12) if lift is None else (x<<12,z<<12,t.ground(x<<12,z<<12)+lift)
+    t.campaign((0,1,2),(0,0,0),((0x400,x,z),)*3,flags,(x,0,z,heading),travel_mode,place,heading,{0:0,1:1,2:2})
     rows=[s.frame()];rows[0]['kind']='init'
     for held,pressed in script:row=s.frame(held,pressed);row['kind']='frame';rows.append(row)
     for _ in range(3000):
@@ -89,8 +93,8 @@ def run(disc,name,mode,x,z,heading,script,until,configuration=2,progress=None):
     print(f'XENO_WORLDMAP_SHIP_SEQUENCE case={name} arrival_mode={mode} frames={len(rows)} states={",".join(f"{v:x}" for v in states)} '
           f'end=({rows[-1]["tasks"][6][4]>>12},{rows[-1]["tasks"][6][6]>>12}) leave={rows[-1]["leave"]} exit={rows[-1]["exit"]} hull={sorted({r["hull"] for r in rows})} '
           f'calls={",".join(f"{a:x}:{g:x}" for a,g in calls)} objects={[hex(p[1]) for p in s.objects.pairs] if s.objects else []}',flush=True)
-    return dict(name=name,configuration=configuration,**({'progress':progress} if progress is not None else {}),arrival_mode=mode,ids=[0,1,2],in_gear=[0,0,0],gears={'0':0,'1':1,'2':2},words=[[0x400,x,z]]*3,flags=0x4002,yggdrasil=[x,0,z,heading],
-                travel_mode=5,place=[x<<12,z<<12],heading=heading,gear_headings=[0,0,0],camera=1,steps=rows)
+    return dict(name=name,configuration=configuration,**({'progress':progress} if progress is not None else {}),arrival_mode=mode,ids=[0,1,2],in_gear=[0,0,0],gears={'0':0,'1':1,'2':2},words=[[0x400,x,z]]*3,flags=flags,yggdrasil=[x,0,z,heading],
+                travel_mode=travel_mode,place=list(place[:2]),**({'place_y':place[2]} if len(place)>2 else {}),heading=heading,gear_headings=[0,0,0],camera=1,steps=rows)
 
 
 def main():
@@ -98,7 +102,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('disc',type=Path,nargs='?',default=repository/'disc1.bin')
     parser.add_argument('--export-cases',type=Path)
-    parser.add_argument('--only',help='comma-separated case names (surface, dock, sail, dive)')
+    parser.add_argument('--only',help='comma-separated case names (surface, dock, dock_objects, sail, depart, depart_flying, dive)')
     args=parser.parse_args();only=set(args.only.split(',')) if args.only else None
     def ship(row):return row['tasks'][6]
     cases=[]
@@ -127,6 +131,14 @@ def main():
             cases.append(run(disc,'dock_objects',1,18634+110,8127+150,0,[(0x1000,0),(0,0),(0,0x20)],docked4,4,0x100))
         if only is None or 'sail' in only:
             cases.append(run(disc,'sail',4,8951-0x40,19484+0x40,0x400,[],lambda row:row['leave'][0]==1))
+        if only is None or 'depart' in only:
+            # Arrival mode 3 (8008e474 -> state 0x28): the scripted departure over configuration 2's waypoints 8009b1ac (0x28, 0x29),
+            # the wait 0x2a and its field, the hull's instance 0 written by 8008fe90..8008fed4 and 80090620 every frame.
+            cases.append(run(disc,'depart',3,21900,14700,0x400,[],lambda row:row['leave'][0]==1 or row['tasks'][6][1]==0x40))
+        if only is None or 'depart_flying' in only:
+            # The same departure flying (Yggdrasil type 3, travel mode 7, 8008e358: the arrival's height 0x50000 above the
+            # ground): instances 1..3 stay shown and slot 8 starts at full spin (800906e0), so the draw composes 2 and 3.
+            cases.append(run(disc,'depart_flying',3,21900,14700,0x400,[],lambda row:row['leave'][0]==1,flags=0x4003,travel_mode=7,lift=-0x50000))
         if only is None or 'dive' in only:
             cases.append(run(disc,'dive',5,9000,19000,0x400,[],lambda row:row['leave'][0]==1))
     if args.export_cases:args.export_cases.write_text(json.dumps(dict(configuration=2,cases=cases),separators=(',',':'))+'\n')

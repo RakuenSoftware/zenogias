@@ -150,21 +150,7 @@ public sealed partial class WorldMapTasks
             // L2+R2 left the Gears this frame (80075d4c): the party walks from the Gear's place (WorldMapTasks places the leader).
             if (happened == WorldMapShipEvent.Dismounted) { player.Visible = true; ParkedGears(world); return; }
             var hull = Vector3.Zero; var hullGround = default(SurfaceHit);
-            if (controlled != null)
-            {
-                hull = new Vector3((controlled.X >> 12) / 64f, 0, -(controlled.Z >> 12) / 64f); hullGround = scene.SurfacePosition(hull);
-                if (hullGround.Ok) hull.Y = hullGround.Position.Y;
-                // y grows downward on the map: a positive lift sinks the hull (8008f0bc), a negative one raises it.
-                hull.Y -= controlled.Lift / 4096f / 64f;
-                // Instances 0 and 1 take RotMatrixYXZ(-(+0x70 >> 12), +0x48, 8009bd3c) (8008ed48..8008ed8c, 8008f174..8008f1c0);
-                // the scene's axes are the draw's with y negated (S.R.S, S = diag(1, -1, 1)).
-                var turned = default(Xeno.Battling.BattlingMatrix);
-                Xeno.Battling.BattlingMath.RotMatrixYXZ((short)-(controlled.Pitch >> 12), (short)controlled.Heading, (short)controlled.Roll, ref turned);
-                var flip = new Basis(new Vector3(1, 0, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1));
-                var basis = flip * new Basis(new Vector3(turned.M00, turned.M10, turned.M20) / 4096f, new Vector3(turned.M01, turned.M11, turned.M21) / 4096f, new Vector3(turned.M02, turned.M12, turned.M22) / 4096f) * flip;
-                foreach (string part in new[] { "100", "101" })
-                    if (scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Basis = basis; model.Visible = part == "100" ? !controlled.HullHidden : !controlled.PartsHidden; }
-            }
+            if (controlled != null) (hull, hullGround) = DrawHull(controlled);
             if (controlled != null) Parts(controlled);
             if (encounters.Gear is { } gear)
             {
@@ -199,9 +185,12 @@ public sealed partial class WorldMapTasks
             // surface or sink from -0x100000).
             if (ship.Y is int high) at.Y -= (high - _map.GroundHeight(ship.X, ship.Z)) / 4096f / 64f;
             player.Position = at; if (player.GetNodeOrNull<Node3D>("Sprite") is { } sprite) sprite.Visible = false;
-            // Placements 0 and 1 are the Yggdrasil's two models (8008e534..8008e554 place instance 0; 80090620 both).
+            // Placements 0 and 1 are the Yggdrasil's two models (8008e534..8008e554 place instance 0; 80090620 both), turned as the
+            // sequence last turned them (WorldMapYggdrasil.Turned: 8008fe90..8008fed4, 80090168..800901ac, 80090258..800902b8).
             foreach (string part in new[] { "100", "101" })
-                if (scene.Actors.TryGetValue(part, out var model)) { model.Position = at; model.Rotation = new(0, ship.Heading * Mathf.Tau / 4096, 0); model.Visible = part == "100" || !ship.PartsHidden; }
+                if (scene.Actors.TryGetValue(part, out var model)) { model.Position = at; model.Basis = SceneBasis(ship.Hull()); model.Visible = part == "100" || !ship.PartsHidden; }
+            // Instances 2 and 3 follow instance 1's flag (8008e33c..8008e344).
+            foreach (string part in new[] { "102", "103" }) if (scene.Actors.TryGetValue(part, out var model)) model.Visible = !ship.PartsHidden;
             return;
         }
         // On foot the player task (task 1, WorldMapLeader) walks the leader with the pad: the scene's own walker is not used.
@@ -222,7 +211,31 @@ public sealed partial class WorldMapTasks
         // the hull's parts follow them.
         for (int slot = 1; slot < 3; slot++) PlaceSlot(world, slot);
         ParkedGears(world);
-        if (encounters.Ship is { } parkedShip) Parts(parkedShip);
+        // The parked hull's task runs its update while the leader walks (8008eb30, then 800905e8 -> 80090620..80090660: instance 0
+        // at its place every frame, its matrix the last RotMatrixYXZ), so the hull and its parts are drawn where it stands.
+        if (encounters.Ship is { } parkedShip) { DrawHull(parkedShip); Parts(parkedShip); }
+    }
+
+    /// <summary>Instances 0 and 1 (actors 100 / 101) of the Yggdrasil task's hull: RotMatrixYXZ(-(+0x70 &gt;&gt; 12), +0x48,
+    /// 8009bd3c) (8008ed48..8008ed8c, 8008f174..8008f1c0, <see cref="WorldMapShipParts.Hull"/>) at its place (80090620; the scene
+    /// stands it on its ground less the lift: y grows downward on the map, a positive lift sinks the hull, 8008f0bc). The scene's
+    /// axes are the draw's with y negated (S.R.S, S = diag(1, -1, 1)).</summary>
+    private (Vector3 Hull, SurfaceHit Ground) DrawHull(WorldMapShip ship)
+    {
+        var hull = new Vector3((ship.X >> 12) / 64f, 0, -(ship.Z >> 12) / 64f); var ground = _scene.SurfacePosition(hull);
+        if (ground.Ok) hull.Y = ground.Position.Y;
+        hull.Y -= ship.Lift / 4096f / 64f;
+        var basis = SceneBasis(WorldMapShipParts.Hull(ship.Pitch, ship.Heading, ship.Roll, ship.X, ship.Y, ship.Z));
+        foreach (string part in new[] { "100", "101" })
+            if (_scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Basis = basis; model.Visible = part == "100" ? !ship.HullHidden : !ship.PartsHidden; }
+        return (hull, ground);
+    }
+
+    /// <summary>A draw matrix's rotation in the scene's axes (the draw's with y negated).</summary>
+    private static Basis SceneBasis(in Xeno.Battling.BattlingMatrix m)
+    {
+        var flip = new Basis(new Vector3(1, 0, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1));
+        return flip * new Basis(new Vector3(m.M00, m.M10, m.M20) / 4096f, new Vector3(m.M01, m.M11, m.M21) / 4096f, new Vector3(m.M02, m.M12, m.M22) / 4096f) * flip;
     }
 
     /// <summary>Party slot 1 or 2 (actor 2 / 3): a slot whose in-Gear byte is set is drawn as its riding Gear task (5 / 6), else
@@ -252,19 +265,22 @@ public sealed partial class WorldMapTasks
     }
 
     /// <summary>The draw task's pass over instances 2 and 3 after slot 8's update this frame (slots 7, 8, then the draw, 14).</summary>
-    private void TurnParts(WorldMapShip ship)
+    private void TurnParts(WorldMapShip ship) => TurnParts(ship.PartsHidden, WorldMapShipParts.Hull(ship.Pitch, ship.Heading, ship.Roll, ship.X, ship.Y, ship.Z));
+
+    /// <summary>The same over a scripted departure's instance 0 (<see cref="WorldMapYggdrasil.Hull"/>).</summary>
+    private void TurnParts(WorldMapYggdrasil departure) => TurnParts(departure.PartsHidden, departure.Hull());
+
+    private void TurnParts(bool hidden, Xeno.Battling.BattlingMatrix parent)
     {
-        if (ship.PartsHidden || _owner.ShipParts is not { } spin || !_scene.Actors.TryGetValue("100", out var hull)) return;
+        if (hidden || _owner.ShipParts is not { } spin || !_scene.Actors.TryGetValue("100", out var hull)) return;
         // Instances 2 and 3 hang from instance 0 (800848b4) with slot 8's turns: the landmark draw composes them with the hull's
         // matrix and place (WorldMapShipParts.Drawn); the scene stands them at the drawn hull plus the composed offset (the
         // scene's axes are the draw's with y negated, 64 units to one).
-        var parent = WorldMapShipParts.Hull(ship.Pitch, ship.Heading, ship.Roll, ship.X, ship.Y, ship.Z);
-        var flip = new Basis(new Vector3(1, 0, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1));
         foreach (int instance in new[] { 2, 3 })
         {
             if (!_scene.Actors.TryGetValue((100 + instance).ToString(CultureInfo.InvariantCulture), out var node)) continue;
             spin.Drawn(_map, instance, parent, out var m);
-            node.Basis = flip * new Basis(new Vector3(m.M00, m.M10, m.M20) / 4096f, new Vector3(m.M01, m.M11, m.M21) / 4096f, new Vector3(m.M02, m.M12, m.M22) / 4096f) * flip;
+            node.Basis = SceneBasis(m);
             node.Position = hull.Position + new Vector3(m.Tx - parent.Tx, -(m.Ty - parent.Ty), m.Tz - parent.Tz) / 64f;
         }
     }
