@@ -67,13 +67,13 @@ public partial class TitleScreen : Control
         var list = GetNode<ItemList>("Settings/Scroll/Options/Packs"); var ids = new List<string>(); foreach (int item in list.GetSelectedItems()) ids.Add(list.GetItemMetadata(item).AsString()); _assets.SetEnabledPacks(ids); _loop.SavePreferences();
     }
     private void MovePack(int direction) { var list = GetNode<ItemList>("Settings/Scroll/Options/Packs"); var selected = list.GetSelectedItems(); if (selected.Length == 0) return; int index = selected[0], destination = Math.Clamp(index + direction, 0, list.ItemCount - 1); list.MoveItem(index, destination); OnPackSelection(0, false); }
-    /// <summary>Installs a pack ZIP on a worker (<see cref="ContentPackInstaller"/>); the list refreshes when it is done.</summary>
+    /// <summary>Installs a pack ZIP on a worker (<see cref="Wol.Engine.Install.ContentPackInstaller"/>); the list refreshes when it is done.</summary>
     private void InstallPack(string path)
     {
         if (_packWorker != null) return; string destination = ProjectSettings.GlobalizePath(_assets.PackRoot); GetNode<Button>("Settings/Scroll/Options/PackOrder/Install").Disabled = true; GetNode<Label>("Settings/Scroll/Options/PackStatus").Text = "Installing content pack…";
         _packWorker = Task.Run(() =>
         {
-            try { return (0, "Installed pack: " + ContentPackInstaller.Install(ProjectSettings.GlobalizePath(path), destination, static data => { using var image = new Image(); return image.LoadPngFromBuffer(data) == Error.Ok; })); }
+            try { return (0, "Installed pack: " + Wol.Engine.Install.ContentPackInstaller.Install(ProjectSettings.GlobalizePath(path), destination, XenogearsAssets.PackFormat, static data => { using var image = new Image(); return image.LoadPngFromBuffer(data) == Error.Ok; })); }
             catch (Exception error) when (error is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or FormatException) { return (1, error.Message); }
         });
     }
