@@ -107,7 +107,9 @@ public sealed partial class XenoSceneBindings
         }
         var position = player.Position;
         int x = (int)Math.Floor(position.X * 64.0 * 4096.0), z = (int)Math.Floor(-position.Z * 64.0 * 4096.0);
-        encounters.FootToggle(world, field.Input.Buttons, scene.InputPrompt.Visible);
+        // 800714c8..80071680 / 80075d4c: L2+R2 on foot seats the party in its parked Gears at the leader's place.
+        int heading = scene.TryGetActorFacing(scene.PlayerId, out var leaderFacing) ? (int)Math.Round(leaderFacing.Radians * 4096 / Math.Tau) & 0xfff : world.WorldMap.Saved[2];
+        if (encounters.FootToggle(world, field.Input.Buttons, scene.InputPrompt.Visible, x, z, heading)) return Error.Ok;
         encounters.Advance(world, x, z, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
         // 8008b240..8008b270: the player update stores its place and heading as the saved place (+0x1820/22/24).
         world.WorldMap.Saved[0] = (ushort)(x >> 12); world.WorldMap.Saved[1] = (ushort)(z >> 12);

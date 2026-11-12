@@ -28,7 +28,7 @@ public partial class ValidateDiscWorldMap : Node
     private static readonly Dictionary<string, string> Buttons = new() { ["confirm"] = "ui_accept", ["cancel"] = "ui_cancel", ["l1"] = "field_camera_left", ["r1"] = "field_camera_right", ["l2r2"] = "field_l2+field_r2", ["start"] = "field_start", ["select"] = "field_select" };
     private string _capture = ""; private int _captures;
     private string? _held;
-    private int _dismountTick = -1;
+    private int _dismountTick = -1, _boardTick = -1;
     /// <summary>The map's start pause as a player sees it: when it began, the play time and party place it found.</summary>
     private int _pauseTick = -1, _pauses; private uint _pausePlayTime; private (int X, int Z) _pausePlace;
 
@@ -195,6 +195,8 @@ public partial class ValidateDiscWorldMap : Node
                 {
                     if (loop.Paused) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
                     inBattle = false; Hold(null);
+                    // A lost battle ends the campaign (game over): the title takes over.
+                    if (world == null) throw new InvalidOperationException($"The battle was lost at tick {tick}: the campaign ended (game over), field {loop.FieldId}.");
                     var result = (Combat.BattleExit)world!.Variables.Read(Combat.BattleEncounter.FieldResultVariable, false);
                     long exp = world.Roster.Get(0).PhysicalExpRemaining;
                     GD.Print($"DISC_WORLDMAP battle end tick={tick} result={result} back_in={loop.FieldId} gold={goldBefore}->{world.Gold} fei_exp_to_next={expBefore}->{exp}");
@@ -272,6 +274,14 @@ public partial class ValidateDiscWorldMap : Node
                     if (owner.Gear == null && owner.Mounted == 0 && summary.Contains(" gear_seen=1") && !summary.Contains(" dismounted=")) { summary += $" dismounted=({owner.X >> 12},{owner.Z >> 12})"; _dismountTick = tick; }
                     if (_dismountTick >= 0 && (tick - _dismountTick) is 20 or 200) { var p = Position(loop); GD.Print($"DISC_WORLDMAP on foot tick={tick} at=({p?.X:0},{p?.Z:0}) mounted={owner.Mounted}"); await Capture("on-foot"); }
                     if (owner.Gear != null && !summary.Contains(" gear_seen=1")) summary += " gear_seen=1";
+                    // 80075d4c: L2+R2 on foot seats the party in its parked Gears again (+0x183c keeps the bytes before).
+                    if (owner.Gear != null && summary.Contains(" dismounted=") && !summary.Contains(" boarded="))
+                    {
+                        summary += $" boarded=({owner.Gear.X >> 12},{owner.Gear.Z >> 12}):copy={string.Join(',', world!.WorldMap.GearCopy)}:words={world.Variables.Read(0x2a, false):x}";
+                        GD.Print($"DISC_WORLDMAP boarded tick={tick} gear=({owner.Gear.X >> 12},{owner.Gear.Z >> 12}) followers={(owner.Followers[0] != null ? 1 : 0)},{(owner.Followers[1] != null ? 1 : 0)} copy={string.Join(',', world.WorldMap.GearCopy)}");
+                        _boardTick = tick;
+                    }
+                    if (_boardTick >= 0 && tick - _boardTick is 30 or 240) { GD.Print($"DISC_WORLDMAP in Gear tick={tick} gear=({owner.Gear?.X >> 12},{owner.Gear?.Z >> 12}) state={owner.Gear?.State}"); await Capture("boarded"); }
                     if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} prompt=\"{(loop.FieldView.Field.InputPrompt.Visible ? loop.FieldView.Field.InputPrompt.Text : "")}\"");
                     // A shown exit name (stage 2): confirm enters it as a player does.
                     if (stage == 2 && loop.FieldView.Field.InputPrompt.Visible && exitRoute is null or { Done: true }) { confirmAge++; Hold(confirmAge % 12 < 2 ? "ui_accept" : null); loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }

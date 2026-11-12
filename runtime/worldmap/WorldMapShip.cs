@@ -267,6 +267,14 @@ public sealed class WorldMapGear
         _trail = new (int, int, int)[_rules.Trail]; _cursor = 0; Array.Fill(_trail, (X, Z, Heading));
     }
 
+    /// <summary>80075d4c: a parked Gear task is moved to its member when the slot boards (place +0x28.. and heading +0x58);
+    /// its phase and the leader's trail stay as they were.</summary>
+    public void Board(int x, int z, int heading)
+    {
+        if (State != 1) throw new InvalidOperationException($"A map Gear in state {State:x} cannot be boarded.");
+        X = x; Z = z; Heading = heading & 0xffff;
+    }
+
     /// <summary>Travel mode once the Gear has the party (8008d340); 0 before.</summary>
     public int TravelMode => State == 1 ? 2 : 0;
 
@@ -374,6 +382,13 @@ public sealed class WorldMapGearFollower
     public WorldMapGearFollower(WorldMapControlRules rules, WorldMapGear leader, int task, WorldMapArrivalPlace place) : this(rules, null, leader, task)
     {
         X = place.X; Z = place.Z; Heading = place.Heading & 0xffff; State = 1;
+    }
+
+    /// <summary>80075d4c: as <see cref="WorldMapGear.Board"/> for a party Gear (task 5 or 6).</summary>
+    public void Board(int x, int z, int heading)
+    {
+        if (State != 1) throw new InvalidOperationException($"A party Gear in state {State:x} cannot be boarded.");
+        X = x; Z = z; Heading = heading & 0xffff;
     }
 
     public void Frame(WorldMapTravelState travel)
