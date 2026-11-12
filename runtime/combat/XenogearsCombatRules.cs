@@ -30,6 +30,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         if (arguments.Operation is CombatOperation.ItemEffect or CombatOperation.ConsumeItem or CombatOperation.SelectAbilityTargets or CombatOperation.BuildItemInventory or CombatOperation.ItemTransaction) return ExecuteItem(world,arguments,executor);
         if (arguments.Operation == CombatOperation.ChooseAutomaticCommand) return ChooseAutomaticCommand(world, battle, arguments.Attacker);
         if (arguments.Operation == CombatOperation.PayAutomaticEther) return PayAutomaticEther(battle, arguments);
+        if (arguments.Operation == CombatOperation.PrepareBoarding) return PrepareBoarding(battle, arguments.Attacker);
         if (arguments.Operation == CombatOperation.ApplyLevels)
         {
             var results = battle.Rewards; if (results.LevelsApplied) return CommandResult.Success;
@@ -364,6 +365,11 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if (queue.Program==BattleProgram.PlayerItem && participant.Slot<3) PublishCommitted(battle,participant,in action);
                     continue;
                 }
+                if (action.Kind == BattleActionKind.FollowUp)
+                {
+                    // 80078d48 as the plan is played (800793f0, from 80079778): 800d39e0 = the row's word +6.
+                    battle.Decisions.FollowUpMask = action.TargetMask & 0xffff; continue;
+                }
                 if (action.Kind == BattleActionKind.CopyEnemy)
                 {
                     // 80078e24: the source is the first of slots 0..10 in the context's mask (800d2e62 against 800c3448).
@@ -471,8 +477,33 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if(outcome==BattlePhase.Defeat)battle.Rewards.ResultCode=0x81;
                         battle.Phase = outcome; timing.Enabled = false; cycle.Result = outcome; cycle.Stage = TurnStage.Finished; return CommandResult.Success;
                     }
+                    // 800723e0: while 800d39e0 is set the main loop plays the follow-up turns instead of choosing the next actor.
+                    if (battle.Decisions.FollowUpMask != 0) { cycle.Stage = TurnStage.FollowUp; continue; }
                     battle.Phase = BattlePhase.Waiting; timing.Enabled = true;
                     cycle.TimeSeen = timing.Completed; cycle.Stage = TurnStage.Time; return CommandResult.Success;
+                }
+                if (cycle.Stage == TurnStage.FollowUp)
+                {
+                    // 80072324: each slot 3..10 in 800d39e0 in turn is revived (80085ac4: +4ch = +4eh; +7ch, +80h, +84h, +88h, +8ch
+                    // cleared), the action records and the contexts are cleared with row 0 preset to type 4, animation 17h, and the
+                    // turn routine runs with its decision skipped (80071b94(1)). That routine takes its actor from +2d3, which
+                    // still holds the last turn's actor (80072324 does not set it): 0 returns at once (80071bd0), any other is
+                    // decremented, so the turn is the slot below the last actor's. A pass over the mask is one main-loop pass.
+                    int mask = battle.Decisions.FollowUpMask;
+                    while (cycle.FollowUpNext < BattleState.SlotCount && (mask >> cycle.FollowUpNext & 1) == 0) cycle.FollowUpNext++;
+                    if (cycle.FollowUpNext >= BattleState.SlotCount) { cycle.FollowUpNext = 3; cycle.Stage = TurnStage.Check; return CommandResult.Success; }
+                    var revived = battle[cycle.FollowUpNext++];
+                    if (revived.Filled)
+                    {
+                        var entity = revived.Character; entity.Hp = entity.MaxHp & 0xffff;
+                        entity.Status7c = entity.Status80 = entity.Status84 = entity.Status88 = entity.Status8c = 0;
+                    }
+                    if (cycle.Slot <= 0) continue;
+                    int actor = cycle.Slot - 1;
+                    if (!battle[actor].Filled) return new(false, $"80071b94(1): the follow-up turn falls to slot {actor} (+2d3 - 1), which holds no combatant; retail plays the turn routine on its empty entity.");
+                    var follower = battle[actor];
+                    battle.StatusExpiration.Target = follower; battle.StatusExpiration.Requested = checked(battle.StatusExpiration.Requested + 1);
+                    cycle.Slot = actor; cycle.FollowUp = true; cycle.Stage = TurnStage.Status; return CommandResult.Success;
                 }
                 if (cycle.Stage == TurnStage.Time)
                 {
@@ -488,7 +519,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     var selected = battle[slot];
                     if (!selected.Filled || selected.Hp <= 0) { selected.ReadinessReady = -1; cycle.Stage = TurnStage.Check; continue; }
                     battle.StatusExpiration.Target = selected; battle.StatusExpiration.Requested = checked(battle.StatusExpiration.Requested + 1);
-                    cycle.Slot = slot; cycle.Stage = TurnStage.Status; return CommandResult.Success;
+                    cycle.Slot = slot; cycle.FollowUp = false; cycle.Stage = TurnStage.Status; return CommandResult.Success;
                 }
                 if (cycle.Stage == TurnStage.Finished) return CommandResult.Success;
                 if ((uint)slot >= BattleState.SlotCount) return new(false, "Invalid active combat participant.");
@@ -511,6 +542,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     {
                         // 8008060c -> 8009ab00: the command phase clears the defending bit (enemies keep theirs).
                         actor.EntityFlags &= 254;
+                        // 800802f8..8008031c: the slot's command table is copied from +7ah again (entry 7, +2ah: the Gear command).
+                        participant.GearCommandHalfword = actor.CommandsEnabled & 0x100;
                         battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.FormationCommitted = false; battle.InputCount = 0;
                         // Retail 80085e78/8008024c clear the Gear input state; 8009a2d4 latches the attack level.
                         battle.GearStep = 0; battle.GearTier = -1; battle.GearTurnLevel = participant.AttackLevel;

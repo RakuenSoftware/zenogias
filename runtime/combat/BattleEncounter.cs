@@ -126,6 +126,8 @@ public sealed partial class BattleEncounter
                 var live=world.Roster.Get(character);var record=escortSource.GetProperty("gear_record");
                 State.FieldEscort(world,CharacterState.EscortGuest(live,gear,record),CharacterState.EscortGuest(live,gear,record));
             }
+            // The formation row's flags byte (8006f9dd); documents made without a formation row have none.
+            int formationFlags=source.TryGetProperty("formation_flags",out var flagsSource)?flagsSource.GetInt32():0;
             var partyRows=source.GetProperty("party_rows");if (partyRows.GetArrayLength()!=3) throw new ArgumentException("Invalid party row count.");
             for (int slot=0;slot<3 && State[slot].Filled;slot++)
             {
@@ -133,6 +135,11 @@ public sealed partial class BattleEncounter
                 State[slot].Row=State[slot].Mounted?slot:partyRows[slot].GetInt32();
                 State[slot].FootRow=partyRows[slot].GetInt32();
                 State[slot].Character.CommandsDefault=State[slot].Character.CommandsEnabled;
+                // 801e51e8..801e52d8: the slot's command table copies +7ah; no Gear (entity +a0h = ffh) or formation flag 40h
+                // disables the Gear command (+2ah = 100h, +7ah |= 100h), formation flag 80h the Escape (+2ch = 80h, +7ah |= 80h).
+                var entity=State[slot].Character;State[slot].GearCommandHalfword=entity.CommandsEnabled&0x100;
+                if(entity.Gear.Id<0 || (formationFlags&0x40)!=0){State[slot].GearCommandHalfword=0x100;entity.CommandsEnabled|=0x100;}
+                if((formationFlags&0x80)!=0)entity.CommandsEnabled|=0x80;
                 // Retail 8009823c..8009845c: the level starts at zero; its ceiling is the highest tier
                 // holding any learned Gear Deathblow (bits 1c00h, 380h, 70h of the character's third ability word).
                 int learned=State[slot].Character.Abilities2;

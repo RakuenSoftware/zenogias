@@ -264,6 +264,11 @@ public sealed partial class WorldMapTasks
         if (_leaving || _battle) return;
         UpdateLeader();
         Step(world);
+        // The Yggdrasil's music calls (8003a89c on the playing piece; 800767d4 the record's piece b+7 or b+5 from the start at 0x7f).
+        if (_owner.Ship is { } yggdrasil)
+            foreach (var (routine, a, b) in yggdrasil.MusicCalls)
+                if (routine == WorldMapShip.MusicVolume) _music.Sound.FadeMusic(a, b);
+                else { _music.Sound.PlayMusic(_music.MapFile(a), _music.Bank); _music.Sound.FadeMusic(0x7f, 0); }
         // The draw task (slot 14) after the movers, in its order: 80089748 and 80089c78 (80071a98 / 80071aa0, with the scene
         // camera's view), the landmark draw 800848f4 over the object tasks' instances (80071ac0), then the draw clock (80071b44).
         // Slots 9 and 10 after the movers (the held pad turns the heading by L1/R1), then the draw task's view 80097440.
@@ -303,7 +308,6 @@ public sealed partial class WorldMapTasks
             var at = new Vector3(_owner.X / 4096f / 64f, 0, -_owner.Z / 4096f / 64f); var ground = _scene.SurfacePosition(at);
             if (ground.Ok) at.Y = ground.Position.Y;
             if (_scene.SetActorPosition(_scene.PlayerId, at) != Error.Ok) throw new InvalidOperationException("The party leader could not stand where its Gear was.");
-            _scene.SetControlEnabled(true);
         }
         if (!_mounted && _owner.Mounted == 1)
         {
@@ -328,10 +332,17 @@ public sealed partial class WorldMapTasks
     /// <summary>The last in-Gear byte each party slot's actor was bound for.</summary>
     private readonly bool?[] _slotRides = new bool?[3];
 
+    /// <summary>The return from a map battle. The set-up runs again, whose terrain window start sets the draw clock to 0
+    /// (80072548 -> 80097d38), and registers the fixed slots' resume routines (80072784..80072840, <see cref="WorldMapEncounters.ResumeTasks"/>):
+    /// slot 0's is the fader's init 800923a8 (level 0xf8, the fade in, as at the map's start); slot 12's 80092be4 and slot 13's
+    /// 80092df8 reopen the name and message windows with 8009bd24 / 8009ce68 = -1, which the party already showed (the battle
+    /// starts only outside every exit and message region, 80071774); slot 14's 80071a50 returns 1. Slot 8's 800907c4 hangs
+    /// landmark instances 2 and 3 from instance 0 again (800848b4) for the Yggdrasil's spinning parts task 800907f4, whose
+    /// spin the map does not draw.</summary>
     private void Returned(XenoWorld world)
     {
-        // The return runs the set-up again, whose terrain window start sets the draw clock to 0 (80072548 -> 80097d38).
         _battle = false; _owner.Enter(); _owner.Surface.Reset(); _owner.ResumeTasks(); _owner.ResumeSeaObjects();
+        _scene.FadeScreen(true, 15);   // slot 0 resumes with the fader's init 800923a8: the fade in, as at the map's start
         _music.Sound.ResumeHeldMusic();
     }
 
@@ -378,7 +389,8 @@ public sealed partial class WorldMapTasks
         bool enter = exit.Kind switch
         {
             WorldMapExitKind.Contact => true,
-            WorldMapExitKind.Confirm => group == 0 ? (_field.Input.Buttons & ConfirmButton) != 0 : _owner.Confirmed == 1,
+            // On foot the player task's pad read (80090a84) returned 1 and holds phase 0x40 (8008a854) until the map leaves.
+            WorldMapExitKind.Confirm => group == 0 ? _owner.Leader is { State: 0x40 } : _owner.Confirmed == 1,
             _ => false,
         };
         if (enter) Leave(world, exit.Field | exit.FieldFlags, exit.Entry);

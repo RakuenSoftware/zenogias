@@ -1,0 +1,1518 @@
+{
+"comment": "--encounters fixture: every encounter is built from the disc at run time (BattleEncounterSource + the enemy set's AI programs, EnemyAiScript); field/formation name real disc-1 formations. targets / gear_targets / gear_wins are retail isTargetValid and win-check outcomes; the character records are disc-format party records.",
+"disc": "/home/virant/dev/wol/xeno/disc1.bin",
+"encounters": [
+{
+"field": 15,
+"formation": 0
+},
+{
+"field": 15,
+"formation": 1
+},
+{
+"field": 15,
+"formation": 2
+},
+{
+"field": 15,
+"formation": 3
+},
+{
+"field": 15,
+"formation": 4
+},
+{
+"field": 15,
+"formation": 5
+},
+{
+"field": 15,
+"formation": 6
+},
+{
+"field": 15,
+"formation": 7
+}
+],
+"targets": [
+{
+"origin": 0,
+"destination": 0,
+"status": 0,
+"accepted": true
+},
+{
+"origin": 0,
+"destination": 0,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 0,
+"status": 2,
+"accepted": true
+},
+{
+"origin": 0,
+"destination": 0,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 0,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 0,
+"status": 8192,
+"accepted": true
+},
+{
+"origin": 0,
+"destination": 1,
+"status": 0,
+"accepted": true
+},
+{
+"origin": 0,
+"destination": 1,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 1,
+"status": 2,
+"accepted": true
+},
+{
+"origin": 0,
+"destination": 1,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 1,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 1,
+"status": 8192,
+"accepted": true
+},
+{
+"origin": 0,
+"destination": 2,
+"status": 0,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 2,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 2,
+"status": 2,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 2,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 2,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 2,
+"status": 8192,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 3,
+"status": 0,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 3,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 3,
+"status": 2,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 3,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 3,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 0,
+"destination": 3,
+"status": 8192,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 0,
+"status": 0,
+"accepted": true
+},
+{
+"origin": 1,
+"destination": 0,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 0,
+"status": 2,
+"accepted": true
+},
+{
+"origin": 1,
+"destination": 0,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 0,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 0,
+"status": 8192,
+"accepted": true
+},
+{
+"origin": 1,
+"destination": 1,
+"status": 0,
+"accepted": true
+},
+{
+"origin": 1,
+"destination": 1,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 1,
+"status": 2,
+"accepted": true
+},
+{
+"origin": 1,
+"destination": 1,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 1,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 1,
+"status": 8192,
+"accepted": true
+},
+{
+"origin": 1,
+"destination": 2,
+"status": 0,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 2,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 2,
+"status": 2,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 2,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 2,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 2,
+"status": 8192,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 3,
+"status": 0,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 3,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 3,
+"status": 2,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 3,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 3,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 1,
+"destination": 3,
+"status": 8192,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 0,
+"status": 0,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 0,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 0,
+"status": 2,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 0,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 0,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 0,
+"status": 8192,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 1,
+"status": 0,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 1,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 1,
+"status": 2,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 1,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 1,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 1,
+"status": 8192,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 2,
+"status": 0,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 2,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 2,
+"status": 2,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 2,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 2,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 2,
+"status": 8192,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 3,
+"status": 0,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 3,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 3,
+"status": 2,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 3,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 3,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 2,
+"destination": 3,
+"status": 8192,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 0,
+"status": 0,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 0,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 0,
+"status": 2,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 0,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 0,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 0,
+"status": 8192,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 1,
+"status": 0,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 1,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 1,
+"status": 2,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 1,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 1,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 1,
+"status": 8192,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 2,
+"status": 0,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 2,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 2,
+"status": 2,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 2,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 2,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 2,
+"status": 8192,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 3,
+"status": 0,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 3,
+"status": 1,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 3,
+"status": 2,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 3,
+"status": 16384,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 3,
+"status": 32768,
+"accepted": false
+},
+{
+"origin": 3,
+"destination": 3,
+"status": 8192,
+"accepted": false
+}
+],
+"gear_targets": [
+{
+"row": 0,
+"status": 0,
+"accepted": true
+},
+{
+"row": 0,
+"status": 1,
+"accepted": false
+},
+{
+"row": 0,
+"status": 2,
+"accepted": true
+},
+{
+"row": 0,
+"status": 16384,
+"accepted": false
+},
+{
+"row": 0,
+"status": 32768,
+"accepted": false
+},
+{
+"row": 0,
+"status": 8192,
+"accepted": true
+},
+{
+"row": 1,
+"status": 0,
+"accepted": true
+},
+{
+"row": 1,
+"status": 1,
+"accepted": false
+},
+{
+"row": 1,
+"status": 2,
+"accepted": true
+},
+{
+"row": 1,
+"status": 16384,
+"accepted": false
+},
+{
+"row": 1,
+"status": 32768,
+"accepted": false
+},
+{
+"row": 1,
+"status": 8192,
+"accepted": true
+},
+{
+"row": 2,
+"status": 0,
+"accepted": true
+},
+{
+"row": 2,
+"status": 1,
+"accepted": false
+},
+{
+"row": 2,
+"status": 2,
+"accepted": true
+},
+{
+"row": 2,
+"status": 16384,
+"accepted": false
+},
+{
+"row": 2,
+"status": 32768,
+"accepted": false
+},
+{
+"row": 2,
+"status": 8192,
+"accepted": true
+},
+{
+"row": 3,
+"status": 0,
+"accepted": true
+},
+{
+"row": 3,
+"status": 1,
+"accepted": false
+},
+{
+"row": 3,
+"status": 2,
+"accepted": true
+},
+{
+"row": 3,
+"status": 16384,
+"accepted": false
+},
+{
+"row": 3,
+"status": 32768,
+"accepted": false
+},
+{
+"row": 3,
+"status": 8192,
+"accepted": true
+},
+{
+"row": 4,
+"status": 0,
+"accepted": true
+},
+{
+"row": 4,
+"status": 1,
+"accepted": false
+},
+{
+"row": 4,
+"status": 2,
+"accepted": true
+},
+{
+"row": 4,
+"status": 16384,
+"accepted": false
+},
+{
+"row": 4,
+"status": 32768,
+"accepted": false
+},
+{
+"row": 4,
+"status": 8192,
+"accepted": true
+},
+{
+"row": 5,
+"status": 0,
+"accepted": true
+},
+{
+"row": 5,
+"status": 1,
+"accepted": false
+},
+{
+"row": 5,
+"status": 2,
+"accepted": true
+},
+{
+"row": 5,
+"status": 16384,
+"accepted": false
+},
+{
+"row": 5,
+"status": 32768,
+"accepted": false
+},
+{
+"row": 5,
+"status": 8192,
+"accepted": true
+},
+{
+"row": 6,
+"status": 0,
+"accepted": true
+},
+{
+"row": 6,
+"status": 1,
+"accepted": false
+},
+{
+"row": 6,
+"status": 2,
+"accepted": true
+},
+{
+"row": 6,
+"status": 16384,
+"accepted": false
+},
+{
+"row": 6,
+"status": 32768,
+"accepted": false
+},
+{
+"row": 6,
+"status": 8192,
+"accepted": true
+},
+{
+"row": 7,
+"status": 0,
+"accepted": true
+},
+{
+"row": 7,
+"status": 1,
+"accepted": false
+},
+{
+"row": 7,
+"status": 2,
+"accepted": true
+},
+{
+"row": 7,
+"status": 16384,
+"accepted": false
+},
+{
+"row": 7,
+"status": 32768,
+"accepted": false
+},
+{
+"row": 7,
+"status": 8192,
+"accepted": true
+}
+],
+"gear_wins": [
+{
+"party_status": 0,
+"enemy_status": 0,
+"hidden": false,
+"result": 0
+},
+{
+"party_status": 0,
+"enemy_status": 0,
+"hidden": true,
+"result": 1
+},
+{
+"party_status": 0,
+"enemy_status": 16384,
+"hidden": false,
+"result": 1
+},
+{
+"party_status": 0,
+"enemy_status": 16384,
+"hidden": true,
+"result": 1
+},
+{
+"party_status": 0,
+"enemy_status": 32768,
+"hidden": false,
+"result": 1
+},
+{
+"party_status": 0,
+"enemy_status": 32768,
+"hidden": true,
+"result": 1
+},
+{
+"party_status": 16384,
+"enemy_status": 0,
+"hidden": false,
+"result": 129
+},
+{
+"party_status": 16384,
+"enemy_status": 0,
+"hidden": true,
+"result": 129
+},
+{
+"party_status": 16384,
+"enemy_status": 16384,
+"hidden": false,
+"result": 129
+},
+{
+"party_status": 16384,
+"enemy_status": 16384,
+"hidden": true,
+"result": 129
+},
+{
+"party_status": 16384,
+"enemy_status": 32768,
+"hidden": false,
+"result": 129
+},
+{
+"party_status": 16384,
+"enemy_status": 32768,
+"hidden": true,
+"result": 129
+},
+{
+"party_status": 32768,
+"enemy_status": 0,
+"hidden": false,
+"result": 129
+},
+{
+"party_status": 32768,
+"enemy_status": 0,
+"hidden": true,
+"result": 129
+},
+{
+"party_status": 32768,
+"enemy_status": 16384,
+"hidden": false,
+"result": 129
+},
+{
+"party_status": 32768,
+"enemy_status": 16384,
+"hidden": true,
+"result": 129
+},
+{
+"party_status": 32768,
+"enemy_status": 32768,
+"hidden": false,
+"result": 129
+},
+{
+"party_status": 32768,
+"enemy_status": 32768,
+"hidden": true,
+"result": 129
+}
+],
+"gear_encounters": [
+{
+"field": 2,
+"formation": 2,
+"character": {
+"hp": 50,
+"max_hp": 50,
+"ep": 10,
+"max_ep": 10,
+"armour": 3,
+"command_loadout": 0,
+"weapon_id": 0,
+"accessory_0": 1,
+"accessory_1": 16,
+"accessory_2": 92,
+"power_trait0": 0,
+"power_trait1": 0,
+"power_trait2": 0,
+"power_trait3": 0,
+"attack": 15,
+"defence": 10,
+"agility": 11,
+"ether": 7,
+"ether_defence": 8,
+"hit": 10,
+"evade": 12,
+"special_accuracy": 0,
+"learning_rate": 1,
+"learning_modifier": 0,
+"proficiency_0": 0,
+"proficiency_1": 0,
+"proficiency_2": 0,
+"proficiency_3": 0,
+"proficiency_4": 0,
+"proficiency_5": 0,
+"proficiency_6": 0,
+"physical_exp": 0,
+"ether_exp": 0,
+"physical_exp_remaining": 16,
+"ether_exp_remaining": 16,
+"ether_level": 1,
+"level": 1,
+"kill_tracker": 0,
+"commands_enabled": 0,
+"weight_base": 26,
+"weight_extra": 50,
+"attack_bonus": 0,
+"defence_bonus": 2,
+"agility_bonus": 0,
+"ether_bonus": 0,
+"ether_defence_bonus": 0,
+"hit_bonus": 0,
+"evade_bonus": 0,
+"bonus30": 0,
+"bonus31": 0,
+"weapon_trait0": 0,
+"weapon_trait2": 0,
+"weapon_trait3": 0,
+"second_weapon_trait0": 0,
+"second_weapon_trait2": 0,
+"second_weapon_trait3": 0,
+"ammunition_0": 0,
+"ammunition_1": 0,
+"ammunition_2": 0,
+"ammunition_3": 0,
+"weight_tenths": 0,
+"extra_gun_0": 0,
+"extra_gun_1": 0,
+"extra_gun_2": 0,
+"extra_gun_3": 0,
+"status32": 0,
+"status34": 0,
+"status36": 0,
+"status38": 0,
+"status7c": 0,
+"status7e": 0,
+"status80": 0,
+"status82": 0,
+"status84": 0,
+"status86": 0,
+"status88": 0,
+"status8a": 0,
+"status8c": 0,
+"status8e": 0,
+"ap_per_turn": 3,
+"gear_command_flags": 0,
+"abilities_0": 0,
+"abilities_1": 32768,
+"abilities_2": 0,
+"abilities_3": 32768,
+"party_locked": false,
+"gear_hp": 1800,
+"gear_max_hp": 1800,
+"gear_fuel": 1200,
+"gear_max_fuel": 1200,
+"gear_status7c": 0,
+"gear_agility": 10,
+"gear_engine_output": 4,
+"gear_power_scale": 10,
+"gear_armour": 30,
+"gear_power_trait0": 0,
+"gear_power_trait1": 0,
+"gear_power_trait2": 0,
+"gear_status80": 0,
+"gear_status82": 0,
+"gear_status84": 0,
+"gear_status86": 0,
+"gear_frame_id": 1,
+"gear_engine_id": 3,
+"gear_primary_weapon_id": 0,
+"gear_secondary_weapon_id": 0,
+"gear_tertiary_weapon_id": 0,
+"gear_armour_id": 3,
+"gear_second_gun_id": 0,
+"gear_attribute74": 10,
+"gear_weapon_id": 0,
+"gear_engine_scale": 10,
+"gear_engine_response": 10,
+"gear_armour_bonus": 4,
+"gear_ether_defence_bonus": 0,
+"gear_accessory_weight": 600,
+"gear_ability_flags": 0,
+"gear_weight_penalty": 0,
+"gear_accuracy_bonus": 0,
+"gear_power_bonus": 0,
+"gear_attribute4e": 0,
+"gear_special_options": 0,
+"gear_element_fire": 0,
+"gear_element_water": 0,
+"gear_element_wind": 0,
+"gear_element_earth": 0,
+"gear_attribute54": 0,
+"gear_attribute55": 0,
+"gear_attribute56": 0,
+"gear_attribute57": 0,
+"gear_weapon_flags0": 0,
+"gear_weapon_flags1": 0,
+"gear_weapon_flags2": 0,
+"gear_weapon_flags3": 0,
+"gear_weight": 3500,
+"gear_ailment_mask": 0,
+"gear_ether_defence": 0,
+"gear_weight_capacity": 5,
+"gear_status7e": 0,
+"gear_frame_attribute9c": 0,
+"gear_frame_attribute9d": 0,
+"gear_frame_attribute9e": 10,
+"gear_frame_attribute9f": 0,
+"gear_weapon_status_mask0": 0,
+"gear_weapon_accuracy0": 0,
+"gear_weapon_status_chance0": 0,
+"gear_weapon_status_mask1": 0,
+"gear_weapon_accuracy1": 0,
+"gear_weapon_status_chance1": 0,
+"gear_weapon_status_mask2": 0,
+"gear_weapon_accuracy2": 0,
+"gear_weapon_status_chance2": 0,
+"gear_accessory_0": 1,
+"gear_accessory_1": 1,
+"gear_accessory_2": 41,
+"gear_status_duration_0": 0,
+"gear_status_duration_1": 0,
+"gear_status_duration_2": 0,
+"gear_status_duration_3": 0,
+"gear_status_duration_4": 0,
+"gear_status_duration_5": 0,
+"gear_status_duration_6": 0,
+"gear_status_duration_7": 0,
+"gear_status_duration_8": 0,
+"gear_status_duration_9": 0,
+"gear_status_duration_10": 0,
+"gear_status_duration_11": 0,
+"gear_status_duration_12": 0,
+"gear_status_duration_13": 0,
+"gear_status_duration_14": 0,
+"gear_status_duration_15": 0
+},
+"gear": 0
+}
+],
+"recipient_encounters": [
+{
+"field": 58,
+"formation": 0
+},
+{
+"field": 58,
+"formation": 1
+},
+{
+"field": 58,
+"formation": 2
+},
+{
+"field": 57,
+"formation": 3
+}
+],
+"mixed_encounter": {
+"field": 2,
+"formation": 2
+},
+"mixed_characters": {
+"0": {
+"hp": 50,
+"max_hp": 50,
+"ep": 10,
+"max_ep": 10,
+"armour": 3,
+"command_loadout": 0,
+"weapon_id": 0,
+"accessory_0": 1,
+"accessory_1": 16,
+"accessory_2": 92,
+"power_trait0": 0,
+"power_trait1": 0,
+"power_trait2": 0,
+"power_trait3": 0,
+"attack": 15,
+"defence": 10,
+"agility": 11,
+"ether": 7,
+"ether_defence": 8,
+"hit": 10,
+"evade": 12,
+"special_accuracy": 0,
+"learning_rate": 1,
+"learning_modifier": 0,
+"proficiency_0": 0,
+"proficiency_1": 0,
+"proficiency_2": 0,
+"proficiency_3": 0,
+"proficiency_4": 0,
+"proficiency_5": 0,
+"proficiency_6": 0,
+"physical_exp": 0,
+"ether_exp": 0,
+"physical_exp_remaining": 16,
+"ether_exp_remaining": 16,
+"ether_level": 1,
+"level": 1,
+"kill_tracker": 0,
+"commands_enabled": 0,
+"weight_base": 26,
+"weight_extra": 50,
+"attack_bonus": 0,
+"defence_bonus": 2,
+"agility_bonus": 0,
+"ether_bonus": 0,
+"ether_defence_bonus": 0,
+"hit_bonus": 0,
+"evade_bonus": 0,
+"bonus30": 0,
+"bonus31": 0,
+"weapon_trait0": 0,
+"weapon_trait2": 0,
+"weapon_trait3": 0,
+"second_weapon_trait0": 0,
+"second_weapon_trait2": 0,
+"second_weapon_trait3": 0,
+"ammunition_0": 0,
+"ammunition_1": 0,
+"ammunition_2": 0,
+"ammunition_3": 0,
+"weight_tenths": 0,
+"extra_gun_0": 0,
+"extra_gun_1": 0,
+"extra_gun_2": 0,
+"extra_gun_3": 0,
+"status32": 0,
+"status34": 0,
+"status36": 0,
+"status38": 0,
+"status7c": 0,
+"status7e": 0,
+"status80": 0,
+"status82": 0,
+"status84": 0,
+"status86": 0,
+"status88": 0,
+"status8a": 0,
+"status8c": 0,
+"status8e": 0,
+"ap_per_turn": 3,
+"gear_command_flags": 0,
+"abilities_0": 0,
+"abilities_1": 32768,
+"abilities_2": 0,
+"abilities_3": 32768,
+"party_locked": false,
+"gear_hp": 1800,
+"gear_max_hp": 1800,
+"gear_fuel": 1200,
+"gear_max_fuel": 1200,
+"gear_status7c": 0,
+"gear_agility": 10,
+"gear_engine_output": 4,
+"gear_power_scale": 10,
+"gear_armour": 30,
+"gear_power_trait0": 0,
+"gear_power_trait1": 0,
+"gear_power_trait2": 0,
+"gear_status80": 0,
+"gear_status82": 0,
+"gear_status84": 0,
+"gear_status86": 0,
+"gear_frame_id": 1,
+"gear_engine_id": 3,
+"gear_primary_weapon_id": 0,
+"gear_secondary_weapon_id": 0,
+"gear_tertiary_weapon_id": 0,
+"gear_armour_id": 3,
+"gear_second_gun_id": 0,
+"gear_attribute74": 10,
+"gear_weapon_id": 0,
+"gear_engine_scale": 10,
+"gear_engine_response": 10,
+"gear_armour_bonus": 4,
+"gear_ether_defence_bonus": 0,
+"gear_accessory_weight": 600,
+"gear_ability_flags": 0,
+"gear_weight_penalty": 0,
+"gear_accuracy_bonus": 0,
+"gear_power_bonus": 0,
+"gear_attribute4e": 0,
+"gear_special_options": 0,
+"gear_element_fire": 0,
+"gear_element_water": 0,
+"gear_element_wind": 0,
+"gear_element_earth": 0,
+"gear_attribute54": 0,
+"gear_attribute55": 0,
+"gear_attribute56": 0,
+"gear_attribute57": 0,
+"gear_weapon_flags0": 0,
+"gear_weapon_flags1": 0,
+"gear_weapon_flags2": 0,
+"gear_weapon_flags3": 0,
+"gear_weight": 3500,
+"gear_ailment_mask": 0,
+"gear_ether_defence": 0,
+"gear_weight_capacity": 5,
+"gear_status7e": 0,
+"gear_frame_attribute9c": 0,
+"gear_frame_attribute9d": 0,
+"gear_frame_attribute9e": 10,
+"gear_frame_attribute9f": 0,
+"gear_weapon_status_mask0": 0,
+"gear_weapon_accuracy0": 0,
+"gear_weapon_status_chance0": 0,
+"gear_weapon_status_mask1": 0,
+"gear_weapon_accuracy1": 0,
+"gear_weapon_status_chance1": 0,
+"gear_weapon_status_mask2": 0,
+"gear_weapon_accuracy2": 0,
+"gear_weapon_status_chance2": 0,
+"gear_accessory_0": 1,
+"gear_accessory_1": 1,
+"gear_accessory_2": 41,
+"gear_status_duration_0": 0,
+"gear_status_duration_1": 0,
+"gear_status_duration_2": 0,
+"gear_status_duration_3": 0,
+"gear_status_duration_4": 0,
+"gear_status_duration_5": 0,
+"gear_status_duration_6": 0,
+"gear_status_duration_7": 0,
+"gear_status_duration_8": 0,
+"gear_status_duration_9": 0,
+"gear_status_duration_10": 0,
+"gear_status_duration_11": 0,
+"gear_status_duration_12": 0,
+"gear_status_duration_13": 0,
+"gear_status_duration_14": 0,
+"gear_status_duration_15": 0
+},
+"2": {
+"hp": 200,
+"max_hp": 200,
+"ep": 40,
+"max_ep": 40,
+"armour": 3,
+"command_loadout": 2,
+"weapon_id": 0,
+"accessory_0": 2,
+"accessory_1": 94,
+"accessory_2": 96,
+"power_trait0": 0,
+"power_trait1": 0,
+"power_trait2": 0,
+"power_trait3": 0,
+"attack": 18,
+"defence": 14,
+"agility": 13,
+"ether": 10,
+"ether_defence": 10,
+"hit": 12,
+"evade": 16,
+"special_accuracy": 0,
+"learning_rate": 2,
+"learning_modifier": 0,
+"proficiency_0": 0,
+"proficiency_1": 0,
+"proficiency_2": 0,
+"proficiency_3": 0,
+"proficiency_4": 0,
+"proficiency_5": 0,
+"proficiency_6": 0,
+"physical_exp": 47,
+"ether_exp": 47,
+"physical_exp_remaining": 58,
+"ether_exp_remaining": 58,
+"ether_level": 3,
+"level": 3,
+"kill_tracker": 0,
+"commands_enabled": 4099,
+"weight_base": 22,
+"weight_extra": 50,
+"attack_bonus": 0,
+"defence_bonus": 0,
+"agility_bonus": 0,
+"ether_bonus": 0,
+"ether_defence_bonus": 0,
+"hit_bonus": 2,
+"evade_bonus": 2,
+"bonus30": 0,
+"bonus31": 0,
+"weapon_trait0": 0,
+"weapon_trait2": 0,
+"weapon_trait3": 0,
+"second_weapon_trait0": 0,
+"second_weapon_trait2": 0,
+"second_weapon_trait3": 0,
+"ammunition_0": 0,
+"ammunition_1": 0,
+"ammunition_2": 0,
+"ammunition_3": 0,
+"weight_tenths": 0,
+"extra_gun_0": 0,
+"extra_gun_1": 0,
+"extra_gun_2": 0,
+"extra_gun_3": 0,
+"status32": 0,
+"status34": 0,
+"status36": 0,
+"status38": 0,
+"status7c": 0,
+"status7e": 0,
+"status80": 0,
+"status82": 0,
+"status84": 0,
+"status86": 0,
+"status88": 0,
+"status8a": 0,
+"status8c": 0,
+"status8e": 0,
+"ap_per_turn": 3,
+"gear_command_flags": 0,
+"abilities_0": 0,
+"abilities_1": 32768,
+"abilities_2": 0,
+"abilities_3": 32768,
+"party_locked": false,
+"gear_hp": 2500,
+"gear_max_hp": 2500,
+"gear_fuel": 1200,
+"gear_max_fuel": 1200,
+"gear_status7c": 0,
+"gear_agility": 11,
+"gear_engine_output": 8,
+"gear_power_scale": 10,
+"gear_armour": 60,
+"gear_power_trait0": 0,
+"gear_power_trait1": 0,
+"gear_power_trait2": 0,
+"gear_status80": 0,
+"gear_status82": 0,
+"gear_status84": 0,
+"gear_status86": 0,
+"gear_frame_id": 41,
+"gear_engine_id": 8,
+"gear_primary_weapon_id": 0,
+"gear_secondary_weapon_id": 0,
+"gear_tertiary_weapon_id": 0,
+"gear_armour_id": 6,
+"gear_second_gun_id": 0,
+"gear_attribute74": 10,
+"gear_weapon_id": 0,
+"gear_engine_scale": 10,
+"gear_engine_response": 10,
+"gear_armour_bonus": 10,
+"gear_ether_defence_bonus": 0,
+"gear_accessory_weight": 480,
+"gear_ability_flags": 0,
+"gear_weight_penalty": 0,
+"gear_accuracy_bonus": 5,
+"gear_power_bonus": 20,
+"gear_attribute4e": 0,
+"gear_special_options": 2,
+"gear_element_fire": 0,
+"gear_element_water": 0,
+"gear_element_wind": 0,
+"gear_element_earth": 0,
+"gear_attribute54": 0,
+"gear_attribute55": 0,
+"gear_attribute56": 0,
+"gear_attribute57": 0,
+"gear_weapon_flags0": 1,
+"gear_weapon_flags1": 0,
+"gear_weapon_flags2": 0,
+"gear_weapon_flags3": 0,
+"gear_weight": 3300,
+"gear_ailment_mask": 0,
+"gear_ether_defence": 0,
+"gear_weight_capacity": 5,
+"gear_status7e": 0,
+"gear_frame_attribute9c": 0,
+"gear_frame_attribute9d": 0,
+"gear_frame_attribute9e": 10,
+"gear_frame_attribute9f": 0,
+"gear_weapon_status_mask0": 0,
+"gear_weapon_accuracy0": 0,
+"gear_weapon_status_chance0": 0,
+"gear_weapon_status_mask1": 0,
+"gear_weapon_accuracy1": 0,
+"gear_weapon_status_chance1": 0,
+"gear_weapon_status_mask2": 0,
+"gear_weapon_accuracy2": 0,
+"gear_weapon_status_chance2": 0,
+"gear_accessory_0": 4,
+"gear_accessory_1": 41,
+"gear_accessory_2": 41,
+"gear_status_duration_0": 0,
+"gear_status_duration_1": 0,
+"gear_status_duration_2": 0,
+"gear_status_duration_3": 0,
+"gear_status_duration_4": 0,
+"gear_status_duration_5": 0,
+"gear_status_duration_6": 0,
+"gear_status_duration_7": 0,
+"gear_status_duration_8": 0,
+"gear_status_duration_9": 0,
+"gear_status_duration_10": 0,
+"gear_status_duration_11": 0,
+"gear_status_duration_12": 0,
+"gear_status_duration_13": 0,
+"gear_status_duration_14": 0,
+"gear_status_duration_15": 0
+}
+}
+}

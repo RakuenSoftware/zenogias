@@ -57,6 +57,7 @@ public sealed partial class BattleEncounter
         // (8009a9d0), 80082be8/80083378 Item (8008bed8), 80082fb4 Ether (8008b478). Booster is 800830dc.
         if (controls.GuardCommand && confirm) return Defend();
         if (controls.EscapeCommand && confirm) return Escape().Succeeded;
+        if (controls.GearCommand && confirm) return CallGear();
         // The item capability is enabled only when its actual selector owns this input.
         if (controls.ItemCommand && confirm) return OpenItems();
         if (controls.TechniqueCommand && confirm) return OpenTechniques();

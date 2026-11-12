@@ -28,6 +28,10 @@ public sealed class WorldMapCylinders
         Count = (Count + 1) & 0x1f;
     }
 
+    /// <summary>The map module's entry after a battle: the module runner 80019acc clears the map's bss (80019560 over
+    /// 8009bbb4..8009d80c, record 800180bc), which holds the list, its count and the last test's hit and owner.</summary>
+    public void Clear() { Array.Clear(Entries); Count = 0; Hit = 0; Owner = 0; }
+
     /// <summary>8008c040(point, own radius, own height, &amp;hit, &amp;owner): the first cylinder of the first <see cref="Count"/>
     /// whose height range meets the point's (the lower of the two less its own height, against the other's place: the span in
     /// map units below the summed heights) and whose x/z distance (80093534 the short way, SquareRoot0) is below the summed
@@ -112,6 +116,8 @@ public sealed class WorldMapThames : WorldMapSeaObjectTask
     private readonly WorldMapProgram _program;
     /// <summary>8009cd68: 32 headings {x, z} (halfwords at +0 and +4 of 8-byte records).</summary>
     public readonly short[] Headings = new short[64];
+    /// <summary>The battle return's cleared bss (<see cref="WorldMapSeaObjectSet.Resume"/>).</summary>
+    public void ClearHeadings() => Array.Clear(Headings);
     public int Instance { get; }
     public readonly List<WorldMapCutsceneCall> Calls = new();
 
@@ -484,10 +490,13 @@ public sealed class WorldMapSeaObjectSet
     /// them, fresh packet buffers) and, instead of registering the lists (800726c0 -> 80072784), puts a resume init into some
     /// slots (800976fc: +0 = 0, +0x18 = the routine; <see cref="ResumeInits"/>). The objects keep every slot word, so each
     /// continues where it stood; a slot given a resume init runs it on the runner's next pass. The cylinder list 8009be6c /
-    /// 8009bd04 and the Thames's headings 8009cd68 are not in the saved block (they stay as the map left them).
+    /// 8009bd04 and the Thames's headings 8009cd68 are not in the saved block: the module runner cleared them with the rest of
+    /// the map's bss when the map came back (<see cref="WorldMapCylinders.Clear"/>), and neither the set-up nor the Thames's
+    /// re-hang 80087f60 writes them, so the Thames reads zero headings until its updates fill them again (80088200).
     /// </summary>
     public void Resume()
     {
+        Cylinders.Clear(); Thames?.ClearHeadings();
         Instances = WorldMapLandmarkInstance.Place(_map);
         foreach (var (slot, routine) in ResumeInits(_map.Program, _map.Configuration))
         {
