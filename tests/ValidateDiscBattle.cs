@@ -6,7 +6,7 @@ using Xeno.Combat;
 namespace Xeno.Tests;
 
 /// <summary>
-/// A battle on the disc path (TitleLoop.DiscFields): New Game's campaign from the kernel, then formation B of field F
+/// A battle on the disc path: New Game's campaign from the kernel, then formation B of field F
 /// started with StartDiscBattle and run at 60 Hz with real (simulated) input. Prints the arena, the combatants (party =
 /// live roster records) and their drawings, captures the first frame where the party may act, presses the confirm button
 /// and prints the first stop. A formation with an event program runs it at the battle loop's calls: every engine routine
@@ -25,7 +25,6 @@ public partial class ValidateDiscBattle : Node
         int code = 1;
         try
         {
-            TitleLoop.DiscFields = true;
             string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false, gearPlayer = false; string worldSave = ""; System.Collections.Generic.HashSet<int> shots = new(); string lastFx = ""; string dumpShatter = "";
             foreach (string arg in OS.GetCmdlineUserArgs())
             {

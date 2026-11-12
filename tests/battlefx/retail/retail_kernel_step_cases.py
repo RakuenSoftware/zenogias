@@ -18,7 +18,7 @@ TARGET, COMMON = 0x801d0000, 0x801e0000
 # bc points (800185a8) that need no battle state: <80h a parent anchor (no parent here), 80h the owner's place, 88h..8ah /
 # 92h..95h owner anchors / raised places, 98h / a4h / a5h the task's own, each with and without bit 6 (destination).
 BC_POINTS = [0x05, 0x80, 0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x98, 0xa4, 0xa5]
-with __import__('asset_pipeline.xenogears_disc', fromlist=['XenogearsDisc']).XenogearsDisc(os.environ.get('XENO_DISC1', '/home/virant/dev/wol/xeno/disc1.bin')) as _disc:
+with __import__('oracle.xenogears_disc', fromlist=['XenogearsDisc']).XenogearsDisc(os.environ.get('XENO_DISC1', '/home/virant/dev/wol/xeno/disc1.bin')) as _disc:
     COMMON_BANK = _disc.file(_disc.dirs[44])   # directory 44 file 0: the common effect bank bd spawns from (8006be20)
 _COMMON_TABLE = struct.unpack_from('<I', COMMON_BANK, 4)[0]; _COMMON_COUNT = struct.unpack_from('<H', COMMON_BANK, _COMMON_TABLE)[0] & 0x3f
 # The model build of f5 / f6 (TMD preparation 8002c59c / 8002c3e8, packet sizes and build 8002cb54 / 8002c8cc, 8003f968,

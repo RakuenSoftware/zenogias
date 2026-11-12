@@ -49,9 +49,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import validate_battling_math as base
 import validate_battling_fighter as fighter_oracle
-from asset_pipeline.battling_assets import (DATA_DIRECTORY, GEAR_COUNT, RULES_FILE_ID, battling_file, gear_class_bits, gear_container,
+from oracle.battling import (DATA_DIRECTORY, GEAR_COUNT, RULES_FILE_ID, battling_file, gear_class_bits, gear_container,
                                             gear_model_file)
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.xenogears_disc import XenogearsDisc, unpack
 
 PHYSICAL = base.PHYSICAL
 RECORDS = fighter_oracle.RECORDS

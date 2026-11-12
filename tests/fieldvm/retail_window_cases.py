@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retail_field_cases import Sandbox, words, ACTORS, ENTITIES
 from retail_text_cases import call, FIELDS as TEXT_FIELDS
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.xenogears_disc import XenogearsDisc, unpack
 
 WINDOWS, MSG, PRIMS, OT, HEAP = 0x800c26b0, 0x80178000, 0x80176000, 0x8017a000, 0x80150000
 STUBS = (0x80034ffc, 0x80031798, 0x80043b48, 0x80044894, 0x800454dc, 0x800320e8, 0x800324b8)

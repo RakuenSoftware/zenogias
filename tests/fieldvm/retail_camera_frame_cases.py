@@ -21,7 +21,7 @@ from unicorn import UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import retail_field_cases as base
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.xenogears_disc import XenogearsDisc, unpack
 from validate_battling_math import Gte, s16, s32
 
 FRAME, COUNTERS = 0x80073230, 0x800adbac

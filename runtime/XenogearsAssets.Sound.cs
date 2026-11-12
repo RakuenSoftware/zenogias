@@ -20,6 +20,8 @@ public partial class XenogearsAssets
             _sound = XenoSound.Open(disc);
             _soundPlayer = new XenoSoundPlayer { Name = "XenoSound", Sound = _sound };
             AddChild(_soundPlayer);
+            // Enabled packs replace numbered music pieces (music/N) as the driver opens them.
+            var replacement = new XenoMusicReplacement(MusicReplacement); AddChild(replacement); _sound.Replacement = replacement;
             GD.Print($"XENO_SOUND_SERVICE disc={disc.Identifier} driver={XenoSoundDriver.DriverSha256[..16]} live=1");
         }
         _sound.Disc = disc; // the active disc's files (8004xxxx state and loaded banks stay, as on the console)

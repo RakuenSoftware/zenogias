@@ -23,7 +23,6 @@ public partial class ValidateDiscPictures : Node
         int code = 1;
         try
         {
-            TitleLoop.DiscFields = true;
             int field = 378; double seconds = 10; double[] captures = []; string prefix = "user://disc-pictures"; Rect2I? rect = null; int[]? request = null; Rect2I? fade = null;
             string[] skips = [];
             foreach (string arg in OS.GetCmdlineUserArgs())

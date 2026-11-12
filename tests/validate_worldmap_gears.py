@@ -41,7 +41,7 @@ from unicorn import UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_S1,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_V1
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from oracle.xenogears_disc import XenogearsDisc
 from tests.validate_worldmap_encounters import STATE,RETURN
 from tests.validate_worldmap_travel import Retail,HELD,PRESSED,CAMERA,JAL_ALTITUDE
 from tests.validate_worldmap_cutscenes import Cutscene,GTE,LANDMARKS,INSTANCES

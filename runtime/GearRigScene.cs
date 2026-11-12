@@ -1,5 +1,6 @@
 using Godot;
 using System;
+using System.Collections.Generic;
 using Wol.Engine.World;
 using Xeno.Disc;
 using GArray = Godot.Collections.Array;
@@ -28,34 +29,43 @@ public static class GearRigScene
 
     public static Node3D Build(GearRigData rig, FieldScene scene)
     {
-        int blocks = rig.Geometry.Blocks.Count;
-        var models = new System.Collections.Generic.List<MeshModel>(blocks);
-        foreach (var block in rig.Geometry.Blocks) models.Add(new MeshModel { Blocks = { block } });
+        var pose = rig.BasePose();
+        var links = new (int Model, int Parent)[rig.Bones.Length];
+        for (int index = 0; index < links.Length; index++) links[index] = (rig.Bones[index].Model, rig.Bones[index].Parent);
+        return Build(rig.Geometry, rig.Textures, links,
+            index => (Rotation(pose.Rotations[index, 0], pose.Rotations[index, 1], pose.Rotations[index, 2]), new Vector3(pose.Translations[index, 0] / 64f, -pose.Translations[index, 1] / 64f, pose.Translations[index, 2] / 64f)),
+            (float)rig.Scale, new Quaternion(Vector3.Up, (float)ModelYaw), scene, $"Rig {rig.Resource}");
+    }
+
+    /// <summary>The builder itself: <paramref name="links"/> are each bone's model block (-1 none) and parent (-1 the
+    /// root), <paramref name="rest"/> each bone's drawn rotation and position, <paramref name="scale"/> and
+    /// <paramref name="orientation"/> the root's. Returns the root with the base pose; <paramref name="what"/> names the
+    /// rig in errors.</summary>
+    public static Node3D Build(MeshModel geometry, VramPictureSet pictures, IReadOnlyList<(int Model, int Parent)> links, Func<int, (Quaternion Rotation, Vector3 Position)> rest, float scale, Quaternion orientation, FieldScene scene, string what)
+    {
+        int blocks = geometry.Blocks.Count;
+        var models = new List<MeshModel>(blocks);
+        foreach (var block in geometry.Blocks) models.Add(new MeshModel { Blocks = { block } });
         var textures = new GDictionary();
-        foreach (var (name, picture) in rig.Textures.Pictures) textures[name] = FieldDiscDocument.Texture(picture);
+        foreach (var (name, picture) in pictures.Pictures) textures[name] = FieldDiscDocument.Texture(picture);
         int first = scene.ModelMeshes.Count;
         var loaded = scene.LoadModels(FieldDiscDocument.Models(models, null), textures);
-        if (loaded != Error.Ok || scene.ModelMeshes.Count != first + blocks) throw new InvalidOperationException($"Rig {rig.Resource}: its model blocks did not build ({loaded}).");
-        var root = new Node3D { Name = "Gear", Scale = Vector3.One * (float)rig.Scale, Quaternion = new Quaternion(Vector3.Up, (float)ModelYaw) };
-        var pose = rig.BasePose();
-        var bones = new Node3D[rig.Bones.Length];
+        if (loaded != Error.Ok || scene.ModelMeshes.Count != first + blocks) throw new InvalidOperationException($"{what}: its model blocks did not build ({loaded}).");
+        var root = new Node3D { Name = "Gear", Scale = Vector3.One * scale, Quaternion = orientation };
+        var bones = new Node3D[links.Count];
         for (int index = 0; index < bones.Length; index++)
         {
-            int rx = pose.Rotations[index, 0], ry = pose.Rotations[index, 1], rz = pose.Rotations[index, 2];
-            bones[index] = new Node3D
-            {
-                Name = $"Bone{index}", Quaternion = Rotation(rx, ry, rz),
-                Position = new Vector3(pose.Translations[index, 0] / 64f, -pose.Translations[index, 1] / 64f, pose.Translations[index, 2] / 64f),
-            };
+            var (rotation, position) = rest(index);
+            bones[index] = new Node3D { Name = $"Bone{index}", Quaternion = rotation, Position = position };
         }
         for (int index = 0; index < bones.Length; index++)
         {
-            int parent = rig.Bones[index].Parent;
-            if (parent >= bones.Length || parent == index) throw new InvalidOperationException($"Rig {rig.Resource}: bone {index} names parent {parent}.");
+            int parent = links[index].Parent;
+            if (parent >= bones.Length || parent == index) throw new InvalidOperationException($"{what}: bone {index} names parent {parent}.");
             (parent >= 0 ? bones[parent] : root).AddChild(bones[index]);
-            int model = rig.Bones[index].Model;
+            int model = links[index].Model;
             if (model < 0) continue;
-            if (model >= blocks) throw new InvalidOperationException($"Rig {rig.Resource}: bone {index} draws model block {model} of {blocks}.");
+            if (model >= blocks) throw new InvalidOperationException($"{what}: bone {index} draws model block {model} of {blocks}.");
             bones[index].AddChild(new MeshInstance3D { Name = $"Part{index}", Mesh = scene.ModelMeshes[first + model] });
         }
         // Skeleton record 0's frame (the root's drawing matrix +0c), an anchor like the bones' (record n = Bone{n-1}).
