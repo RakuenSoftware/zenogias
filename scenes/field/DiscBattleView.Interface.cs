@@ -124,9 +124,11 @@ public partial class DiscBattleView
             var actor = state[slot];
             if (!actor.Filled) { _hudMembers[slot] = default; continue; }
             var character = actor.Character; var gear = character.Gear;
-            bool turn = state.Cycle.Stage == TurnStage.Active && state.Cycle.Slot == slot;
+            // The slot's HUD state is its command phase: 8008023c sets it when the player's input begins (80080160), 800809a0
+            // clears it when the command is given, before the action plays.
+            bool turn = state.Cycle.Stage == TurnStage.Active && state.Cycle.Slot == slot && Encounter.PlayerCanAct;
             _hudMembers[slot] = new(true, character.Id, actor.Mounted, actor.Mounted ? 2 : 1, actor.Hp, actor.MaxHp, character.ApStock, gear.Fuel, gear.MaxFuel,
-                actor.Readiness, actor.ReadinessSaved, actor.Status7c, actor.Mounted ? gear.Status84 : character.Status84, actor.Mounted ? gear.Status86 : character.Status86, turn ? 1 : 0, turn && Encounter.PlayerCanAct);
+                actor.Readiness, actor.ReadinessSaved, actor.Status7c, actor.Mounted ? gear.Status84 : character.Status84, actor.Mounted ? gear.Status86 : character.Status86, turn ? 1 : 0, turn);
         }
         int mode = state.Script?.CameraMode ?? 1;
         var table = _hudFrame.Draw(_hudMembers, mode, Playback.Vm.Flag800c492a);
