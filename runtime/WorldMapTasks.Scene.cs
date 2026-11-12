@@ -290,6 +290,9 @@ public sealed partial class WorldMapTasks
             _music.Sound.HoldMusic(); _music.Sound.PlayMusic(_music.BattleSequence, null);
             // 80075e7c copied the region's block to the formation buffer 800658dc; the battle reads its formation there.
             // The battle is named by the map (the block carries the formations).
+            // 80071814..80071858: the in-Gear bytes are copied to +0x183c.. as the battle is chosen (the return's 80075d4c
+            // compares against them).
+            WorldMapEncounters.CopyGearBytes(world);
             var requested = _field.RequestBattle(world, TitleLoop.WorldMapField, _owner.Formation, true, 0, 0, Receipt(), () => Returned(world), _map.Regions[_owner.Region].Block, starterMusic: true);
             if (requested != true) throw new InvalidOperationException($"The map battle {_owner.Source:x}:{_owner.Formation} could not start ({(requested == null ? "invalid" : "busy")}).");
             _battle = true; return;
@@ -341,6 +344,9 @@ public sealed partial class WorldMapTasks
     /// spin the map does not draw.</summary>
     private void Returned(XenoWorld world)
     {
+        // 80072424..8007242c: 8007565c restores the map's tasks, then 80075d4c regroups any slot the battle seated or unseated
+        // against the bytes copied as the battle began (80071814..80071858); the resume routines run after it.
+        _owner.Regroup(world);
         _battle = false; _owner.Enter(); _owner.Surface.Reset(); _owner.ResumeTasks(); _owner.ResumeSeaObjects();
         _scene.FadeScreen(true, 15);   // slot 0 resumes with the fader's init 800923a8: the fade in, as at the map's start
         _music.Sound.ResumeHeldMusic();
@@ -415,14 +421,11 @@ public sealed partial class WorldMapTasks
     private int _keptBodyByte;
 
     /// <summary>80075d0c..80075d2c, the menu's return: +0x1836 = 0 again, the body byte as it was (80075d28), then 80075d4c
-    /// against the bytes copied at the opening. The menu's Gear option (801e27f0) boards or leaves one member at a time; the
-    /// per-slot regroup of 80075d4c (a slot's member at its Gear's place, or its Gear at the member's) is modelled only for
-    /// the whole party (L2+R2), so a changed byte is refused here.</summary>
+    /// against the bytes copied at the opening (<see cref="WorldMapEncounters.Regroup"/>): the menu's Gear option (801e27f0)
+    /// boards or leaves one member at a time, and each changed slot is regrouped on its own.</summary>
     public void MenuClosed(XenoWorld world)
     {
         world.WorldMap.Resume = 0; world.GearBodyByte = _keptBodyByte;
-        for (int slot = 0; slot < 3; slot++)
-            if ((WorldMapEncounters.InGear(world, slot) ? 1 : 0) != world.WorldMap.GearCopy[slot])
-                throw new InvalidOperationException($"80075d4c after the map menu: party slot {slot}'s in-Gear byte +0x{0x22b1 + slot:x} changed {world.WorldMap.GearCopy[slot]} -> {(WorldMapEncounters.InGear(world, slot) ? 1 : 0)} (the menu's Gear option); the single-slot regroup is not modelled.");
+        _owner.Regroup(world);
     }
 }

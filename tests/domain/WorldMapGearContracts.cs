@@ -284,6 +284,17 @@ internal static class WorldMapGearContracts
                     if (owner.Gear != null) owner.AdvanceControl(world, 0, 0, 0, false); else owner.AdvanceFoot(world, 0, 0, 0, false);
                 }
                 else if (kind == "resume") owner.ResumeTasks();
+                else if (kind is "menu" or "battle")
+                {
+                    // The bytes copied (the menu's opening 800758fc, or 80071814 as a battle is chosen), the Gear option
+                    // (801e27f0: a mounted member gets off, one with a Gear gets on) per slot, then 80075d4c (the menu's
+                    // return, or the battle return before the resume routines).
+                    WorldMapEncounters.CopyGearBytes(world);
+                    foreach (var at in f.GetProperty("slots").EnumerateArray())
+                        if (world.PartyRecord(at.GetInt32()) is { } record) record.Mounted = !record.Mounted && record.Gear.Id >= 0;
+                    owner.Regroup(world);
+                    if (kind == "battle") owner.ResumeTasks();
+                }
                 else if (kind == "toggle" && owner.Gear == null)
                 {
                     var lead = owner.Leader ?? throw new Exception($"{name}: L2+R2 on foot with no player task."); owner.FadeFrames = 0;

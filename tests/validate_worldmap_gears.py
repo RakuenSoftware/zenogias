@@ -153,6 +153,19 @@ class Tasks:
         cpu.emu_start(TOGGLE,TOGGLE_END,count=200000)
         if cpu.reg_read(UC_MIPS_REG_PC)!=TOGGLE_END:raise AssertionError('The L2+R2 fragment did not end.')
 
+    def regroup(self,slots,battle=False):
+        """The in-Gear bytes copied to +0x183c.. (the menu's opening 800758fc..80075918, or 80071814..80071858 as a battle is
+        chosen); the Gear option 801e27f0 for each slot in turn (a mounted member gets off, one whose character has a Gear,
+        record +0 not 0xff, gets on: only +0x22b1 + slot is written); then 80075d4c (the menu's return 80075d2c, or the battle
+        return's 8007242c after 8007565c, followed by the resume registration)."""
+        box=self.box
+        for slot in range(3):box.half(GEAR_COPY+2*slot,box.read(IN_GEAR+slot,1)[0])
+        for slot in slots:
+            if box.read(IN_GEAR+slot,1)[0]:box.write(IN_GEAR+slot,b'\x00')
+            elif box.read(CHARACTERS+box.read(IDS+slot,1)[0]*0xa4,1)[0]!=0xff:box.write(IN_GEAR+slot,b'\x01')
+        box.call(0x80075d4c)
+        if battle:self.resume()
+
     def snapshot(self,held,pressed,steps):
         box=self.box
         def u(address,fmt):return struct.unpack(fmt,box.read(address,struct.calcsize(fmt)))
@@ -188,6 +201,8 @@ class Tasks:
         for step in steps:
             if step=='toggle':self.toggle();row=self.snapshot(0,0,0);row['kind']='toggle'
             elif step=='resume':self.resume();row=self.snapshot(0,0,0);row['kind']='resume'
+            elif isinstance(step,tuple) and step[0] in ('menu','battle'):
+                self.regroup(step[1],step[0]=='battle');row=self.snapshot(0,0,0);row['kind']=step[0];row['slots']=list(step[1])
             elif isinstance(step,tuple) and step[0]=='message':
                 # 80097770(task, message), as a sender would call it before this frame.
                 taken=self.box.call(0x80097770,step[1],step[2]);row=self.frame(0,0);row['kind']='message';row['message']=[step[1],step[2],taken]
@@ -469,6 +484,59 @@ def battle_return_gears(disc):
     return case(t,'battle_return_gears',(0,1,2),(1,1,1),((0x400,x,z),)*3,0x0001,(21600,0,14600,0x400),2,(x<<12,z<<12),0x200,{0:0,1:1,2:2},(0,0,0),steps,checks)
 
 
+def menu_leave_member(disc):
+    """The party drives its Gears (travel mode 2); the map menu's Gear option takes slot 1 out of its Gear: 80075d4c stands
+    member task 2 at Gear task 5's place with its +0x58; the leader's Gear drives on, member 2 walks the shared trail
+    (8008b730) while Gear 5 stands parked (8008d88c, pose 3) and slot 2's Gear rides; a second menu boards slot 1 again
+    (Gear 5 at member 2's place, shown), then slot 0 alone leaves (the leader walks, both party Gears ride the trail)."""
+    t=Tasks(disc);x,z=21800,14800
+    def checks(rows):
+        menus=[i for i,row in enumerate(rows) if row['kind']=='menu']
+        first=rows[menus[0]];assert first['in_gear']==[1,0,1] and first['copy']==[1,1,1] and first['travel_mode']==2,(first['in_gear'],first['copy'],first['travel_mode'])
+        assert first['tasks'][1][4:7:2]==first['tasks'][4][4:7:2] and first['tasks'][1][9]==first['tasks'][4][9],(first['tasks'][1],first['tasks'][4])
+        assert rows[menus[0]+20]['tasks'][1][3]==0 and rows[menus[0]+20]['tasks'][4][8]==3,(rows[menus[0]+20]['tasks'][1],rows[menus[0]+20]['tasks'][4])
+        last=rows[menus[2]];assert last['in_gear']==[0,1,1] and last['travel_mode']==2,last['in_gear']
+        assert rows[-1]['tasks'][0][3]==0 and rows[-1]['tasks'][0][4:7:2]!=last['tasks'][0][4:7:2],(rows[-1]['tasks'][0],last['tasks'][0])
+        return f'menus={menus} in_gear={[rows[i]["in_gear"] for i in menus]} member2_phases={phases(rows,2)} gear5_phases={phases(rows,5)} leader_end=({rows[-1]["tasks"][0][4]>>12},{rows[-1]["tasks"][0][6]>>12})'
+    steps=[(0x1000,0)]*16+[('menu',(1,))]+[(0x1000,0)]*24+[(0x2000,0)]*10+[('menu',(1,))]+[(0x8000,0)]*20+[('menu',(0,))]+[(0x4000,0)]*30+[(0,0)]*3
+    return case(t,'menu_leave_member',(0,1,2),(1,1,1),((0x400,x,z),)*3,0x0001,(21600,0,14600,0x400),2,(x<<12,z<<12),0x200,{0:0,1:1,2:2},(0,0,0),steps,checks)
+
+
+def menu_board_leader(disc):
+    """The party walks (travel mode 1, slot 2's Gear left in a field: word 27 = 101, task 6 hidden at the origin); the map
+    menu boards slot 0 alone: word 21 = 0x400, Gear task 4 shown at task 1's place, travel mode 2; the leader's Gear drives
+    while members 2 and 3 walk its trail. A second menu boards slot 2, whose Gear stood in a field: word 27 = 0x400 and the
+    hidden task 6 is shown at member 3's place and rides. L2+R2 while riding then clears every byte (80071594..800715d8)."""
+    t=Tasks(disc);x,z=21800,14800
+    def checks(rows):
+        menus=[i for i,row in enumerate(rows) if row['kind']=='menu']
+        first=rows[menus[0]];assert first['in_gear']==[1,0,0] and first['words'][0][0]==0x400 and first['travel_mode']==2 and first['tasks'][3][3]==0,(first['in_gear'],first['words'],first['tasks'][3])
+        second=rows[menus[1]];assert second['in_gear']==[1,0,1] and second['words'][2][0]==0x400 and second['tasks'][5][3]==0 and second['tasks'][5][4:7:2]==second['tasks'][2][4:7:2],(second['in_gear'],second['words'],second['tasks'][5],second['tasks'][2])
+        toggle=[row for row in rows if row['kind']=='toggle'][0]
+        assert toggle['in_gear']==[0,0,0] and toggle['copy']==[1,0,1] and toggle['travel_mode']==1,(toggle['in_gear'],toggle['copy'])
+        return f'menus={menus} in_gear={[rows[i]["in_gear"] for i in menus]} gear4_phases={phases(rows,4)} member3_phases={phases(rows,3)} dismount_copy={toggle["copy"]}'
+    steps=[(0x1000,0)]*20+[('menu',(0,))]+[(0x1000,0)]*20+[(0x2000,0)]*10+[('menu',(2,))]+[(0x8000,0)]*20+[(3,0),'toggle']+[(0x4000,0)]*30+[(0,0)]*3
+    return case(t,'menu_board_leader',(0,1,2),(0,0,0),((0x400,x+0x30,z-0x20),(0x400,x-0x40,z+0x10),(101,7,9)),0x0001,(21600,0,14600,0x400),1,(x<<12,z<<12),0x200,{0:0,1:1,2:2},(0x123,0x456,0x789),steps,checks)
+
+
+def menu_board_member(disc):
+    """The party walks; the map menu boards slot 1 alone (the leader keeps walking, Gear 5 rides the trail, travel mode 2) and
+    in one menu then takes slot 1 out and boards slot 2 (two changed bytes, each regrouped). L2+R2 on foot with a member riding
+    seats every slot with a Gear (the leader's Gear boards at task 1's place); a battle that the party leaves with slot 1 out
+    of its Gear regroups at its return (80071814 copy, 80075d4c, the resume routines)."""
+    t=Tasks(disc);x,z=21800,14800
+    def checks(rows):
+        menus=[i for i,row in enumerate(rows) if row['kind']=='menu']
+        assert rows[menus[0]]['in_gear']==[0,1,0] and rows[menus[0]]['travel_mode']==2,rows[menus[0]]['in_gear']
+        assert rows[menus[1]]['in_gear']==[0,0,1] and rows[menus[1]]['copy']==[0,1,0],(rows[menus[1]]['in_gear'],rows[menus[1]]['copy'])
+        seat=[row for row in rows if row['kind']=='toggle'][0];assert seat['in_gear']==[1,1,1] and seat['copy']==[0,0,1],(seat['in_gear'],seat['copy'])
+        battle=[row for row in rows if row['kind']=='battle'][0];assert battle['in_gear']==[1,0,1] and battle['copy']==[1,1,1],(battle['in_gear'],battle['copy'])
+        return f'menus={menus} in_gear={[rows[i]["in_gear"] for i in menus]} seat={seat["in_gear"]} battle={battle["in_gear"]} member2_phases={phases(rows,2)} gear6_phases={phases(rows,6)}'
+    steps=([(0x1000,0)]*20+[('menu',(1,))]+[(0x1000,0)]*20+[(0x2000,0)]*10+[('menu',(1,2))]+[(0x8000,0)]*20+[(3,0),'toggle']+[(0x4000,0)]*16
+           +[('battle',(1,))]+[(0x4000,0)]*20+[(0x2000,0)]*10+[(0,0)]*3)
+    return case(t,'menu_board_member',(0,1,2),(0,0,0),((0x400,x+0x30,z-0x20),(0x400,x-0x40,z+0x10),(0x400,x+0x50,z+0x60)),0x0001,(21600,0,14600,0x400),1,(x<<12,z<<12),0x200,{0:0,1:1,2:2},(0x123,0x456,0x789),steps,checks)
+
+
 SHIP_GROUPS=(0,1,2,3,4,0x3c,0x3d,0x3e,0x3f)
 
 
@@ -528,9 +596,10 @@ def main():
         runs=[lambda:foot(disc),lambda:reboard(disc),lambda:foot_vacant(disc),lambda:foot_gearless(disc),lambda:foot_by_hull(disc),lambda:reboard_foot(disc),lambda:reboard_type(disc,3),
               lambda:reboard_type(disc,4),lambda:disembark(disc),lambda:battle_return(disc),lambda:battle_return_aboard(disc),
               lambda:foot_reboard(disc,'foot_reboard',(0,1,7),{0:0,1:1,7:0xff},0x400,101),lambda:foot_reboard(disc,'foot_reboard_gearless',(0,1,2),{0:0xff,1:1,2:0xff},101,101),
-              lambda:member_messages(disc),lambda:guest_toggle(disc,0x34),lambda:guest_toggle(disc,0xff),lambda:battle_return_gears(disc),lambda:fly_launch(disc),lambda:fly(disc)]
+              lambda:member_messages(disc),lambda:guest_toggle(disc,0x34),lambda:guest_toggle(disc,0xff),lambda:battle_return_gears(disc),lambda:fly_launch(disc),lambda:fly(disc),
+              lambda:menu_leave_member(disc),lambda:menu_board_leader(disc),lambda:menu_board_member(disc)]
         names=['foot','reboard','foot_vacant','foot_gearless','foot_by_hull','reboard_foot','reboard_type3','reboard_type4','disembark','battle_return','battle_return_aboard',
-               'foot_reboard','foot_reboard_gearless','member_messages','guest_toggle_34','guest_toggle_ff','battle_return_gears','fly_launch','fly']
+               'foot_reboard','foot_reboard_gearless','member_messages','guest_toggle_34','guest_toggle_ff','battle_return_gears','fly_launch','fly','menu_leave_member','menu_board_leader','menu_board_member']
         only=set(args.only.split(',')) if args.only else None
         cases=[run() for name,run in zip(names,runs) if only is None or name in only]
     if args.export_cases:args.export_cases.write_text(json.dumps(dict(configuration=2,cases=cases),separators=(',',':'))+'\n')
