@@ -158,6 +158,7 @@ public sealed class WorldMapCutscene
         for (int slot = 0; slot < Slots; slot++) Tasks[slot] = new();
         var record = program.MapRecords[program.MapRecord(mode, 0)];
         ExitCode = record.ExitMode;                                                                  // 80071ccc: the record's exit code
+        Trees = new WorldMapTrees(package);
         ChunksX = record.ChunksX; ChunksZ = record.ChunksZ;                                          // 80071cb4..80071cbc
     }
 
@@ -295,6 +296,9 @@ public sealed class WorldMapCutscene
     /// <summary>The packets the particles' draw 80089c78 linked this frame (<see cref="WorldMapParticleDraw"/>), in particle
     /// order.</summary>
     public readonly List<WorldMapParticlePacket> Packets = new();
+    /// <summary>The record's trees (8008615c) and the packets the draw task linked this frame, in link order.</summary>
+    public WorldMapTrees? Trees { get; private set; }
+    public readonly List<WorldMapQuad> TreeQuads = new();
 
     /// <summary>80097070: the camera angles 8009bd38 read back from the view matrix (skipped while its row 2 x and z are
     /// both 0): yaw = ratan2(m20, m22) &amp; 0xfff; the view times the base turned by the yaw (RotMatrixY 8004afec,
@@ -502,6 +506,7 @@ public static partial class WorldMapCutsceneRoutines
         map.Window[0] = map.Focus[0] & 0x7fffff; map.Window[1] = 0; map.Window[2] = map.Focus[2] & 0x7fffff; map.Clock = 0;
         Expect(map.Program, "terrain window start wave phase", (0x80097c44, 0x24020400), (0x80097c5c, 0xac22c618));
         map.WavePhase = Signed(map.Program, 0x80097c44, 9);
+        map.Trees?.Keep(map.Focus[0], map.Focus[2]);                                                // 80097c68..80097c94: 8009c838 / 8009c83c = 2
     }
 
     /// <summary>80037fd8 loads a sound bank (the record's music bank, map file b+4); 80039a80 plays opened music at a volume.</summary>
@@ -822,7 +827,7 @@ public static partial class WorldMapCutsceneRoutines
         /// <summary>80076a14 / 80076a1c (modes 13, 17): the map's draw with sprites and shadows, no minimap.</summary>
         public static readonly Draw Scripted = new(0x80076a1c, 0x80076a54, 0x80076af0, 0x80076af8, 0x80076b00, sprites: true);
         private readonly uint _update, _form, _load, _add, _store;
-        private readonly System.Collections.Generic.Dictionary<uint, bool> _effects = new();
+        private readonly System.Collections.Generic.Dictionary<uint, bool> _effects = new(), _trees = new();
         public bool Sprites { get; }
         private Draw(uint update, uint form, uint load, uint add, uint store, bool sprites) { _update = update; _form = form; _load = load; _add = add; _store = store; Sprites = sprites; }
         public short Init(WorldMapCutscene map, WorldMapTaskSlot slot) => 1;
@@ -839,6 +844,16 @@ public static partial class WorldMapCutsceneRoutines
                 effects.Frame(map.NextRandom, map.Program.Yggdrasil.Arctangent);
                 if (WorldMapParticleDraw.Draw(map.Program, effects, map.View, map.Target[0] >> 12, map.Target[2] >> 12, map.Package, map.Program.Projection, map.CentreY, map.Packets))
                     map.ScriptPlace = (0x1000, 0, map.ScriptPlace.Z);
+            }
+            // 8008615c (the trees) after the sprites; 800980d4 keeps the chunk window after the landmarks.
+            if (!_trees.TryGetValue(_update, out bool trees)) _trees[_update] = trees = CallsRoutine(map.Program, _update, WorldMapTrees.Address);
+            map.TreeQuads.Clear();
+            if (trees)
+            {
+                var forest = map.Trees ?? throw new InvalidOperationException("The draw task draws the trees (8008615c) of a record without a tree table.");
+                forest.Draw(map.View, map.Roll, map.Target[0] >> 12, map.Target[2] >> 12, map.Program.Projection, map.CentreY, WorldMapTrees.Cue(map.Package), map.TreeQuads);
+                if (!CallsRoutine(map.Program, _update, WorldMapTrees.KeepAddress)) throw new InvalidOperationException($"Draw task {_update:x8} draws the trees without keeping their window (800980d4).");
+                forest.Keep(map.Target[0], map.Target[2]);
             }
             map.Clock += Signed(map.Program, _add, 9); return 1;
         }
