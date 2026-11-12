@@ -28,6 +28,14 @@ public sealed partial class XenoWorld
     /// variable 0x44 (800a3100), so the save record (+0x1974, card data +0x1178) holds it as of that step. The card load
     /// does not set the kernel word (no other writer), so a loaded save's variable 0x44 lasts until the next record step.</summary>
     public int BattleCounter;
+    /// <summary>800c3d64 (u16), the target mask of the last ability selection (80084628..800851e8: the item and technique
+    /// selection writes it; the automatic turn's group Ether 8008af10 reads it). It lies in the battle overlay's work area,
+    /// which no battle's setup clears (the loader 801e4048 and the battle overlay have no other store to it). The same RAM is
+    /// the field's variable bank (800c3a68 + 0x2fc), which every field init reloads from the record (80070b3c..80070bb4, the
+    /// restart after a battle included): a battle launched from a field starts with the bank's word as the field left it
+    /// (written at the field's exit, DiscFieldView.LeaveMainLoop); the world map holds no store there, so a map battle starts
+    /// with whatever the last field or battle left. Not saved; a Continue keeps the running value until the title field's exit.</summary>
+    public int AbilityTargetMask;
     /// <summary>The play-time bytes 80059484 (hours), 80059420 (minutes), 80059418 (seconds): the vertical-blank step
     /// 80035e44 counts them from its own frame byte 80059370 (60 frames a second) and stops at 100 hours (800501f8 = 1).
     /// They count the same vertical blanks as <see cref="PlayTime"/>, so they are read from it.</summary>

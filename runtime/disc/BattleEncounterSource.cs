@@ -49,7 +49,7 @@ public static class BattleEncounterSource
         using (var w = new Utf8JsonWriter(stream))
         {
             w.WriteStartObject();
-            w.WriteNumber("schema", 1); w.WriteNumber("field", field); w.WriteNumber("formation", formationIndex);
+            w.WriteNumber("schema", 1); w.WriteNumber("field", field); w.WriteNumber("formation", formationIndex); w.WriteNumber("formation_flags", f.Flags);
             w.WriteStartArray("party_rows"); for (int slot = 0; slot < 3; slot++) w.WriteNumberValue(f.PartyRow(slot)); w.WriteEndArray();
             WriteEnemies(w, source);
             WriteLayout(w, layout);

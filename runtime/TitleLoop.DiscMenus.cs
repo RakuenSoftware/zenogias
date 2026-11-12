@@ -26,13 +26,15 @@ public partial class TitleLoop
         int request = menus.Request;
         _discMenuOwner = view; Paused = true;
         var receipt = new PresentationReceipt(-1, 0, ++_discMenuSequence);
+        // 80079e68: every served request first writes the body byte (800798bc), which the main menu's Gear option reads.
+        int controlled = view.Host.ControlledActor;
+        menus.StoreVariant(ref world.GearBodyByte, view.Host.PartyGearGraphics, (uint)controlled < (uint)view.Interpreter.Entities.Length ? view.Host.Actor(controlled).Material : 0);
         switch (request)
         {
             case FieldMenus.MainMenu or FieldMenus.ScriptedMainMenu:
             {
                 PrepareMainMenu();
-                int variant = MainMenuState.Variant(menus.Override, view.Host);    // 800798bc
-                if (MainMenu.Present(world, variant, menus.Parameter & 0xff, () => DiscMenuClosed(view)) != Error.Ok) throw new InvalidOperationException($"The main menu (request {request:x2}) did not open.");
+                if (MainMenu.Present(world, menus.Parameter & 0xff, () => DiscMenuClosed(view)) != Error.Ok) throw new InvalidOperationException($"The main menu (request {request:x2}) did not open.");
                 break;
             }
             case FieldMenus.Shop:

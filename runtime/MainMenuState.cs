@@ -70,9 +70,8 @@ public sealed class MainMenuState
     public int GearMembers { get; private set; }
     /// <summary>work+0x4dc: the first listed slot.</summary>
     public int Member { get; private set; }
-    /// <summary>80059179 (800798bc): the controlled body is a Gear, or fe b7 overrides it.</summary>
-    public int Variant0179 { get; private set; }
-    public bool GearVariant => Variant0179!=0;
+    /// <summary>80059179 (<see cref="XenoWorld.GearBodyByte"/>), read by the Gear option (801e27f0): nonzero refuses boarding.</summary>
+    public bool GearVariant => Campaign is { GearBodyByte: not 0 };
     /// <summary>80059171: the field's fe 99 word (800b236c) copied when the button is accepted (80078a98).</summary>
     public int RequestMode { get; private set; }
     /// <summary>The loaded program's pilot table maps Gear 9 to character 10 (801e3c2c); it is reloaded with every opening.</summary>
@@ -96,34 +95,8 @@ public sealed class MainMenuState
     public static bool Dispatchable(XenoFieldState field) =>
         (uint)field.ControlledEntity<(uint)field.Entities.Length && Dispatchable(field.MainMenuRequested,field.Entities[field.ControlledEntity].Flags0);
 
-    /// <summary>
-    /// 800798bc, the byte 80059179 the menu program reads (Gear variant 1, on foot 0): in a field without party Gear graphics
-    /// (800b2268 = 0, fe 1e) 1; otherwise the controlled actor's (800b226c) script entity (800afb10 + 5ch*actor, +4ch) material
-    /// word +14h (80080968's surface word, <see cref="Xeno.Field.FieldActor.Material"/>): bits c0h set 1, clear 0. Then the override
-    /// 800b234c (fe b7), when not ffh, replaces it.
-    /// </summary>
-    public static int Variant(int menuOverride,bool partyGearGraphics,int material) =>
-        (short)menuOverride!=0xff?menuOverride&0xff:!partyGearGraphics?1:(material&0xc0)!=0?1:0;
-    /// <summary>800798bc over a disc field's host: its party-Gear-graphics flag and the controlled actor's material word.</summary>
-    public static int Variant(int menuOverride,Xeno.Field.IFieldHost host)
-    {
-        if(!host.PartyGearGraphics)return Variant(menuOverride,false,0);
-        if(host.ControlledActor<0)throw new InvalidOperationException("800798bc: a field with party Gear graphics has no controlled actor (800b226c) whose material word to read.");
-        return Variant(menuOverride,true,host.Actor(host.ControlledActor).Material);
-    }
-    /// <summary>
-    /// The world map's menu body variant (TitleLoop's map menu; DiscMenuContracts' New Game field). NOT 800798bc: the map's
-    /// loop (80071890..80071978) calls the kernel menu without it, so 80059179 is whatever the last field's 800798bc left;
-    /// unproven, kept as it was (the override, else the controlled body's Flags4 bits c0h) for the world-map lane to trace.
-    /// </summary>
-    public static int Variant(XenoFieldState field)
-    {
-        bool controlled=(uint)field.ControlledEntity<(uint)field.Entities.Length;
-        return (short)field.MenuOverride!=0xff?field.MenuOverride&0xff:controlled && (field.Entities[field.ControlledEntity].Flags4&0xc0)==0?0:1;
-    }
-
     /// <summary>801c6aa0: list the party, count its Gears and place the cursor.</summary>
-    public bool Open(XenoWorld world,int variant,int requestMode)
+    public bool Open(XenoWorld world,int requestMode)
     {
         if(IsOpen || world.Battle!=null)return false;
         Members=GearMembers=0;int first=-1;
@@ -140,7 +113,7 @@ public sealed class MainMenuState
         }
         // The original would run with an empty list; the campaign always has a leader.
         if(first<0)return false;
-        Member=first;Variant0179=variant;RequestMode=requestMode;GearPilotPatched=false;
+        Member=first;RequestMode=requestMode;GearPilotPatched=false;
         // 801c6ab8: the remembered cursor applies only while the fe 99 word is clear; otherwise File is preselected.
         Cursor=requestMode==0?RememberedCursor:(int)MainMenuEntry.File;
         Campaign=world;return true;

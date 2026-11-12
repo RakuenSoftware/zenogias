@@ -40,7 +40,7 @@ internal static class FieldItemContracts
             // The roster packs the party; the original screen keeps the slots where they are. Compare packed parties only.
             if(party[1]==0xff && party[2]!=0xff)continue;
             world.Roster.SetActive(party.Where(static id=>id!=0xff).ToArray());
-            var menu=new MainMenuState();Require(menu.Open(world,0,test.GetProperty("mode").GetInt32()),"The menu did not open.");
+            var menu=new MainMenuState();Require(menu.Open(world,test.GetProperty("mode").GetInt32()),"The menu did not open.");
             // The Items screen starts on the menu's first listed slot (work+0x4dc); the fixture's other choices are not reachable.
             if(test.GetProperty("member").GetInt32()!=menu.Member)continue;
             var screen=new ItemsScreenState(catalog.Items);Require(screen.Open(menu),"The Items screen did not open.");

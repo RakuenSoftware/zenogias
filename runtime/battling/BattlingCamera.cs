@@ -57,6 +57,42 @@ public sealed class BattlingCamera
         Divisor=100;
     }
 
+    /// <summary>[80092774]: the eye's lift above the reference besides the distance term; the round's camera init
+    /// 800831c8 stores 0x40 (8008328c) and nothing else writes it.</summary>
+    public int Lift=0x40;
+
+    /// <summary>
+    /// 80083738(P1, P2): the script machine's follow camera (8007099c mode 0, the tutorial and the scripted event).
+    /// Bearing, reference, reach and side as <see cref="Update"/>; the wanted eye is the side's point with Y = reference.Y -
+    /// lift - min(distance / 4, 0x300), raised to at least 0x100 above the terrain under that wanted point; the eye
+    /// moves by (wanted - eye) / divisor on all three axes, limited by the wall routine with radius 0x3d00; the divisor
+    /// then returns to 100.
+    /// </summary>
+    public void Follow(in BattlingVector first, in BattlingVector second, BattlingTerrain terrain, BattlingArctangent arctangent, int staleY)
+    {
+        if (Divisor==0) throw new InvalidOperationException("The camera easing divisor is zero.");
+        int bearing=arctangent.Atan2(unchecked(first.X-second.X),unchecked(first.Z-second.Z));
+        int distance=BattlingMath.Distance(in first,in second);
+        Reference.X=Half(unchecked(first.X+second.X));
+        Reference.Y=unchecked(Half(unchecked(first.Y+second.Y))-0xa0);
+        Reference.Z=Half(unchecked(first.Z+second.Z));
+        int reach=unchecked(distance*2/3+0xc0);
+        var near=new BattlingVector(Offset(Reference.X,BattlingMath.Sin(bearing-0x400),reach)-Eye.X,0,Offset(Reference.Z,BattlingMath.Cos(bearing-0x400),reach)-Eye.Z);
+        var far=new BattlingVector(Offset(Reference.X,BattlingMath.Sin(bearing+0x400),reach)-Eye.X,0,Offset(Reference.Z,BattlingMath.Cos(bearing+0x400),reach)-Eye.Z);
+        if (BattlingMath.LengthXZ(in far)<BattlingMath.LengthXZ(in near)) { Side=0x400; Mirrored=false; }
+        else { Side=-0x400; Mirrored=true; }
+        int lift=distance/4; if (lift>0x300) lift=0x300;
+        var wanted=new BattlingVector(Offset(Reference.X,BattlingMath.Sin(bearing+Side),reach),unchecked(Reference.Y-Lift-lift),Offset(Reference.Z,BattlingMath.Cos(bearing+Side),reach));
+        int ground=unchecked(terrain.Height(in wanted,false,out _)-0x100);
+        if (ground<wanted.Y) wanted.Y=ground;
+        int divisor=Divisor;
+        var step=new BattlingVector(unchecked(wanted.X-Eye.X)/divisor,unchecked(wanted.Y-Eye.Y)/divisor,unchecked(wanted.Z-Eye.Z)/divisor);
+        Bearing=bearing;
+        BattlingTerrain.WallSlide(in Eye,ref step,0x3d00,staleY);
+        Divisor=100;
+        Eye.X=unchecked(Eye.X+step.X); Eye.Y=unchecked(Eye.Y+step.Y); Eye.Z=unchecked(Eye.Z+step.Z);
+    }
+
     private static int Half(int sum)=>unchecked(sum+(int)((uint)sum>>31))>>1;
     private static int Offset(int origin, int unit, int reach)=>unchecked(origin+(unit*reach>>12));
 }

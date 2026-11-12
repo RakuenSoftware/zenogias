@@ -45,10 +45,8 @@ public sealed class BattleInterface : IDisposable
     /// <summary>80088b80's state for this battle, on its own generator (never <c>XenoWorld.RandomSeed</c>).</summary>
     private readonly GearCockpitDecoration _decoration=new();
     private long _panelTurn=-1;
-    private readonly PartyWindowSprite[] _timeLabels=new PartyWindowSprite[3*BattlePartyWindow.TimeLabelGlyphs];
-    private readonly PartyWindowGlyph[] _partyGlyphs=new PartyWindowGlyph[3*BattlePartyWindow.RowGlyphs],_fuelGlyphs=new PartyWindowGlyph[GearFuelLine.Capacity];
+    private readonly PartyWindowGlyph[] _fuelGlyphs=new PartyWindowGlyph[GearFuelLine.Capacity];
     public int MenuQuadCapacity { get; }
-    public int PartyQuadCapacity { get; }
     public int FuelQuadCapacity { get; }
     public int DamageQuadCapacity { get; }
     public int ItemQuadCapacity { get; }
@@ -142,7 +140,7 @@ public sealed class BattleInterface : IDisposable
                 _partyColumns=columns;_partyOffsets=offsets;_footRows=source.FootRows;
             }
             int largestGlyph=0;foreach (var glyph in _atlas.Glyphs) if (glyph!=null) largestGlyph=Math.Max(largestGlyph,glyph.Length);
-            PartyQuadCapacity=(_partyGlyphs.Length+_timeLabels.Length)*largestGlyph;FuelQuadCapacity=GearCockpit.Capacity*largestGlyph;
+            FuelQuadCapacity=GearCockpit.Capacity*largestGlyph;
             DamageQuadCapacity=7*largestGlyph;
             ItemQuadCapacity=34*largestGlyph+56;_drawings.EnsureCapacity(ItemQuadCapacity);
             foreach (var menu in _menus)
@@ -182,52 +180,6 @@ public sealed class BattleInterface : IDisposable
             int shade=(flags&255)/2;if (flags>0x1fff) shade=(disabled&(0x8000>>(flags&15)))!=0?0x10:(flags&0xf0)/2;
             float brightness=shade==0?1:shade/128f;
             _invalid|=_atlas.AppendGlyph(_drawings,glyph,row.Position,new(brightness,brightness,brightness,1))!=Error.Ok;
-        }
-        return Render(key,Vector2.Zero);
-    }
-    /// <summary>
-    /// The party window rows (800742a0) of every filled slot: from a disc interface both forms (<see cref="BattlePartyWindow.AppendRows"/>:
-    /// on foot HP / maximum HP and the AP stock, mounted Gear HP and fuel), otherwise the mounted rows only
-    /// (<see cref="GearPartyWindow"/>). The AP-or-fuel selector (work+853dh+slot*1e4h) is taken as 2 for a mounted member
-    /// (80082784 stores 2 when a member boards) and 1 on foot; its battle-start value is not established in the overlay.
-    /// </summary>
-    public Error DrawPartyWindow(string key,BattleState battle)
-    {
-        if (_result) return Error.InvalidParameter;
-        int count=0,layout=GearPartyWindow.Layout(battle);bool any=false;
-        for (int slot=0;slot<3;slot++)
-        {
-            var member=battle[slot];if (!member.Filled || !member.Mounted && !_footRows) continue;
-            if (_partyColumns.Length==0) return Error.FileMissingDependencies;
-            any=true;var gear=member.Character.Gear;
-            if (_footRows)
-            {
-                if (!BattlePartyWindow.AppendRows(_partyGlyphs,ref count,_partyColumns,_partyOffsets,layout,slot,member.Mounted,member.Mounted?2:1,member.Mounted?gear.Hp:member.Hp,member.Mounted?gear.MaxHp:member.MaxHp,member.Character.ApStock,gear.Fuel)) return Error.InvalidData;
-            }
-            else if (!GearPartyWindow.Append(_partyGlyphs,ref count,_partyColumns,_partyOffsets,layout,slot,gear.Hp,gear.MaxHp,gear.Fuel)) return Error.InvalidData;
-        }
-        if (!any) { _scene.HideScreenQuads(key);return Error.Ok; }
-        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
-        // 80073538 state 0: the "Time" label of every slot that is not taking its turn (8008023c / 800809a0).
-        int labels=0;
-        for(int slot=0;slot<3;slot++)
-        {
-            var member=battle[slot];if(!member.Filled || !member.Mounted && !_footRows || battle.Cycle.Stage==TurnStage.Active && battle.Cycle.Slot==slot)continue;
-            if(!BattlePartyWindow.AppendTimeLabel(_timeLabels,ref labels,_partyOffsets,layout,slot))return Error.InvalidData;
-        }
-        for(int index=0;index<labels;index++)
-        {
-            var sprite=_timeLabels[index];if((uint)sprite.Glyph>=_atlas.Glyphs.Length || _atlas.Glyphs[sprite.Glyph] is not { } quads)return Error.FileMissingDependencies;
-            // 80076a10 full size (scale 1000h), 80076a6c half size (800h); 80076c34 greys the shadow glyph to 40h, semi-transparent.
-            float scale=sprite.Scale/4096f;var tint=sprite.Shadow?new Color(.5f,.5f,.5f,.5f):Colors.White;
-            foreach(var quad in quads)_drawings.Add(quad with {Offset=new Vector2(sprite.X,sprite.Y)+quad.Offset*scale,Size=quad.Size*scale,Tint=tint});
-        }
-        for (int index=0;index<count;index++)
-        {
-            var glyph=_partyGlyphs[index];
-            // 80072938 shades the HP prims: (80h,80h,0) at level 1, (80h,0,0) at level 2.
-            var tint=glyph.Shade switch { 1=>new Color(1,1,0,1),2=>new Color(1,0,0,1),_=>Colors.White };
-            _invalid|=_atlas.AppendGlyph(_drawings,glyph.Glyph,new(glyph.X,glyph.Y),tint)!=Error.Ok;
         }
         return Render(key,Vector2.Zero);
     }

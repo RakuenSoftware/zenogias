@@ -100,8 +100,7 @@ public sealed partial class XenogearsCombatRules
         var choice = battle.Controls.Automatic; var entity = actor.Character; choice.Ability = 0;
         if (!actor.Mounted)
         {
-            if (world.NextRandom() % 100 < 10 && (entity.CommandsEnabled & 0x100) == 0)
-                return new(false, "8009bb80: the automatic turn rolled the Gear (command 4, 800826cc) with the Gear command enabled; the slot's halfword [800c3eac] + slot*40h + 2ah that allows it and the boarding command are not modelled.");
+            if (world.NextRandom() % 100 < 10 && (entity.CommandsEnabled & 0x100) == 0 && actor.GearCommandHalfword == 0) { choice.Kind = 4; return CommandResult.Success; }
             int loadout = entity.CommandLoadout;
             if (world.NextRandom() % 100 < 25 && (entity.CommandsEnabled & 0x20) == 0)
             {

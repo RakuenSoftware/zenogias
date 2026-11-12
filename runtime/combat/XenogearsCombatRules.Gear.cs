@@ -233,10 +233,11 @@ public sealed partial class XenogearsCombatRules
     /// (10: a fiftieth of the tank for Gear +7c bit 80h, another for Gear +80 bit 8000h, the Booster). Nothing is produced
     /// for a fallen actor (+7c bit 8000h). Each non-zero result in that order is stored for the actor alone (type
     /// 800c4000 + slot, the halfword amount 800c3fe8 + slot*2) and committed by 80085618 (ApplyDamage); 800be538 then
-    /// shows them (hit numbers 0, 1 and 10; the popup keeps the last).
+    /// shows them (hit numbers 0, 1 and 10 on the slot's drawing record; the popup keeps the last).
     /// </summary>
     private CommandResult TurnEndStatus(XenoWorld world,BattleState battle,BattleParticipant participant,CommandExecutor<XenoWorld,CombatCommand> executor)
     {
+        battle.TurnEnd.ResultSlot=-1;
         if(!participant.Filled)return CommandResult.Success;
         var a=participant.Character;
         if((a.Status7c&0x8000)!=0)return CommandResult.Success;
@@ -255,11 +256,9 @@ public sealed partial class XenogearsCombatRules
             battle.Damage[participant.Slot].Type=8+result;battle.Damage[participant.Slot].Amount=amount&0xffff;
             var applied=Execute(world,new CombatCommand(CombatOperation.ApplyDamage),executor);if(!applied.Succeeded)return applied;
         }
-        for(int result=0;result<3;result++)
-        {
-            int amount=result==0?hp:result==1?ep:fuel;if(amount==0)continue;
-            if(!battle.Displays.Begin(participant.Slot,result==0?0:result==1?1:10,amount&0xffff,participant.Position,participant.SourceMirror))return new(false,"The turn-end result has no hit number.");
-        }
+        // 80085c10..80085c1c: 800be538(slot, hp, ep, fuel) shows them; its numbers belong to the slot's drawing record
+        // (800ccb3c), so the presenter begins them (BattlePlayback.ShowResults).
+        battle.TurnEnd.ResultSlot=participant.Slot;battle.TurnEnd.ResultHp=hp;battle.TurnEnd.ResultEp=ep;battle.TurnEnd.ResultFuel=fuel;
         return CommandResult.Success;
     }
 

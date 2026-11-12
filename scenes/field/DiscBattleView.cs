@@ -109,9 +109,9 @@ public partial class DiscBattleView : Node3D
             // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
             Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom, request.Entry);
             Playback.Vm.PictureSlots = world.PictureSlots;
-            // The GTE's DQA / DQB the launching scene left (FLAG bit 15 of the battle's entries).
-            Camera.DepthCue = request.DepthCue;
-            if (request.DepthCue == null) GD.Print("XENO_BATTLE_FX undrawn depth_cue reason=\"the launching scene did not hand its DQA / DQB over; FLAG bit 15 of the order-table entries is taken clear\"");
+            // The GTE's DQA / DQB (FLAG bit 15 of the battle's entries): InitGeom's, from the battle module's set-up (8001b894),
+            // whichever scene launched the battle.
+            Camera.DepthCue = Xeno.Field.GteDepthCue.Battle;
             var state = Encounter.State;
             var (document, textures) = FieldDiscDocument.BuildArena(arena);
             var objects = document["objects"].AsGodotArray();
@@ -122,7 +122,9 @@ public partial class DiscBattleView : Node3D
             }
             AddTargetMarkers(document, state, disc);
             AddEffectActors(document); AddModelActors(document); AddCloneActors(document);
-            Field = new FieldScene(); AddChild(Field);
+            // The arena is placed as (x, -y, z) / 64 like a field, a reflection, while the battle look-at 800bb844 (up 800c3730) is
+            // a proper rotation: drawn through the mirrored view (XenoHandedness), as the disc fields are.
+            Field = new FieldScene { MirrorView = XenoHandedness.MirrorView }; AddChild(Field);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
             var loaded = Field.LoadField(document, textures);
@@ -132,7 +134,7 @@ public partial class DiscBattleView : Node3D
             Field.PrepareEnvironment();
             PrepareEffectActors(); PrepareModelActors();
             _arenaModelCount = Field.ModelMeshes.Count; PrepareArenaDrawing(arena);
-            if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc arena.");
+            LightModels(arena.Configuration);
             int enemySet = new BattleFormation(row).EnemySet;
             var roster = EnemySpriteRoster.Load(disc, enemySet, Pictures.Words);
             // Arena pictures the roster's strips overwrote (decoded again from the one VRAM).

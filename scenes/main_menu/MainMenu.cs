@@ -23,9 +23,9 @@ public partial class MainMenu : CanvasLayer
     public void Prepare(MainMenuCatalog catalog) => Catalog=catalog;
 
     /// <summary>Presents the menu over an accepted request; <paramref name="closed"/> runs once the player leaves.</summary>
-    public Error Present(XenoWorld world,int variant,int requestMode,Action closed)
+    public Error Present(XenoWorld world,int requestMode,Action closed)
     {
-        if(Catalog==null || IsOpen || !State.Open(world,variant,requestMode))return Error.InvalidParameter;
+        if(Catalog==null || IsOpen || !State.Open(world,requestMode))return Error.InvalidParameter;
         _closed=closed;_menuVram=null;_menuTicks=1;_openingFrame=0;_entryFrame=-1;_closeFrame=-1;_sinceClose=-1;_entryMatrix=null;_lastClose=null;_arcUndimmed=false;Build();Refresh("");return Error.Ok;
     }
     private void Close()

@@ -24,7 +24,7 @@ internal static class DiscMenuContracts
         if (field.Shop == null || field.GearShop == null || field.NameEntry == null || !field.PartyOrganization.Installed) throw new Exception("A disc field lacks a menu owner.");
 
         var menu = new MainMenuState();
-        if (!menu.Open(world, MainMenuState.Variant(field), field.Menus.Mode & 0xff)) throw new Exception("The main menu did not open over the New Game party.");
+        if (!menu.Open(world, field.Menus.Mode & 0xff)) throw new Exception("The main menu did not open over the New Game party.");
         string leader = catalogs.MainMenu.Names[menu.Party[0]];
         menu.Close();
 

@@ -39,6 +39,12 @@ public sealed class FieldDialogueWindow
     public (int X, int Y)? Marker;
     /// <summary>+0x47c: 1 while the window shows a portrait, +0x47d the portrait (0x80 without one; 8007fb98 / 8007fbd8).</summary>
     public byte PortraitShown, Portrait = 0x80;
+    /// <summary>8007f5ac's picture k (slot*2 + 1 on the left, slot*2 on the right): texels 800adf34[k], CLUT (0, 0xe0 + k).</summary>
+    public int PortraitPicture;
+    /// <summary>The screen point the window opens from (8007fa40..8007fac4), kept for logs.</summary>
+    public (int X, int Y) OpenPoint;
+    /// <summary>The opener's arguments (8007f8dc), kept for the record's owner and its logs.</summary>
+    public FieldDialogueRequest Request;
     /// <summary>+0x00..+0x90: the text renderer's part of the record.</summary>
     public readonly FieldTextWindow Text = new();
     /// <summary>+0x364 (800c2a14 + 0x498*i), the raw retail word: -1 when no choice runs (field entry 8007e014, the
@@ -58,10 +64,65 @@ public sealed class FieldDialogueWindows
     public readonly FieldDialogueWindow[] Windows = [new(), new(), new(), new()];
     /// <summary>800b2174: bit i set when window i was opened (8009ccf8).</summary>
     public ushort OpenMask;
+    /// <summary>800ade98 (frames the windows' frame ran) and 800ade94 (the marker's and cursor's animation frame, 0..4).</summary>
+    public int AnimationTicks, AnimationFrame;
 
     public FieldDialogueWindow this[int index] => Windows[index];
     /// <summary>The portrait cache 8009c154 keeps beside the windows.</summary>
     public readonly FieldPortraits Portraits = new();
+
+    /// <summary>
+    /// 8007f8dc, the record's part (window record 800c26b0 + 0x498*i): the text renderer starts (80032f54: origin x + 8,
+    /// + 0x44 beside a portrait, y + 8, width, lines, the window's text strip; rate 1 after an 8-frame transition, else 2 at
+    /// 8007fd10), the number registers (variables 0x16/0x18/0x1a/0x1c, <paramref name="numbers"/>) and the item selector
+    /// the low half of 0x1c (8007f9c8..8007fa3c), the message (8007fd40), frameless bit 2, owner, anchor, transition
+    /// 800b21d6, the 0x800 independent input and 0x400 right portrait (+0x3f4 |= 0x20); an anchor off screen (+4 bit 0x200,
+    /// <paramref name="anchorFlags4"/>) closes it at once unless the flags keep it (bit 0). <paramref name="anchorPoint"/>
+    /// is 8007f814's screen point of the anchor 0x40 up, read for modes other than 2 and 3.
+    /// </summary>
+    public FieldDialogueWindow Open(in FieldDialogueRequest request, FieldScriptEntity owner, uint anchorFlags4, Func<(int X, int Y)> anchorPoint, int transitionTicks, ReadOnlySpan<int> numbers, byte[] dialogueBlock, FieldWindowPackets packets)
+    {
+        var window = Windows[request.Window];
+        window.Request = request;
+        // 8007f954..8007f974: the style word the opener tests is the flags with the facing (0x400: the tail side) ORed in.
+        int style = request.Flags | request.Facing;
+        // 8007faf4..8007fbe4: a portrait shows unless the style has bit 2; the text moves right of it unless 0x402 is set
+        // (8007fc90). Slot (+0x12c bits 2..4, 8009c37c) and side pick the picture (8007f5ac: k = slot*2 + 1, or slot*2 with
+        // 0x402, the mirrored second file).
+        bool shown = owner.DialoguePortrait != 0xff && (style & 2) == 0, right = (style & 0x400) != 0;
+        window.PortraitShown = (byte)(shown ? 1 : 0); window.Portrait = (byte)(shown ? owner.DialoguePortrait : 0x80);
+        if (owner.DialoguePortrait != 0xff && (style & 2) == 0) window.PortraitPicture = (int)(owner.Flags12C >> 1 & 0xe) | ((style & 0x402) == 0 ? 1 : 0);
+        window.Choice = -1;
+        // 8007f900: the window's top is y - 8; the text starts 8 inside it (8007fcac..8007fcd4), in the strip of the window's
+        // index (800adf54, 80032f54's VRAM origin; 8007f9c4 keeps the window index whichever strip 800b068c marks).
+        var strip = packets.TextStrips[request.Window];
+        bool beside = owner.DialoguePortrait != 0xff && (style & 0x402) == 0;
+        window.Text.Initialise(strip.Y, request.X + 8 + (beside ? 0x44 : 0), request.Y, request.Width, request.Height, strip.X, FieldWindowPackets.TextClutEven, FieldWindowPackets.TextClutOdd, rasterized: true);
+        window.BoxX = (short)request.X; window.BoxY = (short)(request.Y - 8); window.BoxWidth = (short)(request.Width * 4 + 16); window.BoxHeight = (short)(request.Height * 14 + 16);
+        if (right) window.Flags |= 0x20;
+        window.Text.Speed = (byte)(transitionTicks == 8 ? 1 : 2);
+        for (int index = 0; index < 4; index++) window.Text.Numbers[index] = numbers[index];
+        window.Text.Selector = (short)window.Text.Numbers[3];
+        window.Message = new TextCursor(dialogueBlock, 0).Message(request.Message);
+        window.Closing = 0; window.Text.Flags |= 2;
+        window.Owner = (short)request.Owner; window.Actor = (short)request.Anchor; window.Transition = (short)transitionTicks;
+        window.Independent = (short)((request.Flags & 0x800) != 0 ? 1 : 0);
+        if ((anchorFlags4 & 0x200) != 0 && (request.Flags & 1) == 0) window.State = 0;
+        // 8007fa40..8007fac4: the point the window opens from (mode 2 the top centre, mode 3 the window centre, else the
+        // anchor's screen point 0x40 up); 8007fe38..8007ff38: the offset from it and its step over the transition.
+        var (pointX, pointY) = request.Mode switch
+        {
+            2 => (0xa0, window.BoxY + 0x20),
+            3 => (request.X + 8 + request.Width * 2, window.BoxY + 8 + request.Height * 7),
+            _ => anchorPoint(),
+        };
+        window.OpenPoint = (pointX, pointY);
+        window.OffsetX = (pointX - (request.Width * 2 + 8) - request.X) << 16; window.OffsetY = (pointY - (request.Height * 7 + 8) - window.BoxY) << 16;
+        if ((request.Flags & 0x100) != 0) { window.Transition = 1; window.StepX = -window.OffsetX; window.StepY = -window.OffsetY; }
+        else { window.StepX = -(window.OffsetX / (short)transitionTicks); window.StepY = -(window.OffsetY / (short)transitionTicks); }
+        window.PromptDelay = 2;
+        return window;
+    }
 
     /// <summary>8009c538: a window in use shows <paramref name="portrait"/>.</summary>
     public bool Showing(int portrait)
@@ -88,8 +149,15 @@ public sealed class FieldDialogueWindows
     /// the owner's +0x81 = cursor + first line, 800345e0), the message is queued again while the queue is empty and the text
     /// runs (80034888); 8007dcf8 moves the choice cursor (800c3900 0x4000 down, 0x1000 up) on the newest window; ages close up.
     /// </summary>
-    public void Frame(int pressed, int repeated, IFieldTextSource source, System.Action<int, byte> setChoice, int transitionTicks)
+    public void Frame(int pressed, int repeated, IFieldTextSource source, System.Action<int, byte> setChoice, int transitionTicks) =>
+        Frame(pressed, repeated, source, setChoice, transitionTicks, null, null);
+
+    /// <summary>The windows' frame with its drawing: with <paramref name="packets"/> and <paramref name="sink"/> every packet
+    /// 8008004c links (text, separator, window, then the closing draw mode) and every strip it loads goes to the sink.</summary>
+    public void Frame(int pressed, int repeated, IFieldTextSource source, System.Action<int, byte> setChoice, int transitionTicks, FieldWindowPackets? packets, IFieldWindowSink? sink)
     {
+        FieldWindowPackets.Animate(this);
+        if (packets == null) sink = null;
         // The continue marker is a primitive of the frame's buffer: 8007e1c0 writes and links it only when it shows, and a
         // later draw of the same window in the frame (an independent window that is not the last one is drawn again in the
         // age pass) leaves it linked. So it is cleared once per frame, not per draw.
@@ -114,9 +182,11 @@ public sealed class FieldDialogueWindows
                 if (window.Text.Stopped != 0 && window.Choice != 0) window.Prompt = 0;
                 if ((pressed & 0x20) != 0) Confirm(window, setChoice);
                 if (window.Text.Queue.Count == 0) window.Text.Enqueue(window.Message);
-                window.Text.Frame(source);
+                window.Text.Frame(source, sink, 0);
             }
+            sink?.Link(FieldWindowPackets.Separator());
             Draw(window, transitionTicks);
+            if (sink != null) packets!.Window(window, AnimationFrame, sink);
             Cursor(index, repeated);
         }
         var ages = new ushort[Count]; System.Array.Fill(ages, (ushort)0xffff); ushort next = 0;
@@ -132,13 +202,16 @@ public sealed class FieldDialogueWindows
                 {
                     if ((pressed & 0x20) != 0 && window.Age == 0) Confirm(window, setChoice);
                     if (window.Text.Queue.Count == 0) window.Text.Enqueue(window.Message);
-                    window.Text.Frame(source);
+                    window.Text.Frame(source, sink, 0);
                     if (window.Text.Stopped != 0 && window.Choice != 0) window.Prompt = 0;
                 }
+                sink?.Link(FieldWindowPackets.Separator());
                 Draw(window, transitionTicks);
+                if (sink != null) packets!.Window(window, AnimationFrame, sink);
                 Cursor(index, repeated);
             }
         for (int index = 0; index < Count; index++) Windows[index].Age = ages[index];
+        sink?.Link(FieldWindowPackets.End());
     }
 
     /// <summary>
@@ -245,6 +318,20 @@ public readonly record struct FieldDialogueRequest(int X, int Y, int Message, in
 /// </summary>
 public sealed class FieldPortraits
 {
+    /// <summary>
+    /// 8009c1fc / 8009c258: 80070340 loads a slot's two pictures (8-bit TIMs, CLUT 256 x 1) at the rows of the overlay's table
+    /// 800aeae4 (per slot: the first picture's pixel x, y and CLUT x, y, then the second's): slot s at (704, 256 + 64s) CLUT
+    /// (0, 225 + 2s) and (736, 256 + 64s) CLUT (0, 224 + 2s); the window's portrait polygon samples them (texels 800adf34[k]).
+    /// </summary>
+    public static void Upload(Xeno.Disc.PsxVram vram, byte[] overlay, int slot, byte[] first, byte[] second)
+    {
+        int at = checked((int)(0x800aeae4u - Xeno.Disc.FieldVram.OverlayBase)) + slot * 16;
+        if ((uint)slot >= 3 || at + 16 > overlay.Length) throw new InvalidOperationException($"Portrait slot {slot} has no row in 800aeae4.");
+        short S(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(overlay.AsSpan(at + offset));
+        vram.Upload(Xeno.Disc.PsxTim.Read(first), (S(0), S(2)), (S(4), S(6)), (0x100, 1));
+        vram.Upload(Xeno.Disc.PsxTim.Read(second), (S(8), S(10)), (S(12), S(14)), (0x100, 1));
+    }
+
     public readonly short[] Ids = [0xff, 0xff, 0xff], States = [0xff, 0xff, 0xff], Seconds = [0, 0, 0];
     public int Cursor;
 
