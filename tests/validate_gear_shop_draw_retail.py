@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validate_menu_draw_retail import Machine, P, BASE, lines, texel_rects
 from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
 from psx_gte import Gte
+from unicorn import UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_V0, UC_MIPS_REG_SP, UC_MIPS_REG_RA
 
 MERCHANT = 1
@@ -35,7 +36,17 @@ SCRIPTS = {'gear-main': [8] * 60, 'gear-main-up': [8] * 60 + [3] + [8] * 30, 'ge
            'gear-buy': [8] * 60 + [4] + [8] * 60, 'gear-sell': [8] * 60 + [1, 8, 8, 4] + [8] * 60,
            'gear-tune': [8] * 60 + [3, 8, 8, 4] + [8] * 60, 'gear-tune-moved': [8] * 60 + [3, 8, 8, 4] + [8] * 60 + [1] + [8] * 30,
            'gear-buy-back': [8] * 60 + [4] + [8] * 60 + [5] + [8] * 60}
+# The sub-screens behind an option (801d5a60): Buy's Parts (801d498c(1, 0): list 3, the Gear accessories) and Weapons (list
+# 4, Down once on the options), Tune-up's Armor (Up once from Fuel: 801d498c(0, 1), list 0), Frame (list 1) and Engine
+# (list 2), Sell's Parts (801d2804(1)); New Game's 100 gold covers nothing.
+BUY = [8] * 60 + [4] + [8] * 60
+TUNE = [8] * 60 + [3, 8, 8, 4] + [8] * 60
+SCRIPTS.update({'gear-buy-parts': BUY + [4] + [8] * 90, 'gear-buy-weapons': BUY + [1, 8, 8, 4] + [8] * 90,
+                'gear-tune-armor': TUNE + [3, 8, 8, 4] + [8] * 90, 'gear-tune-frame': TUNE + [3, 8, 8, 3, 8, 8, 4] + [8] * 90,
+                'gear-tune-engine': TUNE + [1, 8, 8, 4] + [8] * 90})
 MERCHANTS = {}
+# Route saves earned by play, written into the save block by the C# contracts (--save-record, as the main menu oracle's).
+SAVES = {}
 
 
 class GearMerchant(Machine):
@@ -86,6 +97,31 @@ def main():
         if only and name not in only: continue
         merchant = MERCHANTS.get(name, MERCHANT)
         machine = GearMerchant(image, merchant)
+        if name in SAVES:
+            from validate_menu_draw_retail import save_record, SAVE
+            record = save_record(image, SAVES[name]); names = bytes(machine.cpu.mem_read(P(SAVE), 31 * 20))
+            machine.cpu.mem_write(P(SAVE), names + record[31 * 20:])
+        # 801c78ec(row, first, 0, 0): the list cursor's calls since 801c7870 made its record, each one tick of its glyph (the
+        # merchant's 801c7178 / 801c70fc), counted up to the recorded frame's DrawOTag (80044bd0).
+        ticks = [0, 0]
+        def tick(m, a, s_, _):
+            if machine.a(3) & 0xff == 0: ticks[0] += 1
+        # The decorations (801cfc60 starts them): the frames of 801cf33c that ran their animators (801cea68 entered) and the
+        # values 8001bd40 returned to them (read at each call's return site), counted up to the drawn frame as well.
+        deco = dict(frames=0, random=[], drawn=(0, 0))
+        def drawn(m, a, s_, _):
+            ticks[1] = ticks[0]; deco['drawn'] = (deco['frames'], len(deco['random']))
+        def made(m, a, s_, _): ticks[0] = 0
+        def started(m, a, s_, _): deco['frames'] = 0; deco['random'] = []
+        def animated(m, a, s_, _): deco['frames'] += 1
+        def drew(m, a, s_, _): deco['random'].append(m.reg_read(UC_MIPS_REG_V0) & 0xff)
+        machine.cpu.hook_add(UC_HOOK_CODE, started, begin=0x801cfc60, end=0x801cfc60)
+        machine.cpu.hook_add(UC_HOOK_CODE, animated, begin=0x801cea68, end=0x801cea68)
+        for site in (0x801ceb4c, 0x801ceb7c, 0x801cef5c, 0x801cef74, 0x801cef94, 0x801cf1dc, 0x801cf1f8, 0x801cf218):
+            machine.cpu.hook_add(UC_HOOK_CODE, drew, begin=site, end=site)
+        machine.cpu.hook_add(UC_HOOK_CODE, made, begin=0x801c7870, end=0x801c7870)
+        machine.cpu.hook_add(UC_HOOK_CODE, tick, begin=0x801c78ec, end=0x801c78ec)
+        machine.cpu.hook_add(UC_HOOK_CODE, drawn, begin=0x80044bd0, end=0x80044bd0)
         machine.run(codes=script)
         split = machine.splits[-1]
         packets = machine.frames[-1]
@@ -94,7 +130,7 @@ def main():
         settled = machine.frames[-1] == machine.frames[-2]
         text = [line for words in frame for line in lines(words)]
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
-        screens.append(dict(name=name, merchant=merchant, script=script, frames=len(machine.frames), settled=settled, gear_lines=gear, lines=text, vram=rects))
+        screens.append(dict(name=name, merchant=merchant, script=script, frames=len(machine.frames), settled=settled, gear_lines=gear, list_cursor_calls=ticks[1], decoration_frames=deco['drawn'][0], decoration_random=deco['random'][:deco['drawn'][1]], lines=text, vram=rects, save=SAVES.get(name)))
         print('GEAR_SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s menu_lines=%d gear_lines=%d vram_rects=%d gte_ops=%d' % (name, len(machine.frames), settled, len(text), gear, len(rects), machine.cop2.count))
     if export:
         Path(export).write_text(json.dumps(dict(disc=image, screens=screens)))

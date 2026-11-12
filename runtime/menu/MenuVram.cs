@@ -164,6 +164,23 @@ public sealed class MenuVram
     }
 
     /// <summary>
+    /// The Gear merchant's list (801d498c): its labels (801cce90(2, ..., 801d6a2c), vbase 2), 801d2b74's rows (the name in the
+    /// low bits, the price in the high bits of one 28h x dh upload at (180h + (row&amp;1)*18h, 80h + (row/2)*dh)), 801d3c78's
+    /// description (3ch x dh at (140h, 4eh)), and at (198h, b4h) the Gear's present part (801d2950, Tune-up, low bits) or the
+    /// stored count (801d3a80, Buy, high bits).
+    /// </summary>
+    public void GearShopListPage(MenuGearShopListView view, GearShopState shop, MenuText text)
+    {
+        MenuTexts(MenuGearShopListScreen.LabelTextIds(_program), MenuGearShopListScreen.LabelRowBase);
+        for (int row = 0; row < view.Rows.Length; row++)
+            if (view.Rows[row] is { } item)
+                TextPair(text.GearPartName(item.Kind, item.Item), text.Price(item.Price), 0x180 + (row & 1) * 0x18, 0x80 + (row >> 1) * 0xd, 0x28);
+        if (view.Item != 0) TextPair(text.GearPartDescription(view.Kind, view.Item), null, 0x140, 0x4e, 0x3c);
+        if (view.Tune) TextPair(text.GearPartName(view.Kind, shop.Present((GearPartKind)view.Kind)), null, 0x198, 0xb4, 0x28);
+        else TextPair(null, text.Quantity(view.Item == 0 ? 0 : shop.Stored((GearPartKind)view.Kind, view.Item)), 0x198, 0xb4, 0x28);
+    }
+
+    /// <summary>
     /// The merchant's Sell list (801d0e68): 801d05bc's rows (the name in the low bits, the quantity in the high bits of one
     /// 28h x dh upload at (180h + (row&amp;1)*18h, 80h + (row/2)*dh)) and 801cff58's name and sale price of the item under the
     /// cursor (one 3ch x dh upload at (140h, 4eh)).

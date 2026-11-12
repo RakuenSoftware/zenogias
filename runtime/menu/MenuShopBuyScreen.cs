@@ -138,12 +138,12 @@ public static class MenuShopBuyScreen
 
     /// <summary>801c6b90: the frame pair of shown character i (LINE_F3, red 0000ffh): (x, a6h) (x+18h, a6h) (x+18h, bch) and
     /// (x, a6h) (x, bch) (x+18h, bch), x = 801d21cc[i]; linked (+3890h, +3a40h) while its class admits the item (469ch + i).</summary>
-    public static void Frames(MenuProgram program, MenuShopWearer[] shown, Action<MenuPacket> add)
+    public static void Frames(MenuProgram program, MenuShopWearer[] shown, Action<MenuPacket> add, uint places = PortraitX)
     {
         for (int i = 0; i < shown.Length; i++)
         {
             if (!shown[i].Admits) continue;
-            int x = program.Word(PortraitX + (uint)i * 4);
+            int x = program.Word(places + (uint)i * 4);
             add(MenuPacket.PolyLine([(x, 0xa6), (x + 0x18, 0xa6), (x + 0x18, 0xbc)], 0x0000ff, semi: false));
             add(MenuPacket.PolyLine([(x, 0xa6), (x, 0xbc), (x + 0x18, 0xbc)], 0x0000ff, semi: false));
         }
@@ -157,15 +157,15 @@ public static class MenuShopBuyScreen
     }
 
     /// <summary>801cef40 (and Sell's 801cff58): the wearer's mark, glyph eh at (801d21cc[i] + eh, b4h) (+2d0h).</summary>
-    public static void Marks(MenuProgram program, MenuShopWearer[] shown, Action<MenuPacket> add)
+    public static void Marks(MenuProgram program, MenuShopWearer[] shown, Action<MenuPacket> add, uint places = PortraitX)
     {
-        for (int i = 0; i < shown.Length; i++) if (shown[i].Wears) program.Glyphs.Emit(add, 0xe, program.Word(PortraitX + (uint)i * 4) + 0xe, 0xb4);
+        for (int i = 0; i < shown.Length; i++) if (shown[i].Wears) program.Glyphs.Emit(add, 0xe, program.Word(places + (uint)i * 4) + 0xe, 0xb4);
     }
 
     /// <summary>801cd5d0 (+0): glyph 14eh + character at (801d21cc[i], a6h).</summary>
-    public static void Portraits(MenuProgram program, MenuShopWearer[] shown, Action<MenuPacket> add)
+    public static void Portraits(MenuProgram program, MenuShopWearer[] shown, Action<MenuPacket> add, uint places = PortraitX)
     {
-        for (int i = 0; i < shown.Length; i++) program.Glyphs.Emit(add, 0x14e + shown[i].Character, program.Word(PortraitX + (uint)i * 4), 0xa6);
+        for (int i = 0; i < shown.Length; i++) program.Glyphs.Emit(add, 0x14e + shown[i].Character, program.Word(places + (uint)i * 4), 0xa6);
     }
 
     /// <summary>
@@ -195,7 +195,8 @@ public static class MenuShopBuyScreen
         }
     }
 
-    private static void Change(MenuProgram program, int value, bool falls, int x, int y, Action<MenuPacket> add)
+    /// <summary>One change figure: the last three digits, recoloured by 801cd404 (the Gear merchant's 801d0054, the same code).</summary>
+    public static void Change(MenuProgram program, int value, bool falls, int x, int y, Action<MenuPacket> add)
     {
         if (value == 0) return;
         Span<int> digits = stackalloc int[MainMenuPanel.NumberDigits]; MainMenuPanel.Number((uint)value, digits);

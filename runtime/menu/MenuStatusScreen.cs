@@ -120,6 +120,7 @@ public sealed class MenuText
     private readonly XenoFont _font; private readonly byte[] _menu, _weapons, _accessories, _gearWeapons, _gearAccessories, _items, _itemText, _ethers, _etherText; private readonly XenoDisc _disc;
     private readonly XenoNameCodes _codes; private readonly byte[] _itemRecords; private readonly byte[][] _techniques;
     private readonly byte[] _shopWeaponText, _shopAccessoryText, _shopItemText, _weaponRecords, _accessoryRecords;
+    private readonly byte[][] _gearPartNames, _gearPartText;
     private MenuText(XenoDisc disc)
     {
         _disc = disc; _font = XenoFont.Load(disc);
@@ -140,7 +141,18 @@ public sealed class MenuText
         // 801c68a0..801c68e4: members 1 and 2 (+8, +ch) the weapon and accessory records ([work+330h]+0, +4), 16 bytes each.
         _weaponRecords = XenoDisc.Unpack(tables[1]); _accessoryRecords = XenoDisc.Unpack(tables[2]);
         _shopWeaponText = XenoDisc.Unpack(tables[39]); _shopAccessoryText = XenoDisc.Unpack(tables[40]); _shopItemText = XenoDisc.Unpack(tables[41]);
+        // The Gear merchant (801c6b80..801c6c9c): members 44, 45, 46 (+b4h, +b8h, +bch) the armour, frame and engine names
+        // (work[450h]+4648h, +464ch, +4650h), members 47, 48, 49, 50, 51 (+c0h..+d0h) the armour, frame, engine, Gear weapon and
+        // Gear accessory descriptions (+463ch, +4640h, +4644h, +4634h, +4638h); the accessory and weapon names are system texts
+        // 50 and 51 (80033a2c, 80033a5c).
+        _gearPartNames = [XenoDisc.Unpack(tables[44]), XenoDisc.Unpack(tables[45]), XenoDisc.Unpack(tables[46]), _gearAccessories, _gearWeapons];
+        _gearPartText = [XenoDisc.Unpack(tables[47]), XenoDisc.Unpack(tables[48]), XenoDisc.Unpack(tables[49]), XenoDisc.Unpack(tables[51]), XenoDisc.Unpack(tables[50])];
     }
+    /// <summary>A Gear part's name by kind (0 armour, 1 frame, 2 engine: 80033728 over work[450h]+4648h / +464ch / +4650h;
+    /// 3 accessory 80033a2c, 4 weapon 80033a5c).</summary>
+    public byte[]? GearPartName(int kind, int id) => BattleInterfaceSource.Entry(_gearPartNames[kind], id);
+    /// <summary>A Gear part's description by kind (801d3c78: 80033728 over work[450h]+463ch, +4640h, +4644h, +4638h, +4634h).</summary>
+    public byte[]? GearPartDescription(int kind, int id) => BattleInterfaceSource.Entry(_gearPartText[kind], id);
     /// <summary>A character weapon's 16-byte record ([work+330h]+0): +0 the class mask, +6 the type, +ch the power.</summary>
     public ReadOnlySpan<byte> WeaponRecord(int id) => _weaponRecords.AsSpan(id * 16, 16);
     /// <summary>The records the kernel tables hold (16 bytes each): character weapons, accessories.</summary>

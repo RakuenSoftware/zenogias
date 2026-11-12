@@ -116,10 +116,25 @@ internal static class MenuDrawContracts
         foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()))
         {
             if (code == 8) continue;
+            if (shop.List != null) { if (!shop.ListMove(code)) throw new Exception($"The Gear merchant's list does not model pad code {code} here."); continue; }
             if (code == 4 && !shop.Options) { if (!shop.OpenOptions(MenuGearShopScreen.OptionCount(MenuProgram.Load(disc, 8), shop.Selection))) throw new Exception("The Gear merchant's options did not open."); continue; }
+            if (code == 4) { if (!shop.OpenList()) throw new Exception("The Gear merchant's list did not open."); continue; }
             if (!shop.Move(code)) throw new Exception($"The Gear merchant does not model pad code {code} here.");
         }
         return shop;
+    }
+
+    /// <summary>The decorations of the Gear merchant oracle's session: started by the option's Confirm (801cfc60), then the
+    /// recorded frames of 801cf33c run with the values 8001bd40 returned to them in retail (the oracle's "decoration_random").</summary>
+    private static MenuGearShopDecorations GearDecorations(MenuProgram program, GearShopState shop, JsonElement screen)
+    {
+        var decorations = new MenuGearShopDecorations(); decorations.Start();
+        var values = screen.GetProperty("decoration_random").EnumerateArray().Select(static v => v.GetInt32()).ToArray(); int next = 0;
+        int frames = screen.GetProperty("decoration_frames").GetInt32();
+        for (int frame = 0; frame < frames; frame++)
+            decorations.Tick(program, shop.Selection * 4 + shop.Option, (lo, hi) => next < values.Length ? values[next++] : throw new Exception("The decorations drew more random values than retail."));
+        if (next != values.Length) throw new Exception($"The decorations drew {next} random values, retail {values.Length}.");
+        return decorations;
     }
 
     private static int Step(PartyOrganizationState state, int rows) { state.Move(rows); return 0; }
@@ -263,6 +278,12 @@ internal static class MenuDrawContracts
             // The Gear merchant (tests/validate_gear_shop_draw_retail.py, merchant 1): its first screen, the oracle's moves.
             case "gear-main" or "gear-main-up" or "gear-main-down" or "gear-buy" or "gear-sell" or "gear-tune" or "gear-tune-moved" or "gear-buy-back":
                 MenuGearShopScreen.Main(MenuProgram.Load(disc, 8), XenoFont.Load(disc), MenuGearShopScreen.View(GearMerchant(disc, world, screen)), table); break;
+            // The Gear merchant's lists (801d498c): Buy's Parts and Weapons, Tune-up's Armor, Frame and Engine.
+            case "gear-buy-parts" or "gear-buy-weapons" or "gear-tune-armor" or "gear-tune-frame" or "gear-tune-engine":
+            {
+                var gearProgram = MenuProgram.Load(disc, 8); var shop = GearMerchant(disc, world, screen);
+                MenuGearShopListScreen.Draw(gearProgram, MenuGearShopListScreen.View(disc, gearProgram, shop, GearDecorations(gearProgram, shop, screen), screen.GetProperty("list_cursor_calls").GetInt32()), table); break;
+            }
             case "shop-main": MenuShopScreen.Main(MenuProgram.Load(disc, 7), XenoFont.Load(disc), 2, table); break;
             case "shop-sell-categories" or "shop-sell-categories-moved":
             {
@@ -449,6 +470,11 @@ internal static class MenuDrawContracts
             // 801d5828: the open entry's option texts over the same strips (801cce90, row base 2).
             if (shop.Options) gearVram.MenuTexts(MenuGearShopScreen.OptionTextIds(gearProgram, shop.Selection), MenuGearShopScreen.ItemRowBase);
             gearVram.GearShopName(world.Names.Resolve(slot, installed[slot]));
+            if (shop.List != null)
+            {
+                for (int party = 0; party < 3; party++) if (state.Party[party] >= 0) gearVram.Portrait(party, state.Party[party]);
+                gearVram.GearShopListPage(MenuGearShopListScreen.View(disc, gearProgram, shop, new MenuGearShopDecorations(), 0), shop, MenuText.For(disc));
+            }
             return gearVram;
         }
         // The merchant's first screen: its text items (801cbc88 -> 801c5cbc, row base 2).

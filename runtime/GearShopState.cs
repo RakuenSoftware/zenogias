@@ -8,6 +8,22 @@ public enum GearPartKind : byte { Armour,Frame,Engine,Accessory,Weapon }
 public readonly record struct GearStockEntry(GearPartKind Kind,int Item);
 public enum GearShopResult : byte { None,Ok,Unavailable,InsufficientGold,InventoryFull,NoSelection }
 
+/// <summary>
+/// The list behind Buy's or Tune-up's options while it shows (801d498c(buy, tune)): list <see cref="Kind"/> of the merchant's
+/// record (the part kind: Buy's Parts 3, Weapons 4; Tune-up's Armor 0, Frame 1, Engine 2), the first row shown (s2) and the
+/// cursor row (s4, 0..7), the counts chosen (work[450h]+4654h), the cost (s6), the gold left (s5) and the trade-in (sp+70h).
+/// </summary>
+public sealed class GearShopList
+{
+    public int Kind { get; init; }
+    public bool Tune { get; init; }
+    public int[] Items { get; init; }=[];
+    public readonly int[] Chosen=new int[20];
+    public int Scroll,Cursor;
+    public uint Cost,Left,TradeIn;
+    public int CursorItem => Scroll+Cursor<Items.Length?Items[Scroll+Cursor]:0;
+}
+
 public sealed class GearMerchantCatalog
 {
     public int Merchant { get; }
@@ -45,13 +61,10 @@ public sealed class GearShopState
     {
         if(IsOpen || !receipt.Awaited || world.Battle!=null)return false;
         int index=0;while(index<_merchants.Length && _merchants[index].Merchant!=merchant)index++;if(index==_merchants.Length)return false;
-        Pilot=null;
-        for(int id=0;id<11;id++)if(world.Roster.TryGet(id,out var pilot) && pilot.Available && (uint)pilot.Gear.Id<20)
-        {
-            Equipment.Recalculate(pilot);Pilot??=pilot;
-        }
-        if(Pilot==null)return false;
-        Campaign=world;Receipt=receipt;Merchant=_merchants[index];Result=GearShopResult.None;Selection=2;Options=ArcUndimmed=false;Option=OptionCount=0;return true;
+        Pilot=null;Campaign=world;
+        foreach(var pilot in Listed()){Equipment.Recalculate(pilot);Pilot??=pilot;}
+        if(Pilot==null){Campaign=null;return false;}
+        Receipt=receipt;Merchant=_merchants[index];Result=GearShopResult.None;Selection=2;Options=ArcUndimmed=false;Option=OptionCount=0;List=null;return true;
     }
     /// <summary>
     /// The first screen's moves (801cde2c over the pad code work+325h, jump table 801c5010): 1 steps the cursor down the arc
@@ -73,6 +86,150 @@ public sealed class GearShopState
         if(code==3){Selection=Selection+1>=4?0:Selection+1;ArcUndimmed=false;return true;}
         return false;
     }
+    /// <summary>The list behind an option while it shows (801d498c), or null.</summary>
+    public GearShopList? List { get; private set; }
+
+    /// <summary>
+    /// Confirm on Buy's options or on Tune-up's first three (801d5a60 -> 801d498c(1, 0) / 801d57a8 -> 801d498c(0, 1)): the
+    /// list of the part kind (Buy: 3 + option; Tune-up: the option), its items the merchant's record's ids of that kind
+    /// (801d4af4: work+1e30h), nothing chosen, the gold left the gold (8006ef58), then the cursor's part (801d3c78).
+    /// </summary>
+    public bool OpenList()
+    {
+        if(!IsOpen || !Options || List!=null || Campaign==null)return false;
+        bool tune=Selection==3;if(!(Selection==2 || tune && Option<3))return false;
+        int kind=tune?Option:3+Option;var items=new System.Collections.Generic.List<int>();
+        foreach(var entry in Merchant.Stock)if((int)entry.Kind==kind)items.Add(entry.Item);
+        List=new GearShopList { Kind=kind,Tune=tune,Items=[..items],Left=Campaign.Gold };
+        CursorPart();return true;
+    }
+
+    /// <summary>A row's flag 80h (801d2b74): a part there, the gold (Tune-up: all of it; Buy: what is left) not below its
+    /// price, and for armour, frames and engines the part's flags admitting the pilot's Gear (801c527c).</summary>
+    public bool RowBright(int index)
+    {
+        var list=List;if(list==null || Campaign==null || Pilot==null || (uint)index>=list.Items.Length)return false;
+        int item=list.Items[index];uint gold=list.Tune?Campaign.Gold:list.Left;
+        return gold>=(uint)Price((GearPartKind)list.Kind,item) && (list.Kind>=3 || Admits((GearPartKind)list.Kind,item,Pilot.Gear.Id));
+    }
+
+    /// <summary>801d4c40..801d4ca8 (a moved cursor, Tune-up): the cost is the part's price and the gold left the gold less it plus
+    /// the trade-in (half the present part's price) while the row is bright; otherwise nothing.</summary>
+    private void CursorPart()
+    {
+        var list=List!;if(!list.Tune)return;
+        int index=list.Scroll+list.Cursor;bool bright=RowBright(index);
+        uint price=bright?(uint)Price((GearPartKind)list.Kind,list.Items[index]):0,tradeIn=bright?(uint)(Price((GearPartKind)list.Kind,Present((GearPartKind)list.Kind))>>1):0;
+        list.Cost=price;list.TradeIn=tradeIn;list.Left=unchecked(Campaign!.Gold-price+tradeIn);
+    }
+
+    /// <summary>
+    /// The list's pad codes (801d4e44, table 801c50b0): 1 Down and 3 Up move the cursor row (0..7, the first row shown steps
+    /// at the ends while rows remain; no wrap), 0 Right and 2 Left (Buy only) choose one more or one fewer of the cursor's part:
+    /// more while its row is bright and the chosen, the stored and one stay below 100 (the cost grows by the price, the gold
+    /// left falls by it), fewer while one is chosen.
+    /// </summary>
+    public bool ListMove(int code)
+    {
+        var list=List;if(list==null || Campaign==null)return false;
+        int index=list.Scroll+list.Cursor;
+        switch(code)
+        {
+            case 1:
+                if(++list.Cursor>=8){list.Scroll++;if(list.Items.Length-8<list.Scroll)list.Scroll--;list.Cursor=7;}
+                break;
+            case 3:
+                if(--list.Cursor<0){list.Scroll--;if(list.Scroll<0)list.Scroll=0;list.Cursor=0;}
+                break;
+            case 0:
+                if(list.Tune || !RowBright(index))return true;
+                {
+                    int item=list.Items[index];
+                    if(list.Chosen[index]+Stored((GearPartKind)list.Kind,item)+1>=100)return true;
+                    uint price=(uint)Price((GearPartKind)list.Kind,item);list.Cost+=price;list.Left=unchecked(list.Left-price);list.Chosen[index]++;
+                }
+                return true;
+            case 2:
+                if(list.Tune || (uint)index>=list.Items.Length || list.Chosen[index]==0)return true;
+                {
+                    uint price=(uint)Price((GearPartKind)list.Kind,list.Items[index]);list.Cost-=price;list.Left=unchecked(list.Left+price);list.Chosen[index]--;
+                }
+                return true;
+            default:return false;
+        }
+        CursorPart();return true;
+    }
+
+    /// <summary>The part's flags (armour, frames, engines and Gear accessories their record word +0, Gear weapons +4) admit
+    /// Gear <paramref name="gear"/> (801c527c: the flag word and 801d6c88[gear], bit gear).</summary>
+    public bool Admits(GearPartKind kind,int item,int gear)
+    {
+        uint flags=kind switch { GearPartKind.Armour=>Equipment.Armour[item].Flags,GearPartKind.Frame=>Equipment.Frames[item].Flags,GearPartKind.Engine=>Equipment.Engines[item].Flags,GearPartKind.Accessory=>Equipment.Accessories[item].Flags,_=>Equipment.Weapons[item].Compatibility };
+        return (uint)gear<32 && (flags&1u<<gear)!=0;
+    }
+
+    /// <summary>The Gear's present part of a kind (record +8 armour, +2 frame, +3 engine).</summary>
+    public int Present(GearPartKind kind) => kind switch { GearPartKind.Armour=>Pilot!.Gear.ArmourId,GearPartKind.Frame=>Pilot!.Gear.FrameId,GearPartKind.Engine=>Pilot!.Gear.EngineId,_=>throw new ArgumentOutOfRangeException(nameof(kind)) };
+
+    /// <summary>801d3a80 -> 801d3a3c: the stored count of a Gear accessory (bank 4) or weapon (bank 3).</summary>
+    public int Stored(GearPartKind kind,int item) => kind switch { GearPartKind.Accessory=>Campaign!.Inventory.Quantity(4<<8|item),GearPartKind.Weapon=>Campaign!.Inventory.Quantity(3<<8|item),_=>0 };
+
+    /// <summary>
+    /// 801d1078: the pilot's Gear has the part on: armour +8, frame +2, engine +3, accessories +9..+bh, a weapon below 32h the
+    /// weapon +ch or the second gun +fh, from 32h the mounted weapons +4, +5, +7 (the record's +6, +dh and +eh are not part of
+    /// the port's Gear record).
+    /// </summary>
+    public bool Wears(GearPartKind kind,int item,CharacterState pilot)
+    {
+        var gear=pilot.Gear;
+        return kind switch
+        {
+            GearPartKind.Armour=>gear.ArmourId==item,GearPartKind.Frame=>gear.FrameId==item,GearPartKind.Engine=>gear.EngineId==item,
+            GearPartKind.Accessory=>Array.IndexOf(gear.Accessories,item)>=0,
+            _=>item<0x32?gear.WeaponId==item || gear.SecondGunId==item:gear.PrimaryWeaponId==item || gear.SecondaryWeaponId==item || gear.TertiaryWeaponId==item,
+        };
+    }
+
+    /// <summary>
+    /// 801d3558(&amp;changes, &amp;falls, item, kind, character): the part put on the pilot's Gear for a moment (a weapon below
+    /// 32h as +ch; one from 32h in each of +4, +5, +7 whose weapon's class +fh is the part's; an accessory in place of each worn
+    /// one of its group +8 (not 0), or, when none is, of the last of the weakest by +dh), 801d6150 and 801d5f94 run, attack
+    /// (+b0h) and defence (+a4h) read against the pilot's values before (work[450h]+46e0h / +4700h), the Gear restored.
+    /// </summary>
+    public (int Attack,bool AttackFalls,int Defence,bool DefenceFalls) Changes(GearPartKind kind,int item,CharacterState pilot)
+    {
+        var gear=pilot.Gear;var world=Campaign!;bool patched=false;
+        var before=GearMenuRules.Display(world,gear,ref patched);
+        int weapon=gear.WeaponId,primary=gear.PrimaryWeaponId,secondary=gear.SecondaryWeaponId,tertiary=gear.TertiaryWeaponId;int[] accessories=(int[])gear.Accessories.Clone();
+        if(kind==GearPartKind.Weapon)
+        {
+            if(item<0x32)gear.WeaponId=item;
+            else
+            {
+                int cls=Equipment.Weapons[item].Class;
+                if(Equipment.Weapons[gear.PrimaryWeaponId].Class==cls)gear.PrimaryWeaponId=item;
+                if(Equipment.Weapons[gear.SecondaryWeaponId].Class==cls)gear.SecondaryWeaponId=item;
+                if(Equipment.Weapons[gear.TertiaryWeaponId].Class==cls)gear.TertiaryWeaponId=item;
+            }
+        }
+        else if(kind==GearPartKind.Accessory)
+        {
+            int group=Equipment.Accessories[item].Group;bool replaced=false;
+            for(int slot=0;slot<3;slot++){int worn=Equipment.Accessories[accessories[slot]].Group;if(worn!=0 && worn==group){gear.Accessories[slot]=item;replaced=true;}}
+            if(!replaced)
+            {
+                int least=0xff,weakest=0;
+                for(int slot=0;slot<3;slot++){int strength=Equipment.Accessories[accessories[slot]].Defence;if(least>=strength){least=strength;weakest=slot;}}
+                gear.Accessories[weakest]=item;
+            }
+        }
+        Equipment.Recalculate(pilot);patched=false;var after=GearMenuRules.Display(world,gear,ref patched);
+        gear.WeaponId=weapon;gear.PrimaryWeaponId=primary;gear.SecondaryWeaponId=secondary;gear.TertiaryWeaponId=tertiary;accessories.CopyTo(gear.Accessories,0);
+        Equipment.Recalculate(pilot);
+        int attack=(short)after.Attack-(short)before.Attack,defence=(short)after.Defence-(short)before.Defence;
+        return (Math.Abs(attack),attack<0,Math.Abs(defence),defence<0);
+    }
+
     /// <summary>The arc's packets were undimmed in place when the options closed and not built since (801cac20's undim).</summary>
     public bool ArcUndimmed { get; private set; }
     /// <summary>Whether the open entry's options show (801d5828's loop) beside the dimmed arc.</summary>
@@ -98,14 +255,24 @@ public sealed class GearShopState
     {
         if(!IsOpen || Campaign==null || code is not (9 or 10))return false;
         Span<int> listed=stackalloc int[11];int count=0,index=0;
-        for(int id=0;id<11;id++)if(Campaign.Roster.TryGet(id,out var pilot) && pilot.Available && (uint)pilot.Gear.Id<20){if(pilot==Pilot)index=count;listed[count++]=id;}
+        foreach(var pilot in Listed()){if(pilot==Pilot)index=count;listed[count++]=pilot.Id;}
         if(count<2)return false;
         index=code==9?(index+1<count?index+1:0):(index>0?index-1:count-1);
         return SelectPilot(listed[index]);
     }
+    /// <summary>
+    /// The pilots the Gear merchant lists (801c5b64 into work+30ch): characters in id order whose bit is in the party frame
+    /// masks (8006f364 &amp; 8006f366 &amp; 77fh through 801c5228) and whose Gear byte (record +a0h) is not ffh.
+    /// </summary>
+    public System.Collections.Generic.IEnumerable<CharacterState> Listed()
+    {
+        var world=Campaign;if(world==null)yield break;
+        for(int id=0;id<11;id++)
+            if((0x77f&1<<id)!=0 && world.Roster.TryGet(id,out var pilot) && PartyOrganizationState.Selectable(world,pilot) && (uint)pilot.Gear.Id<20)yield return pilot;
+    }
     public bool SelectPilot(int id)
     {
-        if(Campaign==null || !Campaign.Roster.TryGet(id,out var pilot) || !pilot.Available || (uint)pilot.Gear.Id>=20)return false;
+        if(Campaign==null || !Campaign.Roster.TryGet(id,out var pilot) || !PartyOrganizationState.Selectable(Campaign,pilot) || (uint)pilot.Gear.Id>=20)return false;
         Pilot=pilot;Equipment.Recalculate(pilot);return true;
     }
     public bool Finish(IFlowControl<XenoWorld> events,in PresentationReceipt receipt)
