@@ -67,6 +67,8 @@ public partial class TraceDiscField : Node
                     if (last[actor] != now) { last[actor] = now; log.WriteLine($"f{frame} a{actor} s{entity.CurrentSlot} {entity.Pc:x4}"); }
                 }
                 if (frame % 30 == 0 || frame >= detailFrom && frame <= detailTo)
+                    log.WriteLine($"f{frame} c eye={view.Host.Camera.EyeDrawn.Integer} target={view.Host.Camera.TargetDrawn.Integer} distance={view.Host.Camera.Projection}");
+                if (frame % 30 == 0 || frame >= detailFrom && frame <= detailTo)
                     log.WriteLine($"f{frame} p " + string.Join(' ', System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, last.Length), a => { var at = view.Host.ActorPosition(a); return $"{a}:{at.X >> 16},{at.Y >> 16},{at.Z >> 16}:{vm.Entities[a].Flags0:x}:{vm.Entities[a].Flags4:x}:{view.Host.Actor(a).Radius}"; })));
                 string windows = string.Join(' ', System.Linq.Enumerable.Select(view.Host.DialogueWindows.Windows, w => $"{w.Owner}/{w.Actor}/{w.Closing}/{w.State}/{w.Age}/{w.Text.Stopped}/{w.Text.Flags:x}/{w.Choice}"));
                 if (windows != lastWindows) { lastWindows = windows; log.WriteLine($"f{frame} w {windows} dialogues={view.Field.Dialogues.Count}"); }
