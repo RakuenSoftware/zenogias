@@ -22,7 +22,7 @@ is printed as a canonical line (the format of Xeno.Menu.MenuPacket.Lines) with t
 texel rectangle of each row and the CLUT row).
 
 Everything runs as retail code (COP2 on the GTE model of tests/psx_gte.py) except: the allocators 8008abb8 / 80031bdc (a bump heap), the image transfers StoreImage
-800448f8 (from the VRAM model) / MoveImage 8004495c / ClearImage 80044764 / DrawSync 800445d0 / 80044534 (return), and LoadImage 80044894 (into the
+800448f8 (from the VRAM model) / MoveImage 8004495c / ClearImage 80044764 / DrawSync 800445d0 / 80044534 / VSync 8004b54c / the GPU port write 80045d5c (return), and LoadImage 80044894 (into the
 VRAM model). The interface program's battle-state machine is not run; its HUD set-up routines are called directly.
 
   retail_hud_frames.py DISC OUT.json            (the C# check: BattleUiTests hudframes --cases=OUT.json)
@@ -63,7 +63,7 @@ class Machine:
         c.mem_write(P(BASE), overlay); c.mem_write(P(PROGRAM), program); c.mem_write(P(CONTAINER), self.container)
         self.vram = bytearray(1024 * 512 * 2); self.heap = HEAP; self.stubs = {}
         ret = lambda m: m.reg_write(UC_MIPS_REG_V0, 0)
-        for address in (0x8004495c, 0x80044764, 0x800445d0, 0x80044534): self.stubs[address] = ret
+        for address in (0x8004495c, 0x80044764, 0x800445d0, 0x80044534, 0x8004b54c, 0x80045d5c): self.stubs[address] = ret
         self.stubs[0x800448f8] = self.store_image
         self.stubs[0x8008abb8] = self.malloc; self.stubs[0x80031bdc] = self.malloc; self.stubs[0x800320e8] = ret
         self.stubs[0x80044894] = self.load_image
@@ -131,7 +131,14 @@ class Machine:
         self.call(0x8002dde4, self.call(0x80032e88, self.part(1)), 0, 0, 0, stack=(0, 0, 0))
         self.w(0x800d2f5c, self.call(0x80032e88, self.part(0)))
         portraits = self.call(0x80032e88, self.part(35)); self.call(0x80078310, portraits, 0x61)
-        seed(self, case); self.call(0x801e5840, 3)
+        seed(self, case)
+        # The command loadouts (801e5014, the interface program's battle set-up): per party slot the turn's AP 800d32a4
+        # (8006ed0b + 20h * character), the ring's glyph mapping [800c3eac] + 40h * slot (template 800c20f0[entity +56h],
+        # then 800c2130 / 800c2134, 800c2138 for character 7) and the disabled flags +1ch.. (entity +7ah & 800c3234[k]).
+        self.call(0x801e5014)
+        for slot, member in enumerate(case['party']):
+            if member is not None and 'turn_ap' in member: self.w(0x800d32a4 + slot * 8, member['turn_ap'], 'B')
+        self.call(0x801e5840, 3)
         self.w(MODE, 2, 'B'); self.call(0x80077990); self.call(0x8007819c)
 
     def clear_ot(self, n=16):
@@ -147,7 +154,7 @@ class Machine:
             p = (tag & 0xffffff) | 0x80000000
         return out
 
-    def turn(self, slot, frames):
+    def turn(self, slot, frames, inputs=None, pages=None):
         """The player's turn 80080160(slot) as the battle loop runs it: each frame yield (800716d8) draws the HUD (80076548
         from 800be790) and ticks the frame twice (8008a9c0(0), 8008a9c0(1): two vertical blanks a battle frame), then the
         turn goes on from the yield. Stops after <frames> frames (the turn waits for input from the first command page on)."""
@@ -155,14 +162,28 @@ class Machine:
         def yielded(c): pending.append(True); c.emu_stop()
         self.stubs[0x800716d8] = yielded
         cpu.reg_write(UC_MIPS_REG_A0, slot); cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000); cpu.reg_write(UC_MIPS_REG_RA, 0x801ff000)
-        pc = 0x80080160
-        for _ in range(frames):
+        pc = 0x80080160; self.pages = []
+        for frame in range(frames):
             pending.clear(); cpu.emu_start(pc, 0x801ff000, count=20000000); pc = cpu.reg_read(UC_MIPS_REG_PC)
             if not pending: raise AssertionError('the turn ended at %08x' % pc)
             context = cpu.context_save()
             self.clear_ot(); self.linker.clear(); self.call(0x80076548)
             for tick in (0, 1): self.call(0x8008a9c0, tick)
             self.w(BUFFER, self.r(BUFFER) ^ 1)
+            state = self.r(0x800c3eac)
+            # The turn state this frame's ring and dividers were built from (+2ddh page, +2d4h AP left, +2d5h turn AP,
+            # work2 + cbh the ring linked).
+            self.pages.append(dict(page=self.r(state + 0x2dd, 'B'), ap=self.r(state + 0x2d4, 'B'), turn_ap=self.r(state + 0x2d5, 'B'), ring=self.r(WORK2 + 0xcb, 'B')))
+            # The input code the pad decoder (8008a3ec) leaves in 800d3014 for the turn's next step: the case's code for
+            # this frame (0..7), otherwise none (8, 80089ccc's default).
+            self.w(0x800d3014, (inputs or {}).get(str(frame), 8), 'B')
+            # A page the case moves the ring to at this frame (the command handlers' write of [800c3eac]+2ddh); page 64h
+            # (the attack page's ring fading out after an attack input, 80081ef4..80081f2c) with its fade step +2e0h = 1
+            # and +2e2h = ffh.
+            page = (pages or {}).get(str(frame))
+            if page is not None:
+                self.w(state + 0x2dd, page, 'B')
+                if page in (0x64, 0x65): self.w(state + 0x2e2, 0xff, 'B'); self.w(state + 0x2e0, 1, 'B')
             cpu.context_restore(context)
         del self.stubs[0x800716d8]
 
@@ -221,6 +242,10 @@ def seed(m, case):
         m.w(WORK2 + 0x7c + slot, 1, 'B')
         for offset, key in ((0x7c, 'status7c'), (0x84, 'status84'), (0x86, 'status86')): m.w(entity + offset, member.get(key, 0), 'H')
         if 'turn_ap' in member: m.w(0x800d32a4 + slot * 8, member['turn_ap'], 'B')
+        m.w(0x800d2dcc + slot, 1, 'B'); m.w(entity + 0x56, member.get('loadout', member['character']), 'B'); m.w(entity + 0x7a, member.get('disabled', 0), 'H')
+    # Enemies (slots 3..): present (800d2dcc + slot) with the HP the case gives them, targetable by the party (80083ff4).
+    for slot in case.get('enemies', []):
+        m.w(0x800d2dcc + slot, 1, 'B'); m.w(TYPES + slot * 0x1c, 1, 'B'); m.w(ENTITY + slot * 0x170 + 0x4c, 100, 'H'); m.w(ENTITY + slot * 0x170 + 0x4e, 100, 'H')
     m.w(LAYOUT, filled - 1, 'B'); m.w(MODE, case.get('mode', 1), 'B'); m.w(HIDDEN, case.get('hidden', 0), 'B')
 
 
@@ -231,11 +256,12 @@ def run(m, case):
         # the turn's HUD draws before its tick, so draw once more.
         for _ in range(case.get('idle', 0)):
             m.clear_ot(); m.call(0x80076548); m.w(BUFFER, m.r(BUFFER) ^ 1)
-        m.turn(case['turn'], case.get('frames', 40)); m.clear_ot(); m.linker.clear(); m.call(0x80076548)
+        m.turn(case['turn'], case.get('frames', 40), case.get('inputs'), case.get('set_pages')); m.clear_ot(); m.linker.clear(); m.call(0x80076548)
     else:
         for _ in range(case.get('frames', 2)):
             m.clear_ot(); m.linker.clear(); m.call(0x80076548); m.w(BUFFER, m.r(BUFFER) ^ 1)
     out = []
+    if 'turn' in case: case['pages'] = m.pages
     for data, linker in m.walk(1):
         words = struct.unpack('<%dI' % (len(data) // 4), data)
         out.append(dict(lines=lines(data), texels=m.texels(words), linker='%08x' % linker))
@@ -255,8 +281,14 @@ CASES = [
     # Slot 0's turn from its start (8008023c: state 3, the bar's move, state 1) into the first command page; the command
     # ring (the glyph chain 80073e88 links at 80073edc) and the AP dividers (80073b64 at 80073bc0) are the command pages',
     # not compared here ('skip').
-    dict(name='fei-turn', turn=0, frames=40, skip=['80073edc', '80073bc0'], party=[dict(character=0, hp=50, max_hp=50), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
-    dict(name='fei-turn-after-idle', turn=0, idle=2, frames=40, skip=['80073edc', '80073bc0'], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    dict(name='fei-turn', turn=0, frames=40, party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    dict(name='fei-turn-after-idle', turn=0, idle=2, frames=40, party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    # The command ring's pages: slot 0 moves from Attack (page 1) to Item (code 1 -> page 2), back, and confirms Attack
+    # (page 5, the attack page's ring and the AP dividers).
+    dict(name='ring-item', turn=0, frames=46, inputs={'40': 1}, party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    # The attack page's ring and dividers (page 5), then its fade-out after an attack input (page 64h, +2e0h = 1).
+    dict(name='ring-fade', turn=0, frames=46, set_pages={'36': 5, '41': 0x64}, enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    dict(name='ring-attack', turn=0, frames=46, set_pages={'40': 5}, enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
 ]
 
 

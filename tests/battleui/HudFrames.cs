@@ -20,19 +20,22 @@ internal static class HudFrames
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         int cases = 0, packets = 0, texels = 0, failed = 0;
+        var loadouts = new BattleOverlayTables(disc).Loadouts();
         foreach (var item in document.RootElement.EnumerateArray())
         {
             string name = item.GetProperty("name").GetString()!;
             var party = new BattleHudMember[3]; var characters = new[] { -1, -1, -1 };
             int turn = item.TryGetProperty("turn", out var tu) ? tu.GetInt32() : -1;
             var skip = item.TryGetProperty("skip", out var sk) ? sk.EnumerateArray().Select(e => e.GetString()!).ToHashSet() : new HashSet<string>();
-            int index = 0;
+            int index = 0; var mappings = new int[3][]; var enabled = new int[3];
             foreach (var m in item.GetProperty("party").EnumerateArray())
             {
                 if (m.ValueKind == JsonValueKind.Null) { index++; continue; }
                 int I(string key, int fallback = 0) => m.TryGetProperty(key, out var v) ? v.GetInt32() : fallback;
                 bool mounted = m.TryGetProperty("mounted", out var mv) && mv.GetBoolean();
                 characters[index] = I("character");
+                // 801e5014: the slot's mapping from its loadout (entity +56h), its disabled commands from entity +7ah.
+                mappings[index] = loadouts[I("loadout", I("character"))]; enabled[index] = I("disabled");
                 party[index] = new(true, I("character"), mounted, mounted ? 2 : 1, I("hp"), I("max_hp"), I("ap_stock"), I("fuel"), I("max_fuel", 1), I("readiness"), I("saved", 100), I("status7c"), I("status84"), I("status86"),
                     State: index == turn ? 1 : 0, Commanding: index == turn);
                 index++;
@@ -47,6 +50,14 @@ internal static class HudFrames
                 var waiting = party.Select(m => m with { State = 0, Commanding = false }).ToArray();
                 for (int i = 0; i < idle.GetInt32(); i++) frame.Draw(waiting, mode, hidden);
             }
+            // The turn loop's state at each frame the oracle drew (page, AP, the ring linked), replayed into the command area.
+            if (turn >= 0 && item.TryGetProperty("pages", out var pages))
+                foreach (var step in pages.EnumerateArray())
+                {
+                    int page = step.GetProperty("page").GetInt32();
+                    frame.Command(step.GetProperty("ring").GetInt32() == 0 ? null
+                        : new BattleCommandArea(page, mappings[turn], enabled[turn], page is 0x64 or 0x65, step.GetProperty("ap").GetInt32(), step.GetProperty("turn_ap").GetInt32()));
+                }
             // The turn case ran two frame ticks a frame (8008a9c0(0) and (1)).
             if (turn >= 0) for (int tick = 0; tick < 2 * (item.TryGetProperty("frames", out var fr) ? fr.GetInt32() : 40); tick++) frame.Tick();
             var ours = frame.Draw(party, mode, hidden).Drawn().ToList();

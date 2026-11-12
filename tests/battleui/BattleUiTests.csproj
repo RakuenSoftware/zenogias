@@ -17,5 +17,6 @@
     <Compile Include="*.cs" />
     <Compile Include="../../runtime/menu/MenuGlyphTable.cs" />
     <Compile Include="../../runtime/combat/BattleHudFrame.cs" />
+    <Compile Include="../../runtime/combat/BattleCommandRing.cs" />
   </ItemGroup>
 </Project>

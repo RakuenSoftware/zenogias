@@ -29,8 +29,9 @@ public sealed class BattleHudSource
     public PsxVram Vram { get; }
     public int[] Columns { get; }
     public int[] Offsets { get; }
+    public CommandRingTables Ring { get; }
 
-    private BattleHudSource(GlyphTable glyphs, PsxVram vram, int[] columns, int[] offsets) { Glyphs = glyphs; Vram = vram; Columns = columns; Offsets = offsets; }
+    private BattleHudSource(GlyphTable glyphs, PsxVram vram, int[] columns, int[] offsets, CommandRingTables ring) { Glyphs = glyphs; Vram = vram; Columns = columns; Offsets = offsets; Ring = ring; }
 
     /// <param name="vram">The battle's one VRAM, which the interface's uploads go into.</param>
     /// <param name="party">The character of each party slot (800d2d24), -1 for an empty slot.</param>
@@ -44,7 +45,7 @@ public sealed class BattleHudSource
         var columns = new int[BattlePartyWindow.Columns]; var offsets = new int[BattlePartyWindow.LayoutOffsets];
         for (int index = 0; index < columns.Length; index++) columns[index] = overlay.Half(0x800c3068 + (uint)index * 2);
         for (int index = 0; index < offsets.Length; index++) offsets[index] = overlay.Half(0x800c3254 + (uint)index * 2);
-        return new(glyphs, vram, columns, offsets);
+        return new(glyphs, vram, columns, offsets, CommandRingTables.Read(overlay));
     }
 
     /// <summary>80078310(portraits, 61h): for each filled slot, the character's TIM (portraits + character * 460h) with its
@@ -98,6 +99,7 @@ public sealed class BattleHudFrame
     private readonly List<MenuPacket> _scratch = new(16);
     public MenuOrderTable Table { get; } = new();
     public PsxVram Vram => _source.Vram;
+    private readonly BattleCommandRing _ring;
 
     /// <summary>The gauge CLUT rows 80077990 saves (StoreImage at work+8970h / 8fa0h / 95d0h / 9c00h, four copies each):
     /// rows (glyph 5ch's CLUT y) - 1, + 0, - 2, - 3, words 1..198.</summary>
@@ -111,7 +113,7 @@ public sealed class BattleHudFrame
 
     public BattleHudFrame(BattleHudSource source)
     {
-        _source = source;
+        _source = source; _ring = new BattleCommandRing(source.Glyphs, source.Ring);
         var gauge = source.Glyphs.Source(BattleHudSource.GaugeGlyph);
         _gaugeDepth = gauge.Depth; _gaugeX = gauge.X; _gaugeY = gauge.Y; _gaugeClutX = gauge.ClutX; _gaugeClutY = gauge.ClutY;
         for (int row = 0; row < 4; row++) _gaugeRows[row] = source.Vram.Read(1, _gaugeClutY + GaugeRowOffsets[row], GaugeRowWords, 1);
@@ -134,11 +136,25 @@ public sealed class BattleHudFrame
         return true;
     }
 
+    private BattleCommandArea? _command;
+
+    /// <summary>One step of the player's turn loop 80080160 before the frame's draw: the command area of the slot whose
+    /// command phase is open builds or fades its ring (<see cref="BattleCommandRing"/>); null when no command phase is open
+    /// (work2 + cbh cleared by 80080970; the next turn starts with no page built, +2e2h = ffh).</summary>
+    public void Command(BattleCommandArea? area)
+    {
+        _command = area;
+        if (area is { } open) _ring.Advance(open); else _ring.Reset();
+    }
+
     /// <summary>One frame of the HUD for the three party slots. <paramref name="mode"/>: 800c3e4c; <paramref name="hidden"/>:
     /// 800c492a.</summary>
     public MenuOrderTable Draw(ReadOnlySpan<BattleHudMember> party, int mode, bool hidden)
     {
         Table.Clear();
+        int commanding = -1;
+        for (int slot = 0; slot < Math.Min(3, party.Length); slot++) if (party[slot].Filled && party[slot].Commanding) commanding = slot;
+        var command = commanding >= 0 ? _command : null;
         if (party.Length != 3) throw new ArgumentException("The battle HUD draws three party slots.");
         if (hidden || mode == 0) return Table; // 800764b4 draws only the windows and the event program's own pictures.
         int filled = 0; foreach (var member in party) if (member.Filled) filled++;
@@ -148,6 +164,8 @@ public sealed class BattleHudFrame
         // 800764ec (mode 2, while a battle event runs) runs 80073538 but links none of the party window: only 80073fb8's
         // draw modes.
         bool linked = mode == 1;
+        // 80073b64's first loop: the AP dividers of an on-foot command phase (work2 + 97h, cleared after 80080160 returns).
+        if (linked && commanding >= 0 && command is { } area && !party[commanding].Mounted) _ring.LinkDividers(Table, HudEntry, area.Ap, area.TurnAp);
         // 80073b64: the Time labels (pool 2e08h + 320h * slot) of the idle slots (80073538 state 0); a slot taking its turn
         // (state 1, once 800765c4 / 80076710 have moved the bar to the command area) has its bar frame there instead:
         // 80025fa8 with glyph 52h, then 53h in shadow, at (10h, 98h), scale 1000h, angle c00h (80073838) into the fourth pool
@@ -199,6 +217,8 @@ public sealed class BattleHudFrame
             int top = Rgb(bar.Colour), bottom = Grey | Grey << 8 | Grey << 16;
             Table.Add(HudEntry, MenuPacket.ShadedQuad([(bar.X0, bar.Y0), (bar.X1, bar.Y0), (bar.X0, bar.Y1), (bar.X1, bar.Y1)], [top, top, bottom, bottom], false));
         }
+        // 80073e88: the command ring.
+        if (command != null) _ring.Link(Table, HudEntry);
         DrawModes(party, mode);
         return Table;
     }
