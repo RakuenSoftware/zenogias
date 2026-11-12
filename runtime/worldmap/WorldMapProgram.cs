@@ -286,6 +286,11 @@ public sealed class WorldMapProgram
     public void ExpectInstanceInit() => Expect("landmark instance init", (0x80084688, 0xa4600000), (0x80084694, 0xa4620002), (0x800846a0, 0xa4620004), (0x800846ac, 0xac620008), (0x800846b8, 0xac62000c),
         (0x800846c4, 0x00021023), (0x800846c8, 0xac620010), (0x800846d4, 0xa4620018), (0x800846e0, 0xa462001a), (0x800846ec, 0x0c012a4b), (0x800846f0, 0xa462001c), (0x800847c4, 0xaca00050));
 
+    /// <summary>800758c0's resume words: +0x1836 = 1 (800758c8..800758e8), +0x231c = (8009bd3a + 0x2000) &amp; 0x3fff
+    /// (800758d4..800758f8); 80075d20 clears +0x1836.</summary>
+    public void ExpectMenuWords() => Expect("map menu resume words", (0x800758cc, 0x2442ee6a), (0x800758dc, 0x24040001), (0x800758e8, 0xa4440000), (0x800758d8, 0x9463bd3a),
+        (0x800758ec, 0x24632000), (0x800758f0, 0x30633fff), (0x800758f8, 0xa423f950), (0x80075d20, 0xa420ee6a));
+
     /// <summary>0x80071b9c for arrival modes below 8.</summary>
     public int Configuration(int progress) { int index = 0; foreach (int threshold in ProgressThresholds) if (progress >= threshold) index++; return index; }
 

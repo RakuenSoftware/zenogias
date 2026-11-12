@@ -12,7 +12,7 @@ namespace Xeno;
 /// Field offsets are New Game's (<see cref="XenoNewGame"/>: character records +0x26c, Gear records +0x978, abilities
 /// +0x16c0, gold +0x1924, party +0x1d30..+0x1d36, banks, ammunition +0x22b8, locks +0x2318); values are read and written
 /// through the campaign's own field bindings (<see cref="CharacterState.BindDiscFields"/>), so each field has one meaning.
-/// Also: names +20*n, variables 0..0x3ff at +0x1930, the world-map travel words +0x182c..+0x1856, the record-overwrite and
+/// Also: names +20*n, variables 0..0x3ff at +0x1930, the world-map words +0x1820..+0x182a, +0x1836 and +0x182c..+0x1856, the record-overwrite and
 /// deathblow bits of +0x22b6, the resume words +0x231a..+0x2322 and the enemy-AI words at +0x2324 (written by the card
 /// save itself, 801cba4c). Not in the record (so not saved, as in retail): the random seed, the overlay's FE0C words, the
 /// picture slots, in-battle state.
@@ -99,6 +99,10 @@ public static class XenoSaveRecord
         for (int counter = 0; counter < XenoNewGame.AmmunitionCount; counter++) record[XenoNewGame.AmmunitionCounters + counter] = (byte)world.AmmunitionCounters[counter];
         W16(record, Flags22b6, (U16(record, Flags22b6) & ~0x7000) | world.RecordOverwrites & 0x3000 | (world.AdvancedDeathblows ? 0x4000 : 0));
         var map = world.WorldMap;
+        // +0x1820..+0x182a: the saved place and Gear headings; +0x1836: the map menu's resume mark (800758c0 sets it, the
+        // menu return 80075d20 clears it), so a save made from the map's menu resumes at the saved place (800733d8).
+        for (int word = 0; word < map.Saved.Length; word++) W16(record, 0x1820 + word * 2, map.Saved[word]);
+        W16(record, 0x1836, map.Resume);
         ReadOnlySpan<ushort> travel = [map.YggdrasilX, map.YggdrasilY, map.YggdrasilZ, map.YggdrasilHeading, map.Flags];
         for (int word = 0; word < travel.Length; word++) W16(record, 0x182c + word * 2, travel[word]);
         ReadOnlySpan<ushort> markers = [map.Minimap, map.ThamesX, map.ThamesZ, map.ThamesRoute, map.ThamesPlaced, map.DriftLowX, map.DriftX, map.DriftLowZ, map.DriftZ, map.DriftPlaced, map.DriftScriptMark];
@@ -132,6 +136,8 @@ public static class XenoSaveRecord
         for (int address = 0; address < VariableBytes; address += 2) world.Variables.Write(address, U16(record, Variables + address));
         int flags = U16(record, Flags22b6); world.RecordOverwrites = (ushort)(flags & 0x3000); world.AdvancedDeathblows = (flags & 0x4000) != 0;
         var map = world.WorldMap;
+        for (int word = 0; word < map.Saved.Length; word++) map.Saved[word] = U16(record, 0x1820 + word * 2);
+        map.Resume = U16(record, 0x1836);
         (map.YggdrasilX, map.YggdrasilY, map.YggdrasilZ, map.YggdrasilHeading, map.Flags) = (U16(record, 0x182c), U16(record, 0x182e), U16(record, 0x1830), U16(record, 0x1832), U16(record, 0x1834));
         (map.Minimap, map.ThamesX, map.ThamesZ, map.ThamesRoute, map.ThamesPlaced) = (U16(record, 0x1842), U16(record, 0x1844), U16(record, 0x1846), U16(record, 0x1848), U16(record, 0x184a));
         (map.DriftLowX, map.DriftX, map.DriftLowZ, map.DriftZ, map.DriftPlaced, map.DriftScriptMark) = (U16(record, 0x184c), U16(record, 0x184e), U16(record, 0x1850), U16(record, 0x1852), U16(record, 0x1854), U16(record, 0x1856));

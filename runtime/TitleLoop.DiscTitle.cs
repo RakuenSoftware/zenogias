@@ -52,6 +52,13 @@ public partial class TitleLoop
                     if (world.Resume.Field < 0 || world.Resume.Entry < 0) throw new InvalidOperationException("The save record has no resume field.");
                     ChangeField(world.Resume.Field, world.Resume.Entry);
                     break;
+                case 3:
+                    // Game mode 3 is the world map (80070cfc), as after 56 (LeaveForWorldMap): it starts from the record's
+                    // resume words (+0x231a the map, +0x231e the entry point, +0x231c the camera word, +0x2320 the mode); a
+                    // record saved from the map's menu carries +0x1836, so the arrival resumes at the saved place.
+                    if ((world.Resume.Field & 0x3fff) != WorldMapField) throw new NotSupportedException($"fe 83 game mode 3 with resume field {world.Resume.Field:x}: only the world map {WorldMapField:x} has a program.");
+                    ChangeField(world.Resume.Field, world.Resume.Position, new WorldMapArrival(world.Resume.Camera, world.Resume.Entry));
+                    break;
                 default:
                     throw new NotSupportedException($"fe 83 game mode {mode & 0x7f} (8001808c entry {mode & 0x7f}) has no disc-path program yet (resume field {world.Resume.Field:x}).");
             }
@@ -136,7 +143,8 @@ public partial class TitleLoop
         bool map = view == null && IsInstanceValid(FieldView) && FieldView!.ScriptState?.WorldMap != null;
         if (Campaign == null || DiscBattle != null || view == null && !map) return "The party cannot save here.";
         if (view != null && !view.State.Control.RecordFrozen) Campaign.Resume.Store(view.Interpreter);
-        if (map) return "Saving on the world map needs its resume words (800758c0: +0x1836, the party's place); not modelled yet.";
+        // On the map the resume words are the ones 56 left (+0x231a the map, +0x231e, +0x2320) with the menu's +0x231c and
+        // +0x1836 (WorldMapTasks.MenuOpening, 800758c0).
         try { WriteCardFile(slot); return ""; }
         catch (Exception failure) when (failure is System.IO.IOException or System.IO.InvalidDataException or ArgumentException or InvalidOperationException or UnauthorizedAccessException)
         { return "Could not write save: " + failure.Message; }

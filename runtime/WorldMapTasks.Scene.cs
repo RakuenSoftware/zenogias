@@ -356,6 +356,22 @@ public sealed class WorldMapTasks
         if (enter) Leave(world, exit.Field | exit.FieldFlags, exit.Entry);
     }
 
+    /// <summary>800758c0, the map loop's menu path (80071890..800718e8) before the kernel menu: +0x1836 = 1 (the next arrival
+    /// resumes at the saved place, 800733d8), +0x231c = (camera yaw 8009bd3a + 0x2000) &amp; 0x3fff. The saved place
+    /// +0x1820..+0x1824 is the player task's, already stored each frame.</summary>
+    public void MenuOpening(XenoWorld world)
+    {
+        if (_cutscene != null) throw new InvalidOperationException("The map menu opened during a cutscene mode.");
+        var program = _map.Program;
+        program.ExpectMenuWords();
+        world.WorldMap.Resume = 1;
+        var forward = -_scene.Camera.GlobalBasis.Z; int yaw = (int)Math.Round(Math.Atan2(forward.X, forward.Z) * 4096 / Math.Tau) & 0xfff;
+        world.Resume.Camera = (yaw + 0x2000) & 0x3fff;
+    }
+
+    /// <summary>80075d0c..80075d28, the menu's return: +0x1836 = 0 again.</summary>
+    public void MenuClosed(XenoWorld world) => world.WorldMap.Resume = 0;
+
     /// <summary>The scene closes: the bound command sources are released.</summary>
     public void Retire() { foreach (var document in _documents) document.Dispose(); _documents.Clear(); }
 }
