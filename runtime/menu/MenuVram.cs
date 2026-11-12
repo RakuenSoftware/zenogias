@@ -170,6 +170,17 @@ public sealed class MenuVram
             }
     }
 
+    /// <summary>
+    /// 801d2f4c(message): lines message + 0 and + 1 rendered by 80034eac into one cleared buffer (bits 0-1, 2-3), line 2 into
+    /// a second (its upper bits stay clear: the fourth record's buffer is never rendered), uploaded at (140h, 4eh) and
+    /// (140h, 5bh), 3ah x dh words each.
+    /// </summary>
+    public void MessageLines(int message)
+    {
+        TextPair(MenuString(message), MenuString(message + 1), 0x140, 0x4e, 0x3a);
+        TextPair(MenuString(message + 2), null, 0x140, 0x5b, 0x3a);
+    }
+
     /// <summary>The first and last texel columns of a glyph quad that show a colour (CLUT word not 0, the GPU's
     /// transparent), as the quad samples them through its page and CLUT.</summary>
     public (int First, int Last) Ink(GlyphPiece piece)

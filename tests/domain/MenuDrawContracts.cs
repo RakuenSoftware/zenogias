@@ -65,37 +65,69 @@ internal static class MenuDrawContracts
     private static int RequestMode(JsonElement screen) => screen.TryGetProperty("request_mode", out var mode) ? mode.GetInt32() : 0;
 
     /// <summary>
-    /// The File entry over the oracle's cards (port 1 formatted, port 2 empty). A played save ('file-saved': Save, block 1,
-    /// Yes, Finished, File again) is replayed through the port: the File state's Save option, then the campaign packed by the
-    /// one card codec (<see cref="XenoMemoryCard.Save"/>) into slot 0, whose header (the 200h bytes the scan reads) must equal
-    /// the file retail wrote; the File screen is then drawn over that card.
+    /// The File entry over the oracle's cards (port 1 formatted, port 2 empty), the oracle's pad codes replayed through the
+    /// port's states: the main menu (at a save point its cursor starts on File), File's options (<see cref="FileScreenState"/>)
+    /// and, once Save is chosen, the block choice and its question (<see cref="FileSaveChoice"/>). A Yes writes the campaign
+    /// through the one card codec (<see cref="XenoMemoryCard.Save"/>) into the first free name (801cb9e8); the file must equal
+    /// the one retail wrote, byte for byte. "Finished" closes on a press and ends the entry; a later Confirm opens File again
+    /// over the written card. The highlight and icon steps are retail's calls of 801d01d0 up to the drawn frame.
     /// </summary>
-    private static MenuFileView FileView(XenoDisc disc, XenoWorld world, JsonElement screen)
+    private static MenuFileView FileView(XenoDisc disc, XenoWorld world, JsonElement screen, bool print = false)
     {
         var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).Where(static c => c != 8).ToArray();
         var cards = screen.TryGetProperty("card", out var card) ? card.EnumerateObject().ToDictionary(static f => f.Name, static f => Convert.FromHexString(f.Value.GetString()!)) : [];
+        int ticks = screen.TryGetProperty("card_calls", out var calls) ? calls.GetInt32() : 1;
         var menu = new MainMenuState(); menu.Open(world, 0, RequestMode(screen));
         if (menu.RequestMode == 0) menu.Press(MainMenuInput.Up);
-        var files = new List<byte[]>();
-        if (cards.Count != 0)
+        if (codes.Length == 0 || codes[0] != 4) throw new Exception("The File script does not open File.");
+        var files = new List<byte[]>(); FileScreenState? options = null; FileSaveChoice? save = null; (int, byte[])? written = null;
+        foreach (int code in codes)
         {
-            // The save: File (Confirm) chooses Save, the first block, Yes.
-            var save = new FileScreenState(); if (!save.Open(menu) || save.Press(4) != FileScreenResult.Chosen || save.Option != FileOption.Save) throw new Exception("File / Save was not chosen.");
-            int[] party = [.. menu.Party.ToArray().Select(static p => p < 0 ? 0xff : p)];
-            var file = XenoMemoryCard.Save(disc, world, party, 0, 1, out _);
-            string name = XenoMemoryCard.FileName(0)[5..];
-            if (!cards.TryGetValue(name, out var retail)) throw new Exception($"Retail wrote no {name}.");
-            int differs = Enumerable.Range(0, XenoMemoryCard.HeaderSize).FirstOrDefault(i => file[i] != retail[i], -1);
-            if (differs >= 0) throw new Exception($"The port's card file header differs from retail's at +{differs:x}: {file[differs]:x2}, retail {retail[differs]:x2}.");
-            var dataDiffers = Enumerable.Range(XenoMemoryCard.HeaderSize, XenoMemoryCard.DataSize).Where(i => file[i] != retail[i]).ToArray();
-            if (dataDiffers.Length != 0) throw new Exception($"The port's card file differs from retail's in {dataDiffers.Length} data bytes, first +{dataDiffers[0]:x}: {file[dataDiffers[0]]:x2}, retail {retail[dataDiffers[0]]:x2}.");
-            files.Add(file);
-            if (Environment.GetEnvironmentVariable("MENU_DRAW_DUMP") is { Length: > 0 } dumpTo) { File.WriteAllBytes(Path.Combine(dumpTo, "port-" + name), file); File.WriteAllBytes(Path.Combine(dumpTo, "retail-" + name), retail); }
-            Console.WriteLine($"MENU_DRAW_FILE_SAVE file={name} bytes={file.Length} equal_to_retail");
+            if (options == null)
+            {
+                if (code != 4) throw new Exception($"Pad code {code} at the top level is not replayed.");
+                options = new FileScreenState(); if (!options.Open(menu)) throw new Exception("File did not open.");
+                continue;
+            }
+            if (save == null)
+            {
+                if (options.IsOpen)
+                {
+                    if (options.Press(code) == FileScreenResult.Chosen)
+                    {
+                        if (options.Option != FileOption.Save) throw new Exception($"File / {options.Option} is not replayed.");
+                        save = MenuFileView.SaveChoice(files.Count); if (!save.Open()) throw new Exception("The block choice found no card.");
+                    }
+                    continue;
+                }
+                throw new Exception("File closed before the script ended.");
+            }
+            var result = save.Press(code);
+            if (result == FileSaveResult.Write)
+            {
+                int slot = save.ChosenFile == FileSaveChoice.Free ? files.Count : save.ChosenFile;
+                int[] party = [.. menu.Party.ToArray().Select(static p => p < 0 ? 0xff : p)];
+                var file = XenoMemoryCard.Save(disc, world, party, slot, 1, out _);
+                string name = XenoMemoryCard.FileName(slot)[5..];
+                if (!cards.TryGetValue(name, out var retail)) throw new Exception($"Retail wrote no {name}.");
+                int differs = Enumerable.Range(0, XenoMemoryCard.FileSize).FirstOrDefault(i => file[i] != retail[i], -1);
+                if (differs >= 0) throw new Exception($"The port's card file differs from retail's at +{differs:x}: {file[differs]:x2}, retail {retail[differs]:x2}.");
+                written = (slot, file);
+                if (Environment.GetEnvironmentVariable("MENU_DRAW_DUMP") is { Length: > 0 } dumpTo) { File.WriteAllBytes(Path.Combine(dumpTo, "port-" + name), file); File.WriteAllBytes(Path.Combine(dumpTo, "retail-" + name), retail); }
+                if (print) Console.WriteLine($"MENU_DRAW_FILE_SAVE screen={screen.GetProperty("name").GetString()} file={name} bytes={file.Length} equal_to_retail");
+                save.Written();
+            }
+            // "Finished" closed or the choice cancelled: the entry ends (back at the top level). The cards' map is the scan's
+            // at File's start (801d9c84): the written file shows from the next File.
+            if (save.Stage == FileSaveStage.Done)
+            {
+                if (written is var (at, bytes)) { if (at == files.Count) files.Add(bytes); else files[at] = bytes; written = null; }
+                save = null; options = null;
+            }
         }
-        var fileState = new FileScreenState(); if (!fileState.Open(menu)) throw new Exception("File did not open.");
-        if (codes.Length == 0) throw new Exception("The File script has no input.");
-        return MenuFileView.Of(menu, fileState, [.. files]);
+        if (options == null) throw new Exception("The File script ends outside File.");
+        if (save == null && options.IsOpen == false) throw new Exception("File's options are not shown at the script's end.");
+        return MenuFileView.Of(menu, options, [.. files], ticks, save);
     }
 
     private static MenuItemsView ItemsView(XenoDisc disc, MenuProgram program, XenoWorld world, MainMenuState state, JsonElement screen)
@@ -171,8 +203,8 @@ internal static class MenuDrawContracts
                 if (!gear.Open(state)) throw new Exception("Gear did not open.");
                 MenuGearScreen.Draw(program, MenuGearScreen.View(disc, program, gear, state, 0), table); break;
             }
-            case "file" or "file-save" or "file-saved":
-                MenuFileScreen.Draw(program, FileView(disc, world, screen), table); break;
+            case "file" or "file-save" or "file-saved" or "file-block" or "file-block-moved" or "file-ask" or "file-ask-yes" or "file-finished":
+                MenuFileScreen.Draw(program, FileView(disc, world, screen, print: true), table, XenoFont.Load(disc)); break;
             case "abilities" or "abilities-next":
                 MenuAbilitiesScreen.Draw(program, AbilitiesView(disc, program, world, state, screen), table); break;
             // Mode 2 (the title's load screen): 801c6aa0 starts the cursor at 1 (Continue) outside mode 0.
@@ -276,7 +308,11 @@ internal static class MenuDrawContracts
             var text = MenuText.For(disc);
             vram.AbilitiesPage(AbilitiesView(disc, program, world, state, screen), text.EtherName, text.EtherDescription, text.Quantity);
         }
-        if (name.StartsWith("file", StringComparison.Ordinal)) vram.CardIcons(FileView(disc, world, screen));
+        if (name.StartsWith("file", StringComparison.Ordinal))
+        {
+            var file = FileView(disc, world, screen); vram.CardIcons(file);
+            if (file.Save?.Message is >= 0 and var message) vram.MessageLines(message);
+        }
         if (name == "status") { var record = world.Roster.Get(state.Party[0]); vram.StatusPage(record.WeaponId, record.Accessories); }
         if (name == "gear") { int first = 0; while (!state.HasGear[first]) first++; var record = world.Roster.Get(state.Party[first]); var g = record.Gear; vram.GearPage(record.Mounted, g.WeaponId, g.SecondGunId, g.Accessories); }
         if (name == "equip") { var record = world.Roster.Get(state.Party[state.Member]); vram.EquipPage(record.Id, record.WeaponId, record.Accessories); }

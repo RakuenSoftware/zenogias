@@ -16,7 +16,7 @@ Everything runs as retail code except what touches hardware or the disc:
     code at work+0x325: 1 down, 3 up, 4 confirm, 5 cancel, 8 nothing).
 Each screen is a pad script from the main menu; the last frame's packets (DrawOTag order) are written as canonical lines,
 with the VRAM words every textured packet samples (its texel rectangle and its CLUT row).
-Usage: validate_menu_draw_retail.py [disc1.bin] --export=FILE   (the C# contracts compare: --menu-draw-cases=FILE)
+Usage: validate_menu_draw_retail.py [disc1.bin] --export=FILE [--only=NAME,..]   (the C# contracts compare: --menu-draw-cases=FILE)
 """
 import sys,struct,json
 from pathlib import Path
@@ -294,6 +294,16 @@ SCRIPTS['file-save']=[8]*40+[4]+[8]*140
 # At a save point, played: File, Save (Confirm), block 1 (Confirm), "This block is free. Save?" Yes (Left, Confirm), the
 # card written (bu00:BASLUS-006640), "Finished" (Confirm), back at the top level; File again (Confirm): the used block.
 SCRIPTS['file-saved']=[8]*40+[4]+[8]*60+[4]+[8]*60+[4]+[8]*40+[2]+[8]*10+[4]+[8]*150+[4]+[8]*120+[4]+[8]*140
+# The save's screens on the way (801cbd90, block choice 801ca750 mode 2): the block choice on block 1 (the highlight
+# 801cf37c, the red outline, the block cursor 801c9930), moved right one column and down one row (block 5); "This block is
+# free. Save?" (801cacf8(5fh): window slot 2, three text records, cursor 3 on No); Yes (Left: cursor 2); "Finished"
+# (801cacf8(5ch)) over the full green progress bar (801cff64, [33ch]+52h = 2).
+SCRIPTS['file-block']=[8]*40+[4]+[8]*60+[4]+[8]*60
+SCRIPTS['file-block-moved']=[8]*40+[4]+[8]*60+[4]+[8]*60+[0]+[8]*10+[1]+[8]*30
+SCRIPTS['file-ask']=[8]*40+[4]+[8]*60+[4]+[8]*60+[4]+[8]*40
+SCRIPTS['file-ask-yes']=[8]*40+[4]+[8]*60+[4]+[8]*60+[4]+[8]*40+[2]+[8]*10
+SCRIPTS['file-finished']=[8]*40+[4]+[8]*60+[4]+[8]*60+[4]+[8]*40+[2]+[8]*10+[4]+[8]*150
+for _name in ('file-block','file-block-moved','file-ask','file-ask-yes','file-finished'):REQUEST[_name]=1
 def alphabet_rects(image):
     """The menu bundle's 8 x 8 alphabet (glyphs 10..61 of the glyph table, part 2): the VRAM rectangles its quads sample and
     their CLUT rows. Recorded with the title so the port's added Settings label (MenuTitleScreen) is checked against the
@@ -316,8 +326,10 @@ def played(image,codes):
 def main():
     image=next((a for a in sys.argv[1:] if not a.startswith('--')),'/home/virant/dev/wol/xeno/disc1.bin')
     export=next((a[9:] for a in sys.argv if a.startswith('--export=')),None)
+    only=next((a[7:].split(',') for a in sys.argv if a.startswith('--only=')),None)
     screens=[]
     for name,script in SCRIPTS.items():
+        if only and name not in only:continue
         machine=Machine(image,mode=MODES.get(name,0))
         if name in REQUEST:machine.cpu.mem_write(P(0x80059171),bytes((REQUEST[name],)))
         # The File entry reads the cards: an empty formatted card in port 1, none in port 2.
@@ -331,8 +343,15 @@ def main():
         def tick(m,a,s_,_,ticks=ticks):
             if machine.a(3)&0xff==0:ticks[0]+=1
         def drawn(m,a,s_,_,ticks=ticks):ticks[1]=ticks[0]
+        # 801d01d0 (the cards element, one call a frame while File shows): its calls step the highlight's level (work+4d4h,
+        # reset once at the menu's start by 801c6d5c) and the icons' animation (work+4cch/4d0h).
+        cards=[0,0]
+        def card_tick(m,a,s_,_,cards=cards):cards[0]+=1
+        def card_drawn(m,a,s_,_,cards=cards):cards[1]=cards[0]
         machine.cpu.hook_add(UC_HOOK_CODE,tick,begin=0x801db0a8,end=0x801db0a8)
         machine.cpu.hook_add(UC_HOOK_CODE,drawn,begin=0x80044bd0,end=0x80044bd0)
+        machine.cpu.hook_add(UC_HOOK_CODE,card_tick,begin=0x801d01d0,end=0x801d01d0)
+        machine.cpu.hook_add(UC_HOOK_CODE,card_drawn,begin=0x80044bd0,end=0x80044bd0)
         machine.run(codes=script)
         frame=[list(struct.unpack('<%dI'%(len(p)//4),p)) for p in machine.frames[-1]]
         settled=machine.frames[-1]==machine.frames[-2]
@@ -340,7 +359,7 @@ def main():
         shown=texel_rects(frame)+(alphabet_rects(image) if name=='title' else [])
         rects=[dict(x=x,y=y,w=w,h=h,words=bytes(b for r in range(h) for b in machine.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]).hex()) for x,y,w,h in sorted(set(shown))]
         gold=struct.unpack('<I',machine.cpu.mem_read(P(0x8006ef58),4))[0]
-        screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,list_cursor_calls=ticks[1],lines=text,vram=rects,
+        screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,list_cursor_calls=ticks[1],card_calls=cards[1],lines=text,vram=rects,
             shop_inputs=[c for c in prelude if c!=8] if prelude else [],gold=gold,request_mode=REQUEST.get(name,0),
             card={n:bytes(d).hex() for n,d in ports[0].items()}))
         print('MENU_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d'%(name,len(machine.frames),settled,len(frame),len(text),len(rects)))
