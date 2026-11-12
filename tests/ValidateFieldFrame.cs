@@ -1,0 +1,70 @@
+using Godot;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Xeno.Tests;
+
+/// <summary>
+/// The port's side of the whole-frame field comparison (tests/fieldvm/retail_field_frame.py is retail's): New Game's
+/// campaign from the kernel, field F entered at entry E as the save record starts it, run by its own scripts with no input,
+/// one field frame (<see cref="DiscFieldView.Tick"/>) per step. After field frames N1, N2, ... (the count of field main-loop
+/// passes, 800782d4) it saves the drawn frame (PNG at the window's size) and prints the camera words: the drawn eye and
+/// target (800af880 / 800af890) and the projection distance (800af9f8).
+/// Args: --disc-root=PATH --field=F [--entry=E] --frames=N1,N2,.. --capture=PREFIX (PREFIX-fNNNN.png) [--trace-camera]
+/// (the drawn eye and target after every frame).
+/// </summary>
+public partial class ValidateFieldFrame : Node
+{
+    public override async void _Ready()
+    {
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        GetTree().CurrentScene = null;
+        int code = 1;
+        try
+        {
+            int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; bool trace = false;
+            foreach (string arg in OS.GetCmdlineUserArgs())
+            {
+                if (arg.StartsWith("--field=", StringComparison.Ordinal)) field = int.Parse(arg[8..]);
+                else if (arg.StartsWith("--entry=", StringComparison.Ordinal)) entry = int.Parse(arg[8..]);
+                else if (arg.StartsWith("--frames=", StringComparison.Ordinal)) frames = new SortedSet<int>(arg[9..].Split(',').Select(int.Parse));
+                else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) capture = arg[10..];
+                else if (arg == "--trace-camera") trace = true;
+            }
+            var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false);
+            // Captures show each tick's own poses: the engine's render-rate blending between ticks is off here.
+            GetNode<Wol.Engine.SceneManager>("/root/SceneManager").PresentationInterpolation = false;
+            var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
+            loop.Campaign = null; loop.ChangeField(field, entry);
+            for (int wait = 0; wait < 600 && !IsInstanceValid(loop.DiscField); wait++)
+            {
+                if (loop.Failure != "") throw new InvalidOperationException(loop.Failure.Split('\n')[0]);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+            var view = loop.DiscField ?? throw new InvalidOperationException($"Field {field} did not start.");
+            loop.Paused = true; // only this validator ticks the field (DiscFieldReady unpaused the loop's own 30 Hz ticks)
+            int done = 0, last = frames.Max;
+            while (done < last)
+            {
+                if (loop.Failure != "") throw new InvalidOperationException(loop.Failure.Split('\n')[0]);
+                if (!IsInstanceValid(loop.DiscField) || loop.DiscField != view) { GD.Print($"FIELD_FRAME left field={field} after={done}"); break; }
+                view.Tick(0); done++;
+                var eased = view.Host.Camera;
+                if (trace) GD.Print($"FIELD_FRAME_CAMERA frame={done} eye={eased.EyeDrawn.X},{eased.EyeDrawn.Y},{eased.EyeDrawn.Z} target={eased.TargetDrawn.X},{eased.TargetDrawn.Y},{eased.TargetDrawn.Z} heading={eased.Heading:x} goal={eased.HeadingGoal:x} angles={eased.AngleX:x},{eased.AngleZ:x} mode={eased.Mode:x} bank={view.Host.Sound.MusicBankLoading} pending={view.Host.Sound.PendingMusic} fx1={view.State.Screen.Effects[1].Red >> 8}");
+                if (!frames.Contains(done)) continue;
+                // One engine frame passes (the screen layer's controls run their _Process, as between any two ticks of a
+                // played field), then the drawn frame is read.
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                using var image = GetViewport().GetTexture().GetImage();
+                string path = $"{capture}-f{done:d4}.png"; image.SavePng(path);
+                var camera = view.Host.Camera;
+                GD.Print($"FIELD_FRAME field={field} frame={done} eye={camera.EyeDrawn.X},{camera.EyeDrawn.Y},{camera.EyeDrawn.Z} target={camera.TargetDrawn.X},{camera.TargetDrawn.Y},{camera.TargetDrawn.Z} distance={camera.Distance} projection={camera.Projection} godot_eye={view.Field.Camera.GlobalPosition} scene_eye={view.Field.CameraEye} expected={XenoFieldHost.ToScene(camera.EyeDrawn)} fx0={view.State.Screen.Effects[0].Red >> 8},{view.State.Screen.Effects[0].Green >> 8},{view.State.Screen.Effects[0].Blue >> 8}/{view.State.Screen.Effects[0].Mode}/{view.State.Screen.Effects[0].Ticks} fx1={view.State.Screen.Effects[1].Red >> 8},{view.State.Screen.Effects[1].Green >> 8},{view.State.Screen.Effects[1].Blue >> 8}/{view.State.Screen.Effects[1].Mode}/{view.State.Screen.Effects[1].Ticks} fog={view.Host.Lighting.Fog}:{view.Host.Lighting.FogNear}-{view.Host.Lighting.FogFar}:{view.Host.Lighting.FogRed},{view.Host.Lighting.FogGreen},{view.Host.Lighting.FogBlue} cue={view.Host.Lighting.CueRed},{view.Host.Lighting.CueGreen},{view.Host.Lighting.CueBlue} ambient={view.Host.Lighting.AmbientRed} warp={view.State.Screen.Warp.Active}/{view.Field.ScreenWarp?.Visible} compass={(view.Compass == null ? "none" : $"{view.Compass.Visible}/{view.Compass.Shown}")} hidden={view.State.CompassHidden} size={image.GetWidth()}x{image.GetHeight()} png={path}");
+            }
+            code = 0;
+        }
+        catch (Exception error) { GD.PrintErr("FIELD_FRAME error " + error); }
+        GetTree().Quit(code);
+    }
+}

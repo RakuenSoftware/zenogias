@@ -100,8 +100,7 @@ public sealed partial class XenogearsCombatRules
         var choice = battle.Controls.Automatic; var entity = actor.Character; choice.Ability = 0;
         if (!actor.Mounted)
         {
-            if (world.NextRandom() % 100 < 10 && (entity.CommandsEnabled & 0x100) == 0)
-                return new(false, "8009bb80: the automatic turn rolled the Gear (command 4, 800826cc) with the Gear command enabled; the slot's halfword [800c3eac] + slot*40h + 2ah that allows it and the boarding command are not modelled.");
+            if (world.NextRandom() % 100 < 10 && (entity.CommandsEnabled & 0x100) == 0 && actor.GearCommandHalfword == 0) { choice.Kind = 4; return CommandResult.Success; }
             int loadout = entity.CommandLoadout;
             if (world.NextRandom() % 100 < 25 && (entity.CommandsEnabled & 0x20) == 0)
             {
@@ -121,14 +120,14 @@ public sealed partial class XenogearsCombatRules
     /// <summary>
     /// 80083ff4(actor, slot): filled (800d2dcc), placement byte 0 (800c3eb7), and a mounted slot's Gear +7ch (+120h), an
     /// on-foot slot's route from the actor's row open ([800d3364] + 140h + actor row*40h + row*8 = 0) and entity +7ch,
-    /// without bits c001h. 1 eligible, 0 not, -1 for a row outside the four on-foot rows the table holds.
+    /// without bits c001h. 1 eligible, 0 not, -1 for a row outside the eight rows the table holds.
     /// </summary>
     private static int AutomaticTargetEligible(BattleState battle, BattleParticipant actor, int slot)
     {
         var target = battle[slot];
         if (!target.Filled || target.HiddenState != 0) return 0;
         if (target.Mounted) return (target.Character.Gear.Status7c & 0xc001) == 0 ? 1 : 0;
-        if ((uint)actor.Row >= 4 || (uint)target.Row >= 4) return -1;
+        if ((uint)actor.Row >= 8 || (uint)target.Row >= 8) return -1;
         if (!battle.AccessibleRows[actor.Row, target.Row]) return 0;
         return (target.Character.Status7c & 0xc001) == 0 ? 1 : 0;
     }

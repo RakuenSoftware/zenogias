@@ -33,6 +33,17 @@ public sealed class BattleParticipant
     public long MaxHp => Mounted ? Character.Gear.MaxHp : Character.MaxHp;
     public int Status7c => Mounted ? Character.Gear.Status7c : Character.Status7c;
     public int Row, Member,FootRow,CurrentTarget = -1;
+    /// <summary>[800c3eac] + slot*40h + 1ch..3ah: the slot's command table, sixteen halfwords, entry i the constant 800c3234[i]
+    /// = 8000h &gt;&gt; i masked by the entity's +7ah, here as one mask (entry i nonzero = bit 8000h &gt;&gt; i set: the command is
+    /// refused). Every command phase builds it (<see cref="XenogearsCombatRules.CommandTable"/>, 800802f8..800804e8); the
+    /// command ring, the attack inputs and the command handlers read it (80081200.., 80086514.., 8008d828).</summary>
+    public int CommandTable;
+    /// <summary>Entry 7 (+2ah) of <see cref="CommandTable"/>, the Gear command's halfword. The loader (801e51e8) copies it
+    /// from +7ah and sets it to 100h when the slot has no Gear (entity +a0h = ffh) or the formation has flag 40h
+    /// (801e5220..801e528c); every command phase copies it again (80080160 -> 800802f8); the automatic turn (80080c94) reads
+    /// it as it stands (8009bb80). Nonzero: the Gear cannot be called.
+    /// Every writer stores 0 or the constant 100h; the readers test it against 0, so any nonzero value sets the entry.</summary>
+    public int GearCommandHalfword { get => CommandTable & 0x100; set => CommandTable = value != 0 ? CommandTable | 0x100 : CommandTable & ~0x100; }
     /// <summary>Retail side byte 800c3eba + slot*0x1c: 1 when the current target's home x (+0e) is below the participant's own
     /// (80085310); the turn routine sets it with the target (800721ac) and the sprites face by it (800baeb8: heading 800h).</summary>
     public bool Side;
@@ -127,6 +138,10 @@ public sealed class TurnEndPoses
 {
     public bool Presented;
     public long Requested, Completed;
+    /// <summary>The slot whose turn-end results (80085b58) the popup 800be538 shows before the end poses, or -1.</summary>
+    public int ResultSlot = -1;
+    /// <summary>The results 800be538 is handed (a1..a3): HP, EP and fuel amounts; zero ones have no number.</summary>
+    public int ResultHp, ResultEp, ResultFuel;
 }
 
 public sealed class BattleTiming
@@ -173,14 +188,15 @@ public sealed class BattleState
     public BattleControls Controls { get; } = new();
     public BattleItems Items { get; } = new();
     public BattleSelection Selection { get; } = new();
-    public AbilityTargets AbilityTargets { get; } = new();
+    public AbilityTargets AbilityTargets { get; }
     public BattleDamageDisplays Displays { get; } = new();
     public EnemyDecisions Decisions { get; } = new();
     public BattleCinematicState? Script;
     public bool[,] PlayerForms { get; }=new bool[3,2];
     public TargetNavigation Navigation { get; } = new();
     public TargetPriority Priority { get; } = new();
-    public bool[,] AccessibleRows { get; } = new bool[4, 4];
+    /// <summary>[origin][target] for the eight rows the arena configuration holds: config +140h + (origin*8 + target)*8 is zero.</summary>
+    public bool[,] AccessibleRows { get; } = new bool[8, 8];
     public int SentinelRow;
     public BattlePhase Phase;
     public TurnCycle Cycle { get; set; } = new();
@@ -256,6 +272,53 @@ public sealed class BattleState
         return CommandResult.Success;
     }
 
+    /// <summary>80087edc(slot, target), the row move of an on-foot fighter: nothing when both row bytes (800c3eb4) are the same;
+    /// the destination is the target's row byte in the rows 800d301c + (row + 8)*4 when an enemy slot moves to a party
+    /// target, else in 800d301c + row*4 (an enemy moving to an enemy target included); nothing when that row's count is 4 or
+    /// more. Otherwise 800883ac(slot) leaves the current row, the count rises by one, the member byte (800c3eb5) is the first
+    /// clear bit of the row's member byte (80089c9c, at most 4), the row byte becomes the target's and the home (800c3ebe/c0)
+    /// the row's spot (arena configuration +4 + row*20h + member*4 for the party, +10h for an enemy). The target's row byte
+    /// is a Gear row when the target is mounted; the move reads it all the same.</summary>
+    public CommandResult MoveRow(int slot,int target)
+    {
+        if((uint)slot>=SlotCount || (uint)target>=SlotCount)return new(false,$"80087edc: slots {slot} / {target} lie outside the battle.");
+        var actor=_participants[slot];int row=_participants[target].Row;
+        if(actor.Row==row)return CommandResult.Success;
+        int side=slot>=3 && target<3?8:0;
+        if((uint)(row+side)>=(uint)Formations.Length)return new(false,$"80087edc: slot {target}'s row byte {row} names no row (800d301c + {row + side:x}h*4).");
+        if(Formations[row+side].Count>=4)return CommandResult.Success;
+        if((uint)row>=(uint)RowPositions.Length)return new(false,$"80087edc: row {row} has no spots in the arena configuration (+4 + row*20h).");
+        if(!LeaveRow(actor,actor.Mounted))return new(false,$"80087edc: slot {slot} has no formation row to leave (800883ac).");
+        ref var destination=ref Formations[row+side];
+        destination.Count=(destination.Count+1)&0xff;
+        int member=0;while(member<4 && (destination.MemberMask&(1<<member))!=0)member++;
+        actor.Member=member;actor.Row=row;destination.MemberMask=(destination.MemberMask|(1<<member))&0xff;
+        actor.Home=RowPositions[row][member+(slot<3?0:3)];
+        return CommandResult.Success;
+    }
+
+    /// <summary>800881b8(slot, target), the row move of a mounted fighter: nothing when both row bytes (800c3eb4) are the same;
+    /// the destination is the target's row in the party Gear rows (800d301c + (row + 10h)*4), or in the enemy Gear rows
+    /// (+ 18h) when an enemy slot moves to a party target; nothing when that row's count is nonzero. Otherwise 800883ac(slot)
+    /// leaves the current row, the member byte 800c3eb5 becomes 0 and the row byte the target's, the row's count and member
+    /// bytes 1, and the home (800c3ebe/c0) the row's Gear spot of the slot's side (arena configuration +100h + row*8 for the
+    /// party, +104h for an enemy).</summary>
+    public CommandResult MoveGearRow(int slot,int target)
+    {
+        if((uint)slot>=SlotCount || (uint)target>=SlotCount)return new(false,$"800881b8: slots {slot} / {target} lie outside the battle.");
+        var actor=_participants[slot];int row=_participants[target].Row;
+        if(actor.Row==row)return CommandResult.Success;
+        int side=target<3 && slot>=3?0x18:0x10;
+        if((uint)(row+side)>=(uint)Formations.Length)return new(false,$"800881b8: slot {target}'s row byte {row} names no Gear row (800d301c + {row + side:x}h*4).");
+        if(Formations[row+side].Count!=0)return CommandResult.Success;
+        if((uint)row>=8)return new(false,$"800881b8: Gear row {row} has no spot in the arena configuration (+100h + row*8).");
+        if(!LeaveRow(actor,actor.Mounted))return new(false,$"800881b8: slot {slot} has no formation row to leave (800883ac).");
+        actor.Member=0;actor.Row=row;
+        Formations[row+side].Count=1;Formations[row+side].MemberMask=1;
+        actor.Home=GearPositions[row,slot<3?0:1];
+        return CommandResult.Success;
+    }
+
     /// <summary>The end of a boarding, after its drawing (800826cc and battle event 39 801e80f0 alike): entity +15a |= 80h
     /// (no status takes, 800979a4); 800883ac(slot) while the mounted byte 800d32a1 is still 0 leaves the on-foot row at
     /// the row byte <see cref="PlaceGear"/> wrote (count - 1 as a byte, the member bit 800c3eb5 cleared); then the battle
@@ -295,6 +358,7 @@ public sealed class BattleState
 
     internal BattleState(XenoWorld world)
     {
+        AbilityTargets = new(world);
         for (int slot = 0; slot < SlotCount; slot++)
         {
             _participants[slot] = slot < 3 ? new(world.Roster,slot,world.BattlePartyMember(slot),world.PartyRecord(slot) is { Mounted: true }) : new(slot);
@@ -303,7 +367,7 @@ public sealed class BattleState
     }
 }
 
-public enum CombatOperation : byte { Physical, Healing, ResourceDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction, Recovery, GearRepair, GearStatus, GearFuel, ReloadAllReadiness, SetHidden, ClearStatus, GearFrameRepair, ChooseAutomaticCommand, PayAutomaticEther }
+public enum CombatOperation : byte { Physical, Healing, ResourceDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction, Recovery, GearRepair, GearStatus, GearFuel, ReloadAllReadiness, SetHidden, ClearStatus, GearFrameRepair, ChooseAutomaticCommand, PayAutomaticEther, PrepareBoarding }
 
 /// <summary>Concrete, load-bound request parameters; participant references never contain stat copies.</summary>
 public readonly record struct CombatCommand(

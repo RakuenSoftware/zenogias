@@ -39,6 +39,13 @@ public sealed class MenuPacket
     public static MenuPacket ShadedQuad(ReadOnlySpan<(int X, int Y)> corners, ReadOnlySpan<int> rgb, bool semi) =>
         new([(uint)(0x38 | (semi ? 2 : 0)) << 24 | (uint)rgb[0] & 0xffffff, Point(corners[0].X, corners[0].Y), (uint)rgb[1] & 0xffffff, Point(corners[1].X, corners[1].Y),
             (uint)rgb[2] & 0xffffff, Point(corners[2].X, corners[2].Y), (uint)rgb[3] & 0xffffff, Point(corners[3].X, corners[3].Y)]);
+    /// <summary>POLY_GT4 (code 3ch | 2 semi-transparent | 1 raw texture): corners in the GPU's order, one colour per corner,
+    /// texels as <see cref="TexturedQuad"/>.</summary>
+    public static MenuPacket ShadedTexturedQuad(ReadOnlySpan<(int X, int Y)> corners, ReadOnlySpan<(int U, int V)> texels, ReadOnlySpan<int> rgb, int clut, int page, bool semi, bool raw) =>
+        new([(uint)(0x3c | (semi ? 2 : 0) | (raw ? 1 : 0)) << 24 | (uint)rgb[0] & 0xffffff, Point(corners[0].X, corners[0].Y), Texel(texels[0].U, texels[0].V, clut),
+            (uint)rgb[1] & 0xffffff, Point(corners[1].X, corners[1].Y), Texel(texels[1].U, texels[1].V, page),
+            (uint)rgb[2] & 0xffffff, Point(corners[2].X, corners[2].Y), Texel(texels[2].U, texels[2].V, 0),
+            (uint)rgb[3] & 0xffffff, Point(corners[3].X, corners[3].Y), Texel(texels[3].U, texels[3].V, 0)]);
     /// <summary>LINE_F2 (code 40h | 2 semi-transparent): one segment.</summary>
     public static MenuPacket Line((int X, int Y) from, (int X, int Y) to, int rgb, bool semi) =>
         new([(uint)(0x40 | (semi ? 2 : 0)) << 24 | (uint)rgb & 0xffffff, Point(from.X, from.Y), Point(to.X, to.Y)]);
@@ -67,7 +74,10 @@ public sealed class MenuPacket
             if (code is >= 0x2c and <= 0x2f) { line.Append($" {word & 0xffffff:x6} {P(at + 1)}{P(at + 3)}{P(at + 5)}{P(at + 7)} {T(at + 2)}{T(at + 4)}{T(at + 6)}{T(at + 8)} clut={Words[at + 2] >> 16:x4} page={Words[at + 4] >> 16 & 0xffff:x4}"); size = 9; }
             else if (code is >= 0x28 and <= 0x2b) { line.Append($" {word & 0xffffff:x6} {P(at + 1)}{P(at + 2)}{P(at + 3)}{P(at + 4)}"); size = 5; }
             else if (code is >= 0x38 and <= 0x3b) { line.Append($" {word & 0xffffff:x6},{Words[at + 2] & 0xffffff:x6},{Words[at + 4] & 0xffffff:x6},{Words[at + 6] & 0xffffff:x6} {P(at + 1)}{P(at + 3)}{P(at + 5)}{P(at + 7)}"); size = 8; }
+            else if (code is >= 0x3c and <= 0x3f) { line.Append($" {word & 0xffffff:x6},{Words[at + 3] & 0xffffff:x6},{Words[at + 6] & 0xffffff:x6},{Words[at + 9] & 0xffffff:x6} {P(at + 1)}{P(at + 4)}{P(at + 7)}{P(at + 10)} {T(at + 2)}{T(at + 5)}{T(at + 8)}{T(at + 11)} clut={Words[at + 2] >> 16:x4} page={Words[at + 5] >> 16 & 0xffff:x4}"); size = 12; }
             else if (code is >= 0x40 and <= 0x43) { line.Append($" {word & 0xffffff:x6} {P(at + 1)}{P(at + 2)}"); size = 3; }
+            else if (code is >= 0x64 and <= 0x67) { line.Append($" {word & 0xffffff:x6} {P(at + 1)} {T(at + 2)} clut={Words[at + 2] >> 16:x4} {P(at + 3)}"); size = 4; }
+            else if (code is >= 0x60 and <= 0x63) { line.Append($" {word & 0xffffff:x6} {P(at + 1)} {P(at + 2)}"); size = 3; }
             else if (code is >= 0x48 and <= 0x4b)
             {
                 // A flat poly-line: its vertices up to the terminator (5xxx5xxxh).

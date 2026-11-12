@@ -10,15 +10,15 @@ internal static class EncounterContracts
 {
     public static void Run(string file)
     {
-        using var fixture=JsonDocument.Parse(File.ReadAllText(file));int formations=0,attacks=0,cycles=0;long totalBytes=0,maxLoadBytes=0,maxAttackTicks=0;
+        using var fixture=JsonDocument.Parse(File.ReadAllText(file));using var disc=DiscEncounterFixture.Disc(fixture.RootElement);int formations=0,attacks=0,cycles=0;long totalBytes=0,maxLoadBytes=0,maxAttackTicks=0;
         long frequency=System.Diagnostics.Stopwatch.Frequency;_=System.Diagnostics.Stopwatch.GetTimestamp();
-        TurnKindEncounterContracts.Run(fixture.RootElement);
+        TurnKindEncounterContracts.Run(fixture.RootElement,disc);
         var executor=new CommandExecutor<XenoWorld,CombatCommand>(new XenogearsCombatRules());
         if(fixture.RootElement.TryGetProperty("gear_encounters",out var gearCases))foreach(var test in gearCases.EnumerateArray())
         {
             var world=new XenoWorld();var fei=CharacterState.ReadDisc(0,test.GetProperty("character"));fei.Gear.Id=test.GetProperty("gear").GetInt32();fei.Mounted=true;
             world.Roster.AddInactive(fei);world.Roster.SetActive(new[]{0});foreach(var fielded in world.Roster.Active)fielded.Available=true;
-            var source=test.GetProperty("encounter");var encounter=new BattleEncounter(world,source,executor);var state=encounter.State;
+            var encounter=DiscEncounterFixture.Load(world,disc,test,executor,out var gearDocument);using var gearOwned=gearDocument;var source=gearDocument.RootElement;var state=encounter.State;
             if(!ReferenceEquals(fei,state[0].Character) || !ReferenceEquals(fei.Gear,state[0].Character.Gear) || state[0].Hp!=1800 || state[0].Row!=0 || state.Formations[16].Count!=1)throw new Exception("Mounted encounter detached the pilot's Gear or used an on-foot row.");
             foreach(var enemy in source.GetProperty("enemies").EnumerateArray())
             {
@@ -88,10 +88,10 @@ internal static class EncounterContracts
         if(fixture.RootElement.TryGetProperty("recipient_encounters",out var recipientCases))
         {
             int recipientPlans=0;
-            foreach(var source in recipientCases.EnumerateArray())
+            foreach(var reference in recipientCases.EnumerateArray())
             {
                 var world=new XenoWorld();var fei=new CharacterState(0){Hp=100,MaxHp=100,Attack=21,Hit=85,Agility=10,ApPerTurn=3};var citan=new CharacterState(2){Hp=120,MaxHp=120,Attack=24,Hit=90,Agility=12,ApPerTurn=3,CommandLoadout=2};
-                world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(new[]{0,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;var encounter=new BattleEncounter(world,source,executor);var state=encounter.State;
+                world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(new[]{0,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;var encounter=DiscEncounterFixture.Load(world,disc,reference,executor,out var recipientDocument);using var recipientOwned=recipientDocument;var source=recipientDocument.RootElement;var state=encounter.State;
                 int mask=0;for(int slot=0;slot<11;slot++)if(state[slot].Filled)mask|=1<<slot;
                 foreach(int actor in state.Cycle.Enemies)for(int record=0;record<source.GetProperty("enemy_attacks").GetArrayLength();record++)
                 {
@@ -109,13 +109,13 @@ internal static class EncounterContracts
             }
             Console.WriteLine($"XENO_NATIVE_SAME_SIDE_TARGETS_PASS encounters={recipientCases.GetArrayLength()} plans={recipientPlans} self=1 allies=1 opponents=1 canonical_records=1");
         }
-        foreach (var source in fixture.RootElement.GetProperty("encounters").EnumerateArray()) for (int size=1;size<=2;size++)
+        foreach (var reference in fixture.RootElement.GetProperty("encounters").EnumerateArray()) for (int size=1;size<=2;size++)
         {
             var world=new XenoWorld();world.Inventory.Categories=[new ItemStack[150],new ItemStack[100],new ItemStack[200],new ItemStack[100],new ItemStack[150]];var fei=new CharacterState(0) { Hp=100,MaxHp=100,Attack=21,Hit=85,Agility=10,ApPerTurn=3,LearningRate=2 };
             var citan=new CharacterState(2) { Hp=120,MaxHp=120,Attack=24,Hit=90,Agility=12,ApPerTurn=3,CommandLoadout=2 };
             world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(size==1?new[]{0}:new[]{0,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;
-            BattleEncounter encounter;long beforeLoad=GC.GetAllocatedBytesForCurrentThread();
-            using (var document=JsonDocument.Parse(source.GetRawText())) encounter=new(world,document.RootElement,executor);
+            long beforeLoad=GC.GetAllocatedBytesForCurrentThread();
+            var encounter=DiscEncounterFixture.Load(world,disc,reference,executor,out var encounterDocument);using var encounterOwned=encounterDocument;var source=encounterDocument.RootElement;
             maxLoadBytes=Math.Max(maxLoadBytes,GC.GetAllocatedBytesForCurrentThread()-beforeLoad);
             var state=encounter.State;
             if (!ReferenceEquals(state[0].Character,fei) || size==2 && !ReferenceEquals(state[1].Character,citan) || fei.Hp!=100 || citan.Hp!=120 || world.Roster.Active.Count!=size || world.Roster.Inactive.Count!=2-size) throw new Exception("Encounter import replaced or modified campaign character records.");

@@ -28,7 +28,7 @@ public partial class ValidateDiscWorldMap : Node
     private static readonly Dictionary<string, string> Buttons = new() { ["confirm"] = "ui_accept", ["cancel"] = "ui_cancel", ["l1"] = "field_camera_left", ["r1"] = "field_camera_right", ["l2r2"] = "field_l2+field_r2", ["start"] = "field_start", ["select"] = "field_select" };
     private string _capture = ""; private int _captures;
     private string? _held;
-    private int _dismountTick = -1, _boardTick = -1;
+    private int _dismountTick = -1, _boardTick = -1, _objectCaptures;
     /// <summary>The map's start pause as a player sees it: when it began, the play time and party place it found.</summary>
     private int _pauseTick = -1, _pauses; private uint _pausePlayTime; private (int X, int Z) _pausePlace;
 
@@ -282,6 +282,49 @@ public partial class ValidateDiscWorldMap : Node
                     }
                     if (_boardTick >= 0 && tick - _boardTick is 30 or 240) { GD.Print($"DISC_WORLDMAP in Gear tick={tick} gear=({owner.Gear?.X >> 12},{owner.Gear?.Z >> 12}) state={owner.Gear?.State}"); await Capture("boarded"); }
                     if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} particles={owner.Effects?.Live ?? -1} packets={owner.Packets.Count} configuration={owner.Package.Configuration} groups=[{string.Join(',', (owner.Effects?.GroupsOn() ?? []).Select(g => g.ToString("x")))}] camera=({owner.Camera?.Yaw ?? -1},{owner.Camera?.Pitch ?? 0},{(owner.Camera?.Distance ?? 0) >> 12},{owner.Camera?.Index ?? -1}) prompt=\"{(loop.WorldMapView.Field.InputPrompt.Visible ? loop.WorldMapView.Field.InputPrompt.Text : "")}\"");
+                    // The object tasks' instances (WorldMapSeaObjectSet.Owned) as the scene draws them: shown, and where on the screen.
+                    if (tick % 120 == 0 && owner.SeaObjects is { } seaObjects)
+                    {
+                        var eye = loop.WorldMapView.GetViewport().GetCamera3D(); var screen = loop.WorldMapView.GetViewport().GetVisibleRect();
+                        string Drawn(int index)
+                        {
+                            if (!loop.WorldMapView.Field.Actors.TryGetValue((100 + index).ToString(System.Globalization.CultureInfo.InvariantCulture), out var node)) return $"{index}:no_actor";
+                            var at = node.GlobalPosition; bool behind = eye.IsPositionBehind(at); var p = eye.UnprojectPosition(at);
+                            // The drawn meshes' corners on the screen (their box, clipped to nothing when behind the eye).
+                            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+                            foreach (var mesh in node.FindChildren("*", "MeshInstance3D", true, false).OfType<MeshInstance3D>())
+                            {
+                                var box = mesh.GetAabb();
+                                for (int corner = 0; corner < 8; corner++)
+                                {
+                                    var world = mesh.GlobalTransform * box.GetEndpoint(corner); if (eye.IsPositionBehind(world)) continue;
+                                    var q = eye.UnprojectPosition(world); x0 = Math.Min(x0, q.X); y0 = Math.Min(y0, q.Y); x1 = Math.Max(x1, q.X); y1 = Math.Max(y1, q.Y);
+                                }
+                            }
+                            string extent = x0 <= x1 ? $":box=({x0:0},{y0:0})-({x1:0},{y1:0})" : ":box=none";
+                            return $"{index}:{(node.IsVisibleInTree() ? "shown" : "hidden")}:{(behind ? "behind" : screen.HasPoint(p) ? $"on_screen({p.X:0},{p.Y:0})" : $"off_screen({p.X:0},{p.Y:0})")}{extent}:turn={seaObjects.Instances[index].Rotation.M01}:{Handedness(seaObjects.Instances[index], at)}";
+                        }
+                        // Handedness: the instance's place through retail's view 8009c808 (rows of the draw task's matrix over the
+                        // place relative to the target 8009be28, y absolute) against the scene camera's view of the drawn node.
+                        // Both are the horizontal tangent x / depth; the same sign is the same side of the screen as retail.
+                        string Handedness(WorldMapLandmarkInstance instance, Vector3 drawn)
+                        {
+                            var camera = owner.Camera!; var v = camera.View;
+                            long px = instance.X - (camera.Target[0] >> 12), py = instance.Y, pz = instance.Z - (camera.Target[2] >> 12);
+                            double vx = (v.M00 * px + v.M01 * py + v.M02 * pz) / 4096.0 + v.Tx, vz = (v.M20 * px + v.M21 * py + v.M22 * pz) / 4096.0 + v.Tz;
+                            var local = eye.GetCameraTransform().AffineInverse() * drawn; var p2 = eye.UnprojectPosition(drawn);
+                            double ours = (p2.X - screen.Size.X / 2) / (screen.Size.Y / 2) * Math.Tan(eye.Fov * Math.PI / 360);
+                            return $"retail_tan={vx / vz:0.000}:scene_tan={ours:0.000}:camera_local_x={local.X:0.00}";
+                        }
+                        GD.Print($"DISC_WORLDMAP objects tick={tick} configuration={owner.Package.Configuration} tasks=[{string.Join(',', seaObjects.Tasks.Select(t => $"{t.SlotIndex}:{t.ListedInit:x8}"))}] instances=[{string.Join(' ', seaObjects.Owned.Select(Drawn))}]");
+                        // The first frames whose object instances lie wholly on the screen are captured at that same frame.
+                        if (_objectCaptures < 2 && seaObjects.Owned.Count > 0 && seaObjects.Owned.All(index => Drawn(index) is var line && line.Contains("box=(") && !line.Contains("box=(-") && Inside(line))) { _objectCaptures++; await Capture("objects"); }
+                        bool Inside(string line)
+                        {
+                            var box = line[(line.IndexOf("box=(", StringComparison.Ordinal) + 5)..]; var numbers = System.Text.RegularExpressions.Regex.Matches(box, "-?[0-9]+").Take(4).Select(m => float.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                            return numbers.Length == 4 && numbers[0] >= 0 && numbers[1] >= 0 && numbers[2] <= screen.Size.X && numbers[3] <= screen.Size.Y;
+                        }
+                    }
                     // A shown exit name (stage 2): confirm enters it as a player does.
                     if (stage == 2 && loop.WorldMapView.Field.InputPrompt.Visible && exitRoute is null or { Done: true }) { confirmAge++; Hold(confirmAge % 12 < 2 ? "ui_accept" : null); loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
                 }

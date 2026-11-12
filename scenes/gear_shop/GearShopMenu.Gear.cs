@@ -115,11 +115,9 @@ public partial class GearShopMenu
     private static void LightGear(FieldScene scene)
     {
         const string Light = "gear-merchant-light-0";
-        double back = GearShopGear.BackColour / 4096.0, lit = (GearShopGear.BackColour + GearShopGear.LightColour) / 4096.0;
-        float ambient = (float)Math.Pow(back, 2.2), light = (float)(Math.Pow(lit, 2.2) - Math.Pow(back, 2.2));
+        double back = GearShopGear.BackColour / 4096.0, colour = GearShopGear.LightColour / 4096.0;
         var (x, y, z) = GearShopGear.LightDirection;
-        scene.PrepareDirectionalLight(Light);
-        if (scene.SetAmbientLight(new Color(ambient, ambient, ambient), true) != Error.Ok || scene.SetDirectionalLight(Light, new Color(light, light, light), new Vector3(x, -y, z).Normalized(), true) != Error.Ok)
+        if (GteLight.Apply(scene, Light, (back, back, back), (colour, colour, colour), new Vector3(x, y, z)) != Error.Ok)
             throw new InvalidOperationException("Cannot light the Gear merchant's Gear.");
     }
 

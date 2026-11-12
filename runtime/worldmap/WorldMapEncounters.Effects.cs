@@ -41,16 +41,9 @@ public sealed partial class WorldMapEncounters
         if (Package.Configuration == 0) Effects.StartGroup(SetUpGroup, null, null);
     }
 
-    /// <summary>8008a8a8..8008a930 (the party task on foot, group 0x2f): standing (no velocity) stops the group; moving runs
-    /// 8008c1dc at the place (20.12) and heading. The scene's walker moves the leader, so a frame moves when its place differs
-    /// from the last.</summary>
-    public void FootTrail(int x, int y, int z, int heading)
-    {
-        bool moving = _trailSeen && (x != _trailX || z != _trailZ); _trailSeen = true; _trailX = x; _trailZ = z;
-        Emit(FootGroup, moving, x, y, z, heading);
-    }
-    private bool _trailSeen;
-    private int _trailX, _trailZ;
+    /// <summary>8008a8a8..8008a930 (the player task on foot, group 0x2f, run from <see cref="WorldMapLeader"/>): a step without
+    /// velocity stops the group; a moving one runs 8008c1dc at the place (20.12) and heading.</summary>
+    public void FootTrail(bool moving, int x, int y, int z, int heading) => Emit(FootGroup, moving, x, y, z, heading);
 
     /// <summary>8008ca04..8008ca88 (the player's Gear, task 4, state 1, run from <see cref="WorldMapGear.Frame"/>): the same
     /// with group 0x2c and the Gear's velocity.</summary>
@@ -69,9 +62,12 @@ public sealed partial class WorldMapEncounters
         var effects = Effects ?? throw new InvalidOperationException("The draw task runs the emitters before the set-up's 80088f64.");
         // The Yggdrasil task (slot 7) runs before the draw task: its emitter calls this frame reach 80089748.
         if (Ship != null) foreach (var call in Ship.Calls) WorldMapCutsceneRoutines.Emitters(effects, call.Routine, call.Arguments);
+        if (Departure != null) foreach (var call in Departure.Calls) WorldMapCutsceneRoutines.Emitters(effects, call.Routine, call.Arguments);
         effects.Frame(random, Package.Program.Yggdrasil.Arctangent);
         Packets.Clear(); WorldMapParticleDraw.Draw(Package.Program, effects, view, targetX, targetZ, Package, Package.Program.Projection, centreY, Packets);
         ObjectEmitters(effects);
+        // 800983a0 (80071b14) wrote 1f8000aa = 0; the object tasks run after it.
+        Ship?.Drawn(SeaObjects is { } objects && objects.Tasks.Count > 0);
     }
 
     /// <summary>The object tasks' emitter calls this frame. 8007272c registers the configuration's object tasks after the

@@ -32,7 +32,7 @@ internal static class MainMenuPanelContracts
             Require(physical.Length==drawn[0].GetInt32() && ether.Length==drawn[1].GetInt32(),$"The party panel draws {drawn} digits for '{physical}' and '{ether}'.");
             panels++;
         }
-        var abilities=new MainMenuCatalog(root.GetProperty("catalog")).Abilities!;int row=0;
+        var abilities=MenuCatalogSource.MainMenu.Abilities!;int row=0;
         foreach(var drawn in root.GetProperty("buttons").EnumerateArray())
         {
             string expected=string.Concat(drawn.EnumerateArray().Select(static glyph=>glyph.GetInt32() switch { 0xf9=>"\u2715",0xfa=>"\u25b3",_=>"\u25a1" }));

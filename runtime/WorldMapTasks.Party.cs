@@ -135,7 +135,9 @@ public sealed partial class WorldMapTasks
             encounters.BeginFoot(world, encounters.Arrival ?? throw new InvalidOperationException("The map parks the Gears before its arrival."));
         ParkedGears(world);
         // A ship parked while the party walks (state 1, after leaving the Gears) is not the party's mover.
-        if (encounters.Gear != null || encounters.Ship is { State: not 1 })
+        // A type without a boarding branch leaves the party aboard a hull parked in phase 1 (8008e864 -> 8008ea9c): the tasks keep
+        // running with nobody under the pad, as the ship's frames do.
+        if (encounters.Gear != null || encounters.Ship is { State: not 1 } || encounters.Stranded)
         {
             var controlled = encounters.Ship;
             // 8009bd3a: the camera heading; up on the pad moves along the camera's view (80090e14).
@@ -151,10 +153,15 @@ public sealed partial class WorldMapTasks
                 if (hullGround.Ok) hull.Y = hullGround.Position.Y;
                 // y grows downward on the map: a positive lift sinks the hull (8008f0bc), a negative one raises it.
                 hull.Y -= controlled.Lift / 4096f / 64f;
+                // Instances 0 and 1 take RotMatrixYXZ(-(+0x70 >> 12), +0x48, 8009bd3c) (8008ed48..8008ed8c, 8008f174..8008f1c0);
+                // the scene's axes are the draw's with y negated (S.R.S, S = diag(1, -1, 1)).
+                var turned = default(Xeno.Battling.BattlingMatrix);
+                Xeno.Battling.BattlingMath.RotMatrixYXZ((short)-(controlled.Pitch >> 12), (short)controlled.Heading, (short)controlled.Roll, ref turned);
+                var flip = new Basis(new Vector3(1, 0, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1));
+                var basis = flip * new Basis(new Vector3(turned.M00, turned.M10, turned.M20) / 4096f, new Vector3(turned.M01, turned.M11, turned.M21) / 4096f, new Vector3(turned.M02, turned.M12, turned.M22) / 4096f) * flip;
                 foreach (string part in new[] { "100", "101" })
-                    if (scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Rotation = new(0, controlled.Heading * Mathf.Tau / 4096, 0); model.Visible = part == "100" || !controlled.PartsHidden; }
+                    if (scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Basis = basis; model.Visible = part == "100" || !controlled.PartsHidden; }
             }
-            if (encounters.Stranded) throw new NotSupportedException("The party re-boarded a Yggdrasil type without a branch in 8008e834..8008e864: the hull stays parked (phase 1) with nobody under the pad; retail leaves the map there.");
             if (controlled != null) Parts(controlled);
             if (encounters.Gear is { } gear)
             {
@@ -191,22 +198,25 @@ public sealed partial class WorldMapTasks
                 if (scene.Actors.TryGetValue(part, out var model)) { model.Position = at; model.Rotation = new(0, ship.Heading * Mathf.Tau / 4096, 0); model.Visible = true; }
             return;
         }
-        var position = player.Position;
-        int x = (int)Math.Floor(position.X * 64.0 * 4096.0), z = (int)Math.Floor(-position.Z * 64.0 * 4096.0);
+        // On foot the player task (task 1, WorldMapLeader) walks the leader with the pad: the scene's own walker is not used.
+        var leader = encounters.Leader ?? throw new InvalidOperationException("The party walks on the map with no player task.");
+        if (scene.ControlEnabled) scene.SetControlEnabled(false);
         // 800714c8..80071680 / 80075d4c: L2+R2 on foot seats the party in its parked Gears at the leader's place.
-        int heading = scene.TryGetActorFacing(scene.PlayerId, out var leaderFacing) ? (int)Math.Round(leaderFacing.Radians * 4096 / Math.Tau) & 0xfff : world.WorldMap.Saved[2];
-        if (encounters.FootToggle(world, field.Input.Buttons, scene.InputPrompt.Visible, x, z)) { ParkedGears(world); return; }
-        encounters.Advance(world, x, z, heading, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+        if (encounters.FootToggle(world, field.Input.Buttons, scene.InputPrompt.Visible, leader.X, leader.Z)) { ParkedGears(world); return; }
+        int footCamera = (encounters.Camera ?? throw new InvalidOperationException("The party walks before the camera tasks start.")).Yaw & 0xfff;
+        encounters.AdvanceFoot(world, field.Input.Buttons, field.Input.Pressed, footCamera, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+        if (encounters.Leader == leader && !encounters.Aboard)
+        {
+            var at = new Vector3(leader.X / 4096f / 64f, 0, -leader.Z / 4096f / 64f); var floor = scene.SurfacePosition(at);
+            if (floor.Ok) at.Y = floor.Position.Y;
+            player.Position = at; player.Visible = !leader.Hidden;
+            scene.UpdateCharacterDirection(scene.PlayerId, leader.Pose == 1, leader.Heading * Mathf.Tau / 4096);
+        }
         // Tasks 2..6 and the parked ship ran after the leader (WorldMapEncounters.FootTasks): actors 2 and 3, the parked Gears and
         // the hull's parts follow them.
         for (int slot = 1; slot < 3; slot++) PlaceSlot(world, slot);
         ParkedGears(world);
         if (encounters.Ship is { } parkedShip) Parts(parkedShip);
-        // 8008a8a8..8008a930: the leader's trail emitters on foot.
-        if (encounters.Effects != null) encounters.FootTrail(x, (int)Math.Floor(-position.Y * 64.0 * 4096.0), z, heading);
-        // 8008b240..8008b270: the player update stores its place and heading as the saved place (+0x1820/22/24).
-        world.WorldMap.Saved[0] = (ushort)(x >> 12); world.WorldMap.Saved[1] = (ushort)(z >> 12);
-        if (scene.TryGetActorFacing(scene.PlayerId, out var facing)) world.WorldMap.Saved[2] = (ushort)((int)Math.Round(facing.Radians * 4096 / Math.Tau) & 0xfff);
     }
 
     /// <summary>Party slot 1 or 2 (actor 2 / 3): a slot whose in-Gear byte is set is drawn as its riding Gear task (5 / 6), else

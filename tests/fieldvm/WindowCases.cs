@@ -19,6 +19,7 @@ internal static class WindowCases
         public TextCursor Name(int slot) => throw new NotSupportedException();
         public int PartyName(int code) => throw new NotSupportedException();
         public int ItemName(int code) => throw new NotSupportedException();
+        public ReadOnlySpan<byte> Glyph(int lead, int code) => throw new NotSupportedException();
     }
 
     public static int Run(string path)

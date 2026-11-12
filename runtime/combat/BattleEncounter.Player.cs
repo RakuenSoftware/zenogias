@@ -5,20 +5,40 @@ namespace Xeno.Combat;
 
 public sealed partial class BattleEncounter
 {
-    public bool PlayerCanAct=>ReferenceEquals(World.Battle,State) && State.Script is not {CombatActive:false} && State.Phase==BattlePhase.Player && State.Cycle.Stage==TurnStage.Active && State.Cycle.Kind==TurnKind.Command && State.Cycle.Slot is >=0 and <3 && State.Cycle.Requested!=State.Cycle.Completed && State.Queue.Requested==State.Queue.Completed;
+    public bool PlayerCanAct=>ReferenceEquals(World.Battle,State) && State.Script is not {CombatActive:false} && State.Phase==BattlePhase.Player && State.Cycle.Stage==TurnStage.Active && State.Cycle.Kind==TurnKind.Command && State.Cycle.Slot is >=0 and <3 && State.Cycle.Requested!=State.Cycle.Completed && State.Queue.Requested==State.Queue.Completed && _boardingSlot<0;
 
     /// <summary>Use the player target policy, distinct from enemy script target selection.</summary>
     public bool IsPlayerTarget(int target)
     {
         if (!PlayerCanAct || target is <3 or >10) return false;
         var actor=State[State.Cycle.Slot];var enemy=State[target];
-        return actor.Filled && actor.Hp>0 && (actor.Status7c&0xc002)==0 && enemy.Filled && !enemy.Hidden && enemy.Hp>0 && (enemy.Status7c&0xc001)==0 && (actor.Mounted || enemy.Mounted || (uint)actor.Row<4 && (uint)enemy.Row<4 && State.AccessibleRows[actor.Row,enemy.Row]);
+        return actor.Filled && actor.Hp>0 && (actor.Status7c&0xc002)==0 && enemy.Filled && !enemy.Hidden && enemy.Hp>0 && (enemy.Status7c&0xc001)==0 && (actor.Mounted || enemy.Mounted || (uint)actor.Row<8 && (uint)enemy.Row<8 && State.AccessibleRows[actor.Row,enemy.Row]);
     }
     public bool Approach(int target)
     {
-        if (!IsPlayerTarget(target) || State.FormationCommitted || State.RemainingAp<=0 || (State[State.Cycle.Slot].Character.CommandsEnabled&0x40)!=0) return false;
+        if (!IsPlayerTarget(target) || State.FormationCommitted || State.RemainingAp<=0 || (State[State.Cycle.Slot].CommandTable&0x40)!=0) return false;
         State.Controls.Menu=State[State.Cycle.Slot].Mounted?0x19:5;State.SelectedTarget=target;State.PlayerPlan.Add(new(BattleActionKind.Approach,TargetMask:1<<target));
         var queue=State.Queue;queue.ExpectedActor=State[State.Cycle.Slot];queue.ExpectedProgram=BattleProgram.PlayerApproach;queue.Requested=checked(queue.Requested+1);return true;
+    }
+    /// <summary>80087af0..80087b9c: the command phase's first input (800c3e18 clear) moves an on-foot fighter into its target's
+    /// row (80087edc), except character 4 (800d2d24[slot] == 4), whose 800c3e18 is set all the same; a mounted one moves to
+    /// its target's Gear row (800881b8, <see cref="FirstGearInput"/>). The rule reads the battle's character byte, for the
+    /// player's command phase and the automatic turn (80080e64 clears 800c3e18) alike.</summary>
+    private static bool JoinsTargetRow(BattleParticipant actor)=>FirstInputMove(false,actor.Mounted,actor.Character.Id)==FirstMove.Row;
+    public enum FirstMove { None, Row, GearRow }
+    /// <summary>80087af0..80087ba4: what the input does to the formation: nothing once 800c3e18 is set; mounted (800d32a1)
+    /// 800881b8; on foot 80087edc unless the character byte (800d2d24) is 4. 800c3e18 is set in every case.</summary>
+    public static FirstMove FirstInputMove(bool committed,bool mounted,int character)=>committed?FirstMove.None:mounted?FirstMove.GearRow:character!=4?FirstMove.Row:FirstMove.None;
+    /// <summary>80078bec..80078c38, the plan's approach / relocate (80078b34): nothing when the context's delay byte (800d2e60) is
+    /// 1; else the actor's mounted byte (800d32a1) alone picks 800881b8 or 80087edc (the target's body is not read).</summary>
+    public static FirstMove ApproachMove(int delay,bool mounted)=>delay==1?FirstMove.None:mounted?FirstMove.GearRow:FirstMove.Row;
+    /// <summary>80087b80..80087ba4: the first input of a mounted fighter (800c3e18 clear) calls 800881b8(slot, the slot's
+    /// target +3ch) (<see cref="BattleState.MoveGearRow"/>) and sets 800c3e18.</summary>
+    private void FirstGearInput(BattleParticipant actor,int target)
+    {
+        if(FirstInputMove(State.FormationCommitted,actor.Mounted,actor.Character.Id)!=FirstMove.GearRow)return;
+        var moved=State.MoveGearRow(actor.Slot,target);if(!moved.Succeeded)throw new InvalidOperationException(moved.Error);
+        State.FormationCommitted=true;
     }
     public bool Attack(int cost,int target)
     {
@@ -27,7 +47,7 @@ public sealed partial class BattleEncounter
         if(actor.Mounted && _gearAttacks[actor.Slot]!=null)return GearAttack(actor,cost,target);
         ref readonly var input=ref _playerAttacks[actor.Slot,actor.Mounted?1:0,State.Chain,cost-1];
         int points=input.ActionPoints<0?actor.Character.ApPerTurn:input.ActionPoints;
-        if(points<=0 || State.RemainingAp<points || actor.Character.Gear.Fuel<input.Fuel || (actor.Character.CommandsEnabled&(0x8000>>(cost-1)))!=0)return false;
+        if(points<=0 || State.RemainingAp<points || actor.Character.Gear.Fuel<input.Fuel || (actor.CommandTable&(0x8000>>(cost-1)))!=0)return false;
         int row=FootDeathblowRow(actor,cost);
         if(row>=0 && (row>=7 || _footDeathblows[actor.Slot] is not { } deathblows || !deathblows[row].Installed))return false;
         if(!actor.Mounted && State.InputCount>=State.InputCodes.Length)throw new InvalidOperationException("The turn's on-foot input codes exceed their original seven bytes.");
@@ -35,7 +55,7 @@ public sealed partial class BattleEncounter
         // 800861d0 appends every accepted on-foot input's code after the trigger test.
         if(!actor.Mounted)State.InputCodes[State.InputCount++]=FootDeathblowPatterns.InputCode(cost);
         State.SelectedTarget=target;actor.CurrentTarget=target;State.PlayerHitMask=1<<target;State.Controls.TargetMask=0;
-        if(input.Relocate && !State.FormationCommitted) {State.PlayerPlan.Add(new(BattleActionKind.Relocate,TargetMask:1<<target));State.FormationCommitted=true;}
+        if(!actor.Mounted && !State.FormationCommitted) {if(JoinsTargetRow(actor))State.PlayerPlan.Add(new(BattleActionKind.Relocate,TargetMask:1<<target));State.FormationCommitted=true;}
         if(row>=0)State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:_footDeathblows[actor.Slot]![row].DamageRecord,Animation:_footDeathblows[actor.Slot]![row].Animation,TargetMask:1<<target));
         else State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:input.DamageRecord,Animation:input.Animation,TargetMask:1<<target));
         var queue=State.Queue;queue.ExpectedActor=State[State.Cycle.Slot];queue.ExpectedProgram=BattleProgram.PlayerAttack;queue.Requested=checked(queue.Requested+1);return true;
@@ -61,7 +81,7 @@ public sealed partial class BattleEncounter
     {
         if(cost is <1 or >3 || State.Cycle.Slot is <0 or >2)return -1;
         var actor=State[State.Cycle.Slot];if(!actor.Mounted || _gearAttacks[actor.Slot] is not { } table)return -1;
-        if((actor.Character.CommandsEnabled&(0x8000>>(cost-1)))!=0)return -1;
+        if((actor.CommandTable&(0x8000>>(cost-1)))!=0)return -1;
         if(State.GearStep==0)return cost-1;
         int record=3+State.GearTier*3+cost-1;
         // Retail 80086b88: the Deathblow's learned bit (table 800c34cc is the identity for records 0..14).
@@ -82,7 +102,7 @@ public sealed partial class BattleEncounter
         bool continues=false;
         if(State.GearStep==0)
         {
-            int level=State.GearTurnLevel,learned=actor.Character.Abilities2,disabled=actor.Character.CommandsEnabled;
+            int level=State.GearTurnLevel,learned=actor.Character.Abilities2,disabled=actor.CommandTable;
             if(level is >=1 and <=3 && level>=cost)
             {
                 State.GearTier=cost-1;int first=3+State.GearTier*3;
@@ -93,6 +113,7 @@ public sealed partial class BattleEncounter
         }
         State.GearStep++;State.RemainingAp=continues?actor.Character.ApPerTurn:0;
         State.SelectedTarget=target;actor.CurrentTarget=target;State.PlayerHitMask=1<<target;State.Controls.TargetMask=0;
+        FirstGearInput(actor,target);   // 80083f00 -> 80087af0
         State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:attack.DamageRecord,Animation:attack.Animation,TargetMask:1<<target));
         var queue=State.Queue;queue.ExpectedActor=actor;queue.ExpectedProgram=BattleProgram.PlayerAttack;queue.Requested=checked(queue.Requested+1);return true;
     }

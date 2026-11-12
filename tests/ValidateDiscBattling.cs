@@ -6,23 +6,25 @@ using Xeno.Battling;
 namespace Xeno.Tests;
 
 /// <summary>
-/// A Battling bout end to end on the disc path, as a field sandbox (not a route claim). New Game's campaign from the
-/// kernel, field 221 (the Kislev lobby) loaded at entry 0 and run by its own scripts at 30 Hz. The sandbox's only
-/// precondition is the story state the lobby's own gates read before the first registered bout: the game progress
-/// (variable 0, compared with 0x75 by 86 at 0404; bit 4 of variable 0x246 stays clear for 02 at 03f2) and the lobby's opening seen
-/// (variable 0x402 = 1, which its opening writes at 0098 / 00e6; 0070 then skips it), written before the startup scripts. Everything else is played
-/// at the pad: confirm is pressed through dialogues; the barker (actor 7) stands behind the counter; walking the sandbox did not get within its talk volume (stopped 120 units short,
-/// z 135 against 255), so the request a talk to it makes (its entry 2) is made directly once the player has control; the bout is accepted in its two-way
-/// choice (a26 script 8, 1623), and the cutscene reaches fe bf at 1719 (WELTALL against STIER, 3 round wins, level 1).
-/// The Battling program then runs with the pad driven like a player (direction trials towards the opponent, attack
-/// strings at close range) until it leaves; the kept field restarts (fe 7f goes on, 1729..1730 set bit 3 of 0x246)
-/// and actor 8's script 1 clears that bit (046e) and reads the result with fe c0 into variable 0x404 (04b1).
-/// Nothing is injected after the start: no result, no position, no damage.
+/// A Battling bout end to end on the disc path, played like a player from field 221's own start. No save reaches the
+/// Kislev lobby yet (the route lanes' earned saves end at Blackmoon Forest, field 22), so the run starts field 221 at entry 0
+/// as a fresh field on New Game's campaign from the kernel, with no variable written: the state it lacks is the story up to
+/// the lobby (game progress, variable 0, is New Game's, not the 0x75 the lobby's gates at 0404 compare with; the lobby's
+/// opening 0x402 unseen, so the opening 00a3.. plays). Everything is the pad: confirm through dialogues, walk (trying pad
+/// directions and keeping the one that closes in) to the strip in front of the barker's counter (actor 7, a box actor:
+/// talk volume x -1..91, z 119..391; the walkable strip ends at z 140), press circle to talk; a two-way choice of the
+/// bout offer (a26 near 1638) is answered with its second line (1647 accepts), any other choice with its first. When
+/// the lobby launches (fe bf) the Battling program runs with the pad driven like a player until it leaves; the kept field
+/// restarts and reads the result (fe c0 into 0x404). Nothing is injected: no variable, result, position or damage.
+/// Prints what the field did when the bout is never offered (the missing story state).
 /// Args: --capture=&lt;prefix&gt; [--ticks=N] [--max-bout-frames=N].
 /// </summary>
 public partial class ValidateDiscBattling : Node
 {
-    const int Field = 221, Barker = 7, Progress = 0x75, Flags = 0x246, Result = 0x404, Opening = 0x402;
+    const int Field = 221, Barker = 7, Flags = 0x246, Result = 0x404, Opening = 0x402;
+    /// <summary>The eight pad directions as the actions held for them.</summary>
+    static readonly string[][] Pads = [["ui_up"], ["ui_up", "ui_right"], ["ui_right"], ["ui_down", "ui_right"], ["ui_down"], ["ui_down", "ui_left"], ["ui_left"], ["ui_up", "ui_left"]];
+    static void Hold(string[] actions, bool pressed) { foreach (string action in actions) Press(action, pressed); }
     static readonly string[] Directions = ["ui_up", "ui_right", "ui_down", "ui_left"];
     static readonly string[] Held = ["ui_up", "ui_right", "ui_down", "ui_left", "ui_accept", "battle_medium"];
 
@@ -49,19 +51,11 @@ public partial class ValidateDiscBattling : Node
         }
         try
         {
-            bool prepared = false;
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
-            // The sandbox's story precondition, written before the field's startup scripts run: the gates the lobby reads
-            // before the first registered bout, and its opening seen (0x402 = 1, as 0098 / 00e6 leave it).
-            DiscFieldView.InterpreterCreated = vm =>
-            {
-                if (prepared) return;
-                vm.Set(0, Progress); vm.Set(Opening, 1); prepared = true;
-                GD.Print($"DISC_BATTLING sandbox progress=0x{vm.Get(0):x} var246=0x{vm.Get(Flags):x4} var402={vm.Get(Opening)}");
-            };
+            DiscFieldView.InterpreterCreated = vm => GD.Print($"DISC_BATTLING fresh field progress=0x{vm.Get(0):x} var246=0x{vm.Get(Flags):x4} var402={vm.Get(Opening)}");
             loop.Campaign = null; loop.ChangeField(Field, 0);
-            bool talked = false; int phase = 0;
+            bool talked = false, captured = false; int phase = 0; int trial = 0, trialStart = 0, chosen = 0, escape = 0; long trialFrom = long.MaxValue, bestGain = 0; var random = new Random(7);
             byte boutResult = 0xff; int boutFrames = 0;
             for (int tick = 0; tick < ticks; tick++)
             {
@@ -134,19 +128,43 @@ public partial class ValidateDiscBattling : Node
                     foreach (string action in Directions) Press(action, false);
                     if (choosing != null)
                     {
-                        // A two-way choice: the second line (choice 3) accepts the bout (1638 -> 1647).
-                        int target = choosing.ChoiceCount == 2 ? 1 : 0;
+                        // The bout offer (a26 at 1638) is accepted with its second line (1647); any other choice takes its first.
+                        int owner = choosing.Owner; int pc = owner is >= 0 and < 0x100 ? vm.Entities[owner].Pc : 0;
+                        int target = choosing.ChoiceCount == 2 && owner == 26 && pc is >= 0x1620 and < 0x1660 ? 1 : 0;
                         if (choosing.ChoiceCursor < target) Press("ui_down", tick % 8 < 2); else Press("ui_accept", tick % 8 < 2);
                     }
                     else if (dialogue || !host.PlayerControlTicked) Press("ui_accept", tick % 12 < 2);
-                    else if (!talked && host.PlayerControlTicked)
+                    else if (!talked)
                     {
-                        // The barker stands behind the lobby counter; the talk's request is made the way a talk makes it: entry 2
-                        // of actor 7 (a7.s2) in a free slot at priority 3 (as ValidateDiscMenus requests a merchant's talk).
-                        await Capture(capture, "lobby");
-                        var target = vm.Entities[Barker]; var slot = target.Slots.First(found => found.IsFree && !found.Reserved);
-                        slot.Pc = (ushort)vm.Script.Entry(Barker, 2); slot.Priority = 3; slot.Script = 2; talked = true;
-                        GD.Print($"DISC_BATTLING talk actor={Barker} entry=2 pc={slot.Pc:x4} tick={tick}");
+                        Press("ui_accept", false);
+                        var player = host.ActorPosition(host.ControlledActor); var barker = host.ActorPosition(Barker);
+                        // The strip in front of the counter: the barker's x, 125 in front of him (his talk volume reaches z 119).
+                        long tx = barker.X >> 16, tz = (barker.Z >> 16) - 125;
+                        long dx = (player.X >> 16) - tx, dz = (player.Z >> 16) - tz; long distance = dx * dx + dz * dz;
+                        if (!captured) { await Capture(capture, "lobby"); captured = true; }
+                        if (distance < 12 * 12)
+                        {
+                            Hold(Pads[chosen], false); Press("ui_accept", tick % 6 == 3);
+                            if (tick % 6 == 5 && dialogue) talked = true;
+                        }
+                        else
+                        {
+                            if (escape > 0) { escape--; Hold(Pads[chosen], true); }
+                            else
+                            {
+                                if (tick - trialStart >= 12)
+                                {
+                                    long gain = trialFrom - distance;
+                                    if (trial < Pads.Length) { if (gain > bestGain) { bestGain = gain; chosen = trial; } trial++; }
+                                    else if (gain <= 0) trial = 0;
+                                    if (trial == Pads.Length) { if (bestGain <= 0) { chosen = random.Next(Pads.Length); escape = 45; trial = 0; } else trial = Pads.Length + 1; bestGain = 0; }
+                                    trialStart = tick; trialFrom = distance;
+                                }
+                                foreach (var pad in Pads) Hold(pad, false);
+                                Hold(Pads[trial < Pads.Length ? trial : chosen], true);
+                            }
+                        }
+                        if (tick % 120 == 0) GD.Print($"DISC_BATTLING approach tick={tick} player=({player.X >> 16},{player.Z >> 16}) target=({tx},{tz}) distance={Math.Sqrt(distance):F0}");
                     }
                     if (tick % 300 == 0 && dialogue)
                         GD.Print($"DISC_BATTLING dialogue tick={tick} windows=[{string.Join(' ', windows.Select(w => $"{w.State}/{w.Choice}/{w.Prompt}"))}] scripts=[{string.Join(' ', Enumerable.Range(0, vm.Entities.Length).Where(a => vm.Entities[a].Pc != 0).Select(a => $"{a}:{vm.Entities[a].Pc:x4}"))}]");

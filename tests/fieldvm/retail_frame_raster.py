@@ -9,10 +9,24 @@ from PIL import Image
 def s11(v): v &= 0x7ff; return v - 0x800 if v & 0x400 else v
 
 
+def frame_image(vram, clip):
+    """The 15-bit frame buffer area <clip> (x, y, w, h) of VRAM as an RGB picture."""
+    img = Image.new('RGB', (clip[2], clip[3])); px = img.load()
+    for y in range(clip[3]):
+        row = ((clip[1] + y) & 511) * 1024
+        for x in range(clip[2]):
+            w = struct.unpack_from('<H', vram, (row + ((clip[0] + x) & 1023)) * 2)[0]
+            px[x, y] = ((w & 31) << 3, (w >> 5 & 31) << 3, (w >> 10 & 31) << 3)
+    return img
+
+
 class Gpu:
-    def __init__(self, vram, clip, offset):
+    """into_vram: the frame is drawn into the VRAM's frame buffer as the GPU does (15-bit words; semi-transparency reads
+    them back; later textures that sample the frame buffer see it), and .img is that buffer's drawing area."""
+    def __init__(self, vram, clip, offset, into_vram=False):
         self.vram = vram; self.clip = clip; self.offset = list(offset); self.page = 0; self.area = (clip[0], clip[1], clip[0] + clip[2] - 1, clip[1] + clip[3] - 1)
-        self.img = Image.new('RGB', (clip[2], clip[3]), (0, 0, 0)); self.px = self.img.load()
+        self.into_vram = into_vram
+        if not into_vram: self.img = Image.new('RGB', (clip[2], clip[3]), (0, 0, 0)); self.px = self.img.load()
 
     def word(self, x, y): return struct.unpack_from('<H', self.vram, ((y & 511) * 1024 + (x & 1023)) * 2)[0]
 
@@ -26,6 +40,13 @@ class Gpu:
     def plot(self, x, y, rgb, semi, mode):
         x += self.offset[0]; y += self.offset[1]
         if not (self.area[0] <= x <= self.area[2] and self.area[1] <= y <= self.area[3]): return
+        if self.into_vram:
+            at = ((y & 511) * 1024 + (x & 1023)) * 2
+            if semi:
+                w = struct.unpack_from('<H', self.vram, at)[0]; d = ((w & 31) << 3, (w >> 5 & 31) << 3, (w >> 10 & 31) << 3)
+                rgb = self.blend(d, rgb, mode)
+            struct.pack_into('<H', self.vram, at, (rgb[0] >> 3) | (rgb[1] >> 3) << 5 | (rgb[2] >> 3) << 10 | self.mask)
+            return
         X, Y = x - self.clip[0], y - self.clip[1]
         if semi:
             d = self.px[X, Y]
@@ -35,11 +56,20 @@ class Gpu:
             else: rgb = tuple(min(255, a + b // 4) for a, b in zip(d, rgb))
         self.px[X, Y] = rgb
 
+    @staticmethod
+    def blend(d, rgb, mode):
+        if mode == 0: return tuple((a + b) // 2 for a, b in zip(d, rgb))
+        if mode == 1: return tuple(min(255, a + b) for a, b in zip(d, rgb))
+        if mode == 2: return tuple(max(0, a - b) for a, b in zip(d, rgb))
+        return tuple(min(255, a + b // 4) for a, b in zip(d, rgb))
+
     def shade(self, colour, texture, raw, semi_cmd, page):
         """A pixel's colour and whether it is drawn semi-transparently; None = transparent texel."""
         mode = page >> 5 & 3
+        self.mask = 0
         if texture is None: return colour, semi_cmd, mode
         if texture == 0: return None
+        self.mask = texture & 0x8000
         rgb = ((texture & 31) << 3, (texture >> 5 & 31) << 3, (texture >> 10 & 31) << 3)
         if not raw: rgb = tuple(min(255, c * m // 128) for c, m in zip(rgb, colour))
         return rgb, semi_cmd and bool(texture & 0x8000), mode
@@ -104,4 +134,5 @@ class Gpu:
                 if 0x40 <= code < 0x60:   # lines: not drawn by the field's title frame; skipped
                     at = len(words); continue
                 at += 1
+        if self.into_vram: self.img = frame_image(self.vram, self.clip)
         return self.img
