@@ -305,6 +305,9 @@ public sealed class BattlingScript
             if ((repeat&0x4000)!=0) { match.State.Record(BattlingPresentationKind.Sound,BattlingPresentationEvent.NoFighter,BattlingAnchor.None,0x1e,0); LessonCursor++; }
             if (LessonCursor>=8) LessonCursor=0;
             if (LessonCursor<0) LessonCursor=7;
+            // 80071be0..80071c18: the list's line colour (frame counter 800928e8 * 7 & 0x3f, 0xc0, 0x10) (80034800) and the
+            // highlighted line (80034874).
+            List.Colour((byte)(match.State.FrameCounter*7&0x3f),0xc0,0x10);
             List.SetHighlight(LessonCursor);
             if ((pressed&0x20)!=0)
             {

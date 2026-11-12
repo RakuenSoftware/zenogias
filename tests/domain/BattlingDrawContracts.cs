@@ -24,7 +24,7 @@ public static class BattlingDrawContracts
         var disc=discs.Disc(1);
         var program=new BattlingProgram(disc); var content=new BattlingContent(program);
         var text=new FieldTextSource(XenoFont.Load(disc),XenoDisc.Unpack(disc.DirectoryFile(1,5)),static slot => [],static code => 0,FieldTextSource.ButtonMap(disc.Executable()));
-        int frames=0, packets=0, words=0, uploads=0;
+        int frames=0, packets=0, words=0, uploads=0, soundCalls=0;
         foreach (var scenario in document.RootElement.GetProperty("scenarios").EnumerateArray())
         {
             string name=scenario.GetProperty("name").GetString()!;
@@ -41,6 +41,8 @@ public static class BattlingDrawContracts
             var match=new BattlingMatch(content,terrain,menu.PlayerGears[0],menu.PlayerGears[1],scenario.GetProperty("seed").GetUInt32()) { Rounds=1,Level=1 };
             match.StartRound(); match.Traverse();
             overlay.FireStart();
+            // The sound manager over a recording driver: 8008e620 at the program start, each frame's requests, 8008eadc.
+            var output=new RecordingSound(); var sounds=new BattlingSound(program,output); sounds.Reset();
             var script=scenario.GetProperty("script").EnumerateArray().Select(static x => (ushort)x.GetInt32()).ToArray();
             ushort previous=0; int counter=0, frame=0;
             // The generator as retail's first frame found it: 112 draws (the first fire step) before the seed its draw left.
@@ -56,7 +58,17 @@ public static class BattlingDrawContracts
                 if (frame!=0) overlay.BeginFrame();
                 overlay.Buffer=counter&1;
                 menu.Frame(new BattlingMenuPad { Held0=held,Repeat0=pressed,Pressed0=pressed,Type0=0,Type1=0 });
-                foreach (var e in menu.Events) if (e.Kind==BattlingMenuEventKind.Help) overlay.Help(e.A,e.B,text);
+                output.Calls.Clear();
+                foreach (var e in menu.Events)
+                {
+                    if (e.Kind==BattlingMenuEventKind.Help) overlay.Help(e.A,e.B,text);
+                    if (e.Kind==BattlingMenuEventKind.Sound) sounds.Effect(e.A,0);
+                }
+                sounds.Refresh();
+                var retailSounds=scenario.GetProperty("sounds").EnumerateArray().Where(c => c[0].GetInt32()==frame && c[1].GetString() is "play" or "pan" or "volume" or "stop_channel" or "playing")
+                    .Select(static c => c[1].GetString()+" "+string.Join(' ',Enumerable.Range(2,c[1].GetString()=="playing"?1:4).Select(i => (int)c[i].GetInt64()))).ToList();
+                if (!retailSounds.SequenceEqual(output.Calls)) throw new Exception($"Battling draw {name} frame {frame} sounds: port [{string.Join(", ",output.Calls)}], retail [{string.Join(", ",retailSounds)}].");
+                soundCalls+=output.Calls.Count;
                 if ((counter&1)==0) overlay.FireStep(ref match.State.Random);
                 overlay.MenuLoop(menu);
                 try { Compare(name,frame,retail,overlay,ref packets,ref words,ref uploads); }
@@ -65,7 +77,7 @@ public static class BattlingDrawContracts
                 counter++; frame++; frames++;
             }
         }
-        Console.WriteLine($"XENO_BATTLING_DRAW_PASS frames={frames} packets={packets} words={words} uploads={uploads}");
+        Console.WriteLine($"XENO_BATTLING_DRAW_PASS frames={frames} packets={packets} words={words} uploads={uploads} sound_calls={soundCalls}");
     }
 
     static void Compare(string scenario, int frame, JsonElement retail, BattlingOverlay overlay, ref int packets, ref int words, ref int uploads)
@@ -91,6 +103,17 @@ public static class BattlingDrawContracts
             for (int k=0;k<width*height;k++) if (data[k]!=l[4+k]) throw new Exception($"Battling draw {scenario} frame {frame} load {index} ({x:x},{y:x}) word {k}: port {data[k]:x4}, retail {l[4+k]:x4}.");
             uploads++;
         }
+    }
+
+    sealed class RecordingSound : IBattlingSoundOutput
+    {
+        public readonly List<string> Calls=new();
+        public void PlayOnChannel(int sound, int driverChannel, int volume, int pan)=>Calls.Add($"play {sound} {driverChannel} {volume} {pan}");
+        public void PanChannel(int driverChannel, int pan)=>Calls.Add($"pan {driverChannel} {pan}");
+        public void SetChannelVolume(int driverChannel, int volume)=>Calls.Add($"volume {driverChannel} {volume}");
+        public void StopChannel(int driverChannel)=>Calls.Add($"stop_channel {driverChannel}");
+        public void StopAllSounds() { }
+        public int SoundChannels(int sound) { Calls.Add($"playing {sound}"); return 0; }
     }
 
     static string Describe(List<uint[]> packets)=>string.Join(" ",packets.Select(static p => (p[0]>>24).ToString("x2")+(p.Length>1?"@"+(p[1]&0xffff).ToString("x")+","+(p[1]>>16).ToString("x"):"")));
