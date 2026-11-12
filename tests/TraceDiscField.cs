@@ -72,6 +72,17 @@ public partial class TraceDiscField : Node
                     log.WriteLine($"f{frame} p " + string.Join(' ', System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, last.Length), a => { var at = view.Host.ActorPosition(a); return $"{a}:{at.X >> 16},{at.Y >> 16},{at.Z >> 16}:{vm.Entities[a].Flags0:x}:{vm.Entities[a].Flags4:x}:{view.Host.Actor(a).Radius}"; })));
                 string windows = string.Join(' ', System.Linq.Enumerable.Select(view.Host.DialogueWindows.Windows, w => $"{w.Owner}/{w.Actor}/{w.Closing}/{w.State}/{w.Age}/{w.Text.Stopped}/{w.Text.Flags:x}/{w.Choice}"));
                 if (windows != lastWindows) { lastWindows = windows; log.WriteLine($"f{frame} w {windows} dialogues={view.Field.Dialogues.Count}"); }
+                if (frame >= detailFrom && frame <= detailTo && view.Host.Drawings is { } drawings)
+                {
+                    int lift = -2 * ((short)view.Host.Camera.Pitch / 3);
+                    for (int actor = 0; actor < last.Length; actor++)
+                        if (drawings.IsSprite(actor) && (vm.Entities[actor].Flags4 & 0x2000) == 0)
+                        {
+                            var (sx, sy) = view.Host.ActorScreenPoint(actor, lift);
+                            var at = view.Host.ActorPosition(actor);
+                            log.WriteLine($"f{frame} s a{actor} x={sx} y={sy} t={at.X >> 16},{at.Y >> 16},{at.Z >> 16} lift={lift}");
+                        }
+                }
                 var por = view.Host.DialogueWindows.Portraits;
                 string portraits = $"{string.Join(',', por.Ids)} {string.Join(',', por.States)} {string.Join(',', por.Seconds)} cursor {por.Cursor}";
                 if (portraits != lastPortraits) { lastPortraits = portraits; log.WriteLine($"f{frame} portraits {portraits}"); }

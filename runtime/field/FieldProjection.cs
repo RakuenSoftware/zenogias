@@ -135,6 +135,13 @@ public static class FieldProjection
 
     /// <summary>8007f814 / 80086200: CompMatrix(view 800afa64, the actor's model matrix field entity +0xc) and the screen
     /// point of the local (0, lift, 0).</summary>
+    /// <summary>
+    /// The actor draw pass's screen test (80075e84..80075ecc) on the projected point's SXY word (sp+0x98): the high half (Y)
+    /// plus 9 must be below 0x143 and the low half (X) plus 0x27 below 0x18f, both unsigned; otherwise the point is off
+    /// screen (script entity +4 bit 0x200). On the 320x224 field frame: x in -0x27..0x167, y in -9..0x139.
+    /// </summary>
+    public static bool OffScreen(int x, int y) => (uint)(y + 9) >= 0x143 || (uint)(x + 0x27) >= 0x18f;
+
     public static (int X, int Y) ActorPoint(in GteMatrix view, in GteMatrix actor, int lift, int h) => RotTransPers(PsxGte.CompMatrix(view, actor), (0, lift, 0), h);
 
     /// <summary>The actor's model matrix (field entity +0xc): RotMatrix of its rotation (+0x50/+0x52/+0x54) scaled by the
