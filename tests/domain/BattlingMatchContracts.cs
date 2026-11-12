@@ -147,6 +147,28 @@ public static class BattlingMatchContracts
         map["message_shown"]=new(m=>m.State.MessageShown,(m,x)=>m.State.MessageShown=(int)x);
         map["event_animation_type"]=new(m=>m.State.AnimationTypes[BattlingMatchState.EventAnimation].Type,(m,x)=>m.State.AnimationTypes[BattlingMatchState.EventAnimation]=m.State.AnimationTypes[BattlingMatchState.EventAnimation] with { Type=(byte)x });
         map["event_animation_next"]=new(m=>m.State.AnimationTypes[BattlingMatchState.EventAnimation].Next,(m,x)=>m.State.AnimationTypes[BattlingMatchState.EventAnimation]=m.State.AnimationTypes[BattlingMatchState.EventAnimation] with { Next=(sbyte)x });
+        for (int player=0;player<2;player++)
+        {
+            int p=player; string n=$"block{p}.";
+            map[n+"timer"]=new(m=>m.Opponents[p].Timer,(m,x)=>m.Opponents[p].Timer=(short)x);
+            map[n+"init_sixteen"]=new(m=>m.Opponents[p].InitSixteen,(m,x)=>m.Opponents[p].InitSixteen=(byte)x);
+            map[n+"init_ten"]=new(m=>m.Opponents[p].InitTen,(m,x)=>m.Opponents[p].InitTen=(byte)x);
+            map[n+"state"]=new(m=>m.Opponents[p].State,(m,x)=>m.Opponents[p].State=(byte)x);
+            map[n+"count"]=new(m=>m.Opponents[p].Count,(m,x)=>m.Opponents[p].Count=(byte)x);
+            map[n+"angle"]=new(m=>m.Opponents[p].Angle,(m,x)=>m.Opponents[p].Angle=(short)x);
+            map[n+"magnitude"]=new(m=>m.Opponents[p].Magnitude,(m,x)=>m.Opponents[p].Magnitude=(short)x);
+            map[n+"hold"]=new(m=>m.Opponents[p].Hold,(m,x)=>m.Opponents[p].Hold=(byte)x);
+            map[n+"level"]=new(m=>m.Opponents[p].Level,(m,x)=>m.Opponents[p].Level=(byte)x);
+            map[n+"weight_a"]=new(m=>m.Opponents[p].WeightA,(m,x)=>m.Opponents[p].WeightA=(int)x);
+            map[n+"weight_b"]=new(m=>m.Opponents[p].WeightB,(m,x)=>m.Opponents[p].WeightB=(int)x);
+            map[n+"weight_c"]=new(m=>m.Opponents[p].WeightC,(m,x)=>m.Opponents[p].WeightC=(int)x);
+            map[n+"weight_d"]=new(m=>m.Opponents[p].WeightD,(m,x)=>m.Opponents[p].WeightD=(int)x);
+            map[n+"phase"]=new(m=>m.Opponents[p].Phase,(m,x)=>m.Opponents[p].Phase=(int)x);
+            map[n+"gauge_limit"]=new(m=>m.Opponents[p].GaugeLimit,(m,x)=>m.Opponents[p].GaugeLimit=(int)x);
+            map[n+"far_distance"]=new(m=>m.Opponents[p].FarDistance,(m,x)=>m.Opponents[p].FarDistance=(int)x);
+            map[n+"flags"]=new(m=>m.Opponents[p].Flags,(m,x)=>m.Opponents[p].Flags=(uint)x);
+            map[n+"hit_snap"]=new(m=>m.Opponents[p].HitSnap,(m,x)=>m.Opponents[p].HitSnap=(short)x);
+        }
         return map;
     }
 
