@@ -79,7 +79,24 @@ public sealed partial class BattlingView : Node3D
         return new((float)(sx*cy*cz+cx*sy*sz),(float)(cx*sy*cz-sx*cy*sz),(float)(cx*cy*sz+sx*sy*cz),(float)(cx*cy*cz-sx*sy*sz));
     }
 
-    public const string GaugeKey="battling.gauges", AnnounceKey="battling.announce";
+    public const string GaugeKey="battling.gauges", AnnounceKey="battling.announce", MenuKey="battling.menu";
+    readonly List<ScreenQuad> _menu=new(128);
+    static readonly ImageTexture _white=ImageTexture.CreateFromImage(Image.CreateFromData(1,1,false,Image.Format.Rgba8,[255,255,255,255]));
+
+    /// <summary>The program's menu as its printer left it this frame (8007ebe0 through the glyph table 80091230 / lookup
+    /// 8007e8ac, each glyph (width | 3) x height at its point, advancing width + 2, in the printer's colour) over the
+    /// record's box (800812bc's rectangle; the tile 80081ecc draws there is not traced and is shown as a half-dark
+    /// rectangle). Null hides the menu.</summary>
+    public void ShowMenu(IReadOnlyList<BattlingMenuGlyph>? glyphs, (int X, int Y, int Width, int Height)? box)
+    {
+        if (glyphs==null) { Field.HideScreenQuads(MenuKey); return; }
+        _menu.Clear();
+        if (box is { } b) _menu.Add(new(_white,new(b.X,b.Y),new(b.Width,b.Height),new Color(0,0,0,0.5f)));
+        foreach (var glyph in glyphs)
+            if (_glyphs.TryGetValue(glyph.Code,out var g) && g.Height>0) _menu.Add(new(g.Texture,new(glyph.X,glyph.Y),new(g.Width|3,g.Height),Color.Color8(glyph.Red,glyph.Green,glyph.Blue)));
+        if (Field.ShowScreenQuads(MenuKey,_menu,Vector2.Zero)!=Error.Ok) throw new InvalidOperationException("Cannot show the Battling menu.");
+        Field.ScreenQuads[MenuKey].Control.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
+    }
     Texture2D _ether=null!;
     readonly Dictionary<char,(AtlasTexture Texture,int Width,int Height)> _glyphs=new();
     readonly List<ScreenQuad> _gauges=new(2), _announce=new(16);

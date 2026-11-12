@@ -61,6 +61,9 @@ public sealed class BattlingMatch
     /// <summary>The event sequence 80072170 the fight update runs after the push (8007a184) while the event runs; the
     /// mode owner binds its script machine here.</summary>
     public Action? Sequence;
+    /// <summary>The pause test 80079f50..8007a044 the input stage runs before each pad sample's input, with that sample's
+    /// pressed words of both ports; the mode owner binds its menu (80080c48) here.</summary>
+    public Action<ushort,ushort>? PauseTest;
     public bool UseRecordFrame=true;
 
     public BattlingMatch(BattlingContent content, BattlingTerrain terrain, int firstGear, int secondGear, uint seed)
@@ -262,7 +265,8 @@ public sealed class BattlingMatch
             case BattlingStage.Input:
                 // 80079f0c..8007a058: one pass of the input routine per queued pad sample while control is on.
                 if (match.ControlEnabled==0) break;
-                foreach (var sample in samples) { BattlingFighterRules.Input(First,match,in sample.First); BattlingFighterRules.Input(Second,match,in sample.Second); }
+                // 80079f50..8007a044: before each sample's input the pause test (the mode owner's menu, 80080c48).
+                foreach (var sample in samples) { PauseTest?.Invoke(sample.First.Pressed,sample.Second.Pressed); BattlingFighterRules.Input(First,match,in sample.First); BattlingFighterRules.Input(Second,match,in sample.Second); }
                 break;
             case BattlingStage.Opponents:
                 if (match.ControlEnabled==0) break;
