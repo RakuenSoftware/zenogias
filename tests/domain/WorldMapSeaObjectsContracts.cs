@@ -49,16 +49,87 @@ internal static class WorldMapSeaObjectsContracts
         return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()[..16];
     }
 
+    private static int[] Ints(JsonElement row, string key) => row.GetProperty(key).EnumerateArray().Select(v => v.GetInt32()).ToArray();
+
+    private static int _calls;
+
+    /// <summary>The object slots (state, whole record on the full rows), the instances from 4 on, the heading history, the campaign
+    /// words, the cylinder list and test, and (with <paramref name="retailCalls"/>) the Thames's emitter calls against an oracle row.</summary>
+    private static void Compare(string where, JsonElement row, WorldMapSeaObjectSet objects, WorldMapTravelState travel, IReadOnlyDictionary<int, List<string>>? retailCalls)
+    {
+        var instances = objects.Instances; var cylinders = objects.Cylinders;
+        var states = objects.Tasks.Select(t => (int)t.Slot.State).ToArray();
+        if (!states.SequenceEqual(Ints(row, "states"))) throw new Exception($"{where}: states [{string.Join(',', states)}], retail [{string.Join(',', Ints(row, "states"))}].");
+        if (row.TryGetProperty("slot_records", out var records))
+        {
+            int at = 0;
+            foreach (var record in records.EnumerateArray())
+            {
+                var retail = Convert.FromHexString(record.GetString()!); var task = objects.Tasks[at++];
+                for (int offset = 0; offset < 0x80; offset++)
+                    if (task.Slot.Record[offset] != retail[offset]) throw new Exception($"{where}: slot {task.SlotIndex} ({task.GetType().Name}) byte +{offset:x2} is {task.Slot.Record[offset]:x2}, retail {retail[offset]:x2}.");
+            }
+            int index = ShipInstances;
+            foreach (var retail in row.GetProperty("instance_list").EnumerateArray())
+            {
+                var own = Instance(instances[index]); var theirs = retail.EnumerateArray().Select(v => v.GetInt32()).ToArray();
+                if (!own.SequenceEqual(theirs)) throw new Exception($"{where}: instance {index} [{string.Join(',', own)}], retail [{string.Join(',', theirs)}].");
+                index++;
+            }
+        }
+        string slots = Digest(objects.Tasks.SelectMany(t => Enumerable.Range(0, 32).Select(w => t.Slot.Word(w * 4))));
+        if (slots != row.GetProperty("slots").GetString()) throw new Exception($"{where}: object slots digest {slots}, retail {row.GetProperty("slots").GetString()}.");
+        string drawn = Digest(Enumerable.Range(ShipInstances, instances.Length - ShipInstances).SelectMany(i => Instance(instances[i])));
+        if (drawn != row.GetProperty("instances").GetString()) throw new Exception($"{where}: instances digest {drawn}, retail {row.GetProperty("instances").GetString()}.");
+        int[] headings = objects.Thames?.Headings.Select(h => (int)h).ToArray() ?? new int[64];
+        if (!headings.SequenceEqual(Ints(row, "headings"))) throw new Exception($"{where}: heading history differs.");
+        int[] words = [travel.ThamesX, travel.ThamesZ, travel.ThamesRoute, travel.ThamesPlaced, travel.DriftLowX, travel.DriftX, travel.DriftLowZ, travel.DriftZ, travel.DriftPlaced, travel.DriftScriptMark];
+        if (!words.SequenceEqual(Ints(row, "words"))) throw new Exception($"{where}: object words [{string.Join(',', words)}], retail [{string.Join(',', Ints(row, "words"))}].");
+        if (cylinders.Count != row.GetProperty("count").GetInt32() || cylinders.Hit != row.GetProperty("hit").GetInt32() || cylinders.Owner != row.GetProperty("owner").GetInt32())
+            throw new Exception($"{where}: cylinders count {cylinders.Count} hit {cylinders.Hit} owner {cylinders.Owner}, retail {row.GetProperty("count")} {row.GetProperty("hit")} {row.GetProperty("owner")}.");
+        int entry = 0;
+        foreach (var retail in row.GetProperty("cylinders").EnumerateArray())
+        {
+            var c = cylinders.Entries[entry++]; var e = retail.EnumerateArray().Select(v => v.GetInt32()).ToArray();
+            if (c.Owner != e[0] || c.X != e[1] || c.Y != e[2] || c.Z != e[3] || c.Height != e[4] || c.Radius != e[5]) throw new Exception($"{where}: cylinder {entry - 1} {c}, retail [{string.Join(',', e)}].");
+        }
+        if (retailCalls == null) return;
+        foreach (var task in objects.Tasks)
+        {
+            var own = task is WorldMapThames thames ? thames.Calls.Select(call => $"{call.Routine:x8}({string.Join(',', call.Arguments)})").ToList() : new List<string>();
+            var theirs = retailCalls.GetValueOrDefault(task.SlotIndex) ?? new List<string>();
+            if (!own.SequenceEqual(theirs)) throw new Exception($"{where}: slot {task.SlotIndex} calls [{string.Join(' ', own)}], retail [{string.Join(' ', theirs)}].");
+            _calls += own.Count;
+        }
+    }
+
+    private static Dictionary<int, List<string>> Calls(JsonElement row)
+    {
+        var result = new Dictionary<int, List<string>>();
+        foreach (var slot in row.GetProperty("calls").EnumerateObject())
+            result[int.Parse(slot.Name)] = slot.Value.EnumerateArray().Select(call => { var v = call.EnumerateArray().Select(x => x.GetInt64()).ToArray(); return $"{v[0]:x8}({string.Join(',', v.Skip(1))})"; }).ToList();
+        return result;
+    }
+
     public static void Run(string path, string discs)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         using var set = Xeno.Disc.XenoDiscSet.Open(discs);
         var program = WorldMapProgram.Load(set.Disc(1));
+        var kinds = new SortedSet<string>(); int resumes = 0, reboardRise = -1;
         int cases = 0, frames = 0, hits = 0, exits = 0, calls = 0, semi = 0, semiPrimitives = 0; var semiCorners = new SortedSet<int>(); var configurations = new SortedSet<int>(); var routines = new SortedSet<string>();
         foreach (var expected in document.RootElement.EnumerateArray())
         {
             string name = expected.GetProperty("name").GetString()!; int configuration = expected.GetProperty("configuration").GetInt32(), progress = expected.GetProperty("progress").GetInt32();
             var map = WorldMapPackage.Load(set, 1, configuration, program); var rules = map.Controls ?? throw new Exception("The map has no control rules.");
+            string kind = expected.TryGetProperty("kind", out var kindElement) ? kindElement.GetString()! : "sea";
+            if (kind is "departure" or "reboard")
+            {
+                frames += kind == "departure" ? Departure(map, expected, name, progress) : Reboard(map, expected, name, progress, ref reboardRise);
+                foreach (var pair in expected.GetProperty("pairs").EnumerateArray()) routines.Add($"{(uint)pair[0].GetInt64():x8}/{(uint)pair[1].GetInt64():x8}");
+                kinds.Add(kind); cases++; configurations.Add(configuration); continue;
+            }
+            kinds.Add(kind);
             var placed = expected.GetProperty("placed").EnumerateArray().Select(v => (ushort)v.GetInt32()).ToArray();
             var travel = new WorldMapTravelState { Flags = 0x4002, ThamesX = placed[0], ThamesZ = placed[1], ThamesRoute = placed[2], ThamesPlaced = placed[3] };
             var drifted = expected.GetProperty("drifted").EnumerateArray().Select(v => (ushort)v.GetInt32()).ToArray();
@@ -75,69 +146,15 @@ internal static class WorldMapSeaObjectsContracts
             ship.Store(travel);
             if (ship.Y != start.GetProperty("y").GetInt32()) throw new Exception($"{name}: ship height {ship.Y:x}, retail {start.GetProperty("y").GetInt32():x}.");
             var surface = new WorldMapSurfaceClock(map.Program);
-            int[] Ints(JsonElement row, string key) => row.GetProperty(key).EnumerateArray().Select(v => v.GetInt32()).ToArray();
-            void Compare(string where, JsonElement row, IReadOnlyDictionary<int, List<string>>? retailCalls)
-            {
-                var states = objects.Tasks.Select(t => (int)t.Slot.State).ToArray();
-                if (!states.SequenceEqual(Ints(row, "states"))) throw new Exception($"{where}: states [{string.Join(',', states)}], retail [{string.Join(',', Ints(row, "states"))}].");
-                if (row.TryGetProperty("slot_records", out var records))
-                {
-                    int at = 0;
-                    foreach (var record in records.EnumerateArray())
-                    {
-                        var retail = Convert.FromHexString(record.GetString()!); var task = objects.Tasks[at++];
-                        for (int offset = 0; offset < 0x80; offset++)
-                            if (task.Slot.Record[offset] != retail[offset]) throw new Exception($"{where}: slot {task.SlotIndex} ({task.GetType().Name}) byte +{offset:x2} is {task.Slot.Record[offset]:x2}, retail {retail[offset]:x2}.");
-                    }
-                    int index = ShipInstances;
-                    foreach (var retail in row.GetProperty("instance_list").EnumerateArray())
-                    {
-                        var own = Instance(instances[index]); var theirs = retail.EnumerateArray().Select(v => v.GetInt32()).ToArray();
-                        if (!own.SequenceEqual(theirs)) throw new Exception($"{where}: instance {index} [{string.Join(',', own)}], retail [{string.Join(',', theirs)}].");
-                        index++;
-                    }
-                }
-                string slots = Digest(objects.Tasks.SelectMany(t => Enumerable.Range(0, 32).Select(w => t.Slot.Word(w * 4))));
-                if (slots != row.GetProperty("slots").GetString()) throw new Exception($"{where}: object slots digest {slots}, retail {row.GetProperty("slots").GetString()}.");
-                string drawn = Digest(Enumerable.Range(ShipInstances, instances.Length - ShipInstances).SelectMany(i => Instance(instances[i])));
-                if (drawn != row.GetProperty("instances").GetString()) throw new Exception($"{where}: instances digest {drawn}, retail {row.GetProperty("instances").GetString()}.");
-                int[] headings = objects.Thames?.Headings.Select(h => (int)h).ToArray() ?? new int[64];
-                if (!headings.SequenceEqual(Ints(row, "headings"))) throw new Exception($"{where}: heading history differs.");
-                int[] words = [travel.ThamesX, travel.ThamesZ, travel.ThamesRoute, travel.ThamesPlaced, travel.DriftLowX, travel.DriftX, travel.DriftLowZ, travel.DriftZ, travel.DriftPlaced, travel.DriftScriptMark];
-                if (!words.SequenceEqual(Ints(row, "words"))) throw new Exception($"{where}: object words [{string.Join(',', words)}], retail [{string.Join(',', Ints(row, "words"))}].");
-                if (cylinders.Count != row.GetProperty("count").GetInt32() || cylinders.Hit != row.GetProperty("hit").GetInt32() || cylinders.Owner != row.GetProperty("owner").GetInt32())
-                    throw new Exception($"{where}: cylinders count {cylinders.Count} hit {cylinders.Hit} owner {cylinders.Owner}, retail {row.GetProperty("count")} {row.GetProperty("hit")} {row.GetProperty("owner")}.");
-                int entry = 0;
-                foreach (var retail in row.GetProperty("cylinders").EnumerateArray())
-                {
-                    var c = cylinders.Entries[entry++]; var e = retail.EnumerateArray().Select(v => v.GetInt32()).ToArray();
-                    if (c.Owner != e[0] || c.X != e[1] || c.Y != e[2] || c.Z != e[3] || c.Height != e[4] || c.Radius != e[5]) throw new Exception($"{where}: cylinder {entry - 1} {c}, retail [{string.Join(',', e)}].");
-                }
-                if (retailCalls == null) return;
-                foreach (var task in objects.Tasks)
-                {
-                    var own = task is WorldMapThames thames ? thames.Calls.Select(call => $"{call.Routine:x8}({string.Join(',', call.Arguments)})").ToList() : new List<string>();
-                    var theirs = retailCalls.GetValueOrDefault(task.SlotIndex) ?? new List<string>();
-                    if (!own.SequenceEqual(theirs)) throw new Exception($"{where}: slot {task.SlotIndex} calls [{string.Join(' ', own)}], retail [{string.Join(' ', theirs)}].");
-                    calls += own.Count;
-                }
-            }
-            Dictionary<int, List<string>> Calls(JsonElement row)
-            {
-                var result = new Dictionary<int, List<string>>();
-                foreach (var slot in row.GetProperty("calls").EnumerateObject())
-                    result[int.Parse(slot.Name)] = slot.Value.EnumerateArray().Select(call => { var v = call.EnumerateArray().Select(x => x.GetInt64()).ToArray(); return $"{v[0]:x8}({string.Join(',', v.Skip(1))})"; }).ToList();
-                return result;
-            }
             var initial = expected.GetProperty("initial");
             if (initial.GetProperty("calls").EnumerateObject().Any(slot => slot.Value.GetArrayLength() != 0)) throw new Exception($"{name}: an init made calls.");
-            Compare($"{name} init", initial, null);
+            Compare($"{name} init", initial, objects, travel, null);
             void ComparePackets(string where, JsonElement retail)
             {
                 int index = 0;
                 foreach (var digest in retail.EnumerateArray())
                 {
-                    string own = Packets(map, instances[index], index);
+                    string own = Packets(map, objects.Instances[index], index);
                     if (own != digest.GetString()) throw new Exception($"{where}: instance {index} packets {own}, retail {digest.GetString()}.");
                     index++;
                 }
@@ -160,7 +177,21 @@ internal static class WorldMapSeaObjectsContracts
             {
                 int G(string key) => row.GetProperty(key).GetInt32();
                 string where = $"{name} frame {frame}";
-                ship.Frame(G("held"), G("pressed"), 0, surface, travel);
+                if (kind == "battle" && frame == expected.GetProperty("battle_frame").GetInt32())
+                {
+                    // The battle return: the set-up's resume branch over the kept object slots (WorldMapEncounters.ResumeSeaObjects).
+                    objects.Resume();
+                    var returned = expected.GetProperty("returned");
+                    var mineResumed = objects.Tasks.Where(t => t.Slot.State == 0).Select(t => $"{t.SlotIndex}:{t.Slot.Init:x8}").ToArray();
+                    var retailResumed = returned.GetProperty("resumed").EnumerateArray().Select(r => $"{r[0].GetInt32()}:{(uint)r[1].GetInt64():x8}").ToArray();
+                    if (!mineResumed.SequenceEqual(retailResumed)) throw new Exception($"{where}: resume inits [{string.Join(',', mineResumed)}], retail [{string.Join(',', retailResumed)}].");
+                    resumes += mineResumed.Length;
+                    Compare($"{where} return", returned, objects, travel, null);
+                    ComparePackets($"{where} return", returned.GetProperty("packets"));
+                }
+                // After the return the runner passes the ship's slot through its resume init 8008e4f4 once instead of the update
+                // (WorldMapShip does not model that init; the ship stands that frame as retail's does).
+                if (!(row.TryGetProperty("ship_resumed", out var resumed) && resumed.GetInt32() == 1)) ship.Frame(G("held"), G("pressed"), 0, surface, travel);
                 objects.Advance(objects.Frame(travel, progress)); surface.Advance();
                 if (ship.X != G("x") || ship.Z != G("z") || ship.Y != G("y") || ship.Heading != G("heading") || ship.State != G("state"))
                     throw new Exception($"{where}: ship ({ship.X},{ship.Y},{ship.Z}) h{ship.Heading:x} state {ship.State}, retail ({G("x")},{G("y")},{G("z")}) h{G("heading"):x} state {G("state")}.");
@@ -171,13 +202,81 @@ internal static class WorldMapSeaObjectsContracts
                 if ((ship.Stepped ? 1 : 0) != G("stepped")) throw new Exception($"{where}: encounter step {ship.Stepped}, retail {G("stepped")}.");
                 int[] saved = [travel.YggdrasilX, travel.YggdrasilY, travel.YggdrasilZ, travel.YggdrasilHeading];
                 if (!saved.SequenceEqual(Ints(row, "saved"))) throw new Exception($"{where}: saved cells [{string.Join(',', saved)}], retail [{string.Join(',', Ints(row, "saved"))}].");
-                Compare(where, row, Calls(row));
+                Compare(where, row, objects, travel, Calls(row));
                 if (cylinders.Hit != 0) hits++; if (objectExit) exits++;
                 frame++; frames++;
             }
             ComparePackets($"{name} end", expected.GetProperty("final_packets"));
             cases++; configurations.Add(configuration);
         }
-        Console.WriteLine($"XENO_WORLDMAP_SEA_OBJECTS_PASS cases={cases} frames={frames} hit_frames={hits} object_exit_frames={exits} calls={calls} semi_transparent_instances={semi} semi_transparent_primitives={semiPrimitives} corners={string.Join('/', semiCorners)} configurations={string.Join(',', configurations)} routines={string.Join(',', routines)}");
+        Console.WriteLine($"XENO_WORLDMAP_SEA_OBJECTS_PASS cases={cases} kinds={string.Join(',', kinds)} frames={frames} resume_inits={resumes} reboard_rise_frame={reboardRise} hit_frames={hits} object_exit_frames={exits} calls={calls + _calls} semi_transparent_instances={semi} semi_transparent_primitives={semiPrimitives} corners={string.Join('/', semiCorners)} configurations={string.Join(',', configurations)} routines={string.Join(',', routines)}");
+    }
+    /// <summary>The scripted departure (WorldMapEncounters.BeginDeparture / AdvanceDeparture with the object tasks after the
+    /// ship) against a departure row set: the ship's place, heading, state and saved cells (+0x182e the height), the objects.</summary>
+    private static int Departure(WorldMapPackage map, JsonElement expected, string name, int progress)
+    {
+        var world = new XenoWorld(); var travel = world.WorldMap; travel.Flags = 0x4002; world.Variables.Write(0, progress);
+        var start = expected.GetProperty("start"); travel.YggdrasilHeading = (ushort)start.GetProperty("heading").GetInt32();
+        var owner = new WorldMapEncounters(map, false);
+        var place = new WorldMapArrivalPlace(start.GetProperty("x").GetInt32() << 12, null, start.GetProperty("z").GetInt32() << 12, travel.YggdrasilHeading, WorldMapArrivalSource.SavedPlace);
+        owner.BeginDeparture(world, 3, place);
+        var objects = owner.SeaObjects ?? throw new Exception($"{name}: the departure started no object tasks.");
+        var ship = owner.Departure!;
+        int[] Saved() => [travel.YggdrasilX, travel.YggdrasilY, travel.YggdrasilZ, travel.YggdrasilHeading];
+        if (!Saved().SequenceEqual(Ints(start, "saved"))) throw new Exception($"{name}: saved cells after the init [{string.Join(',', Saved())}], retail [{string.Join(',', Ints(start, "saved"))}].");
+        Compare($"{name} init", expected.GetProperty("initial"), objects, travel, null);
+        int frame = 0;
+        foreach (var row in expected.GetProperty("frames").EnumerateArray())
+        {
+            string where = $"{name} frame {frame}"; int G(string key) => row.GetProperty(key).GetInt32();
+            bool done = owner.AdvanceDeparture(world);
+            if (ship.X != G("x") || ship.Z != G("z") || ship.Heading != G("heading") || ship.State != G("state") || ship.Y != G("y") || done != (G("done") == 1))
+                throw new Exception($"{where}: departure ({ship.X},{ship.Y},{ship.Z}) h{ship.Heading:x} state {ship.State:x} done {done}, retail ({G("x")},{G("y")},{G("z")}) h{G("heading"):x} state {G("state"):x} done {G("done")}.");
+            if (!Saved().SequenceEqual(Ints(row, "saved"))) throw new Exception($"{where}: saved cells [{string.Join(',', Saved())}], retail [{string.Join(',', Ints(row, "saved"))}].");
+            Compare(where, row, objects, travel, Calls(row));
+            frame++;
+        }
+        return frame;
+    }
+
+    /// <summary>The Gears' re-board beside the objects (WorldMapEncounters.BeginGears / AdvanceControl, the one owner of the
+    /// Gears, the parked ship and the object tasks) against the retail runner over tasks 1..7 and the object slots: the ship's
+    /// place and state, the board and the rise, and every object row before, during and after it.</summary>
+    private static int Reboard(WorldMapPackage map, JsonElement c, string name, int progress, ref int riseFrame)
+    {
+        int I(JsonElement row, int index) => row[index].GetInt32();
+        var world = new XenoWorld(); var ids = c.GetProperty("ids"); var members = new int[3];
+        for (int slot = 0; slot < 3; slot++) { members[slot] = I(ids, slot); world.Roster.AddInactive(new CharacterState(members[slot])); }
+        world.Roster.SetActive(members);
+        for (int slot = 0; slot < 3; slot++) { var member = world.PartyRecord(slot)!; world.AssignGear(member, member.Id); member.Mounted = true; }
+        var words = c.GetProperty("words");
+        for (int slot = 0; slot < 3; slot++) for (int part = 0; part < 3; part++) world.Variables.Write(WorldMapEncounters.GearWords + slot * 6 + part * 2, I(words[slot], part));
+        world.Variables.Write(0, progress);
+        var ygg = c.GetProperty("yggdrasil"); var travel = world.WorldMap;
+        travel.Flags = (ushort)c.GetProperty("flags").GetInt32(); travel.YggdrasilX = (ushort)I(ygg, 0); travel.YggdrasilY = (ushort)I(ygg, 1); travel.YggdrasilZ = (ushort)I(ygg, 2); travel.YggdrasilHeading = (ushort)I(ygg, 3);
+        var placeRow = c.GetProperty("place");
+        var place = new WorldMapArrivalPlace(I(placeRow, 0), 0, I(placeRow, 1), c.GetProperty("heading").GetInt32(), WorldMapArrivalSource.SavedPlace);
+        var owner = new WorldMapEncounters(map, false) { Arrival = place };
+        owner.BeginGears(world, place);
+        var objects = owner.SeaObjects ?? throw new Exception($"{name}: the Gears' arrival started no object tasks.");
+        var ship = owner.Ship ?? throw new Exception($"{name}: no parked Yggdrasil.");
+        if (!ReferenceEquals(ship.Cylinders, objects.Cylinders)) throw new Exception($"{name}: the ship and the objects keep two cylinder lists (8009be6c is one).");
+        var frames = c.GetProperty("frames"); int count = 0, boarded = -1;
+        for (int frame = 0; frame < frames.GetArrayLength(); frame++)
+        {
+            var f = frames[frame]; string where = $"{name} frame {frame}";
+            if (frame > 0)
+            {
+                var happened = owner.AdvanceControl(world, f.GetProperty("held").GetInt32(), f.GetProperty("pressed").GetInt32(), 0, false);
+                if (happened == WorldMapShipEvent.Boarded) boarded = frame;
+            }
+            var s = f.GetProperty("tasks")[6]; int phase = I(s, 1) == 0 ? 1 : I(s, 1);
+            if (ship.X != I(s, 4) || ship.Z != I(s, 6) || ship.State != phase) throw new Exception($"{where}: ship ({ship.X},{ship.Z}) state {ship.State:x}, retail {s}.");
+            if (ship.State == 3 && riseFrame < 0) riseFrame = frame;
+            Compare(where, f.GetProperty("objects"), objects, travel, null);
+            count++;
+        }
+        if (boarded < 0 || !owner.Aboard || ship.State != 3) throw new Exception($"{name}: the re-board did not end aboard in state 3.");
+        return count;
     }
 }

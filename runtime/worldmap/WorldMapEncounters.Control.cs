@@ -120,6 +120,9 @@ public sealed partial class WorldMapEncounters
         var rules = Package.Controls ?? throw new InvalidOperationException("The installed map has no map Gear rules.");
         if (world.WorldMap.EntryTravelMode(false) != 1 || world.PartyRecord(0) is { Mounted: true }) throw new InvalidOperationException($"Travel flags {world.WorldMap.Flags:x4} do not put the party on foot.");
         ParkShip(world, rules); EnterSpacing(rules);
+        // The set-up registers the object tasks whatever the party travels in (8007272c); they run through every mode from
+        // here on, a Gear drive and a re-board included (nothing stops them: 800977a8 / 800977c4 / 800977e0 have no caller).
+        StartSeaObjects(world);
         Trail = new WorldMapPartyTrail(rules, place.X, place.Z, place.Heading);
         _partyX = place.X; _partyZ = place.Z;    // 8008a414..8008a43c: 8009d55c
         _parkedGear = ParkedTask(world, rules, 0) as WorldMapGear;

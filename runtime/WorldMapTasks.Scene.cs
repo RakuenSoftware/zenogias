@@ -357,7 +357,7 @@ public sealed partial class WorldMapTasks
     private void Returned(XenoWorld world)
     {
         // The return runs the set-up again, whose terrain window start sets the draw clock to 0 (80072548 -> 80097d38).
-        _battle = false; _owner.Enter(); _owner.Surface.Reset();
+        _battle = false; _owner.Enter(); _owner.Surface.Reset(); _owner.ResumeSeaObjects();
         _music.Sound.ResumeHeldMusic();
     }
 

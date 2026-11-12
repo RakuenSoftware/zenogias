@@ -139,7 +139,10 @@ public sealed partial class WorldMapEncounters
         if (!travel.Aboard) throw new InvalidOperationException($"World-map arrival mode {mode} needs the party aboard the Yggdrasil (travel flag 0x4000).");
         // The place is the one arrival routine's (WorldMapArrivalRoutine: entry point, or with flag 0x2000 the saved place).
         int x = place.X >> 12, z = place.Z >> 12;
-        Departure = new WorldMapYggdrasil(rules, mode, x, z, travel.YggdrasilHeading, travel.YggdrasilType); _departureMode = mode; _entered = true; Enabled = false;
+        Departure = new WorldMapYggdrasil(rules, mode, x, z, travel.YggdrasilHeading, travel.YggdrasilType, Package, travel.TravelMode(false), place.Y); _departureMode = mode; _entered = true; Enabled = false;
+        // 8008e458: the init stores the place and height; the set-up registered the object tasks (8007272c) beside it.
+        Departure.Store(travel);
+        StartSeaObjects(world);
     }
 
     /// <summary>One map frame of the departure; the campaign's saved cells follow the ship.</summary>
@@ -147,6 +150,8 @@ public sealed partial class WorldMapEncounters
     {
         if (Departure is not { } ship || DepartureFinished != 0) return false;
         bool done = ship.Advance(); ship.Store(world.WorldMap); DepartureFrames++;
+        // The runner (80097800) passes the object tasks (slots 15..) after the ship (slot 7) while it flies the departure too.
+        SeaObjects?.Advance(world);
         if (done) { DepartureFinished = _departureMode; Enabled = false; }
         return done;
     }

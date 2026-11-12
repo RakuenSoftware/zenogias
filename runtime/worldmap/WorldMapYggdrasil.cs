@@ -32,6 +32,12 @@ public sealed class WorldMapYggdrasil
     private readonly int _speed;
     public int X { get; private set; }
     public int Z { get; private set; }
+    /// <summary>+0x2c (20.12, y grows downward): the init's travel-mode height (8008e2b0..8008e2f4: ground - 0x40000 in travel
+    /// modes 4 and 5; 8008e358..8008e39c: the arrival place's y in mode 7), then each waypoint taken in state 0x28 the ground
+    /// there + 0x18000 (8008fc9c..8008fcb8), and every move (8008bec8, states 0x28 and 0x29) the ground at the new place
+    /// (8008bfac..8008bfb4). Null when the owner gave no map (the height is then not modelled).</summary>
+    public int? Y { get; private set; }
+    private readonly WorldMapPackage? _map;
     /// <summary>The drawn heading (+48, 4096 to the turn).</summary>
     public int Heading { get; private set; }
     public int State { get; private set; } = 0x28;
@@ -42,9 +48,20 @@ public sealed class WorldMapYggdrasil
     private int _saved, _targetX, _targetZ, _directionX, _directionZ;
 
     /// <summary>8008e190 + 8008e474: the task starts at the arrival position with the saved heading and the type's speed.</summary>
-    public WorldMapYggdrasil(WorldMapYggdrasilRules rules, int mode, int x, int z, int heading, int type)
+    public WorldMapYggdrasil(WorldMapYggdrasilRules rules, int mode, int x, int z, int heading, int type, WorldMapPackage? map = null, int travelMode = 0, int? arrivalY = null)
     {
-        _rules = rules;
+        _rules = rules; _map = map;
+        if (map != null)
+        {
+            foreach (var (address, code) in HeightWords)
+                if (map.Program.Code(address) != code) throw new System.IO.InvalidDataException($"Unverified Yggdrasil height: {address:x8} holds {map.Program.Code(address):x8}, expected {code:x8}.");
+            Y = travelMode switch
+            {
+                4 or 5 => map.GroundHeight(x << 12, z << 12) - 0x40000,
+                7 => arrivalY ?? throw new InvalidOperationException("A travel-mode-7 departure reads the arrival place's y (8008e388, 8009c5b0), which the arrival left unset."),
+                _ => throw new NotSupportedException($"A scripted departure in travel mode {travelMode}: the init's height (8008e24c, table 80070a10) is not converted."),
+            };
+        }
         if (!rules.Departures.TryGetValue(mode, out var departure)) throw new InvalidOperationException($"World-map arrival mode {mode} has no converted Yggdrasil sequence.");
         if ((uint)type >= (uint)rules.Speeds.Length || rules.Speeds[type] is not int speed) throw new InvalidOperationException($"Yggdrasil type {type} has no speed.");
         _departure = departure; _speed = speed; X = x << 12; Z = z << 12; Heading = heading & 0xffff; _saved = Heading;
@@ -64,6 +81,8 @@ public sealed class WorldMapYggdrasil
         if (Math.Abs(_targetX - (X >> 12)) < _rules.Arrive) result |= 1; else X = unchecked(X + _directionX * half);
         if (Math.Abs(_targetZ - (Z >> 12)) < _rules.Arrive) result |= 2; else Z = unchecked(Z + _directionZ * half);
         X &= (1 << 27) - 1; Z &= (1 << 27) - 1;
+        // 8008bfa4..8008bfb4: the ship stands on the ground at its new place (80093978).
+        if (_map != null) Y = _map.GroundHeight(X, Z);
         return result;
     }
 
@@ -74,6 +93,7 @@ public sealed class WorldMapYggdrasil
         bool moving = State is 0x28 or 0x29;
         if (State == 0x28)
         {
+            if (_map != null) Y = _map.GroundHeight(X, Z) + 0x18000;
             State = 0x29; (_targetX, _targetZ) = _departure.Waypoints[Index]; AimAt(_targetX, _targetZ); Aim = Heading; Index++;
             if (Index == _departure.Waypoints.Length) { State = 0x2a; Timer = _departure.Wait; }
         }
@@ -89,9 +109,17 @@ public sealed class WorldMapYggdrasil
 
     public WorldMapDeparture Departure => _departure;
 
-    /// <summary>800905e8..8009066c: the campaign keeps the position in map units and the heading.</summary>
+    /// <summary>800905e8..8009066c (8008e034): the campaign keeps the position and height in map units and the heading.</summary>
     public void Store(WorldMapTravelState travel)
     {
         travel.YggdrasilX = unchecked((ushort)(X >> 12)); travel.YggdrasilZ = unchecked((ushort)(Z >> 12)); travel.YggdrasilHeading = (ushort)Heading;
+        if (Y is int y) travel.YggdrasilY = unchecked((ushort)(y >> 12));
     }
+
+    private static readonly (long Address, uint Code)[] HeightWords =
+    [
+        (0x8008e2d4, 0x0c024e5e), (0x8008e2dc, 0x3c03fffc), (0x8008e2f0, 0x00431021), (0x8008e2f4, 0xae22002c), (0x8008e39c, 0xae24002c),
+        (0x8008fc9c, 0x0c024e5e), (0x8008fca4, 0x3c050001), (0x8008fca8, 0x34a58000), (0x8008fcb4, 0x00451021), (0x8008fcb8, 0xae42002c), (0x8008bfac, 0x0c024e5e), (0x8008bfb4, 0xae02002c),
+        (0x8008e044, 0xa422ee60), (0x8008e058, 0xa422ee62),
+    ];
 }
