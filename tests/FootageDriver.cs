@@ -33,7 +33,7 @@ public partial class FootageDriver : Node
         int code = 1;
         try
         {
-            int ticks = 3600, frames = 0, framesFrom = 0, framesTo = int.MaxValue, watchBoot = 0, continueSlot = 0; bool watchOpening = false, auto = true; string saveRoot = "";
+            int ticks = 3600, frames = 0, framesFrom = 0, framesTo = int.MaxValue, watchBoot = 0, continueSlot = 0; bool watchOpening = false, auto = true; string saveRoot = ""; double frameTimes = 0;
             var pad = new List<(int At, string Action, int Length)>(); var dumps = new HashSet<int>(); int traceFrom = -1, traceTo = -1;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -47,6 +47,7 @@ public partial class FootageDriver : Node
                 else if (arg == "--watch-opening") watchOpening = true;
                 else if (arg == "--no-auto") auto = false;
                 else if (arg == "--bare") _bare = true;
+                else if (arg.StartsWith("--frame-times=", StringComparison.Ordinal)) frameTimes = double.Parse(Value(), System.Globalization.CultureInfo.InvariantCulture);
                 else if (arg.StartsWith("--trace-ops=", StringComparison.Ordinal)) { var range = Value().Split('-'); traceFrom = int.Parse(range[0]); traceTo = int.Parse(range[1]); }
                 else if (arg.StartsWith("--dump-at=", StringComparison.Ordinal)) foreach (string at in Value().Split(',')) dumps.Add(int.Parse(at));
                 else if (arg.StartsWith("--save-root=", StringComparison.Ordinal)) saveRoot = Value();
@@ -84,9 +85,27 @@ public partial class FootageDriver : Node
             loop.ReturnToTitle();
             string phase = "", held = ""; int screenTicks = 0, fieldStart = -1, lastField = int.MinValue, confirmAge = 0; bool chosen = false;
             RouteBattlePlayer? battlePlayer = null; Xeno.Combat.BattleEncounter? battleOf = null;
+            // --frame-times=MS: each iteration's wall time (one rendered frame plus the game tick), every frame over MS printed
+            // with what happened in it: the tick's own time, the pipelines the renderer compiled and the collections the GC ran.
+            ulong lastFrame = Time.GetTicksUsec(); double tickMs = 0, worst = 0; int slow = 0; string worstAt = "";
+            long[] pipelines = PipelineCounts(); int[] gcs = { GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2) };
             for (int tick = 0; tick < ticks; tick++)
             {
                 _tick = tick;
+                if (frameTimes > 0)
+                {
+                    ulong nowUs = Time.GetTicksUsec(); double ms = (nowUs - lastFrame) / 1000.0; lastFrame = nowUs;
+                    long[] p = PipelineCounts(); int[] g = { GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2) };
+                    if (ms > frameTimes && tick > 1)
+                    {
+                        slow++; string fieldInfo = IsInstanceValid(loop.DiscField) ? $" windows={loop.DiscField!.Field.Dialogues.Count}" : "";
+                        string at = $"tick={tick - 1} phase={phase} field={loop.FieldId}{fieldInfo} battle={loop.DiscBattle != null}";
+                        GD.Print($"FOOTAGE slow_frame ms={ms:F1} tick_ms={tickMs:F1} {at} pipelines(canvas,mesh,surface,draw,spec)=" +
+                            string.Join(',', p.Select((v, i) => v - pipelines[i])) + $" gc={g[0] - gcs[0]},{g[1] - gcs[1]},{g[2] - gcs[2]}");
+                        if (ms > worst) { worst = ms; worstAt = at; }
+                    }
+                    pipelines = p; gcs = g;
+                }
                 bool battle = loop.DiscBattle != null || loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField);
                 bool window = IsInstanceValid(loop.DiscField) && loop.DiscField!.Field.Dialogues.Count > 0;
                 string now = loop.Boot != null ? "boot" : loop.DiscLoadScreenOpen ? "load" : battle ? "battle" : loop.MainMenu.IsOpen ? "menu"
@@ -122,10 +141,13 @@ public partial class FootageDriver : Node
                 // Each dialogue window record that starts (the opener's arguments, for the retail window-drawing oracle).
                 if (IsInstanceValid(loop.DiscField)) _counted = loop.DiscField;
                 if (frames > 0 && tick >= framesFrom && tick <= framesTo && tick % frames == 0) await Capture($"{phase}-t{tick}");
+                ulong tickStart = Time.GetTicksUsec();
                 if (!GetTree().Paused) loop._PhysicsProcess(1.0 / 60);
+                tickMs = (Time.GetTicksUsec() - tickStart) / 1000.0;
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             if (held != "") Press(held, false);
+            if (frameTimes > 0) GD.Print($"FOOTAGE frame_times over={frameTimes} slow={slow} worst_ms={worst:F1} {worstAt}");
             await Capture("end");
             code = 0;
         }
@@ -153,6 +175,13 @@ public partial class FootageDriver : Node
             GD.Print($"FOOTAGE dump tick={tick} {camera.GetPath()} camera environment={camera.Environment?.BackgroundMode} color={camera.Environment?.BackgroundColor}");
         foreach (var child in node.GetChildren()) Dump(child, tick);
     }
+
+    private static long[] PipelineCounts() => new[]
+    {
+        RenderingServer.RenderingInfo.PipelineCompilationsCanvas, RenderingServer.RenderingInfo.PipelineCompilationsMesh,
+        RenderingServer.RenderingInfo.PipelineCompilationsSurface, RenderingServer.RenderingInfo.PipelineCompilationsDraw,
+        RenderingServer.RenderingInfo.PipelineCompilationsSpecialization,
+    }.Select(info => (long)RenderingServer.GetRenderingInfo(info)).ToArray();
 
     private static void Press(string action, bool pressed) { foreach (var part in action.Split('+')) Input.ParseInputEvent(new InputEventAction { Action = part, Pressed = pressed }); }
 
