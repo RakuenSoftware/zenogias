@@ -64,6 +64,10 @@ public partial class TitleLoop
         catch (Exception error) { FieldFailed("Battling entry failed: "+error); }
     }
 
+    /// <summary>The kernel's text (font, system text) as the kept field left it resident: the Battling program's text
+    /// windows draw through the same kernel renderer.</summary>
+    public Xeno.Field.IFieldTextSource? BattlingText=>_discBattlingField?.View.Host.Text;
+
     /// <summary>The Battling program left (80085d44 -> 800851d4): the field resumes behind its fe 7f with the result byte
     /// 80050622 for fe c0.</summary>
     public void FinishBattling(BattlingMode mode, byte result)

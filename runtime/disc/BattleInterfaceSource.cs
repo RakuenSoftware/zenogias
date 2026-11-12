@@ -9,7 +9,6 @@ namespace Xeno.Disc;
 /// screen pixels and its flips.</summary>
 public sealed record InterfaceQuad(string? Texture, int X, int Y, int Width, int Height, bool FlipX, bool FlipY);
 /// <summary>A command-ring row (800c2f4c layouts): glyph (≥ 0x4000: entry of the command mapping), position, shade flags.</summary>
-public readonly record struct InterfaceMenuRow(int Glyph, int X, int Y, int Flags);
 /// <summary>A fixed glyph of the result screen at a position with a tint (RGBA 0..1).</summary>
 public readonly record struct InterfaceLabel(int Glyph, int X, int Y, float Red, float Green, float Blue, float Alpha);
 
@@ -29,7 +28,6 @@ public sealed class BattleInterfaceData
     public required Dictionary<string, RgbaImage> Names { get; init; }
     /// <summary>8001bb74..8001bb98 (read by 80077454): window fill (136, 118, 84), subtracted (ABR 2).</summary>
     public (int Red, int Green, int Blue) WindowColor { get; init; } = (136, 118, 84);
-    public InterfaceMenuRow[][] Menus { get; init; } = [];
     public int[] Descriptors { get; init; } = [];
     /// <summary>800c3068: 72 HP digit columns (24 per slot; on foot 0..6, mounted 7..11).</summary>
     public int[] PartyColumns { get; init; } = [];
@@ -46,7 +44,7 @@ public static class BattleInterfaceSource
 {
     public const int CombatDirectory = 12, CombatFile = 1, ResultDirectory = 18, ResultFile = 0, SystemDirectory = 1, SystemFile = 5;
 
-    /// <summary>The combat interface: glyphs, menus (states 800c2f98, layouts 800c2f4c), Item descriptors (records part +4),
+    /// <summary>The combat interface: glyphs, Item descriptors (records part +4),
     /// party window columns (800c3068, 72 s16) and offsets (800c3254, 9 s16), and the labels: the enemy set's attack names
     /// (directory 13 file 2s, name bundle at u16 +0x30), Item names/descriptions/labels, Chi/Ether names and description lines
     /// for every character (form 0: system bank c, lines file 35/-1) and every piloted Gear (form 1: system bank 20 at
@@ -57,27 +55,6 @@ public static class BattleInterfaceSource
         var banks = ResourceContainer.Split(disc.DirectoryFile(CombatDirectory, CombatFile), maxCount: 1024);
         var (textures, glyphs) = Glyphs(XenoDisc.Unpack(banks[0]), XenoDisc.Unpack(banks[1]), "battle.ui.");
         var overlay = new BattleOverlayTables(disc);
-        var layouts = new InterfaceMenuRow[19][];
-        for (int index = 0; index < 19; index++)
-        {
-            uint pointer = overlay.Word(0x800c2f4c + (uint)index * 4); var rows = new List<InterfaceMenuRow>();
-            for (int row = 0; ; row++)
-            {
-                if (row == 128) throw new InvalidDataException($"Battle menu layout {index} at {pointer:x8} is unterminated.");
-                var at = pointer + (uint)row * 8; int glyph = overlay.Half(at);
-                if (glyph == -1) break;
-                if (glyph < 0x4000 && (glyph < 0 || glyph >= glyphs.Length || glyphs[glyph] == null)) throw new InvalidDataException($"Battle menu layout {index} names missing glyph {glyph}.");
-                rows.Add(new(glyph, overlay.Half(at + 2), overlay.Half(at + 4), overlay.Half(at + 6)));
-            }
-            layouts[index] = rows.ToArray();
-        }
-        var menus = new InterfaceMenuRow[26][];
-        for (int state = 0; state < 26; state++)
-        {
-            var entry = overlay.Bytes(0x800c2f98 + (uint)state * 4, 4); var rows = new List<InterfaceMenuRow>();
-            for (int batch = 0; batch < 2 && entry[batch] != 255; batch++) rows.AddRange(layouts[entry[2 + batch]]);
-            menus[state] = rows.ToArray();
-        }
         var records = XenoDisc.Unpack(banks[2]);
         if (records.Length < 48 * 16) throw new InvalidDataException("Truncated Item descriptors.");
         var descriptors = new int[48];
@@ -120,7 +97,7 @@ public static class BattleInterfaceSource
             if ((key.StartsWith("item.name.", StringComparison.Ordinal) || key.StartsWith("option.name.", StringComparison.Ordinal)) && image.Width > 96) image = image.Crop(0, 0, 96, 13);
             rasters[key] = image;
         }
-        return new() { Textures = textures, Glyphs = glyphs, Names = rasters, Menus = menus, Descriptors = descriptors, PartyColumns = columns, PartyOffsets = offsets };
+        return new() { Textures = textures, Glyphs = glyphs, Names = rasters, Descriptors = descriptors, PartyColumns = columns, PartyOffsets = offsets };
     }
 
     /// <summary>The result screen (801e252c): glyphs, the summary labels (glyphs 800c3268, x 800c327c, y 800c32a0; 18), the
@@ -324,59 +301,87 @@ public static class LabelRaster
     }
 
     /// <summary>The raster's two-bit cells (bit 0 ink, bit 1 outline) over 13 rows and 240 columns; <paramref name="width"/>
-    /// is the advance drawn. The menu program packs two of these per 4-bit texel (<see cref="Xeno.Menu.MenuVram"/>).</summary>
+    /// is the advance drawn. The menu program packs two of these per 4-bit texel (<see cref="Xeno.Menu.MenuVram"/>). Each glyph
+    /// is stamped by <see cref="Stamp"/> (80034ffc) into plane 0 of a 60-word strip at its 4-pixel column.</summary>
     public static int[,] Cells(XenoFont font, ReadOnlySpan<byte> encoded, XenoDisc? disc, out int width)
     {
-        var pixels = new int[13, 240]; int cursor = 0, position = 0;
-        byte[] raw = font.Data; byte[]? fallback = null;
+        const int Words = 60;
+        var strip = new ushort[Words * Rows]; int cursor = 0, position = 0;
+        byte[]? fallback = null;
         while (position < encoded.Length)
         {
-            int code = encoded[position++];
+            int code = encoded[position++], lead = 0;
             if (code < font.Base || code > font.Highest) throw new InvalidDataException($"Label code {code:#x} is a control or outside the font.");
-            int advance = font.Advance(code), glyphOffset = font.GlyphOffset + (code - font.Base) * 22;
-            ReadOnlySpan<byte> bitmap = default; bool chosen = false;
+            int advance = font.Advance(code);
             if (font.Lead != 0 && code >= font.Lead)
             {
                 if (position == encoded.Length) throw new InvalidDataException("Truncated two-byte label character.");
-                int second = encoded[position++];
-                glyphOffset = font.GlyphOffset + font.WideOffset + (code - font.Lead) * 256 * 22 + second * 22;
-                advance = code == font.Lead && second < font.Trail ? 8 : 12;
-                if (code == 255 && second == 255)
-                {
-                    if (fallback == null)
-                    {
-                        var executable = (disc ?? throw new InvalidDataException("The fallback glyph needs the boot executable.")).Executable();
-                        long load = BinaryPrimitives.ReadUInt32LittleEndian(executable.AsSpan(24)), at = 2048 + 0x800501d0L - load;
-                        fallback = executable.AsSpan((int)at, 22).ToArray();
-                    }
-                    bitmap = fallback; chosen = true;
-                }
-            }
-            if (!chosen)
-            {
-                if (glyphOffset < font.GlyphOffset || glyphOffset + 22 > raw.Length) throw new InvalidDataException("Two-byte label character exceeds the font.");
-                bitmap = raw.AsSpan(glyphOffset, 22);
+                lead = code; code = encoded[position++];
+                advance = lead == font.Lead && code < font.Trail ? 8 : 12;
+                if (lead == 255 && code == 255) fallback ??= Fallback(disc ?? throw new InvalidDataException("The fallback glyph needs the boot executable."));
             }
             if (cursor + advance > 228) break;
-            for (int y = 0; y < 2; y++) for (int x = 0; x < 12; x++) pixels[y, cursor + x] = 0;
-            for (int row = 0; row < 11; row++)
-            {
-                for (int x = 0; x < 12; x++) pixels[row + 2, cursor + x] = 0;
-                int bits = BinaryPrimitives.ReadUInt16LittleEndian(bitmap[(row * 2)..]);
-                for (int column = 0; column < 12; column++)
-                {
-                    if ((bits & 1 << (column < 8 ? 7 - column : 23 - column)) == 0) continue;
-                    for (int dy = 0; dy < 3; dy++)
-                        for (int dx = 0; dx < 3; dx++)
-                        {
-                            int x = cursor + column + dx;
-                            if (x < cursor + 12) pixels[row + dy, x] |= dx == 1 && dy == 1 ? 1 : 2;
-                        }
-                }
-            }
+            Stamp(strip, Words, cursor / 4, 0, Glyph(font, lead, code, fallback));
             cursor += advance;
         }
         width = cursor;
+        var pixels = new int[Rows, 240];
+        for (int y = 0; y < Rows; y++)
+            for (int x = 0; x < 240; x++) pixels[y, x] = strip[y * Words + x / 4] >> (x % 4 * 4) & 3;
         return pixels;
+    }
+
+    /// <summary>Rows of a glyph cell: the font's 11 rows with the outline row above and below.</summary>
+    public const int Rows = 13;
+
+    /// <summary>The executable's fallback glyph 800501d0 (the 22 bytes 80034ffc draws for ff ff).</summary>
+    public static byte[] Fallback(XenoDisc disc)
+    {
+        var executable = disc.Executable();
+        long load = BinaryPrimitives.ReadUInt32LittleEndian(executable.AsSpan(24)), at = 2048 + 0x800501d0L - load;
+        return executable.AsSpan((int)at, 22).ToArray();
+    }
+
+    /// <summary>
+    /// 80034ffc's glyph choice: a one-byte code is [8005935c] + (code - base) * 22; ff ff is the fallback glyph 800501d0;
+    /// another lead byte selects a 256-glyph page after the narrow set ([8005935c] + [80059350] + (lead - [8005934c]) *
+    /// 0x1600 + code * 22). 11 rows of 16 bits each.
+    /// </summary>
+    public static ReadOnlySpan<byte> Glyph(XenoFont font, int lead, int code, ReadOnlySpan<byte> fallback)
+    {
+        int offset;
+        if (lead == 0) offset = font.GlyphOffset + (code - font.Base) * 22;
+        else if (lead == 0xff && code == 0xff) return fallback.Length == 22 ? fallback : throw new InvalidDataException("The fallback glyph 800501d0 is not loaded.");
+        else offset = font.GlyphOffset + font.WideOffset + (lead - font.Lead) * 256 * 22 + code * 22;
+        if (offset < font.GlyphOffset || offset + 22 > font.Data.Length) throw new InvalidDataException($"Glyph {lead:x2} {code:x2} is outside the font.");
+        return font.Data.AsSpan(offset, 22);
+    }
+
+    /// <summary>
+    /// 80034ffc(lead, code, buffer + 2*word, rowWords, plane): a glyph into a 4-bit strip of <paramref name="rowWords"/>-word
+    /// rows. The cell is three words (12 pixels) by <see cref="Rows"/> rows: its plane bits (plane 0 the bits 0-1 of every
+    /// pixel, 0xcccc kept; plane 1 the bits 2-3, 0x3333 kept) are cleared, then each set font bit (row r, column c; bit 7 - c
+    /// of the row's low byte for c &lt; 8, bit 23 - c of the high byte) sets the ink bit (1, or 4 in plane 1) at pixel
+    /// (c + 1, r + 1) and the outline bit (2, or 8) at the 3 x 3 pixels around it, inside the cell's 12 columns.
+    /// </summary>
+    public static void Stamp(Span<ushort> strip, int rowWords, int word, int plane, ReadOnlySpan<byte> bitmap)
+    {
+        if (bitmap.Length < 22) throw new ArgumentException("A glyph has 22 bytes.", nameof(bitmap));
+        if (word < 0 || word + 3 > rowWords || rowWords * Rows > strip.Length) throw new ArgumentOutOfRangeException(nameof(word), $"Glyph cell at word {word} does not fit a {rowWords}-word strip of {strip.Length} words.");
+        ushort keep = plane == 0 ? (ushort)0xcccc : (ushort)0x3333;
+        int ink = plane == 0 ? 1 : 4, outline = plane == 0 ? 2 : 8;
+        for (int row = 0; row < Rows; row++)
+            for (int k = 0; k < 3; k++) strip[row * rowWords + word + k] &= keep;
+        for (int row = 0; row < 11; row++)
+        {
+            int bits = BinaryPrimitives.ReadUInt16LittleEndian(bitmap[(row * 2)..]);
+            for (int column = 0; column < 12; column++)
+            {
+                if ((bits & 1 << (column < 8 ? 7 - column : 23 - column)) == 0) continue;
+                for (int dy = 0; dy < 3; dy++)
+                    for (int dx = 0; dx < 3; dx++)
+                        if (column + dx < 12) strip[(row + dy) * rowWords + word + (column + dx) / 4] |= (ushort)((dx == 1 && dy == 1 ? ink : outline) << ((column + dx) % 4 * 4));
+            }
+        }
     }
 }

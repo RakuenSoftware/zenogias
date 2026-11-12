@@ -92,6 +92,10 @@ NODE = 0xa0
 # The computer opponent's blocks (fighter +0x15fc): 80090cc0 resets them in every round reset; validate_battling_opponent.py
 # checks that routine and the steps against the port.
 OPPONENT_BLOCKS = (0x80096f30, 0x80096f64)
+OPPONENT_BLOCK_FIELDS = [('timer', 0x04, 'h'), ('init_sixteen', 0x06, 'B'), ('init_ten', 0x07, 'B'), ('state', 0x08, 'B'), ('count', 0x09, 'B'),
+                         ('angle', 0x0a, 'h'), ('magnitude', 0x0c, 'h'), ('hold', 0x0e, 'B'), ('level', 0x0f, 'B'), ('weight_a', 0x10, 'i'), ('weight_b', 0x14, 'i'),
+                         ('weight_c', 0x18, 'i'), ('weight_d', 0x1c, 'i'), ('phase', 0x20, 'i'), ('gauge_limit', 0x24, 'i'), ('far_distance', 0x28, 'i'),
+                         ('flags', 0x2c, 'I'), ('hit_snap', 0x30, 'h')]
 
 
 def s16(value):
@@ -159,8 +163,12 @@ class Machine:
         self.capture = None
         for address in STUBS:
             cpu.hook_add(UC_HOOK_CODE, self._stub, begin=address, end=address)
+        self.allowed = set()
         for address in FORBIDDEN:
             cpu.hook_add(UC_HOOK_CODE, self._forbidden, begin=address, end=address)
+        # The event sequence 80072170 past its 8009293c test: the script machine runs from here (not modelled); the bout ends.
+        self.event_stopped = False
+        cpu.hook_add(UC_HOOK_CODE, self._event_sequence, begin=0x8007219c, end=0x8007219c)
         cpu.hook_add(UC_HOOK_CODE, self._queue, begin=0x80035cdc, end=0x80035cdc)
         cpu.hook_add(UC_HOOK_CODE, self._rand, begin=RAND, end=RAND)
         cpu.hook_add(UC_HOOK_CODE, self._program_state, begin=0x80083c0c, end=0x80083c0c)
@@ -189,7 +197,13 @@ class Machine:
         self.stubbed.append(address)
         self._return(STUBS[address])
 
+    def _event_sequence(self, cpu, address, size, user):
+        self.event_stopped = True
+        cpu.emu_stop()
+
     def _forbidden(self, cpu, address, size, user):
+        if address in self.allowed:
+            return
         raise AssertionError(f'reached {FORBIDDEN[address]} ({address:#x})')
 
     def _queue(self, cpu, address, size, user):
@@ -222,7 +236,7 @@ class Machine:
 
     def call(self, entry, *arguments, count=20_000_000):
         self.retail.call(entry, *arguments, count=count)
-        assert self.retail.finished, f'{entry:#x} did not return (pc {self.cpu.reg_read(UC_MIPS_REG_PC):#x})'
+        assert self.retail.finished or self.event_stopped, f'{entry:#x} did not return (pc {self.cpu.reg_read(UC_MIPS_REG_PC):#x})'
 
     # ------------------------------------------------------------ setup
 
@@ -324,7 +338,15 @@ MATCH_GLOBALS = [('frame_counter', 0x800928e8, 'i'), ('rest_trail', 0x8009264e, 
                  ('readout_1_start_clock', READOUTS + 0x20, 'i'), ('readout_1_last_clock', READOUTS + 0x24, 'i'),
                  ('camera_eye_x', CAMERA_EYE, 'i'), ('camera_eye_y', CAMERA_EYE + 4, 'i'), ('camera_eye_z', CAMERA_EYE + 8, 'i'),
                  ('camera_reference_x', CAMERA_REFERENCE, 'i'), ('camera_reference_y', CAMERA_REFERENCE + 4, 'i'), ('camera_reference_z', CAMERA_REFERENCE + 8, 'i'),
-                 ('camera_side_word', 0x8009290c, 'i')]
+                 ('camera_side_word', 0x8009290c, 'i'),
+                 # Computer flags and level (80099d9d, 80099d9e, 80099d98), the practice behaviour (80099da2, cache 80092848), and the
+                 # scripted bout's event start 800720d4 (8009293c, 80092900, the sequence timers, the script machine's pc and wait
+                 # counter, the message words, and animation type record 80091144).
+                 ('first_computer', 0x80099d9d, 'B'), ('second_computer', 0x80099d9e, 'B'), ('level', 0x80099d98, 'B'),
+                 ('practice_behaviour', 0x80099da2, 'B'), ('shown_behaviour', 0x80092848, 'B'),
+                 ('event_running', 0x8009293c, 'B'), ('event_phase', 0x80092900, 'i'), ('event_timer_0', 0x80092a00, 'i'), ('event_timer_1', 0x80092a10, 'i'),
+                 ('event_timer_2', 0x80092a20, 'i'), ('script_pc', 0x800925f8, 'I'), ('script_wait', 0x800925fc, 'i'), ('message', 0x800925d4, 'i'),
+                 ('message_shown', 0x800925d8, 'i'), ('event_animation_type', 0x80091144, 'B'), ('event_animation_next', 0x80091145, 'b')]
 # Record words nothing reads in the fight (no load of these offsets in the program): +0xa8 (80078f6c), +0xf4 (80079008), the
 # replay ring +0x9cc..+0x15cb and its pointers +0x15cc/+0x15d0, the +0x15d8 block (80078ed4), +0x15f6/+0x15f8 (80079088),
 # the shadow primitives +0x1604..+0x1633 (80087ab0), and the fourth words copied from stack garbage: hit position +0x980,
@@ -399,6 +421,10 @@ class State:
             self.add(f'readout_{player}_started', READOUTS + 8 + player * 0x14, 'I', name_index)
         for name, address, fmt in MATCH_GLOBALS:
             self.add(name, address, fmt)
+        # The computer opponent's blocks (80096f30, 80096f64), every field but the owner pointer.
+        for player in (0, 1):
+            for name, offset, fmt in OPPONENT_BLOCK_FIELDS:
+                self.add(f'block{player}.{name}', OPPONENT_BLOCKS[player] + offset, fmt)
         self.modelled = set()
         for player in (0, 1):
             record = RECORDS[player]
@@ -489,6 +515,10 @@ def main():
     parser.add_argument('--coverage', action='store_true')
     parser.add_argument('--pairs', help='comma-separated first:second Gear pairs, one bout each')
     parser.add_argument('--debug-hits', action='store_true')
+    parser.add_argument('--practice', action='store_true', help='game kind 4: player 2 runs the practice step 8008f280 with a behaviour per bout')
+    parser.add_argument('--rubber-band', action='store_true', help='the scripted bout (launch 2): 800928c4 = 1, player 2 computer-driven; a bout ends when the event sequence starts')
+    parser.add_argument('--behaviours', help='comma-separated practice behaviours, one per bout (default bout %% 14)')
+    parser.add_argument('--start-hp', help='first:second HP written after the round init (oracle only, to reach the event early)')
     args = parser.parse_args()
     generator = random.Random(args.seed)
     with XenogearsDisc(args.disc) as disc:
@@ -524,6 +554,21 @@ def main():
             machine.poke(0x800928c4, 'B', 0)
             machine.poke(0x80092884, 'B', 0)
             machine.poke(0x80099d9d, '3B', 0, 0, 2)
+            if args.practice:
+                # 80085780..8008579c (rule 1): player 2 computer-driven, game kind 4; the behaviour as the practice menu leaves it.
+                machine.poke(0x800928c8, 'i', 4)
+                machine.poke(0x80099d9d, '3B', 0, 1, 0)
+                behaviour = int(args.behaviours.split(',')[bout]) if args.behaviours else bout % 14
+                machine.poke(0x80099da2, 'B', behaviour)
+                machine.poke(0x80092848, 'B', generator.choice((behaviour, generator.randrange(14))))
+                machine.poke(0x80099d98, 'B', generator.randrange(3))
+                machine.allowed.add(0x8008f280)
+            if args.rubber_band:
+                # 80085680..80085694 and 80085728 (launch 2, rule 0): the scripted bout, no tether, player 2 computer-driven.
+                machine.poke(0x800928c4, 'B', 1)
+                machine.poke(0x80099d9d, '3B', 0, 1, 0)
+                machine.poke(0x80099d98, 'B', generator.randrange(3))
+                machine.allowed.add(0x800720d4)
             machine.poke(0x800928e8, 'i', generator.choice((0, 0x100, generator.randrange(1 << 20))))
             machine.poke(base.SEED, 'I', generator.getrandbits(32))
             machine.poke(0x80092950, 'i', 0)
@@ -549,6 +594,11 @@ def main():
                 machine.cpu.hook_add(UC_HOOK_CODE, lambda cpu, a, s, u: print('tag', hex(cpu.reg_read(UC_MIPS_REG_A1)), hex(cpu.reg_read(UC_MIPS_REG_A2)), 'ret', hex(cpu.reg_read(UC_MIPS_REG_V0))), begin=0x8007412c, end=0x8007412c)
             for player, x in ((0, 0x3e80), (1, 0x4080)):
                 machine.poke(RECORDS[player], '3i', x, 0, 0x3f80)
+            round_init = State(machine, models, None).read() if args.start_hp else None
+            if args.start_hp:
+                hp_offset = dict((name, offset) for name, offset, fmt in fighter_oracle.FIELDS)['hp']
+                for player, hp in enumerate(int(value) for value in args.start_hp.split(':')):
+                    machine.poke(RECORDS[player] + hp_offset, 'h', hp)
             state = State(machine, models, None)
             names = state.names
             current = state.read()
@@ -582,6 +632,20 @@ def main():
                 machine.call(FRAME, RECORDS[0], RECORDS[1])
                 machine.capture = None
                 machine.samples = []
+                if machine.event_stopped:
+                    # The event started this frame (800720d4 from the round state); the stages up to 'model' are compared.
+                    after_ram = bytes(machine.cpu.mem_read(0x80000000 & PHYSICAL, 0x200000))
+                    unmodelled = [offset | 0x80000000 for offset in range(0x200000) if before_ram[offset] != after_ram[offset]
+                                  and not ((offset | 0x80000000) in state.modelled or base.STACK - 0x2000 <= (offset | 0x80000000) < base.STACK
+                                           or MODELS[0] <= (offset | 0x80000000) < MODELS[1] + 0x8000 or HEAP <= (offset | 0x80000000) < HEAP + 0x60000
+                                           or 0x8005948c <= (offset | 0x80000000) < 0x80059578)]
+                    assert not unmodelled, f'bout {bout} event frame {frame}: writes of unmodelled memory ' + ', '.join(f'{address:#x}' for address in unmodelled[:12])
+                    record['event'] = 1
+                    frames.append(record)
+                    totals['frames'] += 1
+                    totals['events'] = totals.get('events', 0) + 1
+                    program = machine.peek(0x80092794, 'i')[0]
+                    break
                 program = machine.peek(0x80092794, 'i')[0]
                 if program == 1:
                     machine.stale = []
@@ -630,7 +694,7 @@ def main():
             if trace is not None:
                 machine.cpu.hook_del(trace)
             totals['knockouts'] += sum(1 for player in (0, 1) if current[names.index(f'p{player}.flags')] & 0x800000)
-            bouts.append(dict(gears=[first, second], names=names, pre=pre, initial=initial, frames=frames))
+            bouts.append(dict(gears=[first, second], names=names, pre=pre, initial=initial, frames=frames, **({'round_init': round_init} if round_init else {})))
             print(f'bout {bout}: gears {first} vs {second} frames {len(frames)} program {program} hp {current[names.index("p0.hp")]}/{current[names.index("p1.hp")]}', flush=True)
         args.export_cases.parent.mkdir(parents=True, exist_ok=True)
         args.export_cases.write_text(json.dumps(dict(schema=1, terrain=list(struct.unpack_from('<16384I', terrain_file, 0)), bouts=bouts), separators=(',', ':')))
@@ -642,7 +706,7 @@ def main():
                     'quad': (0x80075a4c, 0x80075b50), 'hits': (0x80075b50, 0x80076438), 'snap': (0x80078154, 0x80078194), 'body': (0x8007920c, 0x800796b8),
                     'update': (0x80079df0, 0x8007a21c)}
         print('XENO_BATTLING_MATCH_COVERAGE ' + ' '.join(f'{name}={sum(1 for a in range(b, e, 4) if a in executed)}/{(e - b) // 4}' for name, (b, e) in routines.items()))
-    print(f'XENO_BATTLING_MATCH_RETAIL_EXPORT bouts={len(bouts)} frames={totals["frames"]} hit_ticks={totals["hits"]} decided={totals["rounds"]} executed={len(executed)}')
+    print(f'XENO_BATTLING_MATCH_RETAIL_EXPORT bouts={len(bouts)} frames={totals["frames"]} hit_ticks={totals["hits"]} decided={totals["rounds"]} events={totals.get("events", 0)} executed={len(executed)}')
 
 
 if __name__ == '__main__':

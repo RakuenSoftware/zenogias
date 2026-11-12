@@ -11,7 +11,6 @@ using ScreenQuad=Wol.Engine.World.FieldScene.ScreenQuad;
 
 namespace Xeno.Combat;
 
-public readonly record struct BattleMenuGlyph(int Glyph,Vector2 Position,int Flags);
 public readonly record struct BattleLabelGlyph(int Glyph,Vector2 Position,Color Tint);
 
 /// <summary>Original battle UI over prepared native drawings. No authored containers survive loading.</summary>
@@ -19,7 +18,6 @@ public sealed class BattleInterface : IDisposable
 {
     private readonly FieldScene _scene;
     private readonly ScreenGlyphAtlas _atlas;
-    private readonly BattleMenuGlyph[][] _menus=[];
     private readonly ScreenQuad?[] _names=new ScreenQuad?[1280],_portraits=new ScreenQuad?[11],_itemNames=new ScreenQuad?[48],_itemDescriptions=new ScreenQuad?[48],_itemLabels=new ScreenQuad?[32],_quantities=new ScreenQuad?[9];
     private readonly ScreenQuad?[,,] _abilities=new ScreenQuad?[2,11,16];
     private readonly ScreenQuad?[,,] _techniqueNames=new ScreenQuad?[2,38,16];
@@ -46,7 +44,6 @@ public sealed class BattleInterface : IDisposable
     private readonly GearCockpitDecoration _decoration=new();
     private long _panelTurn=-1;
     private readonly PartyWindowGlyph[] _fuelGlyphs=new PartyWindowGlyph[GearFuelLine.Capacity];
-    public int MenuQuadCapacity { get; }
     public int FuelQuadCapacity { get; }
     public int DamageQuadCapacity { get; }
     public int ItemQuadCapacity { get; }
@@ -54,7 +51,7 @@ public sealed class BattleInterface : IDisposable
     /// <summary>Everything the interface binds at load, from either source: the glyph atlas (which owns every texture), the
     /// raster labels by name, the window style and the layout tables (combat) or the result screen's fixed pieces.</summary>
     private sealed record Source(ScreenGlyphAtlas Atlas,IReadOnlyList<(string Name,Texture2D Texture,Vector2 Size)> Names,Color WindowColor,CanvasItemMaterial.BlendModeEnum WindowBlend,
-        BattleMenuGlyph[][] Menus,int[]? Descriptors,int[]? PartyColumns,int[]? PartyOffsets,bool FootRows,bool Result,IReadOnlyList<(int Id,Texture2D Texture,Vector2 Size)> Portraits,
+        int[]? Descriptors,int[]? PartyColumns,int[]? PartyOffsets,bool FootRows,bool Result,IReadOnlyList<(int Id,Texture2D Texture,Vector2 Size)> Portraits,
         BattleLabelGlyph[] Summary,BattleLabelGlyph[] Progress,Texture2D[] Bars,IReadOnlyList<(string Name,Vector2 Position)> Headings);
 
     /// <summary>The interface decoded from the disc at battle load (<see cref="Xeno.Disc.BattleInterfaceSource"/>).</summary>
@@ -80,10 +77,9 @@ public sealed class BattleInterface : IDisposable
             for (int id=0;id<data.Portraits.Length;id++) if (data.Portraits[id] is { } face) faces.Add((id,Upload("portrait."+id,face),new Vector2(face.Width,face.Height)));
             var bars=data.ProgressBars.Select((bar,index)=>Upload("bar."+index,bar)).ToArray();
             static BattleLabelGlyph[] Labels(Xeno.Disc.InterfaceLabel[] labels)=>labels.Select(l=>new BattleLabelGlyph(l.Glyph,new(l.X,l.Y),new(l.Red,l.Green,l.Blue,l.Alpha))).ToArray();
-            var menus=data.Menus.Select(page=>page.Select(row=>new BattleMenuGlyph(row.Glyph,new(row.X,row.Y),row.Flags)).ToArray()).ToArray();
             var atlas=new ScreenGlyphAtlas(glyphs,textures);
             var (r,g,b)=data.WindowColor;
-            return new(atlas,names,new(r/255f,g/255f,b/255f,1),CanvasItemMaterial.BlendModeEnum.Sub,menus,data.Result?null:data.Descriptors,data.Result?null:data.PartyColumns,data.Result?null:data.PartyOffsets,true,data.Result,faces,
+            return new(atlas,names,new(r/255f,g/255f,b/255f,1),CanvasItemMaterial.BlendModeEnum.Sub,data.Result?null:data.Descriptors,data.Result?null:data.PartyColumns,data.Result?null:data.PartyOffsets,true,data.Result,faces,
                 Labels(data.SummaryLabels),Labels(data.ProgressLabels),bars,data.RewardHeadings.Select(h=>(h.Name,new Vector2(h.X,h.Y))).ToList());
         }
         catch { foreach (var texture in textures.Values) texture.Dispose();throw; }
@@ -132,7 +128,7 @@ public sealed class BattleInterface : IDisposable
                 else if (name=="heading.learned") _learned=quad;
                 else if (name is not ("heading.items" or "heading.gold")) throw new ArgumentException("Unbound original battle raster label: "+name);
             }
-            _windowColor=source.WindowColor;_windowBlend=source.WindowBlend;_menus=source.Menus;
+            _windowColor=source.WindowColor;_windowBlend=source.WindowBlend;
             if (source.Descriptors is { } descriptors) { if (descriptors.Length!=48) throw new ArgumentException("Invalid original consumable descriptor count.");descriptors.CopyTo(_descriptors,0); }
             if (source.PartyColumns is { } columns && source.PartyOffsets is { } offsets)
             {
@@ -143,11 +139,6 @@ public sealed class BattleInterface : IDisposable
             FuelQuadCapacity=GearCockpit.Capacity*largestGlyph;
             DamageQuadCapacity=7*largestGlyph;
             ItemQuadCapacity=34*largestGlyph+56;_drawings.EnsureCapacity(ItemQuadCapacity);
-            foreach (var menu in _menus)
-            {
-                int count=0;foreach (var row in menu) count+=row.Glyph>=0x4000?largestGlyph:_atlas.Glyphs[row.Glyph]?.Length??0;
-                MenuQuadCapacity=Math.Max(MenuQuadCapacity,count);
-            }
             if (_result)
             {
                 foreach (var (id,texture,size) in source.Portraits)
@@ -169,20 +160,6 @@ public sealed class BattleInterface : IDisposable
         catch { Dispose();throw; }
     }
 
-    public Error DrawMenu(string key,int page,ReadOnlySpan<int> mapping,int disabled)
-    {
-        if (_result || (uint)page>=_menus.Length || mapping.Length!=28 || (uint)disabled>65535) return Error.InvalidParameter;
-        foreach (int value in mapping) if ((uint)value>255) return Error.InvalidParameter;
-        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
-        foreach (var row in _menus[page])
-        {
-            int glyph=row.Glyph,flags=row.Flags;if (glyph>=0x4000) { if ((uint)(glyph&255)>=mapping.Length) return Error.InvalidData;glyph=mapping[glyph&255];if (glyph==255) continue; }
-            int shade=(flags&255)/2;if (flags>0x1fff) shade=(disabled&(0x8000>>(flags&15)))!=0?0x10:(flags&0xf0)/2;
-            float brightness=shade==0?1:shade/128f;
-            _invalid|=_atlas.AppendGlyph(_drawings,glyph,row.Position,new(brightness,brightness,brightness,1))!=Error.Ok;
-        }
-        return Render(key,Vector2.Zero);
-    }
     /// <summary>
     /// The Gear cockpit of 80074ab8 while a mounted player (not character 7) takes a turn: the command panel latched at the
     /// turn setup (8009a2d4 -> 80089af8, see <see cref="GearCommandPanel"/>) and the fuel line (<see cref="GearFuelLine"/>).

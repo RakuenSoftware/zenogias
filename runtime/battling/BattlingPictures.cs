@@ -63,6 +63,15 @@ public sealed class BattlingPictures
         return (iconImage,plateImage);
     }
 
+    /// <summary>80072e60..80072e74, 80072ea8..: the page texel (u, v) of a cell corner: the tile ((word >> 16) &amp; 0xf0f0, u in
+    /// bits 20..23, v in 28..31, times 16) ORed with the corner's entry of the orientation row ((word >> 16) &amp; 3) of the
+    /// corner table, which 8008779c copies to the scratchpad (1f800120).</summary>
+    public static (int U, int V) CornerTexel(uint word, int corner, ReadOnlySpan<byte> corners)
+    {
+        int tile=(int)(word>>16&0xf0f0), row=(int)(word>>16&3)*8+corner*2;
+        return ((tile&0xff)|corners[row],(tile>>8)|corners[row+1]);
+    }
+
     /// <summary>
     /// The terrain as the renderer 80072d18 draws it: every cell (x, z) with x, z in 0..126 owns four vertices, its
     /// corners 0 (x, z), 1 (x+1, z), 2 (x, z+1), 3 (x+1, z+1), each at the loaded height of its own cell, and two
@@ -108,8 +117,8 @@ public sealed class BattlingPictures
                     int dx=corner&1, dz=corner>>1;
                     short height=(short)terrain.Cell((z+dz)*side+x+dx);
                     points[vertex*3]=(x+dx)*256/64f; points[vertex*3+1]=-height/64f; points[vertex*3+2]=(z+dz)*256/64f;
-                    int u=corners[orientation*8+corner*2], v=corners[orientation*8+corner*2+1];
-                    uv[vertex*2]=(left+u+.5f)/atlas.Width; uv[vertex*2+1]=(top+v+.5f)/atlas.Height;
+                    var (u,v)=CornerTexel(word,corner,corners);
+                    uv[vertex*2]=(left+(u&15)+.5f)/atlas.Width; uv[vertex*2+1]=(top+(v&15)+.5f)/atlas.Height;
                     vertex++;
                 }
                 foreach (int corner in (ReadOnlySpan<int>)[0,3,1,0,2,3]) indices[index++]=first+corner;
