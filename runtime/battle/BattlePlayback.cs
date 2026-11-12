@@ -50,7 +50,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         EntryMode = entryMode;
         _encounter = encounter; _random = random; _disc = disc; _enemySet = enemySet; _arenaConfiguration = arenaConfiguration;
         // 800be330 draws the kernel random for the total's drifting copies.
-        encounter.State.Displays.Random = random;
+        encounter.State.Displays.Random = random; encounter.State.Displays.CountWindow = () => Vm.CountWindow;
         // The Gear call's drawing (800826cc -> 800baf48) is this playback's boarding.
         encounter.BoardingDrawing = Board;
         Array.Fill(EventResults, 0xff);
@@ -394,7 +394,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         if (_drawing == null && _delay > 0) _delay--;
         // A return (record fe, driver state 0ah 800ba2d4) ends once nothing the action allocated is still alive: 80059464
         // equals (800d2d68 != 0), the hit display's task not being one of the effect interpreter's.
-        if (finished && playback.Current.Kind == BattleActionKind.Return && Vm.CountedTasks != 0) finished = false;
+        // The hit numbers and the total's copies made in the window are counted too (8001cc18), the total object is the one
+        // allowed (800bf720 returns 800d2d68 != 0).
+        if (finished && playback.Current.Kind == BattleActionKind.Return && Vm.CountedTasks + state.Displays.Counted(Vm.CountWindow) != 0) finished = false;
         if (!finished) return;
         if (_drawing != null) _drawing.Cycle = null;
         // The list's last action is followed by its ff record and the driver's end waits (800b95c8, 800b8ebc).
@@ -404,7 +406,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             if (last && !CloseSequence(playback.Current.Kind)) return;
             EndDriver();
             // 800bede8: the action's last record closes the driver and its task count.
-            if (last) Vm.CloseTaskCount();
+            // 800b8f64 -> 800be0dc: after the list's count wait the total object ends.
+            if (last) { Vm.CloseTaskCount(); state.Displays.EndTotal(); }
             _driverEnded = true;
         }
         // 800b8f94 -> 800ba4e0 -> 800b136c: the driver's end waits for the Gears, then gives back every Gear's bundle.
@@ -498,7 +501,6 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     private void EndDriver()
     {
         Vm.SignalRaised = false; Vm.VoiceLoaded = false; PreparedVariant = 0;   // 800b8ee8: 800c3df0 = 0
-        _encounter.State.Displays.EndTotal();   // 800b8f64 -> 800be0dc: the total object ends
         FreeBundle();
         // 800b8f9c..800b8fbc: a ducked battle music (800c35d4) returns to 7fh over 50h ticks (8003a89c).
         if (Vm.MusicDucked) { MusicFade?.Invoke(0x7f, 0x50); Vm.MusicDucked = false; }

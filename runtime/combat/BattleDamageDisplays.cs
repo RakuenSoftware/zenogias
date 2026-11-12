@@ -29,6 +29,8 @@ public struct BattleDamagePopup
     public int Timer;
     public HitStage Stage;
     public bool Active;
+    /// <summary>The kernel's count window the object was made in (8001cc18 with 800591ac set), 0 if none.</summary>
+    public int CountWindow;
 }
 
 /// <summary>A drifting copy of the total (800be330: 130h bytes, update 800be11c, draw 800be1c4).</summary>
@@ -39,6 +41,7 @@ public struct BattleTotalCopy
     public byte Red, Green, Blue;
     public long Order;
     public bool Active;
+    public int CountWindow;
 }
 
 /// <summary>
@@ -84,6 +87,19 @@ public sealed class BattleDamageDisplays
     public bool Suppressed;
     /// <summary>The kernel random (8003fa38) the copies' angle steps come from.</summary>
     public Func<int>? Random;
+    /// <summary>The kernel's open task-count window (800591ac; 0 closed): numbers and copies made in it count in 80059464 until
+    /// they end (the total object, 800d2d68, is the one 800bf720 allows).</summary>
+    public Func<int>? CountWindow;
+
+    /// <summary>The numbers and copies still alive that window <paramref name="window"/> counted.</summary>
+    public int Counted(int window)
+    {
+        if (window == 0) return 0;
+        int count = 0;
+        for (int slot = 0; slot < BattleState.SlotCount; slot++) if ((ActiveMask & (1 << slot)) != 0 && _popups[slot].CountWindow == window) count++;
+        foreach (var copy in _copies) if (copy.CountWindow == window) count++;
+        return count;
+    }
 
     /// <summary>800bd3ac: a number on <paramref name="slot"/>'s sprite; <paramref name="driver"/>: an action driver (800c3610)
     /// runs, so the total object is made (800bde58).</summary>
@@ -92,7 +108,7 @@ public sealed class BattleDamageDisplays
         if ((uint)slot >= BattleState.SlotCount || (uint)kind > 11 || (uint)amount >= 65535) return false;
         if (driver) MakeTotal();
         ref var popup = ref _popups[slot]; long serial = checked(popup.Serial + 1);
-        popup = new() { Kind = kind, Amount = amount, Serial = serial, Order = ++_order, X = body.X, Y = body.Y, Z = body.Z, Side = body.Side, Red = 0x80, Green = 0x80, Blue = 0x80, Code = 0x2d, Timer = 8, Stage = HitStage.Drift, Active = true };
+        popup = new() { Kind = kind, Amount = amount, Serial = serial, Order = ++_order, X = body.X, Y = body.Y, Z = body.Z, Side = body.Side, Red = 0x80, Green = 0x80, Blue = 0x80, Code = 0x2d, Timer = 8, Stage = HitStage.Drift, Active = true, CountWindow = CountWindow?.Invoke() ?? 0 };
         switch (kind)
         {
             case 2: popup.Red = popup.Blue = 0; popup.Code = 0x2c; break;
@@ -151,7 +167,7 @@ public sealed class BattleDamageDisplays
         int r = Random?.Invoke() ?? throw new InvalidOperationException("The total's drifting copy draws the kernel random (8003fa38), which the hit display was not given.");
         int step = -((r & 3) - 2) * 8; if (step == 0) step = 6;
         var colour = TotalColourOf(TotalKind);
-        _copies.Add(new() { Value = TotalValue, Life = 0x20, Step = step, Scale = 0x2000, Red = colour.Red, Green = colour.Green, Blue = colour.Blue, Order = ++_order, Active = true });
+        _copies.Add(new() { Value = TotalValue, Life = 0x20, Step = step, Scale = 0x2000, Red = colour.Red, Green = colour.Green, Blue = colour.Blue, Order = ++_order, Active = true, CountWindow = CountWindow?.Invoke() ?? 0 });
         TotalBuilt = true; TotalBuiltValue = TotalValue; TotalColour = colour;
     }
 

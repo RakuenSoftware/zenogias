@@ -93,6 +93,8 @@ public partial class DiscBattleView
         _enemyNames = setFile.AsSpan(System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(setFile.AsSpan(0x30))).ToArray();
         _hudPresenter.Vram = Vram;
         _hudLayer = new CanvasLayer { Layer = 1 }; AddChild(_hudLayer);
+        // The world order table's front entry (the hit display) under the HUD: drawn after every other world entry.
+        _worldFrontCanvas = MenuFramePresenter.Canvas(); _hudLayer.AddChild(_worldFrontCanvas);
         _hudCanvas = MenuFramePresenter.Canvas(); _hudLayer.AddChild(_hudCanvas);
         Playback.Interface = PresentAction;
     }
@@ -125,6 +127,7 @@ public partial class DiscBattleView
     private void PresentInterface()
     {
         if (_hud == null) return;
+        PresentHitNumbers();
         var state = Encounter.State;
         if (_result != null) { _hud.Hide(state); _hudCanvas?.Show([], MenuFramePresenter.Frame); return; }
         if (state.Cycle.Stage == TurnStage.Finished || state.Queue.Playback.AwaitingPlayback) _hud.HideCommands();
@@ -257,7 +260,7 @@ public partial class DiscBattleView
         }
         var table = _hudFrame.Draw(_hudMembers, mode, Playback.Vm.Flag800c492a);
         // 8008a9c0(0) and (1) after the frame's draw: the gauge colours run (8008a144) in modes 1 and 2.
-        if (mode != 0) { bool written = _hudFrame.Tick(); written |= _hudFrame.Tick(); if (written) _hudPresenter.Invalidate(); }
+        if (mode != 0) { bool written = _hudFrame.Tick(); written |= _hudFrame.Tick(); if (written) { _hudPresenter.Invalidate(); _hitsStale = true; } }
         var shown = _hudCanvas.Show(_hudPresenter.Polygons(table.Drawn()), MenuFramePresenter.Frame);
         if (shown != Error.Ok) throw new InvalidOperationException($"The battle HUD frame was refused by the canvas: {shown}.");
     }
@@ -265,6 +268,6 @@ public partial class DiscBattleView
     private void RetireInterface()
     {
         _interface?.Dispose(); _resultInterface?.Dispose(); _interface = _resultInterface = null; _hud = null;
-        _hudPresenter.Dispose(); _hudFrame = null; _hudLayer?.QueueFree(); _hudLayer = null; _hudCanvas = null;
+        _hudPresenter.Dispose(); _hitPresenter.Dispose(); _hudFrame = null; _hudLayer?.QueueFree(); _hudLayer = null; _hudCanvas = null; _worldFrontCanvas = null;
     }
 }
