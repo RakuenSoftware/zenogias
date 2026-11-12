@@ -31,20 +31,14 @@ public static class ShopInterfaceSource
 {
     private const long Base = 0x801c5000;
 
-    public static ShopInterfaceData Load(XenoDisc disc, XenoFont font)
+    /// <param name="prices">Every merchant's stock (item, price) from the one merchant table owner (MenuTables.MerchantNode
+    /// through ShopCatalog); <param name="salePrices"/> the one sale table (item, price). Only their labels are drawn here.</param>
+    public static ShopInterfaceData Load(XenoDisc disc, XenoFont font, IReadOnlyDictionary<int, uint> prices, IReadOnlyDictionary<int, uint> salePrices)
     {
-        var bundle = ResourceContainer.Split(disc.DirectoryFile(XenoDisc.KernelDirectory, -1));
-        byte[] palette = XenoDisc.Unpack(bundle[0]), images = XenoDisc.Unpack(bundle[1]), glyphFont = XenoDisc.Unpack(bundle[2]);
-        if (BinaryPrimitives.ReadUInt32LittleEndian(glyphFont) != 385) throw new InvalidDataException("Unverified original menu glyph table.");
-        // The palette TIM goes up after the 33 image TIMs (one container: 801c7370).
-        var uploads = ResourceContainer.Split(images).Append(palette).ToArray();
-        var container = new List<byte>(); container.AddRange(BitConverter.GetBytes(uploads.Length));
-        int cursor = 4 + 4 * uploads.Length;
-        foreach (var upload in uploads) { container.AddRange(BitConverter.GetBytes(cursor)); cursor += upload.Length; }
-        foreach (var upload in uploads) container.AddRange(upload);
-        var (textures, glyphs) = BattleInterfaceSource.Glyphs(glyphFont, container.ToArray(), "shop.ui.");
+        var menu = MenuBundleGlyphs.Load(disc, "shop.ui.");
+        var bundle = menu.Parts; var textures = menu.Textures; var glyphs = menu.Glyphs;
         // Window pieces 253..260 are drawn semi-transparent (801c875c): their texels with STP set are half-opaque.
-        var vram = new PsxVram(); ModelTextures.Upload(vram, container.ToArray(), relocate: false);
+        var vram = new PsxVram(); ModelTextures.Upload(vram, menu.Container, relocate: false);
         var averages = new Dictionary<string, RgbaImage>(StringComparer.Ordinal);
         for (int glyph = 253; glyph <= 260; glyph++)
         {
@@ -66,9 +60,7 @@ public static class ShopInterfaceSource
         var items = XenoDisc.Unpack(ResourceContainer.Split(disc.DirectoryFile(12, 1), maxCount: 1024)[2]);
         var records = new Dictionary<int, byte[]> { [0] = items, [1] = XenoDisc.Unpack(tables[1]), [2] = XenoDisc.Unpack(tables[2]) };
         var names = new Dictionary<int, byte[]> { [0] = system[22], [1] = system[23], [2] = system[17] };
-        var priceOffsets = new Dictionary<int, int> { [0] = 2, [1] = 4, [2] = 2 };
         var codes = system[27];
-        var bundleStock = XenoDisc.Unpack(bundle[6]);
         var labels = new Dictionary<string, Dictionary<int, byte[]>>(StringComparer.Ordinal);
         Dictionary<int, byte[]> Group(string name) => labels.TryGetValue(name, out var group) ? group : labels[name] = new();
         byte[] Number(long value, int width)
@@ -86,15 +78,11 @@ public static class ShopInterfaceSource
             int count = BattleInterfaceSource.Entries(table, 1024), limit = Math.Min(256, Math.Min(records[bank].Length / 16, count));
             for (int item = 1; item < limit; item++) if (BattleInterfaceSource.Entry(table, item) is { } text) Group("names")[bank * 256 + item] = text;
         }
-        // Prices of every stocked item (merchant records: 40 x 92 bytes; weapons +0, accessories +30, items +60).
-        var stocked = new SortedSet<int>();
-        foreach (var (bank, offset) in new[] { (1, 0), (2, 30), (0, 60) })
-            for (int merchant = 0; merchant < 40; merchant++) foreach (byte item in bundleStock.AsSpan(merchant * 92 + offset, 30)) if (item != 0) stocked.Add(bank * 256 + item);
-        foreach (int item in stocked) Group("prices")[item] = Number(BinaryPrimitives.ReadUInt16LittleEndian(records[item >> 8].AsSpan((item & 255) * 16 + priceOffsets[item >> 8])), 5);
+        var stocked = new SortedSet<int>(prices.Keys);
+        foreach (var (item, price) in prices) Group("prices")[item] = Number(price, 5);
         for (int quantity = 0; quantity < 100; quantity++) { Group("counts")[quantity] = Number(quantity, 2); Group("row_counts")[quantity] = Number(quantity, 5); }
         Group("sale_prices")[0] = Number(0, 5);
-        foreach (var (bank, data) in records)
-            for (int item = 1; item < Math.Min(256, data.Length / 16); item++) Group("sale_prices")[bank * 256 + item] = Number(BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(item * 16 + priceOffsets[bank])) >> 1, 5);
+        foreach (var (item, price) in salePrices) Group("sale_prices")[item] = Number(price, 5);
         var descriptions = new Dictionary<int, byte[]> { [0] = XenoDisc.Unpack(tables[41]), [1] = XenoDisc.Unpack(tables[39]), [2] = XenoDisc.Unpack(tables[40]) };
         var empty = new HashSet<int>();
         foreach (int item in stocked)

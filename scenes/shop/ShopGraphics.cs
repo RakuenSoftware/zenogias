@@ -123,7 +123,11 @@ public sealed class ShopGraphics : IDisposable
     /// </summary>
     public static ShopGraphics FromDisc(Xeno.Disc.XenoDisc disc)
     {
-        var data=Xeno.Disc.ShopInterfaceSource.Load(disc,Xeno.Disc.XenoFont.Load(disc));
+        // The labels draw the one merchant table owner's prices (DiscMenuCatalogs); the source decodes no second copy.
+        var merchants=DiscMenuCatalogs.For(disc).Merchants;var prices=new Dictionary<int,uint>();var sales=new Dictionary<int,uint>();
+        foreach (var merchant in merchants) foreach (var row in merchant.Stock) prices[row.Item]=row.Price;
+        for (int item=0;item<768;item++) if (merchants[0].Sale(item) is { Exists:true } sale) sales[item]=sale.Price;
+        var data=Xeno.Disc.ShopInterfaceSource.Load(disc,Xeno.Disc.XenoFont.Load(disc),prices,sales);
         var textures=new Dictionary<string,Texture2D>(StringComparer.Ordinal);
         foreach (var (key,image) in data.Textures) textures[key]=FieldDiscDocument.Texture(image);
         foreach (var (key,image) in data.Averages) textures[key]=FieldDiscDocument.Texture(image);

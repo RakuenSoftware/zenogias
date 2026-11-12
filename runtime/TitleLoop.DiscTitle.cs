@@ -108,42 +108,37 @@ public partial class TitleLoop
         DiscMenuClosed(view);
     }
 
-    /// <summary>Continue: a disc-path save replaces the save record; the title field's script continues on its own bank
-    /// (80079f20.. writes variables 0x46 and 4 there and +0x2320 into the loaded record).</summary>
+    /// <summary>Continue: the slot's memory-card file replaces the save record (801cb304: the file read, its sum checked,
+    /// 801e4d10 the record restored over the running one, here New Game's image, with its Gears recalculated); the title
+    /// field's script continues on its own bank (80079f20.. writes variables 0x46 and 4 there and +0x2320 into the loaded record).</summary>
     private string LoadDiscSave(int slot)
     {
         var view = _discLoadOwner;
         if (view == null || !IsInstanceValid(view)) return "Continue is chosen on the title's load screen.";
-        string error = ReadSave(slot, out var payload);
-        using (payload)
-        {
-            if (error != "") return error;
-            var root = payload!.RootElement;
-            if (!root.GetProperty("world").TryGetProperty("resume", out _)) return "This save was written by the converted path; it has no save record to resume.";
-            XenoWorld restored;
-            try { restored = XenoWorld.ReadSave(root.GetProperty("world")); }
-            catch (Exception failure) when (failure is ArgumentException or InvalidOperationException or JsonException or FormatException or OverflowException or System.Collections.Generic.KeyNotFoundException)
-            { return "Could not read save: " + failure.Message; }
-            if (restored.Resume.Field < 0 || restored.Resume.Entry < 0) return "The save has no resume field.";
-            Campaign = restored;
-            var menus = view.State.Menus; menus.Resume = restored.Resume; menus.RecordVariable = variable => restored.Variables.Read(variable, false);
-            GD.Print($"DISC_MENUS loaded slot={slot + 1} field={restored.Resume.Field} entry={restored.Resume.Entry} play_time={restored.PlayTime}");
-        }
+        XenoWorld restored;
+        try { restored = ReadCardFile(slot); }
+        catch (Exception failure) when (failure is System.IO.IOException or System.IO.InvalidDataException or ArgumentException or InvalidOperationException or UnauthorizedAccessException)
+        { return "Could not read save: " + failure.Message; }
+        if (restored.Resume.Field < 0 || restored.Resume.Entry < 0) return "The save has no resume field.";
+        Campaign = restored;
+        var menus = view.State.Menus; menus.Resume = restored.Resume; menus.RecordVariable = variable => restored.Variables.Read(variable, false);
+        GD.Print($"DISC_MENUS loaded slot={slot + 1} file={XenoMemoryCard.FileName(slot)} field={restored.Resume.Field} entry={restored.Resume.Entry} play_time={restored.PlayTime}");
         CloseSaveSlots();
         DiscLoadSelected(2);
         return "";
     }
 
-    /// <summary>A disc-path save: the campaign with its save record (resume words written by 800a30fc while the field ran).</summary>
+    /// <summary>A disc-path save: the campaign's save record (resume words written by 800a30fc while the field ran) as the
+    /// slot's memory-card file. The world map saves from its menu too (80059171 = 1 there).</summary>
     private string WriteDiscSave(int slot)
     {
         var view = DiscField;
-        if (view == null || Campaign == null || DiscBattle != null) return "The party cannot save here.";
-        if (!view.State.Control.RecordFrozen) Campaign.Resume.Store(view.Interpreter);
-        return WriteSavePayload(slot, writer =>
-        {
-            writer.WriteNumber("field", Campaign.Resume.Field & 0x3fff); writer.WriteNumber("entry", Campaign.Resume.Entry); writer.WriteBoolean("gear_graphics", (Campaign.Resume.Field & 0xc000) != 0);
-            writer.WritePropertyName("world"); Campaign.WriteSave(writer);
-        });
+        bool map = view == null && IsInstanceValid(FieldView) && FieldView!.ScriptState?.WorldMap != null;
+        if (Campaign == null || DiscBattle != null || view == null && !map) return "The party cannot save here.";
+        if (view != null && !view.State.Control.RecordFrozen) Campaign.Resume.Store(view.Interpreter);
+        if (map) return "Saving on the world map needs its resume words (800758c0: +0x1836, the party's place); not modelled yet.";
+        try { WriteCardFile(slot); return ""; }
+        catch (Exception failure) when (failure is System.IO.IOException or System.IO.InvalidDataException or ArgumentException or InvalidOperationException or UnauthorizedAccessException)
+        { return "Could not write save: " + failure.Message; }
     }
 }

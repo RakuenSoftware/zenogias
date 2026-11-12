@@ -30,7 +30,7 @@ public partial class TitleLoop
         {
             case FieldMenus.MainMenu or FieldMenus.ScriptedMainMenu:
             {
-                MainMenu.Prepare(DiscMenuCatalogs.For(DiscFieldView.Discs(DiscRoot).Disc(1)).MainMenu);
+                PrepareMainMenu();
                 int controlled = view.Host.ControlledActor; var entities = view.Interpreter.Entities;
                 bool body = (uint)controlled < (uint)entities.Length;
                 int variant = MainMenuState.Variant(menus.Override, body, body ? entities[controlled].Flags4 : 0);    // 800798bc

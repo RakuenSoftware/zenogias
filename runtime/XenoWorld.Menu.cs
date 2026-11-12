@@ -40,6 +40,8 @@ public sealed partial class XenoWorld
         if((uint)gear.Id>=(uint)Gears.Length || _gearLoaded[gear.Id])throw new ArgumentException("A save has an invalid spare Gear record.");
         Gears[gear.Id]=gear;_gearLoaded[gear.Id]=true;
     }
+    /// <summary>Whether Gear record <paramref name="id"/> has been written (loaded, named or initialised).</summary>
+    public bool GearRecordLoaded(int id) => _gearLoaded[id];
     private bool IsGearRecord(GearState gear) => (uint)gear.Id<(uint)Gears.Length && ReferenceEquals(Gears[gear.Id],gear);
     /// <summary>Whether a roster character holds Gear record <paramref name="id"/>.</summary>
     public bool GearHeld(int id) { foreach(var member in Roster.Active)if(member.Gear.Id==id && ReferenceEquals(member.Gear,Gears[id]))return true; foreach(var member in Roster.Inactive)if(member.Gear.Id==id && ReferenceEquals(member.Gear,Gears[id]))return true; return false; }
