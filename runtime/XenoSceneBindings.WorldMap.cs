@@ -46,7 +46,8 @@ public sealed partial class XenoSceneBindings
         // and the Yggdrasil parks at its saved place (8008c530, 8008d3f0, 8008e190).
         if (encounters.Departure == null && encounters.Ship == null && encounters.Gear == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } geared && (geared.Mode & 0x7fff) == 1 && !world.WorldMap.Aboard && world.PartyRecord(0) is { Mounted: true })
             encounters.BeginGears(world, encounters.Arrival ?? throw new InvalidOperationException("The map hands over the Gears before its arrival."));
-        if (encounters.Ship != null || encounters.Gear != null)
+        // A ship parked while the party walks (state 1, after leaving the Gears) is not the party's mover.
+        if (encounters.Gear != null || encounters.Ship is { State: not 1 })
         {
             var controlled = encounters.Ship;
             // 8009bd3a: the camera heading; up on the pad moves along the camera's view (80090e14).
@@ -54,6 +55,8 @@ public sealed partial class XenoSceneBindings
             if (scene.ControlEnabled) scene.SetControlEnabled(false);
             bool wasGear = encounters.Gear != null;
             encounters.AdvanceControl(world, field.Input.Buttons, field.Input.Pressed, camera, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+            // L2+R2 left the Gears this frame (80075d4c): the party walks from the Gear's place (WorldMapTasks places the leader).
+            if (wasGear && encounters.Gear == null) { player.Visible = true; return Error.Ok; }
             var hull = Vector3.Zero; var hullGround = default(Wol.Engine.World.SurfaceHit);
             if (controlled != null)
             {
@@ -104,6 +107,7 @@ public sealed partial class XenoSceneBindings
         }
         var position = player.Position;
         int x = (int)Math.Floor(position.X * 64.0 * 4096.0), z = (int)Math.Floor(-position.Z * 64.0 * 4096.0);
+        encounters.FootToggle(world, field.Input.Buttons, scene.InputPrompt.Visible);
         encounters.Advance(world, x, z, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
         // 8008b240..8008b270: the player update stores its place and heading as the saved place (+0x1820/22/24).
         world.WorldMap.Saved[0] = (ushort)(x >> 12); world.WorldMap.Saved[1] = (ushort)(z >> 12);
@@ -113,11 +117,11 @@ public sealed partial class XenoSceneBindings
 
     /// <summary>The map scene's task owner (<see cref="WorldMapTasks"/>), with the engine calls it makes bound through
     /// the one binder of each call path before the bindings seal.</summary>
-    public WorldMapTasks BindWorldMapTasks(WorldMapEncounters encounters, int[] characterBanks, WorldMapTasks.Music music)
+    public WorldMapTasks BindWorldMapTasks(WorldMapEncounters encounters, int[] characterBanks, WorldMapTasks.Music music, WorldMapArrival? arrival = null)
     {
         if (_worldMap != encounters) throw new InvalidOperationException("Bind the world-map owner before its tasks.");
         var documents = new System.Collections.Generic.List<JsonDocument>();
         Func<XenoWorld, XenoPresentation> Command(string json) { var document = JsonDocument.Parse(json); documents.Add(document); return BindPresentation(document.RootElement); }
-        return new WorldMapTasks(this, Field, _scene, encounters, characterBanks, Command, world => WorldMapStep(world, encounters), documents, music);
+        return new WorldMapTasks(this, Field, _scene, encounters, characterBanks, Command, world => WorldMapStep(world, encounters), documents, music, arrival);
     }
 }

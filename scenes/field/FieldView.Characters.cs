@@ -35,8 +35,7 @@ public partial class FieldView
         Vector3? spawn = null; int layerIndex = -1;
         if (type=="actor.character" && Definition.Entries.Length>0)
         {
-            if ((uint)_loop.FieldEntry>=Definition.Entries.Length) throw new ArgumentException("Invalid installed field entry.");
-            var entry=Definition.Entries[_loop.FieldEntry];spawn=entry.Position;layerIndex=entry.Layer;
+            var entry=(uint)_loop.FieldEntry<Definition.Entries.Length?Definition.Entries[_loop.FieldEntry]:Definition.MissingEntry??throw new ArgumentException("Invalid installed field entry.");spawn=entry.Position;layerIndex=entry.Layer;
             if ((uint)layerIndex>=Field.WalkmeshLayers.Length) throw new ArgumentException("Invalid installed player spawn layer.");
         }
         var compiled=LoadCharacterBank(actor,identifier,type=="actor.special_animation"?"special.":"");

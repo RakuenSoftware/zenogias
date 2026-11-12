@@ -51,9 +51,9 @@ def s32(value):return value-0x100000000 if value&0x80000000 else value
 
 
 class Retail:
-    def __init__(self,disc):
+    def __init__(self,disc,configuration=2):
         self.box=box=Sandbox(disc);box.cpu.mem_map(0x1f800000,0x1000)
-        self.package=WorldMapPackage(disc,2);retail=RetailMap(disc,box.program,2);box.load_map(retail);box.word(DEPTH,16)
+        self.package=WorldMapPackage(disc,configuration);retail=RetailMap(disc,box.program,configuration);box.load_map(retail);box.word(DEPTH,16)
         # 8009bd00 points at the four group pointers (80094244..80094258).
         self.groups=[0x80180000+offset for offset in retail.groups];box.write(GROUP_TABLE,struct.pack('<4I',*self.groups));box.word(GROUPS,GROUP_TABLE)
         for call in (0x800954c0,0x80095538,0x8008bfac):

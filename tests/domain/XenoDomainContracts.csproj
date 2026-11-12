@@ -139,6 +139,8 @@
     <Compile Include="SaveContracts.cs" />
     <Compile Include="WorldMapTravelContracts.cs" />
     <Compile Include="WorldMapControlContracts.cs" />
+    <Compile Include="WorldMapCutsceneContracts.cs" />
+    <Compile Include="WorldMapSeaContracts.cs" />
     <Compile Include="WorldMapDiscContracts.cs" />
     <Compile Include="NewGameContracts.cs" />
     <Compile Include="../../runtime/XenoNewGame.cs" />

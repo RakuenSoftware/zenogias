@@ -22,7 +22,10 @@ public partial class TitleLoop : Node
     public const int WorldMapDisc = 1;
     /// <summary>The world map's field number (0x400): 56 names it, map exits leave it.</summary>
     public const int WorldMapField = 1024;
-    public int WorldMapConfiguration => _assets.WorldMapProgram(WorldMapDisc).Configuration(Campaign?.Variables.Read(0,false)??0);
+    /// <summary>The map record the map loads (0x80071b9c): by progress for modes below 8, the cutscene mode's own record for
+    /// 8..18 (kept while that mode runs).</summary>
+    public int WorldMapConfiguration => _worldMapRecord ?? _assets.WorldMapProgram(WorldMapDisc).Configuration(Campaign?.Variables.Read(0,false)??0);
+    private int? _worldMapRecord;
     public float Volume = 1;
     public bool Stereo => SoundMode != 2;
     public readonly AudioEffectStereoEnhance SoundWidth = new();
@@ -112,7 +115,8 @@ public partial class TitleLoop : Node
         RetireTitle();
         if (IsInstanceValid(FieldView)) FieldView!.RetireTypedEvents();
         if(_nativeSuspendedField is { } retained) {retained.View.RetireTypedEvents();_nativeSuspendedField=null;}
-        DropBattleEntry(); _worldMapArrival=worldMap; NativeBattle=null; FieldGearGraphics=(id&0xc000)!=0; FieldId=id&0x3fff; FieldEntry=entry; FieldView=null; PresentationPrepared=false;
+        DropBattleEntry(); _worldMapArrival=worldMap; NativeBattle=null;
+        _worldMapRecord=(id&0x3fff)==WorldMapField && worldMap is { } cut && (cut.Mode&0x7fff)>=8 ? _assets.WorldMapProgram(WorldMapDisc).MapRecord(cut.Mode,Campaign?.Variables.Read(0,false)??0) : null; FieldGearGraphics=(id&0xc000)!=0; FieldId=id&0x3fff; FieldEntry=entry; FieldView=null; PresentationPrepared=false;
         SceneTickAccumulator=0; Paused=true;
         _ = _scenes.ChangeScene("res://scenes/field/field.tscn",0);
     }
@@ -270,12 +274,12 @@ public partial class TitleLoop : Node
     }
 
     /// <summary>The held pad word in the original layout; 0x10 is the menu button.</summary>
-    private static readonly StringName GuardAction = "field_camera_left", ShotAction = "field_camera_right";
+    private static readonly StringName GuardAction = "field_camera_left", ShotAction = "field_camera_right", L2Action = "field_l2", R2Action = "field_r2";
     /// <summary>The Battling pad word (80076884): triangle 0x10 attack A, circle 0x20 attack B, cross 0x40 boost, square 0x80
     /// jump, L1 0x04 guard, R1 0x08 ether shot and the d-pad, on the shared actions that stand for those buttons.</summary>
     /// <summary>The held pad word in the original layout (800afe9c): L1 0x4, R1 0x8, triangle 0x10, circle 0x20, cross 0x40,
     /// square 0x80, directions 0x1000..0x8000.</summary>
-    public static int SourceButtons() => (Input.IsActionPressed(GuardAction)?0x04:0)|(Input.IsActionPressed(ShotAction)?0x08:0)|(Input.IsActionPressed(AcceptAction)?0x20:0)|(Input.IsActionPressed(CancelAction)?0x40:0)|(Input.IsActionPressed(JumpAction)?0x80:0)|(Input.IsActionPressed(MediumAction)?0x10:0)|(Input.IsActionPressed(UpAction)?0x1000:0)|(Input.IsActionPressed(RightAction)?0x2000:0)|(Input.IsActionPressed(DownAction)?0x4000:0)|(Input.IsActionPressed(LeftAction)?0x8000:0);
+    public static int SourceButtons() => (Input.IsActionPressed(L2Action)?0x01:0)|(Input.IsActionPressed(R2Action)?0x02:0)|(Input.IsActionPressed(GuardAction)?0x04:0)|(Input.IsActionPressed(ShotAction)?0x08:0)|(Input.IsActionPressed(AcceptAction)?0x20:0)|(Input.IsActionPressed(CancelAction)?0x40:0)|(Input.IsActionPressed(JumpAction)?0x80:0)|(Input.IsActionPressed(MediumAction)?0x10:0)|(Input.IsActionPressed(UpAction)?0x1000:0)|(Input.IsActionPressed(RightAction)?0x2000:0)|(Input.IsActionPressed(DownAction)?0x4000:0)|(Input.IsActionPressed(LeftAction)?0x8000:0);
 
     public override void _Input(InputEvent @event)
     {

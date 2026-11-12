@@ -103,13 +103,15 @@ public sealed class WorldMapPackage
     /// <summary>Decodes one configuration from its unpacked metadata (b+1) and raw terrain (b+9).</summary>
     public static WorldMapPackage Decode(WorldMapProgram program, int configuration, ReadOnlySpan<byte> metadata, ReadOnlySpan<byte> terrain)
     {
-        if ((uint)configuration >= (uint)program.Configurations.Length) throw new ArgumentOutOfRangeException(nameof(configuration), configuration, "The world-map program has nine configurations (0x8009b584).");
+        if ((uint)configuration >= (uint)program.MapRecords.Length) throw new ArgumentOutOfRangeException(nameof(configuration), configuration, "The world-map program has twenty map records (0x8009b584).");
+        // Records 9..19 belong to the cutscene modes 8..18 (0x8009b58c + mode*8); no progress selects them.
+        bool story = configuration < program.Configurations.Length;
         var package = new WorldMapPackage
         {
-            Configuration = configuration, Program = program, Base = program.Configurations[configuration].Base, Width = 256, Depth = 256,
+            Configuration = configuration, Program = program, Base = program.MapRecords[configuration].Base, Width = 256, Depth = 256,
             Yggdrasil = program.Yggdrasil, Controls = program.Controls, Metadata = metadata.ToArray(),
-            ProgressFirst = configuration == 0 ? 0 : program.ProgressThresholds[configuration - 1],
-            ProgressBefore = configuration < program.ProgressThresholds.Length ? program.ProgressThresholds[configuration] : null,
+            ProgressFirst = !story || configuration == 0 ? 0 : program.ProgressThresholds[configuration - 1],
+            ProgressBefore = story && configuration < program.ProgressThresholds.Length ? program.ProgressThresholds[configuration] : null,
             FootPeriod = program.FootPeriod, AboardPeriod = program.AboardPeriod, FadeFrames = program.FadeFrames, RemappedTerrain = program.RemappedTerrain,
         };
         for (int shape = 0; shape < 16; shape++)

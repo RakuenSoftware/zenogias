@@ -47,9 +47,12 @@ public sealed class WorldMapTasks
     private (int Group, int Record) _inside = (-1, -1);
     private bool _prompted, _leaving, _mounted, _battle;
     private long _sequence;
+    /// <summary>The cutscene mode's own program state (modes 8..18), or null on the playable map.</summary>
+    private readonly WorldMapCutscene? _cutscene;
+    public WorldMapCutscene? Cutscene => _cutscene;
 
     internal WorldMapTasks(XenoSceneBindings bindings, XenoFieldState field, FieldScene scene, WorldMapEncounters owner, int[] characterBanks,
-        Func<string, Func<XenoWorld, XenoPresentation>> command, Func<XenoWorld, Error> step, List<JsonDocument> documents, Music music)
+        Func<string, Func<XenoWorld, XenoPresentation>> command, Func<XenoWorld, Error> step, List<JsonDocument> documents, Music music, WorldMapArrival? arrival = null)
     {
         _music = music;
         _field = field; _scene = scene; _owner = owner; _map = owner.Package; _step = step; _documents = documents;
@@ -73,6 +76,14 @@ public sealed class WorldMapTasks
         }
         for (int group = 0; group < 3; group++) foreach (var exit in _map.ExitGroups[group]) if (exit.Kind is WorldMapExitKind.Confirm or WorldMapExitKind.Contact) Change(exit.Field | exit.FieldFlags, exit.Entry);
         if (_map.Yggdrasil is { } ygg) foreach (var departure in ygg.Departures.Values) Change(departure.Field, departure.Entry);
+        // A cutscene mode (8..18: its own set-up routine in the mode table) runs its own program state; the field its free
+        // routine returns to is bound now, before the bindings seal.
+        int arrivalMode = (arrival?.Mode ?? 1) & 0x7fff;
+        if (arrivalMode >= 8 && arrivalMode < program.Modes.Length && program.Modes[arrivalMode].Update != program.Modes[1].Update)
+        {
+            _cutscene = WorldMapCutscene.Start(program, arrivalMode);
+            var (target, entry) = WorldMapCutsceneRoutines.Destination(_cutscene); Change(target, entry);
+        }
         // The party's sprite banks (party members 0..2: actors 1..3).
         foreach (string actor in new[] { "1", "2", "3" })
         {
@@ -103,8 +114,13 @@ public sealed class WorldMapTasks
         Run(world, _party, "party graphics");
         Character(world, "1", 0);
         var start = arrival ?? new WorldMapArrival(0, 1); int mode = start.Mode & 0x7fff;
-        // 80070cfc: mode 0 installs the program's debug default (80070d50..80070ef4); modes 8..18 run their own update routine
-        // on a small map of their own (mode table 0x8009a058, records 0x8009b58c + mode * 8), not this playable map.
+        if (_cutscene != null)
+        {
+            if (mode != _cutscene.Mode) throw new InvalidOperationException($"The map was bound for cutscene mode {_cutscene.Mode}, not {mode}.");
+            StartCutscene(world); return;
+        }
+        // 80070cfc: mode 0 installs the program's debug default (80070d50..80070ef4); modes 8..18 run their own set-up routine
+        // on the map record of their own (mode table 0x8009a058, records 0x8009b58c + mode * 8), see WorldMapCutscene.
         var routines = _map.Program.Modes[Math.Min(mode, _map.Program.Modes.Length - 1)];
         if (mode == 0 || mode >= _map.Program.Modes.Length || routines.Update != _map.Program.Modes[1].Update)
             throw new NotSupportedException($"World-map mode {mode} (+0x2320 {start.Mode:x4}, update {routines.Update:x8}) is not the playable map (update {_map.Program.Modes[1].Update:x8}); its routine is not converted.");
@@ -133,9 +149,62 @@ public sealed class WorldMapTasks
         world.WorldMap.Saved[0] = (ushort)(place.X >> 12); world.WorldMap.Saved[1] = (ushort)(place.Z >> 12); world.WorldMap.Saved[2] = (ushort)place.Heading;
     }
 
+    /// <summary>A cutscene mode's start: no party is drawn and the pad drives the mode's tasks, not the party (the set-up
+    /// registers no party task); the camera is the mode's camera record each frame (script mode), at the program's
+    /// projection 0x100; the map music is not started (the set-ups do not call 800725d8).</summary>
+    private void StartCutscene(XenoWorld world)
+    {
+        foreach (string actor in new[] { "1", "2", "3", "100", "101" }) if (_scene.Actors.TryGetValue(actor, out var hidden)) hidden.Visible = false;
+        _scene.SetControlEnabled(false);
+        Run(world, _camera, "camera geometry");
+        _scene.SetCameraScriptMode(true);
+        PresentCutscene();
+    }
+
+    /// <summary>One frame of a cutscene mode: the frame loop 800712d0 with the pad, then the camera and fader it drew; when
+    /// the loop ends (8009d554 = 0) with exit code 0 the free routine names the field (80071108).</summary>
+    private void CutsceneFrame(XenoWorld world, WorldMapCutscene cutscene)
+    {
+        if (_leaving) return;
+        if (!cutscene.Ended) { cutscene.Advance(_field.Input.Buttons, _field.Input.Pressed); PresentCutscene(); }
+        if (!cutscene.Ended) return;
+        if (cutscene.ExitCode != 0) throw new InvalidOperationException($"Cutscene mode {cutscene.Mode} ended with exit code {cutscene.ExitCode}; only 0 (to a field) is converted.");
+        var exit = cutscene.Leave();
+        Leave(world, exit.Field, exit.Entry);
+    }
+
+    /// <summary>The view the draw task's terrain draw takes from the camera record (x and z relative to the focus, y absolute;
+    /// 64 map units to a scene unit, y and z negated): draw form 0 (80097440, 8009d144 = 0) stands at the record's eye and
+    /// turns by the angles (RotMatrixX/Y/Z of -pitch, -yaw, -roll, 8004ae4c / 8004afec / 8004b18c), so it looks along
+    /// (sin yaw cos pitch, -sin pitch, cos yaw cos pitch); form 1 (80097244) aims from the eye at the record's second point.
+    /// The fader tile: abr 1 adds the level, abr 2 subtracts it.</summary>
+    private void PresentCutscene()
+    {
+        var cutscene = _cutscene!; var camera = cutscene.Camera; int fx = cutscene.Focus[0] >> 12, fz = cutscene.Focus[2] >> 12;
+        Vector3 Scene(float x, float y, float z) => new((fx + x) / 64f, -y / 64f, -(fz + z) / 64f);
+        var eye = Scene(camera[0], camera[1], camera[2]); Vector3 target;
+        if (cutscene.DrawForm == 0)
+        {
+            float yaw = cutscene.Yaw * Mathf.Tau / 4096, pitch = cutscene.Pitch * Mathf.Tau / 4096;
+            target = Scene(camera[0] + 256 * Mathf.Sin(yaw) * Mathf.Cos(pitch), camera[1] - 256 * Mathf.Sin(pitch), camera[2] + 256 * Mathf.Cos(yaw) * Mathf.Cos(pitch));
+        }
+        else target = Scene(camera[4], camera[5], camera[6]);
+        var error = _scene.SetCameraView(eye, target);
+        if (error != Error.Ok) throw new InvalidOperationException("The cutscene camera was refused: " + error);
+        var blend = cutscene.FadeBlend switch
+        {
+            1 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub,
+            var other => throw new InvalidOperationException($"Fader draw mode abr {other} (8009cca4) is not converted."),
+        };
+        float level = cutscene.FadeLevel / 255f;
+        error = _scene.SetScreenColorEffect(new Color(level, level, level, 1), 1, blend, releaseWhenZero: true);
+        if (error != Error.Ok) throw new InvalidOperationException("The cutscene fader was refused: " + error);
+    }
+
     /// <summary>One map frame (update 0x80072238): the party task, the movers and the map loop's checks.</summary>
     public void Frame(XenoWorld world)
     {
+        if (_cutscene is { } cutscene) { CutsceneFrame(world, cutscene); return; }
         if (_leaving || _battle) return;
         Run(world, _update, "party update");
         var stepped = _step(world); if (stepped != Error.Ok) throw new InvalidOperationException("World-map frame failed: " + stepped);
@@ -156,6 +225,17 @@ public sealed class WorldMapTasks
         }
         Exits(world);
         // 8008f918..8008f980: once the party sits in its Gears every present member is drawn as its Gear (8008c28c).
+        // 80075d4c: after L2+R2 the party stands where its Gears were and walks; the leader is drawn on foot again.
+        if (_mounted && _owner.Mounted == 0)
+        {
+            _mounted = false;
+            var at = new Vector3(_owner.X / 4096f / 64f, 0, -_owner.Z / 4096f / 64f); var ground = _scene.SurfacePosition(at);
+            if (ground.Ok) at.Y = ground.Position.Y;
+            if (_scene.SetActorPosition(_scene.PlayerId, at) != Error.Ok) throw new InvalidOperationException("The party leader could not stand where its Gear was.");
+            _scene.SetControlEnabled(true);
+            foreach (string follower in new[] { "2", "3" }) if (_scene.Actors.TryGetValue(follower, out var body)) body.Visible = false;
+            Character(world, "1", 0);
+        }
         if (!_mounted && _owner.Mounted == 1)
         {
             _mounted = true;
