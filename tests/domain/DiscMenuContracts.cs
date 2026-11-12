@@ -20,8 +20,7 @@ internal static class DiscMenuContracts
         var catalogs = DiscMenuCatalogs.For(disc);
         if (!ReferenceEquals(catalogs, DiscMenuCatalogs.For(disc))) throw new Exception("The disc catalogues were read twice.");
         var world = XenoNewGame.Create(disc);
-        using var program = System.Text.Json.JsonDocument.Parse("{\"source\":{\"field\":4},\"world\":{}}");
-        var field = new XenoFieldState(program.RootElement, catalogs);
+        var field = new XenoFieldState(4, 0, catalogs);
         if (field.Shop == null || field.GearShop == null || field.NameEntry == null || !field.PartyOrganization.Installed) throw new Exception("A disc field lacks a menu owner.");
 
         var menu = new MainMenuState();

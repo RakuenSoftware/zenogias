@@ -36,7 +36,8 @@ public sealed partial class BattleEncounter
                 case TurnStage.PostWait:
                     if (cycle.Stage==TurnStage.Active && cycle.Slot<3 && State.Controls.TurnSeen!=cycle.Requested)
                     {
-                        result=InitializePlayerControls();if (!result.Succeeded) return result;
+                        // 80072090 / 800720a0: the command phase, or the turn the game plays for the member.
+                        result=cycle.Kind==TurnKind.Automatic?AutomaticTurn():InitializePlayerControls();if (!result.Succeeded) return result;
                     }
                     if (queue.Requested==queue.Completed) return CommandResult.Success;
                     if (queue.Running!=queue.Requested)
@@ -46,6 +47,8 @@ public sealed partial class BattleEncounter
                         if (actor.Slot>=3)
                         {
                             result=Decide(actor.Slot,queue.ExpectedProgram);if (!result.Succeeded) return result;
+                            // 80071d8c..80071de8: a skipped enemy turn decided (800799c8) but its plan is not played (80079778).
+                            if (cycle.Kind==TurnKind.Skipped && queue.ExpectedProgram==BattleProgram.Turn) { queue.Running=queue.Completed=queue.Requested;break; }
                         }
                         result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.BeginSequence,actor));if (!result.Succeeded) return result;
                         result=Calculate(actor.Slot);if (!result.Succeeded) return result;
@@ -82,7 +85,8 @@ public sealed partial class BattleEncounter
     /// handler reads it: the Gear (80083f00) and auto-controlled (80080fec) callers drop the value.
     /// </summary>
     private bool ReactionEndsTurn(BattleParticipant actor)=>actor.Slot<3 && !actor.Mounted && State.Decisions.ReactionEndsTurn;
-    /// <summary>80087af0 also returns 1 for a Deathblow (chain row+8 with its row learned): the same +2e5 path ends the input.</summary>
-    private bool InputEndsTurn(BattleParticipant actor)=>ReactionEndsTurn(actor) || actor.Slot<3 && !actor.Mounted && State.Chain>=8;
+    /// <summary>80087af0 also returns 1 for a Deathblow (chain row+8 with its row learned): the same +2e5 path ends the input.
+    /// The automatic turn (80080c94) plays one input and returns home (80080b64) whatever is left.</summary>
+    private bool InputEndsTurn(BattleParticipant actor)=>State.Cycle.Kind==TurnKind.Automatic || ReactionEndsTurn(actor) || actor.Slot<3 && !actor.Mounted && State.Chain>=8;
     public bool CompletePlayback(long receipt)=>ReferenceEquals(World.Battle,State) && State.Queue.Playback.Acknowledge(receipt);
 }

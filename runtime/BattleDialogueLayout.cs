@@ -2,8 +2,7 @@ using Wol.Engine.World;
 
 namespace Xeno;
 
-/// <summary>The battle event dialogue window (801e6ce8) on the engine's dialogue presenter, shared by the disc battle host
-/// and the converted battle presentation.</summary>
+/// <summary>The battle event dialogue window (801e6ce8) on the engine's dialogue presenter, for the battle host.</summary>
 public static class BattleDialogueLayout
 {
     /// <summary>The battle event window of 801e6ce8 for this style: width 12 per column + 0x18 (+0x40 with a portrait),

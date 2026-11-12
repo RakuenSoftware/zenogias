@@ -19,7 +19,7 @@ public partial class ValidateDiscWorldMap
     {
         _mapMenuDone = true;
         var world = loop.Campaign ?? throw new InvalidOperationException("The map has no campaign.");
-        var owner = loop.FieldView!.ScriptState!.WorldMap!; int x = owner.X, z = owner.Z;
+        var owner = loop.WorldMapView!.State!.WorldMap!; int x = owner.X, z = owner.Z;
         var leader = world.Roster.Active[0];
         // A player presses once the map has faded in (80071890 drops a request during the fade, 8009c178) and stands
         // outside every exit region; the party is left standing.
@@ -77,7 +77,7 @@ public partial class ValidateDiscWorldMap
         while (menu.IsOpen) await Tap("ui_cancel");
         for (int frame = 0; frame < 10; frame++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
         if (loop.Failure != "") throw new InvalidOperationException(loop.Failure.Split('\n')[0]);
-        var after = loop.FieldView!.ScriptState!.WorldMap!;
+        var after = loop.WorldMapView!.State!.WorldMap!;
         GD.Print($"DISC_WORLDMAP menu closed paused={loop.Paused} same_campaign={ReferenceEquals(loop.Campaign, world)} same_map={ReferenceEquals(after, owner)} at=({after.X >> 12},{after.Z >> 12}) before=({x >> 12},{z >> 12})");
         if (!ReferenceEquals(loop.Campaign, world) || !ReferenceEquals(after, owner) || loop.Paused) throw new InvalidOperationException("The map did not resume its own state after the menu.");
     }

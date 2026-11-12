@@ -31,8 +31,8 @@ import numpy as np
 from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_LITTLE_ENDIAN, UC_MODE_MIPS32
 from unicorn.mips_const import UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_RA, UC_MIPS_REG_SP, UC_MIPS_REG_V0
 
-from asset_pipeline.battling_assets import GEAR_COUNT, PROGRAM_BASE, battling_program, expand_motion, gear_container, gear_model_file
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.battling import GEAR_COUNT, PROGRAM_BASE, battling_program, expand_motion, gear_container, gear_model_file
+from oracle.xenogears_disc import XenogearsDisc, unpack
 
 BUILD, REWIND, STEP = 0x8008b13c, 0x8008b0d8, 0x8008b730
 HEAP_TAG, MALLOC = 0x800324b8, 0x80031bdc

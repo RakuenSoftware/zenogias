@@ -495,11 +495,6 @@ public sealed class GearShopState
         if(Campaign==null || !Campaign.Roster.TryGet(id,out var pilot) || !PartyOrganizationState.Selectable(Campaign,pilot) || (uint)pilot.Gear.Id>=20)return false;
         Pilot=pilot;Equipment.Recalculate(pilot);return true;
     }
-    public bool Finish(IFlowControl<XenoWorld> events,in PresentationReceipt receipt)
-    {
-        if(Receipt!=receipt || !events.Complete(receipt))return false;
-        Receipt=null;Campaign=null;Pilot=null;return true;
-    }
     public bool Cancel(in PresentationReceipt receipt)
     {
         if(Receipt!=receipt)return false;Receipt=null;Campaign=null;Pilot=null;return true;

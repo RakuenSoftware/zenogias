@@ -20,7 +20,6 @@ public partial class ValidateDiscMovie : Node
         int code = 1;
         try
         {
-            TitleLoop.DiscFields = true;
             int field = 41, movies = 1; double seconds = 90;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {

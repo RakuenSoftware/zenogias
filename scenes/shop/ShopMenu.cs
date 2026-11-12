@@ -11,15 +11,13 @@ namespace Xeno;
 /// </summary>
 public partial class ShopMenu : Node
 {
-    private FieldView? _owner;
-    /// <summary>The scene the merchant draws over (an installed field's, or a disc field's shop owner).</summary>
+    /// <summary>The scene the merchant draws over (the field's).</summary>
     private FieldScene? _scene;
     private ShopState? _shop;
-    /// <summary>A disc field's completion (the menu service's tail); the installed field completes through its events.</summary>
+    /// <summary>The field's completion (the menu service's tail).</summary>
     private Action? _closed;
     private PresentationReceipt _receipt;
     private TitleLoop _loop=null!;
-    private bool _fieldProcessing;
     private double _accumulator;
     /// <summary>Calls of the list cursor (801c7178) since the list on show was entered (801c70fc makes its record anew on
     /// each entry of Buy and Sell); the phase drawn last.</summary>
@@ -38,22 +36,13 @@ public partial class ShopMenu : Node
     public ShopState? State => _scene!=null?_shop:null;
     public int SourceTick => _sourceTick;
 
-    public Error Open(FieldView owner)
-    {
-        if (IsOpen || owner.ScriptState?.Shop is not { Receipt:{ } receipt,Campaign:not null } state) return Error.InvalidParameter;
-        _loop=GetNode<TitleLoop>("/root/TitleLoop");PrepareRetail(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
-        _owner=owner;_scene=owner.Field;_shop=state;_closed=null;_receipt=receipt;_fieldProcessing=owner.Field.IsPhysicsProcessing();
-        _sourceTick=_renderedPhase=0;_accumulator=0;_loop.Paused=true;owner.Field.SetPhysicsProcess(false);
-        _openingFrame=0;_categoriesFrame=-1;_buyFrame=-1;_openingAccumulator=0;
-        return Show(owner.Field,state);
-    }
     /// <summary>A disc field's merchant (menu request 4): <paramref name="shop"/> already holds the request; <paramref name="closed"/>
     /// runs once the player leaves.</summary>
     public Error OpenDisc(FieldScene field,ShopState shop,in PresentationReceipt receipt,Action closed)
     {
         if (IsOpen || shop.Receipt!=receipt || shop.Campaign==null) return Error.InvalidParameter;
         _loop=GetNode<TitleLoop>("/root/TitleLoop");PrepareRetail(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
-        _owner=null;_scene=field;_shop=shop;_closed=closed;_receipt=receipt;_fieldProcessing=field.IsPhysicsProcessing();
+        _scene=field;_shop=shop;_closed=closed;_receipt=receipt;
         _sourceTick=_renderedPhase=0;_accumulator=0;_openingFrame=0;_categoriesFrame=-1;_buyFrame=-1;_openingAccumulator=0;
         return Show(field,shop);
     }
@@ -73,17 +62,9 @@ public partial class ShopMenu : Node
     }
     public void Close()
     {
-        var scene=_scene;if (scene==null) return;var owner=_owner;var receipt=_receipt;var closed=_closed;var shop=_shop;
-        _owner=null;_scene=null;_shop=null;_closed=null;HideRetail();
-        if (owner==null) { shop?.Cancel(receipt);closed?.Invoke();return; }
-        if (owner.ScriptEvents!=null) owner.Field.SetPhysicsProcess(_fieldProcessing);
-        _loop.FieldShopFinished(owner,receipt);
-    }
-    public void Cancel(FieldView owner,in PresentationReceipt receipt)
-    {
-        if (_owner!=owner || _receipt!=receipt) return;
-        _owner=null;_scene=null;_shop=null;HideRetail();
-        if (owner.ScriptEvents!=null) owner.Field.SetPhysicsProcess(_fieldProcessing);
+        if (_scene==null) return;var receipt=_receipt;var closed=_closed;var shop=_shop;
+        _scene=null;_shop=null;_closed=null;HideRetail();
+        shop?.Cancel(receipt);closed?.Invoke();
     }
     /// <summary>The list cursor's glyph phase after <paramref name="ticks"/> calls (801c7178: a step down every sixth call).</summary>
     private static int Phase(int ticks) => ((4-ticks/6)%5+5)%5;

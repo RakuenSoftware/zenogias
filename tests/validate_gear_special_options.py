@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+from oracle.xenogears_disc import XenogearsDisc,unpack
 
 ENTITY=0x800ccce8
 RECORDS=0x800cef10
@@ -110,9 +110,6 @@ def main():
         cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,STOP);cpu.emu_start(0x8009e278,STOP,count=1000)
         repairs.append(dict(max_hp=maximum,special_options=options,type=r8(base+0x5fa0+slot),amount=struct.unpack('<I',cpu.mem_read((base+0x5f6c+slot*4)&0x1fffffff,4))[0]))
     fixture=dict(disable=list(struct.unpack('<4H',bytes(cpu.mem_read(0x800c324e&0x1fffffff,6))+bytes(cpu.mem_read(0x800c323a&0x1fffffff,2)))),cases=cases,costs=costs,repairs=repairs)
-    # The installer writes these disable bits into each option (BattleRulesCompiler.special_options).
-    from asset_pipeline.battle_rules import BattleRulesCompiler
-    assert tuple(fixture['disable'])==BattleRulesCompiler.SPECIAL_OPTION_DISABLE,fixture['disable']
     if dump:Path(dump).write_text(json.dumps(fixture));print('dumped',dump);return
     with tempfile.TemporaryDirectory(prefix='xeno-gear-special-') as temporary:
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(fixture))

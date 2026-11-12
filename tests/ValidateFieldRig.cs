@@ -18,7 +18,6 @@ public partial class ValidateFieldRig : Node
         int code = 1; string capture = "";
         try
         {
-            TitleLoop.DiscFields = true;
             int field = 70, ticks = 300;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {

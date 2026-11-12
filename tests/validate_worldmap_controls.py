@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from oracle.xenogears_disc import XenogearsDisc
 from tests.validate_worldmap_encounters import RETURN,STATE,Sandbox,ENABLED,FADING,MENU,EXIT_NAME,MESSAGE,EXIT_CODE
 
 PAD=0x8009bd10            # pad press edges read by the map (8007185c, 80090b88)

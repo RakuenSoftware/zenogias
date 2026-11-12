@@ -20,7 +20,6 @@ public partial class ValidateDiscEncounter : Node
         void Press(string action, bool pressed) => Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = pressed });
         try
         {
-            TitleLoop.DiscFields = true;
             int field = 67, ticks = 6000;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {

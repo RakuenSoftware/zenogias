@@ -84,7 +84,7 @@ def main():
     path=next((Path(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--executable=')),None)
     if path is None:raise SystemExit('--executable= is required')
     executable=path.read_bytes();assert hashlib.sha256(executable).hexdigest()==EXECUTABLE_SHA256
-    from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+    from oracle.xenogears_disc import XenogearsDisc,unpack
     disc_path=next((Path(arg.split('=',1)[1]) for arg in sys.argv if arg.startswith('--disc=')),None)
     if disc_path is None:raise SystemExit('--disc= is required')
     with XenogearsDisc(disc_path) as disc:overlay=unpack(disc.file(disc.dirs[1]+14))

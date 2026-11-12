@@ -95,11 +95,6 @@ public sealed class ShopState
         Campaign=world;Receipt=receipt;Page=ShopPage.Main;Selection=2;Category=3;Cursor=Scroll=EquippedCursor=0;Confirmation=false;Result=ShopResult.None;
         Array.Clear(Basket);Array.Clear(SaleQuantities);SaleCount=EquippedCount=0;EquipmentOwner=null;SellingEquipped=false;return true;
     }
-    public bool Finish(IFlowControl<XenoWorld> events,in PresentationReceipt receipt)
-    {
-        if (Receipt!=receipt || !events.Complete(receipt)) return false;
-        Receipt=null;Campaign=null;Page=ShopPage.Closed;return true;
-    }
     public bool Cancel(in PresentationReceipt receipt)
     {
         if (Receipt!=receipt) return false;Receipt=null;Campaign=null;Page=ShopPage.Closed;return true;

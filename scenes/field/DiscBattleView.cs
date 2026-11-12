@@ -10,7 +10,7 @@ using Xeno.Disc;
 namespace Xeno;
 
 /// <summary>
-/// A battle run from the copied disc (the disc path, <see cref="TitleLoop.DiscFields"/>): the arena decoded at load time
+/// A battle run from the copied disc (the disc path): the arena decoded at load time
 /// (<see cref="BattleArenaSource"/> → <see cref="FieldDiscDocument.BuildArena"/> → <see cref="FieldScene.LoadField"/>), the
 /// encounter built from the disc decoders and the live campaign (<see cref="BattleEncounter.FromDisc"/>), each combatant drawn
 /// by the one sprite-bank decoder (party: directory 45, <see cref="BattleSprites"/>; enemies: the set's roster,
@@ -23,6 +23,8 @@ namespace Xeno;
 /// </summary>
 public partial class DiscBattleView : Node3D
 {
+    /// <summary>Battle frames a lost battle runs after its music fade starts (801e211c).</summary>
+    public const int DefeatFrames = 2;
     /// <summary>The battle's frame rate: the battle loop runs every vertical blank.</summary>
     public const int BattleHz = 60;
     public FieldScene Field = null!;
@@ -364,7 +366,7 @@ public partial class DiscBattleView : Node3D
     private int _leaveTicks;
 
     /// <summary>
-    /// Battle end as the converted battle scene runs it (FieldView.Battle): the event's closing run (800713d4..80071558,
+    /// Battle end as the battle program runs it: the event's closing run (800713d4..80071558,
     /// <see cref="BattleEncounter.AdvanceClosing"/>), then the result program (801e252c). A silent victory and an escape need
     /// no result screen: an escape raises the fader to black over 0x28 frames and steps 0x28 frames (800b85f4); a lost
     /// battle steps two frames (801e211c). The victory result screen (EXP, levels, items)
@@ -395,7 +397,7 @@ public partial class DiscBattleView : Node3D
             var finalized = Encounter.FinalizeResults(); if (!finalized.Succeeded) throw new InvalidOperationException(finalized.Error);
             Exit = Encounter.Exit; _finalized = true; _leaveTicks = 0;
         }
-        if (Exit == BattleExit.GameOver && _leaveTicks++ < FieldView.DefeatFrames * 2) return;
+        if (Exit == BattleExit.GameOver && _leaveTicks++ < DefeatFrames * 2) return;
         GetNode<TitleLoop>("/root/TitleLoop").DiscBattleReturned(Exit);
     }
     /// <summary>The finished battle's result byte (800594d0).</summary>
