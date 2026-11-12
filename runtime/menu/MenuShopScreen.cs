@@ -58,6 +58,14 @@ public static class MenuShopScreen
         MenuMainScreen.Backdrop(table);
     }
 
+    /// <summary>Sell's text items' menu texts (801d1fd0 bytes), rendered by 801cbc88 -> 801c5cbc as the first screen's.</summary>
+    public static int[] CategoryTextIds(MenuProgram program)
+    {
+        var ids = new int[Categories];
+        for (int i = 0; i < Categories; i++) ids[i] = program.Byte(CategoryTexts + (uint)i);
+        return ids;
+    }
+
     /// <summary>The text items' menu texts (801d1fcc bytes), as 801c5cbc renders them two to a strip (<see cref="MenuVram.MenuTexts"/>).</summary>
     public static int[] ItemTextIds(MenuProgram program)
     {

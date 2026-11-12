@@ -361,6 +361,8 @@ internal static class MenuDrawContracts
         {
             var merchant = MenuProgram.Load(disc, 7); var shopVram = new MenuVram(merchant, XenoFont.Load(disc), disc);
             shopVram.MenuTexts(MenuShopScreen.ItemTextIds(merchant), MenuShopScreen.ItemRowBase);
+            // Sell's categories (801d1ca4): 801cbc88(1, 4, ..., 801d1fd0) over the same strips.
+            if (name.StartsWith("shop-sell-categories", StringComparison.Ordinal)) shopVram.MenuTexts(MenuShopScreen.CategoryTextIds(merchant), MenuShopScreen.ItemRowBase);
             if (name is "shop-buy-confirm" or "shop-buy-confirm-yes" or "shop-buy-cancel" or "shop-sell-confirm" or "shop-sell-cancel")
             {
                 var shop = Merchant(disc, world, screen);
