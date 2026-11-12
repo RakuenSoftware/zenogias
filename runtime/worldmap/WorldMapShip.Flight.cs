@@ -77,7 +77,9 @@ public sealed partial class WorldMapShip
         var ygg = map.Yggdrasil ?? throw new InvalidOperationException("The installed map has no Yggdrasil rules.");
         if ((uint)type >= (uint)ygg.Speeds.Length || ygg.Speeds[type] is not int speed) throw new InvalidOperationException($"Yggdrasil type {type} has no speed.");
         ExpectFlight(map.Program);
-        return new WorldMapShip(map, rules) { X = x, Y = y, Z = z, Heading = heading & 0xffff, State = 2, Riders = riders, _speed = speed, _mover = 7, Lift = y - map.GroundHeight(x, z) };
+        var ship = new WorldMapShip(map, rules) { X = x, Y = y, Z = z, Heading = heading & 0xffff, State = 2, Riders = riders, _speed = speed, _mover = 7, Lift = y - map.GroundHeight(x, z) };
+        ship.Angles();   // 8008e414..8008e43c
+        return ship;
     }
 
     /// <summary>80090fb4: the flight's pad read. Returns 1 (circle in a shown exit), 4 (cross at rest and level) or 0; triangle
@@ -177,6 +179,7 @@ public sealed partial class WorldMapShip
         Lift = Y - _map.GroundHeight(X, Z);
         // 8008ecf4..8008ed3c: the exit test (group 2) and the moving objects' exits.
         ExitTest(); ObjectExits();
+        Angles();   // 8008ed48..8008ed78: the hull draw's angles at 1f8000a0
         // 8008ed90..8008ee64: within 0x5ffff of the ground with a speed, dust at the hull by the terrain under it.
         int ground = _map.GroundHeight(X, Z);
         if (Math.Abs(ground - Y) <= 0x5ffff && Speed != 0)
