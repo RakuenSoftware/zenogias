@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Xeno.Tests;
 
@@ -172,7 +173,21 @@ public partial class ValidateDiscWorldMap : Node
                         GD.Print($"DISC_WORLDMAP battle start tick={tick} from={(battleField == TitleLoop.WorldMapField ? "map" : "field")} field={request.Field} formation={request.Formation} entry={request.Entry} resume={request.Resume} map_block={(request.Encounters != null ? 1 : 0)} gold={goldBefore} fei_exp_to_next={expBefore}");
                     }
                     if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Field.Visible && (tick % 900 == 300)) await Capture("battle");
-                    confirmAge++; Hold(confirmAge % 12 < 2 ? "ui_accept" : null);
+                    // A player confirms the ring's command; on the attack page on foot they press the attack buttons the
+                    // remaining AP buys (AttackStrings), in a Gear they play the Gear page (GearPlayer).
+                    confirmAge++;
+                    string press = "ui_accept";
+                    if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { PlayerCanAct: true } fighting)
+                    {
+                        var acting = fighting.State; int buttons = acting[acting.Cycle.Slot].Mounted ? GearPlayer.Command(fighting, booster: true) : acting.Controls.AttackPage ? AttackStrings.Button(acting) : 0x20;
+                        press = PadAction(buttons) ?? "ui_accept";
+                    }
+                    Hold(confirmAge % 12 < 2 ? press : null);
+                    if (IsInstanceValid(loop.DiscBattle) && tick % 300 == 0)
+                    {
+                        var encounter = loop.DiscBattle!.Encounter; var state = encounter.State; int actor = state.Cycle.Slot;
+                        GD.Print($"DISC_WORLDMAP battle state tick={tick} phase={state.Phase} stage={state.Cycle.Stage} slot={actor} can_act={encounter.PlayerCanAct} menu={state.Controls.Menu:x} attack_page={state.Controls.AttackPage} selection={state.Selection.Stage} target={state.SelectedTarget} ap={state.RemainingAp} chain={state.Chain} inputs={state.InputCount} hp=[{string.Join(',', System.Linq.Enumerable.Range(0, 11).Where(slot => state[slot].Filled).Select(slot => $"{slot}:{state[slot].Hp}{(state[slot].Mounted ? "m" : "")}"))}]");
+                    }
                     loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     continue;
                 }
@@ -290,6 +305,15 @@ public partial class ValidateDiscWorldMap : Node
         catch (Exception error) { GD.PrintErr("DISC_WORLDMAP error " + error); await Capture("error"); }
         Hold(null);
         GetTree().Quit(code);
+    }
+
+    /// <summary>The Godot actions that stand for a pad word (TitleLoop.SourceButtons), joined as Hold takes them.</summary>
+    private static string? PadAction(int buttons)
+    {
+        var actions = new List<string>();
+        foreach (var (bit, action) in new[] { (0x10, "battle_medium"), (0x20, "ui_accept"), (0x40, "ui_cancel"), (0x80, "field_jump"), (0x4, "field_camera_left"), (0x8, "field_camera_right"), (0x1000, "ui_up"), (0x2000, "ui_right"), (0x4000, "ui_down"), (0x8000, "ui_left") })
+            if ((buttons & bit) != 0) actions.Add(action);
+        return actions.Count == 0 ? null : string.Join('+', actions);
     }
 
     /// <summary>The controlled party member's place: field units (the interpreter's actor words) in a field, map units on the map.</summary>

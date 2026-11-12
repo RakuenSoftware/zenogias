@@ -131,4 +131,24 @@ internal static class WorldMapCutsceneContracts
         Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_SETUPS_PASS modes={matched} refused={refused} tasks={tasks} words={words}");
     }
 
+    /// <summary>The sea surface 80093a5c (<see cref="WorldMapPackage.SurfaceHeight"/>) against the retail routine run by the
+    /// oracle (--export-surface): random points of several records' terrain at random draw clocks and wave phases.</summary>
+    public static void Surface(string path, string discs)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        using var set = Xeno.Disc.XenoDiscSet.Open(discs);
+        var program = WorldMapProgram.Load(set.Disc(1));
+        var packages = new System.Collections.Generic.Dictionary<int, WorldMapPackage>();
+        int points = 0, nonzero = 0; var records = new System.Collections.Generic.SortedSet<int>();
+        foreach (var row in document.RootElement.EnumerateArray())
+        {
+            var v = row.EnumerateArray().Select(value => value.GetInt64()).ToArray();
+            int record = (int)v[0];
+            if (!packages.TryGetValue(record, out var package)) packages[record] = package = WorldMapPackage.Load(set, 1, record, program);
+            int mine = package.SurfaceHeight((int)v[1], (int)v[2], (int)v[3], (int)v[4]);
+            if (mine != (int)v[5]) throw new Exception($"Surface of record {record} at ({v[1]:x}, {v[2]:x}) clock {v[3]:x} phase {v[4]:x}: {mine:x}, retail {v[5]:x}.");
+            points++; if (mine != 0) nonzero++; records.Add(record);
+        }
+        Console.WriteLine($"XENO_WORLDMAP_SURFACE_PASS points={points} nonzero={nonzero} records={string.Join(',', records)}");
+    }
 }

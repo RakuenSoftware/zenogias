@@ -28,7 +28,7 @@ from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_M
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.xenogears_disc import XenogearsDisc
-from tests.validate_worldmap_encounters import RETURN,SEED,STATE,Sandbox
+from tests.validate_worldmap_encounters import CHUNKS as CHUNK_TABLE,RETURN,SEED,STATE,TERRAIN,Sandbox
 from tests.validate_worldmap_package import RetailMap
 
 MODES=0x8009a058
@@ -244,6 +244,9 @@ class Cutscene:
             self.saved.setdefault(ALLOCATE,box.read(ALLOCATE,8));box.write(ALLOCATE,struct.pack('<2I',0x08000000|(CLEAR>>2&0x3ffffff),0))
         box.word(TASKS,LIST);box.write(LIST,bytes(0x2000))
         self.log=[];self.call(setup);self.restore();calls=self.log;self.log=[]
+        # 80097bc0 (the window start, retail code here) clears the chunk table 8009c184..8009c580; the chunk loader it calls
+        # (stubbed) fills it again around the window before a frame reads the terrain: the whole record's table is put back.
+        box.write(CHUNK_TABLE,struct.pack('<256I',*(TERRAIN+index*2048 for index in range(256))))
         # 80071b9c: a cutscene mode loads map record mode + 1.
         self.place(disc,mode+1)
         tasks=[]
@@ -377,6 +380,7 @@ def main():
     parser.add_argument('--modes',default='8,11')
     parser.add_argument('--export-cases',type=Path)
     parser.add_argument('--export-setups',type=Path)
+    parser.add_argument('--export-surface',type=Path,help='80093a5c at random points of the cutscene records (sea surface contract)')
     parser.add_argument('--audit',action='store_true',help='list the memory the frames write that the snapshot does not compare')
     args=parser.parse_args()
     cases=[]
@@ -394,6 +398,26 @@ def main():
             words={f'{address:08x}':box.word(address)&0xffffffff for address in (FADE_COLOUR,FADE_STEP,0x8009d804,0x8009d144,HOOK,FOCUS,FOCUS+4,FOCUS+8,EXIT_CODE)}
             setups.append(dict(mode=mode,setup=plan['setup'],tasks=[[a,b] for a,b in plan['tasks']],words=words))
             print(f'XENO_WORLDMAP_CUTSCENE_SETUP mode={mode} setup={plan["setup"]:08x} tasks={len(plan["tasks"])} fade={words[f"{FADE_COLOUR:08x}"]}/{words[f"{FADE_STEP:08x}"]} focus=({box.word(FOCUS)>>12},{box.word(FOCUS+4)>>12},{box.word(FOCUS+8)>>12})',flush=True)
+        # 80093a5c (the sea surface) alone over the cutscene records' terrain: random points, draw clocks and wave phases,
+        # run as retail code with the coprocessor routines computed (OuterProduct0, VectorNormal).
+        surface=[]
+        if args.export_surface:
+            import random
+            draw=random.Random(0x5eaf00d)
+            for record in (2,11,13,15):
+                box=Sandbox(disc);cut=Cutscene(box);retail=RetailMap(disc,box.program,record);box.load_map(retail)
+                width=retail.width
+                for _ in range(400):
+                    x=draw.randrange(0,width<<23);z=draw.randrange(0,16<<23);clock=draw.randrange(0,0x10000);phase=draw.choice((0x400,draw.randrange(0,0x1000)))
+                    box.word(CLOCK,clock);box.word(0x8009c618,phase)
+                    cut.cpu.reg_write(UC_MIPS_REG_A0,x);cut.cpu.reg_write(UC_MIPS_REG_A1,z)
+                    try:cut.call(0x80093a5c)
+                    except AssertionError as error:
+                        if 'traps' in str(error) or 'stopped' in str(error):continue
+                        raise
+                    surface.append([record,x,z,clock,phase,wrap(cut.cpu.reg_read(UC_MIPS_REG_V0))])
+            args.export_surface.write_text(json.dumps(surface,separators=(',',':'))+'\n')
+            print(f'XENO_WORLDMAP_SURFACE_ORACLE points={len(surface)} records=2,11,13,15 nonzero={sum(1 for row in surface if row[5])}',flush=True)
     if args.export_cases:args.export_cases.write_text(json.dumps(cases,separators=(',',':'))+'\n')
     if args.export_setups:args.export_setups.write_text(json.dumps(setups,separators=(',',':'))+'\n')
     print(f'XENO_WORLDMAP_CUTSCENE_ORACLE cases={len(cases)} frames={sum(len(c["frames"]) for c in cases)} modes={args.modes}',flush=True)
