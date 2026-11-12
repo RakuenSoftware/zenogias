@@ -111,6 +111,8 @@ public sealed partial class XenoSceneBindings
         int heading = scene.TryGetActorFacing(scene.PlayerId, out var leaderFacing) ? (int)Math.Round(leaderFacing.Radians * 4096 / Math.Tau) & 0xfff : world.WorldMap.Saved[2];
         if (encounters.FootToggle(world, field.Input.Buttons, scene.InputPrompt.Visible, x, z, heading)) return Error.Ok;
         encounters.Advance(world, x, z, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+        // 8008a8a8..8008a930 / 8008ca04..8008ca88: the leader's trail emitters (on foot or in its Gear).
+        if (encounters.Effects != null) encounters.FootTrail(x, (int)Math.Floor(-position.Y * 64.0 * 4096.0), z, heading);
         // 8008b240..8008b270: the player update stores its place and heading as the saved place (+0x1820/22/24).
         world.WorldMap.Saved[0] = (ushort)(x >> 12); world.WorldMap.Saved[1] = (ushort)(z >> 12);
         if (scene.TryGetActorFacing(scene.PlayerId, out var facing)) world.WorldMap.Saved[2] = (ushort)((int)Math.Round(facing.Radians * 4096 / Math.Tau) & 0xfff);

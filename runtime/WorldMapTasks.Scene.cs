@@ -131,6 +131,7 @@ public sealed partial class WorldMapTasks
         if (mode == 0 || mode >= _map.Program.Modes.Length || routines.Update != _map.Program.Modes[1].Update)
             throw new NotSupportedException($"World-map mode {mode} (+0x2320 {start.Mode:x4}, update {routines.Update:x8}) is not the playable map (update {_map.Program.Modes[1].Update:x8}); its routine is not converted.");
         Arrive(world, position, start);
+        _owner.StartEffects(mode);
         Run(world, _camera, "camera geometry"); Run(world, _follow, "camera follow"); Run(world, _fade, "fade"); _music.Sound.PlayMusic(_music.Sequence, _music.Bank); Run(world, _orbit, "camera control");
     }
 
@@ -242,7 +243,14 @@ public sealed partial class WorldMapTasks
             var other => throw new InvalidOperationException($"Fader draw mode abr {other} (8009cca4) is not converted."),
         };
         PresentInstances(cutscene);
-        PresentEffects(cutscene);
+        // The particles the cutscene's draw task ran (80089748), drawn by 80089c78 with the scene camera's view (the camera
+        // the scene's terrain is drawn with), so they stand at their depth in that frame.
+        if (cutscene.Effects is { } effects)
+        {
+            var (targetX, targetZ) = CameraTarget(); _cutscenePackets.Clear();
+            WorldMapParticleDraw.Draw(_map.Program, effects, CameraView(targetX, targetZ), targetX, targetZ, _map, _map.Program.Projection, SceneCentreY, _cutscenePackets);
+            PresentParticles(_cutscenePackets, SceneCentreY);
+        }
         float level = cutscene.FadeLevel / 255f;
         error = _scene.SetScreenColorEffect(new Color(level, level, level, 1), 1, blend, releaseWhenZero: true);
         if (error != Error.Ok) throw new InvalidOperationException("The cutscene fader was refused: " + error);
@@ -287,6 +295,10 @@ public sealed partial class WorldMapTasks
         if (_leaving || _battle) return;
         Run(world, _update, "party update");
         var stepped = _step(world); if (stepped != Error.Ok) throw new InvalidOperationException("World-map frame failed: " + stepped);
+        // The draw task 80071a58: 80089748 and 80089c78 with the scene camera's view.
+        var (targetX, targetZ) = CameraTarget();
+        _owner.DrawEffects(world.NextRandom, CameraView(targetX, targetZ), targetX, targetZ, SceneCentreY);
+        PresentParticles(_owner.Packets, SceneCentreY);
         // 8008fef8..8008ff38: a scripted departure names its field when it is done.
         if (_owner.DepartureFinished != 0 && _owner.Departure is { } ship) { Leave(world, ship.Departure.Field, ship.Departure.Entry); return; }
         // 80071774..80071858: a chosen formation starts the battle with entry mode 0 (8005954c); the map resumes at the

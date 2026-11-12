@@ -164,6 +164,20 @@ public static class BattlingMath
         }
     }
 
+    /// <summary>Kernel RotMatrixZ 8004b18c: the rotation about Z applied in front of the matrix (rows 0 and 1 become
+    /// (cos.row0 - sin.row1) &gt;&gt; 12 and (sin.row0 + cos.row1) &gt;&gt; 12 from the old rows, each stored as its low 16
+    /// bits); row 2 and the translation are left.</summary>
+    public static void RotMatrixZ(int angle, ref BattlingMatrix matrix)
+    {
+        var (sin, cos) = SinCos(angle);
+        int m00 = matrix.M00, m01 = matrix.M01, m02 = matrix.M02, m10 = matrix.M10, m11 = matrix.M11, m12 = matrix.M12;
+        unchecked
+        {
+            matrix.M00 = (short)(cos * m00 - sin * m10 >> 12); matrix.M01 = (short)(cos * m01 - sin * m11 >> 12); matrix.M02 = (short)(cos * m02 - sin * m12 >> 12);
+            matrix.M10 = (short)(sin * m00 + cos * m10 >> 12); matrix.M11 = (short)(sin * m01 + cos * m11 >> 12); matrix.M12 = (short)(sin * m02 + cos * m12 >> 12);
+        }
+    }
+
     /// <summary>Kernel MulMatrix0 8004920c: the rotation of a . b into the result (MVMVA per column of b, shifted right by 12,
     /// IR saturated to s16); the result's translation is left.</summary>
     public static void MulMatrix0(in BattlingMatrix a, in BattlingMatrix b, ref BattlingMatrix result)

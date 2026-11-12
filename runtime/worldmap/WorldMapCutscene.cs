@@ -100,7 +100,8 @@ public sealed class WorldMapCutscene
     /// <summary>8009d55c: the place the camera follows (x, y, z in 20.12; the party's place on the playable map); cutscene
     /// tasks hand their place to it.</summary>
     public readonly int[] Position = new int[3];
-    /// <summary>8009c808: the view matrix the terrain draw's form 1 (80097244) builds from the camera record.</summary>
+    /// <summary>8009c808: the view matrix the terrain draw builds from the camera record (form 1, 80097244) or the angles
+    /// (form 0, 80097440).</summary>
     public BattlingMatrix View;
     /// <summary>8009bbb4: the centre of the terrain window (x, y, z in 20.12): 800980d4 keeps it within 0x800000 of the
     /// loaded chunks and asks for the chunks ahead (8009d558); 80097bc0 starts it at the focus.</summary>
@@ -257,6 +258,26 @@ public sealed class WorldMapCutscene
         var moved = BattlingMath.ApplyShort(View, -Camera[0], -Camera[1], -Camera[2], false);
         View.Tx = moved.X; View.Ty = moved.Y; View.Tz = moved.Z;
     }
+
+    /// <summary>80097440 (the terrain draw's form 0): the view matrix 8009c808 from the angles 8009bd38: three copies of the
+    /// base matrix 8009a180 turned by RotMatrixX(-pitch) 8004ae4c, RotMatrixY(-yaw) 8004afec and RotMatrixZ(-roll) 8004b18c;
+    /// view = Z . (X . Y) (MulMatrix0 8004920c twice); the translation is the view applied to the negated eye of the camera
+    /// record 8009bd40 (kept in the scratch pad at 1f8000a0, ApplyMatrixSV 80049cec, TransMatrix 80049d9c). The negated eye
+    /// stays in the scratch pad, where the map scripts keep their place (<see cref="ScriptPlace"/>).</summary>
+    public void ViewFromAngles()
+    {
+        BattlingMatrix x = BaseMatrix(), y = BaseMatrix(), z = BaseMatrix(), xy = default;
+        BattlingMath.RotMatrixX(-Pitch, ref x); BattlingMath.RotMatrixY(-Yaw, ref y); BattlingMath.RotMatrixZ(-Roll, ref z);
+        BattlingMath.MulMatrix0(x, y, ref xy);
+        var view = View; BattlingMath.MulMatrix0(z, xy, ref view);
+        ScriptPlace = (unchecked((short)-Camera[0]), unchecked((short)-Camera[1]), unchecked((short)-Camera[2]));
+        var moved = BattlingMath.ApplyShort(view, ScriptPlace.X, ScriptPlace.Y, ScriptPlace.Z, false);
+        view.Tx = moved.X; view.Ty = moved.Y; view.Tz = moved.Z; View = view;
+    }
+
+    /// <summary>The packets the particles' draw 80089c78 linked this frame (<see cref="WorldMapParticleDraw"/>), in particle
+    /// order.</summary>
+    public readonly List<WorldMapParticlePacket> Packets = new();
 
     /// <summary>80097070: the camera angles 8009bd38 read back from the view matrix (skipped while its row 2 x and z are
     /// both 0): yaw = ratan2(m20, m22) &amp; 0xfff; the view times the base turned by the yaw (RotMatrixY 8004afec,
@@ -769,8 +790,7 @@ public static partial class WorldMapCutsceneRoutines
     /// <summary>The draw tasks: 80071a50 / 80071a58 (the playable map's and modes 8, 11: terrain, landmarks, the terrain window, sea,
     /// shadows, the party's sprites and, while +0x1842 is 0, the minimap) and 80078948 / 80078950 (modes 9, 10, 12, 14..16,
     /// 18: the same without sprites, objects or minimap). Init does nothing; the update builds the view matrix of the draw
-    /// form 8009d144 (form 1: <see cref="WorldMapCutscene.LookAt"/>; form 0 from the angles, 80097440, is not converted
-    /// and not used by a typed consumer) and advances the draw clock 8009c5bc by 0x40.</summary>
+    /// form 8009d144 (form 1: <see cref="WorldMapCutscene.LookAt"/>; form 0 from the angles: <see cref="WorldMapCutscene.ViewFromAngles"/>), runs and draws the particles (80089748, 80089c78) and advances the draw clock 8009c5bc by 0x40.</summary>
     public sealed class Draw : IWorldMapTask
     {
         public static readonly Draw Map = new(0x80071a58, 0x80071a90, 0x80071b3c, 0x80071b44, 0x80071b4c, sprites: true);
@@ -785,10 +805,17 @@ public static partial class WorldMapCutsceneRoutines
         public short Update(WorldMapCutscene map, WorldMapTaskSlot slot)
         {
             Expect(map.Program, "draw task", (_update, 0x3c02800a), (_update + 4, 0x8c42d144), (_form, 0x0c025c91), (_load, 0x8c42c5bc), (_store, 0xac22c5bc));
-            if (map.DrawForm != 0) map.LookAt();
-            // 80089748: the emitters spawn and the particles move (before the draw 80089c78).
-            if (!_effects.TryGetValue(_update, out bool calls)) _effects[_update] = calls = CallsRoutine(map.Program, _update, WorldMapEffects.Tick);
-            if (calls) (map.Effects ?? throw new InvalidOperationException("The draw task runs the emitters before the set-up's 80088f64.")).Frame(map.NextRandom, map.Program.Yggdrasil.Arctangent);
+            if (map.DrawForm != 0) map.LookAt(); else map.ViewFromAngles();
+            // 80089748: the emitters spawn and the particles move; then the draw 80089c78 projects them with the view.
+            if (!_effects.TryGetValue(_update, out bool calls)) _effects[_update] = calls = CallsRoutine(map.Program, _update, WorldMapEffects.Tick) && CallsRoutine(map.Program, _update, WorldMapParticleDraw.Address);
+            map.Packets.Clear();
+            if (calls)
+            {
+                var effects = map.Effects ?? throw new InvalidOperationException("The draw task runs the emitters before the set-up's 80088f64.");
+                effects.Frame(map.NextRandom, map.Program.Yggdrasil.Arctangent);
+                if (WorldMapParticleDraw.Draw(map.Program, effects, map.View, map.Target[0] >> 12, map.Target[2] >> 12, map.Package, map.Program.Projection, map.CentreY, map.Packets))
+                    map.ScriptPlace = (0x1000, 0, map.ScriptPlace.Z);
+            }
             map.Clock += Signed(map.Program, _add, 9); return 1;
         }
     }
