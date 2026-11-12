@@ -41,8 +41,8 @@ public partial class MovieView : Control
             var sound = _assets.Sound(disc);
             sound.RampCdVolume(0, 0);                                                             // 8007384c: game mode 6 starts with the CD-input volume at 0
             boot.CdVolume = sound.RampCdVolume;                                                   // the skip's fade (80076a74 / 80076acc)
-            PlayDisc(new StrStream(disc.Movie(boot.MovieFile), XenoBootProgram.Sector, XenoBootProgram.FirstFrame, XenoBootProgram.AudioChannel) { LastFrame = XenoBootProgram.LastFrame }, sound);
-            GD.Print($"XENO_BOOT movie_start file={boot.MovieFile} first={XenoBootProgram.FirstFrame} last={XenoBootProgram.LastFrame}");
+            PlayDisc(new StrStream(disc.Movie(boot.MovieFile), XenoBootProgram.Sector, XenoBootProgram.FirstFrame, XenoBootProgram.AudioChannel) { LastFrame = boot.FinalFrame }, sound);
+            GD.Print($"XENO_BOOT movie_start file={boot.MovieFile} first={XenoBootProgram.FirstFrame} last={boot.FinalFrame} skip_locked={boot.SkipLocked}");
             return;
         }
         if (TitleLoop.DiscFields && _loop.Title?.Movie is { } discMovie)
@@ -95,7 +95,7 @@ public partial class MovieView : Control
             // One pass of the boot movie loop per field-rate frame (two vertical blanks: 8004b54c(1) twice per pass).
             if ((_bootTicks++ & 1) != 0) return;
             if (Disc.CurrentFrame >= 0) _boot.Frame(Disc.CurrentFrame);
-            if (!Disc.Playing && _boot.Ending == 0) _boot.Frame(XenoBootProgram.LastFrame); // the stream ended before the last frame
+            if (!Disc.Playing && _boot.Ending == 0) _boot.Frame(_boot.FinalFrame); // the stream ended before the last frame
             if (_boot.Pass(TitleLoop.SourceButtons())) { Leaving = true; Disc.Stop(); _loop.BootFinished(_boot); }
             return;
         }

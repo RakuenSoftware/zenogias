@@ -37,9 +37,12 @@ public partial class TitleLoop
         if (request.Resume && !retain) throw new InvalidOperationException($"Battle {request.Field}.{request.Formation} resumes its field, but no disc field is running.");
         if (map) _discSuspendedMap = (FieldView!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
         else if (retain) _discSuspendedField = (DiscField!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
-        RetireTitle(); DiscField = null; DiscBattle = null; DiscBattleRequest = request; FieldId = request.Field & 0x3fff; FieldView = null; SceneTickAccumulator = 0; Paused = true;
+        RetireTitle(); DiscField = null; DiscBattle = null; DiscBattleRequest = request; DiscBattleMovie = null; FieldId = request.Field & 0x3fff; FieldView = null; SceneTickAccumulator = 0; Paused = true;
         _ = _scenes.ChangeScene("res://scenes/field/disc_battle.tscn", 0, mode: retain ? SceneManager.SceneChangeMode.Suspend : SceneManager.SceneChangeMode.Replace);
     }
+
+    /// <summary>Battle event op 27's request (8004fe44..8004fe47, 80062514; 800d3338 = 1), read by the battle mode's exit.</summary>
+    public (int Mode, int Selector, int SkipLock, int LastFrame)? DiscBattleMovie;
 
     public void DiscBattleReady(DiscBattleView view)
     {
@@ -58,6 +61,16 @@ public partial class TitleLoop
         GD.Print($"XENO_DISC_BATTLE_RETURN battle={request.Field}.{request.Formation} exit={exit} ({(int)exit:x})");
         DiscBattle = null; DiscBattleRequest = null; Paused = true;
         if (exit == BattleExit.GameOver) { _discSuspendedField = null; _discSuspendedMap = null; _startupAction = "title.return"; _titleAfterDefeat = true; ReturnToTitle(); return; }
+        // 8001b77c..8001b808: with 800d3338 set (battle event op 27) the battle mode leaves for game mode 6, the movie, which
+        // then enters the field mode from the record's resume words.
+        if (DiscBattleMovie is { } movie)
+        {
+            DiscBattleMovie = null; _discSuspendedField = null; _discSuspendedMap = null;
+            Boot = new XenoBootProgram(DiscFieldView.Discs(DiscRoot).Disc(1), movie.Mode, movie.Selector, movie.SkipLock, movie.LastFrame);
+            GD.Print($"XENO_BOOT battle_movie file={Boot.MovieFile} plays={Boot.Plays} last={Boot.FinalFrame} next_mode={Boot.Next}");
+            if (!Boot.Plays) { FieldFailed($"Battle movie {movie.Selector} is not on the disc."); return; }
+            _ = _scenes.ChangeScene("res://scenes/movie/boot.tscn", 0); return;
+        }
         if (request.Resume) { _ = _discSuspendedMap != null ? ResumeDiscMap() : ResumeDiscField(); return; }
         var destination = request.Return ?? throw new InvalidOperationException($"Battle {request.Field}.{request.Formation} has no field to return to.");
         ChangeField(destination.Field, destination.Entry, destination.WorldMap);
