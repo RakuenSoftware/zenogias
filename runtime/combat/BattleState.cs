@@ -296,6 +296,8 @@ public sealed class BattleState
     public int DeathblowsTriggered;
     /// <summary>Retail Gear attack input: completed inputs this turn ([800c3eac]+2e7h), the opened Deathblow tier (+2cch, -1 when closed) and the level latched at turn start (800d2c34).</summary>
     public int GearStep, GearTier = -1, GearTurnLevel;
+    /// <summary>The code (strength - 1) of each Gear input this turn, by +2e7h at the input (80083ed0: the code 80086f98 takes).</summary>
+    public readonly byte[] GearInputs = new byte[8];
     public bool FormationCommitted;
     public int EscapeRoll;
     public bool EscapeSucceeded;

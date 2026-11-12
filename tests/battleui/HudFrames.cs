@@ -61,6 +61,22 @@ internal static class HudFrames
                         Console.WriteLine($"  {name}: chain ours={frame.Deathblow.Chain} retail={step.GetProperty("chain").GetInt32()}");
                 }
             }
+            if (item.TryGetProperty("gear_deathblow", out var gd))
+            {
+                frame.Deathblow = source.DeathblowDisplay(); frame.Deathblow.BeginGearTurn();
+                int I(string key, int fallback) => gd.TryGetProperty(key, out var v) ? v.GetInt32() : fallback;
+                var flags = gd.TryGetProperty("disabled", out var df) ? df.EnumerateArray().Select(c => c.GetInt32()).ToArray() : [0, 0, 0];
+                var fuels = gd.TryGetProperty("fuel", out var ff) ? ff.EnumerateArray().Select(c => c.GetInt32()).ToArray() : Enumerable.Range(0, 15).Select(r => 10 * (r + 1)).ToArray();
+                bool marked = !gd.TryGetProperty("marked", out var mk) || mk.GetBoolean();
+                int step = 0; var steps = item.GetProperty("gear_steps").EnumerateArray().ToArray();
+                foreach (var code in gd.GetProperty("inputs").EnumerateArray())
+                {
+                    int result = frame.Deathblow.GearInput(code.GetInt32(), step, I("level", 0), marked, I("gear", 0), I("abilities", 0), k => flags[k] != 0, row => fuels[row]);
+                    if (result != steps[step].GetProperty("result").GetInt32() || frame.Deathblow.Chain != steps[step].GetProperty("chain").GetInt32())
+                        Console.WriteLine($"  {name}: step {step} result ours={result} retail={steps[step].GetProperty("result").GetInt32()} chain ours={frame.Deathblow.Chain} retail={steps[step].GetProperty("chain").GetInt32()}");
+                    step++;
+                }
+            }
             if (item.TryGetProperty("enemy_name", out var en)) frame.Labels.EnemyName(Name(en.GetProperty("name").GetInt32()));
             if (item.TryGetProperty("message", out var ms))
             {

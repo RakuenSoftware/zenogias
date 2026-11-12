@@ -181,6 +181,20 @@ public partial class DiscBattleView
         var display = _hudFrame.Deathblow;
         if (display == null) return;
         if (display.Shown && (cycle.Requested != _deathblowTurn || cycle.Completed == cycle.Requested)) { display.Clear(); _deathblowInputs = 0; }
+        if ((uint)cycle.Slot < 3 && cycle.Completed != cycle.Requested && state[cycle.Slot].Mounted)
+        {
+            // 80083edc: 80086f98 after each strength input of the Gear's attack page (+2e7h counts them).
+            if (cycle.Requested != _deathblowTurn) { _deathblowTurn = cycle.Requested; _deathblowInputs = 0; display.BeginGearTurn(); }
+            var actor = state[cycle.Slot]; var character = actor.Character; var masks = _hudSource.Ring.CommandMasks;
+            var attacks = Encounter.GearAttacks.ToArray();
+            for (; _deathblowInputs < Math.Min(state.GearStep, state.GearInputs.Length); _deathblowInputs++)
+            {
+                int target = actor.CurrentTarget;
+                bool marked = (uint)target < BattleState.SlotCount && state[target].Filled && (state[target].Character.EntityFlags & 0x80) != 0;
+                display.GearInput(state.GearInputs[_deathblowInputs], _deathblowInputs, state.GearTurnLevel, marked, character.Gear.Id, character.Abilities2,
+                    k => (actor.CommandTable & masks[k]) != 0, row => (uint)row < (uint)attacks.Length ? attacks[row].Fuel : 0);
+            }
+        }
         if ((uint)cycle.Slot < 3 && cycle.Completed != cycle.Requested && !state[cycle.Slot].Mounted)
         {
             if (cycle.Requested != _deathblowTurn) { _deathblowTurn = cycle.Requested; _deathblowInputs = 0; }
