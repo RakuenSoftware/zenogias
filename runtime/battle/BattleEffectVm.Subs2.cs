@@ -11,9 +11,11 @@ public sealed partial class BattleEffectVm
     public bool CombatantsFrozen;
     /// <summary>800c372c: the camera's frame (800bba50) leaves the arena out while it is set (subs 12 / 14).</summary>
     public bool ArenaHidden;
-    /// <summary>The draw environments' background (isbg, r, g, b: 800c4a38.. and 800c8aa8..); sub 12 saves it to 800c3cac /
-    /// 800c3cb0.. and clears to black, sub 14 restores it.</summary>
-    public (int Enabled, int Red, int Green, int Blue) Backdrop, SavedBackdrop;
+    /// <summary>The draw environments' clear colour (r, g, b: 800c4a39.. and 800c8aa9.., <see cref="BattleClearColour"/>) as
+    /// retail last wrote it: the arena's own as loaded (800b81a0); sub 12 (800b4a1c) saves the first to 800c3cac / 800c3cb0..
+    /// and writes black to both, sub 14 (800b4a8c) writes the saved one back; the arena tint (<see cref="BattleArenaTint"/>)
+    /// writes its tint of the colour it saved at its creation, and that saved colour when it ends.</summary>
+    public BattleClearColour Clear = BattleClearColour.Arena, SavedClear = BattleClearColour.Arena;
     /// <summary>800d3638: the battle fader 800b39c0 ignores requests while it is set (subs 5a / 59).</summary>
     public bool FaderHeld;
     /// <summary>800c3621 (sub 37): at the action's end (800bf9ec, called from 800b8d04) the resident waves are loaded again
@@ -49,8 +51,18 @@ public sealed partial class BattleEffectVm
     private void TickArenaTint()
     {
         if (ArenaTint is not { } tint) return;
-        if (!tint.Tick()) { ArenaTint = null; ArenaTintsEnded++; return; }
-        tint.Draw();
+        if (!tint.Tick()) { EndArenaTint(tint); return; }
+        // 800b3c74 hands a changed level to slot 0 (800a6444 marks 800d3611); the arena's draw then applies the slots
+        // (800a4710 -> 800a6ae8: the saved copy 800c3ac4 copied to 800c3ac8 and tinted into the live colours, the clear
+        // colours among them, 800a6f08..800a6f2c).
+        if (tint.Draw()) Clear = new BattleClearColour(0, 0, 0, Source: tint.SavedClear, Tint: tint.Slot);
+    }
+
+    /// <summary>800b3c2c: 800c3560 = 0 and 800a6f98 tears the arena lighting down; 800a64e4 writes the saved copy (800c3ac4)
+    /// back to the live colours, so the clear colour is again the one the tint saved.</summary>
+    private void EndArenaTint(BattleArenaTint tint)
+    {
+        ArenaTint = null; ArenaTintsEnded++; Clear = tint.SavedClear;
     }
 
     /// <summary>800d36bc: signals a Gear program raised (800bf998, from the Gear interpreter at 800ade50) that sub 50
@@ -158,11 +170,12 @@ public sealed partial class BattleEffectVm
         {
             int record = o.At + o.S16(0); var d = o.Data;
             var tint = vm.ArenaTint;
-            if (tint == null) { vm.ArenaTint = tint = new BattleArenaTint(); }
+            // 800b3d74 -> 800a5eb4..800a6430: the new task saves the live colours, the two clear colours last (800c3ac4).
+            if (tint == null) { vm.ArenaTint = tint = new BattleArenaTint { SavedClear = vm.Clear }; }
             else tint.Start = tint.Level;
             tint.Goal = d[record + 5]; tint.Total = tint.Remaining = d[record + 3] << 1;
             tint.Word4e = (sbyte)d[record + 2]; tint.Word48 = d[record + 4]; tint.Word4a = (sbyte)d[record]; tint.Word4c = (sbyte)d[record + 1];
-            if (!tint.Tick()) { vm.ArenaTint = null; vm.ArenaTintsEnded++; }
+            if (!tint.Tick()) vm.EndArenaTint(tint);
         }, 0x3a);
         // Velocity words from s8 * speed scale: sub 28 (800b46c0) x = v << 8, 29 x += v << 8; 2a y = v << 12, 2b y += v << 8;
         // 21 z = v << 12, 22 z += v << 8.
@@ -195,8 +208,8 @@ public sealed partial class BattleEffectVm
         RegisterSub(static (vm, task, at, o) => vm.CombatantsFrozen = false, 0x13);
         // Sub 12 (800b4a1c): the backdrop is saved and becomes black (isbg 1, colour 0) and 800c372c = 1 (no arena);
         // sub 14 (800b4a8c): 800c372c = 0 and the saved backdrop returns.
-        RegisterSub(static (vm, task, at, o) => { vm.SavedBackdrop = vm.Backdrop; vm.Backdrop = (1, 0, 0, 0); vm.ArenaHidden = true; }, 0x12);
-        RegisterSub(static (vm, task, at, o) => { vm.ArenaHidden = false; vm.Backdrop = vm.SavedBackdrop; }, 0x14);
+        RegisterSub(static (vm, task, at, o) => { vm.SavedClear = vm.Clear; vm.Clear = BattleClearColour.Black; vm.ArenaHidden = true; }, 0x12);
+        RegisterSub(static (vm, task, at, o) => { vm.ArenaHidden = false; vm.Clear = vm.SavedClear; }, 0x14);
         // Subs 59 / 5a (800b417c / 800b4188): 800d3638 = 0 / 1.
         RegisterSub(static (vm, task, at, o) => vm.FaderHeld = false, 0x59);
         RegisterSub(static (vm, task, at, o) => vm.FaderHeld = true, 0x5a);

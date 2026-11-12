@@ -169,7 +169,6 @@ public partial class DiscBattleView
             foreach (string id in _arenaObjects) if (Field.Actors.TryGetValue(id, out var node)) node.Visible = !vm.ArenaHidden;
             foreach (var layer in Field.BackgroundLayers) if (layer.View != null) layer.View.Visible = !vm.ArenaHidden && (layer == Field.ActivePanorama || layer == Field.ActiveGradient || layer.Mode == BackgroundMode.Plane);
         }
-        var backdrop = vm.ArenaHidden && vm.Backdrop.Enabled != 0 ? new Color(vm.Backdrop.Red / 255f, vm.Backdrop.Green / 255f, vm.Backdrop.Blue / 255f) : _arenaClear;
         // The tint's slot 0 (800a6ae8): mode A, kept weight B = 20h - level, s8 offsets C..E. Modes 0..3 rewrite the arena's
         // palette words (80025d4c: target own / half / quarter / mean colour plus the offsets in 5-bit levels, read back
         // through the 16-bit word, step floored by GPF, borrows into the next field), mode 4 scales them (80026f44, a word
@@ -191,8 +190,8 @@ public partial class DiscBattleView
         }
         else if (vm.ArenaTint != null && slot.Enabled) Report($"tint{slot.A}", $"arena_tint mode={slot.A} reason=\"800a6ae8 leaves the palette for modes above 4 while 800a6884 moves the colours toward the offsets alone\"");
         // 800a6884 also moves the two draw environments' clear colours (800d2d40 / 800d2d48 = 800c4a39 / 800c8aa9, set by
-        // 800b81a0): the scene's clear colour takes the same target.
-        var clear = offset is { } clearOffset ? GeometryTint.OffsetColor(backdrop, clearOffset, 32 - weight) : backdrop;
+        // 800b81a0) from the copy the tint saved (BattleClearColour): the scene clears to the colour retail last wrote.
+        var clear = ClearColour(vm.Clear);
         if (clear != _shownClear)
         {
             if (Field.SetScreenBackground(clear) != Error.Ok) throw new InvalidOperationException("Cannot set the battle backdrop.");
@@ -205,6 +204,17 @@ public partial class DiscBattleView
         if (Field.SetGeometryTintOffset(offset) != Error.Ok) throw new InvalidOperationException($"Cannot set the arena tint target ({offset}).");
         if (Field.SetGeometryTint(weight, 0, target, 32, packedBorrow: true) != Error.Ok) throw new InvalidOperationException($"Cannot tint the arena ({target} {weight}).");
         _shownTint = (target, weight, offset);
+    }
+    /// <summary>The colour a <see cref="BattleClearColour"/> stands for: the arena's own, an explicit one, or 800a6884's tint of
+    /// its source with the slot's mode (0..4: own, half, quarter, mean, black), kept weight and offsets &lt;&lt; 3 (8-bit
+    /// units, step truncated, clamped to 0..255).</summary>
+    private Color ClearColour(BattleClearColour clear)
+    {
+        if (clear.Source is not { } source) return clear.IsArena ? _arenaClear : new Color(clear.Red / 255f, clear.Green / 255f, clear.Blue / 255f);
+        var colour = ClearColour(source); var slot = clear.Tint;
+        if (!slot.Enabled || slot.A > 4) return colour;
+        var colourBase = slot.A switch { 0 => GeometryTintBase.Own, 1 => GeometryTintBase.Half, 2 => GeometryTintBase.Quarter, 3 => GeometryTintBase.Mean, _ => GeometryTintBase.Black };
+        return GeometryTint.OffsetColor(colour, new GeometryTintOffset(colourBase, (sbyte)slot.C << 3, (sbyte)slot.D << 3, (sbyte)slot.E << 3, 255, 255), Math.Min(32, slot.B));
     }
     private int _arenaModelCount;
     private Color? _shownClear;
