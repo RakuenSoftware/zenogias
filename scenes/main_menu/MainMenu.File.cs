@@ -4,8 +4,9 @@ using Godot;
 namespace Xeno;
 
 /// <summary>
-/// The File entry: its option list (<see cref="FileScreenState"/>) and the save slots the chosen operation works on. The
-/// original's memory-card screens are replaced by a list of the native slots; one operation returns to the main menu.
+/// The File entry: its option list (<see cref="FileScreenState"/>) and the save slots the chosen operation works on. On the
+/// disc path Save goes through the retail block choice and its windows (<see cref="FileSaveChoice"/>); Copy and Delete (and
+/// the converted reference) still list the native slots. One operation returns to the main menu.
 /// </summary>
 public partial class MainMenu
 {
@@ -21,10 +22,44 @@ public partial class MainMenu
     private Label[] _slots=[];
     private static readonly string[] FileLabels=["Delete","Copy","Save"];
 
+    /// <summary>File / Save past its option on the disc path (<see cref="FileSaveChoice"/>, drawn by the retail routines): the
+    /// cards' files as File's scan found them (slot order) and each file's slot.</summary>
+    public FileSaveChoice? SaveChoice => _save;
+    private FileSaveChoice? _save;
+    private byte[][] _saveFiles=[];
+    private int[] _saveSlots=[];
+
     private bool OpenFile()
     {
         var screen=new FileScreenState();if(!screen.Open(State))return false;
-        _file=screen;FileOperation=null;BuildFile();RefreshFile("");return true;
+        _file=screen;FileOperation=null;_save=null;BuildFile();RefreshFile("");return true;
+    }
+    /// <summary>801cbd90 on the port's card: the block choice over the store's files (taken once, as the scan 801d9c84 lists
+    /// them at File's start), drawn by the menu program's routines.</summary>
+    private bool OpenSave()
+    {
+        if(!DrawsRetail || SaveSlots is not { } slots)return false;
+        var files=new System.Collections.Generic.List<byte[]>();var owners=new System.Collections.Generic.List<int>();
+        for(int slot=0;slot<slots.Count;slot++)if(slots.CardFile(slot) is { } card){files.Add(card);owners.Add(slot);}
+        var save=Xeno.Menu.MenuFileView.SaveChoice(files.Count);if(!save.Open())return false;
+        _save=save;_saveFiles=[.. files];_saveSlots=[.. owners];return true;
+    }
+    /// <summary>A Yes: the chosen block's file is rewritten in its slot; a free block takes the first free slot (801cb9e8:
+    /// the first unused name digit).</summary>
+    private string WriteChosen()
+    {
+        var slots=SaveSlots!;int file=_save!.ChosenFile,slot=-1;
+        if(file!=FileSaveChoice.Free)slot=_saveSlots[file];
+        else for(int s=0;s<slots.Count && slot<0;s++)if(!slots.Occupied(s))slot=s;
+        if(slot<0)return "The memory card is full.";
+        return slots.SaveFromMenu(slot);
+    }
+    /// <summary>One frame of the save's screens: the highlight steps every frame and "Finished" closes by itself.</summary>
+    private void FileFrame()
+    {
+        if(_save==null)return;
+        if(_save.Stage==FileSaveStage.Finished && _save.Press(8)==FileSaveResult.Closed){LeaveFile("Saved.");return;}
+        DrawFile();
     }
     private void BuildFile()
     {
@@ -64,7 +99,7 @@ public partial class MainMenu
     }
     private void LeaveFile(string status)
     {
-        _file=null;FileOperation=null;CopySource=-1;Build();Refresh(status);
+        _file=null;FileOperation=null;CopySource=-1;_save=null;Build();Refresh(status);
     }
     private MainMenuResult PressFile(string input)
     {
@@ -74,8 +109,25 @@ public partial class MainMenu
         {
             var result=screen.Press(code);
             if(result==FileScreenResult.Closed){LeaveFile("");return MainMenuResult.Moved;}
-            if(result==FileScreenResult.Chosen){FileOperation=screen.Option;SlotCursor=0;CopySource=-1;BuildFile();}
+            if(result==FileScreenResult.Chosen)
+            {
+                FileOperation=screen.Option;SlotCursor=0;CopySource=-1;
+                if(FileOperation==FileOption.Save && OpenSave()){DrawFile();return MainMenuResult.Moved;}
+                BuildFile();
+            }
             RefreshFile("");return MainMenuResult.Moved;
+        }
+        if(_save is { } save)
+        {
+            var step=save.Press(code);
+            if(step==FileSaveResult.Write)
+            {
+                string error=WriteChosen();
+                if(error!=""){LeaveFile(error);return MainMenuResult.Moved;}
+                save.Written();
+            }
+            if(save.Stage==FileSaveStage.Done){LeaveFile(step==FileSaveResult.Closed?"Saved.":"");return MainMenuResult.Moved;}
+            DrawFile();return MainMenuResult.Moved;
         }
         var slots=SaveSlots!;
         switch(code)
