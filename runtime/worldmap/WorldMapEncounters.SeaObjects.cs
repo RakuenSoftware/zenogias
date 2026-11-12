@@ -8,12 +8,13 @@ public sealed partial class WorldMapEncounters
     /// <summary>The map's draw clock and wave phase (8009c5bc, 8009c618) the sea surface reads.</summary>
     public WorldMapSurfaceClock Surface => _surface ??= new WorldMapSurfaceClock(Package.Program);
     private WorldMapSurfaceClock? _surface;
+    private bool _objectsStarted;
 
     /// <summary>The set-up registers the objects (8007272c) and the first runner pass runs their inits; the ship tests their
     /// cylinders.</summary>
     private void StartSeaObjects(XenoWorld world)
     {
-        SeaObjects ??= WorldMapSeaObjectSet.Start(Package, world);
+        if (!_objectsStarted) { SeaObjects = WorldMapSeaObjectSet.Start(Package, world); _objectsStarted = true; }
         if (Ship != null) Ship.Cylinders = SeaObjects?.Cylinders;
     }
 }
