@@ -338,7 +338,6 @@ public sealed partial class WorldMapTasks
             _mounted = false;
             // The leader is drawn on foot again first: the party character binding (field OP16) stands a character at the
             // scene's entry, so the owner's place is applied after it (the map draws the leader where task 1 keeps it).
-            foreach (string follower in new[] { "2", "3" }) if (_scene.Actors.TryGetValue(follower, out var body)) body.Visible = false;
             Character(world, "1", 0);
             var at = new Vector3(_owner.X / 4096f / 64f, 0, -_owner.Z / 4096f / 64f); var ground = _scene.SurfacePosition(at);
             if (ground.Ok) at.Y = ground.Position.Y;
@@ -351,13 +350,29 @@ public sealed partial class WorldMapTasks
             for (int slot = 1; slot < 3; slot++) if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot) Character(world, (slot + 1).ToString(CultureInfo.InvariantCulture), slot);
             Character(world, "1", 0);
         }
+        // Party slots 1 and 2 (actors 2 and 3): the party graphics draw a slot whose in-Gear byte is set as its Gear (8008c28c),
+        // otherwise its member on foot (task 2 / 3, 8008b2bc); the actor's bank follows each change of the byte.
+        if (!_owner.Aboard)
+            for (int slot = 1; slot < 3; slot++)
+            {
+                if (world.PartyIdentity(slot) == XenoWorld.EmptyPartySlot) { _slotRides[slot] = null; continue; }
+                bool rides = WorldMapEncounters.InGear(world, slot);
+                if (_slotRides[slot] == rides) continue;
+                _slotRides[slot] = rides; Character(world, (slot + 1).ToString(CultureInfo.InvariantCulture), slot);
+                PartyPlacement?.Invoke(world);
+            }
         PauseCheck(world);
     }
+
+    /// <summary>The last in-Gear byte each party slot's actor was bound for.</summary>
+    private readonly bool?[] _slotRides = new bool?[3];
+    /// <summary>Stands the party's actors where their tasks are (XenoSceneBindings.PlaceParty), after a rebinding.</summary>
+    internal Action<XenoWorld>? PartyPlacement { get; init; }
 
     private void Returned(XenoWorld world)
     {
         // The return runs the set-up again, whose terrain window start sets the draw clock to 0 (80072548 -> 80097d38).
-        _battle = false; _owner.Enter(); _owner.Surface.Reset(); _owner.ResumeSeaObjects();
+        _battle = false; _owner.Enter(); _owner.Surface.Reset(); _owner.ResumeTasks(); _owner.ResumeSeaObjects();
         _music.Sound.ResumeHeldMusic();
     }
 
