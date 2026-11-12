@@ -536,7 +536,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                         actor.EntityFlags &= 254;
                         // 800802f8..800804e8: the slot's command table from +7ah and the character's entries.
                         participant.CommandTable = CommandTable(world, participant);
-                        battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.FormationCommitted = false; battle.InputCount = 0;
+                        battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.FormationCommitted = false; battle.InputCount = 0; battle.DeathblowsTriggered = 0;
                         // Retail 80085e78/8008024c clear the Gear input state; 8009a2d4 latches the attack level.
                         battle.GearStep = 0; battle.GearTier = -1; battle.GearTurnLevel = participant.AttackLevel;
                         if (participant.Mounted && (actor.Gear.Fuel & 0xffff) == 0)
