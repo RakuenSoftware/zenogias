@@ -32,7 +32,8 @@ public sealed class XenoDiscSet : IDisposable
         return true;
     }
 
-    /// <summary>Opens both installed discs, verifying each against its disc.json (sizes by default, hashes on request).</summary>
+    /// <summary>Opens both installed discs, verifying each against its disc.json (sizes by default, hashes on request, or
+    /// none: then only each read checks its own file, as every read does).</summary>
     public static XenoDiscSet Open(string root, XenoDiscVerification verification = XenoDiscVerification.Sizes, long cacheLimit = 64L << 20, Action<XenoDiscProgress>? progress = null)
     {
         var discs = new XenoDisc[DiscCount];

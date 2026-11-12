@@ -20,8 +20,17 @@ public partial class ValidateDiscTitle : Node
 {
     private string _prefix = "user://disc-title"; private int _captures;
 
+    /// <summary>Milliseconds from the process's start to this scene's first script call. Godot draws the boot splash
+    /// before it starts any script (the .NET runtime, autoloads and this scene come after), so the splash - the first
+    /// frame the player sees - was on screen by then: this is an upper bound for the first Wol frame.</summary>
+    private double _firstScriptMs;
+    private static double SinceLaunchMs() => (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds;
+    /// <summary>--boot fails when the first Wol frame takes longer than this (the owner's limit: under one second).</summary>
+    public const double FirstWolFrameLimitMs = 1000;
+
     public override async void _Ready()
     {
+        _firstScriptMs = SinceLaunchMs();
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         GetTree().CurrentScene = null;
         int code = 1;
@@ -416,10 +425,19 @@ public partial class ValidateDiscTitle : Node
     /// disc path and starts the title loop) runs as the launch runs it; the boot movie plays to its end with no input
     /// (game mode 6); the title field starts and waits for confirm; the load screen opens on Continue; Up to New Game and
     /// confirm; the opening movie (the title script's fe 60) plays for --movie-seconds, then circle skips it as the
-    /// player may (mode bit 0x80); field 4 starts. Each stage is captured.
+    /// player may (mode bit 0x80); field 4 starts. Each stage is captured. The launch must be Wol-branded (boot splash and
+    /// window icon) and the first Wol frame must be on screen within <see cref="FirstWolFrameLimitMs"/> of the process's
+    /// start; the time to the boot movie's first frame is reported with it.
     /// </summary>
     private async Task Boot(TitleLoop loop)
     {
+        // The first frame is the Wol splash: Godot's boot splash is the WoL emblem over "Wol engine" (no Godot logo), and
+        // the window icon is the emblem.
+        string splash = ProjectSettings.GetSetting("application/boot_splash/image").AsString(), icon = ProjectSettings.GetSetting("application/config/icon").AsString();
+        if (!ProjectSettings.GetSetting("application/boot_splash/show_image").AsBool() || splash != "res://assets/branding/wol_splash.png" || icon != "res://assets/branding/wol_icon.png")
+            throw new Exception($"The launch is not Wol-branded: boot splash '{splash}', icon '{icon}'.");
+        foreach (string path in new[] { splash, icon })
+            using (var image = Image.LoadFromFile(path)) if (image == null || image.IsEmpty()) throw new Exception("Cannot load the launch image " + path + ".");
         var scenes = GetNode<Wol.Engine.SceneManager>("/root/SceneManager");
         await scenes.ChangeScene(ProjectSettings.GetSetting("application/run/main_scene").AsString(), 0);
         ulong end = Time.GetTicksMsec() + 30000;
@@ -433,6 +451,12 @@ public partial class ValidateDiscTitle : Node
             Fail(loop);
             if (View() is { } view && view.ShownFrame >= 0)
             {
+                if (lastFrame < 0)
+                {
+                    double movieMs = SinceLaunchMs();
+                    GD.Print($"DISC_TITLE startup_timing first_wol_frame_by_ms={_firstScriptMs:0} boot_movie_first_frame_ms={movieMs:0} limit_ms={FirstWolFrameLimitMs:0}");
+                    if (_firstScriptMs > FirstWolFrameLimitMs) throw new Exception($"The first Wol frame took {_firstScriptMs:0} ms from the process's start (limit {FirstWolFrameLimitMs:0} ms).");
+                }
                 lastFrame = view.ShownFrame;
                 if (next < wanted.Length && lastFrame >= wanted[next]) { await Capture($"logo-frame{wanted[next]}"); GD.Print($"DISC_TITLE boot_movie file={program.MovieFile} frame={lastFrame}"); next++; }
             }

@@ -31,8 +31,10 @@ public partial class DiscFieldView : Node3D
     /// opcodes other lanes own are registered here and reported by the validator).</summary>
     public static Action<FieldInterpreter>? InterpreterCreated;
 
-    /// <summary>The installed discs (copy install), opened once per process.</summary>
-    public static XenoDiscSet Discs(string root) => _discs ??= XenoDiscSet.Open(root);
+    /// <summary>The installed discs (copy install), opened once per process. The game's start reads only the two
+    /// disc.json indexes (no up-front pass over every file): each read checks its own file's size (<see cref="XenoDiscInstall"/>),
+    /// and install verified every hash when it copied.</summary>
+    public static XenoDiscSet Discs(string root) => _discs ??= XenoDiscSet.Open(root, XenoDiscVerification.None);
 
     public override void _Ready()
     {

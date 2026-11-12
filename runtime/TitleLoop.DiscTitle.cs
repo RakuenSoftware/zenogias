@@ -44,7 +44,8 @@ public partial class TitleLoop
         {
             var boot = new XenoBootProgram(DiscFieldView.Discs(DiscRoot).Disc(1));
             GD.Print($"XENO_BOOT mode={XenoBootProgram.Mode} movie_file={boot.MovieFile} plays={boot.Plays} next_mode={XenoBootProgram.NextMode}");
-            if (boot.Plays) { Boot = boot; _ = _scenes.ChangeScene("res://scenes/movie/boot.tscn", 0); return; }
+            // Power-on: the launch splash is followed straight by the movie, with no "Loading…" label between.
+            if (boot.Plays) { Boot = boot; _ = _scenes.ChangeScene("res://scenes/movie/boot.tscn", 0, showLoading: false); return; }
         }
         EnterDiscFieldMode();
     }
