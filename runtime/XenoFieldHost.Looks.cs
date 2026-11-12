@@ -44,6 +44,12 @@ public sealed partial class XenoFieldHost
                 if (form == 0 || (form & 1) != 0) Tint(task, words.Colours, 0);
                 if ((form & 2) != 0) Tint(task, words.Colours, 3);
             }
+            else
+            {
+                // 800760ac (800b2357 clear: field init 800708e8, only fe d8 sets it): DPCS of the cue colour at the sprite's depth.
+                var (red, green, blue) = SpriteDepthCue(actor);
+                Tint(task, [red, green, blue], 0);
+            }
             var look = SpritePrimitiveLook.Of(task);
             int second = words.Colours[3] | words.Colours[4] << 8 | words.Colours[5] << 16;
             var key = (look, form, words.SpriteLift, second);

@@ -130,9 +130,15 @@ public static class FieldSceneSource
         var sourceModels = FieldModelDecoder.DecodeSet(archive.Models);
         var view = FieldViewSetup.Read(archive.View); var lighting = new FieldLighting(view);
         var models = new List<MeshModel>(sourceModels.Length);
+        // 800714b0..800714bc: each object's model is built with its build mode (object flags & 0xc) >> 2; a model whose
+        // objects all have mode 0 gets the FT3 / FT4 packets' unwritten colour. A model shared with a lit object keeps the
+        // lit build.
+        var unwritten = new bool[sourceModels.Length]; var lit = new bool[sourceModels.Length];
+        foreach (var row in archive.Objects())
+            if (!row.Sprite && (uint)row.Model < (uint)sourceModels.Length) { if ((row.Flags & 0xc) == 0) unwritten[row.Model] = true; else lit[row.Model] = true; }
         for (int index = 0; index < sourceModels.Length; index++)
         {
-            try { models.Add(FieldModelMeshes.Build(sourceModels[index], textures, scrollingModels?.Contains(index) ?? false, lighting: lighting)); }
+            try { models.Add(FieldModelMeshes.Build(sourceModels[index], textures, scrollingModels?.Contains(index) ?? false, lighting: lighting, unwrittenColour: unwritten[index] && !lit[index])); }
             catch (InvalidDataException error) { throw new InvalidDataException($"Model {index}: {error.Message}", error); }
         }
         var objects = new List<FieldSceneObject>();
