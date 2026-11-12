@@ -1,0 +1,192 @@
+"""Run the retail menu program (kernel directory 16 file 3, base 801c5000) under unicorn and record what it draws.
+
+The boot executable and the overlay are loaded as on the PlayStation; the menu is entered through its launcher 8001c634
+(work block 0x1e98 bytes at [800625a0], SetGeomOffset(160,112) / SetGeomScreen(512) in 8001be14, mode byte 80059460).
+Before it: the boot's font set-up (80033558 with kernel directory 1 file 4, 800335f4 with file 5, as 80019780..8001982c)
+and New Game (8001b970: the kernel record into the save block 8006d634, names from font codes to bytes).
+Everything runs as retail code except what touches hardware or the disc:
+  - CD: 80028470 (directory), 800288ec (size), 800295d8 (read), 80028a60 (wait): file n of directory d is disc file
+    dirs[d]-2+n (80028928);
+  - GPU: ClearOTag(R) 80044ad8, DrawOTag 80044bd0 (the order table is walked and recorded), LoadImage 80044894 and
+    MoveImage 8004495c (into a 1024x512 VRAM), DrawSync/VSync/PutDrawEnv/PutDispEnv/ResetGraph return;
+  - GTE (unicorn has no COP2): SetGeomOffset 8004a12c, SetGeomScreen 8004a14c, SetRotMatrix 80049efc, SetTransMatrix
+    80049f8c, PushMatrix 8004960c, PopMatrix 800496ac, RotTransPers4 8004a73c, RotTransPers3 8004a67c (RTPS with
+    the GTE's division; exact for the unrotated windows of a settled frame);
+  - the allocator 80031bdc (a bump heap), free 800320e8, sound 801c8574, the pad reader 801c7d78 (it leaves the scripted
+    code at work+0x325: 1 down, 3 up, 4 confirm, 5 cancel, 8 nothing).
+Each screen is a pad script from the main menu; the last frame's packets (DrawOTag order) are written as canonical lines,
+with the VRAM words every textured packet samples (its texel rectangle and its CLUT row).
+Usage: validate_menu_draw_retail.py [disc1.bin] --export=FILE   (the C# contracts compare: --menu-draw-cases=FILE)
+"""
+import sys,struct,json
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE,UC_HOOK_MEM_UNMAPPED
+from unicorn.mips_const import *
+P=lambda a:a&0x1fffffff
+BASE,SAVE=0x801c5000,0x8006d634
+HEAP0,HEAP1=0x80100000,0x801c0000
+BUNDLE=0x800f0000
+class Machine:
+    def __init__(self,disc_path,mode=0):
+        with XenogearsDisc(disc_path) as d:
+            exe=d.executable();self.overlay=d.file(d.dirs[16]+3);bundle=d.file(d.dirs[16]-1)
+            kernel=(d.file(d.dirs[16]+1)+bytes(0x2400))[:0x2400]
+            self.dirs=d.dirs;self.disc_path=disc_path
+            font=unpack(d.file(d.dirs[1]+4));second=unpack(d.file(d.dirs[1]+5))
+        c=self.cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);c.mem_map(0,0x200000);c.mem_map(0x1f800000,0x1000)
+        load,size=struct.unpack_from('<II',exe,24);c.mem_write(P(load),exe[2048:2048+size]);c.reg_write(UC_MIPS_REG_GP,struct.unpack_from('<I',exe,0x14)[0])
+        c.mem_write(P(BASE),self.overlay);c.mem_write(P(SAVE),kernel)
+        c.mem_write(P(BUNDLE),bundle);c.mem_write(P(0x8005945c),struct.pack('<I',BUNDLE))
+        c.mem_write(P(0x80059460),bytes((mode,)));c.mem_write(P(0x80059178),b'\0')
+        self.heap=HEAP0;self.vram=bytearray(1024*512*2);self.frames=[];self.codes=[]
+        self.stubs={}
+        def ret(v=0):
+            def f(m):m.reg_write(UC_MIPS_REG_V0,v)
+            return f
+        S=self.stubs
+        S[0x80031bdc]=self.malloc;S[0x800320e8]=ret();S[0x801c7d78]=self.pad
+        for a in (0x80032498,0x80044534,0x800445d0,0x8004b54c,0x80044c44,0x80044e9c,0x801c8574,0x80019ca0,0x8001bd40):S[a]=ret()
+        S[0x80044ad8]=self.clear_ot;S[0x80044bd0]=self.draw_ot;S[0x80044894]=self.load_image;S[0x8004495c]=self.move_image
+        self.base=0
+        def setdir(m):self.base=self.dirs[self.a(0)+self.a(1)]-2;m.reg_write(UC_MIPS_REG_V0,self.base)  # 80028470 + 80028928: file n = dirs[a0+a1]-1+n-1
+        def size(m):m.reg_write(UC_MIPS_REG_V0,(len(self.file(self.base+self.a(0)))+3)&~3)
+        def read(m):m.mem_write(P(self.a(1)),self.file(self.base+self.a(0)));m.reg_write(UC_MIPS_REG_V0,0)
+        S[0x80028470]=setdir;S[0x800288ec]=size;S[0x800295d8]=read;S[0x80028a60]=ret()
+        # GTE (unicorn has no COP2): the state the menu's routines set and the perspective transforms they call.
+        self.gte=dict(ofx=0,ofy=0,h=1,r=[[4096,0,0],[0,4096,0],[0,0,4096]],t=[0,0,0]);self.gstack=[]
+        import copy
+        def geom_offset(m):self.gte['ofx']=self.s32(self.a(0))<<16;self.gte['ofy']=self.s32(self.a(1))<<16
+        def geom_screen(m):self.gte['h']=self.a(0)&0xffff
+        def set_rot(m):
+            h=struct.unpack('<9h',m.mem_read(P(self.a(0)),18));self.gte['r']=[list(h[0:3]),list(h[3:6]),list(h[6:9])]
+        def set_trans(m):self.gte['t']=list(struct.unpack('<3i',m.mem_read(P(self.a(0)+0x14),12)))
+        def push(m):self.gstack.append(copy.deepcopy(self.gte))
+        def pop(m):self.gte=self.gstack.pop()
+        def rtp4(m):self.rtp(m,4)
+        def rtp3(m):self.rtp(m,3)
+        S[0x8004a12c]=geom_offset;S[0x8004a14c]=geom_screen;S[0x80049efc]=set_rot;S[0x80049f8c]=set_trans
+        S[0x8004960c]=push;S[0x800496ac]=pop;S[0x8004a73c]=rtp4;S[0x8004a67c]=rtp3
+        c.hook_add(UC_HOOK_CODE,self.code,begin=0x80010000,end=0x801fffff)
+        c.hook_add(UC_HOOK_MEM_UNMAPPED,self.bad)
+        self.boot_fonts(font,second)
+        # New Game (8001b970): the kernel record into the save block, names from font codes to bytes (80033b34).
+        c.reg_write(UC_MIPS_REG_SP,0x801fe000);c.reg_write(UC_MIPS_REG_RA,0x801ff000);c.emu_start(0x8001b970,0x801ff000,count=2000000)
+    @staticmethod
+    def s32(v):return v-(1<<32) if v&0x80000000 else v
+    def rtps(self,v):
+        g=self.gte;mac=[(g['t'][i]*0x1000+sum(g['r'][i][k]*v[k] for k in range(3)))>>12 for i in range(3)]
+        ir=[max(-0x8000,min(0x7fff,x)) for x in mac];sz=max(0,min(0xffff,mac[2]))
+        n=min(0x1ffff,((g['h']*0x20000)//sz+1)//2) if sz>g['h']//2 else 0x1ffff
+        sx=max(-0x400,min(0x3ff,(g['ofx']+ir[0]*n)>>16));sy=max(-0x400,min(0x3ff,(g['ofy']+ir[1]*n)>>16))
+        return sx,sy,sz
+    def rtp(self,m,count):
+        sp=m.reg_read(UC_MIPS_REG_SP);args=[self.a(i) for i in range(4)]+list(struct.unpack('<6I',m.mem_read(P(sp+0x10),24)))
+        outs=args[count:2*count];z=0
+        for i in range(count):
+            v=struct.unpack('<3h',m.mem_read(P(args[i]),6));sx,sy,z=self.rtps(v)
+            m.mem_write(P(outs[i]),struct.pack('<hh',sx,sy))
+        m.mem_write(P(args[2*count]),struct.pack('<I',0));m.mem_write(P(args[2*count+1]),struct.pack('<I',0))
+        m.reg_write(UC_MIPS_REG_V0,z>>2)
+    def file(self,i):
+        with XenogearsDisc(self.disc_path) as d:return d.file(i)
+    def bad(self,m,access,address,size,value,_):
+        print('unmapped %x at pc %08x ra %08x'%(address,m.reg_read(UC_MIPS_REG_PC),m.reg_read(UC_MIPS_REG_RA)));return False
+    def code(self,m,address,size,_):
+        f=self.stubs.get(address)
+        if f is None:return
+        f(m);m.reg_write(UC_MIPS_REG_PC,m.reg_read(UC_MIPS_REG_RA))
+    def a(self,i):return self.cpu.reg_read((UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3)[i])
+    def malloc(self,m):
+        n=(self.a(0)+15)&~15
+        if self.heap+n>HEAP1:raise RuntimeError('heap')
+        p=self.heap;self.heap+=n;m.mem_write(P(p),bytes(n));m.reg_write(UC_MIPS_REG_V0,p)
+    def pad(self,m):
+        work=struct.unpack('<I',m.mem_read(P(0x800625a0),4))[0]
+        code=self.codes.pop(0) if self.codes else 8
+        if not self.codes and code==8 and self.stop_when_idle:m.emu_stop()
+        m.mem_write(P(work+0x325),bytes((code,)))
+    def clear_ot(self,m):
+        ot,n=self.a(0),self.a(1)
+        for i in range(n):m.mem_write(P(ot+4*i),struct.pack('<I',0x00ffffff if i==0 else (ot+4*(i-1))&0xffffff))
+    def load_image(self,m):
+        x,y,w,h=struct.unpack('<4h',m.mem_read(P(self.a(0)),8));data=m.mem_read(P(self.a(1)),w*h*2)
+        for r in range(h):
+            if 0<=y+r<512:self.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]=data[r*w*2:(r+1)*w*2]
+    def move_image(self,m):
+        x,y,w,h=struct.unpack('<4h',m.mem_read(P(self.a(0)),8));dx,dy=self.a(1),self.a(2)
+        rows=[bytes(self.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]) for r in range(h)]
+        for r,row in enumerate(rows):self.vram[((dy+r)*1024+dx)*2:((dy+r)*1024+dx+w)*2]=row
+    def draw_ot(self,m):
+        p=self.a(0);prims=[];guard=0
+        while True:
+            tag=struct.unpack('<I',m.mem_read(P(p),4))[0];n=tag>>24
+            if n:prims.append(bytes(m.mem_read(P(p+4),n*4)))
+            nxt=tag&0xffffff
+            if nxt==0xffffff:break
+            p=0x80000000|nxt;guard+=1
+            if guard>100000:raise RuntimeError('ot loop')
+        self.frames.append(prims)
+    def boot_fonts(self,font,second):
+        # The boot (80019780..8001982c) unpacks two kernel files into the heap and hands them to 80033558 (the dialogue
+        # font: header words -> 8005934c..80059364) and 800335f4.
+        for data,routine in ((font,0x80033558),(second,0x800335f4)):
+            p=self.heap+16;self.heap+=(len(data)+31)&~15;self.cpu.mem_write(P(p),data)
+            c=self.cpu;c.reg_write(UC_MIPS_REG_A0,p);c.reg_write(UC_MIPS_REG_SP,0x801fe000);c.reg_write(UC_MIPS_REG_RA,0x801ff000)
+            c.emu_start(routine,0x801ff000,count=100000)
+    def run(self,entry=0x8001c634,codes=(),stop_when_idle=True,count=200000000):
+        self.codes=list(codes);self.stop_when_idle=stop_when_idle
+        c=self.cpu;c.reg_write(UC_MIPS_REG_SP,0x801fe000);c.reg_write(UC_MIPS_REG_RA,0x801ff000)
+        try:c.emu_start(entry,0x801ff000,count=count)
+        except Exception as e:raise AssertionError('%s at %08x ra %08x after %d frames'%(e,c.reg_read(UC_MIPS_REG_PC),c.reg_read(UC_MIPS_REG_RA),len(self.frames)))
+        return c.reg_read(UC_MIPS_REG_PC)
+def lines(words):
+    out=[];i=0
+    P=lambda k:'(%d,%d)'%(struct.unpack('<h',struct.pack('<H',words[k]&0xffff))[0],struct.unpack('<h',struct.pack('<H',words[k]>>16))[0])
+    T=lambda k:'(%d,%d)'%(words[k]&0xff,(words[k]>>8)&0xff)
+    while i<len(words):
+        w=words[i];c=w>>24
+        if 0x2c<=c<=0x2f:out.append('%02x %06x %s%s%s%s %s%s%s%s clut=%04x page=%04x'%(c,w&0xffffff,P(i+1),P(i+3),P(i+5),P(i+7),T(i+2),T(i+4),T(i+6),T(i+8),words[i+2]>>16,(words[i+4]>>16)&0xffff));i+=9
+        elif 0x28<=c<=0x2b:out.append('%02x %06x %s%s%s%s'%(c,w&0xffffff,P(i+1),P(i+2),P(i+3),P(i+4)));i+=5
+        elif 0x38<=c<=0x3b:out.append('%02x %06x,%06x,%06x,%06x %s%s%s%s'%(c,w&0xffffff,words[i+2]&0xffffff,words[i+4]&0xffffff,words[i+6]&0xffffff,P(i+1),P(i+3),P(i+5),P(i+7)));i+=8
+        elif c in(0xe1,0xe2,0xe3,0xe4,0xe5,0xe6):out.append('%02x %06x'%(c,w&0xffffff));i+=1
+        elif w==0:i+=1
+        else:out.append('?? '+' '.join('%08x'%x for x in words[i:]));break
+    return out
+def packet_lines(p):return lines(list(struct.unpack('<%dI'%(len(p)//4),p)))
+
+def texel_rects(lines_words):
+    """The VRAM rectangles a textured packet samples: its texels (in VRAM words) and its CLUT row."""
+    out=set()
+    for words in lines_words:
+        c=words[0]>>24
+        if not 0x2c<=c<=0x2f:continue
+        clut=words[2]>>16;page=(words[4]>>16)&0xffff
+        us=[words[k]&0xff for k in (2,4,6,8)];vs=[(words[k]>>8)&0xff for k in (2,4,6,8)]
+        depth=(page>>7)&3;per=(4,2,1)[depth];tx=(page&15)*64;ty=((page>>4)&1)*256
+        x0=tx+min(us)//per;x1=tx+(max(us)+per-1)//per+1;y0=ty+min(vs);y1=ty+max(vs)+1
+        out.add((x0,y0,x1-x0,y1-y0))
+        if depth<2:out.add(((clut&63)*16,clut>>6,16 if depth==0 else 256,1))
+    return sorted(out)
+SCRIPTS={'main':[8]*60,'status':[8]*40+[1]+[8]*10+[4]+[8]*60,'equip':[8]*40+[1,8,8,1]+[8]*10+[4]+[8]*60,
+ 'items':[8]*40+[1,8,8,1,8,8,1]+[8]*10+[4]+[8]*60,'abilities':[8]*40+[3,8,8,3,8,8,3]+[8]*10+[4]+[8]*60,
+ 'gear':[8]*40+[3,8,8,3]+[8]*10+[4]+[8]*60}
+def main():
+    image=next((a for a in sys.argv[1:] if not a.startswith('--')),'/home/virant/dev/wol/xeno/disc1.bin')
+    export=next((a[9:] for a in sys.argv if a.startswith('--export=')),None)
+    screens=[]
+    for name,script in SCRIPTS.items():
+        machine=Machine(image);machine.run(codes=script)
+        frame=[list(struct.unpack('<%dI'%(len(p)//4),p)) for p in machine.frames[-1]]
+        settled=machine.frames[-1]==machine.frames[-2]
+        text=[line for words in frame for line in lines(words)]
+        rects=[dict(x=x,y=y,w=w,h=h,words=bytes(b for r in range(h) for b in machine.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]).hex()) for x,y,w,h in texel_rects(frame)]
+        screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,lines=text,vram=rects))
+        print('MENU_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d'%(name,len(machine.frames),settled,len(frame),len(text),len(rects)))
+    if export:
+        Path(export).write_text(json.dumps(dict(disc=image,screens=screens)))
+    print('MENU_DRAW_RETAIL_PASS screens=%d'%len(screens))
+
+if __name__=='__main__':
+    main()
