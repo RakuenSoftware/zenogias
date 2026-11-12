@@ -3,7 +3,7 @@ from pathlib import Path
 import struct
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+from oracle.xenogears_disc import XenogearsDisc,unpack
 from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_S1,UC_MIPS_REG_PC
 

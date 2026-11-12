@@ -70,7 +70,7 @@ public sealed partial class BattlingView : Node3D
         }
     }
 
-    /// <summary>asset_pipeline.battling_export.quaternions for one bone: Rx * Ry * Rz of 4096ths of a turn on the
+    /// <summary>One bone's rotation: Rx * Ry * Rz of 4096ths of a turn on the
     /// mirrored axes.</summary>
     public static Quaternion Rotation(int x, int y, int z)
     {

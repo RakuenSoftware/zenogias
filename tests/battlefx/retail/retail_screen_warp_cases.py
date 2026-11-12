@@ -9,7 +9,7 @@ Usage: retail_screen_warp_cases.py OUT.json"""
 import json, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sandbox import Sandbox, DISCS
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from oracle.xenogears_disc import XenogearsDisc
 from unicorn.mips_const import UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_V0, UC_MIPS_REG_SP
 
 SAMPLES = {0, 1, 2, 3, 50, 99, 100, 101, 102, 120, 163}

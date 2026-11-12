@@ -24,7 +24,6 @@ public partial class ValidateFieldHostRecords : Node
         void Check(bool condition, string what) { if (!condition) throw new InvalidOperationException(what); checks++; }
         try
         {
-            TitleLoop.DiscFields = true;
             int field = 70;
             foreach (string arg in OS.GetCmdlineUserArgs())
                 if (arg.StartsWith("--field=", StringComparison.Ordinal)) field = int.Parse(arg[8..]);

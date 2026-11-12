@@ -3,7 +3,7 @@ from pathlib import Path
 import struct
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from oracle.xenogears_disc import XenogearsDisc
 
 
 def main():

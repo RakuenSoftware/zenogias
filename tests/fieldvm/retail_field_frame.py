@@ -24,7 +24,7 @@ import json, struct, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.xenogears_disc import XenogearsDisc, unpack
 from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_CODE, UC_HOOK_MEM_UNMAPPED
 from unicorn.mips_const import *
 from psx_gte_full import Gte, s16, s32

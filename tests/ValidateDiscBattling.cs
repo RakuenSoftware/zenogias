@@ -52,7 +52,7 @@ public partial class ValidateDiscBattling : Node
         }
         try
         {
-            TitleLoop.DiscFields = true; bool prepared = false;
+            bool prepared = false;
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             // The sandbox's story precondition, written before the field's startup scripts run: the gates the lobby reads

@@ -90,13 +90,8 @@ public sealed class PartyOrganizationState
         if(!Picked)return PartyOrganizationResult.Leave;
         Picked=false;return PartyOrganizationResult.Released;
     }
-    /// <summary>801c9748 packs the slots toward the leader; the same character records move between the roster banks.</summary>
-    public bool Finish(IFlowControl<XenoWorld> events,in PresentationReceipt receipt)
-    {
-        if(!Commit(receipt) || !events.Complete(receipt))return false;
-        Receipt=null;Campaign=null;Picked=false;return true;
-    }
-    /// <summary>The disc path's close (the menu service's tail runs after the module): the roster moves, the request ends.</summary>
+    /// <summary>The close (the menu service's tail runs after the module): 801c9748 packs the slots toward the leader; the same
+    /// character records move between the roster banks; the request ends.</summary>
     public bool Finish(in PresentationReceipt receipt)
     {
         if(!Commit(receipt))return false;
@@ -197,15 +192,10 @@ public sealed class NameEntryState
         foreach(int slot in Target.Slots)Campaign.Names.Enter(slot,name);
         Length=length;return NameEntryResult.Entered;
     }
-    public bool Finish(IFlowControl<XenoWorld> events,in PresentationReceipt receipt)
-    {
-        if(Receipt!=receipt || !events.Complete(receipt))return false;
-        Receipt=null;Campaign=null;return true;
-    }
     public bool Cancel(in PresentationReceipt receipt)
     {
         if(Receipt!=receipt)return false;Receipt=null;Campaign=null;return true;
     }
-    /// <summary>The disc path's close: the name is already entered (<see cref="Enter"/>); the request ends.</summary>
+    /// <summary>The close: the name is already entered (<see cref="Enter"/>); the request ends.</summary>
     public bool Finish(in PresentationReceipt receipt) => Cancel(receipt);
 }

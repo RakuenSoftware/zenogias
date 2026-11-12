@@ -3,7 +3,7 @@
 FAT indices are zero-based table entries, including directory markers.
 """
 import sys, pathlib, struct, hashlib, json, re
-from asset_pipeline.xenogears_disc import XenogearsDisc as Disc, unpack
+from oracle.xenogears_disc import XenogearsDisc as Disc, unpack
 ROOT=pathlib.Path(__file__).resolve().parent
 u32=lambda b,o:struct.unpack_from('<I',b,o)[0]
 def decode(b):

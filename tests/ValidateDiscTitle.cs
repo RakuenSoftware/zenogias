@@ -69,14 +69,10 @@ public partial class ValidateDiscTitle : Node
             var loop = GetNode<TitleLoop>("/root/TitleLoop");
             if (saveRoot == "") throw new ArgumentException("--save-root=DIR is required (the validator does not touch the player's saves).");
             loop.SaveRoot = saveRoot;
-            TitleLoop.ChooseStartupPath();
-            GD.Print($"DISC_TITLE startup disc_path={TitleLoop.DiscFields} disc_root={TitleLoop.DiscRoot}");
-            if (!TitleLoop.DiscFields) throw new Exception("The normal startup did not choose the disc path for the installed discs.");
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
-            // --assets-root=DIR: the content root the game would find (the copy install has no converted manifest).
-            if (Array.Find(OS.GetCmdlineUserArgs(), a => a.StartsWith("--assets-root=", StringComparison.Ordinal)) is { } root) { assets.RootPath = root[14..].TrimEnd('/') + "/"; assets.ReloadAssets(); }
+            if (!XenogearsAssets.CopiedDiscsInstalled) throw new Exception("The copied discs are not installed at " + TitleLoop.DiscRoot + ".");
             if (assets.Failure != "") throw new Exception(assets.Failure);
-            GD.Print($"DISC_TITLE content root={assets.RootPath} converted_manifest={FileAccess.FileExists(assets.RootPath + "manifest.json")} menu_pictures={string.Join(",", assets.MenuTextures.Keys)}");
+            GD.Print($"DISC_TITLE startup disc_root={TitleLoop.DiscRoot} packs={assets.EnabledPacks.Count}");
 
             if (boot)
             {
@@ -275,8 +271,8 @@ public partial class ValidateDiscTitle : Node
         GD.Print($"DISC_TITLE map_save campaign={file} progress={world.Variables.Read(0, false)} resume={resume.Field:x}/{resume.Position}/{resume.Camera:x}/{resume.Entry}");
         loop.ChangeField(resume.Field, resume.Position, new WorldMapArrival(resume.Camera, resume.Entry));
         ulong end = Time.GetTicksMsec() + 60000;
-        while (Time.GetTicksMsec() < end && !(IsInstanceValid(loop.FieldView) && loop.FieldView!.WorldMapTasks != null && loop.FieldView.ScriptState?.WorldMap is { FadeFrames: 0, Enabled: true })) { await Frame(); Fail(loop); }
-        var owner = loop.FieldView!.ScriptState!.WorldMap!;
+        while (Time.GetTicksMsec() < end && !(IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null && loop.WorldMapView.State?.WorldMap is { FadeFrames: 0, Enabled: true })) { await Frame(); Fail(loop); }
+        var owner = loop.WorldMapView!.State!.WorldMap!;
         GD.Print($"DISC_TITLE map arrived at=({owner.X >> 12},{owner.Z >> 12}) source={owner.Arrival?.Source} gear={owner.Gear != null}");
         // A party in its Gears leaves them first (L2+R2, served by 800714c8 once the arrival fade is over), as a player does
         // to walk.
@@ -315,8 +311,8 @@ public partial class ValidateDiscTitle : Node
         await Tap("ui_accept"); await Seconds(0.4); await Capture("map-continue-slots");
         await Tap("ui_accept");
         end = Time.GetTicksMsec() + 120000;
-        while (Time.GetTicksMsec() < end && !(IsInstanceValid(loop.FieldView) && loop.FieldView!.WorldMapTasks != null && loop.FieldView.ScriptState?.WorldMap?.Arrival != null)) { if (loop.DiscLoadScreenOpen || IsInstanceValid(loop.DiscField)) await Tap("ui_accept"); else await Frame(); Fail(loop); }
-        var after = loop.FieldView?.ScriptState?.WorldMap ?? throw new Exception($"Continue did not start the world map (field {loop.FieldId}).");
+        while (Time.GetTicksMsec() < end && !(IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null && loop.WorldMapView.State?.WorldMap?.Arrival != null)) { if (loop.DiscLoadScreenOpen || IsInstanceValid(loop.DiscField)) await Tap("ui_accept"); else await Frame(); Fail(loop); }
+        var after = loop.WorldMapView?.State?.WorldMap ?? throw new Exception($"Continue did not start the world map (field {loop.FieldId}).");
         var place = after.Arrival!.Value;
         GD.Print($"DISC_TITLE map continue field={loop.FieldId} source={place.Source} at=({place.X >> 12},{place.Z >> 12}) heading={place.Heading} saved=({saved0.Item1},{saved0.Item2},{saved0.Item3}) gold={loop.Campaign!.Gold}/{gold} resume_mark={loop.Campaign.WorldMap.Resume}");
         if (place.Source != WorldMapArrivalSource.SavedPlace || place.X >> 12 != saved0.Item1 || place.Z >> 12 != saved0.Item2) throw new Exception("Continue did not resume at the saved place.");
@@ -327,7 +323,7 @@ public partial class ValidateDiscTitle : Node
     /// <summary>
     /// File / Save after its option, as a player plays it: the block choice on the first block (Confirm), "This block is
     /// free. Save?" (Left to Yes, Confirm), "Finished" (Confirm). Each screen is the menu program's drawing (captured, its
-    /// lines counted); on the converted reference Save still lists the slots (one Confirm saves the first).
+    /// lines counted).
     /// </summary>
     private async Task SaveOnFirstBlock(TitleLoop loop, string prefix)
     {

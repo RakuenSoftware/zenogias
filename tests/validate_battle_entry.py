@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+from oracle.xenogears_disc import XenogearsDisc,unpack
 
 STATE,BUFFER,RETURN,STACK=0x80100000,0x800ccb34,0x801ff000,0x801fe000
 

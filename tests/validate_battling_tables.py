@@ -34,8 +34,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import validate_battling_math as base
 import validate_battling_match as match
-from asset_pipeline.battling_assets import DATA_DIRECTORY, GEAR_COUNT, RULES_FILE_ID, battling_file, gear_model_file
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.battling import DATA_DIRECTORY, GEAR_COUNT, RULES_FILE_ID, battling_file, gear_model_file
+from oracle.xenogears_disc import XenogearsDisc, unpack
 
 SETUP, LOAD_IMAGE, PALETTE, GLYPH, TEXT_INIT, HUD_INIT = 0x80084c88, 0x80044894, 0x80082a70, 0x8007e8ac, 0x8007e634, 0x800868e0
 SETUP_STUBS = (0x8008a140, 0x8008b38c, 0x80089c54, 0x80089c88, 0x8008a168, 0x80084bec, 0x8008e6f8, 0x80032c18)

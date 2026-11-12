@@ -19,14 +19,7 @@ public partial class MainMenu : CanvasLayer
     public bool IsOpen => State.IsOpen;
     public string Status => _status.Text;
 
-    /// <summary>Loads the installed catalogue once; an installation made before the main menu was converted has none.</summary>
-    public bool Prepare(XenogearsAssets assets)
-    {
-        if(Catalog!=null)return true;
-        if(!assets.ResolvedAssets.TryGetValue("main_menu.catalog",out string? path))return false;
-        using var document=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(path));
-        Catalog=new(document.RootElement);return true;
-    }
+    /// <summary>The disc's main-menu tables (<see cref="DiscMenuCatalogs"/>).</summary>
     public void Prepare(MainMenuCatalog catalog) => Catalog=catalog;
 
     /// <summary>Presents the menu over an accepted request; <paramref name="closed"/> runs once the player leaves.</summary>

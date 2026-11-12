@@ -20,7 +20,7 @@ from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, U
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retail_field_cases import Sandbox, RETURN, words
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.xenogears_disc import XenogearsDisc, unpack
 
 REC, PRIMS, GLYPHS, MSG, NODE, OT, SYS = 0x80174000, 0x80176000, 0x80177000, 0x80178000, 0x80179000, 0x8017a000, 0x80100000
 NAMES, PARTY_NAMES = 0x8006d634, 0x8006f2e8
