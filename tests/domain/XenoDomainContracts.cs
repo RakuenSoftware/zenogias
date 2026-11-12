@@ -110,6 +110,8 @@ internal static class XenoDomainContracts
         foreach (string argument in args.Where(static item => item.StartsWith("--dialogue-number-cases=", StringComparison.Ordinal))) Xeno.Tests.DialogueNumberContracts.Run(argument[24..]);
         WorldMapTravelContracts.Run();
         StatusRecordContracts.Run();
+        Xeno.Tests.TextReplacementContracts.Run();
+        foreach (string argument in args.Where(static item => item.StartsWith("--text-pack=", StringComparison.Ordinal))) Xeno.Tests.TextPackContracts.Run(argument[12..], args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..], args.FirstOrDefault(static item => item.StartsWith("--disc2-image=", StringComparison.Ordinal))?[14..]);
         ShopContracts.Run();
         var variables = new ScriptVariables(); variables.Write(0, 65535); variables.Write(2046, 0x8000);
         if (variables.Read(0, false) != 65535 || variables.Read(0, true) != -1 || variables.Read(2046, true) != -32768) throw new Exception("Script word reads lost their original signedness.");
