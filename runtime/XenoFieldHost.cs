@@ -262,7 +262,12 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
     public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
 
-    /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor.</summary>
+    /// <summary>
+    /// 8009fa54: the entrance row <paramref name="entry"/> places the actor (walk layer +0x10, x, z through 8009e574), sets
+    /// the camera heading from the row's camera byte (8009fad4..8009fb24: ((b + 4) &amp; 7) &lt;&lt; 9 into 800af9e6, 800afa0c
+    /// and, &lt;&lt; 16, 800af9f0; 0xff takes the sector from variable 8) and the actor's facing from its facing byte
+    /// (8009fb28..8009fb78: (((b - 2) &amp; 7) &lt;&lt; 9) | 0x8000 into +0x104, +0x106 and +0x108; 0xff takes variable 6).
+    /// </summary>
     public void PlaceAtEntry(int actor, int entry)
     {
         if (Entrances.Count == 0) return; // 8009fa54: a script without the 0xff entrance table places nothing
@@ -270,6 +275,12 @@ public sealed partial class XenoFieldHost : IFieldHost
         var row = Entrances[entry];
         Scene.ActorWalkmeshes[Id(actor)] = row.Layer;
         PlaceActor(actor, row.X, row.Z);
+        if (Interpreter == null) throw new InvalidOperationException("8009fa54: the entrance's camera and facing bytes need the field's variables.");
+        var vm = Interpreter;
+        int heading = Xeno.Field.FieldEntranceView.Heading(row.Camera, vm.Get);
+        Camera.Heading = heading; Camera.HeadingGoal = heading; Camera.HeadingFixed = heading << 16;
+        var placed = Actor(actor);
+        placed.Direction = placed.Direction106 = placed.Direction108 = Xeno.Field.FieldEntranceView.Facing(row.Facing, vm.Get);
     }
 
     /// <summary>800b21ce (<see cref="XenoFieldState.IdleMarksSuppressed"/>).</summary>
