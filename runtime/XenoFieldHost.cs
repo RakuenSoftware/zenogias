@@ -610,6 +610,13 @@ public sealed partial class XenoFieldHost : IFieldHost
         for (int actor = 0; actor < Interpreter.Entities.Length; actor++)
         {
             var entity = Interpreter.Entities[actor];
+            // 80075ee0 / 80075c18: the pass draws a sprite actor only while its object flags (+0x58) lack 0x20 and +4 lacks
+            // 0x2000000, whatever set them (the field's load, 23 / 25 / 29, fe c3 / fe c4; 22 / 24 clear them).
+            if (Drawings.IsSprite(actor) && Scene.Actors.ContainsKey(actor.ToString()))
+            {
+                bool drawn = (entity.ObjectFlags & 0x20) == 0 && (entity.Flags4 & 0x2000000) == 0;
+                if (!_drawnSprites.TryGetValue(actor, out bool shown) || shown != drawn) { _drawnSprites[actor] = drawn; ActorVisible(actor, drawn); }
+            }
             if (!Drawings.IsSprite(actor) || (entity.Flags4 & 0x2000) != 0 || !Scene.Actors.ContainsKey(actor.ToString())) continue;
             var (x, y) = ActorScreenPoint(actor, lift);
             entity.Flags4 = (uint)(x + 9) >= 0x143 || (uint)(y + 0x27) >= 0x18f ? entity.Flags4 | 0x200 : entity.Flags4 & ~0x200u;
@@ -635,10 +642,15 @@ public sealed partial class XenoFieldHost : IFieldHost
         DrawBoundaryFrame();
         Control.TurnFrame();                                                          // 800749e4..80074a44
         Scene.SetCameraScriptMode(true);
+        // 80074108 (every frame's draw): SetGeomScreen(800af9f8): the projection plane is the camera distance word, which the
+        // camera's initialisation sets to 0x200 (8007266c) and a0, b6 and the zoom step (80072dd4) change.
+        if (Camera.Distance > 0 && Camera.Distance != _projectionApplied) { Camera.Projection = Camera.Distance; CameraChanged(CameraChange.Geometry); }
         var placed = Scene.SetCameraView(ToScene(Camera.EyeDrawn), ToScene(Camera.TargetDrawn));
         if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.EyeDrawn}, target {Camera.TargetDrawn}): {placed}.");
     }
 
+    private readonly System.Collections.Generic.Dictionary<int, bool> _drawnSprites = new();
+    private int _projectionApplied;
     private float? _unlimitedFar;
     private int _drawnBoundary = -1;
     private bool? _secondList;
@@ -780,6 +792,7 @@ public sealed partial class XenoFieldHost : IFieldHost
                 // 2 * distance field units), the heading is 4096 per turn.
                 if (camera.Projection <= 0) throw new InvalidOperationException($"Field camera: projection distance {camera.Projection} (a0 8009ba7c) must be positive.");
                 error = Scene.SetCameraGeometry(camera.Distance / 32f, Mathf.RadToDeg(2 * MathF.Atan(112f / camera.Projection)), (float)(camera.Heading * Math.Tau / 4096), camera.Pitch, camera.Projection / 128f);
+                _projectionApplied = camera.Projection;
                 break;
             case CameraChange.Shake:
             {

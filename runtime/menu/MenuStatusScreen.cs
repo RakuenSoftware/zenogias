@@ -119,6 +119,7 @@ public sealed class MenuText
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<XenoDisc, MenuText> Cache = new();
     private readonly XenoFont _font; private readonly byte[] _menu, _weapons, _accessories, _gearWeapons, _gearAccessories, _items, _itemText, _ethers, _etherText; private readonly XenoDisc _disc;
     private readonly XenoNameCodes _codes; private readonly byte[] _itemRecords; private readonly byte[][] _techniques;
+    private readonly byte[] _shopWeaponText, _shopAccessoryText, _shopItemText, _weaponRecords, _accessoryRecords;
     private MenuText(XenoDisc disc)
     {
         _disc = disc; _font = XenoFont.Load(disc);
@@ -134,7 +135,21 @@ public sealed class MenuText
         _itemRecords = XenoDisc.Unpack(tables[0]);
         _techniques = new byte[11][]; for (int character = 0; character < 11; character++) _techniques[character] = XenoDisc.Unpack(tables[3 + character]);
         _codes = new XenoNameCodes(system[27], _font.Lead);
+        // 801c690c..801c6974 (the merchant): members 39, 40 and 41 (+a0h, +a4h, +a8h) are the weapon, accessory and item
+        // descriptions of its Buy list (work[450h]+4634h, +4638h, +4630h).
+        // 801c68a0..801c68e4: members 1 and 2 (+8, +ch) the weapon and accessory records ([work+330h]+0, +4), 16 bytes each.
+        _weaponRecords = XenoDisc.Unpack(tables[1]); _accessoryRecords = XenoDisc.Unpack(tables[2]);
+        _shopWeaponText = XenoDisc.Unpack(tables[39]); _shopAccessoryText = XenoDisc.Unpack(tables[40]); _shopItemText = XenoDisc.Unpack(tables[41]);
     }
+    /// <summary>A character weapon's 16-byte record ([work+330h]+0): +0 the class mask, +6 the type, +ch the power.</summary>
+    public ReadOnlySpan<byte> WeaponRecord(int id) => _weaponRecords.AsSpan(id * 16, 16);
+    /// <summary>The records the kernel tables hold (16 bytes each): character weapons, accessories.</summary>
+    public int WeaponRecords => _weaponRecords.Length / 16;
+    public int AccessoryRecords => _accessoryRecords.Length / 16;
+    /// <summary>A character accessory's 16-byte record ([work+330h]+4): +0 the class mask, +8 the defence, +eh the group.</summary>
+    public ReadOnlySpan<byte> AccessoryRecord(int id) => _accessoryRecords.AsSpan(id * 16, 16);
+    /// <summary>80033728 over the merchant's description tables: category 0 items, 1 weapons, 2 accessories.</summary>
+    public byte[]? ShopDescription(int category, int id) => BattleInterfaceSource.Entry(category switch { 0 => _shopItemText, 1 => _shopWeaponText, 2 => _shopAccessoryText, _ => throw new ArgumentOutOfRangeException(nameof(category)) }, id);
     public static MenuText For(XenoDisc disc) => Cache.GetValue(disc, static d => new MenuText(d));
     public int Width(byte[]? encoded) => encoded is { Length: > 0 } bytes ? LabelRaster.Render(_font, bytes, _disc)?.Width ?? 0 : 0;
     /// <summary>80033818: an item's name (system text 22).</summary>
@@ -159,9 +174,35 @@ public sealed class MenuText
         int tens = quantity / 10 % 256;
         Span<byte> codes = stackalloc byte[XenoNameCodes.SlotBytes]; codes.Clear();
         codes[0] = (byte)(tens == 0 ? 0xc3 : 0x10 + tens); codes[2] = (byte)(quantity - quantity / 10 * 10 + 0x10);
+        return Bytes(codes);
+    }
+    /// <summary>
+    /// 801cdfa0..801ce054 (the merchant's rows): a price as five font codes, the ten-thousands to the tens each 10h + digit
+    /// once a digit was not zero (c3h, a blank, before), the units 10h + price % 10, turned into bytes by 80033b34.
+    /// </summary>
+    public byte[] Price(int price)
+    {
+        Span<byte> codes = stackalloc byte[XenoNameCodes.SlotBytes]; codes.Clear();
+        bool started = false; int at = 0;
+        foreach (int unit in (ReadOnlySpan<int>)[10000, 1000, 100, 10])
+        {
+            int digit = price / unit;
+            if (digit != 0 || started) { codes[at] = (byte)(digit + 0x10); started = true; price -= digit * unit; }
+            else codes[at] = 0xc3;
+            at += 2;
+        }
+        codes[at] = (byte)(price % 10 + 0x10);
+        return Bytes(codes);
+    }
+    private byte[] Bytes(ReadOnlySpan<byte> codes)
+    {
         var bytes = new byte[XenoNameCodes.SlotBytes]; _codes.ToBytes(codes, bytes);
         int end = Array.IndexOf(bytes, (byte)0); return bytes[..(end < 0 ? bytes.Length : end)];
     }
+    /// <summary>80033848: a character weapon's name (system text 23).</summary>
+    public byte[]? WeaponName(int id) => BattleInterfaceSource.Entry(_weapons, id);
+    /// <summary>800337e8: a character accessory's name (system text 17).</summary>
+    public byte[]? AccessoryName(int id) => BattleInterfaceSource.Entry(_accessories, id);
     /// <summary>80033728: menu text <paramref name="id"/> (menu bundle part 3).</summary>
     public int Menu(int id) => Width(BattleInterfaceSource.Entry(_menu, id));
     /// <summary>80033848: a character weapon's name.</summary>
@@ -263,11 +304,12 @@ public static class MenuArcs
     /// <summary>
     /// 801e8b4c(variant): the open entry's options, row variant + main cursor of 801ea1ec (four (orb, label) pairs, ffffh
     /// absent; work+33ah of them), each drawn at (a0h, 96h): the orb (+dh for the option cursor work+338h) and the label;
-    /// linked by 801cf308 labels first, then orbs.
+    /// linked by 801cf308 labels first, then orbs. The merchant's copy (801cc278 builds, 801cc720 moves the cursor, 801cab0c =
+    /// 801cf308 links) reads its rows at <paramref name="table"/> 801d1f6c.
     /// </summary>
-    public static void Options(MenuProgram program, int variant, int mainCursor, int cursor, int count, Action<MenuPacket> add)
+    public static void Options(MenuProgram program, int variant, int mainCursor, int cursor, int count, Action<MenuPacket> add, uint table = 0x801ea1ec)
     {
-        uint row = 0x801ea1ec + (uint)((variant + mainCursor) * 32);
+        uint row = table + (uint)((variant + mainCursor) * 32);
         for (int i = 0; i < count; i++) program.Glyphs.Emit(add, program.Word(row + (uint)i * 8 + 4), 0xa0, 0x96);
         for (int i = 0; i < count; i++) program.Glyphs.Emit(add, program.Word(row + (uint)i * 8) + (i == cursor ? 0xd : 0), 0xa0, 0x96);
     }

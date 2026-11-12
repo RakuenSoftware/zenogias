@@ -99,6 +99,9 @@ public sealed partial class CharacterState(int id)
     public int WeightTenths;
     /// <summary>Record +0x6f..0x72: the ammunition rows of a gun user.</summary>
     public int[] Ammunition { get; } = new int[4];
+    /// <summary>Record +0x73: the byte after the four ammunition rows. The merchant's wearer test 801cdba0 matches an ammunition
+    /// id (32h and above) against +0x6f..0x73 of every record; the Equip screen restores it (801df890) and never edits it.</summary>
+    public int Ammunition4;
     /// <summary>Record +0x6b..0x6e: a gun user's further guns. The Equip screen pairs ammunition rows 1..3 with the first three (801dea08) and never writes them.</summary>
     public int[] ExtraGuns { get; } = new int[4];
     public int PowerTrait0,PowerTrait1,PowerTrait2,PowerTrait3;

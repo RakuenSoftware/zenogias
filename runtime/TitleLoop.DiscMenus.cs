@@ -100,7 +100,7 @@ public partial class TitleLoop
             if (!IsInstanceValid(view) || DiscField != view) return;
             FieldMenuDispatch.End(view.Interpreter);
             // Buttons held through the menu were already down on the previous pad read: they are not new presses.
-            view.State.Input.Raw = SourceButtons();
+            view.State.Input.Track(SourceButtons());
             if (Failure == "") Paused = false;
         }
         catch (Exception error) { FieldFailed("Disc menu completion failed: " + error); }

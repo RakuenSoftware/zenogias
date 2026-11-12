@@ -28,10 +28,44 @@ public partial class TitleLoop
         DiscFields = Disc.XenoDiscSet.IsInstalled(ProjectSettings.GlobalizePath(DiscRoot));
     }
 
-    /// <summary>The disc path's title: a fresh field mode in field 490 over the kernel's initial campaign.</summary>
+    /// <summary>Game mode 6 while its boot movie runs (<see cref="MovieView"/> plays it); null otherwise.</summary>
+    public XenoBootProgram? Boot { get; private set; }
+
+    /// <summary>
+    /// The disc path's start. At power-on the executable runs game mode 6 (<see cref="XenoBootProgram"/>): the boot movie,
+    /// then game mode 1, the field mode, in the save record's field (the kernel's initial record: 490, the title). A lost
+    /// battle (the battle mode's end byte 0x81, 8001b7d0..8001b808) selects field 490 directly, without game mode 6.
+    /// </summary>
     private void StartDiscTitle()
     {
-        Campaign = null; ChangeField(TitleField, 0);
+        bool powerOn = _startupAction == "boot"; _startupAction = "boot"; _titleAfterDefeat = false;
+        Campaign = null;
+        if (powerOn)
+        {
+            var boot = new XenoBootProgram(DiscFieldView.Discs(DiscRoot).Disc(1));
+            GD.Print($"XENO_BOOT mode={XenoBootProgram.Mode} movie_file={boot.MovieFile} plays={boot.Plays} next_mode={XenoBootProgram.NextMode}");
+            if (boot.Plays) { Boot = boot; _ = _scenes.ChangeScene("res://scenes/movie/boot.tscn", 0); return; }
+        }
+        EnterDiscFieldMode();
+    }
+
+    /// <summary>The boot movie's loop left (800763bc returned): 80073b8c stops the decoder and 80073b9c..80073bac enter game
+    /// mode 8004fe46.</summary>
+    public void BootFinished(XenoBootProgram boot)
+    {
+        if (Boot != boot) return;
+        GD.Print($"XENO_BOOT movie_end skipped={boot.Skipped} next_mode={XenoBootProgram.NextMode}");
+        Boot = null;
+        if (XenoBootProgram.NextMode != 1) { FieldFailed($"Game mode {XenoBootProgram.NextMode} after the boot movie has no disc-path program."); return; }
+        EnterDiscFieldMode();
+    }
+
+    /// <summary>Game mode 1 (8001808c entry 1, 80077e88) from power-on: the field and variable 2 from the save record's
+    /// +0x231a / +0x2320 (80078044..80078084), here the kernel's initial record.</summary>
+    private void EnterDiscFieldMode()
+    {
+        var disc = DiscFieldView.Discs(DiscRoot).Disc(1);
+        ChangeField(XenoNewGame.InitialField(disc), XenoNewGame.InitialEntry(disc));
     }
 
     /// <summary>

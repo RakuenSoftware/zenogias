@@ -99,7 +99,6 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         ScriptEvents = new(campaign, programs, this, bindings.ClockObservers); ScriptState = bindings.Field; ScriptState.Events = ScriptEvents;
         if (worldMapTasks!=null) { WorldMapTasks=worldMapTasks; if (Minimap!=null) Minimap.Drawn=()=>worldMapTasks.MinimapDrawn; worldMapTasks.Start(campaign,_worldMapArrival.Position,_worldMapArrival.Arrival); }
         if(Encounter!=null)Encounter.State.Script=ScriptState.Cinematic;
-        if (ScriptState.Shop!=null) _loop.Shop.Prepare(Field);
         Field.InteractionTargets.Clear();
         if (interactions.ValueKind==JsonValueKind.Object) foreach (var interaction in interactions.EnumerateObject())
         {
