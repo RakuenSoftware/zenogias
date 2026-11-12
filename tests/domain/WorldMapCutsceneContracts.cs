@@ -57,7 +57,7 @@ internal static class WorldMapCutsceneContracts
                 Check("angles", [map.Pitch, map.Yaw, map.Roll]); Check("camera", map.Camera.Select(value => (int)value).ToArray()); Check("up", map.Up);
                 Check("focus", map.Focus[..3]); Check("target", map.Target[..3]);
                 var view = map.View; Check("view", [view.M00, view.M01, view.M02, view.M10, view.M11, view.M12, view.M20, view.M21, view.M22, view.Tx, view.Ty, view.Tz]);
-                Check("window", map.Window);
+                Check("window", map.Window); Check("position", map.Position);
                 var instances = words.GetProperty("instances").EnumerateArray().ToArray();
                 if (instances.Length != map.Instances.Length) throw new Exception($"{where}: {map.Instances.Length} landmark instances, retail {instances.Length}.");
                 for (int index = 0; index < instances.Length; index++)

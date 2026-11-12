@@ -80,6 +80,8 @@ public sealed class WorldMapCutscene
     /// <summary>8009c5ac: the focus the set-up places (the party's place on the playable map) and its fourth word 8009c5b8;
     /// 8009be28: the camera target, four words.</summary>
     public readonly int[] Focus = new int[4], Target = new int[4];
+    /// <summary>8009d55c: the party's place on the map (x, y, z in 20.12), which a cutscene task may set.</summary>
+    public readonly int[] Position = new int[3];
     /// <summary>8009c808: the view matrix the terrain draw's form 1 (80097244) builds from the camera record.</summary>
     public BattlingMatrix View;
     /// <summary>8009bbb4: the centre of the terrain window (x, y, z in 20.12): 800980d4 keeps it within 0x800000 of the
@@ -239,15 +241,24 @@ public sealed class WorldMapCutscene
     /// gives roll = -ratan2(m10, m11).</summary>
     public void Angles()
     {
-        if ((View.M20 | View.M22) == 0) return;
+        if (AnglesOf(View, out var pitch, out var yaw, out var roll)) { Pitch = pitch; Yaw = yaw; Roll = roll; }
+    }
+
+    /// <summary>80097070 over any matrix (a0) into any angle triple (a1): false when its row 2 x and z are both 0 (the
+    /// routine then leaves the angles as they were).</summary>
+    public bool AnglesOf(in BattlingMatrix matrix, out short pitch, out short yaw, out short roll)
+    {
+        pitch = yaw = roll = 0;
+        if ((matrix.M20 | matrix.M22) == 0) return false;
         var arctangent = Program.Yggdrasil.Arctangent;
-        Yaw = (short)(arctangent.Atan2(View.M20, View.M22) & 0xfff);
-        var turned = BaseMatrix(); BattlingMath.RotMatrixY(Yaw, ref turned);
-        var product = new BattlingMatrix(); BattlingMath.MulMatrix0(View, turned, ref product);
-        Pitch = (short)arctangent.Atan2(product.M12, product.M11);
-        var tilted = BaseMatrix(); BattlingMath.RotMatrixX(Pitch, ref tilted);
+        yaw = (short)(arctangent.Atan2(matrix.M20, matrix.M22) & 0xfff);
+        var turned = BaseMatrix(); BattlingMath.RotMatrixY(yaw, ref turned);
+        var product = new BattlingMatrix(); BattlingMath.MulMatrix0(matrix, turned, ref product);
+        pitch = (short)arctangent.Atan2(product.M12, product.M11);
+        var tilted = BaseMatrix(); BattlingMath.RotMatrixX(pitch, ref tilted);
         var rolled = new BattlingMatrix(); BattlingMath.MulMatrix0(product, tilted, ref rolled);
-        Roll = (short)-arctangent.Atan2(rolled.M10, rolled.M11);
+        roll = (short)-arctangent.Atan2(rolled.M10, rolled.M11);
+        return true;
     }
 
     /// <summary>80084580 (every set-up calls it): one landmark instance per placement of the record (+2 model, +4 flags, +8 x,
@@ -305,6 +316,12 @@ public static partial class WorldMapCutsceneRoutines
         (0x8007a410, 0x8007a430) => Trail.Instance,
         (0x8007a568, 0x8007a570) => Splash.Instance,
         (0x800794d8, 0x80079538) => Waves.Instance,
+        (0x8007a9b4, 0x8007a9f8) => Director.Instance,
+        (0x8007ad34, 0x8007add4) => QuakeCamera.Instance,
+        (0x8007b200, 0x8007b394) => Rings.First,
+        (0x8007b604, 0x8007b798) => Rings.Second,
+        (0x8007ba08, 0x8007ba10) => Stream.Instance,
+        (0x8007bb60, 0x8007bbec) => TrackFlight.Instance,
         _ => throw new NotSupportedException($"World-map task {init:x8}/{update:x8} (registered by a cutscene set-up, 80097718) is not converted."),
     };
 

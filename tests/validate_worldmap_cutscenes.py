@@ -42,6 +42,7 @@ FADE_STEP,FADE_COLOUR,FADING,DISTANCE,HOOK,CLOCK=0x8009d3cc,0x8009cca4,0x8009c17
 MINIMAP_HIDDEN=STATE+0x1842
 DESTINATION=STATE+0x231a     # +0x231a field, +0x231c heading, +0x2320 entry
 SCRATCH_PAD=0x1f800000
+POSITION=0x8009d55c          # the party's place on the map (x, y, z)
 # Calls a task makes that only draw or talk to the GPU, CD or sound unit, with the role each has (wm.asm, exe.asm).
 STUBS={
     0x80097440:'view matrix from the angles (form 0, not compared)',0x80089748:'effect draw',
@@ -58,6 +59,7 @@ STUBS={
 LOGGED={
     0x80039e60:'sound: start (a0 = channel << 16 | sound)',0x8003a3b8:'sound: fade (a0, volume a1, frames a2)',
     0x8003a2e4:'sound: volume (a0, a1)',
+    0x80039e18:'sound: start without a channel (a0 = channel << 16 | sound; 8003b644 with 0x600c, unlike 80039e60 which first asks 8003a65c for a voice)',
     0x80089160:'effect emitter start (a0 group, a1 -> place, a2)',
     0x800721e4:"the record's sound-effect set load (map file b+6 into [8006259c])",0x80038428:'sound: register a set (a0 = [8006259c])',
     0x800894c8:'effect emitter group stop (a0 group: clears bit 0x80 of its eight emitters)',
@@ -138,8 +140,9 @@ class Cutscene:
             a0,a1,a2=(cpu.reg_read(r) for r in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2))
             # Only the arguments each routine takes: start (sound), volume (sound, level), fade (sound, level, frames),
             # music (a0, a1), emitter (group, place x/y/z, a2).
-            if address==0x80089160:self.log.append([address,a0,int(a1!=0),*(struct.unpack('<3h',self.box.read(a1,6)) if a1 else (0,0,0)),wrap(a2)])
-            elif address==0x80039e60:self.log.append([address,a0&0xffff])
+            # The emitter's a2, when given, points at three halfwords (its direction angles): logged after the pointer.
+            if address==0x80089160:self.log.append([address,a0,int(a1!=0),*(struct.unpack('<3h',self.box.read(a1,6)) if a1 else (0,0,0)),wrap(a2),*(struct.unpack('<3h',self.box.read(a2,6)) if a2 else ())])
+            elif address in(0x80039e60,0x80039e18):self.log.append([address,a0&0xffff])
             elif address in(0x800721e4,0x80038428):self.log.append([address])
             elif address==0x800894c8:self.log.append([address,a0])
             elif address==0x8003a2e4:self.log.append([address,a0&0xffff,wrap(a1)])
@@ -260,7 +263,7 @@ class Cutscene:
             up=list(struct.unpack('<3i',box.read(CAMERA+0x10,12))),focus=list(struct.unpack('<3i',box.read(FOCUS,12))),
             target=list(struct.unpack('<3i',box.read(TARGET,12))),distance=box.word(DISTANCE),fade_step=box.word(FADE_STEP),
             fade_colour=box.word(FADE_COLOUR),fading=box.word(FADING),hook=box.word(HOOK)&0xffffffff,clock=box.word(CLOCK),
-            enabled=box.word(ENABLED),exit_code=box.word(EXIT_CODE),seed=box.word(SEED)&0xffffffff,
+            position=list(struct.unpack('<3i',box.read(POSITION,12))),enabled=box.word(ENABLED),exit_code=box.word(EXIT_CODE),seed=box.word(SEED)&0xffffffff,
             view=list(struct.unpack('<9h',box.read(VIEW,18)))+list(struct.unpack('<3i',box.read(VIEW+0x14,12))),
             window=list(struct.unpack('<3i',box.read(WINDOW,12))))
         # Each landmark instance: +0x20 its rotation, +8 its place (x, y, z), +0x50 the instance it hangs from (index or -1).
@@ -277,7 +280,7 @@ class Cutscene:
         instances, the shared words, the stack, the scratch pad, the heap arena), so a conversion knows the state it leaves
         out. Pages are compared whole, then word by word where they differ."""
         compared=[(LIST,LIST+0x2000),(LANDMARKS,LANDMARKS+0x54*INSTANCES),(0x801f0000,0x80200000),(ARENA,ARENA_END)]
-        compared+=[(a,a+n) for a,n in ((ANGLES,6),(CAMERA,0x1c),(FOCUS,12),(TARGET,16),(DISTANCE,4),(FADE_STEP,4),(FADE_COLOUR,4),(FADING,4),(HOOK,4),(CLOCK,4),(ENABLED,4),(EXIT_CODE,4),(VIEW,0x20),(WINDOW,12),(0x8005a1fc,4),(0x8009be3c,4),(0x8009d7f0,4),(HELD,2),(PRESSED,2))]
+        compared+=[(a,a+n) for a,n in ((ANGLES,6),(CAMERA,0x1c),(FOCUS,12),(TARGET,16),(DISTANCE,4),(FADE_STEP,4),(FADE_COLOUR,4),(FADING,4),(HOOK,4),(CLOCK,4),(ENABLED,4),(EXIT_CODE,4),(VIEW,0x20),(WINDOW,12),(POSITION,12),(0x8005a1fc,4),(0x8009be3c,4),(0x8009d7f0,4),(HELD,2),(PRESSED,2))]
         memory=bytes(self.cpu.mem_read(0,0x200000))
         if self.memory is not None:
             for page in range(0,0x200000,0x1000):
