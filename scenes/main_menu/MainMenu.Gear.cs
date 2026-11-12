@@ -89,7 +89,7 @@ public partial class MainMenu
         var screen=_gearScreen!;
         int code=input switch { "right"=>0,"down"=>1,"left"=>2,"up"=>3,"accept"=>4,"cancel"=>5,"next"=>9,"previous"=>10,_=>throw new ArgumentException("Unknown Gear input: "+input) };
         var result=screen.Press(code);
-        if(result==GearScreenResult.Closed){_gearScreen=null;Build();Refresh("");return MainMenuResult.Moved;}
+        if(result==GearScreenResult.Closed){_gearScreen=null;BeginClose();Build();Refresh("");return MainMenuResult.Moved;}
         if(result==GearScreenResult.Entered)
         {
             var tables=Catalog!.Gear!;
