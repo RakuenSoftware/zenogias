@@ -56,6 +56,8 @@ public sealed class XenoSoundDriver : IDisposable
     private const uint SoundChannelLevel = 0x8003a344;  // (channel, volume): at once
     private const uint SoundVolume = 0x8003a3b8;        // (sound, volume, ticks)
     private const uint SoundActive = 0x8003a5d0;        // (sound or -1) -> mask of channels playing it
+    private const uint VoicesMute = 0x80037ee4;         // (): status 8005957c |= 0x40, every voice's volume and ADSR cleared (pause)
+    private const uint VoicesUnmute = 0x80037e8c;       // (): every live channel marks its voice registers dirty (|= 0x1f5), status &= ~0x40
     private const uint Tick = 0x8003c020;               // timer handler, 240 Hz
 
     // Sandbox memory for data the driver keeps referencing (sequences, sets, music); banks are staged and copied.
@@ -185,6 +187,10 @@ public sealed class XenoSoundDriver : IDisposable
     public void SetSoundChannelLevel(int channel, int volume) => Call(SoundChannelLevel, channel, volume);
     public void SetSoundVolume(int sound, int volume, int ticks) => Call(SoundVolume, sound, volume, ticks);
     public int SoundChannels(int sound) => Call(SoundActive, sound);
+    /// <summary>80037ee4: the pause loops silence every voice and hold the driver (status bit 0x40).</summary>
+    public void MuteVoices() => Call(VoicesMute);
+    /// <summary>80037e8c: the voices are written again from their channels and the driver runs on.</summary>
+    public void UnmuteVoices() => Call(VoicesUnmute);
 
     /// <summary>Raw driver memory (for state checks).</summary>
     public byte[] ReadMemory(uint address, int length) => _sandbox.Call("read_memory", (long)address, length).AsByteArray();

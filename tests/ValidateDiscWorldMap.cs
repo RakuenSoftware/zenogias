@@ -24,10 +24,12 @@ public partial class ValidateDiscWorldMap : Node
 {
     private static readonly Dictionary<string, string> Directions = new() { ["up"] = "ui_up", ["down"] = "ui_down", ["left"] = "ui_left", ["right"] = "ui_right" };
     /// <summary>Buttons a walk step may hold besides the directions: cross (cancel) and the shoulder buttons L1 / R1.</summary>
-    private static readonly Dictionary<string, string> Buttons = new() { ["confirm"] = "ui_accept", ["cancel"] = "ui_cancel", ["l1"] = "field_camera_left", ["r1"] = "field_camera_right", ["l2r2"] = "field_l2+field_r2" };
+    private static readonly Dictionary<string, string> Buttons = new() { ["confirm"] = "ui_accept", ["cancel"] = "ui_cancel", ["l1"] = "field_camera_left", ["r1"] = "field_camera_right", ["l2r2"] = "field_l2+field_r2", ["start"] = "field_start", ["select"] = "field_select" };
     private string _capture = ""; private int _captures;
     private string? _held;
     private int _dismountTick = -1;
+    /// <summary>The map's start pause as a player sees it: when it began, the play time and party place it found.</summary>
+    private int _pauseTick = -1, _pauses; private uint _pausePlayTime; private (int X, int Z) _pausePlace;
 
     private static List<(string? Action, int Ticks)> Walk(string text)
     {
@@ -242,6 +244,16 @@ public partial class ValidateDiscWorldMap : Node
                         }
                     }
                     var owner = loop.FieldView.ScriptState!.WorldMap!;
+                    // 8007634c: start pauses the map; nothing moves and the play time stands until start again.
+                    if (loop.FieldView.WorldMapTasks.Paused && _pauseTick < 0) { _pauseTick = tick; _pausePlayTime = world!.PlayTime; _pausePlace = (owner.X, owner.Z); GD.Print($"DISC_WORLDMAP paused tick={tick} play_time={world.PlayTime} at=({owner.X >> 12},{owner.Z >> 12})"); }
+                    if (_pauseTick >= 0 && loop.FieldView.WorldMapTasks.Paused && tick - _pauseTick == 30) await Capture("paused");
+                    if (_pauseTick >= 0 && !loop.FieldView.WorldMapTasks.Paused)
+                    {
+                        bool kept = world!.PlayTime - _pausePlayTime <= 2 && (owner.X, owner.Z) == _pausePlace; _pauses++;
+                        GD.Print($"DISC_WORLDMAP resumed tick={tick} paused_ticks={tick - _pauseTick} play_time={_pausePlayTime}->{world.PlayTime} at=({owner.X >> 12},{owner.Z >> 12}) kept={kept}");
+                        if (!kept) throw new InvalidOperationException("The map moved or the play time ran during its pause.");
+                        summary += $" paused={tick - _pauseTick}ticks:kept"; _pauseTick = -1;
+                    }
                     if (owner.Gear == null && owner.Mounted == 0 && summary.Contains(" gear_seen=1") && !summary.Contains(" dismounted=")) { summary += $" dismounted=({owner.X >> 12},{owner.Z >> 12})"; _dismountTick = tick; }
                     if (_dismountTick >= 0 && (tick - _dismountTick) is 20 or 200) { var p = Position(loop); GD.Print($"DISC_WORLDMAP on foot tick={tick} at=({p?.X:0},{p?.Z:0}) mounted={owner.Mounted}"); await Capture("on-foot"); }
                     if (owner.Gear != null && !summary.Contains(" gear_seen=1")) summary += " gear_seen=1";

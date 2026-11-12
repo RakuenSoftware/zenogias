@@ -17,7 +17,7 @@ namespace Xeno;
 /// <see cref="WorldMapYggdrasil"/>) and makes its engine calls through the scene's one binder per call path. It reads
 /// and changes the one campaign state; the party it draws is the campaign's live party.
 /// </summary>
-public sealed class WorldMapTasks
+public sealed partial class WorldMapTasks
 {
     /// <summary>
     /// The map's own music files, played through the one sound service: 800725d8..80072628 an arrival plays the map piece
@@ -267,6 +267,7 @@ public sealed class WorldMapTasks
     public void Frame(XenoWorld world)
     {
         if (_cutscene is { } cutscene) { CutsceneFrame(world, cutscene); return; }
+        if (_paused) { PauseFrame(world); return; }
         if (_leaving || _battle) return;
         Run(world, _update, "party update");
         var stepped = _step(world); if (stepped != Error.Ok) throw new InvalidOperationException("World-map frame failed: " + stepped);
@@ -306,6 +307,7 @@ public sealed class WorldMapTasks
             for (int slot = 1; slot < 3; slot++) if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot) Character(world, (slot + 1).ToString(CultureInfo.InvariantCulture), slot);
             Character(world, "1", 0);
         }
+        PauseCheck(world);
     }
 
     private void Returned(XenoWorld world)

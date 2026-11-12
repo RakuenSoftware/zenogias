@@ -86,6 +86,15 @@ field_r2={
 "events": [Object(InputEventKey,"physical_keycode":51), Object(InputEventJoypadButton,"button_index":12)]
 }
 
+field_start={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":80), Object(InputEventJoypadButton,"button_index":6)]
+}
+field_select={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":4194308), Object(InputEventJoypadButton,"button_index":4)]
+}
+
 battle_medium={
 "deadzone": 0.5,
 "events": [Object(InputEventKey,"physical_keycode":89), Object(InputEventJoypadButton,"button_index":3)]

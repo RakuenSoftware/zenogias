@@ -149,6 +149,8 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         var events=ScriptEvents??throw new InvalidOperationException("The field has no source program.");
         // US800a5884: a picture leaving the screen is first drawn alone for four frames in which nothing updates.
         if (ScreenPicture is { Frozen: true } still) { still.EndTick(); return; }
+        // 8007634c: the map's pause holds the whole frame; only its start test runs (the press edges are spent).
+        if (WorldMapTasks is { Paused: true } paused) { paused.PauseFrame(events.World); _clearInputEdges!(events.World); return; }
         _sceneManager.RestorePresentationPoses();
         if (Encounter!=null) AdvanceBattle();
         // Retail 80078acc runs the clock (800a31e8) ahead of the frame's scripts.
