@@ -434,8 +434,14 @@ public partial class ValidateDiscTitle : Node
             throw new Exception($"The launch is not Wol-branded: boot splash '{splash}', icon '{icon}'.");
         foreach (string path in new[] { splash, icon })
             using (var image = Image.LoadFromFile(path)) if (image == null || image.IsEmpty()) throw new Exception("Cannot load the launch image " + path + ".");
+        // The window title: Godot sets "<name> (DEBUG)" on a debug build (the editor binary) and "<name>" on a release
+        // build (main/main.cpp, Main::start); the release check (packaging/check_export_linux.sh) expects debug_build=False.
+        GD.Print($"DISC_TITLE window name=\"{ProjectSettings.GetSetting("application/config/name").AsString()}\" debug_build={OS.IsDebugBuild()} template={OS.HasFeature("template")}");
         var scenes = GetNode<Wol.Engine.SceneManager>("/root/SceneManager");
-        await scenes.ChangeScene(ProjectSettings.GetSetting("application/run/main_scene").AsString(), 0);
+        // --launch-scene=PATH: the game's main scene when this validator was started as the main scene (an exported release
+        // takes no scene argument, so its validation run names this scene in override.cfg; packaging/check_export_linux.sh).
+        string launch = Array.Find(OS.GetCmdlineUserArgs(), a => a.StartsWith("--launch-scene=", StringComparison.Ordinal))?[15..] ?? ProjectSettings.GetSetting("application/run/main_scene").AsString();
+        await scenes.ChangeScene(launch, 0);
         ulong end = Time.GetTicksMsec() + 30000;
         while (Time.GetTicksMsec() < end && loop.Boot == null && loop.FieldId < 0) { await Frame(); Fail(loop); }
         var program = loop.Boot ?? throw new Exception("The launch did not start the boot movie (game mode 6).");
