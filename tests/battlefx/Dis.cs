@@ -15,6 +15,7 @@ internal static class Dis
         var bank = kind switch
         {
             "party" => BattleSprites.Party(disc, int.Parse(which, CultureInfo.InvariantCulture)),
+            "fieldparty" => new SpriteBank(XenoDisc.Unpack(disc.DirectoryFile(4, int.Parse(which, CultureInfo.InvariantCulture) + 3))),   // 80076ac0: field file drawing + 5 (directory 4 entry + 3)
             "attacks" => BattleEffectBanks.PartyAttacks(disc, int.Parse(which, CultureInfo.InvariantCulture)),
             "enemy" => EnemySpriteRoster.Load(disc, int.Parse(which.Split('.')[0], CultureInfo.InvariantCulture)).Drawing(int.Parse(which.Split('.')[1], CultureInfo.InvariantCulture)).Bank,
             "common" => BattleEffectBanks.Common(disc),

@@ -477,7 +477,7 @@ public sealed partial class FieldInterpreter
         if ((short)actor.Animation != animation && (entity.Flags0 & 0x2000000) == 0)
         {
             actor.Animation = (ushort)animation;
-            Host.ActorChanged(Actor, ActorChange.Animation);              // 800821f4
+            PlayAnimation(Actor);                                            // 800821f4
         }
         Host.FaceDirection(Actor, (short)actor.Direction);                   // 80081f80
     }

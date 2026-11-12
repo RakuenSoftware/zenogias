@@ -133,6 +133,9 @@ public sealed partial class BattleEffectVm
         uint word = task.VmWord & 0xfffff801u & 0xf03fffffu & 0xcfffffffu;
         task.VmWord = word | 0x20000000u | 0x1f800u;
         task.Wait = 1;
+        // 800237b8..800237e8: a sprite carrying a travel record (+7c) and outside a battle (+a8 bit 0) starts with the
+        // record's vertical speed +0, gravity +4 and signal +0c cleared (the field's landing test reads +0c).
+        if (task.Travel != null && task.Travelling) { task.SetTravel32(4, 0); task.SetTravel32(0, 0); task.SetTravel16(0xc, 0); }
     }
 
     /// <summary>The arena ground the sprites stand on (800ba8f4); null = no terrain (the ground stays at the sprite's y).</summary>

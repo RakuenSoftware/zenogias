@@ -99,6 +99,15 @@ public sealed class FieldActor
     /// <summary>Model (field entity +4) +0x10: the vertical speed a 57 jump adds to y each frame (16.16, y down); +0x1c the
     /// gravity added to it each frame, 0x10000 from the sprite setup (80076ac0, 80076ec8).</summary>
     public int Lift { get => ModelS32(0x10); set => SetModel32(0x10, value); }
+    /// <summary>Model (field entity +4) +0x00 / +0x04 / +0x08: the drawn object's own position (16.16). The move writes the
+    /// actor's position there on every path (80085258..80085270, 8008534c..80085364, 80085444..80085464), as placement does
+    /// (8009e760..8009e780, 800a0d04..800a0d24); the walk's airborne test (80082fd4) and the sprite program's landing wait
+    /// (87: y +6 against the ground +0x84) read it.</summary>
+    public Fixed3 ModelPosition
+    {
+        get => new(ModelS32(0), ModelS32(4), ModelS32(8));
+        set { SetModel32(0, value.X); SetModel32(4, value.Y); SetModel32(8, value.Z); }
+    }
     public int Gravity { get => ModelS32(0x1c); set => SetModel32(0x1c, value); }
     /// <summary>Script entity +0xe2: the frame counter of c4/c5/e8/e9.</summary>
     public byte Counter;
