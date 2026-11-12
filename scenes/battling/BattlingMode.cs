@@ -40,6 +40,12 @@ public sealed partial class BattlingMode : Node3D
     public BattlingScript Script { get; private set; } = null!;
     /// <summary>The kernel's text renderer source for the program's windows; null leaves the windows unframed (a test without text).</summary>
     public Xeno.Field.IFieldTextSource? Text;
+    /// <summary>The one sound service (null: a test without sound). The program registers its set on it (80085448) and
+    /// unregisters it on leaving (800851e4).</summary>
+    public Xeno.Sound.XenoSound? SoundService;
+    /// <summary>The program's sound manager (8008e620..8008ee18) over <see cref="SoundService"/>.</summary>
+    public BattlingSound? Sounds { get; private set; }
+    uint _soundSet;
     /// <summary>The kernel pad driver's words for this frame (8005948c pressed, 800594a4 repeat), from the one pad model.</summary>
     readonly Xeno.FieldInputState _pad=new();
     int _pressed, _repeat;
@@ -70,6 +76,12 @@ public sealed partial class BattlingMode : Node3D
     {
         if ((byte)request.Rule>2) throw new NotSupportedException($"Battling rule {(int)request.Rule} selects no mode (800856f8 falls through).");
         Request=request; Installation=installation; _seed=seed; _launch=(byte)request.Launch;
+        if (SoundService!=null)
+        {
+            // 80085448: the program's set registered; 80088e74: the sound manager's start (8008e620).
+            _soundSet=SoundService.RegisterSet(installation.Program.SoundSet()).Handle;
+            Sounds=new BattlingSound(installation.Program,SoundService); Sounds.Reset();
+        }
         // 800852c4..80085560: the menu's tables, the Gear list (filtered by progress for launch 1), the options.
         Menu=new BattlingMenu(installation.Program) { Launch=_launch,Progress=Progress,OptionWord=_optionWord };
         Menu.Initialise(); Menu.BuildGearList(); Menu.LoadOptions(); _optionWord=Menu.OptionWord;
@@ -121,7 +133,7 @@ public sealed partial class BattlingMode : Node3D
     /// <summary>The first round (80085ae8) in the program state the set-up chose.</summary>
     void FirstRound(int program, int palette)
     {
-        Match.StartRound();
+        Match.StartRound(); Sounds?.Reset();
         Match.Program=program; Match.State.ProgramState=program;
         Match.Traverse();
         OpenView(palette);
@@ -144,6 +156,8 @@ public sealed partial class BattlingMode : Node3D
         foreach (var e in Menu.Events)
             switch (e.Kind)
             {
+                case BattlingMenuEventKind.Sound: Sounds?.Effect(e.A,Frames*2); break;
+                case BattlingMenuEventKind.StopSounds: SoundService?.StopAllSounds(); break;
                 case BattlingMenuEventKind.ProgramState: if (!_menuLoop) { Match.Program=e.A; Match.State.ProgramState=e.A; } break;
                 case BattlingMenuEventKind.Marks: Match.First.Marks|=(BattlingFighterMarks)e.A; Match.Second.Marks|=(BattlingFighterMarks)e.A; break;
                 case BattlingMenuEventKind.Exit: _optionWord=Menu.OptionWord; Match.Result=0; Finish(); return;
@@ -179,7 +193,7 @@ public sealed partial class BattlingMode : Node3D
         _loop=GetNodeOrNull<TitleLoop>("/root/TitleLoop");
         if (_loop?.ActiveBattling is { } request)
         {
-            try { Text=_loop.BattlingText; Progress=(ushort)(_loop.Campaign?.Variables.Read(0,false)??0); Start(Installed(GetNode<XenogearsAssets>("/root/XenogearsAssets")),request,(uint)(_loop.Campaign?.RandomSeed??0)); }
+            try { Text=_loop.BattlingText; SoundService=_loop.BattlingSound; Progress=(ushort)(_loop.Campaign?.Variables.Read(0,false)??0); Start(Installed(GetNode<XenogearsAssets>("/root/XenogearsAssets")),request,(uint)(_loop.Campaign?.RandomSeed??0)); }
             catch (Exception error) { _loop.FieldFailed("Battling start failed: "+error); }
         }
     }
@@ -203,7 +217,39 @@ public sealed partial class BattlingMode : Node3D
         bool menu=_menuLoop || Match.Program==0;
         View.ShowMenu(menu?Menu.Glyphs:null,menu && Menu.Current>=0?(Menu.Menus[Menu.Current].BoxX,Menu.Menus[Menu.Current].BoxY,Menu.Menus[Menu.Current].BoxWidth,Menu.Menus[Menu.Current].BoxHeight):null);
         View.Present(cut);
+        PlaySounds();
         Match.State.ClearEvents();
+    }
+
+    /// <summary>The frame's sound requests in call order (8008eb4c, 8008eb88, 8008ebd0, 8008ed6c, 80071f8c(0)), the positional
+    /// update of the fight draw (8008e8b0 from 800840cc, program states 1 and 7) and the frame end's refresh (8008eadc).</summary>
+    void PlaySounds()
+    {
+        if (Sounds==null) return;
+        var state=Match.State;
+        for (int index=0;index<state.EventCount;index++)
+        {
+            ref readonly var e=ref state.Events[index];
+            var fighter=e.Fighter==BattlingPresentationEvent.NoFighter?null:e.Fighter==0?Match.First:Match.Second;
+            BattlingVector? point=null; Func<BattlingVector>? anchor=null;
+            switch (e.Anchor)
+            {
+                case BattlingAnchor.Point: point=e.Point; break;
+                case BattlingAnchor.Position: { var f=fighter!; anchor=()=>f.Position; break; }
+                case BattlingAnchor.BodyTop: { var f=fighter!; anchor=()=>f.BodyTop; break; }
+            }
+            switch (e.Kind)
+            {
+                case BattlingPresentationKind.Sound: Sounds.Effect(e.Parameter,Frames*2); break;
+                case BattlingPresentationKind.GearSound: Sounds.GearSound(fighter!,e.Parameter,e.Flag,point,anchor); break;
+                case BattlingPresentationKind.GearCue: Sounds.Cue(fighter!,e.Parameter,e.Flag,point,anchor); break;
+                case BattlingPresentationKind.StopGearSound: Sounds.StopGearSound(fighter!,e.Parameter); break;
+                // 80071f8c(0): the program's music (never started: 800917f0 is 0) and every sound stop.
+                case BattlingPresentationKind.StopSounds: SoundService!.StopAllSounds(); break;
+            }
+        }
+        if (Match.Program is 1 or 7) Sounds.Update(new BattlingListener(Match.Camera.Eye,Match.Camera.Reference));
+        Sounds.Refresh();
     }
 
     static ushort Pad()=>(ushort)TitleLoop.SourceButtons();
@@ -280,12 +326,14 @@ public sealed partial class BattlingMode : Node3D
         if (rounds!=0 && Match.FirstWins==rounds) { Match.Program=Match.FirstComputer!=0?3:6; return; }
         if (rounds!=0 && Match.SecondWins==rounds) { Match.Program=Match.SecondComputer!=0?3:6; return; }
         // 80085dd4: program state 1, then the round start 80085ae8.
-        Match.StartRound(); Match.Program=1; Match.State.ProgramState=1; Match.Traverse(); Present(true);
+        Match.StartRound(); Sounds?.Reset(); Match.Program=1; Match.State.ProgramState=1; Match.Traverse(); Present(true);
     }
 
     void Finish()
     {
         _finished=true;
+        // 800851e4: the set unregistered on leaving.
+        if (_soundSet!=0) { SoundService!.UnregisterSet(_soundSet); _soundSet=0; }
         if (_loop?.ActiveBattling!=null) _loop.FinishBattling(this,Match.Result);
     }
 
