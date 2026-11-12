@@ -211,11 +211,11 @@ public partial class ValidateTransport:Node
                         foreach(string purchase in gearPurchases)
                         {
                             var parts=purchase.Split(':');var kind=Enum.Parse<GearPartKind>(parts[0]);uint before=world.Gold;
-                            await PressButton(loop.GearShop,(kind is GearPartKind.Accessory or GearPartKind.Weapon?"Buy ":"Upgrade ")+kind);await PressButton(loop.GearShop,parts[1]+"  ");await PressButton(loop.GearShop,"Yes");
+                            {var (entry,option)=GearShopPlay.Where(kind);await GearShopPlay.Choose(this,loop.GearShop,entry,option);}await PressButton(loop.GearShop,parts[1]+"  ");await PressButton(loop.GearShop,"Yes");
                             if(shop.Result!=GearShopResult.Ok)throw new InvalidOperationException($"The Gear workshop refused {purchase}: {shop.Result}.");
                             GD.Print($"ROUTE_GEAR_PURCHASE part={purchase} gold={before}->{world.Gold} frame={shop.Pilot!.Gear.FrameId} engine={shop.Pilot.Gear.EngineId} hp={shop.Pilot.Gear.Hp}/{shop.Pilot.Gear.MaxHp} output={shop.Pilot.Gear.EngineOutput}");
                         }
-                        gearPurchases=[];await PressButton(loop.GearShop,"Leave");waitStarted=0;await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue;
+                        gearPurchases=[];await GearShopPlay.Leave(this,loop.GearShop);waitStarted=0;await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue;
                     }
                     if(Time.GetTicksMsec()-waitStarted>240000)throw new InvalidOperationException($"The scene handoff never finished: paused={loop.Paused} tree_paused={GetTree().Paused} view={IsInstanceValid(loop.FieldView)} prepared={loop.PresentationPrepared} transitioning={GetNode<SceneManager>("/root/SceneManager").IsTransitioning} battle={(loop.NativeBattle is { } pending?$"{pending.Field}/{pending.Formation}":"none")} field={loop.FieldId} shop={loop.Shop.IsOpen}/{loop.GearShop.IsOpen} tick={ticks}.");
                     await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;

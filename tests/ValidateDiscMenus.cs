@@ -97,11 +97,12 @@ public partial class ValidateDiscMenus : Node
             slot.Pc = (ushort)(at >= 0 ? at : view.Interpreter.Script.Entry(talk, 2)); slot.Priority = 3; slot.Script = 2;
             GD.Print($"DISC_MENUS talk (analysis only) actor={talk} entry=2 pc={slot.Pc:x4}");
             int lastPc = -1, lastRequest = -1;
-            for (int frame = 0; frame < 900 && !loop.Shop.IsOpen; frame++)
+            for (int frame = 0; frame < 900 && !loop.Shop.IsOpen && !loop.GearShop.IsOpen; frame++)
             {
                 if (frame % 20 == 10) await Tap("ui_accept"); else await Frame(); Fail(loop);
                 if (target.Pc != lastPc || menus.Request != lastRequest) { lastPc = target.Pc; lastRequest = menus.Request; GD.Print($"DISC_MENUS trace frame={frame} actor_pc={target.Pc:x4} slot={target.CurrentSlot} request={menus.Request:x2} pending={menus.Pending} menu_open={loop.DiscMenuOpen} windows={string.Join("", view.Host.DialogueWindows.Windows.Select(w => w.Closing == 0 ? "o" : "-"))}"); }
             }
+            if (loop.GearShop.IsOpen) { await GearMerchant(loop, menus); goto talked; }
             if (!loop.Shop.IsOpen) throw new Exception($"The merchant did not open (800adb64={menus.Request:x2}, 8004f350={menus.Pending}; actor {talk} object={target.ObjectFlags:x4} flags4={target.Flags4:x8} pc={target.Pc:x4} current={target.CurrentSlot} slots={string.Join(",", target.Slots.Select(s => $"{s.Priority}@{s.Pc:x4}"))}).");
             var shop = loop.Shop.State!;
             GD.Print($"DISC_MENUS shop open merchant={shop.Catalog.Merchant} stock={shop.Catalog.Stock.Length} gold={shop.MoneyOwned} parameter={menus.Parameter} pending={menus.Pending}");
@@ -133,6 +134,7 @@ public partial class ValidateDiscMenus : Node
             while (loop.Shop.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
             for (int frame = 0; frame < 30; frame++) { await Frame(); Fail(loop); }
             GD.Print($"DISC_MENUS shop closed request={menus.Request:x2} pending={menus.Pending} paused={loop.Paused} slot_pc={slot.Pc:x4}");
+            talked:
             if (menuAfterShop)
             {
                 // --menu-after-shop: the menu button again, Items over the bought bag, then out.
@@ -151,6 +153,27 @@ public partial class ValidateDiscMenus : Node
         }
         catch (Exception error) { GD.PrintErr("DISC_MENUS error " + error); }
         GetTree().Quit(code);
+    }
+
+    /// <summary>
+    /// A Gear merchant (fe 5a): the first screen, the cursor moved Up and Down, Buy's options and Cancel back (the undimmed
+    /// arc), Tune-up's options moved, then Cancel out; each frame as the Gear merchant program draws it.
+    /// </summary>
+    private async Task GearMerchant(TitleLoop loop, FieldMenus menus)
+    {
+        var shop = loop.GearShop.State!;
+        string GearFrame(string page) => $"DISC_MENUS gear_frame page={page} entry={shop.Selection} options={shop.Options} option={shop.Option} pilot={shop.Pilot!.Id} lines={loop.GearShop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1} drawn_by={(loop.GearShop.DrawnFrame != null ? "menu_program" : "none")}";
+        GD.Print($"DISC_MENUS gear_shop open merchant={shop.Merchant.Merchant} parameter={menus.Parameter} pilot={shop.Pilot!.Id} gear={shop.Pilot.Gear.Id}");
+        await Seconds(0.3); await Capture("gear-main"); GD.Print(GearFrame("main"));
+        await Tap("ui_up"); await Seconds(0.2); await Capture("gear-main-up"); GD.Print(GearFrame("main_up"));
+        await Tap("ui_down"); await Tap("ui_down"); await Seconds(0.2); await Capture("gear-main-down"); GD.Print(GearFrame("main_down"));
+        await Tap("ui_up"); await Tap("ui_accept"); await Seconds(0.3); await Capture("gear-buy"); GD.Print(GearFrame("buy"));
+        await Tap("ui_cancel"); await Seconds(0.3); await Capture("gear-buy-back"); GD.Print(GearFrame("buy_back"));
+        await Tap("ui_up"); await Tap("ui_accept"); await Seconds(0.3); await Capture("gear-tune"); GD.Print(GearFrame("tune"));
+        await Tap("ui_down"); await Seconds(0.2); await Capture("gear-tune-moved"); GD.Print(GearFrame("tune_moved"));
+        while (loop.GearShop.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
+        for (int frame = 0; frame < 30; frame++) { await Frame(); Fail(loop); }
+        GD.Print($"DISC_MENUS gear_shop closed request={menus.Request:x2} pending={menus.Pending} paused={loop.Paused}");
     }
 
     private static bool TopLevel(MainMenu menu) => menu.IsOpen && menu.Abilities == null && menu.GetType().GetField("_items", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(menu) == null

@@ -89,6 +89,20 @@ public sealed class GearShopState
         if(!IsOpen || Options || Selection==0 || count<=0)return false;
         OptionCount=count;Option=Selection==3?3:0;Options=true;return true;
     }
+    /// <summary>
+    /// R1 (pad code 9) and L1 (10) on the first screen or the options: 801d0398 steps its index (801d6fdc) over the listed
+    /// pilots (work+30ch, count 801d6fd8; nothing with fewer than two), R1 forward and L1 back, wrapping; the pilot is the
+    /// index-th listed character in id order (the same list <see cref="Request"/> walks).
+    /// </summary>
+    public bool CyclePilot(int code)
+    {
+        if(!IsOpen || Campaign==null || code is not (9 or 10))return false;
+        Span<int> listed=stackalloc int[11];int count=0,index=0;
+        for(int id=0;id<11;id++)if(Campaign.Roster.TryGet(id,out var pilot) && pilot.Available && (uint)pilot.Gear.Id<20){if(pilot==Pilot)index=count;listed[count++]=id;}
+        if(count<2)return false;
+        index=code==9?(index+1<count?index+1:0):(index>0?index-1:count-1);
+        return SelectPilot(listed[index]);
+    }
     public bool SelectPilot(int id)
     {
         if(Campaign==null || !Campaign.Roster.TryGet(id,out var pilot) || !pilot.Available || (uint)pilot.Gear.Id>=20)return false;
