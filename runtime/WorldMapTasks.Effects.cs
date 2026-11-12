@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using Wol.Engine.World;
+using Xeno.Disc;
 
 namespace Xeno;
 
@@ -62,22 +63,34 @@ public sealed partial class WorldMapTasks
 
     /// <summary>A landmark model as its packets stand in the buffer the frame draws (<see cref="WorldMapInstancePackets"/>): the
     /// colour modulates the texels (0x80 leaves them) and a semi-transparent packet blends by its draw word's abr (0 half,
-    /// 1 add, 2 subtract, 3 add a quarter). The texture page and CLUT the writers point the packets at are not applied: the
-    /// map document binds each model group to its own decoded page with page-relative texel coordinates, which the loaded
-    /// meshes do not keep, so the model keeps its own texels.</summary>
-    private void PresentPackets(Node3D node, WorldMapInstancePackets packets, int buffer)
+    /// 1 add, 2 subtract, 3 add a quarter). A writer that names a texture page (draw word bits 0..4 and 7..8) and a CLUT draws
+    /// every textured primitive from that page through that CLUT at the primitive's own texels: each model group's atlas (the
+    /// page-relative rectangles <see cref="VramPictureSet.Atlas"/> packed, <see cref="WorldMapScene.LoadLandmarks"/>) is
+    /// decoded again from the named page and CLUT (the group's own CLUT where the writer keeps it) with the same layout, so the
+    /// group's atlas texels stand where they stood.</summary>
+    private void PresentPackets(Node3D node, int instance, WorldMapInstancePackets packets, int buffer)
     {
         if (packets.Stride == 0) return;
         var colour = packets.Colour[buffer & 1]; bool semi = packets.SemiTransparent(buffer); int abr = packets.Abr;
-        string look = $"{colour}/{semi}/{abr}";
+        int? page = packets.Page is int word ? word & ~0x60 : null; int? clut = packets.Clut;
+        string look = $"{colour}/{semi}/{abr}/{page}/{clut}";
         if (_packetLooks.TryGetValue(node, out var shown) && shown == look) return;
         _packetLooks[node] = look;
         var tint = colour is { } rgb ? new Color(rgb.R / 128f, rgb.G / 128f, rgb.B / 128f) : new Color(1, 1, 1);
         var (blend, strength) = !semi ? (BaseMaterial3D.BlendModeEnum.Mix, 1f) : abr switch { 1 => (BaseMaterial3D.BlendModeEnum.Add, 1f), 2 => (BaseMaterial3D.BlendModeEnum.Sub, 1f), 3 => (BaseMaterial3D.BlendModeEnum.Add, .25f), _ => (BaseMaterial3D.BlendModeEnum.Mix, .5f) };
         tint = semi && abr == 0 ? new Color(tint.R, tint.G, tint.B, strength) : new Color(tint.R * strength, tint.G * strength, tint.B * strength);
+        List<MeshGroup>? groups = null;
+        if (page != null)
+        {
+            _landmarkModels ??= WorldMapScene.LoadLandmarks(_music.Sound.Disc, _map);
+            var landmark = _landmarkModels.Value.Landmarks.Find(item => item.Placement == instance) ?? throw new InvalidOperationException($"Landmark instance {instance} has no model to rewrite the page of.");
+            groups = landmark.Block.Groups.FindAll(group => group.Vertices.Count != 0);
+        }
         foreach (var mesh in node.FindChildren("*", nameof(MeshInstance3D), true, false))
         {
             if (mesh is not MeshInstance3D model || model.Mesh == null) continue;
+            if (groups != null && model.Mesh.GetSurfaceCount() != groups.Count)
+                throw new NotSupportedException($"Landmark instance {instance}: {model.Mesh.GetSurfaceCount()} drawn surfaces for {groups.Count} model groups; the page rewrite of its packets cannot be placed.");
             for (int surface = 0; surface < model.Mesh.GetSurfaceCount(); surface++)
             {
                 if (!_modelMaterials.TryGetValue((model, surface), out var original))
@@ -88,9 +101,28 @@ public sealed partial class WorldMapTasks
                 var material = (BaseMaterial3D)original.Duplicate();
                 material.AlbedoColor = original.AlbedoColor * tint; material.BlendMode = blend;
                 if (semi) { material.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; material.DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled; }
+                if (groups != null && groups[surface].Texture != "") material.AlbedoTexture = RewrittenPage(groups[surface].Texture, page!.Value, clut);
                 model.SetSurfaceOverrideMaterial(surface, material);
             }
         }
+    }
+
+    private (VramPictureSet Pictures, List<WorldMapLandmark> Landmarks)? _landmarkModels;
+    private readonly Dictionary<string, ImageTexture> _rewrittenPages = new();
+
+    /// <summary>The group's atlas (texture-STATUS-CLUT-atlas-…) decoded from <paramref name="page"/> through <paramref name="clut"/>
+    /// (the atlas's own CLUT when null) with the atlas's layout.</summary>
+    private ImageTexture RewrittenPage(string atlas, int page, int? clut)
+    {
+        var pictures = _landmarkModels!.Value.Pictures;
+        if (!pictures.Layouts.TryGetValue(atlas, out var layout)) throw new NotSupportedException($"Landmark group texture {atlas} is not a page atlas; the packet writers' page rewrite cannot be drawn from it.");
+        int own = Convert.ToInt32(atlas.Split('-')[2], 16);
+        string key = pictures.Atlas(page, clut ?? own, layout);
+        if (_rewrittenPages.TryGetValue(key, out var known)) return known;
+        var picture = pictures.Pictures[key];
+        using var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels);
+        if (image.GenerateMipmaps() != Error.Ok) throw new InvalidOperationException("Cannot prepare the rewritten page " + key);
+        return _rewrittenPages[key] = ImageTexture.CreateFromImage(image);
     }
 
     /// <summary>The scene camera at retail's view: the camera record 8009bd40 (x and z relative to the target 8009be28, y
