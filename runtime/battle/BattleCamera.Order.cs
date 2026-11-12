@@ -26,11 +26,11 @@ public sealed partial class BattleCamera
 
     /// <summary><see cref="SpriteEntry(int, short)"/> with the flag test that follows it (800252f0..80025304, module 2
     /// 801fc0b4..801fc0c8, module 4 801fc594..801fc5a8): FLAG bit 15 (MAC0 below -2^31: DQB + DQA * H / SZ3 with the depth
-    /// cue the scene before the battle left, <see cref="DepthCue"/>) makes the entry 0, which no gate draws.</summary>
+    /// cue of the battle, <see cref="DepthCue"/>) makes the entry 0, which no gate draws.</summary>
     public short CuedSpriteEntry(int viewZ, short bias) => DepthCueOverflow(viewZ) ? (short)0 : SpriteEntry(viewZ, bias);
 
-    /// <summary>The GTE's DQA / DQB in this battle (<see cref="GteDepthCue"/>): what the field (or other scene) before it left;
-    /// null when the launch did not say (FLAG bit 15 is then taken clear).</summary>
+    /// <summary>The GTE's DQA / DQB in this battle (<see cref="GteDepthCue.Battle"/>: InitGeom's, set by the battle module's
+    /// set-up 8001b894 whatever scene launched it); null only for a camera no battle scene set up (bit 15 is then clear).</summary>
     public GteDepthCue? DepthCue { get; set; }
 
     /// <summary>FLAG bit 15 of an RTPS of a point at <paramref name="viewZ"/> (MAC3) with the battle's H.</summary>
