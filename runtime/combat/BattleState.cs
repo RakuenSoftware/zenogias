@@ -132,6 +132,8 @@ public sealed class TurnEndPoses
 {
     public bool Presented;
     public long Requested, Completed;
+    /// <summary>The slot whose turn-end results (80085b58) the popup 800be538 shows before the end poses, or -1.</summary>
+    public int ResultSlot = -1;
 }
 
 public sealed class BattleTiming

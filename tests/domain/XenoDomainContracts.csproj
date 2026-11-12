@@ -113,6 +113,7 @@
     <Compile Include="../GearPlayer.cs" />
     <Compile Include="../RouteBattlePlayer.cs" />
     <Compile Include="TurnKindEncounterContracts.cs" />
+    <Compile Include="TurnEndPopupContracts.cs" />
     <Compile Include="DiscEncounterFixture.cs" />
     <Compile Include="EscapeContracts.cs" />
     <Compile Include="MenuContracts.cs" />
