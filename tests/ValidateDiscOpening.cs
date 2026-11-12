@@ -299,7 +299,13 @@ public partial class ValidateDiscOpening : Node
                         else
                         {
                             var (_, gx0, gz0, talk) = route[routeIndex];
-                            if (gx0 < int.MinValue + 256 && view != null && view.Host.TryActorPosition(gx0 - int.MinValue, out var target)) { gx0 = target.X >> 16; gz0 = target.Z >> 16; }
+                            if (gx0 < int.MinValue + 256 && view != null && view.Host.TryActorPosition(gx0 - int.MinValue, out var target))
+                            {
+                                // The actor's talk point (its position plus its forward words +0x60 / +0x64, 8008399c): where a
+                                // player faces a door or a person to talk.
+                                var words = view.Host.Actor(gx0 - int.MinValue);
+                                gx0 = (target.X >> 16) + words.ForwardX; gz0 = (target.Z >> 16) + words.ForwardZ;
+                            }
                             double gx = gx0 - me.X / 65536.0, gz = gz0 - me.Z / 65536.0, distance = Math.Sqrt(gx * gx + gz * gz);
                             if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) distance={distance:0} tick={tick}"); await Capture("stuck"); }
                             // An actor to talk to: within reach, the player still walks at it for a few frames so the character
