@@ -117,7 +117,7 @@ public static class MenuGearScreen
 
     /// <summary>The Gear entry's opening frame by frame (801e23cc: 801e2450's first frame with the markers, the page and stat
     /// block through 801d2ec0, the strips with the parts; <see cref="MenuEntry.PageOpening"/>, four options).</summary>
-    public static bool Entering(MenuProgram program, MainMenuView main, MenuGearView view, int frame, MenuOrderTable table) => MenuEntry.PageOpening(program, main, Pieces(program, view), frame, table);
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuGearView view, int frame, MenuOrderTable table, MenuScreenMatrix? start = null) => MenuEntry.PageOpening(program, main, Pieces(program, view), frame, table, start);
 
     /// <summary>The entry closing frame by frame (<see cref="MenuEntry.PageClosing"/>); true once <paramref name="top"/> has
     /// drawn the top level.</summary>

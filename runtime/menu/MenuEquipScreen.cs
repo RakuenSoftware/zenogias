@@ -37,13 +37,13 @@ public static class MenuEquipScreen
     /// through it; a frame without panels or the gold window (801d2cb4); Equip's loop (801e0b14) while the zoom finishes,
     /// the play-time window still linked; then the loop (<see cref="Draw"/>).
     /// </summary>
-    public static bool Entering(MenuProgram program, MainMenuView main, MenuEquipView view, int frame, MenuOrderTable table)
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuEquipView view, int frame, MenuOrderTable table, MenuScreenMatrix? start = null)
     {
         const int Build = 1;
         int top = Build + MenuEntry.SlideOutFrames(main);
-        if (frame > top && MenuEntry.Matrix(frame - 1, Build).Settled) { Draw(program, view, table); return true; }
+        if (frame > top && MenuEntry.Matrix(frame - 1, Build, start).Settled) { Draw(program, view, table); return true; }
         bool built = frame >= Build;
-        Frame(program, view, table, MenuEntry.Matrix(frame, Build), new(built, built, built, view.Status.PlayTicks),
+        Frame(program, view, table, MenuEntry.Matrix(frame, Build, start), new(built, built, built, view.Status.PlayTicks),
             frame < top ? new MenuEntry.Top(main, Math.Max(0, frame - Build), true, true) : null);
         return false;
     }

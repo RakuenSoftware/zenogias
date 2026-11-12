@@ -33,7 +33,7 @@ public partial class MainMenu : CanvasLayer
     public Error Present(XenoWorld world,int variant,int requestMode,Action closed)
     {
         if(Catalog==null || IsOpen || !State.Open(world,variant,requestMode))return Error.InvalidParameter;
-        _closed=closed;_menuVram=null;_menuTicks=1;_openingFrame=0;_entryFrame=-1;_closeFrame=-1;_lastClose=null;_arcUndimmed=false;Build();Refresh("");return Error.Ok;
+        _closed=closed;_menuVram=null;_menuTicks=1;_openingFrame=0;_entryFrame=-1;_closeFrame=-1;_sinceClose=-1;_entryMatrix=null;_lastClose=null;_arcUndimmed=false;Build();Refresh("");return Error.Ok;
     }
     private void Close()
     {

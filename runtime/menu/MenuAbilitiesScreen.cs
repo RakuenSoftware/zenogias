@@ -40,11 +40,11 @@ public static class MenuAbilitiesScreen
     /// frame without panels or the gold window (801d2cb4); a frame (801de0ec) with the play-time window still linked; then
     /// the loop (801ddf9c) through the matrix until the zoom has finished.
     /// </summary>
-    public static bool Entering(MenuProgram program, MainMenuView main, MenuAbilitiesView view, int frame, MenuOrderTable table)
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuAbilitiesView view, int frame, MenuOrderTable table, MenuScreenMatrix? start = null)
     {
         const int Build = 1;
         int top = Build + MenuEntry.SlideOutFrames(main);
-        var matrix = MenuEntry.Matrix(frame, Build);
+        var matrix = MenuEntry.Matrix(frame, Build, start);
         bool built = frame >= Build;
         Frame(program, view, table, false, matrix, new(built, built, built, frame <= top + 1 ? main.PlayTicks : null), frame < top ? new MenuEntry.Top(main, Math.Max(0, frame - Build), true, true) : null);
         return frame > top + 1 && matrix.Settled;

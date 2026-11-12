@@ -315,13 +315,11 @@ internal static class MenuDrawContracts
         state.Press(MainMenuInput.Down); state.Press(MainMenuInput.Down); state.Press(MainMenuInput.Down);
         var items = new ItemsScreenState(DiscMenuCatalogs.For(disc).MainMenu.Items);
         if (!items.Open(state)) throw new Exception("Items did not open.");
-        // The script's presses after the Confirm that opened the entry, each one frame of the list.
-        bool open = false;
-        foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()))
-        {
-            if (open && code != 8) items.Frame(code);
-            open |= code == 4;
-        }
+        // The script's presses after the Confirm that opened the entry, each one frame of the list (an entry closed and opened
+        // again: after the Confirm that reopened it).
+        var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).ToArray();
+        int closedAt = Array.IndexOf(codes, 5), from = Array.IndexOf(codes, 4, Math.Max(0, closedAt)) + 1;
+        foreach (var code in codes[from..]) if (code != 8) items.Frame(code);
         return MenuItemsScreen.View(disc, program, items, state.Cursor, screen.GetProperty("list_cursor_calls").GetInt32(), 0);
     }
 
@@ -441,7 +439,7 @@ internal static class MenuDrawContracts
         switch (name)
         {
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
-            case "status" or "gear" or "equip" or "items" or "abilities" or "status-close" or "gearpage-close" or "equip-close" or "items-close" or "abilities-close": MainFrame(disc, program, world, state, screen, frame, table); break;
+            case "status" or "gear" or "equip" or "items" or "abilities" or "status-close" or "gearpage-close" or "equip-close" or "items-close" or "abilities-close" or "status-again" or "items-again": MainFrame(disc, program, world, state, screen, frame, table); break;
             case "shop-main" or "shop-sell-categories" or "shop-buy": ShopFrame(disc, world, screen, frame, table); break;
             case "gear-main" or "gear-buy" or "gear-tune": GearFrame(disc, world, screen, frame, table); break;
             default: return null;
@@ -468,6 +466,11 @@ internal static class MenuDrawContracts
         // A Cancel after the entry's Confirm closes it (the scripts press nothing else there).
         int closed = -1;
         for (int k = entered; entered >= 0 && k < frame && closed < 0; k++) if (codes[k] == 5) closed = k + 1;
+        // A Confirm after the close opens the entry again (the cursor kept): its opening from the matrix the close left
+        // (801d1d40 stepped it every frame since 801d1eb0).
+        MenuScreenMatrix? start = null;
+        for (int k = closed; closed >= 0 && k < frame; k++)
+            if (codes[k] == 4) { start = MenuEntry.AfterClose(k + 1 - closed); entered = k + 1; closed = -1; break; }
         var main = MenuViews.Main(world, state.Party, state.Cursor, 0);
         if (entered < 0) { MenuMainScreen.Draw(program, main, table); return; }
         int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
@@ -480,14 +483,14 @@ internal static class MenuDrawContracts
                 var status = new StatusScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
                 if (!status.Open(state)) throw new Exception("Status did not open.");
                 var view = MenuStatusScreen.View(disc, status, state.Cursor, listed, 0);
-                if (closed >= 0) MenuStatusScreen.Closing(program, main, view, c, table, Top); else MenuStatusScreen.Entering(program, main, view, frame - entered, table); break;
+                if (closed >= 0) MenuStatusScreen.Closing(program, main, view, c, table, Top); else MenuStatusScreen.Entering(program, main, view, frame - entered, table, start); break;
             }
             case MainMenuEntry.Gear:
             {
                 var gear = new GearScreenState(DiscMenuCatalogs.For(disc).MainMenu.Gear!);
                 if (!gear.Open(state)) throw new Exception("Gear did not open.");
                 var view = MenuGearScreen.View(disc, program, gear, state, 0);
-                if (closed >= 0) MenuGearScreen.Closing(program, main, view, c, table, Top); else MenuGearScreen.Entering(program, main, view, frame - entered, table); break;
+                if (closed >= 0) MenuGearScreen.Closing(program, main, view, c, table, Top); else MenuGearScreen.Entering(program, main, view, frame - entered, table, start); break;
             }
             case MainMenuEntry.Equip:
             {
@@ -495,21 +498,21 @@ internal static class MenuDrawContracts
                 if (!equip.Open(state, state.Member)) throw new Exception("Equip did not open.");
                 while (equip.Settling) equip.Frame(EquipScreenState.NoInput);
                 var view = MenuEquipScreen.View(disc, program, equip, state.Cursor, listed);
-                if (closed >= 0) MenuEquipScreen.Closing(program, main, view, c, table, Top); else MenuEquipScreen.Entering(program, main, view, frame - entered, table); break;
+                if (closed >= 0) MenuEquipScreen.Closing(program, main, view, c, table, Top); else MenuEquipScreen.Entering(program, main, view, frame - entered, table, start); break;
             }
             case MainMenuEntry.Items:
             {
                 var items = new ItemsScreenState(DiscMenuCatalogs.For(disc).MainMenu.Items);
                 if (!items.Open(state)) throw new Exception("Items did not open.");
                 var view = MenuItemsScreen.View(disc, program, items, state.Cursor, EntryTicks(main, frame - entered), 0);
-                if (closed >= 0) MenuItemsScreen.Closing(program, main, view, c, table, Top); else MenuItemsScreen.Entering(program, main, view, frame - entered, table); break;
+                if (closed >= 0) MenuItemsScreen.Closing(program, main, view, c, table, Top); else MenuItemsScreen.Entering(program, main, view, frame - entered, table, start); break;
             }
             case MainMenuEntry.Abilities:
             {
                 var abilities = new AbilitiesScreenState(DiscMenuCatalogs.For(disc).MainMenu.Abilities!);
                 if (!abilities.Open(state, state.Member)) throw new Exception("Abilities did not open.");
                 var view = MenuAbilitiesScreen.View(disc, program, abilities, state.Cursor, listed, EntryTicks(main, frame - entered - 1));
-                if (closed >= 0) MenuAbilitiesScreen.Closing(program, main, view, c, table, Top); else MenuAbilitiesScreen.Entering(program, main, view, frame - entered, table); break;
+                if (closed >= 0) MenuAbilitiesScreen.Closing(program, main, view, c, table, Top); else MenuAbilitiesScreen.Entering(program, main, view, frame - entered, table, start); break;
             }
             default: throw new Exception($"No frame-by-frame entry for main entry {state.Cursor}.");
         }
@@ -527,7 +530,7 @@ internal static class MenuDrawContracts
         {
             case "main" or "main-party": MenuMainScreen.Draw(program, MenuViews.Main(world, state.Party, state.Cursor, 0), table); break;
             // An entry closed again: the session's last frame (the top level with the arc left undimmed).
-            case "status-close" or "equip-close" or "items-close" or "abilities-close" or "gearpage-close":
+            case "status-close" or "equip-close" or "items-close" or "abilities-close" or "gearpage-close" or "status-again" or "items-again":
                 MainFrame(disc, program, world, state, screen, screen.GetProperty("frames").GetInt32() - 1, table); break;
             case "status":
             {
@@ -794,6 +797,8 @@ internal static class MenuDrawContracts
         }
         // An entry closed again shows the top level: its texels are the top level's (the entry's uploads lie elsewhere).
         if (name.EndsWith("-close", StringComparison.Ordinal)) return vram;
+        // An entry opened again shows the entry's own uploads.
+        if (name.EndsWith("-again", StringComparison.Ordinal)) name = name[..^"-again".Length];
         if (name.StartsWith("items", StringComparison.Ordinal))
         {
             var text = MenuText.For(disc);

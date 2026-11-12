@@ -47,7 +47,7 @@ public static class MenuStatusScreen
     /// <see cref="MenuArcs.OptionsUnfold"/>, four frames an option); then the loop (<see cref="Draw"/>). Returns false while
     /// the opening lasts.
     /// </summary>
-    public static bool Entering(MenuProgram program, MainMenuView main, MenuStatusView view, int frame, MenuOrderTable table) => MenuEntry.PageOpening(program, main, Pieces(program, view), frame, table);
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuStatusView view, int frame, MenuOrderTable table, MenuScreenMatrix? start = null) => MenuEntry.PageOpening(program, main, Pieces(program, view), frame, table, start);
 
     /// <summary>The entry closing frame by frame (<see cref="MenuEntry.PageClosing"/>); true once <paramref name="top"/> has
     /// drawn the top level.</summary>

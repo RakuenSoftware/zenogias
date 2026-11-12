@@ -83,9 +83,15 @@ public partial class MainMenu
     public bool Closing => _closeFrame >= 0 && _program != null;
 
     /// <summary>The entry on show closes to the top level: its closing plays from its first frame.</summary>
-    private void BeginClose() { if (_lastClose != null && _program != null) _closeFrame = 0; }
+    private void BeginClose() { if (_lastClose != null && _program != null) { _closeFrame = 0; _sinceClose = 0; } }
 
-    private void BeginEntry(MainMenuView? top) { if (top != null && _program != null) { _entryTop = top; _entryFrame = 0; } }
+    private void BeginEntry(MainMenuView? top) { if (top != null && _program != null) { _entryTop = top; _entryFrame = 0; _entryMatrix = _sinceClose < 0 ? null : MenuEntry.AfterClose(_sinceClose); } }
+
+    /// <summary>The top level's frames drawn since the last close started (-1: none since the menu opened): the screen matrix
+    /// (work+1d8h / +1e0h) is never reset between entries, so an entry opens from the matrix the close left (801d1d40 keeps
+    /// stepping its zoom out), the launcher's far one before any close (<see cref="MenuEntry.AfterClose"/>).</summary>
+    private int _sinceClose = -1;
+    private MenuScreenMatrix? _entryMatrix;
 
     /// <summary>The entry's frame: its opening while it lasts (the loop's frame after), the opening done once it says so.</summary>
     private void DrawEntry(Func<MainMenuView, int, bool> opening, Action settled, MenuOrderTable table)
@@ -109,6 +115,7 @@ public partial class MainMenu
         }
         else MenuMainScreen.Draw(_program, view, table, _arcUndimmed);
         Show(table);
+        if (_sinceClose >= 0 && _sinceClose < 0x100) _sinceClose++;
     }
 
     /// <summary>Status (801e2be4) on its member: the page's strips into the menu VRAM, then its elements.</summary>
@@ -119,7 +126,7 @@ public partial class MainMenu
         var record = screen.Character; _menuVram!.StatusPage(record.WeaponId, record.Accessories); _presenter.Invalidate();
         var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
         var view = MenuStatusScreen.View(_drawingDisc!, screen, State.Cursor, State.Members, world.PlayTime);
-        DrawEntry((top, frame) => MenuStatusScreen.Entering(_program, top, view, frame, table), () => MenuStatusScreen.Draw(_program, view, table), table);
+        DrawEntry((top, frame) => MenuStatusScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuStatusScreen.Draw(_program, view, table), table);
         _lastClose = (top, frame, t, drawTop) => MenuStatusScreen.Closing(_program, top, view, frame, t, drawTop);
         Show(table);
     }
@@ -132,7 +139,7 @@ public partial class MainMenu
         var view = MenuEquipScreen.View(_drawingDisc!, _program, equip, State.Cursor, State.Members, _equipListTicks);
         _menuVram!.EquipPage(equip.Named, equip.Page); _menuVram.EquipList(view, MenuText.For(_drawingDisc!)); _presenter.Invalidate();
         var table = new MenuOrderTable();
-        DrawEntry((top, frame) => MenuEquipScreen.Entering(_program, top, view, frame, table), () => MenuEquipScreen.Draw(_program, view, table), table);
+        DrawEntry((top, frame) => MenuEquipScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuEquipScreen.Draw(_program, view, table), table);
         _lastClose = (top, frame, t, drawTop) => MenuEquipScreen.Closing(_program, top, view, frame, t, drawTop);
         Show(table);
     }
@@ -149,7 +156,7 @@ public partial class MainMenu
         var gear = screen.Gear; _menuVram!.GearPage(screen.Mounted, gear.WeaponId, gear.SecondGunId, gear.Accessories); _presenter.Invalidate();
         var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
         var view = MenuGearScreen.View(_drawingDisc!, _program, screen, State, world.PlayTime);
-        DrawEntry((top, frame) => MenuGearScreen.Entering(_program, top, view, frame, table), () => MenuGearScreen.Draw(_program, view, table), table);
+        DrawEntry((top, frame) => MenuGearScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuGearScreen.Draw(_program, view, table), table);
         _lastClose = (top, frame, t, drawTop) => MenuGearScreen.Closing(_program, top, view, frame, t, drawTop);
         Show(table);
     }
@@ -171,7 +178,7 @@ public partial class MainMenu
         var text = MenuText.For(_drawingDisc!);
         _menuVram!.ItemsPage(view, text.ItemName, text.ItemDescription, text.Quantity); _presenter.Invalidate();
         var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
-        DrawEntry((top, frame) => MenuItemsScreen.Entering(_program, top, view, frame, table), () => MenuItemsScreen.Draw(_program, view, table), table);
+        DrawEntry((top, frame) => MenuItemsScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuItemsScreen.Draw(_program, view, table), table);
         _lastClose = (top, frame, t, drawTop) => MenuItemsScreen.Closing(_program, top, view, frame, t, drawTop);
         Show(table);
     }
@@ -192,7 +199,7 @@ public partial class MainMenu
         var text = MenuText.For(_drawingDisc!);
         _menuVram!.AbilitiesPage(view, text.EtherName, text.EtherDescription, text.Quantity); _presenter.Invalidate();
         var table = new MenuOrderTable();
-        DrawEntry((top, frame) => MenuAbilitiesScreen.Entering(_program, top, view, frame, table), () => MenuAbilitiesScreen.Draw(_program, view, table, fromStatus: State.Cursor == (int)MainMenuEntry.Status), table);
+        DrawEntry((top, frame) => MenuAbilitiesScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuAbilitiesScreen.Draw(_program, view, table, fromStatus: State.Cursor == (int)MainMenuEntry.Status), table);
         _lastClose = (top, frame, t, drawTop) => MenuAbilitiesScreen.Closing(_program, top, view, frame, t, drawTop);
         Show(table);
     }

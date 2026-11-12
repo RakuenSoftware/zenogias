@@ -37,11 +37,11 @@ public static class MenuItemsScreen
     /// the screen matrix zooms in, its windows (+714h) and pieces through it; a frame without panels or the gold window
     /// (801d2cb4); then Items' loop (801dbec4), drawn through the matrix until the zoom has finished.
     /// </summary>
-    public static bool Entering(MenuProgram program, MainMenuView main, MenuItemsView view, int frame, MenuOrderTable table)
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuItemsView view, int frame, MenuOrderTable table, MenuScreenMatrix? start = null)
     {
         const int Build = 1;
         int top = Build + MenuEntry.SlideOutFrames(main);
-        var matrix = MenuEntry.Matrix(frame, Build);
+        var matrix = MenuEntry.Matrix(frame, Build, start);
         bool built = frame >= Build;
         Frame(program, view, table, built ? matrix : null, built, frame < top ? new MenuEntry.Top(main, Math.Max(0, frame - Build), true, true) : null, true);
         return frame > top && matrix.Settled;

@@ -47,8 +47,15 @@ public static class MenuEntry
     public static void Money(MenuProgram program, Top? top, Action<MenuPacket> add) { if (top is { Gold: true } shown) MenuMainScreen.Money(program, shown.Main.Gold, add); }
 
     /// <summary>The screen matrix <paramref name="frame"/> frames into an entry whose zoom starts (801d1e80) on frame
-    /// <paramref name="zoomFrom"/>: one step a frame from the top level's far matrix.</summary>
-    public static MenuScreenMatrix Matrix(int frame, int zoomFrom) => Matrix(new MenuScreenMatrix(), frame, zoomFrom, zoomIn: true);
+    /// <paramref name="zoomFrom"/>: one step a frame from the top level's matrix.
+    /// <paramref name="start"/> is the matrix as the frame before the entry left it (work+1d8h / +1e0h are kept between entries:
+    /// the launcher's far 800h (8001bef8) until a close, then the close's zoom out, stepped at the top level until it settles
+    /// at e00h with its angle y turned, <see cref="AfterClose"/>); null: the launcher's.</summary>
+    public static MenuScreenMatrix Matrix(int frame, int zoomFrom, MenuScreenMatrix? start = null) => Matrix(start ?? new MenuScreenMatrix(), frame, zoomFrom, zoomIn: true);
+
+    /// <summary>The matrix <paramref name="frames"/> frames after a close started (801d1eb0 on its first frame; 801d1d40 steps
+    /// it every frame of the closing and of the top level after it).</summary>
+    public static MenuScreenMatrix AfterClose(int frames) => frames <= 0 ? MenuScreenMatrix.Near() : Closing(frames - 1);
 
     /// <summary>The screen matrix <paramref name="frame"/> frames after <paramref name="start"/>, its zoom in (801d1e80) or
     /// out (801d1eb0) started on frame <paramref name="zoomFrom"/>, one step (801d1d40) a frame.</summary>
@@ -88,11 +95,11 @@ public static class MenuEntry
     /// panels' slide-out while the screen matrix zooms in; a frame without panels or the gold window (801d2cb4); the options'
     /// unfold 801e86c8(0) (<see cref="MenuArcs.OptionsUnfold"/>); then the loop. Returns false while the opening lasts.
     /// </summary>
-    public static bool PageOpening(MenuProgram program, MainMenuView main, PagePieces pieces, int frame, MenuOrderTable table)
+    public static bool PageOpening(MenuProgram program, MainMenuView main, PagePieces pieces, int frame, MenuOrderTable table, MenuScreenMatrix? start = null)
     {
         int slide = SlideOutFrames(main), unfold = PageBuild + slide;
         if (frame > unfold + MenuArcs.OptionFrames(pieces.Options)) { pieces.Settled(table); return true; }
-        PageFrame(program, pieces, Matrix(frame, PageBuild), frame, frame < unfold ? new Top(main, Math.Max(0, frame - PageBuild), true, true) : null,
+        PageFrame(program, pieces, Matrix(frame, PageBuild, start), frame, frame < unfold ? new Top(main, Math.Max(0, frame - PageBuild), true, true) : null,
             add => MenuArcs.OptionsUnfold(program, 0x801ea1ec + (uint)(pieces.MainCursor * 32), frame - unfold, add), table);
         return false;
     }
