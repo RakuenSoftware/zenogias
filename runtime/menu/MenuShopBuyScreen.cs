@@ -78,11 +78,13 @@ public static class MenuShopBuyScreen
         get { int frame = 13; while (!MenuEntry.Matrix(frame - 1, 1).Settled) frame++; return frame; }
     }
 
-    public static void Draw(MenuProgram program, MenuShopBuyView view, MenuOrderTable table)
+    /// <param name="label">The label is linked: false on the frame a Cancel leaves the list (the oracle's frame after the
+    /// press shows the list without it; the first screen with its text item follows).</param>
+    public static void Draw(MenuProgram program, MenuShopBuyView view, MenuOrderTable table, bool label = true)
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
         // 801ca404: the label item 0 (801cbcf0 mode 1 at (ech, 7eh) .. + width, 8bh).
-        Add(Label(view.LabelWidth));
+        if (label) Add(Label(view.LabelWidth));
         // 801c8e28: the cursor's draw mode; its glyph is not linked on this screen ([work+33ch]+4 clear).
         Add(MenuPacket.DrawMode(5, false, false, 0));
         ListCursor(program, view.Cursor, view.ListTicks, Add);

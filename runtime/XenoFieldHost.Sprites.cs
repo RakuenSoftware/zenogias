@@ -286,9 +286,8 @@ public sealed partial class XenoFieldHost
 
     /// <summary>
     /// 800739c0 after the actor update 8008110c: 80073a4c stores the drawn view heading 800af98e = ratan2(target.z - eye.z,
-    /// target.x - eye.x) - 0x400 of the drawn eye and target (800af880 / 800af890) before this frame's camera step 80073230;
-    /// the facing pass then adds it (80073d98). Retail steps the camera after the scripts; the disc field steps it before
-    /// them (<see cref="CameraFrame"/>), so the drawn points here are the ones retail's 80073a4c reads.
+    /// target.x - eye.x) - 0x400 of the drawn eye and target (800af880 / 800af890) before this frame's camera step 80073230
+    /// (<see cref="CameraFrame"/>, which runs after it); the facing pass then adds it (80073d98).
     /// </summary>
     public void DrawnViewHeading()
     {

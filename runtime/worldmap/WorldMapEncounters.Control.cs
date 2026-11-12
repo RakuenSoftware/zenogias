@@ -41,6 +41,7 @@ public sealed partial class WorldMapEncounters
     /// at the task's ground height (80093978), and the vanish's start (80089160).</summary>
     private void BindTaskEmitters(XenoWorld world)
     {
+        BindParty(world);
         if (Effects == null) return;
         void Trail(int group, bool moving, int x, int y, int z, int heading) => Emit(group, moving, x, Package.GroundHeight(x, z), z, heading);
         void Burst(int group, int x, int y, int z) => Effects!.StartGroup(group, ((short)x, (short)y, (short)z, 0), null);
@@ -79,7 +80,9 @@ public sealed partial class WorldMapEncounters
     /// <summary>8008e2b0: an aboard arrival in mode 1 starts the ship in state 3 at the arrival place and the party heading
     /// 8009c584 (8008e2e4), both from the one arrival routine (<see cref="WorldMapArrivalRoutine"/>: the entry point with
     /// +0x231c, or with travel flag 0x2000 the saved Yggdrasil place and +0x1832).</summary>
-    public void BeginShip(XenoWorld world, WorldMapArrivalPlace place)
+    /// <para>Arrival mode 2 (<paramref name="arrivalMode"/>) starts the hull's surfacing (8008e474 -> state 0x24) in place of the
+    /// init's state; every other step of the init is the same.</para>
+    public void BeginShip(XenoWorld world, WorldMapArrivalPlace place, int arrivalMode = 1)
     {
         var travel = world.WorldMap; var rules = Package.Controls ?? throw new InvalidOperationException("The installed map predates the converted Yggdrasil control.");
         if (!travel.Aboard) throw new InvalidOperationException("A mode-1 Yggdrasil arrival needs the party aboard (travel flag 0x4000).");
@@ -89,6 +92,8 @@ public sealed partial class WorldMapEncounters
             ? WorldMapShip.Flying(Package, rules, travel.YggdrasilType, x << 12, place.Y ?? throw new InvalidOperationException("A travel-mode-7 arrival reads the arrival place's y (8008e388, 8009c5b0), which the arrival left unset."), z << 12, heading, world.PartyCount)
             : new WorldMapShip(Package, rules, travel.TravelMode(false), travel.YggdrasilType, x << 12, z << 12, heading, world.PartyCount);
         Ship.Camera = Camera;
+        if (arrivalMode == 2) Ship.Surface();
+        else if (arrivalMode != 1) throw new InvalidOperationException($"Arrival mode {arrivalMode} hands the map to a scripted Yggdrasil (BeginDeparture), not to the player's ship.");
         // 8008e300 / 8008e3a0: the init writes its place (with its height) to 8009d55c.
         _partyX = Ship.X; _partyZ = Ship.Z; _partyY = Ship.Y;
         // 8008e458..8008e470: the init stores the place (8008e034) and the heading as the saved ones before the first frame
@@ -102,6 +107,8 @@ public sealed partial class WorldMapEncounters
         Trail = new WorldMapPartyTrail(rules, place.X, place.Z, place.Heading);
         StartMembers(world, rules, Trail, travel.TravelMode(false), place);
         // 8008c364 / 8008c690: the Gear tasks start aboard (phase 2, hidden); a riding slot's Gear is on the map (8008c4bc).
+        _aboardGearY = Package.GroundHeight(place.X, place.Z);   // 8008c364 riding: task 4's +0x2c the ground at 8009c5ac
+        _aboardGearPose[0] = _aboardGearPose[1] = 0;              // 8008c28c: animation 0 riding
         for (int slot = 0; slot < 3; slot++)
         {
             _gearTask[slot] = GearTaskLives(world, slot);
@@ -151,7 +158,7 @@ public sealed partial class WorldMapEncounters
 
     /// <summary>What the player task's re-board phases reach: the members, the Gear tasks (revived when their init ended them),
     /// present and riding slots, the hull.</summary>
-    private WorldMapLeader.Party LeaderParty(XenoWorld world) => new(Members, slot => GearTask(slot) ?? Revive(world, slot), () => _parkedGear ??= Revive(world), Present(world), Riding(world), Ship);
+    private WorldMapLeader.Party LeaderParty(XenoWorld world) => LeaderLinks(world, new(Members, slot => GearTask(slot) ?? Revive(world, slot), () => _parkedGear ??= Revive(world), Present(world), Riding(world), Ship));
 
     /// <summary>80097770 to a Gear task whose init ended it (8008c364 returned 3): status 1 with the message, no sprite, the place
     /// 0 and the saved heading (<see cref="WorldMapGearFollower.Revived"/>); its updates store its words from then on.</summary>
@@ -446,6 +453,7 @@ public sealed partial class WorldMapEncounters
         bool board = Ship is { } parkedShip && parkedShip.ParkedFrame(world.WorldMap, world.PartyCount);
         if (Ship != null) ShipMessages(Ship);
         if (board && Ship is { } parked) Board(world, parked);
+        else PartyHandover(world);
     }
 
     /// <summary>8008e7d4..8008eafc, the last rider reported aboard: every present slot sits in its Gear (8008ea9c..8008ead8:
@@ -457,6 +465,8 @@ public sealed partial class WorldMapEncounters
         Reset(world.WorldMap.Flags);
         _partyX = parked.X; _partyZ = parked.Z; _partyY = parked.Y;   // 8008e7e0: the hull's place
         for (int slot = 1; slot < 3; slot++) _aboardGear[slot - 1] = GearTask(slot) is { } task ? (task.X, task.Z, task.Heading) : null;
+        if ((Gear ?? _parkedGear) is { } walkedIn) _aboardGearY = walkedIn.Y;   // aboard (8008ccd4) +0x2c is not copied
+        for (int slot = 1; slot < 3; slot++) _aboardGearPose[slot - 1] = GearTask(slot)?.Pose ?? 0;   // nor the animation (8008d8bc)
         Gear = null; Followers[0] = Followers[1] = null; _parkedFollowers[0] = _parkedFollowers[1] = null; _parkedGear = null;
         if (parked.TravelMode != 0) TravelMode = parked.TravelMode;
         // A type without a branch leaves the hull parked with nobody under the pad (8008e864 -> 8008ea9c).
@@ -465,8 +475,10 @@ public sealed partial class WorldMapEncounters
 
     private bool _resume;
     /// <summary>The return from a battle (8007565c restores the task list; the set-up's branch 80072784..8007280c registers
-    /// each fixed slot's resume routine): the next map frame runs those instead of the updates.</summary>
-    public void ResumeTasks() { _resume = true; _partsResume = true; }
+    /// each fixed slot's resume routine): the next map frame runs those instead of the updates. Before it the set-up placed the
+    /// landmark instances again (8007244c: 80084580 clears +0), so the hull's instances 1..3 are shown until a resume hides them;
+    /// slot 8's instances have their placement matrices until its next update (<see cref="WorldMapShipParts.Turned"/>).</summary>
+    public void ResumeTasks() { _resume = true; _partsResume = true; if (Ship != null) Ship.PartsHidden = false; ShipParts?.Placed(); }
     private bool _partsResume;
 
     /// <summary>The resume frame: each fixed party slot runs its resume routine instead of its update: the player task 8008a52c
@@ -494,6 +506,8 @@ public sealed partial class WorldMapEncounters
                 else _parkedFollowers[slot - 1] = null;
                 continue;
             }
+            if (slot == 0 && Gear == null && _parkedGear == null && placed.Rides) _aboardGearY = Package.GroundHeight(placed.X, placed.Z);
+            if (slot > 0 && Gear == null && placed.Rides) _aboardGearPose[slot - 1] = 0;
             if (slot == 0) (Gear ?? _parkedGear)?.Resume(placed.X, placed.Z, hidden, pose, placed.Hidden);
             else GearTask(slot)?.Resume(placed.X, placed.Z, hidden, pose);
         }
@@ -516,14 +530,14 @@ public sealed partial class WorldMapEncounters
             if (GearTask(slot) is { } task) { task.Frame(world.WorldMap, InGear(world, slot), world.PartyIdentity(slot)); StoreGear(world, slot, task.X, task.Z, task.Heading); }
     }
 
-    /// <summary>80097770 from the Yggdrasil task to the hull's turning parts (slot 8) and the camera tasks (slots 9 and 10), which
-    /// read them in this frame's later pass. Slot 11 (the screen offset 8009be0c, 800922ac) is not modelled: the scene's camera
-    /// keeps its centre.</summary>
+    /// <summary>80097770 from the Yggdrasil task to the hull's turning parts (slot 8), the camera tasks (slots 9 and 10) and the
+    /// screen centre (slot 11, <see cref="WorldMapScreenOffset"/>), which read them in this frame's later pass.</summary>
     private void ShipMessages(WorldMapShip ship)
     {
         if (Camera is not { } camera) return;
         foreach (var (slot, message) in ship.Messages)
             if (slot == 9) camera.MessageWorld(message); else if (slot == 10) camera.MessageCamera(message); else if (slot == 8) ShipParts?.Send(message);
+            else if (slot == 11) ScreenOffset?.Send(message);
     }
 
     /// <summary>One map frame of the controlled mover, then the map loop's encounter check over its exit group.
@@ -542,7 +556,12 @@ public sealed partial class WorldMapEncounters
             // Tasks 2, 3, 4, 5, 6 and then the parked ship (7) in the runner's order (80099e8c).
             bool confirm = false;
             // Task 1 first: while slot 0 rides it is hidden on its Gear (8008ab6c).
-            if ((Riding(world) & 1) != 0) Leader?.Ride(gear);
+            // After the walk to the Gears it stays in phase 2 (8008abb4: the Yggdrasil's place), which nothing but a message ends.
+            if ((Riding(world) & 1) != 0)
+            {
+                if (Leader is { State: not (0 or 1) } aboard) aboard.Frame(0, 0, 0, TravelMode, FootCylinders, LeaderParty(world));
+                else Leader?.Ride(gear);
+            }
             PartyTasks(world, riding =>
             {
                 stepped = gear.Frame(held, pressed, camera, world.WorldMap, out confirm, GearTasks, Present(world), riding, Members);
@@ -582,19 +601,22 @@ public sealed partial class WorldMapEncounters
                 // 8008f938 / 8008f968: the members get message 3 (phase 1: on their Gears, hidden).
                 foreach (var member in Members) member?.Send(3);
                 Trail ??= new WorldMapPartyTrail(Package.Controls!, ship.X, ship.Z, ship.Heading);
-                Gear = new WorldMapGear(Package, Package.Controls!, ship, Trail);
+                // 8008f90c: message 3 to task 4 aboard (phase 2), taken at its next update (8008c928: phase 0x30).
+                Gear = WorldMapGear.Aboard(Package, Package.Controls!, ship, Trail, _aboardGearY); Gear.SendDescent();
                 // 8008f918..8008f980: messages 5:3 and 6:3 go to the Gears of the present slots 1 and 2.
                 // The party Gears keep their +0x58 through the ride (message 3 does not set it).
-                for (int slot = 1; slot < 3; slot++) Followers[slot - 1] = world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot ? new WorldMapGearFollower(Package.Controls!, ship, Trail, 4 + slot, _gearSpacing?[slot - 1]) { Direction = world.WorldMap.Saved[3 + slot] } : null;
-                foreach (var follower in Followers) follower?.StandAboard(ship);
+                for (int slot = 1; slot < 3; slot++) Followers[slot - 1] = world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot ? WorldMapGearFollower.Aboard(Package.Controls!, ship, Trail, 4 + slot, _gearSpacing?[slot - 1], _aboardGearPose[slot - 1]) : null;
+                for (int slot = 1; slot < 3; slot++) if (Followers[slot - 1] is { } follower) follower.Direction = world.WorldMap.Saved[3 + slot];
                 for (int slot = 0; slot < 3; slot++) _gearTask[slot] = world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot;
                 _parkedGear = null; _parkedFollowers[0] = _parkedFollowers[1] = null;
             }
             else if (happened == WorldMapShipEvent.Exit) Confirmed = 1;
-            else if (happened == WorldMapShipEvent.Dock) throw new InvalidOperationException("The Yggdrasil docking sequence (exit kind 2, 8008f2a4, states 0x20..0x22) is not converted.");
+            // The dock (8008f2a4) runs in the ship's states 0x20..0x22; their end leaves the map (8008faac: 8009d554 = 0).
+            else if (happened == WorldMapShipEvent.Docked) Enabled = false;
             else if (happened == WorldMapShipEvent.Bridge) throw new InvalidOperationException("The return to the Yggdrasil bridge (triangle, 8007193c -> 290:3) is not converted.");
         }
         SeaObjects?.Advance(world);   // the object tasks (slots 15..) after the movers (slots 4..7)
+        ObjectAngles();
         // A map that is not armed never steps; the loop's toggle is served all the same.
         if (Armed && stepped) Step(world.NextRandom);
         // 800714c8..80071564: the mount toggle the Gear's pad read raised (80090a18: L2 and R2 newly held together) is served

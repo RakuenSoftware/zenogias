@@ -1,4 +1,5 @@
 using System;
+using Xeno.Battling;
 
 namespace Xeno;
 
@@ -16,6 +17,12 @@ public sealed class WorldMapShipParts
     public int AngleThree { get; private set; } = 0x40;
     public int SpeedTwo { get; private set; }
     public int SpeedThree { get; private set; }
+    /// <summary>Whether an update has written the instances' matrices since the set-up placed them (80084580: the placement's
+    /// RotMatrixYXZ); the init 800906e0 and the battle-return resume 800907c4 only hang the instances from instance 0.</summary>
+    public bool Turned { get; private set; }
+    /// <summary>Whether instances 2 and 3 hang from instance 0 (+0x50, 800848b4 in the init and the resume); the set-up's
+    /// placement 80084580 clears it.</summary>
+    public bool Hung { get; private set; } = true;
 
     private static bool _verified;
 
@@ -44,7 +51,11 @@ public sealed class WorldMapShipParts
 
     /// <summary>800907c4 (registered at 80072804 on the return from a battle): the instances hang from instance 0 again; the
     /// words stay.</summary>
-    public void Resume() { }
+    public void Resume() => Hung = true;
+
+    /// <summary>The set-up on the return from a battle placed the landmark instances again (8007244c, 80084580): placement
+    /// matrices, no parent, until the resume and the next update.</summary>
+    public void Placed() { Turned = false; Hung = false; }
 
     /// <summary>800907f4.</summary>
     public void Frame()
@@ -70,5 +81,44 @@ public sealed class WorldMapShipParts
                 break;
         }
         AngleTwo = unchecked(AngleTwo + SpeedTwo); AngleThree = unchecked(AngleThree - SpeedThree);
+        Turned = true;
+    }
+
+    /// <summary>Landmark instance <paramref name="instance"/> (2 or 3) as the draw reads it: its matrix +0x20 (800909b4..800909f8:
+    /// RotMatrix 8004abbc of (0, +0x50 / +0x54 as a halfword, the instance's +0x1c), else the placement's RotMatrixYXZ) and its
+    /// place as the draw's chain loop takes it, (x, y, -(+0x10)) with +0x10 the negated placement z (800846bc..800846c8).</summary>
+    public void Local(WorldMapPackage map, int instance, out BattlingMatrix local)
+    {
+        if (instance is not (2 or 3)) throw new ArgumentOutOfRangeException(nameof(instance), instance, "Slot 8 turns landmark instances 2 and 3.");
+        var p = map.Placements[instance];
+        local = default;
+        if (Turned)
+        {
+            var m = Xeno.Battle.BattleCamera.RotMatrix(0, (short)(instance == 2 ? AngleTwo : AngleThree), (short)p.RotationZ);
+            local.M00 = m.M11; local.M01 = m.M12; local.M02 = m.M13; local.M10 = m.M21; local.M11 = m.M22; local.M12 = m.M23; local.M20 = m.M31; local.M21 = m.M32; local.M22 = m.M33;
+        }
+        else BattlingMath.RotMatrixYXZ((short)p.RotationX, (short)p.RotationY, (short)p.RotationZ, ref local);
+        local.Tx = p.X; local.Ty = p.Y; local.Tz = p.Z;
+    }
+
+    /// <summary>Instance 0 as the Yggdrasil task leaves it for the draw: the matrix RotMatrixYXZ(-(+0x70 &gt;&gt; 12), +0x48, 8009bd3c)
+    /// (8008ed48..8008ed78, 8008f17c..8008f1a8, 8008e614..8008e640) and the place +0x28..+0x30 &gt;&gt; 12 (80090620..80090660), whose
+    /// z the draw negates (80084a68).</summary>
+    public static BattlingMatrix Hull(int pitch, int heading, int roll, int x, int y, int z)
+    {
+        var hull = new BattlingMatrix();
+        BattlingMath.RotMatrixYXZ((short)-(pitch >> 12), (short)heading, (short)roll, ref hull);
+        hull.Tx = x >> 12; hull.Ty = y >> 12; hull.Tz = -(z >> 12);
+        return hull;
+    }
+
+    /// <summary>The matrix the landmark draw 800848f4 draws instance 2 or 3 with: its chain loop (800849ac..80084bac) composes
+    /// the instance with the one it hangs from (800848b4: instance 0; none: its own matrix and place) as CompMatrix does, the parent's rotation times the
+    /// instance's (MVMVA per column, IR) and the parent's rotation applied to the low halves of the instance's place plus the
+    /// parent's place (MVMVA with TR).</summary>
+    public void Drawn(WorldMapPackage map, int instance, in BattlingMatrix hull, out BattlingMatrix drawn)
+    {
+        Local(map, instance, out var local);
+        if (Hung) BattlingMath.Compose(hull, local, out drawn); else drawn = local;
     }
 }

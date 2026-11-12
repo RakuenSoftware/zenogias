@@ -146,6 +146,7 @@ public sealed partial class WorldMapEncounters
             FootTasks(world);
         }
         SeaObjects?.Advance(world);   // the object tasks (slots 15..) run their updates, or their resume inits (WorldMapSeaObjectSet)
+        ObjectAngles();
         if (!Armed) { Due = 0; return false; }
         if (stepped) Step(world.NextRandom);
         bool start = Gear == null && !Aboard && Check(_partyX, _partyZ, world.Variables.Read(0, false), busy, world.NextRandom);
@@ -153,8 +154,8 @@ public sealed partial class WorldMapEncounters
         return start;
     }
 
-    /// <summary>A scripted Yggdrasil departure owns the map while it flies (arrival modes 2..5 start one,
-    /// 8008e474); encounters, the party task and the menu read are idle then.</summary>
+    /// <summary>A scripted Yggdrasil sequence owns the map while it runs (arrival modes 3, 4 and 5 start one, 8008e474; mode 2 is
+    /// the player's ship surfacing, BeginShip); encounters, the party task and the menu read are idle then.</summary>
     public WorldMapYggdrasil? Departure { get; private set; }
     /// <summary>The departure's arrival mode once it has named its field (8008fef8..8008ff38), else 0.</summary>
     public int DepartureFinished { get; private set; }
@@ -180,9 +181,10 @@ public sealed partial class WorldMapEncounters
     public bool AdvanceDeparture(XenoWorld world)
     {
         if (Departure is not { } ship || DepartureFinished != 0) return false;
-        ship.Camera ??= Camera;
+        ship.Camera ??= Camera; ship.Surface ??= Surface;
         bool done = ship.Advance(); ship.Store(world.WorldMap); DepartureFrames++;
-        if (Camera is { } camera) foreach (var (slot, message) in ship.Messages) if (slot == 9) camera.MessageWorld(message);
+        // 80097770 to the camera tasks: slot 9 (0xf 8008fd34, 0x10 8008fff0, 0x11 800902f0), slot 10 (0x11 8009022c).
+        if (Camera is { } camera) foreach (var (slot, message) in ship.Messages) if (slot == 9) camera.MessageWorld(message); else if (slot == 10) camera.MessageCamera(message);
         // The runner (80097800) passes the object tasks (slots 15..) after the ship (slot 7) while it flies the departure too.
         SeaObjects?.Advance(world);
         if (done) { DepartureFinished = _departureMode; Enabled = false; }

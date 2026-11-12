@@ -37,8 +37,9 @@ public readonly record struct MenuWindow(int Slot, int X, int Y, int Width, int 
 /// without +714h is projected through an identity rotation and translation (0, 0, 200h) of its own (801d0cd8..801d0d1c),
 /// one with +714h through the screen's matrix (801d1d40: RotMatrix of work+1d8h, translation work+1e0h), which is the same
 /// identity at z 200h once the screen's zoom (work+329h) has finished. With SetGeomOffset(160, 112) and SetGeomScreen(512)
-/// (8001be14) the projection is then exactly (160 + vx, 112 + vy): that settled case is what is drawn here. The opening
-/// growth (801d3b00, +20h a frame in each axis about the centre) and the screen's zoom are not modelled.
+/// (8001be14) the projection is then exactly (160 + vx, 112 + vy). A window opened with the opening flag grows through
+/// 801d3b00 (<see cref="Grown"/>); one with +714h follows the screen's zoom (<see cref="Link(MenuProgram, MenuOrderTable,
+/// IEnumerable{MenuWindow}, MenuScreenMatrix?)"/>).
 /// </summary>
 public static class MenuWindows
 {
@@ -109,6 +110,23 @@ public static class MenuWindows
         Add(MenuPacket.ShadedQuad(centre, [Grey, Grey, Grey, Grey], semi: true));
         Add(MenuPacket.DrawMode(MenuPacket.Page(0, 0, top.PageX, top.PageY), false, false, 0));
     }
+
+    /// <summary>
+    /// 801d3b00, the windows' opening element (one call a frame while [33ch]+27h+slot is set and the record's +11h is clear):
+    /// the current width (+8) and height (+ah) each grow by 20h up to the window's (+4, +6), and the window is rebuilt
+    /// (801d4d1c) at that size about the rectangle's centre: x + w/2 - current w/2, y + h/2 - current h/2 (halfword shifts).
+    /// <paramref name="calls"/>: the element's calls so far (1 on the first frame the window shows).
+    /// </summary>
+    public static MenuWindow Grown(MenuWindow window, int calls)
+    {
+        if (calls <= 0) throw new ArgumentOutOfRangeException(nameof(calls), "A growing window shows from the element's first call.");
+        int w = Math.Min(window.Width, 0x20 * calls), h = Math.Min(window.Height, 0x20 * calls);
+        return window with { X = (ushort)(window.X + (window.Width >> 1) - (w >> 1)), Y = (ushort)(window.Y + (window.Height >> 1) - (h >> 1)), Width = w, Height = h };
+    }
+
+    /// <summary>The call of 801d3b00 that finds both axes grown and sets +11h (the window open; 801d2fd8 stops waiting):
+    /// the first call k with 20h*k reaching both the width and the height.</summary>
+    public static int OpeningCalls(MenuWindow window) => Math.Max((window.Width + 0x1f) / 0x20, (window.Height + 0x1f) / 0x20);
 
     /// <summary>(n - 16) / 2, rounded toward zero (801d3ff8: srl 31, addu, sra 1).</summary>
     private static int Half(int size) { int span = (short)(size - 16); return (span + (int)((uint)span >> 31)) >> 1; }

@@ -163,7 +163,7 @@ internal static class WorldMapCutsceneContracts
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         using var set = Xeno.Disc.XenoDiscSet.Open(discs);
         var program = WorldMapProgram.Load(set.Disc(1));
-        int cases = 0, frames = 0, drawn = 0, live = 0, cameraFrames = 0; var records = new System.Collections.Generic.SortedSet<int>();
+        int cases = 0, frames = 0, drawn = 0, live = 0, cameraFrames = 0, returns = 0; var records = new System.Collections.Generic.SortedSet<int>();
         var yaws = new System.Collections.Generic.HashSet<int>(); var distances = new System.Collections.Generic.HashSet<int>(); var steps = new System.Collections.Generic.SortedSet<int>();
         static int PitchWord(WorldMapCamera camera) => camera.PitchAccumulated;
         foreach (var expected in document.RootElement.EnumerateArray())
@@ -174,22 +174,24 @@ internal static class WorldMapCutsceneContracts
             var owner = new WorldMapEncounters(package, true);
             var world = new XenoWorld { RandomSeed = expected.GetProperty("seed").GetUInt32() };
             owner.StartEffects(1); int frame = 0; WorldMapCamera? camera = null; int[]? last = null;
+            int battle = expected.TryGetProperty("battle_frame", out var battleFrame) ? battleFrame.GetInt32() : -1;
             foreach (var row in expected.GetProperty("frames").EnumerateArray())
             {
+                if (frame == battle) { BattleReturn($"record {record} battle at frame {frame}", world, owner, expected.GetProperty("returned")); returns++; }
                 var place = row.GetProperty("place").EnumerateArray().Select(value => value.GetInt32()).ToArray();
                 string where = $"record {record} frame {frame}";
                 // The followed place's height is the ground under it (80093978, as the mover 80095414 stands the party).
                 if (package.GroundHeight(place[0], place[2]) != place[1]) throw new Exception($"{where}: ground {package.GroundHeight(place[0], place[2]):x}, retail {place[1]:x}.");
-                int[] followed = [place[0], place[1], place[2], 0];
                 if (camera == null)
                 {
                     // The set-up's inits read the place before the first frame's move (camera_start: x, y, z, 0, heading).
                     var at = expected.GetProperty("camera_start").EnumerateArray().Select(value => value.GetInt32()).ToArray();
-                    camera = new WorldMapCamera(package); camera.Start(1, at.AsSpan(0, 4), at[4]);
+                    if (package.GroundHeight(at[0], at[2]) != at[1]) throw new Exception($"{where}: start ground differs.");
+                    owner.Follow(at[0], at[2]); owner.StartCamera(1, at[4]); camera = owner.Camera!;
                 }
                 // The oracle rows are places: a frame moves when its place differs from the last (the leader's velocity).
                 owner.FootTrail(last != null && (last[0] != place[0] || last[2] != place[2]), place[0], place[1], place[2], place[3]); last = place;
-                camera.Frame(row.GetProperty("held").GetInt32(), followed, place[3]); cameraFrames++;
+                owner.Follow(place[0], place[2]); owner.CameraFrame(row.GetProperty("held").GetInt32(), place[3]); cameraFrames++;
                 static int[] Ints(JsonElement array) => array.EnumerateArray().Select(value => value.GetInt32()).ToArray();
                 var c = camera; var view = c.View;
                 int[] mine = [view.M00, view.M01, view.M02, view.M10, view.M11, view.M12, view.M20, view.M21, view.M22, view.Tx, view.Ty, view.Tz];
@@ -213,7 +215,41 @@ internal static class WorldMapCutsceneContracts
             }
             cases++; records.Add(record);
         }
-        Console.WriteLine($"XENO_WORLDMAP_PLAYABLE_EFFECTS_PASS cases={cases} frames={frames} live_particles={live} drawn_packets={drawn} records={string.Join(',', records)} camera_frames={cameraFrames} views_from=80091430,800914d0,80091b54,80091c18,80091ff8,80096f18,80097440 yaws={yaws.Count} distances={distances.Count} distance_steps={string.Join('/', steps)}");
+        Console.WriteLine($"XENO_WORLDMAP_PLAYABLE_EFFECTS_PASS cases={cases} frames={frames} battle_returns={returns} live_particles={live} drawn_packets={drawn} records={string.Join(',', records)} camera_frames={cameraFrames} views_from=80091430,800914d0,80091b54,80091c18,80091ff8,80096f18,80097440 yaws={yaws.Count} distances={distances.Count} distance_steps={string.Join('/', steps)}");
+    }
+
+    /// <summary>The map's state after a battle (<see cref="WorldMapEncounters.ReturnFromBattle"/>) against the retail return the
+    /// oracle runs (validate_worldmap_cutscenes.battle_return: the save 80075460, the module runner's clear 80019560 of
+    /// 8009bbb4..8009d80c, the set-up's stores, the restore 8007565c, 80088f64, 80097cb8, 8007290c..8007293c): the L2+R2 words,
+    /// the encounters due, the cylinder count, the draw form, the draw clock and wave phase, the screen offset, the camera
+    /// angles, record, up vector, view, target, window and distance, and the emitter and particle digests.</summary>
+    private static void BattleReturn(string where, XenoWorld world, WorldMapEncounters owner, JsonElement returned)
+    {
+        // The player holds L2+R2 as the battle starts: the pad read (80090a18 in the oracle; FootToggle's read here, with an exit
+        // shown so it only reads) leaves 8009c7e8 set.
+        owner.FootToggle(world, 3, true, owner.X, owner.Z);
+        if ((owner.ToggleHeld ? 1 : 0) != returned.GetProperty("left_toggle_held").GetInt32()) throw new Exception($"{where}: L2+R2 held {owner.ToggleHeld} as the battle starts, retail {returned.GetProperty("left_toggle_held")}.");
+        var words = returned.GetProperty("words");
+        owner.ReturnFromBattle();
+        var c = owner.Camera!; var view = c.View;
+        static int[] Ints(JsonElement array) => array.EnumerateArray().Select(value => value.GetInt32()).ToArray();
+        void Same(string what, int[] own, int[] retail) { if (!own.SequenceEqual(retail)) throw new Exception($"{where}: {what} [{string.Join(',', own)}], retail [{string.Join(',', retail)}]."); }
+        void Word(string what, int own, string key) => Same(what, [own], [words.GetProperty(key).GetInt32()]);
+        Word("L2+R2 held 8009c7e8", owner.ToggleHeld ? 1 : 0, "toggle_held");
+        Word("encounters due 8009d80c", owner.Due, "due");
+        Word("cylinder count 8009bd04", owner.SeaObjects?.Cylinders.Count ?? 0, "count");
+        Word("draw form 8009d144", c.DrawForm, "form");
+        Word("draw clock 8009c5bc", owner.Surface.Clock, "clock");
+        Word("wave phase 8009c618", owner.Surface.Phase, "phase");
+        Same("angles 8009bd38", [c.Pitch, c.Yaw, c.Roll], Ints(words.GetProperty("angles")));
+        Same("camera record 8009bd40", c.Camera.Select(value => (int)value).ToArray(), Ints(words.GetProperty("camera")));
+        Same("up 8009bd50", c.Up, Ints(words.GetProperty("up")));
+        Same("view 8009c808", [view.M00, view.M01, view.M02, view.M10, view.M11, view.M12, view.M20, view.M21, view.M22, view.Tx, view.Ty, view.Tz], Ints(words.GetProperty("view")));
+        Same("target 8009be28", c.Target, Ints(words.GetProperty("target")));
+        Same("window 8009bbb4", c.Window, Ints(words.GetProperty("window")));
+        Same("distance 8009d3f0", [c.Distance], [words.GetProperty("distance").GetInt32()]);
+        var effects = words.GetProperty("effects"); var (emitters, particles) = owner.Effects!.Digests();
+        if (emitters != effects[0].GetString() || particles != effects[1].GetString() || owner.Effects.Live != effects[2].GetInt32()) throw new Exception($"{where}: emitters {emitters} particles {particles} live {owner.Effects.Live}, retail {effects[0]} {effects[1]} {effects[2]}.");
     }
 
     /// <summary>The sea surface 80093a5c (<see cref="WorldMapPackage.SurfaceHeight"/>) against the retail routine run by the

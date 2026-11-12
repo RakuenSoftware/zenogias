@@ -566,7 +566,60 @@ PADS={60:0x4,61:0x4,200:0x8,330:0xc,331:0xc,332:0xc,450:0x8}
 MOVER=0x801cd000               # a task record for 8008c1dc (+0x28..+0x30 the place, +0x5c the heading)
 
 
-def playable(disc,progress,start=None,frames=600):
+# The map's return from a battle (validate_worldmap_cutscenes.playable(battle=n)): the module runner 80019acc clears the map
+# module's bss (record 8001808c + 3 * 16 {entry 80070cfc, 8009bbb0, 8009d80c, clear 1}; the jal 80019560 at 80019b64), then the
+# entry's set-up runs with 8009c894 = 1 (80070f78).
+MODULES,SAVE,RESTORE,BSS_CLEAR=0x8001808c,0x80075460,0x8007565c,0x80019560
+# The words of the battle return the C# owners hold (WorldMapEncounters.ReturnFromBattle), exported after the set-up.
+RETURN_WORDS={'toggle_held':0x8009c7e8,'toggle_request':0x8009bd34,'toggle_both':0x8009cec0,'due':0x8009d80c,'count':0x8009bd04,
+              'form':0x8009d144,'fade_colour':0x8009cca4,'fade_step':0x8009d3cc,'fading':0x8009c178,'clock':CLOCK,'phase':0x8009c618,'centre':CENTRE_Y,
+              'shown':0x8009bd24,'message':0x8009ce68}
+
+
+def battle_return(box,cut,retail,progress):
+    """The map leaves for a battle and comes back, as retail code where the sandbox holds the state: the battle exit's save
+    80075460 (the task list [8009be24] and the saved words into 8005a4e4..); the module runner's clear 80019560 over the module
+    record's range (8009bbb4..8009d80c, every word); then the entry and the playable set-up 80072238 in their order with
+    8009c894 = 1. Run as retail code: 80071b9c (80070ff4, the record words for mode 1 and the progress), the set-up's constant
+    stores 800722c4..80072374 (the base matrix copy, the fader words, 8009d804, the L2+R2 words 8009cec0 / 8009c7e8 / 8009bd34,
+    8009d144, 8009c178, the frame hook), the restore 8007565c (80072424), 80088f64 (800724a8), 80097cb8(8009be28) (80072548,
+    its chunk loads and sea draw stubbed), 8007290c..8007293c and 8008901c (80072944). Put back as the set-up's own writers
+    put them (the sandbox does not run those loaders): the record's files (80071ef0 at 80072298 reads them again: chunk
+    table 8009c184, metadata, exit groups, regions; [8009bcc0] = metadata + 0x18 by 800735e4), H 8009bcdc = 0x100 (80072bd0),
+    the task list [8009be24] (8009766c at 800722bc, cleared by 800976c8), the travel mode 8009be10 = 1 (80075e70 in 80075d4c,
+    on foot), the draw buffers 8009be3c / 8009d7f0 (the frame loop 80071300). Not run: the sound, CD, GPU and the party / Gear
+    tasks' 80075d4c (no party task here); the resume registrations (80072784..80072908) register no routine in slots 9 and 10,
+    which keep their restored records. Returns the exported words after the set-up and every nonzero word of the range."""
+    # The player holds L2+R2 as the battle starts: the movers' pad read 80090a18 (retail code) leaves 8009c7e8 = 1.
+    box.half(HELD,3);box.call(0x80090a18);left=box.word(0x8009c7e8);box.half(HELD,0)
+    box.call(SAVE)
+    record=MODULES+3*16;entry,start,end,clears=(box.word(record+o)&0xffffffff for o in (0,4,8,12))
+    assert (entry,start,end,clears)==(0x80070cfc,0x8009bbb0,0x8009d80c,1) and box.word(0x80019b64)&0xffffffff==0x0c006558,('Unverified map module record',hex(entry),hex(start),hex(end),clears)
+    box.call(BSS_CLEAR,start,end)
+    assert all(b==0 for b in box.read(start+4,end+4-(start+4))),'80019560 left words in the range'
+    box.call(0x80071b9c,1,progress)
+    box.load_map(retail);box.word(EMITTERS,0x80180000+struct.unpack_from('<I',retail.metadata,0x18)[0])
+    box.write(0x8009c184,struct.pack('<256I',*(0x80100000+index*2048 for index in range(256))))
+    box.word(0x8009bcdc,PROJECTION);box.word(TASKS,LIST);cut.call(CLEAR)
+    box.cpu.emu_start(0x800722c4,0x80072378,count=10000)
+    box.word(0x8009c894,1);cut.call(RESTORE)
+    box.word(0x8009be10,1)
+    cut.call(EFFECTS_INIT)
+    for target in cut.calls(0x80097cb8)[0]:cut.stub(target)
+    cut.cpu.reg_write(UC_MIPS_REG_A0,TARGET);cut.call(0x80097cb8);cut.restore()
+    box.write(0x8009c184,struct.pack('<256I',*(0x80100000+index*2048 for index in range(256))))
+    box.cpu.emu_start(0x8007290c,0x8007293c,count=100000)
+    cut.call(PACKETS_INIT)
+    box.word(0x8009be3c,0x8009bc40);box.word(0x8009d7f0,1)
+    words={name:box.word(address) for name,address in RETURN_WORDS.items()}
+    words.update(angles=list(struct.unpack('<3h',box.read(ANGLES,6))),camera=list(struct.unpack('<8h',box.read(CAMERA,16))),up=list(struct.unpack('<3i',box.read(CAMERA+0x10,12))),
+        view=list(struct.unpack('<9h',box.read(VIEW,18)))+list(struct.unpack('<3i',box.read(VIEW+0x14,12))),target=list(struct.unpack('<4i',box.read(TARGET,16))),
+        window=list(struct.unpack('<3i',box.read(WINDOW,12))),distance=box.word(DISTANCE),effects=cut.effects())
+    nonzero=[[start+4+at,struct.unpack_from('<I',box.read(start+4,end+4-(start+4)),at)[0]] for at in range(0,end-start,4)]
+    return dict(words=words,left_toggle_held=left,nonzero=[[a,v] for a,v in nonzero if v])
+
+
+def playable(disc,progress,start=None,frames=600,battle=None):
     """The playable map's effects (--export-playable): the record mode 1 selects for the progress (80071b9c, which writes its
     index, the configuration, to 8009c610); 80088f64 and 8008901c as the set-up runs them; the set-up's own instructions
     8007290c..80072938 (group 0xe started when 8009c610 is 0); then per frame the party task's trail (8008a8a8..8008a930: a
@@ -599,8 +652,9 @@ def playable(disc,progress,start=None,frames=600):
         y=wrap(box.call(0x80093978,x,z));box.write(FOLLOWED,struct.pack('<4i',x,y,z,0));box.half(FOLLOWED_HEADING,heading);return y
     y=follow(x,z);camera_start=[x,y,z,0,heading]
     for slot,init in ((9,0x80091430),(10,0x80091b54)):box.call(init,slot)
-    rows=[];last=None
+    rows=[];last=None;returned=None
     for frame in range(frames):
+        if frame==battle:returned=battle_return(box,cut,retail,progress)
         buffer=box.word(0x8009be3c)&0xffffffff;box.word(0x8009be3c,0x8009bc40+0x78 if buffer==0x8009bc40 else 0x8009bc40);box.word(0x8009d7f0,box.word(0x8009d7f0)==0)
         if frame%50!=49:x+=6<<12;z+=3<<12
         y=follow(x,z);held=PADS.get(frame,0);box.half(HELD,held)
@@ -619,7 +673,9 @@ def playable(disc,progress,start=None,frames=600):
         target=list(struct.unpack('<4i',box.read(TARGET,16)))
         rows.append(dict(place=[x,y,z,heading],held=held,moving=int(moving),view=view,target=[target[0]>>12,target[2]>>12],target_words=target,
             angles=list(struct.unpack('<3h',box.read(ANGLES,6))),camera=list(struct.unpack('<8h',box.read(CAMERA,16))),distance=box.word(DISTANCE),slots=slots,centre=box.half(CENTRE_Y),effects=cut.effects(),draw=cut.packets(),seed=box.word(SEED)&0xffffffff,terrain=box.call(0x80093f18,MOVER+0x28)))
-    return dict(progress=progress,record=record,index=record,start=list(start or ()),seed=PLAYABLE_SEED,camera_start=camera_start,frames=rows)
+    case=dict(progress=progress,record=record,index=record,start=list(start or ()),seed=PLAYABLE_SEED,camera_start=camera_start,frames=rows)
+    if battle is not None:case.update(battle_frame=battle,returned=returned)
+    return case
 
 
 def main():
@@ -672,9 +728,11 @@ def main():
             playables=[]
             # Progress 0 (configuration 0: group 0xe runs) and 30 (configuration 1); the start (17408, 11776) walks
             # in and out of terrain type 3 nine times in 600 frames on both records.
-            for progress,start in ((0,None),(0,(17408,11776)),(30,(17408,11776))):
-                case=playable(disc,progress,start);playables.append(case);rows=case['frames']
-                print(f'XENO_WORLDMAP_PLAYABLE_EFFECTS record={case["record"]} index={case["index"]} frames={len(rows)} live={sum(r["effects"][2] for r in rows)} drawn={sum(r["draw"][1] for r in rows)} moving={sum(r["moving"] for r in rows)} terrain3={sum(r["terrain"]==3 for r in rows)}',flush=True)
+            # A battle return at frame 300 (the camera turned, group 0xe and the trail live) on configurations 0 and 1.
+            for progress,start,battle in ((0,None,None),(0,(17408,11776),None),(30,(17408,11776),None),(0,None,300),(30,(17408,11776),300)):
+                case=playable(disc,progress,start,battle=battle);playables.append(case);rows=case['frames']
+                back=f' battle_at={battle} returned_live={case["returned"]["words"]["effects"][2]} left_live={rows[battle-1]["effects"][2]} nonzero_words={len(case["returned"]["nonzero"])} camera_record={case["returned"]["words"]["camera"]} view0={case["returned"]["words"]["view"][0]}' if battle else ''
+                print(f'XENO_WORLDMAP_PLAYABLE_EFFECTS record={case["record"]} index={case["index"]} frames={len(rows)} live={sum(r["effects"][2] for r in rows)} drawn={sum(r["draw"][1] for r in rows)} moving={sum(r["moving"] for r in rows)} terrain3={sum(r["terrain"]==3 for r in rows)}'+back,flush=True)
             args.export_playable.write_text(json.dumps(playables,separators=(',',':'))+'\n')
     if args.export_cases:args.export_cases.write_text(json.dumps(cases,separators=(',',':'))+'\n')
     if args.export_setups:args.export_setups.write_text(json.dumps(setups,separators=(',',':'))+'\n')

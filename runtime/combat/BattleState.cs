@@ -209,6 +209,9 @@ public sealed class BattleState
     /// <summary>Retail [800c3eac]+2cch/+2d6h: this turn's on-foot input codes (0 = X, 2 = 1-AP, 3 = 2-AP input), cleared at turn start (80085e78).</summary>
     public readonly byte[] InputCodes = new byte[FootDeathblowPatterns.Width];
     public int InputCount;
+    /// <summary>Retail [800c3eac]+2e4h: on-foot Deathblows triggered this turn (80081e14 raises it when an X input completes a
+    /// learned pattern with three AP left; 800801f4 clears it as the turn begins). The input display (800861d0) reads it.</summary>
+    public int DeathblowsTriggered;
     /// <summary>Retail Gear attack input: completed inputs this turn ([800c3eac]+2e7h), the opened Deathblow tier (+2cch, -1 when closed) and the level latched at turn start (800d2c34).</summary>
     public int GearStep, GearTier = -1, GearTurnLevel;
     public bool FormationCommitted;

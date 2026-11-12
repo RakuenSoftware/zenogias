@@ -9,10 +9,10 @@ namespace Xeno.Tests.Domain;
 internal static class MainMenuContracts
 {
     private static void Require(bool condition,string message) { if(!condition)throw new Exception(message); }
-    public static void Run(string file)
+    public static void Run(string file,string image)
     {
         using var fixture=JsonDocument.Parse(File.ReadAllText(file));var root=fixture.RootElement;int cases=0;
-        var catalog=MenuCatalogSource.MainMenu;
+        MenuCatalogSource.Image??=image;var catalog=MenuCatalogSource.MainMenu;
         Require(catalog.Labels.SequenceEqual(new[]{"Exit","File","Gear","Abilities","Items","Equip","Status"}) && catalog.Names[0]=="Fei","The installed main-menu catalogue lost its original order.");
 
         foreach(var test in root.GetProperty("gates").EnumerateArray())

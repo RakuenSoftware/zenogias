@@ -30,8 +30,23 @@ public sealed class BattleHudSource
     public int[] Columns { get; }
     public int[] Offsets { get; }
     public CommandRingTables Ring { get; }
+    public DeathblowDisplayTables Deathblows { get; }
+    /// <summary>The dialogue font (directory 1 file 4) the labels are rendered with (80034eac).</summary>
+    public XenoFont Font { get; }
+    /// <summary>The system texts (directory 1 file 5, [80059360]): bank c is character c's Deathblow names (80033784).</summary>
+    public byte[][] System { get; }
+    public XenoDisc Disc { get; }
 
-    private BattleHudSource(GlyphTable glyphs, PsxVram vram, int[] columns, int[] offsets, CommandRingTables ring) { Glyphs = glyphs; Vram = vram; Columns = columns; Offsets = offsets; Ring = ring; }
+    private BattleHudSource(XenoDisc disc, GlyphTable glyphs, PsxVram vram, int[] columns, int[] offsets, CommandRingTables ring, DeathblowDisplayTables deathblows, XenoFont font, byte[][] system)
+    { Disc = disc; Glyphs = glyphs; Vram = vram; Columns = columns; Offsets = offsets; Ring = ring; Deathblows = deathblows; Font = font; System = system; }
+
+    /// <summary>80033784(character, row): the character's Deathblow name, system text bank [character] entry row.</summary>
+    public byte[]? DeathblowName(int character, int row) => (uint)character < (uint)System.Length ? BattleInterfaceSource.Entry(System[character], row) : null;
+
+    /// <summary>The labels and their windows over this VRAM (8007819c's set-up).</summary>
+    public BattleHudLabels Labels() => new(Vram, Font, new BattleWindowFrame(Glyphs), Disc);
+    /// <summary>The Deathblow input display over this VRAM.</summary>
+    public BattleDeathblowDisplay DeathblowDisplay() => new(Glyphs, Vram, Deathblows, Font, DeathblowName, Disc);
 
     /// <param name="vram">The battle's one VRAM, which the interface's uploads go into.</param>
     /// <param name="party">The character of each party slot (800d2d24), -1 for an empty slot.</param>
@@ -40,12 +55,26 @@ public sealed class BattleHudSource
         var banks = ResourceContainer.Split(disc.DirectoryFile(BattleInterfaceSource.CombatDirectory, BattleInterfaceSource.CombatFile), maxCount: 1024);
         var glyphs = new GlyphTable(XenoDisc.Unpack(banks[0]));
         ModelTextures.Upload(vram, XenoDisc.Unpack(banks[1]), relocate: false);
+        // 801e56c4: 80033698(0, 1f0h), the executable's 32 text colours (80050190) at (0, 1f0h).
+        UploadTextPalette(disc, vram);
         UploadPortraits(vram, glyphs, XenoDisc.Unpack(banks[35]), party);
         var overlay = new BattleOverlayTables(disc);
         var columns = new int[BattlePartyWindow.Columns]; var offsets = new int[BattlePartyWindow.LayoutOffsets];
         for (int index = 0; index < columns.Length; index++) columns[index] = overlay.Half(0x800c3068 + (uint)index * 2);
         for (int index = 0; index < offsets.Length; index++) offsets[index] = overlay.Half(0x800c3254 + (uint)index * 2);
-        return new(glyphs, vram, columns, offsets, CommandRingTables.Read(overlay));
+        var system = ResourceContainer.Split(XenoDisc.Unpack(disc.DirectoryFile(BattleInterfaceSource.SystemDirectory, BattleInterfaceSource.SystemFile)), maxCount: 1024);
+        return new(disc, glyphs, vram, columns, offsets, CommandRingTables.Read(overlay), DeathblowDisplayTables.Read(overlay), XenoFont.Load(disc), system);
+    }
+
+    /// <summary>80033698(0, 1f0h): LoadImage of the 32 halfwords at 80050190 (the CLUTs 800595d4 = GetClut(0, 1f0h) and 80059414 =
+    /// GetClut(10h, 1f0h)).</summary>
+    public static void UploadTextPalette(XenoDisc disc, PsxVram vram)
+    {
+        var executable = disc.Executable();
+        uint load = global::System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(executable.AsSpan(24));
+        var palette = new ushort[32];
+        for (int i = 0; i < 32; i++) palette[i] = global::System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(executable.AsSpan((int)(2048 + 0x80050190u - load) + 2 * i));
+        vram.Write(0, 0x1f0, 32, 1, palette);
     }
 
     /// <summary>80078310(portraits, 61h): for each filled slot, the character's TIM (portraits + character * 460h) with its
@@ -179,6 +208,12 @@ public sealed class BattleHudFrame
 
     private BattleCommandArea? _command;
 
+    /// <summary>The name labels and their windows (<see cref="BattleHudLabels"/>): 8007500c in HUD modes 1 and 2, the windows in
+    /// 80073fb8's loop.</summary>
+    public BattleHudLabels? Labels { get; set; }
+    /// <summary>The on-foot Deathblow input display (<see cref="BattleDeathblowDisplay"/>), 80074eec in HUD mode 1.</summary>
+    public BattleDeathblowDisplay? Deathblow { get; set; }
+
     /// <summary>One step of the player's turn loop 80080160 before the frame's draw: the command area of the slot whose
     /// command phase is open builds or fades its ring (<see cref="BattleCommandRing"/>); null when no command phase is open
     /// (work2 + cbh cleared by 80080970; the next turn starts with no page built, +2e2h = ffh).</summary>
@@ -197,7 +232,9 @@ public sealed class BattleHudFrame
         for (int slot = 0; slot < Math.Min(3, party.Length); slot++) if (party[slot].Filled && party[slot].Commanding) commanding = slot;
         var command = commanding >= 0 ? _command : null;
         if (party.Length != 3) throw new ArgumentException("The battle HUD draws three party slots.");
-        if (hidden || mode == 0) return Table; // 800764b4 draws only the windows and the event program's own pictures.
+        if (hidden) return Table;
+        // 800764b4 (mode 0): the windows' growth (8008fad8), the event program's own pictures and 80073fb8's draw modes and windows.
+        if (mode == 0) { DrawModes(party, mode); return Table; }
         int filled = 0; foreach (var member in party) if (member.Filled) filled++;
         if (filled == 0) return Table;
         int layout = filled - 1;
@@ -232,7 +269,8 @@ public sealed class BattleHudFrame
             if (linked) foreach (var label in _labels.AsSpan(0, count)) Glyph(label.Glyph, label.X, label.Y, label.Scale, label.Shadow);
             drawable[slot] = true;
         }
-        if (!linked) { DrawModes(party, mode); return Table; }
+        // 800764ec: 80073f08, 8007500c (the labels), 80074f70, 80073fb8.
+        if (!linked) { Labels?.LinkLabels(Table, HudEntry); DrawModes(party, mode); return Table; }
         // The command area's frame is built into the fourth label pool (work+3768h), linked after the three slots'.
         if (_moving)
         {
@@ -279,6 +317,9 @@ public sealed class BattleHudFrame
         }
         // 80073e88: the command ring.
         if (command != null) _ring.Link(Table, HudEntry);
+        // 80073f08 (the lists' window pieces), 8007500c (the labels), 80074eec (the Deathblow input display), 800745ec, 80074d4c.
+        Labels?.LinkLabels(Table, HudEntry);
+        Deathblow?.Link(Table, HudEntry);
         DrawModes(party, mode);
         return Table;
     }
@@ -307,6 +348,8 @@ public sealed class BattleHudFrame
             }
         }
         Table.Add(HudEntry, MenuPacket.DrawMode(page, false, false, Window(2 * (_gaugeX & 0x3f), _gaugeY, 0x100, 0x100)));
+        // The windows 0..6 whose work2 + b0h + window is set.
+        Labels?.LinkWindows(Table, HudEntry);
     }
 
     /// <summary>A gauge POLY_GT4 of 801e5924 / 80075938: texels from u = 2 * (x &amp; 3fh) (glyph 5ch's) along the gauge's

@@ -38,7 +38,7 @@ public sealed class WorldMapPartyMember
     /// leaves the Gear).</summary>
     public int Spacing { get; set; }
     private int _message, _vx, _vz, _targetX, _targetZ;
-    private WorldMapShip? _target;
+    private IWorldMapTaskTarget? _target;
     /// <summary>The emitter calls (group, moving, place x, y, z, direction): moving runs 8008c1dc, standing stops the group.</summary>
     public Action<int, bool, int, int, int, int>? Emitters { get; set; }
     private readonly Func<int, int, int> _ground;
@@ -90,8 +90,9 @@ public sealed class WorldMapPartyMember
         _message = message; return true;
     }
 
-    /// <summary>+6: the task message 1 walks it into (8008cd80 / 8008ce08 write it whether or not the message was taken).</summary>
-    public WorldMapShip? Target { set => _target = value; }
+    /// <summary>+6: the task message 1 walks it into: the hull (8008cd80 / 8008ce08 write it whether or not the message was
+    /// taken; 8008ac1c / 8008ac9c), or the slot's own Gear task (8008ae6c / 8008aeac, the walk to the Gears).</summary>
+    public IWorldMapTaskTarget? Target { set => _target = value; }
 
     /// <summary>One update (8008b644). <paramref name="inGear"/> is the slot's in-Gear byte, <paramref name="gear"/> the place
     /// and heading of the slot's Gear task (task 4 + slot), <paramref name="ship"/> the Yggdrasil (task 7).</summary>

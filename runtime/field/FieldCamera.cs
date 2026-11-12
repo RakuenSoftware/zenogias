@@ -249,6 +249,24 @@ public sealed partial class FieldCamera
         return Xeno.Battling.BattlingMath.Length(new Xeno.Battling.BattlingVector(dx, dz, 0)) < 0x80;
     }
 
+    /// <summary>The eye and target of the frame's view matrix 800af990. 80073b5c..80073c3c: while 800adc18 counts the field's
+    /// first frames the look-at of this frame's drawn eye and target (after the step 80073230) is the view and is kept at
+    /// 800af8f4; afterwards the view is the one kept the frame before and this frame's look-at is kept for the next, so
+    /// the field is drawn through the camera of the previous frame.</summary>
+    public Fixed3 ViewEye, ViewTarget;
+    private Fixed3 _keptEye, _keptTarget;
+    private bool _kept;
+    /// <summary>Whether a frame's view was taken (before the first frame the drawn points stand for it).</summary>
+    public bool ViewTaken => _kept;
+
+    /// <summary>The frame's view (80073b5c..80073c3c) after the camera's step; <paramref name="startFrames"/> is 800adc18.</summary>
+    public void TakeView(int startFrames)
+    {
+        if (startFrames != 0 || !_kept) { ViewEye = EyeDrawn; ViewTarget = TargetDrawn; }
+        else { ViewEye = _keptEye; ViewTarget = _keptTarget; }
+        _keptEye = EyeDrawn; _keptTarget = TargetDrawn; _kept = true;
+    }
+
     /// <summary>800af8a0: the up vector of the look-at (16.16; (0, 0x1000, 0) at field entry, 80072658).</summary>
     public Fixed3 Up = new(0, 0x1000 << 16, 0);
     /// <summary>800af9d0: angles of a rotation applied after the look-at (0 at entry 80072624; fe48 writes them).</summary>
