@@ -160,8 +160,9 @@ public interface IFieldHost
     /// <summary>8008d380: the actor takes the leader's walk-layer triangles, layer, normal, position, held height, ground
     /// (model +0x84), model position and field entity position.</summary>
     void PlaceAtActor(int actor, int leader);
-    /// <summary>8009fa54(entry) + 800a0c94: the actor stands at the field's entry point <paramref name="entry"/>.</summary>
-    void PlaceAtEntry(int actor, int entry);
+    /// <summary>8009fa54(entry) + 800a0c94: the actor stands at the field's entry point <paramref name="entry"/>. Returns
+    /// the row's camera sector and facing bytes (+5, +6), or null when the script has no entrance table.</summary>
+    (int Camera, int Facing)? PlaceAtEntry(int actor, int entry);
     /// <summary>800b21ce: actors that are not controlled do not mark themselves idle (a7).</summary>
     bool IdleMarksSuppressed { get; set; }
     /// <summary>800b2176: the player's control is held.</summary>
@@ -577,7 +578,7 @@ public class UnboundFieldHost : IFieldHost
         if (Positions.TryGetValue(leader, out var at)) Positions[actor] = at;
         Layers[actor] = Layers.TryGetValue(leader, out int layer) ? layer : 0;
     }
-    public virtual void PlaceAtEntry(int actor, int entry) => Calls.Add($"entry({actor},{entry})");
+    public virtual (int Camera, int Facing)? PlaceAtEntry(int actor, int entry) { Calls.Add($"entry({actor},{entry})"); return null; }
     public bool IdleMarksSuppressed { get; set; }
     /// <summary>800b2176 in <see cref="Control"/>.</summary>
     public bool PlayerControlHeld { get => Control.PlayerHold != 0; set => Control.PlayerHold = value ? -1 : 0; }

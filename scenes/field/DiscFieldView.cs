@@ -158,10 +158,12 @@ public partial class DiscFieldView : Node3D
             // 800a325c..800a336c: the game clock (94 / 95 set it) counts the frame and every 31st frame steps variable 0xa.
             if (Host.World.StepClock(out int clock)) Interpreter.Set(0xa, clock);
         }
-        Host.CameraFrame();
+        // The frame's draw 8007554c -> 800739c0: the actors and their scripts (8008110c -> 800a2030), the view headings from
+        // the camera as it stands (80073a4c, 80073a80), then the camera's step (80073ae4 -> 80073230), then the facings.
         Interpreter.Frame();
         Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
         Host.DrawnViewHeading(); // 800739c0 -> 80073a4c after 8008110c: 800af98e
+        Host.CameraFrame(); // 80073ae4 -> 80073230 after the view headings; then 80071cb4 / 80074108 in the draw
         Interpreter.FacingPass(); // 800739c0 -> 80073c84: facing +0x108 eases; the drawn objects face it
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
