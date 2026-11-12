@@ -18,5 +18,8 @@
     <Compile Include="../../runtime/menu/MenuGlyphTable.cs" />
     <Compile Include="../../runtime/combat/BattleHudFrame.cs" />
     <Compile Include="../../runtime/combat/BattleCommandRing.cs" />
+    <Compile Include="../../runtime/combat/BattleHudLabels.cs" />
+    <Compile Include="../../runtime/combat/BattleHudWindows.cs" />
+    <Compile Include="../../runtime/combat/BattleDeathblowDisplay.cs" />
   </ItemGroup>
 </Project>
