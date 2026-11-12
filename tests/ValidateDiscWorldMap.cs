@@ -302,7 +302,19 @@ public partial class ValidateDiscWorldMap : Node
                                 }
                             }
                             string extent = x0 <= x1 ? $":box=({x0:0},{y0:0})-({x1:0},{y1:0})" : ":box=none";
-                            return $"{index}:{(node.IsVisibleInTree() ? "shown" : "hidden")}:{(behind ? "behind" : screen.HasPoint(p) ? $"on_screen({p.X:0},{p.Y:0})" : $"off_screen({p.X:0},{p.Y:0})")}{extent}:turn={seaObjects.Instances[index].Rotation.M01}";
+                            return $"{index}:{(node.IsVisibleInTree() ? "shown" : "hidden")}:{(behind ? "behind" : screen.HasPoint(p) ? $"on_screen({p.X:0},{p.Y:0})" : $"off_screen({p.X:0},{p.Y:0})")}{extent}:turn={seaObjects.Instances[index].Rotation.M01}:{Handedness(seaObjects.Instances[index], at)}";
+                        }
+                        // Handedness: the instance's place through retail's view 8009c808 (rows of the draw task's matrix over the
+                        // place relative to the target 8009be28, y absolute) against the scene camera's view of the drawn node.
+                        // Both are the horizontal tangent x / depth; the same sign is the same side of the screen as retail.
+                        string Handedness(WorldMapLandmarkInstance instance, Vector3 drawn)
+                        {
+                            var camera = owner.Camera!; var v = camera.View;
+                            long px = instance.X - (camera.Target[0] >> 12), py = instance.Y, pz = instance.Z - (camera.Target[2] >> 12);
+                            double vx = (v.M00 * px + v.M01 * py + v.M02 * pz) / 4096.0 + v.Tx, vz = (v.M20 * px + v.M21 * py + v.M22 * pz) / 4096.0 + v.Tz;
+                            var local = eye.GetCameraTransform().AffineInverse() * drawn; var p2 = eye.UnprojectPosition(drawn);
+                            double ours = (p2.X - screen.Size.X / 2) / (screen.Size.Y / 2) * Math.Tan(eye.Fov * Math.PI / 360);
+                            return $"retail_tan={vx / vz:0.000}:scene_tan={ours:0.000}:camera_local_x={local.X:0.00}";
                         }
                         GD.Print($"DISC_WORLDMAP objects tick={tick} configuration={owner.Package.Configuration} tasks=[{string.Join(',', seaObjects.Tasks.Select(t => $"{t.SlotIndex}:{t.ListedInit:x8}"))}] instances=[{string.Join(' ', seaObjects.Owned.Select(Drawn))}]");
                         // The first frames whose object instances lie wholly on the screen are captured at that same frame.
