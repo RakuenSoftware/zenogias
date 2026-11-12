@@ -45,7 +45,7 @@ DESTINATION=STATE+0x231a     # +0x231a field, +0x231c heading, +0x2320 entry
 SCRATCH_PAD=0x1f800000
 # Calls a task makes that only draw or talk to the GPU, CD or sound unit, with the role each has (wm.asm, exe.asm).
 STUBS={
-    0x80097440:'view matrix from the angles (form 0, not compared)',0x80089748:'effect draw',
+    0x80097440:'view matrix from the angles (form 0, not compared)',
     0x80089c78:'effect draw',0x80085cdc:'sprite draw',0x8008615c:'sprite draw',0x800747dc:'object draw',
     0x800848f4:'landmark draw',0x800980d4:'terrain window keep (chunk requests)',0x800981c8:'sea draw',0x80096130:'sea draw',0x80098cc0:'sea draw',
     0x800983a0:'horizon draw',0x8009932c:'ordering-table link',0x80073b04:'shadow draw',0x800737ec:'shadow draw',
@@ -76,6 +76,13 @@ PLACE=0x80084580             # the set-up's landmark instance init (filled here 
 VIEW,WINDOW,WINDOW_START=0x8009c808,0x8009bbb4,0x80097bc0
 # The kernel heap (80031bdc allocate a0 bytes, 800320e8 release): the sandbox has no initialised heap, so allocations are
 # served from a cleared arena in order (a task's buffers are its own; their addresses are not compared).
+# The map's effect emitters: [8009bcc0] points at the record metadata's section +0x18 (0x200 emitters of 0x54 bytes,
+# 800769b4..800769d0 / 800735c8..800735e4); [8009bdf4] at the 0x100 particles of 0x4c bytes 80088f64 allocates. Every set-up
+# calls 80088f64 (cleared emitter words, particles allocated), which runs as retail code here; the draw tasks' 80089748
+# (spawn and move) runs too; only 80089c78 (the particles' draw) stays stubbed. The emitter calls 80089160 / 800894c8 /
+# 80089514 are logged and then run.
+EMITTERS,PARTICLES,EFFECTS_INIT=0x8009bcc0,0x8009bdf4,0x80088f64
+EMITTER_CALLS=(0x80089160,0x800894c8,0x80089514)
 ALLOCATE_HEAP,RELEASE_HEAP,ARENA,ARENA_END=0x80031bdc,0x800320e8,0x801d4000,0x801f0000
 
 
@@ -153,6 +160,7 @@ class Cutscene:
             elif address in(0x8003a89c,0x80039a80):self.log.append([address,wrap(a1),wrap(a2)])
             elif address==0x8003a2e4:self.log.append([address,a0&0xffff,wrap(a1)])
             else:self.log.append([address,a0&0xffff,wrap(a1),wrap(a2)])
+            if address in EMITTER_CALLS:return
             cpu.reg_write(UC_MIPS_REG_V0,0);cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA));return
         if address not in GTE:return
         a0,a1,a2=(cpu.reg_read(r) for r in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2))
@@ -205,6 +213,8 @@ class Cutscene:
             ir=[s16(v&0xffff) for v in struct.unpack('<3i',box.read(a0,12))]
             total=sum(v*v for v in ir)
             if total>0x7fffffff:raise AssertionError('VectorNormal: the add traps on overflow.')
+            # A zero vector: every product with the table entry is 0, whatever entry the zero count indexes.
+            if total==0:box.write(a1,bytes(12));return
             even=lzc(total)&~1;shift=(31-even)>>1
             factor=table(0x80056b94,mantissa(total,even))
             box.write(a1,struct.pack('<3i',*(wrap(factor*v)>>shift for v in ir)))
@@ -243,7 +253,7 @@ class Cutscene:
         targets,_=self.calls(setup)
         # 80097bc0 (the terrain window's start, called with the focus) runs as retail code; its own calls are stubbed.
         if PLACE not in targets:raise AssertionError(f'Set-up {setup:x} does not place the landmarks (80084580).')
-        for target in set(targets)-{REGISTER,ALLOCATE,WINDOW_START}:self.stub(target)
+        for target in set(targets)-{REGISTER,ALLOCATE,WINDOW_START,EFFECTS_INIT,*EMITTER_CALLS}:self.stub(target)
         for target in self.calls(WINDOW_START)[0]:self.stub(target)
         # 8009766c: the list is fixed here and cleared by the retail clear 800976c8.
         if ALLOCATE in targets:
@@ -260,6 +270,22 @@ class Cutscene:
             record=box.read(LIST+slot*0x80,0x80)
             if struct.unpack_from('<I',record,0x1c)[0]:tasks.append(struct.unpack_from('<2I',record,0x18))
         return dict(init=init,setup=setup,free=free,tasks=tasks,calls=calls)
+
+    def effects(self):
+        """The emitters and particles as two digests (SHA-1 of the retail bytes, first 16 hex digits) and the live particle
+        count. An emitter without flag 0x10 (+0x4f) has its +4 word masked: 80089c1c stores whatever the last limited emitter
+        (or the caller) left in s5/fp there, and nothing reads it; +0x1a (the caller's fourth place halfword 80089160 copies)
+        is masked too."""
+        import hashlib
+        box=self.box;table=box.word(EMITTERS)&0xffffffff;particles=box.word(PARTICLES)&0xffffffff
+        if not table or not particles:return ['','',0]
+        emitters=bytearray(box.read(table,0x200*0x54))
+        for index in range(0x200):
+            if not emitters[index*0x54+0x4f]&0x10:emitters[index*0x54+4:index*0x54+8]=bytes(4)
+            emitters[index*0x54+0x1a:index*0x54+0x1c]=bytes(2)
+        cloud=box.read(particles,0x100*0x4c)
+        live=sum(1 for index in range(0x100) if struct.unpack_from('<h',cloud,index*0x4c+6)[0])
+        return [hashlib.sha1(emitters).hexdigest()[:16],hashlib.sha1(cloud).hexdigest()[:16],live]
 
     def snapshot(self):
         box=self.box;slots=[]
@@ -282,6 +308,7 @@ class Cutscene:
             instances.append(list(struct.unpack_from('<9h',record,0x20))+list(struct.unpack_from('<3i',record,8))+[(parent-LANDMARKS)//0x54 if parent else -1,struct.unpack_from('<h',record,0)[0]])
         words['instances']=instances
         words['calls']=self.log;self.log=[]
+        words['effects']=self.effects()
         return slots,words
 
     def audit(self):
@@ -348,7 +375,8 @@ def run(disc,mode,script,progress,audit=False):
     box=Sandbox(disc);cut=Cutscene(box)
     # 80071ef0 (the mode's init) loads the record's metadata and terrain (record mode + 1, 80071b9c): the chunk table
     # 8009c184 and width 8009d160 the terrain routines read (80093660, 80093a5c).
-    box.load_map(RetailMap(disc,box.program,mode+1))
+    retail=RetailMap(disc,box.program,mode+1);box.load_map(retail)
+    box.word(EMITTERS,0x80180000+struct.unpack_from('<I',retail.metadata,0x18)[0])
     box.word(SEED,SEEDS[script])
     # Campaign words: story progress (field variable word 0, 0x8006ef64 = 0x80070000 - 0x109c); the rest zero, so the
     # minimap shows (+0x1842 = 0).

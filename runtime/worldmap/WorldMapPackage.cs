@@ -92,13 +92,13 @@ public sealed class WorldMapPackage
         return disc.File(index);
     }
 
-    /// <summary>Metadata: count word 0x1a, 26 section offsets and the end offset; sections in header order.</summary>
-    private static readonly string[] SectionNames = ["tables", "models", "collision", "placements", "section_14", "section_18", "names", "section_20", "section_24", "section_28"];
+    /// <summary>Metadata: count word 0x1a, 26 section offsets and the end offset; sections in header order. +0x18 "effects" is
+    /// the emitter table (<see cref="WorldMapEffects"/>).</summary>
+    private static readonly string[] SectionNames = ["tables", "models", "collision", "placements", "section_14", "effects", "names", "section_20", "section_24", "section_28"];
     /// <summary>Sections whose consumer is not established; reading them is refused.</summary>
     public static readonly IReadOnlyDictionary<string, string> Unconverted = new Dictionary<string, string>
     {
         ["section_14"] = "+0x14 (0x6800 bytes, read at 0x80085f5c/0x800862d8): content not identified",
-        ["section_18"] = "+0x18 (0xa800 bytes, read by 0x80088f70..0x80089754): content not identified",
         ["section_20"] = "+0x20 (read at 0x80074e5c): content not identified",
         ["section_24"] = "+0x24 (read at 0x80075034): content not identified",
         ["section_28"] = "+0x28: no reader identified",
