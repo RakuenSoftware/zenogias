@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using Wol.Engine.Flow;
 using Xeno.Disc;
 using Xeno.Menu;
 
@@ -28,7 +29,7 @@ internal static class MenuDrawContracts
             if (drawn == null) { Console.WriteLine($"MENU_DRAW screen={name} not drawn by C# yet"); continue; }
             if (Environment.GetEnvironmentVariable("MENU_DRAW_DUMP") is { Length: > 0 } dump) File.WriteAllLines(Path.Combine(dump, name + ".drawn.txt"), drawn);
             int first = Enumerable.Range(0, Math.Min(drawn.Length, expected.Length)).FirstOrDefault(i => drawn[i] != expected[i], -1);
-            var vram = Vram(name, disc, program); int vramFailures = failures.Count;
+            var vram = Vram(name, disc, program, screen); int vramFailures = failures.Count;
             var (texels, unshown) = CompareTexels(screen, expected, vram.Vram, name, failures);
             if (first < 0 && drawn.Length == expected.Length)
             {
@@ -44,9 +45,39 @@ internal static class MenuDrawContracts
         Console.WriteLine($"XENO_MENU_DRAW_PASS screens={passed} lines={lines}");
     }
 
+    /// <summary>
+    /// The campaign a screen is drawn over: New Game, then the merchant session the oracle played first (its pad inputs into
+    /// the one shop state, merchant 1), whose gold must come out as retail's.
+    /// </summary>
+    private static XenoWorld Played(XenoDisc disc, JsonElement screen)
+    {
+        var world = XenoNewGame.Create(disc);
+        if (!screen.TryGetProperty("shop_inputs", out var inputs) || inputs.GetArrayLength() == 0) return world;
+        var shop = new ShopState(DiscMenuCatalogs.For(disc).Merchants); var receipt = new PresentationReceipt(-1, 0, 1);
+        if (!shop.Request(world, receipt, 1)) throw new Exception("Merchant 1 did not open.");
+        foreach (var input in inputs.EnumerateArray()) shop.Press(input.GetInt32(), world.PartyFrameMask);
+        if (world.Gold != screen.GetProperty("gold").GetUInt32()) throw new Exception($"The played merchant session left {world.Gold} gold, retail {screen.GetProperty("gold").GetUInt32()}.");
+        return world;
+    }
+
+    private static MenuItemsView ItemsView(XenoDisc disc, MenuProgram program, XenoWorld world, MainMenuState state, JsonElement screen)
+    {
+        state.Press(MainMenuInput.Down); state.Press(MainMenuInput.Down); state.Press(MainMenuInput.Down);
+        var items = new ItemsScreenState(DiscMenuCatalogs.For(disc).MainMenu.Items);
+        if (!items.Open(state)) throw new Exception("Items did not open.");
+        // The script's presses after the Confirm that opened the entry, each one frame of the list.
+        bool open = false;
+        foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()))
+        {
+            if (open && code != 8) items.Frame(code);
+            open |= code == 4;
+        }
+        return MenuItemsScreen.View(disc, program, items, state.Cursor, screen.GetProperty("list_cursor_calls").GetInt32(), 0);
+    }
+
     private static string[]? Draw(string name, XenoDisc disc, MenuProgram program, JsonElement screen)
     {
-        var world = XenoNewGame.Create(disc); var table = new MenuOrderTable();
+        var world = Played(disc, screen); var table = new MenuOrderTable();
         var state = new MainMenuState(); state.Open(world, 0, 0);
         switch (name)
         {
@@ -71,14 +102,11 @@ internal static class MenuDrawContracts
                 int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
                 MenuEquipScreen.Draw(program, MenuEquipScreen.View(disc, program, equip, state.Cursor, listed), table); break;
             }
-            case "items":
+            case "items" or "items-bag" or "items-bag-right":
             {
                 // The oracle's script: Down three times (Exit -> Status -> Equip -> Items), Confirm; the list cursor's ticks
                 // are retail's calls of 801db0a8 up to the recorded frame.
-                state.Press(MainMenuInput.Down); state.Press(MainMenuInput.Down); state.Press(MainMenuInput.Down);
-                var items = new ItemsScreenState(DiscMenuCatalogs.For(disc).MainMenu.Items);
-                if (!items.Open(state)) throw new Exception("Items did not open.");
-                MenuItemsScreen.Draw(program, MenuItemsScreen.View(items, state.Cursor, screen.GetProperty("list_cursor_calls").GetInt32(), 0), table); break;
+                MenuItemsScreen.Draw(program, ItemsView(disc, program, world, state, screen), table); break;
             }
             case "gear":
             {
@@ -96,9 +124,9 @@ internal static class MenuDrawContracts
     }
 
     /// <summary>The VRAM the menu program has filled when the screen is drawn (same New Game state).</summary>
-    private static MenuVram Vram(string name, XenoDisc disc, MenuProgram program)
+    private static MenuVram Vram(string name, XenoDisc disc, MenuProgram program, JsonElement screen)
     {
-        var world = XenoNewGame.Create(disc); var state = new MainMenuState(); state.Open(world, 0, 0);
+        var world = Played(disc, screen); var state = new MainMenuState(); state.Open(world, 0, 0);
         var vram = new MenuVram(program, XenoFont.Load(disc), disc); var installed = XenoNames.Load(disc);
         // The merchant's first screen: its text items (801cbc88 -> 801c5cbc, row base 2).
         if (name.StartsWith("shop", StringComparison.Ordinal)) { vram.MenuTexts(MenuShopScreen.ItemTextIds(MenuProgram.Load(disc, 7)), MenuShopScreen.ItemRowBase); return vram; }
@@ -106,6 +134,11 @@ internal static class MenuDrawContracts
         {
             int character = state.Party[slot]; if (character < 0) continue;
             vram.Portrait(slot, character); vram.PartyStrips(slot, character, world.Roster.Get(character).Gear.Id, id => world.Names.Resolve(id, installed[id]));
+        }
+        if (name.StartsWith("items", StringComparison.Ordinal))
+        {
+            var text = MenuText.For(disc);
+            vram.ItemsPage(ItemsView(disc, program, world, state, screen), text.ItemName, text.ItemDescription, text.Quantity);
         }
         if (name == "status") { var record = world.Roster.Get(state.Party[0]); vram.StatusPage(record.WeaponId, record.Accessories); }
         if (name == "gear") { int first = 0; while (!state.HasGear[first]) first++; var record = world.Roster.Get(state.Party[first]); var g = record.Gear; vram.GearPage(record.Mounted, g.WeaponId, g.SecondGunId, g.Accessories); }

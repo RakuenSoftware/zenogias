@@ -89,7 +89,7 @@ public sealed class MenuTables
             items.Add(new JsonObject
             {
                 ["Name"] = itemNames[item].Text.Trim('\n'), ["Description"] = itemText[item].Text.Trim('\n').Replace('\n', ' '),
-                ["Availability"] = records[at + 6], ["Party"] = (U16(records, at + 4) & 1) != 0, ["Factor"] = records[at + 8], ["Flags"] = U16(records, at + 10), ["Mask"] = U16(records, at + 12),
+                ["Availability"] = records[at + 6], ["Party"] = (U16(records, at + 4) & 1) != 0, ["Factor"] = records[at + 8], ["Flags"] = U16(records, at + 10), ["Mask"] = U16(records, at + 12), ["Target"] = U16(records, at + 4),
             });
         }
         // 801c7490..7518: members 1 and 2, the character weapon and accessory records the recalculation 801e36d4 reads;

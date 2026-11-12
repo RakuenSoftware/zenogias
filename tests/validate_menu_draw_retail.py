@@ -175,23 +175,43 @@ SCRIPTS={'main':[8]*60,'status':[8]*40+[1]+[8]*10+[4]+[8]*60,'equip':[8]*40+[1,8
  'title':[8]*60}
 # Menu mode per screen (80059460): 0 the field's main menu, 2 the title's load screen (New Game / Continue / Sound).
 MODES={'title':2}
+# Screens whose state is played first: a merchant session (tests/validate_shop_draw_retail.py, merchant 1) with the pad, its
+# save block (8006d634, 2400h bytes: gold, the inventory banks) carried into the menu. 'items-bag': with the New Game's 100
+# gold, Buy, three Aquasols (right three times), Confirm, Yes (left), Confirm: bank 0 holds them.
+SHOP_SESSION=[8]*40+[4]+[8]*40+[0,8,8,8,8,8,8]*3+[4]+[8]*20+[2]+[8]*8+[4]+[8]*40
+PRELUDES={'items-bag':SHOP_SESSION,'items-bag-right':SHOP_SESSION}
+SCRIPTS['items-bag']=SCRIPTS['items']
+# The cursor moved right onto an empty cell once the window has opened: no description, no target labels.
+SCRIPTS['items-bag-right']=[8]*40+[1,8,8,1,8,8,1]+[8]*10+[4]+[8]*30+[0]+[8]*40
+def played(image,codes):
+    """The save block after a merchant session played with the pad (the gold and banks the menu then reads)."""
+    from validate_shop_draw_retail import Merchant
+    merchant=Merchant(image);merchant.run(codes=codes)
+    return bytes(merchant.cpu.mem_read(P(SAVE),0x2400))
 def main():
     image=next((a for a in sys.argv[1:] if not a.startswith('--')),'/home/virant/dev/wol/xeno/disc1.bin')
     export=next((a[9:] for a in sys.argv if a.startswith('--export=')),None)
     screens=[]
     for name,script in SCRIPTS.items():
         machine=Machine(image,mode=MODES.get(name,0))
+        prelude=PRELUDES.get(name)
+        if prelude:machine.cpu.mem_write(P(SAVE),played(image,prelude))
         # 801db0a8(index, top, mode, 0): the list cursor's calls, each one tick of its glyph animation (state for the C# view).
-        ticks=[0]
+        # Counted up to the recorded frame's DrawOTag (80044bd0).
+        ticks=[0,0]
         def tick(m,a,s_,_,ticks=ticks):
             if machine.a(3)&0xff==0:ticks[0]+=1
+        def drawn(m,a,s_,_,ticks=ticks):ticks[1]=ticks[0]
         machine.cpu.hook_add(UC_HOOK_CODE,tick,begin=0x801db0a8,end=0x801db0a8)
+        machine.cpu.hook_add(UC_HOOK_CODE,drawn,begin=0x80044bd0,end=0x80044bd0)
         machine.run(codes=script)
         frame=[list(struct.unpack('<%dI'%(len(p)//4),p)) for p in machine.frames[-1]]
         settled=machine.frames[-1]==machine.frames[-2]
         text=[line for words in frame for line in lines(words)]
         rects=[dict(x=x,y=y,w=w,h=h,words=bytes(b for r in range(h) for b in machine.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]).hex()) for x,y,w,h in texel_rects(frame)]
-        screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,list_cursor_calls=ticks[0],lines=text,vram=rects))
+        gold=struct.unpack('<I',machine.cpu.mem_read(P(0x8006ef58),4))[0]
+        screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,list_cursor_calls=ticks[1],lines=text,vram=rects,
+            shop_inputs=[c for c in prelude if c!=8] if prelude else [],gold=gold))
         print('MENU_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d'%(name,len(machine.frames),settled,len(frame),len(text),len(rects)))
     if export:
         Path(export).write_text(json.dumps(dict(disc=image,screens=screens)))

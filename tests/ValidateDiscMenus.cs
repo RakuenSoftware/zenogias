@@ -26,7 +26,7 @@ public partial class ValidateDiscMenus : Node
         try
         {
             TitleLoop.DiscFields = true;
-            int field = 6, talk = -1, at = -1; bool menu = true; string[] skips = [];
+            int field = 6, talk = -1, at = -1; bool menu = true, menuAfterShop = false; string[] skips = [];
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 string Value() => arg[(arg.IndexOf('=') + 1)..];
@@ -34,6 +34,7 @@ public partial class ValidateDiscMenus : Node
                 else if (arg.StartsWith("--talk=", StringComparison.Ordinal)) talk = int.Parse(Value());
                 else if (arg.StartsWith("--capture-prefix=", StringComparison.Ordinal)) _prefix = Value();
                 else if (arg == "--no-menu") menu = false;
+                else if (arg == "--menu-after-shop") menuAfterShop = true;
                 else if (arg.StartsWith("--at=", StringComparison.Ordinal)) at = Convert.ToInt32(Value(), 16);
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = Value().Split(',');
             }
@@ -113,6 +114,18 @@ public partial class ValidateDiscMenus : Node
             while (loop.Shop.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
             for (int frame = 0; frame < 30; frame++) { await Frame(); Fail(loop); }
             GD.Print($"DISC_MENUS shop closed request={menus.Request:x2} pending={menus.Pending} paused={loop.Paused} slot_pc={slot.Pc:x4}");
+            if (menuAfterShop)
+            {
+                // --menu-after-shop: the menu button again, Items over the bought bag, then out.
+                await Seconds(0.5); await Tap("battle_medium");
+                for (int frame = 0; frame < 60 && !loop.MainMenu.IsOpen; frame++) { await Frame(); Fail(loop); }
+                if (!loop.MainMenu.IsOpen) throw new Exception("The menu button did not open the main menu after the merchant.");
+                while (loop.MainMenu.State.Cursor != (int)MainMenuEntry.Items) await Tap("ui_up");
+                await Tap("ui_accept"); await Seconds(0.5); await Capture("items-bag");
+                await Tap("ui_right"); await Seconds(0.3); await Capture("items-bag-right");
+                while (loop.MainMenu.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
+                GD.Print($"DISC_MENUS items after shop drawn={loop.MainMenu.DrawnFrame?.Drawn().Count() ?? 0}");
+            }
             }
             if (skipped.Count > 0) GD.Print("DISC_MENUS skipped (analysis only): " + string.Join(" ", skipped.Select(kv => $"{kv.Key}x{kv.Value}")));
             code = 0;

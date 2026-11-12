@@ -3,8 +3,9 @@ using System.Text.Json;
 
 namespace Xeno;
 
-/// <summary>The fields of one original item record the field menu reads (+6, +4 bit 0, +8, +0xa, +0xc).</summary>
-public readonly record struct FieldItem(string Name,string Description,int Availability,bool Party,int Factor,int Flags,int Mask)
+/// <summary>The fields of one original item record the field menu reads (+6, +4 bit 0, +8, +0xa, +0xc; +4 whole for the
+/// target labels of 801dad70).</summary>
+public readonly record struct FieldItem(string Name,string Description,int Availability,bool Party,int Factor,int Flags,int Mask,int Target=0)
 {
     /// <summary>801e3510: the two debug items (factor 1 fills the inventory banks, 2 rewrites the ability records).</summary>
     public bool Debug => (Flags&1)!=0 && Factor is 1 or 2;
@@ -18,7 +19,7 @@ public static class FieldItemRules
         if(source.GetArrayLength()!=Items)throw new ArgumentException("The original item table has 150 records.");
         var items=new FieldItem[Items];int index=0;
         foreach(var item in source.EnumerateArray())
-            items[index++]=new(item.GetProperty("Name").GetString()!,item.GetProperty("Description").GetString()!,item.GetProperty("Availability").GetInt32(),item.GetProperty("Party").GetBoolean(),item.GetProperty("Factor").GetInt32(),item.GetProperty("Flags").GetInt32(),item.GetProperty("Mask").GetInt32());
+            items[index++]=new(item.GetProperty("Name").GetString()!,item.GetProperty("Description").GetString()!,item.GetProperty("Availability").GetInt32(),item.GetProperty("Party").GetBoolean(),item.GetProperty("Factor").GetInt32(),item.GetProperty("Flags").GetInt32(),item.GetProperty("Mask").GetInt32(),item.TryGetProperty("Target",out var target)?target.GetInt32():0);
         return items;
     }
     /// <summary>801db984: record byte 6 bit 0x80 allows field use; bit 0x20 also needs the menu parameter (80059171, the fe 99 word).</summary>
