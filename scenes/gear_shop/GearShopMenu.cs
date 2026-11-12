@@ -166,7 +166,7 @@ public partial class GearShopMenu : CanvasLayer
             if(opened){_decorations.Start();_decorating=true;_listTicks=0;_vramPage="";_vramTexts=-2;}
         }
         else if(code==5 && !state.Options){Close();return Error.Ok;}
-        else if(code is 0 or 1 or 2 or 3)state.Move(code);
+        else state.Move(code);
         // 801cff18: leaving a sub-screen retracts them.
         if(sub && state.List==null && state.Sale==null && !state.Refuelling)_decorations.Close();
         ShowPage();return Error.Ok;

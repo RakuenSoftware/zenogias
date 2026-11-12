@@ -171,6 +171,15 @@ public partial class ValidateDiscMenus : Node
         await Tap("ui_cancel"); await Seconds(0.3); await Capture("gear-buy-back"); GD.Print(GearFrame("buy_back"));
         await Tap("ui_up"); await Tap("ui_accept"); await Seconds(0.3); await Capture("gear-tune"); GD.Print(GearFrame("tune"));
         await Tap("ui_down"); await Seconds(0.2); await Capture("gear-tune-moved"); GD.Print(GearFrame("tune_moved"));
+        // The sub-screens behind the options: Tune-up's Engine (the list), back; Buy's Parts with Confirm on nothing chosen; Sell's
+        // Parts; Fuel's question.
+        await Tap("ui_accept"); await Seconds(1.5); await Capture("gear-tune-engine"); GD.Print(GearFrame("tune_engine") + $" list={shop.List?.Kind}");
+        await Tap("ui_cancel"); await Seconds(0.8); await Tap("ui_cancel"); await Seconds(0.3);
+        await Tap("ui_down"); await Tap("ui_accept"); await Seconds(0.3); await Tap("ui_accept"); await Seconds(1.5); await Capture("gear-buy-parts"); GD.Print(GearFrame("buy_parts") + $" list={shop.List?.Kind} rows={shop.List?.Items.Length}");
+        await Tap("ui_cancel"); await Seconds(0.8); await Tap("ui_cancel"); await Seconds(0.3);
+        await Tap("ui_down"); await Tap("ui_accept"); await Seconds(0.3); await Tap("ui_accept"); await Seconds(1.5); await Capture("gear-sell-parts"); GD.Print(GearFrame("sell_parts") + $" sale={shop.Sale?.Items.Length}");
+        await Tap("ui_cancel"); await Seconds(0.8); await Tap("ui_cancel"); await Seconds(0.3);
+        await Tap("ui_up"); await Tap("ui_up"); await Tap("ui_accept"); await Seconds(0.3); await Tap("ui_accept"); await Seconds(1.0); await Capture("gear-fuel"); GD.Print(GearFrame("fuel") + $" question={shop.Question?.Message:x2}");
         while (loop.GearShop.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
         for (int frame = 0; frame < 30; frame++) { await Frame(); Fail(loop); }
         GD.Print($"DISC_MENUS gear_shop closed request={menus.Request:x2} pending={menus.Pending} paused={loop.Paused}");

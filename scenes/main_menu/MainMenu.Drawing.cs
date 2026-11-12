@@ -139,7 +139,7 @@ public partial class MainMenu
         var text = MenuText.For(_drawingDisc!);
         _menuVram!.AbilitiesPage(view, text.EtherName, text.EtherDescription, text.Quantity); _presenter.Invalidate();
         var table = new MenuOrderTable();
-        MenuAbilitiesScreen.Draw(_program, view, table);
+        MenuAbilitiesScreen.Draw(_program, view, table, fromStatus: State.Cursor == (int)MainMenuEntry.Status);
         Show(table);
     }
 

@@ -282,6 +282,9 @@ MODES={'title':2,'party':1,'party-reserve':1,'party-picked':1,'party-picked-move
 # 801cb0a8, its pad reader 801c92ac (leaves the code at work+0x325 as 801c7d78 does), its frame routine 801c94a0 (ClearOTag,
 # the element list 801c9210, DrawOTag at 801c9584).
 PROGRAMS={1:(4,0x801c92ac)}
+# Status's options (801d2ec0's cursor starts on Skills): Down twice to Equip, Confirm; Down once to Abilities, Confirm.
+SCRIPTS['status-equip']=SCRIPTS['status']+[1,8,8,1]+[8]*10+[4]+[8]*60
+SCRIPTS['status-abilities']=SCRIPTS['status']+[1]+[8]*10+[4]+[8]*60
 SCRIPTS['party']=[8]*60
 # Party order over a route save earned by play (gangway-work 45sigurd: Fei in the party, Citan and Bart recruited and held
 # out of it): its save block written by the C# contracts (--save-record, New Game's image under the save's typed fields)

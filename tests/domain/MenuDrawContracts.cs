@@ -338,6 +338,24 @@ internal static class MenuDrawContracts
             }
             case "file" or "file-save" or "file-saved" or "file-block" or "file-block-moved" or "file-ask" or "file-ask-yes" or "file-finished":
                 MenuFileScreen.Draw(program, FileView(disc, world, screen, print: true), table, XenoFont.Load(disc)); break;
+            // Equip and Abilities chosen on Status's options (the arc stays on Status).
+            case "status-equip":
+            {
+                state.Press(MainMenuInput.Down);
+                var equip = new EquipScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
+                if (!equip.Open(state, state.Member)) throw new Exception("Equip did not open.");
+                equip.Frame(EquipScreenState.NoInput);
+                int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+                MenuEquipScreen.Draw(program, MenuEquipScreen.View(disc, program, equip, state.Cursor, listed), table); break;
+            }
+            case "status-abilities":
+            {
+                state.Press(MainMenuInput.Down);
+                var abilities = new AbilitiesScreenState(DiscMenuCatalogs.For(disc).MainMenu.Abilities!);
+                if (!abilities.Open(state, state.Member)) throw new Exception("Abilities did not open.");
+                int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+                MenuAbilitiesScreen.Draw(program, MenuAbilitiesScreen.View(disc, program, abilities, state.Cursor, listed, screen.GetProperty("list_cursor_calls").GetInt32()), table, fromStatus: true); break;
+            }
             case "abilities" or "abilities-next":
                 MenuAbilitiesScreen.Draw(program, AbilitiesView(disc, program, world, state, screen), table); break;
             // Mode 1 (the party order program, 16/4): New Game's party and reserve (the one organisation state), cursor 0.
@@ -542,6 +560,20 @@ internal static class MenuDrawContracts
         if (name == "status") { var record = world.Roster.Get(state.Party[0]); vram.StatusPage(record.WeaponId, record.Accessories); }
         if (name == "gear") { int first = 0; while (!state.HasGear[first]) first++; var record = world.Roster.Get(state.Party[first]); var g = record.Gear; vram.GearPage(record.Mounted, g.WeaponId, g.SecondGunId, g.Accessories); }
         if (name == "equip") { var record = world.Roster.Get(state.Party[state.Member]); vram.EquipPage(record.Id, record.WeaponId, record.Accessories); }
+        // From Status: its page first, then the entry's.
+        if (name.StartsWith("status-", StringComparison.Ordinal))
+        {
+            var record = world.Roster.Get(state.Party[0]); vram.StatusPage(record.WeaponId, record.Accessories);
+            state.Press(MainMenuInput.Down);
+            if (name == "status-equip") vram.EquipPage(record.Id, record.WeaponId, record.Accessories);
+            else
+            {
+                var abilities = new AbilitiesScreenState(DiscMenuCatalogs.For(disc).MainMenu.Abilities!); abilities.Open(state, state.Member);
+                int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+                var text = MenuText.For(disc);
+                vram.AbilitiesPage(MenuAbilitiesScreen.View(disc, program, abilities, state.Cursor, listed, 0), text.EtherName, text.EtherDescription, text.Quantity);
+            }
+        }
         return vram;
     }
 
