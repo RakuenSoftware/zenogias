@@ -142,7 +142,7 @@ public sealed class MenuVram
         for (int row = 0; row < view.Rows.Length; row++)
             if (view.Rows[row] is { } item)
                 TextPair(MenuShopBuyScreen.Name(text, item.Item), text.Price(item.Price), 0x180 + (row & 1) * 0x18, 0x80 + (row >> 1) * 0xd, 0x28);
-        if (view.Item != 0) TextPair(text.ItemDescription(view.Item & 0xff), null, 0x140, 0x4e, 0x3c);
+        if (view.Item != 0) TextPair(MenuShopBuyScreen.Description(text, view.Item), null, 0x140, 0x4e, 0x3c);
         TextPair(null, text.Quantity(view.Stored), 0x198, 0xb4, 0x28);
     }
 

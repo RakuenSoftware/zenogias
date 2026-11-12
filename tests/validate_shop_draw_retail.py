@@ -20,16 +20,22 @@ from unicorn import UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_V0
 
 MERCHANT = 1
-SCRIPTS = {'shop-main': [8] * 60, 'shop-buy': [8] * 40 + [4] + [8] * 60}
+SCRIPTS = {'shop-main': [8] * 60, 'shop-buy': [8] * 40 + [4] + [8] * 60,
+           # Two Aquasols chosen (Right twice), the cursor moved onto the row the gold does not cover.
+           'shop-buy-chosen': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 0, 8, 8, 1, 8, 8, 1, 8, 8, 1] + [8] * 20,
+           # Merchant 3 (weapons, accessories, items): the cursor on its first weapon, then moved below the eighth row.
+           'shop-buy-weapon': [8] * 40 + [4] + [8] * 60,
+           'shop-buy-scrolled': [8] * 40 + [4] + [8] * 60 + [1, 8, 8] * 8 + [8] * 20}
+MERCHANTS = {'shop-buy-weapon': 3, 'shop-buy-scrolled': 3}
 
 
 class Merchant(Machine):
-    def __init__(self, disc_path):
+    def __init__(self, disc_path, merchant=MERCHANT):
         super().__init__(disc_path, mode=4)
         with XenogearsDisc(disc_path) as disc:
             self.overlay = disc.file(disc.dirs[16] + 7)
         self.cpu.mem_write(P(BASE), self.overlay)
-        self.cpu.mem_write(P(0x80059171), bytes((MERCHANT,)))
+        self.cpu.mem_write(P(0x80059171), bytes((merchant,)))
         # The main menu program's pad reader and sound routine addresses hold other code in this overlay.
         for address in (0x801c7d78, 0x801c8574):
             self.stubs.pop(address, None)
@@ -42,7 +48,7 @@ def main():
     export = next((a[9:] for a in sys.argv if a.startswith('--export=')), None)
     screens = []
     for name, script in SCRIPTS.items():
-        machine = Merchant(image)
+        machine = Merchant(image, MERCHANTS.get(name, MERCHANT))
         # 801c7178(row, first, 0, 0): the Buy list cursor's calls, each one tick of its glyph animation (state for the C#
         # view), counted up to the recorded frame's DrawOTag (80044bd0).
         ticks = [0, 0]
@@ -56,7 +62,7 @@ def main():
         settled = machine.frames[-1] == machine.frames[-2]
         text = [line for words in frame for line in lines(words)]
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
-        screens.append(dict(name=name, script=script, frames=len(machine.frames), settled=settled, list_cursor_calls=ticks[1], lines=text, vram=rects))
+        screens.append(dict(name=name, merchant=MERCHANTS.get(name, MERCHANT), script=script, frames=len(machine.frames), settled=settled, list_cursor_calls=ticks[1], lines=text, vram=rects))
         print('SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d' % (name, len(machine.frames), settled, len(frame), len(text), len(rects)))
     if export:
         Path(export).write_text(json.dumps(dict(disc=image, screens=screens)))

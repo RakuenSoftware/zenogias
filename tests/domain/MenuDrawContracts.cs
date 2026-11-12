@@ -66,7 +66,8 @@ internal static class MenuDrawContracts
     private static ShopState Merchant(XenoDisc disc, XenoWorld world, JsonElement screen)
     {
         var shop = new ShopState(DiscMenuCatalogs.For(disc).Merchants);
-        if (!shop.Request(world, new PresentationReceipt(-1, 0, 1), 1)) throw new Exception("Merchant 1 did not open.");
+        int number = screen.TryGetProperty("merchant", out var m) ? m.GetInt32() : 1;
+        if (!shop.Request(world, new PresentationReceipt(-1, 0, 1), number)) throw new Exception($"Merchant {number} did not open.");
         foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32())) if (code != 8) shop.Press(code, world.PartyFrameMask);
         return shop;
     }
@@ -189,7 +190,7 @@ internal static class MenuDrawContracts
             }
             // The merchant (tests/validate_shop_draw_retail.py, merchant 1): its first screen, cursor on Buy (801cc9xx starts it at 2).
             case "shop-main": MenuShopScreen.Main(MenuProgram.Load(disc, 7), XenoFont.Load(disc), 2, table); break;
-            case "shop-buy": { var merchant = MenuProgram.Load(disc, 7); MenuShopBuyScreen.Draw(merchant, MenuShopBuyScreen.View(disc, merchant, Merchant(disc, world, screen), screen.GetProperty("list_cursor_calls").GetInt32()), table); break; }
+            case "shop-buy" or "shop-buy-chosen" or "shop-buy-weapon" or "shop-buy-scrolled": { var merchant = MenuProgram.Load(disc, 7); MenuShopBuyScreen.Draw(merchant, MenuShopBuyScreen.View(disc, merchant, Merchant(disc, world, screen), screen.GetProperty("list_cursor_calls").GetInt32()), table); break; }
             case "equip":
             {
                 // The oracle's script: Down twice (Exit -> Status -> Equip), Confirm: Equip on the first listed member.
@@ -307,7 +308,7 @@ internal static class MenuDrawContracts
         {
             var merchant = MenuProgram.Load(disc, 7); var shopVram = new MenuVram(merchant, XenoFont.Load(disc), disc);
             shopVram.MenuTexts(MenuShopScreen.ItemTextIds(merchant), MenuShopScreen.ItemRowBase);
-            if (name == "shop-buy")
+            if (name.StartsWith("shop-buy", StringComparison.Ordinal))
             {
                 for (int slot = 0; slot < 3; slot++) if (state.Party[slot] >= 0) shopVram.Portrait(slot, state.Party[slot]);
                 var shop = Merchant(disc, world, screen);

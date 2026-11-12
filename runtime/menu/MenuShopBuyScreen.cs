@@ -15,7 +15,12 @@ public sealed record MenuShopRow(int Item, int Price, int NameWidth, int PriceWi
 /// gold panel's three figures (801cd8d0: gold, cost, gold left) and the width of the window's label (801d1fd4[0]).
 /// </summary>
 public sealed record MenuShopBuyView(MenuShopRow?[] Rows, int Cursor, int Scroll, int Count, int ListTicks, int Item, int DescriptionWidth,
-    int Stored, int StoredWidth, int[] Shown, uint Gold, uint Cost, uint Left, int LabelWidth);
+    int Stored, int StoredWidth, MenuShopWearer[] Shown, uint Gold, uint Cost, uint Left, int LabelWidth);
+
+/// <summary>A character the merchant shows (work+30ch) against the item under the cursor (801ceb3c): its class admits the item
+/// (work[450h]+469ch: the frame pair), it wears it (801cdba0: the mark at +2d0h), and the changes of attack and defence
+/// 801ce480 computes (each the size of the change and whether it falls).</summary>
+public sealed record MenuShopWearer(int Character, bool Admits, bool Wears, int Attack, bool AttackFalls, int Defence, bool DefenceFalls);
 
 /// <summary>
 /// The merchant's Buy list (menu mode 4, kernel directory 16 file 7), linked by its frame routine 801cb014 as 801cabf4 links
@@ -100,9 +105,19 @@ public static class MenuShopBuyScreen
     /// </summary>
     public static void List(MenuProgram program, MenuShopBuyView view, Action<MenuPacket> add)
     {
+        // 801c6b90: the frame pair of shown character i (LINE_F3, red 0000ffh): (x, a6h) (x+18h, a6h) (x+18h, bch) and
+        // (x, a6h) (x, bch) (x+18h, bch), x = 801d21cc[i]; linked while its class admits the item.
+        for (int i = 0; i < view.Shown.Length; i++)
+        {
+            if (!view.Shown[i].Admits) continue;
+            int x = program.Word(PortraitX + (uint)i * 4);
+            add(MenuPacket.PolyLine([(x, 0xa6), (x + 0x18, 0xa6), (x + 0x18, 0xbc)], 0x0000ff, semi: false));
+            add(MenuPacket.PolyLine([(x, 0xa6), (x, 0xbc), (x + 0x18, 0xbc)], 0x0000ff, semi: false));
+        }
         for (int i = 0; i < 4; i++) program.Glyphs.Emit(add, program.Byte(PanelGlyphs + (uint)i), program.Word(PanelX + (uint)i * 4), program.Word(PanelY + (uint)i * 4));
-        int shown = 0;
-        foreach (int character in view.Shown) program.Glyphs.Emit(add, 0x14e + character, program.Word(PortraitX + (uint)shown++ * 4), 0xa6);
+        // 801cef40: the wearer's mark, glyph eh at (801d21cc[i] + eh, b4h).
+        for (int i = 0; i < view.Shown.Length; i++) if (view.Shown[i].Wears) program.Glyphs.Emit(add, 0xe, program.Word(PortraitX + (uint)i * 4) + 0xe, 0xb4);
+        for (int i = 0; i < view.Shown.Length; i++) program.Glyphs.Emit(add, 0x14e + view.Shown[i].Character, program.Word(PortraitX + (uint)i * 4), 0xa6);
         for (int row = 0; row < Rows; row++)
         {
             if (view.Rows[row] is not { } item) continue;
@@ -129,6 +144,71 @@ public static class MenuShopBuyScreen
             if (item.Chosen / 10 % 256 != 0) program.Glyphs.Emit(add, item.Chosen / 10 % 256, 0xbc, y);
             program.Glyphs.Emit(add, item.Chosen % 10, 0xc4, y);
         }
+        // 801cf038..801cf21c: per shown character the changes (attack at y beh, +27b0h; defence at c6h, +3020h): the last three
+        // of 801c50e8's digits at 49h + 1ah*i + 8*digit, recoloured by 801cd404 (raw off; 80h, 40h, 40h for a rise, 40h, 40h,
+        // 80h for a fall).
+        for (int i = 0; i < view.Shown.Length; i++)
+        {
+            var wearer = view.Shown[i]; if (!wearer.Admits) continue;
+            Change(program, wearer.Attack, wearer.AttackFalls, 0x49 + 0x1a * i, 0xbe, add);
+            Change(program, wearer.Defence, wearer.DefenceFalls, 0x49 + 0x1a * i, 0xc6, add);
+        }
+    }
+
+    private static void Change(MenuProgram program, int value, bool falls, int x, int y, Action<MenuPacket> add)
+    {
+        if (value == 0) return;
+        Span<int> digits = stackalloc int[MainMenuPanel.NumberDigits]; MainMenuPanel.Number((uint)value, digits);
+        for (int i = 0; i < 3; i++)
+        {
+            int digit = digits[6 + i]; if (digit == MainMenuPanel.Blank) continue;
+            program.Glyphs.Emit(packet =>
+            {
+                var words = (uint[])packet.Words.Clone();
+                words[0] = (words[0] & 0xfe000000) | (falls ? 0x804040u : 0x404080u);
+                add(new MenuPacket(words));
+            }, digit, x + 8 * i, y);
+        }
+    }
+
+    /// <summary>
+    /// 801ce480(&amp;changes, &amp;falls, id, kind, character): attack for a character weapon (old: the worn weapon's power +ch plus
+    /// record +58h; new: the item's power plus +58h), defence for a character accessory (old: +59h plus the three worn
+    /// accessories' defence +8; new: +59h plus each worn one, one of the item's group +eh (not 0) replaced by the item, or,
+    /// when none is, the item in place of the last of the weakest). Each change is new - old, or old - new with the fall set.
+    /// Character 4's weapons (four slots +6fh..+72h) are not held by the roster record.
+    /// </summary>
+    public static (int Attack, bool AttackFalls, int Defence, bool DefenceFalls) Changes(MenuText text, CharacterState record, int item)
+    {
+        int id = item & 0xff, oldAttack = 0, newAttack = 0, oldDefence = 0, newDefence = 0;
+        if (item >> 8 == 1)
+        {
+            if (record.Id == 4) throw new NotSupportedException("801ce480 for character 4 reads its four weapon slots (+6fh..+72h), which the roster record does not hold.");
+            oldAttack = text.WeaponRecord(record.WeaponId)[0xc] + record.Attack;
+            newAttack = text.WeaponRecord(id)[0xc] + record.Attack;
+        }
+        else if (item >> 8 == 2)
+        {
+            var bought = text.AccessoryRecord(id);
+            int group = bought[0xe] | bought[0xf] << 8;
+            oldDefence = newDefence = record.Defence; bool replaced = false;
+            foreach (int worn in record.Accessories)
+            {
+                var slot = text.AccessoryRecord(worn); int slotGroup = slot[0xe] | slot[0xf] << 8;
+                oldDefence += slot[8];
+                if (slotGroup != 0 && slotGroup == group) { newDefence += bought[8]; replaced = true; }
+                else newDefence += slot[8];
+            }
+            if (!replaced)
+            {
+                int weakest = 0, least = 0xff;
+                for (int i = 0; i < 3; i++) { int defence = text.AccessoryRecord(record.Accessories[i])[8]; if (defence <= least) { least = defence; weakest = i; } }
+                newDefence = record.Defence + bought[8];
+                for (int i = 0; i < 3; i++) if (i != weakest) newDefence += text.AccessoryRecord(record.Accessories[i])[8];
+            }
+        }
+        return ((short)newAttack < (short)oldAttack ? oldAttack - newAttack : newAttack - oldAttack, (short)newAttack < (short)oldAttack,
+            (short)newDefence < (short)oldDefence ? oldDefence - newDefence : newDefence - oldDefence, (short)newDefence < (short)oldDefence);
     }
 
     /// <summary>The label texts of the Buy screen (801d1fd4, two bytes).</summary>
@@ -148,22 +228,37 @@ public static class MenuShopBuyScreen
     {
         var world = shop.Campaign ?? throw new InvalidOperationException("The merchant is not open.");
         var text = MenuText.For(disc); var stock = shop.Catalog.Stock; var rows = new MenuShopRow?[Rows];
+        uint cost = shop.PurchaseTotal, left = unchecked(world.Gold - cost);
         for (int row = 0; row < Rows; row++)
         {
             int index = shop.Scroll + row; if (index >= stock.Length) break;
             var entry = stock[index];
-            rows[row] = new(entry.Item, (int)entry.Price, text.Width(Name(text, entry.Item)), text.Width(text.Price((int)entry.Price)), world.Gold >= entry.Price, shop.Basket[index]);
+            rows[row] = new(entry.Item, (int)entry.Price, text.Width(Name(text, entry.Item)), text.Width(text.Price((int)entry.Price)), (long)(int)left >= entry.Price, shop.Basket[index]);
         }
         int cursor = shop.Scroll + shop.Cursor, item = cursor < stock.Length ? stock[cursor].Item : 0;
-        if (item >> 8 != 0) throw new NotSupportedException($"The Buy list's equipment comparison (801ceb3c: +2d0h labels, +3890h pairs, +27b0h / +3020h figures) for {item:x} is not reproduced.");
         int stored = item == 0 ? 0 : world.Inventory.Quantity(item);
-        var shown = new System.Collections.Generic.List<int>();
+        // 801ceb3c over the characters of work+30ch (801c58f4: recruited and inside the party frame mask, bits of 801d21f0):
+        // the class mask (record +0 of a weapon or accessory, 0 for an item) and the wearers (801cdba0: weapon +6ah, or the
+        // accessories +74h..+76h; New Game's record holds 0 in +6bh..+73h for every character but 4).
+        var shown = new System.Collections.Generic.List<MenuShopWearer>();
+        int mask = (item >> 8) switch { 1 => text.WeaponRecord(item & 0xff)[0] | text.WeaponRecord(item & 0xff)[1] << 8, 2 => text.AccessoryRecord(item & 0xff)[0] | text.AccessoryRecord(item & 0xff)[1] << 8, _ => 0 };
         for (int character = 0; character < 11; character++)
-            if (PartyOrganizationState.Selectable(world, world.Roster.Get(character))) shown.Add(character);
-        uint cost = shop.PurchaseTotal;
-        return new(rows, shop.Cursor, shop.Scroll, stock.Length, listTicks, item, item == 0 ? 0 : text.Width(text.ItemDescription(item & 0xff)),
-            stored, text.Width(text.Quantity(stored)), [.. shown], world.Gold, cost, unchecked(world.Gold - cost), text.Menu(program.Byte(LabelTexts)));
+        {
+            var record = world.Roster.Get(character);
+            if (!PartyOrganizationState.Selectable(world, record)) continue;
+            bool wears = item >> 8 == 1 ? record.Id != 4 && record.WeaponId == (item & 0xff) : item >> 8 == 2 && Array.IndexOf(record.Accessories, item & 0xff) >= 0;
+            if (item >> 8 == 1 && record.Id == 4) throw new NotSupportedException("801cdba0 for character 4 reads its weapon slots +6fh..+73h, which the roster record does not hold.");
+            bool admits = (mask & 1 << character) != 0;
+            var (attack, attackFalls, defence, defenceFalls) = admits ? Changes(text, record, item) : default;
+            shown.Add(new(character, admits, wears, attack, attackFalls, defence, defenceFalls));
+        }
+        return new(rows, shop.Cursor, shop.Scroll, stock.Length, listTicks, item, item == 0 ? 0 : text.Width(Description(text, item)),
+            stored, text.Width(text.Quantity(stored)), [.. shown], world.Gold, cost, left, text.Menu(program.Byte(LabelTexts)));
     }
+
+    /// <summary>801ceb3c: 80033728 over the description table of the item's kind (work[450h]+4634h weapons, +4638h
+    /// accessories, +4630h items).</summary>
+    public static byte[]? Description(MenuText text, int item) => text.ShopDescription(item >> 8, item & 0xff);
 
     /// <summary>The row's name: 80033848 (weapons), 800337e8 (accessories), 80033818 (items).</summary>
     public static byte[]? Name(MenuText text, int item) => (item >> 8) switch
