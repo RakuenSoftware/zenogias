@@ -49,4 +49,10 @@ public sealed partial class XenoFieldHost
         _clip.Show(screen.ClipX, screen.ClipY, screen.ClipWidth, screen.ClipHeight);
     }
     private ScreenClipMask? _clip;
+    /// <summary>800a0524: the actor's scene node takes the other's orientation and scale (the drawing matrix).</summary>
+    public void CopyActorMatrix(int actor, int from)
+    {
+        if (!Scene.Actors.TryGetValue(actor.ToString(System.Globalization.CultureInfo.InvariantCulture), out var node) || !Scene.Actors.TryGetValue(from.ToString(System.Globalization.CultureInfo.InvariantCulture), out var source)) return;
+        node.Basis = source.Basis;
+    }
 }

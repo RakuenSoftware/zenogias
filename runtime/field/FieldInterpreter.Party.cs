@@ -309,7 +309,7 @@ public sealed partial class FieldInterpreter
     /// in another field (8004f34c &amp; 0xfff) at (0, 0) on layer 0 and hidden; it is hidden too while the member sits in it
     /// (+0x22b1 + slot) or the member is character 7. The object flags take 0x200 (0xf07f kept), it is drawn from the slot's
     /// bank (80076ac0(actor, slot, [8005a414 + 4*slot], 1, 0, slot, 1)) and shown, stands at (x, z) (8009e574, 800a0c94),
-    /// +0 = (+0 | 0x400) &amp; ~0x301, hidden ones get object flag 0x20; a layer past the walkmesh's becomes 0; +0 |= 0x20000,
+    /// +0 = (+0 | 0x400) &amp; ~0x300 (and with -0x301), hidden ones get object flag 0x20; a layer past the walkmesh's becomes 0; +0 |= 0x20000,
     /// +4 |= 0xc00.
     /// </summary>
     private void BindGearActor()
@@ -339,7 +339,7 @@ public sealed partial class FieldInterpreter
         entity.ObjectFlags &= 0xffdf;
         Host.SetActorLayer(Actor, layer);
         Place(x, z);                                                                                 // 8009e574, 800a0c94
-        entity.Flags0 = (entity.Flags0 | 0x400) & ~0x301u;
+        entity.Flags0 = (entity.Flags0 | 0x400) & ~0x300u;   // 800a0420: -0x301 is ~0x300 (bit 0 kept)
         if (!shown) entity.ObjectFlags |= 0x20;
         Host.ActorVisible(Actor, shown);
         if (layer > Host.WalkLayers - 1) Host.SetActorLayer(Actor, 0);

@@ -5,7 +5,6 @@ using Xeno.Disc;
 using Xeno.Field;
 
 namespace Xeno.Tests.BattleVm;
-using Xeno.Tests.FieldVm;
 
 /// <summary>
 /// Which scripts and maps can send the game to a field: every reachable field-change instruction on both discs (98 and 12
@@ -30,7 +29,7 @@ internal static class FieldDestinations
                 if (!FieldArchive.IsArchive(raw)) continue;
                 FieldScript script;
                 try { script = new FieldScript(new FieldArchive(raw).Script); } catch { continue; }
-                scripts.Add((index, script, OpcodeScanner.Reach(script, (_, _) => { })));
+                scripts.Add((index, script, FieldReach.Reach(script, (_, _) => { })));
             }
             foreach (var (field, script, reached) in scripts)
             {

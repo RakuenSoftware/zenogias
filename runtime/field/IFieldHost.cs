@@ -426,6 +426,9 @@ public interface IFieldHost
     void RequestBattling(int launch, int rule, int playerGear, int opponentGear, int rounds, int level);
     /// <summary>80050622: the Battling program's result byte (fe c0 reads it).</summary>
     int BattlingResult { get; }
+    /// <summary>800a0524 (8007409c / 80074078): <paramref name="actor"/>'s drawing matrix (field entity +0xc..+0x1c) becomes
+    /// a copy of <paramref name="from"/>'s.</summary>
+    void CopyActorMatrix(int actor, int from);
     /// <summary>fe 9e changed the draw environments' clip rectangle (<see cref="FieldScreen.ClipX"/>..).</summary>
     void ScreenClipChanged();
 }
@@ -621,6 +624,7 @@ public class UnboundFieldHost : IFieldHost
     }
     public int BattlingResult { get; set; }
     public virtual void ScreenClipChanged() => Calls.Add("clip");
+    public virtual void CopyActorMatrix(int actor, int from) => Calls.Add($"matrix({actor},{from})");
     public virtual void StopMotion(int actor) => Calls.Add($"stop({actor})");
     public virtual void MoveActorTo(int actor, Fixed3 position) => Positions[actor] = position;
     public virtual void FaceDirection(int actor, int direction) => Calls.Add($"face({actor},{direction})");
