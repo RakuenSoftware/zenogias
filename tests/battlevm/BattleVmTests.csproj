@@ -13,6 +13,8 @@
   <Import Project="../BattleRuntime.props" />
   <ItemGroup>
     <Compile Include="*.cs" />
+    <!-- The field scanner's reachability (FieldDestinations walks the same instructions). -->
+    <Compile Include="../fieldvm/OpcodeScanner.cs" />
   </ItemGroup>
   <!-- The architecture rules fail the build when interpreter code conditions on battle, formation, enemy or actor numbers. -->
   <Target Name="BattleArchitectureRules" AfterTargets="Build">
