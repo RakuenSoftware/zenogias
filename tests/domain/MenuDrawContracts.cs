@@ -84,6 +84,8 @@ internal static class MenuDrawContracts
     /// </summary>
     private static XenoWorld Played(XenoDisc disc, JsonElement screen)
     {
+        // A route save the oracle wrote into the save block (--save-record): the same campaign.
+        if (screen.TryGetProperty("save", out var save) && save.ValueKind == JsonValueKind.String) return SaveWorld(disc, save.GetString()!);
         var world = XenoNewGame.Create(disc);
         if (!screen.TryGetProperty("shop_inputs", out var inputs) || inputs.GetArrayLength() == 0) return world;
         var shop = new ShopState(DiscMenuCatalogs.For(disc).Merchants); var receipt = new PresentationReceipt(-1, 0, 1);
@@ -118,6 +120,27 @@ internal static class MenuDrawContracts
             if (!shop.Move(code)) throw new Exception($"The Gear merchant does not model pad code {code} here.");
         }
         return shop;
+    }
+
+    private static int Step(PartyOrganizationState state, int rows) { state.Move(rows); return 0; }
+
+    /// <summary>A route save (earned by play) as a campaign whose save record is New Game's image under its typed fields.</summary>
+    internal static XenoWorld SaveWorld(XenoDisc disc, string path)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var world = XenoWorld.ReadSave(document.RootElement); world.RecordCarried ??= XenoNewGame.Create(disc).RecordCarried;
+        return world;
+    }
+
+    /// <summary>--save-record=SAVE.json:OUT: the save block of <see cref="SaveWorld"/> (<see cref="XenoSaveRecord.Write"/>).</summary>
+    public static void SaveRecord(string argument, string image)
+    {
+        int split = argument.LastIndexOf(':'); var disc = XenoDisc.OpenImage(image);
+        var record = XenoSaveRecord.Write(SaveWorld(disc, argument[..split]));
+        File.WriteAllBytes(argument[(split + 1)..], record);
+        Console.WriteLine($"MENU_SAVE_RECORD bytes={record.Length} out={argument[(split + 1)..]}");
+        // An export, not a contract run: nothing else runs.
+        Environment.Exit(0);
     }
 
     /// <summary>The menu parameter byte 80059171 the oracle set (nonzero: a save point).</summary>
@@ -298,6 +321,16 @@ internal static class MenuDrawContracts
                 if (!organisation.Request(world, new PresentationReceipt(-1, 0, 1))) throw new Exception("The party order did not open.");
                 MenuPartyScreen.Draw(party, MenuPartyScreen.View(world, organisation.Party, organisation.Reserve, 0, 0), table); break;
             }
+            // Mode 1 over a route save (the oracle's --save-record of gangway-work 45sigurd): its pad codes through the one
+            // organisation state (0 right, 1 down, 2 left, 3 up, 4 confirm, 5 cancel).
+            case "party-reserve" or "party-picked" or "party-picked-moved":
+            {
+                var party = MenuProgram.Load(disc, 4); var installed = XenoNames.Load(disc); var organisation = new PartyOrganizationState([.. Enumerable.Range(0, 11).Select(id => installed[id])]);
+                if (!organisation.Request(world, new PresentationReceipt(-1, 0, 1))) throw new Exception("The party order did not open.");
+                foreach (int code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()))
+                    _ = code switch { 0 => organisation.Select(PartySide.Reserve) ? 0 : 0, 2 => organisation.Select(PartySide.Party) ? 0 : 0, 1 => Step(organisation, 1), 3 => Step(organisation, -1), 4 => (int)organisation.Confirm(), 5 => (int)organisation.Back(), _ => 0 };
+                MenuPartyScreen.Draw(party, MenuPartyScreen.View(world, organisation, 0), table); break;
+            }
             // Mode 2 (the title's load screen): 801c6aa0 starts the cursor at 1 (Continue) outside mode 0.
             case "title": MenuTitleScreen.Draw(program, 1, table); break;
             default: return null;
@@ -382,7 +415,7 @@ internal static class MenuDrawContracts
     {
         var world = Played(disc, screen); var state = new MainMenuState(); state.Open(world, 0, RequestMode(screen));
         var vram = new MenuVram(program, XenoFont.Load(disc), disc); var installed = XenoNames.Load(disc);
-        if (name == "party")
+        if (name.StartsWith("party", StringComparison.Ordinal))
         {
             var party = MenuProgram.Load(disc, 4); var partyVram = new MenuVram(party, XenoFont.Load(disc), disc);
             for (int slot = 0; slot < 3; slot++) if (state.Party[slot] >= 0) partyVram.Portrait(slot, state.Party[slot]);
