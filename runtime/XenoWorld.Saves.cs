@@ -114,6 +114,7 @@ public sealed partial class CharacterState
         writer.WriteNumber(nameof(WeightTenths),WeightTenths);
         writer.WriteStartArray(nameof(Ammunition));foreach(int ammunition in Ammunition)writer.WriteNumberValue(ammunition);writer.WriteEndArray();
         writer.WriteStartArray(nameof(ExtraGuns));foreach(int gun in ExtraGuns)writer.WriteNumberValue(gun);writer.WriteEndArray();
+        writer.WriteNumber(nameof(Ammunition4),Ammunition4);
         writer.WriteNumber(nameof(Level),Level);
         writer.WriteNumber(nameof(EtherLevel),EtherLevel);
         writer.WriteNumber(nameof(Abilities0),Abilities0);
@@ -236,6 +237,7 @@ public sealed partial class CharacterState
             Available=source.GetProperty(nameof(Available)).GetBoolean(),
         };
         if(source.TryGetProperty(nameof(PartyLocked),out var partyLocked))character.PartyLocked=partyLocked.GetBoolean();
+        if(source.TryGetProperty(nameof(Ammunition4),out var ammunition4))character.Ammunition4=ammunition4.GetInt32();
         if (character.Hp<0 || character.MaxHp<0 || character.Hp>character.MaxHp || character.Ep<0 || character.MaxEp<0 || character.Ep>character.MaxEp) throw new ArgumentException("The saved character has invalid HP or EP.");
         var accessories=source.GetProperty(nameof(Accessories));
         if (accessories.GetArrayLength()!=3) throw new ArgumentException("The saved Accessories bank has the wrong source size.");

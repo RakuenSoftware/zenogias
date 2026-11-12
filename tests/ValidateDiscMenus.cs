@@ -106,12 +106,30 @@ public partial class ValidateDiscMenus : Node
             var shop = loop.Shop.State!;
             GD.Print($"DISC_MENUS shop open merchant={shop.Catalog.Merchant} stock={shop.Catalog.Stock.Length} gold={shop.MoneyOwned} parameter={menus.Parameter} pending={menus.Pending}");
             await Seconds(0.3); await Capture("shop");
+            GD.Print($"DISC_MENUS shop_frame page=main lines={loop.Shop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1}");
             await Tap("ui_accept"); await Seconds(0.3); await Capture("shop-buy");
+            GD.Print($"DISC_MENUS shop_frame page=buy lines={loop.Shop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1} drawn_by={(loop.Shop.DrawnFrame != null ? "menu_program" : "field_drawings")}");
             uint gold = shop.MoneyOwned; int item = shop.Catalog.Stock[0].Item, owned = shop.Owned(0);
-            await Tap("ui_right"); await Tap("ui_accept"); await Tap("ui_left"); await Seconds(0.2); await Capture("shop-confirm"); await Tap("ui_accept");
+            await Tap("ui_right"); await Tap("ui_accept"); await Tap("ui_left"); await Seconds(0.2); await Capture("shop-confirm");
+            GD.Print($"DISC_MENUS shop_frame page={shop.Page} lines={loop.Shop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1} drawn_by={(loop.Shop.DrawnFrame != null ? "menu_program" : "field_drawings")}");
+            await Tap("ui_accept");
             await Seconds(0.3);
             var world = loop.Campaign!;
             GD.Print($"DISC_MENUS shop bought item={item} owned={owned}->{world.Inventory.Quantity(item)} gold={gold}->{world.Gold}");
+            // Sell what was bought: Sell (Down from Buy), Items, one chosen, the total question, Yes; then the Equipment
+            // category's member choice. Each page as the merchant program draws it.
+            string ShopFrame(string page) => $"DISC_MENUS shop_frame page={page} state={shop.Page} lines={loop.Shop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1} drawn_by={(loop.Shop.DrawnFrame != null ? "menu_program" : "none")}";
+            while (shop.Selection != 1) await Tap("ui_down");
+            await Tap("ui_accept"); await Seconds(0.3); await Capture("shop-sell-categories"); GD.Print(ShopFrame("sell_categories"));
+            await Tap("ui_accept"); await Seconds(0.3); await Capture("shop-sell"); GD.Print(ShopFrame("sell"));
+            await Tap("ui_right"); await Seconds(0.2); await Capture("shop-sell-chosen"); GD.Print(ShopFrame("sell_chosen"));
+            uint beforeSale = world.Gold; int held = world.Inventory.Quantity(item);
+            await Tap("ui_accept"); await Seconds(0.2); await Tap("ui_left"); await Seconds(0.2); await Capture("shop-sell-confirm"); GD.Print(ShopFrame("sell_confirm"));
+            await Tap("ui_accept"); await Seconds(0.3);
+            GD.Print($"DISC_MENUS shop sold item={item} held={held}->{world.Inventory.Quantity(item)} gold={beforeSale}->{world.Gold} page={shop.Page}");
+            while (shop.Category != 0) await Tap("ui_down");
+            await Tap("ui_accept"); await Seconds(0.3); await Capture("shop-sell-equipped"); GD.Print(ShopFrame("sell_equipped"));
+            await Tap("ui_accept"); await Seconds(0.3); await Capture("shop-sell-worn"); GD.Print(ShopFrame("sell_worn"));
             while (loop.Shop.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
             for (int frame = 0; frame < 30; frame++) { await Frame(); Fail(loop); }
             GD.Print($"DISC_MENUS shop closed request={menus.Request:x2} pending={menus.Pending} paused={loop.Paused} slot_pc={slot.Pc:x4}");

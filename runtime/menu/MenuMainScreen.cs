@@ -105,10 +105,13 @@ public static class MenuMainScreen
     public static MenuPacket NameStrip(MenuProgram program, int slot, int character, int x, int y)
     {
         int left = x + program.Word(0x801e9b58), top = y + program.Word(0x801e9b5c);
-        int u = program.Word(0x801ea578 + (uint)slot * 4) << 2 & 0xfc, v = program.Byte(0x801ea5c4 + (uint)slot * 4);
-        return MenuPacket.TexturedQuad([(left, top), (left + 0x48, top), (left, top + 0xd), (left + 0x48, top + 0xd)], [(u, v), (u + 0x48, v), (u, v + 0xd), (u + 0x48, v + 0xd)],
-            MenuPacket.Clut((character & 1) * 16, 0x1d1), MenuPacket.Page(0, 0, 0x180, 0), 0x808080, semi: false, raw: false);
+        return NameQuad(left, top, program.Word(0x801ea578 + (uint)slot * 4) << 2 & 0xfc, program.Byte(0x801ea5c4 + (uint)slot * 4), character);
     }
+
+    /// <summary>A name strip's packet: 48h x dh at (left, top), texels (u, v) of page 6, the CLUT of the character's parity.</summary>
+    public static MenuPacket NameQuad(int left, int top, int u, int v, int character) =>
+        MenuPacket.TexturedQuad([(left, top), (left + 0x48, top), (left, top + 0xd), (left + 0x48, top + 0xd)], [(u, v), (u + 0x48, v), (u, v + 0xd), (u + 0x48, v + 0xd)],
+            MenuPacket.Clut((character & 1) * 16, 0x1d1), MenuPacket.Page(0, 0, 0x180, 0), 0x808080, semi: false, raw: false);
 
     /// <summary>801d28a8 -> 801d5ba4(d8h, b6h): the gold's nine digits (801c80b8), non-blank ones as glyph = digit at x + 8 per
     /// position, then the 'G' glyph 10h at x + 50h; linked by 801ce464 (count work[340h]+320h, then the 'G').</summary>

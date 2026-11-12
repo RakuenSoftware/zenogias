@@ -41,9 +41,41 @@ internal static class MenuDrawContracts
             if (first < 0) first = Math.Min(drawn.Length, expected.Length);
             failures.Add($"screen {name}: {drawn.Length} lines drawn, {expected.Length} retail; first difference at {first}:\n  retail {(first < expected.Length ? expected[first] : "-")}\n  drawn  {(first < drawn.Length ? drawn[first] : "-")}");
         }
+        if (cases.RootElement.TryGetProperty("wearers", out var wearers)) Wearers(disc, wearers, failures);
         foreach (var failure in failures) Console.WriteLine("MENU_DRAW_FAIL " + failure);
         if (failures.Count != 0) throw new Exception($"{failures.Count} menu screens differ from the retail menu program.");
         Console.WriteLine($"XENO_MENU_DRAW_PASS screens={passed} lines={lines}");
+    }
+
+    /// <summary>
+    /// The merchant's wearer test (801cdba0) and its changes (801ce480) as retail computed them on the New Game records for
+    /// every character weapon and accessory id (tests/validate_shop_draw_retail.py): the C# wearers
+    /// (<see cref="MenuShopBuyScreen.Wears"/>, the accessories) and <see cref="MenuShopBuyScreen.Changes"/> on the one roster.
+    /// </summary>
+    private static void Wearers(XenoDisc disc, JsonElement cases, List<string> failures)
+    {
+        var world = XenoNewGame.Create(disc); var text = MenuText.For(disc); int count = 0, worn = 0, gunner = 0;
+        foreach (var entry in cases.EnumerateArray())
+        {
+            int kind = entry.GetProperty("kind").GetInt32(), id = entry.GetProperty("item").GetInt32(), item = (kind + 1) << 8 | id, mask = 0;
+            // Ids past the kernel table read beyond it in retail; the merchants' stock and the records never name them.
+            if (id >= (kind == 0 ? text.WeaponRecords : text.AccessoryRecords)) continue;
+            for (int character = 0; character < 11; character++)
+            {
+                var record = world.Roster.Get(character);
+                if (kind == 0 ? MenuShopBuyScreen.Wears(record, id) : Array.IndexOf(record.Accessories, id) >= 0) mask |= 1 << character;
+                var expected = entry.GetProperty("changes")[character];
+                var (attack, attackFalls, defence, defenceFalls) = MenuShopBuyScreen.Changes(text, record, item);
+                int[] mine = [attack, attackFalls ? 1 : 0, defence, defenceFalls ? 1 : 0];
+                for (int i = 0; i < 4; i++)
+                    if (mine[i] != expected[i].GetInt32()) { failures.Add($"801ce480 kind {kind} id {id:x2} character {character}: {string.Join(",", mine)}, retail {string.Join(",", expected.EnumerateArray())}"); return; }
+                if (character == 4 && kind == 0) gunner++;
+            }
+            if (mask != entry.GetProperty("mask").GetInt32()) { failures.Add($"801cdba0 kind {kind} id {id:x2}: mask {mask:x}, retail {entry.GetProperty("mask").GetInt32():x}"); return; }
+            if (mask != 0) worn++;
+            count++;
+        }
+        Console.WriteLine($"MENU_DRAW_SHOP_WEARERS cases={count} worn={worn} character4_weapon_changes={gunner} equal");
     }
 
     /// <summary>
@@ -59,6 +91,17 @@ internal static class MenuDrawContracts
         foreach (var input in inputs.EnumerateArray()) shop.Press(input.GetInt32(), world.PartyFrameMask);
         if (world.Gold != screen.GetProperty("gold").GetUInt32()) throw new Exception($"The played merchant session left {world.Gold} gold, retail {screen.GetProperty("gold").GetUInt32()}.");
         return world;
+    }
+
+    /// <summary>The merchant oracle's session (tests/validate_shop_draw_retail.py, merchant 1): its pad codes (8 is no press)
+    /// through the one merchant state.</summary>
+    private static ShopState Merchant(XenoDisc disc, XenoWorld world, JsonElement screen)
+    {
+        var shop = new ShopState(DiscMenuCatalogs.For(disc).Merchants);
+        int number = screen.TryGetProperty("merchant", out var m) ? m.GetInt32() : 1;
+        if (!shop.Request(world, new PresentationReceipt(-1, 0, 1), number)) throw new Exception($"Merchant {number} did not open.");
+        foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32())) if (code != 8) shop.Press(code, world.PartyFrameMask);
+        return shop;
     }
 
     /// <summary>The menu parameter byte 80059171 the oracle set (nonzero: a save point).</summary>
@@ -179,6 +222,28 @@ internal static class MenuDrawContracts
             }
             // The merchant (tests/validate_shop_draw_retail.py, merchant 1): its first screen, cursor on Buy (801cc9xx starts it at 2).
             case "shop-main": MenuShopScreen.Main(MenuProgram.Load(disc, 7), XenoFont.Load(disc), 2, table); break;
+            case "shop-sell-categories" or "shop-sell-categories-moved":
+            {
+                var shop = Merchant(disc, world, screen);
+                if (shop.Page != ShopPage.Categories) throw new Exception($"The merchant is on page {shop.Page}, not Sell's categories.");
+                MenuShopScreen.SellCategories(MenuProgram.Load(disc, 7), XenoFont.Load(disc), shop.Category, table); break;
+            }
+            case "shop-sell-equipped" or "shop-sell-equipped-moved":
+            {
+                var shop = Merchant(disc, world, screen);
+                if (shop.Page != ShopPage.Equipped) throw new Exception($"The merchant is on page {shop.Page}, not the equipped selector.");
+                int[] shown = [.. Enumerable.Range(0, shop.EquippedCount).Select(i => shop.EquippedChoices[i]!.Id)];
+                MenuShopQuestionScreen.Equipped(MenuProgram.Load(disc, 7), XenoFont.Load(disc), shown, shop.EquippedCursor, table); break;
+            }
+            case "shop-sell-items" or "shop-sell-chosen" or "shop-sell-worn" or "shop-sell-worn-chosen": { var merchant = MenuProgram.Load(disc, 7); MenuShopSellScreen.Draw(merchant, MenuShopSellScreen.View(disc, Merchant(disc, world, screen), screen.GetProperty("list_cursor_calls").GetInt32()), table); break; }
+            case "shop-buy-confirm" or "shop-buy-confirm-yes" or "shop-buy-cancel" or "shop-sell-confirm" or "shop-sell-cancel":
+            {
+                var merchant = MenuProgram.Load(disc, 7); var shop = Merchant(disc, world, screen);
+                int message = MenuShopQuestionScreen.Message(shop.Page) ?? throw new Exception($"The merchant is on page {shop.Page}, not a question.");
+                uint? total = shop.Page == ShopPage.BuyConfirm ? shop.PurchaseTotal : shop.Page == ShopPage.SellConfirm ? shop.SaleTotal : null;
+                MenuShopQuestionScreen.Draw(merchant, XenoFont.Load(disc), message, shop.Confirmation, total, shop.Selection, table); break;
+            }
+            case "shop-buy" or "shop-buy-chosen" or "shop-buy-weapon" or "shop-buy-scrolled": { var merchant = MenuProgram.Load(disc, 7); MenuShopBuyScreen.Draw(merchant, MenuShopBuyScreen.View(disc, merchant, Merchant(disc, world, screen), screen.GetProperty("list_cursor_calls").GetInt32()), table); break; }
             case "equip":
             {
                 // The oracle's script: Down twice (Exit -> Status -> Equip), Confirm: Equip on the first listed member.
@@ -207,6 +272,13 @@ internal static class MenuDrawContracts
                 MenuFileScreen.Draw(program, FileView(disc, world, screen, print: true), table, XenoFont.Load(disc)); break;
             case "abilities" or "abilities-next":
                 MenuAbilitiesScreen.Draw(program, AbilitiesView(disc, program, world, state, screen), table); break;
+            // Mode 1 (the party order program, 16/4): New Game's party and reserve (the one organisation state), cursor 0.
+            case "party":
+            {
+                var party = MenuProgram.Load(disc, 4); var installed = XenoNames.Load(disc); var organisation = new PartyOrganizationState([.. Enumerable.Range(0, 11).Select(id => installed[id])]);
+                if (!organisation.Request(world, new PresentationReceipt(-1, 0, 1))) throw new Exception("The party order did not open.");
+                MenuPartyScreen.Draw(party, MenuPartyScreen.View(world, organisation.Party, organisation.Reserve, 0, 0), table); break;
+            }
             // Mode 2 (the title's load screen): 801c6aa0 starts the cursor at 1 (Continue) outside mode 0.
             case "title": MenuTitleScreen.Draw(program, 1, table); break;
             default: return null;
@@ -309,8 +381,43 @@ internal static class MenuDrawContracts
     {
         var world = Played(disc, screen); var state = new MainMenuState(); state.Open(world, 0, RequestMode(screen));
         var vram = new MenuVram(program, XenoFont.Load(disc), disc); var installed = XenoNames.Load(disc);
+        if (name == "party")
+        {
+            var party = MenuProgram.Load(disc, 4); var partyVram = new MenuVram(party, XenoFont.Load(disc), disc);
+            for (int slot = 0; slot < 3; slot++) if (state.Party[slot] >= 0) partyVram.Portrait(slot, state.Party[slot]);
+            partyVram.PartyOrderNames(id => world.Names.Resolve(id, installed[id]));
+            return partyVram;
+        }
         // The merchant's first screen: its text items (801cbc88 -> 801c5cbc, row base 2).
-        if (name.StartsWith("shop", StringComparison.Ordinal)) { vram.MenuTexts(MenuShopScreen.ItemTextIds(MenuProgram.Load(disc, 7)), MenuShopScreen.ItemRowBase); return vram; }
+        if (name.StartsWith("shop", StringComparison.Ordinal))
+        {
+            var merchant = MenuProgram.Load(disc, 7); var shopVram = new MenuVram(merchant, XenoFont.Load(disc), disc);
+            shopVram.MenuTexts(MenuShopScreen.ItemTextIds(merchant), MenuShopScreen.ItemRowBase);
+            // Sell's categories (801d1ca4): 801cbc88(1, 4, ..., 801d1fd0) over the same strips.
+            if (name.StartsWith("shop-sell-categories", StringComparison.Ordinal)) shopVram.MenuTexts(MenuShopScreen.CategoryTextIds(merchant), MenuShopScreen.ItemRowBase);
+            if (name is "shop-buy-confirm" or "shop-buy-confirm-yes" or "shop-buy-cancel" or "shop-sell-confirm" or "shop-sell-cancel")
+            {
+                var shop = Merchant(disc, world, screen);
+                shopVram.MessageLines(MenuShopQuestionScreen.Message(shop.Page)!.Value);
+            }
+            else if (name.StartsWith("shop-buy", StringComparison.Ordinal))
+            {
+                for (int slot = 0; slot < 3; slot++) if (state.Party[slot] >= 0) shopVram.Portrait(slot, state.Party[slot]);
+                var shop = Merchant(disc, world, screen);
+                shopVram.ShopBuyPage(MenuShopBuyScreen.View(disc, merchant, shop, 0), MenuText.For(disc));
+            }
+            else if (name.StartsWith("shop-sell-equipped", StringComparison.Ordinal))
+            {
+                for (int slot = 0; slot < 3; slot++) if (state.Party[slot] >= 0) shopVram.Portrait(slot, state.Party[slot]);
+                shopVram.MessageLines(MenuShopQuestionScreen.ChooseMember);
+            }
+            else if (name.StartsWith("shop-sell-", StringComparison.Ordinal) && !name.StartsWith("shop-sell-categories", StringComparison.Ordinal))
+            {
+                for (int slot = 0; slot < 3; slot++) if (state.Party[slot] >= 0) shopVram.Portrait(slot, state.Party[slot]);
+                shopVram.ShopSellPage(MenuShopSellScreen.View(disc, Merchant(disc, world, screen), 0), MenuText.For(disc));
+            }
+            return shopVram;
+        }
         for (int slot = 0; slot < 3; slot++)
         {
             int character = state.Party[slot]; if (character < 0) continue;

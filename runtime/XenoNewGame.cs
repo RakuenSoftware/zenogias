@@ -84,6 +84,7 @@ public static class XenoNewGame
         ("ammunition_1", 0x70, 'B'),
         ("ammunition_2", 0x71, 'B'),
         ("ammunition_3", 0x72, 'B'),
+        ("ammunition_4", 0x73, 'B'),
         ("weight_tenths", 0x79, 'B'),
         ("extra_gun_0", 0x6b, 'B'),
         ("extra_gun_1", 0x6c, 'B'),
