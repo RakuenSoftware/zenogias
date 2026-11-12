@@ -120,7 +120,7 @@ public partial class ValidateDiscTitle : Node
                 await Tap("ui_accept"); await Seconds(0.2); await Capture("file"); FileFrame(loop, "before_save");
                 for (int i = 0; i < 6 && loop.MainMenu.FileScreen is { } file && file.Cursor != (int)FileOption.Save; i++) await Tap("ui_up");
                 await Tap("ui_accept"); await Seconds(0.2); await Capture("file-save");
-                await Tap("ui_accept"); await Seconds(0.3);
+                await SaveOnFirstBlock(loop, "");
                 GD.Print($"DISC_TITLE save status=\"{loop.MainMenu.Status}\" occupied={loop.Occupied(0)}");
                 if (!loop.Occupied(0)) throw new Exception("The save was not written: " + loop.MainMenu.Status);
                 await Capture("saved");
@@ -275,7 +275,7 @@ public partial class ValidateDiscTitle : Node
         await Tap("ui_accept"); await Seconds(0.2);
         for (int i = 0; i < 6 && loop.MainMenu.FileScreen is { } screen && screen.Cursor != (int)FileOption.Save; i++) await Tap("ui_up");
         await Tap("ui_accept"); await Seconds(0.2); await Capture("map-file-save");
-        await Tap("ui_accept"); await Seconds(0.3);
+        await SaveOnFirstBlock(loop, "map-");
         GD.Print($"DISC_TITLE map save status=\"{loop.MainMenu.Status}\" occupied={loop.Occupied(0)}");
         if (!loop.Occupied(0)) throw new Exception("The save was not written: " + loop.MainMenu.Status);
         var card = System.IO.File.ReadAllBytes(System.IO.Path.Combine(ProjectSettings.GlobalizePath(saveRoot), XenoMemoryCard.FileName(0)[5..]));
@@ -299,14 +299,37 @@ public partial class ValidateDiscTitle : Node
         await Seconds(2); await Capture("map-continued");
     }
 
+    /// <summary>
+    /// File / Save after its option, as a player plays it: the block choice on the first block (Confirm), "This block is
+    /// free. Save?" (Left to Yes, Confirm), "Finished" (Confirm). Each screen is the menu program's drawing (captured, its
+    /// lines counted); on the converted reference Save still lists the slots (one Confirm saves the first).
+    /// </summary>
+    private async Task SaveOnFirstBlock(TitleLoop loop, string prefix)
+    {
+        var menu = loop.MainMenu;
+        if (menu.SaveChoice is not { } save) { await Tap("ui_accept"); await Seconds(0.3); return; }
+        FileFrame(loop, "block_choice"); await Capture(prefix + "file-block");
+        await Tap("ui_accept"); await Seconds(0.2);
+        if (save.Stage != FileSaveStage.Question) throw new Exception("Confirm on a block did not ask.");
+        FileFrame(loop, "question"); await Capture(prefix + "file-question");
+        await Tap("ui_left"); await Seconds(0.1); if (!save.Yes) throw new Exception("Left did not move to Yes.");
+        await Tap("ui_accept"); await Seconds(0.3);
+        if (save.Stage != FileSaveStage.Finished) throw new Exception($"Yes did not write the card ({save.Stage}, \"{menu.Status}\").");
+        FileFrame(loop, "finished"); await Capture(prefix + "file-finished");
+        await Tap("ui_accept"); await Seconds(0.3);
+        if (menu.SaveChoice != null) throw new Exception("Finished did not close.");
+    }
+
     /// <summary>The File entry's drawn frame: its packets and the icons (POLY_FT4 at texture page 5) it shows.</summary>
     private static void FileFrame(TitleLoop loop, string when)
     {
         var frame = loop.MainMenu.DrawnFrame ?? throw new Exception("The File entry drew no frame.");
         var lines = frame.Drawn().SelectMany(static p => p.Lines()).ToArray();
         int icons = lines.Count(static l => l.StartsWith("2c 808080", StringComparison.Ordinal) && l.EndsWith("page=0005", StringComparison.Ordinal));
-        int outlines = lines.Count(static l => l.StartsWith("48 00ff00", StringComparison.Ordinal)) / 2;
-        GD.Print($"DISC_TITLE file_frame {when} lines={lines.Length} blocks={outlines} icons={icons} drawn_by=menu_program");
+        int outlines = lines.Count(static l => l.StartsWith("48 00ff00", StringComparison.Ordinal) || l.StartsWith("48 0000ff", StringComparison.Ordinal)) / 2;
+        int chosen = lines.Count(static l => l.StartsWith("48 0000ff", StringComparison.Ordinal)) / 2;
+        int message = lines.Count(static l => l.StartsWith("2c 808080 (132,", StringComparison.Ordinal));
+        GD.Print($"DISC_TITLE file_frame {when} lines={lines.Length} blocks={outlines} chosen={chosen} icons={icons} message_lines={message} drawn_by=menu_program");
     }
 
     /// <summary>The load screen's drawn frame (the menu program's packets) and its focused entry.</summary>

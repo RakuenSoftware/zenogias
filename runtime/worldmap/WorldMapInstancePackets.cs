@@ -23,12 +23,15 @@ public sealed class WorldMapInstancePackets
     public readonly (byte R, byte G, byte B)?[] Colour = new (byte, byte, byte)?[2];
 
     /// <summary>Whether the packets are semi-transparent (code bit 1) and then their blend (the draw word's abr).</summary>
-    public bool SemiTransparent(int buffer) => Code[buffer & 1] is int code && (code & 2) != 0;
+    public bool SemiTransparent(int buffer) => Code[buffer & 1] is int code ? (code & 2) != 0 : ModelSemi;
     public int Abr => Page is int page ? page >> 5 & 3 : 0;
 
-    /// <summary>The kernel's GetTPage 80043a1c(depth, abr, x, y) and GetClut 80043a58(x, y).</summary>
-    public static int TexturePage(int depth, int abr, int x, int y) => (depth & 3) << 7 | (abr & 3) << 5 | (y & 0x100) >> 4 | (x & 0x3ff) >> 6 | (y & 0x200) << 2;
-    public static int ClutWord(int x, int y) => (y << 6 | x >> 4 & 0x3f) & 0xffff;
+    /// <summary>The kernel's GetTPage 80043a1c(depth, abr, x, y) and GetClut 80043a58(x, y) (<see cref="Xeno.Menu.MenuPacket"/>).</summary>
+    public static int TexturePage(int depth, int abr, int x, int y) => Xeno.Menu.MenuPacket.Page(depth, abr, x, y);
+    public static int ClutWord(int x, int y) => Xeno.Menu.MenuPacket.Clut(x, y) & 0xffff;
+    /// <summary>Whether a writer set the semi-transparency bit over the model's own code byte (80087904), so the code is the
+    /// model's with bit 1 set wherever <see cref="Code"/> is null.</summary>
+    public bool ModelSemi { get; private set; }
 
     private void Set(int stride, int length, int code, int page, int? clut, (byte, byte, byte)? colour)
     {
@@ -51,6 +54,11 @@ public sealed class WorldMapInstancePackets
     /// <summary>80083108(instance, packets, count, abr): POLY_FT3 (0x20 bytes), semi-transparent (0x24 | 2), the 4-bit page at
     /// (0x2c0, 0x100) with the caller's abr, colour 0; CLUT kept; copied to the second buffer.</summary>
     public void Light(int abr) => Set(0x20, 7, 0x26, TexturePage(0, abr, 0x2c0, 0x100), null, (0, 0, 0));
+
+    /// <summary>80087904(instance, packets, count, abr) (the sea objects' spinning pair): every POLY_FT4 of the first buffer has
+    /// its code's bit 1 set and its draw word replaced by <paramref name="page"/> (GetTPage of the caller's depth, abr and
+    /// origin); length, colour and CLUT kept; copied to the second buffer.</summary>
+    public void SemiTransparentPage(int page) { Stride = 0x28; Page = page; ModelSemi = true; }
 
     /// <summary>800809ec(packets, count, r, g, b) (POLY_FT4, stride 0x28) and 800831d8 (POLY_FT3, stride 0x20): the colour of
     /// every packet of one buffer (the callers pass +0x48 + the draw buffer 8009d7f0 * 4).</summary>
@@ -79,7 +87,7 @@ public sealed class WorldMapInstancePackets
                 int at = buffer * 0x50 + packet * Stride;
                 if (Length is int length) bytes[at + 3] = (byte)length;
                 if (Colour[buffer] is { } rgb) { bytes[at + 4] = rgb.R; bytes[at + 5] = rgb.G; bytes[at + 6] = rgb.B; }
-                if (Code[buffer] is int code) bytes[at + 7] = (byte)code;
+                if (Code[buffer] is int code) bytes[at + 7] = (byte)code; else if (ModelSemi) bytes[at + 7] = 2;
                 if (Clut is int clut) { bytes[at + 0xe] = (byte)clut; bytes[at + 0xf] = (byte)(clut >> 8); }
                 if (Page is int page) { bytes[at + 0x16] = (byte)page; bytes[at + 0x17] = (byte)(page >> 8); }
             }

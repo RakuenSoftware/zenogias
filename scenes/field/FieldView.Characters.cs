@@ -15,6 +15,7 @@ public partial class FieldView
     {
         string type = command.GetProperty("type").GetString()!; var args = command.GetProperty("args");
         if(type is "actor.gear" or "actor.board" or "actor.gear_signal" or "actor.disembark")return BindFieldGear(command);
+        if(type=="actor.map_gear")return BindMapGear(command);
         foreach (var property in args.EnumerateObject()) if (!(property.Name is "actor" or "asset" || type == "actor.sprite" && property.Name == "variant")) throw new ArgumentException("Unbound character asset argument: " + property.Name);
         if (command.TryGetProperty("args_from", out var operands) && operands.EnumerateObject().MoveNext()) throw new ArgumentException("A field character requires an installed bank identity.");
         string actor = args.GetProperty("actor").GetString()!; int asset = args.GetProperty("asset").GetInt32(); string identifier;
@@ -138,6 +139,26 @@ public partial class FieldView
             Field.CharacterAssets.Add(compiled); _characterAssets.Add(bankKey, compiled);
         }
         return compiled;
+    }
+
+    /// <summary>The world map's Gear task of a party slot (tasks 4..6, 8008c364 -> 8008c28c): its actor draws the sprite bank of
+    /// the slot character's Gear (the document's gear_assets, directory 0x24 file Gear + 0x11); a slot without a character
+    /// or a Gear leaves the actor without a sprite. Its place, pose and visibility are the task's (WorldMapStep).</summary>
+    private XenoPresentation BindMapGear(JsonElement command)
+    {
+        var args=command.GetProperty("args");
+        foreach(var property in args.EnumerateObject())if(property.Name is not ("actor" or "slot"))throw new ArgumentException("Unbound map Gear argument: "+property.Name);
+        if(command.TryGetProperty("args_from",out var operands) && operands.EnumerateObject().MoveNext())throw new ArgumentException("A map Gear needs a prepared party slot.");
+        string actor=args.GetProperty("actor").GetString()!;int slot=args.GetProperty("slot").GetInt32();
+        if(!Field.Actors.ContainsKey(actor) || (uint)slot>=3)throw new ArgumentException("A map Gear needs an installed actor and a party slot.");
+        var banks=new System.Collections.Generic.Dictionary<int,CharacterAsset>();foreach(var gear in Definition.GearAssets)banks.Add(gear.Key,LoadCharacterBank(actor,gear.Value,""));
+        var field=Field;
+        return new((XenoWorld world,in PresentationReceipt _) =>
+        {
+            field.Actors[actor].Visible=false;
+            if(world.PartyRecord(slot) is not { } character || !banks.TryGetValue(character.Gear.Id,out var bank))return Error.Ok;
+            return field.SetCharacter(actor,bank);
+        });
     }
 
     /// <summary>Bind parked Gears and boarding to the pilot's canonical roster record.</summary>

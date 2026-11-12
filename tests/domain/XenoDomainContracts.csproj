@@ -68,6 +68,7 @@
     <Compile Include="../../runtime/MainMenuPanel.cs" />
     <Compile Include="MainMenuPanelContracts.cs" />
     <Compile Include="../../runtime/MainMenuFile.cs" />
+    <Compile Include="../../runtime/MainMenuFileSave.cs" />
     <Compile Include="MainMenuFileContracts.cs" />
     <Compile Include="DebugItemContracts.cs" />
     <Compile Include="CharacterEquipmentContracts.cs" />
@@ -139,6 +140,7 @@
     <Compile Include="SaveContracts.cs" />
     <Compile Include="WorldMapTravelContracts.cs" />
     <Compile Include="WorldMapControlContracts.cs" />
+    <Compile Include="WorldMapGearContracts.cs" />
     <Compile Include="WorldMapCutsceneContracts.cs" />
     <Compile Include="WorldMapSeaContracts.cs" />
     <Compile Include="WorldMapSeaObjectsContracts.cs" />

@@ -46,6 +46,11 @@ public sealed partial class XenoSceneBindings
         // and the Yggdrasil parks at its saved place (8008c530, 8008d3f0, 8008e190).
         if (encounters.Departure == null && encounters.Ship == null && encounters.Gear == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } geared && (geared.Mode & 0x7fff) == 1 && !world.WorldMap.Aboard && world.PartyRecord(0) is { Mounted: true })
             encounters.BeginGears(world, encounters.Arrival ?? throw new InvalidOperationException("The map hands over the Gears before its arrival."));
+        // Arrival mode 1 on foot (travel mode 1): the trail, the parked Yggdrasil and the Gear tasks parked where the variable
+        // words left them (8008a494, 8008e280, 8008c364).
+        if (encounters.Trail == null && encounters.Departure == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } onFoot && (onFoot.Mode & 0x7fff) == 1 && !world.WorldMap.Aboard && world.PartyRecord(0) is not { Mounted: true })
+            encounters.BeginFoot(world, encounters.Arrival ?? throw new InvalidOperationException("The map parks the Gears before its arrival."));
+        ParkedGears(world, encounters);
         // A ship parked while the party walks (state 1, after leaving the Gears) is not the party's mover.
         if (encounters.Gear != null || encounters.Ship is { State: not 1 })
         {
@@ -53,10 +58,9 @@ public sealed partial class XenoSceneBindings
             // 8009bd3a: the camera heading; up on the pad moves along the camera's view (80090e14).
             var forward = -scene.Camera.GlobalBasis.Z; int camera = (int)Math.Round(Math.Atan2(forward.X, forward.Z) * 4096 / Math.Tau) & 0xfff;
             if (scene.ControlEnabled) scene.SetControlEnabled(false);
-            bool wasGear = encounters.Gear != null;
-            encounters.AdvanceControl(world, field.Input.Buttons, field.Input.Pressed, camera, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+            var happened = encounters.AdvanceControl(world, field.Input.Buttons, field.Input.Pressed, camera, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
             // L2+R2 left the Gears this frame (80075d4c): the party walks from the Gear's place (WorldMapTasks places the leader).
-            if (wasGear && encounters.Gear == null) { player.Visible = true; return Error.Ok; }
+            if (happened == WorldMapShipEvent.Dismounted) { player.Visible = true; ParkedGears(world, encounters); return Error.Ok; }
             var hull = Vector3.Zero; var hullGround = default(Wol.Engine.World.SurfaceHit);
             if (controlled != null)
             {
@@ -72,7 +76,8 @@ public sealed partial class XenoSceneBindings
                 var at = new Vector3(gear.X / 4096f / 64f, 0, -gear.Z / 4096f / 64f); var ground = scene.SurfacePosition(at);
                 if (ground.Ok) at.Y = ground.Position.Y;
                 bool walking = player.Position.DistanceSquaredTo(at) > 1e-8f;
-                player.Position = at; player.Visible = true;
+                // +0x24: the leader's Gear is not drawn once it has gone aboard (8008cf1c).
+                player.Position = at; player.Visible = !gear.Hidden;
                 scene.UpdateCharacterDirection(scene.PlayerId, walking, gear.Heading * Mathf.Tau / 4096);
                 // Tasks 5 and 6: the party Gears of slots 1 and 2 (actors 2 and 3).
                 for (int slot = 1; slot < 3; slot++)
@@ -82,7 +87,7 @@ public sealed partial class XenoSceneBindings
                     if (encounters.Followers[slot - 1] is not { } follower) { body.Visible = false; continue; }
                     var place = new Vector3(follower.X / 4096f / 64f, 0, -follower.Z / 4096f / 64f); var floor = scene.SurfacePosition(place);
                     if (floor.Ok) place.Y = floor.Position.Y;
-                    bool moving = body.Position.DistanceSquaredTo(place) > 1e-8f; body.Position = place; body.Visible = true;
+                    bool moving = body.Position.DistanceSquaredTo(place) > 1e-8f; body.Position = place; body.Visible = !follower.Hidden;
                     scene.UpdateCharacterDirection(key, moving, follower.Heading * Mathf.Tau / 4096);
                 }
             }
@@ -109,14 +114,43 @@ public sealed partial class XenoSceneBindings
         int x = (int)Math.Floor(position.X * 64.0 * 4096.0), z = (int)Math.Floor(-position.Z * 64.0 * 4096.0);
         // 800714c8..80071680 / 80075d4c: L2+R2 on foot seats the party in its parked Gears at the leader's place.
         int heading = scene.TryGetActorFacing(scene.PlayerId, out var leaderFacing) ? (int)Math.Round(leaderFacing.Radians * 4096 / Math.Tau) & 0xfff : world.WorldMap.Saved[2];
-        if (encounters.FootToggle(world, field.Input.Buttons, scene.InputPrompt.Visible, x, z, heading)) return Error.Ok;
-        encounters.Advance(world, x, z, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
-        // 8008a8a8..8008a930 / 8008ca04..8008ca88: the leader's trail emitters (on foot or in its Gear).
+        if (encounters.FootToggle(world, field.Input.Buttons, scene.InputPrompt.Visible, x, z)) { ParkedGears(world, encounters); return Error.Ok; }
+        encounters.Advance(world, x, z, heading, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+        // 8008a8a8..8008a930: the leader's trail emitters on foot.
         if (encounters.Effects != null) encounters.FootTrail(x, (int)Math.Floor(-position.Y * 64.0 * 4096.0), z, heading);
         // 8008b240..8008b270: the player update stores its place and heading as the saved place (+0x1820/22/24).
         world.WorldMap.Saved[0] = (ushort)(x >> 12); world.WorldMap.Saved[1] = (ushort)(z >> 12);
         if (scene.TryGetActorFacing(scene.PlayerId, out var facing)) world.WorldMap.Saved[2] = (ushort)((int)Math.Round(facing.Radians * 4096 / Math.Tau) & 0xfff);
         return Error.Ok;
+    }
+
+    /// <summary>The parked Gear tasks (4..6, the map document's actors 4..6 with the party Gears' sprite banks): while a slot
+    /// walks its Gear stands where its task keeps it (place, heading) in pose 3 (8008cca4 / 8008d88c: sprite animation 3),
+    /// unless the task hides it (+0x24, a Gear left in a field); a riding slot's Gear is drawn by its party actor instead.</summary>
+    private void ParkedGears(XenoWorld world, WorldMapEncounters encounters)
+    {
+        var scene = _scene;
+        for (int slot = 0; slot < 3; slot++)
+        {
+            string key = (4 + slot).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!scene.Actors.TryGetValue(key, out var body)) continue;
+            (int X, int Z, int Heading, bool Hidden)? task = slot == 0
+                ? encounters.ParkedGear is { } gear ? (gear.X, gear.Z, gear.Heading, gear.Hidden) : null
+                : encounters.ParkedFollower(slot) is { } follower ? (follower.X, follower.Z, follower.Heading, follower.Hidden) : null;
+            if (task is not { Hidden: false } parked) { body.Visible = false; continue; }
+            var at = new Vector3(parked.X / 4096f / 64f, 0, -parked.Z / 4096f / 64f); var ground = scene.SurfacePosition(at);
+            if (ground.Ok) at.Y = ground.Position.Y;
+            if (!body.Visible || body.Position.DistanceSquaredTo(at) > 1e-8f)
+            {
+                body.Position = at;
+                scene.UpdateCharacterDirection(key, false, parked.Heading * Mathf.Tau / 4096);
+                var posed = scene.SetActorAnimation(key, "animation.3");
+                // A slot whose character has no Gear bank was given no sprite (WorldMapTasks.Start); its task is never parked visibly.
+                if (posed == Error.DoesNotExist) { body.Visible = false; continue; }
+                if (posed != Error.Ok) throw new InvalidOperationException($"The parked Gear of party slot {slot} has no pose 3: {posed}.");
+                body.Visible = true;
+            }
+        }
     }
 
     /// <summary>The map scene's task owner (<see cref="WorldMapTasks"/>), with the engine calls it makes bound through

@@ -312,10 +312,13 @@ class Cutscene:
             box.write(at,struct.pack('<hHH2x3i4x3h',0,model,flags,x,y,-z,rx,ry,rz));box.word(at+0x50,0)
             box.call(0x8004a92c,at+0x18,at+0x20)
         box.half(LANDMARKS+0x150,1);self.count=count
-        # Each instance's model (+0x40: a header whose +4 count is 2 here) and its two draw buffers' packet lists (+0x48 /
-        # +0x4c, 0x50 cleared bytes each), which the draw-only writers (8007a06c, 8007ebbc, 800816dc, 80083108, 800809ec,
-        # 800831d8) fill; the model's own packets are not decoded, so the buffers start cleared.
-        for index in range(count):
+
+    def packet_buffers(self):
+        """Each instance's model (+0x40: a header whose +4 count is 2 here) and its two draw buffers' packet lists (+0x48 /
+        +0x4c, 0x50 cleared bytes each), which the draw-only writers (8007a06c, 8007ebbc, 800816dc, 80083108, 800809ec,
+        800831d8) fill; the model's own packets are not decoded, so the buffers start cleared."""
+        box=self.box
+        for index in range(self.count):
             at=LANDMARKS+index*0x54;header=self.allocate(8);packets=self.allocate(0xa0)
             box.write(header,struct.pack('<4xH2x',2));box.word(at+0x40,header);box.word(at+0x48,packets);box.word(at+0x4c,packets+0x50)
 
@@ -400,7 +403,7 @@ class Cutscene:
         # (stubbed) fills it again around the window before a frame reads the terrain: the whole record's table is put back.
         box.write(CHUNK_TABLE,struct.pack('<256I',*(TERRAIN+index*2048 for index in range(256))))
         # 80071b9c: a cutscene mode loads map record mode + 1.
-        self.place(disc,mode+1)
+        self.place(disc,mode+1);self.packet_buffers()
         tasks=[]
         for slot in range(64):
             record=box.read(LIST+slot*0x80,0x80)

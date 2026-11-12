@@ -58,6 +58,7 @@ public sealed partial class FieldInterpreter
         }
         if ((uint)layer < (uint)(surface.Layers - 1)) actor.Material = surface.Material(Entities[index].Flags4, layer, actor.Triangles[layer]);
         actor.Located = at;
+        actor.ModelPosition = at;                                                                     // 8009e760..8009e780 / 800a0d04
     }
 
     /// <summary>
@@ -254,11 +255,14 @@ public sealed partial class FieldInterpreter
         return unchecked((uint)surface.Material(Entities[index].Flags4, layer, Host.Actor(index).Triangles[layer & 3]));
     }
 
-    /// <summary>The move's result: the position (+0x20..+0x28) and layer (+0x10) the engine is told.</summary>
+    /// <summary>The move's result: the position (+0x20..+0x28) and layer (+0x10) the engine is told; the drawn object takes the
+    /// position too (model +0..+8: 80085258, 8008534c, 80085444).</summary>
     private void Place(int index, Fixed3 at, int layer)
     {
         Host.SetActorLayer(index, layer);
         if (Host.ActorPosition(index) != at) Host.MoveActorTo(index, at);
-        Host.Actor(index).Located = Host.ActorPosition(index);
+        var actor = Host.Actor(index);
+        actor.Located = Host.ActorPosition(index);
+        actor.ModelPosition = at;
     }
 }

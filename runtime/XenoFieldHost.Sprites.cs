@@ -201,6 +201,9 @@ public sealed partial class XenoFieldHost
     /// <summary>fe c1: the travel record's signal of the actor's sprite (+0x7c, +0x0c).</summary>
     public int SpriteSignal(int actor) => (SpriteTask(actor) ?? throw new InvalidOperationException($"Field actor {actor}: fe c1 reads its drawn object's travel record (+0x7c, +0x0c), and the actor has no sprite object.")).Signal;
     public void ClearSpriteSignal(int actor) => SpriteTask(actor)!.Signal = 0;
+    public int? TravelSignal(int actor) => SpriteTask(actor) is { Travel: not null } task ? task.Signal : null;
+    /// <summary>80035db0: the polls queued since this frame's gathering are dropped (<see cref="FieldInputState.ResetQueue"/>).</summary>
+    public void ResetPad() => Field.Input.ResetQueue();
 
     /// <summary>16's Gear exchange (800a0a3c..800a0ac0): the two actors swap drawn objects (field entity +4): the records, the
     /// sprite tasks over them (whose travel records keep the actor that set them up, +0x14), and the drawings shown.</summary>

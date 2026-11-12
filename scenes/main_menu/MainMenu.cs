@@ -33,7 +33,7 @@ public partial class MainMenu : CanvasLayer
     public Error Present(XenoWorld world,int variant,int requestMode,Action closed)
     {
         if(Catalog==null || IsOpen || !State.Open(world,variant,requestMode))return Error.InvalidParameter;
-        _closed=closed;_menuVram=null;Build();Refresh("");return Error.Ok;
+        _closed=closed;_menuVram=null;_menuTicks=1;Build();Refresh("");return Error.Ok;
     }
     private void Close()
     {
@@ -42,7 +42,7 @@ public partial class MainMenu : CanvasLayer
     /// <summary>Drops the screen without its completion, when its field retires underneath it.</summary>
     public void Abandon()
     {
-        if(!IsOpen)return;_file=null;FileOperation=null;_gearEquip?.Abandon();_gearEquip=null;_gearAbilities?.Abandon();_gearAbilities=null;_gearScreen?.Abandon();_gearScreen=null;_equip?.Abandon();_equip=null;_abilities?.Abandon();_abilities=null;_skills?.Abandon();_skills=null;_items?.Abandon();_items=null;_statusScreen?.Abandon();_statusScreen=null;State.Close();Clear();_closed=null;
+        if(!IsOpen)return;_file=null;FileOperation=null;_save=null;_gearEquip?.Abandon();_gearEquip=null;_gearAbilities?.Abandon();_gearAbilities=null;_gearScreen?.Abandon();_gearScreen=null;_equip?.Abandon();_equip=null;_abilities?.Abandon();_abilities=null;_skills?.Abandon();_skills=null;_items?.Abandon();_items=null;_statusScreen?.Abandon();_statusScreen=null;State.Close();Clear();_closed=null;
     }
     private void Clear()
     {

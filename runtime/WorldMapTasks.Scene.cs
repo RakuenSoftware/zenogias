@@ -43,6 +43,9 @@ public sealed partial class WorldMapTasks
     private readonly Func<XenoWorld, XenoPresentation> _party, _camera, _follow, _fade, _orbit, _update, _hidePrompt;
     private readonly Music _music;
     private readonly Dictionary<(string Actor, int Bank), Func<XenoWorld, XenoPresentation>> _characters = new();
+    /// <summary>Actors 4..6: the Gear tasks of party slots 0..2 drawn while parked (8008c364 -> 8008c28c loads the slot's Gear
+    /// sprite).</summary>
+    private readonly List<Func<XenoWorld, XenoPresentation>> _gearTasks = new();
     private readonly Dictionary<int, Func<XenoWorld, XenoPresentation>> _prompts = new();
     private readonly Dictionary<(int Field, int Entry), Func<XenoWorld, XenoPresentation>> _changes = new();
     private (int Group, int Record) _inside = (-1, -1);
@@ -90,6 +93,8 @@ public sealed partial class WorldMapTasks
             _cutscene = WorldMapCutscene.Start(program, arrivalMode, _map, arrivalPosition);   // 8009d3d4: the arrival's +0x231e
             var (target, entry) = WorldMapCutsceneRoutines.Destination(_cutscene); Change(target, entry);
         }
+        for (int slot = 0; slot < 3; slot++)
+            if (scene.Actors.ContainsKey((4 + slot).ToString(CultureInfo.InvariantCulture))) _gearTasks.Add(command(Invariant($"{{\"type\":\"actor.map_gear\",\"args\":{{\"actor\":\"{4 + slot}\",\"slot\":{slot}}}}}")));
         // The party's sprite banks (party members 0..2: actors 1..3).
         foreach (string actor in new[] { "1", "2", "3" })
         {
@@ -119,6 +124,7 @@ public sealed partial class WorldMapTasks
     {
         Run(world, _party, "party graphics");
         Character(world, "1", 0);
+        foreach (var gearTask in _gearTasks) Run(world, gearTask, "parked Gear sprite");
         var start = arrival ?? new WorldMapArrival(0, 1); int mode = start.Mode & 0x7fff;
         if (_cutscene != null)
         {
@@ -242,7 +248,7 @@ public sealed partial class WorldMapTasks
             1 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub,
             var other => throw new InvalidOperationException($"Fader draw mode abr {other} (8009cca4) is not converted."),
         };
-        PresentInstances(cutscene);
+        PresentInstances(cutscene.Instances, null, cutscene.DrawBuffer);
         // The particles the cutscene's draw task ran (80089748), drawn by 80089c78 with the scene camera's view (the camera
         // the scene's terrain is drawn with), so they stand at their depth in that frame.
         if (cutscene.Effects is { } effects)
@@ -259,8 +265,10 @@ public sealed partial class WorldMapTasks
     /// <summary>The landmark instances as the draw 800848f4 places them: an instance whose +0 is set is skipped; its rotation
     /// with the translation (x, y, -z) is composed with the instance it hangs from (CompMatrix of the parent's rotation and
     /// place). The scene's axes are the retail draw's with y negated (64 units to one): basis S.R.S with S = diag(1, -1, 1),
-    /// origin (x, -y, z) / 64, the convention the map document places the landmarks in.</summary>
-    private void PresentInstances(WorldMapCutscene cutscene)
+    /// origin (x, -y, z) / 64, the convention the map document places the landmarks in; their packets as the draw buffer
+    /// <paramref name="drawBuffer"/> holds them (<see cref="PresentPackets"/>). <paramref name="only"/> limits the
+    /// pass to the instances the playable map's object tasks own (the Yggdrasil's own instances follow its hull).</summary>
+    private void PresentInstances(WorldMapLandmarkInstance[] instances, IReadOnlyList<int>? only, int drawBuffer)
     {
         static (Basis Basis, Vector3 Origin) Local(WorldMapLandmarkInstance instance)
         {
@@ -269,21 +277,22 @@ public sealed partial class WorldMapTasks
             return (basis, new Vector3(instance.X, instance.Y, -instance.Z));
         }
         var flip = new Basis(new Vector3(1, 0, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1));
-        for (int index = 0; index < cutscene.Instances.Length; index++)
+        for (int at = 0; at < (only?.Count ?? instances.Length); at++)
         {
+            int index = only?[at] ?? at;
             if (!_scene.Actors.TryGetValue((100 + index).ToString(CultureInfo.InvariantCulture), out var node)) continue;
-            var instance = cutscene.Instances[index];
+            var instance = instances[index];
             if (instance.Hidden != 0) { node.Visible = false; continue; }
             var (basis, origin) = Local(instance);
             if (instance.Parent >= 0)
             {
-                var (parentBasis, parentOrigin) = Local(cutscene.Instances[instance.Parent]);
+                var (parentBasis, parentOrigin) = Local(instances[instance.Parent]);
                 origin = parentBasis * origin + parentOrigin; basis = parentBasis * basis;
             }
             // A model scaled to nothing (the wake's first frames, ScaleMatrix by 0) draws nothing.
             if (Mathf.IsZeroApprox(basis.Determinant())) { node.Visible = false; continue; }
             node.Visible = true;
-            PresentPackets(node, instance.Packets, cutscene.DrawBuffer);
+            PresentPackets(node, instance.Packets, drawBuffer);
             node.Basis = flip * basis * flip; node.Position = new Vector3(origin.X, -origin.Y, origin.Z) / 64f;
         }
     }
@@ -296,10 +305,14 @@ public sealed partial class WorldMapTasks
         if (_leaving || _battle) return;
         Run(world, _update, "party update");
         var stepped = _step(world); if (stepped != Error.Ok) throw new InvalidOperationException("World-map frame failed: " + stepped);
-        // The draw task 80071a58: 80089748 and 80089c78 with the scene camera's view.
+        // The draw task (slot 14) after the movers, in its order: 80089748 and 80089c78 (80071a98 / 80071aa0, with the scene
+        // camera's view), the landmark draw 800848f4 over the object tasks' instances (80071ac0), then the draw clock (80071b44).
         var (targetX, targetZ) = CameraTarget();
         _owner.DrawEffects(world.NextRandom, CameraView(targetX, targetZ), targetX, targetZ, SceneCentreY);
         PresentParticles(_owner.Packets, SceneCentreY);
+        // The playable map does not keep the draw buffer 8009d7f0; the object tasks' writer sets both buffers alike.
+        if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0);
+        _owner.Surface.Advance();
         // 8008fef8..8008ff38: a scripted departure names its field when it is done.
         if (_owner.DepartureFinished != 0 && _owner.Departure is { } ship) { Leave(world, ship.Departure.Field, ship.Departure.Entry); return; }
         // 80071774..80071858: a chosen formation starts the battle with entry mode 0 (8005954c); the map resumes at the
@@ -318,6 +331,8 @@ public sealed partial class WorldMapTasks
         Exits(world);
         // 8008f918..8008f980: once the party sits in its Gears every present member is drawn as its Gear (8008c28c).
         // 80075d4c: after L2+R2 the party stands where its Gears were and walks; the leader is drawn on foot again.
+        // 8008e7d4: the Gears went aboard; the hull is drawn and the party rides inside it (XenoSceneBindings.WorldMapStep).
+        if (_mounted && _owner.Mounted == 0 && _owner.Aboard) _mounted = false;
         if (_mounted && _owner.Mounted == 0)
         {
             _mounted = false;
@@ -341,7 +356,8 @@ public sealed partial class WorldMapTasks
 
     private void Returned(XenoWorld world)
     {
-        _battle = false; _owner.Enter();
+        // The return runs the set-up again, whose terrain window start sets the draw clock to 0 (80072548 -> 80097d38).
+        _battle = false; _owner.Enter(); _owner.Surface.Reset();
         _music.Sound.ResumeHeldMusic();
     }
 

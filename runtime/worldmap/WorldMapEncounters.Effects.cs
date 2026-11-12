@@ -41,18 +41,26 @@ public sealed partial class WorldMapEncounters
         if (Package.Configuration == 0) Effects.StartGroup(SetUpGroup, null, null);
     }
 
-    /// <summary>8008a8a8..8008a930 (the party task on foot, group 0x2f) and 8008ca04..8008ca88 (the player's Gear task 4,
-    /// group 0x2c, while <see cref="Mounted"/>): standing (no velocity) stops the group; moving runs 8008c1dc at the place
-    /// (20.12) and heading. The scene's walker moves the leader, so a frame moves when its place differs from the last.</summary>
+    /// <summary>8008a8a8..8008a930 (the party task on foot, group 0x2f): standing (no velocity) stops the group; moving runs
+    /// 8008c1dc at the place (20.12) and heading. The scene's walker moves the leader, so a frame moves when its place differs
+    /// from the last.</summary>
     public void FootTrail(int x, int y, int z, int heading)
     {
-        var effects = Effects ?? throw new InvalidOperationException("The party task runs the trail before the set-up's 80088f64.");
         bool moving = _trailSeen && (x != _trailX || z != _trailZ); _trailSeen = true; _trailX = x; _trailZ = z;
-        int group = Mounted == 1 ? GearGroup : FootGroup;
-        if (!moving) effects.StopGroup(group); else effects.TerrainTrail(Package, group, x, y, z, heading);
+        Emit(FootGroup, moving, x, y, z, heading);
     }
     private bool _trailSeen;
     private int _trailX, _trailZ;
+
+    /// <summary>8008ca04..8008ca88 (the player's Gear, task 4, state 1, run from <see cref="WorldMapGear.Frame"/>): the same
+    /// with group 0x2c and the Gear's velocity.</summary>
+    public void GearTrail(bool moving, int x, int y, int z, int heading) => Emit(GearGroup, moving, x, y, z, heading);
+
+    private void Emit(int group, bool moving, int x, int y, int z, int heading)
+    {
+        var effects = Effects ?? throw new InvalidOperationException("The party task runs the trail before the set-up's 80088f64.");
+        if (!moving) effects.StopGroup(group); else effects.TerrainTrail(Package, group, x, y, z, heading);
+    }
 
     /// <summary>80071a98 / 80071aa0: the emitters spawn and the particles move (drawing from the campaign's one generator),
     /// then the draw projects them with the view and the camera target (map units); the packets go to <see cref="Packets"/>.</summary>
