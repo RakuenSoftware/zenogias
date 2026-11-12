@@ -68,32 +68,14 @@ public static class MenuStatusScreen
     /// the party name strip: texels (801ea578[slot]*4, 801ea5c4[slot]), 48h x dh, placed at (801e9d38, 801e9d3c)), the label
     /// list (801d6194: glyphs 801ea39c[i], at (801e9b60[i], 801e9c20[i]), 24 entries, ffffh none), HP and maximum (801d6338),
     /// EP and maximum (801d680c), the level (801d6cf4), the experience and the experience to the next level (801d7154,
-    /// 801d74ec) and the weight (801d7884). The mounted icon (801d7cfc, buffer +1e00h, linked before the labels) is drawn only
-    /// for a mounted member and is not reproduced here.
+    /// 801d74ec) and the weight (801d7884), through the one page drawing <see cref="MenuCharacterPage"/> (page 0; the boarding
+    /// icons 801d7cfc are page 1's only).
     /// </summary>
     public static void Page(MenuProgram program, MenuStatusView view, Action<MenuPacket> add)
     {
-        program.Glyphs.Emit(add, 0x14b + view.Slot, 0x18, 0xe);
-        // The panel's strip (801e920c) placed by 801c851c at (801e9d38, 801e9d3c); NameStrip adds the panel offset 801e9b58/5c.
-        int nx = program.Word(0x801e9d38), ny = program.Word(0x801e9d3c);
-        add(MenuMainScreen.NameStrip(program, view.Slot, view.Character, nx - program.Word(0x801e9b58), ny - program.Word(0x801e9b5c)));
-        for (int i = 0; i < 24; i++)
-        {
-            int glyph = program.Word(0x801ea39c + (uint)i * 4);
-            if (glyph == 0xffff) continue;
-            program.Glyphs.Emit(add, glyph, program.Word(0x801e9b60 + (uint)i * 4), program.Word(0x801e9c20 + (uint)i * 4));
-        }
         var m = view.Member;
-        MenuMainScreen.Figure(program, (uint)m.Hp, 6, 3, 0, 0, 0x801e9cf0, byPosition: true, add);
-        MenuMainScreen.Figure(program, (uint)m.MaxHp, 6, 3, 0, 0, 0x801e9cf8, byPosition: false, add);
-        MenuMainScreen.Figure(program, (uint)m.Ep, 7, 2, 0, 0, 0x801e9d00, byPosition: true, add);
-        MenuMainScreen.Figure(program, (uint)m.MaxEp, 7, 2, 0, 0, 0x801e9d08, byPosition: false, add);
-        MenuMainScreen.Figure(program, (uint)m.Level, 6, 3, 0, 0, 0x801e9ce0, byPosition: true, add);
-        MenuMainScreen.Figure(program, view.Exp, 1, 8, 0, 0, 0x801e9d10, byPosition: true, add);
-        MenuMainScreen.Figure(program, m.ExpToNext, 2, 7, 0, 0, 0x801e9d20, byPosition: true, add);
-        // 801d7884: the whole pounds' last three digits by position at 801e9d30, then the tenth at x + 20h.
-        MenuMainScreen.Figure(program, (uint)view.Weight.Whole, 6, 3, 0, 0, 0x801e9d30, byPosition: true, add);
-        program.Glyphs.Emit(add, view.Weight.Tenth, program.Word(0x801e9d30) + 0x20, program.Word(0x801e9d34));
+        MenuCharacterPage.Draw(program, 0, view.Slot, view.Character, view.GearId, false,
+            new((uint)m.Hp, (uint)m.MaxHp, (uint)m.Ep, (uint)m.MaxEp, m.Level, view.Exp, m.ExpToNext, (uint)view.Weight.Whole, view.Weight.Tenth), add);
     }
 
     /// <summary>
@@ -135,13 +117,13 @@ public static class MenuStatusScreen
 public sealed class MenuText
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<XenoDisc, MenuText> Cache = new();
-    private readonly XenoFont _font; private readonly byte[] _menu, _weapons, _accessories; private readonly XenoDisc _disc;
+    private readonly XenoFont _font; private readonly byte[] _menu, _weapons, _accessories, _gearWeapons, _gearAccessories; private readonly XenoDisc _disc;
     private MenuText(XenoDisc disc)
     {
         _disc = disc; _font = XenoFont.Load(disc);
         _menu = XenoDisc.Unpack(ResourceContainer.Split(disc.DirectoryFile(XenoDisc.KernelDirectory, -1))[3]);
         var system = ResourceContainer.Split(XenoDisc.Unpack(disc.DirectoryFile(1, 5)));
-        _weapons = system[23]; _accessories = system[17];
+        _weapons = system[23]; _accessories = system[17]; _gearAccessories = system[50]; _gearWeapons = system[51];
     }
     public static MenuText For(XenoDisc disc) => Cache.GetValue(disc, static d => new MenuText(d));
     private int Width(byte[]? encoded) => encoded is { Length: > 0 } bytes ? LabelRaster.Render(_font, bytes, _disc)?.Width ?? 0 : 0;
@@ -151,6 +133,10 @@ public sealed class MenuText
     public int Weapon(int id) => Width(BattleInterfaceSource.Entry(_weapons, id));
     /// <summary>800337e8: a character accessory's name.</summary>
     public int Accessory(int id) => Width(BattleInterfaceSource.Entry(_accessories, id));
+    /// <summary>80033a5c: a Gear weapon's name (system text 51).</summary>
+    public int GearWeapon(int id) => Width(BattleInterfaceSource.Entry(_gearWeapons, id));
+    /// <summary>80033a2c: a Gear accessory's name (system text 50).</summary>
+    public int GearAccessory(int id) => Width(BattleInterfaceSource.Entry(_gearAccessories, id));
 }
 
 /// <summary>
@@ -166,11 +152,15 @@ public static class MenuStatBlock
     /// 801c80b8 by position at (x + 801e9d80 + 8*i, y + 801e9d84 + 8*row), odd rows raw-off at 40h (801d83ac). The comparison
     /// bar and arrow of an Equip preview (+2228h, +1770h) are drawn only when the values differ, which is not reproduced.
     /// </summary>
-    public static void Draw(MenuProgram program, int x, int y, int page, CharacterDisplayStats shown, CharacterDisplayStats compare, Action<MenuPacket> add)
+    public static void Draw(MenuProgram program, int x, int y, int page, CharacterDisplayStats shown, CharacterDisplayStats compare, Action<MenuPacket> add) =>
+        Draw(program, x, y, page, [shown.Attack, shown.Hit, shown.Defence, shown.Evade, shown.Ether, shown.EtherDefence, shown.Agility],
+            [compare.Attack, compare.Hit, compare.Defence, compare.Evade, compare.Ether, compare.EtherDefence, compare.Agility], add);
+
+    /// <summary>The block over the page's rows of values (page 0 the seven character values, page 1 the Gear's six: attack,
+    /// defence, ether defence, response, agility, ether amplification).</summary>
+    public static void Draw(MenuProgram program, int x, int y, int page, int[] values, int[] other, Action<MenuPacket> add)
     {
         int rows = 7 - page;
-        int[] values = [shown.Attack, shown.Hit, shown.Defence, shown.Evade, shown.Ether, shown.EtherDefence, shown.Agility];
-        int[] other = [compare.Attack, compare.Hit, compare.Defence, compare.Evade, compare.Ether, compare.EtherDefence, compare.Agility];
         for (int row = 0; row < rows; row++)
         {
             int glyph = program.Word(0x801ea45c + (uint)(page * 7 + row) * 4);

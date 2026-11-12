@@ -180,12 +180,18 @@ def main():
     export=next((a[9:] for a in sys.argv if a.startswith('--export=')),None)
     screens=[]
     for name,script in SCRIPTS.items():
-        machine=Machine(image,mode=MODES.get(name,0));machine.run(codes=script)
+        machine=Machine(image,mode=MODES.get(name,0))
+        # 801db0a8(index, top, mode, 0): the list cursor's calls, each one tick of its glyph animation (state for the C# view).
+        ticks=[0]
+        def tick(m,a,s_,_,ticks=ticks):
+            if machine.a(3)&0xff==0:ticks[0]+=1
+        machine.cpu.hook_add(UC_HOOK_CODE,tick,begin=0x801db0a8,end=0x801db0a8)
+        machine.run(codes=script)
         frame=[list(struct.unpack('<%dI'%(len(p)//4),p)) for p in machine.frames[-1]]
         settled=machine.frames[-1]==machine.frames[-2]
         text=[line for words in frame for line in lines(words)]
         rects=[dict(x=x,y=y,w=w,h=h,words=bytes(b for r in range(h) for b in machine.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]).hex()) for x,y,w,h in texel_rects(frame)]
-        screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,lines=text,vram=rects))
+        screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,list_cursor_calls=ticks[0],lines=text,vram=rects))
         print('MENU_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d'%(name,len(machine.frames),settled,len(frame),len(text),len(rects)))
     if export:
         Path(export).write_text(json.dumps(dict(disc=image,screens=screens)))

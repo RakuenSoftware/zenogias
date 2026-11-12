@@ -103,7 +103,13 @@ public static class MenuEquipScreen
     public static void Scrollbar(MenuProgram program, int top, int count, Action<MenuPacket> add)
     {
         int offset = count == 0 ? 0 : top * 100 / count / 2, height = count == 0 ? 0x64 : 0x32;
-        int x = 0x94, y = 0x12 + offset;
+        Bar(program, 0x94, 0x12 + offset, height, add);
+    }
+
+    /// <summary>801d3344(x, y, height): glyph 107h built at (x, y), its corners stretched by 801c851c to 8 wide and
+    /// <paramref name="height"/> high.</summary>
+    public static void Bar(MenuProgram program, int x, int y, int height, Action<MenuPacket> add)
+    {
         var built = new List<MenuPacket>();
         program.Glyphs.Emit(built.Add, 0x107, x, y);
         var words = (uint[])built[0].Words.Clone();

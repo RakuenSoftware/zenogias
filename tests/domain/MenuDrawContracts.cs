@@ -24,7 +24,7 @@ internal static class MenuDrawContracts
         {
             string name = screen.GetProperty("name").GetString()!;
             var expected = screen.GetProperty("lines").EnumerateArray().Select(static line => line.GetString()!).ToArray();
-            var drawn = Draw(name, disc, program);
+            var drawn = Draw(name, disc, program, screen);
             if (drawn == null) { Console.WriteLine($"MENU_DRAW screen={name} not drawn by C# yet"); continue; }
             if (Environment.GetEnvironmentVariable("MENU_DRAW_DUMP") is { Length: > 0 } dump) File.WriteAllLines(Path.Combine(dump, name + ".drawn.txt"), drawn);
             int first = Enumerable.Range(0, Math.Min(drawn.Length, expected.Length)).FirstOrDefault(i => drawn[i] != expected[i], -1);
@@ -44,7 +44,7 @@ internal static class MenuDrawContracts
         Console.WriteLine($"XENO_MENU_DRAW_PASS screens={passed} lines={lines}");
     }
 
-    private static string[]? Draw(string name, XenoDisc disc, MenuProgram program)
+    private static string[]? Draw(string name, XenoDisc disc, MenuProgram program, JsonElement screen)
     {
         var world = XenoNewGame.Create(disc); var table = new MenuOrderTable();
         var state = new MainMenuState(); state.Open(world, 0, 0);
@@ -71,6 +71,23 @@ internal static class MenuDrawContracts
                 int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
                 MenuEquipScreen.Draw(program, MenuEquipScreen.View(disc, program, equip, state.Cursor, listed), table); break;
             }
+            case "items":
+            {
+                // The oracle's script: Down three times (Exit -> Status -> Equip -> Items), Confirm; the list cursor's ticks
+                // are retail's calls of 801db0a8 up to the recorded frame.
+                state.Press(MainMenuInput.Down); state.Press(MainMenuInput.Down); state.Press(MainMenuInput.Down);
+                var items = new ItemsScreenState(DiscMenuCatalogs.For(disc).MainMenu.Items);
+                if (!items.Open(state)) throw new Exception("Items did not open.");
+                MenuItemsScreen.Draw(program, MenuItemsScreen.View(items, state.Cursor, screen.GetProperty("list_cursor_calls").GetInt32(), 0), table); break;
+            }
+            case "gear":
+            {
+                // The oracle's script: Up twice (Exit -> File -> Gear), Confirm: the first member with a Gear.
+                state.Press(MainMenuInput.Up); state.Press(MainMenuInput.Up);
+                var gear = new GearScreenState(DiscMenuCatalogs.For(disc).MainMenu.Gear!);
+                if (!gear.Open(state)) throw new Exception("Gear did not open.");
+                MenuGearScreen.Draw(program, MenuGearScreen.View(disc, program, gear, state, 0), table); break;
+            }
             // Mode 2 (the title's load screen): 801c6aa0 starts the cursor at 1 (Continue) outside mode 0.
             case "title": MenuTitleScreen.Draw(program, 1, table); break;
             default: return null;
@@ -91,6 +108,7 @@ internal static class MenuDrawContracts
             vram.Portrait(slot, character); vram.PartyStrips(slot, character, world.Roster.Get(character).Gear.Id, id => world.Names.Resolve(id, installed[id]));
         }
         if (name == "status") { var record = world.Roster.Get(state.Party[0]); vram.StatusPage(record.WeaponId, record.Accessories); }
+        if (name == "gear") { int first = 0; while (!state.HasGear[first]) first++; var record = world.Roster.Get(state.Party[first]); var g = record.Gear; vram.GearPage(record.Mounted, g.WeaponId, g.SecondGunId, g.Accessories); }
         if (name == "equip") { var record = world.Roster.Get(state.Party[state.Member]); vram.EquipPage(record.Id, record.WeaponId, record.Accessories); }
         return vram;
     }

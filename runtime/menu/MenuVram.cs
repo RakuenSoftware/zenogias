@@ -80,6 +80,24 @@ public sealed class MenuVram
         MenuTexts(texts, 4); EquipmentRows(weapon, accessories);
     }
 
+    /// <summary>
+    /// The Gear entry (801e23cc) for a member's Gear: its labels (801e2324 -> 801e8018(6, ..., 801ea568 + 6 when mounted) ->
+    /// the pair uploads of 801e7e68, vbase 4) and the Gear's parts (801d8ea4 page 1: the weapon +ch and second gun +fh as one
+    /// pair at (140h, 27h), accessories +9/+ah at (160h, 27h), +bh alone at (140h, 34h); names 80033a5c / 80033a2c, system
+    /// texts 51 / 50).
+    /// </summary>
+    public void GearPage(bool mounted, int weapon, int secondGun, ReadOnlySpan<int> accessories)
+    {
+        Span<int> texts = stackalloc int[6]; for (int i = 0; i < 6; i++) texts[i] = _program.Byte(0x801ea568 + (uint)((mounted ? 6 : 0) + i));
+        MenuTexts(texts, 4);
+        var system = ResourceContainer.Split(XenoDisc.Unpack(_disc!.DirectoryFile(1, 5)));
+        byte[]? Weapon(int id) => BattleInterfaceSource.Entry(system[51], id);
+        byte[]? Accessory(int id) => BattleInterfaceSource.Entry(system[50], id);
+        TextPair(Weapon(weapon), Weapon(secondGun), 0x140, 0x27, 0x28);
+        TextPair(Accessory(accessories[0]), Accessory(accessories[1]), 0x160, 0x27, 0x28);
+        TextPair(Accessory(accessories[2]), null, 0x140, 0x27 + 0xd, 0x28);
+    }
+
     /// <summary>Equip (801e0f78 -> 801de2c8) for a member: its labels (801e8018(6, ..., 801ea558 + character*6) -> the pair
     /// uploads of 801e7e68, vbase 4) and the member's equipment rows (801d8ea4).</summary>
     public void EquipPage(int character, int weapon, ReadOnlySpan<int> accessories)
