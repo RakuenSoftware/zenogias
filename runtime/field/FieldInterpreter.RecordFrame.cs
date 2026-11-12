@@ -6,11 +6,11 @@ namespace Xeno.Field;
 /// </summary>
 public sealed partial class FieldInterpreter
 {
-    /// <summary>[8005a39c]+0x1932 / +0x1938: the save record's copies of variables 2 and 8. 800a30fc reads them for the
-    /// resume words before it copies the bank into the record (800a31a8..800a31d0), so the resume words lag the bank by
-    /// one record step. The field start loads the bank from the record (80070b94), so there the copies equal the bank
-    /// (<see cref="Start"/>); fe 56 writes +0x1932 itself (80093964).</summary>
-    public int RecordEntryCopy, RecordCameraCopy;
+    /// <summary>[8005a39c]+0x1932 / +0x1938: the save record's variables 2 and 8 (<see cref="IFieldHost.RecordVariables"/>).
+    /// 800a30fc reads them for the resume words before it copies the bank into the record (800a31a8..800a31d0), so the
+    /// resume words lag the bank by one record step; fe 56 writes +0x1932 itself (80093964).</summary>
+    public int RecordEntryCopy { get => Host.RecordVariables.Read(2, false); set => Host.RecordVariables.Write(2, value); }
+    public int RecordCameraCopy { get => Host.RecordVariables.Read(8, false); set => Host.RecordVariables.Write(8, value); }
 
     /// <summary>
     /// 800a31e8: nothing while the record is frozen (800b02c8 == 1, 800a3200). Otherwise:
@@ -18,7 +18,9 @@ public sealed partial class FieldInterpreter
     /// <item>the buttons pressed since the last 33: 800afc6c |= the held word 800afe9c (800a320c..800a322c);</item>
     /// <item>[8005a39c]+0x1d34 + slot = the party characters 80062590 (800a3230..800a3250): the campaign's one roster is
     /// that record, so there is nothing to copy;</item>
-    /// <item>800a30fc (<see cref="StoreRecord"/>);</item>
+    /// <item>800a30fc (<see cref="StoreRecord"/>), which ends with the bank's copy into the record: the words this step
+    /// writes after it (the clock 0xa, the Gear places 0x2a..0x3b, 0xc, 0xe, 0x1e..0x22) reach the record at the next
+    /// step, so a save made between two steps writes the earlier ones;</item>
     /// <item>the game clock (800a325c..800a336c, <see cref="StepGameClock"/>) into variable 0xa;</item>
     /// <item>8009fee4 for each party slot whose member sits in its Gear (+0x22b1 + slot == 1, 800a327c..800a32ac): the
     /// Gear's place in variables 0x2a + 6 * slot..;</item>
@@ -50,9 +52,10 @@ public sealed partial class FieldInterpreter
     /// variable 2, +0x231c = the record's variable 8 &lt;&lt; 9); then variable 0x44 = 8005941c, 0x46 = 800594d0 (the
     /// result byte), 6 = the controlled actor's facing octant (8009744c), 8 = the camera octant (8009a514), 0x24 = the
     /// camera pitch 800af9fc, 0x3c = the field 8004f34c, and 800a30b4's 0x3e / 0x40 / 0x42 = the party characters
-    /// 80062590..; last the bank goes into the record (+0x1930, 800a31a8).
+    /// 80062590..; last the bank goes into the record (+0x1930, 800a31a8). The main loop's field change calls it by
+    /// itself (80078530, before 800a5c40), not gated by the frozen byte.
     /// </summary>
-    private void StoreRecord()
+    public void StoreRecord()
     {
         var resume = Host.Menus.Resume;
         resume.Field = Host.Control.Field & 0xffff; resume.Music = Host.Sound.RequestedMusic & 0xffff;
@@ -64,7 +67,7 @@ public sealed partial class FieldInterpreter
         Set(0x24, (short)Host.Camera.Pitch);
         Set(0x3c, Host.Control.Field & 0xffff);
         for (int slot = 0; slot < 3; slot++) Set(0x3e + 2 * slot, Host.PartyCharacter(slot) & 0xffff);
-        RecordEntryCopy = Get(2) & 0xffff; RecordCameraCopy = Get(8) & 0xffff;
+        Variables.Store(Host.RecordVariables);
     }
 
     /// <summary>8009744c: the controlled actor's (800b226c) facing octant, (((s16)+0x106 + 0x100) &gt;&gt; 9) + 2 &amp; 7.</summary>

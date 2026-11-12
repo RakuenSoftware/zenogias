@@ -698,7 +698,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void FieldChangeRequested()
     {
         var control = Control;
-        if (!Field.Transition.Request(new FieldDestination(control.Field, World.Variables.Read(2, false), control.TransitionMode, control.TransitionTicks), new PresentationReceipt(0, 0, 0), approach: false))
+        if (!Field.Transition.Request(new FieldDestination(control.Field, Interpreter!.Variables.Read(2, unsigned: true), control.TransitionMode, control.TransitionTicks), new PresentationReceipt(0, 0, 0), approach: false))
             throw new InvalidOperationException($"Field change to {control.Field}: the transition owner already has one ({Field.Transition.Phase}).");
     }
     public FieldLighting Lighting => Field.Lighting;

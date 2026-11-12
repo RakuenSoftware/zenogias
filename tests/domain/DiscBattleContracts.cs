@@ -163,7 +163,7 @@ internal static class DiscBattleContracts
             }
             if (state.Cycle.Stage == TurnStage.Finished)
             {
-                if (encounter.AdvanceClosing()) { stop = "finished " + state.Phase + (state.Script is { } closed ? $" closing={closed.Closing} end_requested={closed.EndRequested}" : ""); break; }
+                if (encounter.AdvanceClosing()) { stop = "finished " + state.Phase + (state.Script is { } closed ? $" closing={closed.Closing} end_requested={closed.EndRequested}" : "") + $" battle_counter={world.BattleCounter}"; break; }
                 continue;
             }
             if (ether && encounter.PlayerCanAct && state[state.Cycle.Slot].Mounted && (etherShown & 1 << state.Cycle.Slot) == 0)

@@ -10,8 +10,9 @@ namespace Xeno.Tests.FieldVm;
 /// <summary>
 /// Runs the states of retail_record_frame_cases.py (the original 800a31e8 in the MIPS sandbox) through
 /// <see cref="FieldInterpreter.RecordFrame"/> and compares the variable bank, the accumulated buttons, the resume words, the
-/// record's variable copies and the clock counter. It also checks the model's two claims about the record on the retail
-/// side: its +0x1d34 bytes become the party characters (the roster is the record) and its +0x1930 bank equals the bank.
+/// record's variable copies, the clock counter and the record's whole bank +0x1930 (which lags the bank by the words the
+/// step writes after its copy). It also checks on the retail side that the record's +0x1d34 bytes become the party
+/// characters (the roster is the record).
 /// </summary>
 internal static class RecordFrameCases
 {
@@ -55,6 +56,8 @@ internal static class RecordFrameCases
         host.Control.RecordFrozen = item.GetProperty("frozen").GetInt32() == 1;
         var characters = Ints(item.GetProperty("characters")); var inGear = Ints(item.GetProperty("in_gear"));
         for (int slot = 0; slot < 3; slot++) { host.Characters[slot] = characters[slot]; host.InGear[slot] = inGear[slot] == 1; }
+        var recordVars = Convert.FromHexString(item.GetProperty("record_vars").GetString()!);
+        for (int offset = 0; offset < 0x400; offset += 2) host.RecordVariables.Write(offset, BinaryPrimitives.ReadUInt16LittleEndian(recordVars.AsSpan(offset)));
         vm.RecordEntryCopy = item.GetProperty("record_entry").GetInt32(); vm.RecordCameraCopy = item.GetProperty("record_camera").GetInt32();
         var before = Ints(item.GetProperty("resume"));
         host.Menus.Resume.Field = before[0]; host.Menus.Resume.Camera = before[1]; host.Menus.Resume.Position = before[2]; host.Menus.Resume.Entry = before[3]; host.Menus.Resume.Music = before[4];
@@ -93,15 +96,13 @@ internal static class RecordFrameCases
         var record1d34 = Ints(after.GetProperty("record1d34"));
         var expected1d34 = isFrozen ? Ints(item.GetProperty("record1d34")) : characters.Select(c => c & 0xff).ToArray();
         if (!record1d34.SequenceEqual(expected1d34)) return $"retail +0x1d34 {string.Join(',', record1d34)} is not {string.Join(',', expected1d34)}";
-        // 800a30fc copies the bank before the clock, the Gear places and the published words 0xc..0x22 are written, so the
-        // record holds those from the step before (the runtime's record is the live bank: a save made between two steps
-        // keeps the newer words).
-        if (!isFrozen)
+        // 800a30fc copies the bank into the record before the clock, the Gear places and the published words 0xc..0x22 are
+        // written, so the record holds those from the step before; a frozen step leaves the record alone.
+        var record = Convert.FromHexString(after.GetProperty("record_bank").GetString()!);
+        for (int offset = 0; offset < 0x400; offset += 2)
         {
-            var record = Convert.FromHexString(after.GetProperty("record_bank").GetString()!);
-            for (int offset = 0; offset < 0x400; offset += 2)
-                if (offset is not (0xa or 0xc or 0xe or 0x1e or 0x20 or 0x22 or (>= 0x2a and < 0x3c)) && record[offset] + 256 * record[offset + 1] != expected[offset] + 256 * expected[offset + 1])
-                    return $"retail's record bank +0x1930 differs from the variable bank at {offset:x}";
+            int retail = record[offset] | record[offset + 1] << 8, runtime = host.RecordVariables.Read(offset, false);
+            if (retail != runtime) return $"record bank +0x{0x1930 + offset:x}: retail {retail:x4}, runtime {runtime:x4}";
         }
         return null;
     }

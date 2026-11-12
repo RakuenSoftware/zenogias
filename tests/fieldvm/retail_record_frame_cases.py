@@ -3,7 +3,7 @@
 Calls the original routine (field overlay, base 8006faf0) in the MIPS sandbox of retail_field_cases.py over generated
 states and records every word it reads and writes: the frozen byte 800b02c8, the pad words 800afe9c / 800afc6c, the
 party characters 80062590 and the record's +0x1d34 copy, the resume words +0x231a..+0x2322 and the record's variable
-copies +0x1932 / +0x1938 (800a30fc), 8005941c, the result byte 800594d0, the field 8004f34c, the music 8004f324, the
+copies +0x1932 / +0x1938 (800a30fc) and the rest of the record's bank +0x1930, 8005941c, the result byte 800594d0, the field 8004f34c, the music 8004f324, the
 camera pitch 800af9fc and view heading 800af98c, the controlled actor 800b226c and the actors' +0x10 / +0x20..+0x28 /
 +0x106, the party actors 8005a444 and the in-Gear bytes +0x22b1 (8009fee4), the game clock 8004f318 / 8004f328, the
 play-time bytes 80059418 / 80059420 / 80059484, and the whole variable bank 800c3a68.
@@ -44,7 +44,7 @@ def generate(rng):
         actors=[dict(direction=rng.randrange(0x10000), layer=rng.randrange(-2, 4), position=[rng.randrange(-(1 << 31), 1 << 31) for _ in range(3)]) for _ in range(ACTOR_COUNT)],
         clock_ticks=rng.choice([0, 0x1d, 0x1e, 0x1f, rng.randrange(0x40)]), clock_mode=rng.choice([0, 4, 0x80, 0x84, 0xff, rng.randrange(256)]),
         play_ticks=ticks, play=list(play_clock(ticks)),
-        vars=bytes(rng.randrange(256) for _ in range(0x400)).hex(),
+        vars=bytes(rng.randrange(256) for _ in range(0x400)).hex(), record_vars=bytes(rng.randrange(256) for _ in range(0x400)).hex(),
     )
 
 
@@ -57,7 +57,7 @@ def run(sandbox, case):
     w(VARS, vars_); w(0x800adbf8, struct.pack('<I', SCRIPT_FILE)); w(SCRIPT_FILE, bytes(0x100))
     w(FROZEN, bytes([case['frozen']])); w(PAD, struct.pack('<H', case['pad'])); w(ACCUMULATED, struct.pack('<H', case['accumulated']))
     w(CHARACTERS, struct.pack('<3I', *case['characters'])); w(PARTY, struct.pack('<3I', *case['party']))
-    w(0x8005a39c, struct.pack('<I', CAMPAIGN)); w(CAMPAIGN + 0x1d34, bytes(case['record1d34'])); w(CAMPAIGN + 0x22b1, bytes(case['in_gear']))
+    w(0x8005a39c, struct.pack('<I', CAMPAIGN)); w(CAMPAIGN + 0x1930, bytes.fromhex(case['record_vars'])); w(CAMPAIGN + 0x1d34, bytes(case['record1d34'])); w(CAMPAIGN + 0x22b1, bytes(case['in_gear']))
     w(CAMPAIGN + 0x1932, struct.pack('<H', case['record_entry'])); w(CAMPAIGN + 0x1938, struct.pack('<H', case['record_camera']))
     w(CAMPAIGN + 0x231a, struct.pack('<5H', *case['resume']))
     w(COUNTER, struct.pack('<H', case['counter'])); w(RESULT, bytes([case['result']])); w(FIELD, struct.pack('<I', case['field'] & 0xffffffff)); w(MUSIC, struct.pack('<I', case['music']))
