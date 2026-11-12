@@ -272,13 +272,13 @@ public sealed class XenoFieldState
         return BattleHandoff.Request(new((int)owner,(int)formation,resume,resume?null:new((int)returnField,(int)entry),BattleEntry.Selected,encounters,starterMusic),receipt,returned);
     }
     public bool RequestTransition(XenoWorld world, in FieldDestination destination, in PresentationReceipt receipt,
-        int playerDirection, int cameraDirection, bool approach, ScriptEntityState? body = null)
+        int? playerDirection, int cameraDirection, bool approach, ScriptEntityState? body = null)
     {
         if (!Transition.Request(destination, receipt, approach, body)) return false;
         EncountersEnabled = false;
         world.Variables.Write(4, FieldId & 0x3fff);
-        world.Variables.Write(6, playerDirection & 7);
-        world.Variables.Write(8, cameraDirection & 7);
+        if (playerDirection is int facing) world.Variables.Write(6, facing & 7);
+        world.Variables.Write(8, cameraDirection);
         world.Variables.Write(0x12, world.Variables.Read(0x12, false) + 1);
         world.Variables.Write(2, destination.Entry);
         return true;

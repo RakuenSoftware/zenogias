@@ -372,14 +372,13 @@ public sealed partial class WorldMapTasks
     {
         if (!_changes.Contains((target, entry))) throw new InvalidOperationException($"The map has no exit to {target}:{entry}.");
         Prompt(world, -1);
-        // The map's field change serves the field program's entry values (80070868): mode 2 over 0x20 frames; the departing
-        // facing and camera sectors are written as the field's change writes them.
-        int direction = _scene.TryGetActorFacing(_scene.PlayerId, out var facing) ? facing.Sector : 0;
-        // The sector is taken in the draw space (z = -scene z), as it was before the scene camera stood at retail's side.
-        var camera = _scene.CameraTarget - _scene.CameraEye; camera.Z = -camera.Z;
-        int cameraTan = (Mathf.RoundToInt(Mathf.Atan2(camera.Z, camera.X) * 4096 / Mathf.Tau) - 0x400) & 0xfff;
-        int cameraDirection = (7 - ((cameraTan - 0x100) >> 9)) & 7;
-        if (_field.Transition.Phase != FieldTransitionPhase.Idle || !_field.RequestTransition(world, new(target, entry, 2, 0x20), Receipt(), direction, cameraDirection, false)) return;
+        // The map's field change serves the field program's entry values (80070868): mode 2 over 0x20 frames. Every leave
+        // (80071160..8007118c, the departures 8008ff38 / 80090210 / 800905bc, the cutscenes' free routines) stores the camera
+        // yaw 8009bd3a at 8006f950, and the field's start writes variable 8 (8006ef6c) = that half >> 9 (80078064..8007808c);
+        // variable 4 (8006ef68) = 8009bd0c + 0x400 (800711a4), the map's own field number. Nothing on the map writes
+        // variable 6 (8006ef6a): it keeps the last field's record step's facing.
+        int yaw = _cutscene?.Yaw ?? _owner.Camera?.Yaw ?? throw new InvalidOperationException("The map leaves without the camera whose yaw 8009bd3a it stores.");
+        if (_field.Transition.Phase != FieldTransitionPhase.Idle || !_field.RequestTransition(world, new(target, entry, 2, 0x20), Receipt(), null, (yaw & 0xffff) >> 9, false)) return;
         _leaving = true;
     }
 
