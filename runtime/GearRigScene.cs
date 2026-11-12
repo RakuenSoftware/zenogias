@@ -84,6 +84,20 @@ public static class GearRigScene
         }
     }
 
+    /// <summary>
+    /// A record's drawing matrix (the GTE matrix the mecha code draws the record's model with: rotation and scale, 4096 = 1,
+    /// and translation in source units, e.g. the root's +0c of 801dc5c0, <see cref="Field.FieldGearRigs.RecordFrame"/>) as
+    /// the transform that places the record's node in the converted world: the same reflection the meshes and bones are
+    /// converted with ((x, -y, z) / 64), i.e. the matrix's rows and columns of y negated and the translation /64 with y
+    /// flipped; nothing else (no model yaw: a body placed by its own drawing matrix is drawn as retail draws it).
+    /// </summary>
+    public static Transform3D Frame(Xeno.Field.GteMatrix m)
+    {
+        static float E(Xeno.Field.GteMatrix m, int row, int column) => m[row, column] / 4096f * (row == 1 ? -1 : 1) * (column == 1 ? -1 : 1);
+        var basis = new Basis(new Vector3(E(m, 0, 0), E(m, 1, 0), E(m, 2, 0)), new Vector3(E(m, 0, 1), E(m, 1, 1), E(m, 2, 1)), new Vector3(E(m, 0, 2), E(m, 1, 2), E(m, 2, 2)));
+        return new Transform3D(basis, new Vector3(m.TX / 64f, -m.TY / 64f, m.TZ / 64f));
+    }
+
     /// <summary>A bone rotation (x, y, z in 4096 per turn) as drawn: x and z negated, composed as the converter's
     /// half-angle product (sx cy cz + cx sy sz, cx sy cz - sx cy sz, cx cy sz + sx sy cz, cx cy cz - sx sy sz).</summary>
     public static Quaternion Rotation(int x, int y, int z)

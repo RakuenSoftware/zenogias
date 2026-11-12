@@ -115,6 +115,20 @@ public static class MenuGearScreen
 {
     private const int Entry = MenuMainScreen.ElementEntry;
 
+    /// <summary>The Gear entry's opening frame by frame (801e23cc: 801e2450's first frame with the markers, the page and stat
+    /// block through 801d2ec0, the strips with the parts; <see cref="MenuEntry.PageOpening"/>, four options).</summary>
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuGearView view, int frame, MenuOrderTable table, MenuScreenMatrix? start = null) => MenuEntry.PageOpening(program, main, Pieces(program, view), frame, table, start);
+
+    /// <summary>The entry closing frame by frame (<see cref="MenuEntry.PageClosing"/>); true once <paramref name="top"/> has
+    /// drawn the top level.</summary>
+    public static bool Closing(MenuProgram program, MainMenuView main, MenuGearView view, int frame, MenuOrderTable table, Action<MenuOrderTable> top) =>
+        MenuEntry.PageClosing(program, main, Pieces(program, view), frame, table, top);
+
+    private static MenuEntry.PagePieces Pieces(MenuProgram program, MenuGearView view) => new(add => LabelStrips(program, view.LabelWidths, add), MenuEntry.PageBuild,
+            add => MenuCharacterPage.Draw(program, 1, view.Slot, view.Character, view.Gear, view.Mounted, view.Values, add),
+            add => MenuStatBlock.Draw(program, 0x98, 0x26, 1, view.Stats, view.Stats, add), add => Parts(program, view.EquipmentWidths, add),
+            add => MenuMarkers.Draw(program, 0, view.GearMembers, add), view.PlayTicks, view.MainCursor, 4, add => MenuArcs.Options(program, 0, view.MainCursor, view.Cursor, 4, add), t => Draw(program, view, t), StripsClosing: false);
+
     public static void Draw(MenuProgram program, MenuGearView view, MenuOrderTable table)
     {
         void Add(MenuPacket packet) => table.Add(Entry, packet);

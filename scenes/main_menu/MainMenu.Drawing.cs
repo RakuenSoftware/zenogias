@@ -48,7 +48,7 @@ public partial class MainMenu
     private ScreenPolygonCanvas Canvas()
     {
         if (_canvas != null && IsInstanceValid(_canvas) && _canvas.GetParent() == _root) return _canvas;
-        _canvas = new ScreenPolygonCanvas(); _canvas.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect); _root!.AddChild(_canvas);
+        _canvas = MenuFramePresenter.Canvas(); _root!.AddChild(_canvas);
         return _canvas;
     }
 
@@ -64,16 +64,58 @@ public partial class MainMenu
     /// <summary>The opening's frames are on show: the arc unfolds, the panels slide in, the windows open; presses are lost.</summary>
     public bool Opening => _openingFrame >= 0 && _program != null;
 
+    /// <summary>The frame of an entry's opening on show (<see cref="MenuEntry"/>), -1 once its loop runs; the top level it
+    /// opened over.</summary>
+    private int _entryFrame = -1;
+    private MainMenuView? _entryTop;
+    /// <summary>An entry's opening frames are on show: presses are lost.</summary>
+    public bool Entering => _entryFrame >= 0 && _program != null;
+    /// <summary>The entry opening's frame on show (-1: none), the closing's.</summary>
+    public int EntryFrame => _entryFrame;
+    public int CloseFrame => _closeFrame;
+
+    /// <summary>The frame of an entry's closing on show (Cancel in its loop: the zoom out, the panels sliding back), -1 when
+    /// none; the closing of the screen last drawn; the arc as a close leaves it (undimmed in place until the cursor moves).</summary>
+    private int _closeFrame = -1;
+    private Func<MainMenuView, int, MenuOrderTable, Action<MenuOrderTable>, bool>? _lastClose;
+    private bool _arcUndimmed;
+    /// <summary>An entry's closing frames are on show: presses are lost (801d29a8's slide loop reads none).</summary>
+    public bool Closing => _closeFrame >= 0 && _program != null;
+
+    /// <summary>The entry on show closes to the top level: its closing plays from its first frame.</summary>
+    private void BeginClose() { if (_lastClose != null && _program != null) { _closeFrame = 0; _sinceClose = 0; } }
+
+    private void BeginEntry(MainMenuView? top) { if (top != null && _program != null) { _entryTop = top; _entryFrame = 0; _entryMatrix = _sinceClose < 0 ? null : MenuEntry.AfterClose(_sinceClose); } }
+
+    /// <summary>The top level's frames drawn since the last close started (-1: none since the menu opened): the screen matrix
+    /// (work+1d8h / +1e0h) is never reset between entries, so an entry opens from the matrix the close left (801d1d40 keeps
+    /// stepping its zoom out), the launcher's far one before any close (<see cref="MenuEntry.AfterClose"/>).</summary>
+    private int _sinceClose = -1;
+    private MenuScreenMatrix? _entryMatrix;
+
+    /// <summary>The entry's frame: its opening while it lasts (the loop's frame after), the opening done once it says so.</summary>
+    private void DrawEntry(Func<MainMenuView, int, bool> opening, Action settled, MenuOrderTable table)
+    {
+        if (_entryFrame >= 0 && _entryTop is { } top) { if (opening(top, _entryFrame)) _entryFrame = -1; }
+        else settled();
+    }
+
     /// <summary>The top level (mode 0): 801d1b20's elements over the darkened frame; while opening, the opening's frame.</summary>
     private void DrawTop()
     {
+        _entryFrame = -1;
         if (_program == null || State.Campaign is not { } world) return;
         if (_menuVram == null) LoadMenuVram();
         var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
         var view = MenuViews.Main(world, State.Party, State.Cursor, world.PlayTime);
         if (_openingFrame >= 0) { if (MenuMainScreen.Opening(_program, view, _openingFrame, table)) _openingFrame = -1; }
-        else MenuMainScreen.Draw(_program, view, table);
+        else if (_closeFrame >= 0 && _lastClose != null)
+        {
+            if (_lastClose(view, _closeFrame, table, t => MenuMainScreen.Draw(_program, view, t, undimmed: true))) { _closeFrame = -1; _arcUndimmed = true; }
+        }
+        else MenuMainScreen.Draw(_program, view, table, _arcUndimmed);
         Show(table);
+        if (_sinceClose >= 0 && _sinceClose < 0x100) _sinceClose++;
     }
 
     /// <summary>Status (801e2be4) on its member: the page's strips into the menu VRAM, then its elements.</summary>
@@ -83,7 +125,9 @@ public partial class MainMenu
         if (_menuVram == null) LoadMenuVram();
         var record = screen.Character; _menuVram!.StatusPage(record.WeaponId, record.Accessories); _presenter.Invalidate();
         var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
-        MenuStatusScreen.Draw(_program, MenuStatusScreen.View(_drawingDisc!, screen, State.Cursor, State.Members, world.PlayTime), table);
+        var view = MenuStatusScreen.View(_drawingDisc!, screen, State.Cursor, State.Members, world.PlayTime);
+        DrawEntry((top, frame) => MenuStatusScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuStatusScreen.Draw(_program, view, table), table);
+        _lastClose = (top, frame, t, drawTop) => MenuStatusScreen.Closing(_program, top, view, frame, t, drawTop);
         Show(table);
     }
 
@@ -95,7 +139,8 @@ public partial class MainMenu
         var view = MenuEquipScreen.View(_drawingDisc!, _program, equip, State.Cursor, State.Members, _equipListTicks);
         _menuVram!.EquipPage(equip.Named, equip.Page); _menuVram.EquipList(view, MenuText.For(_drawingDisc!)); _presenter.Invalidate();
         var table = new MenuOrderTable();
-        MenuEquipScreen.Draw(_program, view, table);
+        DrawEntry((top, frame) => MenuEquipScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuEquipScreen.Draw(_program, view, table), table);
+        _lastClose = (top, frame, t, drawTop) => MenuEquipScreen.Closing(_program, top, view, frame, t, drawTop);
         Show(table);
     }
 
@@ -110,7 +155,9 @@ public partial class MainMenu
         if (_menuVram == null) LoadMenuVram();
         var gear = screen.Gear; _menuVram!.GearPage(screen.Mounted, gear.WeaponId, gear.SecondGunId, gear.Accessories); _presenter.Invalidate();
         var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
-        MenuGearScreen.Draw(_program, MenuGearScreen.View(_drawingDisc!, _program, screen, State, world.PlayTime), table);
+        var view = MenuGearScreen.View(_drawingDisc!, _program, screen, State, world.PlayTime);
+        DrawEntry((top, frame) => MenuGearScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuGearScreen.Draw(_program, view, table), table);
+        _lastClose = (top, frame, t, drawTop) => MenuGearScreen.Closing(_program, top, view, frame, t, drawTop);
         Show(table);
     }
 
@@ -131,7 +178,8 @@ public partial class MainMenu
         var text = MenuText.For(_drawingDisc!);
         _menuVram!.ItemsPage(view, text.ItemName, text.ItemDescription, text.Quantity); _presenter.Invalidate();
         var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
-        MenuItemsScreen.Draw(_program, view, table);
+        DrawEntry((top, frame) => MenuItemsScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuItemsScreen.Draw(_program, view, table), table);
+        _lastClose = (top, frame, t, drawTop) => MenuItemsScreen.Closing(_program, top, view, frame, t, drawTop);
         Show(table);
     }
 
@@ -151,7 +199,8 @@ public partial class MainMenu
         var text = MenuText.For(_drawingDisc!);
         _menuVram!.AbilitiesPage(view, text.EtherName, text.EtherDescription, text.Quantity); _presenter.Invalidate();
         var table = new MenuOrderTable();
-        MenuAbilitiesScreen.Draw(_program, view, table, fromStatus: State.Cursor == (int)MainMenuEntry.Status);
+        DrawEntry((top, frame) => MenuAbilitiesScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuAbilitiesScreen.Draw(_program, view, table, fromStatus: State.Cursor == (int)MainMenuEntry.Status), table);
+        _lastClose = (top, frame, t, drawTop) => MenuAbilitiesScreen.Closing(_program, top, view, frame, t, drawTop);
         Show(table);
     }
 
@@ -186,6 +235,14 @@ public partial class MainMenu
         if (_program == null || _canvas == null || !IsInstanceValid(_canvas) || State.Campaign is not { } world) return;
         _menuTicks++;
         if (_openingFrame >= 0) { _openingFrame++; DrawTop(); return; }
+        if (_closeFrame >= 0) { _closeFrame++; DrawTop(); return; }
+        if (_entryFrame >= 0)
+        {
+            _entryFrame++;
+            if (_gearScreen != null) DrawGear(); else if (_equip != null) DrawEquip(); else if (_items != null) DrawItems();
+            else if (_abilities != null) DrawAbilities(); else if (_statusScreen != null) DrawStatus(); else _entryFrame = -1;
+            return;
+        }
         if (_save != null) { FileFrame(); return; }
         // The Items list cursor steps its glyph every sixth call (801db0a8): redraw when the step changes.
         if (_items != null && _file == null && !_items.Targeting && ++_itemListTicks % 6 == 0) { DrawItems(); return; }

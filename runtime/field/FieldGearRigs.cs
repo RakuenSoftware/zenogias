@@ -106,12 +106,23 @@ public sealed class FieldGearRigs
                 controller.Skeleton.Set32(0, GearSkeleton.Translation, (short)(place.X >> 16));
                 controller.Skeleton.Set32(0, GearSkeleton.Translation + 8, (short)(place.Z >> 16));
             }
-            int Root(int axis) => controller.Skeleton.S32(0, GearSkeleton.Translation + 4 * axis);
-            int x = Root(0), y = Root(1), z = Root(2);
-            _vm.Frame(controller, 1, 0);
-            _rootMotion[slot] = (unchecked(x - Root(0)), unchecked(y - Root(1)), unchecked(z - Root(2)));
+            Update(slot, controller, 1);
             posed?.Invoke(slot, actor, controller);
         }
+    }
+
+    /// <summary>801e7d14's update of every slot outside a field (the Gear merchant draws the module's Gear by 801e7d14 with its
+    /// own tick count): each controller runs <paramref name="ticks"/> (801e36bc) and keeps its root motion.</summary>
+    public void Frame(int ticks) { foreach (var (slot, (_, controller)) in _slots) Update(slot, controller, ticks); }
+
+    /// <summary>801e36bc for one slot, the root's translation before the run less the one after kept as its root motion
+    /// (801e7e24..801e7e70: +0x128 / +0x12c / +0x130).</summary>
+    private void Update(int slot, GearController controller, int ticks)
+    {
+        int Root(int axis) => controller.Skeleton.S32(0, GearSkeleton.Translation + 4 * axis);
+        int x = Root(0), y = Root(1), z = Root(2);
+        _vm.Frame(controller, ticks, 0);
+        _rootMotion[slot] = (unchecked(x - Root(0)), unchecked(y - Root(1)), unchecked(z - Root(2)));
     }
 
     /// <summary>80076300..80076414, the draw pass for an actor whose script entity +4 has bit 2000h (a rig): +4a bit 0 set
