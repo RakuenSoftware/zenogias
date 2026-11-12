@@ -143,6 +143,21 @@ public partial class MainMenu
         Show(table);
     }
 
+    /// <summary>The File entry's option choice (801d9f98): the port's card (its slots' memory-card files in slot order) with
+    /// their icons in the menu VRAM, then the File elements. The slot choice after an option shows the native slot list.</summary>
+    private void DrawFile()
+    {
+        if (_program == null || _file is not { } file || FileOperation != null || SaveSlots == null || State.Campaign is null) return;
+        if (_menuVram == null) LoadMenuVram();
+        var files = new System.Collections.Generic.List<byte[]>();
+        for (int slot = 0; slot < SaveSlots.Count; slot++) if (SaveSlots.CardFile(slot) is { } card) files.Add(card);
+        var view = MenuFileView.Of(State, file, [.. files]);
+        _menuVram!.CardIcons(view); _presenter.Invalidate();
+        var table = new MenuOrderTable();
+        MenuFileScreen.Draw(_program, view, table);
+        Show(table);
+    }
+
     /// <summary>801d2968 redraws the play-time digits every frame; the frame changes when a second passes.</summary>
     private void RedrawTime()
     {

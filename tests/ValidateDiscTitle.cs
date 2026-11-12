@@ -117,13 +117,15 @@ public partial class ValidateDiscTitle : Node
                 if (!loop.MainMenu.IsOpen) throw new Exception("The main menu did not open.");
                 GD.Print($"DISC_TITLE main_menu open parameter={view.State.Menus.Parameter:x2} time=\"{loop.MainMenu.TimeText}\" play_time={loop.Campaign!.PlayTime}");
                 while (loop.MainMenu.State.Cursor != (int)MainMenuEntry.File) await Tap("ui_up");
-                await Tap("ui_accept"); await Seconds(0.2);
+                await Tap("ui_accept"); await Seconds(0.2); await Capture("file"); FileFrame(loop, "before_save");
                 for (int i = 0; i < 6 && loop.MainMenu.FileScreen is { } file && file.Cursor != (int)FileOption.Save; i++) await Tap("ui_up");
                 await Tap("ui_accept"); await Seconds(0.2); await Capture("file-save");
                 await Tap("ui_accept"); await Seconds(0.3);
                 GD.Print($"DISC_TITLE save status=\"{loop.MainMenu.Status}\" occupied={loop.Occupied(0)}");
                 if (!loop.Occupied(0)) throw new Exception("The save was not written: " + loop.MainMenu.Status);
                 await Capture("saved");
+                // The File entry again: the saved block's icon on the card.
+                if (loop.MainMenu.State.Cursor == (int)MainMenuEntry.File) { await Tap("ui_accept"); await Seconds(0.2); await Capture("file-used"); FileFrame(loop, "after_save"); await Tap("ui_cancel"); await Seconds(0.2); }
                 var world = loop.Campaign!;
                 // The play time the save holds (the counter runs on while the menu is open, as in retail).
                 // The slot's memory-card file: data word 0 is the play time (801cbca0).
@@ -295,6 +297,16 @@ public partial class ValidateDiscTitle : Node
         if (place.Source != WorldMapArrivalSource.SavedPlace || place.X >> 12 != saved0.Item1 || place.Z >> 12 != saved0.Item2) throw new Exception("Continue did not resume at the saved place.");
         if (loop.Campaign.Gold != gold) throw new Exception("The loaded campaign is not the saved one.");
         await Seconds(2); await Capture("map-continued");
+    }
+
+    /// <summary>The File entry's drawn frame: its packets and the icons (POLY_FT4 at texture page 5) it shows.</summary>
+    private static void FileFrame(TitleLoop loop, string when)
+    {
+        var frame = loop.MainMenu.DrawnFrame ?? throw new Exception("The File entry drew no frame.");
+        var lines = frame.Drawn().SelectMany(static p => p.Lines()).ToArray();
+        int icons = lines.Count(static l => l.StartsWith("2c 808080", StringComparison.Ordinal) && l.EndsWith("page=0005", StringComparison.Ordinal));
+        int outlines = lines.Count(static l => l.StartsWith("48 00ff00", StringComparison.Ordinal)) / 2;
+        GD.Print($"DISC_TITLE file_frame {when} lines={lines.Length} blocks={outlines} icons={icons} drawn_by=menu_program");
     }
 
     /// <summary>The load screen's drawn frame (the menu program's packets) and its focused entry.</summary>

@@ -28,7 +28,8 @@ public partial class MainMenu
     }
     private void BuildFile()
     {
-        var screen=_file!;var layout=Frame(Catalog!.Labels[(int)MainMenuEntry.File]);
+        // The option choice is drawn by the retail composer (DrawFile); the slot choice keeps the list of native slots.
+        var screen=_file!;var layout=Frame(Catalog!.Labels[(int)MainMenuEntry.File],retail:FileOperation==null);
         var columns=new HBoxContainer {SizeFlagsVertical=Control.SizeFlags.ExpandFill};columns.AddThemeConstantOverride("separation",48);layout.AddChild(columns);
         var slots=new VBoxContainer {SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,SizeFlagsStretchRatio=2};columns.AddChild(slots);
         _slots=new Label[SaveSlots?.Count??0];
@@ -59,6 +60,7 @@ public partial class MainMenu
             FileOption.Save=>"Save to which slot?",FileOption.Delete=>"Delete which save?",
             FileOption.Copy=>CopySource<0?"Copy which save?":"Copy to which slot?",_=>""
         };
+        DrawFile();
     }
     private void LeaveFile(string status)
     {
@@ -72,7 +74,7 @@ public partial class MainMenu
         {
             var result=screen.Press(code);
             if(result==FileScreenResult.Closed){LeaveFile("");return MainMenuResult.Moved;}
-            if(result==FileScreenResult.Chosen){FileOperation=screen.Option;SlotCursor=0;CopySource=-1;}
+            if(result==FileScreenResult.Chosen){FileOperation=screen.Option;SlotCursor=0;CopySource=-1;BuildFile();}
             RefreshFile("");return MainMenuResult.Moved;
         }
         var slots=SaveSlots!;
