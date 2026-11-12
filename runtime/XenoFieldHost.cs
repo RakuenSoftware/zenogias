@@ -241,6 +241,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
     /// <summary>800b2268 (fe 1e writes it): party members are drawn as their Gears where they sit in them.</summary>
     public bool PartyGearGraphics { get => Field.GearGraphics; set => Field.GearGraphics = value; }
+    public int PartyGearMode { get => Field.GearGraphicsMode; set => Field.GearGraphicsMode = value; }
     public bool PartySlotInGear(int slot) => World.PartyRecord(slot) is { Mounted: true };
     /// <summary>Party drawings requested by 16, kept for the sprite lane's bank decoder (as <see cref="Sprites"/>).</summary>
     public readonly List<(int Actor, int Character, int Slot)> PartySprites = new();
@@ -660,6 +661,7 @@ public sealed partial class XenoFieldHost : IFieldHost
         // camera's initialisation sets to 0x200 (8007266c) and a0, b6 and the zoom step (80072dd4) change.
         if (Camera.Distance > 0 && Camera.Distance != _projectionApplied) { Camera.Projection = Camera.Distance; CameraChanged(CameraChange.Geometry); }
         Camera.TakeView(Control.StartFrames);
+        DepthCueFrame();
         var placed = Scene.SetCameraView(ToScene(Camera.ViewEye), ToScene(Camera.ViewTarget));
         if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.ViewEye}, target {Camera.ViewTarget}): {placed}.");
     }
@@ -717,21 +719,55 @@ public sealed partial class XenoFieldHost : IFieldHost
             throw new InvalidOperationException($"Field change to {control.Field}: the transition owner already has one ({Field.Transition.Phase}).");
     }
     public FieldLighting Lighting => Field.Lighting;
-    /// <summary>fe 3f: the back colour lights every model (the scene's ambient light, in the document's linear space);
-    /// e5: the depth cue colour as ambient and the fog colour between near and far (field units / 64), as the
-    /// converter's environment.fog lowering did (minimum span 100 units).</summary>
+    /// <summary>fe 3f: the back colour lights every model (the scene's ambient light, in the document's linear space).
+    /// e5 sets the depth cue (800b218e): from then on every model draws in column 4 / 5 (80073e38), where only the textured
+    /// flat records are cued and the others draw as in column 0, so the back colour stays the ambient light; the cue
+    /// itself is applied each frame by <see cref="DepthCueFrame"/>.</summary>
     public void LightingChanged(bool fog)
     {
-        var lighting = Lighting; var error = Error.Ok;
-        if (!fog) error = Scene.SetAmbientLight(Color.Color8(lighting.AmbientRed, lighting.AmbientGreen, lighting.AmbientBlue), true);
-        else
-        {
-            error = Scene.SetAmbientLight(Color.Color8(lighting.CueRed, lighting.CueGreen, lighting.CueBlue), true);
-            // Only the models take the cue (80073e38 gives each model draw mode 4 / 5); the frame's clear colour (e7,
-            // 800756f0) and the backdrops stay as they are.
-            if (error == Error.Ok) error = Scene.SetDepthFog(Color.Color8(lighting.FogRed, lighting.FogGreen, lighting.FogBlue), lighting.FogNear / 64f, lighting.FogFar / 64f, 100 / 64f, affectBackground: false);
-        }
+        var lighting = Lighting;
+        var error = Scene.SetAmbientLight(Color.Color8(lighting.AmbientRed, lighting.AmbientGreen, lighting.AmbientBlue), true);
         if (error != Error.Ok) throw new InvalidOperationException($"Field lighting: the engine refused {(fog ? "e5" : "fe 3f")} ({error}).");
+        if (fog) DepthCueFrame();
+    }
+
+    /// <summary>The GTE's DQA / DQB as the field leaves them (<see cref="GteDepthCue"/>).</summary>
+    private GteDepthCue _gteDepthCue = GteDepthCue.InitGeom;
+    private ModelDepthCue? _shownDepthCue;
+    /// <summary>
+    /// The depth cue of one frame while 800b218e is set: 80074938..80074990 put the cue colour 800b2190 in RGBC (8002c6e0 to
+    /// 80059598, loaded by every cued record), the fog colour 800b2194 as the far colour (SetFarColor 8004a10c) and run
+    /// SetFogNearFar(800b2198, 800b219a, 800af9f8). A cued record (8002ef0c / 8002f0e4 / 8002fcfc / 8002ff0c) then writes
+    /// DPCS(RGBC) with IR0 = clamp((DQB + DQA * H / SZ) &gt;&gt; 12, 0, 1000h) of its last vertex as the packet colour and clears
+    /// the raw-texture bit, so the GPU draws texel * lerp(cue, fog, IR0 / 1000h) / 80h: the engine's multiplicative model
+    /// depth cue with near = cue / 80h, far = fog / 80h and p = DQB / 2^24 + DQA * H * 2^16 / 2^24 / SZ (SZ = 64 x the scene
+    /// depth).
+    /// </summary>
+    private void DepthCueFrame()
+    {
+        var lighting = Lighting;
+        if (lighting.Fog == 0) return;
+        _gteDepthCue = _gteDepthCue.FogNearFar(lighting.FogNear, lighting.FogFar, Camera.Distance);
+        int h = Math.Max(1, Camera.Projection);
+        var cue = new ModelDepthCue(new Color(lighting.CueRed / 128f, lighting.CueGreen / 128f, lighting.CueBlue / 128f), new Color(lighting.FogRed / 128f, lighting.FogGreen / 128f, lighting.FogBlue / 128f),
+            _gteDepthCue.Dqb / 16777216f, (float)(_gteDepthCue.Dqa * (double)h * 65536 / 16777216 / 64));
+        if (_shownDepthCue == cue) return;
+        var error = Scene.SetModelDepthCue(cue);
+        if (error != Error.Ok) throw new InvalidOperationException($"Field depth cue: the engine refused {cue} ({error}).");
+        if (_shownDepthCue == null) GD.Print($"XENO_DEPTH_CUE near={lighting.CueRed:x2}{lighting.CueGreen:x2}{lighting.CueBlue:x2} far={lighting.FogRed:x2}{lighting.FogGreen:x2}{lighting.FogBlue:x2} dqa={_gteDepthCue.Dqa} dqb={_gteDepthCue.Dqb} h={h} surfaces={Scene.DepthCuedSurfaces}");
+        _shownDepthCue = cue;
+    }
+
+    /// <summary>800760ac..800760e8: with the depth cue on, a sprite's colour is DPCS(RGBC) at the IR0 of its own transform
+    /// (the RTPS at 80075e4c of its origin through the view and its model matrix), handed to 80021b98.</summary>
+    private (byte Red, byte Green, byte Blue) SpriteDepthCue(int actor)
+    {
+        var lighting = Lighting; int h = Math.Max(1, Camera.Projection);
+        var view = Camera.ViewTaken ? Camera.ViewMatrix(Camera.ViewEye, Camera.ViewTarget) : Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
+        var point = FieldProjection.Rtps(PsxGte.CompMatrix(view, FieldProjection.ActorMatrix(Actor(actor), ActorPosition(actor))), (0, 0, 0), h, FieldProjection.OffsetX, FieldProjection.OffsetY);
+        int ir0 = _gteDepthCue.Ir0(FieldProjection.Divide(h, point.Z));
+        static byte Channel(byte near, byte far, int ir0) => (byte)Math.Clamp(near + ((far - near) * ir0 >> 12), 0, 255);
+        return (Channel(lighting.CueRed, lighting.FogRed, ir0), Channel(lighting.CueGreen, lighting.FogGreen, ir0), Channel(lighting.CueBlue, lighting.FogBlue, ir0));
     }
     public bool MenuDisabled { get => Field.MenuDisabled; set => Field.MenuDisabled = value; }
     public bool CompassHidden { get => Field.CompassHidden; set => Field.CompassHidden = value; }

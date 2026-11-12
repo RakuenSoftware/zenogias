@@ -129,6 +129,9 @@ public interface IFieldHost
     int ControlledActor { get; set; }
     /// <summary>800b2268: party members are drawn with their Gear graphics where they sit in their Gears.</summary>
     bool PartyGearGraphics { get; set; }
+    /// <summary>800b2268's value (fe 1e byte +2): 16 draws a member in Gear graphics from field sprite member
+    /// table[character] + this value (800a09a4..800a09f0).</summary>
+    int PartyGearMode { get; set; }
     /// <summary>Campaign +0x22b1 + slot: the slot's member sits in its Gear.</summary>
     bool PartySlotInGear(int slot);
     /// <summary>16's drawing of a present member (80076ac0 from the member's bank, or its Gear's; CLUT bank 1), and fe 21's
@@ -567,6 +570,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual void SetPartyActor(int slot, int actor) { _party[slot] = actor; Calls.Add($"party({slot},{actor})"); }
     public int ControlledActor { get; set; } = -1;
     public bool PartyGearGraphics { get; set; }
+    public int PartyGearMode { get; set; }
     public readonly bool[] InGear = new bool[3];
     public virtual bool PartySlotInGear(int slot) => InGear[slot];
     public virtual void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1) => Calls.Add(clutBank == 1 ? $"member({actor},{character},{slot})" : $"member({actor},{character},{slot},{clutBank})");
