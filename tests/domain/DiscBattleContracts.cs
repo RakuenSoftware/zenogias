@@ -12,7 +12,8 @@ namespace Xeno.Tests.Domain;
 /// A battle built from the disc at load time (--disc-battle=F.B[:JOIN] with --battle-image=disc1.bin): the campaign is
 /// New Game from the kernel block, optionally with the field party instructions a launching field runs (JOIN: fe 18
 /// joins as character ids, -id leaves like fe 19, an 'm' suffix mounts the member like fe 41, e.g. 70.15:-2+0m+3m), the encounter is
-/// <see cref="BattleEncounter.FromDisc"/>, and it runs with player inputs (the basic attack on the first enemy, renderer
+/// <see cref="BattleEncounter.FromDisc"/>, and it runs with player inputs (on foot the basic attack on the first enemy, a pilot the
+/// Gear page as <see cref="Xeno.Tests.GearPlayer"/> plays it, renderer
 /// receipts acknowledged as the drawing would; enemies decide through the enemy AI interpreter) until the battle ends or stops.
 /// A formation with an event program runs it through the battle loop's calls (opening, call sites, closing run) with a
 /// headless host that records each engine routine and finishes its waits a few frames later, as the scene would.
@@ -144,6 +145,13 @@ internal static class DiscBattleContracts
         Host? host = null;
         if (encounter.EventProgram != null) { host = new Host { State = state.Script, Playback = drawing, Encounter = encounter }; host.Interpreter = encounter.AttachEvent(host); }
         int gearPresses = 0, gearCalls = 0;
+        // XENO_TRACE_RANDOM=FILE: every kernel random draw (XenoWorld.NextSeed) with the tick, the value and its callers.
+        using var randomTrace = Environment.GetEnvironmentVariable("XENO_TRACE_RANDOM") is { Length: > 0 } tracePath ? new System.IO.StreamWriter(tracePath) : null;
+        if (randomTrace != null) world.RandomDrawn = seed =>
+        {
+            var callers = new System.Diagnostics.StackTrace(1, false).GetFrames().Select(frame => frame.GetMethod()).Where(method => method != null && method.Name is not ("NextRandom" or "NextSeed")).Take(4).Select(method => method!.DeclaringType?.Name + "." + method.Name);
+            randomTrace.WriteLine($"R t={ticks} v={(seed >> 16) & 0x7fff} {string.Join(" < ", callers)}");
+        };
         for (; ticks < 36000; ticks++)
         {
             // c3 54's screen warp holds the battle frame for its own loop (BattleEffectVm.HoldFrame).
@@ -226,9 +234,19 @@ internal static class DiscBattleContracts
                 encounter.SetButtons(encounter.PlayerCanAct && ticks % 2 == 0 ? 0x20 : 0);
                 if (encounter.PlayerCanAct && ticks % 2 == 0) attacks++;
             }
+            else if ((uint)state.Cycle.Slot < 3 && state[state.Cycle.Slot].Mounted && (encounter.PlayerCanAct || state.Controls.Buttons != 0))
+            {
+                // A pilot plays the Gear page as a player would (GearPlayer, as --disc-battle-fight): the strongest attack the
+                // tank allows, learned Deathblows, Booster while the tank is at least half full, Charge when fuel runs short;
+                // pressed on one tick, released on the next. Tapping only the weakest attack decided 62.2 by a few HP either
+                // way, by nothing but the random sequence.
+                int buttons = ticks % 2 == 0 && encounter.PlayerCanAct ? Xeno.Tests.GearPlayer.Command(encounter, booster: true) : 0;
+                if (buttons != 0) attacks++;
+                encounter.SetButtons(buttons);
+            }
             else if (encounter.PlayerCanAct)
             {
-                // A player attacks an enemy the targeting policy offers (the cursor skips the others: rows out of reach,
+                // A player on foot attacks an enemy the targeting policy offers (the cursor skips the others: rows out of reach,
                 // hidden or untargetable ones), closes a committed turn when the attack is refused, or defends when no
                 // enemy can be targeted (the ring's Defend).
                 int target = state.Cycle.Enemies.Where(slot => state[slot].Hp > 0).DefaultIfEmpty(-1).FirstOrDefault(encounter.IsPlayerTarget, -1);
@@ -250,6 +268,7 @@ internal static class DiscBattleContracts
         if (drawing != null && stop == "" && state.Queue.Playback.AwaitingPlayback)
             stop = $"tick budget: waiting on {state.Queue.Playback.Current.Kind} of slot {state.Queue.Actor?.Slot}; " + drawing.Describe();
         Console.WriteLine($"DISC_BATTLE_RUN battle={field}.{formation}{(drawn ? $" drawn drawings={drawing!.Drawings} frames={drawing.Frames} spawns={drawing.Vm.Spawns} controllers={drawing.Vm.ControllersStarted} most_tasks={drawing.Vm.MostTasks} modules={drawing.Vm.ModuleDrawingsStarted}{(drawing.Vm.ModuleKinds.Count > 0 ? "(" + string.Join(',', drawing.Vm.ModuleKinds.Select(k => $"{k.Key}:{k.Value}")) + ")" : "")} {(warpFrames > 0 ? $" warp_frames={warpFrames}" : "")} status_drawings={drawing.StatusDrawingsStarted} vram_moves={drawing.VramMoves}" : "")} ticks={ticks}{(items ? $" item_commits={itemsUsed}" : "")}{(ether ? $" ether_commits={ethers} ability_gear_frames={abilityGearFrames}" : "")} player_attacks={attacks}{(gear ? $" gear_calls={gearCalls} boarded={string.Join(',', Enumerable.Range(0, 3).Where(slot => state[slot].Filled && state[slot].Mounted))}" : "")} receipts={receipts} stop=\"{stop}\"");
+        world.RandomDrawn = null;
         Console.WriteLine($"DISC_BATTLE_END battle={field}.{formation} " + string.Join(" ", Enumerable.Range(0, BattleState.SlotCount).Where(slot => state[slot].Filled).Select(slot => $"slot{slot}={state[slot].Hp}/{state[slot].MaxHp}")));
         if (host != null) Console.WriteLine($"DISC_BATTLE_EVENT battle={field}.{formation} event={new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).Event} calls={calls} event_frames={eventFrames} executed={encounter.Event!.Executed} halted={(state.Script!.Halted ? 1 : 0)} camera_mode={state.Script.CameraMode} routines={string.Join(',', host.Calls.Select(p => $"{p.Key}:{p.Value}"))}");
         world.EndBattle();

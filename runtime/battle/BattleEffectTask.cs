@@ -62,6 +62,9 @@ public sealed class BattleEffectTask
     /// <summary>+70 the spawning task; +74 the task the drawing acts on (its target's sprite: f8 reads that slot's action
     /// result, a4 makes it play a reaction animation); a child inherits it.</summary>
     public BattleEffectTask? Parent, Target;
+    /// <summary>The task's place in the kernel's update list (8001cc18 links each new object at the head): a later task has a
+    /// larger serial and runs earlier in the frame's pass (8001c964).</summary>
+    public long Serial;
     public readonly List<BattleEffectTask> Children = new();
     /// <summary>A name for errors and the host (the combatant slot or the spawn path).</summary>
     public string Name = "";

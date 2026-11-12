@@ -24,6 +24,7 @@ import json
 import struct
 import sys
 from pathlib import Path
+from unicorn import UC_HOOK_CODE
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retail_hud_frames import Machine, lines, P
 
@@ -67,14 +68,25 @@ def walk(m):
     return out
 
 
+# The update routines an object of the hit display runs (its +8) and the kernel random: logged in order through each update
+# pass (8001c964), so the C# check sees which object ran when and where each draw (800be330's, at 800be36c) falls.
+UPDATES = {0x800bdc78: 'drift', 0x800bdc14: 'hold', 0x800bdb74: 'fade', 0x800bdb08: 'miss', 0x800be11c: 'copy', 0x8003fa38: 'rand'}
+
+
 def run(m, case):
     seed(m, case)
     dispatches = {str(k): v for k, v in case.get('later', {}).items()}
+    log = []; recording = [False]
+    def hook(uc, address, size, _):
+        if recording[0]: log[-1].append(UPDATES[address])
+    for address in UPDATES: m.cpu.hook_add(UC_HOOK_CODE, hook, begin=address, end=address)
     rows(m, case['hits']); m.call(0x800bd2e4)
     for frame in range(case['frames']):
         m.w(WORLD, 0x00ffffff); m.w(0x80059580, PACKETS)
-        m.call(0x8001c9f8); m.call(0x8001c964)
+        m.call(0x8001c9f8)
+        log.append([]); recording[0] = True; m.call(0x8001c964); recording[0] = False
         if str(frame) in dispatches: rows(m, dispatches[str(frame)]); m.call(0x800bd2e4)
+    case['updates'] = log
     # The last frame into a cleared buffer: 80026ba4 does not write a raw glyph's colour bytes (the GPU ignores them), so the
     # label's would otherwise be whatever an earlier frame's packet left there.
     m.cpu.mem_write(P(PACKETS), bytes(0x10000))
@@ -113,6 +125,13 @@ CASES = [
     dict(name='combo', frames=8, later={'3': {'3': hit(0, 150, 273, 0)}}, hits={'3': hit(0, 123)}),
     dict(name='combo-late', frames=40, later={'3': {'3': hit(0, 150, 273, 0)}, '20': {'3': hit(0, 77, 350, 0)}}, hits={'3': hit(0, 123)}),
     dict(name='combo-seed', frames=12, seed=0x7777, later={'1': {'3': hit(0, 10, 133, 0)}, '2': {'3': hit(0, 10, 143, 0)}}, hits={'3': hit(0, 123)}),
+    # A Gear's three-hit attack on one enemy (62.2: Weltall on the Gear in slot 3): each hit raises the running total while the
+    # earlier numbers still run; then the enemy's hit on the pilot (another record, a total of its own).
+    dict(name='gear-three-hits', frames=60, seed=0x5a5a, later={'5': {'3': hit(0, 41, 79, 0)}, '11': {'3': hit(0, 52, 131, 0)}, '40': {'0': hit(0, 97, 97, 0)}}, hits={'3': hit(0, 38)}),
+    # Two numbers alive when the total changes: only the first number to run rebuilds (800bdf1c compares 800d3680 first).
+    dict(name='two-numbers-rise', frames=30, seed=0x0101, later={'2': {'3': hit(0, 20, 140, 0), '4': hit(0, 25, 165, 0)}}, hits={'3': hit(0, 60, 60, 0), '4': hit(0, 60, 120, 0)}),
+    # A Miss then a hit: the Miss object runs 800bdb08 (it rebuilds too).
+    dict(name='miss-then-hit', frames=20, seed=0x2468, later={'3': {'3': hit(0, 70, 70, 0)}}, hits={'3': hit(4, 0, 0, 0)}),
 ]
 
 
