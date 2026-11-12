@@ -134,7 +134,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// every scene triangle of that material takes its walk rules again (as FieldDiscDocument made them).</summary>
     public void SetSurfaceMaterial(int material, int part, int value)
     {
-        if (Walkmesh == null || (uint)material >= (uint)Walkmesh.Materials.Length) throw new InvalidOperationException($"80 changes material {material} of a walk surface with {Walkmesh?.Materials.Length ?? 0}.");
+        if (Walkmesh == null || (uint)material >= (uint)Walkmesh.Materials.Length) throw new InvalidOperationException($"80 changes material {material} past the walk surface's {Walkmesh?.Materials.Length ?? 0}-word table: 800924d4 would write past the section's allocation (not modelled).");
         uint word = UnboundFieldHost.MaterialWord(Walkmesh.Materials[material], part, value);
         Walkmesh.Materials[material] = word;
         for (int layer = 0; layer < Math.Min(Walkmesh.Layers.Length, Scene.WalkmeshLayers.Length); layer++)

@@ -12,10 +12,17 @@ namespace Xeno.Tests;
 /// passes, 800782d4) it saves the drawn frame (PNG at the window's size) and prints the camera words: the drawn eye and
 /// target (800af880 / 800af890) and the projection distance (800af9f8).
 /// Args: --disc-root=PATH --field=F [--entry=E] --frames=N1,N2,.. --capture=PREFIX (PREFIX-fNNNN.png) [--trace-camera]
-/// (the drawn eye and target after every frame).
+/// (the drawn eye and target after every frame) [--trace-random] (the kernel rand() draws of every frame).
 /// </summary>
 public partial class ValidateFieldFrame : Node
 {
+    /// <summary>The kernel rand() draws (8003fa38: seed * 0x41c64e6d + 0x3039) between two seeds, -1 past 100000.</summary>
+    private static int Draws(uint from, uint to)
+    {
+        for (int count = 0; count <= 100000; count++, from = unchecked(from * 1103515245u + 12345u)) if (from == to) return count;
+        return -1;
+    }
+
     public override async void _Ready()
     {
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -23,7 +30,7 @@ public partial class ValidateFieldFrame : Node
         int code = 1;
         try
         {
-            int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; bool trace = false;
+            int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; bool trace = false, traceRandom = false;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--field=", StringComparison.Ordinal)) field = int.Parse(arg[8..]);
@@ -31,6 +38,7 @@ public partial class ValidateFieldFrame : Node
                 else if (arg.StartsWith("--frames=", StringComparison.Ordinal)) frames = new SortedSet<int>(arg[9..].Split(',').Select(int.Parse));
                 else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) capture = arg[10..];
                 else if (arg == "--trace-camera") trace = true;
+                else if (arg == "--trace-random") traceRandom = true;
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false);
             // Captures show each tick's own poses: the engine's render-rate blending between ticks is off here.
@@ -45,11 +53,14 @@ public partial class ValidateFieldFrame : Node
             var view = loop.DiscField ?? throw new InvalidOperationException($"Field {field} did not start.");
             loop.Paused = true; // only this validator ticks the field (DiscFieldReady unpaused the loop's own 30 Hz ticks)
             int done = 0, last = frames.Max;
+            if (traceRandom) GD.Print($"FIELD_FRAME_RANDOM start draws={Draws(0, view.Host.World.RandomSeed)} seed={view.Host.World.RandomSeed:x8}");
             while (done < last)
             {
                 if (loop.Failure != "") throw new InvalidOperationException(loop.Failure.Split('\n')[0]);
                 if (!IsInstanceValid(loop.DiscField) || loop.DiscField != view) { GD.Print($"FIELD_FRAME left field={field} after={done}"); break; }
+                uint seedBefore = view.Host.World.RandomSeed;
                 view.Tick(0); done++;
+                if (traceRandom) GD.Print($"FIELD_FRAME_RANDOM frame={done} draws={Draws(seedBefore, view.Host.World.RandomSeed)} seed={view.Host.World.RandomSeed:x8}");
                 var eased = view.Host.Camera;
                 if (trace) GD.Print($"FIELD_FRAME_CAMERA frame={done} eye={eased.EyeDrawn.X},{eased.EyeDrawn.Y},{eased.EyeDrawn.Z} target={eased.TargetDrawn.X},{eased.TargetDrawn.Y},{eased.TargetDrawn.Z} heading={eased.Heading:x} goal={eased.HeadingGoal:x} angles={eased.AngleX:x},{eased.AngleZ:x} mode={eased.Mode:x} bank={view.Host.Sound.MusicBankLoading} pending={view.Host.Sound.PendingMusic} fx1={view.State.Screen.Effects[1].Red >> 8}");
                 if (!frames.Contains(done)) continue;
