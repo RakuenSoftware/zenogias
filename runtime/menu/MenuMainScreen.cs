@@ -60,9 +60,12 @@ public static class MenuMainScreen
     /// 14bh + slot) and the name strip (801e920c), then the label list (801d50ec), current and maximum HP (801d51ec), current
     /// and maximum EP (801d53d0), the experience to the next level (801d55b4) and the level (801d5794).
     /// </summary>
-    public static void PartySlot(MenuProgram program, int slot, MenuMember member, Action<MenuPacket> add)
+    public static void PartySlot(MenuProgram program, int slot, MenuMember member, Action<MenuPacket> add) => PartySlotAt(program, slot, member, SlotOrigin(slot), add);
+
+    /// <summary><see cref="PartySlot"/> at a sliding origin (801d5a50 reads the slide record's place).</summary>
+    public static void PartySlotAt(MenuProgram program, int slot, MenuMember member, (int X, int Y) origin, Action<MenuPacket> add)
     {
-        var (x, y) = SlotOrigin(slot);
+        var (x, y) = origin;
         program.Glyphs.Emit(add, 0x14b + slot, x, y);
         add(NameStrip(program, slot, member.Character, x, y));
         // 801d50ec: 20 entries of the glyph list 801ea34c (ffffh: none), at the origin plus 801e9a78[i], 801e9ac8[i].
@@ -151,6 +154,86 @@ public static class MenuMainScreen
         extra?.Labels(add);
         for (int entry = 0; entry < entries; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8) + (entry == cursor ? 0xd : 0), 0xa0, 0x96 - raise);
         extra?.Orb(add, cursor == entries);
+    }
+
+    /// <summary>
+    /// 801e8474(steps, table) at step <paramref name="step"/> (1-based; each step is shown for two frames, 801c7bf4 twice):
+    /// the orbs of entries 0..step-1 rebuilt unselected (not on the last step, which keeps the previous ones) and the labels
+    /// of entries 0..step-2, each glyph at (a0h, 96h), linked as the settled arc (labels, then orbs).
+    /// </summary>
+    public static void ArcUnfold(MenuProgram program, int step, int steps, Action<MenuPacket> add, int entries = 7, uint table = ArcTable)
+    {
+        int orbs = Math.Min(step == steps ? step - 1 : step, entries), labels = Math.Min(step - 1, entries);
+        for (int entry = 0; entry < labels; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8 + 4), 0xa0, 0x96);
+        for (int entry = 0; entry < orbs; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8), 0xa0, 0x96);
+    }
+
+    /// <summary>801d2e88: the top level's unfold, 801e8474(8, 801ea19c): eight steps over its seven entries.</summary>
+    public const int UnfoldSteps = 8;
+
+    /// <summary>
+    /// 801d29a8(1, 0) -> 801c81e0(x0, y0, x1, y1, 8, slot), as its call sites give the paths: slot 0 (100h, 86h) to (60h, 6),
+    /// slot 1 (108h, 3eh) to (68h, 3eh), slot 2 (110h, -ah) to (70h, 76h).
+    /// </summary>
+    public static (int X0, int Y0, int X1, int Y1) SlideOf(int slot) => slot switch { 0 => (0x100, 0x86, 0x60, 6), 1 => (0x108, 0x3e, 0x68, 0x3e), 2 => (0x110, -0xa, 0x70, 0x76), _ => throw new ArgumentOutOfRangeException(nameof(slot)) };
+
+    /// <summary>
+    /// 801c81e0 / 801c8324: the major axis steps 100h (8.8) a unit, the other |d minor| * 100h / |d major|; each call adds
+    /// <paramref name="speed"/> steps toward the end. 801d5a50 places the panel at the start plus each accumulator / 100h
+    /// (rounded toward zero) after <paramref name="calls"/> calls. Done once the major axis has passed its end (801c8418).
+    /// </summary>
+    public static ((int X, int Y) Place, bool Done) Slide((int X0, int Y0, int X1, int Y1) path, int speed, int calls)
+    {
+        var (x0, y0, x1, y1) = path;
+        int dx = Math.Abs(x1 - x0), dy = Math.Abs(y1 - y0);
+        int stepX, stepY;
+        if (dx >= dy) { stepX = 0x100; stepY = (dy << 8) / dx; } else { stepY = 0x100; stepX = (dx << 8) / dy; }
+        int accX = calls * speed * stepX * (x1 < x0 ? -1 : 1), accY = calls * speed * stepY * (y1 < y0 ? -1 : 1);
+        int x = x0 + accX / 256, y = y0 + accY / 256;
+        bool done = stepX == 0x100 ? (x1 < x0 ? x < x1 : x1 < x) : (y1 < y0 ? y < y1 : y1 < y);
+        return ((x, y), done);
+    }
+
+    /// <summary>The frames 801d29a8's slide loop shows: panels built, a frame, every listed slot advanced, until one is done.</summary>
+    public static int SlideFrames(MainMenuView view)
+    {
+        for (int calls = 1; calls < 1000; calls++)
+            for (int slot = 0; slot < 3; slot++)
+                if (view.Party[slot] != null && Slide(SlideOf(slot), 8, calls).Done) return calls;
+        throw new InvalidOperationException("The party panels never finish sliding.");
+    }
+
+    /// <summary>
+    /// The top level's opening, frame by frame (801d2dxx after the strips): the arc unfold (two frames a step); the panels'
+    /// slide (801d29a8(1, 0)); then a frame with the panels settled, the gold window (801d28a8) and window slot 1 already
+    /// flagged (801d2c98) though the play-time window is built only after that frame (801d28fc), so its slot links its
+    /// unbuilt packets (<see cref="MenuWindows.Unbuilt"/>); a frame with the play-time window; then the loop
+    /// (<see cref="Draw"/>: the cursor glyph and the selected orb). Returns false while the opening lasts.
+    /// </summary>
+    public static bool Opening(MenuProgram program, MainMenuView view, int frame, MenuOrderTable table)
+    {
+        void Add(MenuPacket packet) => table.Add(ElementEntry, packet);
+        int unfold = UnfoldSteps * 2, slide = SlideFrames(view);
+        if (frame >= unfold + slide + 2) { Draw(program, view, table); return true; }
+        // 801ce338 without work[33ch]+4: the cursor's draw mode alone.
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        if (frame < unfold)
+        {
+            ArcUnfold(program, frame / 2 + 1, UnfoldSteps, Add);
+            Backdrop(table); return false;
+        }
+        frame -= unfold;
+        for (int slot = 0; slot < 3; slot++)
+            if (view.Party[slot] is { } member) PartySlotAt(program, slot, member, frame < slide ? Slide(SlideOf(slot), 8, frame).Place : SlotOrigin(slot), Add);
+        if (frame >= slide)
+        {
+            Money(program, view.Gold, Add);
+            PlayTime(program, view.PlayTicks, Add);
+            MenuWindows.Link(program, table, frame == slide ? [Windows[0]] : Windows);
+            if (frame == slide) MenuWindows.Unbuilt(program, table, 1);
+        }
+        Arc(program, -1, Add);
+        Backdrop(table); return false;
     }
 
     /// <summary>801d1258: the backdrop (work[348h]+98h, a semi-transparent POLY_F4 over 320 x 224, colour 80h, subtracted:

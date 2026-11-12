@@ -68,6 +68,8 @@ public partial class ValidateDiscMenus : Node
             await Tap("battle_medium");
             for (int frame = 0; frame < 60 && !loop.MainMenu.IsOpen; frame++) { await Frame(); Fail(loop); }
             if (!loop.MainMenu.IsOpen) throw new Exception($"The menu button did not open the main menu (800adb64={menus.Request:x2}).");
+            // The opening (arc unfold, panels sliding, windows): presses are lost until it ends; a few of its frames captured.
+            for (int frame = 0; loop.MainMenu.Opening; frame++) { if (frame is 6 or 14 or 24 or 36) await Capture($"opening-{frame}"); await Frame(); if (frame > 600) throw new Exception("The menu's opening never ended."); }
             GD.Print($"DISC_MENUS main_menu open request=80 parameter={menus.Parameter} cursor={loop.MainMenu.State.Cursor} members={loop.MainMenu.State.Members} leader={loop.MainMenu.Catalog!.Names[loop.MainMenu.State.Party[0]]}");
             await Capture("main");
             async Task Enter(MainMenuEntry entry, string name)
@@ -141,6 +143,7 @@ public partial class ValidateDiscMenus : Node
                 await Seconds(0.5); await Tap("battle_medium");
                 for (int frame = 0; frame < 60 && !loop.MainMenu.IsOpen; frame++) { await Frame(); Fail(loop); }
                 if (!loop.MainMenu.IsOpen) throw new Exception("The menu button did not open the main menu after the merchant.");
+                while (loop.MainMenu.Opening) await Frame();
                 while (loop.MainMenu.State.Cursor != (int)MainMenuEntry.Items) await Tap("ui_up");
                 await Tap("ui_accept"); await Seconds(0.5); await Capture("items-bag");
                 await Tap("ui_right"); await Seconds(0.3); await Capture("items-bag-right");

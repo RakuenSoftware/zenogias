@@ -308,7 +308,7 @@ SCRIPTS['equip-bag-moved']=SCRIPTS['equip']+[1,8,8,4,8,8,1,8,8,4]+[8]*40
 # into 8006d634 after New Game. 'party-reserve': cursor 0; 'party-picked': Confirm (Fei picked, the cursor on the reserve);
 # 'party-picked-moved': then Down.
 SAVES={'party-reserve':'/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json'}
-for _name in ('equip-bag','equip-bag-chosen','equip-bag-moved','equip-bag-next','equip-bag-third','gearpage-mounted','gearpage-weapon'):SAVES[_name]='/home/virant/dev/wol/xeno-agents/bledavik-work/saves/74bledavik.json'
+for _name in ('equip-bag','equip-bag-chosen','equip-bag-moved','equip-bag-next','equip-bag-third','gearpage-mounted','gearpage-weapon','main-party'):SAVES[_name]='/home/virant/dev/wol/xeno-agents/bledavik-work/saves/74bledavik.json'
 SAVES['party-picked']=SAVES['party-picked-moved']=SAVES['party-reserve']
 SCRIPTS['party-reserve']=[8]*60
 SCRIPTS['party-picked']=[8]*60+[4]+[8]*30
@@ -341,6 +341,11 @@ SCRIPTS['file-ask']=[8]*40+[4]+[8]*60+[4]+[8]*60+[4]+[8]*40
 SCRIPTS['file-ask-yes']=[8]*40+[4]+[8]*60+[4]+[8]*60+[4]+[8]*40+[2]+[8]*10
 SCRIPTS['file-finished']=[8]*40+[4]+[8]*60+[4]+[8]*60+[4]+[8]*40+[2]+[8]*10+[4]+[8]*150
 for _name in ('file-block','file-block-moved','file-ask','file-ask-yes','file-finished'):REQUEST[_name]=1
+# Screens recorded frame by frame: the top level's opening (801d2dxx: the arc unfold 801e8474(8, 801ea19c), two frames a step;
+# the party panels' slide 801d29a8(1) -> 801c81e0 / 801c8324; the gold window, then the play-time window; then the loop).
+# 'main-party': the same opening over the 74bledavik route save (three listed members sliding on their three paths).
+SCRIPTS['main-party']=[8]*60
+ANIMATED={'main','main-party'}
 def alphabet_rects(image):
     """The menu bundle's 8 x 8 alphabet (glyphs 10..61 of the glyph table, part 2): the VRAM rectangles its quads sample and
     their CLUT rows. Recorded with the title so the port's added Settings label (MenuTitleScreen) is checked against the
@@ -414,7 +419,9 @@ def main():
         shown=texel_rects(frame)+(alphabet_rects(image) if name=='title' else [])
         rects=[dict(x=x,y=y,w=w,h=h,words=bytes(b for r in range(h) for b in machine.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]).hex()) for x,y,w,h in sorted(set(shown))]
         gold=struct.unpack('<I',machine.cpu.mem_read(P(0x8006ef58),4))[0]
-        screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,list_cursor_calls=ticks[1],card_calls=cards[1],lines=text,vram=rects,
+        # Animated screens: every recorded frame's lines (DrawOTag order), for the frame-by-frame contracts.
+        every=[[line for p in f for line in lines(list(struct.unpack('<%dI'%(len(p)//4),p)))] for f in machine.frames] if name in ANIMATED else None
+        screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,list_cursor_calls=ticks[1],card_calls=cards[1],lines=text,vram=rects,frame_lines=every,
             shop_inputs=[c for c in prelude if c!=8] if prelude else [],gold=gold,request_mode=REQUEST.get(name,0),
             card={n:bytes(d).hex() for n,d in ports[0].items()},save=SAVES.get(name)))
         print('MENU_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d'%(name,len(machine.frames),settled,len(frame),len(text),len(rects)))

@@ -59,13 +59,20 @@ public partial class MainMenu
         if (shown != Error.Ok) throw new InvalidOperationException($"The menu frame was refused by the canvas: {shown}.");
     }
 
-    /// <summary>The top level (mode 0): 801d1b20's elements over the darkened frame.</summary>
+    /// <summary>The frame of the top level's opening on show (<see cref="MenuMainScreen.Opening"/>), -1 once the loop runs.</summary>
+    private int _openingFrame = -1;
+    /// <summary>The opening's frames are on show: the arc unfolds, the panels slide in, the windows open; presses are lost.</summary>
+    public bool Opening => _openingFrame >= 0 && _program != null;
+
+    /// <summary>The top level (mode 0): 801d1b20's elements over the darkened frame; while opening, the opening's frame.</summary>
     private void DrawTop()
     {
         if (_program == null || State.Campaign is not { } world) return;
         if (_menuVram == null) LoadMenuVram();
         var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
-        MenuMainScreen.Draw(_program, MenuViews.Main(world, State.Party, State.Cursor, world.PlayTime), table);
+        var view = MenuViews.Main(world, State.Party, State.Cursor, world.PlayTime);
+        if (_openingFrame >= 0) { if (MenuMainScreen.Opening(_program, view, _openingFrame, table)) _openingFrame = -1; }
+        else MenuMainScreen.Draw(_program, view, table);
         Show(table);
     }
 
@@ -178,6 +185,7 @@ public partial class MainMenu
     {
         if (_program == null || _canvas == null || !IsInstanceValid(_canvas) || State.Campaign is not { } world) return;
         _menuTicks++;
+        if (_openingFrame >= 0) { _openingFrame++; DrawTop(); return; }
         if (_save != null) { FileFrame(); return; }
         // The Items list cursor steps its glyph every sixth call (801db0a8): redraw when the step changes.
         if (_items != null && _file == null && !_items.Targeting && ++_itemListTicks % 6 == 0) { DrawItems(); return; }

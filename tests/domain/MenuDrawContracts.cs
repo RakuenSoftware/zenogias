@@ -41,6 +41,28 @@ internal static class MenuDrawContracts
             if (first < 0) first = Math.Min(drawn.Length, expected.Length);
             failures.Add($"screen {name}: {drawn.Length} lines drawn, {expected.Length} retail; first difference at {first}:\n  retail {(first < expected.Length ? expected[first] : "-")}\n  drawn  {(first < drawn.Length ? drawn[first] : "-")}");
         }
+        int animatedFrames = 0, animated = 0;
+        foreach (var screen in cases.RootElement.GetProperty("screens").EnumerateArray())
+        {
+            if (!screen.TryGetProperty("frame_lines", out var frames) || frames.ValueKind != JsonValueKind.Array) continue;
+            string name = screen.GetProperty("name").GetString()!; int frame = 0, before = failures.Count;
+            foreach (var retail in frames.EnumerateArray())
+            {
+                var expected = retail.EnumerateArray().Select(static line => line.GetString()!).ToArray();
+                var drawn = Animated(name, disc, program, screen, frame);
+                if (drawn == null) { failures.Add($"screen {name}: no frame-by-frame drawing"); break; }
+                int first = Enumerable.Range(0, Math.Min(drawn.Length, expected.Length)).FirstOrDefault(i => drawn[i] != expected[i], -1);
+                if (first >= 0 || drawn.Length != expected.Length)
+                {
+                    if (first < 0) first = Math.Min(drawn.Length, expected.Length);
+                    failures.Add($"screen {name} frame {frame}: {drawn.Length} lines drawn, {expected.Length} retail; first difference at {first}:\n  retail {(first < expected.Length ? expected[first] : "-")}\n  drawn  {(first < drawn.Length ? drawn[first] : "-")}");
+                    break;
+                }
+                frame++;
+            }
+            if (failures.Count == before) { animated++; animatedFrames += frame; Console.WriteLine($"MENU_DRAW_FRAMES screen={name} frames={frame} equal"); }
+        }
+        if (animated != 0) Console.WriteLine($"XENO_MENU_DRAW_FRAMES_PASS screens={animated} frames={animatedFrames}");
         if (cases.RootElement.TryGetProperty("wearers", out var wearers)) Wearers(disc, wearers, failures);
         foreach (var failure in failures) Console.WriteLine("MENU_DRAW_FAIL " + failure);
         if (failures.Count != 0) throw new Exception($"{failures.Count} menu screens differ from the retail menu program.");
@@ -294,13 +316,26 @@ internal static class MenuDrawContracts
         return gear;
     }
 
+    /// <summary>Frame <paramref name="frame"/> of an animated screen (the oracle's recording from the program's start).</summary>
+    private static string[]? Animated(string name, XenoDisc disc, MenuProgram program, JsonElement screen, int frame)
+    {
+        var world = Played(disc, screen); var table = new MenuOrderTable();
+        var state = new MainMenuState(); state.Open(world, 0, RequestMode(screen));
+        switch (name)
+        {
+            case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
+            default: return null;
+        }
+        return table.Drawn().SelectMany(static packet => packet.Lines()).ToArray();
+    }
+
     private static string[]? Draw(string name, XenoDisc disc, MenuProgram program, JsonElement screen)
     {
         var world = Played(disc, screen); var table = new MenuOrderTable();
         var state = new MainMenuState(); state.Open(world, 0, RequestMode(screen));
         switch (name)
         {
-            case "main": MenuMainScreen.Draw(program, MenuViews.Main(world, state.Party, state.Cursor, 0), table); break;
+            case "main" or "main-party": MenuMainScreen.Draw(program, MenuViews.Main(world, state.Party, state.Cursor, 0), table); break;
             case "status":
             {
                 // The oracle's script: Down (Exit -> Status), Confirm.

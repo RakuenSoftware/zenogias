@@ -73,6 +73,8 @@ public partial class ValidateMainMenuField : Node
             Input.ParseInputEvent(new InputEventKey {Keycode=Godot.Key.Y,PhysicalKeycode=Godot.Key.Y,Pressed=false});
             var menu=loop.MainMenu;
             if(!menu.IsOpen || !loop.Paused || field.IsPhysicsProcessing() || !state.MainMenuRequested)throw new Exception("The menu button did not open the menu over a standing field.");
+            // The opening loses presses until it ends (801d2dxx).
+            for(int frame=0;menu.Opening && frame<600;frame++)await Frames(1);
             if(menu.State.Party[0]!=leader.Id || menu.State.Members!=world.Roster.Active.Count || menu.State.GearVariant)throw new Exception("The menu did not list the campaign party on foot.");
             long tick=events.Tick;var stood=Position();await Frames(30);
             if(events.Tick!=tick || stood!=Position())throw new Exception("The field kept running under the menu.");
@@ -97,6 +99,7 @@ public partial class ValidateMainMenuField : Node
             if(Math.Max(await Walk(Godot.Key.Left),await Walk(Godot.Key.Down))<.01f)throw new Exception("The player could not walk after the menu.");
             // The cursor is remembered; Exit leaves as well.
             await Key(Godot.Key.Y,4);for(int frame=0;frame<60 && !menu.IsOpen;frame++)await Frames(1);
+            for(int frame=0;menu.Opening && frame<600;frame++)await Frames(1);
             if(!menu.IsOpen || menu.State.Entry!=MainMenuEntry.Items)throw new Exception("The menu did not reopen on its remembered entry.");
             // 8003634c keeps counting under the menu; the window and the party's experience to the next levels are shown.
             uint time=world.PlayTime;await Frames(60);
