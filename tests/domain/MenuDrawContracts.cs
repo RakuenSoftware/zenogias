@@ -272,6 +272,13 @@ internal static class MenuDrawContracts
                 MenuFileScreen.Draw(program, FileView(disc, world, screen, print: true), table, XenoFont.Load(disc)); break;
             case "abilities" or "abilities-next":
                 MenuAbilitiesScreen.Draw(program, AbilitiesView(disc, program, world, state, screen), table); break;
+            // Mode 1 (the party order program, 16/4): New Game's party and reserve (the one organisation state), cursor 0.
+            case "party":
+            {
+                var party = MenuProgram.Load(disc, 4); var installed = XenoNames.Load(disc); var organisation = new PartyOrganizationState([.. Enumerable.Range(0, 11).Select(id => installed[id])]);
+                if (!organisation.Request(world, new PresentationReceipt(-1, 0, 1))) throw new Exception("The party order did not open.");
+                MenuPartyScreen.Draw(party, MenuPartyScreen.View(world, organisation.Party, organisation.Reserve, 0, 0), table); break;
+            }
             // Mode 2 (the title's load screen): 801c6aa0 starts the cursor at 1 (Continue) outside mode 0.
             case "title": MenuTitleScreen.Draw(program, 1, table); break;
             default: return null;
@@ -356,6 +363,13 @@ internal static class MenuDrawContracts
     {
         var world = Played(disc, screen); var state = new MainMenuState(); state.Open(world, 0, RequestMode(screen));
         var vram = new MenuVram(program, XenoFont.Load(disc), disc); var installed = XenoNames.Load(disc);
+        if (name == "party")
+        {
+            var party = MenuProgram.Load(disc, 4); var partyVram = new MenuVram(party, XenoFont.Load(disc), disc);
+            for (int slot = 0; slot < 3; slot++) if (state.Party[slot] >= 0) partyVram.Portrait(slot, state.Party[slot]);
+            partyVram.PartyOrderNames(id => world.Names.Resolve(id, installed[id]));
+            return partyVram;
+        }
         // The merchant's first screen: its text items (801cbc88 -> 801c5cbc, row base 2).
         if (name.StartsWith("shop", StringComparison.Ordinal))
         {
