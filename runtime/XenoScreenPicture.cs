@@ -20,7 +20,7 @@ public sealed partial class XenoScreenPicture : Control
     private Stage _stage;
     private int _ticks, _step, _frame;
     /// <summary>The request words 800adb38 (mode) / 800adb3c (frames): the field's <see cref="Xeno.Field.FieldPictures"/>
-    /// on the disc path (fe 9b / fe 9c / fe 9d write them), the picture's own on the converted path.</summary>
+    /// (fe 9b / fe 9c / fe 9d write them).</summary>
     private readonly Xeno.Field.FieldPictures _words;
     private int _request { get => _words.ScreenMode; set => _words.ScreenMode = value; }
     private int _requestTicks { get => _words.ScreenTicks; set => _words.ScreenTicks = value; }
@@ -125,7 +125,7 @@ public sealed partial class XenoScreenPicture : Control
         _current = ImageTexture.CreateFromImage(image.GetRegion(frame));
     }
     /// <summary>Disc path of 800a476c: the displayed frame's 15-bit words written to (704,256); a display without frames
-    /// (headless) leaves black words, as the converted path leaves an empty picture.</summary>
+    /// (headless) leaves black words.</summary>
     private void CaptureIntoVram(XenoVramPictures vram)
     {
         using var frame = NextCapture ?? XenoVramPictures.CaptureDisplay(_scene); NextCapture = null;

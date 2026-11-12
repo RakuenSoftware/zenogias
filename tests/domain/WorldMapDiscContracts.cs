@@ -58,7 +58,7 @@ internal static class WorldMapDiscContracts
     private static string Hash(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
     private static int[] Pair((int X, int Z) value) => [value.X, value.Z];
 
-    /// <summary>The package in asset_pipeline/worldmap_package.py's document() schema, with the minimap rules of the field
+    /// <summary>The package in the world-map oracle's document() schema (oracle/worldmap_package.py), with the minimap rules of the field
     /// document added under "minimap".</summary>
     private static Dictionary<string, object?> Document(WorldMapPackage map)
     {

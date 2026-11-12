@@ -48,7 +48,7 @@ public sealed partial class WorldMapEncounters
         for (int slot = 1; slot < 3; slot++)
             if (GearTask(slot) is { } task) { task.Emitters ??= Trail; task.Burst ??= Burst; task.Ground ??= Package.GroundHeight; }
         foreach (var gear in new[] { Gear, _parkedGear }) if (gear != null) { gear.TrailEmitters ??= GearTrail; gear.Burst ??= Burst; }
-        if (Leader is { } leader) leader.Emitters ??= (moving, x, y, z, heading) => Emit(FootGroup, moving, x, y, z, heading);
+        if (Leader is { } leader) leader.Emitters ??= FootTrail;
     }
 
     /// <summary>Tasks 2 and 3 at the map's arrival (8008b2bc / 8008bb40).</summary>

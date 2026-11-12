@@ -3,9 +3,9 @@ from pathlib import Path
 import struct
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
-from asset_pipeline.rig_assets import RigAssetImporter
-from asset_pipeline.text import messages,format_number
+from oracle.xenogears_disc import XenogearsDisc,unpack
+from oracle.containers import parts
+from oracle.text import messages,format_number
 
 
 def main():
@@ -13,7 +13,7 @@ def main():
     from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_S0,UC_MIPS_REG_S1,UC_MIPS_REG_SP,UC_MIPS_REG_RA,UC_MIPS_REG_PC
     with XenogearsDisc(sys.argv[1] if len(sys.argv)>1 else Path(__file__).resolve().parents[1]/'disc1.bin') as disc:
         executable=disc.executable();overlay=unpack(disc.file(36))
-        table=RigAssetImporter.parts(unpack(disc.file(disc.dirs[1]+5)))[27]
+        table=parts(unpack(disc.file(disc.dirs[1]+5)))[27]
     load,size=struct.unpack_from('<II',executable,24)
     assert [struct.unpack_from('<I',executable,2048+0x80018a7c-load+sub*4)[0] for sub in (9,10,12)]==[0x80034360,0x80034370,0x8003439c]
     cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)

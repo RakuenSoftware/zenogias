@@ -12,15 +12,15 @@ internal static class XenoDomainContracts
     public static void Main(string[] args)
     {
         foreach (string argument in args.Where(static item => item.StartsWith("--status-cases=", StringComparison.Ordinal))) StatusContracts.Run(argument[15..]);
-        foreach (string argument in args.Where(static item => item.StartsWith("--angle-cases=", StringComparison.Ordinal))) AngleContracts.Run(argument[14..]);
-        foreach (string argument in args.Where(static item => item.StartsWith("--angle-step-cases=", StringComparison.Ordinal))) AngleStepContracts.Run(argument[19..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--battling-result-cases=", StringComparison.Ordinal))) BattlingContracts.Run(argument[24..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--battling-math-cases=", StringComparison.Ordinal))) BattlingMathContracts.Run(argument[22..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--battling-camera-cases=", StringComparison.Ordinal))) BattlingCameraContracts.Run(argument[24..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--battling-fighter-cases=", StringComparison.Ordinal))) BattlingFighterContracts.Run(argument[25..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--battling-opponent-cases=", StringComparison.Ordinal))) BattlingOpponentContracts.Run(argument[26..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--battling-table-cases=", StringComparison.Ordinal)))
+            BattlingTableContracts.Run(argument[23..],args.Where(static item => item.StartsWith("--discs=", StringComparison.Ordinal)).Select(static item => item[8..]).LastOrDefault()??throw new ArgumentException("--battling-table-cases needs --discs=<disc copy root>."));
         foreach (string argument in args.Where(static item => item.StartsWith("--battling-match-cases=", StringComparison.Ordinal)))
-            BattlingMatchContracts.Run(argument[23..],args.FirstOrDefault(static item => item.StartsWith("--battling-content=", StringComparison.Ordinal))?[19..]??throw new ArgumentException("--battling-match-cases needs --battling-content=<installed battling directory>."));
+            BattlingMatchContracts.Run(argument[23..],args.Where(static item => item.StartsWith("--discs=", StringComparison.Ordinal)).Select(static item => item[8..]).LastOrDefault()??throw new ArgumentException("--battling-match-cases needs --discs=<disc copy root>: the Battling program is read from the disc files."));
         foreach (string argument in args.Where(static item => item.StartsWith("--navigation-cases=", StringComparison.Ordinal))) NavigationContracts.Run(argument[19..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--disc-battle-menu=", StringComparison.Ordinal)))
             DiscBattleContracts.Run(argument[19..], args.Where(static item => item.StartsWith("--battle-image=", StringComparison.Ordinal)).Select(static item => item[15..]).LastOrDefault() ?? "/home/virant/dev/wol/xeno/disc1.bin", drawn: true, menu: true);
@@ -37,8 +37,6 @@ internal static class XenoDomainContracts
             DiscBattleContracts.Run(argument[21..], args.Where(static item => item.StartsWith("--battle-image=", StringComparison.Ordinal)).Select(static item => item[15..]).LastOrDefault() ?? "/home/virant/dev/wol/xeno/disc1.bin", drawn: true, player: true);
         foreach (string argument in args.Where(static item => item.StartsWith("--disc-battle-fight=", StringComparison.Ordinal)))
             DiscBattleContracts.Run(argument[20..], args.Where(static item => item.StartsWith("--battle-image=", StringComparison.Ordinal)).Select(static item => item[15..]).LastOrDefault() ?? "/home/virant/dev/wol/xeno/disc1.bin", drawn: true, fight: true);
-        foreach (string argument in args.Where(static item => item.StartsWith("--disc-battle-inputs=", StringComparison.Ordinal)))
-            DiscBattleInputContracts.Run(argument[21..], args.Where(static item => item.StartsWith("--converted-inputs=", StringComparison.Ordinal)).Select(static item => item[19..]).LastOrDefault() ?? throw new ArgumentException("--disc-battle-inputs needs --converted-inputs=<converted_inputs.py output>."), args.Where(static item => item.StartsWith("--battle-image=", StringComparison.Ordinal)).Select(static item => item[15..]).LastOrDefault() ?? "/home/virant/dev/wol/xeno/disc1.bin");
         foreach (string argument in args.Where(static item => item.StartsWith("--disc-battle=", StringComparison.Ordinal)))
             DiscBattleContracts.Run(argument[14..], args.Where(static item => item.StartsWith("--battle-image=", StringComparison.Ordinal)).Select(static item => item[15..]).LastOrDefault() ?? "/home/virant/dev/wol/xeno/disc1.bin");
         string? discs = args.Where(static item => item.StartsWith("--discs=", StringComparison.Ordinal)).Select(static item => item[8..]).LastOrDefault();
@@ -62,7 +60,6 @@ internal static class XenoDomainContracts
         foreach (string argument in args.Where(static item => item.StartsWith("--item-menu-cases=", StringComparison.Ordinal))) ItemMenuContracts.Run(argument[18..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--shop-cases=", StringComparison.Ordinal))) ShopSourceContracts.Run(argument[13..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--turn-cases=", StringComparison.Ordinal))) TurnSourceContracts.Run(argument[13..]);
-        foreach (string argument in args.Where(static item => item.StartsWith("--enemy-cases=", StringComparison.Ordinal))) EnemyDecisionContracts.Run(argument[14..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--reaction-encounter=", StringComparison.Ordinal))) ReactionContracts.RunEncounter(argument[21..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--reaction-ends-encounter=", StringComparison.Ordinal))) ReactionContracts.RunEndingEncounter(argument[26..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--encounters=", StringComparison.Ordinal))) EncounterContracts.Run(argument[13..]);
@@ -97,62 +94,9 @@ internal static class XenoDomainContracts
         foreach (string argument in args.Where(static item => item.StartsWith("--item-cases=", StringComparison.Ordinal))) ItemContracts.Run(argument[13..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--marker-cases=", StringComparison.Ordinal))) TargetMarkerContracts.Run(argument[15..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--dialogue-number-cases=", StringComparison.Ordinal))) Xeno.Tests.DialogueNumberContracts.Run(argument[24..]);
-        foreach(string argument in args.Where(static item=>item.StartsWith("--effect-program=",StringComparison.Ordinal)))
-        {
-            using var program=JsonDocument.Parse(File.ReadAllText(argument[17..]));
-            var bindings=new XenoFieldBindings<int>(program.RootElement);bindings.Seal();
-            Console.WriteLine($"XENO_TYPED_EFFECT_PROGRAM_PASS file={Path.GetFileName(argument[17..])} invocations={bindings.Field.Effects.Invocations.Length} motions={bindings.Field.Effects.Motions.Length}");
-        }
-        SaveContracts.Run();
         WorldMapTravelContracts.Run();
         StatusRecordContracts.Run();
-        FieldMenuContracts.Run();
-        PartyGuestContracts.Run();
-        PartyOrderBattleContracts.Run();
         ShopContracts.Run();
-        foreach (string argument in args.Where(static item => item.StartsWith("--title-program=", StringComparison.Ordinal))) Xeno.Tests.TitleSequenceContracts.Run(argument[16..]);
-        {
-            Action<XenoWorld> increment; BattleEffectMotion motion;BattleEffectOperands captured;
-            using(var source=JsonDocument.Parse("""{"world":{"vars":{},"character_stats":{},"battle_effects":{"motion":{"locals":{"0":7,"15":11},"color_bytes":{"0":128,"1":64,"2":32},"display_color":{"0":1,"1":0.5,"2":0.25}},"capture":{"requested":0,"bound":{"0":{"ticks":17}}}}},"source":{"variable_signed":{}}}"""))
-            using(var operation=JsonDocument.Parse("""{"op":"add","path":["battle_effects","motion","locals","0"],"value":1}"""))
-            {
-                var bindings=new XenoFieldBindings<int>(source.RootElement);motion=bindings.Field.Effects.Motions[0];captured=bindings.Field.Effects.Invocations[0].Bound[0];increment=bindings.BindEffect(operation.RootElement);bindings.Seal();
-            }
-            var effectWorld=new XenoWorld();for(int warm=0;warm<64;warm++)increment(effectWorld);
-            long motionBytes=0;
-            for(int stage=0;stage<2;stage++)
-            {
-                long before=GC.GetAllocatedBytesForCurrentThread();for(int tick=0;tick<10000;tick++)increment(effectWorld);
-                motionBytes=GC.GetAllocatedBytesForCurrentThread()-before;
-            }
-            if(motion.ColorBytes[0]!=128 || motion.DisplayColor[2]!=.25 || captured.Ticks!=17 || motionBytes!=0 || motion.Locals.Length!=16 || motion.Locals[0]!=20071 || motion.Locals[15]!=11)throw new Exception("Effect motion locals lost their typed owner or allocate: "+motionBytes);
-            Console.WriteLine("XENO_TYPED_EFFECT_MOTION_LOCALS_PASS source_slots=16 actual_owner=1 released_json=1 runtime_bytes=0");
-        }
-        {
-            // Event OP3E (801e95e4): the routine is released at the walk's first cycle callback (drawing op 82,
-            // 800c1e5c, calling 801e93e8) or when the walk's drawing has ended; OP3F only at the drawing's end.
-            using var source=JsonDocument.Parse("""{"world":{"vars":{},"character_stats":{},"battle_effects":{"walk":{"requested":0,"running":0,"completed":0,"cycles":0}}},"source":{"variable_signed":{}}}""");
-            using var start=JsonDocument.Parse("""{"op":"add","path":["battle_effects","walk","requested"],"value":1}""");
-            using var enter=JsonDocument.Parse("""{"op":"copy","path":["battle_effects","walk","running"],"value_path":["battle_effects","walk","requested"]}""");
-            using var reset=JsonDocument.Parse("""{"op":"set","path":["battle_effects","walk","cycles"],"value":0}""");
-            using var cycle=JsonDocument.Parse("""{"op":"add","path":["battle_effects","walk","cycles"],"value":1}""");
-            using var end=JsonDocument.Parse("""{"op":"copy","path":["battle_effects","walk","completed"],"value_path":["battle_effects","walk","running"]}""");
-            using var walk=JsonDocument.Parse("""{"any":[{"path":["battle_effects","walk","completed"],"op":"gte","value_path":["battle_effects","walk","requested"]},{"all":[{"path":["battle_effects","walk","running"],"value_path":["battle_effects","walk","requested"]},{"path":["battle_effects","walk","cycles"],"op":"gt","value":0}]}]}""");
-            using var jump=JsonDocument.Parse("""{"path":["battle_effects","walk","completed"],"op":"gte","value_path":["battle_effects","walk","requested"]}""");
-            var bindings=new XenoFieldBindings<int>(source.RootElement);var invocation=bindings.Field.Effects.Invocations[0];
-            Action<XenoWorld> Started=bindings.BindEffect(start.RootElement),Entered=bindings.BindEffect(enter.RootElement),Reset=bindings.BindEffect(reset.RootElement),Cycled=bindings.BindEffect(cycle.RootElement),Ended=bindings.BindEffect(end.RootElement);
-            var walkReleased=bindings.BindCondition(walk.RootElement);var jumpReleased=bindings.BindCondition(jump.RootElement);bindings.Seal();
-            var travel=new XenoWorld();
-            Cycled(travel);Started(travel);
-            if(walkReleased(travel) || jumpReleased(travel))throw new Exception("A stale cycle released a travel before its drawing started.");
-            Entered(travel);Reset(travel);
-            if(walkReleased(travel))throw new Exception("A walk released the routine before its first cycle.");
-            Cycled(travel);
-            if(!walkReleased(travel) || jumpReleased(travel) || invocation.Cycles!=1)throw new Exception("The first walk cycle did not release OP3E, or released OP3F.");
-            Started(travel);Entered(travel);Reset(travel);Ended(travel);
-            if(!walkReleased(travel) || !jumpReleased(travel))throw new Exception("A finished drawing did not release its routine.");
-            Console.WriteLine("XENO_EVENT_SPRITE_TRAVEL_WAIT_PASS first_cycle_releases_walk=1 drawing_end_releases=1 stale_cycle_ignored=1 typed_cycles=1");
-        }
         var variables = new ScriptVariables(); variables.Write(0, 65535); variables.Write(2046, 0x8000);
         if (variables.Read(0, false) != 65535 || variables.Read(0, true) != -1 || variables.Read(2046, true) != -32768) throw new Exception("Script word reads lost their original signedness.");
         bool unalignedRejected = false; try { variables.Write(1, 7); } catch (ArgumentOutOfRangeException) { unalignedRejected = true; }
@@ -168,135 +112,6 @@ internal static class XenoDomainContracts
         if (variableBytes != 0 || variables.Read(1024, false) != 10064) throw new Exception($"Source script variables allocate or interpret a property path: {variableBytes} bytes, value={variables.Read(1024, false)}.");
         Console.WriteLine("XENO_TYPED_VARIABLES_PASS bytes=2048 runtime_bytes=0 signed_unsigned_views=1 unaligned_rejected=1");
 
-        Action<XenoWorld> fieldHit;
-        using (var program = JsonDocument.Parse("""{"world":{"vars":{"1024":0},"character_stats":{"0":{"hp":100}}},"source":{"variable_signed":{"1024":true}}}"""))
-        using (var operation = JsonDocument.Parse("""{"op":"add","path":["character_stats","0","hp"],"value":-7}"""))
-        {
-            var fieldBindings = new XenoFieldBindings<int>(program.RootElement); fieldHit = fieldBindings.BindEffect(operation.RootElement);
-        }
-        var campaign = new XenoWorld(); var fieldFei = new CharacterState(0) { Hp = 100 };
-        campaign.Roster.AddInactive(fieldFei); campaign.Roster.AddInactive(new(2)); campaign.Roster.SetActive(new[] { 0 });foreach(var fielded in campaign.Roster.Active)fielded.Available=true;
-        fieldHit(campaign); campaign.Roster.SetActive(new[] { 2 });foreach(var fielded in campaign.Roster.Active)fielded.Available=true; fieldHit(campaign);
-        if (fieldFei.Hp != 86 || !ReferenceEquals(fieldFei, campaign.Roster.Get(0))) throw new Exception("Compiled field effects lost the canonical inactive roster record.");
-        Console.WriteLine("XENO_TYPED_FIELD_BINDINGS_PASS released_source=1 canonical_active_inactive=1 persistent_story_words=1");
-        {
-            XenoFieldState fieldA,fieldB; Action<XenoWorld> incrementA,incrementB,globalWrite; Predicate<XenoWorld> globalRead;
-            using (var source=JsonDocument.Parse("""{"source":{"variable_signed":{"0":true,"1024":true}},"world":{"vars":{"0":0,"1024":3},"character_stats":{}}}"""))
-            using (var operations=JsonDocument.Parse("""[{"op":"add","path":["vars","1024"],"value":1},{"op":"set","path":["vars","0"],"value":7},{"path":["vars","0"],"value":7}]"""))
-            {
-                var first=new XenoFieldBindings<int>(source.RootElement); var second=new XenoFieldBindings<int>(source.RootElement);
-                fieldA=first.Field; fieldB=second.Field; incrementA=first.BindEffect(operations.RootElement[0]); incrementB=second.BindEffect(operations.RootElement[0]);
-                globalWrite=first.BindEffect(operations.RootElement[1]); globalRead=second.BindCondition(operations.RootElement[2]); first.Seal(); second.Seal();
-            }
-            incrementA(campaign); globalWrite(campaign);
-            if (fieldA.Variables.Read(1024,true)!=4 || fieldB.Variables.Read(1024,true)!=3 || !globalRead(campaign) ||
-                campaign.Variables.Words.Length!=512 || fieldA.Variables.Words.Length!=512 || fieldB.Variables.Words.Length!=512)
-                throw new Exception("Scene-local script storage aliases another scene or duplicates the campaign word bank.");
-            bool foreignRejected=false; try { campaign.Variables.Write(1024,99); } catch (ArgumentOutOfRangeException) { foreignRejected=true; }
-            if (!foreignRejected || fieldA.Variables.Read(1024,true)!=4) throw new Exception("Campaign storage accepted a shadow field-local word.");
-            long beforeScope=GC.GetAllocatedBytesForCurrentThread();
-            for (int iteration=0;iteration<10000;iteration++) { incrementA(campaign); incrementB(campaign); }
-            long scopeBytes=GC.GetAllocatedBytesForCurrentThread()-beforeScope;
-            if (scopeBytes!=0 || fieldA.Variables.Read(1024,true)!=10004 || fieldB.Variables.Read(1024,true)!=10003 || !globalRead(campaign)) throw new Exception("Scoped word access allocates, copies, or restores another scene's state.");
-            Console.WriteLine($"XENO_TYPED_VARIABLE_SCOPES_PASS runtime_bytes={scopeBytes} global_bytes=1024 field_local_bytes=1024 retained_fields=2 same_globals=1 independent_owners=1 no_save_restore_copy=1 foreign_range_rejected=1 released_json=1");
-        }
-        {
-            Action<XenoWorld> join, leave, leaveSlot, available, unavailable; Predicate<XenoWorld> full;
-            using (var source = JsonDocument.Parse("""{"world":{"vars":{},"character_stats":{}},"source":{"variable_signed":{}}}"""))
-            using (var operations = JsonDocument.Parse("""[{"op":"array_add","path":["party"],"value":2,"unique":true,"maximum_count":3},{"op":"array_remove","path":["party"],"value":2},{"op":"array_remove","path":["party"],"value_path":["party","1"]},{"op":"array_add","path":["available_party"],"value":2,"unique":true},{"op":"array_remove","path":["available_party"],"value":2},{"path":["party"],"op":"size_gte","value":3}]"""))
-            {
-                var bindings = new XenoFieldBindings<int>(source.RootElement);
-                join = bindings.BindEffect(operations.RootElement[0]); leave = bindings.BindEffect(operations.RootElement[1]); leaveSlot = bindings.BindEffect(operations.RootElement[2]);
-                available = bindings.BindEffect(operations.RootElement[3]); unavailable = bindings.BindEffect(operations.RootElement[4]); full = bindings.BindCondition(operations.RootElement[5]); bindings.Seal();
-            }
-            campaign.Roster.SetActive(new[] { 0 });foreach(var fielded in campaign.Roster.Active)fielded.Available=true; var citan = campaign.Roster.Get(2); citan.Mounted = true;
-            join(campaign); available(campaign); available(campaign);
-            if (!ReferenceEquals(campaign.Roster.Active[1], citan) || citan.Mounted || !citan.Available || full(campaign)) throw new Exception("Typed party admission copied a member or retained its old mounted state.");
-            leaveSlot(campaign); leaveSlot(campaign); unavailable(campaign);
-            if (campaign.Roster.Active.Count != 1 || !ReferenceEquals(campaign.Roster.Get(2), citan) || citan.Available || fieldFei.Hp != 86) throw new Exception("Typed party removal detached stats or mishandled an empty slot.");
-            for (int warm = 0; warm < 64; warm++) { join(campaign); leave(campaign); available(campaign); unavailable(campaign); }
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int iteration = 0; iteration < 10000; iteration++) { join(campaign); leave(campaign); available(campaign); unavailable(campaign); }
-            long membershipBytes = GC.GetAllocatedBytesForCurrentThread() - before;
-            if (membershipBytes != 0 || campaign.Roster.Active.Count != 1 || !ReferenceEquals(campaign.Roster.Get(2), citan)) throw new Exception("Party membership allocates or rebuilds stat records: " + membershipBytes);
-            campaign.Roster.AddInactive(new(1)); campaign.Roster.SetActive(new[] { 0, 1, 2 });foreach(var fielded in campaign.Roster.Active)fielded.Available=true;
-            if (!full(campaign)) throw new Exception("The native full-party branch cannot observe actual roster capacity.");
-            join(campaign); if (campaign.Roster.Active.Count != 3 || !ReferenceEquals(campaign.Roster.Active[2], citan)) throw new Exception("A full-party admission replaced live membership.");
-            Console.WriteLine($"XENO_TYPED_PARTY_MEMBERSHIP_PASS runtime_bytes={membershipBytes} actual_records=1 empty_slot=1 canonical_availability=1 no_roster_rebuild=1");
-        }
-        foreach (string fieldProgram in args.Where(static arg => arg.StartsWith("--field-program=", StringComparison.Ordinal)))
-        {
-            using var program = JsonDocument.Parse(File.ReadAllText(fieldProgram[16..]));
-            InventoryContracts.Run(program.RootElement);
-            var fieldBindings = new XenoFieldBindings<int>(program.RootElement); var imported = fieldBindings.CreateCampaign(program.RootElement);
-            foreach (var character in program.RootElement.GetProperty("world").GetProperty("character_stats").EnumerateObject())
-                if (imported.Roster.Get(int.Parse(character.Name)).Hp != character.Value.GetProperty("hp").GetInt64()) throw new Exception("Owned campaign import changed a character's HP.");
-            using (var availableSource = JsonDocument.Parse("""{"path":["available_party"],"op":"contains","value":0}"""))
-            {
-                var available = fieldBindings.BindCondition(availableSource.RootElement);
-                for (int warm = 0; warm < 64; warm++) if (!available(imported)) throw new Exception("The available roster view lost Fei.");
-                long availabilityStart = GC.GetAllocatedBytesForCurrentThread();
-                for (int iteration = 0; iteration < 10000; iteration++) if (!available(imported)) throw new Exception("The available roster view diverged from its actual records.");
-                if (GC.GetAllocatedBytesForCurrentThread() != availabilityStart) throw new Exception("Available-party predicates boxed a roster enumerator.");
-            }
-            int importedGears=0;
-            foreach(var character in program.RootElement.GetProperty("world").GetProperty("character_stats").EnumerateObject())
-            {
-                var stats=character.Value;if(!stats.TryGetProperty("gear_hp",out var hp))continue;
-                var gear=imported.Roster.Get(int.Parse(character.Name)).Gear;
-                if(gear.Hp!=hp.GetInt64() || gear.MaxHp!=stats.GetProperty("gear_max_hp").GetInt64() || gear.Fuel!=stats.GetProperty("gear_fuel").GetInt64() || gear.MaxFuel!=stats.GetProperty("gear_max_fuel").GetInt64() || gear.Status7c!=stats.GetProperty("gear_status7c").GetInt32() || gear.Agility!=stats.GetProperty("gear_agility").GetInt32())throw new Exception("Owned kernel Gear import changed source resources or readiness.");
-                foreach(var stat in stats.EnumerateObject())
-                {
-                    if(stat.Name.StartsWith("gear_accessory_",StringComparison.Ordinal) && int.TryParse(stat.Name[15..],out int accessorySlot))
-                    {if(gear.Accessories[accessorySlot]!=stat.Value.GetInt32())throw new Exception("Kernel import changed Gear accessory identity.");continue;}
-                    if(stat.Name.StartsWith("gear_status_duration_",StringComparison.Ordinal))
-                    {if(gear.StatusDurations[int.Parse(stat.Name[21..])]!=stat.Value.GetInt32())throw new Exception("Kernel import changed Gear condition duration.");continue;}
-                    if(stat.Name=="gear_command_flags")
-                    {if(imported.Roster.Get(int.Parse(character.Name)).GearCommandFlags!=stat.Value.GetInt32())throw new Exception("Kernel import changed pilot Gear command flags.");continue;}
-                    if(!stat.Name.StartsWith("gear_",StringComparison.Ordinal))continue;
-                    string member=string.Concat(stat.Name[5..].Split('_').Select(static word=>char.ToUpperInvariant(word[0])+word[1..]));
-                    if(Convert.ToInt64(typeof(GearState).GetField(member)?.GetValue(gear)??typeof(GearState).GetProperty(member)?.GetValue(gear)??throw new Exception("Unknown imported Gear field: "+member))!=stat.Value.GetInt64())throw new Exception("Kernel import changed Gear combat field: "+stat.Name);
-                }
-                importedGears++;
-            }
-            var initialActor = imported.Roster.Active[0]; var ownedBattle = imported.BeginBattle();
-            if (!ReferenceEquals(initialActor, ownedBattle[0].Character) || !ReferenceEquals(initialActor.Gear,ownedBattle[0].Character.Gear)) throw new Exception("Owned campaign import created an encounter stat copy.");
-            if(importedGears>0)Console.WriteLine($"XENO_KERNEL_GEAR_IMPORT_PASS records={importedGears} canonical_roster=1 current_max_fuel_u16=1 readiness_u8=1");
-            imported.EndBattle();
-            var pureControllers = program.RootElement.GetProperty("catalog").EnumerateArray().Where(static flow => flow.GetProperty("id").GetString() != "field.source_tick" && flow.GetProperty("nodes").EnumerateObject().All(static node => node.Value.GetProperty("transitions").EnumerateArray().All(static edge => ((edge.TryGetProperty("automatic", out var automatic) && automatic.GetBoolean()) || (edge.TryGetProperty("action", out var action) && action.GetString() == "event.complete")) && (!edge.TryGetProperty("commands", out var commands) || commands.EnumerateArray().All(static command => command.GetProperty("type").GetString() == "wait")) && (!edge.TryGetProperty("effects", out var effects) || effects.EnumerateArray().All(static effect => !effect.TryGetProperty("scope", out _) && effect.GetProperty("op").GetString() is "set" or "copy" or "add" or "math" or "wave" && (!effect.TryGetProperty("path", out var path) || path.GetArrayLength() == 0 || path[0].GetString() != "presentation")))))).ToArray();
-            var flowPrograms = new Wol.Engine.Flow.FlowProgram<XenoWorld, int>[pureControllers.Length];
-            for (int slot = 0; slot < pureControllers.Length; slot++)
-                try { flowPrograms[slot] = Wol.Engine.Flow.FlowProgram<XenoWorld, int>.Compile(pureControllers[slot], fieldBindings, waitSignal: slot, observerSlot: slot); }
-                catch (Exception error) { throw new Exception("Cannot bind original controller " + pureControllers[slot].GetProperty("id").GetString(), error); }
-            fieldBindings.Seal();
-            var sceneEvents = new Wol.Engine.Flow.FlowRuntime<XenoWorld, int>(imported, flowPrograms, new FieldLogicPresentation(), fieldBindings.ClockObservers); fieldBindings.Field.Events = sceneEvents;
-            sceneEvents.Drain();
-            foreach (int originalActor in new[] { 15, 16, 17, 18, 63 }) if (!fieldBindings.Field.Entities[originalActor].Initialized) throw new Exception("An original model or empty initializer did not complete.");
-            if (fieldBindings.Field.InitializedCount != 5) throw new Exception("Original initializers failed in the shared typed runtime or ran twice.");
-            sceneEvents.Drain(); if (fieldBindings.Field.InitializedCount != 5) throw new Exception("Original initializers restarted without a request.");
-            // Ready-state fixture for original idle controllers; this does not stand in for the unconverted render initializers.
-            int idleSlot = Array.FindIndex(pureControllers, static controller => controller.GetProperty("id").GetString() == "field.1.actor.10.script.1");
-            if (idleSlot >= 0)
-            {
-                fieldBindings.Field.FirstTick = true; fieldBindings.Field.InitializedCount = fieldBindings.Field.Entities.Length;
-                sceneEvents.AdvanceTick();
-                if (sceneEvents.Status(idleSlot) != Wol.Engine.Flow.FlowStatus.Delayed) throw new Exception("The original idle controller did not own its source delay.");
-                for (int tick = 0; tick < 10; tick++) sceneEvents.AdvanceTick();
-                if (sceneEvents.Status(idleSlot) != Wol.Engine.Flow.FlowStatus.Delayed) throw new Exception("The original eleven-tick wait ended early.");
-                sceneEvents.AdvanceTick(); if (sceneEvents.Status(idleSlot) != Wol.Engine.Flow.FlowStatus.Complete) throw new Exception("The original eleven-tick wait required a synthetic completion action.");
-                long sceneBytes = 0;
-                for (int stage = 0; stage < 2; stage++)
-                {
-                    long sceneAllocated = GC.GetAllocatedBytesForCurrentThread();
-                    for (int tick = 0; tick < 4096; tick++) sceneEvents.AdvanceTick();
-                    sceneBytes = GC.GetAllocatedBytesForCurrentThread() - sceneAllocated;
-                }
-                if (sceneBytes != 0) throw new Exception("Original idle controllers allocate runtime state: " + sceneBytes);
-                Console.WriteLine($"XENO_TYPED_OWNED_IDLE_PASS runtime_bytes={sceneBytes} original_wait_ticks=11 ready_fixture=1 indexed_clocks=1 no_completion_actions=1");
-            }
-            Console.WriteLine($"XENO_TYPED_OWNED_CONTROLLERS_PASS controllers={pureControllers.Length} original_initializers=5 presentation_excluded=1 shared_runtime=1");
-            Console.WriteLine($"XENO_TYPED_OWNED_CAMPAIGN_PASS characters={imported.Roster.Active.Count + imported.Roster.Inactive.Count} active={imported.Roster.Active.Count} inventory_categories={imported.Inventory.Categories.Length} canonical_encounter=1");
-        }
         BattleContracts.Run();
         ReactionContracts.Run();
         BattleClosingContracts.Run();
@@ -336,10 +151,10 @@ internal static class XenoDomainContracts
             if(file.StartsWith("--gear-equipment=",StringComparison.Ordinal)) { GearEquipmentContracts.Run(file[17..]);continue; }
             if(file.StartsWith("--dialogue-number-cases=",StringComparison.Ordinal) || file.StartsWith("--worldmap-control-cases=",StringComparison.Ordinal) || file.StartsWith("--worldmap-gears=",StringComparison.Ordinal) || file.StartsWith("--worldmap-playable-effects=",StringComparison.Ordinal) || file.StartsWith("--worldmap-cutscenes=",StringComparison.Ordinal) || file.StartsWith("--worldmap-surface=",StringComparison.Ordinal) || file.StartsWith("--worldmap-cutscene-setups=",StringComparison.Ordinal) || file.StartsWith("--worldmap-sea=",StringComparison.Ordinal) || file.StartsWith("--worldmap-sea-objects=",StringComparison.Ordinal) || file.StartsWith("--discs=",StringComparison.Ordinal) || file.StartsWith("--worldmap-export=",StringComparison.Ordinal) || file.StartsWith("--worldmap-image=",StringComparison.Ordinal) || file.StartsWith("--worldmap-disc=",StringComparison.Ordinal) || file.StartsWith("--newgame-out=",StringComparison.Ordinal) || file.StartsWith("--disc-menus=",StringComparison.Ordinal) || file.StartsWith("--shop-retail-cases=",StringComparison.Ordinal) || file.StartsWith("--card-cases=",StringComparison.Ordinal) || file.StartsWith("--record-save-cases=",StringComparison.Ordinal) || file.StartsWith("--battle-counter-cases=",StringComparison.Ordinal) || file.StartsWith("--turn-kind-cases=",StringComparison.Ordinal) || file.StartsWith("--gear-shop-retail-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-draw-cases=",StringComparison.Ordinal) || file.StartsWith("--disc-image=",StringComparison.Ordinal) || file.StartsWith("--save-record=",StringComparison.Ordinal))continue;
             if(file.StartsWith("--gear-decoration-isolation=",StringComparison.Ordinal))continue;
-            if(file.StartsWith("--disc-battle=",StringComparison.Ordinal) || file.StartsWith("--disc-battle-inputs=",StringComparison.Ordinal) || file.StartsWith("--disc-battle-fight=",StringComparison.Ordinal) || file.StartsWith("--disc-battle-player=",StringComparison.Ordinal) || file.StartsWith("--disc-battle-ether=",StringComparison.Ordinal) || file.StartsWith("--battle-world=",StringComparison.Ordinal) || file.StartsWith("--converted-inputs=",StringComparison.Ordinal) || file.StartsWith("--disc-battle-drawn=",StringComparison.Ordinal) || file.StartsWith("--battle-image=",StringComparison.Ordinal) || file.StartsWith("--ability-gear=",StringComparison.Ordinal))continue;
+            if(file.StartsWith("--disc-battle=",StringComparison.Ordinal) || file.StartsWith("--disc-battle-fight=",StringComparison.Ordinal) || file.StartsWith("--disc-battle-player=",StringComparison.Ordinal) || file.StartsWith("--disc-battle-ether=",StringComparison.Ordinal) || file.StartsWith("--battle-world=",StringComparison.Ordinal) || file.StartsWith("--disc-battle-drawn=",StringComparison.Ordinal) || file.StartsWith("--battle-image=",StringComparison.Ordinal) || file.StartsWith("--ability-gear=",StringComparison.Ordinal))continue;
             if(file.StartsWith("--reaction-encounter=",StringComparison.Ordinal) || file.StartsWith("--reaction-ends-encounter=",StringComparison.Ordinal))continue;
             if(file.StartsWith("--main-menu-cases=",StringComparison.Ordinal) || file.StartsWith("--field-item-cases=",StringComparison.Ordinal) || file.StartsWith("--character-equipment-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-equip-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-ability-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-gear-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-panel-cases=",StringComparison.Ordinal) || file.StartsWith("--menu-file-cases=",StringComparison.Ordinal) || file.StartsWith("--debug-item-cases=",StringComparison.Ordinal))continue;
-            if (file.StartsWith("--effect-program=",StringComparison.Ordinal) || file.StartsWith("--battling-result-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-math-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-fighter-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-camera-cases=", StringComparison.Ordinal) || file.StartsWith("--turn-cases=", StringComparison.Ordinal) || file.StartsWith("--shop-cases=", StringComparison.Ordinal) || file.StartsWith("--angle-cases=", StringComparison.Ordinal) || file.StartsWith("--angle-step-cases=", StringComparison.Ordinal) || file.StartsWith("--item-menu-cases=", StringComparison.Ordinal) || file.StartsWith("--entry-cases=", StringComparison.Ordinal) || file.StartsWith("--damage-application-cases=", StringComparison.Ordinal) || file.StartsWith("--navigation-cases=", StringComparison.Ordinal) || file.StartsWith("--status-cases=", StringComparison.Ordinal) || file.StartsWith("--marker-cases=", StringComparison.Ordinal) || file.StartsWith("--item-cases=", StringComparison.Ordinal) || file.StartsWith("--menu-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-combat-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-simulation=", StringComparison.Ordinal) || file.StartsWith("--gear-hud-cases=", StringComparison.Ordinal) || file.StartsWith("--damage-cases=", StringComparison.Ordinal) || file.StartsWith("--escape-cases=", StringComparison.Ordinal) || file.StartsWith("--encounters=", StringComparison.Ordinal) || file.StartsWith("--enemy-cases=", StringComparison.Ordinal) || file.StartsWith("--field-program=", StringComparison.Ordinal) || file.StartsWith("--title-program=", StringComparison.Ordinal) || file.StartsWith("--gear-fuel-line-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-special-option-cases=", StringComparison.Ordinal) || file.StartsWith("--party-window-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-command-panel-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-content=", StringComparison.Ordinal) || file.StartsWith("--battling-match-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-opponent-cases=", StringComparison.Ordinal)) continue;
+            if (file.StartsWith("--battling-result-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-math-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-fighter-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-camera-cases=", StringComparison.Ordinal) || file.StartsWith("--turn-cases=", StringComparison.Ordinal) || file.StartsWith("--shop-cases=", StringComparison.Ordinal) || file.StartsWith("--angle-cases=", StringComparison.Ordinal) || file.StartsWith("--angle-step-cases=", StringComparison.Ordinal) || file.StartsWith("--item-menu-cases=", StringComparison.Ordinal) || file.StartsWith("--entry-cases=", StringComparison.Ordinal) || file.StartsWith("--damage-application-cases=", StringComparison.Ordinal) || file.StartsWith("--navigation-cases=", StringComparison.Ordinal) || file.StartsWith("--status-cases=", StringComparison.Ordinal) || file.StartsWith("--marker-cases=", StringComparison.Ordinal) || file.StartsWith("--item-cases=", StringComparison.Ordinal) || file.StartsWith("--menu-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-combat-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-simulation=", StringComparison.Ordinal) || file.StartsWith("--gear-hud-cases=", StringComparison.Ordinal) || file.StartsWith("--damage-cases=", StringComparison.Ordinal) || file.StartsWith("--escape-cases=", StringComparison.Ordinal) || file.StartsWith("--encounters=", StringComparison.Ordinal) || file.StartsWith("--enemy-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-fuel-line-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-special-option-cases=", StringComparison.Ordinal) || file.StartsWith("--party-window-cases=", StringComparison.Ordinal) || file.StartsWith("--gear-command-panel-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-match-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-table-cases=", StringComparison.Ordinal) || file.StartsWith("--battling-opponent-cases=", StringComparison.Ordinal)) continue;
             if (Path.GetFileName(file).StartsWith("readiness", StringComparison.Ordinal)) { ReadinessContracts.Run(file); continue; }
             if (Path.GetFileName(file).StartsWith("result", StringComparison.Ordinal)) { RewardContracts.Run(file); continue; }
             using var fixture = JsonDocument.Parse(File.ReadAllText(file)); int cases = 0, assertions = 0; long physicalBytes=0;

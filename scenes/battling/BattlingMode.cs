@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using Godot;
 using Wol.Engine;
 using Xeno.Battling;
@@ -33,31 +32,18 @@ public sealed partial class BattlingMode : Node3D
     ushort _previousFirst, _previousSecond;
     bool _finished;
     TitleLoop? _loop;
-    static BattlingContent? _content; static string? _contentDirectory;
 
-    /// <summary>The installed Battling directory: the folder of the resolved `battling/catalog.json`.</summary>
-    public static string Directory(XenogearsAssets assets)
-    {
-        if (!assets.ResolvedAssets.TryGetValue("battling/catalog.json",out string? catalog)) throw new InvalidOperationException("The installation has no Battling content (battling/catalog.json).");
-        return catalog.GetBaseDir();
-    }
-
-    public static BattlingContent Content(string directory)
-    {
-        if (_content!=null && _contentDirectory==directory) return _content;
-        _content=new BattlingContent(path=>Godot.FileAccess.GetFileAsBytes(directory+"/"+path) is { Length: >0 } bytes?bytes:throw new FileNotFoundException("Missing installed Battling file: "+path));
-        _contentDirectory=directory; return _content;
-    }
+    /// <summary>The Battling program of the installed discs: kernel module 4 and its data, read from the disc copy.</summary>
+    public static BattlingInstallation Installed(XenogearsAssets assets)=>BattlingInstallation.For(assets.Discs.Disc(1));
 
     /// <summary>80085654..800857dc for launch 0 and rule 0: game kind 1, player 2 computer-driven at the request's level,
     /// the bout decided at the request's round wins; then the first round (80085ae8).</summary>
-    public void Start(string directory, in BattlingRequest request, uint seed)
+    public void Start(BattlingInstallation installation, in BattlingRequest request, uint seed)
     {
         if (request.Launch!=BattlingLaunch.Bout || request.Rule!=BattlingRule.Bout) throw new NotSupportedException($"Battling launch {request.Launch} rule {request.Rule} is not ported (milestone 7).");
         Request=request;
-        Installation=new BattlingInstallation(directory);
-        var content=Content(directory);
-        Match=new BattlingMatch(content,Installation.Terrain,request.PlayerGear,request.OpponentGear,seed) { FirstComputer=0,SecondComputer=1,Rounds=request.Rounds,Level=request.Level };
+        Installation=installation;
+        Match=new BattlingMatch(installation.Content,Installation.Terrain,request.PlayerGear,request.OpponentGear,seed) { FirstComputer=0,SecondComputer=1,Rounds=request.Rounds,Level=request.Level };
         Match.State.GameKind=1;
         Match.StartRound();
         Match.Traverse();
@@ -73,7 +59,7 @@ public sealed partial class BattlingMode : Node3D
         _loop=GetNodeOrNull<TitleLoop>("/root/TitleLoop");
         if (_loop?.ActiveBattling is { } request)
         {
-            try { Start(Directory(GetNode<XenogearsAssets>("/root/XenogearsAssets")),request,(uint)(_loop.Campaign?.RandomSeed??0)); }
+            try { Start(Installed(GetNode<XenogearsAssets>("/root/XenogearsAssets")),request,(uint)(_loop.Campaign?.RandomSeed??0)); }
             catch (Exception error) { _loop.FieldFailed("Battling start failed: "+error); }
         }
     }

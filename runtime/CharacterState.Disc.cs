@@ -196,7 +196,7 @@ public sealed partial class CharacterState
         record.LoadDiscFields(fields);
         return record;
     }
-    private void LoadDiscFields(JsonElement fields)
+    internal void LoadDiscFields(JsonElement fields)
     {
         var schema=new FlowStateSchema<CharacterState,int>();
         BindDiscFields(schema,"",fields,static actor=>actor);

@@ -17,8 +17,8 @@ from pathlib import Path
 from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_S2,UC_MIPS_REG_SP
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc
-from asset_pipeline.worldmap_package import WorldMapPackage
+from oracle.xenogears_disc import XenogearsDisc
+from oracle.worldmap_package import WorldMapPackage
 from tests.validate_worldmap_encounters import RETURN,STATE,Sandbox
 from tests.validate_worldmap_package import RetailMap
 

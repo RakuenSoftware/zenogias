@@ -11,7 +11,7 @@ import json, os, random, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sandbox import Sandbox, DISCS, word
 from retail_shatter_cases import tmds
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from oracle.xenogears_disc import XenogearsDisc
 from unicorn.mips_const import UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_SP
 
 MODEL, PACKETS, PACKETS2, M0, M1, M2, ANGLES = 0x80140000, 0x80160000, 0x80168000, 0x80170000, 0x80170040, 0x80170080, 0x801700c0

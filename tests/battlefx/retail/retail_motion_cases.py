@@ -6,7 +6,7 @@ import json, random, struct, sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sandbox import Sandbox, DISCS
 from unicorn.mips_const import UC_MIPS_REG_A0
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from oracle.xenogears_disc import XenogearsDisc
 
 TASK, TERRAIN, WATCH = 0x80180000, 0x80140000, 0x801a0000
 SIZE = 0xb4

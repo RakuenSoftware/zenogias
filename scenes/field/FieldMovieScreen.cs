@@ -36,12 +36,12 @@ public sealed class FieldMovieScreen : IFieldMovieScreen
         var stream = new StrStream(disc.Movie(played), sector, firstFrame, audioChannel) { LastFrame = request.LastFrame };
         if (played != file || disc.DiscNumber != 1) GD.Print($"XENO_FIELD_MOVIE source request_file={file} disc={disc.DiscNumber} file={played}");
         if (request.State == 2) { PlayIntoVram(stream, file, request); return; }
-        if (_view != null) { _view.PlayDisc(stream, _cdVolume); return; }   // a looping movie seeks back to its start (801d41ac)
+        if (_view != null) { _view.PlayDisc(stream, XenogearsAssets.MovieKey(disc.DiscNumber, played), _cdVolume); return; }   // a looping movie seeks back to its start (801d41ac)
         _layer = new CanvasLayer { Layer = 100 }; _owner.AddChild(_layer);
         _view = GD.Load<PackedScene>("res://scenes/movie/boot.tscn").Instantiate<MovieView>();
         _view.Skippable = false; // the loop reads the pad itself (800a7ffc)
         _layer.AddChild(_view);
-        _view.PlayDisc(stream, _cdVolume);
+        _view.PlayDisc(stream, XenogearsAssets.MovieKey(disc.DiscNumber, played), _cdVolume);
         GD.Print($"XENO_FIELD_MOVIE start file={file} sector={sector} first={firstFrame} last={request.LastFrame} state={request.State} xa_channel={audioChannel} cues={request.CueList} sectors={stream.Length}");
     }
 

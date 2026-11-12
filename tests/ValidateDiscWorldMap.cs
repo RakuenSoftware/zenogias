@@ -114,7 +114,6 @@ public partial class ValidateDiscWorldMap : Node
         int code = 1;
         try
         {
-            TitleLoop.DiscFields = true;
             int field = 15, entry = 0, ticks = 30000, fieldBattles = 1, exitField = -1; bool map = false, cycle = false;
             string worldFile = ""; WorldMapArrival? arrival = null; int arrivalPosition = 0;
             Steering? fieldRoute = null, mapRoute = null, exitRoute = null;
@@ -206,7 +205,7 @@ public partial class ValidateDiscWorldMap : Node
                     if (battleField != TitleLoop.WorldMapField) { fieldWins++; summary += $" field_battle={battleField}:won gold+{world.Gold - goldBefore} exp+{expBefore - exp}"; }
                     else
                     {
-                        mapWins++; var owner = loop.FieldView!.ScriptState!.WorldMap!;
+                        mapWins++; var owner = loop.WorldMapView!.State!.WorldMap!;
                         summary += $" map_battle=won gold+{world.Gold - goldBefore} exp+{expBefore - exp}";
                         if (owner.X != mapX || owner.Z != mapZ) throw new InvalidOperationException($"The map did not resume where its battle started: ({owner.X >> 12},{owner.Z >> 12}) after, ({mapX >> 12},{mapZ >> 12}) before.");
                         await Capture("map-after-battle");
@@ -221,7 +220,7 @@ public partial class ValidateDiscWorldMap : Node
                     if (loop.FieldId == TitleLoop.WorldMapField)
                     {
                         if (stage == 0) { stage = 1; schedule = mapWalk; step = 0; left = schedule[0].Item2; summary += $" entered_map_from={lastField} arrival_entry={loop.FieldEntry}"; }
-                        if (IsInstanceValid(loop.FieldView) && loop.FieldView!.ScriptState?.WorldMap?.Arrival is { } placed)
+                        if (IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.State?.WorldMap?.Arrival is { } placed)
                         {
                             summary += $" arrival={placed.Source}:{placed.X >> 12},{placed.Z >> 12}:h{placed.Heading} configuration={loop.WorldMapConfiguration}";
                             GD.Print($"DISC_WORLDMAP arrival source={placed.Source} at=({placed.X >> 12},{placed.Z >> 12}) heading={placed.Heading} configuration={loop.WorldMapConfiguration} travel_mode={loop.Campaign!.WorldMap.EntryTravelMode(loop.Campaign.PartyRecord(0)?.Mounted == true)}");
@@ -243,28 +242,28 @@ public partial class ValidateDiscWorldMap : Node
                     if (mapTicks >= 120 && fieldWins >= fieldBattles) { code = 0; break; }
                 }
                 bool window = IsInstanceValid(loop.DiscField) && loop.DiscField!.Field.Dialogues.Count > 0;
-                bool control = IsInstanceValid(loop.DiscField) ? loop.DiscField!.State.Control.PlayerHold == 0 : IsInstanceValid(loop.FieldView) && loop.FieldView!.WorldMapTasks != null;
-                if (IsInstanceValid(loop.FieldView) && loop.FieldView!.WorldMapTasks != null)
+                bool control = IsInstanceValid(loop.DiscField) ? loop.DiscField!.State.Control.PlayerHold == 0 : IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null;
+                if (IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null)
                 {
                     mapTicks++;
-                    if (mapTicks == 90 || mapTicks % 300 == 0 && loop.FieldView.WorldMapTasks.Cutscene == null && loop.FieldView.ScriptState?.WorldMap?.Packets.Count > 0) await Capture("map");
+                    if (mapTicks == 90 || mapTicks % 300 == 0 && loop.WorldMapView.Tasks.Cutscene == null && loop.WorldMapView.State?.WorldMap?.Packets.Count > 0) await Capture("map");
                     // A cutscene mode (8..18) runs its own tasks on the pad; leaving it is the map's exit (stage 2).
-                    if (loop.FieldView.WorldMapTasks.Cutscene is { } cutscene)
+                    if (loop.WorldMapView.Tasks.Cutscene is { } cutscene)
                     {
                         if (stage == 1) { stage = 2; summary += $" cutscene_mode={cutscene.Mode} record={loop.WorldMapConfiguration} routine={cutscene.Routines.Update:x8}"; }
                         if (mapTicks % 120 == 60 && !cutscene.Ended) await Capture($"cutscene{cutscene.Mode}");
                         if (tick % 30 == 0) GD.Print($"DISC_WORLDMAP cutscene tick={tick} frame={cutscene.Frame} pitch={cutscene.Pitch} yaw={cutscene.Yaw} fade={cutscene.FadeLevel} held={cutscene.Held:x4} enabled={cutscene.Enabled} camera=[{string.Join(',', cutscene.Camera)}] particles={cutscene.Effects?.Live ?? -1} packets={cutscene.Packets.Count}");
-                        if (tick % 120 == 0 && loop.FieldView.Field.Actors.TryGetValue("100", out var body))
+                        if (tick % 120 == 0 && loop.WorldMapView.Field.Actors.TryGetValue("100", out var body))
                         {
                             var view = body.GetChildCount() > 0 ? body.GetChild(0) as Node3D : null;
-                            GD.Print($"DISC_WORLDMAP cutscene landmark 0 node={body.GlobalPosition} visible={body.IsVisibleInTree()} view={view?.GlobalPosition} instance=({(cutscene.Instances.Length > 0 ? $"{cutscene.Instances[0].X},{cutscene.Instances[0].Y},{cutscene.Instances[0].Z}" : "none")}) eye={loop.FieldView.Field.Camera.GlobalPosition}");
+                            GD.Print($"DISC_WORLDMAP cutscene landmark 0 node={body.GlobalPosition} visible={body.IsVisibleInTree()} view={view?.GlobalPosition} instance=({(cutscene.Instances.Length > 0 ? $"{cutscene.Instances[0].X},{cutscene.Instances[0].Y},{cutscene.Instances[0].Z}" : "none")}) eye={loop.WorldMapView.Field.Camera.GlobalPosition}");
                         }
                     }
-                    var owner = loop.FieldView.ScriptState!.WorldMap!;
+                    var owner = loop.WorldMapView.State!.WorldMap!;
                     // 8007634c: start pauses the map; nothing moves and the play time stands until start again.
-                    if (loop.FieldView.WorldMapTasks.Paused && _pauseTick < 0) { _pauseTick = tick; _pausePlayTime = world!.PlayTime; _pausePlace = (owner.X, owner.Z); GD.Print($"DISC_WORLDMAP paused tick={tick} play_time={world.PlayTime} at=({owner.X >> 12},{owner.Z >> 12})"); }
-                    if (_pauseTick >= 0 && loop.FieldView.WorldMapTasks.Paused && tick - _pauseTick == 30) await Capture("paused");
-                    if (_pauseTick >= 0 && !loop.FieldView.WorldMapTasks.Paused)
+                    if (loop.WorldMapView.Tasks.Paused && _pauseTick < 0) { _pauseTick = tick; _pausePlayTime = world!.PlayTime; _pausePlace = (owner.X, owner.Z); GD.Print($"DISC_WORLDMAP paused tick={tick} play_time={world.PlayTime} at=({owner.X >> 12},{owner.Z >> 12})"); }
+                    if (_pauseTick >= 0 && loop.WorldMapView.Tasks.Paused && tick - _pauseTick == 30) await Capture("paused");
+                    if (_pauseTick >= 0 && !loop.WorldMapView.Tasks.Paused)
                     {
                         bool kept = world!.PlayTime - _pausePlayTime <= 2 && (owner.X, owner.Z) == _pausePlace; _pauses++;
                         GD.Print($"DISC_WORLDMAP resumed tick={tick} paused_ticks={tick - _pauseTick} play_time={_pausePlayTime}->{world.PlayTime} at=({owner.X >> 12},{owner.Z >> 12}) kept={kept}");
@@ -282,14 +281,14 @@ public partial class ValidateDiscWorldMap : Node
                         _boardTick = tick;
                     }
                     if (_boardTick >= 0 && tick - _boardTick is 30 or 240) { GD.Print($"DISC_WORLDMAP in Gear tick={tick} gear=({owner.Gear?.X >> 12},{owner.Gear?.Z >> 12}) state={owner.Gear?.State}"); await Capture("boarded"); }
-                    if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} particles={owner.Effects?.Live ?? -1} packets={owner.Packets.Count} configuration={owner.Package.Configuration} groups=[{string.Join(',', (owner.Effects?.GroupsOn() ?? []).Select(g => g.ToString("x")))}] camera=({owner.Camera?.Yaw ?? -1},{owner.Camera?.Pitch ?? 0},{(owner.Camera?.Distance ?? 0) >> 12},{owner.Camera?.Index ?? -1}) prompt=\"{(loop.FieldView.Field.InputPrompt.Visible ? loop.FieldView.Field.InputPrompt.Text : "")}\"");
+                    if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} particles={owner.Effects?.Live ?? -1} packets={owner.Packets.Count} configuration={owner.Package.Configuration} groups=[{string.Join(',', (owner.Effects?.GroupsOn() ?? []).Select(g => g.ToString("x")))}] camera=({owner.Camera?.Yaw ?? -1},{owner.Camera?.Pitch ?? 0},{(owner.Camera?.Distance ?? 0) >> 12},{owner.Camera?.Index ?? -1}) prompt=\"{(loop.WorldMapView.Field.InputPrompt.Visible ? loop.WorldMapView.Field.InputPrompt.Text : "")}\"");
                     // The object tasks' instances (WorldMapSeaObjectSet.Owned) as the scene draws them: shown, and where on the screen.
                     if (tick % 120 == 0 && owner.SeaObjects is { } seaObjects)
                     {
-                        var eye = loop.FieldView.GetViewport().GetCamera3D(); var screen = loop.FieldView.GetViewport().GetVisibleRect();
+                        var eye = loop.WorldMapView.GetViewport().GetCamera3D(); var screen = loop.WorldMapView.GetViewport().GetVisibleRect();
                         string Drawn(int index)
                         {
-                            if (!loop.FieldView.Field.Actors.TryGetValue((100 + index).ToString(System.Globalization.CultureInfo.InvariantCulture), out var node)) return $"{index}:no_actor";
+                            if (!loop.WorldMapView.Field.Actors.TryGetValue((100 + index).ToString(System.Globalization.CultureInfo.InvariantCulture), out var node)) return $"{index}:no_actor";
                             var at = node.GlobalPosition; bool behind = eye.IsPositionBehind(at); var p = eye.UnprojectPosition(at);
                             // The drawn meshes' corners on the screen (their box, clipped to nothing when behind the eye).
                             float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
@@ -315,7 +314,7 @@ public partial class ValidateDiscWorldMap : Node
                         }
                     }
                     // A shown exit name (stage 2): confirm enters it as a player does.
-                    if (stage == 2 && loop.FieldView.Field.InputPrompt.Visible && exitRoute is null or { Done: true }) { confirmAge++; Hold(confirmAge % 12 < 2 ? "ui_accept" : null); loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
+                    if (stage == 2 && loop.WorldMapView.Field.InputPrompt.Visible && exitRoute is null or { Done: true }) { confirmAge++; Hold(confirmAge % 12 < 2 ? "ui_accept" : null); loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
                 }
                 if (window || !control) { confirmAge++; Hold(window && confirmAge % 12 < 2 ? "ui_accept" : null); }
                 else if ((stage == 0 ? fieldRoute : stage == 1 ? mapRoute : stage == 2 ? exitRoute : null) is { Done: false } route && Position(loop) is { } me)
@@ -336,7 +335,7 @@ public partial class ValidateDiscWorldMap : Node
                 // Where the party stands after the frame (the frame that chose a battle moved it first).
                 // The map owner keeps the party's place (20.12) of the frame that chose a battle.
                 if (mapOwner != null) { mapX = mapOwner.X; mapZ = mapOwner.Z; }
-                mapOwner = IsInstanceValid(loop.FieldView) ? loop.FieldView!.ScriptState?.WorldMap : null;
+                mapOwner = IsInstanceValid(loop.WorldMapView) ? loop.WorldMapView!.State?.WorldMap : null;
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             Hold(null);
@@ -361,7 +360,7 @@ public partial class ValidateDiscWorldMap : Node
     private static (double X, double Z)? Position(TitleLoop loop)
     {
         if (IsInstanceValid(loop.DiscField) && loop.DiscField!.Host.TryActorPosition(loop.DiscField.Host.ControlledActor, out var me)) return (me.X / 65536.0, me.Z / 65536.0);
-        if (IsInstanceValid(loop.FieldView) && loop.FieldView!.ScriptState?.WorldMap is { } owner) return (owner.X / 4096.0, owner.Z / 4096.0);
+        if (IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.State?.WorldMap is { } owner) return (owner.X / 4096.0, owner.Z / 4096.0);
         return null;
     }
 

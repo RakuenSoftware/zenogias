@@ -22,7 +22,7 @@ from pathlib import Path
 from unicorn.mips_const import UC_MIPS_REG_PC,UC_MIPS_REG_S0,UC_MIPS_REG_SP,UC_MIPS_REG_RA
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from oracle.xenogears_disc import XenogearsDisc
 from tests.validate_worldmap_encounters import METADATA,RETURN,STATE,Sandbox
 from tests.validate_worldmap_package import RetailMap
 

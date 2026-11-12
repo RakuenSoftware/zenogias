@@ -1,2 +1,4 @@
+# Retail oracles (offline Python): the MIPS sandbox, pictures and the world-map tables
+unicorn
 numpy
 Pillow
