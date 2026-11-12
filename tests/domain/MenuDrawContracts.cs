@@ -417,7 +417,7 @@ internal static class MenuDrawContracts
         switch (name)
         {
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
-            case "status" or "gear" or "equip" or "items" or "abilities" or "status-close" or "gear-close" or "equip-close" or "items-close" or "abilities-close": MainFrame(disc, program, world, state, screen, frame, table); break;
+            case "status" or "gear" or "equip" or "items" or "abilities" or "status-close" or "gearpage-close" or "equip-close" or "items-close" or "abilities-close": MainFrame(disc, program, world, state, screen, frame, table); break;
             case "shop-main" or "shop-sell-categories" or "shop-buy": ShopFrame(disc, world, screen, frame, table); break;
             case "gear-main" or "gear-buy" or "gear-tune": GearFrame(disc, world, screen, frame, table); break;
             default: return null;
@@ -502,6 +502,9 @@ internal static class MenuDrawContracts
         switch (name)
         {
             case "main" or "main-party": MenuMainScreen.Draw(program, MenuViews.Main(world, state.Party, state.Cursor, 0), table); break;
+            // An entry closed again: the session's last frame (the top level with the arc left undimmed).
+            case "status-close" or "equip-close" or "items-close" or "abilities-close" or "gearpage-close":
+                MainFrame(disc, program, world, state, screen, screen.GetProperty("frames").GetInt32() - 1, table); break;
             case "status":
             {
                 // The oracle's script: Down (Exit -> Status), Confirm.
@@ -765,6 +768,8 @@ internal static class MenuDrawContracts
             int character = state.Party[slot]; if (character < 0) continue;
             vram.Portrait(slot, character); vram.PartyStrips(slot, character, world.Roster.Get(character).Gear.Id, id => world.Names.Resolve(id, installed[id]));
         }
+        // An entry closed again shows the top level: its texels are the top level's (the entry's uploads lie elsewhere).
+        if (name.EndsWith("-close", StringComparison.Ordinal)) return vram;
         if (name.StartsWith("items", StringComparison.Ordinal))
         {
             var text = MenuText.For(disc);

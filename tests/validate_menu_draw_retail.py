@@ -334,8 +334,10 @@ for _name in ('file-block','file-block-moved','file-ask','file-ask-yes','file-fi
 # 'main-party': the same opening over the 74bledavik route save (three listed members sliding on their three paths).
 SCRIPTS['main-party']=[8]*60
 # Each entry closed again (Cancel once its loop runs): the screen matrix zooms out (801d1eb0), the panels slide back in.
-for _name in ('status','equip','items','abilities','gear'):SCRIPTS[_name+'-close']=SCRIPTS[_name]+[5]+[8]*80
-ANIMATED={'main','main-party','status','gear','equip','items','abilities','status-close','equip-close','items-close','abilities-close','gear-close'}
+for _name in ('status','equip','items','abilities'):SCRIPTS[_name+'-close']=SCRIPTS[_name]+[5]+[8]*80
+# (The Gear entry's: 'gearpage-close'; names starting 'gear-' are the Gear merchant's.)
+SCRIPTS['gearpage-close']=SCRIPTS['gear']+[5]+[8]*80
+ANIMATED={'main','main-party','status','gear','equip','items','abilities','status-close','equip-close','items-close','abilities-close','gearpage-close'}
 def alphabet_rects(image):
     """The menu bundle's 8 x 8 alphabet (glyphs 10..61 of the glyph table, part 2): the VRAM rectangles its quads sample and
     their CLUT rows. Recorded with the title so the port's added Settings label (MenuTitleScreen) is checked against the
