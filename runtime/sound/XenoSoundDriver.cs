@@ -44,6 +44,7 @@ public sealed class XenoSoundDriver : IDisposable
     private const uint SoundPlay = 0x80039f18;          // (sound, volume, pan): free channel
     private const uint SoundPlayOn = 0x80039f9c;        // (sound, channel, volume, pan)
     private const uint SoundPlaySet = 0x80039e60;       // (set id << 16 | sound): a free channel (8003a65c), 0x6000, centre
+    private const uint SoundPlayFixed = 0x80039e18;     // (set id << 16 | sound): straight to 8003b644 with 0x600c (no free-channel search)
     private const uint SoundPlayReserved = 0x80039db8;  // (set id << 16 | sound): the reserved last channel ([80059478] - 2), 0x6000
     private const uint SoundStopSound = 0x8003a14c;     // (set id << 16 | sound): stops the channels playing it
     private const uint SoundLevel = 0x8003a2e4;         // (set id << 16 | sound, value): every channel playing it, channel word +0x74 = value << 8
@@ -175,6 +176,7 @@ public sealed class XenoSoundDriver : IDisposable
     public void PlaySoundOn(int sound, int channel, int volume, int pan) => Call(SoundPlayOn, sound, channel, volume, pan);
     public void PlaySetSound(int sound) => Call(SoundPlaySet, sound);
     public void PlayReservedSound(int sound) => Call(SoundPlayReserved, sound);
+    public void PlayFixedSetSound(int sound) => Call(SoundPlayFixed, sound);
     public void StopSound(int sound) => Call(SoundStopSound, sound);
     public void SetSoundLevel(int sound, int value) => Call(SoundLevel, sound, value);
     public void PlayCue(int sound, int channel) => Call(SoundPlayCue, sound, channel);

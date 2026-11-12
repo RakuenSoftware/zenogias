@@ -163,6 +163,13 @@ public sealed partial class WorldMapTasks
         // 8003fa38: the routines draw from the campaign's one generator.
         _cutscene!.Random = world.NextRandom;
         if (_cutscene.SoundSetRegistered) _soundSet = _music.Sound.RegisterSet(_music.MapFile(_cutscene.SoundSetFile));
+        // 80037fd8 / 80039850 / 80039a80: a set-up that loads the record's bank (b+4) and opens its music (b+5) plays it at
+        // its volume; the others keep the field's music playing.
+        if (_cutscene.MusicFile >= 0)
+        {
+            if (_cutscene.MusicBankFile != 4 || _cutscene.MusicFile != 5) throw new InvalidOperationException($"Cutscene mode {_cutscene.Mode} plays map files b+{_cutscene.MusicBankFile} / b+{_cutscene.MusicFile}, not the record's music.");
+            _music.Sound.PlayMusic(_music.Sequence, _music.Bank); _music.Sound.FadeMusic(_cutscene.MusicVolume, 0);
+        }
         foreach (string actor in new[] { "1", "2", "3" }) if (_scene.Actors.TryGetValue(actor, out var hidden)) hidden.Visible = false;
         _scene.SetControlEnabled(false);
         Run(world, _camera, "camera geometry");
@@ -191,12 +198,16 @@ public sealed partial class WorldMapTasks
     {
         foreach (var call in cutscene.Calls)
         {
-            if (call.Routine == WorldMapCutsceneRoutines.EmitterStart) continue;
+            // The map's effect emitters (80089160 start, 800894c8 stop, 80089514 release) have no drawn effect yet.
+            if (call.Routine is WorldMapCutsceneRoutines.EmitterStart or WorldMapCutsceneRoutines.EmitterStop or WorldMapCutsceneRoutines.EmitterRelease) continue;
+            // 8003a89c: the music's volume over frames.
+            if (call.Routine == WorldMapCutsceneRoutines.MusicVolume) { _music.Sound.FadeMusic(call.Arguments[0], call.Arguments[1]); continue; }
             var set = _soundSet ?? throw new InvalidOperationException($"Cutscene mode {cutscene.Mode} calls sound routine {call.Routine:x8} without a registered set.");
             var a = call.Arguments;
             switch (call.Routine)
             {
                 case WorldMapCutsceneRoutines.SoundStart: _music.Sound.PlaySetSound(set.Identifier, a[0]); break;
+                case WorldMapCutsceneRoutines.SoundStartFixed: _music.Sound.PlayFixedSetSound(set.Identifier, a[0]); break;
                 case WorldMapCutsceneRoutines.SoundVolume: _music.Sound.SetSetSoundLevel(set.Identifier, a[0], a[1]); break;
                 case WorldMapCutsceneRoutines.SoundFade: _music.Sound.SetSetSoundVolume(set.Identifier, a[0], a[1], a[2]); break;
                 default: throw new NotSupportedException($"Cutscene mode {cutscene.Mode}: call {call.Routine:x8} has no presentation.");
