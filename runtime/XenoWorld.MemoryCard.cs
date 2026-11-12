@@ -22,7 +22,7 @@ namespace Xeno;
 /// </list>
 /// Here the record's names are always in font-code form (the kernel image's form, the card's form).
 /// </summary>
-public static class XenoMemoryCard
+public static partial class XenoMemoryCard
 {
     public const int FileSize = 0x2000, HeaderSize = 0x100, DataSize = 0x1f00, RecordSize = 0x2358, Slots = 15;
     public const int NamesAndCharacters = 0x978, GearRecords = 0x978, GearRecordSize = 0xa4, Gears = 20, GearCardSize = 0x3c, Verbatim = 0x1648;

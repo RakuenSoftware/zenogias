@@ -141,10 +141,12 @@
     <Compile Include="WorldMapControlContracts.cs" />
     <Compile Include="WorldMapCutsceneContracts.cs" />
     <Compile Include="WorldMapSeaContracts.cs" />
+    <Compile Include="WorldMapSeaObjectsContracts.cs" />
     <Compile Include="WorldMapDiscContracts.cs" />
     <Compile Include="NewGameContracts.cs" />
     <Compile Include="../../runtime/XenoNewGame.cs" />
     <Compile Include="../../runtime/XenoSaveRecord.cs" />
+    <Compile Include="../../runtime/XenoMemoryCardSave.cs" />
     <Compile Include="AngleContracts.cs" />
     <Compile Include="AngleStepContracts.cs" />
   </ItemGroup>

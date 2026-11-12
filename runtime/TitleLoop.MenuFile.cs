@@ -16,6 +16,12 @@ public partial class TitleLoop : IMenuSaveSlots
     /// converted reference its JSON payload.</summary>
     private string SlotPath(int slot) => ProjectSettings.GlobalizePath(SaveRoot.PathJoin(DiscFields?XenoMemoryCard.FileName(slot)[5..]:$"slot-{slot+1:00}.json"));
     public bool Occupied(int slot) => slot is >=0 and <SaveSlots && System.IO.File.Exists(SlotPath(slot));
+    public byte[]? CardFile(int slot)
+    {
+        if (!DiscFields || !Occupied(slot)) return null;
+        try { var file=System.IO.File.ReadAllBytes(SlotPath(slot)); return file.Length==XenoMemoryCard.FileSize ? file : null; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
     /// <summary>File / Save (801cbd90): only offered while the field's fe 99 word is set.</summary>
     public string SaveFromMenu(int slot)
     {

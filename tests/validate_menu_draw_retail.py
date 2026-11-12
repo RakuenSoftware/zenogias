@@ -6,9 +6,9 @@ Before it: the boot's font set-up (80033558 with kernel directory 1 file 4, 8003
 and New Game (8001b970: the kernel record into the save block 8006d634, names from font codes to bytes).
 Everything runs as retail code except what touches hardware or the disc:
   - CD: 80028470 (directory), 800288ec (size), 800295d8 (read), 80028a60 (wait): file n of directory d is disc file
-    dirs[d]-2+n (80028928);
-  - GPU: ClearOTag(R) 80044ad8, DrawOTag 80044bd0 (the order table is walked and recorded), LoadImage 80044894 and
-    MoveImage 8004495c (into a 1024x512 VRAM), DrawSync/VSync/PutDrawEnv/PutDispEnv/ResetGraph return;
+    dirs[d]-2+n (80028928); 80028530 (the disc number) returns 1;
+  - GPU: ClearOTag(R) 80044ad8, DrawOTag 80044bd0 (the order table is walked and recorded), LoadImage 80044894,
+    ClearImage 80044764 and MoveImage 8004495c (into a 1024x512 VRAM), DrawSync/VSync/PutDrawEnv/PutDispEnv/ResetGraph return;
   - GTE (unicorn has no COP2): SetGeomOffset 8004a12c, SetGeomScreen 8004a14c, SetRotMatrix 80049efc, SetTransMatrix
     80049f8c, PushMatrix 8004960c, PopMatrix 800496ac, RotTransPers4 8004a73c, RotTransPers3 8004a67c (RTPS with
     the GTE's division; exact for the unrotated windows of a settled frame);
@@ -48,7 +48,9 @@ class Machine:
         S=self.stubs
         S[0x80031bdc]=self.malloc;S[0x800320e8]=ret();S[0x801c7d78]=self.pad
         for a in (0x80032498,0x80044534,0x800445d0,0x8004b54c,0x80044c44,0x80044e9c,0x801c8574,0x80019ca0,0x8001bd40):S[a]=ret()
-        S[0x80044ad8]=self.clear_ot;S[0x80044bd0]=self.draw_ot;S[0x80044894]=self.load_image;S[0x8004495c]=self.move_image
+        S[0x80044ad8]=self.clear_ot;S[0x80044bd0]=self.draw_ot;S[0x80044894]=self.load_image;S[0x8004495c]=self.move_image;S[0x80044764]=self.clear_image
+        # 80028530: the disc number (the CD's disc id); the oracle runs disc 1 (File / Save writes it - 1 at +0x19d4).
+        S[0x80028530]=ret(1)
         self.base=0
         def setdir(m):self.base=self.dirs[self.a(0)+self.a(1)]-2;m.reg_write(UC_MIPS_REG_V0,self.base)  # 80028470 + 80028928: file n = dirs[a0+a1]-1+n-1
         def size(m):m.reg_write(UC_MIPS_REG_V0,(len(self.file(self.base+self.a(0)))+3)&~3)
@@ -114,6 +116,12 @@ class Machine:
         x,y,w,h=struct.unpack('<4h',m.mem_read(P(self.a(0)),8));data=m.mem_read(P(self.a(1)),w*h*2)
         for r in range(h):
             if 0<=y+r<512:self.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]=data[r*w*2:(r+1)*w*2]
+    def clear_image(self,m):
+        # ClearImage(rect, r, g, b) 80044764: the rectangle filled with the colour as a 15-bit word (mask bit clear).
+        x,y,w,h=struct.unpack('<4h',m.mem_read(P(self.a(0)),8));r,g,b=self.a(1)&0xff,self.a(2)&0xff,self.a(3)&0xff
+        word=struct.pack('<H',(r>>3)|(g>>3)<<5|(b>>3)<<10)
+        for row in range(h):
+            if 0<=y+row<512:self.vram[((y+row)*1024+x)*2:((y+row)*1024+x+w)*2]=word*w
     def move_image(self,m):
         x,y,w,h=struct.unpack('<4h',m.mem_read(P(self.a(0)),8));dx,dy=self.a(1),self.a(2)
         rows=[bytes(self.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]) for r in range(h)]
@@ -168,6 +176,9 @@ class MemoryCard:
         machine.cpu.hook_add(UC_HOOK_CODE,self.bios,begin=0xa0,end=0xc0)
     @staticmethod
     def match(pattern,name):
+        # The device alone ("bu00:", the File scan 801d9c84's pattern) lists every file, as the BIOS's search does for an
+        # empty name; otherwise '?' matches one character and '*' the rest.
+        if pattern=='':return True
         if len(pattern)!=len(name) and '*' not in pattern:return False
         for i,c in enumerate(pattern):
             if c=='*':return True
@@ -275,6 +286,28 @@ SCRIPTS['items-bag']=SCRIPTS['items']
 SCRIPTS['abilities-next']=SCRIPTS['abilities'][:-60]+[8]*30+[9]+[8]*40
 # The cursor moved right onto an empty cell once the window has opened: no description, no target labels.
 SCRIPTS['items-bag-right']=[8]*40+[1,8,8,1,8,8,1]+[8]*10+[4]+[8]*30+[0]+[8]*40
+# The menu parameter byte 80059171 (the field's fe 99 copy / the world map's 1): nonzero is a save point, where the main
+# cursor starts on File (801c6aa0) and File lists Save (801e86c8 counts row 0+1 of 801ea1ec).
+REQUEST={'file-save':1,'file-saved':1}
+# At a save point: Confirm (File), the File screen with Save under the cursor.
+SCRIPTS['file-save']=[8]*40+[4]+[8]*140
+# At a save point, played: File, Save (Confirm), block 1 (Confirm), "This block is free. Save?" Yes (Left, Confirm), the
+# card written (bu00:BASLUS-006640), "Finished" (Confirm), back at the top level; File again (Confirm): the used block.
+SCRIPTS['file-saved']=[8]*40+[4]+[8]*60+[4]+[8]*60+[4]+[8]*40+[2]+[8]*10+[4]+[8]*150+[4]+[8]*120+[4]+[8]*140
+def alphabet_rects(image):
+    """The menu bundle's 8 x 8 alphabet (glyphs 10..61 of the glyph table, part 2): the VRAM rectangles its quads sample and
+    their CLUT rows. Recorded with the title so the port's added Settings label (MenuTitleScreen) is checked against the
+    VRAM the load screen has filled."""
+    with XenogearsDisc(image) as d:bundle=d.file(d.dirs[16]-1)
+    n=struct.unpack_from('<I',bundle,0)[0];offs=struct.unpack_from('<%dI'%n,bundle,4);g=unpack(bundle[offs[2]:offs[3]])
+    words=[]
+    for glyph in range(10,62):
+        o=struct.unpack_from('<H',g,4+2*glyph)[0]
+        for q in range(struct.unpack_from('<h',g,o)[0]):
+            u,v,w,h=struct.unpack_from('<4h',g,o+4+28*q);depth,cx,cy,px,py=struct.unpack_from('<5H',g,o+4+28*q+16)
+            page=((py&0x200)<<2)|((px&0x3ff)>>6)|((py&0x100)>>4)|((depth&3)<<7);clut=(cy<<6)|((cx>>4)&0x3f)
+            words.append([0x2d000000,0,clut<<16|v<<8|u,0,page<<16|v<<8|(u+w),0,(v+h)<<8|u,0,(v+h)<<8|(u+w)])
+    return texel_rects(words)
 def played(image,codes):
     """The save block after a merchant session played with the pad (the gold and banks the menu then reads)."""
     from validate_shop_draw_retail import Merchant
@@ -286,8 +319,10 @@ def main():
     screens=[]
     for name,script in SCRIPTS.items():
         machine=Machine(image,mode=MODES.get(name,0))
+        if name in REQUEST:machine.cpu.mem_write(P(0x80059171),bytes((REQUEST[name],)))
         # The File entry reads the cards: an empty formatted card in port 1, none in port 2.
-        if name.startswith('file'):MemoryCard({0:{},1:None}).install(machine)
+        ports={0:{},1:None}
+        if name.startswith('file'):MemoryCard(ports).install(machine)
         prelude=PRELUDES.get(name)
         if prelude:machine.cpu.mem_write(P(SAVE),played(image,prelude))
         # 801db0a8(index, top, mode, 0): the list cursor's calls, each one tick of its glyph animation (state for the C# view).
@@ -302,10 +337,12 @@ def main():
         frame=[list(struct.unpack('<%dI'%(len(p)//4),p)) for p in machine.frames[-1]]
         settled=machine.frames[-1]==machine.frames[-2]
         text=[line for words in frame for line in lines(words)]
-        rects=[dict(x=x,y=y,w=w,h=h,words=bytes(b for r in range(h) for b in machine.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]).hex()) for x,y,w,h in texel_rects(frame)]
+        shown=texel_rects(frame)+(alphabet_rects(image) if name=='title' else [])
+        rects=[dict(x=x,y=y,w=w,h=h,words=bytes(b for r in range(h) for b in machine.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]).hex()) for x,y,w,h in sorted(set(shown))]
         gold=struct.unpack('<I',machine.cpu.mem_read(P(0x8006ef58),4))[0]
         screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,list_cursor_calls=ticks[1],lines=text,vram=rects,
-            shop_inputs=[c for c in prelude if c!=8] if prelude else [],gold=gold))
+            shop_inputs=[c for c in prelude if c!=8] if prelude else [],gold=gold,request_mode=REQUEST.get(name,0),
+            card={n:bytes(d).hex() for n,d in ports[0].items()}))
         print('MENU_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d'%(name,len(machine.frames),settled,len(frame),len(text),len(rects)))
     if export:
         Path(export).write_text(json.dumps(dict(disc=image,screens=screens)))

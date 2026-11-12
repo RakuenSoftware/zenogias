@@ -297,6 +297,9 @@ public sealed partial class XenoSound : Xeno.Field.IFieldSound
     /// <summary>Stops field channel <paramref name="channel"/> (8003a20c).</summary>
     public void StopSound(int channel) => Driver.StopSoundChannel(channel * 2);
     public void StopAllSounds() => Driver.StopAllSounds();
+    /// <summary>A pause (80037ee4 / 80037e8c): every voice silent and the driver held, then resumed where it was.</summary>
+    public void MuteVoices() => Driver.MuteVoices();
+    public void UnmuteVoices() => Driver.UnmuteVoices();
     public void StopChannel(int driverChannel) => Driver.StopSoundChannel(driverChannel);
     public void PlayOnChannel(int sound, int driverChannel, int volume, int pan) => Driver.PlaySoundOn(sound, driverChannel, volume, pan);
     /// <summary>Channel volume ramp (8003a450); field channel c is driver channel 2c.</summary>

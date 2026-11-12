@@ -17,6 +17,7 @@ namespace Xeno;
 /// flipped). Raw texture: white; otherwise texel × colour/128. Semi-transparent: the page's blend rate for texels with the
 /// STP bit (rate 0: half over half, 1: add, 2: subtract, 3: add a quarter).</item>
 /// <item>POLY_F4 / POLY_G4: the colour(s), semi-transparent through the current draw mode's blend rate.</item>
+/// <item>LINE_F2 / flat poly-lines: each segment a one-pixel band from its first to its last pixel.</item>
 /// </list>
 /// </summary>
 public sealed class MenuFramePresenter : IDisposable
@@ -69,10 +70,31 @@ public sealed class MenuFramePresenter : IDisposable
                         [Flat(w[at], semi, mode), Flat(w[at + 2], semi, mode), Flat(w[at + 4], semi, mode), Flat(w[at + 6], semi, mode)], semi ? Blend(mode >> 5 & 3) : CanvasItemMaterial.BlendModeEnum.Mix));
                     at += 8;
                 }
+                else if (code is >= 0x40 and <= 0x43 or >= 0x48 and <= 0x4b)
+                {
+                    // LINE_F2 / a flat poly-line: each segment covers the pixels from its first to its last vertex, both
+                    // included; drawn as a one-pixel-wide quad along it.
+                    bool semi = (code & 2) != 0, poly = code >= 0x48; var colour = Flat(w[at], semi, mode);
+                    int end = poly ? at + 1 : at + 3; if (poly) while (end < w.Length && (w[end] & 0xf000f000) != 0x50005000) end++;
+                    for (int i = at + 1; i + 1 < end; i++) polygons.Add(Segment(P(i), P(i + 1), colour, semi ? Blend(mode >> 5 & 3) : CanvasItemMaterial.BlendModeEnum.Mix));
+                    at = poly ? end + 1 : at + 3;
+                }
                 else throw new InvalidOperationException($"The menu presenter has no drawing for GPU command {code:x2}.");
             }
         }
         return polygons;
+    }
+
+    /// <summary>A segment's pixels as a quad: the pixel squares of both ends and the band between them.</summary>
+    private static CanvasPolygon Segment(Vector2 from, Vector2 to, Color colour, CanvasItemMaterial.BlendModeEnum blend)
+    {
+        var direction = to - from; bool steep = Math.Abs(direction.Y) > Math.Abs(direction.X);
+        Vector2 a = from, b = to;
+        if (steep ? a.Y > b.Y : a.X > b.X) (a, b) = (b, a);
+        // Along the major axis the band runs to the far edge of the last pixel; across it, one pixel wide.
+        var along = steep ? new Vector2(0, 1) : new Vector2(1, 0); var across = steep ? new Vector2(1, 0) : new Vector2(0, 1);
+        var corners = new[] { a, b + along, a + across, b + along + across };
+        return new(null, corners, [Vector2.Zero, Vector2.Zero, Vector2.Zero, Vector2.Zero], [colour, colour, colour, colour], blend);
     }
 
     private static CanvasItemMaterial.BlendModeEnum Blend(int rate) => rate switch { 2 => CanvasItemMaterial.BlendModeEnum.Sub, 1 or 3 => CanvasItemMaterial.BlendModeEnum.Add, _ => CanvasItemMaterial.BlendModeEnum.Mix };

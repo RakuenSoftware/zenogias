@@ -153,6 +153,41 @@ public sealed class MenuVram
         }
     }
 
+    /// <summary>
+    /// 801e78c8(file) for each listed card file: its header's 16 colours (+60h) to (file*10h, 1c1h + card) and its three
+    /// 4 x 16-word frames (+80h, +100h, +180h) to (140h + file*4 - card*40h, 80h + card*10h + frame*20h).
+    /// </summary>
+    public void CardIcons(MenuFileView view)
+    {
+        for (int card = 0; card < 2; card++)
+            for (int i = 0; i < view.Files[card].Length; i++)
+            {
+                var header = view.Files[card][i]; int file = card * MenuFileScreen.BlocksPerCard + i;
+                if (header.Length < 0x200) throw new InvalidDataException($"Card file {i} of card {card + 1} has {header.Length} bytes, not its 200h-byte header.");
+                ushort[] Words(int at, int count) { var words = new ushort[count]; for (int w = 0; w < count; w++) words[w] = (ushort)(header[at + w * 2] | header[at + w * 2 + 1] << 8); return words; }
+                Vram.Write(file * 0x10, 0x1c1 + card, 16, 1, Words(0x60, 16));
+                for (int frame = 0; frame < 3; frame++) Vram.Write(0x140 + file * 4 - card * 0x40, 0x80 + card * 0x10 + frame * 0x20, 4, 16, Words(0x80 + frame * 0x80, 64));
+            }
+    }
+
+    /// <summary>The first and last texel columns of a glyph quad that show a colour (CLUT word not 0, the GPU's
+    /// transparent), as the quad samples them through its page and CLUT.</summary>
+    public (int First, int Last) Ink(GlyphPiece piece)
+    {
+        int perWord = piece.Depth switch { 0 => 4, 1 => 2, _ => 1 }, bits = 16 / perWord, first = -1, last = -1;
+        int pageX = piece.PageX & ~0x3f, pageY = piece.PageY & ~0xff, clutX = piece.ClutX & ~0xf;
+        for (int column = 0; column < piece.Width; column++)
+            for (int row = 0; row < piece.Height; row++)
+            {
+                int u = piece.U + column, word = Vram[pageX + u / perWord, pageY + piece.V + row];
+                int colour = perWord == 1 ? word : Vram[clutX + (word >> u % perWord * bits & (1 << bits) - 1), piece.ClutY];
+                if (colour == 0) continue;
+                if (first < 0) first = column; last = column; break;
+            }
+        if (first < 0) throw new InvalidDataException($"The glyph quad at texels ({piece.U},{piece.V}) shows no colour.");
+        return (first, last);
+    }
+
     private byte[]? MenuString(int id) => BattleInterfaceSource.Entry(XenoDisc.Unpack(_program.Bundle[3]), id);
 
     /// <summary>

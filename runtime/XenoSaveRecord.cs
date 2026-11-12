@@ -103,6 +103,8 @@ public static class XenoSaveRecord
         // menu return 80075d20 clears it), so a save made from the map's menu resumes at the saved place (800733d8).
         for (int word = 0; word < map.Saved.Length; word++) W16(record, 0x1820 + word * 2, map.Saved[word]);
         W16(record, 0x1836, map.Resume);
+        // +0x183c..+0x1840: the in-Gear bytes before the map's last L2+R2 (80071594).
+        for (int word = 0; word < map.GearCopy.Length; word++) W16(record, 0x183c + word * 2, map.GearCopy[word]);
         ReadOnlySpan<ushort> travel = [map.YggdrasilX, map.YggdrasilY, map.YggdrasilZ, map.YggdrasilHeading, map.Flags];
         for (int word = 0; word < travel.Length; word++) W16(record, 0x182c + word * 2, travel[word]);
         ReadOnlySpan<ushort> markers = [map.Minimap, map.ThamesX, map.ThamesZ, map.ThamesRoute, map.ThamesPlaced, map.DriftLowX, map.DriftX, map.DriftLowZ, map.DriftZ, map.DriftPlaced, map.DriftScriptMark];
@@ -138,6 +140,7 @@ public static class XenoSaveRecord
         var map = world.WorldMap;
         for (int word = 0; word < map.Saved.Length; word++) map.Saved[word] = U16(record, 0x1820 + word * 2);
         map.Resume = U16(record, 0x1836);
+        for (int word = 0; word < map.GearCopy.Length; word++) map.GearCopy[word] = U16(record, 0x183c + word * 2);
         (map.YggdrasilX, map.YggdrasilY, map.YggdrasilZ, map.YggdrasilHeading, map.Flags) = (U16(record, 0x182c), U16(record, 0x182e), U16(record, 0x1830), U16(record, 0x1832), U16(record, 0x1834));
         (map.Minimap, map.ThamesX, map.ThamesZ, map.ThamesRoute, map.ThamesPlaced) = (U16(record, 0x1842), U16(record, 0x1844), U16(record, 0x1846), U16(record, 0x1848), U16(record, 0x184a));
         (map.DriftLowX, map.DriftX, map.DriftLowZ, map.DriftZ, map.DriftPlaced, map.DriftScriptMark) = (U16(record, 0x184c), U16(record, 0x184e), U16(record, 0x1850), U16(record, 0x1852), U16(record, 0x1854), U16(record, 0x1856));

@@ -348,6 +348,7 @@ public partial class ValidateMainMenu : Node
         public int Saved { get; private set; }
         public int Count => _occupied.Length;
         public bool Occupied(int slot) => _occupied[slot];
+        public byte[]? CardFile(int slot) => null;
         public string SaveFromMenu(int slot){_occupied[slot]=true;Saved++;return "";}
         public string Delete(int slot){if(!_occupied[slot])return "This save slot is empty.";_occupied[slot]=false;return "";}
         public string Copy(int source,int destination){if(!_occupied[source])return "This save slot is empty.";if(source==destination)return "Choose another slot.";_occupied[destination]=true;return "";}
