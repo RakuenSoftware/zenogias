@@ -236,7 +236,10 @@ public sealed class DiscBattleEventHost : IBattleEventHost
         Play(attacker, animation, target, "SpriteAttack");
     }
     public void AbilityCast(int caster, int target, int ability) => throw Missing($"801e9700/801e9760 (ability {ability} cast by participant {caster})");
-    public void PartyStatus(bool open) => throw Missing($"{(open ? "8007ff14" : "800800e8")} (the party status window)");
+    /// <summary>Event ops 42 / 43: 8007ff14(0), the Gear turn setup of slot 0 (its latch, command panel and fuel line,
+    /// work2 +adh / +c7h set), and 800800e8(0), which clears the flags again; the cockpit is the battle HUD's
+    /// (<see cref="BattleState.EventCockpit"/>).</summary>
+    public void PartyStatus(bool open) => _encounter.State.EventCockpit = open ? 0 : -1;
     /// <summary>800d3368[slot]+0x35 = 0: the disc path draws no sprite highlight, so every one is already clear.</summary>
     public void ClearSpriteHighlights() => Calls.Add("ClearSpriteHighlights");
     /// <summary>800b838c(set, clip): the voice plays through the one sound service (<see cref="Sound.XenoSound.StartVoice"/>); the

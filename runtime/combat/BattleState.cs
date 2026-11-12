@@ -198,6 +198,10 @@ public sealed class BattleState
     public bool FormationCommitted;
     public int EscapeRoll;
     public bool EscapeSucceeded;
+    /// <summary>The slot whose Gear cockpit a battle event opened (event op 42 -> 8007ff14(0): the turn setup's latch
+    /// 8009a2d4, the panel 80089af8 and fuel line 800898f0, work2 +adh / +c7h = 1), -1 when none; op 43 -> 800800e8 clears
+    /// +adh / +c7h / +a8h again.</summary>
+    public int EventCockpit = -1;
     public BattleRewards Rewards { get; set; } = new();
     public bool HealBaseStats;
     public int DamageResultMask,RecoveryMask;

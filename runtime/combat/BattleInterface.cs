@@ -314,19 +314,23 @@ public sealed class BattleInterface : IDisposable
     /// setup (8007fec4) and advanced each decorated frame before 80074ab8 draws, as 80076418 does, but on its own
     /// generator: retail rolls the battle seed here, which would make battle results depend on menu time.
     /// </summary>
-    public Error DrawFuelLine(string key,BattleState battle,bool shown,bool decorated,bool advancedDeathblows)
+    public Error DrawFuelLine(string key,BattleState battle,bool shown,bool decorated,bool advancedDeathblows)=>DrawFuelLine(key,battle,battle.Cycle.Slot,shown,decorated,advancedDeathblows);
+    /// <summary>The same for the cockpit of <paramref name="slot"/> (the turn's, or one a battle event opened).</summary>
+    public Error DrawFuelLine(string key,BattleState battle,int slot,bool shown,bool decorated,bool advancedDeathblows)
     {
         if (_result) return Error.InvalidParameter;
-        if (!shown || !GearFuelLine.Visible(battle)) { _scene.HideScreenQuads(key);_panelTurn=-1;return Error.Ok; }
-        var actor=battle[battle.Cycle.Slot];var gear=actor.Character.Gear;int count=0;
-        if(_panelTurn!=battle.Cycle.Requested || _panel==null)
+        if (!shown || !GearFuelLine.Visible(battle,slot)) { _scene.HideScreenQuads(key);_panelTurn=-1;return Error.Ok; }
+        var actor=battle[slot];var gear=actor.Character.Gear;int count=0;
+        // An event's cockpit (8007ff14 from op 42) latches once when it opens; a turn's once per turn.
+        long latch=battle.EventCockpit>=0?-2-battle.EventCockpit:battle.Cycle.Requested;
+        if(_panelTurn!=latch || _panel==null)
         {
             // 8007ff14 -> 8009a2d4 latches the values once per turn from the encounter's Gear record (800ccce8+slot*170h+a4h),
             // whose +3f and +98 the initializer folded (80097d5c).
             if(gear.Hp<0 || gear.Hp>uint.MaxValue || gear.MaxHp<0 || gear.MaxHp>uint.MaxValue)return Error.InvalidData;
-            if(!GearCommandPanel.Latch(out var values,battle.Cycle.Slot,gear.Status7c,gear.Status80,(int)gear.Fuel,(int)gear.MaxFuel,gear.EngineOutput,XenogearsCombatRules.GearPowerScale(actor),gear.PowerTrait0,gear.PowerTrait2,actor.Character.CommandLoadout,XenogearsCombatRules.GearAgility(actor),actor.GearDefenceLoss,(uint)gear.Hp,(uint)gear.MaxHp,actor.HyperGauge,advancedDeathblows,actor.Character.Level,gear.Id,actor.AttackLevel)
+            if(!GearCommandPanel.Latch(out var values,slot,gear.Status7c,gear.Status80,(int)gear.Fuel,(int)gear.MaxFuel,gear.EngineOutput,XenogearsCombatRules.GearPowerScale(actor),gear.PowerTrait0,gear.PowerTrait2,actor.Character.CommandLoadout,XenogearsCombatRules.GearAgility(actor),actor.GearDefenceLoss,(uint)gear.Hp,(uint)gear.MaxHp,actor.HyperGauge,advancedDeathblows,actor.Character.Level,gear.Id,actor.AttackLevel)
                 || !GearCommandPanel.TryBuild(values,out var panel))return Error.InvalidData;
-            _panel=panel;_panelTurn=battle.Cycle.Requested;_decoration.BeginTurn();
+            _panel=panel;_panelTurn=latch;_decoration.BeginTurn();
         }
         if(decorated)_decoration.Update();
         if (!GearFuelLine.Append(_fuelGlyphs,ref count,gear.Fuel,gear.MaxFuel)) return Error.InvalidData;
