@@ -19,6 +19,15 @@ public sealed record GearShopGear(int Gear, int Rig, int Animation, int Ground, 
     /// <summary>The root's heading and tilt adjustments of 801cfab8 (record 0 +56 -= 400h, +54 -= 20h).</summary>
     public const int HeadingTurn = -0x400, Tilt = -0x20;
 
+    /// <summary>801d5d38's light (the merchant's opening, after 801e738c): the light matrix work+298h, row 0 = (546h, -e39h,
+    /// 546h) (one light, toward the light, retail y down: from above), the colour matrix work+2b8h with column 0 = (600h,
+    /// 600h, 600h) (light 0 white at 600h / 1000h), the other rows and columns 0, and SetBackColor (8004a0ec) (3ch, 3ch, 3ch),
+    /// i.e. BK 3c0h / 1000h. The mecha module draws each record with the light matrix times its rotation (801dd31c..801dd36c,
+    /// SetLightMatrix 80049f2c) and lights the faces by NCS / NCT (8002f464 / 8002f660): colour = RGBC x (BK + LCM x
+    /// max(0, L . n)).</summary>
+    public static readonly (int X, int Y, int Z) LightDirection = (0x546, -0xe39, 0x546);
+    public const int LightColour = 0x600, BackColour = 0x3c0;
+
     public static GearShopGear? For(MenuProgram program, int gear)
     {
         if ((uint)gear >= 17) return null;
@@ -117,6 +126,9 @@ public sealed class GearShopCamera
     }
 
     /// <summary>801cba2c: one frame of the move.</summary>
+    /// <summary>801cbda0's view: RotMatrix(0, 400h, 0) of work+218h with translation (0, height, distance) (work+220h).</summary>
+    public Xeno.Field.GteMatrix View() => Xeno.Field.PsxGte.RotMatrix(0, 0x400, 0) with { TX = 0, TY = Height, TZ = Distance };
+
     public void Step()
     {
         for (int part = 0; part < 3; part++)

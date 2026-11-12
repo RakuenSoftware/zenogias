@@ -1,5 +1,6 @@
 using System;
 using Godot;
+using Wol.Engine.Ui;
 using Wol.Engine.World;
 using Xeno.Battle;
 using Xeno.Disc;
@@ -17,10 +18,8 @@ namespace Xeno;
 /// a fresh one: 801e738c clears the module's slots) running the Gear's controller, and the program's camera
 /// (<see cref="GearShopCamera"/>). The view is composed between the program's black clear and the menu's polygon canvas,
 /// as the order table draws the Gear before the menu.
-/// <para>Not matched yet: the Gear's lighting (one light from above, colour matrix 1.5, back colour 3ch) and its shadow quad
-/// (801dcf5c) are not drawn (the textures show unshaded); beside the oracle's Gear packets the drawn Gear shows its back and
-/// about 4/3 the size (as if a quarter nearer); without the mirrored view it still shows its back, so the root's facing and
-/// the view's depth still differ from retail (the rig builder's model conversion against this camera is to be traced).</para>
+/// The body is placed by its root's drawing matrix (<see cref="GearRigScene.Frame"/>), lit by 801d5d38's light
+/// (<see cref="LightGear"/>), and stands on its shadow quad (801dcf5c, <see cref="ShowShadow"/>).
 /// </summary>
 public partial class GearShopMenu
 {
@@ -33,7 +32,11 @@ public partial class GearShopMenu
     private GearController? _gearController;
     private GearShopGear? _gear;
     private GearShopCamera _camera = new();
-    private double _bodyScale;
+    private ScreenPolygonCanvas? _shadowCanvas;
+    private readonly MenuFramePresenter _shadowPresenter = new();
+    private Xeno.Battling.BattlingArctangent? _arctangent;
+    /// <summary>The shadow quad on show (801dcf5c), for validators.</summary>
+    public MenuPacket? GearShadow { get; private set; }
     private bool _sub;
     /// <summary>801e7d14's tick count in the merchant: its fifth argument is a stale stack word (801ce7e0 leaves it), and the
     /// oracle measured 0 and 3 by turns.</summary>
@@ -55,6 +58,14 @@ public partial class GearShopMenu
             _retailLayer!.AddChild(_gearView);
             _retailLayer.MoveChild(_gearView, _retailCanvas!.GetIndex());
         }
+        if (_shadowCanvas == null || !IsInstanceValid(_shadowCanvas))
+        {
+            // 801dcf5c's quad comes last in the Gear's order table, before the menu's: its own canvas over the 3D view, sampling
+            // the field's contact shadow picture where the field's shared upload left it (the menu keeps the field's VRAM there).
+            _shadowCanvas = MenuFramePresenter.Canvas(); _retailLayer!.AddChild(_shadowCanvas); _retailLayer.MoveChild(_shadowCanvas, _retailCanvas!.GetIndex());
+            _shadowPresenter.Vram = new Xeno.Disc.FieldSharedResources(_disc!).SharedVram; _shadowPresenter.Invalidate();
+        }
+        _arctangent ??= Xeno.Battling.BattlingArctangent.FromExecutable(_disc!.Executable());
         _camera = new GearShopCamera(); _sub = false; _mechaFrames = 0;
         ShowGear(state);
     }
@@ -66,7 +77,7 @@ public partial class GearShopMenu
         if (gear == _gear && _gearBody != null) return;
         _gear = gear;
         if (_gearScene != null && IsInstanceValid(_gearScene)) { _gearScene.QueueFree(); _gearScene = null; _gearBody = null; }
-        if (gear == null) { _gearController = null; return; }
+        if (gear == null) { _gearController = null; GearShadow = null; _shadowCanvas?.Show([], MenuFramePresenter.Frame); return; }
         var objects = new GArray { new GDictionary { ["id"] = 0, ["position"] = new GArray { 0, 0, 0 }, ["model"] = -1, ["sprite"] = false } };
         using var document = new GDictionary { ["schema"] = 1, ["presentation_hz"] = 30, ["models"] = new GArray(), ["objects"] = objects, ["walkmeshes"] = new GArray() };
         using var textures = new GDictionary();
@@ -74,7 +85,7 @@ public partial class GearShopMenu
         _gearViewport!.AddChild(_gearScene);
         if (_gearScene.LoadField(document, textures) != Error.Ok) throw new InvalidOperationException("The Gear merchant's Gear view was refused.");
         _gearScene.PrepareEnvironment();
-        if (_gearScene.SetAmbientLight(Colors.White) != Error.Ok) throw new InvalidOperationException("Cannot light the Gear merchant's Gear.");
+        LightGear(_gearScene);
         _gearScene.SetCameraScriptMode(true);
         var rig = GearRigSource.Load(_disc!, gear.Rig);
         // The body is placed by its own root each frame (no actor: the scene's presentation poses would hold it).
@@ -84,8 +95,6 @@ public partial class GearShopMenu
         // heading and tilt, then starts the Gear's animation.
         _gearRigs = new FieldGearRigs(Xeno.Battling.BattlingArctangent.FromExecutable(_disc!.Executable()), (_, _, _, _, _, _) => { });
         var controller = _gearController = _gearRigs.Bind(-1, 1, gear.Rig, rig);
-        // The configuration's scale is the rig builder's root scale; the merchant's +1c replaces it.
-        _bodyScale = rig.Scale * gear.Scale / controller.MotionScale;
         controller.Set16(0x60, gear.Ground); controller.MotionScale = gear.Scale;
         const int r = GearSkeleton.Rotation;
         controller.Skeleton.Set16(0, r + 2, controller.Skeleton.S16(0, r + 2) + GearShopGear.HeadingTurn);
@@ -94,11 +103,32 @@ public partial class GearShopMenu
         PoseGear();
     }
 
+    /// <summary>
+    /// 801d5d38's light on the Gear (<see cref="GearShopGear.LightDirection"/>): the back colour as the scene's ambient and
+    /// light 0 as a directional light toward (546h, e39h, 546h) in the converted world (retail y flipped). Retail lights in
+    /// the texture's own (gamma) space: texel x RGBC/80h x (BK + LCM max(0, L.n)); the engine lights in linear space, so the
+    /// ambient is BK^2.2 and the light (BK + LCM)^2.2 - BK^2.2, which gives retail's brightness on the faces that face the light
+    /// and on those that face away. RGBC is taken as 80h each: the merchant program never writes the GTE colour register
+    /// (no mtc2/lwc2 to it in 16/8) and the field's lit routine 8002f2e0 leaves it too; 80h is the colour code of an unshaded
+    /// texel.
+    /// </summary>
+    private static void LightGear(FieldScene scene)
+    {
+        const string Light = "gear-merchant-light-0";
+        double back = GearShopGear.BackColour / 4096.0, lit = (GearShopGear.BackColour + GearShopGear.LightColour) / 4096.0;
+        float ambient = (float)Math.Pow(back, 2.2), light = (float)(Math.Pow(lit, 2.2) - Math.Pow(back, 2.2));
+        var (x, y, z) = GearShopGear.LightDirection;
+        scene.PrepareDirectionalLight(Light);
+        if (scene.SetAmbientLight(new Color(ambient, ambient, ambient), true) != Error.Ok || scene.SetDirectionalLight(Light, new Color(light, light, light), new Vector3(x, -y, z).Normalized(), true) != Error.Ok)
+            throw new InvalidOperationException("Cannot light the Gear merchant's Gear.");
+    }
+
     /// <summary>The merchant closes: its Gear goes (the field's module is set up again by the field).</summary>
     private void ReleaseGear()
     {
         if (_gearScene != null && IsInstanceValid(_gearScene)) _gearScene.QueueFree();
-        _gearScene = null; _gearBody = null; _gearController = null; _gearRigs = null; _gear = null;
+        _gearScene = null; _gearBody = null; _gearController = null; _gearRigs = null; _gear = null; GearShadow = null;
+        _shadowCanvas?.Show([], MenuFramePresenter.Frame);
     }
 
     /// <summary>One merchant frame of the Gear: the camera's step (801cba2c from 801cbda0), the module's update (801e7d14),
@@ -121,16 +151,12 @@ public partial class GearShopMenu
     private void PoseGear()
     {
         if (_gearScene == null || _gearBody == null || _gearController == null) return;
-        var s = _gearController.Skeleton; const int r = GearSkeleton.Rotation, t = GearSkeleton.Translation;
-        GearRigScene.Pose(_gearBody, s);
-        // The root: record 0's place and rotation under the model's yaw, scaled by +1c * record 0's +4c (801dc5c0), the
-        // merchant's +1c in place of the configuration's.
-        const int k = GearSkeleton.Scale;
-        var rootScale = new Vector3(s.S16(0, k), s.S16(0, k + 2), s.S16(0, k + 4)) / 4096f;
-        _gearBody.Transform = new Transform3D(new Basis(new Quaternion(Vector3.Up, (float)GearRigScene.ModelYaw) * GearRigScene.Rotation(s.S16(0, r), s.S16(0, r + 2), s.S16(0, r + 4))).Scaled(rootScale * (float)_bodyScale),
-            new Vector3(s.S32(0, t) / 64f, -s.S32(0, t + 4) / 64f, s.S32(0, t + 8) / 64f));
+        GearRigScene.Pose(_gearBody, _gearController.Skeleton);
+        // The root: record 0's drawing matrix (801dc5c0: its rotation in its own order, 8004a92c for the root, scaled by the
+        // merchant's +1c times record 0's +4c, and its place), as the mecha update left it.
+        _gearBody.Transform = GearRigScene.Frame(_gearRigs!.RecordFrame(1, 0));
         // The eye -R^T.T and the view's z row, from the one RotMatrix (8003f738) of work+218h; retail y is down.
-        var m = PsxGte.RotMatrix(0, 0x400, 0); int tx = 0, ty = _camera.Height, tz = _camera.Distance;
+        var m = _camera.View(); int tx = m.TX, ty = m.TY, tz = m.TZ;
         var eyeRetail = new Vector3(-(m.M11 * tx + m.M21 * ty + m.M31 * tz) / 4096f, -(m.M12 * tx + m.M22 * ty + m.M32 * tz) / 4096f, -(m.M13 * tx + m.M23 * ty + m.M33 * tz) / 4096f);
         var eye = new Vector3(eyeRetail.X / 64, -eyeRetail.Y / 64, eyeRetail.Z / 64);
         var target = eye + new Vector3(m.M31, -m.M32, m.M33) / 4096f;
@@ -138,5 +164,7 @@ public partial class GearShopMenu
         const float Near = .05f;
         _gearScene.Camera.SetFrustum(224 * Near / 512, Vector2.Zero, Near, 4000);
         _gearScene.CommitPresentationFrame();
+        GearShadow = FieldGearShadow.Packet(_gearController, _camera.View(), _arctangent!, 512);
+        if (_shadowCanvas!.Show(GearShadow == null ? [] : _shadowPresenter.Polygons([GearShadow]), MenuFramePresenter.Frame) != Error.Ok) throw new InvalidOperationException("The Gear's shadow quad was refused by the canvas.");
     }
 }

@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validate_menu_draw_retail import Machine, P, BASE, lines, texel_rects
 from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
 from unicorn import UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_V0, UC_MIPS_REG_SP, UC_MIPS_REG_RA
+from unicorn.mips_const import UC_MIPS_REG_V0, UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_S5, UC_MIPS_REG_T1
 
 MERCHANT = 1
 MECHA = 0x801dc000
@@ -69,10 +69,12 @@ SCRIPTS['gear-tune-notice'] = TUNE + [3, 8, 8, 4] + [8] * 90 + [4] + [8] * 20
 # frame on the sub-screens' entries (801cfc60 turns it: Buy's Parts, Tune-up's Armor and Engine) and on leaving a list
 # (801cff18 turns it back: Parts, then Cancel).
 SCRIPTS['gear-buy-parts-back'] = SCRIPTS['gear-buy-parts'] + [5] + [8] * 90
-CAMERA = {'gear-buy-parts', 'gear-tune-armor', 'gear-tune-engine', 'gear-buy-parts-back'}
+# Sell's entry turns it too (801d2804 -> 801cfc60 with Sell's option) and its Cancel with nothing chosen turns it back.
+SCRIPTS['gear-sell-back'] = SELL + [5] + [8] * 90
+CAMERA = {'gear-buy-parts', 'gear-tune-armor', 'gear-tune-engine', 'gear-buy-parts-back', 'gear-sell-parts', 'gear-sell-back'}
 MERCHANTS = {}
 # Route saves earned by play, written into the save block by the C# contracts (--save-record, as the main menu oracle's).
-SAVES = {name: '/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json' for name in ('gear-buy-chosen', 'gear-buy-confirm', 'gear-buy-confirm-yes', 'gear-buy-cancel', 'gear-tune-confirm', 'gear-tune-confirm-no', 'gear-sell-parts', 'gear-sell-chosen', 'gear-sell-confirm', 'gear-sell-cancel', 'gear-fuel', 'gear-fuel-yes', 'gear-tune-notice')}
+SAVES = {name: '/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json' for name in ('gear-buy-chosen', 'gear-buy-confirm', 'gear-buy-confirm-yes', 'gear-buy-cancel', 'gear-tune-confirm', 'gear-tune-confirm-no', 'gear-sell-parts', 'gear-sell-back', 'gear-sell-chosen', 'gear-sell-confirm', 'gear-sell-cancel', 'gear-fuel', 'gear-fuel-yes', 'gear-tune-notice')}
 
 
 class GearMerchant(Machine):
@@ -150,6 +152,24 @@ def main():
         def turn(m, a, s_, _):
             w = struct.unpack('<I', m.mem_read(P(0x800625a0), 4))[0]
             turns.append(dict(frame=len(machine.frames), kind='turn' if a == 0x801cfc60 else 'back', gear=m.mem_read(P(0x801d9084), 1)[0], main=m.mem_read(P(w + 0x336), 1)[0], option=m.mem_read(P(w + 0x338), 1)[0]))
+        # The shadow quad (801dcf5c) per drawn Gear: its inputs (the controller's +34, +4a, +60, +1c, +26, +28; record 0's
+        # drawing matrix +0c and translation y +60; record 1's local matrix +2c; the drawing's camera matrix [sp+68h]) and the
+        # four points it wrote into the packet (801dd28c: t1 = the controller's +b8 buffer).
+        shadows = []
+        def matrix(m, at, translation):
+            r = list(struct.unpack('<9h', m.mem_read(P(at), 18))); return r + list(struct.unpack('<3i', m.mem_read(P(at + translation), 12)))
+        def shadow_in(m, a, s_, _):
+            if name not in CAMERA: return
+            c = m.reg_read(UC_MIPS_REG_S5); sk = struct.unpack('<I', m.mem_read(P(c + 4), 4))[0]
+            sp = m.reg_read(UC_MIPS_REG_SP); cam = struct.unpack('<I', m.mem_read(P(sp + 0x68), 4))[0]
+            h = lambda at: struct.unpack('<h', m.mem_read(P(at), 2))[0]
+            shadows.append(dict(frame=len(machine.frames), controller=[m.mem_read(P(c + 0x34), 1)[0], h(c + 0x4a) & 0xffff, h(c + 0x60), h(c + 0x1c), h(c + 0x26), h(c + 0x28)],
+                                root=matrix(m, sk + 0xc, 0x14), root_y=struct.unpack('<i', m.mem_read(P(sk + 0x60), 4))[0], record1=matrix(m, sk + 0x7c + 0x2c, 0x14), camera=matrix(m, cam, 0x14), points=None))
+        def shadow_out(m, a, s_, _):
+            if name not in CAMERA or not shadows: return
+            t1 = m.reg_read(UC_MIPS_REG_T1); shadows[-1]['points'] = [struct.unpack('<I', m.mem_read(P(t1 + k), 4))[0] for k in (8, 0x10, 0x18, 0x20)]
+        machine.cpu.hook_add(UC_HOOK_CODE, shadow_in, begin=0x801dcf5c, end=0x801dcf5c)
+        machine.cpu.hook_add(UC_HOOK_CODE, shadow_out, begin=0x801dd28c, end=0x801dd28c)
         machine.cpu.hook_add(UC_HOOK_CODE, shot, begin=0x80044bd0, end=0x80044bd0)
         machine.cpu.hook_add(UC_HOOK_CODE, turn, begin=0x801cfc60, end=0x801cfc60)
         machine.cpu.hook_add(UC_HOOK_CODE, turn, begin=0x801cff18, end=0x801cff18)
@@ -163,7 +183,7 @@ def main():
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
         # 'gear-main' frame by frame (the menu's part of each frame): the opening (801cd310, the arc unfold; the marks; the loop).
         every = [[l for p in f[s:] for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f, s in zip(machine.frames, machine.splits)] if name in ('gear-main', 'gear-buy', 'gear-tune') else None
-        screens.append(dict(name=name, merchant=merchant, script=script, frames=len(machine.frames), settled=settled, gear_lines=gear, frame_lines=every, list_cursor_calls=ticks[1], decoration_frames=deco['drawn'][0], decoration_random=deco['random'][:deco['drawn'][1]], camera=camera if name in CAMERA else None, camera_turns=turns if name in CAMERA else None, lines=text, vram=rects, save=SAVES.get(name)))
+        screens.append(dict(name=name, merchant=merchant, script=script, frames=len(machine.frames), settled=settled, gear_lines=gear, frame_lines=every, list_cursor_calls=ticks[1], decoration_frames=deco['drawn'][0], decoration_random=deco['random'][:deco['drawn'][1]], camera=camera if name in CAMERA else None, camera_turns=turns if name in CAMERA else None, shadows=shadows if name in CAMERA else None, lines=text, vram=rects, save=SAVES.get(name)))
         print('GEAR_SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s menu_lines=%d gear_lines=%d vram_rects=%d gte_ops=%d' % (name, len(machine.frames), settled, len(text), gear, len(rects), machine.cop2.count))
     if export:
         Path(export).write_text(json.dumps(dict(disc=image, screens=screens)))

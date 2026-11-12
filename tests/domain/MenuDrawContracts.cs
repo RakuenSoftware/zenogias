@@ -162,6 +162,30 @@ internal static class MenuDrawContracts
             frame++;
         }
         if (failures.Count == before) Console.WriteLine($"GEAR_SHOP_CAMERA screen={name} frames={frame} equal turns={turns.Count} final=({view.Distance},{view.Height},{view.Heading})");
+        // The shadow quad (801dcf5c, FieldGearShadow) from each drawn Gear's recorded inputs: its four points as retail wrote
+        // them, and the drawing's camera as the merchant's view (801cbda0) of that frame's distance and height.
+        if (screen.TryGetProperty("shadows", out var shadows) && shadows.ValueKind == JsonValueKind.Array)
+        {
+            var arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()); var frames = camera.EnumerateArray().ToArray(); int quads = 0, start = failures.Count;
+            static Xeno.Battling.BattlingMatrix B(JsonElement m) { var v = m.EnumerateArray().Select(static x => x.GetInt32()).ToArray(); return new() { M00 = (short)v[0], M01 = (short)v[1], M02 = (short)v[2], M10 = (short)v[3], M11 = (short)v[4], M12 = (short)v[5], M20 = (short)v[6], M21 = (short)v[7], M22 = (short)v[8], Tx = v[9], Ty = v[10], Tz = v[11] }; }
+            foreach (var shadow in shadows.EnumerateArray())
+            {
+                int at = shadow.GetProperty("frame").GetInt32(); var c = shadow.GetProperty("controller").EnumerateArray().Select(static x => x.GetInt32()).ToArray();
+                var cam = B(shadow.GetProperty("camera")); var camMatrix = new Xeno.Field.GteMatrix(cam.M00, cam.M01, cam.M02, cam.M10, cam.M11, cam.M12, cam.M20, cam.M21, cam.M22, cam.Tx, cam.Ty, cam.Tz);
+                if (at < frames.Length)
+                {
+                    var r = frames[at].EnumerateArray().Select(static x => x.GetInt32()).ToArray();
+                    var mine = Xeno.Field.PsxGte.RotMatrix(0, 0x400, 0) with { TX = 0, TY = r[2], TZ = r[1] };
+                    if (mine != camMatrix) { failures.Add($"shadow {name} frame {at}: the drawing's camera {camMatrix} is not the merchant's view {mine}"); break; }
+                }
+                var packet = Xeno.Field.FieldGearShadow.Packet(B(shadow.GetProperty("root")), B(shadow.GetProperty("record1")), shadow.GetProperty("root_y").GetInt32(), c[2], c[3], c[4], c[5], camMatrix, arctangent, 512);
+                var points = shadow.GetProperty("points").EnumerateArray().Select(static x => x.GetUInt32()).ToArray();
+                uint[] drawn = [packet.Words[1], packet.Words[3], packet.Words[5], packet.Words[7]];
+                if (!drawn.SequenceEqual(points)) { failures.Add($"shadow {name} frame {at}: points {string.Join(",", drawn.Select(static p => p.ToString("x8")))}, retail {string.Join(",", points.Select(static p => p.ToString("x8")))}"); break; }
+                quads++;
+            }
+            if (failures.Count == start) Console.WriteLine($"GEAR_SHOP_SHADOW screen={name} quads={quads} equal");
+        }
         return frame;
     }
 
@@ -515,7 +539,7 @@ internal static class MenuDrawContracts
             }
             // The merchant (tests/validate_shop_draw_retail.py, merchant 1): its first screen, cursor on Buy (801cc9xx starts it at 2).
             // The Gear merchant (tests/validate_gear_shop_draw_retail.py, merchant 1): its first screen, the oracle's moves.
-            case "gear-main" or "gear-main-up" or "gear-main-down" or "gear-buy" or "gear-sell" or "gear-tune" or "gear-tune-moved" or "gear-buy-back":
+            case "gear-main" or "gear-main-up" or "gear-main-down" or "gear-buy" or "gear-sell" or "gear-tune" or "gear-tune-moved" or "gear-buy-back" or "gear-sell-back":
                 MenuGearShopScreen.Main(MenuProgram.Load(disc, 8), XenoFont.Load(disc), MenuGearShopScreen.View(GearMerchant(disc, world, screen)), table); break;
             // The Gear merchant's lists (801d498c): Buy's Parts and Weapons, Tune-up's Armor, Frame and Engine.
             case "gear-buy-parts" or "gear-buy-parts-back" or "gear-buy-weapons" or "gear-tune-armor" or "gear-tune-frame" or "gear-tune-engine" or "gear-buy-chosen" or "gear-buy-confirm" or "gear-buy-confirm-yes" or "gear-buy-cancel" or "gear-tune-confirm" or "gear-tune-confirm-no" or "gear-sell-parts" or "gear-sell-chosen" or "gear-sell-confirm" or "gear-sell-cancel" or "gear-fuel" or "gear-fuel-yes" or "gear-fuel-full" or "gear-tune-notice":
