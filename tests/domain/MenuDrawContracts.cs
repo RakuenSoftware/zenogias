@@ -78,14 +78,14 @@ internal static class MenuDrawContracts
         var cards = screen.TryGetProperty("card", out var card) ? card.EnumerateObject().ToDictionary(static f => f.Name, static f => Convert.FromHexString(f.Value.GetString()!)) : [];
         int ticks = screen.TryGetProperty("card_calls", out var calls) ? calls.GetInt32() : 1;
         var menu = new MainMenuState(); menu.Open(world, 0, RequestMode(screen));
-        if (menu.RequestMode == 0) menu.Press(MainMenuInput.Up);
-        if (codes.Length == 0 || codes[0] != 4) throw new Exception("The File script does not open File.");
+        if (codes.Length == 0) throw new Exception("The File script has no input.");
         var files = new List<byte[]>(); FileScreenState? options = null; FileSaveChoice? save = null; (int, byte[])? written = null;
         foreach (int code in codes)
         {
             if (options == null)
             {
-                if (code != 4) throw new Exception($"Pad code {code} at the top level is not replayed.");
+                if (code is 1 or 3) { menu.Press(code == 1 ? MainMenuInput.Down : MainMenuInput.Up); continue; }
+                if (code != 4 || menu.Cursor != (int)MainMenuEntry.File) throw new Exception($"Pad code {code} at the top level (cursor {menu.Cursor}) does not open File.");
                 options = new FileScreenState(); if (!options.Open(menu)) throw new Exception("File did not open.");
                 continue;
             }
