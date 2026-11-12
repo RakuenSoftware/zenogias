@@ -132,6 +132,17 @@ public partial class DiscBattleView
             _hudMembers[slot] = new(true, character.Id, actor.Mounted, actor.Mounted ? 2 : 1, actor.Hp, actor.MaxHp, character.ApStock, gear.Fuel, gear.MaxFuel,
                 actor.Readiness, actor.ReadinessSaved, actor.Status7c, actor.Mounted ? gear.Status84 : character.Status84, actor.Mounted ? gear.Status86 : character.Status86, turn ? 1 : 0, turn);
         }
+        // The turn loop's step before the frame's draw: the command area of the slot whose command phase is open.
+        BattleCommandArea? area = null;
+        int slotTurn = state.Cycle.Slot;
+        if ((uint)slotTurn < 3 && _hudMembers[slotTurn].Commanding)
+        {
+            var actor = state[slotTurn]; var controls = state.Controls; int turnAp = actor.Character.ApPerTurn;
+            // An attack input on an attack page moves it to page 64h / 65h (80081ef4 / 80083e70): the ring fades out.
+            bool fading = controls.AttackPage && state.RemainingAp != turnAp;
+            area = new BattleCommandArea(controls.Menu, Encounter.CommandMapping.ToArray(), actor.Character.CommandsEnabled, fading, state.RemainingAp, turnAp);
+        }
+        _hudFrame.Command(area);
         int mode = state.Script?.CameraMode ?? 1;
         if (!_hudOpened)
         {

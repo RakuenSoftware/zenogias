@@ -24,14 +24,13 @@ internal static class InterfaceDump
         var document = new Dictionary<string, object?>
         {
             ["glyphs"] = data.Glyphs.Select((g, id) => (g, id)).Where(p => p.g != null).ToDictionary(p => p.id.ToString(), p => p.g!.Select(q => new { texture = q.Texture, offset = new[] { q.X, q.Y }, size = new[] { q.Width, q.Height }, flip_x = q.FlipX, flip_y = q.FlipY }).ToArray()),
-            ["menus"] = data.Menus.Select(m => m.Select(r => new[] { r.Glyph, r.X, r.Y, r.Flags }).ToArray()).ToArray(),
             ["descriptors"] = data.Descriptors, ["hp_columns"] = data.PartyColumns, ["offsets"] = data.PartyOffsets,
             ["summary_labels"] = data.SummaryLabels.Select(l => new object[] { l.Glyph, l.X, l.Y }).ToArray(),
             ["progress_labels"] = data.ProgressLabels.Select(l => new object[] { l.Glyph, l.X, l.Y, l.Red, l.Green, l.Blue, l.Alpha }).ToArray(),
             ["names"] = data.Names.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray(),
         };
         File.WriteAllText(Path.Combine(output, "interface.json"), JsonSerializer.Serialize(document));
-        Console.WriteLine($"BATTLEUI_INTERFACE kind={(enemySet is { } s2 ? "combat set=" + s2 : "result")} glyphs={data.Glyphs.Count(g => g != null)} textures={data.Textures.Count} names={data.Names.Count} menus={data.Menus.Length} ms={(DateTime.UtcNow - started).TotalMilliseconds:0}");
+        Console.WriteLine($"BATTLEUI_INTERFACE kind={(enemySet is { } s2 ? "combat set=" + s2 : "result")} glyphs={data.Glyphs.Count(g => g != null)} textures={data.Textures.Count} names={data.Names.Count} ms={(DateTime.UtcNow - started).TotalMilliseconds:0}");
         return 0;
     }
 }
