@@ -135,8 +135,9 @@ public partial class DiscBattleView
         int mode = state.Script?.CameraMode ?? 1;
         if (!_hudOpened)
         {
-            // The battle opens in HUD mode 2 (80071180) and its first frames run 800764ec, whose 80073538 marks every idle
-            // slot's AP parts drawable before the first command phase (80071304 sets mode 1).
+            // The battle opens in HUD mode 2 (80071180) and draws a frame (800716d8 at 80071238) before 80071304 sets mode 1:
+            // 800764ec runs 80073538, which marks every idle
+            // slot's AP parts drawable before the first command phase.
             _hudOpened = true;
             _hudFrame.Draw(_hudMembers.Select(m => m with { State = 0, Commanding = false }).ToArray(), 2, false);
         }
