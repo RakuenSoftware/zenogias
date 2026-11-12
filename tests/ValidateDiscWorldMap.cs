@@ -247,13 +247,13 @@ public partial class ValidateDiscWorldMap : Node
                 if (IsInstanceValid(loop.FieldView) && loop.FieldView!.WorldMapTasks != null)
                 {
                     mapTicks++;
-                    if (mapTicks == 90) await Capture("map");
+                    if (mapTicks == 90 || mapTicks % 300 == 0 && loop.FieldView.WorldMapTasks.Cutscene == null && loop.FieldView.ScriptState?.WorldMap?.Packets.Count > 0) await Capture("map");
                     // A cutscene mode (8..18) runs its own tasks on the pad; leaving it is the map's exit (stage 2).
                     if (loop.FieldView.WorldMapTasks.Cutscene is { } cutscene)
                     {
                         if (stage == 1) { stage = 2; summary += $" cutscene_mode={cutscene.Mode} record={loop.WorldMapConfiguration} routine={cutscene.Routines.Update:x8}"; }
                         if (mapTicks % 120 == 60 && !cutscene.Ended) await Capture($"cutscene{cutscene.Mode}");
-                        if (tick % 30 == 0) GD.Print($"DISC_WORLDMAP cutscene tick={tick} frame={cutscene.Frame} pitch={cutscene.Pitch} yaw={cutscene.Yaw} fade={cutscene.FadeLevel} held={cutscene.Held:x4} enabled={cutscene.Enabled} camera=[{string.Join(',', cutscene.Camera)}]");
+                        if (tick % 30 == 0) GD.Print($"DISC_WORLDMAP cutscene tick={tick} frame={cutscene.Frame} pitch={cutscene.Pitch} yaw={cutscene.Yaw} fade={cutscene.FadeLevel} held={cutscene.Held:x4} enabled={cutscene.Enabled} camera=[{string.Join(',', cutscene.Camera)}] particles={cutscene.Effects?.Live ?? -1} packets={cutscene.Packets.Count}");
                         if (tick % 120 == 0 && loop.FieldView.Field.Actors.TryGetValue("100", out var body))
                         {
                             var view = body.GetChildCount() > 0 ? body.GetChild(0) as Node3D : null;
@@ -282,7 +282,7 @@ public partial class ValidateDiscWorldMap : Node
                         _boardTick = tick;
                     }
                     if (_boardTick >= 0 && tick - _boardTick is 30 or 240) { GD.Print($"DISC_WORLDMAP in Gear tick={tick} gear=({owner.Gear?.X >> 12},{owner.Gear?.Z >> 12}) state={owner.Gear?.State}"); await Capture("boarded"); }
-                    if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} prompt=\"{(loop.FieldView.Field.InputPrompt.Visible ? loop.FieldView.Field.InputPrompt.Text : "")}\"");
+                    if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} particles={owner.Effects?.Live ?? -1} packets={owner.Packets.Count} prompt=\"{(loop.FieldView.Field.InputPrompt.Visible ? loop.FieldView.Field.InputPrompt.Text : "")}\"");
                     // A shown exit name (stage 2): confirm enters it as a player does.
                     if (stage == 2 && loop.FieldView.Field.InputPrompt.Visible && exitRoute is null or { Done: true }) { confirmAge++; Hold(confirmAge % 12 < 2 ? "ui_accept" : null); loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
                 }

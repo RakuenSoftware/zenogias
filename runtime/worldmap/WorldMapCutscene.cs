@@ -39,6 +39,8 @@ public sealed class WorldMapLandmarkInstance
     /// <summary>Whether a task has written the instance (its place or rotation): the presentation leaves the others where the
     /// package placed them.</summary>
     public bool Moved, Turned;
+    /// <summary>What the draw-only writers left in the model's packets (+0x48 / +0x4c).</summary>
+    public readonly WorldMapInstancePackets Packets = new();
 
     /// <summary>80084580 (every set-up, the playable map's and the cutscenes', calls it): one instance per placement of the
     /// record (+2 model, +4 flags, +8 x, +0xc y, +0x10 the negated z, 800846bc..800846c8; +0x18..+0x1c the angles and +0x20
@@ -145,6 +147,9 @@ public sealed class WorldMapCutscene
     /// <summary>8009cd4c and 8009bd10: the pad's held and pressed words this frame (800712d0 copies them from the kernel).</summary>
     public int Held, Pressed;
     public int Frame { get; private set; }
+    /// <summary>8009d7f0: the draw buffer the frame builds (0 or 1; the frame loop flips it before the tasks, 800712d0 starts it
+    /// at 1). The colour writers address the packets of this buffer (instance +0x48 + buffer * 4).</summary>
+    public int DrawBuffer { get; private set; } = 1;
 
     private WorldMapCutscene(WorldMapProgram program, int mode, WorldMapPackage package)
     {
@@ -185,6 +190,7 @@ public sealed class WorldMapCutscene
     {
         if (Enabled == 0) throw new InvalidOperationException("The cutscene's loop has ended (8009d554 = 0).");
         Held = held & 0xffff; Pressed = pressed & 0xffff; Calls.Clear();
+        DrawBuffer ^= 1;                                                                            // 80071430..80071464
         foreach (var slot in Tasks)
         {
             if (slot.Update == 0) continue;

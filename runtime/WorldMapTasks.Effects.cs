@@ -58,6 +58,41 @@ public sealed partial class WorldMapTasks
     }
 
     private readonly List<WorldMapParticlePacket> _cutscenePackets = new();
+    private readonly Dictionary<Node3D, string> _packetLooks = new();
+    private readonly Dictionary<(MeshInstance3D, int), BaseMaterial3D> _modelMaterials = new();
+
+    /// <summary>A landmark model as its packets stand in the buffer the frame draws (<see cref="WorldMapInstancePackets"/>): the
+    /// colour modulates the texels (0x80 leaves them) and a semi-transparent packet blends by its draw word's abr (0 half,
+    /// 1 add, 2 subtract, 3 add a quarter). The texture page and CLUT the writers point the packets at are not applied: the
+    /// map document binds each model group to its own decoded page with page-relative texel coordinates, which the loaded
+    /// meshes do not keep, so the model keeps its own texels.</summary>
+    private void PresentPackets(Node3D node, WorldMapInstancePackets packets, int buffer)
+    {
+        if (packets.Stride == 0) return;
+        var colour = packets.Colour[buffer & 1]; bool semi = packets.SemiTransparent(buffer); int abr = packets.Abr;
+        string look = $"{colour}/{semi}/{abr}";
+        if (_packetLooks.TryGetValue(node, out var shown) && shown == look) return;
+        _packetLooks[node] = look;
+        var tint = colour is { } rgb ? new Color(rgb.R / 128f, rgb.G / 128f, rgb.B / 128f) : new Color(1, 1, 1);
+        var (blend, strength) = !semi ? (BaseMaterial3D.BlendModeEnum.Mix, 1f) : abr switch { 1 => (BaseMaterial3D.BlendModeEnum.Add, 1f), 2 => (BaseMaterial3D.BlendModeEnum.Sub, 1f), 3 => (BaseMaterial3D.BlendModeEnum.Add, .25f), _ => (BaseMaterial3D.BlendModeEnum.Mix, .5f) };
+        tint = semi && abr == 0 ? new Color(tint.R, tint.G, tint.B, strength) : new Color(tint.R * strength, tint.G * strength, tint.B * strength);
+        foreach (var mesh in node.FindChildren("*", nameof(MeshInstance3D), true, false))
+        {
+            if (mesh is not MeshInstance3D model || model.Mesh == null) continue;
+            for (int surface = 0; surface < model.Mesh.GetSurfaceCount(); surface++)
+            {
+                if (!_modelMaterials.TryGetValue((model, surface), out var original))
+                {
+                    if (model.GetActiveMaterial(surface) is not BaseMaterial3D own) continue;
+                    _modelMaterials[(model, surface)] = original = own;
+                }
+                var material = (BaseMaterial3D)original.Duplicate();
+                material.AlbedoColor = original.AlbedoColor * tint; material.BlendMode = blend;
+                if (semi) { material.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; material.DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled; }
+                model.SetSurfaceOverrideMaterial(surface, material);
+            }
+        }
+    }
 
     /// <summary>The camera target the draw subtracts (8009be28 / 8009be30, map units): here the scene camera's own x and z,
     /// so the short way round the map (80093534) is taken about what the camera sees.</summary>

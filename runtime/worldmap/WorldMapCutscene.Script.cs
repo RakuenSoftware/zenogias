@@ -333,10 +333,10 @@ public static partial class WorldMapCutsceneRoutines
 
     /// <summary>
     /// The halo 80080a28 / 80080ac4 on landmark instances 0 and 1. Init: place +0x28 the focus x, +0x2c -0x80000, +0x30 the
-    /// focus z; +0x50 0, +0x54 -0x800, +0x58 0x80; 8007a06c makes both models' polygons semi-transparent (draw only); the task
+    /// focus z; +0x50 0, +0x54 -0x800, +0x58 0x80; 8007a06c makes both models' polygons semi-transparent; the task
     /// ends (3) until a message runs it. Update: a message 1 is taken; both instances stand at the place; instance 0's rotation
     /// is the base matrix 8009a180 scaled by (+0x50, 0x1000, +0x50), instance 1's by (+0x54, 0x1000, +0x54) (ScaleMatrix
-    /// 80049dcc); +0x50 and +0x54 grow 0x180 up to 0x7fff; 800809ec writes +0x58 into both models' packet colours (draw only);
+    /// 80049dcc); +0x50 and +0x54 grow 0x180 up to 0x7fff; 800809ec writes +0x58 into both models' packet colours of the draw buffer;
     /// +0x58 falls by 4 and below 0 the task ends at 0.
     /// </summary>
     public sealed class Halo : IWorldMapTask
@@ -349,6 +349,7 @@ public static partial class WorldMapCutsceneRoutines
                 (0x80080a90, 0x0c01e81b), (0x80080aa4, 0x0c01e81b), (0x80080aac, 0x24020003));
             slot.Word(0x28, map.Focus[0]); slot.Word(0x2c, Lui(program, 0x80080a58)); slot.Word(0x54, Imm(program, 0x80080a6c)); slot.Word(0x50, 0);
             slot.Word(0x58, Imm(program, 0x80080a74)); slot.Word(0x30, map.Focus[2]);
+            map.Instances[0].Packets.Glow(); map.Instances[1].Packets.Glow();                          // 80080a90, 80080aa4
             return 3;
         }
         public short Update(WorldMapCutscene map, WorldMapTaskSlot slot)
@@ -369,6 +370,7 @@ public static partial class WorldMapCutsceneRoutines
             map.Instances[1].Rotation = outer; map.Instances[1].Turned = true;
             slot.Word(0x50, Math.Min(slot.Word(0x50) + 0x180, 0x7fff));
             slot.Word(0x54, Math.Min(slot.Word(0x54) + 0x180, 0x7fff));
+            foreach (int index in new[] { 0, 1 }) map.Instances[index].Packets.Tint(map.DrawBuffer, 0x28, slot.Word(0x58), slot.Word(0x58), slot.Word(0x58));   // 80080c88, 80080cb8
             slot.Word(0x58, slot.Word(0x58) - 4);
             if (slot.Word(0x58) >= 0) return 1;
             slot.Word(0x58, 0); return 3;
@@ -477,7 +479,7 @@ public static partial class WorldMapCutsceneRoutines
 
     /// <summary>
     /// The lights 80083214 / 80083264 (one task per slot from 3: landmark instance 78 + slot). Init: 80083108 makes the model's
-    /// polygons semi-transparent (draw only). Update (messages by table 0x8007047c): 1, 2 and 4 take the slot's record of 14
+    /// polygons semi-transparent (abr 3). Update (messages by table 0x8007047c): 1, 2 and 4 take the slot's record of 14
     /// halfwords (slot - 3) from tables 8009aabc, 8009ab48 and 8009abd4 (the instance's place, then +0x50..+0x78) and phase
     /// 1; 3 phase 0. In phase 1 (80082f64) the instance turns (RotMatrix 8003f738 of (0, +0x68, 0)) scaled by (+0x70 &amp; 0x7fff,
     /// 0x1000, sin(+0x6c) * 6) (ScaleMatrix 80049dcc); +0x50 and +0x54 move by +0x5c and +0x60, bouncing between 0x40..0xff and
@@ -490,7 +492,8 @@ public static partial class WorldMapCutsceneRoutines
         private static int Index(WorldMapCutscene map, WorldMapTaskSlot slot) => Array.IndexOf(map.Tasks, slot);
         public short Init(WorldMapCutscene map, WorldMapTaskSlot slot)
         {
-            Expect(map.Program, "lights init", (0x80083234, 0x24421998), (0x8008324c, 0x0c020c42), (0x80083258, 0x24020001));
+            Expect(map.Program, "lights init", (0x80083234, 0x24421998), (0x8008324c, 0x0c020c42), (0x80083258, 0x24020001), (0x80083250, 0x24070003));
+            map.Instances[0x1998 / 0x54 + Index(map, slot)].Packets.Light(3);                          // 8008324c (abr 3)
             return 1;
         }
         public short Update(WorldMapCutscene map, WorldMapTaskSlot slot)
@@ -534,6 +537,7 @@ public static partial class WorldMapCutsceneRoutines
                 slot.Word(0x6c, (slot.Word(0x6c) + 8) & 0xfff);
                 slot.Word(0x70, slot.Word(0x70) + slot.Word(0x74));
             }
+            instance.Packets.Tint(map.DrawBuffer, 0x20, slot.Word(0x50), slot.Word(0x54), slot.Word(0x58));   // 800834ac
             return 1;
         }
     }

@@ -19,7 +19,7 @@ internal static class WorldMapCutsceneContracts
         var program = WorldMapProgram.Load(set.Disc(1));
         var packages = new System.Collections.Generic.Dictionary<int, WorldMapPackage>();
         WorldMapPackage Package(int mode) { int record = program.MapRecord(mode, 0); if (!packages.TryGetValue(record, out var package)) packages[record] = package = WorldMapPackage.Load(set, 1, record, program); return package; }
-        int cases = 0, frames = 0, slots = 0, instanceRecords = 0, calls = 0, effectFrames = 0, drawFrames = 0; long liveParticles = 0, drawnPackets = 0; var modes = new System.Collections.Generic.SortedSet<int>();
+        int cases = 0, frames = 0, slots = 0, instanceRecords = 0, calls = 0, effectFrames = 0, drawFrames = 0, packetFrames = 0, writtenFrames = 0; long liveParticles = 0, drawnPackets = 0; var modes = new System.Collections.Generic.SortedSet<int>();
         foreach (var expected in document.RootElement.EnumerateArray())
         {
             int mode = expected.GetProperty("mode").GetInt32(); string script = expected.GetProperty("script").GetString()!;
@@ -87,6 +87,14 @@ internal static class WorldMapCutsceneContracts
                     if (digest != draw[0].GetString() || map.Packets.Count != draw[1].GetInt32()) throw new Exception($"{where}: particle packets {digest} x{map.Packets.Count}, retail {draw[0]} x{draw[1]}.");
                     drawFrames++; drawnPackets += map.Packets.Count;
                 }
+                // The draw-only writers' packet state of every landmark instance (both buffers' first two packets).
+                if (words.TryGetProperty("packets", out var packetLists))
+                {
+                    var bytes = map.Instances.SelectMany(instance => instance.Packets.Bytes()).ToArray();
+                    string digest = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(bytes))[..16].ToLowerInvariant();
+                    if (digest != packetLists.GetString()) throw new Exception($"{where}: instance packets {digest}, retail {packetLists.GetString()}; written: {string.Join(" ", map.Instances.Select((instance, index) => (instance, index)).Where(pair => pair.instance.Packets.Bytes().Any(b => b != 0)).Select(pair => $"{pair.index}:{Convert.ToHexString(pair.instance.Packets.Bytes())}"))}.");
+                    packetFrames++; if (map.Instances.Any(instance => instance.Packets.Stride != 0)) writtenFrames++;
+                }
                 One("clock", map.Clock); One("enabled", map.Enabled); One("exit_code", map.ExitCode);
                 if (world.RandomSeed != words.GetProperty("seed").GetUInt32()) throw new Exception($"{where}: random seed {world.RandomSeed:x8}, retail {words.GetProperty("seed").GetUInt32():x8}.");
                 frame++; frames++;
@@ -110,7 +118,7 @@ internal static class WorldMapCutsceneContracts
             catch (Exception error) when (error is NotSupportedException or InvalidDataException) { result = "refused: " + error.Message; }
             Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_MODE mode={mode} setup={program.Modes[mode].Update:x8} free={program.Modes[mode].Free:x8} record={program.MapRecord(mode, 0)} base={program.MapRecords[program.MapRecord(mode, 0)].Base} {result}");
         }
-        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_CONTRACT_PASS converted_modes={converted}  cases={cases} frames={frames} task_records={slots} instance_records={instanceRecords} calls={calls} effect_frames={effectFrames} live_particles={liveParticles} draw_frames={drawFrames} drawn_packets={drawnPackets} modes={string.Join(',', modes)}");
+        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_CONTRACT_PASS converted_modes={converted}  cases={cases} frames={frames} task_records={slots} instance_records={instanceRecords} calls={calls} effect_frames={effectFrames} live_particles={liveParticles} draw_frames={drawFrames} drawn_packets={drawnPackets} packet_frames={packetFrames} written_frames={writtenFrames} modes={string.Join(',', modes)}");
     }
     /// <summary>Every cutscene mode's set-up (8..18) as the shared set-up decodes it (WorldMapCutsceneRoutines.Stores)
     /// against the retail routine run by the oracle (--export-setups): the tasks it registers, in order, and every word it

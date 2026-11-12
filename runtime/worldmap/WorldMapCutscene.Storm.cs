@@ -111,9 +111,9 @@ public static partial class WorldMapCutsceneRoutines
 
     /// <summary>
     /// The colour ramp of instance 2, 800817a0 / 80081868. Init: phase 0, the place 0x100000 above the focus, the colour
-    /// +0x50..+0x58 black; 800816dc makes the instance's packets semi-transparent (draw only); instance 2 stands at the place.
-    /// Update: message 1 starts the ramp (phase 1), message 2 resets the packets' colour (draw only) and stops it; phase 1
-    /// raises each channel by 1 to 0xff; 800809ec writes the colour into the packets (draw only).
+    /// +0x50..+0x58 black; 800816dc makes the instance's packets semi-transparent (abr 1); instance 2 stands at the place.
+    /// Update: message 1 starts the ramp (phase 1), message 2 makes the draw buffer's packets opaque at colour 0x80 and stops it; phase 1
+    /// raises each channel by 1 to 0xff; 800809ec writes the colour into the draw buffer's packets every frame.
     /// </summary>
     public sealed class ColourRamp : IWorldMapTask
     {
@@ -124,18 +124,20 @@ public static partial class WorldMapCutsceneRoutines
             Verify(map.Program);
             slot.Phase = 0; slot.Word(0x28, map.Focus[0]); slot.Word(0x2c, map.Focus[1] + unchecked((int)0xfff00000)); slot.Word(0x50, 0); slot.Word(0x54, 0); slot.Word(0x58, 0); slot.Word(0x30, map.Focus[2]);
             var part = map.Instances[2]; part.X = slot.Word(0x28) >> 12; part.Y = slot.Word(0x2c) >> 12; part.Z = slot.Word(0x30) >> 12; part.Moved = true;
+            part.Packets.Veil(1);                                                                       // 80081814 (abr 1)
             return 1;
         }
         public short Update(WorldMapCutscene map, WorldMapTaskSlot slot)
         {
             Verify(map.Program);
             if (slot.Message == 1) { slot.Message = 0; slot.Phase = 1; }
-            else if (slot.Message == 2) { slot.Message = 0; slot.Phase = 0; }
+            else if (slot.Message == 2) { slot.Message = 0; slot.Phase = 0; map.Instances[2].Packets.Opaque(map.DrawBuffer, 0x28); }   // 800818bc..8008191c
             if (slot.Phase == 1)
             {
                 slot.Word(0x50, slot.Word(0x50) + 1); slot.Word(0x54, slot.Word(0x54) + 1); slot.Word(0x58, slot.Word(0x58) + 1);
                 if (slot.Word(0x50) >= 0xff) { slot.Word(0x58, 0xff); slot.Word(0x54, 0xff); slot.Word(0x50, 0xff); slot.Phase = 0; }
             }
+            map.Instances[2].Packets.Tint(map.DrawBuffer, 0x28, slot.Word(0x50), slot.Word(0x54), slot.Word(0x58));   // 800819b0
             return 1;
         }
     }
@@ -143,8 +145,8 @@ public static partial class WorldMapCutsceneRoutines
     /// <summary>
     /// The colour ramp of instances 0 and 1, 800819c8 / 80081b24. Init: phase 0, the place the focus, the colour black;
     /// instance 0's rotation is the base matrix (8009a180) scaled by (0x1000, 0x7000, 0x1000) (80049dcc) and instance 1 takes
-    /// a copy; 800816dc sets both instances' packets (draw only). Update: message 1 starts the ramp; phase 1 raises the
-    /// channels by 4, 2 and 1 until the first reaches 0xfc; 800809ec writes the colour into both instances' packets (draw only).
+    /// a copy; 800816dc sets both instances' packets (abr 3). Update: message 1 starts the ramp; phase 1 raises the
+    /// channels by 4, 2 and 1 until the first reaches 0xfc; 800809ec writes the colour into both instances' packets of the draw buffer every frame.
     /// </summary>
     public sealed class TowerRamp : IWorldMapTask
     {
@@ -157,6 +159,7 @@ public static partial class WorldMapCutsceneRoutines
             var stretched = map.BaseMatrix(); BattlingMath.ScaleMatrix(ref stretched, 0x1000, 0x7000, 0x1000);
             map.Instances[0].Rotation = stretched; map.Instances[0].Turned = true;
             map.Instances[1].Rotation = stretched; map.Instances[1].Turned = true;
+            map.Instances[0].Packets.Veil(3); map.Instances[1].Packets.Veil(3);                         // 80081aec, 80081b04 (abr 3)
             return 1;
         }
         public short Update(WorldMapCutscene map, WorldMapTaskSlot slot)
@@ -168,6 +171,7 @@ public static partial class WorldMapCutsceneRoutines
                 slot.Word(0x50, slot.Word(0x50) + 4); slot.Word(0x54, slot.Word(0x54) + 2); slot.Word(0x58, slot.Word(0x58) + 1);
                 if (slot.Word(0x50) >= 0xfc) { slot.Word(0x50, 0xfc); slot.Phase = 0; }
             }
+            foreach (int index in new[] { 0, 1 }) map.Instances[index].Packets.Tint(map.DrawBuffer, 0x28, slot.Word(0x50), slot.Word(0x54), slot.Word(0x58));   // 80081be4, 80081c18
             return 1;
         }
     }

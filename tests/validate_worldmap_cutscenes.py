@@ -49,7 +49,7 @@ STUBS={
     0x800848f4:'landmark draw',0x800980d4:'terrain window keep (chunk requests)',0x800981c8:'sea draw',0x80096130:'sea draw',0x80098cc0:'sea draw',
     0x800983a0:'horizon draw',0x8009932c:'ordering-table link',0x80073b04:'shadow draw',0x800737ec:'shadow draw',
     0x80086798:'particle draw (calls the frame hook 8009cd40)',0x800740b8:'minimap draw',0x8004a14c:'GTE: SetBackColor',
-    0x80043a1c:'GPU: draw-mode word',0x80043e20:'GPU: draw-mode packet',0x80043bfc:'GPU: tile packet',
+    0x80043e20:'GPU: draw-mode packet',0x80043bfc:'GPU: tile packet',
     0x8004a12c:'GTE: SetGeomOffset',
 }
 # Both view builders run as retail code: form 0 (80097440, the angles) and form 1 (80097244: the look-at of the camera record
@@ -89,6 +89,10 @@ ORDERING_TABLES=(0x801cc000,0x801cc400)
 # 80072bc8..80072bd8, also stored at 8009bcdc), the offset x 0xa0 and y [8009be0c] (SetGeomOffset 8004a12c, 8007199c).
 PROJECTION,OFFSET_X,CENTRE_Y=0x100,0xa0,0x8009be0c
 DRAW,DRAWN=0x80089c78,0x8008a224
+# Kernel helpers without hardware access the task routines reach, which run as retail code even where a set-up's own call to
+# them is stubbed: memcpy 8003f968 (the packet writers copy the first buffer into the second), GetTPage 80043a1c, GetClut
+# 80043a58.
+PURE={0x8003f968,0x80043a1c,0x80043a58}
 EMITTER_CALLS=(0x80089160,0x800894c8,0x80089514)
 ALLOCATE_HEAP,RELEASE_HEAP,ARENA,ARENA_END=0x80031bdc,0x800320e8,0x801d4000,0x801f0000
 
@@ -203,7 +207,7 @@ class Cutscene:
         for address in LOGGED:self.cpu.hook_add(UC_HOOK_CODE,self.gte,begin=address,end=address)
         for address in (ALLOCATE_HEAP,RELEASE_HEAP):self.cpu.hook_add(UC_HOOK_CODE,self.heap,begin=address,end=address)
         self.arena=ARENA;self.memory=None;self.written=set()
-        self.saved={};self.log=[]
+        self.saved={};self.log=[];self.setup_stubs=set()
         self.gte=Gte(box,self.cpu);self.drawn=[]
         self.cpu.hook_add(UC_HOOK_CODE,self.packet,begin=DRAWN,end=DRAWN)
         box.word(0x8009bc40+0x70,ORDERING_TABLES[0]);box.word(0x8009bcb8+0x70,ORDERING_TABLES[1])
@@ -244,9 +248,12 @@ class Cutscene:
     def stub(self,address):
         if address not in self.saved:self.saved[address]=self.box.read(address,8)
         self.box.write(address,struct.pack('<2I',0x03e00008,0x00001021))   # jr $ra / move $v0, $zero
+        self.cpu.ctl_remove_cache(address,address+8)
 
     def restore(self):
-        for address,data in self.saved.items():self.box.write(address,data)
+        # Unicorn keeps translated blocks across memory writes: each restored entry drops its cached (stubbed) block, or a
+        # routine the set-up stubbed would keep running as a stub in the frames.
+        for address,data in self.saved.items():self.box.write(address,data);self.cpu.ctl_remove_cache(address,address+len(data))
         self.saved.clear()
 
     def heap(self,cpu,address,size,data):
@@ -305,6 +312,21 @@ class Cutscene:
             box.write(at,struct.pack('<hHH2x3i4x3h',0,model,flags,x,y,-z,rx,ry,rz));box.word(at+0x50,0)
             box.call(0x8004a92c,at+0x18,at+0x20)
         box.half(LANDMARKS+0x150,1);self.count=count
+        # Each instance's model (+0x40: a header whose +4 count is 2 here) and its two draw buffers' packet lists (+0x48 /
+        # +0x4c, 0x50 cleared bytes each), which the draw-only writers (8007a06c, 8007ebbc, 800816dc, 80083108, 800809ec,
+        # 800831d8) fill; the model's own packets are not decoded, so the buffers start cleared.
+        for index in range(count):
+            at=LANDMARKS+index*0x54;header=self.allocate(8);packets=self.allocate(0xa0)
+            box.write(header,struct.pack('<4xH2x',2));box.word(at+0x40,header);box.word(at+0x48,packets);box.word(at+0x4c,packets+0x50)
+
+    def allocate(self,size):
+        value=self.arena;self.arena=(self.arena+size+7)&~7;self.box.write(value,bytes(size));return value
+
+    def packet_lists(self):
+        """Both draw buffers' first two packets of every landmark instance (0xa0 bytes each, in instance order), hashed."""
+        import hashlib
+        data=b''.join(self.box.read(self.box.word(LANDMARKS+index*0x54+0x48)&0xffffffff,0xa0) for index in range(self.count))
+        return hashlib.sha1(data).hexdigest()[:16]
 
     def gte_more(self,cpu,address,a0,a1,a2):
         """The coprocessor routines the cutscene tasks reach, from the instruction sequences of the kernel (exe.asm):
@@ -364,7 +386,10 @@ class Cutscene:
         targets,_=self.calls(setup)
         # 80097bc0 (the terrain window's start, called with the focus) runs as retail code; its own calls are stubbed.
         if PLACE not in targets:raise AssertionError(f'Set-up {setup:x} does not place the landmarks (80084580).')
-        for target in set(targets)-{REGISTER,ALLOCATE,WINDOW_START,EFFECTS_INIT,PACKETS_INIT,*EMITTER_CALLS}:self.stub(target)
+        # The routines the set-up's calls are stubbed by stay stubbed in the frames (sound, CD, GPU, VSync, loaders), except
+        # the pure kernel helpers the draw-only packet writers use (PURE).
+        self.setup_stubs=set(targets)-{REGISTER,ALLOCATE,WINDOW_START,EFFECTS_INIT,PACKETS_INIT,*EMITTER_CALLS}
+        for target in self.setup_stubs:self.stub(target)
         for target in self.calls(WINDOW_START)[0]:self.stub(target)
         # 8009766c: the list is fixed here and cleared by the retail clear 800976c8.
         if ALLOCATE in targets:
@@ -424,6 +449,7 @@ class Cutscene:
         words['calls']=self.log;self.log=[]
         words['effects']=self.effects()
         words['draw']=self.packets()
+        words['packets']=self.packet_lists()
         return slots,words
 
     def audit(self):
@@ -452,7 +478,7 @@ class Cutscene:
             update=struct.unpack_from('<I',record,0x1c)[0]
             if update:
                 for routine in struct.unpack_from('<2I',record,0x18):targets|=set(self.reach(routine))
-        for target in (targets&set(STUBS))-set(LOGGED):self.stub(target)
+        for target in ((targets&set(STUBS))|(self.setup_stubs-PURE))-set(LOGGED):self.stub(target)
         self.call(RUN);self.restore()
 
     def reach(self,routine,seen=None):

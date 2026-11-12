@@ -294,7 +294,7 @@ public static partial class WorldMapCutsceneRoutines
 
     /// <summary>
     /// The wake 8007a144 / 8007a1b4. Init: +0x20, +0x6c, +0x70 cleared; 8007a06c makes the polygons of instances 14 and 15
-    /// (their models' packets) semi-transparent (draw only); the task ends (3) until a message runs it. Update: instances 14
+    /// (their models' packets) semi-transparent (<see cref="WorldMapInstancePackets.Glow"/>); the task ends (3) until a message runs it. Update: instances 14
     /// and 15 stand at instance 0's place; +0x6c grows 0xc0 a frame, and from 0x800 +0x70 grows 0x100 (15 bits); at 0x6000
     /// the task ends with both cleared and the message taken; instance 14's rotation is the base matrix (8009a180) scaled by
     /// (+0x6c, 0x1000, +0x6c), instance 15's by (+0x70, 0x1000, +0x70) (ScaleMatrix 80049dcc).
@@ -307,6 +307,7 @@ public static partial class WorldMapCutsceneRoutines
             Expect(map.Program, "wake init", (0x8007a164, 0xa4400020), (0x8007a168, 0xac400070), (0x8007a16c, 0xac40006c), (0x8007a17c, 0x0c01e81b), (0x8007a19c, 0x0c01e81b), (0x8007a1a8, 0x24020003),
                 (0x8007a0bc, 0xa215fffd), (0x8007a0c0, 0x0c010e87), (0x8007a0d0, 0x0c010e96), (0x8007a114, 0x0c00fe5a));
             slot.Phase = 0; slot.Word(0x70, 0); slot.Word(0x6c, 0);
+            map.Instances[14].Packets.Glow(); map.Instances[15].Packets.Glow();                        // 8007a17c, 8007a19c
             return 3;
         }
         public short Update(WorldMapCutscene map, WorldMapTaskSlot slot)

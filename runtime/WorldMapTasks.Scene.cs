@@ -283,6 +283,7 @@ public sealed partial class WorldMapTasks
             // A model scaled to nothing (the wake's first frames, ScaleMatrix by 0) draws nothing.
             if (Mathf.IsZeroApprox(basis.Determinant())) { node.Visible = false; continue; }
             node.Visible = true;
+            PresentPackets(node, instance.Packets, cutscene.DrawBuffer);
             node.Basis = flip * basis * flip; node.Position = new Vector3(origin.X, -origin.Y, origin.Z) / 64f;
         }
     }
