@@ -177,7 +177,10 @@ public sealed class WorldMapCamera
     private int ChunksX => Program.MapRecords[_map.Configuration].ChunksX;
     private int ChunksZ => Program.MapRecords[_map.Configuration].ChunksZ;
 
-    private void Look(int distance, short pitch) => WorldMapCutscene.Look(Camera, Up, Target[1], distance, pitch, Yaw, Roll);
+    private void Look(int distance, short pitch) { WorldMapCutscene.Look(Camera, Up, Target[1], distance, pitch, Yaw, Roll); Looks++; }
+    /// <summary>Calls of 80096f18 so far (80091fc4, 800920ac): each ends leaving (0, -0x1000, 0) at the scratch 1f8000a0
+    /// (80097030..80097044), which the Yggdrasil's next frame may read (WorldMapShip.LookAngles).</summary>
+    public int Looks { get; private set; }
 
     private void Camera10(ReadOnlySpan<int> followed)
     {

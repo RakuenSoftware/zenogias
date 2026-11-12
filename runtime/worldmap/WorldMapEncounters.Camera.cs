@@ -41,11 +41,20 @@ public sealed partial class WorldMapEncounters
     {
         var camera = Camera ?? throw new InvalidOperationException("The camera tasks run before the set-up's 80091430 / 80091b54.");
         // Slot 8 first (800907f4; on the return from a battle its resume 800907c4).
-        if (_partsResume) { _partsResume = false; ShipParts?.Resume(); } else ShipParts?.Frame();
+        if (_partsResume) { _partsResume = false; ShipParts?.Resume(); }
+        else if (ShipParts is { } spun)
+        {
+            spun.Frame();
+            // 800909b4..800909ec: slot 8's update leaves its angles at 1f8000a0 (its resume 800907c4 does not).
+            Ship?.PartsAngles(spun.AngleTwo, Package.Placements[2].RotationZ);
+        }
         // 8009d52c: the Yggdrasil under control writes its heading there (8008e830, 8008ed2c, 80090614).
         if (Gear == null && Ship is { State: not 1 } mover) heading = mover.Heading;
         else if (Departure is { } departure) heading = departure.Heading;
-        if (camera.Frame(held, Followed(), heading) == 0xb)
+        int looks = camera.Looks;
+        int answer = camera.Frame(held, Followed(), heading);
+        if (camera.Looks != looks) Ship?.LookAngles(Package.Program);
+        if (answer == 0xb)
             (Ship ?? throw new NotSupportedException("Camera slot 9 sends message 0xb (800917ac) with no Yggdrasil task.")).Send(0xb);
     }
 }

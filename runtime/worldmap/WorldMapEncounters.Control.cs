@@ -79,7 +79,9 @@ public sealed partial class WorldMapEncounters
     /// <summary>8008e2b0: an aboard arrival in mode 1 starts the ship in state 3 at the arrival place and the party heading
     /// 8009c584 (8008e2e4), both from the one arrival routine (<see cref="WorldMapArrivalRoutine"/>: the entry point with
     /// +0x231c, or with travel flag 0x2000 the saved Yggdrasil place and +0x1832).</summary>
-    public void BeginShip(XenoWorld world, WorldMapArrivalPlace place)
+    /// <para>Arrival mode 2 (<paramref name="arrivalMode"/>) starts the hull's surfacing (8008e474 -> state 0x24) in place of the
+    /// init's state; every other step of the init is the same.</para>
+    public void BeginShip(XenoWorld world, WorldMapArrivalPlace place, int arrivalMode = 1)
     {
         var travel = world.WorldMap; var rules = Package.Controls ?? throw new InvalidOperationException("The installed map predates the converted Yggdrasil control.");
         if (!travel.Aboard) throw new InvalidOperationException("A mode-1 Yggdrasil arrival needs the party aboard (travel flag 0x4000).");
@@ -89,6 +91,8 @@ public sealed partial class WorldMapEncounters
             ? WorldMapShip.Flying(Package, rules, travel.YggdrasilType, x << 12, place.Y ?? throw new InvalidOperationException("A travel-mode-7 arrival reads the arrival place's y (8008e388, 8009c5b0), which the arrival left unset."), z << 12, heading, world.PartyCount)
             : new WorldMapShip(Package, rules, travel.TravelMode(false), travel.YggdrasilType, x << 12, z << 12, heading, world.PartyCount);
         Ship.Camera = Camera;
+        if (arrivalMode == 2) Ship.Surface();
+        else if (arrivalMode != 1) throw new InvalidOperationException($"Arrival mode {arrivalMode} hands the map to a scripted Yggdrasil (BeginDeparture), not to the player's ship.");
         // 8008e300 / 8008e3a0: the init writes its place (with its height) to 8009d55c.
         _partyX = Ship.X; _partyZ = Ship.Z; _partyY = Ship.Y;
         // 8008e458..8008e470: the init stores the place (8008e034) and the heading as the saved ones before the first frame
@@ -555,7 +559,8 @@ public sealed partial class WorldMapEncounters
                 _parkedGear = null; _parkedFollowers[0] = _parkedFollowers[1] = null;
             }
             else if (happened == WorldMapShipEvent.Exit) Confirmed = 1;
-            else if (happened == WorldMapShipEvent.Dock) throw new InvalidOperationException("The Yggdrasil docking sequence (exit kind 2, 8008f2a4, states 0x20..0x22) is not converted.");
+            // The dock (8008f2a4) runs in the ship's states 0x20..0x22; their end leaves the map (8008faac: 8009d554 = 0).
+            else if (happened == WorldMapShipEvent.Docked) Enabled = false;
             else if (happened == WorldMapShipEvent.Bridge) throw new InvalidOperationException("The return to the Yggdrasil bridge (triangle, 8007193c -> 290:3) is not converted.");
         }
         SeaObjects?.Advance(world);   // the object tasks (slots 15..) after the movers (slots 4..7)

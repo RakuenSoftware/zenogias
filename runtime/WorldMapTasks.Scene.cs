@@ -256,6 +256,10 @@ public sealed partial class WorldMapTasks
         }
     }
 
+    /// <summary>80071c7c..80071c84 keep b+6 at 8009d3c8; 80072108..80072144 load it into [8006259c]; 800725a0..800725a4 register it.</summary>
+    private static readonly (long Address, uint Code)[] PlayableSoundSet =
+        [(0x80071c7c, 0x24420006), (0x80071c84, 0xac22d3c8), (0x80072108, 0x8c84d3c8), (0x80072144, 0xac22259c), (0x800725a0, 0x8c84259c), (0x800725a4, 0x0c00e10a)];
+
     /// <summary>One map frame (update 0x80072238): the party task, the movers and the map loop's checks.</summary>
     public void Frame(XenoWorld world)
     {
@@ -269,6 +273,17 @@ public sealed partial class WorldMapTasks
             foreach (var (routine, a, b) in yggdrasil.MusicCalls)
                 if (routine == WorldMapShip.MusicVolume) _music.Sound.FadeMusic(a, b);
                 else { _music.Sound.PlayMusic(_music.MapFile(a), _music.Bank); _music.Sound.FadeMusic(0x7f, 0); }
+        // Arrival mode 5's sound (80090340: 80039e60 on the record's set, the playable set-up's [8006259c] = map file b+6,
+        // 80072104..80072144, registered at 800725a4).
+        if (_owner.Departure is { } sequence)
+            foreach (var call in sequence.Calls)
+                if (call.Routine == WorldMapCutsceneRoutines.SoundStart)
+                {
+                    foreach (var (address, code) in PlayableSoundSet)
+                        if (_map.Program.Code(address) != code) throw new System.IO.InvalidDataException($"Unverified playable sound set: {address:x8} holds {_map.Program.Code(address):x8}, expected {code:x8}.");
+                    _soundSet ??= _music.Sound.RegisterSet(_music.MapFile(6));
+                    _music.Sound.PlaySetSound(_soundSet.Value.Identifier, call.Arguments[0]);
+                }
         // The draw task (slot 14) after the movers, in its order: 80089748 and 80089c78 (80071a98 / 80071aa0, with the scene
         // camera's view), the landmark draw 800848f4 over the object tasks' instances (80071ac0), then the draw clock (80071b44).
         // Slots 9 and 10 after the movers (the held pad turns the heading by L1/R1), then the draw task's view 80097440.
@@ -373,6 +388,11 @@ public sealed partial class WorldMapTasks
     /// confirm (8008c9b4 / 8008faac); a dock (kind 2) is the ship's own sequence.</summary>
     private void Exits(XenoWorld world)
     {
+        // 8008faac after the dock (state 0x22): 8009d7cc = 0 leaves through the record 8009d7d8 the circle was pressed in
+        // (80071118..8007118c), wherever the hull now is.
+        if (_owner.Ship is { Docked: true, DockExit: { } dock }) { Leave(world, dock.Field | dock.FieldFlags, dock.Entry); return; }
+        // States 0x20..0x26 and 0x40 run no exit test (80094238): the shown name stays as it was.
+        if (_owner.Ship is { State: >= 0x20 and <= 0x26 or 0x40 }) return;
         if (SeaObjectExit(world)) return;
         int group = _owner.ExitGroup, record = group >= 0 ? _map.ExitAt(group, _owner.X, _owner.Z) : -1;
         if ((group, record) != _inside)
