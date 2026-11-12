@@ -217,13 +217,16 @@ public sealed partial class XenoSound : Xeno.Field.IFieldSound, Xeno.Media.ICdVo
             if (!_holdNext)
             {
                 (_music, _musicMemory) = Driver.OpenMusic(_sequence!);
-                if (MusicStartVolume == -1) Driver.StartMusic(_music, 0x7f, 0);
+                // A pack's replacement plays in the piece's place; the driver runs the sequence silent (its timing words stay).
+                _replaced = music != 0xff && Replacement?.Has(music) == true;
+                if (MusicStartVolume == -1 && !_replaced) Driver.StartMusic(_music, 0x7f, 0);
                 else { Driver.StartMusic(_music, 0, 0); Driver.SetMusicVolume(_music, 0, 0); }
+                if (_replaced) Replacement!.Start(music, MusicStartVolume == -1 ? 1 : 0);
             }
             else
             {
                 _music = _held; _musicMemory = _heldMemory; _held = 0; _heldMemory = 0; _holdNext = false;
-                Driver.ResumeMusic(_music, 0x7f, 0xf0);
+                ResumeHeld();
             }
             _sequenceRead = false; _opened = true; CurrentMusic = music;
         }
@@ -267,7 +270,7 @@ public sealed partial class XenoSound : Xeno.Field.IFieldSound, Xeno.Media.ICdVo
         ReleaseMusic();
         if (_held == 0) return;
         _music = _held; _musicMemory = _heldMemory; _held = 0; _heldMemory = 0;
-        Driver.ResumeMusic(_music, 0x7f, 0xf0); _opened = true; _active = true;
+        ResumeHeld(); _opened = true; _active = true;
     }
 
     /// <summary>80085eec: closes a held piece (8004f2fc).</summary>
@@ -275,6 +278,7 @@ public sealed partial class XenoSound : Xeno.Field.IFieldSound, Xeno.Media.ICdVo
     {
         if (_held == 0) return;
         Driver.StopMusic(_held); Driver.CloseMusic(_held, _heldMemory); _held = 0; _heldMemory = 0;
+        if (_heldReplaced) { Replacement!.CloseHeld(); _heldReplaced = false; }
     }
 
     /// <summary>8001b66c: when started (8004f36c), stops the piece (closing or holding it, 8001b5e8) and frees its bank (8001b5a8).</summary>
@@ -287,6 +291,7 @@ public sealed partial class XenoSound : Xeno.Field.IFieldSound, Xeno.Media.ICdVo
                 Driver.StopMusic(_music);
                 if (_holdNext) { if (_held != 0) Driver.CloseMusic(_held, _heldMemory); _held = _music; _heldMemory = _musicMemory; }
                 else Driver.CloseMusic(_music, _musicMemory);
+                ReleaseReplacement(_holdNext);
                 _music = 0; _musicMemory = 0; _opened = false;
                 _holdNext = false;                                 // 8001b658: the hold request is consumed
             }
@@ -296,7 +301,12 @@ public sealed partial class XenoSound : Xeno.Field.IFieldSound, Xeno.Media.ICdVo
     }
 
     /// <summary>Music volume ramp (8003a89c): volume 0..127 over <paramref name="ticks"/> driver ticks (240 Hz).</summary>
-    public void FadeMusic(int volume, int ticks) { if (_music != 0) Driver.SetMusicVolume(_music, volume, ticks); }
+    public void FadeMusic(int volume, int ticks)
+    {
+        if (_music == 0) return;
+        if (_replaced) { Replacement!.Fade(Math.Clamp(volume, 0, 0x7f) / 127f, ticks / 240f); return; }
+        Driver.SetMusicVolume(_music, volume, ticks);
+    }
     /// <summary>The CD-input volume (80038d18): 0..0x7fff, at once (ticks 0) or over <paramref name="ticks"/> driver ticks.</summary>
     public void RampCdVolume(int volume, int ticks) => Driver.SetCdVolume(volume, ticks);
     /// <summary>The CD-input volume the driver hands to the SPU now (0..0x7fff).</summary>

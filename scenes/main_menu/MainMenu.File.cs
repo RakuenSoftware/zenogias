@@ -5,8 +5,8 @@ namespace Xeno;
 
 /// <summary>
 /// The File entry: its option list (<see cref="FileScreenState"/>) and the save slots the chosen operation works on. On the
-/// disc path Save goes through the retail block choice and its windows (<see cref="FileSaveChoice"/>); Copy and Delete (and
-/// the converted reference) still list the native slots. One operation returns to the main menu.
+/// disc path Save goes through the retail block choice and its windows (<see cref="FileSaveChoice"/>); Copy and Delete still
+/// list the native slots. One operation returns to the main menu.
 /// </summary>
 public partial class MainMenu
 {

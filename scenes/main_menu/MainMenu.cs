@@ -19,21 +19,14 @@ public partial class MainMenu : CanvasLayer
     public bool IsOpen => State.IsOpen;
     public string Status => _status.Text;
 
-    /// <summary>Loads the installed catalogue once; an installation made before the main menu was converted has none.</summary>
-    public bool Prepare(XenogearsAssets assets)
-    {
-        if(Catalog!=null)return true;
-        if(!assets.ResolvedAssets.TryGetValue("main_menu.catalog",out string? path))return false;
-        using var document=System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(path));
-        Catalog=new(document.RootElement);return true;
-    }
+    /// <summary>The disc's main-menu tables (<see cref="DiscMenuCatalogs"/>).</summary>
     public void Prepare(MainMenuCatalog catalog) => Catalog=catalog;
 
     /// <summary>Presents the menu over an accepted request; <paramref name="closed"/> runs once the player leaves.</summary>
     public Error Present(XenoWorld world,int variant,int requestMode,Action closed)
     {
         if(Catalog==null || IsOpen || !State.Open(world,variant,requestMode))return Error.InvalidParameter;
-        _closed=closed;_menuVram=null;_menuTicks=1;_openingFrame=0;Build();Refresh("");return Error.Ok;
+        _closed=closed;_menuVram=null;_menuTicks=1;_openingFrame=0;_entryFrame=-1;_closeFrame=-1;_sinceClose=-1;_entryMatrix=null;_lastClose=null;_arcUndimmed=false;Build();Refresh("");return Error.Ok;
     }
     private void Close()
     {
@@ -100,6 +93,9 @@ public partial class MainMenu : CanvasLayer
         if(!IsOpen)return MainMenuResult.None;
         // The opening (801d2dxx) reads the pad every frame (801c7bf4) but acts on none of it: a press is lost.
         if(Opening)return MainMenuResult.None;
+        // An entry's opening (the build, the panels' slide-out 801d29a8, the zoom, the options' unfold) reads the pad in its
+        // own loops and acts on none of it.
+        if(Entering || Closing)return MainMenuResult.None;
         if(_file!=null)return PressFile(input);
         if(_gearEquip!=null)return PressGearEquip(input);
         if(_gearAbilities!=null)return PressGearAbilities(input);
@@ -109,6 +105,7 @@ public partial class MainMenu : CanvasLayer
         if(_skills!=null)return PressSkills(input);
         if(_items!=null)return PressItems(input);
         if(_statusScreen!=null)return PressStatus(input);
+        var top=State.Campaign is { } campaign?Xeno.Menu.MenuViews.Main(campaign,State.Party,State.Cursor,campaign.PlayTime):null;
         var result=State.Press(input switch
         {
             "up"=>MainMenuInput.Up,"down"=>MainMenuInput.Down,"left"=>MainMenuInput.Left,"right"=>MainMenuInput.Right,
@@ -116,6 +113,10 @@ public partial class MainMenu : CanvasLayer
             _=>throw new ArgumentException("Unknown main-menu input: "+input)
         });
         if(result==MainMenuResult.Closed){Close();return result;}
+        // A cursor move builds the arc again (801e8978): the undimmed packets a close left are gone.
+        if(result==MainMenuResult.Moved)_arcUndimmed=false;
+        // Status, Equip, Items, Abilities and Gear open over the top level frame by frame (MenuEntry); a refusal redraws it.
+        if(result==MainMenuResult.Entered && State.Entry is MainMenuEntry.Status or MainMenuEntry.Equip or MainMenuEntry.Items or MainMenuEntry.Abilities or MainMenuEntry.Gear)BeginEntry(top);
         if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.Items)
         {
             _items=new ItemsScreenState(Catalog!.Items);
@@ -202,7 +203,7 @@ public partial class MainMenu : CanvasLayer
         var screen=_statusScreen!;
         int code=input switch { "right"=>0,"down"=>1,"left"=>2,"up"=>3,"accept"=>4,"cancel"=>5,"next"=>9,"previous"=>10,_=>throw new ArgumentException("Unknown Status input: "+input) };
         var result=screen.Press(code);
-        if(result==StatusScreenResult.Closed){_statusScreen=null;Build();Refresh("");return MainMenuResult.Moved;}
+        if(result==StatusScreenResult.Closed){_statusScreen=null;BeginClose();Build();Refresh("");return MainMenuResult.Moved;}
         // 801e2e54: the Equip option runs the Equip loop on the member on show.
         if(result==StatusScreenResult.Entered && screen.Option==StatusOption.Equip && OpenEquip(screen.Member))return MainMenuResult.Moved;
         // 801e2da4: Abilities runs the Ether/Chi list and Skills the deathblow list, both on the member on show.
@@ -271,7 +272,7 @@ public partial class MainMenu : CanvasLayer
         bool open=items.Frame(code);var sound=items.Sound;string used=items.Using.Name;
         // The original spends idle frames closing the use window; they carry no input here.
         while(open && items.Settling)open=items.Frame(ItemsScreenState.NoInput);
-        if(!open){_items=null;Build();Refresh("");return MainMenuResult.Moved;}
+        if(!open){_items=null;BeginClose();Build();Refresh("");return MainMenuResult.Moved;}
         RefreshItems(sound switch { ItemsScreenSound.Used=>$"Used {used}.",ItemsScreenSound.Buzz=>"It would have no effect.",_=>"" });
         return MainMenuResult.Moved;
     }

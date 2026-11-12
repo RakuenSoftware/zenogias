@@ -170,6 +170,7 @@ class ActorSandbox(base.Sandbox):
             self.w(0x800b2264, struct.pack('<i', case['rigs']))
         if 'rig_word' in case: self.w(0x800b234a, struct.pack('<h', case['rig_word']))
         if 'gear_actors' in case: self.w(0x8006f990, struct.pack('<3I', *case['gear_actors']))
+        if 'seats' in case: self.w(0x8006be2c, struct.pack('<3h', *case['seats']))   # the menu's in-Gear snapshot
         if 'walk' in case:
             # fe 06: each actor's triangle per layer (script entity +8), layer l's triangle table 800afb24[l] (14-byte rows,
             # material index byte +0xc).
@@ -209,6 +210,7 @@ class ActorSandbox(base.Sandbox):
                     party=list(struct.unpack('<3I', self.r(PARTY_ACTORS, 12))), in_gear=list(self.r(CAMPAIGN + 0x22b1, 3)), controlled=struct.unpack('<I', self.r(CONTROLLED, 4))[0],
                     calls=[call for call in self.calls if call['name'] not in ('sync', 'talk')],
                     yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
+        if 'seats' in case: after['seats'] = list(struct.unpack('<3h', self.r(0x8006be2c, 6))); after['running'] = struct.unpack('<I', self.r(0x800afd1c, 4))[0]
         if 'gear_actors' in case: after['drawn_objects'] = [(struct.unpack('<I', self.r(ACTORS + actor * 0x5c + 4, 4))[0] - 0x80110000) // 0x100 for actor in range(ACTOR_COUNT)]
         if code[:2] in (b'\xfe\x1f', b'\xfe\x20'):   # the objects' own positions (+0..+8, by object index)
             for actor in range(ACTOR_COUNT): actors[actor]['object_position'] = list(struct.unpack('<3i', self.r(0x80110000 + actor * 0x100, 12)))
@@ -220,6 +222,7 @@ class ActorSandbox(base.Sandbox):
         after['push'] = [struct.unpack('<h', self.r(0x800b218c, 2))[0], struct.unpack('<H', self.r(0x800b2178, 2))[0]]
         if 'rigs' in case:
             after['rigs'] = struct.unpack('<i', self.r(0x800b2264, 4))[0]
+            after['rig_resources'] = list(struct.unpack('<8H', self.r(0x800b21dc, 16)))   # 800b21dc[slot], 93's resource * 2
             for slot in range(8):
                 if self.r(RIGS + 0x40 * slot + 0x34, 1)[0] == 0: self.calls.append(dict(name='rig_pause', args=[slot], ra=0))
             after['calls'] = [call for call in self.calls if call['name'] not in ('sync', 'talk')]
@@ -253,6 +256,7 @@ class ActorSandbox(base.Sandbox):
 
 def instruction(rng, op):
     if op == 0x100000: op = 0x4a
+    if op in (RIDERS, TOGGLE): return bytes([0xfe, 0x1f])   # not run: 800ace24 / 800ace90 is called directly
     def u16(v): return struct.pack('<H', v & 0xffff)
     def literal_or_variable(values): return u16(0x8000 | rng.choice(values)) if rng.random() < 0.7 else u16(base.variable(rng))
     if op == 0x1ca: return bytes([0xfe, 0xca, rng.choice([0, 0, 1, 1, 2, 5])])
@@ -295,6 +299,7 @@ def instruction(rng, op):
     if op in (0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2): return bytes([op]) + literal_or_variable([0, 1, 0x80, 0x400, 0x7ff])
     if op == 0x69: return bytes([op]) + u16(0x8000 | rng.randrange(16))
     if op == 0x22: return bytes([op])
+    if op == 0x93: return bytes([op]) + literal_or_variable([0, 1, 2, 0x10, 0x7f])
     if op == 0x6a: return bytes([op]) + u16(0x8000 | rng.randrange(16))
     if op in (0x10, 0x11):
         # Variable operands only where the variable bank's random words keep the squared distance inside 32 bits; a
@@ -388,8 +393,10 @@ def instruction(rng, op):
 
 
 WALK_TO = 0x100000  # pseudo opcode: 80099ac0 called directly with each slot mode
+RIDERS = 0x100001   # pseudo opcode: 800ace24 (the menu's Gear swap, 800ad978(0)) called directly
+TOGGLE = 0x100002   # pseudo opcode: 800ace90 (the main loop's L2 + R2 swap at 80078930, 800ad978(1)) called directly
 WALK3D = (0x4c, 0x4d, 0x50, 0x51, 0x45, 0x54, 0x55)
-OPCODES = [0x11f, 0x120, *SPRITE_OPS, *LOOK_OPS, 0x1ae, 0x91, 0x1c3, 0x1c4, 0x106, 0x80, 0x1b6, 0x1b8, 0x59, 0x101, 0x147, 0x121, 0xf8, 0xf9, 0xf6, *WALK3D, 0x103, 0x108, 0x104, 0x109, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x1b5, 0x143, 0x144, 0x124, 0x123, 0x58, 0x5c, 0x5d, 0x5e, 0x145, 0x14d, 0x14c, 0x2e, 0x70, 0xd7, 0xd8, 0xd9, 0xfa, 0x89, 0xdb, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
+OPCODES = [0x11f, 0x120, RIDERS, TOGGLE, *SPRITE_OPS, *LOOK_OPS, 0x1ae, 0x91, 0x1c3, 0x1c4, 0x106, 0x80, 0x1b6, 0x1b8, 0x59, 0x101, 0x147, 0x121, 0xf8, 0xf9, 0xf6, *WALK3D, 0x103, 0x108, 0x104, 0x109, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x1b5, 0x143, 0x144, 0x124, 0x123, 0x58, 0x5c, 0x5d, 0x5e, 0x145, 0x14d, 0x14c, 0x2e, 0x70, 0xd7, 0xd8, 0xd9, 0xfa, 0x89, 0xdb, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9, 0x93]
 
 
 def actor_words(rng):
@@ -508,6 +515,33 @@ def main():
                     words['layer'] = rng.randrange(4); words['position'] = [rng.randrange(-3000, 3000) << 16 | rng.randrange(0x10000) for _ in range(3)]
                     words['triangles'] = [rng.randrange(-1, 0x400) for _ in range(4)]; words['walk_height'] = rng.randrange(-0x8000, 0x8000)
                     words['normal'] = [rng.randrange(-0x1000, 0x1001) for _ in range(3)]; words['matrix'] = [rng.randrange(-0x8000, 0x8000) for _ in range(9)] + [rng.randrange(-0x100000, 0x100000) for _ in range(3)]
+            if op == TOGGLE:   # 800ace90 from the main loop: marks by slot 0's +0x22b1 and 8001acf0, then 800ad978(1)
+                pool = rng.sample(range(ACTOR_COUNT), 4)
+                case['gear_actors'] = pool[:3]; case['party'] = [0xff if rng.random() < 0.15 else pool[3] if rng.random() < 0.5 else rng.choice([a for a in range(ACTOR_COUNT) if a != g]) for g in case['gear_actors']]
+                case['characters'] = [rng.choice([0, 1, 2, 5, 0xff]) for _ in range(3)]
+                case['gear_bytes'] = [rng.choice([0xff, rng.randrange(0x30)]) for _ in range(11)]
+                # An empty party slot (80062590 word 0xff) has no actor (8005a444 0xff).
+                case['party'] = [0xff if character == 0xff else actor for actor, character in zip(case['party'], case['characters'])]
+                case['in_gear'] = [rng.choice([0, 1]) for _ in range(3)]; case['seats'] = [rng.choice([0, 1]) for _ in range(3)]
+                case['gears'] = rng.choice([0, 1, 1, 1]); case['field'] = rng.randrange(0x10000)
+                case['call'] = [0x800ace90, 0]
+                for entity in entities: entity['flags0'] |= rng.randrange(2)
+                for words in case['actors']:
+                    words['layer'] = rng.randrange(4); words['position'] = [rng.randrange(-3000, 3000) << 16 | rng.randrange(0x10000) for _ in range(3)]
+                    words['triangles'] = [rng.randrange(-1, 0x400) for _ in range(4)]; words['walk_height'] = rng.randrange(-0x8000, 0x8000)
+                    words['normal'] = [rng.randrange(-0x1000, 0x1001) for _ in range(3)]; words['matrix'] = [rng.randrange(-0x8000, 0x8000) for _ in range(9)] + [rng.randrange(-0x100000, 0x100000) for _ in range(3)]
+            if op == RIDERS:   # 800ace24 after the menu: snapshot 8006be2c against +0x22b1, then 800ad978(0) boards (800ad4d4) or leaves (800acfd0)
+                pool = rng.sample(range(ACTOR_COUNT), 4)   # four actors: a member may be another slot's Gear actor
+                case['gear_actors'] = pool[:3]; case['party'] = [0xff if rng.random() < 0.15 else pool[3] if rng.random() < 0.5 else rng.choice([a for a in range(ACTOR_COUNT) if a != g]) for g in case['gear_actors']]
+                case['characters'] = [rng.choice([0, 1, 2, 5, 0xff]) for _ in range(3)]
+                case['in_gear'] = [rng.choice([0, 1]) for _ in range(3)]; case['seats'] = [rng.choice([0, 1]) for _ in range(3)]
+                case['gears'] = rng.choice([0, 1, 1, 1]); case['field'] = rng.randrange(0x10000)
+                case['call'] = [0x800ace24, 0]
+                for entity in entities: entity['flags0'] |= rng.randrange(2)
+                for words in case['actors']:
+                    words['layer'] = rng.randrange(4); words['position'] = [rng.randrange(-3000, 3000) << 16 | rng.randrange(0x10000) for _ in range(3)]
+                    words['triangles'] = [rng.randrange(-1, 0x400) for _ in range(4)]; words['walk_height'] = rng.randrange(-0x8000, 0x8000)
+                    words['normal'] = [rng.randrange(-0x1000, 0x1001) for _ in range(3)]; words['matrix'] = [rng.randrange(-0x8000, 0x8000) for _ in range(9)] + [rng.randrange(-0x100000, 0x100000) for _ in range(3)]
             if op == 0x11f:   # fe 1f run by a Gear actor (8006f990) of some slot, its member (8005a444) another actor, on foot or not
                 case['gear_actors'] = [rng.choice([0, 0, 1, 2, 3, 0xff]) for _ in range(3)]
                 case['party'] = [rng.randrange(1, ACTOR_COUNT) for _ in range(3)]   # a slot whose Gear actor runs names a member (8005a444 0xff would index past the actors)
@@ -516,6 +550,9 @@ def main():
                 for words in case['actors']: words['layer'] = rng.randrange(4); words['position'] = [rng.randrange(-3000, 3000) << 16 | rng.randrange(0x10000) for _ in range(3)]
             if op == 0x1ca:
                 case['rigs'] = rng.randrange(0, 8); entities[0]['flags12c'] |= rng.randrange(8) << 13; entities[0]['flags4'] |= rng.choice([0, 0x2000])
+            if op == 0x93:   # 93: a free rig slot (800b2264 below the module's eight); +4 bits 0 / 11 / 13 vary (the mask is -0x801)
+                case['rigs'] = rng.randrange(0, 5)   # 800b225f[slot] = 0 reaches the count 800b2264 from slot 5 (the runtime refuses)
+                for entity in entities: entity['flags4'] |= rng.choice([0, 1]) | rng.choice([0, 0x800]) | rng.choice([0, 0x2000])
             if op == 0x1ce: case['rig_word'] = rng.randrange(-0x8000, 0x8000)
             if op in LOOK_OPS:
                 for words in case['actors']: words['look'] = dict(rig=rng.randrange(0x10000), rate=rng.randrange(-0x8000, 0x8000), w134=rng.randrange(1 << 32), lift=rng.randrange(-0x8000, 0x8000))

@@ -5,25 +5,21 @@
     <Compile Include="$(MSBuildThisFileDirectory)../addons/wol_engine/runtime/combat/CommandSequence.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../addons/wol_engine/runtime/party/Roster.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/XenoWorld*.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../runtime/TitleSequence.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/ScriptVariables.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/disc/*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/battling/BattlingMath.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/field/*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/CharacterState.Disc.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../runtime/XenoFieldBindings*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/XenoFieldState.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/FieldLaunchState.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/worldmap/*.cs" />
     <!-- GetTPage / GetClut (MenuPacket.Page, MenuPacket.Clut), shared with the world map's packet writers. -->
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/menu/MenuPackets.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/FieldTransitionState.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../runtime/FieldMovieState.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/BattleHandoffState.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/BattlingState.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/battling/*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/BattleCinematicState.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../runtime/BattleEffectsState.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../addons/wol_engine/runtime/world/ActorPhysicsState.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../addons/wol_engine/runtime/world/ActorJumpState.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../addons/wol_engine/runtime/flow/*.cs" />
@@ -47,7 +43,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuFile.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleState.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/FootDeathblows.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleDrawings.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleControls.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleItems.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleDamageDisplays.cs" />
@@ -60,8 +55,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleEncounter*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/AttackProfile.Import.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleDecisions.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/EnemyDecisionBindings.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/EnemyDecisionState.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleRewards*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/XenogearsCombatRules*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/ai/*.cs" />

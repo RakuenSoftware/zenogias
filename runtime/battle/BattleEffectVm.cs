@@ -159,7 +159,7 @@ public sealed partial class BattleEffectVm
         if (_frameRun == null)
         {
             if (GlobalPause > 0) { GlobalPause--; return; }
-            _inTaskLoop = false; _stepHeld = false; _frameRun = FrameRun().GetEnumerator();
+            _inTaskLoop = false; _stepHeld = false; _heldSteps.Clear(); _frameRun = FrameRun().GetEnumerator();
         }
         else if (ScreenWarp != null) throw new BattleEffectException("The battle frame is resumed while the screen warp still holds it.");
         if (_frameRun.MoveNext()) return;
@@ -175,15 +175,36 @@ public sealed partial class BattleEffectVm
     private bool _inTaskLoop;
 
     /// <summary>The countdown passes of a task (80023210 / the sprite tick's one), each yielding while a c3 54 holds the frame
-    /// and then finishing the step it stopped.</summary>
+    /// and then finishing the steps it stopped (<see cref="ResumeSteps"/>).</summary>
     private IEnumerable<bool> Countdowns(BattleEffectTask task, int passes)
     {
         for (int pass = 0; pass < passes; pass++)
         {
             Countdown(task);
-            while (_stepHeld) { yield return true; _stepHeld = false; Step(task); }
+            foreach (bool held in ResumeSteps()) yield return held;
         }
     }
+
+    /// <summary>The steps a c3 54 stopped, innermost first: each level's step goes on when the instruction that held it left
+    /// the step running (its handler returned advance / continue), so a nested step (82's, 800c1e5c) finishes and then its
+    /// caller's step ends or goes on as the caller's handler decided. Held again inside a level, the levels outside it wait
+    /// behind the new hold.</summary>
+    private IEnumerable<bool> ResumeSteps()
+    {
+        while (_stepHeld)
+        {
+            yield return true;
+            _stepHeld = false;
+            var levels = _heldSteps.ToArray(); _heldSteps.Clear();
+            for (int level = 0; level < levels.Length; level++)
+            {
+                if (levels[level].GoesOn) Step(levels[level].Task);
+                if (_stepHeld) { _heldSteps.AddRange(levels[(level + 1)..]); break; }
+            }
+        }
+    }
+    /// <summary>The steps unwound by the hold, innermost first, with whether each goes on after the instruction it stopped in.</summary>
+    private readonly List<(BattleEffectTask Task, bool GoesOn)> _heldSteps = new();
 
     private IEnumerable<bool> FrameRun()
     {
@@ -195,8 +216,8 @@ public sealed partial class BattleEffectVm
                 if (task.Ticker == BattleEffectTicker.ModuleDrawing) { if (task.ModuleDrawing!.Tick()) EndTask(task); continue; }
                 // 800bac50 / 800bab0c do nothing while 800c3664 is set (sub 11).
                 if (task.Ticker == BattleEffectTicker.Sprite && CombatantsFrozen) continue;
-                if (task.Ticker == BattleEffectTicker.Orbit) { Orbit(task); if (task.Cursor < 0) EndTask(task); continue; }
                 _inTaskLoop = true;
+                if (task.Ticker == BattleEffectTicker.Orbit) { foreach (bool held in Orbit(task)) yield return held; _inTaskLoop = false; if (task.Cursor < 0) EndTask(task); continue; }
                 if (task.Ticker == BattleEffectTicker.Sprite)
                 {
                     for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { foreach (bool held in Countdowns(task, 1)) yield return held; Motion(task); }
@@ -473,8 +494,9 @@ public sealed partial class BattleEffectVm
             for (int guard = 0; guard < 100000; guard++)
             {
                 if (task.Wait != 0 || task.Cursor < 0) return;
-                if (!Execute(task)) return;
-                if (_stepHeld) return;
+                bool goesOn = Execute(task);
+                if (_stepHeld) { _heldSteps.Add((task, goesOn)); return; }
+                if (!goesOn) return;
             }
         }
         finally { _stepDepth--; }

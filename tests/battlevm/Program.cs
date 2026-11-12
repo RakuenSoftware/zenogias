@@ -20,7 +20,6 @@ internal static class Program
             case "scan": return Scanner.Run(new[] { disc1, disc2 }, Option("--report", "/home/virant/dev/wol/xeno-agents/OPCODES_BATTLE.md"));
             case "aicases": return AiRetailCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlevm-work/ai_cases.json"));
             case "airun": return AiDryRun.Run(new[] { disc1, disc2 }, int.Parse(Option("--seeds", "4")));
-            case "encounter": return EncounterProof.Run(Option("--combat", ""), Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--turns", "8")));
             case "eventrun": return EventDryRun.Run(new[] { disc1, disc2 }, int.Parse(Option("--frames", "20000")));
             case "eventbattles": return EventBattles.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--frames", "20000")));
             case "destinations": return FieldDestinations.Run(new[] { disc1, disc2 }, int.Parse(Option("--field", "489")));

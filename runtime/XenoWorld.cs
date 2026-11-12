@@ -8,27 +8,33 @@ namespace Xeno;
 public sealed partial class XenoWorld
 {
     public Roster<int, CharacterState> Roster { get; } = new(3, static character => character.Id);
+    /// <summary>The save record's 0x200 campaign words ([8005a39c]+0x1930), which the world map, menus and the memory-card
+    /// save read and write. A running disc field works on its own bank (800c3a68, FieldVariableBank): field init loads it
+    /// from these (80070b94) and the record step copies it back (800a31a8).</summary>
     public ScriptVariables Variables { get; } = new(0,0x400);
     /// <summary>Game clock set by 94/95/96: the executable's mode word (8004f328; 0xff at boot,
     /// bit 0x80 stopped, bit 0x04 counting down) and field-frame counter (8004f318). Neither is saved.</summary>
     public int ClockMode = 0xff, ClockTicks;
-    /// <summary>One field frame of 800a325c: every 31st frame an unstopped clock steps the minutes
-    /// (high byte) and seconds (low byte) of script variable 10. Returns whether it wrote the word.</summary>
-    public bool StepClock(out int word)
+    /// <summary>One field frame of 800a325c (FieldInterpreter.StepGameClock) over script variable 10. Returns whether
+    /// it wrote the word.</summary>
+    public bool StepClock(out int word) => Xeno.Field.FieldInterpreter.StepGameClock(ClockMode, ref ClockTicks, Variables.Read(10, false), out word);
+    /// <summary>800594d0, the result byte (a battle's result, the load screen's; 0 when a menu module starts). The field's
+    /// record step publishes it as variable 0x46 (800a314c). Not saved: the kernel word starts at 0.</summary>
+    public int ResultByte;
+    /// <summary>8005941c (u16), the party's counted turns of the current or last battle. Every write on the disc: battle
+    /// setup 801e4048 (directory 12 file 2, stage 1 of 801e5840) clears it (BattleEncounter's construction); the battle
+    /// overlay adds one when a party member's command phase returns still counting (800720b4..800720d8,
+    /// XenogearsCombatRules.CommandPhaseReturned). Its one reader is the field's record step, which publishes it as
+    /// variable 0x44 (800a3100), so the save record (+0x1974, card data +0x1178) holds it as of that step. The card load
+    /// does not set the kernel word (no other writer), so a loaded save's variable 0x44 lasts until the next record step.</summary>
+    public int BattleCounter;
+    /// <summary>The play-time bytes 80059484 (hours), 80059420 (minutes), 80059418 (seconds): the vertical-blank step
+    /// 80035e44 counts them from its own frame byte 80059370 (60 frames a second) and stops at 100 hours (800501f8 = 1).
+    /// They count the same vertical blanks as <see cref="PlayTime"/>, so they are read from it.</summary>
+    public (int Hours, int Minutes, int Seconds) PlayClock()
     {
-        word=0;
-        if (++ClockTicks<0x1f) return false;
-        ClockTicks=0;
-        if ((ClockMode&0x80)!=0) return false;
-        int current=Variables.Read(10,false),seconds=current&0xff,minutes=current>>8&0xff;
-        if ((ClockMode&4)==0)
-        {
-            // Retail compares the incremented seconds with 0x3d, so a minute holds 61 steps.
-            if (++seconds>=0x3d) { seconds=0; minutes++; }
-        }
-        else if (seconds!=0) seconds--;
-        else if (minutes!=0) { seconds=0x3b; minutes--; }
-        word=(minutes<<8|seconds&0xff)&0xffff; return true;
+        uint seconds = Math.Min(PlayTime / 60, 100u * 3600);
+        return ((int)(seconds / 3600), (int)(seconds / 60 % 60), (int)(seconds % 60));
     }
     /// <summary>The kernel's rotating picture slots (80059194 / 80059196), which every sprite interpreter (field and battle)
     /// takes from and the game keeps for as long as it runs (not saved).</summary>

@@ -20,8 +20,17 @@ public partial class ValidateDiscTitle : Node
 {
     private string _prefix = "user://disc-title"; private int _captures;
 
+    /// <summary>Milliseconds from the process's start to the game's first C# code (<see cref="LaunchClock"/>). Godot draws
+    /// the boot splash before it starts .NET, so the splash - the first frame the player sees - was on screen by then:
+    /// an upper bound for the first Wol frame.</summary>
+    private double _firstScriptMs;
+    private static double SinceLaunchMs() => LaunchClock.SinceProcessStart(DateTime.Now);
+    /// <summary>--boot fails when the first Wol frame takes longer than this (the owner's limit: under one second).</summary>
+    public const double FirstWolFrameLimitMs = 1000;
+
     public override async void _Ready()
     {
+        _firstScriptMs = LaunchClock.SinceProcessStart(LaunchClock.FirstCode);
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         GetTree().CurrentScene = null;
         int code = 1;
@@ -60,14 +69,10 @@ public partial class ValidateDiscTitle : Node
             var loop = GetNode<TitleLoop>("/root/TitleLoop");
             if (saveRoot == "") throw new ArgumentException("--save-root=DIR is required (the validator does not touch the player's saves).");
             loop.SaveRoot = saveRoot;
-            TitleLoop.ChooseStartupPath();
-            GD.Print($"DISC_TITLE startup disc_path={TitleLoop.DiscFields} disc_root={TitleLoop.DiscRoot}");
-            if (!TitleLoop.DiscFields) throw new Exception("The normal startup did not choose the disc path for the installed discs.");
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
-            // --assets-root=DIR: the content root the game would find (the copy install has no converted manifest).
-            if (Array.Find(OS.GetCmdlineUserArgs(), a => a.StartsWith("--assets-root=", StringComparison.Ordinal)) is { } root) { assets.RootPath = root[14..].TrimEnd('/') + "/"; assets.ReloadAssets(); }
+            if (!XenogearsAssets.CopiedDiscsInstalled) throw new Exception("The copied discs are not installed at " + TitleLoop.DiscRoot + ".");
             if (assets.Failure != "") throw new Exception(assets.Failure);
-            GD.Print($"DISC_TITLE content root={assets.RootPath} converted_manifest={FileAccess.FileExists(assets.RootPath + "manifest.json")} menu_pictures={string.Join(",", assets.MenuTextures.Keys)}");
+            GD.Print($"DISC_TITLE startup disc_root={TitleLoop.DiscRoot} packs={assets.EnabledPacks.Count}");
 
             if (boot)
             {
@@ -266,8 +271,8 @@ public partial class ValidateDiscTitle : Node
         GD.Print($"DISC_TITLE map_save campaign={file} progress={world.Variables.Read(0, false)} resume={resume.Field:x}/{resume.Position}/{resume.Camera:x}/{resume.Entry}");
         loop.ChangeField(resume.Field, resume.Position, new WorldMapArrival(resume.Camera, resume.Entry));
         ulong end = Time.GetTicksMsec() + 60000;
-        while (Time.GetTicksMsec() < end && !(IsInstanceValid(loop.FieldView) && loop.FieldView!.WorldMapTasks != null && loop.FieldView.ScriptState?.WorldMap is { FadeFrames: 0, Enabled: true })) { await Frame(); Fail(loop); }
-        var owner = loop.FieldView!.ScriptState!.WorldMap!;
+        while (Time.GetTicksMsec() < end && !(IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null && loop.WorldMapView.State?.WorldMap is { FadeFrames: 0, Enabled: true })) { await Frame(); Fail(loop); }
+        var owner = loop.WorldMapView!.State!.WorldMap!;
         GD.Print($"DISC_TITLE map arrived at=({owner.X >> 12},{owner.Z >> 12}) source={owner.Arrival?.Source} gear={owner.Gear != null}");
         // A party in its Gears leaves them first (L2+R2, served by 800714c8 once the arrival fade is over), as a player does
         // to walk.
@@ -306,8 +311,8 @@ public partial class ValidateDiscTitle : Node
         await Tap("ui_accept"); await Seconds(0.4); await Capture("map-continue-slots");
         await Tap("ui_accept");
         end = Time.GetTicksMsec() + 120000;
-        while (Time.GetTicksMsec() < end && !(IsInstanceValid(loop.FieldView) && loop.FieldView!.WorldMapTasks != null && loop.FieldView.ScriptState?.WorldMap?.Arrival != null)) { if (loop.DiscLoadScreenOpen || IsInstanceValid(loop.DiscField)) await Tap("ui_accept"); else await Frame(); Fail(loop); }
-        var after = loop.FieldView?.ScriptState?.WorldMap ?? throw new Exception($"Continue did not start the world map (field {loop.FieldId}).");
+        while (Time.GetTicksMsec() < end && !(IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null && loop.WorldMapView.State?.WorldMap?.Arrival != null)) { if (loop.DiscLoadScreenOpen || IsInstanceValid(loop.DiscField)) await Tap("ui_accept"); else await Frame(); Fail(loop); }
+        var after = loop.WorldMapView?.State?.WorldMap ?? throw new Exception($"Continue did not start the world map (field {loop.FieldId}).");
         var place = after.Arrival!.Value;
         GD.Print($"DISC_TITLE map continue field={loop.FieldId} source={place.Source} at=({place.X >> 12},{place.Z >> 12}) heading={place.Heading} saved=({saved0.Item1},{saved0.Item2},{saved0.Item3}) gold={loop.Campaign!.Gold}/{gold} resume_mark={loop.Campaign.WorldMap.Resume}");
         if (place.Source != WorldMapArrivalSource.SavedPlace || place.X >> 12 != saved0.Item1 || place.Z >> 12 != saved0.Item2) throw new Exception("Continue did not resume at the saved place.");
@@ -318,7 +323,7 @@ public partial class ValidateDiscTitle : Node
     /// <summary>
     /// File / Save after its option, as a player plays it: the block choice on the first block (Confirm), "This block is
     /// free. Save?" (Left to Yes, Confirm), "Finished" (Confirm). Each screen is the menu program's drawing (captured, its
-    /// lines counted); on the converted reference Save still lists the slots (one Confirm saves the first).
+    /// lines counted).
     /// </summary>
     private async Task SaveOnFirstBlock(TitleLoop loop, string prefix)
     {
@@ -416,12 +421,27 @@ public partial class ValidateDiscTitle : Node
     /// disc path and starts the title loop) runs as the launch runs it; the boot movie plays to its end with no input
     /// (game mode 6); the title field starts and waits for confirm; the load screen opens on Continue; Up to New Game and
     /// confirm; the opening movie (the title script's fe 60) plays for --movie-seconds, then circle skips it as the
-    /// player may (mode bit 0x80); field 4 starts. Each stage is captured.
+    /// player may (mode bit 0x80); field 4 starts. Each stage is captured. The launch must be Wol-branded (boot splash and
+    /// window icon) and the first Wol frame must be on screen within <see cref="FirstWolFrameLimitMs"/> of the process's
+    /// start; the time to the boot movie's first frame is reported with it.
     /// </summary>
     private async Task Boot(TitleLoop loop)
     {
+        // The first frame is the Wol splash: Godot's boot splash is the WoL emblem over "Wol engine" (no Godot logo), and
+        // the window icon is the emblem.
+        string splash = ProjectSettings.GetSetting("application/boot_splash/image").AsString(), icon = ProjectSettings.GetSetting("application/config/icon").AsString();
+        if (!ProjectSettings.GetSetting("application/boot_splash/show_image").AsBool() || splash != "res://assets/branding/wol_splash.png" || icon != "res://assets/branding/wol_icon.png")
+            throw new Exception($"The launch is not Wol-branded: boot splash '{splash}', icon '{icon}'.");
+        foreach (string path in new[] { splash, icon })
+            using (var image = Image.LoadFromFile(path)) if (image == null || image.IsEmpty()) throw new Exception("Cannot load the launch image " + path + ".");
+        // The window title: Godot sets "<name> (DEBUG)" on a debug build (the editor binary) and "<name>" on a release
+        // build (main/main.cpp, Main::start); the release check (packaging/check_export_linux.sh) expects debug_build=False.
+        GD.Print($"DISC_TITLE window name=\"{ProjectSettings.GetSetting("application/config/name").AsString()}\" debug_build={OS.IsDebugBuild()} template={OS.HasFeature("template")}");
         var scenes = GetNode<Wol.Engine.SceneManager>("/root/SceneManager");
-        await scenes.ChangeScene(ProjectSettings.GetSetting("application/run/main_scene").AsString(), 0);
+        // --launch-scene=PATH: the game's main scene when this validator was started as the main scene (an exported release
+        // takes no scene argument, so its validation run names this scene in override.cfg; packaging/check_export_linux.sh).
+        string launch = Array.Find(OS.GetCmdlineUserArgs(), a => a.StartsWith("--launch-scene=", StringComparison.Ordinal))?[15..] ?? ProjectSettings.GetSetting("application/run/main_scene").AsString();
+        await scenes.ChangeScene(launch, 0);
         ulong end = Time.GetTicksMsec() + 30000;
         while (Time.GetTicksMsec() < end && loop.Boot == null && loop.FieldId < 0) { await Frame(); Fail(loop); }
         var program = loop.Boot ?? throw new Exception("The launch did not start the boot movie (game mode 6).");
@@ -433,6 +453,12 @@ public partial class ValidateDiscTitle : Node
             Fail(loop);
             if (View() is { } view && view.ShownFrame >= 0)
             {
+                if (lastFrame < 0)
+                {
+                    double movieMs = SinceLaunchMs();
+                    GD.Print($"DISC_TITLE startup_timing first_wol_frame_by_ms={_firstScriptMs:0} boot_movie_first_frame_ms={movieMs:0} limit_ms={FirstWolFrameLimitMs:0}");
+                    if (_firstScriptMs > FirstWolFrameLimitMs) throw new Exception($"The first Wol frame took {_firstScriptMs:0} ms from the process's start (limit {FirstWolFrameLimitMs:0} ms).");
+                }
                 lastFrame = view.ShownFrame;
                 if (next < wanted.Length && lastFrame >= wanted[next]) { await Capture($"logo-frame{wanted[next]}"); GD.Print($"DISC_TITLE boot_movie file={program.MovieFile} frame={lastFrame}"); next++; }
             }

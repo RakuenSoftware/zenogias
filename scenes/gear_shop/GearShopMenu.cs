@@ -15,13 +15,11 @@ namespace Xeno;
 /// </summary>
 public partial class GearShopMenu : CanvasLayer
 {
-    private FieldView? _owner;
-    /// <summary>The merchant's request owner (an installed field's, or a disc field's) and the disc path's completion.</summary>
+    /// <summary>The merchant's request owner (the field's) and its completion.</summary>
     private GearShopState? _state;
     private Action? _closed;
     private PresentationReceipt _receipt;
     private TitleLoop _loop=null!;
-    private bool _fieldProcessing;
     private MenuProgram? _program;
     private XenoFont? _font;
     private MenuVram? _vram;
@@ -43,36 +41,23 @@ public partial class GearShopMenu : CanvasLayer
     private int _optionsFrame=-1;
     /// <summary>The opening's frames (the arc unfolding, the marks) are on show; presses are lost meanwhile.</summary>
     public bool Opening => _state!=null && (_openingFrame>=0 || _optionsFrame>=0);
-    private double _accumulator;
+    private double _accumulator,_gearAccumulator;
     public bool IsOpen => _state!=null;
     public GearShopState? State => _state;
     /// <summary>The packets of the retail frame shown last (null while a sub-screen list shows).</summary>
     public MenuOrderTable? DrawnFrame { get; private set; }
 
-    public Error Open(FieldView owner)
-    {
-        if(IsOpen || owner.ScriptState?.GearShop is not { Receipt:{ } receipt,Campaign:not null } state)return Error.InvalidParameter;
-        _loop=GetNode<TitleLoop>("/root/TitleLoop");_owner=owner;_state=state;_closed=null;_receipt=receipt;_fieldProcessing=owner.Field.IsPhysicsProcessing();
-        _loop.Paused=true;owner.Field.SetPhysicsProcess(false);Prepare();ShowPage();return Error.Ok;
-    }
     /// <summary>A disc field's Gear merchant (menu request 5): <paramref name="state"/> already holds the request;
     /// <paramref name="closed"/> runs once the player leaves (the menu service's tail).</summary>
     public Error OpenDisc(GearShopState state,in PresentationReceipt receipt,Action closed)
     {
         if(IsOpen || state.Receipt!=receipt || state.Campaign==null)return Error.InvalidParameter;
-        _loop=GetNode<TitleLoop>("/root/TitleLoop");_owner=null;_state=state;_closed=closed;_receipt=receipt;Prepare();ShowPage();return Error.Ok;
+        _loop=GetNode<TitleLoop>("/root/TitleLoop");_state=state;_closed=closed;_receipt=receipt;Prepare();ShowPage();return Error.Ok;
     }
     public void Close()
     {
-        var state=_state;if(state==null)return;var owner=_owner;var receipt=_receipt;var closed=_closed;HideRetail();_owner=null;_state=null;_closed=null;
-        if(owner==null){state.Finish(receipt);closed?.Invoke();return;}
-        if(owner.ScriptEvents!=null)owner.Field.SetPhysicsProcess(_fieldProcessing);
-        _loop.FieldGearShopFinished(owner,receipt);
-    }
-    public void Cancel(FieldView owner,in PresentationReceipt receipt)
-    {
-        if(_owner!=owner || _receipt!=receipt)return;HideRetail();_owner=null;_state=null;
-        if(owner.ScriptEvents!=null)owner.Field.SetPhysicsProcess(_fieldProcessing);
+        var state=_state;if(state==null)return;var receipt=_receipt;var closed=_closed;HideRetail();ReleaseGear();_state=null;_closed=null;
+        state.Finish(receipt);closed?.Invoke();
     }
 
     /// <summary>The Gear merchant program, its bundle and the font from the disc (once) and the VRAM its start fills.</summary>
@@ -91,8 +76,9 @@ public partial class GearShopMenu : CanvasLayer
             // The program's own backdrop: its frame routine clears the drawing area to black before each frame (801cc2c0:
             // ClearImage([work+1d4h], 0, 0, 0): the drawing environment's area at its start); nothing of the field shows behind the menu and the Gear.
             var cleared=new ColorRect {Color=Colors.Black};cleared.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_retailLayer.AddChild(cleared);
-            _retailCanvas=new ScreenPolygonCanvas();_retailCanvas.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_retailLayer.AddChild(_retailCanvas);
+            _retailCanvas=MenuFramePresenter.Canvas();_retailLayer.AddChild(_retailCanvas);
         }
+        if(_state!=null)PrepareGear(_state);
     }
 
     /// <summary>
@@ -192,6 +178,9 @@ public partial class GearShopMenu : CanvasLayer
     public override void _PhysicsProcess(double delta)
     {
         if(_state is not { } state || _program==null)return;
+        // The Gear's frames (801cbda0's camera step, 801e7d14) at 60 Hz, whatever the menu shows.
+        _gearAccumulator+=delta*60;
+        while(_gearAccumulator>=1-.000001){_gearAccumulator-=1;ShowGear(state);StepGear(state);}
         if(_openingFrame>=0 || _optionsFrame>=0)
         {
             _accumulator+=delta*60;bool advanced=false;

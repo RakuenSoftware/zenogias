@@ -17,7 +17,7 @@ from unicorn.mips_const import UC_MIPS_REG_0, UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.xenogears_disc import XenogearsDisc, unpack
 from retail_camera_cases import Gte, s16
 
 BASE, RETURN = 0x8006faf0, 0x80001000

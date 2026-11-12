@@ -19,7 +19,7 @@ public partial class ValidateDiscWorldMap
     {
         _mapMenuDone = true;
         var world = loop.Campaign ?? throw new InvalidOperationException("The map has no campaign.");
-        var owner = loop.FieldView!.ScriptState!.WorldMap!; int x = owner.X, z = owner.Z;
+        var owner = loop.WorldMapView!.State!.WorldMap!; int x = owner.X, z = owner.Z;
         var leader = world.Roster.Active[0];
         // A player presses once the map has faded in (80071890 drops a request during the fade, 8009c178) and stands
         // outside every exit region; the party is left standing.
@@ -41,9 +41,17 @@ public partial class ValidateDiscWorldMap
         async Task Enter(MainMenuEntry entry)
         {
             while (menu.State.Cursor != (int)entry) await Tap("ui_up");
-            await Tap("ui_accept"); await Pause(0.3);
+            await Tap("ui_accept");
+            // The entry's opening (MenuEntry) loses presses until it ends.
+            for (int frame = 0; menu.Entering && frame < 600; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            await Pause(0.3);
         }
-        async Task Leave(MainMenuEntry entry) { for (int i = 0; i < 6 && menu.IsOpen && !(menu.State.Cursor == (int)entry && TopLevel(menu)); i++) await Tap("ui_cancel"); }
+        async Task Leave(MainMenuEntry entry)
+        {
+            for (int i = 0; i < 6 && menu.IsOpen && !(menu.State.Cursor == (int)entry && TopLevel(menu)); i++) await Tap("ui_cancel");
+            // The entry's closing loses presses until it ends.
+            for (int frame = 0; menu.Closing && frame < 600; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
         // Items: the first listed item on the first member (the cursor starts on the list; confirm picks it, confirm uses it).
         long hp = leader.Hp; var items = world.Inventory.Categories[0]; int firstItem = -1, firstQuantity = 0;
         foreach (var stack in items) if (stack.Item != 0 && stack.Quantity > 0) { firstItem = stack.Item; firstQuantity = stack.Quantity; break; }
@@ -69,7 +77,7 @@ public partial class ValidateDiscWorldMap
         while (menu.IsOpen) await Tap("ui_cancel");
         for (int frame = 0; frame < 10; frame++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
         if (loop.Failure != "") throw new InvalidOperationException(loop.Failure.Split('\n')[0]);
-        var after = loop.FieldView!.ScriptState!.WorldMap!;
+        var after = loop.WorldMapView!.State!.WorldMap!;
         GD.Print($"DISC_WORLDMAP menu closed paused={loop.Paused} same_campaign={ReferenceEquals(loop.Campaign, world)} same_map={ReferenceEquals(after, owner)} at=({after.X >> 12},{after.Z >> 12}) before=({x >> 12},{z >> 12})");
         if (!ReferenceEquals(loop.Campaign, world) || !ReferenceEquals(after, owner) || loop.Paused) throw new InvalidOperationException("The map did not resume its own state after the menu.");
     }

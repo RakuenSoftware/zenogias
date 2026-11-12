@@ -32,7 +32,7 @@ public enum BattleReturnMode : byte { Reveal=0, BrightnessRamp=1 }
 /// <param name="StarterMusic">The starter plays the battle piece and brings its own piece back itself: the world map plays
 /// its map file b+8 with its piece held (800711b0..80071258) and resumes the held piece on the return (800723a4..800726bc).
 /// False for a field's battle, whose piece the battle side starts (800783a0) and ends (800790b0).</param>
-public readonly record struct BattleHandoff(int Field, int Formation, bool Resume, FieldDestination? Return, BattleEntryMode Entry=BattleEntryMode.Encounter, byte[]? Encounters=null, bool StarterMusic=false)
+public readonly record struct BattleHandoff(int Field, int Formation, bool Resume, FieldDestination? Return, BattleEntryMode Entry=BattleEntryMode.Encounter, byte[]? Encounters=null, bool StarterMusic=false, Xeno.Field.GteDepthCue? DepthCue=null)
 {
     /// <summary>The block the battle reads its formation from (800658dc): <see cref="Encounters"/>, else the archive's
     /// encounter section of <see cref="Field"/>.</summary>
@@ -44,24 +44,6 @@ public readonly record struct BattleHandoff(int Field, int Formation, bool Resum
     public bool KeepsFieldSounds=>Entry==BattleEntryMode.Fade;
     /// <summary>Only the random-encounter default starts party action 0x17 on entry (801e6be0).</summary>
     public bool RunsPartyEntry=>Entry==BattleEntryMode.Encounter;
-    /// <summary>
-    /// The installed key (document; ".combat" and ".cinematic" follow it) of the battle the live party fights. A formation
-    /// whose mounted party the player picks is linked once per slot order (battle.F.B.parties, battle.F.B.party.c0-c1-c2):
-    /// the loader seats the packed fighters (801e53dc..801e547c) and every converted Gear action is linked against the
-    /// bodies standing in the slots it names, so only the ordering the live packed party matches is valid; any other
-    /// order is refused.
-    /// </summary>
-    public string AssetKey(System.Collections.Generic.IReadOnlyDictionary<string,string> assets,XenoWorld? campaign)
-    {
-        string key=$"battle.{Field}.{Formation}";
-        if(!assets.ContainsKey(key+".parties"))return key;
-        if(campaign==null)throw new System.InvalidOperationException("A battle linked per party order needs the live campaign party.");
-        var order=new System.Collections.Generic.List<int>(3);
-        for(int slot=0;slot<3;slot++)if(campaign.BattlePartyMember(slot) is { } member)order.Add(member.Id);
-        string ordered=key+".party."+string.Join('-',order);
-        if(!assets.ContainsKey(ordered))throw new System.InvalidOperationException($"No battle is installed for this party order: field={Field}, formation={Formation}, party={string.Join(',',order)}.");
-        return ordered;
-    }
 }
 
 /// <summary>One source battle request. Party records remain on the campaign throughout the scene handoff.</summary>
@@ -79,12 +61,11 @@ public sealed class BattleHandoffState
         if (Active.HasValue || !receipt.Awaited) return false;
         Active=battle; Receipt=receipt; _returned=returned; return true;
     }
-    public bool Finish(IFlowControl<XenoWorld> events, in PresentationReceipt receipt,BattleReturnMode mode=BattleReturnMode.Reveal)
+    /// <summary>The typed owner's request returns: the owner's resume runs (the world map, <see cref="Request(in BattleHandoff, in PresentationReceipt, Action?)"/>).</summary>
+    public bool Finish(in PresentationReceipt receipt,BattleReturnMode mode=BattleReturnMode.Reveal)
     {
-        if (Active is not { Resume:true } || Receipt!=receipt) return false;
-        var returned=_returned;
-        if (returned==null && !events.Complete(receipt)) return false;
-        Active=null; Receipt=default; _returned=null; ReturnMode=mode; returned?.Invoke(); return true;
+        if (Active is not { Resume:true } || Receipt!=receipt || _returned is not { } returned) return false;
+        Active=null; Receipt=default; _returned=null; ReturnMode=mode; returned(); return true;
     }
     /// <summary>The disc path: the field interpreter's launch (71 / fe 84) hands the battle over directly; there is no flow
     /// receipt, the script has already advanced past the instruction and continues when the field resumes.</summary>

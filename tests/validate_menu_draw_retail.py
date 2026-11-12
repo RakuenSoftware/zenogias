@@ -9,9 +9,10 @@ Everything runs as retail code except what touches hardware or the disc:
     dirs[d]-2+n (80028928); 80028530 (the disc number) returns 1;
   - GPU: ClearOTag(R) 80044ad8, DrawOTag 80044bd0 (the order table is walked and recorded), LoadImage 80044894,
     ClearImage 80044764 and MoveImage 8004495c (into a 1024x512 VRAM), DrawSync/VSync/PutDrawEnv/PutDispEnv/ResetGraph return;
-  - GTE (unicorn has no COP2): SetGeomOffset 8004a12c, SetGeomScreen 8004a14c, SetRotMatrix 80049efc, SetTransMatrix
-    80049f8c, PushMatrix 8004960c, PopMatrix 800496ac, RotTransPers4 8004a73c, RotTransPers3 8004a67c (RTPS with
-    the GTE's division; exact for the unrotated windows of a settled frame);
+  - GTE (unicorn has no COP2): every COP2 instruction of the executable and the loaded program runs on the one GTE model
+    (tests/fieldvm/psx_gte_full.py through tests/psx_gte.py), after the boot's InitGeom settings (80048bc4 from 800195f0);
+    the GTE wrappers (SetGeomOffset, SetRotMatrix, RotTransPers4, ..) run as retail code, so the screens' zoom through
+    their matrices (with perspective) is the hardware's;
   - the allocator 80031bdc (a bump heap), free 800320e8, sound 801c8574, the pad reader 801c7d78 (it leaves the scripted
     code at work+0x325: 1 down, 3 up, 4 confirm, 5 cancel, 8 nothing).
 Each screen is a pad script from the main menu; the last frame's packets (DrawOTag order) are written as canonical lines,
@@ -20,8 +21,9 @@ Usage: validate_menu_draw_retail.py [disc1.bin] --export=FILE [--only=NAME,..]  
 """
 import sys,struct,json
 from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+from oracle.xenogears_disc import XenogearsDisc,unpack
 from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE,UC_HOOK_MEM_UNMAPPED
 from unicorn.mips_const import *
 P=lambda a:a&0x1fffffff
@@ -56,46 +58,32 @@ class Machine:
         def size(m):m.reg_write(UC_MIPS_REG_V0,(len(self.file(self.base+self.a(0)))+3)&~3)
         def read(m):m.mem_write(P(self.a(1)),self.file(self.base+self.a(0)));m.reg_write(UC_MIPS_REG_V0,0)
         S[0x80028470]=setdir;S[0x800288ec]=size;S[0x800295d8]=read;S[0x80028a60]=ret()
-        # GTE (unicorn has no COP2): the state the menu's routines set and the perspective transforms they call.
-        self.gte=dict(ofx=0,ofy=0,h=1,r=[[4096,0,0],[0,4096,0],[0,0,4096]],t=[0,0,0]);self.gstack=[]
-        import copy
-        def geom_offset(m):self.gte['ofx']=self.s32(self.a(0))<<16;self.gte['ofy']=self.s32(self.a(1))<<16
-        def geom_screen(m):self.gte['h']=self.a(0)&0xffff
-        def set_rot(m):
-            h=struct.unpack('<9h',m.mem_read(P(self.a(0)),18));self.gte['r']=[list(h[0:3]),list(h[3:6]),list(h[6:9])]
-        def set_trans(m):self.gte['t']=list(struct.unpack('<3i',m.mem_read(P(self.a(0)+0x14),12)))
-        def push(m):self.gstack.append(copy.deepcopy(self.gte))
-        def pop(m):self.gte=self.gstack.pop()
-        def rtp4(m):self.rtp(m,4)
-        def rtp3(m):self.rtp(m,3)
-        S[0x8004a12c]=geom_offset;S[0x8004a14c]=geom_screen;S[0x80049efc]=set_rot;S[0x80049f8c]=set_trans
-        S[0x8004960c]=push;S[0x800496ac]=pop;S[0x8004a73c]=rtp4;S[0x8004a67c]=rtp3
         c.hook_add(UC_HOOK_CODE,self.code,begin=0x80010000,end=0x801fffff)
         c.hook_add(UC_HOOK_MEM_UNMAPPED,self.bad)
         self.boot_fonts(font,second)
         # New Game (8001b970): the kernel record into the save block, names from font codes to bytes (80033b34).
         c.reg_write(UC_MIPS_REG_SP,0x801fe000);c.reg_write(UC_MIPS_REG_RA,0x801ff000);c.emu_start(0x8001b970,0x801ff000,count=2000000)
+        # The GTE: the executable's and the program's COP2 code on the one model, the boot's InitGeom (80048bf4) first.
+        from psx_gte import Gte
+        self.cop2=Gte();self.cop2.patch(c,0x80010000,0x80059800);self.cop2.patch(c,BASE,BASE+len(self.overlay))
+        c.reg_write(UC_MIPS_REG_SP,0x801fe000);c.reg_write(UC_MIPS_REG_RA,0x801ff000);c.emu_start(0x80048bf4,0x801ff000,count=100)
+    def load_program(self,data,extra=()):
+        """Another menu program at BASE (and resident modules: (address, bytes)), its COP2 code on the GTE model."""
+        ranges=[(BASE,BASE+max(len(self.overlay),len(data)))];self.overlay=data;self.cpu.mem_write(P(BASE),data)
+        for address,module in extra:self.cpu.mem_write(P(address),module);ranges.append((address,address+len(module)))
+        for start,end in ranges:
+            for k in [k for k in self.cop2.ops if start<=k<end]:del self.cop2.ops[k]
+        self.cop2.patch(self.cpu,BASE,BASE+len(data))
+        for address,module in extra:self.cop2.patch(self.cpu,address,address+len(module))
     @staticmethod
     def s32(v):return v-(1<<32) if v&0x80000000 else v
-    def rtps(self,v):
-        g=self.gte;mac=[(g['t'][i]*0x1000+sum(g['r'][i][k]*v[k] for k in range(3)))>>12 for i in range(3)]
-        ir=[max(-0x8000,min(0x7fff,x)) for x in mac];sz=max(0,min(0xffff,mac[2]))
-        n=min(0x1ffff,((g['h']*0x20000)//sz+1)//2) if sz>g['h']//2 else 0x1ffff
-        sx=max(-0x400,min(0x3ff,(g['ofx']+ir[0]*n)>>16));sy=max(-0x400,min(0x3ff,(g['ofy']+ir[1]*n)>>16))
-        return sx,sy,sz
-    def rtp(self,m,count):
-        sp=m.reg_read(UC_MIPS_REG_SP);args=[self.a(i) for i in range(4)]+list(struct.unpack('<6I',m.mem_read(P(sp+0x10),24)))
-        outs=args[count:2*count];z=0
-        for i in range(count):
-            v=struct.unpack('<3h',m.mem_read(P(args[i]),6));sx,sy,z=self.rtps(v)
-            m.mem_write(P(outs[i]),struct.pack('<hh',sx,sy))
-        m.mem_write(P(args[2*count]),struct.pack('<I',0));m.mem_write(P(args[2*count+1]),struct.pack('<I',0))
-        m.reg_write(UC_MIPS_REG_V0,z>>2)
     def file(self,i):
         with XenogearsDisc(self.disc_path) as d:return d.file(i)
     def bad(self,m,access,address,size,value,_):
         print('unmapped %x at pc %08x ra %08x'%(address,m.reg_read(UC_MIPS_REG_PC),m.reg_read(UC_MIPS_REG_RA)));return False
     def code(self,m,address,size,_):
+        cop2=getattr(self,'cop2',None)
+        if cop2 is not None:cop2.step(m,address)
         f=self.stubs.get(address)
         if f is None:return
         f(m);m.reg_write(UC_MIPS_REG_PC,m.reg_read(UC_MIPS_REG_RA))
@@ -345,7 +333,14 @@ for _name in ('file-block','file-block-moved','file-ask','file-ask-yes','file-fi
 # the party panels' slide 801d29a8(1) -> 801c81e0 / 801c8324; the gold window, then the play-time window; then the loop).
 # 'main-party': the same opening over the 74bledavik route save (three listed members sliding on their three paths).
 SCRIPTS['main-party']=[8]*60
-ANIMATED={'main','main-party'}
+# Each entry closed again (Cancel once its loop runs): the screen matrix zooms out (801d1eb0), the panels slide back in.
+for _name in ('status','equip','items','abilities'):SCRIPTS[_name+'-close']=SCRIPTS[_name]+[5]+[8]*80
+# (The Gear entry's: 'gearpage-close'; names starting 'gear-' are the Gear merchant's.)
+SCRIPTS['gearpage-close']=SCRIPTS['gear']+[5]+[8]*80
+# An entry opened again after its close (Confirm once the top level runs): the screen matrix as the close left it (801d1d40
+# keeps stepping the zoom out at the top level; work+1d8h / +1e0h are not reset) until 801d1e80 restarts the zoom.
+for _name in ('status','items'):SCRIPTS[_name+'-again']=SCRIPTS[_name+'-close']+[4]+[8]*60
+ANIMATED={'main','main-party','status','gear','equip','items','abilities','status-close','equip-close','items-close','abilities-close','gearpage-close','status-again','items-again'}
 def alphabet_rects(image):
     """The menu bundle's 8 x 8 alphabet (glyphs 10..61 of the glyph table, part 2): the VRAM rectangles its quads sample and
     their CLUT rows. Recorded with the title so the port's added Settings label (MenuTitleScreen) is checked against the
@@ -383,7 +378,7 @@ def main():
         machine=Machine(image,mode=MODES.get(name,0))
         if MODES.get(name,0) in PROGRAMS:
             file,pad=PROGRAMS[MODES[name]]
-            with XenogearsDisc(image) as d:machine.cpu.mem_write(P(BASE),d.file(d.dirs[16]+file))
+            with XenogearsDisc(image) as d:machine.load_program(d.file(d.dirs[16]+file))
             for address in (0x801c7d78,0x801c8574):machine.stubs.pop(address,None)
             machine.stubs[pad]=machine.pad;machine.stubs[0x80039db8]=lambda m:m.reg_write(UC_MIPS_REG_V0,0)
         if name in REQUEST:machine.cpu.mem_write(P(0x80059171),bytes((REQUEST[name],)))

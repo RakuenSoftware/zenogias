@@ -33,10 +33,12 @@ from unicorn import UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_PC,UC_MIPS_REG_RA
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from oracle.xenogears_disc import XenogearsDisc
 from tests.validate_worldmap_encounters import STATE,METADATA
 from tests.validate_worldmap_travel import Retail,HELD,PRESSED,CAMERA,SHOWN,MESSAGE
 from tests.validate_worldmap_cutscenes import Cutscene,GTE,LOGGED,LANDMARKS,INSTANCES
+from tests.validate_worldmap_gears import Tasks,walkable,ALTITUDE_CALLS
+from tests.validate_worldmap_travel import JAL_ALTITUDE
 
 LIST=0x801d0000
 SHIP,FIRST=7,15
@@ -61,44 +63,100 @@ def digest(values):return hashlib.sha256(struct.pack(f'<{len(values)}i',*values)
 def pattern(index,size):return bytes((k*13+index*29+7)&0xff for k in range(size))
 
 
-def run(disc,configuration,name,progress,placed,anchor,offset,script,drifted=(0,0,0,0,0,0)):
-    oracle=Retail(disc,configuration);box=oracle.box;package=oracle.package
+class Objects:
+    """The configuration's object list in task slots 15.. of the list at LIST, over the record's landmark instances (each with
+    its model block and two packet buffers), and the runner's pass over those slots."""
+    def __init__(self,box,cut,configuration):
+        self.box=box;self.cut=cut;count=self.count=cut.count
+        # The models section (metadata section 1) as [8009cd48]; per instance its block and two packet buffers.
+        self.models=METADATA+struct.unpack_from('<i',box.read(METADATA+8,4))[0];box.word(MODELS,self.models);self.buffers=[];at=BUFFERS
+        for index in range(count):
+            base=LANDMARKS+index*0x54;block=self.models+0x10+(box.half(base+2)&0xffff)*0x38;size=(box.half(block+4)&0xffff)*0x28
+            self.buffers.append((at,size));at+=2*size
+            if at>BUFFERS+0x400000:raise AssertionError('The packet buffers do not fit.')
+        self.fill()
+        self.pairs=[];table=box.word(OBJECTS+configuration*4)&0xffffffff
+        while True:
+            init,update=struct.unpack('<2I',box.read(table+len(self.pairs)*8,8))
+            if init==0:break
+            self.pairs.append((init,update))
+        self.slots=list(range(FIRST,FIRST+len(self.pairs)))
+        for slot,(init,update) in zip(self.slots,self.pairs):
+            record=LIST+slot*0x80;box.word(record+0x18,init);box.word(record+0x1c,update)
+
+    def fill(self):
+        """Each instance's model block (+0x40) and packet buffers (+0x48 filled with a known pattern, +0x4c cleared), as the
+        landmark placement 80084580 gives every instance fresh ones."""
+        box=self.box
+        for index,(at,size) in enumerate(self.buffers):
+            base=LANDMARKS+index*0x54;block=self.models+0x10+(box.half(base+2)&0xffff)*0x38
+            box.word(base+0x40,block);box.word(base+0x48,at);box.word(base+0x4c,at+size);box.write(at,pattern(index,size));box.write(at+size,bytes(size))
+
+    def run_pass(self,oracle):
+        """The runner 80097800 over the object slots: state 0 calls +0x18, state 1 +0x1c, the return is the state; others
+        wait. Returns the calls each slot made."""
+        box=self.box;calls={}
+        for slot in self.slots:
+            record=LIST+slot*0x80;state=box.half(record)
+            if state not in(0,1):continue
+            self.cut.log=[];box.half(record,oracle.run(box.word(record+(0x18 if state==0 else 0x1c))&0xffffffff,slot))
+            if self.cut.log:calls[str(slot)]=self.cut.log
+        return calls
+
+    def states(self):return [self.box.half(LIST+slot*0x80) for slot in self.slots]
+
+    def instance(self,index):
+        raw=self.box.read(LANDMARKS+index*0x54,0x54);parent=struct.unpack_from('<I',raw,0x50)[0]
+        return [struct.unpack_from('<h',raw,0)[0],*struct.unpack_from('<9h',raw,0x20),*struct.unpack_from('<3i',raw,8),(parent-LANDMARKS)//0x54 if parent else -1]
+
+    def snapshot(self,full):
+        box=self.box
+        def u(address,fmt):return struct.unpack(fmt,box.read(address,struct.calcsize(fmt)))
+        records=[box.read(LIST+slot*0x80,0x80) for slot in self.slots]
+        instances=[self.instance(index) for index in range(SHIP_INSTANCES,self.count)]
+        cylinders=[list(struct.unpack_from('<h2x4ih2x',box.read(CYLINDERS+i*0x18,0x18))) for i in range(32)]
+        row=dict(slots=digest([v for r in records for v in struct.unpack('<32i',r)]),instances=digest([v for i in instances for v in i]),
+            headings=[s16(v) for v in u(HEADINGS,'<128H')][0::2],count=box.half(COUNT),cylinders=cylinders,
+            words=list(u(WORDS,'<10H')),hit=box.read(HIT,1)[0],owner=box.read(OWNER,1)[0],states=self.states())
+        if full:row.update(slot_records=[r.hex() for r in records],instance_list=instances)
+        return row
+
+    def packets(self):return [hashlib.sha256(self.box.read(a,2*n)).hexdigest()[:16] for a,n in self.buffers]
+
+    def only_thames_calls(self,name,calls):
+        for slot,log in calls.items():
+            if self.pairs[int(slot)-FIRST][0]!=0x80087c6c:raise AssertionError(f'{name}: slot {slot} ({self.pairs[int(slot)-FIRST][0]:x}) made calls {log}.')
+
+
+def sandbox(disc,configuration):
+    """validate_worldmap_travel.Retail over the configuration with the instances placed, a cleared task list and the objects."""
+    oracle=Retail(disc,configuration);box=oracle.box
     box.cpu.mem_map(0x200000,0x400000)
     steps=[0]
     def encounter(cpu,address,size,data):
         steps[0]+=1;cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA))
     box.cpu.hook_add(UC_HOOK_CODE,encounter,begin=ENCOUNTER_STEP,end=ENCOUNTER_STEP)
-    cut=Cutscene.__new__(Cutscene);cut.box=box;cut.cpu=box.cpu;cut.program=box.program;cut.saved={};cut.log=[]
+    cut=Cutscene.__new__(Cutscene);cut.box=box;cut.cpu=box.cpu;cut.program=box.program;cut.saved={};cut.log=[];cut.disc=disc
     box.cpu.hook_add(UC_HOOK_CODE,cut.gte,begin=min(GTE),end=max(GTE))
     for address in LOGGED:box.cpu.hook_add(UC_HOOK_CODE,cut.gte,begin=address,end=address)
-    box.word(MATRICES,LANDMARKS);box.write(LANDMARKS,bytes(0x54*INSTANCES));cut.place(disc,configuration);count=cut.count
-    # The models section (metadata section 1) as [8009cd48]; per instance its block and two packet buffers.
-    models=METADATA+struct.unpack_from('<i',box.read(METADATA+8,4))[0];box.word(MODELS,models);buffers=[];at=BUFFERS
-    for index in range(count):
-        base=LANDMARKS+index*0x54;block=models+0x10+(box.half(base+2)&0xffff)*0x38;size=(box.half(block+4)&0xffff)*0x28
-        box.word(base+0x40,block);box.word(base+0x48,at);box.word(base+0x4c,at+size);box.write(at,pattern(index,size));box.write(at+size,bytes(size))
-        buffers.append((at,size));at+=2*size
-        if at>BUFFERS+0x400000:raise AssertionError('The packet buffers do not fit.')
+    box.word(MATRICES,LANDMARKS);box.write(LANDMARKS,bytes(0x54*INSTANCES));cut.place(disc,configuration)
     box.word(TASKS,LIST);box.write(LIST,bytes(0x2000));box.word(CONFIGURATION,configuration)
-    pairs=[];table=box.word(OBJECTS+configuration*4)&0xffffffff
-    while True:
-        init,update=struct.unpack('<2I',box.read(table+len(pairs)*8,8))
-        if init==0:break
-        pairs.append((init,update))
-    slots=list(range(FIRST,FIRST+len(pairs)))
-    # Campaign words: story progress, aboard type 2, the Thames and drifting object words.
-    box.half(PROGRESS,progress);box.half(FLAGS,0x4002);box.word(TRAVEL_MODE,5);box.write(SAVED,bytes(8))
-    box.write(WORDS,struct.pack('<4H',*placed)+struct.pack('<6H',*drifted))
+    objects=Objects(box,cut,configuration)
     box.word(COUNT,0);box.write(CYLINDERS,bytes(32*0x18));box.write(HIT,b'\0');box.write(OWNER,b'\0')
     box.word(CLOCK,0);box.word(PHASE,0x400)
-    # The first runner pass: the objects' inits read no word the ship's init writes (instances 0..3, its slot), so they run first.
-    init_calls={}
-    for slot,(init,update) in zip(slots,pairs):
-        record=LIST+slot*0x80;box.word(record+0x18,init);box.word(record+0x1c,update)
-        cut.log=[];state=oracle.run(init,slot);box.half(record,state);init_calls[slot]=cut.log
-    # The ship starts at sea at the offset from the anchor (the Thames's place, or an instance's): the nearest sea cell along x.
+    return oracle,box,cut,objects,steps
+
+
+def campaign(box,progress,placed,drifted,flags=0x4002,travel_mode=5):
+    """Story progress, the travel flags and mode, the saved Yggdrasil cleared, the Thames and drifting object words."""
+    box.half(PROGRESS,progress);box.half(FLAGS,flags);box.word(TRAVEL_MODE,travel_mode);box.write(SAVED,bytes(8))
+    box.write(WORDS,struct.pack('<4H',*placed)+struct.pack('<6H',*drifted))
+
+
+def anchor_place(box,package,objects,anchor,offset,script):
+    """The ship's start at sea at the offset from the anchor (the Thames's place, or an instance's): the nearest sea cell."""
     if anchor=='thames':
-        record=LIST+slots[[p[0] for p in pairs].index(0x80087c6c)]*0x80;ax,az=box.word(record+0x28)>>12,box.word(record+0x30)>>12
+        record=LIST+objects.slots[[p[0] for p in objects.pairs].index(0x80087c6c)]*0x80;ax,az=box.word(record+0x28)>>12,box.word(record+0x30)>>12
     else:
         ax,az=box.word(LANDMARKS+anchor*0x54+8),box.word(LANDMARKS+anchor*0x54+0x10)
     if offset is None:
@@ -106,59 +164,161 @@ def run(disc,configuration,name,progress,placed,anchor,offset,script,drifted=(0,
         for distance in range(0x80,0x1000,0x20):
             found=next(((ax+dx*distance,az+dz*distance,pad) for dx,dz,pad in RAYS if package.terrain_type((ax+dx*distance)<<12,(az+dz*distance)<<12)==2),None)
             if found:break
-        else:raise AssertionError(f'No sea near the anchor {anchor} of configuration {configuration}.')
+        else:raise AssertionError(f'No sea near the anchor {anchor}.')
         x,z,pad=found;script=[(pad,0)]*script+[(0,0)]*10
     else:
         x,z=ax+offset[0],az+offset[1]
         for step in range(64):
             if package.terrain_type(x<<12,z<<12)==2:break
             x+=-16 if offset[0]<0 else 16
-        else:raise AssertionError(f'No sea near the anchor {anchor} of configuration {configuration}.')
+        else:raise AssertionError(f'No sea near the anchor {anchor}.')
+    return ax,az,x,z,script
+
+
+def run(disc,configuration,name,progress,placed,anchor,offset,script,drifted=(0,0,0,0,0,0),battle=None):
+    """A ship at sea beside the objects. battle=(frame, after): after that many frames the map leaves for a battle and comes
+    back (see battle_return), then the script's rest runs (it is cut to the frame count before plus after)."""
+    oracle,box,cut,objects,steps=sandbox(disc,configuration);package=oracle.package;slots,pairs=objects.slots,objects.pairs
+    campaign(box,progress,placed,drifted)
+    # The first runner pass: the objects' inits read no word the ship's init writes (instances 0..3, its slot), so they run first.
+    init_calls=objects.run_pass(oracle)
+    ax,az,x,z,script=anchor_place(box,package,objects,anchor,offset,script)
     box.word(PLACE,x<<12);box.word(PLACE+8,z<<12);box.half(PARTY_HEADING,0x400);box.half(CAMERA,0)
     ship=LIST+SHIP*0x80;box.word(ship+0x18,0x8008e190);box.word(ship+0x1c,0x8008e76c)
     box.half(ship,oracle.run(0x8008e190,SHIP))
     def u(address,fmt):return struct.unpack(fmt,box.read(address,struct.calcsize(fmt)))
     start=dict(x=u(ship+0x28,'<i')[0],z=u(ship+0x30,'<i')[0],y=u(ship+0x2c,'<i')[0],heading=u(ship+0x48,'<H')[0],state=u(ship+0x20,'<h')[0],saved=list(u(SAVED,'<4H')))
-    def instance(index):
-        raw=box.read(LANDMARKS+index*0x54,0x54);parent=struct.unpack_from('<I',raw,0x50)[0]
-        return [struct.unpack_from('<h',raw,0)[0],*struct.unpack_from('<9h',raw,0x20),*struct.unpack_from('<3i',raw,8),(parent-LANDMARKS)//0x54 if parent else -1]
-    def snapshot(full):
-        records=[box.read(LIST+slot*0x80,0x80) for slot in slots]
-        instances=[instance(index) for index in range(SHIP_INSTANCES,count)]
-        cylinders=[list(struct.unpack_from('<h2x4ih2x',box.read(CYLINDERS+i*0x18,0x18))) for i in range(32)]
-        row=dict(slots=digest([v for r in records for v in struct.unpack('<32i',r)]),instances=digest([v for i in instances for v in i]),
-            headings=[s16(v) for v in u(HEADINGS,'<128H')][0::2],count=box.half(COUNT),cylinders=cylinders,
-            words=list(u(WORDS,'<10H')),hit=box.read(HIT,1)[0],owner=box.read(OWNER,1)[0])
-        if full:row.update(slot_records=[r.hex() for r in records],instance_list=instances)
-        return row
-    def packets():return [hashlib.sha256(box.read(a,2*n)).hexdigest()[:16] for a,n in buffers]
-    states=[box.half(LIST+slot*0x80) for slot in slots]
-    initial=dict(snapshot(True),states=states,packets=packets(),calls={str(k):v for k,v in init_calls.items()})
-    frames=[];last_states=states
+    states=objects.states()
+    initial=dict(objects.snapshot(True),packets=objects.packets(),calls={str(k):v for k,v in {s:init_calls.get(str(s),[]) for s in slots}.items()})
+    frames=[];returned=None
+    if battle:script=script[:battle[0]+battle[1]]
     for index,(held,pressed) in enumerate(script):
+        if battle and index==battle[0]:
+            returned=battle_return(box,cut,objects,configuration);returned['packets']=objects.packets()
         box.half(HELD,held);box.half(PRESSED,pressed);box.word(0x8009d804,0);box.word(CLOCK,index*0x40)
         before=steps[0];cut.log=[]
-        box.half(ship,oracle.run(0x8008e76c,SHIP));ship_calls=cut.log;calls={}
-        for slot,(init,update) in zip(slots,pairs):
-            record=LIST+slot*0x80
-            if box.half(record)!=1:continue
-            cut.log=[];box.half(record,oracle.run(update,slot))
-            if cut.log:calls[str(slot)]=cut.log
-        for slot,log in calls.items():
-            if pairs[int(slot)-FIRST][0]!=0x80087c6c:raise AssertionError(f'{name}: slot {slot} ({pairs[int(slot)-FIRST][0]:x}) made calls {log}.')
+        # The ship's slot as the runner passes it: after the return its resume init (8008e4f4) runs in place of the update.
+        resumed=box.half(ship)==0
+        box.half(ship,oracle.run(box.word(ship+(0x18 if resumed else 0x1c))&0xffffffff,SHIP));ship_calls=cut.log
+        calls=objects.run_pass(oracle);objects.only_thames_calls(name,calls)
         state=u(ship+0x20,'<h')[0]
         row=dict(held=held,pressed=pressed,x=u(ship+0x28,'<i')[0],z=u(ship+0x30,'<i')[0],y=u(ship+0x2c,'<i')[0],heading=u(ship+0x48,'<H')[0],state=state,
             shown=box.half(SHOWN),message=box.half(MESSAGE),exit_record=box.word(EXIT_RECORD)&0xffffffff,stepped=steps[0]-before,
-            saved=list(u(SAVED,'<4H')),ship_calls=ship_calls,calls=calls,states=[box.half(LIST+slot*0x80) for slot in slots],**snapshot(index<3))
+            saved=list(u(SAVED,'<4H')),ship_calls=ship_calls,calls=calls,ship_resumed=int(resumed),**objects.snapshot(index<3 or battle is not None and battle[0]<=index<battle[0]+3))
         frames.append(row)
         if state not in (3,4):break
-    final_packets=packets()
-    if final_packets!=initial['packets']:raise AssertionError(f'{name}: an update rewrote packets.')
+    final_packets=objects.packets()
+    if not battle and final_packets!=initial['packets']:raise AssertionError(f'{name}: an update rewrote packets.')
     hits=sum(1 for f in frames if f['hit']);exits=sum(1 for f in frames if f['exit_record'] in (0x8009b6c4,0x8009b6d4))
     owners=sorted({f['owner'] for f in frames if f['hit']})
-    print(f'XENO_WORLDMAP_SEA_OBJECTS case={name} configuration={configuration} progress={progress:#x} tasks={",".join(f"{i:x}" for i,_ in pairs)} states={states}->{frames[-1]["states"]} anchor={anchor}@({ax},{az}) ship=({x},{z}) frames={len(frames)} hits={hits} owners={owners} object_exit_frames={exits} end=({frames[-1]["x"]>>12},{frames[-1]["z"]>>12}) heights={len({f["y"] for f in frames})}',flush=True)
-    return dict(name=name,configuration=configuration,progress=progress,placed=list(placed),drifted=list(drifted),pairs=[list(p) for p in pairs],
-        buffers=[n for _,n in buffers],start=start,initial=initial,frames=frames,final_packets=final_packets)
+    print(f'XENO_WORLDMAP_SEA_OBJECTS case={name} configuration={configuration} progress={progress:#x} tasks={",".join(f"{i:x}" for i,_ in pairs)} states={states}->{frames[-1]["states"]} anchor={anchor}@({ax},{az}) ship=({x},{z}) frames={len(frames)} hits={hits} owners={owners} object_exit_frames={exits} end=({frames[-1]["x"]>>12},{frames[-1]["z"]>>12}) heights={len({f["y"] for f in frames})}'
+          +(f' battle_at={battle[0]} resumed={returned["resumed"]} states_after_return={frames[battle[0]]["states"]}' if battle else ''),flush=True)
+    case=dict(name=name,kind='sea',configuration=configuration,progress=progress,placed=list(placed),drifted=list(drifted),pairs=[list(p) for p in pairs],
+        buffers=[n for _,n in objects.buffers],start=start,initial=initial,frames=frames,final_packets=final_packets)
+    if battle:case.update(kind='battle',battle_frame=battle[0],returned=returned)
+    return case
+
+
+SAVE,RESTORE,CLEAR_LIST,RESUME_SETUP,RESUME_END,RESUMED=0x80075460,0x8007565c,0x800976c8,0x80072784,0x8007290c,0x8009c894
+
+
+def battle_return(box,cut,objects,configuration):
+    """The map leaves for a battle and comes back, as retail code: 80075460 saves the task list (the battle exit 8007299c with
+    8009d7cc = 1); the set-up with 8009c894 = 1 clears the new list (800976c8), restores it (8007565c, 800723f8 -> 80072424),
+    places the record's instances again (80084580 at 8007244c: Cutscene.place, fresh packet buffers) and registers the resume
+    inits (80072784..8007290c, the branch 800726d4 takes for 8009c894 = 1). Not run: 80075d4c (the party and Gear tasks of slots
+    1..6, which hold nothing here) and the rest of the set-up (terrain, effects, sound). The cylinder list 8009be6c / 8009bd04 and
+    the Thames's headings 8009cd68 are not in the saved block; the sandbox keeps them as the map left them."""
+    box.call(SAVE);box.call(CLEAR_LIST)
+    box.write(LANDMARKS,bytes(0x54*INSTANCES));cut.place(cut.disc,configuration);objects.fill()
+    box.call(RESTORE);box.word(RESUMED,1);box.call(RESUME_SETUP,until=RESUME_END)
+    resumed=[[slot,box.word(LIST+slot*0x80+0x18)&0xffffffff] for slot in objects.slots if box.half(LIST+slot*0x80)==0]
+    return dict(resumed=resumed,ship_init=box.word(LIST+SHIP*0x80+0x18)&0xffffffff,**objects.snapshot(True))
+
+
+ARRIVAL_MODE,LEAVING=0x8009c5a8,0x8006f954
+
+
+def departure(disc,configuration,name,progress,anchor,limit=None):
+    """The scripted departure (arrival mode 3: 8008e474 -> state 0x28 over the waypoints 8009b1ac, 0x2a waits and names its
+    field) beside the objects: the ship's init 8008e190 in travel mode 5 (flags 0x4002) at the arrival place (8009c5ac /
+    8009c5b4, heading 8009c584), then per frame its update and the object slots, until 8008ff14 writes the arrival word."""
+    oracle,box,cut,objects,steps=sandbox(disc,configuration);package=oracle.package
+    # The move 8008bec8 stands the ship on the ground (8008bfac); the sandbox's removed altitude calls are put back.
+    for call in ALTITUDE_CALLS:box.write(call,struct.pack('<I',JAL_ALTITUDE))
+    campaign(box,progress,(0,0,0,0),(0,0,0,0,0,0))
+    init_calls=objects.run_pass(oracle)
+    ax,az,x,z,_=anchor_place(box,package,objects,anchor,(-0x140,0),[])
+    heading=0x400;box.word(PLACE,x<<12);box.word(PLACE+8,z<<12);box.half(PARTY_HEADING,heading);box.half(CAMERA,0);box.word(ARRIVAL_MODE,3);box.half(LEAVING,0)
+    ship=LIST+SHIP*0x80;box.word(ship+0x18,0x8008e190);box.word(ship+0x1c,0x8008e76c)
+    box.half(ship,oracle.run(0x8008e190,SHIP))
+    def u(address,fmt):return struct.unpack(fmt,box.read(address,struct.calcsize(fmt)))
+    start=dict(x=x,z=z,heading=heading,state=u(ship+0x20,'<h')[0],saved=list(u(SAVED,'<4H')))
+    initial=dict(objects.snapshot(True),packets=objects.packets(),calls={})
+    frames=[]
+    for index in range(limit or 4000):
+        box.half(HELD,0);box.half(PRESSED,0);box.word(0x8009d804,0);box.word(CLOCK,index*0x40)
+        cut.log=[];box.half(ship,oracle.run(0x8008e76c,SHIP))
+        calls=objects.run_pass(oracle);objects.only_thames_calls(name,calls)
+        done=box.half(LEAVING)==1
+        frames.append(dict(x=u(ship+0x28,'<i')[0],z=u(ship+0x30,'<i')[0],y=u(ship+0x2c,'<i')[0],heading=u(ship+0x48,'<H')[0],state=u(ship+0x20,'<h')[0],
+            saved=list(u(SAVED,'<4H')),done=int(done),calls=calls,**objects.snapshot(index<3)))
+        if done:break
+    else:
+        # A limited case stops while the ship still flies (the waypoints 8009b1ac are configuration 2's).
+        if not limit:raise AssertionError(f'{name}: the departure never named its field.')
+    if objects.packets()!=initial['packets']:raise AssertionError(f'{name}: an update rewrote packets.')
+    print(f'XENO_WORLDMAP_SEA_OBJECTS case={name} kind=departure configuration={configuration} progress={progress:#x} tasks={",".join(f"{i:x}" for i,_ in objects.pairs)} '
+          f'start=({x},{z}) frames={len(frames)} states={initial["states"]}->{frames[-1]["states"]} end=({frames[-1]["x"]>>12},{frames[-1]["z"]>>12}) saved_y={sorted({s16(f["saved"][1]) for f in frames})[:4]} '
+          f'thames_speed_changes={len({f["slots"] for f in frames})}',flush=True)
+    return dict(name=name,kind='departure',configuration=configuration,progress=progress,placed=[0,0,0,0],drifted=[0]*6,pairs=[list(p) for p in objects.pairs],
+        buffers=[n for _,n in objects.buffers],start=start,initial=initial,frames=frames,final_packets=objects.packets())
+
+
+def open_ground(package,configuration):
+    """A parked hull's place on open ground with open ground 0xa0 units south of it (validate_worldmap_gears.walkable): the
+    desert of validate_worldmap_gears.reboard when the configuration has it, else the first such place on desert (type 3)."""
+    def desert(x,z):return all(package.terrain_type((x+dx)<<12,(z+dz)<<12)==3 for dx in range(-0x80,0x81,0x20) for dz in range(-0x80,0x121,0x20))
+    if desert(21900,14700):return 21900,14700
+    for z in range(0x400,0x7c00,0x100):
+        for x in range(0x400,0x7c00,0x100):
+            if desert(x,z):return x,z
+    raise AssertionError(f'Configuration {configuration} has no open ground for the re-board.')
+
+
+def reboard(disc,configuration,name,progress):
+    """The re-board of validate_worldmap_gears.reboard beside the objects: the tasks 1..7 of the fixed list and the object list
+    in slots 15.., all passed by the retail runner 80097800 each frame. The party arrives in its Gears south of the parked sand
+    cruiser (flags 0x0001, travel mode 2), drives into its cylinder, re-boards on circle, the ship rises (state 0xc, the count
+    8009bd04 cleared at 8008ea94) into state 3, then drives a few frames and stands."""
+    t=Tasks(disc,configuration);box=t.box;package=t.package;box.cpu.mem_map(0x200000,0x400000)
+    # The placements again (Tasks placed them the same way) for their count.
+    cut=Cutscene.__new__(Cutscene);cut.box=box;cut.cpu=box.cpu;cut.program=box.program;cut.saved={};cut.log=[];cut.disc=disc;cut.place(disc,configuration)
+    objects=Objects(box,cut,configuration)
+    box.half(PROGRESS,progress);box.write(WORDS,bytes(20));box.word(CLOCK,0);box.word(PHASE,0x400)
+    sx,sz=open_ground(package,configuration);x,z=sx,sz+0xa0
+    ids=(0,1,2);words=((0x400,x,z),(0x400,x,z),(0x400,x,z))
+    t.campaign(ids,(1,1,1),words,0x0001,(sx,0,sz,0x300),2,(x<<12,z<<12),0x800,{0:0,1:1,2:2})
+    rows=[]
+    def frame(held=0,pressed=0):
+        row=t.frame(held,pressed);row['objects']=objects.snapshot(len(rows)<3);rows.append(row);return row
+    frame()
+    initial_packets=objects.packets()
+    for _ in range(300):
+        if frame(0x1000)['hit']:break
+    else:raise AssertionError(f'{name}: the Gear never reached the parked hull.')
+    frame(0,0x20)
+    for _ in range(600):
+        if frame()['tasks'][6][1]==3:break
+    else:raise AssertionError(f'{name}: the Yggdrasil did not rise into state 3.')
+    rise=len(rows)
+    for held in [0x1000]*6+[0]*30:frame(held)
+    if objects.packets()!=initial_packets:raise AssertionError(f'{name}: an update rewrote packets.')
+    print(f'XENO_WORLDMAP_SEA_OBJECTS case={name} kind=reboard configuration={configuration} progress={progress:#x} tasks={",".join(f"{i:x}" for i,_ in objects.pairs)} hull=({sx},{sz}) '
+          f'frames={len(rows)} risen_at={rise} states={rows[0]["objects"]["states"]}->{rows[-1]["objects"]["states"]} ship_state={rows[-1]["tasks"][6][1]} flags={rows[-1]["flags"]:#06x} counts={sorted({r["count"] for r in rows})}',flush=True)
+    return dict(name=name,kind='reboard',configuration=configuration,progress=progress,pairs=[list(p) for p in objects.pairs],buffers=[n for _,n in objects.buffers],
+        ids=list(ids),words=[list(w) for w in words],flags=0x0001,yggdrasil=[sx,0,sz,0x300],travel_mode=2,place=[x<<12,z<<12],heading=0x800,gear_headings=[0,0,0],
+        initial_packets=initial_packets,frames=rows,final_packets=objects.packets())
 
 
 def main():
@@ -167,13 +327,15 @@ def main():
     parser.add_argument('disc',type=Path,nargs='?',default=repository/'disc1.bin')
     parser.add_argument('--export-cases',type=Path)
     parser.add_argument('--configurations',default='0,3,4,5,6,7,8')
-    args=parser.parse_args()
+    parser.add_argument('--kinds',default='sea,battle,departure,reboard',help='case kinds to run (sea: the ship at sea; battle: a battle return; departure: the scripted departure; reboard: the Gears re-board)')
+    args=parser.parse_args();kinds=set(args.kinds.split(','))
     # Pad words (800712d0's layout): 0x2000 right, 0x8000 left, 0x1000 up, 0x4000 down, 0x20 circle.
     ram=[(0x2000,0)]*45+[(0,0)]*20+[(0,0x20)]+[(0,0)]*4
     sail=[(0,0)]*150+[(0x8000,0)]*30+[(0,0)]*60
     cases=[];configurations=[int(value) for value in args.configurations.split(',')]
+    idle=[(0,0)]*80
     with XenogearsDisc(args.disc) as disc:
-        for configuration in configurations:
+        for configuration in configurations if 'sea' in kinds else ():
             thames=3<=configuration<=7
             # Story progress from 0xcd: the Thames sails its route (first placing: route point 0); before, it lies still.
             if thames:
@@ -182,16 +344,25 @@ def main():
             if configuration>=4:
                 # The standing cylinder of instance 43 (80088ea0 / 80088f1c), sailed at from the nearest sea.
                 cases.append(run(disc,configuration,f'c{configuration}-tower',0x100,(0,0,0,0),43,None,90))
-        if 4 in configurations:
+        if 4 in configurations and 'sea' in kinds:
             cases.append(run(disc,4,'c4-docked',0x40,(0,0,0,0),'thames',(-0x140,0),ram))
             cases.append(run(disc,4,'c4-resumed',0x100,(15000,16000,3,1),'thames',(-0x140,0),ram,(0x1234,30000,0x5678,32700,1,0)))
             # Story progress 0x99: the story object (80088b40 / 80088d00) stands and runs.
             cases.append(run(disc,4,'c4-story',0x99,(0,0,0,0),'thames',(-0x140,0),ram))
         for configuration,instance in ((6,67),(7,79),(8,64)):
-            if configuration in configurations:cases.append(run(disc,configuration,f'c{configuration}-buoy',0x100,(0,0,0,0),instance,None,90))
-        if 8 in configurations:cases.append(run(disc,8,'c8-fixed',0x100,(0,0,0,0),0x4b,None,90))
+            if configuration in configurations and 'sea' in kinds:cases.append(run(disc,configuration,f'c{configuration}-buoy',0x100,(0,0,0,0),instance,None,90))
+        if 8 in configurations and 'sea' in kinds:cases.append(run(disc,8,'c8-fixed',0x100,(0,0,0,0),0x4b,None,90))
         # Configuration 0's one object (80087710 / 80087734, the turned pair of instances 12 and 14).
-        if 0 in configurations:cases.append(run(disc,0,'c0-turned',0x10,(0,0,0,0),12,None,90))
+        if 0 in configurations and 'sea' in kinds:cases.append(run(disc,0,'c0-turned',0x10,(0,0,0,0),12,None,90))
+        # A battle return after 40 frames, 40 frames after it: the set-up's resume inits (80072844..80072908) per configuration.
+        for configuration,progress,anchor,offset,script in ((3,0x100,'thames',(-0x140,0),idle),(4,0x100,'thames',(-0x140,0),idle),(4,0x99,'thames',(-0x140,0),idle),
+                                                           (6,0x100,'thames',(-0x140,0),idle),(8,0x100,0x4b,None,70),(0,0x10,12,None,70)):
+            if configuration in configurations and 'battle' in kinds:
+                cases.append(run(disc,configuration,f'c{configuration}-battle-{progress:x}',progress,(0,0,0,0),anchor,offset,script,battle=(40,40)))
+        for configuration,progress,limit in ((3,0x100,None),(4,0x99,600)):
+            if configuration in configurations and 'departure' in kinds:cases.append(departure(disc,configuration,f'c{configuration}-departure-{progress:x}',progress,'thames',limit))
+        for configuration,progress in ((4,0x100),(6,0x100)):
+            if configuration in configurations and 'reboard' in kinds:cases.append(reboard(disc,configuration,f'c{configuration}-reboard',progress))
     routines=sorted({f'{p[0]:x}/{p[1]:x}' for case in cases for p in case['pairs']})
     print(f'XENO_WORLDMAP_SEA_OBJECTS_ORACLE cases={len(cases)} frames={sum(len(c["frames"]) for c in cases)} configurations={args.configurations} routines={",".join(routines)},8008bfd4,8008c040,8008e078,80093978,80093a5c,8008e034',flush=True)
     if args.export_cases:args.export_cases.write_text(json.dumps(cases,separators=(',',':'))+'\n')

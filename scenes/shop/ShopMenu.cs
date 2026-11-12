@@ -11,15 +11,13 @@ namespace Xeno;
 /// </summary>
 public partial class ShopMenu : Node
 {
-    private FieldView? _owner;
-    /// <summary>The scene the merchant draws over (an installed field's, or a disc field's shop owner).</summary>
+    /// <summary>The scene the merchant draws over (the field's).</summary>
     private FieldScene? _scene;
     private ShopState? _shop;
-    /// <summary>A disc field's completion (the menu service's tail); the installed field completes through its events.</summary>
+    /// <summary>The field's completion (the menu service's tail).</summary>
     private Action? _closed;
     private PresentationReceipt _receipt;
     private TitleLoop _loop=null!;
-    private bool _fieldProcessing;
     private double _accumulator;
     /// <summary>Calls of the list cursor (801c7178) since the list on show was entered (801c70fc makes its record anew on
     /// each entry of Buy and Sell); the phase drawn last.</summary>
@@ -28,39 +26,35 @@ public partial class ShopMenu : Node
     private int _openingFrame=-1;
     /// <summary>The frame of Sell's categories unfolding (<see cref="Xeno.Menu.MenuShopScreen.CategoriesOpening"/>), -1 when none.</summary>
     private int _categoriesFrame=-1;
+    /// <summary>The frame of Buy's entry on show (<see cref="Xeno.Menu.MenuShopBuyScreen.Entering"/>: the portraits, the zoom),
+    /// -1 when none.</summary>
+    private int _buyFrame=-1;
     private double _openingAccumulator;
     /// <summary>The opening's frames (the arc unfolding) are on show; presses are lost meanwhile (the pad is read, not acted on).</summary>
-    public bool Opening => IsOpen && (_openingFrame>=0 || _categoriesFrame>=0);
+    public bool Opening => IsOpen && (_openingFrame>=0 || _categoriesFrame>=0 || _buyFrame>=0);
     public bool IsOpen => _scene!=null;
     public ShopState? State => _scene!=null?_shop:null;
     public int SourceTick => _sourceTick;
 
-    public Error Open(FieldView owner)
-    {
-        if (IsOpen || owner.ScriptState?.Shop is not { Receipt:{ } receipt,Campaign:not null } state) return Error.InvalidParameter;
-        _loop=GetNode<TitleLoop>("/root/TitleLoop");PrepareRetail(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
-        _owner=owner;_scene=owner.Field;_shop=state;_closed=null;_receipt=receipt;_fieldProcessing=owner.Field.IsPhysicsProcessing();
-        _sourceTick=_renderedPhase=0;_accumulator=0;_loop.Paused=true;owner.Field.SetPhysicsProcess(false);
-        _openingFrame=0;_categoriesFrame=-1;_openingAccumulator=0;
-        return Show(owner.Field,state);
-    }
     /// <summary>A disc field's merchant (menu request 4): <paramref name="shop"/> already holds the request; <paramref name="closed"/>
     /// runs once the player leaves.</summary>
     public Error OpenDisc(FieldScene field,ShopState shop,in PresentationReceipt receipt,Action closed)
     {
         if (IsOpen || shop.Receipt!=receipt || shop.Campaign==null) return Error.InvalidParameter;
         _loop=GetNode<TitleLoop>("/root/TitleLoop");PrepareRetail(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
-        _owner=null;_scene=field;_shop=shop;_closed=closed;_receipt=receipt;_fieldProcessing=field.IsPhysicsProcessing();
-        _sourceTick=_renderedPhase=0;_accumulator=0;_openingFrame=0;_categoriesFrame=-1;_openingAccumulator=0;
+        _scene=field;_shop=shop;_closed=closed;_receipt=receipt;
+        _sourceTick=_renderedPhase=0;_accumulator=0;_openingFrame=0;_categoriesFrame=-1;_buyFrame=-1;_openingAccumulator=0;
         return Show(field,shop);
     }
     public Error Press(int button)
     {
         if (_scene is not { } scene || _shop is not { } state || (uint)button>5) return Error.InvalidParameter;
-        if (_openingFrame>=0 || _categoriesFrame>=0) return Error.Ok;
+        if (_openingFrame>=0 || _categoriesFrame>=0 || _buyFrame>=0) return Error.Ok;
         var before=state.Page;state.Press(button,state.Campaign!.PartyFrameMask);
         // 801cc278: Sell's categories unfold over the next frames.
         if (before==ShopPage.Main && state.Page==ShopPage.Categories) { _categoriesFrame=0;_openingAccumulator=0; }
+        // 801cf8xx: Buy's list enters over the next frames (presses are lost until its loop runs).
+        if (before==ShopPage.Main && state.Page==ShopPage.Buy) { _buyFrame=0;_openingAccumulator=0; }
         if (state.Page==ShopPage.Closed) { Close();return Error.Ok; }
         // 801cf864 / 801d10a4: entering a list makes the cursor's record anew (phase 4, no calls yet).
         if (state.Page is ShopPage.Buy or ShopPage.Sell && before is not (ShopPage.Buy or ShopPage.Sell or ShopPage.BuyConfirm or ShopPage.BuyCancel or ShopPage.SellConfirm or ShopPage.SellCancel)) { _sourceTick=0;_accumulator=0; }
@@ -68,26 +62,18 @@ public partial class ShopMenu : Node
     }
     public void Close()
     {
-        var scene=_scene;if (scene==null) return;var owner=_owner;var receipt=_receipt;var closed=_closed;var shop=_shop;
-        _owner=null;_scene=null;_shop=null;_closed=null;HideRetail();
-        if (owner==null) { shop?.Cancel(receipt);closed?.Invoke();return; }
-        if (owner.ScriptEvents!=null) owner.Field.SetPhysicsProcess(_fieldProcessing);
-        _loop.FieldShopFinished(owner,receipt);
-    }
-    public void Cancel(FieldView owner,in PresentationReceipt receipt)
-    {
-        if (_owner!=owner || _receipt!=receipt) return;
-        _owner=null;_scene=null;_shop=null;HideRetail();
-        if (owner.ScriptEvents!=null) owner.Field.SetPhysicsProcess(_fieldProcessing);
+        if (_scene==null) return;var receipt=_receipt;var closed=_closed;var shop=_shop;
+        _scene=null;_shop=null;_closed=null;HideRetail();
+        shop?.Cancel(receipt);closed?.Invoke();
     }
     /// <summary>The list cursor's glyph phase after <paramref name="ticks"/> calls (801c7178: a step down every sixth call).</summary>
     private static int Phase(int ticks) => ((4-ticks/6)%5+5)%5;
     public override void _PhysicsProcess(double delta)
     {
-        if (State is { } opening && _scene!=null && (_openingFrame>=0 || _categoriesFrame>=0))
+        if (State is { } opening && _scene!=null && (_openingFrame>=0 || _categoriesFrame>=0 || _buyFrame>=0))
         {
             _openingAccumulator+=delta*60;bool advanced=false;
-            while (_openingAccumulator>=1-.000001 && (_openingFrame>=0 || _categoriesFrame>=0)) { _openingAccumulator-=1;if (_openingFrame>=0) _openingFrame++; else _categoriesFrame++;advanced=true; }
+            while (_openingAccumulator>=1-.000001 && (_openingFrame>=0 || _categoriesFrame>=0 || _buyFrame>=0)) { _openingAccumulator-=1;if (_openingFrame>=0) _openingFrame++; else if (_categoriesFrame>=0) _categoriesFrame++; else _buyFrame++;advanced=true; }
             if (advanced) { var shown=Show(_scene,opening);if (shown!=Error.Ok) _loop.FieldFailed("Original shop presentation failed: "+shown); }
             return;
         }

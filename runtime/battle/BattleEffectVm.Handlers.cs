@@ -474,6 +474,17 @@ public sealed partial class BattleEffectVm
             uint mode = task.U32(0x3c) & 3;
             if (mode == 2) for (int i = 0; i < 3; i++) task.SetObject16(0x38 + i * 2, task.ObjectS16(0x38 + i * 2) + (sbyte)o[i]);
             if (mode is 1 or 2) vm.Host.Drew(task);
+            // 80021080..800210e0: type 15 with a model (object +34) and +40 bit 1 clear: 800b2aec on both packet buffers with
+            // the object's colour words.
+            if (((task.U32(0x40) >> 13) & 0xf) == 15 && task.Model != null && task.ModelKind == SpriteModelKind.Tmd && (task.U32(0x40) & 2) == 0)
+            {
+                var model = vm.TmdOf(task);
+                for (int buffer = 0; buffer < 2; buffer++)
+                {
+                    var colours = task.PacketColours[buffer] ??= BattleModelPackets.Prepared(model);
+                    BattleModelPackets.Recolour(model, colours, (short)task.ObjectS16(0x38), (short)task.ObjectS16(0x3a), (short)task.ObjectS16(0x3c));
+                }
+            }
             return Exit.Advance;
         }, 0xf2);
         // ba 80020f38 -> 80023290: blend mode +3c bits 5..7 = n &amp; 7, +2b bit 1 = (n &amp; 7) != 0; drawing modes 8/9 step the

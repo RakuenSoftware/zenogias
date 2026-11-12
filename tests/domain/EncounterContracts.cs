@@ -12,7 +12,7 @@ internal static class EncounterContracts
     {
         using var fixture=JsonDocument.Parse(File.ReadAllText(file));int formations=0,attacks=0,cycles=0;long totalBytes=0,maxLoadBytes=0,maxAttackTicks=0;
         long frequency=System.Diagnostics.Stopwatch.Frequency;_=System.Diagnostics.Stopwatch.GetTimestamp();
-        MixedEncounterContracts.Run(fixture.RootElement);
+        TurnKindEncounterContracts.Run(fixture.RootElement);
         var executor=new CommandExecutor<XenoWorld,CombatCommand>(new XenogearsCombatRules());
         if(fixture.RootElement.TryGetProperty("gear_encounters",out var gearCases))foreach(var test in gearCases.EnumerateArray())
         {

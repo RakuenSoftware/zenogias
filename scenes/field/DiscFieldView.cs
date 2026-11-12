@@ -33,8 +33,10 @@ public partial class DiscFieldView : Node3D
     /// opcodes other lanes own are registered here and reported by the validator).</summary>
     public static Action<FieldInterpreter>? InterpreterCreated;
 
-    /// <summary>The installed discs (copy install), opened once per process.</summary>
-    public static XenoDiscSet Discs(string root) => _discs ??= XenoDiscSet.Open(root);
+    /// <summary>The installed discs (copy install), opened once per process. The game's start reads only the two
+    /// disc.json indexes (no up-front pass over every file): each read checks its own file's size (<see cref="XenoDiscInstall"/>),
+    /// and install verified every hash when it copied.</summary>
+    public static XenoDiscSet Discs(string root) => _discs ??= XenoDiscSet.Open(root, XenoDiscVerification.None);
 
     public override void _Ready()
     {
@@ -56,8 +58,7 @@ public partial class DiscFieldView : Node3D
             Vram = XenoVramPictures.ForDisc(Field, data.Textures, textures);
             Field.PrepareEnvironment();
             if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc field.");
-            using var program = System.Text.Json.JsonDocument.Parse($"{{\"source\":{{\"field\":{FieldId}}},\"world\":{{}}}}");
-            State = new XenoFieldState(program.RootElement, DiscMenuCatalogs.For(disc));
+            State = new XenoFieldState(FieldId, 0, DiscMenuCatalogs.For(disc));
             State.ControlledEntity = 0; // 80070ac8: field init makes actor 0 the controlled actor until 16 binds the party
             // New Game starts from the kernel's initial game state on the disc (XenoNewGame).
             var world = loop.Campaign ??= XenoNewGame.Create(disc);
@@ -84,13 +85,14 @@ public partial class DiscFieldView : Node3D
             State.Menus.Resume = world.Resume; // the save record's resume words are the campaign's
             // After a full-screen movie the field's texture stream is read into VRAM again (80070488 / 80070508).
             Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, file => loop.FieldMovieSource(this, file), sound, Vram, ScreenPicture), State.Pictures, () => FieldVram.UploadStream(Vram.Words, archive.TextureStream));
-            Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
+            Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(new ScriptVariables(0, FieldVariableBank.Split), State.Variables), Host);   // 800c3a68, the field's own bank
             Host.Interpreter = Interpreter;
             Host.PortraitFile = file => DialoguePortraitPictures.File(disc, file);
             var kernelNames = Host.KernelNames;
             Host.Text = new FieldTextSource(XenoFont.Load(disc), XenoDisc.Unpack(disc.DirectoryFile(1, 5)),
                 slot => XenoText.Encode(XenogearsAssets.NameResolver(world, kernelNames)(slot) ?? throw new InvalidOperationException($"Name slot {slot} has no name.")), world.PartyIdentity, FieldTextSource.ButtonMap(disc.Executable()));
             world.Variables.Write(2, loop.FieldEntry);
+            Interpreter.Variables.Load(world.Variables); // 80070b94: field init loads the bank from the save record
             int entryTicks = State.Control.TransitionTicks; // 800a5eb4: 800afd14 as field init left it, kept over the startup scripts
             InterpreterCreated?.Invoke(Interpreter);
             Interpreter.Start();
@@ -98,11 +100,14 @@ public partial class DiscFieldView : Node3D
             // 800a5ed0: after field init (80070cc8 runs the startup scripts, 800a28d4 -> 800a1ec8) a pending music change
             // is requested (80085b20); 75 in a startup script names the field's music this way.
             if (sound.PendingMusic == -1) sound.RequestMusic(sound.RequestedMusic);
+            var change = loop.FieldChange is { Phase: FieldChangeOverlay.Stage.Loading } leaving ? leaving : null;
+            // 80078d44 -> 80079118: a start of the field main loop (from another game mode, or after a battle) runs the record
+            // step once after field init; a field change inside the loop (80078540 -> 800a5c40) does not.
+            if (change == null) Interpreter.RecordFrame();
             // 800a5f0c: the field fades in from black over those frames (80071e58). A field change's overlay draws that
             // fade itself (FieldChangeOverlay's entering stage); otherwise the scene's fader does.
             // A field change's routine (800a5c40) fades the new field in from black in modes 0, 2, 4 and 6 (80071e58, the
             // screen layer); 3 and 5 show it at once after the old frame, 1 fades from white (the overlay's entering stage).
-            var change = loop.FieldChange is { Phase: FieldChangeOverlay.Stage.Loading } leaving ? leaving : null;
             if ((change == null || change.Mode is 0 or 2 or 4 or 6) && State.Screen.FadeIn(entryTicks)) Host.ScreenChanged(0);
             loop.DiscFieldReady(this);
         }
@@ -141,13 +146,16 @@ public partial class DiscFieldView : Node3D
     }
 
     /// <summary>
-    /// The field loop's menu step: 800789b8 serves a pending request on a frame whose draw buffer is 0 while the controlled
+    /// The field loop's menu step: the L2 + R2 Gear swap (80078870..80078934), then 800789b8 serves a pending request on a frame whose draw buffer is 0 while the controlled
     /// body neither jumps nor falls; otherwise 80078a40 lets the menu button (800c3900 bit 0x10) raise the main menu.
     /// </summary>
     private void MenuFrame()
     {
         var menus = State.Menus; int controlled = Host.ControlledActor;
         uint body = (uint)controlled < (uint)Interpreter.Entities.Length ? Interpreter.Entities[controlled].Flags0 : 0;
+        // 80078870..80078934: L2 + R2 (FieldMenus.GearButton) -> 800ace90, the party boards or leaves its Gears.
+        if ((uint)controlled < (uint)Interpreter.Entities.Length && menus.GearButton(State.Control, _sound.PendingMusic != 0 || Host.FieldBusy, Host.Buttons, Host.PlayerControlTicked, Host.PartyGearGraphics, body, Host.Actor(controlled).Material))
+            Interpreter.GearToggle();
         if (menus.Dispatchable(DrawBuffer, body)) { GetNode<TitleLoop>("/root/TitleLoop").ServeDiscMenu(this); return; }
         menus.Button(State.Input.FrameRepeat, State.MenuDisabled, Host.PlayerControlTicked);
     }
@@ -162,12 +170,7 @@ public partial class DiscFieldView : Node3D
         State.Input.BeginFrame(); // 80074700
         DrawBuffer ^= 1;
         State.Pictures.BeginFrame(); // 80073f50: the swap clears the next ordering table (no fe d4 sprite linked yet)
-        if (!State.Control.RecordFrozen)
-        {
-            State.Menus.Resume.Store(Interpreter); // 80078acc -> 800a31e8 -> 800a30fc
-            // 800a325c..800a336c: the game clock (94 / 95 set it) counts the frame and every 31st frame steps variable 0xa.
-            if (Host.World.StepClock(out int clock)) Interpreter.Set(0xa, clock);
-        }
+        Interpreter.RecordFrame(); // 80077dac -> 800a31e8: the record step (resume words, clock, Gear places, published words)
         // The frame's draw 8007554c -> 800739c0: the actors and their scripts (8008110c -> 800a2030), the view headings from
         // the camera as it stands (80073a4c, 80073a80), then the camera's step (80073ae4 -> 80073230), then the facings.
         Interpreter.Frame();
@@ -197,19 +200,31 @@ public partial class DiscFieldView : Node3D
         if (State.Transition.Phase == FieldTransitionPhase.Ready && _sound.PendingMusic == 0 && (short)State.Screen.Effects[0].Ticks == 0)
         {
             var destination = State.Transition.Destination;
+            if (!_leftMode) { _leftMode = true; Interpreter.StoreRecord(); } // 80078530: the field change stores the record (800a30fc), not the whole step
             // 800a5c40: the field leaves in the style 12 chose (800b0048 / 800afd14; 2 over 0x20 frames by default).
             GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, ScreenPicture.Current, destination);
         }
         var loop = GetNode<TitleLoop>("/root/TitleLoop");
-        // 80078670..800786ec: fe 83 cleared 800adbd8; on a frame whose draw buffer is 1 with nothing busy (80078bc8: no music
-        // change pending, 8004f308) the main loop leaves with reason 3 and 8007954c hands 800b0064 to the next game mode.
-        // 80078558..800785cc: 56 cleared 800adbe4; on such a frame the main loop leaves with reason 1: the world map.
-        if (!_leftMode && State.Control.Ready == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; loop.LeaveForWorldMap(this); return; }
-        if (!_leftMode && State.Control.ModuleExit == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; loop.LeaveFieldMode(this, State.Control.NextMode); return; }
+        // 80078558..800786ec (FieldControl.MainLoopExit): on a frame whose draw buffer is 1 with nothing busy (80078bc8: no
+        // music change pending, 8004f308) the main loop leaves with reason 1 (56: the world map), 2 (fe bf: the Battling
+        // program) or 3 (fe 83: 8007954c hands 800b0064 to the next game mode).
+        if (!_leftMode)
+            switch (State.Control.MainLoopExit(DrawBuffer, _sound.PendingMusic != 0 || Host.FieldBusy))
+            {
+                case 1: _leftMode = true; Interpreter.RecordFrame(); loop.LeaveForWorldMap(this); return;   // 80078acc: the exit runs the record step once more
+                case 2: _leftMode = true; Interpreter.RecordFrame(); loop.LeaveForBattling(this); return;
+                case 3: _leftMode = true; Interpreter.RecordFrame(); loop.LeaveFieldMode(this, State.Control.NextMode); return;
+            }
         // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
-        if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) loop.StartDiscBattle(battle);
-        // fe bf cleared 800adbe8: the main loop leaves for the Battling program (800785e8..80078660). The disc path does not
-        // hand the field to that program yet: stop with the request rather than wait behind fe 7f forever.
-        if (State.Battling.Active is { } bout) throw new NotSupportedException($"Field {FieldId}: fe bf requested the Battling program ({bout}); the disc path does not run it yet.");
+        if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) { Interpreter.RecordFrame(); loop.StartDiscBattle(battle); }   // 80078acc
+    }
+
+    /// <summary>The field kept beneath a battle or the Battling program starts its main loop again (8004f30c set: field
+    /// init restores the snapshot 800a3f4c took): the lifecycle words are -1 once more and 800adb88 is clear.</summary>
+    public void Restarted()
+    {
+        Host.Control.Restart();
+        _leftMode = false;
+        Interpreter.RecordFrame(); // 80078d44 -> 80079118: the restarted main loop's record step (publishes the battle's result byte as variable 0x46)
     }
 }

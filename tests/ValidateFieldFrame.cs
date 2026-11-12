@@ -23,7 +23,6 @@ public partial class ValidateFieldFrame : Node
         int code = 1;
         try
         {
-            TitleLoop.DiscFields = true;
             int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; bool trace = false;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {

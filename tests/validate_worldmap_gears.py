@@ -41,7 +41,7 @@ from unicorn import UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_S1,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_V1
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from oracle.xenogears_disc import XenogearsDisc
 from tests.validate_worldmap_encounters import STATE,RETURN
 from tests.validate_worldmap_travel import Retail,HELD,PRESSED,CAMERA,JAL_ALTITUDE
 from tests.validate_worldmap_cutscenes import Cutscene,GTE,LANDMARKS,INSTANCES
@@ -55,7 +55,8 @@ TRAIL,CURSOR,POSITION,POSITION_HEADING=0x8009cec4,0x8009d154,0x8009d55c,0x8009d5
 CYLINDERS,COUNT,HIT,OWNER=0x8009be6c,0x8009bd04,0x8009d738,0x8009bd60
 ALTITUDE_CALLS=(0x800954c0,0x80095538,0x8008bfac)
 MODELS=0x801c8000+0x54*INSTANCES   # the stand-in sprite records (0x100 bytes each), after the landmark instances
-LOGGED={0x80089160:'emitter start',0x800894c8:'emitter group stop',0x80074794:'minimap marker',0x80075228:'encounter timer reset'}
+LOGGED={0x80089160:'emitter start',0x800894c8:'emitter group stop',0x80074794:'minimap marker',0x80075228:'encounter timer reset',0x8003a89c:'music volume'}
+PARTS=(0x54,0xa8,0xfc)   # +0 of landmark instances 1..3 ([8009c620] + 0x54 * n): the draw skips a set instance
 ENCOUNTER_STEP=0x8007528c
 TOGGLE,TOGGLE_END=0x80071594,0x8007168c
 
@@ -108,6 +109,17 @@ class Tasks:
         box=self.box;box.half(HELD,held);box.half(PRESSED,pressed);box.word(0x8009d804,0)
         self.log=[];steps=self.steps;box.call(RUN);return self.snapshot(held,pressed,self.steps-steps)
 
+    def resume(self):
+        """The set-up's battle-return branch (80072784..80072800, 8009c894 = 1 after 8007565c restored the task list): each
+        fixed slot 1..7 gets its resume routine through 800976fc (status 0, +0x18 = routine), read here from the lui/addiu
+        pairs of the branch; the next runner pass runs them instead of the updates."""
+        box=self.box
+        for at in range(0x80072794,0x80072804,0x10):
+            hi,lo,_,slot=struct.unpack('<4I',box.read(at,16))
+            assert hi>>16==0x3c04 and lo>>16==0x2484 and slot>>16==0x2405,('Unexpected resume registration',hex(at))
+            routine=((hi&0xffff)<<16)+((lo&0xffff)^0x8000)-0x8000;slot&=0xffff
+            box.call(0x800976fc,routine,slot)
+
     def toggle(self):
         """80071594..80071688: the in-Gear bytes copied to +0x183c.., the slots with a Gear seated, 80075d4c."""
         cpu=self.box.cpu;cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_S1,IN_GEAR);cpu.reg_write(UC_MIPS_REG_V1,0)
@@ -127,7 +139,19 @@ class Tasks:
             travel_mode=box.word(TRAVEL_MODE),flags=box.half(FLAGS)&0xffff,in_gear=list(box.read(IN_GEAR,3)),copy=list(u(GEAR_COPY,'<3H')),
             words=[list(u(WORDS+slot*6,'<3H')) for slot in range(3)],saved=list(u(SAVED,'<6H')),yggdrasil=list(u(YGGDRASIL,'<4H')),
             position=list(u(POSITION,'<3i')),position_heading=u(POSITION_HEADING,'<H')[0],count=box.half(COUNT),hit=box.read(HIT,1)[0],owner=box.read(OWNER,1)[0],
-            cylinders=[list(struct.unpack_from('<h2x4ih2x',box.read(CYLINDERS+i*0x18,0x18))) for i in range(4)],calls=self.log)
+            cylinders=[list(struct.unpack_from('<h2x4ih2x',box.read(CYLINDERS+i*0x18,0x18))) for i in range(4)],calls=self.log,
+            parts=[s16(box.half(LANDMARKS+offset)&0xffff) for offset in PARTS],status=[u(LIST+slot*0x80,'<h')[0] for slot in range(1,8)])
+
+    def script(self,steps):
+        """Run a list of steps: (held, pressed) a frame; 'toggle' the L2+R2 fragment after the frame before it (the loop serves
+        it after the tasks, 800714c8); each step's snapshot is the state after it."""
+        rows=[]
+        for step in steps:
+            if step=='toggle':self.toggle();row=self.snapshot(0,0,0);row['kind']='toggle'
+            elif step=='resume':self.resume();row=self.snapshot(0,0,0);row['kind']='resume'
+            else:row=self.frame(*step);row['kind']='frame'
+            rows.append(row)
+        return rows
 
 
 def walkable(package,x,z,radius=0x80):
@@ -180,6 +204,144 @@ def reboard(disc):
                 gear_headings=[0,0,0],frames=frames)
 
 
+def case(t,name,ids,in_gear,words,flags,yggdrasil,travel_mode,place,heading,gears,gear_headings,steps,checks):
+    """A scripted case: the campaign words, the init frame, then the steps; checks(rows) asserts what the case is for."""
+    t.campaign(ids,in_gear,words,flags,yggdrasil,travel_mode,place,heading,gears)
+    for slot,value in enumerate(gear_headings):t.box.half(SAVED+6+slot*2,value)
+    rows=[t.frame()];rows[0]['kind']='init';rows+=t.script(steps)
+    summary=checks(rows)
+    print(f'XENO_WORLDMAP_GEARS case={name} steps={len(rows)} {summary}',flush=True)
+    return dict(name=name,ids=list(ids),in_gear=list(in_gear),gears={str(k):v for k,v in gears.items()},words=[list(w) for w in words],flags=flags,yggdrasil=list(yggdrasil),
+                travel_mode=travel_mode,place=list(place),heading=heading,gear_headings=list(gear_headings),steps=rows)
+
+
+def phases(rows,task):return sorted({row['tasks'][task-1][1] for row in rows})
+
+
+def foot_vacant(disc):
+    """Party slot 2 empty (id 0xff): L2+R2 seats it as well, because 800715dc reads character 0xff's record +0, the byte
+    at 8006d940 + 0xff * 0xa4 = 80077c9c inside the map program (not 0xff): its in-Gear byte becomes 1 and 80075d4c gives
+    it variable word 27 = 0x400; the travel mode counts present slots only (80075e04). A second L2+R2 clears all three."""
+    t=Tasks(disc);x,z=21800,14800
+    def checks(rows):
+        seat=[row for row in rows if row['kind']=='toggle']
+        assert seat[0]['in_gear']==[1,1,1] and seat[0]['words'][2][0]==0x400 and seat[0]['travel_mode']==2,seat[0]
+        assert seat[1]['in_gear']==[0,0,0] and seat[1]['copy']==[1,1,1] and seat[1]['travel_mode']==1,seat[1]
+        assert rows[0]['status'][2]==3 and rows[0]['status'][5]==3,('The empty slot\'s tasks 3 and 6 end at their inits',rows[0]['status'])
+        return f'vacant_in_gear={seat[0]["in_gear"][2]} vacant_word={seat[0]["words"][2][0]:#x} dismount_copy={seat[1]["copy"]}'
+    steps=[(0x1000,0)]*20+[(3,0),'toggle']+[(0x8000,0)]*12+[(3,0),'toggle']+[(0x4000,0)]*30+[(0,0)]*2
+    return case(t,'foot_vacant',(0,1,0xff),(0,0,0),((0x400,x+0x30,z-0x20),(0x400,x-0x40,z+0x10),(0,0,0)),0x0001,(21600,0,14600,0x400),1,(x<<12,z<<12),0x200,{0:0,1:1},(0x123,0x456,0x789),steps,checks)
+
+
+def foot_gearless(disc):
+    """The leader's character has no Gear (record +0 = 0xff) and its Gear was left in a field: task 4 ends at its init;
+    L2+R2 seats slots 1 and 2 only (800715dc..80071680 leave slot 0's byte 0), travel mode 2 (80075e48..80075e70); the leader
+    walks on and the party Gears ride the trail (8008d794) while their members are hidden on the Gears (8008b830)."""
+    t=Tasks(disc);x,z=21800,14800
+    def checks(rows):
+        seat=[row for row in rows if row['kind']=='toggle'][0]
+        assert seat['in_gear']==[0,1,1] and seat['travel_mode']==2 and rows[0]['status'][3]==3,(seat['in_gear'],seat['travel_mode'],rows[0]['status'])
+        assert rows[-1]['tasks'][1][3]==1 and rows[-1]['tasks'][4][3]==0,rows[-1]['tasks']
+        return f'in_gear={seat["in_gear"]} travel_mode={seat["travel_mode"]} member_phases={phases(rows,2)} gear_phases={phases(rows,5)}'
+    steps=[(0x1000,0)]*20+[(3,0),'toggle']+[(0x2000,0)]*30+[(0,0)]*3
+    return case(t,'foot_gearless',(0,1,2),(0,0,0),((101,0,0),(0x400,x-0x40,z+0x10),(0x400,x+0x30,z+0x30)),0x0001,(21600,0,14600,0x400),1,(x<<12,z<<12),0x200,{0:0xff,1:1,2:2},(0x123,0x456,0x789),steps,checks)
+
+
+def foot_by_hull(disc):
+    """The party walks beside the parked sand cruiser: the hull's update runs while the party walks (8008eb30: +0x2c =
+    ground - 0x1000, cylinder 8008eb54 after the leader's 8008ab60 empties the list), so the first Gear frame after L2+R2
+    reads the leader's last on-foot test (8008a9f8, radius 0x10) and circle re-boards at once (80090d84); the rise ends with
+    landmark instances 1..3 hidden (8008f71c..8008f728)."""
+    t=Tasks(disc);sx,sz=21900,14700;x,z=sx,sz+0x58
+    def checks(rows):
+        seat=[index for index,row in enumerate(rows) if row['kind']=='toggle'][0]
+        assert rows[seat]['hit']!=0 and rows[seat]['count']==1,('The leader on foot left no hit on the hull',rows[seat]['hit'],rows[seat]['count'])
+        assert rows[seat+1]['tasks'][3][1]==8,('Circle on the first Gear frame did not re-board',rows[seat+1]['tasks'][3])
+        assert rows[-1]['tasks'][6][1]==3 and rows[-1]['parts']==[1,1,1],(rows[-1]['tasks'][6],rows[-1]['parts'])
+        return f'first_gear_phase={rows[seat+1]["tasks"][3][1]} ship_state={rows[-1]["tasks"][6][1]} parts={rows[-1]["parts"]} flags={rows[-1]["flags"]:#06x}'
+    steps=[(0x1000,0)]*3+[(3,0),'toggle',(0,0x20)]+[(0,0)]*140
+    return case(t,'foot_by_hull',(0,1,2),(0,0,0),((0x400,x+0x20,z+0x40),(0x400,x-0x30,z+0x50),(0x400,x+0x50,z+0x60)),0x0001,(sx,0,sz,0x300),1,(x<<12,z<<12),0x800,{0:0,1:1,2:2},(0x123,0x456,0x789),steps,checks)
+
+
+def reboard_foot(disc):
+    """Party slot 1 walks (in-Gear byte 0, its Gear parked on the map) while the leader and slot 2 ride: the re-board's
+    phase 8 (8008cd5c) sends the walker (task 2) message 1 with the hull as its +6 and its parked Gear (task 5) message 8;
+    the walker walks in (8008b8bc..8008b964) and reports to the ship, the Gear vanishes (8008da7c..8008db54, effect group 6)
+    and follows the ship (8008d8bc)."""
+    t=Tasks(disc);sx,sz=21900,14700;x,z=sx,sz+0xa0
+    def checks(rows):
+        assert 9 in phases(rows,2) and 0x19 in phases(rows,5) and rows[-1]['tasks'][6][1]==3,(phases(rows,2),phases(rows,5),rows[-1]['tasks'][6])
+        return f'member_phases={phases(rows,2)} parked_gear_phases={phases(rows,5)} riders={max(row["tasks"][6][10] for row in rows)} ship_state={rows[-1]["tasks"][6][1]}'
+    words=((0x400,x,z),(0x400,x-0x60,z+0x20),(0x400,x,z))
+    probe=Tasks(disc);probe.campaign((0,1,2),(1,0,1),words,0x0001,(sx,0,sz,0x300),2,(x<<12,z<<12),0x800,{0:0,1:1,2:2});steps=[]
+    for _ in range(300):
+        steps.append((0x1000,0))
+        if probe.frame(0x1000,0)['hit']:break
+    else:raise AssertionError('The Gear never reached the parked hull.')
+    steps+=[(0,0x20)]+[(0,0)]*160+[(0x1000,0)]*4
+    return case(t,'reboard_foot',(0,1,2),(1,0,1),words,0x0001,(sx,0,sz,0x300),2,(x<<12,z<<12),0x800,{0:0,1:1,2:2},(0,0x456,0),steps,checks)
+
+
+def reboard_type(disc,kind):
+    """Re-boarding a Yggdrasil of type 3 or 4 (travel flags & 0x1fff). The last rider (8008e7b8) sets flag 0x4000 and the
+    in-Gear bytes (8008ea9c..8008ead8) for every type; type 3 (8008e9d4) also fades the music (8003a89c), starts emitter
+    group 0x3d / 0x3e at the hull, messages tasks 9..11, enters phase 8 with travel mode 7 and waits 0x3c frames (status 2);
+    phase 8 (8008f690) lifts the hull 0x8000 a frame to -0x1e0000 and waits for message 0xb. Type 4 has no branch: the hull
+    stays parked in phase 1."""
+    t=Tasks(disc);sx,sz=21900,14700;x,z=sx,sz+0xa0
+    probe=Tasks(disc);probe.campaign((0,1,2),(1,1,1),((0x400,x,z),)*3,kind,(sx,0,sz,0x300),2,(x<<12,z<<12),0x800,{0:0,1:1,2:2})
+    approach=0
+    for _ in range(300):
+        approach+=1
+        if probe.frame(0x1000,0)['hit']:break
+    else:raise AssertionError('The Gear never reached the parked hull.')
+    def checks(rows):
+        boarded=[index for index,row in enumerate(rows) if row['flags']&0x4000][0]
+        assert rows[boarded]['in_gear']==[1,1,1],rows[boarded]
+        if kind==3:assert rows[boarded]['travel_mode']==7 and rows[boarded]['tasks'][6][1]==8 and rows[boarded]['status'][6]==2,(rows[boarded]['travel_mode'],rows[boarded]['tasks'][6],rows[boarded]['status'])
+        else:assert rows[-1]['tasks'][6][1] in (0,1) and rows[-1]['travel_mode']==2,(rows[-1]['tasks'][6],rows[-1]['travel_mode'])
+        return f'board_step={boarded} travel_mode={rows[-1]["travel_mode"]} ship_phase={rows[-1]["tasks"][6][1]} ship_y={rows[-1]["tasks"][6][5]} status={rows[-1]["status"][6]} count={rows[-1]["count"]}'
+    steps=[(0x1000,0)]*approach+[(0,0x20)]+[(0,0)]*(130 if kind==3 else 60)
+    return case(t,f'reboard_type{kind}',(0,1,2),(1,1,1),((0x400,x,z),)*3,kind,(sx,0,sz,0x300),2,(x<<12,z<<12),0x800,{0:0,1:1,2:2},(0,0,0),steps,checks)
+
+
+def disembark(disc):
+    """An aboard arrival (travel mode 4, flags 0x4001: 8008e2b0 state 3, 8008e5d8 instances 1..3 hidden; tasks 2/3 phase 3
+    hidden, 8008b448; Gears phase 2): cross disembarks (8008eec4), the hull sinks (state 0x14, 8008f8d0), hands the party to
+    its Gears (8008f918..8008f980: members message 3, Gears message 3) and shows instances 1..3 again (8008f9b0..8008f9b8);
+    the Gears walk out (0x30..0x32) and drive."""
+    t=Tasks(disc);x,z=21900,14700
+    def checks(rows):
+        assert rows[0]['parts']==[1,1,1] and rows[-1]['parts']==[0,0,0] and rows[-1]['tasks'][6][1]==1,(rows[0]['parts'],rows[-1]['parts'],rows[-1]['tasks'][6])
+        return f'parts={rows[0]["parts"]}->{rows[-1]["parts"]} gear_phases={phases(rows,4)} member_phases={phases(rows,2)} in_gear={rows[-1]["in_gear"]}'
+    steps=[(0,0)]*2+[(0,0x40)]+[(0,0)]*150+[(0x1000,0)]*20
+    return case(t,'disembark',(0,1,2),(0,0,0),((0x400,x,z),)*3,0x4001,(x,0,z,0x300),4,(x<<12,z<<12),0x300,{0:0,1:1,2:2},(0,0,0),steps,checks)
+
+
+def battle_return(disc):
+    """The map resumes after a battle: the fixed slots run their resume routines once (members 8008b498 / 8008bd1c recreate
+    their sprite at animation 0; the ship 8008e4f4 only places its instance and hides or shows instances 1..3 by travel mode,
+    without moving) and then their updates again."""
+    t=Tasks(disc);x,z=21800,14800
+    def checks(rows):
+        at=[index for index,row in enumerate(rows) if row['kind']=='resume'][0]
+        assert rows[at+1]['tasks'][1][8]==0 and rows[at]['tasks'][1][8]==1,(rows[at]['tasks'][1],rows[at+1]['tasks'][1])
+        return f'resume_step={at} member_pose={rows[at]["tasks"][1][8]}->{rows[at+1]["tasks"][1][8]} ship_y={rows[at+1]["tasks"][6][5]}'
+    steps=[(0x1000,0)]*24+['resume']+[(0x1000,0)]*6
+    return case(t,'battle_return',(0,1,2),(0,0,0),((0x400,x+0x30,z-0x20),(0x400,x-0x40,z+0x10),(101,7,9)),0x0001,(21600,0,14600,0x400),1,(x<<12,z<<12),0x200,{0:0,1:1,2:2},(0x123,0x456,0x789),steps,checks)
+
+
+def battle_return_aboard(disc):
+    """The same aboard the driving sand cruiser (travel mode 4): the ship's resume frame does not move it."""
+    t=Tasks(disc);x,z=21900,14700
+    def checks(rows):
+        at=[index for index,row in enumerate(rows) if row['kind']=='resume'][0]
+        assert rows[at+1]['tasks'][6][4:7]==rows[at]['tasks'][6][4:7] and rows[at+2]['tasks'][6][4:7]!=rows[at+1]['tasks'][6][4:7],(rows[at]['tasks'][6],rows[at+1]['tasks'][6],rows[at+2]['tasks'][6])
+        return f'resume_step={at} ship_still={rows[at+1]["tasks"][6][4]>>12},{rows[at+1]["tasks"][6][6]>>12} parts={rows[at+1]["parts"]}'
+    steps=[(0x1000,0)]*12+['resume']+[(0x1000,0)]*6
+    return case(t,'battle_return_aboard',(0,1,2),(0,0,0),((0x400,x,z),)*3,0x4001,(x,0,z,0x300),4,(x<<12,z<<12),0x300,{0:0,1:1,2:2},(0,0,0),steps,checks)
+
+
 def main():
     repository=Path(__file__).resolve().parents[1]
     parser=argparse.ArgumentParser(description=__doc__)
@@ -187,9 +349,9 @@ def main():
     parser.add_argument('--export-cases',type=Path)
     args=parser.parse_args()
     with XenogearsDisc(args.disc) as disc:
-        cases=[foot(disc),reboard(disc)]
+        cases=[foot(disc),reboard(disc),foot_vacant(disc),foot_gearless(disc),foot_by_hull(disc),reboard_foot(disc),reboard_type(disc,3),reboard_type(disc,4),disembark(disc),battle_return(disc),battle_return_aboard(disc)]
     if args.export_cases:args.export_cases.write_text(json.dumps(dict(configuration=2,cases=cases),separators=(',',':'))+'\n')
-    print(f'XENO_WORLDMAP_GEARS_ORACLE cases={len(cases)} frames={sum(len(c["frames"])+len(c.get("after",[])) for c in cases)}',flush=True)
+    print(f'XENO_WORLDMAP_GEARS_ORACLE cases={len(cases)} frames={sum(len(c.get("frames",[]))+len(c.get("after",[]))+len(c.get("steps",[])) for c in cases)}',flush=True)
 
 
 if __name__=='__main__':main()

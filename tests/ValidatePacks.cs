@@ -1,44 +1,97 @@
 using Godot;
 using System;
-using GDictionary = Godot.Collections.Dictionary;
-using GArray = Godot.Collections.Array;
+using System.IO;
+using System.IO.Compression;
+using System.Text.Json.Nodes;
+using Xeno.Media;
+using Xeno.Sound;
 
 namespace Xeno.Tests;
 
+/// <summary>
+/// Community audiovisual packs on the disc path, as the game binds them. Two fixture packs are built as ZIPs and installed
+/// through <see cref="ContentPackInstaller"/> into a scratch pack root (never the player's): each replaces the title's opening
+/// movie (opening_movie), a field movie (fmv/1.20) and music piece 14 (music/14). Checks: the later enabled pack wins and
+/// moving it changes the winner; a pack naming a non-audiovisual key is refused at install and at scan; the movie view
+/// shows the replacement over the disc stream's own timeline (the STR still runs, silent); the sound service opens piece 14
+/// through the driver silent and plays the replacement, whose volume follows the piece's fades; disabling packs restores
+/// the disc's own. Args: --media=DIR (movie.ogv, music.ogg) --root=DIR (scratch) [--disc-root=PATH].
+/// </summary>
 public partial class ValidatePacks : Node
 {
-    public override void _Ready()
+    public override async void _Ready()
     {
-        var assets = GetNodeOrNull<XenogearsAssets>("/root/XenogearsAssets"); bool owned = assets == null;
-        assets ??= new XenogearsAssets(); string media = "res://.cache/pack-fixtures/";
-        foreach (string argument in OS.GetCmdlineUserArgs())
-        {
-            if (argument.StartsWith("--assets=", StringComparison.Ordinal)) assets.RootPath = argument[9..];
-            if (argument.StartsWith("--media=", StringComparison.Ordinal)) media = argument[8..].TrimEnd('/') + "/";
-        }
-        if (owned) assets.ReloadAssets();
-        string root = assets.PackRoot; var enabled = assets.EnabledPacks.ToArray();
+        var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); string packRoot = assets.PackRoot; var enabled = assets.EnabledPacks.ToArray();
         try
         {
-            if (assets.Failure != "") throw new InvalidOperationException(assets.Failure); string programPath = assets.ResolvedAssets["title_events"], programHash = FileAccess.GetSha256(programPath); var originalSize = assets.TitleTexture!.GetSize(); assets.PackRoot = "res://.cache/csharp-pack-runtime/";
-            foreach (string id in new[] {"fixture-a","fixture-b"})
+            string media = "", root = "";
+            foreach (string argument in OS.GetCmdlineUserArgs())
             {
-                string path = assets.PackRoot.PathJoin(id)+"/"; DirAccess.MakeDirRecursiveAbsolute(path); using var image = Image.CreateEmpty(640,448,false,Image.Format.Rgb8); image.Fill(id=="fixture-a"?Colors.Blue:Colors.Green); image.SavePng(path+"title.png"); using var letter = Image.CreateEmpty(88,18,false,Image.Format.Rgba8); letter.Fill(Colors.White); letter.SavePng(path+"letter.png");
-                foreach (string file in new[] {"movie.ogv","music.ogg"}) { using var destination = FileAccess.Open(path+file,FileAccess.ModeFlags.Write); destination.StoreBuffer(FileAccess.GetFileAsBytes(media+file)); }
-                var overrides = new GDictionary(); foreach (var pair in new[]{("title","title.png"),("menu_new_game","letter.png"),("opening_movie","movie.ogv"),("music/fixture","music.ogg")}) overrides[pair.Item1] = new GDictionary { ["file"] = pair.Item2,["sha256"] = FileAccess.GetSha256(path+pair.Item2) };
-                using var manifest = FileAccess.Open(path+"pack.json",FileAccess.ModeFlags.Write); manifest.StoreString(Json.Stringify(new GDictionary { ["schema"] = 1,["id"] = id,["name"] = id,["assets"] = overrides }));
+                if (argument.StartsWith("--media=", StringComparison.Ordinal)) media = argument[8..].TrimEnd('/') + "/";
+                if (argument.StartsWith("--root=", StringComparison.Ordinal)) root = argument[7..].TrimEnd('/') + "/";
             }
-            assets.SetEnabledPacks(new System.Collections.Generic.List<string>() {"fixture-a","fixture-b"});
-            if (assets.Failure != "" || assets.Packs.Count!=2 || assets.TitleTexture!.GetSize()!=new Vector2(640,448) || !assets.TitleTexture.GetImage().GetPixel(0,0).IsEqualApprox(Colors.Green) || ((Texture2D)assets.MenuTextures["new_game"]).GetSize()!=new Vector2(88,18) || assets.MenuSizes["new_game"]!=new Vector2(44,9) || assets.AudioAsset("music","fixture")==null || ((VideoStreamTheora)assets.OpeningMovie!).File != assets.PackRoot+"fixture-b/movie.ogv" || (assets.ResolvedAssets["title_events"] != programPath || FileAccess.GetSha256(programPath) != programHash)) throw new InvalidOperationException("Ordered audiovisual override changed original event data or menu dimensions.");
-            assets.SetEnabledPacks(new System.Collections.Generic.List<string>() {"fixture-b","fixture-a"}); if (!assets.TitleTexture!.GetImage().GetPixel(0,0).IsEqualApprox(Colors.Blue)) throw new InvalidOperationException("Override priority is reversed.");
-            // A pack is rejected as a whole if it tries to replace executable event data.
-            string bad = assets.PackRoot+"fixture-b/pack.json"; var parsed = Json.ParseString(FileAccess.GetFileAsString(bad)).AsGodotDictionary(); parsed["assets"].AsGodotDictionary()["title_events"] = new GDictionary { ["file"]="title.png",["sha256"]=FileAccess.GetSha256(assets.PackRoot+"fixture-b/title.png") }; using(var file=FileAccess.Open(bad,FileAccess.ModeFlags.Write)) file.StoreString(Json.Stringify(parsed));
-            assets.SetEnabledPacks(new System.Collections.Generic.List<string>(){"fixture-b"}); if (assets.PackErrors.Count!=1 || assets.TitleTexture!.GetSize()!=originalSize) throw new InvalidOperationException("Executable override was accepted.");
-            assets.SetEnabledPacks(new System.Collections.Generic.List<string>()); if (assets.TitleTexture!.GetSize()!=originalSize || (assets.ResolvedAssets["title_events"] != programPath || FileAccess.GetSha256(programPath) != programHash)) throw new InvalidOperationException("Disabling packs lost originals.");
-            GD.Print("XENO_CSHARP_PACKS_PASS order=2 fallback=1 menu_footprint=1 music=1 movie=1 executable_override_rejected=1");
+            if (media == "" || root == "") throw new ArgumentException("--media=DIR and --root=DIR are required.");
+            if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
+            string packs = root + "packs/"; if (Directory.Exists(packs)) Directory.Delete(packs, true); Directory.CreateDirectory(packs);
+            static bool Png(byte[] data) { using var image = new Image(); return image.LoadPngFromBuffer(data) == Error.Ok; }
+            string Zip(string id, string? extraKey = null)
+            {
+                string path = root + id + ".zip"; if (File.Exists(path)) File.Delete(path);
+                using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
+                archive.CreateEntryFromFile(media + "movie.ogv", "movies/opening.ogv"); archive.CreateEntryFromFile(media + "music.ogg", "music/14.ogg");
+                var assetsNode = new JsonObject { ["opening_movie"] = new JsonObject { ["file"] = "movies/opening.ogv" }, ["fmv/1.20"] = new JsonObject { ["file"] = "movies/opening.ogv" }, ["music/14"] = new JsonObject { ["file"] = "music/14.ogg" } };
+                if (extraKey != null) assetsNode[extraKey] = new JsonObject { ["file"] = "music/14.ogg" };
+                using (var writer = new StreamWriter(archive.CreateEntry("pack.json").Open())) writer.Write(new JsonObject { ["schema"] = 1, ["id"] = id, ["name"] = id, ["assets"] = assetsNode }.ToJsonString());
+                return path;
+            }
+            ContentPackInstaller.Install(Zip("fixture-a"), packs, Png); ContentPackInstaller.Install(Zip("fixture-b"), packs, Png);
+            bool refused = false; try { ContentPackInstaller.Install(Zip("fixture-c", "title_events"), packs, Png); } catch (InvalidDataException) { refused = true; }
+            if (!refused || Directory.Exists(packs + "fixture-c")) throw new InvalidOperationException("A pack replacing event data was installed.");
+            bool duplicate = false; try { ContentPackInstaller.Install(Zip("fixture-a"), packs, Png); } catch (InvalidDataException) { duplicate = true; }
+            if (!duplicate) throw new InvalidOperationException("An installed pack ID was overwritten.");
+
+            assets.PackRoot = packs; assets.SetEnabledPacks(new[] { "fixture-a", "fixture-b" });
+            if (assets.Packs.Count != 2 || assets.PackErrors.Count != 0) throw new InvalidOperationException("The installed packs did not scan: " + string.Join("; ", assets.PackErrors));
+            if (XenogearsAssets.MovieKey(1, 15) != "opening_movie" || XenogearsAssets.MovieKey(2, 8) != "stars_movie" || XenogearsAssets.MovieKey(1, 18) != "boot_movie" || XenogearsAssets.MovieKey(1, 20) != "fmv/1.20") throw new InvalidOperationException("The disc movies' logical names changed.");
+            if (assets.Replacement("opening_movie")?.Path.Contains("fixture-b") != true) throw new InvalidOperationException("The later enabled pack did not win.");
+            assets.SetEnabledPacks(new[] { "fixture-b", "fixture-a" });
+            if (assets.Replacement("opening_movie")?.Path.Contains("fixture-a") != true) throw new InvalidOperationException("Reordering the packs did not change the winner.");
+            // A pack edited after install to name event data is refused as a whole at scan.
+            string manifest = packs + "fixture-a/pack.json"; var edited = JsonNode.Parse(File.ReadAllText(manifest))!; edited["assets"]!["title_events"] = edited["assets"]!["music/14"]!.DeepClone(); File.WriteAllText(manifest, edited.ToJsonString());
+            assets.ScanPacks(); if (assets.Packs.Count != 1 || assets.PackErrors.Count != 1 || assets.Replacement("opening_movie")?.Path.Contains("fixture-b") != true) throw new InvalidOperationException("A pack naming event data was accepted at scan.");
+
+            // The movie view: the replacement shows over the disc stream's timeline.
+            var discs = DiscFieldView.Discs(TitleLoop.DiscRoot); var disc = discs.Disc(1);
+            var view = GD.Load<PackedScene>("res://scenes/movie/boot.tscn").Instantiate<MovieView>(); AddChild(view);
+            view.PlayDisc(new StrStream(disc.Movie(15)), XenogearsAssets.MovieKey(1, 15));
+            for (int frame = 0; frame < 30; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (view.Replaced != "opening_movie" || !view.Player.IsPlaying() || view.Disc is not { Playing: true } || view.Disc.VolumeLinear != 0) throw new InvalidOperationException($"The opening movie's replacement did not play over the disc stream (replaced={view.Replaced} playing={view.Player.IsPlaying()} disc={view.Disc?.Playing}).");
+            int shown = view.ShownFrame;
+            view.PlayDisc(new StrStream(disc.Movie(18)), XenogearsAssets.MovieKey(1, 18));
+            if (view.Replaced != null || view.Player.IsPlaying() || view.Disc.VolumeLinear != 1) throw new InvalidOperationException("A movie without a replacement did not show the disc's own.");
+            view.Disc.Stop(); view.QueueFree();
+
+            // Music: piece 14 opens through the driver, silent, and the replacement plays and follows the piece's fades.
+            var sound = assets.Sound(disc); var replacement = assets.GetNode<XenoMusicReplacement>("MusicReplacement");
+            sound.PlayMusic(14);
+            var playing = FindPlayer(replacement);
+            if (sound.CurrentMusic != 14 || sound.MusicHandle == 0 || playing == null || !playing.Playing || Math.Abs(playing.VolumeLinear - 1) > 1e-3) throw new InvalidOperationException("Music 14's replacement did not start with the driver's piece.");
+            sound.FadeMusic(0x40, 0);
+            if (Math.Abs(playing.VolumeLinear - 0x40 / 127f) > 1e-3) throw new InvalidOperationException("The piece's fade did not move its replacement.");
+            sound.ReleaseMusic(); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (FindPlayer(replacement) != null) throw new InvalidOperationException("Releasing the piece left its replacement playing.");
+            assets.SetEnabledPacks(Array.Empty<string>());
+            if (assets.Replacement("opening_movie") != null || assets.MusicReplacement(14) != null) throw new InvalidOperationException("Disabling the packs kept a replacement.");
+            GD.Print($"XENO_PACKS_PASS installed=2 event_key_refused=install,scan duplicate_refused=1 order=2 movie_replaced=opening_movie disc_timeline_frame={shown} music_replaced=14 fade=1 release=1 disabled_restores=1");
+            GetTree().Quit(0);
         }
-        catch(Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); return; }
-        finally { if (owned) { assets.Free(); } else { assets.PackRoot=root; assets.SetEnabledPacks(enabled); } }
-        GetTree().Quit();
+        catch (Exception error) { GD.PushError(error.ToString()); GD.Print("XENO_PACKS_FAIL " + error.Message); GetTree().Quit(1); }
+        finally { assets.PackRoot = packRoot; assets.SetEnabledPacks(enabled); }
+    }
+
+    private static AudioStreamPlayer? FindPlayer(Node replacement)
+    {
+        foreach (var child in replacement.GetChildren()) if (child is AudioStreamPlayer { } player && !player.IsQueuedForDeletion()) return player;
+        return null;
     }
 }

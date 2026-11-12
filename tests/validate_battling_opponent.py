@@ -37,7 +37,7 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import validate_battling_math as base
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.xenogears_disc import XenogearsDisc, unpack
 
 PHYSICAL = base.PHYSICAL
 RECORDS = (0x8009872c, 0x80097010)

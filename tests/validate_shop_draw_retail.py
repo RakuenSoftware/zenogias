@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validate_menu_draw_retail import Machine, P, BASE, lines, texel_rects
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from oracle.xenogears_disc import XenogearsDisc
 from unicorn import UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_V0, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_SP, UC_MIPS_REG_RA
 
@@ -47,14 +47,15 @@ SCRIPTS = {'shop-main': [8] * 60, 'shop-buy': [8] * 40 + [4] + [8] * 60,
            'shop-sell-worn': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60 + [4] + [8] * 60,
            'shop-sell-worn-chosen': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60 + [4] + [8] * 60 + [0] + [8] * 20}
 MERCHANTS = {'shop-buy-weapon': 3, 'shop-buy-scrolled': 3}
+# Screens recorded frame by frame: the opening, Sell's categories unfold, Buy's entry.
+ANIMATED = {'shop-main', 'shop-sell-categories', 'shop-buy'}
 
 
 class Merchant(Machine):
     def __init__(self, disc_path, merchant=MERCHANT):
         super().__init__(disc_path, mode=4)
         with XenogearsDisc(disc_path) as disc:
-            self.overlay = disc.file(disc.dirs[16] + 7)
-        self.cpu.mem_write(P(BASE), self.overlay)
+            self.load_program(disc.file(disc.dirs[16] + 7))
         self.cpu.mem_write(P(0x80059171), bytes((merchant,)))
         # The main menu program's pad reader and sound routine addresses hold other code in this overlay.
         for address in (0x801c7d78, 0x801c8574):
@@ -119,7 +120,7 @@ def main():
         text = [line for words in frame for line in lines(words)]
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
         # 'shop-main' frame by frame: the opening (801cc024, the arc unfold, then the loop).
-        every = [[l for p in f for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f in machine.frames] if name in ('shop-main', 'shop-sell-categories') else None
+        every = [[l for p in f for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f in machine.frames] if name in ANIMATED else None
         screens.append(dict(name=name, merchant=MERCHANTS.get(name, MERCHANT), script=script, frames=len(machine.frames), settled=settled, list_cursor_calls=ticks[1], lines=text, vram=rects, frame_lines=every))
         print('SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d' % (name, len(machine.frames), settled, len(frame), len(text), len(rects)))
     cases = wearers(image)

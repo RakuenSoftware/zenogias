@@ -36,7 +36,7 @@ public partial class DiscBattleView
     /// 801fc57c..801fc678): the sprite's +2e (<see cref="BattleCamera.SpriteEntry"/> of its place through the frame's view);
     /// for a screen-space sprite (+3c bit 24) fffh with +3c bit 25, else its bias +30; with +3c bit 29 its parent's (+70)
     /// +2e.</summary>
-    private static int ModuleEntry(BattleEffectTask task, in GteMatrix frame)
+    private int ModuleEntry(BattleEffectTask task, in GteMatrix frame)
     {
         uint flags = task.U32(0x3c);
         if ((flags & 0x01000000u) != 0) return (flags & 0x02000000u) != 0 ? 0xfff : task.S16(0x30);
@@ -44,8 +44,8 @@ public partial class DiscBattleView
         return SpriteEntryOf(task, frame);
     }
 
-    /// <summary>8002526c..8002531c: a sprite's +2e from its place through the frame's view.</summary>
-    private static int SpriteEntryOf(BattleEffectTask task, in GteMatrix frame) => BattleCamera.SpriteEntry(PsxGte.RotTrans(frame, task.S16(2), task.S16(6), task.S16(0xa)).Z, (short)task.S16(0x30));
+    /// <summary>8002526c..8002531c: a sprite's +2e from its place through the frame's view (0 when FLAG bit 15 is set).</summary>
+    private int SpriteEntryOf(BattleEffectTask task, in GteMatrix frame) => Camera.CuedSpriteEntry(PsxGte.RotTrans(frame, task.S16(2), task.S16(6), task.S16(0xa)).Z, (short)task.S16(0x30));
 
     /// <summary>The frame's polygons, one engine key per entry (drawn last-added first); keys of entries no longer used are hidden.</summary>
     private void ShowScreenPolygons()
