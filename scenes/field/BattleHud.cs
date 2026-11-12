@@ -25,7 +25,6 @@ public sealed class BattleHud
         _field = field; Interface = face; _markers = markers;
         if (field.PrepareScreenQuads("battle.menu", face.MenuQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare the command ring.");
         if (field.PrepareScreenQuads("battle.items", face.ItemQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare the item selector.");
-        if (field.PrepareScreenQuads("battle.party", face.PartyQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare the party window.");
         if (field.PrepareScreenQuads("battle.fuel", face.FuelQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare the Gear fuel line.");
         foreach (string key in DamageKeys) if (field.PrepareScreenQuads(key, face.DamageQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare native hit-number drawings.");
         for (int slot = 1; slot <= 8; slot++) if (field.PrepareScreenQuads("battle.attack_name." + slot, 1) != Error.Ok) throw new InvalidOperationException("Cannot prepare the original attack label.");
@@ -37,7 +36,7 @@ public sealed class BattleHud
     /// <summary>Everything of the battle frame's HUD (80076418): once the battle loop has ended, the result program draws alone.</summary>
     public void Hide(BattleState state)
     {
-        HideCommands(); _field.HideScreenQuads("battle.party"); _field.HideScreenQuads("battle.fuel");
+        HideCommands(); _field.HideScreenQuads("battle.fuel");
         foreach (string key in DamageKeys) _field.HideScreenQuads(key);
         for (int slot = 1; slot <= 8; slot++) _field.HideScreenQuads("battle.attack_name." + slot);
         for (int slot = 0; slot < _markers.Length; slot++) if (_markers[slot] is { } marker) _field.Actors[marker].Visible = false;
@@ -64,7 +63,7 @@ public sealed class BattleHud
         else _field.HideScreenQuads("battle.menu");
     }
 
-    /// <summary>Every frame: the party window (80076418 → 800742a0), the Gear cockpit (80074ab8), the hit numbers the queued
+    /// <summary>Every frame (the party window is drawn as retail packets by <see cref="BattleHudFrame"/>): the Gear cockpit (80074ab8), the hit numbers the queued
     /// action's impact published (dispatched once per action through <paramref name="impactShown"/>) and the target cursors
     /// over the selected targets (<see cref="BattleControls.AdvanceMarker"/>). <paramref name="spriteHeight"/>: a sprite
     /// combatant's height when its drawing has no frame yet.</summary>
