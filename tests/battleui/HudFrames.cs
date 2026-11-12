@@ -33,7 +33,7 @@ internal static class HudFrames
                 int I(string key, int fallback = 0) => m.TryGetProperty(key, out var v) ? v.GetInt32() : fallback;
                 bool mounted = m.TryGetProperty("mounted", out var mv) && mv.GetBoolean();
                 characters[index] = I("character");
-                party[index] = new(true, I("character"), mounted, mounted ? 2 : 1, I("hp"), I("max_hp"), I("ap_stock"), I("fuel"), I("max_fuel", 1), I("readiness"), I("saved", 100),
+                party[index] = new(true, I("character"), mounted, mounted ? 2 : 1, I("hp"), I("max_hp"), I("ap_stock"), I("fuel"), I("max_fuel", 1), I("readiness"), I("saved", 100), I("status7c"), I("status84"), I("status86"),
                     State: index == turn ? 1 : 0, Commanding: index == turn);
                 index++;
             }

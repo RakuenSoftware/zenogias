@@ -219,6 +219,7 @@ def seed(m, case):
         else: m.w(entity + 0x4c, member['hp'], 'H'); m.w(entity + 0x4e, member['max_hp'], 'H')
         m.w(0x800d2e06 + slot * 2, member.get('readiness', 0), 'H'); m.w(0x800d2df0 + slot * 2, member.get('saved', 100), 'H')
         m.w(WORK2 + 0x7c + slot, 1, 'B')
+        for offset, key in ((0x7c, 'status7c'), (0x84, 'status84'), (0x86, 'status86')): m.w(entity + offset, member.get(key, 0), 'H')
         if 'turn_ap' in member: m.w(0x800d32a4 + slot * 8, member['turn_ap'], 'B')
     m.w(LAYOUT, filled - 1, 'B'); m.w(MODE, case.get('mode', 1), 'B'); m.w(HIDDEN, case.get('hidden', 0), 'B')
 
@@ -246,6 +247,9 @@ CASES = [
     dict(name='fei-citan', party=[dict(character=0, hp=50, max_hp=50, readiness=20, saved=100), dict(character=3, hp=200, max_hp=200, readiness=70, saved=100, ap_stock=3)]),
     dict(name='three-low', party=[dict(character=0, hp=5, max_hp=50), dict(character=1, hp=12, max_hp=50, ap_stock=28), dict(character=2, hp=999, max_hp=999, ap_stock=9)]),
     dict(name='mounted', party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1200, max_fuel=1200), dict(character=3, hp=200, max_hp=200, mounted=True, fuel=200, max_fuel=1200)]),
+    dict(name='status-fuel', party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=140, max_fuel=1200, readiness=30, saved=90, status7c=0x1000),
+                                    dict(character=2, hp=70, max_hp=200, readiness=10, saved=100, status84=0x8000, ap_stock=12),
+                                    dict(character=3, hp=900, max_hp=2000, mounted=True, fuel=299, max_fuel=1200, readiness=99, saved=100, status86=0x8000)]),
     dict(name='event-mode', mode=2, party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1200, max_fuel=1200)]),
     dict(name='event-hidden', hidden=1, party=[dict(character=0, hp=50, max_hp=50)]),
     # Slot 0's turn from its start (8008023c: state 3, the bar's move, state 1) into the first command page; the command
