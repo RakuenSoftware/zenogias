@@ -115,7 +115,7 @@ public partial class ValidateDiscOpening : Node
             Input.ActionRelease("ui_accept");
             GD.Print("DISC_OPENING new_game selected");
             DiscFieldView? lastView = null; string shown = "", pending = ""; int settled = 0; int confirmAge = 0, walkStep = 0, walkLeft = walk.Count > 0 ? walk[0].Ticks : 0, quiet = 0;
-            string? held = null; long lastSignature = 0;
+            string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; Xeno.Combat.BattleEncounter? battleOf = null;
             for (int tick = 0; tick < ticks; tick++)
             {
                 if (loop.DiscBattle != null || loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField))
@@ -125,13 +125,26 @@ public partial class ValidateDiscOpening : Node
                     if (!inBattle) { inBattle = true; battleStart = tick; GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}"); }
                     if ((tick - battleStart) % 600 == 300) await Capture("battle");
                     if (loop.Failure != "") { GD.Print("DISC_OPENING stop battle reason=" + loop.Failure.Split('\n')[0]); await Capture("stop"); break; }
-                    confirmAge++; string? tap = confirmAge % 12 < 2 ? "ui_accept" : null;
+                    // The battle player (RouteBattlePlayer): the ring's commands, heals, Deathblows, by pad presses only.
+                    string? tap;
+                    if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { } encounter)
+                    {
+                        if (battlePlayer == null || battleOf != encounter) { battlePlayer = new RouteBattlePlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}")); battleOf = encounter; }
+                        tap = battlePlayer.Step(encounter);
+                    }
+                    else { confirmAge++; tap = confirmAge % 12 < 2 ? "ui_accept" : null; }
                     if (tap != held) { if (held != null) Press(held, false); if (tap != null) Press(tap, true); held = tap; }
                     if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} battle formation={loop.DiscBattleFormation}");
                     loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     continue;
                 }
-                if (inBattle) { inBattle = false; GD.Print($"DISC_OPENING battle end tick={tick} field={loop.FieldId}"); }
+                if (inBattle)
+                {
+                    inBattle = false;
+                    string party = loop.Campaign == null ? "" : string.Join(" ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, loop.Campaign.PartyCount), k => loop.Campaign.PartyRecord(k) is { } c ? $"{c.Hp}/{c.MaxHp}" : "-"));
+                    GD.Print($"DISC_OPENING battle end tick={tick} field={loop.FieldId} party={party}" + (battlePlayer == null ? "" : $" turns={battlePlayer.Turns} inputs={battlePlayer.Attacks} deathblows={battlePlayer.Deathblows} items={battlePlayer.Items} ethers={battlePlayer.Ethers} escapes={battlePlayer.Escapes} combo_ends={battlePlayer.Ends}"));
+                    battlePlayer = null; battleOf = null;
+                }
                 if (loop.Failure != "")
                 {
                     GD.Print("DISC_OPENING stop field=" + loop.FieldId + " executed=" + (IsInstanceValid(loop.DiscField) ? loop.DiscField!.Interpreter.Executed : 0) + " reason=" + loop.Failure.Split('\n')[0]);

@@ -42,6 +42,20 @@ public sealed class FootDeathblowPatterns
     /// <summary>The source code of a strength input: 0 for X (3 AP), 2 for the 1-AP and 3 for the 2-AP input (kind+fch).</summary>
     public static byte InputCode(int cost)=>cost switch { 1=>2, 2=>3, 3=>0, _=>throw new ArgumentOutOfRangeException(nameof(cost)) };
 
+    /// <summary>The inputs before the X that select this row (the pattern whose row-table entry is it), as source codes; its
+    /// length, or 0 when no pattern names the row. What the Deathblow list shows a player.</summary>
+    public int Inputs(int row,Span<byte> codes)
+    {
+        for(int index=0;index<Count;index++)
+        {
+            if(_rows[index]!=row)continue;
+            int length=0;
+            for(int cell=0;cell<Width && _patterns[index*Width+cell]!=255;cell++)codes[length++]=_patterns[index*Width+cell];
+            return length;
+        }
+        return 0;
+    }
+
     /// <summary>The learned row an X input would trigger after these codes, or -1 (80085eb4 returning 0).</summary>
     public int Row(ReadOnlySpan<byte> codes,int learned)
     {
