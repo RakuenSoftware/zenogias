@@ -77,6 +77,15 @@ field_camera_right={
 "events": [Object(InputEventKey,"physical_keycode":69), Object(InputEventJoypadButton,"button_index":10)]
 }
 
+field_l2={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":49), Object(InputEventJoypadButton,"button_index":11)]
+}
+field_r2={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":51), Object(InputEventJoypadButton,"button_index":12)]
+}
+
 battle_medium={
 "deadzone": 0.5,
 "events": [Object(InputEventKey,"physical_keycode":89), Object(InputEventJoypadButton,"button_index":3)]

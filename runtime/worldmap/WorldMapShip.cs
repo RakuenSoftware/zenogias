@@ -50,7 +50,7 @@ public sealed class WorldMapControlRules
 }
 
 /// <summary>What one ship frame asks of the scene.</summary>
-public enum WorldMapShipEvent { None, Exit, Dock, Bridge, Disembarked }
+public enum WorldMapShipEvent { None, Exit, Dock, Bridge, Disembarked, Dismounted }
 
 /// <summary>
 /// The Yggdrasil task (7: init 8008e190, update 8008e76c) under player control: type 1 driving (state 3, 8008ee78),
@@ -239,6 +239,8 @@ public sealed class WorldMapGear
     public int ShownName { get; private set; } = -1;
     public int Message { get; private set; } = -1;
     public int Record { get; private set; } = -1;
+    /// <summary>This frame ran the Gear's pad read 80090c68 (state 1), which ends with the L2+R2 request 80090a18.</summary>
+    public bool PadRead { get; private set; }
     /// <summary>Accepted steps with a velocity: each is one call of the encounter step.</summary>
     public int Steps { get; private set; }
     private int _vx, _vz, _targetX, _targetZ;
@@ -284,7 +286,7 @@ public sealed class WorldMapGear
     /// is set when circle asks to enter the shown exit (80090d6c..80090da8 -> 8008c9b4).</summary>
     public bool Frame(int held, int pressed, int camera, WorldMapTravelState travel, out bool confirm)
     {
-        confirm = false;
+        confirm = false; PadRead = false;
         switch (State)
         {
             case 0x30:
@@ -323,10 +325,10 @@ public sealed class WorldMapGear
                 const int reach = 0x40 + 0x18 + 0x10; bool cylinder = false;
                 if (_ship is { State: 1 } parked) { long dx = (X - parked.X) >> 12, dz = (Z - parked.Z) >> 12; cylinder = dx * dx + dz * dz < reach * reach; }
                 int input = Input(pressed, ShownName, Message, cylinder, out _);
+                // 80090a18 (end of this pad read): L2 and R2 held together raise the mount toggle the map loop serves.
+                PadRead = true;
                 if (input == 3) throw new InvalidOperationException("Re-boarding the parked Yggdrasil from a map Gear (8008c9cc, state 8) is not converted.");
                 if (input == 1) { confirm = true; return false; }
-                // 80090a18: L2 and R2 held together raise the boarding toggle the map loop serves (80071568).
-                if ((held & 3) == 3) throw new InvalidOperationException("Leaving the map Gears (L2+R2, 80090a18 -> 80071568) is not converted.");
                 bool stepped = false;
                 if (WorldMapMover.Step(_map, 2, X, Z, ref _vx, ref _vz, _rules.GearSpeed << 12, out int nx, out int nz))
                 {

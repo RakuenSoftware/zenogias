@@ -52,6 +52,36 @@ public sealed partial class WorldMapEncounters
             if (Followers[slot - 1] is { } follower) { world.Variables.Write(GearWords + slot * 6, 0x400); StoreGear(world, slot, follower.X, follower.Z, follower.Heading); }
     }
 
+    /// <summary>8009c7e8: L2 and R2 held together on the last pad read (80090a18).</summary>
+    private bool _toggleHeld;
+
+    /// <summary>80090a18: the request 8009bd34 is L2 and R2 (pad bits 1 and 2) newly held together.</summary>
+    private bool Toggle(int held)
+    {
+        bool both = (held & 3) == 3, request = both && !_toggleHeld; _toggleHeld = both; return request;
+    }
+
+    /// <summary>80071594..800715d8 with party slot 0 in its Gear: every slot leaves its Gear (+0x22b1.. cleared); 80075d4c
+    /// stands each one who left at its Gear's place (task 1 + slot +0x28 = task 4 + slot +0x28) and sets travel mode 1 (the
+    /// party is not aboard). The Gears stay where they are: their saved place (variable words 21..29) keeps them.</summary>
+    private void Dismount(XenoWorld world)
+    {
+        for (int slot = 0; slot < 3; slot++) if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { } member) member.Mounted = false;
+        _partyX = Gear!.X; _partyZ = Gear.Z;
+        Gear = null; Followers[0] = Followers[1] = null;
+    }
+
+    /// <summary>The on-foot pad read (80090a84, ending in 80090a18) and the loop's toggle: on foot L2+R2 seats every slot whose
+    /// Gear is fit in it (80071594..80071680) and moves the Gears to the party (80075d4c). Not converted: a toggle that would
+    /// seat anyone is refused.</summary>
+    public void FootToggle(XenoWorld world, int held, bool exitShown)
+    {
+        if (!Toggle(held) || FadeFrames > 0 || exitShown || Due != 0) return;
+        for (int slot = 0; slot < 3; slot++)
+            if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { } member && (uint)member.Gear.Id < (uint)world.Gears.Length)
+                throw new NotSupportedException("Boarding the Gears on foot (L2+R2: 80071594..80071680, 80075d4c) is not converted.");
+    }
+
     /// <summary>Variable words 21..29 (+0x195a): per party slot {field the Gear stands in (0x400 the map), x, z} in map units.</summary>
     public const int GearWords = 0x2a;
 
@@ -105,6 +135,14 @@ public sealed partial class WorldMapEncounters
         }
         if (!Armed) return happened;
         if (stepped) Step(world.NextRandom);
+        // 800714c8..80071564: the mount toggle the Gear's pad read raised (80090a18: L2 and R2 newly held together) is served
+        // after the tasks when nothing else holds the party: no fade, no shown exit or message, no encounter due this frame
+        // (8009d80c), and the party not on terrain 4 (80071578..8007158c).
+        if (Gear is { PadRead: true } mover && Toggle(held) && FadeFrames == 0 && mover.ShownName == -1 && mover.Message == -1 && Due == 0 && Package.TerrainType(mover.X, mover.Z) != 4)
+        {
+            Dismount(world); happened = WorldMapShipEvent.Dismounted;
+        }
+        if (Gear == null && happened == WorldMapShipEvent.Dismounted) { Due = 0; return happened; }
         Check(_partyX, _partyZ, world.Variables.Read(0, false), busy, world.NextRandom, ExitGroup);
         Due = 0;
         return happened;

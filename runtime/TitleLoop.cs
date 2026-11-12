@@ -274,12 +274,12 @@ public partial class TitleLoop : Node
     }
 
     /// <summary>The held pad word in the original layout; 0x10 is the menu button.</summary>
-    private static readonly StringName GuardAction = "field_camera_left", ShotAction = "field_camera_right";
+    private static readonly StringName GuardAction = "field_camera_left", ShotAction = "field_camera_right", L2Action = "field_l2", R2Action = "field_r2";
     /// <summary>The Battling pad word (80076884): triangle 0x10 attack A, circle 0x20 attack B, cross 0x40 boost, square 0x80
     /// jump, L1 0x04 guard, R1 0x08 ether shot and the d-pad, on the shared actions that stand for those buttons.</summary>
     /// <summary>The held pad word in the original layout (800afe9c): L1 0x4, R1 0x8, triangle 0x10, circle 0x20, cross 0x40,
     /// square 0x80, directions 0x1000..0x8000.</summary>
-    public static int SourceButtons() => (Input.IsActionPressed(GuardAction)?0x04:0)|(Input.IsActionPressed(ShotAction)?0x08:0)|(Input.IsActionPressed(AcceptAction)?0x20:0)|(Input.IsActionPressed(CancelAction)?0x40:0)|(Input.IsActionPressed(JumpAction)?0x80:0)|(Input.IsActionPressed(MediumAction)?0x10:0)|(Input.IsActionPressed(UpAction)?0x1000:0)|(Input.IsActionPressed(RightAction)?0x2000:0)|(Input.IsActionPressed(DownAction)?0x4000:0)|(Input.IsActionPressed(LeftAction)?0x8000:0);
+    public static int SourceButtons() => (Input.IsActionPressed(L2Action)?0x01:0)|(Input.IsActionPressed(R2Action)?0x02:0)|(Input.IsActionPressed(GuardAction)?0x04:0)|(Input.IsActionPressed(ShotAction)?0x08:0)|(Input.IsActionPressed(AcceptAction)?0x20:0)|(Input.IsActionPressed(CancelAction)?0x40:0)|(Input.IsActionPressed(JumpAction)?0x80:0)|(Input.IsActionPressed(MediumAction)?0x10:0)|(Input.IsActionPressed(UpAction)?0x1000:0)|(Input.IsActionPressed(RightAction)?0x2000:0)|(Input.IsActionPressed(DownAction)?0x4000:0)|(Input.IsActionPressed(LeftAction)?0x8000:0);
 
     public override void _Input(InputEvent @event)
     {

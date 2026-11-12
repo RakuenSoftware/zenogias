@@ -225,6 +225,13 @@ public sealed class WorldMapTasks
         }
         Exits(world);
         // 8008f918..8008f980: once the party sits in its Gears every present member is drawn as its Gear (8008c28c).
+        // 80075d4c: after L2+R2 the party stands where its Gears were and walks; the leader is drawn on foot again.
+        if (_mounted && _owner.Mounted == 0)
+        {
+            _mounted = false; _scene.SetControlEnabled(true);
+            foreach (string follower in new[] { "2", "3" }) if (_scene.Actors.TryGetValue(follower, out var body)) body.Visible = false;
+            Character(world, "1", 0);
+        }
         if (!_mounted && _owner.Mounted == 1)
         {
             _mounted = true;
