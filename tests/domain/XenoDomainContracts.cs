@@ -86,7 +86,7 @@ internal static class XenoDomainContracts
         foreach (string argument in args.Where(static item => item.StartsWith("--party-window-cases=", StringComparison.Ordinal))) PartyWindowContracts.Run(argument[21..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--gear-command-panel-cases=", StringComparison.Ordinal))) GearCommandPanelContracts.Run(argument[27..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--gear-decoration-isolation=", StringComparison.Ordinal))) GearDecorationIsolationContracts.Run(argument[28..]);
-        foreach (string argument in args.Where(static item => item.StartsWith("--main-menu-cases=", StringComparison.Ordinal))) MainMenuContracts.Run(argument[18..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--main-menu-cases=", StringComparison.Ordinal))) MainMenuContracts.Run(argument[18..], args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--main-menu-cases needs --disc-image=<disc1.bin>."));
         foreach (string argument in args.Where(static item => item.StartsWith("--field-item-cases=", StringComparison.Ordinal))) FieldItemContracts.Run(argument[19..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--character-equipment-cases=", StringComparison.Ordinal))) CharacterEquipmentContracts.Run(argument[28..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--menu-equip-cases=", StringComparison.Ordinal))) EquipContracts.Run(argument[19..]);

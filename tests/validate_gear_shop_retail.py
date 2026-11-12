@@ -27,7 +27,7 @@ import subprocess
 import sys
 import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from oracle.containers import parts
+from oracle.containers import parts as container_parts
 from oracle.xenogears_disc import XenogearsDisc,unpack
 from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE,UC_HOOK_MEM_READ
 from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_A3,UC_MIPS_REG_SP,UC_MIPS_REG_RA,UC_MIPS_REG_PC,UC_MIPS_REG_V0
@@ -110,8 +110,8 @@ def main():
     image=sys.argv[1] if len(sys.argv)>1 and not sys.argv[1].startswith('--') else '/home/virant/dev/wol/xeno/disc1.bin'
     sessions_per_merchant=int(next((a[11:] for a in sys.argv if a.startswith('--sessions=')),'24'))
     with XenogearsDisc(image) as disc:
-        overlay=disc.file(disc.dirs[16]+8);tables=parts(disc.file(disc.dirs[16]))
-        bundle=parts(disc.file(disc.dirs[16]-1))
+        overlay=disc.file(disc.dirs[16]+8);tables=container_parts(disc.file(disc.dirs[16]))
+        bundle=container_parts(disc.file(disc.dirs[16]-1))
     parts={offset:unpack(tables[member]) for offset,(member,_,_) in PARTS.items()}
     rows={offset:len(parts[offset])//stride for offset,(_,stride,_) in PARTS.items()}
     shop=GearShop(overlay,parts,unpack(bundle[7]),unpack(bundle[2]))

@@ -47,6 +47,44 @@ public static class MenuGearShopListScreen
     /// <summary>The list counts (801d908c + 4*list) are made by the program's start; the lists 0..4 are the part kinds.</summary>
     public const int Rows = 8;
 
+    /// <summary>
+    /// The frames a sub-screen's list takes to open (Confirm on Buy's or Tune-up's list option: 801d5a60 -> 801cfc60, then
+    /// 801d498c): 801cfc60 starts the decorations and shows frames (801cfe88) until the first blip is steady (+1ed9h = 2), then
+    /// (801cfed8) until the box is (+1edbh = 2); 801d498c builds the list and shows one frame of its own (801d4bc8); the
+    /// list's loop follows. The decorations' opening stages draw no random value, so the count is fixed by their tables.
+    /// </summary>
+    public static int EntryFrames(MenuProgram program, int entry)
+    {
+        var decorations = new MenuGearShopDecorations(); decorations.Start(); int frames = 0;
+        while (decorations.Blips[0] != 2 && frames < 1000) { decorations.Tick(program, entry, static (_, hi) => hi); frames++; }
+        while (decorations.Box != 2 && frames < 1000) { decorations.Tick(program, entry, static (_, hi) => hi); frames++; }
+        if (frames >= 1000) throw new InvalidOperationException("The Gear merchant's decorations never open.");
+        return frames + 1;
+    }
+
+    /// <summary>
+    /// A sub-screen's list opening frame by frame (<see cref="EntryFrames"/>), <paramref name="frame"/> 0 the first: the
+    /// options, text item and panel gone, the cursor's draw mode, the L1 / R1 marks, the arc dimmed, the decorations as they
+    /// open and the merchant's mark; 801d4bc8's frame without the marks; then the list (<see cref="Draw"/>, its view made when shown).
+    /// </summary>
+    public static bool Entering(MenuProgram program, XenoFont font, MenuGearShopView main, MenuGearShopDecorations decorations, Func<MenuGearShopListView> list, int frame, MenuOrderTable table, int entry)
+    {
+        int frames = EntryFrames(program, entry);
+        if (frame >= frames) { Draw(program, list(), table); return true; }
+        Between(program, main, decorations, frame < frames - 1, table);
+        return false;
+    }
+
+    private static void Between(MenuProgram program, MenuGearShopView main, MenuGearShopDecorations decorations, bool marks, MenuOrderTable table)
+    {
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        if (marks) for (int i = 0; i < 2; i++) program.Glyphs.Emit(Add, 0x164 + i, program.Word(MenuGearShopScreen.MarkX + (uint)i * 4), 0x64);
+        MenuMainScreen.Arc(program, main.Cursor, packet => Add(MenuArcs.Faded(packet, 0x20)), MenuGearShopScreen.Entries, MenuGearShopScreen.ArcTable);
+        decorations.Draw(program, Add);
+        program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
+    }
+
     public static void Draw(MenuProgram program, MenuGearShopListView view, MenuOrderTable table)
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);

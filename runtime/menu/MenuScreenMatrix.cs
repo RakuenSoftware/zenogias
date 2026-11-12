@@ -74,7 +74,7 @@ public sealed class MenuScreenMatrix
 
     /// <summary>
     /// A quad packet built at its place, re-projected as RotTransPers4 projects its four vertices into it (801ce198): the
-    /// corner words of a POLY_F4 / FT4 / G4 / GT4; draw-mode packets pass unchanged.
+    /// corner words of a POLY_F4 / FT4 / G4 / GT4 (and a poly-line's vertices); draw-mode packets pass unchanged.
     /// </summary>
     public MenuPacket Project(MenuPacket packet)
     {
@@ -84,6 +84,8 @@ public sealed class MenuScreenMatrix
             >= 0x2c and <= 0x2f => [1, 3, 5, 7],
             >= 0x38 and <= 0x3b => [1, 3, 5, 7],
             >= 0x3c and <= 0x3f => [1, 4, 7, 10],
+            // A flat poly-line (801cfb48's outlines, RotTransPers3): every vertex up to the terminator.
+            >= 0x48 and <= 0x4b => [.. System.Linq.Enumerable.Range(1, packet.Words.Length - 2)],
             _ => [],
         };
         if (corners.Length == 0) return packet;
