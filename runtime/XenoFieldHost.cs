@@ -524,6 +524,9 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         if (Text == null) throw new InvalidOperationException("The field's dialogue text source (font, system text) is not set.");
         _windowFrame.Clear();
+        if (WindowTrace)
+            for (int index = 0; index < FieldDialogueWindows.Count; index++)
+                if (DialogueWindows[index].Closing == 0 && DialogueWindows[index].State == 0) GD.Print($"WINDOW close frame={DialogueFrames} window={index}");
         DialogueWindows.Frame(Field.Input.FramePressed, Field.Input.FrameRepeat, Text, (owner, choice) => Interpreter!.Entities[owner].DialogueChoice = choice, TransitionTicks, WindowPackets, _windowFrame);
         foreach (var (x, y, width, height, words) in _windowFrame.Uploads)
         {
