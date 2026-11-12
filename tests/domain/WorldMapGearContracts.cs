@@ -31,12 +31,35 @@ internal static class WorldMapGearContracts
             else if (c.TryGetProperty("steps", out _)) frames += Script(map, rules, c, stats);
             else throw new Exception("Unknown Gear case " + name);
         }
+        PartySprites(set, map);
         Console.WriteLine($"XENO_WORLDMAP_GEAR_CONTRACT_PASS cases={cases} frames={frames} parked_checks={parked} board_frame={boardFrame} rise_frames={riseFrames}");
         WorldMapPartsContracts.Report();
         Console.WriteLine($"XENO_WORLDMAP_PARTY_CONTRACT_PASS scripted={stats.Cases} steps={stats.Steps} leader_rows={stats.Leaders} gear_heights={stats.GearHeights} member_rows={stats.Members} gear_rows={stats.Gears} ship_rows={stats.Ships} emitter_checks={stats.Emitters} camera_rows={stats.Cameras} flight_rows={stats.Flights} ship_calls={stats.ShipCalls} refused={string.Join(',', stats.Refused)}");
     }
 
     private static int I(JsonElement row, int index) => row[index].GetInt32();
+
+    /// <summary>The map's party sprite banks (80071d20..80071d98, <see cref="WorldMapProgram.ExpectPartySprites"/>): every party
+    /// id 0..11 reads directory 0x24 file id (800288ec(id + 2)) through the one sprite-bank decoder; the field guest (11) gets
+    /// file 11, on each disc a byte copy of file 0's bank.</summary>
+    private static void PartySprites(Xeno.Disc.XenoDiscSet set, WorldMapPackage map)
+    {
+        map.Program.ExpectPartySprites(); var line = new System.Text.StringBuilder();
+        for (int disc = 1; disc <= 2; disc++)
+        {
+            var source = set.Disc(disc); int banks = 0;
+            for (int id = 0; id < WorldMapProgram.PartySprites; id++)
+            {
+                var bank = new Xeno.Disc.SpriteBank(source.DirectoryFile(WorldMapProgram.PartySpriteDirectory, WorldMapProgram.PartySpriteFile(id)));
+                if (bank.AnimationCount == 0) throw new Exception($"Disc {disc}: party id {id}'s map sprite bank has no animation.");
+                banks++;
+            }
+            var guest = source.DirectoryFile(WorldMapProgram.PartySpriteDirectory, WorldMapProgram.PartySpriteFile(XenoWorld.FieldGuest));
+            if (WorldMapProgram.PartySpriteFile(XenoWorld.FieldGuest) != 11) throw new Exception("The guest's map sprite is not directory 0x24 file 11 (800288ec(13)).");
+            line.Append($" disc{disc}_banks={banks} guest_file=11 guest_is_file0={guest.AsSpan().SequenceEqual(source.DirectoryFile(WorldMapProgram.PartySpriteDirectory, 0))}");
+        }
+        Console.WriteLine("XENO_WORLDMAP_PARTY_SPRITES_PASS" + line);
+    }
 
     private static (XenoWorld World, WorldMapEncounters Owner, WorldMapArrivalPlace Place) Start(WorldMapPackage map, JsonElement c, bool mounted)
     {
@@ -61,7 +84,7 @@ internal static class WorldMapGearContracts
     private static void Task(string what, int frame, JsonElement row, int x, int z, int heading, int state, bool hidden)
     {
         int phase = I(row, Phase) == 0 ? 1 : I(row, Phase);
-        if (x != I(row, X) || z != I(row, Z) || heading != I(row, Heading) || state != phase || hidden != (I(row, Hidden) != 0))
+        if (x != I(row, X) || z != I(row, Z) || heading != I(row, Heading) || (state == 0 ? 1 : state) != phase || hidden != (I(row, Hidden) != 0))
             throw new Exception($"{what} frame {frame}: at {x},{z} heading {heading:x} state {state:x} hidden {hidden}, retail {row}.");
     }
 
@@ -268,6 +291,9 @@ internal static class WorldMapGearContracts
             bool nextToggle = index + 1 < steps.GetArrayLength() && steps[index + 1].GetProperty("kind").GetString() == "toggle", ridingBefore = owner.Gear != null;
             try
             {
+                // The object task's cylinder the oracle registers before each frame (8008bfd4, after the movers' frame before).
+                if (kind is "init" or "frame" or "message" && c.TryGetProperty("standin", out var standin))
+                    owner.PartyCylinders.Register(I(standin, 0), I(standin, 1), I(standin, 2), I(standin, 3), I(standin, 4), I(standin, 5));
                 if (kind == "frame")
                 {
                     int held = f.GetProperty("held").GetInt32(), pressed = f.GetProperty("pressed").GetInt32();
@@ -280,7 +306,14 @@ internal static class WorldMapGearContracts
                 {
                     // 80097770 before the frame, as the case's sender calls it; then the frame.
                     var m = f.GetProperty("message"); int task = I(m, 0), message = I(m, 1);
-                    bool taken = task is 2 or 3 ? owner.Members[task - 2]!.Send(message) : throw new Exception($"{name}: message to task {task}.");
+                    // 80097770 to task 1, 2 / 3 or 5 / 6 (the typed owners' one message slot each).
+                    bool taken = task switch
+                    {
+                        1 => (owner.Leader ?? throw new Exception($"{name}: message to a player task that does not live.")).Send(message),
+                        2 or 3 => owner.Members[task - 2]!.Send(message),
+                        5 or 6 => ((IWorldMapTaskTarget)(owner.GearTask(task - 4) ?? throw new Exception($"{name}: message to Gear task {task}, which does not live."))).Send(message),
+                        _ => throw new Exception($"{name}: message to task {task}."),
+                    };
                     if (taken != (I(m, 2) != 0)) throw new Exception($"{name} step {index}: message {message} to task {task} taken {taken}, retail {m}.");
                     if (owner.Gear != null) owner.AdvanceControl(world, 0, 0, 0, false); else owner.AdvanceFoot(world, 0, 0, 0, false);
                 }
@@ -368,6 +401,7 @@ internal static class WorldMapGearContracts
         {
             Task($"{at} leader", index, t[0], leader.X, leader.Z, leader.Heading, leader.State, leader.Hidden);
             if (I(t[0], Pose) != leader.Pose) throw new Exception($"{at}: leader pose {leader.Pose}, retail {t[0]}.");
+            if (I(t[0], 9) != leader.Count) throw new Exception($"{at}: leader +0x58 {leader.Count}, retail {t[0]}.");
             // +0x2c: the ground at the init, the mover's ground - 0x4000 after a step (8008aa64), the Gear's / the ship's copied.
             if (leader.Y != I(t[0], Y)) throw new Exception($"{at}: leader height {leader.Y}, retail {t[0]}.");
             stats.Leaders++;
@@ -390,9 +424,6 @@ internal static class WorldMapGearContracts
                 : owner.GearTask(slot) is { } p ? (p.X, p.Z, p.Heading, p.State, p.Hidden, p.Pose) : null;
             if (I(row, 0) == 3) { if (task != null) throw new Exception($"{at}: Gear task {4 + slot} lives, retail ended it."); continue; }
             if (task is not { } k) throw new Exception($"{at}: no Gear task {4 + slot}, retail {row}.");
-            // The descent's message 3 (8008f904..8008f974) waits in +4 until the task's next update; the owner starts the task in
-            // phase 0x30 at once, so that row is retail's phase 2 still.
-            if (k.State == 0x30) { if (I(row, 11) != 3 || I(row, Phase) != 2) throw new Exception($"{at}: Gear {4 + slot} starts its walk-out, retail {row} has no message 3."); continue; }
             Task($"{at} Gear {4 + slot}", index, row, k.X, k.Z, k.H & 0xffff, k.State, k.Hidden);
             // The leader's Gear's +0x2c (WorldMapGear.Y): the ground at its inits and walk steps, the mover's ground - 0x4000 after a
             // drive step, task 1's when L2+R2 boards it (80075d90..80075da8).

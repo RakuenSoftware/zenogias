@@ -314,12 +314,12 @@ public partial class ValidateDiscWorldMap : Node
                             return $"{index}:{(node.IsVisibleInTree() ? "shown" : "hidden")}:{(behind ? "behind" : screen.HasPoint(p) ? $"on_screen({p.X:0},{p.Y:0})" : $"off_screen({p.X:0},{p.Y:0})")}{extent}:turn={seaObjects.Instances[index].Rotation.M01}:{Handedness(seaObjects.Instances[index], at)}";
                         }
                         // Handedness: the instance's place through retail's view 8009c808 (rows of the draw task's matrix over the
-                        // place relative to the target 8009be28, y absolute) against the scene camera's view of the drawn node.
+                        // draw-space place: x and y relative to the target 8009be28 / absolute, z = -(z - target z) as 800848f4 forms it) against the scene camera's view of the drawn node.
                         // Both are the horizontal tangent x / depth; the same sign is the same side of the screen as retail.
                         string Handedness(WorldMapLandmarkInstance instance, Vector3 drawn)
                         {
                             var camera = owner.Camera!; var v = camera.View;
-                            long px = instance.X - (camera.Target[0] >> 12), py = instance.Y, pz = instance.Z - (camera.Target[2] >> 12);
+                            long px = instance.X - (camera.Target[0] >> 12), py = instance.Y, pz = -(instance.Z - (camera.Target[2] >> 12));   // 800848f4: z negated (80084a38, 80084be4)
                             double vx = (v.M00 * px + v.M01 * py + v.M02 * pz) / 4096.0 + v.Tx, vz = (v.M20 * px + v.M21 * py + v.M22 * pz) / 4096.0 + v.Tz;
                             var local = eye.GetCameraTransform().AffineInverse() * drawn; var p2 = eye.UnprojectPosition(drawn);
                             double ours = (p2.X - screen.Size.X / 2) / (screen.Size.Y / 2) * Math.Tan(eye.Fov * Math.PI / 360);

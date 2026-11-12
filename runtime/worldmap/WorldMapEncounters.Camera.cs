@@ -28,6 +28,10 @@ public sealed partial class WorldMapEncounters
         return _followed;
     }
 
+    /// <summary>8009d55c as a party task on foot writes it (8008ab24 / 8008adc0): the place, its height the ground under it, for a
+    /// caller that walks the party itself (the playable effects contract).</summary>
+    public void Follow(int x, int z) { _partyX = x; _partyZ = z; _partyY = null; }
+
     /// <summary>The set-up's inits 80091430 / 80091b54 for the travel mode, with the followed heading 8009d52c.</summary>
     public void StartCamera(int travelMode, int heading)
     {
@@ -41,15 +45,37 @@ public sealed partial class WorldMapEncounters
 
     /// <summary>Slots 9 and 10 and the view for this frame (held pad 8009cd4c, the followed heading 8009d52c: the arrival's, or the
     /// Yggdrasil's while it is the mover); slot 9's message 0xb goes to the Yggdrasil task (800917ac).</summary>
+    /// <summary>This frame's last object-task write to the scratch 1f8000a0 (<see cref="WorldMapSeaObjectSet.ScratchAngles"/>).</summary>
+    private (short P, short H, short R)? _objectAngles;
+
+    /// <summary>After the object pass: its write to 1f8000a0 (if any) is the newest the ship's next frame can read.</summary>
+    private void ObjectAngles()
+    {
+        _objectAngles = SeaObjects?.ScratchAngles;
+        if (_objectAngles is { } written) Ship?.ObjectAngles(written);
+    }
+
     public void CameraFrame(int held, int heading)
     {
         var camera = Camera ?? throw new InvalidOperationException("The camera tasks run before the set-up's 80091430 / 80091b54.");
         // Slot 8 first (800907f4; on the return from a battle its resume 800907c4).
-        if (_partsResume) { _partsResume = false; ShipParts?.Resume(); } else ShipParts?.Frame();
+        if (_partsResume) { _partsResume = false; ShipParts?.Resume(); }
+        else if (ShipParts is { } spun)
+        {
+            spun.Frame();
+            // 800909b4..800909ec: slot 8's update leaves its angles at 1f8000a0 (its resume 800907c4 does not).
+            Ship?.PartsAngles(spun.AngleTwo, Package.Placements[2].RotationZ);
+        }
         // 8009d52c: the Yggdrasil under control writes its heading there (8008e830, 8008ed2c, 80090614).
         if (Gear == null && Ship is { State: not 1 } mover) heading = mover.Heading;
         else if (Departure is { } departure) heading = departure.Heading;
-        if (camera.Frame(held, Followed(), heading) == 0xb)
+        int looks = camera.Looks;
+        int answer = camera.Frame(held, Followed(), heading);
+        if (camera.Looks != looks) Ship?.LookAngles(Package.Program);
+        // The object tasks (slots 15..) run after slots 8..11 and the draw task: their write is the last (the owner ran them
+        // earlier in its frame).
+        if (_objectAngles is { } written) Ship?.ObjectAngles(written);
+        if (answer == 0xb)
             (Ship ?? throw new NotSupportedException("Camera slot 9 sends message 0xb (800917ac) with no Yggdrasil task.")).Send(0xb);
         // Slot 11 (800922ac) after the camera; it has no battle-return resume (80072784..80072840), so it runs its update.
         ScreenOffset?.Frame();

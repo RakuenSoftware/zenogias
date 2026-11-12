@@ -40,6 +40,12 @@ public abstract class WorldMapSeaObjectTask
     public virtual short Resume(uint routine, WorldMapSeaObjectFrame frame) =>
         throw new NotSupportedException($"World-map object task slot {SlotIndex} ({ListedInit:x8} / {Slot.Update:x8}): the resume init {routine:x8} registered by 80072844..80072908 is not converted.");
     public abstract short Update(WorldMapSeaObjectFrame frame);
+    /// <summary>The three halfwords this pass's update left at the scratch 1f8000a0 (the angles or place it hands RotMatrix /
+    /// the emitter), or null when it wrote none there: the turned pairs (80087778..800877ac, 8008786c..800878d0), the spinning
+    /// pair (80087b14..80087b3c), the drifting object (8008879c..800887c4) and the Thames's wake (8008848c..800884a8); no other
+    /// object routine or callee stores there (80088b40..80088f5c with 800848b4, 8008bfd4).</summary>
+    public (short P, short H, short R)? ScratchAngles { get; protected set; }
+    internal void ClearScratch() => ScratchAngles = null;
     /// <summary>The landmark instances the task writes (place, rotation, shown flag, parent): the map draws them as it leaves them.</summary>
     public abstract IEnumerable<int> Owned { get; }
 
@@ -92,6 +98,8 @@ public sealed class WorldMapTurnedPair : WorldMapSeaObjectTask
             var instance = frame.Instances[index];
             BattlingMath.RotMatrix(0, instance.RotationY, (short)angle, ref instance.Rotation); instance.Turned = true;
         }
+        // 80087778..800877ac / 8008786c..800878d0: (0, the first instance's +0x1a, the angle).
+        ScratchAngles = (0, frame.Instances[_first].RotationY, (short)angle);
         return 1;
     }
 }
@@ -145,6 +153,7 @@ public sealed class WorldMapSpinningPair : WorldMapSeaObjectTask
             var instance = frame.Instances[index];
             BattlingMath.RotMatrix(0, (short)angle, 0, ref instance.Rotation); instance.Turned = true;
         }
+        ScratchAngles = (0, (short)angle, 0);   // 80087b14..80087b3c
         return 1;
     }
 }

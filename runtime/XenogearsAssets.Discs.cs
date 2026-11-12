@@ -21,8 +21,10 @@ public partial class XenogearsAssets
     public WorldMapPackage WorldMap(int disc, int configuration) => WorldMapPackage.Load(Discs, disc, configuration, WorldMapProgram(disc));
 
     /// <summary>The world-map program's data directory (0x24): file n + 2 is party member n's map sprite bank and file Gear +
-    /// 0x13 a party Gear's (80071d6c..80071d80; the bank of the live record's character or its Gear +0xa0).</summary>
-    public const int WorldMapSpriteDirectory = 0x24, WorldMapCharacters = 11, WorldMapGearFiles = 0x11, WorldMapGears = 17;
+    /// 0x13 a party Gear's (80071d6c..80071d80; the bank of the live record's character or its Gear +0xa0). Party ids 0..11 have
+    /// a bank (<see cref="WorldMapProgram.PartySpriteFile"/>).</summary>
+    public const int WorldMapSpriteDirectory = Xeno.WorldMapProgram.PartySpriteDirectory, WorldMapCharacters = Xeno.WorldMapProgram.PartySprites, WorldMapGearFiles = 0x11, WorldMapGears = 17;
+    public static int WorldMapCharacterFile(int identity) => Xeno.WorldMapProgram.PartySpriteFile(identity);
     /// <summary>The prefix of a sprite bank read straight from an installed disc's directory file: "disc:DISC:DIRECTORY:NUMBER".</summary>
     public const string DiscBankPrefix = "disc:";
     public static string DiscBank(int disc, int directory, int number) => FormattableString.Invariant($"{DiscBankPrefix}{disc}:{directory}:{number}");
