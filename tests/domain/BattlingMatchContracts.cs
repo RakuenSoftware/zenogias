@@ -147,9 +147,10 @@ public static class BattlingMatchContracts
         }
     }
 
-    public static void Run(string file, string contentDirectory)
+    public static void Run(string file, string discRoot)
     {
-        var content=new BattlingContent(path=>File.ReadAllBytes(Path.Combine(contentDirectory,path)));
+        using var discs=Xeno.Disc.XenoDiscSet.Open(discRoot);
+        var content=new BattlingContent(new BattlingProgram(discs.Disc(1)));
         using var fixture=JsonDocument.Parse(File.ReadAllBytes(file));
         var root=fixture.RootElement;
         if (root.GetProperty("schema").GetInt32()!=1) throw new Exception("Unsupported Battling match cases.");

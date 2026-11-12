@@ -137,13 +137,16 @@ public partial class DiscFieldView : Node3D
     }
 
     /// <summary>
-    /// The field loop's menu step: 800789b8 serves a pending request on a frame whose draw buffer is 0 while the controlled
+    /// The field loop's menu step: the L2 + R2 Gear swap (80078870..80078934), then 800789b8 serves a pending request on a frame whose draw buffer is 0 while the controlled
     /// body neither jumps nor falls; otherwise 80078a40 lets the menu button (800c3900 bit 0x10) raise the main menu.
     /// </summary>
     private void MenuFrame()
     {
         var menus = State.Menus; int controlled = Host.ControlledActor;
         uint body = (uint)controlled < (uint)Interpreter.Entities.Length ? Interpreter.Entities[controlled].Flags0 : 0;
+        // 80078870..80078934: L2 + R2 (FieldMenus.GearButton) -> 800ace90, the party boards or leaves its Gears.
+        if ((uint)controlled < (uint)Interpreter.Entities.Length && menus.GearButton(State.Control, _sound.PendingMusic != 0 || Host.FieldBusy, Host.Buttons, Host.PlayerControlTicked, Host.PartyGearGraphics, body, Host.Actor(controlled).Material))
+            Interpreter.GearToggle();
         if (menus.Dispatchable(DrawBuffer, body)) { GetNode<TitleLoop>("/root/TitleLoop").ServeDiscMenu(this); return; }
         menus.Button(State.Input.FrameRepeat, State.MenuDisabled, Host.PlayerControlTicked);
     }

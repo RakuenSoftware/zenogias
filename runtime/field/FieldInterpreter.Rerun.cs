@@ -49,12 +49,37 @@ public sealed partial class FieldInterpreter
     }
 
     /// <summary>
-    /// 800ad978(0): in a field with party Gear graphics (800b2268), each slot with an actor (8005a444 != 0xff) whose
-    /// snapshot word (8006be2c + 2*slot) is 1: the running actor (800afd1c) becomes the slot's Gear actor (8006f990 + 4*slot,
-    /// 800ad9f0), then a member now riding (+0x22b1 + slot != 0) boards it (800ad4d4, the same routine as fe 1f) and a member
-    /// now on foot leaves it (800acfd0, as fe 20). The running actor stays the last Gear actor chosen.
+    /// 800ace90, called by the field main loop at 80078930 (L2 and R2 held, <see cref="FieldMenus.GearButton"/>): the
+    /// snapshot words 8006be2c..8006be30 are cleared; when slot 0 is on foot (+0x22b1 == 0) every slot on foot whose
+    /// character has a Gear (8001acf0 of 80062590 + 4*slot: campaign +0x30c + 0xa4*character != 0xff) is marked, when
+    /// slot 0 rides every slot riding (+0x22b1 + slot == 1) whose character has a Gear; then 800ad978(1), the reverse
+    /// swap: the marked members on foot board and the marked riders leave.
+    /// <para>An empty slot (80062590 word 0xff) makes 8001acf0 read past the eleven character records; its mark is never
+    /// read (an empty slot has no actor, 8005a444 = 0xff, which 800ad978 skips, and the menu rewrites the words when it
+    /// opens, 80079e4c), so it is left clear here.</para>
     /// </summary>
-    private void SwapRiders()
+    public void GearToggle()
+    {
+        var seats = Host.Menus.SeatsAtOpen;
+        for (int slot = 0; slot < 3; slot++) seats[slot] = 0;                                          // 800acebc..800acecc
+        bool riding = Host.PartySlotInGear(0);                                                          // 800aced0
+        for (int slot = 0; slot < 3; slot++)
+        {
+            int character = Host.PartyCharacter(slot);
+            if (character == 0xff || Host.PartySlotInGear(slot) != riding) continue;
+            if (Host.CharacterGear(character) != 0xff) seats[slot] = 1;                                // 8001acf0
+        }
+        SwapRiders(1);                                                                                  // 800acfa4
+    }
+
+    /// <summary>
+    /// 800ad978(mode): in a field with party Gear graphics (800b2268), each slot with an actor (8005a444 != 0xff) whose
+    /// snapshot word (8006be2c + 2*slot) is 1: the running actor (800afd1c) becomes the slot's Gear actor (8006f990 + 4*slot,
+    /// 800ad9f0); with mode 0 a member riding (+0x22b1 + slot != 0) boards it (800ad4d4, the same routine as fe 1f) and a
+    /// member on foot leaves it (800acfd0, as fe 20); mode 1 does the reverse (800ad9fc..800ada14). The running actor
+    /// stays the last Gear actor chosen.
+    /// </summary>
+    private void SwapRiders(int mode = 0)
     {
         if (!Host.PartyGearGraphics) return;                                                    // 800b2268
         var seats = Host.Menus.SeatsAtOpen;
@@ -63,7 +88,7 @@ public sealed partial class FieldInterpreter
             if (Host.PartyActor(slot) == 0xff || (short)seats[slot] != 1) continue;
             Target(GearActors[slot], "800ad978 (Gear actor 8006f990)");
             Select(GearActors[slot]);                                                           // 800ad9f0: 800afd1c
-            if (Host.PartySlotInGear(slot)) BoardGear(slot); else LeaveGear(slot);
+            if (Host.PartySlotInGear(slot) == (mode == 0)) BoardGear(slot); else LeaveGear(slot);
         }
     }
 }
