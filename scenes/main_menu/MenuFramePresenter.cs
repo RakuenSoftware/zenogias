@@ -14,7 +14,8 @@ namespace Xeno;
 /// <item>DR_MODE (E1h) sets the draw mode: its blend rate applies to the untextured packets after it.</item>
 /// <item>POLY_FT4 samples its texel rectangle of the VRAM through its page and CLUT (word 0 transparent); the rectangle is
 /// decoded once per (page, CLUT, rectangle, semi-transparency) and the corners keep their own texels (flipped quads stay
-/// flipped). Raw texture: white; otherwise texel × colour/128. Semi-transparent: the page's blend rate for texels with the
+/// flipped, no culling: the GPU fills either winding). The canvas (<see cref="Canvas"/>) samples each of the frame's pixels
+/// once at its integer corner, as the GPU does at 320 x 224, so a scaled or squashed quad reads the texels retail reads. Raw texture: white; otherwise texel × colour/128. Semi-transparent: the page's blend rate for texels with the
 /// STP bit (rate 0: half over half, 1: add, 2: subtract, 3: add a quarter).</item>
 /// <item>POLY_F4 / POLY_G4: the colour(s), semi-transparent through the current draw mode's blend rate.</item>
 /// <item>LINE_F2 / flat poly-lines: each segment a one-pixel band from its first to its last pixel.</item>
@@ -25,6 +26,13 @@ public sealed class MenuFramePresenter : IDisposable
     public static readonly Vector2 Frame = new(320, 224);
     private readonly Dictionary<string, ImageTexture> _textures = new(StringComparer.Ordinal);
     public PsxVram? Vram { get; set; }
+
+    /// <summary>A polygon canvas over a menu's whole frame that samples as the GPU does (one sample per frame pixel).</summary>
+    public static ScreenPolygonCanvas Canvas()
+    {
+        var canvas = new ScreenPolygonCanvas { SamplesVirtualPixels = true }; canvas.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        return canvas;
+    }
 
     public List<CanvasPolygon> Polygons(IEnumerable<MenuPacket> packets)
     {
@@ -46,9 +54,12 @@ public sealed class MenuFramePresenter : IDisposable
                     Span<int> vs = [(int)(w[at + 2] >> 8 & 0xff), (int)(w[at + 4] >> 8 & 0xff), (int)(w[at + 6] >> 8 & 0xff), (int)(w[at + 8] >> 8 & 0xff)];
                     int u0 = Math.Min(Math.Min(us[0], us[1]), Math.Min(us[2], us[3])), u1 = Math.Max(Math.Max(us[0], us[1]), Math.Max(us[2], us[3]));
                     int v0 = Math.Min(Math.Min(vs[0], vs[1]), Math.Min(vs[2], vs[3])), v1 = Math.Max(Math.Max(vs[0], vs[1]), Math.Max(vs[2], vs[3]));
-                    int width = Math.Max(1, u1 - u0), height = Math.Max(1, v1 - v0);
+                    // The texels from the smallest to the largest coordinate, both included: a flipped quad reads its
+                    // largest coordinate at its first pixel (u = n reads texel n), a quad the right way round stops a texel
+                    // short of its last coordinate. Coordinates are in texel units over this rectangle.
+                    int width = Math.Min(u1 - u0 + 1, 256 - u0), height = Math.Min(v1 - v0 + 1, 256 - v0);
                     int blend = page >> 5 & 3;
-                    var texture = Texture(page, clut, u0, v0, Math.Min(width, 256 - u0), Math.Min(height, 256 - v0), semi && blend == 0);
+                    var texture = Texture(page, clut, u0, v0, width, height, semi && blend == 0);
                     var tint = raw ? Colors.White : Shade(w[at]);
                     if (semi && blend == 3) tint = new Color(tint.R * .25f, tint.G * .25f, tint.B * .25f, tint.A);
                     var corners = new[] { P(at + 1), P(at + 3), P(at + 5), P(at + 7) };
