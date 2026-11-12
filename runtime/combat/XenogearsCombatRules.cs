@@ -28,6 +28,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         var battle = world.Battle;
         if (battle == null) return new(false, "No encounter is active.");
         if (arguments.Operation is CombatOperation.ItemEffect or CombatOperation.ConsumeItem or CombatOperation.SelectAbilityTargets or CombatOperation.BuildItemInventory or CombatOperation.ItemTransaction) return ExecuteItem(world,arguments,executor);
+        if (arguments.Operation == CombatOperation.ChooseAutomaticCommand) return ChooseAutomaticCommand(world, battle, arguments.Attacker);
+        if (arguments.Operation == CombatOperation.PayAutomaticEther) return PayAutomaticEther(battle, arguments);
         if (arguments.Operation == CombatOperation.ApplyLevels)
         {
             var results = battle.Rewards; if (results.LevelsApplied) return CommandResult.Success;
@@ -495,10 +497,21 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 {
                     if (battle.StatusExpiration.Completed != battle.StatusExpiration.Requested) return CommandResult.Success;
                     battle.Phase = slot < 3 ? BattlePhase.Player : BattlePhase.Enemy; cycle.Requested = checked(cycle.Requested + 1);
-                    var actor = participant.Character; actor.EntityFlags &= 254;
-                    if (slot < 3)
+                    var actor = participant.Character;
+                    // 80071c50: every turn starts with the hit mask 800d2c94 clear (a skipped turn's post pass finds no one hit).
+                    battle.PlayerHitMask = 0; cycle.Kind = TurnKindOf(participant);
+                    if (slot < 3 && cycle.Kind == TurnKind.Skipped)
                     {
-                        battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.PlayerHitMask = 0; battle.FormationCommitted = false; battle.InputCount = 0;
+                        // 80072064 / 80072080 -> 800720f8: no command phase, so no count (800720a8) and no AP stock.
+                        cycle.Completed = cycle.Requested; cycle.Stage = TurnStage.Active; continue;
+                    }
+                    // The automatic turn (80080c94) is played by the encounter (ChooseAutomaticCommand); none of the command
+                    // phase's setup (8007ff14, 80085e78) runs for it.
+                    if (slot < 3 && cycle.Kind == TurnKind.Command)
+                    {
+                        // 8008060c -> 8009ab00: the command phase clears the defending bit (enemies keep theirs).
+                        actor.EntityFlags &= 254;
+                        battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.FormationCommitted = false; battle.InputCount = 0;
                         // Retail 80085e78/8008024c clear the Gear input state; 8009a2d4 latches the attack level.
                         battle.GearStep = 0; battle.GearTier = -1; battle.GearTurnLevel = participant.AttackLevel;
                         if (participant.Mounted && (actor.Gear.Fuel & 0xffff) == 0)
@@ -513,8 +526,9 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                             Roll(world);
                         }
                     }
-                    else
+                    else if (slot >= 3)
                     {
+                        // A skipped enemy turn still decides (800799c8, 80071ca8); the encounter drops the plan unplayed.
                         battle.Decisions.ReadySlot = -1; battle.Decisions.TurnSlot = slot;
                         queue.ExpectedActor = participant; queue.ExpectedProgram = BattleProgram.Turn; queue.Requested = checked(queue.Requested + 1);
                     }
@@ -529,8 +543,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                         cycle.Completed = cycle.Requested; cycle.Stage = TurnStage.Finish; if (OfferEvent(battle)) return CommandResult.Success; continue;
                     }
                     if (cycle.Completed != cycle.Requested) return CommandResult.Success;
-                    CommandPhaseReturned(world, battle);
-                    if (battle.FormationCommitted) participant.Character.ApStock = Math.Min(28, (participant.Character.ApStock + battle.RemainingAp) & 255);
+                    if (cycle.Kind != TurnKind.Skipped) CommandPhaseReturned(world, battle);
+                    if (cycle.Kind == TurnKind.Command && battle.FormationCommitted) participant.Character.ApStock = Math.Min(28, (participant.Character.ApStock + battle.RemainingAp) & 255);
                     // 80072110: the party member's turn played; the event is called before the hit enemies' programs (80079c24).
                     cycle.PostIndex = 0; cycle.Stage = TurnStage.Post; if (OfferEvent(battle)) return CommandResult.Success; continue;
                 }
@@ -562,7 +576,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                         p.CurrentTarget = battle.Priority.Default;
                         p.Side = (uint)p.CurrentTarget < BattleState.SlotCount && (ushort)Math.Round(battle[p.CurrentTarget].Home.X * 64) < (ushort)Math.Round(p.Home.X * 64);
                     }
-                    var tick = TurnEndStatus(battle, participant); if (!tick.Succeeded) return tick;
+                    var tick = TurnEndStatus(world, battle, participant, executor); if (!tick.Succeeded) return tick;
                     // 80072238: the end poses (800bfe48) run before the turn's reload; the presenter completes them.
                     if (battle.TurnEnd.Presented) { battle.TurnEnd.Requested = checked(battle.TurnEnd.Requested + 1); cycle.Stage = TurnStage.Poses; return CommandResult.Success; }
                     cycle.Stage = TurnStage.Poses;
