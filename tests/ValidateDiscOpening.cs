@@ -231,15 +231,11 @@ public partial class ValidateDiscOpening : Node
                         GD.Print($"DISC_OPENING actors tick={tick} field={view.FieldId} " + string.Join(" ", at));
                     }
                     if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} field={view.FieldId} executed={view.Interpreter.Executed} player={view.Host.ControlledActor}:{(view.Host.TryActorPosition(view.Host.ControlledActor, out var me0) ? $"({me0.X >> 16},{me0.Y >> 16},{me0.Z >> 16})" : "-")} paused={loop.Paused}/{GetTree().Paused} menu={loop.DiscMenuOpen} hold={view.State.Control.PlayerHold} held=0x{view.State.Input.Buttons:x} camera mode={view.State.Camera.Mode} actor={view.State.Camera.Actor} eye={view.State.Camera.EyeDrawn.Integer} target={view.State.Camera.TargetDrawn.Integer} goal={view.State.Camera.TargetGoal.Integer} pitch={view.State.Camera.Pitch} distance={view.State.Camera.Distance} heading={view.State.Camera.Heading} area=({view.State.Camera.AreaX},{view.State.Camera.AreaZ},{view.State.Camera.AreaWidth},{view.State.Camera.AreaDepth})");
-                    // The host's window records (800c26b0, FieldDialogueWindows): a window is up while its record is in use
-                    // (+0x3f6 == 0); its text is the lines 80034888 draws (FieldTextWindow.Shown).
-                    var records = view.Host.DialogueWindows.Windows;
-                    window = false; foreach (var record in records) if (record.Closing == 0) window = true;
+                    window = view.Host.WindowsOpen;
                     // The dialogue windows (8009c5a8 -> the window model -> the presenter): once their text has stood still for 20
                     // frames (typed out, waiting for the player), what they show, with a capture.
                     var texts = new List<string>();
-                    for (int index = 0; index < records.Length; index++)
-                        if (records[index].Closing == 0) texts.Add($"window{index} text=\"{records[index].Text.Shown().Replace("\n", " ")}\" box=({records[index].BoxX}, {records[index].BoxY})/({records[index].BoxWidth}, {records[index].BoxHeight})");
+                    foreach (var (index, text, box) in view.Host.OpenWindows()) texts.Add($"window{index} text=\"{text.Replace("\n", " ")}\" box=({box.X}, {box.Y})/({box.Width}, {box.Height})");
                     string now = string.Join(" | ", texts);
                     if (now != pending)
                     {
@@ -447,7 +443,7 @@ public partial class ValidateDiscOpening : Node
 
     private static long Signature(DiscFieldView view)
     {
-        long hash = 0; foreach (var record in view.Host.DialogueWindows.Windows) hash = hash * 3 + (record.Closing == 0 ? 1 : 0);
+        long hash = System.Linq.Enumerable.Count(view.Host.OpenWindows());
         foreach (var entity in view.Interpreter.Entities) hash = hash * 31 + entity.Pc * 7 + entity.CurrentSlot;
         return hash;
     }

@@ -51,6 +51,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/GearSpecialOptions.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattlePartyWindow.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/GearCommandPanel.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/GearTurnCells.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/GearCockpitDecoration.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleEncounter*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/AttackProfile.Import.cs" />

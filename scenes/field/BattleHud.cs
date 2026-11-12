@@ -24,7 +24,6 @@ public sealed class BattleHud
     {
         _field = field; Interface = face; _markers = markers;
         if (field.PrepareScreenQuads("battle.items", face.ItemQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare the item selector.");
-        if (field.PrepareScreenQuads("battle.fuel", face.FuelQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare the Gear fuel line.");
         foreach (string key in DamageKeys) if (field.PrepareScreenQuads(key, face.DamageQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare native hit-number drawings.");
         foreach (var marker in markers) if (marker != null) field.Actors[marker].Visible = false;
     }
@@ -34,7 +33,7 @@ public sealed class BattleHud
     /// <summary>Everything of the battle frame's HUD (80076418): once the battle loop has ended, the result program draws alone.</summary>
     public void Hide(BattleState state)
     {
-        HideCommands(); _field.HideScreenQuads("battle.fuel");
+        HideCommands();
         foreach (string key in DamageKeys) _field.HideScreenQuads(key);
         for (int slot = 0; slot < _markers.Length; slot++) if (_markers[slot] is { } marker) _field.Actors[marker].Visible = false;
         _popupMask = 0;
@@ -55,15 +54,13 @@ public sealed class BattleHud
         _field.HideScreenQuads("battle.items");
     }
 
-    /// <summary>Every frame (the party window is drawn as retail packets by <see cref="BattleHudFrame"/>): the Gear cockpit (80074ab8), the hit numbers the queued
+    /// <summary>Every frame (the party window is drawn as retail packets by <see cref="BattleHudFrame"/>): the hit numbers the queued
     /// action's impact published (dispatched once per action through <paramref name="impactShown"/>) and the target cursors
     /// over the selected targets (<see cref="BattleControls.AdvanceMarker"/>). <paramref name="spriteHeight"/>: a sprite
     /// combatant's height when its drawing has no frame yet.</summary>
     public void PresentStatus(BattleEncounter encounter, ref bool impactShown, Func<int, int> spriteHeight)
     {
         var state = encounter.State; var displays = state.Displays; var playback = state.Queue.Playback;
-        GearCockpit.Flags(encounter, out bool cockpit, out bool decorated, out int cockpitSlot);
-        if (Interface.DrawFuelLine("battle.fuel", state, cockpitSlot, cockpit, decorated, encounter.World.AdvancedDeathblows) != Error.Ok) throw new InvalidOperationException("Cannot draw the original Gear cockpit panel.");
         if (displays.Requested != displays.Completed)
         {
             if (!playback.AwaitingPlayback) throw new InvalidOperationException("A hit cue has no playing native action.");
