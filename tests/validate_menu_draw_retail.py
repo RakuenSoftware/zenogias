@@ -276,13 +276,22 @@ SCRIPTS={'file':[8]*40+[3]+[8]*10+[4]+[8]*140,'main':[8]*60,'status':[8]*40+[1]+
  'title':[8]*60}
 # Menu mode per screen (80059460): 0 the field's main menu, 2 the title's load screen (New Game / Continue / Sound), 1 party
 # order.
-MODES={'title':2,'party':1}
+MODES={'title':2,'party':1,'party-reserve':1,'party-picked':1,'party-picked-moved':1}
 # Programs other than the main menu (16/3): the launcher reads file mode + 5 of directory 10h (800295d8 at 8001c4d4; disc
 # file dirs[16] - 2 + n) and calls the mode's entry (table 800183bc). Mode 1, party order: dirs[16] + 4 (26012 bytes), entry
 # 801cb0a8, its pad reader 801c92ac (leaves the code at work+0x325 as 801c7d78 does), its frame routine 801c94a0 (ClearOTag,
 # the element list 801c9210, DrawOTag at 801c9584).
 PROGRAMS={1:(4,0x801c92ac)}
 SCRIPTS['party']=[8]*60
+# Party order over a route save earned by play (gangway-work 45sigurd: Fei in the party, Citan and Bart recruited and held
+# out of it): its save block written by the C# contracts (--save-record, New Game's image under the save's typed fields)
+# into 8006d634 after New Game. 'party-reserve': cursor 0; 'party-picked': Confirm (Fei picked, the cursor on the reserve);
+# 'party-picked-moved': then Down.
+SAVES={'party-reserve':'/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json'}
+SAVES['party-picked']=SAVES['party-picked-moved']=SAVES['party-reserve']
+SCRIPTS['party-reserve']=[8]*60
+SCRIPTS['party-picked']=[8]*60+[4]+[8]*30
+SCRIPTS['party-picked-moved']=[8]*60+[4]+[8]*30+[1]+[8]*30
 # Screens whose state is played first: a merchant session (tests/validate_shop_draw_retail.py, merchant 1) with the pad, its
 # save block (8006d634, 2400h bytes: gold, the inventory banks) carried into the menu. 'items-bag': with the New Game's 100
 # gold, Buy, three Aquasols (right three times), Confirm, Yes (left), Confirm: bank 0 holds them.
@@ -325,6 +334,14 @@ def alphabet_rects(image):
             page=((py&0x200)<<2)|((px&0x3ff)>>6)|((py&0x100)>>4)|((depth&3)<<7);clut=(cy<<6)|((cx>>4)&0x3f)
             words.append([0x2d000000,0,clut<<16|v<<8|u,0,page<<16|v<<8|(u+w),0,(v+h)<<8|u,0,(v+h)<<8|(u+w)])
     return texel_rects(words)
+def save_record(image,save):
+    """The save block of a route save (the C# contracts' --save-record: New Game's image under the save's typed fields)."""
+    import subprocess,tempfile,os
+    root=Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as d:
+        out=os.path.join(d,'record')
+        subprocess.run(['dotnet','run','--no-build','--project',str(root/'tests/domain/XenoDomainContracts.csproj'),'--','--save-record=%s:%s'%(save,out),'--disc-image='+image],check=True,capture_output=True)
+        return Path(out).read_bytes()
 def played(image,codes):
     """The save block after a merchant session played with the pad (the gold and banks the menu then reads)."""
     from validate_shop_draw_retail import Merchant
@@ -349,6 +366,11 @@ def main():
         if name.startswith('file'):MemoryCard(ports).install(machine)
         prelude=PRELUDES.get(name)
         if prelude:machine.cpu.mem_write(P(SAVE),played(image,prelude))
+        if name in SAVES:
+            # The names stay New Game's (8001b970 turned them from font codes into bytes; the save holds no entered name):
+            # the record's name slots (31 x 20 bytes) are the kernel image's font codes.
+            record=save_record(image,SAVES[name]);names=bytes(machine.cpu.mem_read(P(SAVE),31*20))
+            machine.cpu.mem_write(P(SAVE),names+record[31*20:])
         # 801db0a8(index, top, mode, 0): the list cursor's calls, each one tick of its glyph animation (state for the C# view).
         # Counted up to the recorded frame's DrawOTag (80044bd0).
         ticks=[0,0]
@@ -373,7 +395,7 @@ def main():
         gold=struct.unpack('<I',machine.cpu.mem_read(P(0x8006ef58),4))[0]
         screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,list_cursor_calls=ticks[1],card_calls=cards[1],lines=text,vram=rects,
             shop_inputs=[c for c in prelude if c!=8] if prelude else [],gold=gold,request_mode=REQUEST.get(name,0),
-            card={n:bytes(d).hex() for n,d in ports[0].items()}))
+            card={n:bytes(d).hex() for n,d in ports[0].items()},save=SAVES.get(name)))
         print('MENU_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d'%(name,len(machine.frames),settled,len(frame),len(text),len(rects)))
     if export:
         Path(export).write_text(json.dumps(dict(disc=image,screens=screens)))

@@ -92,33 +92,33 @@ public partial class ValidateCaveWorkshop : Node
                     {
                         foreach(int pilotId in new[]{0,3})
                         {
-                            if(shop.Pilot!.Id!=pilotId)await Press(loop.GearShop,"Select "+shop.Equipment.PilotName(pilotId));
+                            if(shop.Pilot!.Id!=pilotId)await GearShopPlay.Pilot(this,loop.GearShop,pilotId);
                             var selected=shop.Pilot!.Gear;if(selected.Hp==selected.MaxHp && selected.Fuel==selected.MaxFuel)continue;
                             long serviceCost=shop.ServiceCost;uint beforeService=world.Gold;
-                            await Press(loop.GearShop,"Restore HP and fuel");await Press(loop.GearShop,"Yes");
+                            await GearShopPlay.Choose(this,loop.GearShop,GearShopPlay.TuneUp,GearShopPlay.Fuel);await Press(loop.GearShop,"Yes");
                             if(selected.Hp!=selected.MaxHp || selected.Fuel!=selected.MaxFuel || world.Gold!=beforeService-serviceCost)throw new InvalidOperationException("The repair visit did not restore the selected canonical Gear at its original price.");
                         }
                         serviced=true;GD.Print($"CAVE_WORKSHOP_SERVICE fei={fei.Gear.Hp}/{fei.Gear.Fuel} bart={bart.Gear.Hp}/{bart.Gear.Fuel} gold={world.Gold}");
                     }
                     if(!purchased)
                     {
-                        if(shop.Pilot!=fei)await Press(loop.GearShop,"Select "+shop.Equipment.PilotName(0));
+                        if(shop.Pilot!=fei)await GearShopPlay.Pilot(this,loop.GearShop,0);
                         var gear=fei.Gear;long cost=shop.UpgradeCost(GearPartKind.Engine,5);
-                        await Press(loop.GearShop,"Upgrade Engine");await Press(loop.GearShop,"G6-1200");await Press(loop.GearShop,"Yes");
+                        {var (entry,option)=GearShopPlay.Where(GearPartKind.Engine);await GearShopPlay.Choose(this,loop.GearShop,entry,option);}await Press(loop.GearShop,"G6-1200");await Press(loop.GearShop,"Yes");
                         if(gear.EngineId!=5 || gear.EngineOutput!=6 || world.Gold!=gold-cost || !ReferenceEquals(fei.Gear,gear))throw new InvalidOperationException("The conversation's Gear merchant failed its actual engine upgrade.");
                         long armourCost=shop.UpgradeCost(GearPartKind.Armour,6);uint beforeArmour=world.Gold;
-                        await Press(loop.GearShop,"Upgrade Armour");await Press(loop.GearShop,shop.Name(GearPartKind.Armour,6));await Press(loop.GearShop,"Yes");
+                        {var (entry,option)=GearShopPlay.Where(GearPartKind.Armour);await GearShopPlay.Choose(this,loop.GearShop,entry,option);}await Press(loop.GearShop,shop.Name(GearPartKind.Armour,6));await Press(loop.GearShop,"Yes");
                         if(gear.ArmourId!=6 || gear.Armour!=60 || world.Gold!=beforeArmour-armourCost)throw new InvalidOperationException("The Gear merchant failed the original armour upgrade and canonical defence recalculation.");
                         foreach(int pilotId in new[]{0,3})
                         {
-                            if(shop.Pilot!.Id!=pilotId)await Press(loop.GearShop,"Select "+shop.Equipment.PilotName(pilotId));
+                            if(shop.Pilot!.Id!=pilotId)await GearShopPlay.Pilot(this,loop.GearShop,pilotId);
                             var selected=shop.Pilot!.Gear;long serviceCost=shop.ServiceCost;uint beforeService=world.Gold;
-                            await Press(loop.GearShop,"Restore HP and fuel");await Press(loop.GearShop,"Yes");
+                            await GearShopPlay.Choose(this,loop.GearShop,GearShopPlay.TuneUp,GearShopPlay.Fuel);await Press(loop.GearShop,"Yes");
                             if(selected.Hp!=selected.MaxHp || selected.Fuel!=selected.MaxFuel || world.Gold!=beforeService-serviceCost)throw new InvalidOperationException("The original Gear servicing price or resources did not reach the selected canonical pilot.");
                         }
                         purchased=true;GD.Print($"CAVE_WORKSHOP_PURCHASE engine={gear.EngineId} output={gear.EngineOutput} cost={cost} gold={world.Gold}");
                     }
-                    await Press(loop.GearShop,"Leave");path.Clear();quiet=0;continue;
+                    await GearShopPlay.Leave(this,loop.GearShop);path.Clear();quiet=0;continue;
                 }
                 if(loop.Paused || !IsInstanceValid(loop.FieldView) || !loop.PresentationPrepared || GetNode<SceneManager>("/root/SceneManager").IsTransitioning){await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick--;continue;}
                 var view=loop.FieldView!;var field=view.Field;field.SetPhysicsProcess(false);GetNode<SceneManager>("/root/SceneManager").RestorePresentationPoses();

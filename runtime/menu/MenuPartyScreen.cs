@@ -4,7 +4,7 @@ namespace Xeno.Menu;
 
 /// <summary>What the party order program (menu mode 1) shows: the party slots ([work+33ch]+30h, null: ffh), the reserve list
 /// from its first shown row (work+1e14h, null: ffh, six rows) and the small cursor's place (801ca810's index).</summary>
-public sealed record MenuPartyView(MenuMember?[] Party, MenuMember?[] Reserve, int Cursor);
+public sealed record MenuPartyView(MenuMember?[] Party, MenuMember?[] Reserve, int Cursor, int? Picked = null);
 
 /// <summary>
 /// The party order program (menu mode 1: kernel directory 16 file 4 at 801c5000, entry 801cb0a8), drawn as its frame routine
@@ -31,8 +31,10 @@ public static class MenuPartyScreen
     public static void Draw(MenuProgram program, MenuPartyView view, MenuOrderTable table)
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
-        // 801c7a58: the small cursor 801ca810 built (glyph 108h at half scale at the cursor's place).
+        // 801c7a58 over its cursor records (work[428h]+140h + i): record 0 the cursor (801ca810: glyph 108h at half scale at
+        // its place), record 1 the picked entry's mark, shown once an entry is picked (801cae88), at the picked place.
         Add(MenuFileScreen.SmallCursor(program, view.Cursor, CursorX, CursorY));
+        if (view.Picked is { } picked) Add(MenuFileScreen.SmallCursor(program, picked, CursorX, CursorY));
         // 801c83d0: the reserve blocks, then the party blocks.
         for (int row = 0; row < ReserveRows; row++) if (row < view.Reserve.Length && view.Reserve[row] is { } member) Block(program, ReserveX, ReserveY, ReserveStride, row, member, Add);
         for (int slot = 0; slot < 3; slot++) if (view.Party[slot] is { } member) Block(program, PartyX, PartyY, PartyStride, slot, member, Add);
@@ -80,6 +82,15 @@ public static class MenuPartyScreen
             drawn++;
         }
     }
+
+    /// <summary>A cursor place: the party slots 0..2, the reserve rows from 3 (801ca810's index, (side ? 3 : 0) + row).</summary>
+    public static int Place(PartySide side, int row) => (side == PartySide.Reserve ? 3 : 0) + row;
+
+    /// <summary>The program's view of an open organisation: its party, its reserve from <paramref name="first"/>, the cursor
+    /// and the picked entry's mark.</summary>
+    public static MenuPartyView View(XenoWorld world, PartyOrganizationState state, int first) =>
+        View(world, state.Party, state.Reserve, first, Place(state.Side, state.Row - (state.Side == PartySide.Reserve ? first : 0))) with
+        { Picked = state.Picked ? Place(state.PickedSide, state.PickedRow - (state.PickedSide == PartySide.Reserve ? first : 0)) : null };
 
     /// <summary>The program's view of the campaign: the party slots and the reserve (work+1e14h, filled by 801c991c from the
     /// recruited characters outside the party) from <paramref name="first"/>.</summary>
