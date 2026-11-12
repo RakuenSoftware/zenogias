@@ -118,6 +118,7 @@ public sealed partial class BattleEffectVm
                 if (model < 0 || model + 0x10 > task.Code.Length) throw new BattleEffectException($"Battle effect f3 at 0x{at:x} (task {task.Name}) names a model at 0x{model:x}, outside its bank.");
                 task.Model = task.Code; task.ModelAt = model; task.ModelKind = SpriteModelKind.Tmd;
             }
+            task.PacketColours[0] = task.PacketColours[1] = null; task.PacketLightsUnknown[0] = task.PacketLightsUnknown[1] = false;
             vm.Host.Drew(task); return Exit.Advance;
         }, 0xf3);
         // sub 2f 800b4674 -> 800bf730: the task asks for the loaded ability's cast (800c3628), which the action driver
