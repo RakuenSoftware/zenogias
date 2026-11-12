@@ -811,12 +811,9 @@ public sealed partial class XenoFieldHost : IFieldHost
                 _projectionApplied = camera.Projection;
                 break;
             case CameraChange.Shake:
-            {
-                var goal = new Fixed3(camera.Shake.X + camera.ShakeStep.X * camera.ShakeTicks, camera.Shake.Y + camera.ShakeStep.Y * camera.ShakeTicks, camera.Shake.Z + camera.ShakeStep.Z * camera.ShakeTicks);
-                var amplitude = ToScene(goal);
-                error = Scene.ShakeCamera(new Vector3(amplitude.X, -amplitude.Y, amplitude.Z), Math.Max(1, camera.ShakeTicks));
+                // The shake reaches the view through the look-at offset (FieldCamera.ShakeOffset, 80073b08), drawn with the
+                // frame's view; the engine's own camera shake is not used.
                 break;
-            }
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused {change} ({error}).");
     }
