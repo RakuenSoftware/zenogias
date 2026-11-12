@@ -53,12 +53,12 @@ public partial class ValidateDiscWalkers : Node
                     var view = loop.DiscField!;
                     // --roam: a player walking the field (a direction held for 45 ticks in turn) and tapping circle (talk) every
                     // 20 ticks; dialogue is advanced the same way.
-                    Press("ui_accept", (view.Field.Dialogues.Count > 0 || roam) && tick % (roam ? 20 : 12) < 2);
+                    Press("ui_accept", (view.Host.WindowsOpen || roam) && tick % (roam ? 20 : 12) < 2);
                     if (roam)
                     {
-                        string direction = view.Field.Dialogues.Count > 0 ? "" : directions[tick / 45 % 4];
+                        string direction = view.Host.WindowsOpen ? "" : directions[tick / 45 % 4];
                         int player = view.Host.ControlledActor;
-                        if (seek >= 0 && view.Field.Dialogues.Count == 0 && view.Host.TryActorPosition(player, out var me))
+                        if (seek >= 0 && !view.Host.WindowsOpen && view.Host.TryActorPosition(player, out var me))
                         {
                             int phase = tick / 10;
                             if (phase < 4)

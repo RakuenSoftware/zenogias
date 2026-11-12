@@ -20,8 +20,18 @@ Runs the battle overlay (disc 1 file 38, base 8006faf0, with the main executable
   (80072254), else +2d3 - 1 is the actor.
 * s2_chain: every instruction writing s2 in the frames between the field main loop's s2 = -1 (8007816c) and 80072324
   (none), from the disc's field overlay (file 36), executable and battle overlay.
+* module_clear: the module switch 80019acc (field 1, battle 2, world map 3: table 8001808c, 16 bytes each: entry, code end,
+  BSS end, clear flag) at 80019b4c..80019b6c over a RAM of 55h bytes: with the flag set, 80019560 zeroes the module's BSS
+  from code end + 4 to BSS end before the overlay is read (80019b74); the heap starts at BSS end + 4 (80019bdc 80031b10).
+  The battle's BSS (800c3a70..800d39f0) holds 800c3d64, so every battle starts with it 0; the world map's heap
+  (from 8009d810) covers the field bank 800c3a68..800c4267.
 * field_bank: field init 80070b3c..80070bb4 (field overlay) loads 800c3a68.. from the record's +1930h words: 800c3d64.
 * gear_rows: 800881b8(slot, target), the mounted row move, on random rows, counts and Gear spots.
+* foot_rows: 80087edc(slot, target), the on-foot row move, on random rows (eight), counts (0..5), member bytes, mounted
+  bytes and row spots (config +4 + row*20h).
+* approaches: 80078b34(slot, context, target), an approach / relocate of the plan, with 800877e0, 800bc404 and 800785d4
+  stubbed: the row move it calls (80087edc / 800881b8 / none) by the context's delay byte (800d2e60), the actor's mounted
+  byte and the target's.
 * first_inputs: 80087af0 up to 80085388: 800c3e18, the mounted byte and the character byte decide 80087edc / 800881b8.
 * command_tables: 800802bc..800804f0, the slot's command table with characters 4 and 7 and the ammunition bytes.
 * popups: 800be538(slot, hp, ep, fuel) with no drawing record or a Gear body record (+48 = 0): the numbers 800bd3ac starts
@@ -32,7 +42,7 @@ usage: retail_turn_kind_cases.py disc1.bin out.json [cases]
 import json, random, struct, sys
 from pathlib import Path
 from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_CODE, UC_HOOK_MEM_UNMAPPED, UcError
-from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_V0, UC_MIPS_REG_S2
+from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_V0, UC_MIPS_REG_S1, UC_MIPS_REG_S2
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from oracle.xenogears_disc import XenogearsDisc, unpack
@@ -47,7 +57,7 @@ P = lambda address: address & 0x1fffffff
 # Calls of the automatic turn that only draw, move or wait: they return 0.
 STUBS = (0x80085350, 0x80071a08, 0x800baf48, 0x800716d8, 0x800bc404, 0x800877e0, 0x80080ae4, 0x800b89fc, 0x80080b64, 0x800bcd98, 0x80071a8c, 0x80071964, 0x80071ae0)
 RECORDED = {0x80087af0: 'attack', 0x8008add0: 'ether', 0x800826cc: 'gear', 0x80080160: 'command', 0x80080c94: 'automatic', 0x80079778: 'plays',
-            0x80087edc: 'row', 0x800881b8: 'gear_row', 0x800bd3ac: 'number', 0x800bf6f8: 'numbers', 0x800be790: 'frame', 0x800be0dc: 'popup_end'}
+            0x80087edc: 'row', 0x800881b8: 'gear_row', 0x800bd3ac: 'number', 0x800bf6f8: 'numbers', 0x800be790: 'frame', 0x800be0dc: 'popup_end', 0x800785d4: 'pack'}
 
 
 class Machine:
@@ -126,6 +136,23 @@ def s2_chain(image):
                 if writes_s2(word): found.append(f'{name} {address:08x} {word:08x}')
     set_word = struct.unpack_from('<I', field, 0x8007816c - BATTLE)[0]
     return dict(scanned=scanned, writers=found, field_loop_set=f'{set_word:08x}')
+
+
+def module_clear(image):
+    with XenogearsDisc(image) as disc: exe = disc.executable()
+    load, size = struct.unpack_from('<II', exe, 24)
+    cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN); cpu.mem_map(0, 0x200000)
+    cases = []
+    for module in (1, 2, 3):
+        cpu.mem_write(0, b'\x55' * 0x200000); cpu.mem_write(P(load), exe[2048:2048 + size])
+        entry = 0x8001808c + module * 16; words = struct.unpack('<4I', bytes(cpu.mem_read(P(entry), 16)))
+        cpu.reg_write(UC_MIPS_REG_S1, entry); cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000)
+        cpu.emu_start(0x80019b4c, 0x80019b6c, count=2_000_000)
+        if words[3] and cpu.reg_read(UC_MIPS_REG_PC) != 0x80019b6c: raise RuntimeError('80019560 did not return')
+        half = lambda address: struct.unpack('<H', bytes(cpu.mem_read(P(address), 2)))[0]
+        cases.append(dict(module=module, entry=words[0], code_end=words[1], bss_end=words[2], flag=words[3], heap=words[2] + 4,
+                          mask_800c3d64=half(0x800c3d64), first=half(words[1]), cleared_first=half(words[1] + 4), last=half(words[2] - 4), past=half(words[2])))
+    return cases
 
 
 def field_bank(image, count):
@@ -307,6 +334,35 @@ def main():
                               after=dict(rows=[m.r(RECORD + n * 0x1c, 1)[0] for n in range(11)], members=[m.r(RECORD + n * 0x1c + 1, 1)[0] for n in range(11)],
                                          home=list(struct.unpack('<hh', m.r(RECORD + slot * 0x1c + 0xa, 4))),
                                          counts=[m.r(ROWS + n * 4, 1)[0] for n in range(32)], masks=[m.r(ROWS + n * 4 + 1, 1)[0] for n in range(32)])))
+    foot_rows = []; frng = random.Random(0x7edc)
+    for index in range(count):
+        # 80087edc(slot, target), the on-foot row move (the target's row byte may be a Gear row).
+        m.reset(()); slot = frng.randrange(11); target = frng.randrange(11)
+        rows = [frng.randrange(8) for _ in range(11)]; members = [frng.randrange(4) for _ in range(11)]
+        if frng.random() < 0.15: rows[target] = rows[slot]
+        counts = [frng.choice([0, 1, 2, 3, 3, 4, 5]) for _ in range(32)]; masks = [frng.randrange(16) for _ in range(32)]
+        spots = [[frng.randrange(-3000, 3000) for _ in range(16)] for _ in range(8)]
+        mounted = [frng.choice([0, 0, 0, 1]) for n in range(11)]
+        for n in range(32): m.w(ROWS + n * 4, bytes([counts[n], masks[n]]))
+        for n in range(8): m.w(ROUTES + 4 + n * 0x20, struct.pack('<16h', *spots[n]))
+        for n in range(11): m.w(RECORD + n * 0x1c, bytes([rows[n], members[n]])); m.w(MOUNT + n * 8, bytes([mounted[n]]))
+        m.cpu.reg_write(UC_MIPS_REG_A1, target)
+        if not m.run(0x80087edc, RETURN, slot): raise RuntimeError('80087edc did not return')
+        foot_rows.append(dict(slot=slot, target=target, rows=rows, members=members, counts=counts, masks=masks, spots=spots, mounted=mounted,
+                              after=dict(rows=[m.r(RECORD + n * 0x1c, 1)[0] for n in range(11)], members=[m.r(RECORD + n * 0x1c + 1, 1)[0] for n in range(11)],
+                                         home=list(struct.unpack('<hh', m.r(RECORD + slot * 0x1c + 0xa, 4))),
+                                         counts=[m.r(ROWS + n * 4, 1)[0] for n in range(32)], masks=[m.r(ROWS + n * 4 + 1, 1)[0] for n in range(32)])))
+    approaches = []; arng = random.Random(0x8b34)
+    for index in range(count):
+        # 80078b34(slot, context, target): which row move the plan's approach calls.
+        m.reset({0x80087edc, 0x800881b8, 0x800785d4}); slot = arng.randrange(11); target = arng.randrange(11); context = arng.randrange(32)
+        delay = arng.choice([0, 1, 1, 2, arng.randrange(256)]); mounted = [arng.choice([0, 1, 2]) for _ in range(11)]
+        m.w(0x800d2e5e + context * 8, bytes([0, 0, delay, 0]) + struct.pack('<H', 1 << target))
+        for n in range(11): m.w(MOUNT + n * 8, bytes([mounted[n]]))
+        m.cpu.reg_write(UC_MIPS_REG_A1, context); m.cpu.reg_write(UC_MIPS_REG_A2, target)
+        if not m.run(0x80078b34, RETURN, slot): raise RuntimeError('80078b34 did not return')
+        moves = [dict(name=c['name'], a0=c['a0'], a1=c['a1']) for c in m.calls if c['name'] in ('row', 'gear_row')]
+        approaches.append(dict(slot=slot, target=target, delay=delay, mounted=mounted, calls=moves))
     first_inputs = []; irng = random.Random(0x7af0)
     for index in range(count):
         # 80087af0's head up to 80085388: the first input's row move.
@@ -353,9 +409,10 @@ def main():
         popups.append(dict(slot=slot, present=present, hp=hp, ep=ep, fuel=fuel, pose=pose,
                            numbers=[dict(record=c['pointer'] == BODY, amount=c['amount'], kind=c['kind']) for c in m.calls if c['name'] == 'number'],
                            after=dict(pose=m.r(BODY + 0xaf, 1)[0], program=struct.unpack('<I', m.r(BODY + 0x64, 4))[0])))
-    chain = s2_chain(image); bank = field_bank(image, count)
+    chain = s2_chain(image); bank = field_bank(image, count); modules = module_clear(image)
     Path(out).write_text(json.dumps(dict(dispatch=dispatch, automatic=automatic, results=results, boarding=boarding, followups=followups,
-                                         gear_rows=gear_rows, first_inputs=first_inputs, command_tables=tables, popups=popups, s2_chain=chain, field_bank=bank)))
+                                         gear_rows=gear_rows, foot_rows=foot_rows, approaches=approaches, first_inputs=first_inputs, command_tables=tables, popups=popups, s2_chain=chain, field_bank=bank, module_clear=modules)))
+    print('module clear: ' + ', '.join(f"module {c['module']} code end {c['code_end']:x} BSS end {c['bss_end']:x} flag {c['flag']} 800c3d64={c['mask_800c3d64']:x}" for c in modules))
     print(f's2 chain: {chain["scanned"]} instructions, s2 writers {chain["writers"]}, field loop 8007816c = {chain["field_loop_set"]}; '
           f'field bank: 80070b04 = {bank["restart_branch"]}, {sum(c["word"] == c["record"] for c in bank["cases"])}/{len(bank["cases"])} 800c3d64 = record +1930h+2fch')
     kinds = {}

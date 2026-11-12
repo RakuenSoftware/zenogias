@@ -32,6 +32,16 @@ public partial class DiscBattleView
     private Wol.Engine.Ui.ScreenPolygonCanvas? _hudCanvas;
     private readonly BattleHudMember[] _hudMembers = new BattleHudMember[3];
     private bool _hudOpened;
+    /// <summary>The enemy set's name table (directory 13 file 2 * set from u16 +30h, the table 800c3ddc names).</summary>
+    private byte[] _enemyNames = [];
+    private BattleHudSource? _hudSource;
+    /// <summary>The turn the labels last began (80071b94), the label 80079e18 showed last, the input count the Deathblow display
+    /// was built for and the turn it belongs to.</summary>
+    private long _labelTurn = -1, _deathblowTurn = -1;
+    private int _shownLabel = -1, _deathblowInputs;
+    private bool _hideLabelsNext;
+    /// <summary>The command page of the previous frame's command step (-1 outside a command phase).</summary>
+    private int _hudPage = -1;
     /// <summary>The packets of the HUD frame shown last (for validators).</summary>
     public Xeno.Menu.MenuOrderTable? HudFrame => _hudFrame?.Table;
 
@@ -74,7 +84,10 @@ public partial class DiscBattleView
         // The combat interface's uploads (glyph sprites, each slot's portrait) into the battle's one VRAM.
         var party = new int[3];
         for (int slot = 0; slot < 3; slot++) party[slot] = state[slot].Filled ? state[slot].Character.Id : -1;
-        _hudFrame = new BattleHudFrame(BattleHudSource.Load(disc, Vram, party));
+        _hudSource = BattleHudSource.Load(disc, Vram, party);
+        _hudFrame = new BattleHudFrame(_hudSource) { Labels = _hudSource.Labels(), Deathblow = _hudSource.DeathblowDisplay() };
+        var setFile = disc.DirectoryFile(13, enemySet * 2);
+        _enemyNames = setFile.AsSpan(System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(setFile.AsSpan(0x30))).ToArray();
         _hudPresenter.Vram = Vram;
         _hudLayer = new CanvasLayer { Layer = 1 }; AddChild(_hudLayer);
         _hudCanvas = MenuFramePresenter.Canvas(); _hudLayer.AddChild(_hudCanvas);
@@ -90,9 +103,17 @@ public partial class DiscBattleView
         switch (action.Kind)
         {
             case BattleActionKind.ShowName:
-                if (_interface!.DrawAttackName((action.Owner > 0 ? action.Owner - 1 : actor) - 2, action.Name) != Error.Ok) throw new InvalidOperationException("Missing original attack label.");
+                // 80078658 rendered the row's name into the next label (800c3e8c) when the plan was built; 80079e18 shows it.
+                if (_hudFrame?.Labels is { } labels)
+                {
+                    int label = labels.Name(EnemyName(action.Name));
+                    if (label >= 0) { labels.Show(label); _shownLabel = label; }
+                }
                 break;
-            case BattleActionKind.HideName: _interface!.DrawAttackName((action.Owner > 0 ? action.Owner - 1 : actor) - 2, 0, false); break;
+            case BattleActionKind.HideName:
+                // 80079e4c(the action record's label +172h): the label shown last.
+                if (_hudFrame?.Labels is { } shown && _shownLabel >= 0) { shown.Hide(_shownLabel); _shownLabel = -1; }
+                break;
             case BattleActionKind.Camera:
                 if (state.Script is { CameraMode: 2 }) break;
                 FrameCamera(action.TargetMask); break;
@@ -109,10 +130,58 @@ public partial class DiscBattleView
         if (_result != null) { _hud.Hide(state); _hudCanvas?.Show([], MenuFramePresenter.Frame); return; }
         if (state.Cycle.Stage == TurnStage.Finished || state.Queue.Playback.AwaitingPlayback) _hud.HideCommands();
         else _hud.PresentCommands(Encounter);
-        if (state.Queue.NameNext && state.Queue.Actor is { Slot: >= 3 } named) { _interface!.DrawAttackName(named.Slot - 2, 0, false); state.Queue.NameNext = false; }
+        // 80071a8c at the end of an enemy's turn: every label and both windows hidden.
+        if (state.Queue.NameNext && state.Queue.Actor is { Slot: >= 3 }) { _hudFrame?.Labels?.HideAll(); _shownLabel = -1; state.Queue.NameNext = false; }
         // A sprite without a drawn frame stands at height 0 until its first frame shows.
         _hud.PresentStatus(Encounter, ref _impactShown, static _ => 0);
+        ScaleTargetMarkers();
         PresentHudFrame();
+    }
+
+    /// <summary>Entry <paramref name="index"/> of the enemy set's name table (80033728 over 800c3ddc).</summary>
+    private byte[] EnemyName(int index) => BattleInterfaceSource.Entry(_enemyNames, index) ?? throw new InvalidOperationException($"The enemy set has no name {index} (800c3ddc).");
+
+    /// <summary>
+    /// The interface events of the turn loop that change the HUD's labels and the Deathblow display:
+    /// <list type="bullet">
+    /// <item>80071b94, a turn's start: the label counter 800c3e8c back to 1; for an enemy's turn (not a reaction) whose
+    /// placement byte lacks 80h and whose status +34h lacks 400h, its name (800c3e3d + slot = type + 1) as label 0 with window 5
+    /// (80071d18..80071d88).</item>
+    /// <item>800861d0 after each accepted on-foot attack input (the turn's input count grew), with the turn's codes, its
+    /// trigger count +2e4h, the character's Deathblow word, loadout and the slot's command flags; 800800e8 clears the display
+    /// (work2 + a8h) when the command phase ends.</item>
+    /// </list>
+    /// </summary>
+    private void PresentInterfaceEvents()
+    {
+        if (_hudFrame == null || _hudSource == null) return;
+        var state = Encounter.State; var cycle = state.Cycle;
+        if (cycle.Stage == TurnStage.Active && cycle.Requested != _labelTurn)
+        {
+            _labelTurn = cycle.Requested; _hudFrame.Labels?.BeginTurn();
+            var actor = (uint)cycle.Slot < BattleState.SlotCount ? state[cycle.Slot] : null;
+            if (actor is { Filled: true } && cycle.Slot >= 3 && (actor.HiddenState & 0x80) == 0 && (actor.Character.Status34 & 0x400) == 0 && actor.EnemyType >= 0)
+            {
+                _hudFrame.Labels?.EnemyName(EnemyName(actor.EnemyType + 1));
+                // 80071d8c..80071e0c: a turn the enemy cannot take is not played; 80071a8c hides the name after one frame.
+                _hideLabelsNext = cycle.Kind == TurnKind.Skipped;
+            }
+        }
+        else if (_hideLabelsNext) { _hudFrame.Labels?.HideAll(); _hideLabelsNext = false; }
+        var display = _hudFrame.Deathblow;
+        if (display == null) return;
+        if (display.Shown && (cycle.Requested != _deathblowTurn || cycle.Completed == cycle.Requested)) { display.Clear(); _deathblowInputs = 0; }
+        if ((uint)cycle.Slot < 3 && cycle.Completed != cycle.Requested && !state[cycle.Slot].Mounted)
+        {
+            if (cycle.Requested != _deathblowTurn) { _deathblowTurn = cycle.Requested; _deathblowInputs = 0; }
+            if (state.InputCount > _deathblowInputs)
+            {
+                var actor = state[cycle.Slot]; var character = actor.Character; var masks = _hudSource.Ring.CommandMasks;
+                display.Input(state.InputCodes.AsSpan(0, state.InputCount), state.DeathblowsTriggered, character.Id, character.CommandLoadout, character.Abilities0,
+                    k => (actor.CommandTable & masks[k]) != 0);
+                _deathblowInputs = state.InputCount;
+            }
+        }
     }
 
     /// <summary>The party window of this frame as retail packets: each party slot from the live combatant, the HUD mode
@@ -121,17 +190,37 @@ public partial class DiscBattleView
     {
         if (_hudFrame == null || _hudCanvas == null) return;
         var state = Encounter.State;
+        PresentInterfaceEvents();
         for (int slot = 0; slot < 3; slot++)
         {
             var actor = state[slot];
             if (!actor.Filled) { _hudMembers[slot] = default; continue; }
             var character = actor.Character; var gear = character.Gear;
             // The slot's HUD state is its command phase: 8008023c sets it when the player's input begins (80080160), 800809a0
-            // clears it when the command is given, before the action plays.
-            bool turn = state.Cycle.Stage == TurnStage.Active && state.Cycle.Slot == slot && Encounter.PlayerCanAct;
+            // clears it when the command is given, before the action plays. An attack page's inputs play inside the phase
+            // (80081b58 / 80083948 run the attack and yield frames until it ends), so the command area stays through them.
+            bool attacking = state.Controls.AttackPage && state.Phase == BattlePhase.Player && state.Cycle.Kind == TurnKind.Command && state.Cycle.Requested != state.Cycle.Completed;
+            bool turn = state.Cycle.Stage == TurnStage.Active && state.Cycle.Slot == slot && (Encounter.PlayerCanAct || attacking);
             _hudMembers[slot] = new(true, character.Id, actor.Mounted, actor.Mounted ? 2 : 1, actor.Hp, actor.MaxHp, character.ApStock, gear.Fuel, gear.MaxFuel,
                 actor.Readiness, actor.ReadinessSaved, actor.Status7c, actor.Mounted ? gear.Status84 : character.Status84, actor.Mounted ? gear.Status86 : character.Status86, turn ? 1 : 0, turn);
         }
+        // The turn loop's step before the frame's draw: the command area of the slot whose command phase is open.
+        BattleCommandArea? area = null;
+        int slotTurn = state.Cycle.Slot;
+        if ((uint)slotTurn < 3 && _hudMembers[slotTurn].Commanding)
+        {
+            var actor = state[slotTurn]; var controls = state.Controls; int turnAp = actor.Character.ApPerTurn;
+            // An attack input on an attack page moves it to page 64h / 65h (80081ef4 / 80083e70): the ring fades out.
+            bool fading = controls.AttackPage && state.RemainingAp != turnAp;
+            // The AP counter: the on-foot attack page's handler (80081b58) sets work2 + afh each time it runs, i.e. from the
+            // frame after the page opened, while the page stays (a cancel clears it, 80081c48).
+            bool counter = !actor.Mounted && controls.Menu == 5 && _hudPage == 5;
+            area = new BattleCommandArea(controls.Menu, Encounter.CommandMapping.ToArray(), actor.CommandTable, fading, state.RemainingAp, turnAp, counter);
+            _hudPage = controls.Menu;
+        }
+        else _hudPage = -1;
+        _hudFrame.Command(area);
+        PrepareCockpit(_hudFrame.Cockpit);
         int mode = state.Script?.CameraMode ?? 1;
         if (!_hudOpened)
         {

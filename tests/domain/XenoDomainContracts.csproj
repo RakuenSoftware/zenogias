@@ -24,6 +24,8 @@
     <Compile Include="RecordSaveContracts.cs" />
     <Compile Include="BattleCounterContracts.cs" />
     <Compile Include="TurnKindContracts.cs" />
+    <Compile Include="WorldMapMenuContracts.cs" />
+    <Compile Include="MenuCatalogSource.cs" />
     <Compile Include="GearShopRetailContracts.cs" />
     <Compile Include="../../runtime/menu/*.cs" />
     <Compile Include="MenuDrawContracts.cs" />
@@ -88,6 +90,7 @@
     <Compile Include="../../runtime/combat/GearSpecialOptions.cs" />
     <Compile Include="../../runtime/combat/BattlePartyWindow.cs" />
     <Compile Include="../../runtime/combat/GearCommandPanel.cs" />
+    <Compile Include="../../runtime/combat/GearTurnCells.cs" />
     <Compile Include="../../runtime/combat/GearCockpitDecoration.cs" />
     <Compile Include="../../runtime/combat/BattleEncounter*.cs" />
     <Compile Include="../../runtime/battle/*.cs" />
@@ -137,6 +140,8 @@
     <Compile Include="WorldMapTravelContracts.cs" />
     <Compile Include="WorldMapControlContracts.cs" />
     <Compile Include="WorldMapGearContracts.cs" />
+    <Compile Include="WorldMapPartsContracts.cs" />
+    <Compile Include="WorldMapShipSequenceContracts.cs" />
     <Compile Include="WorldMapCutsceneContracts.cs" />
     <Compile Include="WorldMapSeaContracts.cs" />
     <Compile Include="WorldMapSeaObjectsContracts.cs" />

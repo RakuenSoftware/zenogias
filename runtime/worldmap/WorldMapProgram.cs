@@ -180,6 +180,36 @@ public sealed class WorldMapProgram
     /// <summary>The map loop's pause gate (800716a0..80071704: fader 8009c178, leave 8009d804, loop 8009d554, due battle
     /// 8009d80c, start 0x800 pressed) and the pause 8007634c (play-time word 80059488 kept and put back, voices 80037ee4 /
     /// 80037e8c, the picture 8001fab4(0x88, 0x64), start ends the wait) that <see cref="WorldMapTasks"/> reimplements.</summary>
+    /// <summary>80071d20..80071d98, the set-up's party sprites: per slot the id 8006f368 + slot (0xff: none), its bank file id + 2
+    /// (80071d3c) and its Gear's, the character record's +0 (8006d940 + id * 0xa4) + 0x13 (80071d6c / 80071d80), each through
+    /// 800288ec and the loader 80031bdc into 8009cd34 + 4 * slot and 8009bdf8 + 4 * slot.</summary>
+    /// <summary>The program's data directory 0x24 holds the party's map sprite banks; 80071d20..80071d4c loads 800288ec(id + 2)
+    /// for every party slot whose id is not 0xff, so the ids 0..11 have a bank: 11, the field guest, draws file 11 (on both discs
+    /// a byte copy of file 0).</summary>
+    public const int PartySpriteDirectory = 0x24, PartySprites = XenoWorld.FieldGuest + 1;
+    /// <summary>The directory 0x24 file of a party slot's character (80071d38: 800288ec(id + 2), the program's numbering two
+    /// ahead of the directory's).</summary>
+    public static int PartySpriteFile(int identity) => identity is >= 0 and < PartySprites ? identity : throw new ArgumentOutOfRangeException(nameof(identity), identity, "The map loads a sprite bank for party ids 0..11 (0xff: an empty slot).");
+
+    /// <summary>The party tasks' walks to and from the Gears (<see cref="WorldMapLeader"/> phases 0x10..0x12 and 0x28..0x2d,
+    /// messages 2 / 6; <see cref="WorldMapGear"/> messages 4 / 7 and phases 0x10..0x12; <see cref="WorldMapGearFollower"/>
+    /// messages 2 / 4 / 5): the instruction words those owners reimplement.</summary>
+    public void ExpectPartyChains() => Expect("world-map party chains", (0x8008a898, 0xa022bd60), (0x8008a89c, 0x24020010), (0x8008afac, 0x00021840), (0x8008afb8, 0x00031900),
+        (0x8008afe4, 0x00021840), (0x8008aff0, 0x00031900), (0x8008a7b4, 0x8e020058), (0x8008a7c4, 0x24420001), (0x8008ae6c, 0xa6030086), (0x8008aeac, 0xa6030106),
+        (0x8008aed0, 0x2631cec4), (0x8008b0bc, 0xa020f8e5), (0x8008b0c0, 0xae020058), (0x8008b1f0, 0x24050005), (0x8008b22c, 0x24050005), (0x8008b034, 0x0c022fb2),
+        (0x8008c8c4, 0x24020010), (0x8008c8dc, 0xa022f8e5), (0x8008c8e8, 0x8e220058), (0x8008cfd8, 0x24050005), (0x8008d004, 0x24050005), (0x8008d704, 0x24020040),
+        (0x8008d728, 0x080235d1), (0x8008da68, 0x24050007), (0x8008d9a8, 0x8c620228), (0x8008db84, 0x24050002), (0x8008dba0, 0xa472fe86));
+
+    public void ExpectPartySprites()
+    {
+        foreach (var (address, code) in new (long, uint)[]
+        {
+            (0x80071d28, 0x9030f368), (0x80071d30, 0x1216001c), (0x80071d38, 0x0c00a23b), (0x80071d3c, 0x26040002), (0x80071d6c, 0x9024d940),
+            (0x80071d7c, 0x0c00a23b), (0x80071d80, 0x24840013),
+        })
+            if (Code(address) != code) throw new System.IO.InvalidDataException($"Unverified map party sprites: {address:x8} holds {Code(address):x8}, expected {code:x8}.");
+    }
+
     public void ExpectPause()
     {
         foreach (var (address, code) in new (long, uint)[]

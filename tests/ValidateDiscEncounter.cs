@@ -46,7 +46,7 @@ public partial class ValidateDiscEncounter : Node
                 if (IsInstanceValid(loop.DiscField))
                 {
                     var playing = loop.DiscField!;
-                    if (playing.Field.Dialogues.Count > 0) { if (held != "") { Press(held, false); held = ""; } Press("ui_accept", tick % 12 < 2); }
+                    if (playing.Host.WindowsOpen) { if (held != "") { Press(held, false); held = ""; } Press("ui_accept", tick % 12 < 2); }
                     else
                     {
                         string direction = directions[tick / 90 % 4];

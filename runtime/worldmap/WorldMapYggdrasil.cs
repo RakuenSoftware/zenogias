@@ -25,7 +25,7 @@ public sealed record WorldMapDeparture((int X, int Z)[] Waypoints, int Wait, int
 /// Advance is one 30 Hz map frame; the saved Yggdrasil cells of the campaign follow it (800905e8..8009066c). The
 /// height (80093978) is the scene's business.
 /// </summary>
-public sealed class WorldMapYggdrasil
+public sealed partial class WorldMapYggdrasil
 {
     private readonly WorldMapYggdrasilRules _rules;
     private readonly WorldMapDeparture _departure;
@@ -41,6 +41,9 @@ public sealed class WorldMapYggdrasil
     /// <summary>The drawn heading (+48, 4096 to the turn).</summary>
     public int Heading { get; private set; }
     public int State { get; private set; } = 0x28;
+    /// <summary>+0 of landmark instances 1..3 ([8009c620] + 0x54, + 0xa8, + 0xfc): set by the init in travel modes 4 and 5
+    /// (8008e33c..8008e344); no state of 0x28..0x39 writes it.</summary>
+    public bool PartsHidden { get; }
     public int Aim { get; private set; }
     public int Index { get; private set; }
     public int Timer { get; private set; }
@@ -62,34 +65,58 @@ public sealed class WorldMapYggdrasil
                 _ => throw new NotSupportedException($"A scripted departure in travel mode {travelMode}: the init's height (8008e24c, table 80070a10) is not converted."),
             };
         }
-        if (!rules.Departures.TryGetValue(mode, out var departure)) throw new InvalidOperationException($"World-map arrival mode {mode} has no converted Yggdrasil sequence.");
+        // 8008e474..8008e4c8: arrival mode 3 starts state 0x28, 4 state 0x30, 5 state 0x34 (2 is the player's ship, WorldMapShip).
+        WorldMapDeparture? departure = rules.Departures.TryGetValue(mode, out var found) ? found : null;
+        if (departure == null && mode is 4 or 5)
+        {
+            departure = SeaDeparture(map ?? throw new InvalidOperationException($"The arrival-mode-{mode} sequence reads the map (80093a5c, the waypoints 8009b1d4)."), mode);
+            State = mode == 4 ? 0x30 : 0x34;
+        }
+        if (departure == null) throw new InvalidOperationException($"World-map arrival mode {mode} has no scripted Yggdrasil sequence (8008e474: modes 3, 4 and 5; mode 2 is WorldMapShip's).");
         if ((uint)type >= (uint)rules.Speeds.Length || rules.Speeds[type] is not int speed) throw new InvalidOperationException($"Yggdrasil type {type} has no speed.");
+        // 8008e33c..8008e344 (travel modes 4 and 5, 8008e2b0): the init hides landmark instances 1..3; mode 7 (8008e358) does not.
+        PartsHidden = travelMode is 4 or 5;
         _departure = departure; _speed = speed; X = x << 12; Z = z << 12; Heading = heading & 0xffff; _saved = Heading;
+        Turned = (Heading, 0);
     }
 
     /// <summary>800941c4.</summary>
-    private void AimAt(int x, int z)
+    private void AimAt(int x, int z) => (Heading, _directionX, _directionZ) = AimFrom(_rules, X, Z, x, z);
+
+    /// <summary>800941c4 (the one implementation): the heading from the place (20.12) to the target (map units) and its
+    /// velocity +0x38 / +0x40 (rsin, -rcos).</summary>
+    internal static (int Heading, int Dx, int Dz) AimFrom(WorldMapYggdrasilRules rules, int x, int z, int targetX, int targetZ)
     {
-        Heading = (_rules.Arctangent.Atan2((z << 12) - Z, (x << 12) - X) + 0x400) & 0xfff;
-        _directionX = BattlingMath.Sin(Heading); _directionZ = -BattlingMath.Cos(Heading);
+        int heading = (rules.Arctangent.Atan2((targetZ << 12) - z, (targetX << 12) - x) + 0x400) & 0xfff;
+        return (heading, BattlingMath.Sin(heading), -BattlingMath.Cos(heading));
     }
 
     /// <summary>8008bec8: each axis steps until it is within reach; 3 once both are. 80093354 wraps the position.</summary>
     private int Move()
     {
-        int half = _speed / 2, result = 0;
-        if (Math.Abs(_targetX - (X >> 12)) < _rules.Arrive) result |= 1; else X = unchecked(X + _directionX * half);
-        if (Math.Abs(_targetZ - (Z >> 12)) < _rules.Arrive) result |= 2; else Z = unchecked(Z + _directionZ * half);
-        X &= (1 << 27) - 1; Z &= (1 << 27) - 1;
+        int x = X, z = Z, result = Step(_rules, _speed, _targetX, _targetZ, _directionX, _directionZ, ref x, ref z);
+        X = x; Z = z;
         // 8008bfa4..8008bfb4: the ship stands on the ground at its new place (80093978).
         if (_map != null) Y = _map.GroundHeight(X, Z);
+        return result;
+    }
+
+    /// <summary>8008bec8 (the one implementation) without its height: each axis steps by half the type's speed +0x4a until it is
+    /// within reach of the target +0x50 / +0x54; 3 once both are.</summary>
+    internal static int Step(WorldMapYggdrasilRules rules, int speed, int targetX, int targetZ, int dx, int dz, ref int x, ref int z)
+    {
+        int half = speed / 2, result = 0;
+        if (Math.Abs(targetX - (x >> 12)) < rules.Arrive) result |= 1; else x = unchecked(x + dx * half);
+        if (Math.Abs(targetZ - (z >> 12)) < rules.Arrive) result |= 2; else z = unchecked(z + dz * half);
+        x &= (1 << 27) - 1; z &= (1 << 27) - 1;
         return result;
     }
 
     /// <summary>The emitter calls this frame made (80089160), in order, as <see cref="WorldMapShip.Calls"/>.</summary>
     public readonly System.Collections.Generic.List<WorldMapCutsceneCall> Calls = new();
     /// <summary>Messages this frame sent the map's other tasks (80097770: slot, message): 8008fd34 the world camera (slot 9) 0xf
-    /// when the second waypoint is taken; 8008fd64 the fader (slot 0) 0xd with the last.</summary>
+    /// when the second waypoint is taken; 8008fd64 the fader (slot 0) 0xd with the last; arrival modes 4 and 5: 8008fff0 slot 9
+    /// 0x10, 8009001c slot 0 0xd, 8009022c slot 10 0x11, 800902f0 slot 9 0x11, 80090540 slot 0 0xd.</summary>
     public readonly System.Collections.Generic.List<(int Slot, int Message)> Messages = new();
     /// <summary>8009bd3c, the camera roll the wake's angles take (the camera tasks' record; 0 without them, 80091480).</summary>
     public WorldMapCamera? Camera { get; set; }
@@ -99,6 +126,7 @@ public sealed class WorldMapYggdrasil
     {
         Calls.Clear(); Messages.Clear();
         if (Done) return false;
+        if (State >= 0x30) { bool turns = State <= 0x32 || State == 0x34; SeaFrame(); if (turns) Turned = (Heading, Camera?.Roll ?? 0); return Done; }
         bool moving = State is 0x28 or 0x29;
         if (State == 0x28)
         {
@@ -117,10 +145,22 @@ public sealed class WorldMapYggdrasil
         // 8008fe44..8008fe8c: the wake (group 1) starts at the place (1f8000a8, its height +0x2c) turned by -(+0x70 >> 12) (cleared
         // at the init, 8008e1f0), the heading and the camera roll 8009bd3c (1f8000a0).
         if (Y is int y) Calls.Add(new(WorldMapCutsceneRoutines.EmitterStart, [1, 1, (short)(X >> 12), (short)(y >> 12), (short)(Z >> 12), 0x1f8000a0, 0, (short)Heading, Camera?.Roll ?? 0]));
+        // 8008fe90..8008fed4: instances 0 and 1 turned by the drawn heading.
+        Turned = (Heading, Camera?.Roll ?? 0);
         return Done;
     }
 
     public WorldMapDeparture Departure => _departure;
+
+    /// <summary>The heading and roll instance 0's matrix (+0x20) and instance 1's (+0x74) were last turned by: RotMatrixYXZ(
+    /// -(+0x70 &gt;&gt; 12), +0x48, 8009bd3c) at the init (8008e43c / 8008e450), every frame of states 0x28..0x2a (8008febc /
+    /// 8008fed0) and 0x30..0x32 (80090194 / 800901a8), and once in state 0x34 (800902a0 / 800902b4); states 0x35..0x39 leave it.
+    /// +0x70 is only ever cleared (8008e1f0).</summary>
+    public (int Heading, int Roll) Turned { get; private set; }
+
+    /// <summary>Instance 0 as the departure leaves it for the landmark draw (<see cref="WorldMapShipParts.Hull"/>): the last
+    /// matrix (<see cref="Turned"/>) at the place +0x28..+0x30 &gt;&gt; 12 every frame (800905e8 -&gt; 80090620..80090660).</summary>
+    public Xeno.Battling.BattlingMatrix Hull() => WorldMapShipParts.Hull(0, Turned.Heading, Turned.Roll, X, Y ?? 0, Z);
 
     /// <summary>800905e8..8009066c (8008e034): the campaign keeps the position and height in map units and the heading.</summary>
     public void Store(WorldMapTravelState travel)

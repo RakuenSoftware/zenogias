@@ -195,7 +195,8 @@ public sealed class BattleState
     public bool[,] PlayerForms { get; }=new bool[3,2];
     public TargetNavigation Navigation { get; } = new();
     public TargetPriority Priority { get; } = new();
-    public bool[,] AccessibleRows { get; } = new bool[4, 4];
+    /// <summary>[origin][target] for the eight rows the arena configuration holds: config +140h + (origin*8 + target)*8 is zero.</summary>
+    public bool[,] AccessibleRows { get; } = new bool[8, 8];
     public int SentinelRow;
     public BattlePhase Phase;
     public TurnCycle Cycle { get; set; } = new();
@@ -208,6 +209,9 @@ public sealed class BattleState
     /// <summary>Retail [800c3eac]+2cch/+2d6h: this turn's on-foot input codes (0 = X, 2 = 1-AP, 3 = 2-AP input), cleared at turn start (80085e78).</summary>
     public readonly byte[] InputCodes = new byte[FootDeathblowPatterns.Width];
     public int InputCount;
+    /// <summary>Retail [800c3eac]+2e4h: on-foot Deathblows triggered this turn (80081e14 raises it when an X input completes a
+    /// learned pattern with three AP left; 800801f4 clears it as the turn begins). The input display (800861d0) reads it.</summary>
+    public int DeathblowsTriggered;
     /// <summary>Retail Gear attack input: completed inputs this turn ([800c3eac]+2e7h), the opened Deathblow tier (+2cch, -1 when closed) and the level latched at turn start (800d2c34).</summary>
     public int GearStep, GearTier = -1, GearTurnLevel;
     public bool FormationCommitted;
@@ -264,6 +268,31 @@ public sealed class BattleState
         actor.Row=row;actor.Member=0;
         Formations[row+16].Count=1;Formations[row+16].MemberMask=1;
         actor.Home=GearPositions[row,0];
+        return CommandResult.Success;
+    }
+
+    /// <summary>80087edc(slot, target), the row move of an on-foot fighter: nothing when both row bytes (800c3eb4) are the same;
+    /// the destination is the target's row byte in the rows 800d301c + (row + 8)*4 when an enemy slot moves to a party
+    /// target, else in 800d301c + row*4 (an enemy moving to an enemy target included); nothing when that row's count is 4 or
+    /// more. Otherwise 800883ac(slot) leaves the current row, the count rises by one, the member byte (800c3eb5) is the first
+    /// clear bit of the row's member byte (80089c9c, at most 4), the row byte becomes the target's and the home (800c3ebe/c0)
+    /// the row's spot (arena configuration +4 + row*20h + member*4 for the party, +10h for an enemy). The target's row byte
+    /// is a Gear row when the target is mounted; the move reads it all the same.</summary>
+    public CommandResult MoveRow(int slot,int target)
+    {
+        if((uint)slot>=SlotCount || (uint)target>=SlotCount)return new(false,$"80087edc: slots {slot} / {target} lie outside the battle.");
+        var actor=_participants[slot];int row=_participants[target].Row;
+        if(actor.Row==row)return CommandResult.Success;
+        int side=slot>=3 && target<3?8:0;
+        if((uint)(row+side)>=(uint)Formations.Length)return new(false,$"80087edc: slot {target}'s row byte {row} names no row (800d301c + {row + side:x}h*4).");
+        if(Formations[row+side].Count>=4)return CommandResult.Success;
+        if((uint)row>=(uint)RowPositions.Length)return new(false,$"80087edc: row {row} has no spots in the arena configuration (+4 + row*20h).");
+        if(!LeaveRow(actor,actor.Mounted))return new(false,$"80087edc: slot {slot} has no formation row to leave (800883ac).");
+        ref var destination=ref Formations[row+side];
+        destination.Count=(destination.Count+1)&0xff;
+        int member=0;while(member<4 && (destination.MemberMask&(1<<member))!=0)member++;
+        actor.Member=member;actor.Row=row;destination.MemberMask=(destination.MemberMask|(1<<member))&0xff;
+        actor.Home=RowPositions[row][member+(slot<3?0:3)];
         return CommandResult.Success;
     }
 

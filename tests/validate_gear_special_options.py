@@ -4,7 +4,7 @@
 per-frame input codes (800d3014: 1 down, 3 up, 4 confirm, 5 cancel) and scripted answers of the target
 selector 80085084 (1 chosen, 0 cancelled). Random pilot words (8006ed0e+char*32), command words (entity
 +7ah), Gear ids (+a0h), fuel (+dch) and option records (800cef10+slot*690h+(37+i)*28h: descriptor +0, cost
-+24h) drive the list it hands to 800930ac, the help calls 800939cc makes (80093578 / 8009382c, drawn only
++24h) drive the list (the command table [800c3eac]+slot*40h+1ch, random here, is not read) it hands to 800930ac, the help calls 800939cc makes (80093578 / 8009382c, drawn only
 for an available option), the cursor glyphs of 80090b90 (80076a10), error sounds (8008aa74 4fh), the queued
 descriptor, the fuel left and state +2e6. The cost rule of 80097d5c (Fix Frame HP) and the result of Gear
 kind 3 (8009e278) run as retail code too. Every case is compared with GearSpecialOptions in the domain
@@ -75,6 +75,8 @@ def main():
         gear=rng.randrange(20);fuel=rng.choice((0,1,59,60,600,999,1000,1200,3000,rng.randrange(0x10000)))
         u16(0x8006ed0e+character*32,learned);entity=ENTITY+slot*0x170
         u16(entity+0x7a,disabled);u8(entity+0xa0,gear);u16(entity+0xdc,fuel)
+        # The battle command table ([800c3eac]+slot*40h+1ch..3ah, 800802c0) holds random words: the modal reads +7ah, not it.
+        table=[rng.choice((0,0,1,rng.randrange(0x10000))) for _ in range(16)];cpu.mem_write((STATE+slot*64+0x1c)&0x1fffffff,struct.pack('<16H',*table))
         records=[]
         for option in range(4):
             descriptor=rng.choice((0x4000,0x1000,0x1001,0x0001,0x2000));cost=rng.choice((0,60,600,1000,1800,3000,rng.randrange(0x10000)))
