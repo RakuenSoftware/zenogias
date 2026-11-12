@@ -129,8 +129,10 @@ public partial class DiscBattleView
             if (!actor.Filled) { _hudMembers[slot] = default; continue; }
             var character = actor.Character; var gear = character.Gear;
             // The slot's HUD state is its command phase: 8008023c sets it when the player's input begins (80080160), 800809a0
-            // clears it when the command is given, before the action plays.
-            bool turn = state.Cycle.Stage == TurnStage.Active && state.Cycle.Slot == slot && Encounter.PlayerCanAct;
+            // clears it when the command is given, before the action plays. An attack page's inputs play inside the phase
+            // (80081b58 / 80083948 run the attack and yield frames until it ends), so the command area stays through them.
+            bool attacking = state.Controls.AttackPage && state.Phase == BattlePhase.Player && state.Cycle.Kind == TurnKind.Command && state.Cycle.Requested != state.Cycle.Completed;
+            bool turn = state.Cycle.Stage == TurnStage.Active && state.Cycle.Slot == slot && (Encounter.PlayerCanAct || attacking);
             _hudMembers[slot] = new(true, character.Id, actor.Mounted, actor.Mounted ? 2 : 1, actor.Hp, actor.MaxHp, character.ApStock, gear.Fuel, gear.MaxFuel,
                 actor.Readiness, actor.ReadinessSaved, actor.Status7c, actor.Mounted ? gear.Status84 : character.Status84, actor.Mounted ? gear.Status86 : character.Status86, turn ? 1 : 0, turn);
         }
