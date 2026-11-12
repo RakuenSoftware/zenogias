@@ -188,12 +188,14 @@ public partial class TitleLoop : Node
                 // The field clock counts vertical blanks; each field frame takes its own count of them (2 + 800b217c).
                 // The pad is read on every blank (the vsync step 8003634c), so each blank that passes keeps the buttons held then.
                 double before = SceneTickAccumulator; SceneTickAccumulator += delta * VblankHz;
-                for (int blank = (int)Math.Floor(SceneTickAccumulator + .000001) - (int)Math.Floor(before + .000001); blank > 0; blank--) { _blankPads.Add(SourceButtons()); if (_blankPads.Count > 16) _blankPads.RemoveAt(0); }
+                for (int blank = (int)Math.Floor(SceneTickAccumulator + .000001) - (int)Math.Floor(before + .000001); blank > 0; blank--) { _blankPads.Add(SourceButtons()); if (_blankPads.Count > 8) _blankPads.RemoveAt(0); }
                 while (!Paused && !GetTree().Paused && IsInstanceValid(DiscField) && SceneTickAccumulator >= DiscField!.FrameVblanks - .000001)
                 {
                     int frame = DiscField.FrameVblanks; SceneTickAccumulator -= frame;
-                    var pads = new int[frame]; int now = SourceButtons();
-                    for (int blank = 0; blank < frame; blank++) { if (_blankPads.Count > 0) { now = _blankPads[0]; _blankPads.RemoveAt(0); } pads[blank] = now; }
+                    // The frame's own blanks: the last `frame` kept (older ones belong to time no field frame ran, a pause).
+                    var pads = new int[frame]; int now = SourceButtons(), skip = Math.Max(0, _blankPads.Count - frame);
+                    for (int blank = 0; blank < frame; blank++) pads[blank] = skip + blank < _blankPads.Count ? _blankPads[skip + blank] : now;
+                    _blankPads.Clear();
                     DiscField.Tick(pads);
                 }
             }
