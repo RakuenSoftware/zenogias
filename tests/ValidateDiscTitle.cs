@@ -394,7 +394,28 @@ public partial class ValidateDiscTitle : Node
         if (!loop.DiscLoadScreenOpen) throw new Exception($"The title field did not raise the load screen (field {loop.FieldId}).");
         await Seconds(0.5); await Capture("load-screen"); LoadScreenFrame(loop, "continue");
         await Tap("ui_down"); await Tap("ui_down"); await Seconds(0.2); await Capture("settings-cursor"); LoadScreenFrame(loop, "settings");
-        await Tap("ui_up"); await Tap("ui_up"); await Tap("ui_up"); await Seconds(0.2); await Capture("new-game-cursor"); LoadScreenFrame(loop, "new_game");
+        // Open and close Settings, then Sound, as a player would: closing a dialog must leave the load screen running.
+        // Closing Settings saves the preferences; the player's own file is put back afterwards (a test changes nothing of theirs).
+        string preferences = ProjectSettings.GlobalizePath(Wol.Engine.Display.DisplaySettings.Preferences);
+        byte[]? kept = System.IO.File.Exists(preferences) ? System.IO.File.ReadAllBytes(preferences) : null;
+        try
+        {
+        foreach (string row in new[] { "settings", "sound" })
+        {
+            if (row == "sound") await Tap("ui_up");
+            await Tap("ui_accept"); await Seconds(0.5); await Capture(row + "-dialog");
+            var title = FindTitleScreen(GetTree().Root) ?? throw new Exception("No title screen.");
+            AcceptDialog dialog = row == "settings" ? title.Settings : title.Sound;
+            if (!dialog.Visible) throw new Exception($"The {row} dialog did not open.");
+            // Closed with its OK button, as a mouse click does (the same Confirmed path the player takes).
+            dialog.GetOkButton().EmitSignal(BaseButton.SignalName.Pressed); await Seconds(1.0); Fail(loop);
+            if (dialog.Visible) throw new Exception($"The {row} dialog did not close.");
+            if (!loop.DiscLoadScreenOpen) throw new Exception($"Closing {row} left the load screen (field {loop.FieldId}).");
+            GD.Print($"DISC_TITLE dialog_closed row={row} load_screen=open paused={loop.Paused}");
+        }
+        }
+        finally { if (kept != null) System.IO.File.WriteAllBytes(preferences, kept); else if (System.IO.File.Exists(preferences)) System.IO.File.Delete(preferences); }
+        await Tap("ui_up"); await Tap("ui_up"); await Seconds(0.2); await Capture("new-game-cursor"); LoadScreenFrame(loop, "new_game");
         await Tap("ui_accept");
         // The opening movie: the title script's fe 60 after New Game.
         end = Time.GetTicksMsec() + 30000;
@@ -445,6 +466,12 @@ public partial class ValidateDiscTitle : Node
         if (loop.FieldId != field) throw new Exception($"Field {field} did not start (field {loop.FieldId}).");
     }
 
+    private static TitleScreen? FindTitleScreen(Node node)
+    {
+        if (node is TitleScreen title) return title;
+        foreach (var child in node.GetChildren()) if (FindTitleScreen(child) is { } found) return found;
+        return null;
+    }
     private static void Fail(TitleLoop loop) { if (loop.Failure != "") throw new Exception(loop.Failure.Split('\n')[0]); }
     private async Task Frame() => await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
     private async Task Seconds(double seconds) { ulong end = Time.GetTicksMsec() + (ulong)(seconds * 1000); while (Time.GetTicksMsec() < end) await Frame(); }
