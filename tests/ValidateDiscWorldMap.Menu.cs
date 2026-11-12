@@ -46,7 +46,12 @@ public partial class ValidateDiscWorldMap
             for (int frame = 0; menu.Entering && frame < 600; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             await Pause(0.3);
         }
-        async Task Leave(MainMenuEntry entry) { for (int i = 0; i < 6 && menu.IsOpen && !(menu.State.Cursor == (int)entry && TopLevel(menu)); i++) await Tap("ui_cancel"); }
+        async Task Leave(MainMenuEntry entry)
+        {
+            for (int i = 0; i < 6 && menu.IsOpen && !(menu.State.Cursor == (int)entry && TopLevel(menu)); i++) await Tap("ui_cancel");
+            // The entry's closing loses presses until it ends.
+            for (int frame = 0; menu.Closing && frame < 600; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
         // Items: the first listed item on the first member (the cursor starts on the list; confirm picks it, confirm uses it).
         long hp = leader.Hp; var items = world.Inventory.Categories[0]; int firstItem = -1, firstQuantity = 0;
         foreach (var stack in items) if (stack.Item != 0 && stack.Quantity > 0) { firstItem = stack.Item; firstQuantity = stack.Quantity; break; }

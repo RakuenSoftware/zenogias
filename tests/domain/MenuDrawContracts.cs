@@ -380,7 +380,7 @@ internal static class MenuDrawContracts
         switch (name)
         {
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
-            case "status" or "gear" or "equip" or "items" or "abilities": MainFrame(disc, program, world, state, screen, frame, table); break;
+            case "status" or "gear" or "equip" or "items" or "abilities" or "status-close" or "gear-close" or "equip-close" or "items-close" or "abilities-close": MainFrame(disc, program, world, state, screen, frame, table); break;
             case "shop-main" or "shop-sell-categories": ShopFrame(disc, world, screen, frame, table); break;
             case "gear-main" or "gear-buy" or "gear-tune": GearFrame(disc, world, screen, frame, table); break;
             default: return null;
@@ -404,41 +404,51 @@ internal static class MenuDrawContracts
                 case 3: state.Press(MainMenuInput.Up); break;
                 case 4: entered = k + 1; break;
             }
+        // A Cancel after the entry's Confirm closes it (the scripts press nothing else there).
+        int closed = -1;
+        for (int k = entered; entered >= 0 && k < frame && closed < 0; k++) if (codes[k] == 5) closed = k + 1;
         var main = MenuViews.Main(world, state.Party, state.Cursor, 0);
         if (entered < 0) { MenuMainScreen.Draw(program, main, table); return; }
         int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+        void Top(MenuOrderTable t) => MenuMainScreen.Draw(program, main, t, undimmed: true);
+        int c = frame - closed;
         switch ((MainMenuEntry)state.Cursor)
         {
             case MainMenuEntry.Status:
             {
                 var status = new StatusScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
                 if (!status.Open(state)) throw new Exception("Status did not open.");
-                MenuStatusScreen.Entering(program, main, MenuStatusScreen.View(disc, status, state.Cursor, listed, 0), frame - entered, table); break;
+                var view = MenuStatusScreen.View(disc, status, state.Cursor, listed, 0);
+                if (closed >= 0) MenuStatusScreen.Closing(program, main, view, c, table, Top); else MenuStatusScreen.Entering(program, main, view, frame - entered, table); break;
             }
             case MainMenuEntry.Gear:
             {
                 var gear = new GearScreenState(DiscMenuCatalogs.For(disc).MainMenu.Gear!);
                 if (!gear.Open(state)) throw new Exception("Gear did not open.");
-                MenuGearScreen.Entering(program, main, MenuGearScreen.View(disc, program, gear, state, 0), frame - entered, table); break;
+                var view = MenuGearScreen.View(disc, program, gear, state, 0);
+                if (closed >= 0) MenuGearScreen.Closing(program, main, view, c, table, Top); else MenuGearScreen.Entering(program, main, view, frame - entered, table); break;
             }
             case MainMenuEntry.Equip:
             {
                 var equip = new EquipScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
                 if (!equip.Open(state, state.Member)) throw new Exception("Equip did not open.");
                 while (equip.Settling) equip.Frame(EquipScreenState.NoInput);
-                MenuEquipScreen.Entering(program, main, MenuEquipScreen.View(disc, program, equip, state.Cursor, listed), frame - entered, table); break;
+                var view = MenuEquipScreen.View(disc, program, equip, state.Cursor, listed);
+                if (closed >= 0) MenuEquipScreen.Closing(program, main, view, c, table, Top); else MenuEquipScreen.Entering(program, main, view, frame - entered, table); break;
             }
             case MainMenuEntry.Items:
             {
                 var items = new ItemsScreenState(DiscMenuCatalogs.For(disc).MainMenu.Items);
                 if (!items.Open(state)) throw new Exception("Items did not open.");
-                MenuItemsScreen.Entering(program, main, MenuItemsScreen.View(disc, program, items, state.Cursor, EntryTicks(main, frame - entered), 0), frame - entered, table); break;
+                var view = MenuItemsScreen.View(disc, program, items, state.Cursor, EntryTicks(main, frame - entered), 0);
+                if (closed >= 0) MenuItemsScreen.Closing(program, main, view, c, table, Top); else MenuItemsScreen.Entering(program, main, view, frame - entered, table); break;
             }
             case MainMenuEntry.Abilities:
             {
                 var abilities = new AbilitiesScreenState(DiscMenuCatalogs.For(disc).MainMenu.Abilities!);
                 if (!abilities.Open(state, state.Member)) throw new Exception("Abilities did not open.");
-                MenuAbilitiesScreen.Entering(program, main, MenuAbilitiesScreen.View(disc, program, abilities, state.Cursor, listed, EntryTicks(main, frame - entered - 1)), frame - entered, table); break;
+                var view = MenuAbilitiesScreen.View(disc, program, abilities, state.Cursor, listed, EntryTicks(main, frame - entered - 1));
+                if (closed >= 0) MenuAbilitiesScreen.Closing(program, main, view, c, table, Top); else MenuAbilitiesScreen.Entering(program, main, view, frame - entered, table); break;
             }
             default: throw new Exception($"No frame-by-frame entry for main entry {state.Cursor}.");
         }

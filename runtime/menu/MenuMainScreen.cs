@@ -23,7 +23,9 @@ public static class MenuMainScreen
     /// (801d28fc: 801d397c(1, cch, c6h, 50h, 10h, 0, 0, 4, 0)).</summary>
     public static readonly MenuWindow[] Windows = [new(0, 0xd4, 0xb2, 0x60, 0x10), new(1, 0xcc, 0xc6, 0x50, 0x10)];
 
-    public static void Draw(MenuProgram program, MainMenuView view, MenuOrderTable table)
+    /// <param name="undimmed">The arc as an entry's close leaves it (801cec40 undims the dimmed packets in place, see
+    /// <see cref="MenuArcs.Undimmed"/>) until the cursor moves and 801e8978 builds it again.</param>
+    public static void Draw(MenuProgram program, MainMenuView view, MenuOrderTable table, bool undimmed = false)
     {
         void Add(MenuPacket packet) => table.Add(ElementEntry, packet);
         Cursor(program, view.Cursor, Add);
@@ -31,7 +33,7 @@ public static class MenuMainScreen
         Money(program, view.Gold, Add);
         PlayTime(program, view.PlayTicks, Add);
         MenuWindows.Link(program, table, Windows);
-        Arc(program, view.Cursor, Add);
+        Arc(program, view.Cursor, undimmed ? packet => Add(MenuArcs.Undimmed(packet)) : Add);
         Backdrop(table);
     }
 

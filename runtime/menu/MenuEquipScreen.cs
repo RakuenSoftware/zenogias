@@ -40,37 +40,66 @@ public static class MenuEquipScreen
     public static bool Entering(MenuProgram program, MainMenuView main, MenuEquipView view, int frame, MenuOrderTable table)
     {
         const int Build = 1;
-        int slide = MenuEntry.SlideOutFrames(main), top = Build + slide;
-        var matrix = MenuEntry.Matrix(frame, Build);
+        int top = Build + MenuEntry.SlideOutFrames(main);
         if (frame > top && MenuEntry.Matrix(frame - 1, Build).Settled) { Draw(program, view, table); return true; }
+        bool built = frame >= Build;
+        Frame(program, view, table, MenuEntry.Matrix(frame, Build), new(built, built, built, view.Status.PlayTicks),
+            frame < top ? new MenuEntry.Top(main, Math.Max(0, frame - Build), true, true) : null);
+        return false;
+    }
+
+    /// <summary>
+    /// Equip closing frame by frame (Cancel in its loop: 801d1eb0, 801d29a8(1, ..)): the list cursor gone, the screen through
+    /// the matrix zooming out while the panels slide back in; the slide's last frame with the top level's windows and play
+    /// time; a frame (801de3ac) without the rows, the member's name and Equip's windows; a frame (801de434) with the markers
+    /// alone; then the top level (true: <paramref name="top"/> draws it).
+    /// </summary>
+    public static bool Closing(MenuProgram program, MainMenuView main, MenuEquipView view, int frame, MenuOrderTable table, Action<MenuOrderTable> top)
+    {
+        int end = MenuEntry.CloseFrames(main);
+        if (frame > end + 1) { top(table); return true; }
+        var shown = MenuEntry.Closing(main, Math.Min(frame, end - 1))!.Value;
+        bool settled = frame >= end - 1;
+        Frame(program, view, table, MenuEntry.Closing(frame), new(frame <= end, frame < end, true, settled ? main.PlayTicks : null), shown);
+        return false;
+    }
+
+    /// <summary>What a frame of the screen shows: the strips, stat block, names and scroll bar; the rows, member name,
+    /// description and Equip's windows; the top level's play time and its window (null: not linked).</summary>
+    private readonly record struct Shown(bool Page, bool Rows, bool Built, uint? Clock);
+
+    /// <summary>An opening or closing frame: the screen through the screen matrix with the top level's panels and gold.</summary>
+    private static void Frame(MenuProgram program, MenuEquipView view, MenuOrderTable table, MenuScreenMatrix matrix, Shown parts, MenuEntry.Top? top)
+    {
         void Add(MenuPacket packet) => table.Add(Entry, packet);
         var through = matrix.Through(Add);
         var status = view.Status;
-        bool built = frame >= Build, panels = frame < top;
-        if (built) LabelStrips(program, view, through);
+        bool page = parts.Page && parts.Built;
+        if (page) LabelStrips(program, view, through);
         Add(MenuPacket.DrawMode(5, false, false, 0));
-        if (panels) MenuEntry.Panels(program, main, Math.Max(0, frame - Build), Add);
-        if (built)
+        if (top is { } shown) MenuEntry.Panels(program, shown, Add);
+        if (page)
         {
             MenuStatBlock.Draw(program, 0x80, 0x90, 0, status.Shown, status.Shown, through);
             MenuStatusScreen.EquipmentNames(program, status, 0x28, view.Page == 0 ? 5 : 9, 4, through);
         }
-        if (panels) MenuMainScreen.Money(program, main.Gold, Add);
-        MenuMainScreen.PlayTime(program, status.PlayTicks, Add);
-        if (built)
+        MenuEntry.Money(program, top, Add);
+        if (parts.Clock is { } ticks) MenuMainScreen.PlayTime(program, ticks, Add);
+        if (parts.Rows && parts.Built)
         {
             Rows(view, through);
             MemberName(program, status, through);
             Description(view, through);
-            Scrollbar(program, view.Top, view.Count, through);
         }
+        if (page) Scrollbar(program, view.Top, view.Count, through);
         MenuMarkers.Draw(program, 1, status.ListedMembers, through);
-        var windows = new List<MenuWindow>(panels ? MenuMainScreen.Windows : [MenuMainScreen.Windows[1]]);
-        if (built) windows.AddRange(Windows(view.Page));
+        var windows = new List<MenuWindow>();
+        if (top is { Gold: true }) windows.Add(MenuMainScreen.Windows[0]);
+        if (parts.Clock != null) windows.Add(MenuMainScreen.Windows[1]);
+        if (parts.Rows && parts.Built) windows.AddRange(Windows(view.Page));
         MenuWindows.Link(program, table, windows, matrix);
         MenuArcs.Dimmed(program, status.MainCursor, Add);
         MenuMainScreen.Backdrop(table);
-        return false;
     }
 
     public static void Draw(MenuProgram program, MenuEquipView view, MenuOrderTable table)

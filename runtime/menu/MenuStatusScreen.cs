@@ -47,10 +47,16 @@ public static class MenuStatusScreen
     /// <see cref="MenuArcs.OptionsUnfold"/>, four frames an option); then the loop (<see cref="Draw"/>). Returns false while
     /// the opening lasts.
     /// </summary>
-    public static bool Entering(MenuProgram program, MainMenuView main, MenuStatusView view, int frame, MenuOrderTable table) =>
-        MenuEntry.PageOpening(program, main, new(add => LabelStrips(program, view.LabelWidths, add), 0, add => Page(program, view, add),
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuStatusView view, int frame, MenuOrderTable table) => MenuEntry.PageOpening(program, main, Pieces(program, view), frame, table);
+
+    /// <summary>The entry closing frame by frame (<see cref="MenuEntry.PageClosing"/>); true once <paramref name="top"/> has
+    /// drawn the top level.</summary>
+    public static bool Closing(MenuProgram program, MainMenuView main, MenuStatusView view, int frame, MenuOrderTable table, Action<MenuOrderTable> top) =>
+        MenuEntry.PageClosing(program, main, Pieces(program, view), frame, table, top);
+
+    private static MenuEntry.PagePieces Pieces(MenuProgram program, MenuStatusView view) => new(add => LabelStrips(program, view.LabelWidths, add), 0, add => Page(program, view, add),
             add => MenuStatBlock.Draw(program, 0x98, 0x26, 0, view.Shown, view.Shown, add), add => EquipmentNames(program, view, 0xd0, 0, 5, add),
-            add => MenuMarkers.Draw(program, 0, view.ListedMembers, add), view.PlayTicks, view.MainCursor, 3, t => Draw(program, view, t)), frame, table);
+            add => MenuMarkers.Draw(program, 0, view.ListedMembers, add), view.PlayTicks, view.MainCursor, 3, add => MenuArcs.Options(program, 0, view.MainCursor, view.Cursor, 3, add), t => Draw(program, view, t));
 
     /// <summary>
     /// 801d249c(1): menu text 12h, 11h, 10h, 13h, 14h, 15h (table 801ea534) rendered by 801e7e68 into the strip records

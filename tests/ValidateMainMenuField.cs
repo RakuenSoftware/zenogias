@@ -94,6 +94,8 @@ public partial class ValidateMainMenuField : Node
             if(leader.Hp!=hp+50 || world.Inventory.Quantity(57)!=jerky-1)throw new Exception("Hob-Jerky did not restore 50 HP to the leader from the campaign inventory.");
             await Key(Godot.Key.Escape);await Key(Godot.Key.Escape);
             if(menu.Items!=null || !menu.IsOpen)throw new Exception("Cancel did not return to the top level.");
+            // The entry's closing (zoom out, panels sliding back) loses presses until it ends.
+            for(int frame=0;menu.Closing && frame<600;frame++)await Frames(1);
             await Key(Godot.Key.Escape);
             if(menu.IsOpen || loop.Paused || state.MainMenuRequested || !field.IsPhysicsProcessing())throw new Exception("Leaving the menu did not resume the field.");
             await Frames(20);
@@ -120,6 +122,7 @@ public partial class ValidateMainMenuField : Node
             await Key(Godot.Key.Enter);if(leader.Mounted!=mounted)throw new Exception("Get on / Get off did not change back.");
             await Key(Godot.Key.Escape);
             if(menu.GearScreen!=null || menu.State.Entry!=MainMenuEntry.Gear)throw new Exception("Cancel did not leave the Gear entry.");
+            for(int frame=0;menu.Closing && frame<600;frame++)await Frames(1);
             // File: without the field's fe 99 word only Delete and Copy are offered.
             await Key(Godot.Key.Down);await Key(Godot.Key.Enter);
             var file=menu.FileScreen??throw new Exception("File did not open from the field menu.");

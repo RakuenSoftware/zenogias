@@ -26,29 +26,58 @@ public static class MenuEntry
     /// <summary>Slot <paramref name="slot"/>'s slide-out path (the slide-in's, reversed).</summary>
     public static (int X0, int Y0, int X1, int Y1) Out(int slot) { var (x0, y0, x1, y1) = MenuMainScreen.SlideOf(slot); return (x1, y1, x0, y0); }
 
-    /// <summary>The listed panels <paramref name="calls"/> steps into their slide-out (801d5a50 at each slot's place).</summary>
-    public static void Panels(MenuProgram program, MainMenuView view, int calls, Action<MenuPacket> add)
+    /// <summary>
+    /// The top level's part of an entry's frame while it opens or closes: the panels <see cref="Calls"/> steps into their
+    /// slide-out (<see cref="Out"/>) or slide-in (801d29a8(1, ..): the opening's paths, settled once done), and whether the
+    /// gold (801ce464's money) and its window (slot 0) are linked.
+    /// </summary>
+    public readonly record struct Top(MainMenuView Main, int Calls, bool Leaving, bool Gold);
+
+    /// <summary>The listed panels at their places (801d5a50).</summary>
+    public static void Panels(MenuProgram program, Top top, Action<MenuPacket> add)
     {
+        int slideIn = MenuMainScreen.SlideFrames(top.Main);
         for (int slot = 0; slot < 3; slot++)
-            if (view.Party[slot] is { } member) MenuMainScreen.PartySlotAt(program, slot, member, MenuMainScreen.Slide(Out(slot), 8, calls).Place, add);
+            if (top.Main.Party[slot] is { } member)
+                MenuMainScreen.PartySlotAt(program, slot, member, top.Leaving ? MenuMainScreen.Slide(Out(slot), 8, top.Calls).Place
+                    : top.Calls >= slideIn ? MenuMainScreen.SlotOrigin(slot) : MenuMainScreen.Slide(MenuMainScreen.SlideOf(slot), 8, top.Calls).Place, add);
     }
+
+    /// <summary>The top level's money with the panels (801ce464 links it after them).</summary>
+    public static void Money(MenuProgram program, Top? top, Action<MenuPacket> add) { if (top is { Gold: true } shown) MenuMainScreen.Money(program, shown.Main.Gold, add); }
 
     /// <summary>The screen matrix <paramref name="frame"/> frames into an entry whose zoom starts (801d1e80) on frame
     /// <paramref name="zoomFrom"/>: one step a frame from the top level's far matrix.</summary>
-    public static MenuScreenMatrix Matrix(int frame, int zoomFrom)
+    public static MenuScreenMatrix Matrix(int frame, int zoomFrom) => Matrix(new MenuScreenMatrix(), frame, zoomFrom, zoomIn: true);
+
+    /// <summary>The screen matrix <paramref name="frame"/> frames after <paramref name="start"/>, its zoom in (801d1e80) or
+    /// out (801d1eb0) started on frame <paramref name="zoomFrom"/>, one step (801d1d40) a frame.</summary>
+    public static MenuScreenMatrix Matrix(MenuScreenMatrix start, int frame, int zoomFrom, bool zoomIn)
     {
-        var matrix = new MenuScreenMatrix();
-        for (int f = 0; f <= frame; f++) { if (f == zoomFrom) matrix.ZoomIn(); matrix.Step(); }
+        var matrix = start.Clone();
+        for (int f = 0; f <= frame; f++) { if (f == zoomFrom) { if (zoomIn) matrix.ZoomIn(); else matrix.ZoomOut(); } matrix.Step(); }
         return matrix;
     }
+
+    /// <summary>The frames 801d29a8(1, ..) shows as an entry closes: the slide-in's (<see cref="MenuMainScreen.SlideFrames"/>)
+    /// and its last frame with the panels settled and the gold window (801d2bcc).</summary>
+    public static int CloseFrames(MainMenuView main) => MenuMainScreen.SlideFrames(main) + 1;
+
+    /// <summary>The top level's part of closing frame <paramref name="frame"/> (null once the slide-in is done).</summary>
+    public static Top? Closing(MainMenuView main, int frame) { int slide = MenuMainScreen.SlideFrames(main); return frame <= slide ? new Top(main, frame, false, frame == slide) : null; }
+
+    /// <summary>The matrix closing frame <paramref name="frame"/> projects with: 801d1eb0 from the loop's settled matrix.</summary>
+    public static MenuScreenMatrix Closing(int frame) => Matrix(MenuScreenMatrix.Near(), frame, 0, zoomIn: false);
 
     /// <summary>
     /// The pieces of an entry built like Status's (801d2ec0's page): the strips (801d11f0) and the markers (801d14b0) from
     /// their first frames, the page (801ce660) a frame after the first, the stat block (801ceb5c) the next, the names / parts
-    /// (801cebb4) with the zoom; each drawn through the screen matrix. <see cref="Settled"/> draws the loop's frame.
+    /// (801cebb4) with the zoom; each drawn through the screen matrix. <see cref="Settled"/> draws the loop's frame;
+    /// <see cref="StripsClosing"/>: the strips stay linked while the entry closes (Status's; the Gear entry's are unlinked).
     /// </summary>
     public sealed record PagePieces(Action<Action<MenuPacket>> Strips, int StripsFrom, Action<Action<MenuPacket>> Page, Action<Action<MenuPacket>> Stats,
-        Action<Action<MenuPacket>> Names, Action<Action<MenuPacket>> Markers, uint PlayTicks, int MainCursor, int Options, Action<MenuOrderTable> Settled);
+        Action<Action<MenuPacket>> Names, Action<Action<MenuPacket>> Markers, uint PlayTicks, int MainCursor, int Options, Action<Action<MenuPacket>> Shown,
+        Action<MenuOrderTable> Settled, bool StripsClosing = true);
 
     /// <summary>The frames a page entry builds before its zoom starts (801d1e80) and the panels slide out.</summary>
     public const int PageBuild = 3;
@@ -63,22 +92,39 @@ public static class MenuEntry
     {
         int slide = SlideOutFrames(main), unfold = PageBuild + slide;
         if (frame > unfold + MenuArcs.OptionFrames(pieces.Options)) { pieces.Settled(table); return true; }
+        PageFrame(program, pieces, Matrix(frame, PageBuild), frame, frame < unfold ? new Top(main, Math.Max(0, frame - PageBuild), true, true) : null,
+            add => MenuArcs.OptionsUnfold(program, 0x801ea1ec + (uint)(pieces.MainCursor * 32), frame - unfold, add), table);
+        return false;
+    }
+
+    /// <summary>
+    /// A page entry closing (Cancel in its loop: 801d1eb0, then 801d29a8(1, ..)), frame by frame from its first frame: the
+    /// screen's pieces and options through the screen matrix zooming out while the panels slide back in; the slide's last frame
+    /// with the gold window; then the top level (true: <paramref name="top"/> draws it).
+    /// </summary>
+    public static bool PageClosing(MenuProgram program, MainMenuView main, PagePieces pieces, int frame, MenuOrderTable table, Action<MenuOrderTable> top)
+    {
+        if (Closing(main, frame) is not { } shown) { top(table); return true; }
+        PageFrame(program, pieces, Closing(frame), int.MaxValue, shown, pieces.Shown, table, closing: true);
+        return false;
+    }
+
+    private static void PageFrame(MenuProgram program, PagePieces pieces, MenuScreenMatrix matrix, int built, Top? top, Action<Action<MenuPacket>> options, MenuOrderTable table, bool closing = false)
+    {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
-        var through = Matrix(frame, PageBuild).Through(Add);
-        if (frame >= pieces.StripsFrom) pieces.Strips(through);
+        var through = matrix.Through(Add);
+        if (built >= pieces.StripsFrom && (!closing || pieces.StripsClosing)) pieces.Strips(through);
         Add(MenuPacket.DrawMode(5, false, false, 0));
-        bool top = frame < unfold;
-        if (top) Panels(program, main, Math.Max(0, frame - PageBuild), Add);
-        if (frame >= 1) pieces.Page(through);
-        if (frame >= 2) pieces.Stats(through);
-        if (frame >= PageBuild) pieces.Names(through);
-        if (top) MenuMainScreen.Money(program, main.Gold, Add);
+        if (top is { } shown) Panels(program, shown, Add);
+        if (built >= 1) pieces.Page(through);
+        if (built >= 2) pieces.Stats(through);
+        if (built >= PageBuild) pieces.Names(through);
+        Money(program, top, Add);
         MenuMainScreen.PlayTime(program, pieces.PlayTicks, Add);
         pieces.Markers(through);
-        MenuWindows.Link(program, table, top ? MenuMainScreen.Windows : [MenuMainScreen.Windows[1]]);
+        MenuWindows.Link(program, table, top is { Gold: true } ? MenuMainScreen.Windows : [MenuMainScreen.Windows[1]]);
         MenuArcs.Dimmed(program, pieces.MainCursor, Add);
-        MenuArcs.OptionsUnfold(program, 0x801ea1ec + (uint)(pieces.MainCursor * 32), frame - unfold, Add);
+        options(Add);
         MenuMainScreen.Backdrop(table);
-        return false;
     }
 }

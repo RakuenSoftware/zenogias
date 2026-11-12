@@ -94,7 +94,7 @@ public partial class MainMenu
         _equip=null;
         // 801e2e5c: Status recalculates and shows its member again.
         if(_statusScreen!=null){_statusScreen.Returned();BuildStatus();RefreshStatus("");}
-        else{Build();Refresh("");}
+        else{BeginClose();Build();Refresh("");}
         return MainMenuResult.Moved;
     }
 }

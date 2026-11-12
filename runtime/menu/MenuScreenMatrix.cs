@@ -21,12 +21,18 @@ namespace Xeno.Menu;
 /// </summary>
 public sealed class MenuScreenMatrix
 {
-    public const int Far = 0x800, Near = 0x200;
+    public const int Far = 0x800, NearDistance = 0x200;
     public int State { get; private set; }
     public short AngleX { get; private set; }
     public short AngleY { get; private set; }
     public short AngleZ { get; private set; }
     public int Distance { get; private set; } = Far;
+
+    /// <summary>A copy of the matrix as it stands (the start of an entry's opening or closing).</summary>
+    public MenuScreenMatrix Clone() => (MenuScreenMatrix)MemberwiseClone();
+
+    /// <summary>The matrix an entry's loop runs with: the zoom done (angles 0, distance 200h).</summary>
+    public static MenuScreenMatrix Near() { var matrix = new MenuScreenMatrix(); matrix.ZoomIn(); while (!matrix.Settled || matrix.Distance != NearDistance) matrix.Step(); return matrix; }
 
     /// <summary>801d1e80: the entry's zoom in.</summary>
     public void ZoomIn() => State = 3;
@@ -41,13 +47,13 @@ public sealed class MenuScreenMatrix
         switch (State)
         {
             case 3 or 4:
-                Distance = State == 3 ? Far : Near;
+                Distance = State == 3 ? Far : NearDistance;
                 AngleX = AngleY = AngleZ = 0;
                 State = State == 3 ? 1 : 2;
                 break;
             case 1:
                 AngleX = (short)(AngleX + 0x7c); Distance -= 0x30;
-                if (Distance < Near) { Distance = Near; AngleX = AngleY = AngleZ = 0; State = 0; }
+                if (Distance < NearDistance) { Distance = NearDistance; AngleX = AngleY = AngleZ = 0; State = 0; }
                 break;
             case 2:
                 AngleY = (short)(AngleY - 0x60); Distance += 0x40;

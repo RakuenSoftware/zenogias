@@ -42,16 +42,28 @@ public static class MenuItemsScreen
         const int Build = 1;
         int top = Build + MenuEntry.SlideOutFrames(main);
         var matrix = MenuEntry.Matrix(frame, Build);
-        bool built = frame >= Build, panels = frame < top;
-        Frame(program, view, table, built ? matrix : null, built, panels ? (main, Math.Max(0, frame - Build)) : null);
+        bool built = frame >= Build;
+        Frame(program, view, table, built ? matrix : null, built, frame < top ? new MenuEntry.Top(main, Math.Max(0, frame - Build), true, true) : null, true);
         return frame > top && matrix.Settled;
     }
 
-    public static void Draw(MenuProgram program, MenuItemsView view, MenuOrderTable table) => Frame(program, view, table, null, true, null);
+    /// <summary>
+    /// Items closing frame by frame (Cancel in its loop: 801d1eb0, 801d29a8(1, ..)): the list cursor gone, the screen through
+    /// the matrix zooming out while the panels slide back in; the slide's last frame with the gold window; then the top level
+    /// (true: <paramref name="top"/> draws it).
+    /// </summary>
+    public static bool Closing(MenuProgram program, MainMenuView main, MenuItemsView view, int frame, MenuOrderTable table, Action<MenuOrderTable> top)
+    {
+        if (MenuEntry.Closing(main, frame) is not { } shown) { top(table); return true; }
+        Frame(program, view, table, MenuEntry.Closing(frame), true, shown, false);
+        return false;
+    }
 
-    /// <summary>The loop's frame (<see cref="Draw"/>); while the entry opens, through the screen matrix, before the build
-    /// (<paramref name="built"/> false) only the top level's, with the panels and gold while they slide out.</summary>
-    private static void Frame(MenuProgram program, MenuItemsView view, MenuOrderTable table, MenuScreenMatrix? matrix, bool built, (MainMenuView Main, int Calls)? panels)
+    public static void Draw(MenuProgram program, MenuItemsView view, MenuOrderTable table) => Frame(program, view, table, null, true, null, true);
+
+    /// <summary>The loop's frame (<see cref="Draw"/>); while the entry opens or closes, through the screen matrix, before the
+    /// build (<paramref name="built"/> false) only the top level's, with the top level's panels and gold.</summary>
+    private static void Frame(MenuProgram program, MenuItemsView view, MenuOrderTable table, MenuScreenMatrix? matrix, bool built, MenuEntry.Top? top, bool listCursor)
     {
         void Add(MenuPacket packet) => table.Add(Entry, packet);
         if (view.Description is { TargetRow: >= 0 } labels)
@@ -62,13 +74,13 @@ public static class MenuItemsScreen
         }
         Add(MenuPacket.DrawMode(5, false, false, 0));
         var through = matrix?.Through(Add) ?? Add;
-        if (panels is { } top) MenuEntry.Panels(program, top.Main, top.Calls, Add);
-        if (panels is { } gold) MenuMainScreen.Money(program, gold.Main.Gold, Add);
+        if (top is { } shown) MenuEntry.Panels(program, shown, Add);
+        MenuEntry.Money(program, top, Add);
         MenuMainScreen.PlayTime(program, view.PlayTicks, Add);
-        var windows = new System.Collections.Generic.List<MenuWindow>(panels != null ? [MenuMainScreen.Windows[0]] : []);
+        var windows = new System.Collections.Generic.List<MenuWindow>(top is { Gold: true } ? [MenuMainScreen.Windows[0]] : []);
         if (built)
         {
-            ListCursor(program, view.Cursor, view.CursorTicks, through);
+            if (listCursor) ListCursor(program, view.Cursor, view.CursorTicks, through);
             Rows(view, through);
             // 801dbed4..801dbf18: 801d3344(ch, 12h + scroll*step/100, height), the height and step of 801dbdb4 (801ea724 /
             // 801ea72c): 74h and 0 below sixteen occupied slots, else 4ah and 1068h / limit.

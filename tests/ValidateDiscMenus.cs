@@ -84,6 +84,8 @@ public partial class ValidateDiscMenus : Node
                 // Equip's list over the third row (Martial Cap: the blank row that removes it previewed against the snapshot).
                 if (entry == MainMenuEntry.Equip) { await Tap("ui_down"); await Tap("ui_down"); await Tap("ui_accept"); await Seconds(0.3); GD.Print($"DISC_MENUS equip_list open={loop.MainMenu.Equip?.ListOpen} row={loop.MainMenu.Equip?.Row} compared={loop.MainMenu.Equip?.Compared}"); await Capture("equip-accessory"); await Tap("ui_cancel"); await Seconds(0.2); }
                 for (int i = 0; i < 4 && loop.MainMenu.IsOpen && !(loop.MainMenu.State.Cursor == (int)entry && loop.MainMenu.Status == "" && loop.MainMenu.State.IsOpen && TopLevel(loop.MainMenu)); i++) await Tap("ui_cancel");
+                // The entry's closing (the zoom out, the panels sliding back) loses presses until it ends.
+                for (int frame = 0; loop.MainMenu.Closing; frame++) { if (frame == 8) await Capture($"{name}-closing-8"); await Frame(); if (frame > 600) throw new Exception("The entry's closing never ended."); }
             }
             await Enter(MainMenuEntry.Items, "items");
             await Enter(MainMenuEntry.Equip, "equip");
