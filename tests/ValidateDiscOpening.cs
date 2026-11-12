@@ -268,14 +268,14 @@ public partial class ValidateDiscOpening : Node
                 if (!control && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold != 0) learnField = -1;
                 bool walking = control && walk.Count > 0;
                 // Between battles a player eats from the bag what the main menu's Items can use on the field (Hob-Jerky and
-                // the like: availability 0x80, HP flag 0x8000) once the leader is under half HP: the menu button, Items, the
+                // the like: availability 0x80, HP flag 0x8000) once the leader is under three quarters of its HP: the menu button, Items, the
                 // stack, confirm twice, confirm on the member, then cancel out (MenuHeal).
-                if (control && !onMap && heals && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled && loop.Campaign?.PartyRecord(0) is { } leader && leader.Hp * 2 < leader.MaxHp && tick >= healRetry)
+                if (control && !onMap && heals && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled && loop.Campaign?.PartyRecord(0) is { } leader && leader.Hp * 4 < leader.MaxHp * 3 && tick >= healRetry)
                 {
                     if (held != null) { Press(held, false); held = null; }
                     long before = leader.Hp; string used = await MenuHeal(loop, leader);
                     GD.Print($"DISC_OPENING menu_heal tick={tick} field={loop.FieldId} {used} hp={before}->{leader.Hp}/{leader.MaxHp}");
-                    healRetry = leader.Hp * 2 < leader.MaxHp ? tick + 3600 : 0;
+                    healRetry = leader.Hp * 4 < leader.MaxHp * 3 ? tick + 3600 : 0;
                     continue;
                 }
                 if (control && routeIndex < route.Count)
@@ -403,7 +403,7 @@ public partial class ValidateDiscOpening : Node
     /// <summary>
     /// The main menu's Items as a player uses it on the field: the menu button (pad 0x10), the cursor up to Items, confirm;
     /// on the bag (two cells a row: right +1, down +2) the first stack the screen can use that restores HP, confirm to mark
-    /// it and again to use it, confirm on the member (the leader, where targeting starts) until the leader is over 80% or
+    /// it and again to use it, confirm on the member (the leader, where targeting starts) until the leader is over 90% or
     /// the stack is gone; then cancel out. Returns what was used.
     /// </summary>
     private async System.Threading.Tasks.Task<string> MenuHeal(TitleLoop loop, CharacterState leader)
@@ -427,7 +427,7 @@ public partial class ValidateDiscOpening : Node
                 for (int tap = 0; tap < 200 && items.Index != target; tap++)
                     await Tap(loop, target - items.Index >= 2 ? "ui_down" : target > items.Index ? "ui_right" : items.Index - target >= 2 ? "ui_up" : "ui_left");
                 await Tap(loop, "ui_accept"); await Tap(loop, "ui_accept");
-                for (int tap = 0; tap < 12 && items.Targeting && leader.Hp * 5 < leader.MaxHp * 4 && items.Stack(target).Quantity > 0; tap++) { await Tap(loop, "ui_accept"); await Step(loop, 20); }
+                for (int tap = 0; tap < 12 && items.Targeting && leader.Hp * 10 < leader.MaxHp * 9 && items.Stack(target).Quantity > 0; tap++) { await Tap(loop, "ui_accept"); await Step(loop, 20); }
             }
         }
         for (int tap = 0; tap < 10 && menu.IsOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); }
