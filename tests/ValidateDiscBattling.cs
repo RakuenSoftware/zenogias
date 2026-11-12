@@ -9,7 +9,7 @@ namespace Xeno.Tests;
 /// A Battling bout end to end on the disc path, as a field sandbox (not a route claim). New Game's campaign from the
 /// kernel, field 221 (the Kislev lobby) loaded at entry 0 and run by its own scripts at 30 Hz. The sandbox's only
 /// precondition is the story state the lobby's own gates read before the first registered bout: the game progress
-/// (variable 0, compared with 0x75 by 86 at 0404), bit 4 of variable 0x246 (02 at 03f2) and the lobby's opening seen
+/// (variable 0, compared with 0x75 by 86 at 0404; bit 4 of variable 0x246 stays clear for 02 at 03f2) and the lobby's opening seen
 /// (variable 0x402 = 1, which its opening writes at 0098 / 00e6; 0070 then skips it), written before the startup scripts. Everything else is played
 /// at the pad: confirm is pressed through dialogues; the barker (actor 7) stands behind the counter; walking the sandbox did not get within its talk volume (stopped 120 units short,
 /// z 135 against 255), so the request a talk to it makes (its entry 2) is made directly once the player has control; the bout is accepted in its two-way
@@ -26,9 +26,6 @@ public partial class ValidateDiscBattling : Node
     static readonly string[] Directions = ["ui_up", "ui_right", "ui_down", "ui_left"];
     static readonly string[] Held = ["ui_up", "ui_right", "ui_down", "ui_left", "ui_accept", "battle_medium"];
 
-    /// <summary>The eight pad directions as the actions held for them.</summary>
-    static readonly string[][] Pads = [["ui_up"], ["ui_up", "ui_right"], ["ui_right"], ["ui_down", "ui_right"], ["ui_down"], ["ui_down", "ui_left"], ["ui_left"], ["ui_up", "ui_left"]];
-    static void Hold(string[] actions, bool pressed) { foreach (string action in actions) Press(action, pressed); }
     static void Press(string action, bool pressed) { if (pressed) Input.ActionPress(action); else Input.ActionRelease(action); }
     static void ReleaseAll() { foreach (string action in Held) Input.ActionRelease(action); }
 
@@ -60,7 +57,7 @@ public partial class ValidateDiscBattling : Node
             DiscFieldView.InterpreterCreated = vm =>
             {
                 if (prepared) return;
-                vm.Set(0, Progress); vm.Set(Flags, vm.Get(Flags) | 0x10); vm.Set(Opening, 1); prepared = true;
+                vm.Set(0, Progress); vm.Set(Opening, 1); prepared = true;
                 GD.Print($"DISC_BATTLING sandbox progress=0x{vm.Get(0):x} var246=0x{vm.Get(Flags):x4} var402={vm.Get(Opening)}");
             };
             loop.Campaign = null; loop.ChangeField(Field, 0);
@@ -77,7 +74,7 @@ public partial class ValidateDiscBattling : Node
                     for (int wait = 0; wait < 600 && mode == null && loop.Failure == ""; wait++)
                     {
                         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                        mode = GetTree().Root.FindChildren("*", nameof(BattlingMode), true, false).OfType<BattlingMode>().FirstOrDefault(found => found.Match != null);
+                        mode = GetTree().Root.FindChildren("*", "", true, false).OfType<BattlingMode>().FirstOrDefault(found => found.Match != null);
                     }
                     if (loop.Failure != "") throw new InvalidOperationException(loop.Failure.Split('\n')[0]);
                     if (mode == null) throw new InvalidOperationException("The Battling program did not start.");
