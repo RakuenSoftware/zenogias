@@ -12,7 +12,7 @@ public sealed partial class BattleEncounter
     {
         if (!PlayerCanAct || target is <3 or >10) return false;
         var actor=State[State.Cycle.Slot];var enemy=State[target];
-        return actor.Filled && actor.Hp>0 && (actor.Status7c&0xc002)==0 && enemy.Filled && !enemy.Hidden && enemy.Hp>0 && (enemy.Status7c&0xc001)==0 && (actor.Mounted || enemy.Mounted || (uint)actor.Row<4 && (uint)enemy.Row<4 && State.AccessibleRows[actor.Row,enemy.Row]);
+        return actor.Filled && actor.Hp>0 && (actor.Status7c&0xc002)==0 && enemy.Filled && !enemy.Hidden && enemy.Hp>0 && (enemy.Status7c&0xc001)==0 && (actor.Mounted || enemy.Mounted || (uint)actor.Row<8 && (uint)enemy.Row<8 && State.AccessibleRows[actor.Row,enemy.Row]);
     }
     public bool Approach(int target)
     {
@@ -29,6 +29,9 @@ public sealed partial class BattleEncounter
     /// <summary>80087af0..80087ba4: what the input does to the formation: nothing once 800c3e18 is set; mounted (800d32a1)
     /// 800881b8; on foot 80087edc unless the character byte (800d2d24) is 4. 800c3e18 is set in every case.</summary>
     public static FirstMove FirstInputMove(bool committed,bool mounted,int character)=>committed?FirstMove.None:mounted?FirstMove.GearRow:character!=4?FirstMove.Row:FirstMove.None;
+    /// <summary>80078bec..80078c38, the plan's approach / relocate (80078b34): nothing when the context's delay byte (800d2e60) is
+    /// 1; else the actor's mounted byte (800d32a1) alone picks 800881b8 or 80087edc (the target's body is not read).</summary>
+    public static FirstMove ApproachMove(int delay,bool mounted)=>delay==1?FirstMove.None:mounted?FirstMove.GearRow:FirstMove.Row;
     /// <summary>80087b80..80087ba4: the first input of a mounted fighter (800c3e18 clear) calls 800881b8(slot, the slot's
     /// target +3ch) (<see cref="BattleState.MoveGearRow"/>) and sets 800c3e18.</summary>
     private void FirstGearInput(BattleParticipant actor,int target)
@@ -48,6 +51,7 @@ public sealed partial class BattleEncounter
         int row=FootDeathblowRow(actor,cost);
         if(row>=0 && (row>=7 || _footDeathblows[actor.Slot] is not { } deathblows || !deathblows[row].Installed))return false;
         if(!actor.Mounted && State.InputCount>=State.InputCodes.Length)throw new InvalidOperationException("The turn's on-foot input codes exceed their original seven bytes.");
+        if(row>=0)State.DeathblowsTriggered++;
         actor.Character.Gear.Fuel-=input.Fuel;State.Chain=row>=0?8+row:input.NextChain;State.RemainingAp=(State.RemainingAp-points)&255;
         // 800861d0 appends every accepted on-foot input's code after the trigger test.
         if(!actor.Mounted)State.InputCodes[State.InputCount++]=FootDeathblowPatterns.InputCode(cost);

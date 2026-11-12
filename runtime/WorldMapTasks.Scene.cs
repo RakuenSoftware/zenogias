@@ -207,6 +207,7 @@ public sealed partial class WorldMapTasks
         // to the target (the focus while the overlook view holds it there; the flight moves it).
         var cutscene = _cutscene!;
         ShowView(cutscene.Target, cutscene.Camera, cutscene.Pitch, cutscene.Yaw, cutscene.DrawForm);
+        ShowCentre(cutscene.CentreY);
         var blend = cutscene.FadeBlend switch
         {
             1 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub,
@@ -256,6 +257,10 @@ public sealed partial class WorldMapTasks
         }
     }
 
+    /// <summary>80071c7c..80071c84 keep b+6 at 8009d3c8; 80072108..80072144 load it into [8006259c]; 800725a0..800725a4 register it.</summary>
+    private static readonly (long Address, uint Code)[] PlayableSoundSet =
+        [(0x80071c7c, 0x24420006), (0x80071c84, 0xac22d3c8), (0x80072108, 0x8c84d3c8), (0x80072144, 0xac22259c), (0x800725a0, 0x8c84259c), (0x800725a4, 0x0c00e10a)];
+
     /// <summary>One map frame (update 0x80072238): the party task, the movers and the map loop's checks.</summary>
     public void Frame(XenoWorld world)
     {
@@ -269,14 +274,28 @@ public sealed partial class WorldMapTasks
             foreach (var (routine, a, b) in yggdrasil.MusicCalls)
                 if (routine == WorldMapShip.MusicVolume) _music.Sound.FadeMusic(a, b);
                 else { _music.Sound.PlayMusic(_music.MapFile(a), _music.Bank); _music.Sound.FadeMusic(0x7f, 0); }
+        // Arrival mode 5's sound (80090340: 80039e60 on the record's set, the playable set-up's [8006259c] = map file b+6,
+        // 80072104..80072144, registered at 800725a4).
+        if (_owner.Departure is { } sequence)
+            foreach (var call in sequence.Calls)
+                if (call.Routine == WorldMapCutsceneRoutines.SoundStart)
+                {
+                    foreach (var (address, code) in PlayableSoundSet)
+                        if (_map.Program.Code(address) != code) throw new System.IO.InvalidDataException($"Unverified playable sound set: {address:x8} holds {_map.Program.Code(address):x8}, expected {code:x8}.");
+                    _soundSet ??= _music.Sound.RegisterSet(_music.MapFile(6));
+                    _music.Sound.PlaySetSound(_soundSet.Value.Identifier, call.Arguments[0]);
+                }
         // The draw task (slot 14) after the movers, in its order: 80089748 and 80089c78 (80071a98 / 80071aa0, with the scene
         // camera's view), the landmark draw 800848f4 over the object tasks' instances (80071ac0), then the draw clock (80071b44).
         // Slots 9 and 10 after the movers (the held pad turns the heading by L1/R1), then the draw task's view 80097440.
         _owner.CameraFrame(_field.Input.Buttons, _owner.Arrival!.Value.Heading);
+        if (_owner.Ship is { } turning) TurnParts(turning); else if (_owner.Departure is { } departing) TurnParts(departing);
         PresentCamera();
         var camera = _owner.Camera!;
-        _owner.DrawEffects(world.NextRandom, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, SceneCentreY);
-        PresentParticles(_owner.Packets, SceneCentreY);
+        // The draw task projects about the GTE offset the previous pass set (8007199c after the runner).
+        int centre = _owner.ScreenOffset?.ProjectedY ?? SceneCentreY;
+        _owner.DrawEffects(world.NextRandom, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, centre);
+        PresentParticles(_owner.Packets, centre);
         // The playable map does not keep the draw buffer 8009d7f0; the object tasks' writer sets both buffers alike.
         if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0);
         _owner.Surface.Advance();
@@ -290,6 +309,9 @@ public sealed partial class WorldMapTasks
             _music.Sound.HoldMusic(); _music.Sound.PlayMusic(_music.BattleSequence, null);
             // 80075e7c copied the region's block to the formation buffer 800658dc; the battle reads its formation there.
             // The battle is named by the map (the block carries the formations).
+            // 80071814..80071858: the in-Gear bytes are copied to +0x183c.. as the battle is chosen (the return's 80075d4c
+            // compares against them).
+            WorldMapEncounters.CopyGearBytes(world);
             var requested = _field.RequestBattle(world, TitleLoop.WorldMapField, _owner.Formation, true, 0, 0, Receipt(), () => Returned(world), _map.Regions[_owner.Region].Block, starterMusic: true);
             if (requested != true) throw new InvalidOperationException($"The map battle {_owner.Source:x}:{_owner.Formation} could not start ({(requested == null ? "invalid" : "busy")}).");
             _battle = true; return;
@@ -341,7 +363,10 @@ public sealed partial class WorldMapTasks
     /// spin the map does not draw.</summary>
     private void Returned(XenoWorld world)
     {
-        _battle = false; _owner.Enter(); _owner.Surface.Reset(); _owner.ResumeTasks(); _owner.ResumeSeaObjects();
+        // 80072424..8007242c: 8007565c restores the map's tasks, then 80075d4c regroups any slot the battle seated or unseated
+        // against the bytes copied as the battle began (80071814..80071858); the resume routines run after it.
+        _owner.Regroup(world);
+        _battle = false; _owner.ReturnFromBattle();
         _scene.FadeScreen(true, 15);   // slot 0 resumes with the fader's init 800923a8: the fade in, as at the map's start
         _music.Sound.ResumeHeldMusic();
     }
@@ -353,7 +378,8 @@ public sealed partial class WorldMapTasks
         // The map's field change serves the field program's entry values (80070868): mode 2 over 0x20 frames; the departing
         // facing and camera sectors are written as the field's change writes them.
         int direction = _scene.TryGetActorFacing(_scene.PlayerId, out var facing) ? facing.Sector : 0;
-        var camera = _scene.CameraTarget - _scene.CameraEye;
+        // The sector is taken in the draw space (z = -scene z), as it was before the scene camera stood at retail's side.
+        var camera = _scene.CameraTarget - _scene.CameraEye; camera.Z = -camera.Z;
         int cameraTan = (Mathf.RoundToInt(Mathf.Atan2(camera.Z, camera.X) * 4096 / Mathf.Tau) - 0x400) & 0xfff;
         int cameraDirection = (7 - ((cameraTan - 0x100) >> 9)) & 7;
         if (_field.Transition.Phase != FieldTransitionPhase.Idle || !_field.RequestTransition(world, new(target, entry, 2, 0x20), Receipt(), direction, cameraDirection, false)) return;
@@ -373,6 +399,11 @@ public sealed partial class WorldMapTasks
     /// confirm (8008c9b4 / 8008faac); a dock (kind 2) is the ship's own sequence.</summary>
     private void Exits(XenoWorld world)
     {
+        // 8008faac after the dock (state 0x22): 8009d7cc = 0 leaves through the record 8009d7d8 the circle was pressed in
+        // (80071118..8007118c), wherever the hull now is.
+        if (_owner.Ship is { Docked: true, DockExit: { } dock }) { Leave(world, dock.Field | dock.FieldFlags, dock.Entry); return; }
+        // States 0x20..0x26 and 0x40 run no exit test (80094238): the shown name stays as it was.
+        if (_owner.Ship is { State: >= 0x20 and <= 0x26 or 0x40 }) return;
         if (SeaObjectExit(world)) return;
         int group = _owner.ExitGroup, record = group >= 0 ? _map.ExitAt(group, _owner.X, _owner.Z) : -1;
         if ((group, record) != _inside)
@@ -397,8 +428,9 @@ public sealed partial class WorldMapTasks
     }
 
     /// <summary>800758c0, the map loop's menu path (80071890..800718e8) before the kernel menu: +0x1836 = 1 (the next arrival
-    /// resumes at the saved place, 800733d8), +0x231c = (camera yaw 8009bd3a + 0x2000) &amp; 0x3fff. The saved place
-    /// +0x1820..+0x1824 is the player task's, already stored each frame.</summary>
+    /// resumes at the saved place, 800733d8), +0x231c = (camera yaw 8009bd3a + 0x2000) &amp; 0x3fff, the in-Gear bytes copied
+    /// to +0x183c.. (800758fc) and the body byte test (80075920..80075954). The saved place +0x1820..+0x1824 is the player
+    /// task's, already stored each frame. tests/validate_worldmap_menu.py runs 800758c0..80075958.</summary>
     public void MenuOpening(XenoWorld world)
     {
         if (_cutscene != null) throw new InvalidOperationException("The map menu opened during a cutscene mode.");
@@ -407,11 +439,18 @@ public sealed partial class WorldMapTasks
         world.WorldMap.Resume = 1;
         int yaw = (_owner.Camera ?? throw new InvalidOperationException("The map menu opened before the camera tasks started.")).Yaw;
         world.Resume.Camera = (yaw + 0x2000) & 0x3fff;
+        WorldMapEncounters.CopyGearBytes(world);
         _keptBodyByte = _owner.MenuBodyByte(world);
     }
     /// <summary>8009d14c: the body byte 80059179 as the menu found it.</summary>
     private int _keptBodyByte;
 
-    /// <summary>80075d0c..80075d28, the menu's return: +0x1836 = 0 again and the body byte as it was (80075d28).</summary>
-    public void MenuClosed(XenoWorld world) { world.WorldMap.Resume = 0; world.GearBodyByte = _keptBodyByte; }
+    /// <summary>80075d0c..80075d2c, the menu's return: +0x1836 = 0 again, the body byte as it was (80075d28), then 80075d4c
+    /// against the bytes copied at the opening (<see cref="WorldMapEncounters.Regroup"/>): the menu's Gear option (801e27f0)
+    /// boards or leaves one member at a time, and each changed slot is regrouped on its own.</summary>
+    public void MenuClosed(XenoWorld world)
+    {
+        world.WorldMap.Resume = 0; world.GearBodyByte = _keptBodyByte;
+        _owner.Regroup(world);
+    }
 }

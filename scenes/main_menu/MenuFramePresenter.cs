@@ -66,8 +66,15 @@ public sealed class MenuFramePresenter : IDisposable
                     // largest coordinate at its first pixel (u = n reads texel n), a quad the right way round stops a texel
                     // short of its last coordinate. Coordinates are in texel units over this rectangle.
                     int width = Math.Min(u1 - u0 + 1, 256 - u0), height = Math.Min(v1 - v0 + 1, 256 - v0);
+                    // A page at the right edge of VRAM: a quad the right way round whose last coordinate is the edge (the
+                    // battle ring's glyphs on page 8fh reach u 128) never reads that column, which lies past VRAM.
+                    int perWord = (page >> 7 & 3) switch { 0 => 4, 1 => 2, _ => 1 };
+                    if ((page & 15) * 64 + (u0 + width - 1) / perWord >= 1024 && width > 1) width--;
                     int blend = page >> 5 & 3;
-                    var texture = Texture(page, clut, u0, v0, width, height, semi && blend == 0);
+                    // Semi-transparency applies to the texels with the STP bit; at rates 1..3 the others are drawn opaque, so
+                    // the quad is drawn twice: its opaque texels, then its STP texels at the page's rate.
+                    bool split = semi && blend != 0;
+                    var texture = split ? Sprite(page, 0, clut, u0, v0, width, height, true) : Texture(page, clut, u0, v0, width, height, semi && blend == 0);
                     var tints = new Color[4];
                     for (int i = 0; i < 4; i++)
                     {
@@ -78,6 +85,7 @@ public sealed class MenuFramePresenter : IDisposable
                     var corners = new[] { P(Xy(0)), P(Xy(1)), P(Xy(2)), P(Xy(3)) };
                     var uv = new Vector2[4];
                     for (int i = 0; i < 4; i++) uv[i] = new((us[i] - u0) / (float)width, (vs[i] - v0) / (float)height);
+                    if (split) polygons.Add(new(Sprite(page, 0, clut, u0, v0, width, height, false), corners, uv, raw ? tints : Unblended(tints, blend)));
                     polygons.Add(new(texture, corners, uv, tints, semi ? Blend(blend) : CanvasItemMaterial.BlendModeEnum.Mix));
                     at += shaded ? 12 : 9;
                 }
@@ -138,6 +146,15 @@ public sealed class MenuFramePresenter : IDisposable
     }
 
     /// <summary>A segment's pixels as a quad: the pixel squares of both ends and the band between them.</summary>
+    /// <summary>The colours of a quad's opaque texels: rate 3 quartered its colours for the blended ones only.</summary>
+    private static Color[] Unblended(Color[] tints, int blend)
+    {
+        if (blend != 3) return tints;
+        var opaque = new Color[4];
+        for (int i = 0; i < 4; i++) opaque[i] = new Color(tints[i].R * 4, tints[i].G * 4, tints[i].B * 4, tints[i].A);
+        return opaque;
+    }
+
     private static CanvasPolygon Segment(Vector2 from, Vector2 to, Color colour, CanvasItemMaterial.BlendModeEnum blend)
     {
         var direction = to - from; bool steep = Math.Abs(direction.Y) > Math.Abs(direction.X);

@@ -15,7 +15,7 @@ public sealed partial class BattleEncounter
     public CommandExecutor<XenoWorld,CombatCommand> Commands { get; }
     private readonly Func<XenoWorld,CommandResult>?[,] _decisions=new Func<XenoWorld,CommandResult>?[3,BattleState.SlotCount];
     private readonly BattleMenuRoute[,] _menuRoutes=new BattleMenuRoute[26,4];
-    private readonly int[][] _menuMappings;
+    private readonly int[][][] _menuMappings;
     private readonly int[] _rewardCategories;
     private readonly BattleItem[] _items=new BattleItem[48];
     private readonly BattlePlayerAttack[,,,] _playerAttacks=new BattlePlayerAttack[3,2,8,3];
@@ -48,12 +48,17 @@ public sealed partial class BattleEncounter
             if (colors.GetArrayLength()!=64) throw new ArgumentException("Invalid original cursor color cycle.");
             markerColors=new byte[64];for (int index=0;index<64;index++) { byte color=colors[index].GetByte();if (color<128) throw new ArgumentException("Invalid original cursor color.");markerColors[index]=color; }
         }
-        if (mappings.GetArrayLength()!=16) throw new ArgumentException("Invalid original command loadout count.");
-        _menuMappings=new int[16][];
-        for (int index=0;index<16;index++)
+        if (mappings.GetArrayLength()!=Xeno.Disc.BattleOverlayTables.PartyCharacters) throw new ArgumentException("Invalid original command loadout character count.");
+        _menuMappings=new int[Xeno.Disc.BattleOverlayTables.PartyCharacters][][];
+        for (int character=0;character<Xeno.Disc.BattleOverlayTables.PartyCharacters;character++)
         {
-            var table=mappings[index];if (table.GetArrayLength()!=28) throw new ArgumentException("Invalid original command mapping size.");
-            _menuMappings[index]=new int[28];for (int entry=0;entry<28;entry++) _menuMappings[index][entry]=table[entry].GetByte();
+            var rows=mappings[character];if (rows.GetArrayLength()!=16) throw new ArgumentException("Invalid original command loadout count.");
+            _menuMappings[character]=new int[16][];
+            for (int index=0;index<16;index++)
+            {
+                var table=rows[index];if (table.GetArrayLength()!=28) throw new ArgumentException("Invalid original command mapping size.");
+                _menuMappings[character][index]=new int[28];for (int entry=0;entry<28;entry++) _menuMappings[character][index][entry]=table[entry].GetByte();
+            }
         }
         foreach (var menu in controls.GetProperty("routes").EnumerateObject())
         {
@@ -83,17 +88,17 @@ public sealed partial class BattleEncounter
         try
         {
             var positions=source.GetProperty("positions");var routes=source.GetProperty("routes");var accessible=source.GetProperty("accessible");
-            if (positions.GetArrayLength()!=4 || routes.GetArrayLength()!=4 || accessible.GetArrayLength()!=4) throw new ArgumentException("Invalid original formation row count.");
-            State.RowPositions=new Vector3[4][];State.Routes=new BattleWaypoint[4][][];
-            for (int row=0;row<4;row++)
+            if (positions.GetArrayLength()!=8 || routes.GetArrayLength()!=8 || accessible.GetArrayLength()!=8) throw new ArgumentException("Invalid original formation row count.");
+            State.RowPositions=new Vector3[8][];State.Routes=new BattleWaypoint[8][][];
+            for (int row=0;row<8;row++)
             {
-                if (positions[row].GetArrayLength()!=8 || routes[row].GetArrayLength()!=4 || accessible[row].GetArrayLength()!=4) throw new ArgumentException("Invalid original formation layout.");
-                State.RowPositions[row]=new Vector3[8];State.Routes[row]=new BattleWaypoint[4][];
+                if (positions[row].GetArrayLength()!=8 || routes[row].GetArrayLength()!=8 || accessible[row].GetArrayLength()!=8) throw new ArgumentException("Invalid original formation layout.");
+                State.RowPositions[row]=new Vector3[8];State.Routes[row]=new BattleWaypoint[8][];
                 for (int member=0;member<8;member++)
                 {
                     var point=positions[row][member];State.RowPositions[row][member]=new(point.GetProperty("x").GetSingle(),point.GetProperty("y").GetSingle(),point.GetProperty("z").GetSingle());
                 }
-                for (int target=0;target<4;target++)
+                for (int target=0;target<8;target++)
                 {
                     State.AccessibleRows[row,target]=accessible[row][target].GetBoolean();var path=routes[row][target];
                     var waypoints=new BattleWaypoint[path.GetArrayLength()];int index=0;

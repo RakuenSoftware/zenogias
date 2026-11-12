@@ -79,7 +79,7 @@ internal static class GearMenuContracts
     public static void Run(string file)
     {
         using var fixture=JsonDocument.Parse(File.ReadAllText(file));var root=fixture.RootElement;
-        var catalog=new MainMenuCatalog(root.GetProperty("catalog")).Gear!;int recalculations=0;
+        var catalog=MenuCatalogSource.MainMenu.Gear!;int recalculations=0;
         foreach(var test in root.GetProperty("recalculations").EnumerateArray())
         {
             string name="recalculation "+recalculations;var world=Load(test.GetProperty("before"));

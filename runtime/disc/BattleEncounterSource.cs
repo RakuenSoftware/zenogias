@@ -234,7 +234,15 @@ public static class BattleEncounterSource
     private static void WriteControls(Utf8JsonWriter w, BattleOverlayTables overlay, byte[] executable)
     {
         w.WriteStartObject("controls");
-        w.WriteStartArray("loadouts"); foreach (var row in overlay.Loadouts()) { w.WriteStartArray(); foreach (int entry in row) w.WriteNumberValue(entry); w.WriteEndArray(); } w.WriteEndArray();
+        // Per party character (801e5014's rule for character 7) the sixteen loadouts' mappings.
+        w.WriteStartArray("loadouts");
+        for (int character = 0; character < Xeno.Disc.BattleOverlayTables.PartyCharacters; character++)
+        {
+            w.WriteStartArray();
+            foreach (var row in overlay.Loadouts(character)) { w.WriteStartArray(); foreach (int entry in row) w.WriteNumberValue(entry); w.WriteEndArray(); }
+            w.WriteEndArray();
+        }
+        w.WriteEndArray();
         w.WriteStartObject("routes");
         foreach (var (menu, directions) in MenuRoutes)
         {

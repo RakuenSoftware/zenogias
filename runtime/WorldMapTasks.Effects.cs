@@ -37,14 +37,14 @@ public sealed partial class WorldMapTasks
     }
 
     /// <summary>This frame's particle packets drawn at their depth; <paramref name="centreY"/> is the GTE offset y they were
-    /// projected with (the scene's frame is centred at (160, 112)).</summary>
+    /// projected with, the scene camera's projection centre (<see cref="ShowCentre"/>), so the packets stand at their own rows.</summary>
     private void PresentParticles(IReadOnlyList<WorldMapParticlePacket> packets, int centreY)
     {
         _ordered.Clear(); _ordered.AddRange(packets); WorldMapParticleDraw.DrawOrder(_ordered); _particlePolygons.Clear();
         foreach (var k in _ordered)
         {
             var texture = ParticlePage(k.Page); float width = texture.GetWidth(), height = texture.GetHeight();
-            Vector2 Screen(int x, int y) => new(x - WorldMapParticleDraw.OffsetX + SceneCentreX, y - centreY + SceneCentreY);
+            Vector2 Screen(int x, int y) => new(x - WorldMapParticleDraw.OffsetX + SceneCentreX, y - centreY + _shownCentre);
             Vector2 Texel(ushort uv) => new((uv & 0xff) / width, (uv >> 8) / height);
             int abr = k.Page >> 5 & 3;
             var tint = new Color(k.R / 128f, k.G / 128f, k.B / 128f);
@@ -125,15 +125,17 @@ public sealed partial class WorldMapTasks
         return _rewrittenPages[key] = ImageTexture.CreateFromImage(image);
     }
 
-    /// <summary>The scene camera at retail's view: the camera record 8009bd40 (x and z relative to the target 8009be28, y
-    /// absolute; 64 map units to a scene unit, y and z negated). Draw form 0 (80097440) stands at the record's eye and turns by
+    /// <summary>The scene camera at retail's view: the camera record 8009bd40 is in the draw space, where a place p stands at
+    /// (p.x - target.x, p.y, -(p.z - target.z)) (the landmark draw 800848f4 negates the instance z at 80084a38 and again after
+    /// subtracting the target at 80084be4; the particle draw 80089c78 the same), the target 8009be28; the scene is the map
+    /// (x, -y, -z) / 64, so a record point (x, y, z) stands at ((target.x + x), -y, z - target.z) / 64. Draw form 0 (80097440) stands at the record's eye and turns by
     /// the angles (RotMatrixX/Y/Z of -pitch, -yaw, -roll), so it looks along (sin yaw cos pitch, -sin pitch, cos yaw cos pitch);
     /// form 1 (80097244) aims from the eye at the record's second point. The projection is the program's H at the centre
     /// (camera geometry), so terrain and the particles 80089c78 projects with the same view register.</summary>
     private void ShowView(int[] target, short[] camera, short pitch, short yaw, int drawForm)
     {
         int fx = target[0] >> 12, fz = target[2] >> 12;
-        Vector3 Scene(float x, float y, float z) => new((fx + x) / 64f, -y / 64f, -(fz + z) / 64f);
+        Vector3 Scene(float x, float y, float z) => new((fx + x) / 64f, -y / 64f, (z - fz) / 64f);
         var eye = Scene(camera[0], camera[1], camera[2]); Vector3 at;
         if (drawForm == 0)
         {
@@ -145,10 +147,25 @@ public sealed partial class WorldMapTasks
         if (error != Error.Ok) throw new InvalidOperationException("The map camera was refused: " + error);
     }
 
-    /// <summary>The playable map's scene camera from its camera tasks (<see cref="WorldMapCamera"/>).</summary>
+    /// <summary>The playable map's scene camera from its camera tasks (<see cref="WorldMapCamera"/>), projected about the GTE
+    /// offset y slot 11 left (<see cref="WorldMapScreenOffset.ProjectedY"/>).</summary>
     private void PresentCamera()
     {
         var camera = _owner.Camera ?? throw new InvalidOperationException("The map camera is presented before its tasks start.");
         ShowView(camera.Target, camera.Camera, camera.Pitch, camera.Yaw, camera.DrawForm);
+        ShowCentre(_owner.ScreenOffset?.ProjectedY ?? SceneCentreY);
+    }
+
+    private int _shownCentre = SceneCentreY;
+    /// <summary>The scene camera's projection centre at the GTE offset (0xa0, <paramref name="centreY"/>): the map's frame (320 by
+    /// 216 at VRAM row 0, 80072be4..80072c44, shown from the same display row as the field's) stands at the scene's 224-line
+    /// frame's top, so the centre is <paramref name="centreY"/> lines down (x stays at the 320-pixel centre, 0xa0); H is the
+    /// program's projection.</summary>
+    private void ShowCentre(int centreY)
+    {
+        if (centreY == _shownCentre && _scene.Camera.Projection == Camera3D.ProjectionType.Frustum) return;
+        float near = _scene.Camera.Near, h = _map.Program.Projection;
+        _scene.Camera.SetFrustum(2 * SceneCentreY * near / h, new Vector2(0, (centreY - SceneCentreY) * near / h), near, _scene.Camera.Far);
+        _shownCentre = centreY;
     }
 }

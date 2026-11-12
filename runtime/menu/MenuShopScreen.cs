@@ -28,12 +28,14 @@ public static class MenuShopScreen
     /// item (801ccce4: 801cbcf0(4, items, 801d1fcc, 801d1fd8, ..., cursor, 0, 0)), the cursor (801c8e28), the three-entry arc
     /// (801ca444) and the backdrop (801ca388).
     /// </summary>
-    public static void Main(MenuProgram program, XenoFont font, int cursor, MenuOrderTable table)
+    /// <param name="undimmed">The arc as a return from Buy or Sell leaves it (801ca444 undims the dimmed packets in place,
+    /// <see cref="MenuArcs.Undimmed"/>) until the cursor moves and the arc is built again.</param>
+    public static void Main(MenuProgram program, XenoFont font, int cursor, MenuOrderTable table, bool undimmed = false)
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
         Add(TextItem(program, font, cursor, ItemTexts, ItemOffsets, ItemRowBase, program.Word(CursorX + (uint)cursor * 4), program.Word(CursorY + (uint)cursor * 4)));
         MenuMainScreen.Cursor(program, cursor, Add, CursorX, CursorY);
-        MenuMainScreen.Arc(program, cursor, Add, 3, ArcTable);
+        MenuMainScreen.Arc(program, cursor, undimmed ? packet => Add(MenuArcs.Undimmed(packet)) : Add, 3, ArcTable);
         MenuMainScreen.Backdrop(table);
     }
 
@@ -63,11 +65,13 @@ public static class MenuShopScreen
     /// text item (801cbcf0(4, 4, 801d1fd0, 801d1fe8, ..., cursor, 3, 0)), the cursor (801c8e28 at place cursor + 3), the
     /// first screen's arc dimmed on Sell (801ca444), the four options (801cab0c over 801cc278 / 801cc720) and the backdrop.
     /// </summary>
-    public static void SellCategories(MenuProgram program, XenoFont font, int cursor, MenuOrderTable table)
+    /// <param name="item">The cursor's text item is linked: false on the frame Sell's list is left with Cancel (the oracle's
+    /// frame after the press shows the categories without it).</param>
+    public static void SellCategories(MenuProgram program, XenoFont font, int cursor, MenuOrderTable table, bool item = true)
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
         int place = cursor + CategoryPlaces;
-        Add(TextItem(program, font, cursor, CategoryTexts, CategoryOffsets, ItemRowBase, program.Word(CursorX + (uint)place * 4), program.Word(CursorY + (uint)place * 4)));
+        if (item) Add(TextItem(program, font, cursor, CategoryTexts, CategoryOffsets, ItemRowBase, program.Word(CursorX + (uint)place * 4), program.Word(CursorY + (uint)place * 4)));
         MenuMainScreen.Cursor(program, place, Add, CursorX, CursorY);
         MenuMainScreen.Arc(program, Sell, packet => Add(MenuArcs.Faded(packet, 0x20)), 3, ArcTable);
         MenuArcs.Options(program, 0, Sell, cursor, Categories, Add, OptionTable);

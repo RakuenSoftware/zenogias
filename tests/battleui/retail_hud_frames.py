@@ -22,7 +22,7 @@ is printed as a canonical line (the format of Xeno.Menu.MenuPacket.Lines) with t
 texel rectangle of each row and the CLUT row).
 
 Everything runs as retail code (COP2 on the GTE model of tests/psx_gte.py) except: the allocators 8008abb8 / 80031bdc (a bump heap), the image transfers StoreImage
-800448f8 (from the VRAM model) / MoveImage 8004495c / ClearImage 80044764 / DrawSync 800445d0 / 80044534 (return), and LoadImage 80044894 (into the
+800448f8 (from the VRAM model) / MoveImage 8004495c / ClearImage 80044764 / DrawSync 800445d0 / 80044534 / VSync 8004b54c / the GPU port write 80045d5c (return), and LoadImage 80044894 (into the
 VRAM model). The interface program's battle-state machine is not run; its HUD set-up routines are called directly.
 
   retail_hud_frames.py DISC OUT.json            (the C# check: BattleUiTests hudframes --cases=OUT.json)
@@ -45,6 +45,7 @@ CONTAINER, OT, HEAP, HEAP_END = 0x80100000, 0x801dfc00, 0x80110000, 0x80150000
 ENTITY = 0x800ccce8
 PARTY, TYPES, LAYOUT, AP, MODE, HIDDEN = 0x800d2d24, 0x800c3eb6, 0x800d3280, 0x800d32a0, 0x800c3e4c, 0x800c492a
 BUFFER = 0x800ccb34
+FONT, SYSTEM, NAMES = 0x80170000, 0x80172000, 0x8017a000
 
 
 def parts(data):
@@ -57,13 +58,17 @@ class Machine:
     def __init__(self, disc):
         with XenogearsDisc(disc) as d:
             exe = d.executable(); overlay = unpack(d.file(38)); self.container = d.file(d.dirs[12] + 1); program = d.file(d.dirs[12] + 2)
+            # The dialogue font (directory 1 file 4), the system texts (directory 1 file 5) and the enemy sets' files (directory
+            # 13, file 2 * set: the name table at u16 +30h), for the labels 80034eac renders.
+            self.font = unpack(d.file(d.dirs[1] + 4)); self.system = unpack(d.file(d.dirs[1] + 5))
+            self.sets = [d.file(d.dirs[13] + 2 * k) for k in range(64)]
         c = self.cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN); c.mem_map(0, 0x200000); c.mem_map(0x1f800000, 0x10000)
         for bios in (0xa0, 0xb0, 0xc0): c.mem_write(bios, struct.pack('<2I', 0x03e00008, 0))
         load, size = struct.unpack_from('<II', exe, 24); c.mem_write(P(load), exe[2048:2048 + size]); c.reg_write(UC_MIPS_REG_GP, struct.unpack_from('<I', exe, 0x14)[0])
         c.mem_write(P(BASE), overlay); c.mem_write(P(PROGRAM), program); c.mem_write(P(CONTAINER), self.container)
         self.vram = bytearray(1024 * 512 * 2); self.heap = HEAP; self.stubs = {}
         ret = lambda m: m.reg_write(UC_MIPS_REG_V0, 0)
-        for address in (0x8004495c, 0x80044764, 0x800445d0, 0x80044534): self.stubs[address] = ret
+        for address in (0x8004495c, 0x80044764, 0x800445d0, 0x80044534, 0x8004b54c, 0x80045d5c, 0x800320a4): self.stubs[address] = ret
         self.stubs[0x800448f8] = self.store_image
         self.stubs[0x8008abb8] = self.malloc; self.stubs[0x80031bdc] = self.malloc; self.stubs[0x800320e8] = ret
         self.stubs[0x80044894] = self.load_image
@@ -116,7 +121,9 @@ class Machine:
     def call(self, address, *args, stack=(), count=20000000):
         c = self.cpu
         for reg, v in zip((UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3), args): c.reg_write(reg, v & 0xffffffff)
-        sp = 0x801fe000
+        # Below the turn's stack (801fe000 down): a call made while the turn is suspended at a frame yield must not overwrite
+        # the turn's frames (8007ff14 returns through its saved ra after its yields).
+        sp = 0x801fa000
         for i, v in enumerate(stack): self.w(sp + 0x10 + 4 * i, v)
         c.reg_write(UC_MIPS_REG_SP, sp); c.reg_write(UC_MIPS_REG_RA, 0x801ff000)
         c.emu_start(address, 0x801ff000, count=count)
@@ -125,13 +132,37 @@ class Machine:
 
     def part(self, index): return CONTAINER + parts(self.container)[index]
 
+    def gear_bank(self, gear):
+        """Battle bank (directory 12 file 1) part 16 + Gear, unpacked."""
+        offsets = parts(self.container); end = next((o for o in offsets[17 + gear:] if o), len(self.container))
+        return unpack(self.container[offsets[16 + gear]:end])
+
     def set_up(self, case):
         """The interface program's loader steps (801e5674..801e56f8), the seeded state, 801e5840(3), 80077990, 8007819c."""
         for slot in range(3): self.w(PARTY + slot, case['party'][slot]['character'] if slot < len(case['party']) and case['party'][slot] else 0x7f, 'B')
         self.call(0x8002dde4, self.call(0x80032e88, self.part(1)), 0, 0, 0, stack=(0, 0, 0))
         self.w(0x800d2f5c, self.call(0x80032e88, self.part(0)))
+        # 801e56c4: the text palette at (0, 1f0h) (80033698: the executable's 32 colours 80050190; CLUTs 800595d4 / 80059414).
+        self.call(0x80033698, 0, 0x1f0)
+        # The font (80033558) and the system texts (800335f4) as the boot leaves them; the enemy set's name table at 800c3ddc
+        # (the set file's u16 +30h on).
+        self.cpu.mem_write(P(FONT), bytes(self.font)); self.call(0x80033558, FONT)
+        self.cpu.mem_write(P(SYSTEM), bytes(self.system)); self.call(0x800335f4, SYSTEM)
+        data = self.sets[case.get('enemy_set', 1)]; names = data[struct.unpack_from('<H', data, 0x30)[0]:]
+        self.cpu.mem_write(P(NAMES), bytes(names)); self.w(0x800c3ddc, NAMES)
         portraits = self.call(0x80032e88, self.part(35)); self.call(0x80078310, portraits, 0x61)
-        seed(self, case); self.call(0x801e5840, 3)
+        seed(self, case)
+        # The command loadouts (801e5014, the interface program's battle set-up): per party slot the turn's AP 800d32a4
+        # (8006ed0b + 20h * character), the ring's glyph mapping [800c3eac] + 40h * slot (template 800c20f0[entity +56h],
+        # then 800c2130 / 800c2134, 800c2138 for character 7) and the disabled flags +1ch.. (entity +7ah & 800c3234[k]).
+        self.call(0x801e5014)
+        for slot, member in enumerate(case['party']):
+            if member is not None and 'turn_ap' in member: self.w(0x800d32a4 + slot * 8, member['turn_ap'], 'B')
+        self.call(0x801e5840, 3)
+        # The window colour and blend New Game sets (8001bb74..8001bb98: 800594d4 = 88h, 76h, 54h; 800595a0 = 2), which the
+        # battle windows' fill and frame take at their build (80077454, 80076b00).
+        for i, v in enumerate((0x88, 0x76, 0x54)): self.w(0x800594d4 + i, v, 'B')
+        self.w(0x800595a0, 2)
         self.w(MODE, 2, 'B'); self.call(0x80077990); self.call(0x8007819c)
 
     def clear_ot(self, n=16):
@@ -140,14 +171,17 @@ class Machine:
     def walk(self, entry):
         """The packets linked at OT entry <entry>, in the order the GPU draws them (to the next entry's tag), each with the
         call site that linked it."""
-        p = self.r(OT + 4 * entry) | 0x80000000; out = []
+        p = self.r(OT + 4 * entry) | 0x80000000; out = []; seen = set()
         while not OT <= p < OT + 64:
+            # A primitive linked twice in a frame makes the chain a cycle (the GPU would draw it forever).
+            if p in seen: raise AssertionError('the order table chain at %08x is a cycle' % p)
+            seen.add(p)
             tag = self.r(p); n = tag >> 24
             if n: out.append((bytes(self.cpu.mem_read(P(p + 4), n * 4)), self.linker.get(p, 0)))
             p = (tag & 0xffffff) | 0x80000000
         return out
 
-    def turn(self, slot, frames):
+    def turn(self, slot, frames, inputs=None, pages=None):
         """The player's turn 80080160(slot) as the battle loop runs it: each frame yield (800716d8) draws the HUD (80076548
         from 800be790) and ticks the frame twice (8008a9c0(0), 8008a9c0(1): two vertical blanks a battle frame), then the
         turn goes on from the yield. Stops after <frames> frames (the turn waits for input from the first command page on)."""
@@ -155,14 +189,33 @@ class Machine:
         def yielded(c): pending.append(True); c.emu_stop()
         self.stubs[0x800716d8] = yielded
         cpu.reg_write(UC_MIPS_REG_A0, slot); cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000); cpu.reg_write(UC_MIPS_REG_RA, 0x801ff000)
-        pc = 0x80080160
-        for _ in range(frames):
+        pc = 0x80080160; self.pages = []
+        for frame in range(frames):
             pending.clear(); cpu.emu_start(pc, 0x801ff000, count=20000000); pc = cpu.reg_read(UC_MIPS_REG_PC)
             if not pending: raise AssertionError('the turn ended at %08x' % pc)
             context = cpu.context_save()
+            # The kernel generator's seed (8005a1fc) the frame's cockpit decoration (80088b80) rolls from.
+            seed = self.r(0x8005a1fc)
             self.clear_ot(); self.linker.clear(); self.call(0x80076548)
             for tick in (0, 1): self.call(0x8008a9c0, tick)
             self.w(BUFFER, self.r(BUFFER) ^ 1)
+            state = self.r(0x800c3eac)
+            # The turn state this frame's ring and dividers were built from (+2ddh page, +2d4h AP left, +2d5h turn AP,
+            # work2 + cbh the ring linked).
+            self.pages.append(dict(page=self.r(state + 0x2dd, 'B'), ap=self.r(state + 0x2d4, 'B'), turn_ap=self.r(state + 0x2d5, 'B'), ring=self.r(WORK2 + 0xcb, 'B'), counter=self.r(WORK2 + 0xaf, 'B'),
+                                   panel=self.r(WORK2 + 0xc7, 'B'), decorated=self.r(WORK2 + 0xad, 'B'), seed=seed))
+            # The input code the pad decoder (8008a3ec) leaves in 800d3014 for the turn's next step: the case's code for
+            # this frame (0..7), otherwise none (8, 80089ccc's default).
+            self.w(0x800d3014, (inputs or {}).get(str(frame), 8), 'B')
+            # A page the case moves the ring to at this frame (the command handlers' write of [800c3eac]+2ddh); page 64h
+            # (the attack page's ring fading out after an attack input, 80081ef4..80081f2c) with its fade step +2e0h = 1
+            # and +2e2h = ffh.
+            page = (pages or {}).get(str(frame))
+            if page is not None:
+                self.w(state + 0x2dd, page, 'B')
+                if page in (0x64, 0x65): self.w(state + 0x2e2, 0xff, 'B'); self.w(state + 0x2e0, 1, 'B')
+                # Attack's confirm (80081194 -> 80087a38) builds the AP counter (80085d34) as it opens page 5.
+                if page == 5: self.call(0x80085d34)
             cpu.context_restore(context)
         del self.stubs[0x800716d8]
 
@@ -221,21 +274,90 @@ def seed(m, case):
         m.w(WORK2 + 0x7c + slot, 1, 'B')
         for offset, key in ((0x7c, 'status7c'), (0x84, 'status84'), (0x86, 'status86')): m.w(entity + offset, member.get(key, 0), 'H')
         if 'turn_ap' in member: m.w(0x800d32a4 + slot * 8, member['turn_ap'], 'B')
+        m.w(0x800d2dcc + slot, 1, 'B'); m.w(entity + 0x56, member.get('loadout', member['character']), 'B'); m.w(entity + 0x7a, member.get('disabled', 0), 'H')
+        if member.get('mounted'): seed_gear(m, slot, member)
+    # Enemies (slots 3..): present (800d2dcc + slot) with the HP the case gives them, targetable by the party (80083ff4).
+    for slot in case.get('enemies', []):
+        m.w(0x800d2dcc + slot, 1, 'B'); m.w(TYPES + slot * 0x1c, 1, 'B'); m.w(ENTITY + slot * 0x170 + 0x4c, 100, 'H'); m.w(ENTITY + slot * 0x170 + 0x4e, 100, 'H')
     m.w(LAYOUT, filled - 1, 'B'); m.w(MODE, case.get('mode', 1), 'B'); m.w(HIDDEN, case.get('hidden', 0), 'B')
+
+
+# A mounted member's Gear: the fields the Gear turn set-up (8007ff14 -> 8009a2d4 latch, 80089af8 panel, 800898f0 fuel line)
+# reads, named by the case's 'gear' entry, at the entity (800ccce8 + 170h * slot) and its Gear record (entity + a4h).
+GEAR_FIELDS = dict(gear=(0xa0, 'B'), level=(0x148, 'B'), hyper=(0x54, 'B'), pilot_level=(0x62, 'B'), engine=(0xa4 + 0x3c, 'B'), scale=(0xa4 + 0x3f, 'B'),
+                   trait0=(0xa4 + 0x12, 'B'), trait2=(0xa4 + 0x22, 'B'), agility=(0xa4 + 0x98, 'B'), loss=(0xa4 + 0x99, 'B'),
+                   gear7c=(0xa4 + 0x7c, 'H'), gear80=(0xa4 + 0x80, 'H'))
+
+
+def seed_gear(m, slot, member):
+    entity = ENTITY + slot * 0x170; gear = member.get('gear', {})
+    for key, (offset, e) in GEAR_FIELDS.items(): m.w(entity + offset, gear.get(key, 0), e)
+    # The Gear's attack records as the battle loader copies them (801e54e0..801e55f8): bank part 16 + Gear, 690h bytes a
+    # slot at 800cef10 (8009a2d4 latches each record's +24h fuel cost into 800d2c0c).
+    m.cpu.mem_write(P(0x800cef10 + slot * 0x690), m.gear_bank(gear.get('gear', 0))[:0x690])
+
+
+COSTS = {4: 3, 6: 1, 7: 2}
+
+
+def interface_events(m, case):
+    """What the battle does to the interface before the frames a case draws, run as retail code:
+      - 'deathblow' {slot, inputs, abilities}: the slot's on-foot attack inputs (800d3014 kinds 4 X, 6 the 1-AP, 7 the 2-AP
+        input) as the attack page's handler 80081b58 takes them: the input codes reset at the turn (80085e78), the turn's AP
+        (+2d4h), then per input the Deathblow test (80081e14: 80085eb4 and at least 3 AP raise +2e4h), the AP spent and the
+        input display 800861d0(kind, slot) (its frame yield 800716d8 returns at once). 'abilities' is the character's
+        Deathblow word (8006ecf4 + 20h * character).
+      - 'enemy_name' {slot, name}: the enemy turn's name (80071d18..80071d8c with [800c3eac]+2d3h = slot and the name byte
+        800c3e3d + slot): label 0 from the set's name table into its strip, window 5 (work2 + b5h).
+      - 'attack_names' {rows: [name...], show: [label...]}: the plan's name rows (80078658(row, 0) over the context rows
+        800d2e5c + 8 * row, +3 the name; the label counter 800c3e8c from 1 as 80071b94 sets it), then 80079e18(label) for
+        each shown label (window 4)."""
+    state = m.r(0x800c3eac)
+    if 'deathblow' in case:
+        spec = case['deathblow']; slot = spec['slot']; character = m.r(PARTY + slot, 'B')
+        m.w(0x8006ecf4 + 0x20 * character, spec.get('abilities', 0), 'H')
+        m.stubs[0x800716d8] = lambda c: c.reg_write(UC_MIPS_REG_V0, 0)
+        m.call(0x80085e78); m.w(state + 0x2e4, 0, 'B'); m.w(state + 0x2dc, 0, 'B')
+        ap = m.r(0x800d32a4 + slot * 8, 'B'); m.w(state + 0x2d4, ap, 'B'); m.w(state + 0x2d5, ap, 'B')
+        case['db_steps'] = []
+        for kind in spec['inputs']:
+            if kind == 4 and m.call(0x80085eb4, 4, slot) & 0xff and m.r(state + 0x2d4, 'B') >= 3: m.w(state + 0x2e4, m.r(state + 0x2e4, 'B') + 1, 'B')
+            m.w(state + 0x2d4, m.r(state + 0x2d4, 'B') - COSTS[kind], 'B'); m.w(0x800d3014, kind, 'B')
+            triggered = m.r(state + 0x2e4, 'B')
+            m.call(0x800861d0, kind, slot)
+            # What the display read: the codes (+2cch, count +2d6h), +2e4h, the slot's command flags +1ch / +1eh / +20h, and
+            # the chain it set (+2dch).
+            count = m.r(state + 0x2d6, 'B')
+            case['db_steps'].append(dict(codes=[m.r(state + 0x2cc + i, 'B') for i in range(count)], triggered=triggered,
+                                         disabled=[m.r(state + 0x40 * slot + 0x1c + 2 * k, 'H') for k in range(3)], chain=m.r(state + 0x2dc, 'B'),
+                                         loadout=m.r(ENTITY + 0x170 * slot + 0x56, 'B'), learned=spec.get('abilities', 0)))
+        del m.stubs[0x800716d8]
+    if 'enemy_name' in case:
+        spec = case['enemy_name']
+        m.w(state + 0x2d3, spec['slot'], 'B'); m.w(0x800c3e3d + spec['slot'], spec['name'], 'B')
+        m.cpu.reg_write(UC_MIPS_REG_S1, 1); m.cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000)
+        m.cpu.emu_start(0x80071d18, 0x80071d8c, count=20000000)
+    if 'attack_names' in case:
+        spec = case['attack_names']; m.w(0x800c3e8c, 1, 'B'); m.w(state + 0x2da, 0, 'B')
+        for row, name in enumerate(spec['rows']):
+            m.w(0x800d2e5c + 8 * row, 12, 'B'); m.w(0x800d2e5f + 8 * row, name, 'B'); m.call(0x80078658, row, 0)
+        for label in spec.get('show', []): m.call(0x80079e18, label)
 
 
 def run(m, case):
     seed(m, case); m.w(BUFFER, 0)
+    interface_events(m, case)
     if 'turn' in case:
         # Idle frames first (the HUD as it stands before the turn), then the turn; the frame recorded is the last drawn one:
         # the turn's HUD draws before its tick, so draw once more.
         for _ in range(case.get('idle', 0)):
             m.clear_ot(); m.call(0x80076548); m.w(BUFFER, m.r(BUFFER) ^ 1)
-        m.turn(case['turn'], case.get('frames', 40)); m.clear_ot(); m.linker.clear(); m.call(0x80076548)
+        m.turn(case['turn'], case.get('frames', 40), case.get('inputs'), case.get('set_pages')); m.clear_ot(); m.linker.clear(); m.call(0x80076548)
     else:
         for _ in range(case.get('frames', 2)):
             m.clear_ot(); m.linker.clear(); m.call(0x80076548); m.w(BUFFER, m.r(BUFFER) ^ 1)
     out = []
+    if 'turn' in case: case['pages'] = m.pages
     for data, linker in m.walk(1):
         words = struct.unpack('<%dI' % (len(data) // 4), data)
         out.append(dict(lines=lines(data), texels=m.texels(words), linker='%08x' % linker))
@@ -255,8 +377,44 @@ CASES = [
     # Slot 0's turn from its start (8008023c: state 3, the bar's move, state 1) into the first command page; the command
     # ring (the glyph chain 80073e88 links at 80073edc) and the AP dividers (80073b64 at 80073bc0) are the command pages',
     # not compared here ('skip').
-    dict(name='fei-turn', turn=0, frames=40, skip=['80073edc', '80073bc0'], party=[dict(character=0, hp=50, max_hp=50), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
-    dict(name='fei-turn-after-idle', turn=0, idle=2, frames=40, skip=['80073edc', '80073bc0'], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    dict(name='fei-turn', turn=0, frames=40, party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    dict(name='fei-turn-after-idle', turn=0, idle=2, frames=40, party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    # The bar's move into the command area (800765c4, 80076710): the turn's first frames.
+    *[dict(name='bar-move-%d' % n, turn=0, frames=n, party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]) for n in (1, 2, 3, 5, 8, 12)],
+    dict(name='bar-move-mounted', turn=1, frames=3, party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=1200, max_hp=1200, mounted=True, fuel=500, max_fuel=1200)]),
+    # The command ring's pages: slot 0 moves from Attack (page 1) to Item (code 1 -> page 2), back, and confirms Attack
+    # (page 5, the attack page's ring and the AP dividers).
+    dict(name='ring-item', turn=0, frames=46, inputs={'40': 1}, party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    # The attack page's ring and dividers (page 5), then its fade-out after an attack input (page 64h, +2e0h = 1).
+    dict(name='ring-fade', turn=0, frames=46, set_pages={'36': 5, '41': 0x64}, enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    dict(name='ring-attack', turn=0, frames=46, set_pages={'40': 5}, enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    # A mounted turn (8007ff14: latch 8009a2d4, panel 80089af8, fuel line 800898f0; then the Gear command pages): the cockpit
+    # 80074ab8 with the decoration 80088b80, the Gear ring (page 10h) with the fuel-cost cells.
+    dict(name='gear-turn', turn=0, frames=60, party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1150, max_fuel=1200, turn_ap=3,
+                                                         gear=dict(gear=0, level=1, pilot_level=5, engine=32, scale=10, trait0=6, agility=14, loss=25))]),
+    # Status icons (Gear +7ch 100h, 200h, 10h; fuel below an eighth), the Booster (+80h 8000h), level 4 (a2h), the blink.
+    dict(name='gear-status', turn=1, frames=48, party=[dict(character=2, hp=200, max_hp=200, readiness=40, saved=100),
+                                                      dict(character=0, hp=900, max_hp=1900, mounted=True, fuel=120, max_fuel=1200, turn_ap=3,
+                                                           gear=dict(gear=0, level=4, pilot_level=60, hyper=3, engine=150, scale=60, trait0=40, agility=120, loss=150, gear7c=0x310, gear80=0x8000))]),
+    # Character 7's command cells 8..11 (801e5014: template 18), read by the Gear pages' layouts (10h: layout 10): mounted,
+    # with no cockpit (8007ff14 builds none for character 7).
+    dict(name='ring-character7', turn=0, frames=44, party=[dict(character=7, hp=900, max_hp=1000, mounted=True, fuel=500, max_fuel=900, turn_ap=3, gear=dict(gear=7, level=1))]),
+
+
+    # The on-foot Deathblow input display (800861d0 after each input, linked by 80074eec): inputs only (nothing learned),
+    # the rows the inputs lead to (names two and three inputs on), a trigger (X after a pattern), inputs after a trigger.
+    dict(name='db-unlearned', enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3)], deathblow=dict(slot=0, inputs=[6, 7], abilities=0)),
+    dict(name='db-leads', enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3)], deathblow=dict(slot=0, inputs=[6, 7], abilities=0xffff)),
+    dict(name='db-first', enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=6)], deathblow=dict(slot=0, inputs=[6], abilities=0xffff)),
+    dict(name='db-trigger', enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=7)], deathblow=dict(slot=0, inputs=[6, 6, 4], abilities=0xffff)),
+    dict(name='db-after-trigger', enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=9), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)],
+         deathblow=dict(slot=0, inputs=[6, 6, 4, 7], abilities=0xc000)),
+    dict(name='db-citan', enemies=[3], party=[dict(character=0, hp=50, max_hp=50), dict(character=2, hp=120, max_hp=120, turn_ap=6)], deathblow=dict(slot=1, inputs=[7, 6], abilities=0xffe0)),
+    # The enemy's name (label 0, window 5), the plan's attack names (labels 1.., window 4), in HUD modes 1 and 2.
+    dict(name='enemy-name', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=1)),
+    dict(name='enemy-name-event', mode=2, enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=2)),
+    dict(name='attack-name', enemies=[3], party=[dict(character=0, hp=50, max_hp=50), dict(character=3, hp=200, max_hp=200)], attack_names=dict(rows=[3, 4, 5], show=[2])),
+    dict(name='attack-names-pair', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=1), attack_names=dict(rows=[3, 4], show=[1, 2])),
 ]
 
 

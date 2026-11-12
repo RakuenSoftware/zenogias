@@ -29,12 +29,11 @@ public sealed partial class XenoWorld
     /// does not set the kernel word (no other writer), so a loaded save's variable 0x44 lasts until the next record step.</summary>
     public int BattleCounter;
     /// <summary>800c3d64 (u16), the target mask of the last ability selection (80084628..800851e8: the item and technique
-    /// selection writes it; the automatic turn's group Ether 8008af10 reads it). It lies in the battle overlay's work area,
-    /// which no battle's setup clears (the loader 801e4048 and the battle overlay have no other store to it). The same RAM is
-    /// the field's variable bank (800c3a68 + 0x2fc), which every field init reloads from the record (80070b3c..80070bb4, the
-    /// restart after a battle included): a battle launched from a field starts with the bank's word as the field left it
-    /// (written at the field's exit, DiscFieldView.LeaveMainLoop); the world map holds no store there, so a map battle starts
-    /// with whatever the last field or battle left. Not saved; a Continue keeps the running value until the title field's exit.</summary>
+    /// selection writes it; the automatic turn's group Ether 8008af10 reads it). It lies in the battle module's BSS
+    /// (module 2 of the table 8001808c: code end 800c3a6c, BSS end 800d39f0), which the module switch 80019acc zeroes before it
+    /// reads the overlay (80019b5c..80019b64: 80019560 clears code end + 4 .. BSS end when the entry's flag is set): every
+    /// battle, from a field or the world map, starts with it 0 (<see cref="BeginBattle"/>). Outside a battle the same RAM is the
+    /// field's variable bank (field BSS) or the world map's heap (from 8009d810, its BSS end + 4); neither reaches a battle.</summary>
     public int AbilityTargetMask;
     /// <summary>The play-time bytes 80059484 (hours), 80059420 (minutes), 80059418 (seconds): the vertical-blank step
     /// 80035e44 counts them from its own frame byte 80059370 (60 frames a second) and stops at 100 hours (800501f8 = 1).
@@ -64,6 +63,8 @@ public sealed partial class XenoWorld
     public BattleState BeginBattle()
     {
         if (Battle != null) throw new InvalidOperationException("An encounter is already active.");
+        // 80019acc -> 80019560: the battle module's BSS (800c3a70..800d39f0) is zeroed before the overlay runs.
+        AbilityTargetMask = 0;
         Battle = new(this); return Battle;
     }
 

@@ -20,25 +20,73 @@ internal static class HudFrames
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         int cases = 0, packets = 0, texels = 0, failed = 0;
+        var overlayTables = new BattleOverlayTables(disc); var bank = new BattleBank(disc);
         foreach (var item in document.RootElement.EnumerateArray())
         {
             string name = item.GetProperty("name").GetString()!;
             var party = new BattleHudMember[3]; var characters = new[] { -1, -1, -1 };
             int turn = item.TryGetProperty("turn", out var tu) ? tu.GetInt32() : -1;
             var skip = item.TryGetProperty("skip", out var sk) ? sk.EnumerateArray().Select(e => e.GetString()!).ToHashSet() : new HashSet<string>();
-            int index = 0;
+            int index = 0; var mappings = new int[3][]; var enabled = new int[3]; GearCommandPanel? turnPanel = null;
             foreach (var m in item.GetProperty("party").EnumerateArray())
             {
                 if (m.ValueKind == JsonValueKind.Null) { index++; continue; }
                 int I(string key, int fallback = 0) => m.TryGetProperty(key, out var v) ? v.GetInt32() : fallback;
                 bool mounted = m.TryGetProperty("mounted", out var mv) && mv.GetBoolean();
                 characters[index] = I("character");
+                // 801e5014: the slot's mapping from its loadout (entity +56h), its disabled commands from entity +7ah.
+                mappings[index] = overlayTables.Mapping(I("loadout", I("character")), I("character")); enabled[index] = I("disabled");
+                GearCommandPanel? panel = null;
+                if (mounted && m.TryGetProperty("gear", out var g))
+                {
+                    int G(string key) => g.TryGetProperty(key, out var v) ? v.GetInt32() : 0;
+                    // 8007ff14: the fuel-cost cells from the Gear's first three attack records (+24h), the panel from the latch.
+                    var records = bank.GearAttacks(G("gear")); var costs = new int[3];
+                    for (int r = 0; r < 3; r++) costs[r] = BitConverter.ToUInt16(records, 0x28 * r + 0x24);
+                    mappings[index] = (int[])mappings[index].Clone(); GearTurnCells.Write(mappings[index], costs);
+                    if (!GearCommandPanel.Latch(out var values, index, G("gear7c"), G("gear80"), I("fuel"), I("max_fuel", 1), G("engine"), G("scale"), G("trait0"), G("trait2"), I("loadout", I("character")),
+                            G("agility"), G("loss"), (uint)I("hp"), (uint)I("max_hp"), G("hyper"), false, G("pilot_level"), G("gear"), G("level")) || !GearCommandPanel.TryBuild(values, out panel))
+                        throw new InvalidDataException($"{name}: the Gear panel does not latch.");
+                }
+                // 8007ff14 builds no panel for character 7.
+                if (index == turn && I("character") != 7) turnPanel = panel;
                 party[index] = new(true, I("character"), mounted, mounted ? 2 : 1, I("hp"), I("max_hp"), I("ap_stock"), I("fuel"), I("max_fuel", 1), I("readiness"), I("saved", 100), I("status7c"), I("status84"), I("status86"),
                     State: index == turn ? 1 : 0, Commanding: index == turn);
                 index++;
             }
             var source = BattleHudSource.Load(disc, new PsxVram(), characters);
-            var frame = new BattleHudFrame(source);
+            // The cockpit decoration rolls on the kernel seed (8005a1fc) the oracle recorded at its first decorated frame.
+            uint seed = 0;
+            if (item.TryGetProperty("pages", out var recorded))
+                foreach (var step in recorded.EnumerateArray()) if (step.TryGetProperty("decorated", out var d) && d.GetInt32() != 0) { seed = step.GetProperty("seed").GetUInt32(); break; }
+            var frame = new BattleHudFrame(source, seed);
+            if (turnPanel != null) frame.Cockpit.BeginTurn(turnPanel);
+            // The interface events the oracle ran before its frames (retail_hud_frames.interface_events).
+            frame.Labels = source.Labels();
+            int set = item.TryGetProperty("enemy_set", out var es) ? es.GetInt32() : 1;
+            var setFile = disc.DirectoryFile(13, set * 2);
+            var names = setFile.AsSpan(System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(setFile.AsSpan(0x30))).ToArray();
+            byte[] Name(int index) => BattleInterfaceSource.Entry(names, index) ?? throw new InvalidDataException($"Enemy set {set} has no name {index}.");
+            if (item.TryGetProperty("deathblow", out var db))
+            {
+                frame.Deathblow = source.DeathblowDisplay();
+                int slot = db.GetProperty("slot").GetInt32();
+                foreach (var step in item.GetProperty("db_steps").EnumerateArray())
+                {
+                    var codes = step.GetProperty("codes").EnumerateArray().Select(c => (byte)c.GetInt32()).ToArray();
+                    var flags = step.GetProperty("disabled").EnumerateArray().Select(c => c.GetInt32()).ToArray();
+                    frame.Deathblow.Input(codes, step.GetProperty("triggered").GetInt32(), characters[slot], step.GetProperty("loadout").GetInt32(), step.GetProperty("learned").GetInt32(), k => flags[k] != 0);
+                    if (step.GetProperty("triggered").GetInt32() != 0 && frame.Deathblow.Chain >= 0 && frame.Deathblow.Chain != step.GetProperty("chain").GetInt32())
+                        Console.WriteLine($"  {name}: chain ours={frame.Deathblow.Chain} retail={step.GetProperty("chain").GetInt32()}");
+                }
+            }
+            if (item.TryGetProperty("enemy_name", out var en)) frame.Labels.EnemyName(Name(en.GetProperty("name").GetInt32()));
+            if (item.TryGetProperty("attack_names", out var an))
+            {
+                frame.Labels.BeginTurn();
+                foreach (var row in an.GetProperty("rows").EnumerateArray()) frame.Labels.Name(Name(row.GetInt32()));
+                if (an.TryGetProperty("show", out var shown)) foreach (var label in shown.EnumerateArray()) frame.Labels.Show(label.GetInt32());
+            }
             int mode = item.TryGetProperty("mode", out var mo) ? mo.GetInt32() : 1;
             bool hidden = item.TryGetProperty("hidden", out var hi) && hi.GetInt32() != 0;
             // Idle frames before the turn, as the oracle drew them.
@@ -47,8 +95,21 @@ internal static class HudFrames
                 var waiting = party.Select(m => m with { State = 0, Commanding = false }).ToArray();
                 for (int i = 0; i < idle.GetInt32(); i++) frame.Draw(waiting, mode, hidden);
             }
-            // The turn case ran two frame ticks a frame (8008a9c0(0) and (1)).
-            if (turn >= 0) for (int tick = 0; tick < 2 * (item.TryGetProperty("frames", out var fr) ? fr.GetInt32() : 40); tick++) frame.Tick();
+            // The turn as the oracle's driver ran it: per frame the turn loop's step (the command area from the state the
+            // oracle recorded: page, AP, ring and counter linked), the HUD draw, two frame ticks (8008a9c0(0) and (1)); then
+            // the frame drawn once more.
+            if (turn >= 0 && item.TryGetProperty("pages", out var pages))
+                foreach (var step in pages.EnumerateArray())
+                {
+                    int page = step.GetProperty("page").GetInt32(); bool open = step.GetProperty("ring").GetInt32() != 0;
+                    frame.Command(!open ? null
+                        : new BattleCommandArea(page, mappings[turn], enabled[turn], page is 0x64 or 0x65, step.GetProperty("ap").GetInt32(), step.GetProperty("turn_ap").GetInt32(), step.GetProperty("counter").GetInt32() != 0));
+                    if (step.TryGetProperty("panel", out var shown))
+                        frame.Cockpit.Set(shown.GetInt32() != 0, step.GetProperty("decorated").GetInt32() != 0, party[turn].Fuel, party[turn].MaxFuel);
+                    // work2 + cbh also gates the command-area gauge.
+                    var now = party.Select((m, i) => i == turn ? m with { Commanding = open } : m).ToArray();
+                    frame.Draw(now, mode, hidden); frame.Tick(); frame.Tick(); party = now;
+                }
             var ours = frame.Draw(party, mode, hidden).Drawn().ToList();
             // Packets linked from a call site the case names as not drawn by this frame (the command pages') are left out.
             var retail = item.GetProperty("packets").EnumerateArray().Where(p => !skip.Contains(p.GetProperty("linker").GetString()!)).ToList();

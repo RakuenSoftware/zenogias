@@ -39,6 +39,22 @@ public sealed class FileSaveChoice
     /// <summary>The question's answer (801caa38's s0): Yes with cursor 2, No with cursor 3.</summary>
     public bool Yes { get; private set; }
     private int _idle;
+    /// <summary>
+    /// The frames 801d2f4c shows before its caller's loop reads the pad: the window's opening (801d3b00 on slot 2, bch x 40h:
+    /// six calls, the frames 801d2fd8 shows) and its text's two frames (801d3274, 801d327c). Presses are lost meanwhile.
+    /// </summary>
+    public const int MessageOpening = 8;
+    private int _message = -1;
+    /// <summary>Frames shown since the current message's 801d2f4c call, before the one being drawn (0 on its first).</summary>
+    public int MessageShown { get; private set; }
+    /// <summary>The current message's window is open and its loop reads the pad.</summary>
+    public bool MessageOpen => Message < 0 || MessageShown >= MessageOpening;
+
+    /// <summary>One frame shown (call once per drawn frame, after drawing it).</summary>
+    public void Frame() { Track(); MessageShown++; }
+
+    /// <summary>A new message restarts the window's opening.</summary>
+    private void Track() { if (Message != _message) { _message = Message; MessageShown = 0; } }
 
     /// <param name="cards">Per port whether a formatted card is in it (work[32ch]+4fe4h).</param>
     /// <param name="files">Per card its files' count (they take its first blocks).</param>
@@ -80,6 +96,15 @@ public sealed class FileSaveChoice
     /// <summary>One pad code (0 right, 1 down, 2 left, 3 up, 4 confirm, 5 cancel; others nothing).</summary>
     public FileSaveResult Press(int code)
     {
+        Track();
+        if (!MessageOpen) return FileSaveResult.None;
+        var result = Step(code);
+        Track();
+        return result;
+    }
+
+    private FileSaveResult Step(int code)
+    {
         switch (Stage)
         {
             case FileSaveStage.Blocks:
@@ -112,6 +137,6 @@ public sealed class FileSaveChoice
     public void Written()
     {
         if (Stage != FileSaveStage.Writing) throw new InvalidOperationException("Nothing is being written.");
-        Stage = FileSaveStage.Finished; _idle = 0;
+        Stage = FileSaveStage.Finished; _idle = 0; Track();
     }
 }

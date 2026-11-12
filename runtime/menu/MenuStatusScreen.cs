@@ -47,6 +47,26 @@ public static class MenuStatusScreen
     /// <see cref="MenuArcs.OptionsUnfold"/>, four frames an option); then the loop (<see cref="Draw"/>). Returns false while
     /// the opening lasts.
     /// </summary>
+    /// <summary>
+    /// The frame an option of Status opens on (Equip 801e0f78 / Abilities 801ddf24 from Status's loop, Confirm on its row):
+    /// Status's page, stat block, names, strips and cursor unlinked and the option's screen not yet built: the cursor's draw
+    /// mode, the play time, the markers at the option's place, the play-time window, the dimmed arc, Status's options while the option keeps them
+    /// (<paramref name="options"/>: Abilities' 801ddf24 links them as Status left them, Equip's screen has none), the backdrop.
+    /// The next frame is the option's loop (the screen matrix is the loop's settled one: no zoom, no slide).
+    /// </summary>
+    /// <param name="markers">The markers' place (801ea16c index) the option's set-up moved them to.</param>
+    public static void OptionOpening(MenuProgram program, MenuStatusView view, bool options, int markers, MenuOrderTable table)
+    {
+        void Add(MenuPacket packet) => table.Add(Entry, packet);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        MenuMainScreen.PlayTime(program, view.PlayTicks, Add);
+        MenuMarkers.Draw(program, markers, view.ListedMembers, Add);
+        MenuWindows.Link(program, table, [MenuMainScreen.Windows[1]]);
+        MenuArcs.Dimmed(program, view.MainCursor, Add);
+        if (options) MenuArcs.Options(program, 0, view.MainCursor, view.Cursor, 3, Add);
+        MenuMainScreen.Backdrop(table);
+    }
+
     public static bool Entering(MenuProgram program, MainMenuView main, MenuStatusView view, int frame, MenuOrderTable table, MenuScreenMatrix? start = null) => MenuEntry.PageOpening(program, main, Pieces(program, view), frame, table, start);
 
     /// <summary>The entry closing frame by frame (<see cref="MenuEntry.PageClosing"/>); true once <paramref name="top"/> has

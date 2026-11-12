@@ -46,9 +46,16 @@ SCRIPTS = {'shop-main': [8] * 60, 'shop-buy': [8] * 40 + [4] + [8] * 60,
            # Fei chosen (Confirm): his worn accessories as the Sell list; one chosen.
            'shop-sell-worn': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60 + [4] + [8] * 60,
            'shop-sell-worn-chosen': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60 + [4] + [8] * 60 + [0] + [8] * 20}
+# Closings: Buy's list left with Cancel (nothing chosen), back on the first screen; Sell's list left with Cancel (back on the
+# categories), then the categories left with Cancel (back on the first screen).
+SCRIPTS['shop-buy-close'] = SCRIPTS['shop-buy'] + [5] + [8] * 80
+SCRIPTS['shop-sell-close'] = SELL + [5] + [8] * 60 + [5] + [8] * 60
 MERCHANTS = {'shop-buy-weapon': 3, 'shop-buy-scrolled': 3}
 # Screens recorded frame by frame: the opening, Sell's categories unfold, Buy's entry.
-ANIMATED = {'shop-main', 'shop-sell-categories', 'shop-buy'}
+# Recorded from a later frame: 'shop-sell-close' from the categories' loop before Items' Confirm (the Sell list's entry, its
+# Cancel back to the categories, their Cancel back to the first screen).
+FRAMES_FROM = {'shop-sell-close': 290}
+ANIMATED = {'shop-main', 'shop-sell-categories', 'shop-buy', 'shop-buy-close', 'shop-sell-close'}
 
 
 class Merchant(Machine):
@@ -120,8 +127,9 @@ def main():
         text = [line for words in frame for line in lines(words)]
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
         # 'shop-main' frame by frame: the opening (801cc024, the arc unfold, then the loop).
-        every = [[l for p in f for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f in machine.frames] if name in ANIMATED else None
-        screens.append(dict(name=name, merchant=MERCHANTS.get(name, MERCHANT), script=script, frames=len(machine.frames), settled=settled, list_cursor_calls=ticks[1], lines=text, vram=rects, frame_lines=every))
+        start = FRAMES_FROM.get(name, 0)
+        every = [[l for p in f for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f in machine.frames[start:]] if name in ANIMATED else None
+        screens.append(dict(name=name, merchant=MERCHANTS.get(name, MERCHANT), script=script, frames=len(machine.frames), frame_from=start, settled=settled, list_cursor_calls=ticks[1], lines=text, vram=rects, frame_lines=every))
         print('SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d' % (name, len(machine.frames), settled, len(frame), len(text), len(rects)))
     cases = wearers(image)
     print('SHOP_WEARERS_RETAIL cases=%d' % len(cases))

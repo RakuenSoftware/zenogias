@@ -75,7 +75,10 @@ public sealed partial class XenoFieldHost
         const float Unit = 64f, Fine = 64f * 4096f;
         engine.StartDelay = bank.StartDelay; engine.EndDelay = Math.Max(1, (int)bank.EndDelay);
         engine.Shape = bank.Shape.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // 800a9ab8: the packet's rate bits are (blend + 1) & 3: 0 adds (rate 1), 1 subtracts (2), 2 adds a quarter (3, B + F/4,
+        // drawn as an add of the quarter colour, as the model and sprite paths do), 3 mixes (0).
         engine.Blend = bank.Blend switch { 1 => "subtract", 3 => "mix", _ => "add" };
+        float gain = bank.Blend == 2 ? .25f : 1f;
         engine.RangeMode = (bank.Flags & 0x40) != 0 ? "line" : (bank.Flags & 0x80) != 0 ? "circle" : "random";
         engine.RandomRotation = (bank.Flags & 1) != 0;
         engine.Depth = bank.Order <= 3 ? (ParticleDepth)bank.Order : throw new InvalidOperationException($"Particle depth order {bank.Order} (fe 93) has no drawing order.");
@@ -85,8 +88,8 @@ public sealed partial class XenoFieldHost
         engine.Speed = bank.Speed / Fine; engine.SpeedScale = bank.SpeedScale;
         engine.StartRange = bank.StartRange / Unit; engine.EndRange = bank.EndRange / Unit;
         engine.Size = new(bank.Width / 4096f, bank.Height / 4096f); engine.SizeDelta = new(bank.WidthDelta / 4096f, bank.HeightDelta / 4096f);
-        engine.Color = new(bank.Red / 128f, bank.Green / 128f, bank.Blue / 128f);
-        engine.ColorDelta = new((sbyte)bank.RedDelta / 128f, (sbyte)bank.GreenDelta / 128f, (sbyte)bank.BlueDelta / 128f);
+        engine.Color = new(bank.Red / 128f * gain, bank.Green / 128f * gain, bank.Blue / 128f * gain);
+        engine.ColorDelta = new((sbyte)bank.RedDelta / 128f * gain, (sbyte)bank.GreenDelta / 128f * gain, (sbyte)bank.BlueDelta / 128f * gain);
         engine.Angle = bank.Angle * Mathf.Tau / 4096;
         for (int view = 0; view < 8; view++) engine.ViewOffsets[view] = new(bank.Views[2 * view] / Unit, bank.Views[2 * view + 1] / Unit);
     }
