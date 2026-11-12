@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Xeno.Combat;
 using Xeno.Disc;
 
@@ -23,6 +24,16 @@ public partial class DiscBattleView
     private XenoDisc? _disc;
     private BattleResultScreen? _result;
     private int _held, _pressed;
+    /// <summary>The HUD drawn as retail packets (<see cref="BattleHudFrame"/>) through the one packet presenter over the
+    /// PlayStation's 320 x 224 frame.</summary>
+    private BattleHudFrame? _hudFrame;
+    private readonly MenuFramePresenter _hudPresenter = new();
+    private CanvasLayer? _hudLayer;
+    private Wol.Engine.Ui.ScreenPolygonCanvas? _hudCanvas;
+    private readonly BattleHudMember[] _hudMembers = new BattleHudMember[3];
+    private bool _hudOpened;
+    /// <summary>The packets of the HUD frame shown last (for validators).</summary>
+    public Xeno.Menu.MenuOrderTable? HudFrame => _hudFrame?.Table;
 
     /// <summary>The victory result program (801e252c) on the result interface decoded from the disc (directory 18 file 0),
     /// one battle tick at a time with this tick's newly pressed buttons; true once the player closed it.</summary>
@@ -60,6 +71,13 @@ public partial class DiscBattleView
         var markers = new string?[BattleState.SlotCount];
         for (int slot = 0; slot < BattleState.SlotCount; slot++) if (state[slot].Filled) markers[slot] = (MarkerActorBase + slot).ToString(System.Globalization.CultureInfo.InvariantCulture);
         _hud = new BattleHud(Field, _interface, markers);
+        // The combat interface's uploads (glyph sprites, each slot's portrait) into the battle's one VRAM.
+        var party = new int[3];
+        for (int slot = 0; slot < 3; slot++) party[slot] = state[slot].Filled ? state[slot].Character.Id : -1;
+        _hudFrame = new BattleHudFrame(BattleHudSource.Load(disc, Vram, party));
+        _hudPresenter.Vram = Vram;
+        _hudLayer = new CanvasLayer { Layer = 1 }; AddChild(_hudLayer);
+        _hudCanvas = MenuFramePresenter.Canvas(); _hudLayer.AddChild(_hudCanvas);
         Playback.Interface = PresentAction;
     }
 
@@ -88,16 +106,51 @@ public partial class DiscBattleView
         if (_hud == null) return;
         var state = Encounter.State;
         if (state.Queue.Playback.Requested != _impactRequest) { _impactRequest = state.Queue.Playback.Requested; _impactShown = false; }
-        if (_result != null) { _hud.Hide(state); return; }
+        if (_result != null) { _hud.Hide(state); _hudCanvas?.Show([], MenuFramePresenter.Frame); return; }
         if (state.Cycle.Stage == TurnStage.Finished || state.Queue.Playback.AwaitingPlayback) _hud.HideCommands();
         else _hud.PresentCommands(Encounter);
         if (state.Queue.NameNext && state.Queue.Actor is { Slot: >= 3 } named) { _interface!.DrawAttackName(named.Slot - 2, 0, false); state.Queue.NameNext = false; }
         // A sprite without a drawn frame stands at height 0 until its first frame shows.
         _hud.PresentStatus(Encounter, ref _impactShown, static _ => 0);
+        PresentHudFrame();
+    }
+
+    /// <summary>The party window of this frame as retail packets: each party slot from the live combatant, the HUD mode
+    /// 800c3e4c (the battle event's, 1 without one) and 800c492a (the effect interpreter's sub 6ah).</summary>
+    private void PresentHudFrame()
+    {
+        if (_hudFrame == null || _hudCanvas == null) return;
+        var state = Encounter.State;
+        for (int slot = 0; slot < 3; slot++)
+        {
+            var actor = state[slot];
+            if (!actor.Filled) { _hudMembers[slot] = default; continue; }
+            var character = actor.Character; var gear = character.Gear;
+            // The slot's HUD state is its command phase: 8008023c sets it when the player's input begins (80080160), 800809a0
+            // clears it when the command is given, before the action plays.
+            bool turn = state.Cycle.Stage == TurnStage.Active && state.Cycle.Slot == slot && Encounter.PlayerCanAct;
+            _hudMembers[slot] = new(true, character.Id, actor.Mounted, actor.Mounted ? 2 : 1, actor.Hp, actor.MaxHp, character.ApStock, gear.Fuel, gear.MaxFuel,
+                actor.Readiness, actor.ReadinessSaved, actor.Status7c, actor.Mounted ? gear.Status84 : character.Status84, actor.Mounted ? gear.Status86 : character.Status86, turn ? 1 : 0, turn);
+        }
+        int mode = state.Script?.CameraMode ?? 1;
+        if (!_hudOpened)
+        {
+            // The battle opens in HUD mode 2 (80071180) and draws a frame (800716d8 at 80071238) before 80071304 sets mode 1:
+            // 800764ec runs 80073538, which marks every idle
+            // slot's AP parts drawable before the first command phase.
+            _hudOpened = true;
+            _hudFrame.Draw(_hudMembers.Select(m => m with { State = 0, Commanding = false }).ToArray(), 2, false);
+        }
+        var table = _hudFrame.Draw(_hudMembers, mode, Playback.Vm.Flag800c492a);
+        // 8008a9c0(0) and (1) after the frame's draw: the gauge colours run (8008a144) in modes 1 and 2.
+        if (mode != 0) { bool written = _hudFrame.Tick(); written |= _hudFrame.Tick(); if (written) _hudPresenter.Invalidate(); }
+        var shown = _hudCanvas.Show(_hudPresenter.Polygons(table.Drawn()), MenuFramePresenter.Frame);
+        if (shown != Error.Ok) throw new InvalidOperationException($"The battle HUD frame was refused by the canvas: {shown}.");
     }
 
     private void RetireInterface()
     {
         _interface?.Dispose(); _resultInterface?.Dispose(); _interface = _resultInterface = null; _hud = null;
+        _hudPresenter.Dispose(); _hudFrame = null; _hudLayer?.QueueFree(); _hudLayer = null; _hudCanvas = null;
     }
 }

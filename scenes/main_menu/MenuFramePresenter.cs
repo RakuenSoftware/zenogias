@@ -17,6 +17,7 @@ namespace Xeno;
 /// flipped, no culling: the GPU fills either winding). The canvas (<see cref="Canvas"/>) samples each of the frame's pixels
 /// once at its integer corner, as the GPU does at 320 x 224, so a scaled or squashed quad reads the texels retail reads. Raw texture: white; otherwise texel × colour/128. Semi-transparent: the page's blend rate for texels with the
 /// STP bit (rate 0: half over half, 1: add, 2: subtract, 3: add a quarter).</item>
+/// <item>POLY_GT4 as POLY_FT4 with one colour per corner (texel × the corner's colour / 128).</item>
 /// <item>POLY_F4 / POLY_G4: the colour(s), semi-transparent through the current draw mode's blend rate.</item>
 /// <item>LINE_F2 / flat poly-lines: each segment a one-pixel band from its first to its last pixel.</item>
 /// </list>
@@ -46,12 +47,15 @@ public sealed class MenuFramePresenter : IDisposable
                 if (code is 0xe1) { mode = (int)(w[at] & 0x7ff); at++; continue; }
                 if (code is >= 0xe2 and <= 0xe6 || w[at] == 0) { at++; continue; }
                 Vector2 P(int i) => new((short)(w[i] & 0xffff), (short)(w[i] >> 16));
-                if (code is >= 0x2c and <= 0x2f)
+                if (code is >= 0x2c and <= 0x2f or >= 0x3c and <= 0x3f)
                 {
-                    bool semi = (code & 2) != 0, raw = (code & 1) != 0;
-                    int clut = (int)(w[at + 2] >> 16), page = (int)(w[at + 4] >> 16 & 0xffff);
-                    Span<int> us = [(int)(w[at + 2] & 0xff), (int)(w[at + 4] & 0xff), (int)(w[at + 6] & 0xff), (int)(w[at + 8] & 0xff)];
-                    Span<int> vs = [(int)(w[at + 2] >> 8 & 0xff), (int)(w[at + 4] >> 8 & 0xff), (int)(w[at + 6] >> 8 & 0xff), (int)(w[at + 8] >> 8 & 0xff)];
+                    // POLY_FT4 (words: colour, then xy / uv+clut, xy / uv+page, xy / uv, xy / uv) or POLY_GT4 (each corner
+                    // its own colour word before its xy): texel × the corner's colour / 128 (raw: white).
+                    bool shaded = code >= 0x3c, semi = (code & 2) != 0, raw = (code & 1) != 0; int stride = shaded ? 3 : 2;
+                    int Xy(int corner) => at + 1 + corner * stride; int Uv(int corner) => Xy(corner) + 1;
+                    int clut = (int)(w[Uv(0)] >> 16), page = (int)(w[Uv(1)] >> 16 & 0xffff);
+                    Span<int> us = [(int)(w[Uv(0)] & 0xff), (int)(w[Uv(1)] & 0xff), (int)(w[Uv(2)] & 0xff), (int)(w[Uv(3)] & 0xff)];
+                    Span<int> vs = [(int)(w[Uv(0)] >> 8 & 0xff), (int)(w[Uv(1)] >> 8 & 0xff), (int)(w[Uv(2)] >> 8 & 0xff), (int)(w[Uv(3)] >> 8 & 0xff)];
                     int u0 = Math.Min(Math.Min(us[0], us[1]), Math.Min(us[2], us[3])), u1 = Math.Max(Math.Max(us[0], us[1]), Math.Max(us[2], us[3]));
                     int v0 = Math.Min(Math.Min(vs[0], vs[1]), Math.Min(vs[2], vs[3])), v1 = Math.Max(Math.Max(vs[0], vs[1]), Math.Max(vs[2], vs[3]));
                     // The texels from the smallest to the largest coordinate, both included: a flipped quad reads its
@@ -60,13 +64,18 @@ public sealed class MenuFramePresenter : IDisposable
                     int width = Math.Min(u1 - u0 + 1, 256 - u0), height = Math.Min(v1 - v0 + 1, 256 - v0);
                     int blend = page >> 5 & 3;
                     var texture = Texture(page, clut, u0, v0, width, height, semi && blend == 0);
-                    var tint = raw ? Colors.White : Shade(w[at]);
-                    if (semi && blend == 3) tint = new Color(tint.R * .25f, tint.G * .25f, tint.B * .25f, tint.A);
-                    var corners = new[] { P(at + 1), P(at + 3), P(at + 5), P(at + 7) };
+                    var tints = new Color[4];
+                    for (int i = 0; i < 4; i++)
+                    {
+                        var tint = raw ? Colors.White : Shade(shaded ? w[at + i * 3] : w[at]);
+                        if (semi && blend == 3) tint = new Color(tint.R * .25f, tint.G * .25f, tint.B * .25f, tint.A);
+                        tints[i] = tint;
+                    }
+                    var corners = new[] { P(Xy(0)), P(Xy(1)), P(Xy(2)), P(Xy(3)) };
                     var uv = new Vector2[4];
                     for (int i = 0; i < 4; i++) uv[i] = new((us[i] - u0) / (float)width, (vs[i] - v0) / (float)height);
-                    polygons.Add(new(texture, corners, uv, [tint, tint, tint, tint], semi ? Blend(blend) : CanvasItemMaterial.BlendModeEnum.Mix));
-                    at += 9;
+                    polygons.Add(new(texture, corners, uv, tints, semi ? Blend(blend) : CanvasItemMaterial.BlendModeEnum.Mix));
+                    at += shaded ? 12 : 9;
                 }
                 else if (code is >= 0x28 and <= 0x2b)
                 {
