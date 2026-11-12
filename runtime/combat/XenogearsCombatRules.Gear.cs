@@ -117,7 +117,7 @@ public sealed partial class XenogearsCombatRules
 
     private static int Roll(XenoWorld world)
     {
-        uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;return (int)((seed>>16)&32767);
+        return world.NextRandom();
     }
 
     /// <summary>Retail 8009d3a0: 1 hit, 2 graze, 3 miss.</summary>

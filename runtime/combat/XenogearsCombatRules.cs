@@ -63,7 +63,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                             var targets = below ? profile.Below : profile.Above;
                             int target = stat switch { 0 => targets.MaxHp, 1 => targets.Attack, 2 => targets.Defence, 3 => targets.Hit, 4 => targets.Evade, 5 => targets.MaxEp, 6 => targets.Ether, _ => targets.EtherDefence };
                             int denominator = (below ? stat == 5 ? 99 : 100 : stat == 0 ? 201 : 200) - level;
-                            seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                            seed = world.NextSeed();
                             int roll = (int)((seed >> 16) & 32767) % 100;
                             int score = unchecked(target - current + (stat == 0 && below ? 99 - level : 0));
                             if (stat == 0)
@@ -215,7 +215,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     var enemy = battle[slot];
                     for (int priority = 0; priority < 2; priority++)
                     {
-                        seed = unchecked(seed * 1103515245u + 12345u); int fullRoll = (int)((seed >> 16) & 32767), roll = fullRoll % 100;
+                        seed = world.NextSeed(); int fullRoll = (int)((seed >> 16) & 32767), roll = fullRoll % 100;
                         world.RandomSeed = seed; results.DropRoll = roll; results.DropQuotient = fullRoll - roll;
                         var drop = priority == 0 ? enemy.PrimaryDrop : enemy.SecondaryDrop;
                         if (roll >= drop.Chance && !(priority == 0 && trader)) continue;
@@ -638,7 +638,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         {
             var actor=arguments.Attacker;var cycle=battle.Cycle;
             if (actor==null || actor.Slot is <0 or >2 || !ReferenceEquals(battle[actor.Slot],actor) || cycle.Slot!=actor.Slot || battle.Phase!=BattlePhase.Player || cycle.Stage!=TurnStage.Active || cycle.Requested==cycle.Completed || battle.Queue.Requested!=battle.Queue.Completed || battle.FormationCommitted || !actor.Filled || actor.Hp<=0 || (actor.Status7c&0x8000)!=0 || (actor.CommandTable&0x80)!=0) return new(false,"The current player cannot attempt escape.");
-            uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
+            uint seed=world.NextSeed();
             battle.EscapeRoll=(int)((seed>>16)&32767)%100;battle.EscapeSucceeded=battle.EscapeRoll<50;battle.Timing.Enabled=false;
             // 800835b4: a successful escape sets the end byte (0x40) and closes the command phase like any other, so it counts.
             if (battle.EscapeSucceeded) { battle.Phase=cycle.Result=BattlePhase.Escaped;cycle.Stage=TurnStage.Finished;battle.Rewards.ResultCode=0x40;CommandPhaseReturned(world,battle); }
@@ -695,7 +695,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 for (int draws = 0; ; draws++)
                 {
                     if (draws >= 4096) return new(false, "Enemy target selection exceeds its draw bound.");
-                    seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed; int bit = 1 << ((int)((seed >> 16) & 255) % 3);
+                    seed = world.NextSeed(); int bit = 1 << ((int)((seed >> 16) & 255) % 3);
                     if ((eligible & bit) != 0) { selected = bit; break; }
                     tested |= bit; if (tested == 7) break;
                 }
@@ -719,7 +719,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 int pick = 0;
                 if (candidateCount > 1)
                 {
-                    world.RandomSeed = unchecked(world.RandomSeed * 1103515245u + 12345u);
+                    world.NextSeed();
                     pick = (int)((world.RandomSeed >> 16) & 255) % candidateCount;
                 }
                 memory.Words[arguments.Variable] = candidateCount == 0 ? (ushort)0 : (ushort)(1 << candidates[pick]);
@@ -865,7 +865,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             while (count < BattleState.SlotCount)
             {
                 if (++draws > 32768) return new(false, "Battle turn permutation exceeds its execution bound.");
-                seed = unchecked(seed * 1103515245u + 12345u); int slot = (int)((seed >> 16) & 255) % BattleState.SlotCount;
+                seed = world.NextSeed(); int slot = (int)((seed >> 16) & 255) % BattleState.SlotCount;
                 if ((used & (1 << slot)) != 0) continue;
                 used |= 1 << slot; timing.Order[count++] = slot;
             }
@@ -941,7 +941,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             var attacker=arguments.Attacker;var target=arguments.Target;
             if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled)return new(false,"Invalid combat participant.");
             foreach(ref var damage in battle.Damage.AsSpan()){damage.Type=-1;damage.Amount=0;}
-            uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
+            uint seed=world.NextSeed();
             if(arguments.Accuracy<(int)((seed>>16)&32767)%100){battle.Damage[target.Slot].Type=6;return CommandResult.Success;}
             var actor=target.Character;int mask=arguments.Mask;
             if((mask&0x80)!=0)actor.Status7c&=0xc000;
@@ -998,7 +998,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 //  4 one                  5 pilot HP         6 maximum HP, then capped to 9999
                 //  7 on foot: set bit 1 of +7c and +80 (amount stays 0); mounted: miss (type 6).
                 int accuracy=arguments.AccuracyMode==0?a.SpecialAccuracy:arguments.Accuracy;
-                uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
+                uint seed=world.NextSeed();
                 if((int)((seed>>16)&32767)%100>accuracy)packet.Type=6;
                 else
                 {
@@ -1051,7 +1051,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 int difference = a.Hit + arguments.HitModifier - t.Evade;
                 int modifier = ((aStatus & 0x400) != 0 ? -50 : 0) + ((aAccuracy & 0x1000) != 0 ? 30 : 0);
                 int avoid = (tAccuracy & 0x800) != 0 ? 50 : 0;
-                seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                seed = world.NextSeed();
                 int roll = (int)((seed >> 16) & 32767) % 100, delta = unchecked((short)(roll - difference));
                 if ((t.EntityFlags & 1) != 0) hit = roll > 94 ? 1 : 2;
                 else if ((tAccuracy & 0x20) != 0) hit = delta < 50 ? 1 : 3;
@@ -1062,7 +1062,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if (delta >= threshold) hit = 3;
                     else
                     {
-                        seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                        seed = world.NextSeed();
                         roll = (int)((seed >> 16) & 32767) % 100; delta = unchecked((short)(roll - difference));
                         threshold = unchecked((short)(threshold - 5)); hit = delta >= threshold ? 2 : 1;
                     }
@@ -1087,7 +1087,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             else
             {
                 int spread = amount < 10 ? 2 : amount / 10 + 2;
-                seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                seed = world.NextSeed();
                 amount = unchecked(amount + (int)((seed >> 16) & 32767) % spread);
             }
             if (hit == 1) { amount = Math.Max(1, amount); packet.Type = 0; }
@@ -1111,7 +1111,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             if (arguments.Operation == CombatOperation.Drain)
             {
                 foreach (ref var result in battle.Damage.AsSpan()) { result.Type = -1; result.Amount = 0; }
-                seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                seed = world.NextSeed();
                 int roll = (int)((seed >> 16) & 32767) % 100, mode = arguments.StatSelector;
                 int accuracy = arguments.AccuracyMode == 0 ? a.SpecialAccuracy : arguments.Accuracy;
                 if (roll > accuracy || mode is 2 or 3 && ((t.Status88 | t.Status8a) & 0x200) != 0) { packet.Type = 6; return CommandResult.Success; }
@@ -1138,13 +1138,13 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 int status80 = t.Status80 & 0xefff;
                 if ((status80 & 0x2000) != 0)
                 {
-                    seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                    seed = world.NextSeed();
                     if (((seed >> 16) & 32767) % 100 < 70) status80 &= 0xdfff;
                 }
                 t.Status80 = status80;
                 if ((t.Status32 & 0x80) != 0)
                 {
-                    seed = unchecked(seed * 1103515245u + 12345u); world.RandomSeed = seed;
+                    seed = world.NextSeed();
                     int threshold = t.CommandLoadout == 0 ? 80 : 60;
                     amount = ((seed >> 16) & 32767) % 100 < threshold ? amount / 2 : unchecked(amount + amount / 2);
                     packet.Amount = amount;
@@ -1234,7 +1234,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         if (slot < 3) score = unchecked(score - participant.ActionModifier);
         score = slot < 3 && score <= 0 ? 9 : unchecked(score * 9);
         if (score > 165) score = 160;
-        uint seed = unchecked(world.RandomSeed * 1103515245u + 12345u); world.RandomSeed = seed;
+        uint seed = world.NextSeed();
         return (165 - score - ((int)((seed >> 16) & 7) - 4)) & 255;
     }
 
@@ -1257,7 +1257,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         if(target.Mounted)return false;
         // 800979a4: an entity flagged 80h (+15a) refuses every status before the draw.
         if((target.Character.EntityFlags&0x80)!=0)return false;
-        uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
+        uint seed=world.NextSeed();
         if((accuracy&255)<(int)((seed>>16)&32767)%100)return false;
         var t=target.Character;group&=255;mask&=0xffff;
         // First table (800703c0): immunity checks and the conditions a new one replaces.
