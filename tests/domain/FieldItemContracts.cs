@@ -21,7 +21,7 @@ internal static class FieldItemContracts
     public static void Run(string file)
     {
         using var fixture=JsonDocument.Parse(File.ReadAllText(file));var root=fixture.RootElement;
-        var catalog=new MainMenuCatalog(root.GetProperty("catalog"));int effects=0,frames=0,sessions=0;
+        var catalog=MenuCatalogSource.MainMenu;int effects=0,frames=0,sessions=0;
         foreach(var test in root.GetProperty("effects").EnumerateArray())
         {
             var member=new CharacterState(0);Write(member,test.GetProperty("before"));

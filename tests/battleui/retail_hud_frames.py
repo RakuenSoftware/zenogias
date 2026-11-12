@@ -45,6 +45,7 @@ CONTAINER, OT, HEAP, HEAP_END = 0x80100000, 0x801dfc00, 0x80110000, 0x80150000
 ENTITY = 0x800ccce8
 PARTY, TYPES, LAYOUT, AP, MODE, HIDDEN = 0x800d2d24, 0x800c3eb6, 0x800d3280, 0x800d32a0, 0x800c3e4c, 0x800c492a
 BUFFER = 0x800ccb34
+FONT, SYSTEM, NAMES = 0x80170000, 0x80172000, 0x8017a000
 
 
 def parts(data):
@@ -57,13 +58,17 @@ class Machine:
     def __init__(self, disc):
         with XenogearsDisc(disc) as d:
             exe = d.executable(); overlay = unpack(d.file(38)); self.container = d.file(d.dirs[12] + 1); program = d.file(d.dirs[12] + 2)
+            # The dialogue font (directory 1 file 4), the system texts (directory 1 file 5) and the enemy sets' files (directory
+            # 13, file 2 * set: the name table at u16 +30h), for the labels 80034eac renders.
+            self.font = unpack(d.file(d.dirs[1] + 4)); self.system = unpack(d.file(d.dirs[1] + 5))
+            self.sets = [d.file(d.dirs[13] + 2 * k) for k in range(64)]
         c = self.cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN); c.mem_map(0, 0x200000); c.mem_map(0x1f800000, 0x10000)
         for bios in (0xa0, 0xb0, 0xc0): c.mem_write(bios, struct.pack('<2I', 0x03e00008, 0))
         load, size = struct.unpack_from('<II', exe, 24); c.mem_write(P(load), exe[2048:2048 + size]); c.reg_write(UC_MIPS_REG_GP, struct.unpack_from('<I', exe, 0x14)[0])
         c.mem_write(P(BASE), overlay); c.mem_write(P(PROGRAM), program); c.mem_write(P(CONTAINER), self.container)
         self.vram = bytearray(1024 * 512 * 2); self.heap = HEAP; self.stubs = {}
         ret = lambda m: m.reg_write(UC_MIPS_REG_V0, 0)
-        for address in (0x8004495c, 0x80044764, 0x800445d0, 0x80044534, 0x8004b54c, 0x80045d5c): self.stubs[address] = ret
+        for address in (0x8004495c, 0x80044764, 0x800445d0, 0x80044534, 0x8004b54c, 0x80045d5c, 0x800320a4): self.stubs[address] = ret
         self.stubs[0x800448f8] = self.store_image
         self.stubs[0x8008abb8] = self.malloc; self.stubs[0x80031bdc] = self.malloc; self.stubs[0x800320e8] = ret
         self.stubs[0x80044894] = self.load_image
@@ -137,6 +142,14 @@ class Machine:
         for slot in range(3): self.w(PARTY + slot, case['party'][slot]['character'] if slot < len(case['party']) and case['party'][slot] else 0x7f, 'B')
         self.call(0x8002dde4, self.call(0x80032e88, self.part(1)), 0, 0, 0, stack=(0, 0, 0))
         self.w(0x800d2f5c, self.call(0x80032e88, self.part(0)))
+        # 801e56c4: the text palette at (0, 1f0h) (80033698: the executable's 32 colours 80050190; CLUTs 800595d4 / 80059414).
+        self.call(0x80033698, 0, 0x1f0)
+        # The font (80033558) and the system texts (800335f4) as the boot leaves them; the enemy set's name table at 800c3ddc
+        # (the set file's u16 +30h on).
+        self.cpu.mem_write(P(FONT), bytes(self.font)); self.call(0x80033558, FONT)
+        self.cpu.mem_write(P(SYSTEM), bytes(self.system)); self.call(0x800335f4, SYSTEM)
+        data = self.sets[case.get('enemy_set', 1)]; names = data[struct.unpack_from('<H', data, 0x30)[0]:]
+        self.cpu.mem_write(P(NAMES), bytes(names)); self.w(0x800c3ddc, NAMES)
         portraits = self.call(0x80032e88, self.part(35)); self.call(0x80078310, portraits, 0x61)
         seed(self, case)
         # The command loadouts (801e5014, the interface program's battle set-up): per party slot the turn's AP 800d32a4
@@ -146,6 +159,10 @@ class Machine:
         for slot, member in enumerate(case['party']):
             if member is not None and 'turn_ap' in member: self.w(0x800d32a4 + slot * 8, member['turn_ap'], 'B')
         self.call(0x801e5840, 3)
+        # The window colour and blend New Game sets (8001bb74..8001bb98: 800594d4 = 88h, 76h, 54h; 800595a0 = 2), which the
+        # battle windows' fill and frame take at their build (80077454, 80076b00).
+        for i, v in enumerate((0x88, 0x76, 0x54)): self.w(0x800594d4 + i, v, 'B')
+        self.w(0x800595a0, 2)
         self.w(MODE, 2, 'B'); self.call(0x80077990); self.call(0x8007819c)
 
     def clear_ot(self, n=16):
@@ -280,8 +297,56 @@ def seed_gear(m, slot, member):
     m.cpu.mem_write(P(0x800cef10 + slot * 0x690), m.gear_bank(gear.get('gear', 0))[:0x690])
 
 
+COSTS = {4: 3, 6: 1, 7: 2}
+
+
+def interface_events(m, case):
+    """What the battle does to the interface before the frames a case draws, run as retail code:
+      - 'deathblow' {slot, inputs, abilities}: the slot's on-foot attack inputs (800d3014 kinds 4 X, 6 the 1-AP, 7 the 2-AP
+        input) as the attack page's handler 80081b58 takes them: the input codes reset at the turn (80085e78), the turn's AP
+        (+2d4h), then per input the Deathblow test (80081e14: 80085eb4 and at least 3 AP raise +2e4h), the AP spent and the
+        input display 800861d0(kind, slot) (its frame yield 800716d8 returns at once). 'abilities' is the character's
+        Deathblow word (8006ecf4 + 20h * character).
+      - 'enemy_name' {slot, name}: the enemy turn's name (80071d18..80071d8c with [800c3eac]+2d3h = slot and the name byte
+        800c3e3d + slot): label 0 from the set's name table into its strip, window 5 (work2 + b5h).
+      - 'attack_names' {rows: [name...], show: [label...]}: the plan's name rows (80078658(row, 0) over the context rows
+        800d2e5c + 8 * row, +3 the name; the label counter 800c3e8c from 1 as 80071b94 sets it), then 80079e18(label) for
+        each shown label (window 4)."""
+    state = m.r(0x800c3eac)
+    if 'deathblow' in case:
+        spec = case['deathblow']; slot = spec['slot']; character = m.r(PARTY + slot, 'B')
+        m.w(0x8006ecf4 + 0x20 * character, spec.get('abilities', 0), 'H')
+        m.stubs[0x800716d8] = lambda c: c.reg_write(UC_MIPS_REG_V0, 0)
+        m.call(0x80085e78); m.w(state + 0x2e4, 0, 'B'); m.w(state + 0x2dc, 0, 'B')
+        ap = m.r(0x800d32a4 + slot * 8, 'B'); m.w(state + 0x2d4, ap, 'B'); m.w(state + 0x2d5, ap, 'B')
+        case['db_steps'] = []
+        for kind in spec['inputs']:
+            if kind == 4 and m.call(0x80085eb4, 4, slot) & 0xff and m.r(state + 0x2d4, 'B') >= 3: m.w(state + 0x2e4, m.r(state + 0x2e4, 'B') + 1, 'B')
+            m.w(state + 0x2d4, m.r(state + 0x2d4, 'B') - COSTS[kind], 'B'); m.w(0x800d3014, kind, 'B')
+            triggered = m.r(state + 0x2e4, 'B')
+            m.call(0x800861d0, kind, slot)
+            # What the display read: the codes (+2cch, count +2d6h), +2e4h, the slot's command flags +1ch / +1eh / +20h, and
+            # the chain it set (+2dch).
+            count = m.r(state + 0x2d6, 'B')
+            case['db_steps'].append(dict(codes=[m.r(state + 0x2cc + i, 'B') for i in range(count)], triggered=triggered,
+                                         disabled=[m.r(state + 0x40 * slot + 0x1c + 2 * k, 'H') for k in range(3)], chain=m.r(state + 0x2dc, 'B'),
+                                         loadout=m.r(ENTITY + 0x170 * slot + 0x56, 'B'), learned=spec.get('abilities', 0)))
+        del m.stubs[0x800716d8]
+    if 'enemy_name' in case:
+        spec = case['enemy_name']
+        m.w(state + 0x2d3, spec['slot'], 'B'); m.w(0x800c3e3d + spec['slot'], spec['name'], 'B')
+        m.cpu.reg_write(UC_MIPS_REG_S1, 1); m.cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000)
+        m.cpu.emu_start(0x80071d18, 0x80071d8c, count=20000000)
+    if 'attack_names' in case:
+        spec = case['attack_names']; m.w(0x800c3e8c, 1, 'B'); m.w(state + 0x2da, 0, 'B')
+        for row, name in enumerate(spec['rows']):
+            m.w(0x800d2e5c + 8 * row, 12, 'B'); m.w(0x800d2e5f + 8 * row, name, 'B'); m.call(0x80078658, row, 0)
+        for label in spec.get('show', []): m.call(0x80079e18, label)
+
+
 def run(m, case):
     seed(m, case); m.w(BUFFER, 0)
+    interface_events(m, case)
     if 'turn' in case:
         # Idle frames first (the HUD as it stands before the turn), then the turn; the frame recorded is the last drawn one:
         # the turn's HUD draws before its tick, so draw once more.
@@ -334,6 +399,22 @@ CASES = [
     # Character 7's command cells 8..11 (801e5014: template 18), read by the Gear pages' layouts (10h: layout 10): mounted,
     # with no cockpit (8007ff14 builds none for character 7).
     dict(name='ring-character7', turn=0, frames=44, party=[dict(character=7, hp=900, max_hp=1000, mounted=True, fuel=500, max_fuel=900, turn_ap=3, gear=dict(gear=7, level=1))]),
+
+
+    # The on-foot Deathblow input display (800861d0 after each input, linked by 80074eec): inputs only (nothing learned),
+    # the rows the inputs lead to (names two and three inputs on), a trigger (X after a pattern), inputs after a trigger.
+    dict(name='db-unlearned', enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3)], deathblow=dict(slot=0, inputs=[6, 7], abilities=0)),
+    dict(name='db-leads', enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3)], deathblow=dict(slot=0, inputs=[6, 7], abilities=0xffff)),
+    dict(name='db-first', enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=6)], deathblow=dict(slot=0, inputs=[6], abilities=0xffff)),
+    dict(name='db-trigger', enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=7)], deathblow=dict(slot=0, inputs=[6, 6, 4], abilities=0xffff)),
+    dict(name='db-after-trigger', enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=9), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)],
+         deathblow=dict(slot=0, inputs=[6, 6, 4, 7], abilities=0xc000)),
+    dict(name='db-citan', enemies=[3], party=[dict(character=0, hp=50, max_hp=50), dict(character=2, hp=120, max_hp=120, turn_ap=6)], deathblow=dict(slot=1, inputs=[7, 6], abilities=0xffe0)),
+    # The enemy's name (label 0, window 5), the plan's attack names (labels 1.., window 4), in HUD modes 1 and 2.
+    dict(name='enemy-name', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=1)),
+    dict(name='enemy-name-event', mode=2, enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=2)),
+    dict(name='attack-name', enemies=[3], party=[dict(character=0, hp=50, max_hp=50), dict(character=3, hp=200, max_hp=200)], attack_names=dict(rows=[3, 4, 5], show=[2])),
+    dict(name='attack-names-pair', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=1), attack_names=dict(rows=[3, 4], show=[1, 2])),
 ]
 
 

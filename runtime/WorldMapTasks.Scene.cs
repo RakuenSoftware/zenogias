@@ -397,8 +397,9 @@ public sealed partial class WorldMapTasks
     }
 
     /// <summary>800758c0, the map loop's menu path (80071890..800718e8) before the kernel menu: +0x1836 = 1 (the next arrival
-    /// resumes at the saved place, 800733d8), +0x231c = (camera yaw 8009bd3a + 0x2000) &amp; 0x3fff. The saved place
-    /// +0x1820..+0x1824 is the player task's, already stored each frame.</summary>
+    /// resumes at the saved place, 800733d8), +0x231c = (camera yaw 8009bd3a + 0x2000) &amp; 0x3fff, the in-Gear bytes copied
+    /// to +0x183c.. (800758fc) and the body byte test (80075920..80075954). The saved place +0x1820..+0x1824 is the player
+    /// task's, already stored each frame. tests/validate_worldmap_menu.py runs 800758c0..80075958.</summary>
     public void MenuOpening(XenoWorld world)
     {
         if (_cutscene != null) throw new InvalidOperationException("The map menu opened during a cutscene mode.");
@@ -407,11 +408,21 @@ public sealed partial class WorldMapTasks
         world.WorldMap.Resume = 1;
         int yaw = (_owner.Camera ?? throw new InvalidOperationException("The map menu opened before the camera tasks started.")).Yaw;
         world.Resume.Camera = (yaw + 0x2000) & 0x3fff;
+        WorldMapEncounters.CopyGearBytes(world);
         _keptBodyByte = _owner.MenuBodyByte(world);
     }
     /// <summary>8009d14c: the body byte 80059179 as the menu found it.</summary>
     private int _keptBodyByte;
 
-    /// <summary>80075d0c..80075d28, the menu's return: +0x1836 = 0 again and the body byte as it was (80075d28).</summary>
-    public void MenuClosed(XenoWorld world) { world.WorldMap.Resume = 0; world.GearBodyByte = _keptBodyByte; }
+    /// <summary>80075d0c..80075d2c, the menu's return: +0x1836 = 0 again, the body byte as it was (80075d28), then 80075d4c
+    /// against the bytes copied at the opening. The menu's Gear option (801e27f0) boards or leaves one member at a time; the
+    /// per-slot regroup of 80075d4c (a slot's member at its Gear's place, or its Gear at the member's) is modelled only for
+    /// the whole party (L2+R2), so a changed byte is refused here.</summary>
+    public void MenuClosed(XenoWorld world)
+    {
+        world.WorldMap.Resume = 0; world.GearBodyByte = _keptBodyByte;
+        for (int slot = 0; slot < 3; slot++)
+            if ((WorldMapEncounters.InGear(world, slot) ? 1 : 0) != world.WorldMap.GearCopy[slot])
+                throw new InvalidOperationException($"80075d4c after the map menu: party slot {slot}'s in-Gear byte +0x{0x22b1 + slot:x} changed {world.WorldMap.GearCopy[slot]} -> {(WorldMapEncounters.InGear(world, slot) ? 1 : 0)} (the menu's Gear option); the single-slot regroup is not modelled.");
+    }
 }

@@ -61,6 +61,32 @@ internal static class HudFrames
                 foreach (var step in recorded.EnumerateArray()) if (step.TryGetProperty("decorated", out var d) && d.GetInt32() != 0) { seed = step.GetProperty("seed").GetUInt32(); break; }
             var frame = new BattleHudFrame(source, seed);
             if (turnPanel != null) frame.Cockpit.BeginTurn(turnPanel);
+            // The interface events the oracle ran before its frames (retail_hud_frames.interface_events).
+            frame.Labels = source.Labels();
+            int set = item.TryGetProperty("enemy_set", out var es) ? es.GetInt32() : 1;
+            var setFile = disc.DirectoryFile(13, set * 2);
+            var names = setFile.AsSpan(System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(setFile.AsSpan(0x30))).ToArray();
+            byte[] Name(int index) => BattleInterfaceSource.Entry(names, index) ?? throw new InvalidDataException($"Enemy set {set} has no name {index}.");
+            if (item.TryGetProperty("deathblow", out var db))
+            {
+                frame.Deathblow = source.DeathblowDisplay();
+                int slot = db.GetProperty("slot").GetInt32();
+                foreach (var step in item.GetProperty("db_steps").EnumerateArray())
+                {
+                    var codes = step.GetProperty("codes").EnumerateArray().Select(c => (byte)c.GetInt32()).ToArray();
+                    var flags = step.GetProperty("disabled").EnumerateArray().Select(c => c.GetInt32()).ToArray();
+                    frame.Deathblow.Input(codes, step.GetProperty("triggered").GetInt32(), characters[slot], step.GetProperty("loadout").GetInt32(), step.GetProperty("learned").GetInt32(), k => flags[k] != 0);
+                    if (step.GetProperty("triggered").GetInt32() != 0 && frame.Deathblow.Chain >= 0 && frame.Deathblow.Chain != step.GetProperty("chain").GetInt32())
+                        Console.WriteLine($"  {name}: chain ours={frame.Deathblow.Chain} retail={step.GetProperty("chain").GetInt32()}");
+                }
+            }
+            if (item.TryGetProperty("enemy_name", out var en)) frame.Labels.EnemyName(Name(en.GetProperty("name").GetInt32()));
+            if (item.TryGetProperty("attack_names", out var an))
+            {
+                frame.Labels.BeginTurn();
+                foreach (var row in an.GetProperty("rows").EnumerateArray()) frame.Labels.Name(Name(row.GetInt32()));
+                if (an.TryGetProperty("show", out var shown)) foreach (var label in shown.EnumerateArray()) frame.Labels.Show(label.GetInt32());
+            }
             int mode = item.TryGetProperty("mode", out var mo) ? mo.GetInt32() : 1;
             bool hidden = item.TryGetProperty("hidden", out var hi) && hi.GetInt32() != 0;
             // Idle frames before the turn, as the oracle drew them.

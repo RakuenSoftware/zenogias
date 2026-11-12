@@ -296,9 +296,10 @@ public sealed partial class WorldMapEncounters
     public WorldMapGear? ParkedGear => _parkedGear;
     public WorldMapGearFollower? ParkedFollower(int slot) => _parkedFollowers[slot - 1];
 
-    /// <summary>80071594..800715b8: the in-Gear bytes +0x22b1..+0x22b3 are copied to +0x183c..+0x1840 before the toggle
-    /// changes them (80075d4c compares the two to find who boarded or left).</summary>
-    private static void CopyGearBytes(XenoWorld world)
+    /// <summary>80071594..800715b8 (and 800758fc..80075918 as the map menu opens): the in-Gear bytes +0x22b1..+0x22b3 are
+    /// copied to +0x183c..+0x1840 before the toggle (or the menu) changes them (80075d4c compares the two to find who boarded
+    /// or left).</summary>
+    public static void CopyGearBytes(XenoWorld world)
     {
         for (int slot = 0; slot < 3; slot++) world.WorldMap.GearCopy[slot] = (ushort)(InGear(world, slot) ? 1 : 0);
     }
@@ -389,10 +390,12 @@ public sealed partial class WorldMapEncounters
 
     /// <summary>800758c0's body byte (80075920..80075954): the byte is kept (8009d14c) and becomes 1 when the party's place
     /// 8009d55c lies on terrain 4 (80093f18); the menu's return restores the kept value (80075d28). Returns the kept value.</summary>
-    public int MenuBodyByte(XenoWorld world)
+    public int MenuBodyByte(XenoWorld world) => MenuBodyByte(Package, world, _partyX, _partyZ);
+    /// <summary>The same at a given party place (tests/validate_worldmap_menu.py runs 800758c0..80075958).</summary>
+    public static int MenuBodyByte(WorldMapPackage package, XenoWorld world, int x, int z)
     {
         int kept = world.GearBodyByte;
-        if (Package.TerrainType(_partyX, _partyZ) == 4) world.GearBodyByte = 1;
+        if (package.TerrainType(x, z) == 4) world.GearBodyByte = 1;
         return kept;
     }
 

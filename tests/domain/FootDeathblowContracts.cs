@@ -5,13 +5,20 @@ using Xeno.Combat;
 
 namespace Xeno.Tests.Domain;
 
-/// <summary>The installed on-foot Deathblow patterns against the retail trigger 80085eb4 (tests/validate_foot_deathblows.py).</summary>
+/// <summary>The installed on-foot Deathblow patterns against the retail trigger 80085eb4 (tests/validate_foot_deathblows.py), the patterns read from the disc.</summary>
 internal static class FootDeathblowContracts
 {
+    /// <summary>The patterns as the battle source hands them to the encounter (BattleOverlayTables.DeathblowPatterns).</summary>
+    private static FootDeathblowPatterns FromDisc()
+    {
+        using var disc=Xeno.Disc.XenoDisc.OpenImage(MenuCatalogSource.Image??throw new ArgumentException("--foot-deathblow-cases needs --disc-image=<disc1.bin>: the patterns are read from the disc."));
+        var (patterns,rows)=new Xeno.Disc.BattleOverlayTables(disc).DeathblowPatterns();
+        return FootDeathblowPatterns.Import(JsonSerializer.SerializeToElement(new{patterns,rows}));
+    }
     public static void Run(string path)
     {
         using var source=JsonDocument.Parse(File.ReadAllText(path));var root=source.RootElement;
-        var patterns=FootDeathblowPatterns.Import(root.GetProperty("combos"));int cases=0,fired=0;Span<byte> codes=stackalloc byte[FootDeathblowPatterns.Width];
+        var patterns=FromDisc();int cases=0,fired=0;Span<byte> codes=stackalloc byte[FootDeathblowPatterns.Width];
         foreach(var test in root.GetProperty("cases").EnumerateArray())
         {
             var input=test.GetProperty("codes");int count=input.GetArrayLength();if(count>codes.Length)throw new Exception("A retail Deathblow case exceeds the input buffer.");

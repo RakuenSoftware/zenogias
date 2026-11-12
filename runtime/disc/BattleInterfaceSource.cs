@@ -306,7 +306,23 @@ public static class LabelRaster
     public static int[,] Cells(XenoFont font, ReadOnlySpan<byte> encoded, XenoDisc? disc, out int width)
     {
         const int Words = 60;
-        var strip = new ushort[Words * Rows]; int cursor = 0, position = 0;
+        var strip = new ushort[Words * Rows];
+        width = Render(font, encoded, disc, strip, Words, 0, 228);
+        var pixels = new int[Rows, 240];
+        for (int y = 0; y < Rows; y++)
+            for (int x = 0; x < 240; x++) pixels[y, x] = strip[y * Words + x / 4] >> (x % 4 * 4) & 3;
+        return pixels;
+    }
+
+    /// <summary>
+    /// 80034eac(text, buffer, words, plane) over a strip the caller keeps (the battle's label buffers): each character
+    /// stamped (<see cref="Stamp"/>, 80034ffc) into <paramref name="plane"/> of the <paramref name="rowWords"/>-word rows at its
+    /// 4-pixel column, the strip's other bits kept; returns the advance drawn. Characters stop once the next would pass
+    /// <paramref name="limit"/> pixels.
+    /// </summary>
+    public static int Render(XenoFont font, ReadOnlySpan<byte> encoded, XenoDisc? disc, Span<ushort> strip, int rowWords, int plane, int limit)
+    {
+        int cursor = 0, position = 0;
         byte[]? fallback = null;
         while (position < encoded.Length)
         {
@@ -320,15 +336,11 @@ public static class LabelRaster
                 advance = lead == font.Lead && code < font.Trail ? 8 : 12;
                 if (lead == 255 && code == 255) fallback ??= Fallback(disc ?? throw new InvalidDataException("The fallback glyph needs the boot executable."));
             }
-            if (cursor + advance > 228) break;
-            Stamp(strip, Words, cursor / 4, 0, Glyph(font, lead, code, fallback));
+            if (cursor + advance > limit) break;
+            Stamp(strip, rowWords, cursor / 4, plane, Glyph(font, lead, code, fallback));
             cursor += advance;
         }
-        width = cursor;
-        var pixels = new int[Rows, 240];
-        for (int y = 0; y < Rows; y++)
-            for (int x = 0; x < 240; x++) pixels[y, x] = strip[y * Words + x / 4] >> (x % 4 * 4) & 3;
-        return pixels;
+        return cursor;
     }
 
     /// <summary>Rows of a glyph cell: the font's 11 rows with the outline row above and below.</summary>

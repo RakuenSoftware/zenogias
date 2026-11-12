@@ -746,12 +746,31 @@ public sealed partial class FieldInterpreter
                 entity.Flags0 = (entity.Flags0 | 0x200) & ~0x500u;   // 800a0ac8: -0x501 is ~0x500
             }
             entity.ObjectFlags &= 0xffdf;
-            Host.PlaceAtEntry(Actor, Get(2));                                 // 8009fa54(variable 2), 800a0c94
+            EnterAtEntry(Get(2));                                             // 8009fa54(variable 2), 800a0c94
             entity.Flags4 &= ~0x800u;
         }
         entity.Flags0 |= 0x20000;
         entity.Flags4 |= 0x400;
         Advance(3);
+    }
+
+    /// <summary>
+    /// 8009fa54(entry): the actor stands at the entrance row (x, z, walk layer); the row's camera byte (+5; 0xff: variable 8,
+    /// 800a3018) turns the camera to sector ((c + 4) &amp; 7) &lt;&lt; 9 (800af9e6, its goal 800afa0c and 800af9f0 = heading
+    /// &lt;&lt; 16, 8009fac4..8009fb24) and its facing byte (+6; 0xff: variable 6) gives the actor's directions +0x104, +0x106
+    /// and +0x108 (((f - 2) &amp; 7) &lt;&lt; 9 | 0x8000, 8009fb28..8009fb78). A script without the entrance table does nothing.
+    /// </summary>
+    private void EnterAtEntry(int entry)
+    {
+        if (Host.PlaceAtEntry(Actor, entry) is not { } row) return;
+        int sector = row.Camera == 0xff ? Get(8) : row.Camera;
+        int heading = ((sector + 4) & 7) << 9;
+        var camera = Host.Camera;
+        camera.Heading = (short)heading; camera.HeadingGoal = (short)heading; camera.HeadingFixed = heading << 16;
+        int facing = row.Facing == 0xff ? Get(6) : row.Facing;
+        ushort direction = (ushort)((((facing - 2) & 7) << 9) | 0x8000);
+        var actor = Host.Actor(Actor); actor.Direction = direction; actor.Direction106 = direction; actor.Direction108 = direction;
+        Host.ActorChanged(Actor, ActorChange.Direction);
     }
 
     /// <summary>

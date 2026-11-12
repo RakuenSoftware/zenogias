@@ -36,7 +36,8 @@ public sealed class FieldParticleBank
 
     /// <summary>The emission space (fe 8f mode 0..3 as 0x00/0x10/0x20/0x30 in <see cref="Flags"/>).</summary>
     public int Space => Flags >> 4 & 3;
-    /// <summary>The blend selector fe a5 ORs into bits 8.. (low two bits: add, subtract, add, mix).</summary>
+    /// <summary>The blend selector fe a5 ORs into bits 8.. (low two bits: add, subtract, quarter add, mix; 800a9ab8 draws
+    /// rate (b + 1) &amp; 3).</summary>
     public int Blend => Flags >> 8 & 3;
     /// <summary>The depth order fe 93 writes at bit 1.</summary>
     public int Order => Flags >> 1 & 7;

@@ -26,6 +26,8 @@ public partial class DiscFieldView : Node3D
     public XenoVramPictures Vram = null!;
     /// <summary>The full-screen picture (800a5924) over the VRAM words at (704,256).</summary>
     public XenoScreenPicture ScreenPicture = null!;
+    /// <summary>The field compass (80074108), shown while 800b21d1 is clear.</summary>
+    public FieldCompass? Compass;
 
     /// <summary>Validators only: called with each new interpreter before its startup scripts run (analysis skips of
     /// opcodes other lanes own are registered here and reported by the validator).</summary>
@@ -71,6 +73,14 @@ public partial class DiscFieldView : Node3D
             };
             State.RandomEncounters = FieldEncounters.ForSection(archive.Encounters);
             ScreenPicture = XenoScreenPicture.ForDisc(Field, Host, Vram);
+            // 80074108 draws the field compass every frame unless 800b21d1 hides it (fe 52 / fe 51, the control hold): the one
+            // compass owner over the disc's compass art (FieldDiscDocument).
+            if (Field.ScreenLayer == null) Field.CreateScreenLayer();
+            // Retail draws the 3D and the screen parts (dialogue, compass, screen picture, fader) into one 320x224 frame
+            // buffer. The field's 3D shows that frame with square pixels over the viewport's height (FieldProjection), so the
+            // screen layer takes the same frame: 320 x 224 pixels shown 320:224 (the layer's 4:3 shape times 15/14).
+            Field.DialoguePixelAspect = 320f / 224 / (4f / 3);
+            Compass = FieldCompass.Install(Field, document, textures);
             State.Control.Field = loop.FieldId;
             State.Menus.Resume = world.Resume; // the save record's resume words are the campaign's
             // After a full-screen movie the field's texture stream is read into VRAM again (80070488 / 80070508).
@@ -168,21 +178,16 @@ public partial class DiscFieldView : Node3D
 
     /// <summary>
     /// 80078abc, the head of every exit of the field main loop (the battle launch 8007848c, the exits 800785a4 / 800785cc /
-    /// 80078668 / 800786ec): 800798bc writes the body byte 80059179 (<see cref="FieldMenus.StoreVariant"/>). The field's
-    /// variable bank (800c3a68..800c4267, field overlay data) is also the RAM the battle overlay's work word 800c3d64 lies in
-    /// (bank byte 0x2fc): whatever program runs next finds the bank's word there, so the campaign's
-    /// <see cref="XenoWorld.AbilityTargetMask"/> takes it (field init reloads the bank from the record at every start,
-    /// 80070b3c..80070bb4, the restart after a battle included, so a battle's value does not come back).
+    /// 80078668 / 800786ec): 800798bc writes the body byte 80059179 (<see cref="FieldMenus.StoreVariant"/>). (The field's
+    /// variable bank shares its RAM with the battle module's BSS, which the module switch zeroes: see
+    /// <see cref="XenoWorld.AbilityTargetMask"/>.)
     /// </summary>
     private void LeaveMainLoop()
     {
         var world = LiveCampaign; int controlled = Host.ControlledActor;
         int material = (uint)controlled < (uint)Interpreter.Entities.Length ? Host.Actor(controlled).Material : 0;
         State.Menus.StoreVariant(ref world.GearBodyByte, Host.PartyGearGraphics, material);
-        world.AbilityTargetMask = Interpreter.Variables.Read(AbilityTargetMaskByte, true) & 0xffff;
     }
-    /// <summary>800c3d64 - 800c3a68: the bank byte holding the battle's ability target mask.</summary>
-    public const int AbilityTargetMaskByte = 0x2fc;
 
     private MenuFramePresenter _windowPresenter = null!;
     private Wol.Engine.Ui.ScreenPolygonCanvas _windowCanvas = null!;
@@ -212,12 +217,15 @@ public partial class DiscFieldView : Node3D
         DrawBuffer ^= 1;
         State.Pictures.BeginFrame(); // 80073f50: the swap clears the next ordering table (no fe d4 sprite linked yet)
         Interpreter.RecordFrame(); // 80077dac -> 800a31e8: the record step (resume words, clock, Gear places, published words)
-        Host.CameraFrame();
+        // The frame's draw 8007554c -> 800739c0: the actors and their scripts (8008110c -> 800a2030), the view headings from
+        // the camera as it stands (80073a4c, 80073a80), then the camera's step (80073ae4 -> 80073230), then the facings.
         Interpreter.Frame();
         Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
         Host.DrawnViewHeading(); // 800739c0 -> 80073a4c after 8008110c: 800af98e
+        Host.CameraFrame(); // 80073ae4 -> 80073230 after the view headings; then 80071cb4 / 80074108 in the draw
         Interpreter.FacingPass(); // 800739c0 -> 80073c84: facing +0x108 eases; the drawn objects face it
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
+        if (Compass != null) Compass.Visible = !State.CompassHidden; // 800b21d1 as the frame's draw finds it
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
         Host.SpriteFrame(); // 800752c8 -> 80075360: each sprite object's program runs (80023210), the drawings show its frame
         Interpreter.DrawPass(); // 80075c54: field entity +0x40..+0x48 = the drawn position

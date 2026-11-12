@@ -88,17 +88,17 @@ public sealed partial class BattleEncounter
         try
         {
             var positions=source.GetProperty("positions");var routes=source.GetProperty("routes");var accessible=source.GetProperty("accessible");
-            if (positions.GetArrayLength()!=4 || routes.GetArrayLength()!=4 || accessible.GetArrayLength()!=4) throw new ArgumentException("Invalid original formation row count.");
-            State.RowPositions=new Vector3[4][];State.Routes=new BattleWaypoint[4][][];
-            for (int row=0;row<4;row++)
+            if (positions.GetArrayLength()!=8 || routes.GetArrayLength()!=8 || accessible.GetArrayLength()!=8) throw new ArgumentException("Invalid original formation row count.");
+            State.RowPositions=new Vector3[8][];State.Routes=new BattleWaypoint[8][][];
+            for (int row=0;row<8;row++)
             {
-                if (positions[row].GetArrayLength()!=8 || routes[row].GetArrayLength()!=4 || accessible[row].GetArrayLength()!=4) throw new ArgumentException("Invalid original formation layout.");
-                State.RowPositions[row]=new Vector3[8];State.Routes[row]=new BattleWaypoint[4][];
+                if (positions[row].GetArrayLength()!=8 || routes[row].GetArrayLength()!=8 || accessible[row].GetArrayLength()!=8) throw new ArgumentException("Invalid original formation layout.");
+                State.RowPositions[row]=new Vector3[8];State.Routes[row]=new BattleWaypoint[8][];
                 for (int member=0;member<8;member++)
                 {
                     var point=positions[row][member];State.RowPositions[row][member]=new(point.GetProperty("x").GetSingle(),point.GetProperty("y").GetSingle(),point.GetProperty("z").GetSingle());
                 }
-                for (int target=0;target<4;target++)
+                for (int target=0;target<8;target++)
                 {
                     State.AccessibleRows[row,target]=accessible[row][target].GetBoolean();var path=routes[row][target];
                     var waypoints=new BattleWaypoint[path.GetArrayLength()];int index=0;

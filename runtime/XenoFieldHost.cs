@@ -263,13 +263,14 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
 
     /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor.</summary>
-    public void PlaceAtEntry(int actor, int entry)
+    public (int Camera, int Facing)? PlaceAtEntry(int actor, int entry)
     {
-        if (Entrances.Count == 0) return; // 8009fa54: a script without the 0xff entrance table places nothing
+        if (Entrances.Count == 0) return null; // 8009fa54: a script without the 0xff entrance table places nothing
         if ((uint)entry >= (uint)Entrances.Count) throw new InvalidOperationException($"Field entry {entry} is past the {Entrances.Count} entrances of the field.");
         var row = Entrances[entry];
         Scene.ActorWalkmeshes[Id(actor)] = row.Layer;
         PlaceActor(actor, row.X, row.Z);
+        return (row.Camera, row.Facing);
     }
 
     /// <summary>800b21ce (<see cref="XenoFieldState.IdleMarksSuppressed"/>).</summary>
@@ -459,9 +460,9 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <see cref="MusicStreaming"/>.
     /// </summary>
     public bool DialogueSuppressed => MusicStreaming || Field.Transition.Phase != FieldTransitionPhase.Idle || Field.MainMenuRequested || Field.MenuOpen;
-    /// <summary>800adb2c: the sound service (<see cref="XenogearsAssets.Sound"/>) reads a music bank whole when it is
-    /// requested, so no stream is ever pending (as <see cref="DiscBusy"/>).</summary>
-    public bool MusicStreaming => false;
+    /// <summary>800adb2c: a music bank streams (set by 80085580, cleared by the poll that ends it, 80085548); the sound
+    /// service owns the stream (<see cref="IFieldSound.MusicBankLoading"/>, the same lifetime).</summary>
+    public bool MusicStreaming => Sound.MusicBankLoading;
     /// <summary>Overlay table 800ae1e0 (two portrait file numbers per id).</summary>
     public byte[] PortraitFiles => _portraitFiles ??= Overlay[(int)(0x800ae1e0u - Xeno.Disc.FieldVram.OverlayBase)..];
     private byte[]? _portraitFiles;
@@ -477,12 +478,12 @@ public sealed partial class XenoFieldHost : IFieldHost
         FieldPortraits.Upload(Vram.Words, Overlay, slot, PortraitFile(file), PortraitFile(second));
         _portraitSlots[slot] = portrait;
     }
-    /// <summary>8007f814 / 80086200 through the one field projection: the camera's view matrix 800afa64 from the drawn
+    /// <summary>8007f814 / 80086200 through the one field projection: the camera's view matrix 800afa64 from the view's
     /// eye and target (<see cref="FieldCamera.ViewMatrix"/>), the actor's model matrix (rotation, scale 0x1000, integer
     /// position), H from a0's projection distance.</summary>
     public (int X, int Y) ActorScreenPoint(int actor, int lift)
     {
-        var view = Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
+        var view = Camera.ViewTaken ? Camera.ViewMatrix(Camera.ViewEye, Camera.ViewTarget) : Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
         return FieldProjection.ActorPoint(view, FieldProjection.ActorMatrix(Actor(actor), ActorPosition(actor)), lift, Math.Max(1, Camera.Projection));
     }
 
@@ -631,18 +632,19 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
 
     /// <summary>
-    /// The frame update 80073230 (<see cref="FieldCamera.Frame"/>: tracks, follow goals, easing), then the view heading
-    /// and the screen layers; the engine draws the drawn eye and target FieldCamera leaves (its own follow camera, tracks
+    /// The view heading from the goals, the frame update 80073230 (<see cref="FieldCamera.Frame"/>: tracks, follow goals,
+    /// easing) and the screen layers, after the frame's scripts (800739c0); the engine draws the drawn eye and target FieldCamera leaves (its own follow camera, tracks
     /// and response stay off on the disc path: the scene is always in script mode).
     /// </summary>
     public void CameraFrame()
     {
-        Camera.Frame(this);
-        // 80073a80: the view heading from the goals, as the frame update stores it (the opener's camera octant reads it).
+        // 80073a80: the view heading from the goals before the camera's step (80073ae4 -> 80073230); the opener's camera
+        // octant reads it.
         if (Arctangent != null)
         {
             Camera.ViewHeading = (short)(Arctangent.Atan2(Camera.TargetGoal.Z - Camera.EyeGoal.Z, Camera.TargetGoal.X - Camera.EyeGoal.X) - 0x400);
         }
+        Camera.Frame(this);
         // 80071cb4 -> 80071a8c: the layers advance while the field loop's screen state is 2; the 800adc08 hold (b4 sets
         // it, b3 and the field entry clear it) keeps a finished layer active.
         if (Screen.Loop == 2) for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: Screen.Hold == 1);
@@ -652,8 +654,9 @@ public sealed partial class XenoFieldHost : IFieldHost
         // 80074108 (every frame's draw): SetGeomScreen(800af9f8): the projection plane is the camera distance word, which the
         // camera's initialisation sets to 0x200 (8007266c) and a0, b6 and the zoom step (80072dd4) change.
         if (Camera.Distance > 0 && Camera.Distance != _projectionApplied) { Camera.Projection = Camera.Distance; CameraChanged(CameraChange.Geometry); }
-        var placed = Scene.SetCameraView(ToScene(Camera.EyeDrawn), ToScene(Camera.TargetDrawn));
-        if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.EyeDrawn}, target {Camera.TargetDrawn}): {placed}.");
+        Camera.TakeView(Control.StartFrames);
+        var placed = Scene.SetCameraView(ToScene(Camera.ViewEye), ToScene(Camera.ViewTarget));
+        if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.ViewEye}, target {Camera.ViewTarget}): {placed}.");
     }
 
     private readonly System.Collections.Generic.Dictionary<int, bool> _drawnSprites = new();

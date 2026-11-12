@@ -1,6 +1,7 @@
 """A PlayStation GTE (COP2) model for whole-frame retail oracles: the data and control registers and the commands the
-field's draw uses (RTPS, RTPT, NCLIP, MVMVA, AVSZ3, AVSZ4, SQR, OP, GPF, GPL; the lighting commands NCS/NCT/NCDS/NCDT/
-NCCS/NCCT/CC/CDP/DPCS/DPCT/INTPL pass the colour register RGBC through, which the geometry never reads). Registers and
+field's draw uses (RTPS, RTPT, NCLIP, MVMVA, AVSZ3, AVSZ4, SQR, OP, GPF, GPL, and with lighting=True the lighting and
+depth-cue commands NCS/NCT/NCDS/NCDT/NCCS/NCCT/CC/CDP/DPCS/DPCT/INTPL/DCPL; without it they pass the colour register RGBC
+through, which the geometry never reads). Registers and
 saturation follow the documented hardware (psx-spx 'Geometry Transformation Engine'); the perspective division is the
 GTE's UNR table division, as tests/fieldvm/psx_gte_model.py and tests/validate_menu_draw_retail.py use."""
 
@@ -25,8 +26,8 @@ def divide(h, sz3):
 
 
 class Gte:
-    def __init__(self):
-        self.d = [0] * 32; self.c = [0] * 32
+    def __init__(self, lighting=False):
+        self.d = [0] * 32; self.c = [0] * 32; self.lighting = lighting
 
     # Register access ------------------------------------------------------------------------------------------------
     def read_data(self, r):
@@ -128,9 +129,67 @@ class Gte:
             base = [s32(d[25]) << (12 if sf else 0), s32(d[26]) << (12 if sf else 0), s32(d[27]) << (12 if sf else 0)] if f == 0x3e else [0, 0, 0]
             self.set_mac_ir([base[i] + ir0 * ir[i] for i in range(3)], 12 if sf else 0, lm)
             self.push_rgb()
-        else:
+        elif not self.lighting:
             # Lighting and depth cueing: the colour register passes through (the oracle compares geometry, not shading).
             self.push_rgb(); self.push_rgb(); self.push_rgb()
+        elif f in (0x13, 0x16, 0x1e, 0x20, 0x1b, 0x3f):   # NCDS, NCDT, NCS, NCT, NCCS, NCCT: normal, light, colour
+            shift = 12 if sf else 0
+            for n in (range(3) if f in (0x16, 0x20, 0x3f) else range(1)):
+                self.light(self.vector(n), shift, lm)
+                self.colour_matrix(shift, lm)
+                macs = self.times_rgb()
+                if f in (0x13, 0x16): self.depth_cue(macs, shift, lm)
+                elif f in (0x1b, 0x3f): self.finish(macs, shift, lm)
+                else: self.finish_plain(shift, lm)
+        elif f in (0x1c, 0x14):                       # CC, CDP: colour of IR
+            shift = 12 if sf else 0
+            self.colour_matrix(shift, lm); macs = self.times_rgb()
+            if f == 0x14: self.depth_cue(macs, shift, lm)
+            else: self.finish(macs, shift, lm)
+        elif f in (0x10, 0x2a):                       # DPCS, DPCT: the colour (or the FIFO) cued toward the far colour
+            shift = 12 if sf else 0
+            for n in (range(3) if f == 0x2a else range(1)):
+                rgb = self.d[20] if f == 0x2a else self.d[6]
+                code = rgb >> 24
+                self.depth_cue([(rgb >> (8 * i) & 0xff) << 16 for i in range(3)], shift, lm, code)
+        elif f == 0x11:                               # INTPL: IR cued toward the far colour
+            shift = 12 if sf else 0
+            self.depth_cue([s16(d[9 + i]) << 12 for i in range(3)], shift, lm)
+        elif f == 0x29:                               # DCPL
+            shift = 12 if sf else 0
+            self.depth_cue(self.times_rgb(), shift, lm)
+        else:
+            raise NotImplementedError('GTE command %08x' % word)
+
+    # Lighting (psx-spx 'GTE Lighting'): LLM c[8..12], BK c[13..15], LCM c[16..20], FC c[21..23], RGBC d[6], IR0 d[8].
+    def light(self, v, shift, lm):
+        m = self.matrix(8); self.set_mac_ir([m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2] for i in range(3)], shift, lm)
+
+    def colour_matrix(self, shift, lm):
+        m = self.matrix(16); bk = [s32(self.c[13]), s32(self.c[14]), s32(self.c[15])]; ir = [s16(self.d[9 + i]) for i in range(3)]
+        self.set_mac_ir([bk[i] * 0x1000 + m[i][0] * ir[0] + m[i][1] * ir[1] + m[i][2] * ir[2] for i in range(3)], shift, lm)
+
+    def times_rgb(self):
+        rgb = self.d[6]
+        return [((rgb >> (8 * i) & 0xff) * s16(self.d[9 + i])) << 4 for i in range(3)]
+
+    def depth_cue(self, macs, shift, lm, code=None):
+        fc = [s32(self.c[21 + i]) for i in range(3)]; ir0 = s16(self.d[8])
+        ir = [max(-0x8000, min(0x7fff, ((fc[i] << 12) - macs[i]) >> shift)) for i in range(3)]
+        self.finish([ir[i] * ir0 + macs[i] for i in range(3)], shift, lm, code)
+
+    def finish(self, macs, shift, lm, code=None):
+        self.set_mac_ir(macs, shift, lm); self.push_colour(code)
+
+    def finish_plain(self, shift, lm):
+        # NCS / NCT: the colour matrix result times RGB, no cue.
+        self.finish(self.times_rgb(), shift, lm)
+
+    def push_colour(self, code=None):
+        d = self.d
+        if code is None: code = d[6] >> 24
+        r, g, b = [max(0, min(0xff, s32(d[25 + i]) >> 4)) for i in range(3)]
+        d[20], d[21], d[22] = d[21], d[22], r | g << 8 | b << 16 | code << 24
 
     def push_rgb(self):
         self.d[20], self.d[21], self.d[22] = self.d[21], self.d[22], self.d[6]
