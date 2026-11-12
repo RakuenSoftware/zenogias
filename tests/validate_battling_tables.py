@@ -17,6 +17,14 @@ observed through the retail routine that reads it:
 * The glyph lookup 8007e8ac for every character code 0..255: the glyph record pointer (0 none).
 * The text init 8007e634 and the HUD init 800868e0 on the relocated common texture archive (dirs[0x30] id 5):
   their first LoadImage, the font and gauge-frame CLUTs as the program changes them.
+* Gear names: the result table's name line 80072a54..80072a74 for every Gear (+0x909 of the record): the string it
+  hands the text printer 8007ebe0.
+* The horizon: the sky set-up 80081ecc (its four Gouraud-quad vertices at 80095588..) and 80081e00, the fight's
+  clear fill of both buffers (8009a1c8.. / 8009a2c0..: top line and height for the screen height u16 8009286c).
+* The terrain corners: the terrain draw 8008779c -> 80072d18 (corner and page tables copied from 80091934 to the
+  scratchpad, every row span open, heights cleared and a top-down GTE view so every triangle faces the camera) on its own machine with
+  every COP2 instruction on the GTE model (tests/psx_gte.py): per cell and triangle, the texture coordinates of the
+  three corners written into the primitive (+0xc, +0x14, +0x1c).
 
 The cases are written to --export-cases; XenoDomainContracts --battling-table-cases=<json> --discs=<disc copy>
 compares them with the C# decoder. Original data stays local.
@@ -27,8 +35,8 @@ import struct
 import sys
 from pathlib import Path
 
-from unicorn import UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_PC, UC_MIPS_REG_RA, UC_MIPS_REG_S3, UC_MIPS_REG_SP, UC_MIPS_REG_V0
+from unicorn import UC_ARCH_MIPS, UC_HOOK_CODE, UC_MODE_LITTLE_ENDIAN, UC_MODE_MIPS32, Uc
+from unicorn.mips_const import UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_PC, UC_MIPS_REG_RA, UC_MIPS_REG_S1, UC_MIPS_REG_S3, UC_MIPS_REG_SP, UC_MIPS_REG_V0
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -36,6 +44,7 @@ import validate_battling_math as base
 import validate_battling_match as match
 from oracle.battling import DATA_DIRECTORY, GEAR_COUNT, RULES_FILE_ID, battling_file, gear_model_file
 from oracle.xenogears_disc import XenogearsDisc, unpack
+from psx_gte import Gte as PatchedGte
 
 SETUP, LOAD_IMAGE, PALETTE, GLYPH, TEXT_INIT, HUD_INIT = 0x80084c88, 0x80044894, 0x80082a70, 0x8007e8ac, 0x8007e634, 0x800868e0
 SETUP_STUBS = (0x8008a140, 0x8008b38c, 0x80089c54, 0x80089c88, 0x8008a168, 0x80084bec, 0x8008e6f8, 0x80032c18)
@@ -119,6 +128,34 @@ class Tables:
         assert self.machine.retail.finished
         return dict(code=code, glyph=-1 if pointer == 0 else (pointer - 0x80091230) // 4, entry=list(self.peek(pointer, '4B')) if pointer else [])
 
+    def name(self, gear):
+        # 80072a54..80072a74: the record's Gear byte selects the table entry whose display name goes to 8007ebe0.
+        self.poke(RECORD + 0x909, 'B', gear)
+        cpu = self.cpu
+        cpu.reg_write(UC_MIPS_REG_S1, RECORD)
+        cpu.reg_write(UC_MIPS_REG_SP, base.STACK)
+        cpu.emu_start(0x80072a54, 0x8007ebe0, count=1000)
+        assert cpu.reg_read(UC_MIPS_REG_PC) == 0x8007ebe0
+        text, at = b'', cpu.reg_read(UC_MIPS_REG_A0)
+        while (byte := self.peek(at + len(text), 'B')[0]) != 0:
+            text += bytes([byte])
+        return dict(gear=gear, name=text.decode('ascii'))
+
+    def horizon(self, height=0xda):
+        self.poke(0x8009286c, 'H', height)
+        self.calls = {}
+        cpu = self.cpu
+        for stub in (0x800875ec, 0x80043a1c, 0x80043e20):
+            cpu.hook_add(UC_HOOK_CODE, self._stub, begin=stub, end=stub)
+        cpu.reg_write(UC_MIPS_REG_SP, base.STACK)
+        cpu.reg_write(UC_MIPS_REG_RA, base.RETURN)
+        cpu.emu_start(0x80081ecc, 0x80081fcc, count=10000)
+        quad = [self.peek(0x80095588 + 8 * corner, '2h') for corner in range(4)]
+        self.call(0x80081e00)
+        assert self.machine.retail.finished
+        fills = [self.peek(address, '4h') for address in (0x8009a1c8, 0x8009a2c0)]
+        return dict(height=height, quad=quad, fills=fills)
+
     def clut(self, entry, archive, tim):
         # The archive relocated as the program uses it (80085560): its offsets made pointers.
         count = struct.unpack_from('<I', archive, 0)[0]
@@ -135,6 +172,58 @@ class Tables:
             self.stop_on_upload = False
         assert self.uploads, f'{entry:#x} uploaded nothing'
         return dict(tim=tim, **self.uploads[0])
+
+
+class TerrainDraw:
+    """8008779c(ordering table, x, z) -> 80072d18 on a machine of its own, every COP2 instruction on the GTE model."""
+    TABLE, PACKETS, CELLS = 0x80100000, 0x80200000, 0x80150000
+
+    def __init__(self, executable, program, cells):
+        load, size = struct.unpack_from('<II', executable, 24)
+        self.cpu = cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN)
+        cpu.mem_map(0, 0x400000)
+        cpu.mem_map(0x1f800000, 0x1000)
+        cpu.mem_write(load & base.PHYSICAL, executable[2048:2048 + size])
+        cpu.mem_write(base.OVERLAY & base.PHYSICAL, program)
+        self.gte = PatchedGte()
+        self.gte.patch(cpu, 0x80072d18, 0x80073060)
+        self.gte.patch(cpu, 0x8008779c, 0x80087830)
+        cpu.hook_add(UC_HOOK_CODE, lambda cpu, address, size, user: self.gte.step(cpu, address), begin=0x80072d18, end=0x80087830)
+        poke = lambda address, fmt, *values: cpu.mem_write(address & base.PHYSICAL if address < 0x1f800000 or address >= 0x1f801000 else address, struct.pack('<' + fmt, *values))
+        # Heights (the low halves) cleared: the corners' texture coordinates come from the high halves only, and a flat
+        # terrain faces the top-down view with every triangle (no perspective flips a small one).
+        poke(self.CELLS, f'{len(cells)}I', *[cell & 0xffff0000 for cell in cells])
+        poke(base.TERRAIN_POINTER, 'I', self.CELLS)
+        poke(0x800928a0, 'B', 0)
+        poke(0x80092854, 'I', self.PACKETS)
+        # Every row's span open: start 0 (0x1f800080 + row), end 127 (0x1f800000 + row).
+        poke(0x1f800000, '128B', *[0x7f] * 128)
+        poke(0x1f800080, '128B', *[0] * 128)
+        # A top-down view: screen x = world x, screen y = -world z, depth = height + 0x8000.
+        model = self.gte.model
+        # Rows (0x1000, 0, 0), (0, 0, -0x1000), (0, 0x1000, 0); translation (0, 0, 0x8000); H 0x100.
+        for register, value in ((0, 0x1000), (1, 0), (2, 0xf000 << 16), (3, 0x1000 << 16), (4, 0), (5, 0), (6, 0), (7, 0x8000), (24, 0), (25, 0), (26, 0x100)):
+            model.write_control(register, value)
+        self.poke = poke
+
+    def run(self):
+        cpu = self.cpu
+        cpu.reg_write(UC_MIPS_REG_A0, self.TABLE)
+        cpu.reg_write(UC_MIPS_REG_A1, 0x4000)
+        cpu.reg_write(UC_MIPS_REG_A2, 0x4000)
+        cpu.reg_write(UC_MIPS_REG_SP, base.STACK)
+        cpu.reg_write(UC_MIPS_REG_RA, base.RETURN)
+        cpu.emu_start(0x8008779c, base.RETURN, count=20_000_000)
+        assert cpu.reg_read(UC_MIPS_REG_PC) == base.RETURN
+        count = 2 * 127 * 127
+        data = bytes(cpu.mem_read(self.PACKETS & base.PHYSICAL, count * 0x20))
+        triangles = []
+        for index in range(count):
+            packet = data[index * 0x20:(index + 1) * 0x20]
+            code = packet[7]
+            assert code & 0xfc == 0x24, f'packet {index} code {code:#x}'
+            triangles.append([packet[0xc], packet[0xd], packet[0x14], packet[0x15], packet[0x1c], packet[0x1d], struct.unpack_from('<H', packet, 0x16)[0], struct.unpack_from('<H', packet, 0xe)[0]])
+        return triangles
 
 
 def main():
@@ -156,11 +245,15 @@ def main():
     cases['launches'] = [tables.launch(rule, gear) for rule in range(3) for gear in range(GEAR_COUNT)]
     cases['glyphs'] = [tables.glyph(code) for code in range(256)]
     cases['cluts'] = [tables.clut(TEXT_INIT, archive, 14), tables.clut(HUD_INIT, archive, 21)]
+    cases['names'] = [tables.name(gear) for gear in range(GEAR_COUNT)]
+    cases['horizon'] = tables.horizon()
+    cases['corners'] = TerrainDraw(executable, program, cases['terrain']).run()
     args.export_cases.write_text(json.dumps(cases, separators=(',', ':')) + '\n')
     selected = sorted({(case['rule'], case['gear'], case['index']) for case in cases['launches'] if case['index']})
     print(f'BATTLING_TABLE_CASES gears={len(cases["gears"])} uploads={sum(len(case["uploads"]) for case in cases["gears"])} '
           f'class_bits={sorted({case["class_bits"] for case in cases["gears"]})} palettes={len(cases["palettes"])} launches={len(cases["launches"])} '
-          f'selected={selected} glyphs={sum(case["glyph"] >= 0 for case in cases["glyphs"])} cluts={len(cases["cluts"])}')
+          f'selected={selected} glyphs={sum(case["glyph"] >= 0 for case in cases["glyphs"])} cluts={len(cases["cluts"])} '
+          f'names={len(cases["names"])} horizon={cases["horizon"]["quad"][2][1]}/{cases["horizon"]["fills"][0][1]} corner_triangles={len(cases["corners"])}')
 
 
 if __name__ == '__main__':
