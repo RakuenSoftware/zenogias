@@ -21,7 +21,7 @@ public sealed partial class BattleActionRecords
     private readonly byte[] _bytes = new byte[Size * Count];
     private readonly bool[] _known = new bool[Size * Count];
     private readonly int[] _accumulatedType = new int[BattleState.SlotCount], _accumulatedAmount = new int[BattleState.SlotCount];
-    private bool _accumulatorsKnown = true, _indexKnown;
+    private bool _indexKnown;
     private int _index;
     /// <summary>Why the bytes became unknown (the untraced builder), for the read's error.</summary>
     private string _forgotten = "";
@@ -38,10 +38,10 @@ public sealed partial class BattleActionRecords
 
     /// <summary>80071bd8 (80085350) and 80071c20, every turn's start: accumulated types ffh and amounts 0, the index 0;
     /// 80071b94's start also sets the label counter 800c3e8c to 1.</summary>
-    public void BeginTurn() { ResetAccumulators(); SetIndex(0); _labels = 1; }
+    public void BeginTurn() { ResetAccumulators(); SetIndex(0); NameLabels = 1; }
 
     /// <summary>80085350: the eleven accumulated types (800d2d5c) ffh and amounts (800d2d70) 0.</summary>
-    public void ResetAccumulators() { Array.Fill(_accumulatedType, 0xff); Array.Fill(_accumulatedAmount, 0); _accumulatorsKnown = true; }
+    public void ResetAccumulators() { Array.Fill(_accumulatedType, 0xff); Array.Fill(_accumulatedAmount, 0); }
 
     public void SetIndex(int index) { _index = index; _indexKnown = true; }
 
@@ -79,17 +79,16 @@ public sealed partial class BattleActionRecords
         if (advance) _index++;
     }
 
-    /// <summary>80085454(record) (from the commit 80085c88): the packets' amounts (800d2c54) and types (800d2c88) into the
-    /// record, each slot's accumulator updated (types 0 and 5 add to 0/5 and offset 2; type 2 adds to 2 and offsets 0/5;
-    /// another accumulator restarts from the packet; other types leave it) and stored at +24 / +3c.</summary>
-    public void Commit(int record, ReadOnlySpan<DamagePacket> packets)
+    /// <summary>80085454's accumulators (from the commit 80085c88, every committed result row): per slot a damage (types 0
+    /// and 5) adds to a damage total (0/5) and offsets a heal total (2), the larger side keeping or taking the kind (0 when
+    /// the damage is larger); a heal (2) the other way round; another accumulated kind restarts from the packet; other
+    /// types (1, 3, 4, none ffh) leave it. Each packet then carries its slot's total and kind (+24 / +3c of the record).</summary>
+    public void CommitTotals(Span<DamagePacket> packets)
     {
-        if ((uint)record >= Count) throw new InvalidOperationException($"80085454 commits record {record}, past the 32 action records.");
-        if (!_accumulatorsKnown) { Forget("80085454 with unknown accumulators (800d2d5c)"); return; }
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
-            int type = packets[slot].Type & 0xff, amount = unchecked((int)packets[slot].Amount) & 0xffff;
-            Set16(record, Amounts + 2 * slot, amount); Set(record, Types + slot, type);
+            ref var packet = ref packets[slot];
+            int type = packet.Type & 0xff, amount = unchecked((int)packet.Amount) & 0xffff;
             ref int acc = ref _accumulatedAmount[slot]; ref int kind = ref _accumulatedType[slot];
             int signedAmount = (short)amount, signedAcc = (short)acc;
             if (type is 0 or 5)
@@ -112,9 +111,25 @@ public sealed partial class BattleActionRecords
                 }
                 else { acc = amount; kind = type; }
             }
-            Set16(record, Accumulated + 2 * slot, acc); Set(record, AccumulatedTypes + slot, kind);   // 800855c8
+            packet.Total = acc; packet.TotalKind = kind;                                           // 800855c8
         }
     }
+
+    /// <summary>80085454(record)'s record write: the committed packets' amounts (800d2c54) and types (800d2c88) at +00 / +18,
+    /// their totals (<see cref="CommitTotals"/>) at +24 / +3c.</summary>
+    public void Commit(int record, ReadOnlySpan<DamagePacket> packets)
+    {
+        if ((uint)record >= Count) throw new InvalidOperationException($"80085454 commits record {record}, past the 32 action records.");
+        for (int slot = 0; slot < BattleState.SlotCount; slot++)
+        {
+            Set16(record, Amounts + 2 * slot, unchecked((int)packets[slot].Amount) & 0xffff); Set(record, Types + slot, packets[slot].Type & 0xff);
+            Set16(record, Accumulated + 2 * slot, packets[slot].Total); Set(record, AccumulatedTypes + slot, packets[slot].TotalKind);
+        }
+    }
+
+    /// <summary>800c3e8c: the next name label a plan's name row takes (1 at each turn's start, 80071b9c; a name row,
+    /// 80078658, takes it while it is below 9 and counts on).</summary>
+    public int NameLabels { get; set; } = 1;
 
     /// <summary>A type byte of a record alone (800c4000 + record*48h + slot), as OP45 (801e852c) and 800aa384 write it.</summary>
     public void SetType(int record, int slot, int type) { if ((uint)slot < BattleState.SlotCount) Set(record, Types + slot, type & 0xff); }
@@ -122,7 +137,7 @@ public sealed partial class BattleActionRecords
     /// <summary>A writer that is not traced here changed records, accumulators or the index: all of it is unknown.</summary>
     public void Forget(string writer)
     {
-        Array.Fill(_known, false); _accumulatorsKnown = false; _indexKnown = false; _forgotten = writer;
+        Array.Fill(_known, false); _indexKnown = false; _forgotten = writer;
     }
 
     /// <summary>A kind byte a writer that is not traced here may have changed (80079d14: record 31 of an end-turn run).</summary>
@@ -147,8 +162,8 @@ public sealed partial class BattleActionRecords
     }
 
     /// <summary>800d2d5c / 800d2d70 + 2*slot (tests and diagnostics); -1 when unknown.</summary>
-    public int AccumulatedType(int slot) => _accumulatorsKnown ? _accumulatedType[slot] : -1;
-    public int AccumulatedAmount(int slot) => _accumulatorsKnown ? _accumulatedAmount[slot] : -1;
+    public int AccumulatedType(int slot) => _accumulatedType[slot];
+    public int AccumulatedAmount(int slot) => _accumulatedAmount[slot];
     /// <summary>A record byte (tests and diagnostics); -1 when unknown.</summary>
     public int Byte(int record, int offset) => _known[record * Size + offset] ? _bytes[record * Size + offset] : -1;
 

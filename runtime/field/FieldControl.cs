@@ -55,6 +55,31 @@ public sealed class FieldControl
     /// ordering-table slot is the view depth / 16, so slot N ends at (N + 1) / 4; the whole table (4095) has no limit.</summary>
     public static float? DrawDistance(int boundary) => boundary == 4095 ? null : (boundary + 1) / 4f;
 
+    /// <summary>800adb34: 1 while the particle pass (800a9688, from the draw 80075614) does nothing: no group ages, emits,
+    /// moves or is drawn. The field mode's start sets it (80078d64 -> 800a915c) and clears it after the main loop's start
+    /// frames (8007923c -> 800a91f0); a field change sets it before the load (800a5c84) and clears it after the new
+    /// field's first frames (800a63b4), except in style 6, which leaves it set.</summary>
+    public bool ParticlesSuspended;
+    /// <summary>The frames left until 800a91f0 clears <see cref="ParticlesSuspended"/> (-1: none pending).</summary>
+    public int ParticleResumeFrames = -1;
+
+    /// <summary>
+    /// The frames the field main loop's start runs before it resumes the particles (80079120..80079220): 8 when the result
+    /// byte 800594d0 is 1 (80079120: 800791f4), none when the battle's return byte 8005942c is 1 (80079134: 800791e4 fades
+    /// in and goes on), else 0x20 (80079150..800791dc, with the fade in).
+    /// </summary>
+    public static int MainLoopStartFrames(int resultByte, int returnByte) => resultByte == 1 ? 8 : returnByte == 1 ? 0 : 0x20;
+
+    /// <summary>One field frame of the pending resume: true on the frame after which 800a91f0 runs.</summary>
+    public bool CountParticleResume()
+    {
+        if (ParticleResumeFrames < 0) return false;
+        if (ParticleResumeFrames > 0) ParticleResumeFrames--;
+        if (ParticleResumeFrames != 0) return false;
+        ParticleResumeFrames = -1; ParticlesSuspended = false;
+        return true;
+    }
+
     /// <summary>80078b98..80078bb4: the frame's countdown of <see cref="StartFrames"/>.</summary>
     public void CountStartFrame() { if (StartFrames != 0) StartFrames--; }
 

@@ -31,7 +31,7 @@ internal static class RecordCases
                     var types = step.GetProperty("types").EnumerateArray().Select(e => e.GetInt32()).ToArray();
                     var packets = new DamagePacket[BattleState.SlotCount];
                     for (int slot = 0; slot < packets.Length; slot++) packets[slot] = new DamagePacket { Type = types[slot] == 0xff ? -1 : types[slot], Amount = amounts[slot] };
-                    records.Commit(record, packets);
+                    records.CommitTotals(packets); records.Commit(record, packets);
                 }
             }
             var differences = new List<string>();
