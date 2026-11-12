@@ -379,7 +379,12 @@ def random_slot(rng, free_bias=0.5):
 
 
 def random_entity(rng):
-    return dict(flags0=rng.randrange(1 << 32) & ~1, flags4=(0x100000 if rng.random() < 0.1 else 0) | rng.randrange(0, 0x800), stack=[rng.randrange(0x400) for _ in range(4)],
+    # +0 bit 0 and the +4 bits the handlers' masks clear (0x800 .. 0x2000000) vary too: a mask that clears one bit too many
+    # (-0x301 read as ~0x301) shows.
+    high = 0
+    if rng.random() < 0.5:
+        for bit in (0x800, 0x1000, 0x2000, 0x10000, 0x20000, 0x80000, 0x200000, 0x1000000, 0x2000000): high |= bit if rng.random() < 0.3 else 0
+    return dict(flags0=rng.randrange(1 << 32), flags4=(0x100000 if rng.random() < 0.1 else 0) | rng.randrange(0, 0x800) | high, stack=[rng.randrange(0x400) for _ in range(4)],
                 slots=[random_slot(rng) for _ in range(8)], pc=START, current=rng.randrange(8), waited=rng.randrange(8),
                 flags12c=rng.randrange(0, 4) << 6, portrait=rng.choice([0xff, 0xff, rng.randrange(6), rng.randrange(6), rng.randrange(90)]), choice=rng.randrange(256), ww=rng.choice([0, 0, rng.randrange(256)]), wh=rng.choice([0, 0, rng.randrange(256)]), wflags=no_placement3(rng.choice([0, rng.randrange(0x100), rng.randrange(1 << 32)])), wx=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]), wy=rng.choice([0, 0, rng.randrange(-0x8000, 0x8000)]))
 

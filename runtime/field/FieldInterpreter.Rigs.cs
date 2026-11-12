@@ -27,12 +27,14 @@ public sealed partial class FieldInterpreter
     {
         // 93 800a1364: the running actor becomes a rig body: +58 = (+58 & f07f) | 200; 80076ac0 (actor, 0, the field's
         // model data, 0, 0, 80h, 1) and 800a0c94 set its model (the host's rig body); +00 |= 100h, +58 &= ~20h,
-        // +04 = (+04 | 2000h) & ~801h; the next slot (800b2264) takes resource * 2 (800b21dc), its byte 800b225f = 0,
+        // +04 = (+04 | 2000h) & ~800h (-801h); the next slot (800b2264) takes resource * 2 (800b21dc), its byte 800b225f = 0,
         // +12c bits 13..15 = slot & 7; the count advances.
         Register(0x93, static vm =>
         {
             var rigs = vm.Rigs; int slot = rigs.Count;
             if (slot >= FieldRigSlots.Capacity) throw vm.Error($"93 takes rig slot {slot}; the mecha module has {FieldRigSlots.Capacity}");
+            // 800a1498: the slot's byte 800b225f + slot = 0 lies on the count 800b2264 itself from slot 5 on.
+            if (slot >= 5) throw vm.Error($"93 takes rig slot {slot}: retail's byte 800b225f + {slot} clears the slot count 800b2264");
             int resource = vm.ImmediateOrVariable(1);
             var entity = vm.Entity;
             entity.ObjectFlags = (ushort)((entity.ObjectFlags & 0xf07f) | 0x200);
@@ -40,7 +42,7 @@ public sealed partial class FieldInterpreter
             vm.Advance(3);
             entity.Flags0 |= 0x100;
             entity.ObjectFlags = (ushort)(entity.ObjectFlags & ~0x20);
-            entity.Flags4 = (entity.Flags4 | 0x2000) & ~0x801u;
+            entity.Flags4 = (entity.Flags4 | 0x2000) & ~0x800u;   // 800a1458: and with -0x801, that is ~0x800 (bit 0 kept)
             rigs.Resource[slot] = resource * 2; rigs.State[slot] = 0;
             entity.Flags12C = (entity.Flags12C & 0xffff1fffu) | (uint)(slot & 7) << 13;
             rigs.Count = slot + 1;
