@@ -329,6 +329,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 supportedMask |= 1 << target.Slot;
             }
             Span<DamagePacket> aggregate = stackalloc DamagePacket[BattleState.SlotCount];
+            // 80079778 -> 80079790: an enemy's plan starts its running totals over (80085350).
+            if (participant.Slot >= 3) battle.ClearRunningTotals();
             foreach (ref var action in queue.Playback.Preparation)
             {
                 if (action.Kind is BattleActionKind.Approach or BattleActionKind.Relocate)
@@ -362,6 +364,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     var use=executor.ExecuteChild(world,new CombatCommand(CombatOperation.ItemTransaction,participant,Target:battle[action.Target],Mask:action.TargetMask,Variable:action.Argument,ModifierTarget:battle[action.Target],Item:action.Item));
                     if (!use.Succeeded) return use;
                     for (int slot=0;slot<BattleState.SlotCount;slot++) action.Impact[slot]=battle.Damage[slot];
+                    battle.CommitTotals(action.Impact);   // 80085c88 -> 80085454
                     if (queue.Program==BattleProgram.PlayerItem && participant.Slot<3) PublishCommitted(battle,participant,in action);
                     continue;
                 }
@@ -428,6 +431,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if (aggregate[slot].Type!=-1 && battle[slot].Filled && battle[slot].Hp<=0) action.DefeatedMask|=(ushort)(1<<slot);
                 }
                 battle.DefeatedMask |= action.DefeatedMask;
+                battle.CommitTotals(action.Impact);   // 80085c88 -> 80085454
                 if (queue.Program == BattleProgram.PlayerTechnique && participant.Slot < 3) PublishCommitted(battle, participant, in action);
                 if (participant.Slot < 3 && !participant.Mounted && action.DamageRecord < 7 && actor.Proficiency[action.DamageRecord] < 65000)
                     actor.Proficiency[action.DamageRecord] = (actor.Proficiency[action.DamageRecord] + actor.LearningRate + actor.LearningModifier) & 0xffff;
@@ -523,6 +527,10 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     var actor = participant.Character;
                     // 80071c50: every turn starts with the hit mask 800d2c94 clear (a skipped turn's post pass finds no one hit).
                     battle.PlayerHitMask = 0; cycle.Kind = TurnKindOf(participant);
+                    // 80071b9c: the name labels count from 1; 80071bd8: the turn's running result totals start over (80085350).
+                    battle.NameLabelCounter = 1; battle.ClearRunningTotals();
+                    // 80071bc4: no condition message yet.
+                    battle.ConditionMessage = 0; battle.Message.Stage = BattleMessage.Step.None;
                     if (slot < 3 && cycle.Kind == TurnKind.Skipped)
                     {
                         // 80072064 / 80072080 -> 800720f8: no command phase, so no count (800720a8) and no AP stock.
@@ -564,10 +572,14 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if (slot >= 3)
                     {
                         if (queue.Completed != queue.Requested) return CommandResult.Success;
+                        // 80071964 / 80071ae0 (80071dfc..80071e04): the condition message.
+                        if (!battle.Message.Advance(battle.ConditionMessage, (battle.PlayerHitMask & battle.DefeatedMask) != 0)) return CommandResult.Success;
                         // 80071e14: the enemy's turn played; the event is called before the turn ends (80072158).
                         cycle.Completed = cycle.Requested; cycle.Stage = TurnStage.Finish; if (OfferEvent(battle)) return CommandResult.Success; continue;
                     }
                     if (cycle.Completed != cycle.Requested) return CommandResult.Success;
+                    // 800720f8 / 80072100: the condition message.
+                    if (!battle.Message.Advance(battle.ConditionMessage, (battle.PlayerHitMask & battle.DefeatedMask) != 0)) return CommandResult.Success;
                     if (cycle.Kind != TurnKind.Skipped) CommandPhaseReturned(world, battle);
                     if (cycle.Kind == TurnKind.Command && battle.FormationCommitted) participant.Character.ApStock = Math.Min(28, (participant.Character.ApStock + battle.RemainingAp) & 255);
                     // 80072110: the party member's turn played; the event is called before the hit enemies' programs (80079c24).
@@ -643,7 +655,11 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             if ((uint)cursor >= 32 || cursor != battle.Decisions.Plan.Count) return new(false, "Invalid enemy action cursor.");
             if (arguments.ActionKind == BattleActionKind.End) return CommandResult.Success;
             var row = battle.Decisions.Contexts;
-            battle.Decisions.Plan.Add(new(arguments.ActionKind, row[cursor,1], unchecked((sbyte)row[cursor,arguments.ActionKind==BattleActionKind.Animation?4:2]), row[cursor,3], unchecked((short)(row[cursor,4] | row[cursor,5] << 8)), row[cursor,6] | row[cursor,7] << 8, row[cursor,4]));
+            var appended = new BattleAction(arguments.ActionKind, row[cursor,1], unchecked((sbyte)row[cursor,arguments.ActionKind==BattleActionKind.Animation?4:2]), row[cursor,3], unchecked((short)(row[cursor,4] | row[cursor,5] << 8)), row[cursor,6] | row[cursor,7] << 8, row[cursor,4]);
+            // 80078658: a name row takes the next label while the counter is below 9; 8007887c: a hide row the label rendered last.
+            if (arguments.ActionKind == BattleActionKind.ShowName) appended.Label = battle.NameLabelCounter < 9 ? battle.NameLabelCounter++ : -1;
+            else if (arguments.ActionKind == BattleActionKind.HideName) appended.Label = battle.NameLabelCounter - 1;
+            battle.Decisions.Plan.Add(appended);
             return CommandResult.Success;
         }
         if (arguments.Operation == CombatOperation.SetHidden)

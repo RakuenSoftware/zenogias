@@ -88,7 +88,30 @@ internal static class HudFrames
                         Console.WriteLine($"  {name}: chain ours={frame.Deathblow.Chain} retail={step.GetProperty("chain").GetInt32()}");
                 }
             }
+            if (item.TryGetProperty("gear_deathblow", out var gd))
+            {
+                frame.Deathblow = source.DeathblowDisplay(); frame.Deathblow.BeginGearTurn();
+                int I(string key, int fallback) => gd.TryGetProperty(key, out var v) ? v.GetInt32() : fallback;
+                var flags = gd.TryGetProperty("disabled", out var df) ? df.EnumerateArray().Select(c => c.GetInt32()).ToArray() : [0, 0, 0];
+                var fuels = gd.TryGetProperty("fuel", out var ff) ? ff.EnumerateArray().Select(c => c.GetInt32()).ToArray() : Enumerable.Range(0, 15).Select(r => 10 * (r + 1)).ToArray();
+                bool marked = !gd.TryGetProperty("marked", out var mk) || mk.GetBoolean();
+                int step = 0; var steps = item.GetProperty("gear_steps").EnumerateArray().ToArray();
+                foreach (var code in gd.GetProperty("inputs").EnumerateArray())
+                {
+                    int result = frame.Deathblow.GearInput(code.GetInt32(), step, I("level", 0), marked, I("gear", 0), I("abilities", 0), k => flags[k] != 0, row => fuels[row]);
+                    if (result != steps[step].GetProperty("result").GetInt32() || frame.Deathblow.Chain != steps[step].GetProperty("chain").GetInt32())
+                        Console.WriteLine($"  {name}: step {step} result ours={result} retail={steps[step].GetProperty("result").GetInt32()} chain ours={frame.Deathblow.Chain} retail={steps[step].GetProperty("chain").GetInt32()}");
+                    step++;
+                }
+            }
             if (item.TryGetProperty("enemy_name", out var en)) frame.Labels.EnemyName(Name(en.GetProperty("name").GetInt32()));
+            if (item.TryGetProperty("message", out var ms))
+            {
+                // 80071964 (the message into label 7), 80079e18(7).
+                int text = ms.GetInt32();
+                frame.Labels.Name(7, BattleInterfaceSource.Entry(source.Messages, text) ?? throw new InvalidDataException($"No battle message {text}."));
+                frame.Labels.Show(7);
+            }
             if (item.TryGetProperty("attack_names", out var an))
             {
                 frame.Labels.BeginTurn();
@@ -188,7 +211,7 @@ internal static class HudFrames
 
     /// <summary>The VRAM words a textured packet samples (as the oracle prints them): each texel row over the rectangle the
     /// packet's texels span, then the CLUT row (16 or 256 words).</summary>
-    private static (string[] Rows, string Clut) Texels(PsxVram vram, uint[] w)
+    internal static (string[] Rows, string Clut) Texels(PsxVram vram, uint[] w)
     {
         int code = (int)(w[0] >> 24); int[] uvAt = code >= 0x3c ? [2, 5, 8, 11] : [2, 4, 6, 8];
         int clut = (int)(w[2] >> 16), page = (int)(w[uvAt[1]] >> 16 & 0xffff);

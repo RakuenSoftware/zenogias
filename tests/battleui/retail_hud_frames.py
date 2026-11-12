@@ -414,11 +414,39 @@ def interface_events(m, case):
                                          disabled=[m.r(state + 0x40 * slot + 0x1c + 2 * k, 'H') for k in range(3)], chain=m.r(state + 0x2dc, 'B'),
                                          loadout=m.r(ENTITY + 0x170 * slot + 0x56, 'B'), learned=spec.get('abilities', 0)))
         del m.stubs[0x800716d8]
+    if 'gear_deathblow' in case:
+        # The Gear attack page's strength inputs as 80083e44..80083f7c run them around 80086f98(code, slot): +2e4h raised
+        # after an earlier input (+2d6h), the display, +2e4h = (its result == 0), +2e7h counted. The Gear (entity +a0h), the
+        # pilot's Gear Deathblow word (8006ecf8 + 20h * character), the level 800d2c34, the slot's target (+3ch) with entity
+        # +15ah bit 80h, the fuel of each record (800d2c0c) and the slot's command flags (+1ch..+20h) as the case gives them.
+        spec = case['gear_deathblow']; slot = spec['slot']; character = m.r(PARTY + slot, 'B'); target = spec.get('target', 3)
+        m.w(ENTITY + 0x170 * slot + 0xa0, spec.get('gear', 0), 'B'); m.w(0x8006ecf8 + 0x20 * character, spec.get('abilities', 0), 'H')
+        m.w(0x800d2c34, spec['level'], 'B'); m.w(state + 0x40 * slot + 0x3c, target, 'B')
+        m.w(ENTITY + 0x170 * target + 0x15a, 0x80 if spec.get('marked', True) else 0, 'B')
+        for row, fuel in enumerate(spec.get('fuel', [10 * (r + 1) for r in range(15)])): m.w(0x800d2c0c + 2 * row, fuel, 'H')
+        for k, flag in enumerate(spec.get('disabled', [0, 0, 0])): m.w(state + 0x40 * slot + 0x1c + 2 * k, flag, 'H')
+        m.stubs[0x800716d8] = lambda c: c.reg_write(UC_MIPS_REG_V0, 0)
+        m.call(0x80085e78); m.w(state + 0x2e4, 0, 'B'); m.w(state + 0x2e7, 0, 'B'); m.w(state + 0x2dc, 0, 'B')
+        case['gear_steps'] = []
+        for code in spec['inputs']:
+            if m.r(state + 0x2d6, 'B'): m.w(state + 0x2e4, m.r(state + 0x2e4, 'B') + 1, 'B')
+            result = m.call(0x80086f98, code, slot) & 0xff
+            m.w(state + 0x2e4, 1 if result == 0 else 0, 'B'); m.w(state + 0x2e7, m.r(state + 0x2e7, 'B') + 1, 'B')
+            case['gear_steps'].append(dict(result=result, chain=m.r(state + 0x2dc, 'B')))
+        del m.stubs[0x800716d8]
     if 'enemy_name' in case:
         spec = case['enemy_name']
         m.w(state + 0x2d3, spec['slot'], 'B'); m.w(0x800c3e3d + spec['slot'], spec['name'], 'B')
         m.cpu.reg_write(UC_MIPS_REG_S1, 1); m.cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000)
         m.cpu.emu_start(0x80071d18, 0x80071d8c, count=20000000)
+    if 'message' in case:
+        # The condition message (80071964 then 80071ae0's show): the message byte 800d2caf, no hit slot defeated (800d2c94 /
+        # 800c48e8 clear), the message table [800d39f0] as 801e572c unpacks it (part 37); 80071964's three frame yields
+        # (800716d8) return at once; then 80079e18(7).
+        m.w(0x800d39f0, m.call(0x80032e88, m.part(37), 0)); m.w(0x800d2caf, case['message'], 'B'); m.w(0x800d2c94, 0, 'H'); m.w(0x800c48e8, 0, 'H')
+        m.stubs[0x800716d8] = lambda c: c.reg_write(UC_MIPS_REG_V0, 0)
+        m.call(0x80071964); m.call(0x80079e18, 7)
+        del m.stubs[0x800716d8]
     if 'attack_names' in case:
         spec = case['attack_names']; m.w(0x800c3e8c, 1, 'B'); m.w(state + 0x2da, 0, 'B')
         for row, name in enumerate(spec['rows']):
@@ -530,6 +558,20 @@ CASES = [
     dict(name='enemy-name', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=1)),
     dict(name='enemy-name-event', mode=2, enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=2)),
     dict(name='attack-name', enemies=[3], party=[dict(character=0, hp=50, max_hp=50), dict(character=3, hp=200, max_hp=200)], attack_names=dict(rows=[3, 4, 5], show=[2])),
+    # The Gear Deathblow input display (80086f98 after each strength input, the third pool linked by 80074eec): the tier's
+    # options after a first input, the chosen Deathblow after a second, a code at or above the level (nothing), commands
+    # disabled, unlearned rows, an unmarked target.
+    *[dict(name='gear-db-%s' % n, enemies=[3], party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=900, max_fuel=1200)], gear_deathblow=dict(slot=0, **g))
+      for n, g in (('first', dict(inputs=[0], level=1, abilities=0xffff)), ('first-l3', dict(inputs=[2], level=3, abilities=0xffff)),
+                   ('chosen', dict(inputs=[0, 1], level=2, abilities=0xffff)), ('chosen-2', dict(inputs=[1, 2], level=3, abilities=0x7fff)),
+                   ('above', dict(inputs=[1], level=1, abilities=0xffff)), ('disabled', dict(inputs=[0], level=1, abilities=0xffff, disabled=[0, 1, 0])),
+                   ('partial', dict(inputs=[1], level=2, abilities=0x0900, fuel=[5, 20, 300, 4000, 12345, 7, 60, 0, 999, 10000, 1, 22, 333, 4444, 9])),
+                   ('unlearned', dict(inputs=[0, 0], level=1, abilities=0)), ('unmarked', dict(inputs=[0], level=1, abilities=0xffff, marked=False)),
+                   ('gear3', dict(inputs=[0], level=1, abilities=0xffff, gear=3)))],
+    # The condition message after a turn (label 7, window 4): 31h (the party lost control), 3dh (the guard at Gear level 4).
+    dict(name='message-31', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], message=0x31),
+    dict(name='message-3d', enemies=[3], party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1200, max_fuel=1200)], message=0x3d),
+    dict(name='message-names', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=1), message=0x39),
     dict(name='attack-names-pair', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=1), attack_names=dict(rows=[3, 4], show=[1, 2])),
 ]
 

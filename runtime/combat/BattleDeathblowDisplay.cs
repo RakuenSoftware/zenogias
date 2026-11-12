@@ -21,8 +21,10 @@ public sealed class DeathblowDisplayTables
     public int[] Masks { get; }
     /// <summary>Per pattern, the second level's step count s1 (row byte 13h - s1), or -1.</summary>
     public int[] Second { get; }
+    /// <summary>800c34cc: a Gear's Deathblow row by chain index ((tier + 1) * 3 + input, 0ch.. for level 4).</summary>
+    public byte[] GearRows { get; }
 
-    private DeathblowDisplayTables(byte[][] codes, byte[][] rows, int[] masks, int[] second) { Codes = codes; Rows = rows; Masks = masks; Second = second; }
+    private DeathblowDisplayTables(byte[][] codes, byte[][] rows, int[] masks, int[] second, byte[] gearRows) { Codes = codes; Rows = rows; Masks = masks; Second = second; GearRows = gearRows; }
 
     public static DeathblowDisplayTables Read(BattleOverlayTables overlay)
     {
@@ -41,7 +43,7 @@ public sealed class DeathblowDisplayTables
             second[p] = target is >= 0x80086728 and <= 0x80086740 && (target & 3) == 0 ? (int)((0x80086740 - target) / 4) : -1;
             if (second[p] < 0 && target != 0x800868fc) throw new InvalidDataException($"Unverified Deathblow display dispatch {target:x8} for pattern {p}.");
         }
-        return new(codes, rows, masks, second);
+        return new(codes, rows, masks, second, overlay.Bytes(0x800c34cc, 16).ToArray());
     }
 }
 
@@ -71,7 +73,7 @@ public sealed class DeathblowDisplayTables
 /// The pools hold the buffer index the display was built in (+5d8fh, +5d90h); 80074eec links the label pool, then the
 /// icons (800728b8), each in build order.
 /// </summary>
-public sealed class BattleDeathblowDisplay
+public sealed partial class BattleDeathblowDisplay
 {
     public const int StripX = 0x3c0, StripY = 0x1a, StripWords = 0x1e, Rows = 0xd;
     private readonly GlyphTable _glyphs;
@@ -112,7 +114,7 @@ public sealed class BattleDeathblowDisplay
         if (triggered != 0) search[codes.Length - 1] = 0xff;
         int pattern = 0;
         for (; pattern < DeathblowDisplayTables.Patterns; pattern++) if (search.SequenceEqual(_tables.Codes[pattern])) break;
-        _icons.Clear(); _labels.Clear();
+        _icons.Clear(); _labels.Clear(); _fuel.Clear();
         int line = 0, column = 0, glyph = 0;
         for (; column < codes.Length; column++)
         {
@@ -171,11 +173,12 @@ public sealed class BattleDeathblowDisplay
         return line + 1;
     }
 
-    /// <summary>80074eec: the label pool, then the icons, while work2 + a8h.</summary>
+    /// <summary>80074eec: the label pool, then the icons, then the Gear's fuel pool, while work2 + a8h.</summary>
     public void Link(MenuOrderTable table, int entry)
     {
         if (!Shown) return;
         foreach (var packet in _labels) table.Add(entry, packet);
         foreach (var packet in _icons) table.Add(entry, packet);
+        foreach (var packet in _fuel) table.Add(entry, packet);
     }
 }

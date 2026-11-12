@@ -190,7 +190,28 @@ public sealed class FieldTextWindow
         }
         if (Timer != 0 && --Timer == -1) Flags &= 0xffef;
         Flags &= 0xfeff;
+        // 80034db8..80034e64: a window without the frameless flag (+0x10 bit 2) links its box, the TILE 80032f54 made at
+        // +0x48 (black, semi-transparent; 80033050, 80043bfc) at (x - 7, y - 5), ((width | 1) * 4 + 0xd) x (lines * +0x14 + 0xa).
+        if (sink != null && (Flags & 2) == 0) sink.Link(FieldWindowPackets.Tile(0, true, X - 7, Y - 5, ((Width | 1) << 2) + 0xd, Lines * 14 + 0xa));
         if (sink != null) sink.Link(FieldWindowPackets.TextMode(VramX, Row));   // 80034e78: AddPrim(+0x30)
+    }
+
+    /// <summary>
+    /// 80034eac(text, raster, width, plane): one line of text rendered at once into a caller's strip through the kernel's
+    /// scratch window 80059fd8 (one line, <paramref name="width"/> | 1 columns, rows of (width | 1) + 3 words, column and
+    /// line 0, no flags, timer 0, frame speed 0x64) and one character step 80033df0, the glyphs stamped into
+    /// <paramref name="plane"/> &amp; 1 of <paramref name="raster"/> (13 rows of that many words). Returns the line's columns
+    /// times 4 (its width in pixels).
+    /// </summary>
+    public static int RenderLine(IFieldTextSource source, TextCursor text, int width, int plane, ushort[] raster)
+    {
+        var line = new FieldTextWindow();
+        line.Initialise(0, 0, 0, width, 1, 0, 0, 0, true);
+        if (raster.Length < line.RowWords * 13) throw new ArgumentException($"80034eac's strip needs {line.RowWords * 13} words.", nameof(raster));
+        line.Raster = raster; line.Slots[0].Plane = (byte)(plane & 1);
+        line.Cursor = text; line.Speed = 1; line.FrameSpeed = 0x64;
+        line.Step(source);
+        return line.LineColumns[0] * 4;
     }
 
     /// <summary>80033df0: the characters of one frame.</summary>
