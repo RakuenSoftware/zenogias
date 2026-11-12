@@ -84,6 +84,7 @@
     <Compile Include="StatusRecordContracts.cs" />
     <Compile Include="GearEquipmentContracts.cs" />
     <Compile Include="../../runtime/combat/BattleState.cs" />
+    <Compile Include="../../runtime/combat/BattleActionRecords*.cs" />
     <Compile Include="../../runtime/combat/FootDeathblows.cs" />
     <Compile Include="../../runtime/combat/BattleControls.cs" />
     <Compile Include="../../runtime/combat/BattleItems.cs" />

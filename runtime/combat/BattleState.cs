@@ -235,44 +235,9 @@ public sealed class BattleState
     public BattleSelection Selection { get; } = new();
     public AbilityTargets AbilityTargets { get; }
     public BattleDamageDisplays Displays { get; } = new();
-    /// <summary>800d2d70 + 2 * slot / 800d2d5c + slot: the turn's running result totals and their kinds (ffh: none), cleared
-    /// by 80085350 at the turn's start (80071bd8) and when an enemy's plan plays (80079790).</summary>
-    public readonly int[] RunningTotals = new int[SlotCount], RunningTotalKinds = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
-
-    /// <summary>800c3e8c: the next name label a plan's name row renders into (1 at each turn's start, 80071b94).</summary>
-    public int NameLabelCounter = 1;
-
-    /// <summary>80085350: every running total 0, its kind ffh.</summary>
-    public void ClearRunningTotals() { Array.Clear(RunningTotals); Array.Fill(RunningTotalKinds, 0xff); }
-
-    /// <summary>80085454's totals for one committed result row (the action's packets): per slot, a damage (kind 0 or 5) adds
-    /// to a damage total and is subtracted from a heal total (the sign deciding the kind: 0 when the damage is the larger),
-    /// a heal (kind 2) the other way round (kind 2 when the heal is the larger); any other running kind is replaced by the
-    /// packet's amount and kind; kinds 1, 3, 4 and none (ffh) leave the total. Each packet then carries its slot's total.</summary>
-    public void CommitTotals(Span<DamagePacket> packets)
-    {
-        for (int slot = 0; slot < SlotCount; slot++)
-        {
-            ref var packet = ref packets[slot]; int kind = packet.Type & 0xff, amount = (int)(packet.Amount & 0xffff);
-            ref int total = ref RunningTotals[slot]; ref int running = ref RunningTotalKinds[slot];
-            bool damage = kind is 0 or 5, heal = kind == 2;
-            if (damage || heal)
-            {
-                int same = damage ? running is 0 or 5 ? 1 : 0 : running == 2 ? 1 : 0, opposite = damage ? running == 2 ? 1 : 0 : running is 0 or 5 ? 1 : 0;
-                if (same != 0) total = (ushort)(total + amount);
-                else if (opposite != 0)
-                {
-                    // 80085524..800855ac / 8008557c..800855ac: signed halfwords; the larger side keeps (or takes) the kind.
-                    int difference = (short)amount - (short)total;
-                    if (difference < 0) total = (ushort)((short)total - (short)amount);
-                    else { total = (ushort)difference; running = damage ? 0 : 2; }
-                }
-                else { total = amount; running = kind; }
-            }
-            packet.Total = total; packet.TotalKind = running;
-        }
-    }
     public EnemyDecisions Decisions { get; } = new();
+    /// <summary>The action records 800c3fe8 (battle BSS) as the record builders leave them.</summary>
+    public BattleActionRecords Records { get; } = new();
     public BattleCinematicState? Script;
     public bool[,] PlayerForms { get; }=new bool[3,2];
     public TargetNavigation Navigation { get; } = new();

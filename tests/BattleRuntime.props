@@ -43,6 +43,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuPanel.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuFile.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleActionRecords*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/FootDeathblows.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleControls.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleItems.cs" />
