@@ -36,13 +36,14 @@ internal static class ExitCases
         {
             // 80078810..80078938: the L2 + R2 block (FieldMenus.GearButton) before the menu step.
             var control = new FieldControl { ModuleExit = item.GetProperty("module").GetInt32(), Running = item.GetProperty("running").GetInt32(), Ready = item.GetProperty("ready").GetInt32(), Exit = item.GetProperty("exit").GetInt32() };
-            var menus = new FieldMenus { Request = item.GetProperty("request").GetInt32(), Override = item.GetProperty("override").GetInt32(), GearButtonLatched = item.GetProperty("latch").GetInt32() != 0, BodyVariant = 0x5a };
-            bool toggled = menus.GearButton(control, item.GetProperty("busy").GetInt32() != 0, item.GetProperty("held").GetInt32(), item.GetProperty("tick").GetInt32() == 1, item.GetProperty("gear_graphics").GetInt32() != 0,
+            var menus = new FieldMenus { Request = item.GetProperty("request").GetInt32(), Override = item.GetProperty("override").GetInt32(), GearButtonLatched = item.GetProperty("latch").GetInt32() != 0 };
+            int bodyByte = 0x5a;   // 80059179, the campaign's XenoWorld.GearBodyByte
+            bool toggled = menus.GearButton(ref bodyByte, control, item.GetProperty("busy").GetInt32() != 0, item.GetProperty("held").GetInt32(), item.GetProperty("tick").GetInt32() == 1, item.GetProperty("gear_graphics").GetInt32() != 0,
                 item.GetProperty("flags0").GetUInt32(), (int)item.GetProperty("material").GetUInt32());
             if (toggled != after.GetProperty("toggled").GetBoolean()) return $"800ace90 retail {after.GetProperty("toggled").GetBoolean()}, runtime {toggled}";
             if (after.GetProperty("skipped").GetBoolean()) return toggled ? "the gates skip the block in retail" : null;
             if (menus.GearButtonLatched != (after.GetProperty("latch").GetInt64() != 0)) return $"latch retail {after.GetProperty("latch")}, runtime {menus.GearButtonLatched}";
-            if (menus.BodyVariant != after.GetProperty("variant").GetInt32()) return $"80059179 retail {after.GetProperty("variant")}, runtime {menus.BodyVariant}";
+            if (bodyByte != after.GetProperty("variant").GetInt32()) return $"80059179 retail {after.GetProperty("variant")}, runtime {bodyByte}";
             return null;
         }
         var calls = after.GetProperty("calls").EnumerateArray().Select(call => $"{call[0].GetString()}({call[1].GetInt64()})").ToArray();

@@ -173,7 +173,7 @@ internal static class WorldMapCutsceneContracts
             var package = WorldMapPackage.Load(set, 1, record, program);
             var owner = new WorldMapEncounters(package, true);
             var world = new XenoWorld { RandomSeed = expected.GetProperty("seed").GetUInt32() };
-            owner.StartEffects(1); int frame = 0; WorldMapCamera? camera = null;
+            owner.StartEffects(1); int frame = 0; WorldMapCamera? camera = null; int[]? last = null;
             foreach (var row in expected.GetProperty("frames").EnumerateArray())
             {
                 var place = row.GetProperty("place").EnumerateArray().Select(value => value.GetInt32()).ToArray();
@@ -187,7 +187,8 @@ internal static class WorldMapCutsceneContracts
                     var at = expected.GetProperty("camera_start").EnumerateArray().Select(value => value.GetInt32()).ToArray();
                     camera = new WorldMapCamera(package); camera.Start(1, at.AsSpan(0, 4), at[4]);
                 }
-                owner.FootTrail(place[0], place[1], place[2], place[3]);
+                // The oracle rows are places: a frame moves when its place differs from the last (the leader's velocity).
+                owner.FootTrail(last != null && (last[0] != place[0] || last[2] != place[2]), place[0], place[1], place[2], place[3]); last = place;
                 camera.Frame(row.GetProperty("held").GetInt32(), followed, place[3]); cameraFrames++;
                 static int[] Ints(JsonElement array) => array.EnumerateArray().Select(value => value.GetInt32()).ToArray();
                 var c = camera; var view = c.View;

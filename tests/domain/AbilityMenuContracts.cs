@@ -38,7 +38,7 @@ internal static class AbilityMenuContracts
     private static MainMenuState Menu(XenoWorld world,JsonElement party)
     {
         world.Roster.SetActive(party.EnumerateArray().Select(static value=>value.GetInt32()).Where(static id=>id!=0xff).ToArray());
-        var menu=new MainMenuState();Require(menu.Open(world,0,0),"The menu did not open.");return menu;
+        var menu=new MainMenuState();Require(menu.Open(world,0),"The menu did not open.");return menu;
     }
     public static void Run(string file)
     {

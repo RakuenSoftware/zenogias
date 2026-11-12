@@ -51,7 +51,7 @@ internal static class WorldMapSeaObjectsContracts
 
     private static int[] Ints(JsonElement row, string key) => row.GetProperty(key).EnumerateArray().Select(v => v.GetInt32()).ToArray();
 
-    private static int _calls;
+    private static int _calls, _departureCalls;
 
     /// <summary>The object slots (state, whole record on the full rows), the instances from 4 on, the heading history, the campaign
     /// words, the cylinder list and test, and (with <paramref name="retailCalls"/>) the Thames's emitter calls against an oracle row.</summary>
@@ -210,8 +210,13 @@ internal static class WorldMapSeaObjectsContracts
                 var retailShip = row.GetProperty("ship_calls").EnumerateArray().Select(call => { var v = call.EnumerateArray().Select(x => x.GetInt64()).ToArray(); return $"{v[0]:x8}({string.Join(',', v.Skip(1))})"; }).ToList();
                 foreach (var _ in ship.Refused)
                 {
+                    // Refused only where retail's y (1f8000aa) holds no map routine's write (the sandbox's untouched scratch pad
+                    // stands for the previous module's); x and z are 80094a5c's destination cells either way.
                     int at = retailShip.FindIndex(call => call.StartsWith("80089160(3,", StringComparison.Ordinal));
                     if (at < 0) throw new Exception($"{where}: the ship refused a spray start retail did not make.");
+                    if (G("scratch_y_written") != 0) throw new Exception($"{where}: the ship refused the spray start, but a map routine had written 1f8000aa.");
+                    var args = retailShip[at][9..^1].Split(',').Select(int.Parse).ToArray();
+                    if (args[2] != ship.StaleCells.X || args[4] != ship.StaleCells.Z) throw new Exception($"{where}: the refused spray's cells ({ship.StaleCells.X},{ship.StaleCells.Z}), retail ({args[2]},{args[4]}).");
                     retailShip.RemoveAt(at); refusedShipCalls++;
                 }
                 if (!ownShip.SequenceEqual(retailShip)) throw new Exception($"{where}: ship calls [{string.Join(' ', ownShip)}], retail [{string.Join(' ', retailShip)}].");
@@ -222,7 +227,7 @@ internal static class WorldMapSeaObjectsContracts
             ComparePackets($"{name} end", expected.GetProperty("final_packets"));
             cases++; configurations.Add(configuration);
         }
-        Console.WriteLine($"XENO_WORLDMAP_SEA_OBJECTS_PASS cases={cases} kinds={string.Join(',', kinds)} frames={frames} resume_inits={resumes} reboard_rise_frame={reboardRise} hit_frames={hits} object_exit_frames={exits} calls={calls + _calls} ship_emitter_calls={shipCalls} ship_refused={refusedShipCalls} semi_transparent_instances={semi} semi_transparent_primitives={semiPrimitives} corners={string.Join('/', semiCorners)} configurations={string.Join(',', configurations)} routines={string.Join(',', routines)}");
+        Console.WriteLine($"XENO_WORLDMAP_SEA_OBJECTS_PASS cases={cases} kinds={string.Join(',', kinds)} frames={frames} resume_inits={resumes} reboard_rise_frame={reboardRise} hit_frames={hits} object_exit_frames={exits} calls={calls + _calls} ship_emitter_calls={shipCalls} ship_refused={refusedShipCalls} departure_ship_calls={_departureCalls} semi_transparent_instances={semi} semi_transparent_primitives={semiPrimitives} corners={string.Join('/', semiCorners)} configurations={string.Join(',', configurations)} routines={string.Join(',', routines)}");
     }
     /// <summary>The scripted departure (WorldMapEncounters.BeginDeparture / AdvanceDeparture with the object tasks after the
     /// ship) against a departure row set: the ship's place, heading, state and saved cells (+0x182e the height), the objects.</summary>
@@ -247,6 +252,11 @@ internal static class WorldMapSeaObjectsContracts
                 throw new Exception($"{where}: departure ({ship.X},{ship.Y},{ship.Z}) h{ship.Heading:x} state {ship.State:x} done {done}, retail ({G("x")},{G("y")},{G("z")}) h{G("heading"):x} state {G("state"):x} done {G("done")}.");
             if (!Saved().SequenceEqual(Ints(row, "saved"))) throw new Exception($"{where}: saved cells [{string.Join(',', Saved())}], retail [{string.Join(',', Ints(row, "saved"))}].");
             Compare(where, row, objects, travel, Calls(row));
+            // 8008fe44..8008fe8c: the departure's wake start every frame.
+            var own = ship.Calls.Select(call => $"{call.Routine:x8}({string.Join(',', call.Arguments)})").ToList();
+            var retail = row.GetProperty("ship_calls").EnumerateArray().Select(call => { var v = call.EnumerateArray().Select(x => x.GetInt64()).ToArray(); return $"{v[0]:x8}({string.Join(',', v.Skip(1))})"; }).ToList();
+            if (!own.SequenceEqual(retail)) throw new Exception($"{where}: departure calls [{string.Join(' ', own)}], retail [{string.Join(' ', retail)}].");
+            _departureCalls += own.Count;
             frame++;
         }
         return frame;

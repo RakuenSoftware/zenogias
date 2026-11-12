@@ -69,8 +69,14 @@ public static class WorldMapMover
 
     /// <summary>80094a5c: 0 the destination is reached; 1 refused at the stop point; 2 slide along x; 3 slide along z.</summary>
     public static int Edge(WorldMapPackage map, int mover, int px, int pz, int vx, int vz, int distance, out int stopX, out int stopZ)
+        => Edge(map, mover, px, pz, vx, vz, distance, out stopX, out stopZ, out _);
+
+    /// <summary>80094a5c, also giving the destination's cells (x &gt;&gt; 19, z &gt;&gt; 19 before the wrap) it leaves in the scratch pad at
+    /// 1f8000a8 / 1f8000ac (80094af8 / 80094b00).</summary>
+    public static int Edge(WorldMapPackage map, int mover, int px, int pz, int vx, int vz, int distance, out int stopX, out int stopZ, out (short X, short Z) cell)
     {
         int dx = unchecked(px + Scale(vx, distance)), dz = unchecked(pz + Scale(vz, distance));
+        cell = ((short)(dx >> 19), (short)(dz >> 19));
         int fromX = px >> 19, fromZ = pz >> 19, toX = dx >> 19, toZ = dz >> 19;
         int direction = (toX < fromX ? 2 : fromX < toX ? 1 : 0) | (toZ < fromZ ? 8 : fromZ < toZ ? 4 : 0);
         int sx = 0, sz = 0, result = 0;
@@ -95,11 +101,15 @@ public static class WorldMapMover
     /// = the slide vector (800951a8: the stop point's split normal 8009b264 signed toward the step (80094088), the x or z
     /// axis signed by the step, or zero).</summary>
     public static int Move(WorldMapPackage map, int mover, int px, int pz, int vx, int vz, int distance, out int outX, out int outZ)
+        => Move(map, mover, px, pz, vx, vz, distance, out outX, out outZ, out _);
+
+    /// <summary>80095414, also giving the destination cells its edge test 80094a5c left at 1f8000a8 / 1f8000ac.</summary>
+    public static int Move(WorldMapPackage map, int mover, int px, int pz, int vx, int vz, int distance, out int outX, out int outZ, out (short X, short Z) cell)
     {
         // 800955f4: the mover searches the landmark meshes (80084d00) of placements with the collision flag; that walk-on-mesh
         // path (0x80095748) is not converted.
         if (map.CollisionPlacements.Length > 0) throw new NotSupportedException($"World-map {map.Configuration} placement {map.CollisionPlacements[0]} enables landmark collision (+0x0c); the mover's walk-on-mesh path 0x80095748 is not converted.");
-        int edge = Edge(map, mover, px, pz, vx, vz, distance, out int stopX, out int stopZ);
+        int edge = Edge(map, mover, px, pz, vx, vz, distance, out int stopX, out int stopZ, out cell);
         switch (edge)
         {
             case 0:
@@ -120,10 +130,32 @@ public static class WorldMapMover
     /// slide vector, which becomes the velocity; a second refusal clears the velocity. Returns true when the mover
     /// accepted a destination (Out).</summary>
     public static bool Step(WorldMapPackage map, int mover, int px, int pz, ref int vx, ref int vz, int distance, out int outX, out int outZ)
+        => Step(map, mover, px, pz, ref vx, ref vz, distance, out outX, out outZ, out _);
+
+    /// <summary>The retry, also giving the last edge test's destination cells (1f8000a8 / 1f8000ac).</summary>
+    public static bool Step(WorldMapPackage map, int mover, int px, int pz, ref int vx, ref int vz, int distance, out int outX, out int outZ, out (short X, short Z) cell)
     {
-        if (Move(map, mover, px, pz, vx, vz, distance, out outX, out outZ) == 1) return true;
+        if (Move(map, mover, px, pz, vx, vz, distance, out outX, out outZ, out cell) == 1) return true;
         vx = outX; vz = outZ;
-        if (Move(map, mover, px, pz, vx, vz, distance, out outX, out outZ) == 1) return true;
+        if (Move(map, mover, px, pz, vx, vz, distance, out outX, out outZ, out cell) == 1) return true;
         vx = vz = 0; return false;
+    }
+
+    /// <summary>80095cd4, the flying mover (the Yggdrasil's phase 2, 8008ec6c): the destination place + velocity * distance &gt;&gt; 12 on
+    /// all three axes, wrapped (80093354); its height kept between the floor (the ground at the destination - 0x20000, at most
+    /// 0x20000; 80095dfc..80095e48) and the ceiling -0x280000 (80095e4c..80095e70, only while the floor is below it); then the
+    /// landmark search 80084d00 (refused where a placement enables collision, as <see cref="Move"/>) and the terrain edge test
+    /// 800951a8 over x and z with the mover row. Returns true with Out = the destination when the edge test accepts it; a refusal
+    /// (its slide vector) returns false.</summary>
+    public static bool Fly(WorldMapPackage map, int mover, int px, int py, int pz, int vx, int vy, int vz, int distance, out int outX, out int outY, out int outZ, out (short X, short Z) cell)
+    {
+        outX = unchecked(px + Scale(vx, distance)); outY = unchecked(py + Scale(vy, distance)); outZ = unchecked(pz + Scale(vz, distance));
+        Wrap(ref outX, ref outZ, map);
+        int floor = unchecked(map.GroundHeight(outX, outZ) - 0x20000);
+        if (floor > 0x20000) floor = 0x20000;
+        if (floor < outY || floor < -0x280000) outY = floor;
+        if (floor > -0x280000 && outY < -0x280000) outY = -0x280000;
+        if (map.CollisionPlacements.Length > 0) throw new NotSupportedException($"World-map {map.Configuration} placement {map.CollisionPlacements[0]} enables landmark collision (+0x0c); the flying mover's landmark path 80085418 is not converted.");
+        return Edge(map, mover, px, pz, vx, vz, distance, out _, out _, out cell) == 0;
     }
 }

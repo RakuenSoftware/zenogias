@@ -20,6 +20,12 @@ public sealed partial class WorldMapEncounters
     }
 
     /// <summary>The battle return's set-up (8009c894 = 1, <see cref="WorldMapSeaObjectSet.Resume"/>): the object tasks keep
-    /// their saved slots, the landmark instances are placed again and the configuration's resume inits are registered.</summary>
-    public void ResumeSeaObjects() => SeaObjects?.Resume();
+    /// their saved slots, the landmark instances are placed again and the configuration's resume inits are registered.
+    /// The module runner cleared the cylinder list with the map's bss (80019560); without object tasks it is the parked
+    /// hull's or the Gears' own list.</summary>
+    public void ResumeSeaObjects()
+    {
+        SeaObjects?.Resume();
+        Ship?.Cylinders?.Clear(); Gear?.Cylinders.Clear();
+    }
 }

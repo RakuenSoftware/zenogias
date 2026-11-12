@@ -37,7 +37,7 @@ public sealed partial class BattleEncounter
         controls.TurnSeen=cycle.Requested;controls.Ready=true;controls.NavigationArmed=0;controls.CommandCounts=true; // 80080184: +2ea = 1
         // Retail 80080508..800805f8: a mounted actor opens on Attack (10h), or Ether (13h) when Attack is disabled;
         // only the on-foot branch moves a confused actor to Item.
-        controls.Menu=actor.Mounted?((actor.Character.CommandsEnabled&0x40)!=0?0x13:0x10):(actor.Status7c&2)!=0?2:(actor.Character.CommandsEnabled&0x40)!=0?4:1;
+        controls.Menu=actor.Mounted?((actor.CommandTable&0x40)!=0?0x13:0x10):(actor.Status7c&2)!=0?2:(actor.CommandTable&0x40)!=0?4:1;
         State.SelectedTarget=IsPlayerTarget(actor.CurrentTarget)?actor.CurrentTarget:State.Priority.Default;
         controls.CameraActor=cycle.Slot;controls.CameraTarget=State.SelectedTarget;
         controls.TargetMask=State.SelectedTarget<0?0:1<<State.SelectedTarget;return CommandResult.Success;
@@ -51,12 +51,13 @@ public sealed partial class BattleEncounter
         if (pressed==0 || !PlayerCanAct) return false;
         if (State.Selection.Stage is BattleSelectionStage.List or BattleSelectionStage.Targeting) return SetSelectionButtons(pressed);
         if (!controls.Ready) return false;
-        var actor=State[State.Cycle.Slot];int disabled=actor.Character.CommandsEnabled;
+        var actor=State[State.Cycle.Slot];int disabled=actor.CommandTable;
         bool confirm=(pressed&0xb0)!=0 && (pressed&0xf000)==0 && ((pressed&0x20)!=0 || (pressed&0x40)==0);
         // The Gear ring's confirm handlers are the on-foot ones: 80082d84 Charge (guard 8009aa44), 800835b4 Escape
         // (8009a9d0), 80082be8/80083378 Item (8008bed8), 80082fb4 Ether (8008b478). Booster is 800830dc.
         if (controls.GuardCommand && confirm) return Defend();
         if (controls.EscapeCommand && confirm) return Escape().Succeeded;
+        if (controls.GearCommand && confirm) return CallGear();
         // The item capability is enabled only when its actual selector owns this input.
         if (controls.ItemCommand && confirm) return OpenItems();
         if (controls.TechniqueCommand && confirm) return OpenTechniques();

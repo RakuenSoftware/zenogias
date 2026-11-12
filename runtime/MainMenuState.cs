@@ -70,9 +70,8 @@ public sealed class MainMenuState
     public int GearMembers { get; private set; }
     /// <summary>work+0x4dc: the first listed slot.</summary>
     public int Member { get; private set; }
-    /// <summary>80059179 (800798bc): the controlled body is a Gear, or fe b7 overrides it.</summary>
-    public int Variant0179 { get; private set; }
-    public bool GearVariant => Variant0179!=0;
+    /// <summary>80059179 (<see cref="XenoWorld.GearBodyByte"/>), read by the Gear option (801e27f0): nonzero refuses boarding.</summary>
+    public bool GearVariant => Campaign is { GearBodyByte: not 0 };
     /// <summary>80059171: the field's fe 99 word (800b236c) copied when the button is accepted (80078a98).</summary>
     public int RequestMode { get; private set; }
     /// <summary>The loaded program's pilot table maps Gear 9 to character 10 (801e3c2c); it is reloaded with every opening.</summary>
@@ -96,16 +95,8 @@ public sealed class MainMenuState
     public static bool Dispatchable(XenoFieldState field) =>
         (uint)field.ControlledEntity<(uint)field.Entities.Length && Dispatchable(field.MainMenuRequested,field.Entities[field.ControlledEntity].Flags0);
 
-    /// <summary>800798bc: without an override (fe b7, 0xff) the menu is the on-foot one only for a controlled body whose flags lack 0xc0; the byte it writes.</summary>
-    public static int Variant(int menuOverride,bool controlled,uint bodyFlags4) => menuOverride!=0xff?menuOverride&0xff:controlled && (bodyFlags4&0xc0)==0?0:1;
-    public static int Variant(XenoFieldState field)
-    {
-        bool controlled=(uint)field.ControlledEntity<(uint)field.Entities.Length;
-        return Variant(field.MenuOverride,controlled,controlled?field.Entities[field.ControlledEntity].Flags4:0);
-    }
-
     /// <summary>801c6aa0: list the party, count its Gears and place the cursor.</summary>
-    public bool Open(XenoWorld world,int variant,int requestMode)
+    public bool Open(XenoWorld world,int requestMode)
     {
         if(IsOpen || world.Battle!=null)return false;
         Members=GearMembers=0;int first=-1;
@@ -122,7 +113,7 @@ public sealed class MainMenuState
         }
         // The original would run with an empty list; the campaign always has a leader.
         if(first<0)return false;
-        Member=first;Variant0179=variant;RequestMode=requestMode;GearPilotPatched=false;
+        Member=first;RequestMode=requestMode;GearPilotPatched=false;
         // 801c6ab8: the remembered cursor applies only while the fe 99 word is clear; otherwise File is preselected.
         Cursor=requestMode==0?RememberedCursor:(int)MainMenuEntry.File;
         Campaign=world;return true;

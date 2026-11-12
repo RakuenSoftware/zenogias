@@ -43,9 +43,10 @@ public sealed class WorldMapTravelState
     /// <summary>+0x183c, +0x183e, +0x1840: the in-Gear bytes of party slots 0..2 as they were before the map's last L2+R2
     /// (80071594..800715b8 copy +0x22b1..+0x22b3 here; 80075d4c compares the two). No field instruction touches them.</summary>
     public readonly ushort[] GearCopy = new ushort[3];
-    /// <summary>+0x22b1 + slot for an EMPTY party slot (id 0xff): an occupied slot's in-Gear byte is its roster record's
-    /// <see cref="CharacterState.Mounted"/>. The map's L2+R2 seats an empty slot too (800715dc reads character 0xff's record
-    /// +0 inside the map program, <see cref="WorldMapProgram.VacantSlotSeated"/>) and clears it on the way out (800715cc..800715d8).</summary>
+    /// <summary>+0x22b1 + slot for a party slot with no roster record (empty, id 0xff, or the field guest's, id 11): a roster
+    /// member's in-Gear byte is its record's <see cref="CharacterState.Mounted"/>. The map's L2+R2 seats such a slot too
+    /// (800715dc reads character 0xff's record +0xa0 inside the map program, <see cref="WorldMapProgram.VacantSlotSeated"/>,
+    /// and the guest's at +0xa18, byte +0xa0 of Gear record 0, <see cref="XenoWorld.CampaignByte"/>) and clears it on the way out (800715cc..800715d8).</summary>
     public readonly ushort[] VacantInGear = new ushort[3];
 
     /// <summary>+0x1842: the minimap is drawn while this word is 0 (80071b6c -> 800740b8). Select toggles it in the

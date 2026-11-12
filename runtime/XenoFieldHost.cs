@@ -297,7 +297,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         Control.Running = 0;                                                         // 800adbdc = 0 (80079514)
         var entry = Field.BattleEntry; entry.Selected = entry.Encounter;
-        if (!Field.BattleHandoff.Request(new BattleHandoff(ArchiveField, formation, true, null, entry.Selected, DepthCue: GteDepthCue.Field(Lighting, Camera.Distance))))
+        if (!Field.BattleHandoff.Request(new BattleHandoff(ArchiveField, formation, true, null, entry.Selected)))
             throw new InvalidOperationException($"Field {CurrentField} encounter formation {formation} while another battle is pending.");
     }
     /// <summary>fe b8: 800b2355 / 800b2356 in the field's battle entry registers (the byte as a mode).</summary>
@@ -330,7 +330,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void RequestBattle(int formation, FieldBattleReturn? destination)
     {
         var entry = Field.BattleEntry; entry.Selected = entry.Scripted;
-        var handoff = new BattleHandoff(ArchiveField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected, DepthCue: GteDepthCue.Field(Lighting, Camera.Distance));
+        var handoff = new BattleHandoff(ArchiveField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected);
         if (!Field.BattleHandoff.Request(handoff)) throw new InvalidOperationException($"Field {CurrentField} requested battle {formation} while another is pending.");
     }
     /// <summary>The field whose archive is loaded: its encounter block is the formation buffer 800658dc (copied at field
@@ -434,8 +434,14 @@ public sealed partial class XenoFieldHost : IFieldHost
         Sprites.Add((actor, setup));
         if (Drawings?.Bind(Scene, actor, setup) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement, bound.Asset);
     }
-    /// <summary>d6: the engine's dialogue transition length (FieldScene.SetDialogueTransition); the mode word has no other reader yet.</summary>
+    /// <summary>d6: 800b217c, the frame-rate word (0 at field init, 80070af0). Besides choosing the window transition
+    /// length (FieldScene.SetDialogueTransition) it paces the field loop: see <see cref="FrameVblanks"/>.</summary>
     public int DialogueTransitionMode { get; private set; }
+    /// <summary>Vertical blanks one field frame lasts at least. The frame (8007554c) reads the blank count at its start
+    /// (8007556c VSync(-1) -> s1) and, after its draw (DrawOTag 800758c8), waits until the count reaches s1 + 2 + [800b217c]
+    /// (800758d0..800758f0); its VSync(0) (800756cc) makes it at least one. So mode 0 is 30 frames a second, d6 1 is 20,
+    /// d6 2 is 15 (the window transitions of 8, 6 and 4 frames keep the same length in time).</summary>
+    public int FrameVblanks => System.Math.Max(1, 2 + DialogueTransitionMode);
     public void DialogueTransition(int mode, int ticks) { DialogueTransitionMode = mode; if (ticks >= 0) { TransitionTicks = ticks; Scene.SetDialogueTransition(ticks); } }
     // ---- dialogue windows: the retail records (FieldDialogueWindows) bound to the engine's dialogue presenter ----
 
