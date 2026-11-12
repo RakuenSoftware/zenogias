@@ -21,6 +21,7 @@ internal static class TextCases
         public TextCursor Name(int slot) => new(Names[slot], 0);
         public int PartyName(int code) => party[code - 0x80];
         public int ItemName(int code) => throw new NotSupportedException();
+        public ReadOnlySpan<byte> Glyph(int lead, int code) => throw new NotSupportedException();
     }
 
     public static int Run(string path)

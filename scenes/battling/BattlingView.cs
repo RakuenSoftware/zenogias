@@ -79,7 +79,24 @@ public sealed partial class BattlingView : Node3D
         return new((float)(sx*cy*cz+cx*sy*sz),(float)(cx*sy*cz-sx*cy*sz),(float)(cx*cy*sz+sx*sy*cz),(float)(cx*cy*cz-sx*sy*sz));
     }
 
-    public const string GaugeKey="battling.gauges", AnnounceKey="battling.announce";
+    public const string GaugeKey="battling.gauges", AnnounceKey="battling.announce", MenuKey="battling.menu";
+    readonly List<ScreenQuad> _menu=new(128);
+    static readonly ImageTexture _white=ImageTexture.CreateFromImage(Image.CreateFromData(1,1,false,Image.Format.Rgba8,[255,255,255,255]));
+
+    /// <summary>The program's menu as its printer left it this frame (8007ebe0 through the glyph table 80091230 / lookup
+    /// 8007e8ac, each glyph (width | 3) x height at its point, advancing width + 2, in the printer's colour) over the
+    /// record's box (800812bc's rectangle; the tile 80081ecc draws there is not traced and is shown as a half-dark
+    /// rectangle). Null hides the menu.</summary>
+    public void ShowMenu(IReadOnlyList<BattlingMenuGlyph>? glyphs, (int X, int Y, int Width, int Height)? box)
+    {
+        if (glyphs==null) { Field.HideScreenQuads(MenuKey); return; }
+        _menu.Clear();
+        if (box is { } b) _menu.Add(new(_white,new(b.X,b.Y),new(b.Width,b.Height),new Color(0,0,0,0.5f)));
+        foreach (var glyph in glyphs)
+            if (_glyphs.TryGetValue(glyph.Code,out var g) && g.Height>0) _menu.Add(new(g.Texture,new(glyph.X,glyph.Y),new(g.Width|3,g.Height),Color.Color8(glyph.Red,glyph.Green,glyph.Blue)));
+        if (Field.ShowScreenQuads(MenuKey,_menu,Vector2.Zero)!=Error.Ok) throw new InvalidOperationException("Cannot show the Battling menu.");
+        Field.ScreenQuads[MenuKey].Control.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
+    }
     Texture2D _ether=null!;
     readonly Dictionary<char,(AtlasTexture Texture,int Width,int Height)> _glyphs=new();
     readonly List<ScreenQuad> _gauges=new(2), _announce=new(16);
@@ -123,6 +140,25 @@ public sealed partial class BattlingView : Node3D
         Field.ScreenQuads[AnnounceKey].Control.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
     }
 
+    readonly System.Collections.Generic.HashSet<string> _windows=new();
+
+    /// <summary>A kernel text window of the program (the script machine's message window 800a868c, the lesson list
+    /// 80092954) as the renderer 80034888 left its lines: shown through the engine's dialogue presenter at the window's
+    /// text origin (record +4 / +6), as wide as its columns (+0xa * 4) and as tall as its lines (14 each), with the
+    /// highlighted line drawn raw; null closes it. The window's background box (80071724) is not drawn.</summary>
+    public void ShowText(string channel, Xeno.Field.FieldTextWindow? text)
+    {
+        if (text==null || text.Lines<=0) { if (_windows.Remove(channel)) Field.CloseDialogue(channel); return; }
+        var rect=new Rect2(text.X-8,text.Y-8,text.Width*4+16,text.Lines*14+16);
+        if (_windows.Add(channel))
+        {
+            var style=new DialogueStyle(rect.Position,rect.Size,new(8,8),Frameless:false,ShowPortrait:false,PortraitRight:false,DismissOnConfirm:false,Wrap:false);
+            if (Field.OpenDialogue(channel,new DialogueMessage(" "),style)!=Error.Ok) throw new InvalidOperationException($"Cannot open the Battling text window {channel}.");
+        }
+        var tint=text.LineColour is { } c?new Color(Math.Min(1f,c.R/128f),Math.Min(1f,c.G/128f),Math.Min(1f,c.B/128f)):Colors.White;
+        if (Field.SetDialogueView(channel,new DialogueView(text.Shown(),rect,tint,text.Highlight==0xff?-1:text.Highlight,Colors.White,null))!=Error.Ok) throw new InvalidOperationException($"The Battling text window {channel} was refused.");
+    }
+
     /// <summary>Builds the scene for two Gears over the typed scene state, which the caller has started.</summary>
     public void Open(BattlingInstallation installation, BattlingScene scene, int firstGear, int secondGear, int palette)
     {
@@ -137,7 +173,7 @@ public sealed partial class BattlingView : Node3D
         }
         using var document=new GDictionary { ["schema"]=1,["presentation_hz"]=30,["models"]=new GArray(),["objects"]=objects,["walkmeshes"]=new GArray() };
         using var textures=new GDictionary();
-        Field=new FieldScene { Name="Arena" }; AddChild(Field);
+        Field=new FieldScene { Name="Arena",MirrorView=XenoHandedness.MirrorView }; AddChild(Field);
         if (Field.LoadField(document,textures)!=Error.Ok) throw new InvalidOperationException("The shared renderer refused the Battling scene.");
         Field.PrepareEnvironment();
         // The Gears' three scene lights (8008a3e0) are not drawn yet; their textures show unshaded.

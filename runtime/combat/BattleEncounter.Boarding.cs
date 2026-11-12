@@ -29,7 +29,7 @@ public sealed partial class BattleEncounter
     /// |= 80h, 800883ac(slot) leaves the on-foot row, 800d32a1 + slot*8 = 2 and the battle record's mounted byte
     /// 800c3eb8 = 1 (<see cref="BattleState.Boarded"/>); the party slot whose character is this one gets its field mount
     /// byte (8006f8e5 + party slot, 80082788..80082808); and the command phase closes (+2deh = 1, 8008285c / 800810ac).
-    /// The field byte is written unless 80059179 (the menu's Gear-body byte, which the campaign does not hold) is set.</summary>
+    /// The field byte is written unless the body byte 80059179 (<see cref="XenoWorld.GearBodyByte"/>) is set.</summary>
     private bool FinishBoarding()
     {
         int slot=_boardingSlot;
@@ -42,9 +42,10 @@ public sealed partial class BattleEncounter
     }
 
     /// <summary>80082788..80082808: each party slot (8006f368 + n) holding the boarded character gets its field mount byte
-    /// (8006f8e5 + n = 1), unless 80059179 is set (not held by the campaign: taken as 0).</summary>
+    /// (8006f8e5 + n = 1), unless the body byte 80059179 (<see cref="XenoWorld.GearBodyByte"/>, 800827e0) is set.</summary>
     public static void MountInField(XenoWorld world,CharacterState character)
     {
+        if (world.GearBodyByte != 0) return;
         for (int party=0;party<3;party++) if (world.PartyRecord(party) is { } member && ReferenceEquals(member,character)) member.Mounted=true;
     }
 

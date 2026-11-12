@@ -52,7 +52,7 @@ public sealed class CommandRingTables
 /// <summary>What the command area shows for the slot taking its turn (the turn state [800c3eac]).</summary>
 /// <param name="Page">The command page +2ddh (1..0ah on foot, 10h..19h in a Gear, 5 / 19h the attack pages).</param>
 /// <param name="Mapping">The slot's 28-cell glyph mapping ([800c3eac] + 40h * slot).</param>
-/// <param name="Enabled">The entity's command halfword (+7ah); a set bit disables the command whose mask has it.</param>
+/// <param name="Enabled">The slot's command table (800802c0: entity +7ah by the masks 800c3234, plus the character rules); a set bit disables the command whose mask has it.</param>
 /// <param name="Fading">The ring fades out (page 64h / 65h after the first attack input on an attack page, +2e0h = 1).</param>
 /// <param name="Ap">The AP left this turn (+2d4h).</param>
 /// <param name="TurnAp">The turn's AP (+2d5h, 800d32a4 + 8 * slot).</param>

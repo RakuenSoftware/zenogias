@@ -117,13 +117,14 @@ internal static class TurnKindContracts
             if (hp != 0 || ep != 0) amounts++;
             results++;
         }
-        int boardings = 0, chuchu = 0, bart = 0, fieldBytes = 0;
+        int boardings = 0, chuchu = 0, bart = 0, fieldBytes = 0, bodyHeld = 0;
         if (root.TryGetProperty("boarding", out var boardingCases)) foreach (var item in boardingCases.EnumerateArray())
         {
             // 800826cc(slot) without its drawing: PrepareBoarding (80088490, 8009aefc), Boarded (+15a, 800883ac, mounted bytes)
             // and the field mount bytes (80082788..80082808).
             int index = boardings++, slot = item.GetProperty("slot").GetInt32(); var ids = item.GetProperty("ids");
             var world = NewWorld(); world.Roster.SetActive(new[] { ids[0].GetInt32(), ids[1].GetInt32(), ids[2].GetInt32() });
+            world.GearBodyByte = item.GetProperty("body_byte").GetInt32();   // 80059179
             foreach (var member in world.Roster.Active) { member.Available = true; member.Mounted = false; member.Gear.Id = 0; }
             var battle = world.BeginBattle(); var party = item.GetProperty("party");
             for (int s = 0; s < 3; s++) { var p = battle[s]; p.SetBody(false); p.Row = party[s].GetProperty("row").GetInt32(); p.Member = party[s].GetProperty("member").GetInt32(); p.Character.Mounted = item.GetProperty("field")[s].GetInt32() != 0; }
@@ -154,10 +155,10 @@ internal static class TurnKindContracts
             for (int n = 0; n < 8; n++) Same($"slot {3 + n} +80", battle[3 + n].Character.Status80, after.GetProperty("enemies")[n].GetInt32());
             Same("800d2caa", battle.LastAttack.Record, after.GetProperty("last_record").GetInt32());
             for (int s = 0; s < 3; s++) Same($"8006f8e5 + {s}", world.PartyRecord(s)!.Mounted ? 1 : 0, after.GetProperty("field")[s].GetInt32());
-            if (entity.CommandLoadout == 7) chuchu++; if (entity.CommandLoadout == 3) bart++; if (item.GetProperty("field")[slot].GetInt32() == 0) fieldBytes++;
+            if (entity.CommandLoadout == 7) chuchu++; if (entity.CommandLoadout == 3) bart++; if (item.GetProperty("field")[slot].GetInt32() == 0) { if (world.GearBodyByte == 0) fieldBytes++; else bodyHeld++; }
             world.EndBattle();
         }
-        int followUps = 0, followTurns = 0, immediate = 0;
+        int followUps = 0, refusedPasses = 0, emptyPasses = 0;
         if (root.TryGetProperty("followups", out var followCases)) foreach (var item in followCases.EnumerateArray())
         {
             int index = followUps++;
@@ -174,50 +175,100 @@ internal static class TurnKindContracts
             // The turn routine's entry: +2d3 = 0 leaves, else +2d3 - 1 is the actor.
             var entry = item.GetProperty("entry"); int start = entry.GetProperty("start").GetInt32();
             if (entry.GetProperty("left").GetBoolean() != (start == 0) || !entry.GetProperty("left").GetBoolean() && entry.GetProperty("actor").GetInt32() != start - 1) throw new Exception($"Follow-up case {index}: 80071b94 entry from +2d3 {start} differs.");
-            // The pass 80072324.
+            // The pass 80072324 with the s2 every battle hands it (-1, s2_chain): retail's first store goes to ffffffffh for any
+            // slot 3..10 in the mask; the rules refuse there. Without such a slot nothing is stored and no turn follows.
             {
-                var world = NewWorld(); var battle = world.BeginBattle(); var entities = item.GetProperty("entities");
-                for (int slot = 3; slot < BattleState.SlotCount; slot++) battle[slot].SetEnemy(new CharacterState(slot));
-                for (int slot = 0; slot < BattleState.SlotCount; slot++)
-                {
-                    var cells = entities[slot]; var c = battle[slot].Character; c.Hp = cells.GetProperty("hp").GetInt32(); c.MaxHp = cells.GetProperty("max_hp").GetInt32();
-                    c.Status7c = cells.GetProperty("s7c").GetInt32(); c.Status80 = cells.GetProperty("s80").GetInt32(); c.Status84 = cells.GetProperty("s84").GetInt32(); c.Status88 = cells.GetProperty("s88").GetInt32(); c.Status8c = cells.GetProperty("s8c").GetInt32();
-                }
-                int mask = item.GetProperty("mask").GetInt32(), actor = item.GetProperty("actor").GetInt32(); var calls = item.GetProperty("calls");
-                battle.Decisions.FollowUpMask = mask; battle.Cycle.Slot = actor; battle.Cycle.Stage = TurnStage.FollowUp; battle.Cycle.FollowUpNext = 3;
-                int expected = 0; for (int slot = 3; slot < 11; slot++) if ((mask >> slot & 1) != 0) expected++;
-                if (calls.GetArrayLength() != expected) throw new Exception($"Follow-up case {index}: retail ran the turn routine {calls.GetArrayLength()} times for mask {mask:x}.");
-                void Revived(JsonElement call, string when)
-                {
-                    var revived = call.GetProperty("revived");
-                    for (int slot = 0; slot < BattleState.SlotCount; slot++)
-                    {
-                        var c = battle[slot].Character; var r = revived[slot];
-                        if (c.Hp != r.GetProperty("hp").GetInt32() || c.Status7c != r.GetProperty("s7c").GetInt32() || c.Status80 != r.GetProperty("s80").GetInt32() || c.Status84 != r.GetProperty("s84").GetInt32() || c.Status88 != r.GetProperty("s88").GetInt32() || c.Status8c != r.GetProperty("s8c").GetInt32())
-                            throw new Exception($"Follow-up case {index} {when}: slot {slot} after 80085ac4 differs (hp {c.Hp}, +7c {c.Status7c:x}, +80 {c.Status80:x}).");
-                    }
-                    var row = call.GetProperty("row0"); int[] preset = [4, 0, 0, 0, 0x17, 0, 0, 0];
-                    for (int column = 0; column < 8; column++) if (row[column].GetInt32() != preset[column] || call.GetProperty("a0").GetInt32() != 1) throw new Exception($"Follow-up case {index}: the preset row or 80071b94's a0 differs.");
-                }
-                if (actor == 0)
-                {
-                    var advanced = executor.ExecuteImmediate(world, new CombatCommand(CombatOperation.AdvanceTurn)); if (!advanced.Succeeded) throw new Exception(advanced.Error);
-                    if (battle.Cycle.Stage != TurnStage.Check || battle.Cycle.Slot != 0) throw new Exception($"Follow-up case {index}: with +2d3 = 0 a turn started.");
-                    if (expected > 0) Revived(calls[expected - 1], "after the pass"); immediate++;
-                }
-                else for (int call = 0; call < expected; call++)
-                {
-                    var advanced = executor.ExecuteImmediate(world, new CombatCommand(CombatOperation.AdvanceTurn)); if (!advanced.Succeeded) throw new Exception(advanced.Error);
-                    if (battle.Cycle.Stage != TurnStage.Status || !battle.Cycle.FollowUp || battle.Cycle.Slot != actor - 1) throw new Exception($"Follow-up case {index}: call {call} started {battle.Cycle.Stage} for slot {battle.Cycle.Slot}, retail's actor {actor - 1}.");
-                    Revived(calls[call], $"call {call}");
-                    // The recorded routine returned at once (its +2d3 unchanged): the pass goes on.
-                    battle.Cycle.Slot = actor; battle.Cycle.Stage = TurnStage.FollowUp; followTurns++;
-                }
+                var world = NewWorld(); var battle = world.BeginBattle();
+                int mask = item.GetProperty("mask").GetInt32(), actor = item.GetProperty("actor").GetInt32(); var clear = item.GetProperty("clear");
+                battle.Decisions.FollowUpMask = mask; battle.Cycle.Slot = actor; battle.Cycle.Stage = TurnStage.FollowUp;
+                bool any = (mask & 0x7f8) != 0;
+                bool retailFault = clear.GetProperty("fault").ValueKind != JsonValueKind.Null && clear.GetProperty("fault").GetProperty("address").GetInt64() == 0xffffffff;
+                if (any != retailFault || clear.GetProperty("reached_turn").GetBoolean()) throw new Exception($"Follow-up case {index}: mask {mask:x}, retail's clear {clear}.");
+                var advanced = executor.ExecuteImmediate(world, new CombatCommand(CombatOperation.AdvanceTurn));
+                if (any ? advanced.Succeeded || advanced.Error?.StartsWith("80072324:", StringComparison.Ordinal) != true : !advanced.Succeeded || battle.Cycle.Stage != TurnStage.Check)
+                    throw new Exception($"Follow-up case {index}: mask {mask:x}: {advanced.Error ?? battle.Cycle.Stage.ToString()}.");
+                if (any) refusedPasses++; else emptyPasses++;
                 world.EndBattle();
             }
         }
-        if (dispatches < 100 || skipped == 0 || automaticTurns == 0 || attacks == 0 || ethers == 0 || guards == 0 || poorEthers == 0 || amounts == 0 || gears == 0 || boardings == 0 || chuchu == 0 || bart == 0 || followTurns == 0 || immediate == 0) throw new Exception("Too few turn-kind cases of some kind.");
-        Console.WriteLine($"XENO_TURN_KIND_PASS dispatches={dispatches} skipped={skipped} automatic={automaticTurns} automatic_turns={automatic} attacks={attacks} ethers={ethers} gear_calls={gears} guards={guards} (poor_ethers={poorEthers}) endless_loops={hangs} turn_end_results={results} hp_ep={amounts} boardings={boardings} (loadout7={chuchu} loadout3={bart} field_bytes_set={fieldBytes}) follow_up_passes={followUps} follow_up_turns={followTurns} passes_without_turn={immediate}");
+        var chain = root.GetProperty("s2_chain");
+        if (chain.GetProperty("writers").GetArrayLength() != 0 || chain.GetProperty("field_loop_set").GetString() != "2412ffff" || chain.GetProperty("scanned").GetInt32() < 1000)
+            throw new Exception($"The s2 chain differs: {chain}.");
+        var bank = root.GetProperty("field_bank"); int bankCases = 0;
+        if (bank.GetProperty("restart_branch").GetString() != "1460000d") throw new Exception("80070b04 does not branch to the bank load.");
+        foreach (var item in bank.GetProperty("cases").EnumerateArray())
+        {
+            // 800c3d64 after field init is the record's word at +1930h + 2fch: bank byte 2fch, which DiscFieldView.LeaveMainLoop
+            // hands to XenoWorld.AbilityTargetMask.
+            if (item.GetProperty("word").GetInt32() != item.GetProperty("record").GetInt32()) throw new Exception($"Field bank case {bankCases}: {item}.");
+            bankCases++;
+        }
+        int gearRows = 0, gearMoves = 0;
+        foreach (var item in root.GetProperty("gear_rows").EnumerateArray())
+        {
+            int index = gearRows++, slot = item.GetProperty("slot").GetInt32(), target = item.GetProperty("target").GetInt32();
+            var world = NewWorld(); foreach (var member in world.Roster.Active) member.Gear.Id = 0; var battle = world.BeginBattle();
+            var rows = item.GetProperty("rows"); var members = item.GetProperty("members"); var mounted = item.GetProperty("mounted"); var spots = item.GetProperty("spots");
+            for (int n = 3; n < 11; n++) battle[n].SetEnemy(new CharacterState(n));
+            for (int n = 0; n < 11; n++) { battle[n].SetBody(mounted[n].GetInt32() != 0); battle[n].Row = rows[n].GetInt32(); battle[n].Member = members[n].GetInt32(); }
+            for (int n = 0; n < 32; n++) battle.Formations[n] = new() { Count = item.GetProperty("counts")[n].GetInt32(), MemberMask = item.GetProperty("masks")[n].GetInt32() };
+            for (int n = 0; n < 8; n++) { battle.GearPositions[n, 0] = new(spots[n][0].GetInt32() / 64f, 0, spots[n][1].GetInt32() / 64f); battle.GearPositions[n, 1] = new(spots[n][2].GetInt32() / 64f, 0, spots[n][3].GetInt32() / 64f); }
+            var home = battle[slot].Home;
+            var moved = battle.MoveGearRow(slot, target); if (!moved.Succeeded) throw new Exception($"Gear row case {index}: {moved.Error}");
+            var after = item.GetProperty("after");
+            void Same(string name, long port, long retail) { if (port != retail) throw new Exception($"Gear row case {index} (slot {slot} -> {target}): {name} {port:x}, retail {retail:x}."); }
+            for (int n = 0; n < 11; n++) { Same($"800c3eb4 slot {n}", battle[n].Row, after.GetProperty("rows")[n].GetInt32()); Same($"800c3eb5 slot {n}", battle[n].Member, after.GetProperty("members")[n].GetInt32()); }
+            for (int n = 0; n < 32; n++) { Same($"800d301c row {n}", battle.Formations[n].Count, after.GetProperty("counts")[n].GetInt32()); Same($"800d301d row {n}", battle.Formations[n].MemberMask, after.GetProperty("masks")[n].GetInt32()); }
+            if (battle[slot].Home != home)
+            {
+                Same("800c3ebe", (long)Math.Round(battle[slot].Home.X * 64), after.GetProperty("home")[0].GetInt32()); Same("800c3ec0", (long)Math.Round(battle[slot].Home.Z * 64), after.GetProperty("home")[1].GetInt32());
+                gearMoves++;
+            }
+            world.EndBattle();
+        }
+        int firstInputs = 0, firstGear = 0;
+        foreach (var item in root.GetProperty("first_inputs").EnumerateArray())
+        {
+            var move = BattleEncounter.FirstInputMove(item.GetProperty("committed").GetInt32() != 0, item.GetProperty("mounted").GetInt32() != 0, item.GetProperty("character").GetInt32());
+            var calls = item.GetProperty("calls"); string retail = calls.GetArrayLength() == 0 ? "None" : calls[0].GetProperty("name").GetString() == "row" ? "Row" : "GearRow";
+            if (move.ToString() != retail || item.GetProperty("after").GetInt32() != 1 || calls.GetArrayLength() == 1 && (calls[0].GetProperty("a0").GetInt32() != item.GetProperty("slot").GetInt32() || calls[0].GetProperty("a1").GetInt32() != item.GetProperty("target").GetInt32()))
+                throw new Exception($"First input case {firstInputs}: port {move}, retail {item}.");
+            if (move == BattleEncounter.FirstMove.GearRow) firstGear++;
+            firstInputs++;
+        }
+        int tables = 0, billy = 0, chuchuTables = 0;
+        foreach (var item in root.GetProperty("command_tables").EnumerateArray())
+        {
+            int slot = item.GetProperty("slot").GetInt32(), character = item.GetProperty("character").GetInt32();
+            var world = NewWorld(); var active = new int[3]; active[slot] = character; for (int n = 0, other = 0; n < 3; n++) if (n != slot) { while (other == character) other++; active[n] = other++; }
+            world.Roster.SetActive(active); foreach (var member in world.Roster.Active) member.Available = true;
+            var counters = item.GetProperty("counters"); for (int n = 0; n < world.AmmunitionCounters.Length; n++) world.AmmunitionCounters[n] = counters[n + 2].GetInt32();
+            var battle = world.BeginBattle(); var p = battle[slot]; var c = p.Character;
+            c.Gear.Id = item.GetProperty("gear").GetInt32(); p.SetBody(item.GetProperty("mounted").GetInt32() != 0); c.CommandsEnabled = item.GetProperty("commands").GetInt32();
+            var ammo = item.GetProperty("ammo"); for (int n = 0; n < 4; n++) c.Ammunition[n] = ammo[n].GetInt32();
+            c.Gear.PrimaryWeaponId = item.GetProperty("weapons")[0].GetInt32(); c.Gear.TertiaryWeaponId = item.GetProperty("weapons")[1].GetInt32();
+            int port = XenogearsCombatRules.CommandTable(world, p), retail = 0; var table = item.GetProperty("table");
+            for (int n = 0; n < 16; n++) { int entry = table[n].GetInt32(); if (entry != 0 && entry != 0x8000 >> n) throw new Exception($"Command table case {tables}: entry {n} = {entry:x}."); retail |= entry; }
+            if (port != retail) throw new Exception($"Command table case {tables} (character {character}, mounted {p.Mounted}, +7ah {c.CommandsEnabled:x}): port {port:x}, retail {retail:x}.");
+            if (character == 4 && (retail & ~c.CommandsEnabled & 0xa000) != 0) billy++; if (character == 7 && p.Mounted) chuchuTables++;
+            tables++; world.EndBattle();
+        }
+        int popups = 0, gearBodies = 0;
+        foreach (var item in root.GetProperty("popups").EnumerateArray())
+        {
+            // 800be538 on no record (nothing) or a Gear body record (+48 = 0: 800245d8 only ends its program, +64 = 0, +af kept).
+            bool present = item.GetProperty("present").GetBoolean(); var numbers = item.GetProperty("numbers"); var after = item.GetProperty("after");
+            var expected = present ? new System.Collections.Generic.List<(int, int)>(Xeno.Battle.BattlePlayback.ResultNumbers(item.GetProperty("hp").GetInt32(), item.GetProperty("ep").GetInt32(), item.GetProperty("fuel").GetInt32())) : new();
+            if (numbers.GetArrayLength() != expected.Count) throw new Exception($"Popup case {popups}: retail started {numbers.GetArrayLength()} numbers, port {expected.Count}.");
+            for (int n = 0; n < expected.Count; n++)
+                if (!numbers[n].GetProperty("record").GetBoolean() || numbers[n].GetProperty("kind").GetInt32() != expected[n].Item1 || numbers[n].GetProperty("amount").GetInt64() != expected[n].Item2) throw new Exception($"Popup case {popups}: number {n} differs: {numbers[n]}.");
+            if (present && (after.GetProperty("pose").GetInt32() != item.GetProperty("pose").GetInt32() || after.GetProperty("program").GetInt64() != 0)) throw new Exception($"Popup case {popups}: the Gear body record's +af / +64 after 800be538: {after}.");
+            if (!present && after.GetProperty("program").GetInt64() != 0x80123456) throw new Exception($"Popup case {popups}: 800be538 touched a record the table does not hold.");
+            if (present) gearBodies++; popups++;
+        }
+        if (dispatches < 100 || skipped == 0 || automaticTurns == 0 || attacks == 0 || ethers == 0 || guards == 0 || poorEthers == 0 || amounts == 0 || gears == 0 || boardings == 0 || chuchu == 0 || bart == 0 || bodyHeld == 0 || refusedPasses == 0 || emptyPasses == 0
+            || gearMoves == 0 || firstGear == 0 || billy == 0 || chuchuTables == 0 || gearBodies == 0 || popups == gearBodies) throw new Exception($"Too few turn-kind cases of some kind: body_held={bodyHeld} refused={refusedPasses} empty={emptyPasses} gear_moves={gearMoves} first_gear={firstGear} billy={billy} chuchu={chuchuTables} gear_bodies={gearBodies}/{popups} chuchu_boardings={chuchu} bart={bart}.");
+        Console.WriteLine($"XENO_TURN_KIND_PASS dispatches={dispatches} skipped={skipped} automatic={automaticTurns} automatic_turns={automatic} attacks={attacks} ethers={ethers} gear_calls={gears} guards={guards} (poor_ethers={poorEthers}) endless_loops={hangs} turn_end_results={results} hp_ep={amounts} boardings={boardings} (loadout7={chuchu} loadout3={bart} field_bytes_set={fieldBytes} body_byte_held={bodyHeld}) follow_up_passes={followUps} (refused_at_ffffffff={refusedPasses} empty={emptyPasses}) s2_chain_instructions={chain.GetProperty("scanned").GetInt32()} field_bank={bankCases} gear_rows={gearRows} (moved={gearMoves}) first_inputs={firstInputs} (gear_row={firstGear}) command_tables={tables} (billy_ammo={billy} chuchu_mounted={chuchuTables}) popups={popups} (gear_body={gearBodies})");
     }
 
     /// <summary>All eleven characters in the roster (8006ecf4's ability records), the first three active.</summary>

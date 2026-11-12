@@ -76,6 +76,8 @@ public sealed class MenuPacket
             else if (code is >= 0x38 and <= 0x3b) { line.Append($" {word & 0xffffff:x6},{Words[at + 2] & 0xffffff:x6},{Words[at + 4] & 0xffffff:x6},{Words[at + 6] & 0xffffff:x6} {P(at + 1)}{P(at + 3)}{P(at + 5)}{P(at + 7)}"); size = 8; }
             else if (code is >= 0x3c and <= 0x3f) { line.Append($" {word & 0xffffff:x6},{Words[at + 3] & 0xffffff:x6},{Words[at + 6] & 0xffffff:x6},{Words[at + 9] & 0xffffff:x6} {P(at + 1)}{P(at + 4)}{P(at + 7)}{P(at + 10)} {T(at + 2)}{T(at + 5)}{T(at + 8)}{T(at + 11)} clut={Words[at + 2] >> 16:x4} page={Words[at + 5] >> 16 & 0xffff:x4}"); size = 12; }
             else if (code is >= 0x40 and <= 0x43) { line.Append($" {word & 0xffffff:x6} {P(at + 1)}{P(at + 2)}"); size = 3; }
+            else if (code is >= 0x64 and <= 0x67) { line.Append($" {word & 0xffffff:x6} {P(at + 1)} {T(at + 2)} clut={Words[at + 2] >> 16:x4} {P(at + 3)}"); size = 4; }
+            else if (code is >= 0x60 and <= 0x63) { line.Append($" {word & 0xffffff:x6} {P(at + 1)} {P(at + 2)}"); size = 3; }
             else if (code is >= 0x48 and <= 0x4b)
             {
                 // A flat poly-line: its vertices up to the terminator (5xxx5xxxh).

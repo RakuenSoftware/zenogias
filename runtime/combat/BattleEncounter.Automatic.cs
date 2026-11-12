@@ -8,7 +8,7 @@ public sealed partial class BattleEncounter
     /// 80080c94, the turn the game plays for a party member (entity +80h bit 2000h). The rules choose the command and the
     /// target (<see cref="CombatOperation.ChooseAutomaticCommand"/>); a guard has already closed the phase. An attack is one
     /// input of the chosen strength (80080e60 -> 80087af0(slot, strength + 1)): on foot the chain's first row with its
-    /// move into the target's row (80087edc; not for character 4, <see cref="JoinsTargetRow"/>), mounted the basic record of that strength with no fuel spent; then the fighter returns home
+    /// move into the target's row (80087edc; not for character 4, <see cref="JoinsTargetRow"/>), mounted the move to the target's Gear row (800881b8) and the basic record of that strength with no fuel spent; then the fighter returns home
     /// (80080b64). An Ether (80081004) costs its record's EP or falls back to the guard, then 8008add0 casts it at the
     /// target, or at the last ability selection's whole mask (800c3d64) when its descriptor targets a group.
     /// </summary>
@@ -37,8 +37,9 @@ public sealed partial class BattleEncounter
         ref readonly var input=ref _playerAttacks[actor.Slot,actor.Mounted?1:0,0,choice.Ability];
         // 80080f6c..80080f8c: the chain starts at row 0 on foot (80087bf0 takes chain 800c34b4 + strength).
         if (!actor.Mounted) State.Chain=input.NextChain;
-        State.FormationCommitted=true;State.PlayerHitMask=1<<target;
-        if (JoinsTargetRow(actor)) State.PlayerPlan.Add(new(BattleActionKind.Relocate,TargetMask:1<<target));
+        State.FormationCommitted=false;State.PlayerHitMask=1<<target;   // 80080e64 clears 800c3e18; 80087af0 sets it
+        if (actor.Mounted) FirstGearInput(actor,target);
+        else { if (JoinsTargetRow(actor)) State.PlayerPlan.Add(new(BattleActionKind.Relocate,TargetMask:1<<target)); State.FormationCommitted=true; }
         State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:input.DamageRecord,Animation:input.Animation,TargetMask:1<<target));
         queue.ExpectedActor=actor;queue.ExpectedProgram=BattleProgram.PlayerAttack;queue.Requested=checked(queue.Requested+1);return CommandResult.Success;
     }

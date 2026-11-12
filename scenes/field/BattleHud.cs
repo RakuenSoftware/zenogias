@@ -50,7 +50,7 @@ public sealed class BattleHud
         if (state.Selection.Stage == BattleSelectionStage.List)
         {
             var items = state.Items; var selection = state.Selection;
-                if ((selection.Kind switch { BattleSelectionKind.Techniques => Interface.DrawTechniques("battle.items", encounter), BattleSelectionKind.SpecialOptions => Interface.DrawSpecialOptions("battle.items", encounter), _ => Interface.DrawItems("battle.items", items.Order, encounter.World.Inventory, selection.Cursor, selection.Scroll, selection.Pointer, items.Presentable) }) != Error.Ok) throw new InvalidOperationException("Cannot draw the original item selector.");
+            if ((selection.Kind switch { BattleSelectionKind.Techniques => Interface.DrawTechniques("battle.items", encounter), BattleSelectionKind.SpecialOptions => Interface.DrawSpecialOptions("battle.items", encounter), _ => Interface.DrawItems("battle.items", items.Order, encounter.World.Inventory, selection.Cursor, selection.Scroll, selection.Pointer, items.Presentable) }) != Error.Ok) throw new InvalidOperationException("Cannot draw the original item selector.");
             return;
         }
         // The command ring and the AP dividers are the HUD frame's (BattleHudFrame / BattleCommandRing).

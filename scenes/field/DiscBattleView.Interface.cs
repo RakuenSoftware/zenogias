@@ -145,7 +145,7 @@ public partial class DiscBattleView
             // The AP counter: the on-foot attack page's handler (80081b58) sets work2 + afh each time it runs, i.e. from the
             // frame after the page opened, while the page stays (a cancel clears it, 80081c48).
             bool counter = !actor.Mounted && controls.Menu == 5 && _hudPage == 5;
-            area = new BattleCommandArea(controls.Menu, Encounter.CommandMapping.ToArray(), actor.Character.CommandsEnabled, fading, state.RemainingAp, turnAp, counter);
+            area = new BattleCommandArea(controls.Menu, Encounter.CommandMapping.ToArray(), actor.CommandTable, fading, state.RemainingAp, turnAp, counter);
             _hudPage = controls.Menu;
         }
         else _hudPage = -1;

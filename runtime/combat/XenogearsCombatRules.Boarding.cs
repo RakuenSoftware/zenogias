@@ -34,4 +34,27 @@ public sealed partial class XenogearsCombatRules
             for (int slot = 3; slot < BattleState.SlotCount; slot++) if (battle[slot].Filled) battle[slot].Character.Status80 &= 0xffdf;
         return CommandResult.Success;
     }
+
+    /// <summary>
+    /// 800802c0..800804e8 (the command phase 80080160): the slot's command table (<see cref="BattleParticipant.CommandTable"/>),
+    /// entry i = 800c3234[i] (8000h &gt;&gt; i) &amp; entity +7ah, then by the battle's character byte (800d2d24[slot]):
+    /// character 7 mounted (800d32a1) has entries 4 (800c323c) and 13 (800c324e) set; character 4 has entry 0 set when the
+    /// loaded-ammunition byte of its first weapon is 0 and entry 2 when that of its third is (<see cref="XenoWorld.AmmunitionByte"/>):
+    /// on foot the record's +6fh / +72h (8006db9f / 8006dba2, <see cref="CharacterState.Ammunition"/> 0 and 3) at save
+    /// +0x2286 + id (8006f8ba), mounted the Gear's +4 / +7 (8006dfb0 / 8006dfb3 + Gear * a4h by the record's +a0h) at save
+    /// +0x22b6 + id (8006f8ea).
+    /// </summary>
+    public static int CommandTable(XenoWorld world, BattleParticipant participant)
+    {
+        var c = participant.Character; int table = c.CommandsEnabled & 0xffff;
+        if (c.Id == 7 && participant.Mounted) table |= 0x8000 >> 4 | 0x8000 >> 13;
+        if (c.Id == 4)
+        {
+            int bank = participant.Mounted ? 0x22b6 : 0x2286;
+            int first = participant.Mounted ? c.Gear.PrimaryWeaponId : c.Ammunition[0], third = participant.Mounted ? c.Gear.TertiaryWeaponId : c.Ammunition[3];
+            if (world.AmmunitionByte(bank + (first & 0xff)) == 0) table |= 0x8000;
+            if (world.AmmunitionByte(bank + (third & 0xff)) == 0) table |= 0x8000 >> 2;
+        }
+        return table;
+    }
 }

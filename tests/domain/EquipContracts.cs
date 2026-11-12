@@ -68,7 +68,7 @@ internal static class EquipContracts
             string name="session "+sessions;var world=Load(test.GetProperty("before"));
             int[] party=test.GetProperty("party").EnumerateArray().Select(static value=>value.GetInt32()).ToArray();
             world.Roster.SetActive(party.Where(static id=>id!=0xff).ToArray());
-            var menu=new MainMenuState();Require(menu.Open(world,0,0),"The menu did not open.");
+            var menu=new MainMenuState();Require(menu.Open(world,0),"The menu did not open.");
             var screen=new EquipScreenState(equipment);Require(screen.Open(menu,test.GetProperty("member").GetInt32()),"The Equip screen did not open.");
             var inputs=new Queue<int>(test.GetProperty("inputs").EnumerateArray().Select(static value=>value.GetInt32()));
             var expected=test.GetProperty("log");int frame=0;bool open=true;
