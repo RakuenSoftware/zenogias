@@ -11,13 +11,13 @@ public sealed partial class BattleEncounter
         get
         {
             if (!ReferenceEquals(World.Battle,State) || State.Cycle.Slot is <0 or >2) return ReadOnlySpan<int>.Empty;
-            var actor=State[State.Cycle.Slot];int loadout=actor.Character.CommandLoadout;
-            if ((uint)loadout>=_menuMappings.Length) throw new InvalidOperationException("No original command mapping exists for this character.");
-            if(!actor.Mounted || _gearAttacks[actor.Slot] is not { } table)return _menuMappings[loadout];
+            var actor=State[State.Cycle.Slot];int loadout=actor.Character.CommandLoadout,character=actor.Character.Id;
+            if ((uint)character>=_menuMappings.Length || (uint)loadout>=_menuMappings[character].Length) throw new InvalidOperationException("No original command mapping exists for this character.");
+            if(!actor.Mounted || _gearAttacks[actor.Slot] is not { } table)return _menuMappings[character][loadout];
             // Retail 8007ff14 (Gear turn setup): after the turn snapshot it writes the three basic records' fuel
             // costs (low byte of table 800d2c0c) into the slot's selector bytes 10h..12h, 14h..16h and 18h..1ah as
             // left-aligned digit glyphs 83h+digit; unused cells stay ffh. The attack page layout (18) reads them.
-            _menuMappings[loadout].CopyTo(_gearMapping,0);
+            _menuMappings[character][loadout].CopyTo(_gearMapping,0);
             for(int record=0;record<3;record++)
             {
                 int cost=table[record].Fuel&255,cell=16+4*record,written=0;

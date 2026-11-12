@@ -20,7 +20,7 @@ internal static class HudFrames
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         int cases = 0, packets = 0, texels = 0, failed = 0;
-        var loadouts = new BattleOverlayTables(disc).Loadouts();
+        var overlayTables = new BattleOverlayTables(disc);
         foreach (var item in document.RootElement.EnumerateArray())
         {
             string name = item.GetProperty("name").GetString()!;
@@ -35,7 +35,7 @@ internal static class HudFrames
                 bool mounted = m.TryGetProperty("mounted", out var mv) && mv.GetBoolean();
                 characters[index] = I("character");
                 // 801e5014: the slot's mapping from its loadout (entity +56h), its disabled commands from entity +7ah.
-                mappings[index] = loadouts[I("loadout", I("character"))]; enabled[index] = I("disabled");
+                mappings[index] = overlayTables.Mapping(I("loadout", I("character")), I("character")); enabled[index] = I("disabled");
                 party[index] = new(true, I("character"), mounted, mounted ? 2 : 1, I("hp"), I("max_hp"), I("ap_stock"), I("fuel"), I("max_fuel", 1), I("readiness"), I("saved", 100), I("status7c"), I("status84"), I("status86"),
                     State: index == turn ? 1 : 0, Commanding: index == turn);
                 index++;

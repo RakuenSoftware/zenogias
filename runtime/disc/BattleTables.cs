@@ -38,6 +38,8 @@ public sealed class BattleBank
 public sealed class BattleOverlayTables
 {
     public const int Directory = 1, File = 14;
+    /// <summary>The party characters (800d2d24 holds 0..10).</summary>
+    public const int PartyCharacters = 11;
     public const uint Base = 0x8006faf0;
     public byte[] Image { get; }
     public BattleOverlayTables(XenoDisc disc) { Image = XenoDisc.Unpack(disc.DirectoryFile(Directory, File)); }
@@ -58,20 +60,26 @@ public sealed class BattleOverlayTables
     /// <summary>The 8-by-3 basic-attack chain at 800c34b4: entry step*3+input is the next chain row, one-based record.</summary>
     public byte[] BasicChain() => Bytes(0x800c34b4, 24).ToArray();
 
-    /// <summary>The sixteen command loadouts: the eight-byte template of each loadout (pointer table 800c20f0, nineteen
-    /// templates), then four bytes of templates 16 and 17, padded with ffh to 28 entries.</summary>
-    public int[][] Loadouts()
+    /// <summary>The first twelve cells 801e5014 writes into a party slot's 28-cell glyph mapping ([800c3eac] + 40h * slot),
+    /// padded with ffh: cells 0..7 the eight-byte template of the slot's loadout (pointer table 800c20f0[entity +56h]),
+    /// cells 8..11 the first four bytes of template 16 (800c2130), or of template 18 (800c2138) when the slot's character
+    /// (800d2d24) is 7 (801e510c), cells 12..15 of template 17 (800c2134).</summary>
+    public int[] Mapping(int loadout, int character)
     {
-        var templates = new byte[19][];
-        for (int index = 0; index < 19; index++) templates[index] = Bytes(Word(0x800c20f0 + (uint)index * 4), 8).ToArray();
+        if ((uint)loadout >= 16) throw new ArgumentOutOfRangeException(nameof(loadout), $"Command loadout {loadout} has no template (800c20f0 holds sixteen loadouts).");
+        byte[] Template(int index) => Bytes(Word(0x800c20f0 + (uint)index * 4), 8).ToArray();
+        var row = new int[28]; Array.Fill(row, 255);
+        var own = Template(loadout); var tail = Template(character == 7 ? 18 : 16); var last = Template(17);
+        for (int entry = 0; entry < 8; entry++) row[entry] = own[entry];
+        for (int entry = 0; entry < 4; entry++) { row[8 + entry] = tail[entry]; row[12 + entry] = last[entry]; }
+        return row;
+    }
+
+    /// <summary>The sixteen loadouts' mappings (<see cref="Mapping"/>) for the party character <paramref name="character"/>.</summary>
+    public int[][] Loadouts(int character)
+    {
         var loadouts = new int[16][];
-        for (int index = 0; index < 16; index++)
-        {
-            var row = new int[28]; Array.Fill(row, 255);
-            for (int entry = 0; entry < 8; entry++) row[entry] = templates[index][entry];
-            for (int entry = 0; entry < 4; entry++) { row[8 + entry] = templates[16][entry]; row[12 + entry] = templates[17][entry]; }
-            loadouts[index] = row;
-        }
+        for (int index = 0; index < 16; index++) loadouts[index] = Mapping(index, character);
         return loadouts;
     }
 
