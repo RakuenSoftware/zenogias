@@ -278,6 +278,22 @@ internal static class MenuDrawContracts
         return equip;
     }
 
+    /// <summary>The oracle's Gear script: Up twice (Exit -> File -> Gear), Confirm: the first member with a Gear; then each press
+    /// after that Confirm into the one Gear screen state.</summary>
+    private static GearScreenState GearPlayed(XenoDisc disc, MainMenuState state, JsonElement screen)
+    {
+        state.Press(MainMenuInput.Up); state.Press(MainMenuInput.Up);
+        var gear = new GearScreenState(DiscMenuCatalogs.For(disc).MainMenu.Gear!);
+        if (!gear.Open(state)) throw new Exception("Gear did not open.");
+        bool open = false;
+        foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()))
+        {
+            if (open && code != 8) gear.Press(code);
+            open |= code == 4;
+        }
+        return gear;
+    }
+
     private static string[]? Draw(string name, XenoDisc disc, MenuProgram program, JsonElement screen)
     {
         var world = Played(disc, screen); var table = new MenuOrderTable();
@@ -340,14 +356,8 @@ internal static class MenuDrawContracts
                 // are retail's calls of 801db0a8 up to the recorded frame.
                 MenuItemsScreen.Draw(program, ItemsView(disc, program, world, state, screen), table); break;
             }
-            case "gear":
-            {
-                // The oracle's script: Up twice (Exit -> File -> Gear), Confirm: the first member with a Gear.
-                state.Press(MainMenuInput.Up); state.Press(MainMenuInput.Up);
-                var gear = new GearScreenState(DiscMenuCatalogs.For(disc).MainMenu.Gear!);
-                if (!gear.Open(state)) throw new Exception("Gear did not open.");
-                MenuGearScreen.Draw(program, MenuGearScreen.View(disc, program, gear, state, 0), table); break;
-            }
+            case "gear" or "gearpage-mounted" or "gearpage-weapon":
+                MenuGearScreen.Draw(program, MenuGearScreen.View(disc, program, GearPlayed(disc, state, screen), state, 0), table); break;
             case "file" or "file-save" or "file-saved" or "file-block" or "file-block-moved" or "file-ask" or "file-ask-yes" or "file-finished":
                 MenuFileScreen.Draw(program, FileView(disc, world, screen, print: true), table, XenoFont.Load(disc)); break;
             // Equip and Abilities chosen on Status's options (the arc stays on Status).
@@ -570,7 +580,7 @@ internal static class MenuDrawContracts
             if (file.Save?.Message is >= 0 and var message) vram.MessageLines(message);
         }
         if (name == "status") { var record = world.Roster.Get(state.Party[0]); vram.StatusPage(record.WeaponId, record.Accessories); }
-        if (name == "gear") { int first = 0; while (!state.HasGear[first]) first++; var record = world.Roster.Get(state.Party[first]); var g = record.Gear; vram.GearPage(record.Mounted, g.WeaponId, g.SecondGunId, g.Accessories); }
+        if (name is "gear" or "gearpage-mounted" or "gearpage-weapon") { var gear = GearPlayed(disc, state, screen); var g = gear.Gear; vram.GearPage(gear.Mounted, g.WeaponId, g.SecondGunId, g.Accessories); }
         if (name == "equip" || name.StartsWith("equip-", StringComparison.Ordinal))
         {
             var equip = EquipPlayed(disc, state, screen); vram.EquipPage(equip.Named, equip.Page);

@@ -296,6 +296,10 @@ SCRIPTS['equip-accessory']=SCRIPTS['equip']+[1,8,8,1,8,8,4]+[8]*40
 # then Confirm (the exchange: the closed screen over the rebuilt list).
 SCRIPTS['equip-bag']=SCRIPTS['equip']+[1]+[8]*40
 SCRIPTS['equip-bag-chosen']=SCRIPTS['equip']+[1,8,8,4,8,8,1]+[8]*40
+# The Gear entry over the same save: Fei mounted (the boarding text Get off, 801ea568 + 6); R1 to Bart, whose Gear (4)
+# holds weapon 16.
+SCRIPTS['gearpage-mounted']=SCRIPTS['gear']
+SCRIPTS['gearpage-weapon']=SCRIPTS['gear']+[9]+[8]*40
 SCRIPTS['equip-bag-next']=SCRIPTS['equip']+[9]+[8]*20+[1,8,8,4,8,8,1]+[8]*40
 SCRIPTS['equip-bag-third']=SCRIPTS['equip']+[9]+[8]*20+[9]+[8]*20+[1,8,8,4,8,8,1]+[8]*40
 SCRIPTS['equip-bag-moved']=SCRIPTS['equip']+[1,8,8,4,8,8,1,8,8,4]+[8]*40
@@ -304,7 +308,7 @@ SCRIPTS['equip-bag-moved']=SCRIPTS['equip']+[1,8,8,4,8,8,1,8,8,4]+[8]*40
 # into 8006d634 after New Game. 'party-reserve': cursor 0; 'party-picked': Confirm (Fei picked, the cursor on the reserve);
 # 'party-picked-moved': then Down.
 SAVES={'party-reserve':'/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json'}
-for _name in ('equip-bag','equip-bag-chosen','equip-bag-moved','equip-bag-next','equip-bag-third'):SAVES[_name]='/home/virant/dev/wol/xeno-agents/bledavik-work/saves/74bledavik.json'
+for _name in ('equip-bag','equip-bag-chosen','equip-bag-moved','equip-bag-next','equip-bag-third','gearpage-mounted','gearpage-weapon'):SAVES[_name]='/home/virant/dev/wol/xeno-agents/bledavik-work/saves/74bledavik.json'
 SAVES['party-picked']=SAVES['party-picked-moved']=SAVES['party-reserve']
 SCRIPTS['party-reserve']=[8]*60
 SCRIPTS['party-picked']=[8]*60+[4]+[8]*30
