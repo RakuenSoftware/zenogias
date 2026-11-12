@@ -215,7 +215,7 @@ public sealed partial class WorldMapTasks
             1 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub,
             var other => throw new InvalidOperationException($"Fader draw mode abr {other} (8009cca4) is not converted."),
         };
-        PresentInstances(cutscene.Instances, null, cutscene.DrawBuffer);
+        PresentInstances(cutscene.Instances, null, cutscene.DrawBuffer, index => WorldMapLandmarkCull.Drawn(_map, cutscene.Instances, index, cutscene.View, cutscene.Target[0] >> 12, cutscene.Target[2] >> 12, _map.Program.Projection, cutscene.CentreY));
         // The packets the cutscene's draw task linked (80089748, 80089c78 with retail's view 8009c808, the view the scene's
         // camera stands at), so they stand at their depth in that frame.
         if (cutscene.Effects != null) PresentParticles(cutscene.Packets, cutscene.CentreY);
@@ -230,7 +230,8 @@ public sealed partial class WorldMapTasks
     /// origin (x, -y, z) / 64, the convention the map document places the landmarks in; their packets as the draw buffer
     /// <paramref name="drawBuffer"/> holds them (<see cref="PresentPackets"/>). <paramref name="only"/> limits the
     /// pass to the instances the playable map's object tasks own (the Yggdrasil's own instances follow its hull).</summary>
-    private void PresentInstances(WorldMapLandmarkInstance[] instances, IReadOnlyList<int>? only, int drawBuffer)
+    /// <para><paramref name="drawn"/> is 800848f4's test of the instance's projected origin (<see cref="WorldMapLandmarkCull"/>).</para>
+    private void PresentInstances(WorldMapLandmarkInstance[] instances, IReadOnlyList<int>? only, int drawBuffer, Func<int, bool> drawn)
     {
         static (Basis Basis, Vector3 Origin) Local(WorldMapLandmarkInstance instance)
         {
@@ -244,7 +245,7 @@ public sealed partial class WorldMapTasks
             int index = only?[at] ?? at;
             if (!_scene.Actors.TryGetValue((100 + index).ToString(CultureInfo.InvariantCulture), out var node)) continue;
             var instance = instances[index];
-            if (instance.Hidden != 0) { node.Visible = false; continue; }
+            if (instance.Hidden != 0 || !drawn(index)) { node.Visible = false; continue; }
             var (basis, origin) = Local(instance);
             if (instance.Parent >= 0)
             {
@@ -300,7 +301,7 @@ public sealed partial class WorldMapTasks
         world.ScratchPlaceY = _owner.ScratchPlaceY;
         PresentParticles(_owner.Packets, centre);
         // The playable map does not keep the draw buffer 8009d7f0; the object tasks' writer sets both buffers alike.
-        if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0);
+        if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0, index => WorldMapLandmarkCull.Drawn(_map, objects.Instances, index, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, _map.Program.Projection, centre));
         _owner.Surface.Advance();
         // 8008fef8..8008ff38: a scripted departure names its field when it is done.
         if (_owner.DepartureFinished != 0 && _owner.Departure is { } ship) { Leave(world, ship.Departure.Field, ship.Departure.Entry); return; }
