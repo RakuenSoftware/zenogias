@@ -5,7 +5,7 @@ Mode 5 makes the launcher call the Gear merchant's entry 801ce024; merchant 8005
 program shows the pilot's Gear turning beside the menu: it calls the field mecha module (disc file 2604, resident at
 801dc000 while the field runs; 801d5d38 -> 801e738c set-up, 801cfab8 / 801cf9bc load the Gear's model from directory 4,
 801ce7e0 -> 801e7d14 draws it each frame) and the executable's part renderer (8002c700), which run on the GTE: every COP2
-instruction runs on the modelled coprocessor (tests/psx_gte.py), the boot's InitGeom settings (80048bc4 from 800195f0:
+instruction runs on the one GTE model (tests/fieldvm/psx_gte_full.py, through tests/psx_gte.py), the boot's InitGeom settings (80048bc4 from 800195f0:
 ZSF3, ZSF4, H, DQA, DQB, offsets) set first. The module's GTE wrappers are not stubbed here (SetRotMatrix, RotTransPers4..
 run as retail code).
 The program has its own pad reader 801cb4e4 (it leaves the scripted code at work+0x325) and its frame routine 801cc1c4:
