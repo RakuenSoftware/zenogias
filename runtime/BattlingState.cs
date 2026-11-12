@@ -47,6 +47,12 @@ public sealed class BattlingHandoffState
         if (!Active.HasValue || Receipt!=receipt || !events.Complete(receipt)) return false;
         Result=result; Active=null; Receipt=default; return true;
     }
+    /// <summary>The disc path: the program left with its result byte 80050622, which the field's fe c0 reads.</summary>
+    public bool Return(byte result)
+    {
+        if (!Active.HasValue || Receipt!=default) return false;
+        Result=result; Active=null; return true;
+    }
     public bool Cancel(in PresentationReceipt receipt)
     {
         if (!Active.HasValue || Receipt!=receipt) return false;

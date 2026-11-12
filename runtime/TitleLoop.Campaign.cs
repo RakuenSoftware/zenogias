@@ -177,6 +177,7 @@ public partial class TitleLoop
     /// 80050622 for fe c0.</summary>
     public void FinishBattling(BattlingMode mode, byte result)
     {
+        if (ActiveBattling!=null && _discBattlingField!=null) { _=ResumeDiscFieldFromBattling(result); return; }
         if (ActiveBattling==null || _battlingSuspendedField is not { } saved) throw new InvalidOperationException("No Battling bout is active.");
         _=ResumeFromBattling(saved,result);
     }

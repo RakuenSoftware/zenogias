@@ -62,6 +62,7 @@ internal static class UnitTests
         MenuRequestIsServedOnce();
         LoadScreenTailWritesTheRecord();
         MenuRidingFlagsMarkChangedSeats();
+        BattlingRoundTrip();
         PartyOrganizationLeavesTheField();
         Console.WriteLine($"unit tests: {_passes} passed, {_failures} failed");
         return _failures == 0 ? 0 : 1;
@@ -173,6 +174,26 @@ internal static class UnitTests
         host.Menus.Request = FieldMenus.MainMenu; FieldMenuDispatch.Begin(vm); host.InGear[1] = true;
         host.Calls.Clear(); FieldMenuDispatch.End(vm);
         Check(host.Calls.Contains("board(1)") && host.DrawnObjects[0] == 0 && host.DrawnObjects[1] == 1, "and a slot now riding boards it again (800ad4d4)");
+    }
+
+    // fe bf: the script waits behind fe 7f while the main loop leaves with reason 2 (800785e8..80078660); when the program
+    // returns, field init's words let fe 7f go on (80077fc8.., 800707e8) and fe c0 reads the result byte 80050622.
+    private static void BattlingRoundTrip()
+    {
+        var code = new List<byte>(Code(0x00));
+        int main = code.Count;
+        code.AddRange(Code(0xfe, 0xbf, W(0x8000), W(0x8000), W(0x8001), W(0x8002), W(0x8003), W(0x8004)));
+        code.AddRange(Code(0xfe, 0x7f));
+        code.AddRange(Code(0xfe, 0xc0, W(0x410), 0x00));
+        var host = new UnboundFieldHost();
+        var (vm, _, field) = Build(1, new() { [(0, 0)] = 0, [(0, 1)] = main }, code.ToArray(), host);
+        vm.Start(); vm.Frame(); vm.Frame();
+        Check(host.Calls.Contains("battling(0,0,1,2,3,4)") && host.Control.BattlingExit == 0 && host.Control.BattleRequested, "fe bf stores the six bytes, clears 800adbe8 and sets 800adb88");
+        Check(host.Control.MainLoopExit(0, false) == 0 && host.Control.MainLoopExit(1, true) == 0, "the main loop stays on draw buffer 0 or while busy");
+        Check(host.Control.MainLoopExit(1, false) == 2 && host.Control.BattlingEntries == 1, "and leaves with reason 2 otherwise, counting 8004f310");
+        Check(field.Read(0x410, false) == 0, "fe 7f holds the script while the bout runs");
+        host.BattlingResult = 0x82; host.Control.Restart(); vm.Frame(); vm.Frame();   // fe 7f ends the actor's frame either way
+        Check(field.Read(0x410, false) == 0x82 && host.Control.BattlingExit == -1 && host.Control.MainLoopExit(1, false) == 0, "after the program, fe 7f goes on and fe c0 reads the result");
     }
 
     // Request 1 (fe 56): no rerun; the field is left for 8004f350's field at the entry fe 56 wrote (800adbec = 0).
