@@ -312,6 +312,11 @@ public static partial class WorldMapCutsceneRoutines
         (0x8007a410, 0x8007a430) => Trail.Instance,
         (0x8007a568, 0x8007a570) => Splash.Instance,
         (0x800794d8, 0x80079538) => Waves.Instance,
+        (0x8007de14, 0x8007de98) => ScriptDirector.Instance,
+        (0x8007e450, 0x8007e4e4) => ApproachCamera.Instance,
+        (0x8007eca4, 0x8007ee34) => Lander.Instance,
+        (0x8007f8ac, 0x8007f968) => Beam.Instance,
+        (0x8007fc8c, 0x8007fd30) => Glow.Instance,
         _ => throw new NotSupportedException($"World-map task {init:x8}/{update:x8} (registered by a cutscene set-up, 80097718) is not converted."),
     };
 

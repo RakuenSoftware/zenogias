@@ -64,6 +64,7 @@ LOGGED={
     0x80072090:"the record's sound files load (b+4 bank, b+5 sequence, b+6 sound set into [8006259c], b+7, b+8)",
     0x80037fd8:'sound: register a bank (a0 = [8009c88c]; returns its handle)',0x80039850:'sound: open a sequence (a0 = 80062648)',
     0x80039a80:'sound: play a sequence (a0 handle, a1 volume, a2)',
+    0x80089514:"effect particles cleared (a0 group: its particles' ids group * 8 + n in [8009bdf4])",
 }
 GTE={0x8004947c:'ApplyMatrixLV',0x80049cec:'ApplyMatrixSV',0x80048d7c:'VectorNormal',0x8004a480:'OuterProduct12',0x8004a4d8:'OuterProduct0',
      0x8004920c:'MulMatrix0',0x80048c4c:'SquareRoot0'}
@@ -144,7 +145,7 @@ class Cutscene:
             if address==0x80089160:self.log.append([address,a0,int(a1!=0),*(struct.unpack('<3h',self.box.read(a1,6)) if a1 else (0,0,0)),wrap(a2)])
             elif address==0x80039e60:self.log.append([address,a0&0xffff])
             elif address in(0x800721e4,0x80038428):self.log.append([address])
-            elif address==0x800894c8:self.log.append([address,a0])
+            elif address in(0x800894c8,0x80089514):self.log.append([address,a0])
             elif address in(0x80072090,0x80037fd8,0x80039850):self.log.append([address])
             elif address==0x80039a80:self.log.append([address,wrap(a1),wrap(a2)])
             elif address==0x8003a2e4:self.log.append([address,a0&0xffff,wrap(a1)])
@@ -354,6 +355,9 @@ def run(disc,mode,script,progress,audit=False):
     # 80070ff4: the entry selects the map record (80071b9c: its files and the exit code 8009d7cc) before the loop.
     box.call(0x80071b9c,mode,progress)
     plan=cut.setup(mode,bytes(state),disc)
+    # 80097bc0 (run in the set-up) clears the chunk table 8009c184..8009c580 (80097c1c..80097c34) and the terrain window keep
+    # 800980d4 (stubbed: its CD requests) would load the chunks around the window into it; every chunk stays resident here.
+    box.write(0x8009c184,struct.pack('<256I',*(0x80100000+index*2048 for index in range(256))))
     # 800712d0..80071308: the frame loop starts with the draw buffer 8009bc40, buffer index 1 and the loop enabled.
     box.word(0x8009be3c,0x8009bc40);box.word(0x8009d7f0,1);box.word(ENABLED,1)
     if audit:cut.audit()
