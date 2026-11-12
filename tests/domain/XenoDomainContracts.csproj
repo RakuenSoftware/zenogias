@@ -41,6 +41,7 @@
     <Compile Include="BattlingTableContracts.cs" />
     <Compile Include="BattlingCameraContracts.cs" />
     <Compile Include="BattlingMenuContracts.cs" />
+    <Compile Include="BattlingDrawContracts.cs" />
     <Compile Include="BattlingScriptContracts.cs" />
     <Compile Include="../../runtime/BattleCinematicState.cs" />
     <Compile Include="../../addons/wol_engine/runtime/world/ActorPhysicsState.cs" />

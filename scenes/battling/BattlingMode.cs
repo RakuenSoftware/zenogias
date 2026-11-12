@@ -45,6 +45,10 @@ public sealed partial class BattlingMode : Node3D
     public Xeno.Sound.XenoSound? SoundService;
     /// <summary>The program's sound manager (8008e620..8008ee18) over <see cref="SoundService"/>.</summary>
     public BattlingSound? Sounds { get; private set; }
+    /// <summary>The program's 2-D layer (fire, menu, help lines, text windows) on its VRAM.</summary>
+    public BattlingOverlay Overlay { get; private set; } = null!;
+    /// <summary>[800928e8]: the main loop's frame counter (80088f4c, one a frame).</summary>
+    int _frameCounter;
     uint _soundSet;
     /// <summary>The kernel pad driver's words for this frame (8005948c pressed, 800594a4 repeat), from the one pad model.</summary>
     readonly Xeno.FieldInputState _pad=new();
@@ -76,6 +80,9 @@ public sealed partial class BattlingMode : Node3D
     {
         if ((byte)request.Rule>2) throw new NotSupportedException($"Battling rule {(int)request.Rule} selects no mode (800856f8 falls through).");
         Request=request; Installation=installation; _seed=seed; _launch=(byte)request.Launch;
+        Overlay=new BattlingOverlay(installation.Program,installation.Pictures.Vram,installation.Program.Disc.Executable());
+        // 80085624: the menu's fire is set up at the program start.
+        Overlay.FireStart();
         if (SoundService!=null)
         {
             // 80085448: the program's set registered; 80088e74: the sound manager's start (8008e620).
@@ -157,6 +164,7 @@ public sealed partial class BattlingMode : Node3D
             switch (e.Kind)
             {
                 case BattlingMenuEventKind.Sound: Sounds?.Effect(e.A,Frames*2); break;
+                case BattlingMenuEventKind.Help: if (Text!=null) Overlay.Help(e.A,e.B,Text); break;
                 case BattlingMenuEventKind.StopSounds: SoundService?.StopAllSounds(); break;
                 case BattlingMenuEventKind.ProgramState: if (!_menuLoop) { Match.Program=e.A; Match.State.ProgramState=e.A; } break;
                 case BattlingMenuEventKind.Marks: Match.First.Marks|=(BattlingFighterMarks)e.A; Match.Second.Marks|=(BattlingFighterMarks)e.A; break;
@@ -210,12 +218,12 @@ public sealed partial class BattlingMode : Node3D
     {
         Sync();
         View.ApplyPose(0,Match.First.Body); View.ApplyPose(1,Match.Second.Body);
-        View.ShowGauges(Match.First,Match.Second);
+        if (!_menuLoop) View.ShowGauges(Match.First,Match.Second);
         View.ShowAnnouncement(Match.Announcement is { } line?BattlingAnnouncements.Text(line,Match.RoundNumber):null);
-        View.ShowText("battling_message",Script.Window.Shown().Trim().Length>0?Script.Window:null);
-        View.ShowText("battling_lessons",Script.LessonList?Script.List:null);
-        bool menu=_menuLoop || Match.Program==0;
-        View.ShowMenu(menu?Menu.Glyphs:null,menu && Menu.Current>=0?(Menu.Menus[Menu.Current].BoxX,Menu.Menus[Menu.Current].BoxY,Menu.Menus[Menu.Current].BoxWidth,Menu.Menus[Menu.Current].BoxHeight):null);
+        // The pause menu (program state 0, 800849e0) draws the menu (80080d20) into 80092938.
+        if (!_menuLoop && Match.Program==0) Overlay.MenuDraw(Menu);
+        View.ShowScene(!_menuLoop);
+        View.ShowOverlay(Overlay);
         View.Present(cut);
         PlaySounds();
         Match.State.ClearEvents();
@@ -267,16 +275,27 @@ public sealed partial class BattlingMode : Node3D
         // The kernel pad driver polls twice a frame (two vertical blanks); the program reads its pressed and repeat words.
         _pad.Poll(first); _pad.Poll(first); _pad.BeginFrame(); _pressed=_pad.FramePressed; _repeat=_pad.FrameRepeat;
         Frames++;
-        // 80085b98: the message window's renderer runs every main-loop frame.
-        if (Text!=null) Script.Window.Frame(Text);
+        Overlay.BeginFrame(); Overlay.Buffer=_frameCounter&1;
+        try { StepProgram(first,second,samples); }
+        finally { _frameCounter++; }
+    }
+
+    void StepProgram(ushort first, ushort second, Span<BattlingPadSample> samples)
+    {
         if (_menuLoop)
         {
-            // 80085908: the outer loop's menu; a started mode leaves it (80092924).
+            // 80085908: the outer loop's menu; a started mode leaves it (80092924). On odd frames the fire steps
+            // (80085930..80085948); then the loop's draw 80084a64.
             Menu.Frame(MenuPad(first)); MenuEvents();
             if (_finished) return;
-            if (Menu.Start!=0) BeginFromMenu(); else Present(false);
+            if (Menu.Start!=0) { BeginFromMenu(); return; }
+            if ((_frameCounter&1)!=0) Overlay.FireStep(ref Match.State.Random);
+            Overlay.MenuLoop(Menu);
+            Present(false);
             return;
         }
+        // 80085b98: the message window's renderer runs every frame of the fight loop, linked into 80092938.
+        if (Text!=null) Overlay.Text(Script.Window,Text);
         switch (Match.Program)
         {
             case 0:
@@ -293,7 +312,7 @@ public sealed partial class BattlingMode : Node3D
                 // 80085c18: the tutorial frame 80071ad0, then the draw; a script's leave request (op 1e) ends it.
                 if (Text==null) throw new InvalidOperationException("The Battling tutorial needs the kernel text source.");
                 Match.State.FrameCounter++;
-                Script.TutorialFrame(Match,samples,_pressed,_repeat,Text);
+                Script.TutorialFrame(Match,samples,_pressed,_repeat,Text,Overlay,Overlay.Buffer);
                 Match.Traverse();
                 if (Script.ProgramRequest==3) { Match.Program=3; Script.ProgramRequest=-1; }
                 Present(false);

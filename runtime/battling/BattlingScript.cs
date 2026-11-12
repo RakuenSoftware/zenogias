@@ -51,14 +51,20 @@ public sealed class BattlingScript
         _program=program??throw new ArgumentNullException(nameof(program));
         _state=match.State;
         _messages=new TextCursor(program.Messages(),0);
-        Window.Initialise(0x30,0x1c,0x9a,0x40,4);
+        Window.Initialise(0x30,0x1c,0x9a,0x40,4,TextVramX,TextClutEven,TextClutOdd,true);
     }
+
+    /// <summary>The program's text strips: both windows' 80032f54 calls take VRAM x 0x140 (800718ec, 80071a20), and the
+    /// program start's 80033698(0x140, 0xff) (800853ec) loads the text colours there, so the strips' CLUTs are
+    /// GetClut(0x140, 0xff) for even lines and GetClut(0x150, 0xff) for odd ones.</summary>
+    public const int TextVramX=0x140, TextPaletteX=0x140, TextPaletteY=0xff;
+    public const ushort TextClutEven=TextPaletteY<<6|TextPaletteX>>4, TextClutOdd=TextPaletteY<<6|(TextPaletteX+0x10)>>4;
 
     /// <summary>800718c0 (program start): the message window 800a868c at row 0x30, x 0x1c, y 0x9a, 0x40 wide, 4 lines;
     /// message 0 and none shown (800925d8 = -1).</summary>
     public void ProgramStart()
     {
-        Window.Initialise(0x30,0x1c,0x9a,0x40,4); Shown=-1; Message=0;
+        Window.Initialise(0x30,0x1c,0x9a,0x40,4,TextVramX,TextClutEven,TextClutOdd,true); Shown=-1; Message=0;
     }
 
     byte At(uint address, int offset=0)=>_program.Bytes(address+(uint)offset,1)[0];
@@ -266,7 +272,7 @@ public sealed class BattlingScript
     {
         match.FirstComputer=0; match.SecondComputer=0;
         match.Program=7; match.State.ProgramState=7; match.State.GameKind=5; match.State.Tether=0;
-        List.Initialise(0x70,0xa2,0x2a,0x1c,8); List.Enqueue(_messages.Message(0x42)); List.Speed=0x1e;
+        List.Initialise(0x70,0xa2,0x2a,0x1c,8,TextVramX,TextClutEven,TextClutOdd,true); List.Enqueue(_messages.Message(0x42)); List.Speed=0x1e;
         Begin(0x80090f38,match);
         LessonCursor=0; CameraMode=0; EventState=0;
         StartLesson(9,match);
@@ -291,7 +297,7 @@ public sealed class BattlingScript
     /// step, the window easing toward its goal (800707d8 by 4), a changed message replaces the window's text (speed 3),
     /// the fight update and the tutorial camera.
     /// </summary>
-    public void TutorialFrame(BattlingMatch match, ReadOnlySpan<BattlingPadSample> samples, int pressed, int repeat, IFieldTextSource text)
+    public void TutorialFrame(BattlingMatch match, ReadOnlySpan<BattlingPadSample> samples, int pressed, int repeat, IFieldTextSource text, IFieldWindowSink? sink=null, int buffer=0)
     {
         if (LessonList)
         {
@@ -309,7 +315,8 @@ public sealed class BattlingScript
         if (At(Pc)==0) StartLesson(0,match);
         Step(match,pressed);
         WindowX+=Approach(WindowGoalX,WindowX,4); WindowY+=Approach(WindowGoalY,WindowY,4);
-        if (LessonList) List.Frame(text);
+        // 80071d00: the lesson list's frame, linked into 80092938 (80034888).
+        if (LessonList) List.Frame(text,sink,buffer);
         ShowMessage(3);
         match.Update(samples);
         Camera(match);
