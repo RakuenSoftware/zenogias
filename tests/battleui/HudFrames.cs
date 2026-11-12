@@ -88,6 +88,13 @@ internal static class HudFrames
                 if (an.TryGetProperty("show", out var shown)) foreach (var label in shown.EnumerateArray()) frame.Labels.Show(label.GetInt32());
             }
             int mode = item.TryGetProperty("mode", out var mo) ? mo.GetInt32() : 1;
+            // The battle's Item list (800d2ce0 / 800d2cb0) the case seeded.
+            var places = new int[BattleHudLists.Places]; var counts = new int[BattleHudLists.Places];
+            if (item.TryGetProperty("items", out var inventory))
+            {
+                int place = 0;
+                foreach (var pair in inventory.EnumerateArray()) { places[place] = pair[0].GetInt32(); counts[place] = pair[1].GetInt32(); place++; }
+            }
             bool hidden = item.TryGetProperty("hidden", out var hi) && hi.GetInt32() != 0;
             // Idle frames before the turn, as the oracle drew them.
             if (turn >= 0 && item.TryGetProperty("idle", out var idle))
@@ -102,10 +109,14 @@ internal static class HudFrames
                 foreach (var step in pages.EnumerateArray())
                 {
                     int page = step.GetProperty("page").GetInt32(); bool open = step.GetProperty("ring").GetInt32() != 0;
-                    frame.Command(!open ? null
-                        : new BattleCommandArea(page, mappings[turn], enabled[turn], page is 0x64 or 0x65, step.GetProperty("ap").GetInt32(), step.GetProperty("turn_ap").GetInt32(), step.GetProperty("counter").GetInt32() != 0));
+                    // work2 + 97h: the AP dividers stay while a list has cleared the ring (work2 + cbh).
+                    bool dividers = step.TryGetProperty("dividers", out var dv) && dv.GetInt32() != 0;
+                    frame.Command(!open && !dividers ? null
+                        : new BattleCommandArea(page, mappings[turn], enabled[turn], page is 0x64 or 0x65, step.GetProperty("ap").GetInt32(), step.GetProperty("turn_ap").GetInt32(), step.GetProperty("counter").GetInt32() != 0, Ring: open));
                     if (step.TryGetProperty("panel", out var shown))
                         frame.Cockpit.Set(shown.GetInt32() != 0, step.GetProperty("decorated").GetInt32() != 0, party[turn].Fuel, party[turn].MaxFuel);
+                    if (step.TryGetProperty("buffer", out var buffer) && buffer.GetInt32() != frame.Buffer) throw new InvalidDataException($"{name}: buffer index ours={frame.Buffer} retail={buffer.GetInt32()}.");
+                    if (step.TryGetProperty("lists", out var events)) foreach (var e in events.EnumerateArray()) List(frame.Lists, e, mode, places, counts);
                     // work2 + cbh also gates the command-area gauge.
                     var now = party.Select((m, i) => i == turn ? m with { Commanding = open } : m).ToArray();
                     frame.Draw(now, mode, hidden); frame.Tick(); frame.Tick(); party = now;
@@ -134,6 +145,28 @@ internal static class HudFrames
         }
         Console.WriteLine($"BATTLE_HUD_FRAMES cases={cases} equal={cases - failed} differ={failed} packets={packets} textured={texels}");
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>One list routine the oracle's turn frame ran (retail_hud_frames.LIST_EVENTS), made on <paramref name="lists"/>.</summary>
+    private static void List(BattleHudLists lists, JsonElement e, int mode, int[] places, int[] counts)
+    {
+        int A(int i) => e[i].GetInt32();
+        switch (e[0].GetString())
+        {
+            case "window": lists.Window(A(1), A(2), A(3), A(4), A(5), mode); break;
+            case "close": lists.Close(A(1)); break;
+            case "hide": lists.Hide(); break;
+            case "block": lists.Allocate(); break;
+            case "labels": lists.Labels(); break;
+            case "bar": lists.Bar(A(1), A(2), A(3), A(4), A(5)); break;
+            case "strips": lists.Strips(places, counts); break;
+            case "shown": lists.Show(); break;
+            case "select": lists.Select(A(1), A(2), places, A(3) != 0); break;
+            case "dots": lists.Dots(A(1)); break;
+            case "rows": lists.Scroll(A(1)); break;
+            case "cursor": lists.Cursor(A(1), A(2), A(3)); break;
+            default: throw new InvalidDataException($"Unknown list routine {e[0].GetString()}.");
+        }
     }
 
     /// <summary>The VRAM words a textured packet samples (as the oracle prints them): each texel row over the rectangle the

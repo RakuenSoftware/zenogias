@@ -67,6 +67,7 @@ class Machine:
         load, size = struct.unpack_from('<II', exe, 24); c.mem_write(P(load), exe[2048:2048 + size]); c.reg_write(UC_MIPS_REG_GP, struct.unpack_from('<I', exe, 0x14)[0])
         c.mem_write(P(BASE), overlay); c.mem_write(P(PROGRAM), program); c.mem_write(P(CONTAINER), self.container)
         self.vram = bytearray(1024 * 512 * 2); self.heap = HEAP; self.stubs = {}
+        self.recording = False; self.events = []
         ret = lambda m: m.reg_write(UC_MIPS_REG_V0, 0)
         for address in (0x8004495c, 0x80044764, 0x800445d0, 0x80044534, 0x8004b54c, 0x80045d5c, 0x800320a4): self.stubs[address] = ret
         self.stubs[0x800448f8] = self.store_image
@@ -111,6 +112,7 @@ class Machine:
         elif address == 0x80043b48:
             site = m.reg_read(UC_MIPS_REG_RA) - 8
             self.linker[m.reg_read(UC_MIPS_REG_A1) & 0xffffffff] = self.chain if site == 0x80072904 else site
+        if self.recording and address in LIST_EVENTS: self.events.append(LIST_EVENTS[address](self))
         f = self.stubs.get(address)
         if f is None: return
         f(m); m.reg_write(UC_MIPS_REG_PC, m.reg_read(UC_MIPS_REG_RA))
@@ -132,6 +134,10 @@ class Machine:
 
     def part(self, index): return CONTAINER + parts(self.container)[index]
 
+    def call_bytes(self, part, n):
+        """80032e88(part) and the first <n> bytes it unpacked."""
+        return self.cpu.mem_read(P(self.call(0x80032e88, part)), n)
+
     def gear_bank(self, gear):
         """Battle bank (directory 12 file 1) part 16 + Gear, unpacked."""
         offsets = parts(self.container); end = next((o for o in offsets[17 + gear:] if o), len(self.container))
@@ -151,6 +157,10 @@ class Machine:
         data = self.sets[case.get('enemy_set', 1)]; names = data[struct.unpack_from('<H', data, 0x30)[0]:]
         self.cpu.mem_write(P(NAMES), bytes(names)); self.w(0x800c3ddc, NAMES)
         portraits = self.call(0x80032e88, self.part(35)); self.call(0x80078310, portraits, 0x61)
+        # 801e5644..801e56e0: the Item records (part 2, 300h bytes to 800d2200; the descriptor at +4 of each 10h) and the Item
+        # descriptions (part 15, unpacked, its pointer at 800d329c).
+        self.cpu.mem_write(P(0x800d2200), bytes(self.call_bytes(self.part(2), 0x300)))
+        self.w(0x800d329c, self.call(0x80032e88, self.part(15)))
         seed(self, case)
         # The command loadouts (801e5014, the interface program's battle set-up): per party slot the turn's AP 800d32a4
         # (8006ed0b + 20h * character), the ring's glyph mapping [800c3eac] + 40h * slot (template 800c20f0[entity +56h],
@@ -191,7 +201,8 @@ class Machine:
         cpu.reg_write(UC_MIPS_REG_A0, slot); cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000); cpu.reg_write(UC_MIPS_REG_RA, 0x801ff000)
         pc = 0x80080160; self.pages = []
         for frame in range(frames):
-            pending.clear(); cpu.emu_start(pc, 0x801ff000, count=20000000); pc = cpu.reg_read(UC_MIPS_REG_PC)
+            pending.clear(); self.events = []; self.recording = True
+            cpu.emu_start(pc, 0x801ff000, count=20000000); pc = cpu.reg_read(UC_MIPS_REG_PC); self.recording = False
             if not pending: raise AssertionError('the turn ended at %08x' % pc)
             context = cpu.context_save()
             # The kernel generator's seed (8005a1fc) the frame's cockpit decoration (80088b80) rolls from.
@@ -202,8 +213,8 @@ class Machine:
             state = self.r(0x800c3eac)
             # The turn state this frame's ring and dividers were built from (+2ddh page, +2d4h AP left, +2d5h turn AP,
             # work2 + cbh the ring linked).
-            self.pages.append(dict(page=self.r(state + 0x2dd, 'B'), ap=self.r(state + 0x2d4, 'B'), turn_ap=self.r(state + 0x2d5, 'B'), ring=self.r(WORK2 + 0xcb, 'B'), counter=self.r(WORK2 + 0xaf, 'B'),
-                                   panel=self.r(WORK2 + 0xc7, 'B'), decorated=self.r(WORK2 + 0xad, 'B'), seed=seed))
+            self.pages.append(dict(page=self.r(state + 0x2dd, 'B'), ap=self.r(state + 0x2d4, 'B'), turn_ap=self.r(state + 0x2d5, 'B'), ring=self.r(WORK2 + 0xcb, 'B'), dividers=self.r(WORK2 + 0x97, 'B'), counter=self.r(WORK2 + 0xaf, 'B'),
+                                   panel=self.r(WORK2 + 0xc7, 'B'), decorated=self.r(WORK2 + 0xad, 'B'), seed=seed, buffer=self.r(BUFFER) ^ 1, lists=self.events))
             # The input code the pad decoder (8008a3ec) leaves in 800d3014 for the turn's next step: the case's code for
             # this frame (0..7), otherwise none (8, 80089ccc's default).
             self.w(0x800d3014, (inputs or {}).get(str(frame), 8), 'B')
@@ -236,6 +247,31 @@ class Machine:
         cx, cy = (clut & 0x3f) * 16, clut >> 6
         n = (16, 256, 0)[depth]
         return dict(rows=rows, clut=self.vram[(cy * 1024 + cx) * 2:(cy * 1024 + cx + n) * 2].hex() if n else '')
+
+
+def _args(m, n, stack=0):
+    return [m.a(i) for i in range(n)] + [m.r(m.cpu.reg_read(UC_MIPS_REG_SP) + 0x10 + 4 * i) for i in range(stack)]
+
+
+# The list routines a turn frame runs before its HUD draw, recorded in order (the C# check makes the same calls):
+#   window 8008f6e4(window, x, y, w, h), close 8008fa60(window), hide 8008bc40(keep the ring), block 80077610 (the list
+#   block and its prims, 80077074), labels 80076ea4, bar 8008fc1c(x, y, y2, y1, dots), strips 8008fe18 (its rendering from 8008fe68,
+#   before its yield), shown 800901ec (after the yield: +669h and work2 + b7h = 2), select 8009080c(cursor, scroll, other list),
+#   dots 8009023c(2 * scroll), rows 8009093c(13 * scroll), cursor 80090b90(x, y) with the pointer it draws (at 80090bf8).
+LIST_EVENTS = {
+    0x8008f6e4: lambda m: ['window'] + [v & 0xffff if i else v & 0xff for i, v in enumerate(_args(m, 4, 1))],
+    0x8008fa60: lambda m: ['close', m.a(0) & 0xff],
+    0x8008bc40: lambda m: ['hide', m.a(0) & 0xff],
+    0x80077610: lambda m: ['block'],
+    0x80076ea4: lambda m: ['labels'],
+    0x8008fc1c: lambda m: ['bar'] + [v if i < 4 else v & 0xff for i, v in enumerate(_args(m, 4, 1))],
+    0x8008fe68: lambda m: ['strips'],
+    0x800901ec: lambda m: ['shown'],
+    0x8009080c: lambda m: ['select'] + [v & 0xff for v in _args(m, 3)],
+    0x8009023c: lambda m: ['dots', m.a(0)],
+    0x8009093c: lambda m: ['rows', m.a(0)],
+    0x80090bf8: lambda m: ['cursor', m.a(2) & 0xffff, m.a(3) & 0xffff, m.a(0)],
+}
 
 
 def lines(data):
@@ -280,6 +316,8 @@ def seed(m, case):
     for slot in case.get('enemies', []):
         m.w(0x800d2dcc + slot, 1, 'B'); m.w(TYPES + slot * 0x1c, 1, 'B'); m.w(ENTITY + slot * 0x170 + 0x4c, 100, 'H'); m.w(ENTITY + slot * 0x170 + 0x4e, 100, 'H')
     m.w(LAYOUT, filled - 1, 'B'); m.w(MODE, case.get('mode', 1), 'B'); m.w(HIDDEN, case.get('hidden', 0), 'B')
+    # The battle's Item list (801e4cd0: 800d2ce0 the Item of each of the 48 places, 800d2cb0 its count).
+    for place, (item, count) in enumerate(case.get('items', [])): m.w(0x800d2ce0 + place, item, 'B'); m.w(0x800d2cb0 + place, count, 'B')
 
 
 # A mounted member's Gear: the fields the Gear turn set-up (8007ff14 -> 8009a2d4 latch, 80089af8 panel, 800898f0 fuel line)
@@ -364,6 +402,11 @@ def run(m, case):
     return out
 
 
+FEI_CITAN = [dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]
+ITEMS = [(1, 5), (2, 12), (5, 1), (9, 99), (13, 3), (20, 40), (33, 7)] + [(i, i) for i in range(21, 33)] + [(40, 2), (47, 1)]
+ITEMS_FULL = [(i, (i * 7) % 99 + 1) for i in range(1, 48)]
+
+
 CASES = [
     dict(name='fei-alone', party=[dict(character=0, hp=50, max_hp=50, readiness=50, saved=100)]),
     dict(name='fei-citan', party=[dict(character=0, hp=50, max_hp=50, readiness=20, saved=100), dict(character=3, hp=200, max_hp=200, readiness=70, saved=100, ap_stock=3)]),
@@ -400,6 +443,17 @@ CASES = [
     # with no cockpit (8007ff14 builds none for character 7).
     dict(name='ring-character7', turn=0, frames=44, party=[dict(character=7, hp=900, max_hp=1000, mounted=True, fuel=500, max_fuel=900, turn_ap=3, gear=dict(gear=7, level=1))]),
 
+
+    # The Item list (80081354 -> 8008bed8): the ring moves to Item (code 1 at frame 40) and confirms it (code 4 at 44): windows 0
+    # and 1 (a frame each), the strips (8008fe18), then the list shown with the first place selected; the cursor's pointer
+    # steps; codes 0 right, 1 down, 2 left, 3 up move the selection (down past the eighth row scrolls: 800d3288, the dots
+    # and the row primitives; past row 8 the rows read plane 1).
+    dict(name='item-windows', turn=0, frames=47, items=ITEMS, inputs={'40': 1, '44': 4}, party=FEI_CITAN),
+    dict(name='item-list', turn=0, frames=56, items=ITEMS, inputs={'40': 1, '44': 4}, party=FEI_CITAN),
+    dict(name='item-move', turn=0, frames=60, items=ITEMS, inputs={'40': 1, '44': 4, '50': 0, '53': 1, '56': 1}, party=FEI_CITAN),
+    dict(name='item-scroll', turn=0, frames=72, items=ITEMS_FULL, inputs={'40': 1, '44': 4, **{str(f): 1 for f in range(50, 68)}, '69': 0}, party=FEI_CITAN),
+    dict(name='item-scroll-back', turn=0, frames=78, items=ITEMS_FULL, inputs={'40': 1, '44': 4, **{str(f): 1 for f in range(50, 62)}, **{str(f): 3 for f in range(62, 70)}, '71': 2}, party=FEI_CITAN),
+    dict(name='item-cancel', turn=0, frames=60, items=ITEMS, inputs={'40': 1, '44': 4, '52': 1, '55': 5}, party=FEI_CITAN),
 
     # The on-foot Deathblow input display (800861d0 after each input, linked by 80074eec): inputs only (nothing learned),
     # the rows the inputs lead to (names two and three inputs on), a trigger (X after a pattern), inputs after a trigger.

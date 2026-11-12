@@ -1,0 +1,333 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using Xeno.Disc;
+using Xeno.Menu;
+
+namespace Xeno.Combat;
+
+/// <summary>
+/// The battle's Item list as the battle overlay builds and links it, as GPU packets into the HUD's order-table entry. The
+/// builders write the primitives of the list block ([work + 10000h - 5dd0h], 670h bytes, <see cref="Block"/>) and the glyph
+/// pools of the HUD work area, and the VRAM the primitives sample; every frame 80073f08 links the pools, 800745ec links the
+/// block's primitives by the list kind (work2 + b7h) and 80073fb8 links the windows 0..3. Each primitive is double-buffered
+/// (two copies 28h apart); a builder writes the copy of the frame's buffer index (800ccb34) and keeps that index for the link.
+/// <list type="bullet">
+/// <item>801e5e78 (interface set-up): the ten digit images 800c3e5c (8008ac00(4): text 800338d8(d) rendered by 80034eac into
+/// 6-word rows).</item>
+/// <item>8008f6e4 / 8008fa60: windows built (<see cref="BattleWindowFrame"/>) and shown (work2 + b0h + window), closed.</item>
+/// <item>80077610: the list block cleared and its primitives set up (80077074 -&gt; 80076d58: POLY_FT4, colour 80h, opaque,
+/// raw, the page of one of four texture strips, the CLUT of plane 0 or 1).</item>
+/// <item>80076ea4: the label strips (system texts 0ah + i plane 0 and 15h + i plane 1, i &lt; 11, at (3deh, 10dh + dh * i), their
+/// entries 800d2f68 + 4 * k: width, plane, u 78h, v dh * (k mod 11 + 1)) and the digits at (3deh + 2 * d, 100h).</item>
+/// <item>8008fc1c: the scroll bar (pool work + 1e68h: glyph 65h per step, 64h at the top, 64h mirrored at the bottom).</item>
+/// <item>8008fe18: the 32 name strips (Item s at plane 0, Item s + 16 at plane 1 of strip s, at (380h + 1eh * (s &amp; 1), 100h
+/// + dh * (s / 2))), each strip's four count digits at (3c0h + 10h * (s &amp; 1) + 0/2/4/6, same row); then (after its yield)
+/// the list shown: +669h and work2 + b7h = 2.</item>
+/// <item>8009080c: the selected Item's name and count (80090310: +140h, +190h), its description (8009070c: +280h, text
+/// [800d329c] at (3c0h, 0)) and its target and range labels (800904a0: +320h, +370h).</item>
+/// <item>8009023c / 8009093c / 80090b90: the scroll dots (pool work + ba8h), the list's four row primitives (+0, +50h, +a0h,
+/// +f0h) at the scroll's rows, the cursor glyph e0h + pointer (pool work + 27c8h).</item>
+/// <item>8008bc40: the pools hidden, windows 0 and 1 hidden, the list kind cleared.</item>
+/// </list>
+/// </summary>
+public sealed class BattleHudLists
+{
+    public const int BlockSize = 0x670, Windows = 4, Places = 48;
+    /// <summary>The Item records (directory 12 file 1 part 2 at 800d2200: 10h bytes each, the descriptor at +4) and the Item
+    /// descriptions (part 15, [800d329c]).</summary>
+    public const int RecordsPart = 2, DescriptionsPart = 15, ItemNamesBank = 22, LabelsBank = 18;
+    private const int NameStripX = 0x380, DigitStripX = 0x3c0, StripY = 0x100, LabelStripX = 0x3de, Rows = LabelRaster.Rows;
+    private readonly BattleHudSource _source;
+    private readonly Func<int> _buffer;
+    private readonly BattleWindowFrame _frame;
+    private readonly byte[] _descriptions;
+    private readonly int[] _descriptors = new int[Places];
+    private readonly ushort[][] _digits = new ushort[10][];
+    private readonly byte[] _labels = new byte[22 * 4];
+    private readonly IReadOnlyList<MenuPacket>?[] _windows = new IReadOnlyList<MenuPacket>?[Windows];
+    private readonly bool[] _windowShown = new bool[Windows];
+    private readonly List<MenuPacket> _dots = new(16), _bar = new(32), _cursor = new(4);
+    private bool _dotsShown, _barShown, _cursorShown;
+
+    /// <summary>The list block's bytes as the builders leave them.</summary>
+    public byte[] Block { get; } = new byte[BlockSize];
+    /// <summary>work2 + b7h: the list linked by 800745ec (2 the Item list; 0 none).</summary>
+    public int Kind { get; private set; }
+
+    /// <param name="buffer">The frame's buffer index (800ccb34).</param>
+    public BattleHudLists(BattleHudSource source, Func<int> buffer)
+    {
+        _source = source; _buffer = buffer; _frame = new BattleWindowFrame(source.Glyphs);
+        var banks = ResourceContainer.Split(source.Disc.DirectoryFile(BattleInterfaceSource.CombatDirectory, BattleInterfaceSource.CombatFile), maxCount: 1024);
+        var records = XenoDisc.Unpack(banks[RecordsPart]);
+        if (records.Length < Places * 16) throw new InvalidDataException("Truncated Item records (800d2200).");
+        for (int item = 0; item < Places; item++) _descriptors[item] = BinaryPrimitives.ReadUInt16LittleEndian(records.AsSpan(item * 16 + 4));
+        _descriptions = XenoDisc.Unpack(banks[DescriptionsPart]);
+        // 801e5e78: digit d is 800338d8(d) rendered by 80034eac(text, buffer, 2, plane 0) into 8008ac00(4)'s buffer.
+        for (int digit = 0; digit < 10; digit++)
+        {
+            var strip = new ushort[7 * Rows];
+            Render(System(LabelsBank, digit), strip, 2, 0);
+            _digits[digit] = strip;
+        }
+    }
+
+    private byte[]? System(int bank, int entry) => BattleInterfaceSource.Entry(_source.System[bank], entry);
+
+    /// <summary>80034eac(text, buffer, n, plane): rows of (n | 1) + 3 words, characters up to (n | 1) * 4 pixels; the width
+    /// as the callers keep it (a byte).</summary>
+    private int Render(byte[]? text, Span<ushort> strip, int n, int plane) =>
+        text == null ? 0 : LabelRaster.Render(_source.Font, text, _source.Disc, strip, (n | 1) + 3, plane, (n | 1) * 4) & 0xff;
+
+    // ---- the list block's primitives (POLY_FT4, 28h bytes; two copies by buffer index) ----
+
+    private void Half(int at, int value) => BinaryPrimitives.WriteInt16LittleEndian(Block.AsSpan(at), (short)value);
+    private int Slot(int prim, int buffer) => prim + 0x28 * buffer;
+
+    /// <summary>80076d58(prim, plane, strip): both copies: SetPolyFT4, colour 80h, opaque, raw; the page of strip 0 (380h, 0),
+    /// 1 (380h, 100h), 2 (3c0h, 100h) or 3 (3c0h, 0); the CLUT 800595d4 (plane 0) or 80059414 (plane 1).</summary>
+    private void Prepare(int prim, int plane, int strip)
+    {
+        for (int at = prim; at < prim + 0x50; at += 0x28)
+        {
+            Block[at + 3] = 9; Block[at + 7] = 0x2d; Block[at + 4] = Block[at + 5] = Block[at + 6] = 0x80;
+            var (x, y) = strip switch { 0 => (0x380, 0), 1 => (0x380, 0x100), 2 => (0x3c0, 0x100), 3 => (0x3c0, 0), _ => throw new ArgumentOutOfRangeException(nameof(strip)) };
+            Half(at + 0x16, MenuPacket.Page(0, 0, x, y));
+            Half(at + 0xe, plane != 0 ? BattleHudLabels.OddClut : BattleHudLabels.EvenClut);
+        }
+    }
+
+    /// <summary>80076c78(prim, x, y, u, v, w): a 13-row quad at (x, y), w wide, texels from (u, v).</summary>
+    private void Line(int at, int x, int y, int u, int v, int width) => Quad(at, x, y, u, v, width & 0xff, Rows);
+
+    /// <summary>80076ce8(prim, x, y, u, v, w, h).</summary>
+    private void Quad(int at, int x, int y, int u, int v, int width, int height)
+    {
+        Half(at + 8, x); Half(at + 0xa, y); Half(at + 0x10, x + width); Half(at + 0x12, y);
+        Half(at + 0x18, x); Half(at + 0x1a, y + height); Half(at + 0x20, x + width); Half(at + 0x22, y + height);
+        Block[at + 0xc] = (byte)u; Block[at + 0xd] = (byte)v; Block[at + 0x14] = (byte)(u + width); Block[at + 0x15] = (byte)v;
+        Block[at + 0x1c] = (byte)u; Block[at + 0x1d] = (byte)(v + height); Block[at + 0x24] = (byte)(u + width); Block[at + 0x25] = (byte)(v + height);
+    }
+
+    private MenuPacket Packet(int at)
+    {
+        var words = new uint[9];
+        for (int i = 0; i < 9; i++) words[i] = BinaryPrimitives.ReadUInt32LittleEndian(Block.AsSpan(at + 4 + 4 * i));
+        return new MenuPacket(words);
+    }
+
+    private bool Flag(int offset) => Block[offset] != 0;
+
+    // ---- the builders ----
+
+    /// <summary>8008f6e4(window, x, y, w, h): the window built while the HUD mode is <paramref name="hudMode"/> and shown.</summary>
+    public void Window(int window, int x, int y, int width, int height, int hudMode)
+    {
+        Check(window);
+        _windows[window] = _frame.Build(x, y, width, height, hudMode); _windowShown[window] = true;
+    }
+
+    /// <summary>8008fa60(window): the window hidden.</summary>
+    public void Close(int window) { Check(window); _windowShown[window] = false; }
+
+    private static void Check(int window) { if ((uint)window >= Windows) throw new ArgumentOutOfRangeException(nameof(window), $"Window {window} is not one of the lists' (0..3)."); }
+
+    /// <summary>8008bc40(keep): the pools (work2 + 9ch..9eh) and windows 0 and 1 hidden, the list kind cleared (the command
+    /// ring's flag work2 + cbh comes back unless <paramref name="keep"/>, the caller's).</summary>
+    public void Hide()
+    {
+        _dotsShown = _barShown = _cursorShown = false;
+        _windowShown[0] = _windowShown[1] = false;
+        Kind = 0;
+    }
+
+    /// <summary>80077610: the list block cleared and its primitives set up (80077074).</summary>
+    public void Allocate()
+    {
+        Array.Clear(Block);
+        // 80077074: +669h, +66bh, +66dh cleared; the primitives (offset, plane, strip).
+        (int Prim, int Plane, int Strip)[] prims =
+        [
+            (0, 0, 1), (0x50, 0, 1), (0xa0, 0, 2), (0xf0, 0, 2), (0x140, 0, 1), (0x190, 0, 2), (0x1e0, 0, 2), (0x230, 0, 2),
+            (0x280, 0, 3), (0x2d0, 1, 3), (0x320, 0, 2), (0x370, 1, 2), (0x3c0, 0, 2), (0x410, 0, 2), (0x460, 0, 2), (0x4b0, 0, 2),
+            (0x500, 0, 2), (0x550, 0, 2),
+        ];
+        foreach (var (prim, plane, strip) in prims) Prepare(prim, plane, strip);
+    }
+
+    /// <summary>80076ea4: the label strips and their entries (800d2f68), then the digits at (3deh + 2 * d, 100h).</summary>
+    public void Labels()
+    {
+        var strip = new ushort[0x1e * Rows];
+        for (int i = 0; i < 11; i++)
+        {
+            Array.Clear(strip);
+            int first = Render(System(LabelsBank, 0xa + i), strip, 0x1b, 0);
+            int second = Render(System(LabelsBank, 0x15 + i), strip, 0x1b, 1);
+            _labels[4 * i] = (byte)first; _labels[4 * i + 1] = 0; _labels[4 * i + 2] = 0x78; _labels[4 * i + 3] = (byte)(Rows * (i + 1));
+            _labels[4 * (11 + i)] = (byte)second; _labels[4 * (11 + i) + 1] = 1; _labels[4 * (11 + i) + 2] = 0x78; _labels[4 * (11 + i) + 3] = (byte)(Rows * (i + 1));
+            _source.Vram.Write(LabelStripX, 0x10d + Rows * i, 0x1e, Rows, strip);
+        }
+        for (int digit = 0; digit < 10; digit++) _source.Vram.Write(LabelStripX + 2 * digit, StripY, 6, Rows, _digits[digit].AsSpan(0, 6 * Rows));
+    }
+
+    /// <summary>8008fc1c(x, top, bottom, y, steps): glyph 65h at (x, y + 8 * k) for each step, 64h at (x, top), 64h mirrored
+    /// vertically at (x, bottom) (800263e4) into the pool at work + 1e68h; shown (work2 + 9dh).</summary>
+    public void Bar(int x, int top, int bottom, int y, int steps)
+    {
+        _bar.Clear();
+        for (int k = 0; k < steps; k++) _source.Glyphs.Emit(_bar.Add, 0x65, (short)x, (short)(y + 8 * k));
+        _source.Glyphs.Emit(_bar.Add, 0x64, (short)x, (short)top);
+        _source.Glyphs.EmitMirrored(_bar.Add, 0x64, (short)x, (short)bottom, 0x1000, false, true);
+        _barShown = true;
+    }
+
+    /// <summary>8008fe18 from 8008fe68 (before its yield): a blank 3ch-word strip uploaded at (3c0h, 0); then per strip s of 32
+    /// the names of places s (plane 0) and s + 16 (plane 1) at (380h + 1eh * (s &amp; 1), 100h + dh * (s / 2)), and the four count
+    /// digits (tens of place s, its ones, tens of place s + 16, its ones; a zero tens or an empty place blank) at (3c0h + 10h
+    /// * (s &amp; 1) + 2 * k, same row).</summary>
+    /// <param name="items">800d2ce0: the Item of each place (0 empty).</param>
+    /// <param name="counts">800d2cb0: each place's count.</param>
+    public void Strips(ReadOnlySpan<int> items, ReadOnlySpan<int> counts)
+    {
+        if (items.Length != Places || counts.Length != Places) throw new ArgumentException("The battle's Item list has 48 places (800d2ce0, 800d2cb0).");
+        var blank = new ushort[0x3c * Rows];
+        _source.Vram.Write(DigitStripX, 0, 0x3c, Rows, blank);
+        var strip = new ushort[0x1e * Rows];
+        for (int s = 0; s < 32; s++)
+        {
+            Array.Clear(strip);
+            if (items[s] != 0) Render(System(ItemNamesBank, items[s]), strip, 0x1b, 0);
+            if (items[s + 16] != 0) Render(System(ItemNamesBank, items[s + 16]), strip, 0x1b, 1);
+            int column = s & 1, row = StripY + Rows * (s >> 1);
+            _source.Vram.Write(NameStripX + 0x1e * column, row, 0x1e, Rows, strip);
+            ReadOnlySpan<ushort> Digit(int value) => _digits[value].AsSpan(0, 6 * Rows);
+            ReadOnlySpan<ushort> none = blank.AsSpan(0, 6 * Rows);
+            int x = DigitStripX + 0x10 * column;
+            if ((uint)counts[s] > 99 || (uint)counts[s + 16] > 99) throw new InvalidDataException("An Item count above 99 has no digits in the battle list.");
+            _source.Vram.Write(x, row, 6, Rows, counts[s] / 10 != 0 ? Digit(counts[s] / 10) : none);
+            _source.Vram.Write(x + 2, row, 6, Rows, items[s] != 0 ? Digit(counts[s] % 10) : none);
+            _source.Vram.Write(x + 4, row, 6, Rows, counts[s + 16] / 10 != 0 ? Digit(counts[s + 16] / 10) : none);
+            _source.Vram.Write(x + 6, row, 6, Rows, items[s + 16] != 0 ? Digit(counts[s + 16] % 10) : none);
+        }
+    }
+
+    /// <summary>8008fe18 after its yield (800901ec): the list shown (+669h) and the Item list linked (work2 + b7h = 2).</summary>
+    public void Show() { Block[0x669] = 1; Kind = 2; }
+
+    /// <summary>8009080c(cursor, scroll, other): the selected place (2 * scroll + cursor) of the Item list (or the other list
+    /// 800c3d70, with no description): its name and count rows (80090310), for an Item its description (8009070c) and labels
+    /// (800904a0) shown (+66dh); +66ah the buffer, +66bh set.</summary>
+    public void Select(int cursor, int scroll, ReadOnlySpan<int> items, bool other = false)
+    {
+        int place = 2 * (scroll & 0xff) + (cursor & 0xff), item = items[place];
+        Block[0x66d] = 0;
+        Selected(place);
+        if (item != 0 && !other) { Description(item); Targets(item); Block[0x66d] = 1; }
+        Block[0x66a] = (byte)_buffer(); Block[0x66b] = 1;
+    }
+
+    /// <summary>80090310: place p's name (+140h at (18h, 33h), 60h wide) and count (+190h at (84h, 33h), 10h wide) from the strips;
+    /// a place past 16 reads plane 1 (row (p - 16) / 2, the odd CLUT into +140h, the digits' u + 10h).</summary>
+    private void Selected(int place)
+    {
+        int b = _buffer(), plane = 0;
+        if (place >= 0x11) { place -= 0x10; plane = 0x10; Half(Slot(0x140, b) + 0xe, BattleHudLabels.OddClut); }
+        else Half(Slot(0x140, b) + 0xe, BattleHudLabels.EvenClut);
+        int column = place & 1, v = Rows * (place >> 1) & 0xff;
+        Line(Slot(0x140, b), 0x18, 0x33, 0x78 * column & 0xf8, v, 0x60);
+        Line(Slot(0x190, b), 0x84, 0x33, (column << 6 | plane) & 0xd0, v, 0x10);
+    }
+
+    /// <summary>8009070c: the Item's description ([800d329c] entry) rendered into a 3ch-word strip uploaded at (3c0h, 0), shown
+    /// by +280h at (30h, 42h) as wide as it is.</summary>
+    private void Description(int item)
+    {
+        var strip = new ushort[0x3c * Rows];
+        int width = Render(BattleInterfaceSource.Entry(_descriptions, item), strip, 0x39, 0);
+        _source.Vram.Write(DigitStripX, 0, 0x3c, Rows, strip);
+        Line(Slot(0x280, _buffer()), 0x30, 0x42, 0, 0, width);
+    }
+
+    /// <summary>800904a0: the Item's descriptor (800d2204 + 10h * Item): the target label (entry 9 for 4000h, 7 for 1000h,
+    /// else 8) by +320h at (a8h, 33h), the range label (entry ch, dh, 15h for range 0, 1, 2) by +370h at (d0h, 33h), each with
+    /// its entry's plane's CLUT.</summary>
+    private void Targets(int item)
+    {
+        int descriptor = _descriptors[item], target = (descriptor & 0x4000) != 0 ? 9 : (descriptor & 0x1000) != 0 ? 7 : 8;
+        int range = (descriptor & 0xf) switch { 0 => 0xc, 1 => 0xd, 2 => 0x15, _ => throw new InvalidDataException($"Item {item}'s range {descriptor & 0xf} has no label (800904a0 reads an unset register).") };
+        int b = _buffer();
+        foreach (var (prim, entry, x) in new[] { (0x320, target, 0xa8), (0x370, range, 0xd0) })
+        {
+            Line(Slot(prim, b), x, 0x33, _labels[4 * entry + 2], _labels[4 * entry + 3], _labels[4 * entry]);
+            Half(Slot(prim, b) + 0xe, _labels[4 * entry + 1] != 0 ? BattleHudLabels.OddClut : BattleHudLabels.EvenClut);
+        }
+    }
+
+    /// <summary>8009023c(y): nine glyphs 66h at (20h, 64h + 8 * i + y) into the pool at work + ba8h; shown (work2 + 9ch).</summary>
+    public void Dots(int y)
+    {
+        _dots.Clear();
+        for (int i = 0; i < 9; i++) _source.Glyphs.Emit(_dots.Add, 0x66, 0x20, (short)(0x68 + 8 * i + y - 4));
+        _dotsShown = true;
+    }
+
+    /// <summary>8009093c(v): the four row primitives at the scroll's rows (v = dh * scroll; from 68h on plane 1, v - 68h, the
+    /// odd CLUT, the digits' u + 10h): +0 the left names (30h, 60h), +50h the right names (b4h, 60h; u 78h), +a0h the left counts
+    /// (98h, 60h), +f0h the right counts (11ch, 60h; u + 40h); 68h rows high; +668h the buffer.</summary>
+    public void Scroll(int v)
+    {
+        int b = _buffer(), plane = 0, clut = BattleHudLabels.EvenClut;
+        if (v >= 0x68) { v -= 0x68; clut = BattleHudLabels.OddClut; plane = 0x10; }
+        Half(Slot(0, b) + 0xe, clut); Half(Slot(0x50, b) + 0xe, clut);
+        v &= 0xff;
+        Quad(Slot(0, b), 0x30, 0x60, 0, v, 0x60, 0x68);
+        Quad(Slot(0x50, b), 0xb4, 0x60, 0x78, v, 0x60, 0x68);
+        Quad(Slot(0xa0, b), 0x98, 0x60, plane, v, 0x10, 0x68);
+        Quad(Slot(0xf0, b), 0x11c, 0x60, plane | 0x40, v, 0x10, 0x68);
+        Block[0x668] = (byte)b;
+    }
+
+    /// <summary>80090b90(x, y, pointer): glyph e0h + pointer at (x, y) into the pool at work + 27c8h; shown (work2 + 9eh). The
+    /// pointer steps (every third call, 4 down to 0) are the caller's (<see cref="BattleSelection.AdvanceTick"/>).</summary>
+    public void Cursor(int x, int y, int pointer)
+    {
+        if ((uint)pointer > 4) throw new ArgumentOutOfRangeException(nameof(pointer), "The list cursor's pointer runs 4..0.");
+        _cursor.Clear(); _source.Glyphs.Emit(_cursor.Add, 0xe0 + pointer, (short)x, (short)y);
+        _cursorShown = true;
+    }
+
+    // ---- the links ----
+
+    /// <summary>80073f08: the dots (work2 + 9ch), the cursor (+ 9eh), the bar (+ 9dh), each pool in order (800728b8).</summary>
+    public void LinkPieces(MenuOrderTable table, int entry)
+    {
+        if (_dotsShown) foreach (var packet in _dots) table.Add(entry, packet);
+        if (_cursorShown) foreach (var packet in _cursor) table.Add(entry, packet);
+        if (_barShown) foreach (var packet in _bar) table.Add(entry, packet);
+    }
+
+    /// <summary>800745ec for the Item list (work2 + b7h = 2, 80074870): 800743a4 (+0, +50h, +a0h, +f0h of buffer +668h while +669h),
+    /// while +66bh the name and count (+140h, +190h of buffer +66ah), while +66dh 800744bc (+320h, +370h) and 80074554 (+280h,
+    /// +2d0h).</summary>
+    public void Link(MenuOrderTable table, int entry)
+    {
+        if (Kind == 0) return;
+        if (Kind != 2) throw new InvalidOperationException($"List kind {Kind} (work2 + b7h) is not drawn by this port.");
+        if (Flag(0x669)) foreach (int prim in (ReadOnlySpan<int>)[0, 0x50, 0xa0, 0xf0]) table.Add(entry, Packet(Slot(prim, Block[0x668])));
+        if (!Flag(0x66b)) return;
+        int b = Block[0x66a];
+        table.Add(entry, Packet(Slot(0x140, b))); table.Add(entry, Packet(Slot(0x190, b)));
+        if (!Flag(0x66d)) return;
+        foreach (int prim in (ReadOnlySpan<int>)[0x320, 0x370, 0x280, 0x2d0]) table.Add(entry, Packet(Slot(prim, b)));
+    }
+
+    /// <summary>80073fb8's window loop for windows 0..3 (each shown window's packets).</summary>
+    public void LinkWindows(MenuOrderTable table, int entry)
+    {
+        for (int window = 0; window < Windows; window++)
+            if (_windowShown[window] && _windows[window] is { } packets) foreach (var packet in packets) table.Add(entry, packet);
+    }
+}
