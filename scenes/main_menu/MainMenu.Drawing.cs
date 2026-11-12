@@ -48,7 +48,7 @@ public partial class MainMenu
     private ScreenPolygonCanvas Canvas()
     {
         if (_canvas != null && IsInstanceValid(_canvas) && _canvas.GetParent() == _root) return _canvas;
-        _canvas = new ScreenPolygonCanvas(); _canvas.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect); _root!.AddChild(_canvas);
+        _canvas = MenuFramePresenter.Canvas(); _root!.AddChild(_canvas);
         return _canvas;
     }
 

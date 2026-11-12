@@ -91,7 +91,7 @@ public partial class GearShopMenu : CanvasLayer
             // The program's own backdrop: its frame routine clears the drawing area to black before each frame (801cc2c0:
             // ClearImage([work+1d4h], 0, 0, 0): the drawing environment's area at its start); nothing of the field shows behind the menu and the Gear.
             var cleared=new ColorRect {Color=Colors.Black};cleared.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_retailLayer.AddChild(cleared);
-            _retailCanvas=new ScreenPolygonCanvas();_retailCanvas.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_retailLayer.AddChild(_retailCanvas);
+            _retailCanvas=MenuFramePresenter.Canvas();_retailLayer.AddChild(_retailCanvas);
         }
         if(_state!=null)PrepareGear(_state);
     }

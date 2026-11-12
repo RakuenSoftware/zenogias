@@ -40,7 +40,7 @@ public partial class ShopMenu
         {
             // Above the field's scene and dialogue layers, as the main menu.
             _retailLayer = new CanvasLayer { Layer = 60, Visible = false }; AddChild(_retailLayer);
-            _retailCanvas = new ScreenPolygonCanvas(); _retailCanvas.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect); _retailLayer.AddChild(_retailCanvas);
+            _retailCanvas = MenuFramePresenter.Canvas(); _retailLayer.AddChild(_retailCanvas);
         }
     }
 
