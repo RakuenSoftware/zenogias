@@ -66,6 +66,10 @@ public sealed class MenuFramePresenter : IDisposable
                     // largest coordinate at its first pixel (u = n reads texel n), a quad the right way round stops a texel
                     // short of its last coordinate. Coordinates are in texel units over this rectangle.
                     int width = Math.Min(u1 - u0 + 1, 256 - u0), height = Math.Min(v1 - v0 + 1, 256 - v0);
+                    // A page at the right edge of VRAM: a quad the right way round whose last coordinate is the edge (the
+                    // battle ring's glyphs on page 8fh reach u 128) never reads that column, which lies past VRAM.
+                    int perWord = (page >> 7 & 3) switch { 0 => 4, 1 => 2, _ => 1 };
+                    if ((page & 15) * 64 + (u0 + width - 1) / perWord >= 1024 && width > 1) width--;
                     int blend = page >> 5 & 3;
                     var texture = Texture(page, clut, u0, v0, width, height, semi && blend == 0);
                     var tints = new Color[4];

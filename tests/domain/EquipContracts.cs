@@ -42,7 +42,7 @@ internal static class EquipContracts
     public static void Run(string file)
     {
         using var fixture=JsonDocument.Parse(File.ReadAllText(file));var root=fixture.RootElement;
-        var equipment=new MainMenuCatalog(root.GetProperty("catalog")).Equipment;int cases=0,frames=0,sessions=0,recalculations=0;
+        var equipment=MenuCatalogSource.MainMenu.Equipment;int cases=0,frames=0,sessions=0,recalculations=0;
         int[] ids=new int[CharacterEquipRules.Listed],quantities=new int[CharacterEquipRules.Listed];var snapshot=new EquipSnapshot();
         foreach(var test in root.GetProperty("cases").EnumerateArray())
         {

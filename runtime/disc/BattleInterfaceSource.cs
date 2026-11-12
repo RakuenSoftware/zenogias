@@ -9,7 +9,6 @@ namespace Xeno.Disc;
 /// screen pixels and its flips.</summary>
 public sealed record InterfaceQuad(string? Texture, int X, int Y, int Width, int Height, bool FlipX, bool FlipY);
 /// <summary>A command-ring row (800c2f4c layouts): glyph (≥ 0x4000: entry of the command mapping), position, shade flags.</summary>
-public readonly record struct InterfaceMenuRow(int Glyph, int X, int Y, int Flags);
 /// <summary>A fixed glyph of the result screen at a position with a tint (RGBA 0..1).</summary>
 public readonly record struct InterfaceLabel(int Glyph, int X, int Y, float Red, float Green, float Blue, float Alpha);
 
@@ -29,7 +28,6 @@ public sealed class BattleInterfaceData
     public required Dictionary<string, RgbaImage> Names { get; init; }
     /// <summary>8001bb74..8001bb98 (read by 80077454): window fill (136, 118, 84), subtracted (ABR 2).</summary>
     public (int Red, int Green, int Blue) WindowColor { get; init; } = (136, 118, 84);
-    public InterfaceMenuRow[][] Menus { get; init; } = [];
     public int[] Descriptors { get; init; } = [];
     /// <summary>800c3068: 72 HP digit columns (24 per slot; on foot 0..6, mounted 7..11).</summary>
     public int[] PartyColumns { get; init; } = [];
@@ -46,7 +44,7 @@ public static class BattleInterfaceSource
 {
     public const int CombatDirectory = 12, CombatFile = 1, ResultDirectory = 18, ResultFile = 0, SystemDirectory = 1, SystemFile = 5;
 
-    /// <summary>The combat interface: glyphs, menus (states 800c2f98, layouts 800c2f4c), Item descriptors (records part +4),
+    /// <summary>The combat interface: glyphs, Item descriptors (records part +4),
     /// party window columns (800c3068, 72 s16) and offsets (800c3254, 9 s16), and the labels: the enemy set's attack names
     /// (directory 13 file 2s, name bundle at u16 +0x30), Item names/descriptions/labels, Chi/Ether names and description lines
     /// for every character (form 0: system bank c, lines file 35/-1) and every piloted Gear (form 1: system bank 20 at
@@ -57,27 +55,6 @@ public static class BattleInterfaceSource
         var banks = ResourceContainer.Split(disc.DirectoryFile(CombatDirectory, CombatFile), maxCount: 1024);
         var (textures, glyphs) = Glyphs(XenoDisc.Unpack(banks[0]), XenoDisc.Unpack(banks[1]), "battle.ui.");
         var overlay = new BattleOverlayTables(disc);
-        var layouts = new InterfaceMenuRow[19][];
-        for (int index = 0; index < 19; index++)
-        {
-            uint pointer = overlay.Word(0x800c2f4c + (uint)index * 4); var rows = new List<InterfaceMenuRow>();
-            for (int row = 0; ; row++)
-            {
-                if (row == 128) throw new InvalidDataException($"Battle menu layout {index} at {pointer:x8} is unterminated.");
-                var at = pointer + (uint)row * 8; int glyph = overlay.Half(at);
-                if (glyph == -1) break;
-                if (glyph < 0x4000 && (glyph < 0 || glyph >= glyphs.Length || glyphs[glyph] == null)) throw new InvalidDataException($"Battle menu layout {index} names missing glyph {glyph}.");
-                rows.Add(new(glyph, overlay.Half(at + 2), overlay.Half(at + 4), overlay.Half(at + 6)));
-            }
-            layouts[index] = rows.ToArray();
-        }
-        var menus = new InterfaceMenuRow[26][];
-        for (int state = 0; state < 26; state++)
-        {
-            var entry = overlay.Bytes(0x800c2f98 + (uint)state * 4, 4); var rows = new List<InterfaceMenuRow>();
-            for (int batch = 0; batch < 2 && entry[batch] != 255; batch++) rows.AddRange(layouts[entry[2 + batch]]);
-            menus[state] = rows.ToArray();
-        }
         var records = XenoDisc.Unpack(banks[2]);
         if (records.Length < 48 * 16) throw new InvalidDataException("Truncated Item descriptors.");
         var descriptors = new int[48];
@@ -120,7 +97,7 @@ public static class BattleInterfaceSource
             if ((key.StartsWith("item.name.", StringComparison.Ordinal) || key.StartsWith("option.name.", StringComparison.Ordinal)) && image.Width > 96) image = image.Crop(0, 0, 96, 13);
             rasters[key] = image;
         }
-        return new() { Textures = textures, Glyphs = glyphs, Names = rasters, Menus = menus, Descriptors = descriptors, PartyColumns = columns, PartyOffsets = offsets };
+        return new() { Textures = textures, Glyphs = glyphs, Names = rasters, Descriptors = descriptors, PartyColumns = columns, PartyOffsets = offsets };
     }
 
     /// <summary>The result screen (801e252c): glyphs, the summary labels (glyphs 800c3268, x 800c327c, y 800c32a0; 18), the

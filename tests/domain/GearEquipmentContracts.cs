@@ -12,7 +12,7 @@ internal static class GearEquipmentContracts
 
     public static void Run(string path)
     {
-        using var fixture=JsonDocument.Parse(File.ReadAllText(path));var catalog=new GearEquipmentCatalog(fixture.RootElement.GetProperty("catalog"));
+        using var fixture=JsonDocument.Parse(File.ReadAllText(path));var catalog=MenuCatalogSource.GearEquipment;
         int cases=0,assertions=0;long allocated=0;
         foreach(var test in fixture.RootElement.GetProperty("cases").EnumerateArray())
         {
@@ -35,7 +35,7 @@ internal static class GearEquipmentContracts
             if(restored.FrameId!=pilot.Gear.FrameId || restored.Accessories[2]!=pilot.Gear.Accessories[2] || restored.StatusDurations[15]!=pilot.Gear.StatusDurations[15])throw new Exception("Gear equipment lost its save boundary.");
             cases++;
         }
-        var merchant=new GearMerchantCatalog(fixture.RootElement.GetProperty("merchant"));
+        var merchant=MenuCatalogSource.GearMerchant(2);
         var initial=fixture.RootElement.GetProperty("cases")[0].GetProperty("before");
         foreach(var test in fixture.RootElement.GetProperty("services").EnumerateArray())
         {

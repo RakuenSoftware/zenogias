@@ -170,10 +170,10 @@ public sealed partial class EnemyAiInterpreter
             }
         });
         // 8007e8ac: the first byte of formation route (a, b) ([800d3364] + a*64 + b*8 + 0x140) = c; a zero byte is
-        // an open route between the two on-foot rows.
+        // an open route between the two rows.
         On(0x72, static ai =>
         {
-            if (ai.A >= 4 || ai.B >= 4) throw ai.Error("formation route outside the four on-foot rows");
+            if (ai.A >= 8 || ai.B >= 8) throw ai.Error("formation route outside the eight rows of the table");
             ai.Battle.AccessibleRows[ai.A, ai.B] = ai.C == 0;
         });
         // 8007e8e0: 800d2dc0 = (first combatant in word[a]) + 1, the actor the turn selector 800723e0 takes next.

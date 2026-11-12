@@ -20,19 +20,22 @@ internal static class HudFrames
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         int cases = 0, packets = 0, texels = 0, failed = 0;
+        var loadouts = new BattleOverlayTables(disc).Loadouts();
         foreach (var item in document.RootElement.EnumerateArray())
         {
             string name = item.GetProperty("name").GetString()!;
             var party = new BattleHudMember[3]; var characters = new[] { -1, -1, -1 };
             int turn = item.TryGetProperty("turn", out var tu) ? tu.GetInt32() : -1;
             var skip = item.TryGetProperty("skip", out var sk) ? sk.EnumerateArray().Select(e => e.GetString()!).ToHashSet() : new HashSet<string>();
-            int index = 0;
+            int index = 0; var mappings = new int[3][]; var enabled = new int[3];
             foreach (var m in item.GetProperty("party").EnumerateArray())
             {
                 if (m.ValueKind == JsonValueKind.Null) { index++; continue; }
                 int I(string key, int fallback = 0) => m.TryGetProperty(key, out var v) ? v.GetInt32() : fallback;
                 bool mounted = m.TryGetProperty("mounted", out var mv) && mv.GetBoolean();
                 characters[index] = I("character");
+                // 801e5014: the slot's mapping from its loadout (entity +56h), its disabled commands from entity +7ah.
+                mappings[index] = loadouts[I("loadout", I("character"))]; enabled[index] = I("disabled");
                 party[index] = new(true, I("character"), mounted, mounted ? 2 : 1, I("hp"), I("max_hp"), I("ap_stock"), I("fuel"), I("max_fuel", 1), I("readiness"), I("saved", 100), I("status7c"), I("status84"), I("status86"),
                     State: index == turn ? 1 : 0, Commanding: index == turn);
                 index++;
@@ -47,8 +50,19 @@ internal static class HudFrames
                 var waiting = party.Select(m => m with { State = 0, Commanding = false }).ToArray();
                 for (int i = 0; i < idle.GetInt32(); i++) frame.Draw(waiting, mode, hidden);
             }
-            // The turn case ran two frame ticks a frame (8008a9c0(0) and (1)).
-            if (turn >= 0) for (int tick = 0; tick < 2 * (item.TryGetProperty("frames", out var fr) ? fr.GetInt32() : 40); tick++) frame.Tick();
+            // The turn as the oracle's driver ran it: per frame the turn loop's step (the command area from the state the
+            // oracle recorded: page, AP, ring and counter linked), the HUD draw, two frame ticks (8008a9c0(0) and (1)); then
+            // the frame drawn once more.
+            if (turn >= 0 && item.TryGetProperty("pages", out var pages))
+                foreach (var step in pages.EnumerateArray())
+                {
+                    int page = step.GetProperty("page").GetInt32(); bool open = step.GetProperty("ring").GetInt32() != 0;
+                    frame.Command(!open ? null
+                        : new BattleCommandArea(page, mappings[turn], enabled[turn], page is 0x64 or 0x65, step.GetProperty("ap").GetInt32(), step.GetProperty("turn_ap").GetInt32(), step.GetProperty("counter").GetInt32() != 0));
+                    // work2 + cbh also gates the command-area gauge.
+                    var now = party.Select((m, i) => i == turn ? m with { Commanding = open } : m).ToArray();
+                    frame.Draw(now, mode, hidden); frame.Tick(); frame.Tick(); party = now;
+                }
             var ours = frame.Draw(party, mode, hidden).Drawn().ToList();
             // Packets linked from a call site the case names as not drawn by this frame (the command pages') are left out.
             var retail = item.GetProperty("packets").EnumerateArray().Where(p => !skip.Contains(p.GetProperty("linker").GetString()!)).ToList();

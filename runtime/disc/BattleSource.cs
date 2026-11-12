@@ -140,7 +140,7 @@ public readonly record struct BattleFormation(byte[] Row)
 /// <summary>Formation spots, Gear spots and jump routes of an arena configuration (dir 15 file 5+2a, after its u32).</summary>
 public sealed class BattleLayout
 {
-    /// <summary>[row 0-3][member 0-7] (x, z) in engine units: config +4 + row*32 + member*4.</summary>
+    /// <summary>[row 0-7][member 0-7] (x, z) in engine units: config +4 + row*32 + member*4 (80087edc reads all eight rows).</summary>
     public required (double X, double Z)[][] Positions { get; init; }
     /// <summary>[row 0-7][side 0 party, 1 enemy]: config +0x100 + row*8 + side*4.</summary>
     public required (double X, double Z)[][] GearPositions { get; init; }
@@ -152,13 +152,13 @@ public sealed class BattleLayout
     public static BattleLayout Read(byte[] config, bool anyOnFoot)
     {
         (double, double) Point(int at) => (BinaryPrimitives.ReadInt16LittleEndian(config.AsSpan(at)) / 64.0, BinaryPrimitives.ReadInt16LittleEndian(config.AsSpan(at + 2)) / 64.0);
-        var positions = new (double, double)[4][]; var gears = new (double, double)[8][]; var routes = new List<(double, double, bool)>[4][]; var accessible = new bool[4][];
-        for (int row = 0; row < 4; row++) { positions[row] = new (double, double)[8]; for (int member = 0; member < 8; member++) positions[row][member] = Point(4 + row * 32 + member * 4); }
+        var positions = new (double, double)[8][]; var gears = new (double, double)[8][]; var routes = new List<(double, double, bool)>[8][]; var accessible = new bool[8][];
+        for (int row = 0; row < 8; row++) { positions[row] = new (double, double)[8]; for (int member = 0; member < 8; member++) positions[row][member] = Point(4 + row * 32 + member * 4); }
         for (int row = 0; row < 8; row++) gears[row] = [Point(0x100 + row * 8), Point(0x104 + row * 8)];
-        for (int origin = 0; origin < 4; origin++)
+        for (int origin = 0; origin < 8; origin++)
         {
-            routes[origin] = new List<(double, double, bool)>[4]; accessible[origin] = new bool[4];
-            for (int target = 0; target < 4; target++)
+            routes[origin] = new List<(double, double, bool)>[8]; accessible[origin] = new bool[8];
+            for (int target = 0; target < 8; target++)
             {
                 int at = 0x140 + (origin * 8 + target) * 8; var route = new List<(double, double, bool)>();
                 accessible[origin][target] = config[at] == 0;

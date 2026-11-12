@@ -29,7 +29,8 @@ public static class GearSpecialOptions
 
     public static bool Learned(int word,int option)=>(uint)option<Count && (word&(0x8000>>option))!=0;
 
-    /// <summary>8008cfb8 / 8008cde4: option listed for this pilot word and actor command word.</summary>
+    /// <summary>8008cfb8 / 8008cde4: option listed for this pilot word (8006ed0e + character*20h) and actor command word: both
+    /// read entity +7ah (8008d0c8, 8008cef0: 800ccd62 + slot*170h), not the battle command table built at 800802c0.</summary>
     public static bool Listed(int learned,int commands,int disable,int option)=>Learned(learned,option) && (commands&disable)==0;
 
     /// <summary>8008cde4's guard before the target selector opens.</summary>

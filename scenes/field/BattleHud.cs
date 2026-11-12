@@ -23,7 +23,6 @@ public sealed class BattleHud
     public BattleHud(FieldScene field, BattleInterface face, string?[] markers)
     {
         _field = field; Interface = face; _markers = markers;
-        if (field.PrepareScreenQuads("battle.menu", face.MenuQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare the command ring.");
         if (field.PrepareScreenQuads("battle.items", face.ItemQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare the item selector.");
         if (field.PrepareScreenQuads("battle.fuel", face.FuelQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare the Gear fuel line.");
         foreach (string key in DamageKeys) if (field.PrepareScreenQuads(key, face.DamageQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare native hit-number drawings.");
@@ -31,7 +30,7 @@ public sealed class BattleHud
         foreach (var marker in markers) if (marker != null) field.Actors[marker].Visible = false;
     }
 
-    public void HideCommands() { _field.HideScreenQuads("battle.menu"); _field.HideScreenQuads("battle.items"); }
+    public void HideCommands() => _field.HideScreenQuads("battle.items");
 
     /// <summary>Everything of the battle frame's HUD (80076418): once the battle loop has ended, the result program draws alone.</summary>
     public void Hide(BattleState state)
@@ -51,16 +50,11 @@ public sealed class BattleHud
         if (state.Selection.Stage == BattleSelectionStage.List)
         {
             var items = state.Items; var selection = state.Selection;
-            _field.HideScreenQuads("battle.menu");
             if ((selection.Kind switch { BattleSelectionKind.Techniques => Interface.DrawTechniques("battle.items", encounter), BattleSelectionKind.SpecialOptions => Interface.DrawSpecialOptions("battle.items", encounter), _ => Interface.DrawItems("battle.items", items.Order, encounter.World.Inventory, selection.Cursor, selection.Scroll, selection.Pointer, items.Presentable) }) != Error.Ok) throw new InvalidOperationException("Cannot draw the original item selector.");
             return;
         }
+        // The command ring and the AP dividers are the HUD frame's (BattleHudFrame / BattleCommandRing).
         _field.HideScreenQuads("battle.items");
-        if (encounter.PlayerCanAct && state.Selection.Stage == BattleSelectionStage.Idle)
-        {
-            if (Interface.DrawMenu("battle.menu", state.Controls.Menu, encounter.CommandMapping, state[state.Cycle.Slot].CommandTable) != Error.Ok) throw new InvalidOperationException("Cannot draw the original command ring.");
-        }
-        else _field.HideScreenQuads("battle.menu");
     }
 
     /// <summary>Every frame (the party window is drawn as retail packets by <see cref="BattleHudFrame"/>): the Gear cockpit (80074ab8), the hit numbers the queued

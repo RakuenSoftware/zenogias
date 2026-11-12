@@ -16,7 +16,7 @@ namespace Xeno;
 /// The models' faces are lit by the GTE's normal-colour operations: (back colour × 16 + colour × max(0, light · normal)) / 16,
 /// where 80h leaves a texel as it is; so the ambient is the back byte / 80h and the light colour word / 800h. Drawn as the
 /// engine's ambient and one directional light, which reach only the shaded materials (rig parts: the arena and the sprites
-/// are unshaded), with the same gamma handling as the Gear merchant's light. Not modelled: 800a9e9c's per-model back colour
+/// are unshaded), through the one GTE light conversion (<see cref="GteLight"/>, shared with the Gear merchant). Not modelled: 800a9e9c's per-model back colour
 /// while bit (model) of 800c3d14 is set (the arena tint's fade, 800a9ba0).
 /// </summary>
 public partial class DiscBattleView
@@ -28,13 +28,9 @@ public partial class DiscBattleView
         short S(int at) => BinaryPrimitives.ReadInt16LittleEndian(configuration.AsSpan(at));
         int lx = S(0x464), ly = S(0x466), lz = S(0x468), red = (ushort)S(0x46c), green = (ushort)S(0x46e), blue = (ushort)S(0x470);
         byte backRed = configuration[0x474], backGreen = configuration[0x475], backBlue = configuration[0x476];
-        static float Linear(double value) => (float)Math.Pow(Math.Max(0, value), 2.2);
-        var ambient = new Color(Linear(backRed / 128.0), Linear(backGreen / 128.0), Linear(backBlue / 128.0));
-        var light = new Color(Linear(backRed / 128.0 + red / 2048.0) - ambient.R, Linear(backGreen / 128.0 + green / 2048.0) - ambient.G, Linear(backBlue / 128.0 + blue / 2048.0) - ambient.B);
         GD.Print($"XENO_BATTLE_LIGHT direction=({lx},{ly},{lz}) colour=({red:x},{green:x},{blue:x}) back=({backRed:x},{backGreen:x},{backBlue:x})");
-        Field.PrepareDirectionalLight(GearLight);
-        var direction = new Vector3(lx, -ly, lz);
-        if (Field.SetAmbientLight(ambient, true) != Error.Ok || Field.SetDirectionalLight(GearLight, light, direction.IsZeroApprox() ? Vector3.Down : direction.Normalized(), true) != Error.Ok)
+        // The back bytes: 80h = 1; the configuration's light colour words: 800h = 1 (as this light has been drawn since battlehud1).
+        if (GteLight.Apply(Field, GearLight, (backRed / 128.0, backGreen / 128.0, backBlue / 128.0), (red / 2048.0, green / 2048.0, blue / 2048.0), new Vector3(lx, ly, lz)) != Error.Ok)
             throw new InvalidOperationException("Cannot light the battle's models.");
     }
 }
