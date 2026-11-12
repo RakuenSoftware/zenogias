@@ -51,11 +51,14 @@ public partial class ValidateFieldFrame : Node
                 var eased = view.Host.Camera;
                 if (trace) GD.Print($"FIELD_FRAME_CAMERA frame={done} eye={eased.EyeDrawn.X},{eased.EyeDrawn.Y},{eased.EyeDrawn.Z} target={eased.TargetDrawn.X},{eased.TargetDrawn.Y},{eased.TargetDrawn.Z} heading={eased.Heading:x} goal={eased.HeadingGoal:x} angles={eased.AngleX:x},{eased.AngleZ:x} mode={eased.Mode:x}");
                 if (!frames.Contains(done)) continue;
+                // One engine frame passes (the screen layer's controls run their _Process, as between any two ticks of a
+                // played field), then the drawn frame is read.
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                 using var image = GetViewport().GetTexture().GetImage();
                 string path = $"{capture}-f{done:d4}.png"; image.SavePng(path);
                 var camera = view.Host.Camera;
-                GD.Print($"FIELD_FRAME field={field} frame={done} eye={camera.EyeDrawn.X},{camera.EyeDrawn.Y},{camera.EyeDrawn.Z} target={camera.TargetDrawn.X},{camera.TargetDrawn.Y},{camera.TargetDrawn.Z} distance={camera.Distance} projection={camera.Projection} size={image.GetWidth()}x{image.GetHeight()} png={path}");
+                GD.Print($"FIELD_FRAME field={field} frame={done} eye={camera.EyeDrawn.X},{camera.EyeDrawn.Y},{camera.EyeDrawn.Z} target={camera.TargetDrawn.X},{camera.TargetDrawn.Y},{camera.TargetDrawn.Z} distance={camera.Distance} projection={camera.Projection} compass={(view.Compass == null ? "none" : $"{view.Compass.Visible}/{view.Compass.Shown}")} hidden={view.State.CompassHidden} size={image.GetWidth()}x{image.GetHeight()} png={path}");
             }
             code = 0;
         }

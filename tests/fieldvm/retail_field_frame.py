@@ -43,6 +43,9 @@ OVERLAY, SAVE, HEAP0, HEAP1 = 0x8006faf0, 0x8006d634, 0x800c4a70, 0x801f0000
 BSS = (0x800af5e4, 0x800c426c)
 ENTRY = 0x80077e88
 MECHA = 0x801dc000
+# The executable's start (80019550/80019554) sets gp; the header's gp word is 0. Sprite packet buffers (gp+0x344), the heap
+# and other globals are gp-relative.
+GP = 0x80059170
 RET = 0x801ff000
 
 
@@ -60,7 +63,7 @@ class Field:
         for mirror in range(4): c.mem_map_ptr(mirror * 0x200000, 0x200000, UC_PROT_ALL, ctypes.addressof(self.ram))
         c.mem_map(0x1f800000, 0x10000)
         load, size = struct.unpack_from('<II', exe, 24)
-        c.mem_write(P(load), exe[2048:2048 + size]); c.reg_write(UC_MIPS_REG_GP, struct.unpack_from('<I', exe, 0x14)[0])
+        c.mem_write(P(load), exe[2048:2048 + size]); c.reg_write(UC_MIPS_REG_GP, GP)
         c.mem_write(P(OVERLAY), self.overlay)
         # The field mecha module (directory 4 file 0x6b9, code for 801dc000): a field with Gears (800b2264) takes the heap's
         # top down to 801dc000 for it (80077884..80077910: the top block 800adb30 less 0x801dc008) and lists it in its load

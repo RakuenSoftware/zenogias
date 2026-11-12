@@ -26,6 +26,8 @@ public partial class DiscFieldView : Node3D
     public XenoVramPictures Vram = null!;
     /// <summary>The full-screen picture (800a5924) over the VRAM words at (704,256).</summary>
     public XenoScreenPicture ScreenPicture = null!;
+    /// <summary>The field compass (80074108), shown while 800b21d1 is clear.</summary>
+    public FieldCompass? Compass;
 
     /// <summary>Validators only: called with each new interpreter before its startup scripts run (analysis skips of
     /// opcodes other lanes own are registered here and reported by the validator).</summary>
@@ -70,6 +72,14 @@ public partial class DiscFieldView : Node3D
             };
             State.RandomEncounters = FieldEncounters.ForSection(archive.Encounters);
             ScreenPicture = XenoScreenPicture.ForDisc(Field, Host, Vram);
+            // 80074108 draws the field compass every frame unless 800b21d1 hides it (fe 52 / fe 51, the control hold): the one
+            // compass owner over the disc's compass art (FieldDiscDocument).
+            if (Field.ScreenLayer == null) Field.CreateScreenLayer();
+            // Retail draws the 3D and the screen parts (dialogue, compass, screen picture, fader) into one 320x224 frame
+            // buffer. The field's 3D shows that frame with square pixels over the viewport's height (FieldProjection), so the
+            // screen layer takes the same frame: 320 x 224 pixels shown 320:224 (the layer's 4:3 shape times 15/14).
+            Field.DialoguePixelAspect = 320f / 224 / (4f / 3);
+            Compass = FieldCompass.Install(Field, document, textures);
             State.Control.Field = loop.FieldId;
             State.Menus.Resume = world.Resume; // the save record's resume words are the campaign's
             // After a full-screen movie the field's texture stream is read into VRAM again (80070488 / 80070508).
@@ -166,6 +176,7 @@ public partial class DiscFieldView : Node3D
         Host.CameraFrame(); // 80073ae4 -> 80073230 after the view headings; then 80071cb4 / 80074108 in the draw
         Interpreter.FacingPass(); // 800739c0 -> 80073c84: facing +0x108 eases; the drawn objects face it
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
+        if (Compass != null) Compass.Visible = !State.CompassHidden; // 800b21d1 as the frame's draw finds it
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
         Host.SpriteFrame(); // 800752c8 -> 80075360: each sprite object's program runs (80023210), the drawings show its frame
         Interpreter.DrawPass(); // 80075c54: field entity +0x40..+0x48 = the drawn position
