@@ -132,6 +132,21 @@ public static class BattlingMatchContracts
             map["camera_reference_"+axes[axis]]=Vector3(m=>m.Camera.Reference,(m,v)=>m.Camera.Reference=v,axis);
         }
         map["camera_side_word"]=new(m=>m.Camera.Side,(m,x)=>m.Camera.Side=(int)x);
+        // Computer flags, level, practice behaviour and the scripted bout's event state.
+        map["first_computer"]=new(m=>m.FirstComputer,(m,x)=>m.FirstComputer=(byte)x);
+        map["second_computer"]=new(m=>m.SecondComputer,(m,x)=>m.SecondComputer=(byte)x);
+        map["level"]=new(m=>m.Level,(m,x)=>m.Level=(byte)x);
+        map["practice_behaviour"]=new(m=>m.Computer.PracticeBehaviour,(m,x)=>m.Computer.PracticeBehaviour=(byte)x);
+        map["shown_behaviour"]=new(m=>m.Computer.ShownBehaviour,(m,x)=>m.Computer.ShownBehaviour=(byte)x);
+        map["event_running"]=new(m=>m.State.EventRunning,(m,x)=>m.State.EventRunning=(byte)x);
+        map["event_phase"]=new(m=>m.State.EventPhase,(m,x)=>m.State.EventPhase=(int)x);
+        for (int timer=0;timer<3;timer++) { int t=timer; map[$"event_timer_{t}"]=new(m=>m.State.EventTimers[t],(m,x)=>m.State.EventTimers[t]=(int)x); }
+        map["script_pc"]=new(m=>m.State.ScriptPc,(m,x)=>m.State.ScriptPc=(uint)x);
+        map["script_wait"]=new(m=>m.State.ScriptWait,(m,x)=>m.State.ScriptWait=(int)x);
+        map["message"]=new(m=>m.State.Message,(m,x)=>m.State.Message=(int)x);
+        map["message_shown"]=new(m=>m.State.MessageShown,(m,x)=>m.State.MessageShown=(int)x);
+        map["event_animation_type"]=new(m=>m.State.AnimationTypes[BattlingMatchState.EventAnimation].Type,(m,x)=>m.State.AnimationTypes[BattlingMatchState.EventAnimation]=m.State.AnimationTypes[BattlingMatchState.EventAnimation] with { Type=(byte)x });
+        map["event_animation_next"]=new(m=>m.State.AnimationTypes[BattlingMatchState.EventAnimation].Next,(m,x)=>m.State.AnimationTypes[BattlingMatchState.EventAnimation]=m.State.AnimationTypes[BattlingMatchState.EventAnimation] with { Next=(sbyte)x });
         return map;
     }
 
@@ -172,8 +187,8 @@ public static class BattlingMatchContracts
                 // The round init 80079b44 and the start positions (80085b10) from the state before them. The record
                 // fields the setup 80084c88 left are loaded; the computer opponent's blocks are reset by the round reset.
                 foreach (var value in pre.EnumerateArray()) expected[at++]=value.GetInt64();
-                for (int index=0;index<accessors.Length;index++) accessors[index].Set(match,expected[index]);
                 match.Rounds=2; match.Level=0;
+                for (int index=0;index<accessors.Length;index++) accessors[index].Set(match,expected[index]);
                 match.StartRound();
                 at=0; foreach (var value in bout.GetProperty("initial").EnumerateArray()) expected[at++]=value.GetInt64();
                 Check(match,accessors,names,expected,bouts,-1,"round init");
