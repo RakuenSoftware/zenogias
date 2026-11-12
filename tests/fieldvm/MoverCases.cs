@@ -22,8 +22,10 @@ internal static class MoverCases
         foreach (var mesh in document.RootElement.GetProperty("walkmeshes").EnumerateObject()) raw[mesh.Name] = Convert.FromHexString(mesh.Value.GetString()!);
         int passed = 0, failed = 0, gap = 0, gapSteps = 0;
         var kinds = new SortedDictionary<string, (int Pass, int Fail)>();
+        int number = -1;
         foreach (var item in document.RootElement.GetProperty("cases").EnumerateArray())
         {
+            number++;
             string kind = item.GetProperty("kind").GetString()!;
             string label = kind + (item.GetProperty("target").ValueKind == JsonValueKind.String ? ":" + item.GetProperty("target").GetString()!.Split(':')[0] : "");
             string? mismatch;
@@ -32,7 +34,7 @@ internal static class MoverCases
             if (item.GetProperty("target").ValueKind == JsonValueKind.String && item.GetProperty("target").GetString() == "gap") { gap++; if (mismatch == null && item.GetProperty("after").GetProperty("result").GetInt32() == 0) gapSteps++; }
             var tally = kinds.GetValueOrDefault(label);
             if (mismatch == null) { passed++; tally.Pass++; }
-            else { failed++; tally.Fail++; if (failed <= 10) Console.WriteLine($"MISMATCH {label} field {item.GetProperty("actor").GetProperty("field").GetString()}: {mismatch}"); }
+            else { failed++; tally.Fail++; if (failed <= 10) Console.WriteLine($"MISMATCH #{number} {label} field {item.GetProperty("actor").GetProperty("field").GetString()}: {mismatch}"); }
             kinds[label] = tally;
         }
         Console.WriteLine($"retail mover cases: {passed} match, {failed} differ ({string.Join(" ", kinds.Select(k => $"{k.Key}:{k.Value.Pass}/{k.Value.Pass + k.Value.Fail}"))}); field 15 gap: {gapSteps} of {gap} steps taken as retail takes them");

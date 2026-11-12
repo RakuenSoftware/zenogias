@@ -217,7 +217,7 @@ public sealed class FieldWalkSurface
         if (Walk(vector, body, suspended, true, true, ref edge, out var at, out uint material) == -1) return -1;
         int feet = (short)(body.Position.Y >> 16);
         bool aim = at.Y < feet || (material & 0x200000) != 0
-            || ((material & 0x420000) != 0 ? (body.Material & 0x420000) != 0 : at.Y < feet + 0x41);
+            || ((material & 0x420000) != 0 ? (body.Material & 0x420000) != 0 : at.Y < feet + 0x40);
         if (aim)
         {
             // 8007bd08: the step toward the point in three dimensions, normalized and scaled by its x/z length.
