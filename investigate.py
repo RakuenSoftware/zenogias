@@ -36,7 +36,7 @@ def run(disc):
      pos=b.find(needle)
      if pos>=0:
       print('HIT',i,word,kind,hex(pos));(dest/f'fat_{i:04d}.bin').write_bytes(b);(dest/f'fat_{i:04d}.decoded.txt').write_text(decode(b))
- (dest/'manifest.json').write_text(json.dumps(manifest,indent=2))
+ (dest/'inventory.json').write_text(json.dumps(manifest,indent=2))
  (dest/'directories.json').write_text(json.dumps(d.dirs))
  for field in list(range(658,684))+[0]:
   b=d.field(field)

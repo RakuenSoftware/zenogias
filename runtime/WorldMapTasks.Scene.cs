@@ -292,7 +292,7 @@ public sealed partial class WorldMapTasks
         Exits(world);
         // 8008f918..8008f980: once the party sits in its Gears every present member is drawn as its Gear (8008c28c).
         // 80075d4c: after L2+R2 the party stands where its Gears were and walks; the leader is drawn on foot again.
-        // 8008e7d4: the Gears went aboard; the hull is drawn and the party rides inside it (XenoSceneBindings.WorldMapStep).
+        // 8008e7d4: the Gears went aboard; the hull is drawn and the party rides inside it (WorldMapTasks.Step).
         if (_mounted && _owner.Mounted == 0 && _owner.Aboard) _mounted = false;
         if (_mounted && _owner.Mounted == 0)
         {

@@ -19,7 +19,7 @@ from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_
 from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, UC_MIPS_REG_A0, UC_MIPS_REG_V0
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.xenogears_disc import XenogearsDisc, unpack
 
 BATTLE, SETUP, RETURN, SCRATCH = 0x8006faf0, 0x801e4000, 0x80001000, 0x801f8000
 COUNTER, WORK_POINTER, WORK, STATE_INDEX, ENTITIES = 0x8005941c, 0x800c3eac, 0x80150000, 0x800d3014, 0x800c34b0
