@@ -277,6 +277,7 @@ internal static class WorldMapGearContracts
             }
             catch (Exception error) { throw new Exception($"{name} step {index}: {error.Message}", error); }
             if (camera && kind is "frame" or "resume") Flight(name, index, f, owner, stats);
+            else if (kind == "frame" && owner.Ship is { } calling) ShipCalls($"{name} step {index}", f, calling, stats);
             foreach (var call in f.GetProperty("calls").EnumerateArray())
             {
                 long routine = call[0].GetInt64(); int group = call[1].GetInt32();
@@ -325,6 +326,12 @@ internal static class WorldMapGearContracts
             }
             stats.Flights++;
         }
+        ShipCalls(at, f, ship, stats);
+    }
+
+    /// <summary>The Yggdrasil task's emitter and music calls this frame against the retail log.</summary>
+    private static void ShipCalls(string at, JsonElement f, WorldMapShip ship, ScriptStats stats)
+    {
         string Call(JsonElement call) => $"{call[0].GetInt64():x8}({string.Join(',', call.EnumerateArray().Skip(1).Select(v => v.GetInt64()))})";
         int[] groups = [0, 1, 2, 3, 4, 0x3c, 0x3d, 0x3e, 0x3f];
         var retailCalls = f.GetProperty("calls").EnumerateArray().Where(call => call[0].GetInt64() is 0x80089160 or 0x800894c8 && Array.IndexOf(groups, call[1].GetInt32()) >= 0 || call[0].GetInt64() is 0x8003a89c or 0x800767d4).Select(Call).ToList();

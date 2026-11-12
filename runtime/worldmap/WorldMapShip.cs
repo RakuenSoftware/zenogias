@@ -229,6 +229,8 @@ public sealed partial class WorldMapShip
                 {
                     // 8008e86c / 8008e91c: the rise (state 0xc), travel mode 4 / 5, the cylinder list emptied (8008ea94).
                     State = 0xc; _mover = kind == 1 ? 4 : 5; TravelMode = _mover; _ground = _map.GroundHeight(X, Z);
+                    // 8008e90c / 8008e9c4: the dust (group 2) at the hull, turned as the hull.
+                    Emit(2);
                     if (Cylinders != null) Cylinders.Count = 0;
                 }
                 else if (kind == 3)
@@ -350,8 +352,8 @@ public sealed partial class WorldMapShip
 
     /// <summary>The emitter calls this frame's update made (80089160 start, 800894c8 stop), in order, with the arguments the
     /// oracle logs; the map's one emitter dispatch runs them (<see cref="WorldMapEncounters"/>). Converted call sites: states
-    /// 3, 4 and 0x14 (8008ef4c, 8008ef54, 8008f208, 8008f218, 8008f248, 8008f258, 8008f5d0, 8008f5e4, 8008f630, 8008f640,
-    /// 8008f674, 8008f67c, 8008f9f4).</summary>
+    /// 3, 4, 2 and 0x10 and the boardings (8008ef4c, 8008ef54, 8008f208, 8008f218, 8008f248, 8008f258, 8008f5d0, 8008f5e4, 8008f630,
+    /// 8008f640, 8008f674, 8008f67c, 8008e90c, 8008e9c4, 8008ea44, 8008ec08, 8008ec10, 8008ee28..8008ee60, 8008f838, 8008f840, 8008f8c0).</summary>
     public readonly List<WorldMapCutsceneCall> Calls = new();
     /// <summary>Emitter calls this frame that were refused rather than run, with their reason.</summary>
     public readonly List<string> Refused = new();
@@ -490,8 +492,9 @@ public sealed partial class WorldMapShip
             // 8008f8d0: sink to the ground, then hand the party to its Gears (messages 1:3, 4:3, 2:3/5:3, 3:3/6:3), clear the
             // aboard and resume bits (8008f9ac) and reset the encounter timers (80075228); the ship parks in state 1.
             Y = unchecked(Y - _rules.Descent); Lift = Y - _ground;
-            // 8008f9f4: landed, the landing dust (group 2) stops.
-            if (_ground >= Y) { Messages.Add((8, 0xa)); Calls.Add(new(WorldMapCutsceneRoutines.EmitterStop, [2])); Y = _ground; Lift = 0; State = 1; Riders = 0; PartsHidden = false; travel.Flags = (ushort)(travel.Flags & 0x3fff); result = WorldMapShipEvent.Disembarked; }
+            // Landed (8008f8e4..8008f9bc) with no emitter call: the landing dust (group 2) is stopped only by the dock's descent
+            // (8008f9f4, state 0x20).
+            if (_ground >= Y) { Messages.Add((8, 0xa)); Y = _ground; Lift = 0; State = 1; Riders = 0; PartsHidden = false; travel.Flags = (ushort)(travel.Flags & 0x3fff); result = WorldMapShipEvent.Disembarked; }
         }
         // 80090620: the campaign's saved cells follow the ship in every state.
         Store(travel);
