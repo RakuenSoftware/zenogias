@@ -241,6 +241,7 @@ public sealed partial class WorldMapTasks
             var other => throw new InvalidOperationException($"Fader draw mode abr {other} (8009cca4) is not converted."),
         };
         PresentInstances(cutscene);
+        PresentEffects(cutscene);
         float level = cutscene.FadeLevel / 255f;
         error = _scene.SetScreenColorEffect(new Color(level, level, level, 1), 1, blend, releaseWhenZero: true);
         if (error != Error.Ok) throw new InvalidOperationException("The cutscene fader was refused: " + error);
