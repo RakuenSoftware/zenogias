@@ -14,6 +14,10 @@ Runs the battle overlay (disc 1 file 38, base 8006faf0, with the main executable
 * the Gear call 800826cc(slot) with the real 80088490, 8009aefc, 8009b104, 800883ac and 80089c48 (the drawing 800baf48 is a
   stub): the rows and formation counts, the pilot's and the enemies' statuses, the Gear HP of loadout 7, 800d2caa, the
   mounted bytes and the field mount bytes 8006f8e5 (80059179 = 0).
+* context type 5, 80078d48(a0, row): 800d39e0 = the row's word +6.
+* the follow-up pass 80072324 with 800d39e0 set: per slot 3..10 in the mask, 80085ac4 (real) and the turn routine 80071b94
+  (hooked at its entry: a0, +2d3 and context row 0 recorded); the turn routine's entry 80071b94..80071c08 on its own
+  (80085350 and 80071a08 stubbed): +2d3 = 0 leaves at once (80072254), else +2d3 - 1 is the actor.
 
 usage: retail_turn_kind_cases.py disc1.bin out.json [cases]
 """
@@ -33,7 +37,7 @@ WORK2_POINTER, WORK2, COSTS = 0x800d2d28, 0x80170000, 0x800cdd53
 ROWS, BODY_BYTE, PARTY_IDS, FIELD_MOUNT, WORK3_POINTER, WORK3, RECORD = 0x800d301c, 0x80059179, 0x8006f368, 0x8006f8e5, 0x800c3ea4, 0x80190000, 0x800c3eb4
 P = lambda address: address & 0x1fffffff
 # Calls of the automatic turn that only draw, move or wait: they return 0.
-STUBS = (0x800baf48, 0x800716d8, 0x800bc404, 0x800877e0, 0x80080ae4, 0x800b89fc, 0x80080b64, 0x800bcd98, 0x80071a8c, 0x80071964, 0x80071ae0)
+STUBS = (0x80085350, 0x80071a08, 0x800baf48, 0x800716d8, 0x800bc404, 0x800877e0, 0x80080ae4, 0x800b89fc, 0x80080b64, 0x800bcd98, 0x80071a8c, 0x80071964, 0x80071ae0)
 RECORDED = {0x80087af0: 'attack', 0x8008add0: 'ether', 0x800826cc: 'gear', 0x80080160: 'command', 0x80080c94: 'automatic', 0x80079778: 'plays'}
 
 
@@ -182,7 +186,46 @@ def main():
                                         status7c=m.h(e + 0x7c), status80=m.h(e + 0x80), status84=m.h(e + 0x84), status88=m.h(e + 0x88), status8c=m.h(e + 0x8c), flags=m.r(e + 0x15a, 1)[0],
                                         gear_hp=struct.unpack('<I', m.r(e + 0x104, 4))[0], gear_max_hp=struct.unpack('<I', m.r(e + 0x108, 4))[0],
                                         enemies=[m.h(ENT + (3 + n) * 0x170 + 0x80) for n in range(8)], last_record=m.r(LAST_RECORD, 1)[0], field=list(m.r(FIELD_MOUNT, 3)))))
-    Path(out).write_text(json.dumps(dict(dispatch=dispatch, automatic=automatic, results=results, boarding=boarding)))
+    followups = []; frng = random.Random(0x39e0); FOLLOW = 0x800d39e0; CONTEXTS = 0x800d2e5c
+    for index in range(count):
+        m.reset(()); row = frng.randrange(32); word = frng.randrange(0x10000)
+        m.w(CONTEXTS + row * 8 + 6, struct.pack('<H', word)); m.w(FOLLOW, struct.pack('<H', frng.randrange(0x10000)))
+        m.cpu.reg_write(UC_MIPS_REG_A1, row)
+        if not m.run(0x80078d48, RETURN, frng.randrange(11)): raise RuntimeError('80078d48 did not return')
+        context5 = dict(row=row, word=word, after=m.h(FOLLOW))
+        # The pass.
+        m.reset(()); mask = frng.choice([frng.randrange(0x800) & 0x7f8, 1 << frng.randrange(3, 11), 0x7f8]); actor = frng.randrange(11)
+        m.w(FOLLOW, struct.pack('<H', mask)); m.w(WORK + 0x2d3, bytes([actor]))
+        entities = []
+        for slot in range(11):
+            e = ENT + slot * 0x170; cells = dict(hp=frng.randrange(0x10000), max_hp=frng.randrange(0x10000), s7c=frng.randrange(0x10000), s80=frng.randrange(0x10000), s84=frng.randrange(0x10000), s88=frng.randrange(0x10000), s8c=frng.randrange(0x10000))
+            for name, offset in (('hp', 0x4c), ('max_hp', 0x4e), ('s7c', 0x7c), ('s80', 0x80), ('s84', 0x84), ('s88', 0x88), ('s8c', 0x8c)): m.w(e + offset, struct.pack('<H', cells[name]))
+            entities.append(cells)
+        m.w(CONTEXTS, bytes(frng.randrange(256) for _ in range(0x100)))
+        calls = []
+        def routine(uc, address, size, data):
+            calls.append(dict(a0=uc.reg_read(UC_MIPS_REG_A0) & 0xff, actor=m.r(WORK + 0x2d3, 1)[0], row0=list(m.r(CONTEXTS, 8)),
+                              revived=[dict(hp=m.h(ENT + n * 0x170 + 0x4c), s7c=m.h(ENT + n * 0x170 + 0x7c), s80=m.h(ENT + n * 0x170 + 0x80), s84=m.h(ENT + n * 0x170 + 0x84), s88=m.h(ENT + n * 0x170 + 0x88), s8c=m.h(ENT + n * 0x170 + 0x8c)) for n in range(11)]))
+            uc.reg_write(UC_MIPS_REG_V0, 0); uc.reg_write(UC_MIPS_REG_PC, uc.reg_read(UC_MIPS_REG_RA))
+        hook = m.cpu.hook_add(UC_HOOK_CODE, routine, begin=0x80071b94, end=0x80071b94)
+        # s2 of 80072324 is its caller's; it is pointed at the context buffer here.
+        from unicorn.mips_const import UC_MIPS_REG_S2
+        m.cpu.reg_write(UC_MIPS_REG_S2, CONTEXTS)
+        ok = m.run(0x80072324, RETURN)
+        m.cpu.hook_del(hook)
+        if not ok: raise RuntimeError('80072324 did not return')
+        # The turn routine's entry on its own.
+        m.reset(()); start = frng.randrange(12); m.w(WORK + 0x2d3, bytes([start]))
+        stop = []
+        def entry(uc, address, size, data): stop.append(address); uc.emu_stop()
+        hooks = [m.cpu.hook_add(UC_HOOK_CODE, entry, begin=a, end=a) for a in (0x80072254, 0x80071c08)]
+        m.cpu.reg_write(UC_MIPS_REG_A0, 1); m.cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); m.cpu.reg_write(UC_MIPS_REG_RA, RETURN)
+        m.cpu.emu_start(0x80071b94, RETURN, count=100000)
+        for h in hooks: m.cpu.hook_del(h)
+        # at 80071c08 the decremented byte has been stored (80071c04).
+        followups.append(dict(context5=context5, mask=mask, actor=actor, entities=entities, calls=calls,
+                              entry=dict(start=start, left=stop[0] == 0x80072254, actor=m.r(WORK + 0x2d3, 1)[0])))
+    Path(out).write_text(json.dumps(dict(dispatch=dispatch, automatic=automatic, results=results, boarding=boarding, followups=followups)))
     kinds = {}
     for case in automatic: kinds[case['kind']] = kinds.get(case['kind'], 0) + 1
     print(f'turn-kind cases: {len(dispatch)} dispatches ({sum(d["kind"] == "skipped" for d in dispatch)} skipped, {sum(d["kind"] == "automatic" for d in dispatch)} automatic), '

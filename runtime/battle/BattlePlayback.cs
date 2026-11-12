@@ -863,6 +863,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             }
             // The calculation already moved the formation membership; the action draws nothing.
             case BattleActionKind.Relocate: break;
+            // Context type 5 (80078d48) only sets 800d39e0; it makes no action record.
+            case BattleActionKind.FollowUp: break;
             case BattleActionKind.CopyEnemy:
             {
                 // Record fb (80078e24 wrote +1a = the source). Mounted, 800b9e50: driver state 9 (800bf0b4), 800aa79c(actor,

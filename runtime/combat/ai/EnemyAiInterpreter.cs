@@ -184,7 +184,7 @@ public sealed partial class EnemyAiInterpreter
             int type = contexts[row, 0];
             if (type == 0) break;
             var kind = ContextKind(type) ?? throw new EnemyAiException($"context type {type:x2} (row {row}) has no action owner in the plan (8007942c case {type:x2})", Pc, -1, "");
-            if (Phase == BattleProgram.Reaction && kind is not (BattleActionKind.ShowName or BattleActionKind.Delay or BattleActionKind.HideName))
+            if (Phase == BattleProgram.Reaction && kind is not (BattleActionKind.ShowName or BattleActionKind.Delay or BattleActionKind.HideName or BattleActionKind.FollowUp))
                 throw new EnemyAiException($"reaction context {type:x2} (row {row}) would evaluate inside the reaction (80078998 before the player's commit); not modelled", Pc, -1, "");
             var appended = CommandsExecutor.ExecuteChild(World, new CombatCommand(CombatOperation.AppendAction, Cursor: row, ActionKind: kind));
             if (!appended.Succeeded) return appended;
@@ -195,6 +195,7 @@ public sealed partial class EnemyAiInterpreter
     /// <summary>Context types of 8007942c's table (800794a0..800795c4) that the plan owns.</summary>
     private static BattleActionKind? ContextKind(int type) => type switch
     {
+        5 => BattleActionKind.FollowUp,
         1 => BattleActionKind.Attack,
         2 => BattleActionKind.Approach,
         3 => BattleActionKind.DefaultAnimation,

@@ -157,8 +157,67 @@ internal static class TurnKindContracts
             if (entity.CommandLoadout == 7) chuchu++; if (entity.CommandLoadout == 3) bart++; if (item.GetProperty("field")[slot].GetInt32() == 0) fieldBytes++;
             world.EndBattle();
         }
-        if (dispatches < 100 || skipped == 0 || automaticTurns == 0 || attacks == 0 || ethers == 0 || guards == 0 || poorEthers == 0 || amounts == 0 || gears == 0 || boardings == 0 || chuchu == 0 || bart == 0) throw new Exception("Too few turn-kind cases of some kind.");
-        Console.WriteLine($"XENO_TURN_KIND_PASS dispatches={dispatches} skipped={skipped} automatic={automaticTurns} automatic_turns={automatic} attacks={attacks} ethers={ethers} gear_calls={gears} guards={guards} (poor_ethers={poorEthers}) endless_loops={hangs} turn_end_results={results} hp_ep={amounts} boardings={boardings} (loadout7={chuchu} loadout3={bart} field_bytes_set={fieldBytes})");
+        int followUps = 0, followTurns = 0, immediate = 0;
+        if (root.TryGetProperty("followups", out var followCases)) foreach (var item in followCases.EnumerateArray())
+        {
+            int index = followUps++;
+            // Context type 5 (80078d48): the plan's FollowUp action carries the row's word +6 (AppendAction), which the
+            // played plan stores in 800d39e0 (CalculatePlan).
+            {
+                var world = NewWorld(); var battle = world.BeginBattle(); var context = item.GetProperty("context5");
+                var begun = executor.ExecuteImmediate(world, new CombatCommand(CombatOperation.BeginDecision)); if (!begun.Succeeded) throw new Exception(begun.Error);
+                int word = context.GetProperty("word").GetInt32(); battle.Decisions.Contexts[0, 0] = 5; battle.Decisions.Contexts[0, 6] = (byte)word; battle.Decisions.Contexts[0, 7] = (byte)(word >> 8);
+                var appended = executor.ExecuteImmediate(world, new CombatCommand(CombatOperation.AppendAction, Cursor: 0, ActionKind: BattleActionKind.FollowUp)); if (!appended.Succeeded) throw new Exception(appended.Error);
+                if ((battle.Decisions.Plan[0].TargetMask & 0xffff) != context.GetProperty("after").GetInt32()) throw new Exception($"Follow-up case {index}: type 5 carries {battle.Decisions.Plan[0].TargetMask:x}, retail 800d39e0 = {context.GetProperty("after").GetInt32():x}.");
+                world.EndBattle();
+            }
+            // The turn routine's entry: +2d3 = 0 leaves, else +2d3 - 1 is the actor.
+            var entry = item.GetProperty("entry"); int start = entry.GetProperty("start").GetInt32();
+            if (entry.GetProperty("left").GetBoolean() != (start == 0) || !entry.GetProperty("left").GetBoolean() && entry.GetProperty("actor").GetInt32() != start - 1) throw new Exception($"Follow-up case {index}: 80071b94 entry from +2d3 {start} differs.");
+            // The pass 80072324.
+            {
+                var world = NewWorld(); var battle = world.BeginBattle(); var entities = item.GetProperty("entities");
+                for (int slot = 3; slot < BattleState.SlotCount; slot++) battle[slot].SetEnemy(new CharacterState(slot));
+                for (int slot = 0; slot < BattleState.SlotCount; slot++)
+                {
+                    var cells = entities[slot]; var c = battle[slot].Character; c.Hp = cells.GetProperty("hp").GetInt32(); c.MaxHp = cells.GetProperty("max_hp").GetInt32();
+                    c.Status7c = cells.GetProperty("s7c").GetInt32(); c.Status80 = cells.GetProperty("s80").GetInt32(); c.Status84 = cells.GetProperty("s84").GetInt32(); c.Status88 = cells.GetProperty("s88").GetInt32(); c.Status8c = cells.GetProperty("s8c").GetInt32();
+                }
+                int mask = item.GetProperty("mask").GetInt32(), actor = item.GetProperty("actor").GetInt32(); var calls = item.GetProperty("calls");
+                battle.Decisions.FollowUpMask = mask; battle.Cycle.Slot = actor; battle.Cycle.Stage = TurnStage.FollowUp; battle.Cycle.FollowUpNext = 3;
+                int expected = 0; for (int slot = 3; slot < 11; slot++) if ((mask >> slot & 1) != 0) expected++;
+                if (calls.GetArrayLength() != expected) throw new Exception($"Follow-up case {index}: retail ran the turn routine {calls.GetArrayLength()} times for mask {mask:x}.");
+                void Revived(JsonElement call, string when)
+                {
+                    var revived = call.GetProperty("revived");
+                    for (int slot = 0; slot < BattleState.SlotCount; slot++)
+                    {
+                        var c = battle[slot].Character; var r = revived[slot];
+                        if (c.Hp != r.GetProperty("hp").GetInt32() || c.Status7c != r.GetProperty("s7c").GetInt32() || c.Status80 != r.GetProperty("s80").GetInt32() || c.Status84 != r.GetProperty("s84").GetInt32() || c.Status88 != r.GetProperty("s88").GetInt32() || c.Status8c != r.GetProperty("s8c").GetInt32())
+                            throw new Exception($"Follow-up case {index} {when}: slot {slot} after 80085ac4 differs (hp {c.Hp}, +7c {c.Status7c:x}, +80 {c.Status80:x}).");
+                    }
+                    var row = call.GetProperty("row0"); int[] preset = [4, 0, 0, 0, 0x17, 0, 0, 0];
+                    for (int column = 0; column < 8; column++) if (row[column].GetInt32() != preset[column] || call.GetProperty("a0").GetInt32() != 1) throw new Exception($"Follow-up case {index}: the preset row or 80071b94's a0 differs.");
+                }
+                if (actor == 0)
+                {
+                    var advanced = executor.ExecuteImmediate(world, new CombatCommand(CombatOperation.AdvanceTurn)); if (!advanced.Succeeded) throw new Exception(advanced.Error);
+                    if (battle.Cycle.Stage != TurnStage.Check || battle.Cycle.Slot != 0) throw new Exception($"Follow-up case {index}: with +2d3 = 0 a turn started.");
+                    if (expected > 0) Revived(calls[expected - 1], "after the pass"); immediate++;
+                }
+                else for (int call = 0; call < expected; call++)
+                {
+                    var advanced = executor.ExecuteImmediate(world, new CombatCommand(CombatOperation.AdvanceTurn)); if (!advanced.Succeeded) throw new Exception(advanced.Error);
+                    if (battle.Cycle.Stage != TurnStage.Status || !battle.Cycle.FollowUp || battle.Cycle.Slot != actor - 1) throw new Exception($"Follow-up case {index}: call {call} started {battle.Cycle.Stage} for slot {battle.Cycle.Slot}, retail's actor {actor - 1}.");
+                    Revived(calls[call], $"call {call}");
+                    // The recorded routine returned at once (its +2d3 unchanged): the pass goes on.
+                    battle.Cycle.Slot = actor; battle.Cycle.Stage = TurnStage.FollowUp; followTurns++;
+                }
+                world.EndBattle();
+            }
+        }
+        if (dispatches < 100 || skipped == 0 || automaticTurns == 0 || attacks == 0 || ethers == 0 || guards == 0 || poorEthers == 0 || amounts == 0 || gears == 0 || boardings == 0 || chuchu == 0 || bart == 0 || followTurns == 0 || immediate == 0) throw new Exception("Too few turn-kind cases of some kind.");
+        Console.WriteLine($"XENO_TURN_KIND_PASS dispatches={dispatches} skipped={skipped} automatic={automaticTurns} automatic_turns={automatic} attacks={attacks} ethers={ethers} gear_calls={gears} guards={guards} (poor_ethers={poorEthers}) endless_loops={hangs} turn_end_results={results} hp_ep={amounts} boardings={boardings} (loadout7={chuchu} loadout3={bart} field_bytes_set={fieldBytes}) follow_up_passes={followUps} follow_up_turns={followTurns} passes_without_turn={immediate}");
     }
 
     /// <summary>All eleven characters in the roster (8006ecf4's ability records), the first three active.</summary>

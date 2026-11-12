@@ -5,7 +5,9 @@ using Wol.Engine.Combat;
 
 namespace Xeno.Combat;
 
-public enum BattleActionKind : byte { End, Attack, Approach, Animation, CopyEnemy, ShowName, Delay, Camera, HideName, Relocate, Return, Item, DefaultAnimation, CastPrepare, PrepareAbility }
+/// <summary>The action kinds of a plan. <see cref="FollowUp"/>: context type 5 (80078d48), which names the slots of the follow-up turns (800d39e0 = the
+/// row's word +6, <see cref="BattleAction.TargetMask"/>) when the plan is played; it draws nothing.</summary>
+public enum BattleActionKind : byte { End, Attack, Approach, Animation, CopyEnemy, ShowName, Delay, Camera, HideName, Relocate, Return, Item, DefaultAnimation, CastPrepare, PrepareAbility, FollowUp }
 public enum TargetRow : byte { Any, Same, Other }
 
 [InlineArray(BattleState.SlotCount)]
@@ -52,7 +54,7 @@ public sealed class BattleActionQueue
     public bool NameNext;
 }
 
-public enum TurnStage : byte { Start, Initialized, Check, Time, Selected, Status, Active, PostWait, Post, Finish, Reloaded, Finished, Poses }
+public enum TurnStage : byte { Start, Initialized, Check, Time, Selected, Status, Active, PostWait, Post, Finish, Reloaded, Finished, Poses, FollowUp }
 public enum BattlePhase : byte { Initializing, Waiting, Player, Enemy, PlayerEnd, Defeat, Victory, Escaped }
 
 /// <summary>How the selected combatant's turn plays (80071b94): a party member's command phase (80080160), the turn the
@@ -66,6 +68,11 @@ public sealed class TurnCycle
     public TurnKind Kind;
     public BattlePhase Result;
     public int Slot = -1, PostIndex;
+    /// <summary>The turn is a follow-up turn (80072324 -> 80071b94(1)): an enemy's decision (800799c8) is skipped and the
+    /// preset plan (context type 4, animation 17h) is played.</summary>
+    public bool FollowUp;
+    /// <summary>The next slot of 800d39e0 the follow-up pass visits (80072340..800723bc, slots 3..10).</summary>
+    public int FollowUpNext = 3;
     public long TimeSeen, Requested, Completed;
     public int[] Party { get; init; } = [0, 1, 2];
     public int[] Enemies { get; init; } = [3, 4, 5, 6, 7, 8, 9, 10];
@@ -84,6 +91,9 @@ public sealed class EnemyDecisions
     /// <summary>The battle's enemy AI runner, reused by every decision (EnemyAiInterpreter.Decide).</summary>
     internal EnemyAiInterpreter? Runner;
     public byte[,] Contexts { get; } = new byte[32, 8];
+    /// <summary>800d39e0: the slots whose follow-up turns the main loop plays instead of its normal turn while nonzero
+    /// (800723e0 -> 80072324). Written only by context type 5 (80078d48); the loader clears it (801e48e0).</summary>
+    public int FollowUpMask;
     public EnemyMemory[] Enemies { get; } = [new(), new(), new(), new(), new(), new(), new(), new()];
     public List<BattleAction> Plan = new(32);
     public int ReadySlot = -1, TurnSlot = -1, ReactionSlot = -1, EndTurnSlot = -1;
