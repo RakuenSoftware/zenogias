@@ -1,7 +1,6 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=2 format=3]
 
 [ext_resource type="Script" path="res://scenes/movie/MovieView.cs" id="1"]
-[ext_resource type="Texture2D" path="res://assets/branding/wol.svg" id="2"]
 
 [node name="Movie" type="Control"]
 layout_mode = 3
@@ -50,28 +49,3 @@ offset_right = -40.0
 horizontal_alignment = 1
 vertical_alignment = 1
 autowrap_mode = 2
-
-[node name="Brand" type="CenterContainer" parent="."]
-visible = false
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-
-[node name="Content" type="VBoxContainer" parent="Brand"]
-layout_mode = 2
-theme_override_constants/separation = 20
-
-[node name="Logo" type="TextureRect" parent="Brand/Content"]
-custom_minimum_size = Vector2(180, 180)
-layout_mode = 2
-size_flags_horizontal = 4
-texture = ExtResource("2")
-expand_mode = 1
-stretch_mode = 5
-
-[node name="Name" type="Label" parent="Brand/Content"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 40
-text = "WOL ENGINE"
-horizontal_alignment = 1
