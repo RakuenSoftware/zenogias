@@ -96,12 +96,13 @@ public sealed partial class WorldMapEncounters
         return true;
     }
 
-    /// <summary>One map frame after the party task: the fader, the step when the party moved, then the map loop's
-    /// check. Returns true when a battle must start; Region, Formation and Source then name it. A chosen battle
-    /// freezes the map until Enter. <paramref name="heading"/> is the leader's (+0x48, the trail record's); <paramref
-    /// name="busy"/> is a pending menu or departure.</summary>
+    /// <summary>The encounter part of a map frame for a party moved by its place alone (no player task: the encounter harness):
+    /// the fader, the step when the place changed, then the map loop's check. Returns true when a battle must start; Region,
+    /// Formation and Source then name it. A chosen battle freezes the map until Enter. <paramref name="busy"/> is a pending
+    /// menu or departure. A map whose player task walks the party runs <see cref="AdvanceFoot"/> instead.</summary>
     public bool Advance(XenoWorld world, int x, int z, int heading, bool busy)
     {
+        if (Leader != null) throw new InvalidOperationException("The player task walks the party (AdvanceFoot); its place is not set from outside.");
         _partyX = x; _partyZ = z;
         if (Formation >= 0) return false;
         if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _entered = true; }
@@ -110,17 +111,44 @@ public sealed partial class WorldMapEncounters
         if (_arrived) { _lastX = x; _lastZ = z; _arrived = false; }
         if (FadeFrames > 0) FadeFrames--;
         bool moved = x != _lastX || z != _lastZ; _lastX = x; _lastZ = z;
-        // 8008aa88..8008aae0: a step on foot writes the next record of the party's trail before the encounter step.
-        if (moved) Trail?.Advance(x, z, heading);
-        // Tasks 2..7 after the party task (WorldMapEncounters.Control.cs), then the object tasks (slots 15..), registered by the
-        // set-up.
-        FootTasks(world, x, z);
         SeaObjects?.Advance(world);
         // A map that is not armed keeps its entry state and fade (the menu reads them) but never steps or draws.
         if (!Armed) return false;
         if (moved) Step(world.NextRandom);
         bool start = Check(x, z, world.Variables.Read(0, false), busy, world.NextRandom);
         // 80071868 clears the due count every frame, so an encounter that falls due behind a gate is lost.
+        Due = 0;
+        return start;
+    }
+
+    /// <summary>One map frame on foot (runner order 80097800): the player task (task 1, <see cref="WorldMapLeader"/>) with the
+    /// pad and the camera heading 8009bd3a, the tasks after it (2..7, <see cref="FootTasks"/>), the object tasks (slots 15..),
+    /// then the map loop: the encounter step of an accepted step (8008aadc) and the check (80071774..80071868). Returns true
+    /// when a battle must start.</summary>
+    public bool AdvanceFoot(XenoWorld world, int held, int pressed, int camera, bool busy)
+    {
+        var leader = Leader ?? throw new InvalidOperationException("No player task walks the party.");
+        Confirmed = 0;
+        if (Formation >= 0) return false;
+        if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _entered = true; }
+        StartSeaObjects(world);
+        if (FadeFrames > 0) FadeFrames--;
+        bool stepped = false;
+        if (!ResumeFrame(world))
+        {
+            BindTaskEmitters(world);
+            stepped = leader.Frame(held, pressed, camera, TravelMode, FootCylinders, LeaderParty(world));
+            if (leader.State != 2) { _partyX = leader.X; _partyZ = leader.Z; }   // 8008ab24 / 8008adc0: 8009d55c
+            // 8008b240..8008b270: the update stores its place and heading as the saved place (+0x1820/22/24).
+            world.WorldMap.Saved[0] = unchecked((ushort)(leader.X >> 12)); world.WorldMap.Saved[1] = unchecked((ushort)(leader.Z >> 12)); world.WorldMap.Saved[2] = unchecked((ushort)leader.Heading);
+            // 8008a854..8008a868: circle in a shown exit (or a shown contact exit) ends the walk and the map's encounters.
+            if (leader.Confirmed) { Confirmed = 1; Enabled = false; }
+            FootTasks(world);
+        }
+        SeaObjects?.Advance(world);   // the object tasks (slots 15..) run their updates, or their resume inits (WorldMapSeaObjectSet)
+        if (!Armed) { Due = 0; return false; }
+        if (stepped) Step(world.NextRandom);
+        bool start = Gear == null && !Aboard && Check(_partyX, _partyZ, world.Variables.Read(0, false), busy, world.NextRandom);
         Due = 0;
         return start;
     }

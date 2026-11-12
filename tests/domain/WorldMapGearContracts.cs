@@ -31,7 +31,7 @@ internal static class WorldMapGearContracts
             else throw new Exception("Unknown Gear case " + name);
         }
         Console.WriteLine($"XENO_WORLDMAP_GEAR_CONTRACT_PASS cases={cases} frames={frames} parked_checks={parked} board_frame={boardFrame} rise_frames={riseFrames}");
-        Console.WriteLine($"XENO_WORLDMAP_PARTY_CONTRACT_PASS scripted={stats.Cases} steps={stats.Steps} member_rows={stats.Members} gear_rows={stats.Gears} ship_rows={stats.Ships} emitter_checks={stats.Emitters} refused={string.Join(',', stats.Refused)}");
+        Console.WriteLine($"XENO_WORLDMAP_PARTY_CONTRACT_PASS scripted={stats.Cases} steps={stats.Steps} leader_rows={stats.Leaders} member_rows={stats.Members} gear_rows={stats.Gears} ship_rows={stats.Ships} emitter_checks={stats.Emitters} refused={string.Join(',', stats.Refused)}");
     }
 
     private static int I(JsonElement row, int index) => row[index].GetInt32();
@@ -103,14 +103,15 @@ internal static class WorldMapGearContracts
         Task("Parked ship", 0, tasks[6], ship.X, ship.Z, ship.Heading, ship.State, false);
         Words("Foot init", 0, world, first.GetProperty("words"), first.GetProperty("saved"));
         TrailMatches("Foot init", 0, trail, first);
-        // The arrival frame: the leader stands at the arrival place (the owner's first frame is no step).
-        owner.Advance(world, place.X, place.Z, place.Heading, false);
-        // The walk: the leader's places (task 1) on foot; the trail advances on every step (8008aa88); the members on foot
-        // (tasks 2 and 3) stand on its records 0xf and 0x1f behind the cursor, the place 80075d4c hands their Gears.
+        // The walk: the player task (task 1, WorldMapLeader) walks with the pad; the trail advances on every step (8008aa88);
+        // the members on foot (tasks 2 and 3) stand on its records 0xf and 0x1f behind the cursor, the place 80075d4c hands
+        // their Gears.
+        var leader = owner.Leader ?? throw new Exception("No player task on foot.");
         for (int frame = 1; frame < frames.GetArrayLength(); frame++)
         {
             var f = frames[frame]; var lead = f.GetProperty("tasks")[0];
-            owner.Advance(world, I(lead, X), I(lead, Z), I(lead, Heading), false);
+            owner.AdvanceFoot(world, f.GetProperty("held").GetInt32(), f.GetProperty("pressed").GetInt32(), 0, false);
+            Task("Leader", frame, lead, leader.X, leader.Z, leader.Heading, leader.State, leader.Hidden);
             TrailMatches("Foot walk", frame, trail, f);
             for (int slot = 1; slot < 3; slot++)
             {
@@ -121,9 +122,8 @@ internal static class WorldMapGearContracts
             count++;
         }
         // L2+R2 (gate states are the owner's: no fade, no exit shown, no encounter due).
-        var last = frames[frames.GetArrayLength() - 1].GetProperty("tasks")[0];
         owner.FadeFrames = 0;
-        if (!owner.FootToggle(world, 3, false, I(last, X), I(last, Z))) throw new Exception("L2+R2 on foot did not seat the party.");
+        if (!owner.FootToggle(world, 3, false, leader.X, leader.Z)) throw new Exception("L2+R2 on foot did not seat the party.");
         var toggled = c.GetProperty("toggled"); var gear = owner.Gear ?? throw new Exception("The leader's Gear did not board.");
         var inGear = toggled.GetProperty("in_gear"); var copy = toggled.GetProperty("copy");
         for (int slot = 0; slot < 3; slot++)
@@ -203,7 +203,7 @@ internal static class WorldMapGearContracts
         return count + 1;
     }
 
-    private sealed class ScriptStats { public int Cases, Steps, Members, Gears, Ships, Emitters; public readonly System.Collections.Generic.List<string> Refused = new(); }
+    private sealed class ScriptStats { public int Cases, Steps, Members, Gears, Ships, Emitters, Leaders; public readonly System.Collections.Generic.List<string> Refused = new(); }
 
     /// <summary>A scripted case (tests/validate_worldmap_gears.py case()): the party per slot (ids, in-Gear bytes, Gears), the
     /// arrival's Begin (aboard, the leader riding, or the leader on foot), then every step: an on-foot frame runs
@@ -215,9 +215,10 @@ internal static class WorldMapGearContracts
     {
         string name = c.GetProperty("name").GetString()!;
         var world = new XenoWorld(); var ids = c.GetProperty("ids"); var inGear = c.GetProperty("in_gear"); var gears = c.GetProperty("gears");
-        var active = new System.Collections.Generic.List<int>();
-        for (int slot = 0; slot < 3; slot++) { int id = I(ids, slot); if (id == 0xff) continue; world.Roster.AddInactive(new CharacterState(id)); active.Add(id); }
+        var active = new System.Collections.Generic.List<int>(); int guest = -1;
+        for (int slot = 0; slot < 3; slot++) { int id = I(ids, slot); if (id == 0xff) continue; if (id == XenoWorld.FieldGuest) { guest = active.Count; continue; } world.Roster.AddInactive(new CharacterState(id)); active.Add(id); }
         world.Roster.SetActive(active.ToArray());
+        if (guest >= 0) world.RestoreGuest(true, guest);
         for (int slot = 0; slot < 3; slot++)
             if (world.PartyRecord(slot) is { } member)
             {
@@ -225,6 +226,14 @@ internal static class WorldMapGearContracts
                 if (gear != 0xff) world.AssignGear(member, gear);
                 member.Mounted = I(inGear, slot) != 0;
             }
+        // The guest's Gear byte (campaign +0x26c + 0xa0 + 11 * 0xa4 = +0xa18, byte +0xa0 of Gear record 0, which no typed field
+        // holds): the campaign's carried record keeps it.
+        if (gears.TryGetProperty("11", out var guestByte))
+        {
+            const int at = XenoWorld.CharacterRecords + 0xa0 + XenoWorld.FieldGuest * XenoWorld.CharacterRecordSize;
+            world.RecordCarried = new byte[XenoMemoryCard.RecordSize]; world.RecordCarried[at] = (byte)guestByte.GetInt32();
+            if (world.CampaignByte(at) != guestByte.GetInt32()) throw new Exception("The guest's Gear byte is not the campaign's +0xa18.");
+        }
         var words = c.GetProperty("words");
         for (int slot = 0; slot < 3; slot++) for (int part = 0; part < 3; part++) world.Variables.Write(WorldMapEncounters.GearWords + slot * 6 + part * 2, I(words[slot], part));
         var ygg = c.GetProperty("yggdrasil"); var travel = world.WorldMap;
@@ -240,16 +249,13 @@ internal static class WorldMapGearContracts
         var owner = new WorldMapEncounters(map, false) { Arrival = arrival };
         owner.StartEffects(1);
         int mode = c.GetProperty("travel_mode").GetInt32();
-        // The scene's first map frame stands the leader at the arrival (Advance takes it as the last place, 80073398) before
-        // any task has run.
-        if (mode < 4 && I(inGear, 0) == 0) owner.Advance(world, arrival.X, arrival.Z, arrival.Heading, false);
         if (mode >= 4) owner.BeginShip(world, arrival);
         else if (I(inGear, 0) != 0) owner.BeginGears(world, arrival);
         else owner.BeginFoot(world, arrival);
         if (owner.TravelMode != mode) throw new Exception($"{name}: travel mode {owner.TravelMode}, retail {mode}.");
         var steps = c.GetProperty("steps"); stats.Cases++;
         var emitters = new System.Collections.Generic.Dictionary<int, bool>();
-        int[] groups = [0x2c, 0x2d, 0x2e, 0x30, 0x31, 6, 7];
+        int[] groups = [0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 5, 6, 7];
         for (int index = 0; index < steps.GetArrayLength(); index++)
         {
             var f = steps[index]; string kind = f.GetProperty("kind").GetString()!;
@@ -261,13 +267,21 @@ internal static class WorldMapGearContracts
                     int held = f.GetProperty("held").GetInt32(), pressed = f.GetProperty("pressed").GetInt32();
                     if (nextToggle) owner.FadeFrames = 0;
                     if (owner.Gear != null || owner.Ship is { State: not (0 or 1) } || owner.Ship is { Wait: > 0 } || owner.Stranded) owner.AdvanceControl(world, held, pressed, 0, false);
-                    else { var lead = f.GetProperty("tasks")[0]; owner.Advance(world, I(lead, X), I(lead, Z), I(lead, Heading), false); }
+                    else owner.AdvanceFoot(world, held, pressed, 0, false);
+                }
+                else if (kind == "message")
+                {
+                    // 80097770 before the frame, as the case's sender calls it; then the frame.
+                    var m = f.GetProperty("message"); int task = I(m, 0), message = I(m, 1);
+                    bool taken = task is 2 or 3 ? owner.Members[task - 2]!.Send(message) : throw new Exception($"{name}: message to task {task}.");
+                    if (taken != (I(m, 2) != 0)) throw new Exception($"{name} step {index}: message {message} to task {task} taken {taken}, retail {m}.");
+                    if (owner.Gear != null) owner.AdvanceControl(world, 0, 0, 0, false); else owner.AdvanceFoot(world, 0, 0, 0, false);
                 }
                 else if (kind == "resume") owner.ResumeTasks();
                 else if (kind == "toggle" && owner.Gear == null)
                 {
-                    var lead = f.GetProperty("tasks")[0]; owner.FadeFrames = 0;
-                    owner.FootToggle(world, 3, false, I(lead, X), I(lead, Z));
+                    var lead = owner.Leader ?? throw new Exception($"{name}: L2+R2 on foot with no player task."); owner.FadeFrames = 0;
+                    owner.FootToggle(world, 3, false, lead.X, lead.Z);
                 }
             }
             catch (NotSupportedException refused)
@@ -299,6 +313,13 @@ internal static class WorldMapGearContracts
     private static void Compare(string name, int index, JsonElement f, XenoWorld world, WorldMapEncounters owner, WorldMapControlRules rules, WorldMapPackage map, ScriptStats stats)
     {
         var t = f.GetProperty("tasks"); string at = $"{name} step {index}";
+        bool aboardNow = owner.Gear == null && (owner.Ship is { State: not (0 or 1) } || owner.Stranded || owner.Ship is { Wait: > 0 });
+        if (owner.Leader is { } leader && owner.Gear == null && !aboardNow)
+        {
+            Task($"{at} leader", index, t[0], leader.X, leader.Z, leader.Heading, leader.State, leader.Hidden);
+            if (I(t[0], Pose) != leader.Pose) throw new Exception($"{at}: leader pose {leader.Pose}, retail {t[0]}.");
+            stats.Leaders++;
+        }
         for (int slot = 1; slot < 3; slot++)
         {
             var row = t[slot]; var member = owner.Members[slot - 1];

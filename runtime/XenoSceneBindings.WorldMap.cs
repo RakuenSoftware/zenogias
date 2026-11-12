@@ -108,22 +108,25 @@ public sealed partial class XenoSceneBindings
                 if (scene.Actors.TryGetValue(part, out var model)) { model.Position = at; model.Rotation = new(0, ship.Heading * Mathf.Tau / 4096, 0); model.Visible = true; }
             return Error.Ok;
         }
-        var position = player.Position;
-        int x = (int)Math.Floor(position.X * 64.0 * 4096.0), z = (int)Math.Floor(-position.Z * 64.0 * 4096.0);
+        // On foot the player task (task 1, WorldMapLeader) walks the leader with the pad: the scene's own walker is not used.
+        var leader = encounters.Leader ?? throw new InvalidOperationException("The party walks on the map with no player task.");
+        if (scene.ControlEnabled) scene.SetControlEnabled(false);
         // 800714c8..80071680 / 80075d4c: L2+R2 on foot seats the party in its parked Gears at the leader's place.
-        int heading = scene.TryGetActorFacing(scene.PlayerId, out var leaderFacing) ? (int)Math.Round(leaderFacing.Radians * 4096 / Math.Tau) & 0xfff : world.WorldMap.Saved[2];
-        if (encounters.FootToggle(world, field.Input.Buttons, scene.InputPrompt.Visible, x, z)) { ParkedGears(world, encounters); return Error.Ok; }
-        encounters.Advance(world, x, z, heading, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+        if (encounters.FootToggle(world, field.Input.Buttons, scene.InputPrompt.Visible, leader.X, leader.Z)) { ParkedGears(world, encounters); return Error.Ok; }
+        int footCamera = (encounters.Camera ?? throw new InvalidOperationException("The party walks before the camera tasks start.")).Yaw & 0xfff;
+        encounters.AdvanceFoot(world, field.Input.Buttons, field.Input.Pressed, footCamera, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+        if (encounters.Leader == leader && !encounters.Aboard)
+        {
+            var at = new Vector3(leader.X / 4096f / 64f, 0, -leader.Z / 4096f / 64f); var floor = scene.SurfacePosition(at);
+            if (floor.Ok) at.Y = floor.Position.Y;
+            player.Position = at; player.Visible = !leader.Hidden;
+            scene.UpdateCharacterDirection(scene.PlayerId, leader.Pose == 1, leader.Heading * Mathf.Tau / 4096);
+        }
         // Tasks 2..6 and the parked ship ran after the leader (WorldMapEncounters.FootTasks): actors 2 and 3, the parked Gears and
         // the hull's parts follow them.
         for (int slot = 1; slot < 3; slot++) PlaceSlot(world, encounters, slot);
         ParkedGears(world, encounters);
         if (encounters.Ship is { } parkedShip) Parts(parkedShip);
-        // 8008a8a8..8008a930: the leader's trail emitters on foot.
-        if (encounters.Effects != null) encounters.FootTrail(x, (int)Math.Floor(-position.Y * 64.0 * 4096.0), z, heading);
-        // 8008b240..8008b270: the player update stores its place and heading as the saved place (+0x1820/22/24).
-        world.WorldMap.Saved[0] = (ushort)(x >> 12); world.WorldMap.Saved[1] = (ushort)(z >> 12);
-        if (scene.TryGetActorFacing(scene.PlayerId, out var facing)) world.WorldMap.Saved[2] = (ushort)((int)Math.Round(facing.Radians * 4096 / Math.Tau) & 0xfff);
         return Error.Ok;
     }
 

@@ -1,4 +1,5 @@
 using System;
+using Xeno.Battling;
 
 namespace Xeno;
 
@@ -8,7 +9,10 @@ namespace Xeno;
 /// stands it (sprite animation 0, emitter group task + 0x2e stopped), another walks it (animation 1, 8008c1dc for that group
 /// at its place before it moves on). While its slot rides (in-Gear byte set) it is hidden on its Gear task (8008b830). Phase 2
 /// rides the Yggdrasil (8008b880), phase 3 waits (travel modes 4..6), phases 8..10 walk into the ship a re-board names
-/// (message 1 from 8008cd5c: 8008b8bc..8008b964).
+/// (message 1 from 8008cd5c: 8008b8bc..8008b964). Message 2 (phases 0x28..0x2a, 8008b96c..8008ba5c) steps the member out of
+/// its parked Gear: from the Gear's saved place 0x30 units along its saved heading, then its slot leaves the Gear (in-Gear
+/// byte cleared) and the task idles in phase 0x40. Message 5 (phases 0x30..0x32, 8008ba60..8008baf8) walks it to the player
+/// task (task 1) and reports there with message 6, then back to phase 0.
 /// </summary>
 public sealed class WorldMapPartyMember
 {
@@ -38,6 +42,13 @@ public sealed class WorldMapPartyMember
     /// <summary>The emitter calls (group, moving, place x, y, z, direction): moving runs 8008c1dc, standing stops the group.</summary>
     public Action<int, bool, int, int, int, int>? Emitters { get; set; }
     private readonly Func<int, int, int> _ground;
+    /// <summary>Variable words 22, 23 + 3 * slot and +0x1826 + 2 * slot: the place (20.12) and heading of the slot's Gear as its
+    /// task last stored them, which message 2's walk-out starts from (8008b96c..8008b9c8).</summary>
+    public Func<(int X, int Z, int Heading)>? SavedGear { get; set; }
+    /// <summary>8008ba54: the slot's in-Gear byte cleared (phase 0x2a).</summary>
+    public Action? LeaveGear { get; set; }
+    /// <summary>Task 1, which message 5's walk aims at (8008ba60) and reports to (8008bae4).</summary>
+    public WorldMapLeader? Leader { get; set; }
 
     private WorldMapPartyMember(WorldMapControlRules rules, WorldMapPartyTrail trail, int slot, Func<int, int, int> ground)
     {
@@ -86,13 +97,14 @@ public sealed class WorldMapPartyMember
     /// and heading of the slot's Gear task (task 4 + slot), <paramref name="ship"/> the Yggdrasil (task 7).</summary>
     public void Frame(bool inGear, (int X, int Z, int Heading)? gear, WorldMapShip? ship)
     {
-        // 8008b678..8008b6e8: messages 1 (walk into +6), 3 (phase 1); 2 and 5 start the walks of phases 0x28 and 0x30.
+        // 8008b678..8008b6e8: messages 1 (walk into +6), 2 (phase 0x28), 3 (phase 1), 5 (phase 0x30).
         switch (_message)
         {
             case 0: break;
             case 1: State = 8; _message = 0; break;
+            case 2: State = 0x28; _message = 0; break;
             case 3: State = 1; _message = 0; break;
-            case 2 or 5: throw new NotSupportedException($"Party member task {1 + Slot} message {_message} (8008b6d8 / 8008b6b4: phases 0x28..0x2a leave the Gear at its saved place, 0x30..0x32 walk to task 1 and send it message 6) is not converted.");
+            case 5: State = 0x30; _message = 0; break;
             default: break;   // 8008b6ec: any other message stays pending
         }
         switch (State)
@@ -139,8 +151,43 @@ public sealed class WorldMapPartyMember
                 // 8008b93c: message 4 to the named task; taken -> hidden, phase 2, group stopped.
                 if (_target!.Send(4)) { Hidden = true; State = 2; Emitters?.Invoke(Group, false, X, 0, Z, Direction); }
                 return;
+            case 0x28:
+            {
+                // 8008b96c: at the Gear's saved place (80093978 for the height) with its saved heading (+0x48, +0x5c), aim 0x30
+                // units out along it (800941c4), shown, walk animation, phase 0x29 and its first step in the same frame.
+                var (gx, gz, gh) = (SavedGear ?? throw new InvalidOperationException("Message 2 needs the Gear's saved place."))();
+                X = gx; Z = gz; Heading = (short)gh; Direction = (short)gh;
+                int tx = X + BattlingMath.Sin((short)Heading) * _rules.MemberWalkOut, tz = Z - BattlingMath.Cos((short)Heading) * _rules.MemberWalkOut;
+                (Heading, _vx, _vz) = WorldMapGear.Aim(_rules, X, Z, tx, tz);
+                _targetX = tx >> 12; _targetZ = tz >> 12; Hidden = false; Pose = 1; State = 0x29;
+                WalkOn(); return;
+            }
+            case 0x29 or 0x31: WalkOn(); return;
+            case 0x2a:
+                // 8008ba48: the slot leaves its Gear; phase 0x40 idles.
+                (LeaveGear ?? throw new InvalidOperationException("Phase 0x2a clears an in-Gear byte nobody holds."))(); State = 0x40; return;
+            case 0x30:
+            {
+                // 8008ba60: aim at task 1's place (800941c4), walk animation, phase 0x31 and its first step.
+                var leader = Leader ?? throw new InvalidOperationException("Message 5 walks to a player task that does not live.");
+                (Heading, _vx, _vz) = WorldMapGear.Aim(_rules, X, Z, leader.X, leader.Z);
+                _targetX = leader.X >> 12; _targetZ = leader.Z >> 12; Pose = 1; State = 0x31;
+                WalkOn(); return;
+            }
+            case 0x32:
+                // 8008bae4: message 6 to task 1; once taken, phase 0 (which runs phase 1's code).
+                if (Leader!.Send(6)) State = 1;
+                return;
+            case 0x40: return;
             default: throw new InvalidOperationException($"Party member state {State:x} is not converted.");
         }
+    }
+
+    /// <summary>8008babc (phases 0x29 and 0x31): 8008bec8 at +0x4a; reached -> the next phase (no emitter call).</summary>
+    private void WalkOn()
+    {
+        int x = X, z = Z; bool reached = WorldMapGear.Walk(_rules, _rules.WalkerSpeed, ref x, ref z, _vx, _vz, _targetX, _targetZ); X = x; Z = z;
+        if (reached) State++;
     }
 
     /// <summary>8008b498 / 8008bd1c, the resume routines after a battle (registered by 800727a4 / 800727b4): the sprite is made
