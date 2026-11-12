@@ -308,6 +308,14 @@ def interface_events(m, case):
         m.w(state + 0x2d3, spec['slot'], 'B'); m.w(0x800c3e3d + spec['slot'], spec['name'], 'B')
         m.cpu.reg_write(UC_MIPS_REG_S1, 1); m.cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000)
         m.cpu.emu_start(0x80071d18, 0x80071d8c, count=20000000)
+    if 'message' in case:
+        # The condition message (80071964 then 80071ae0's show): the message byte 800d2caf, no hit slot defeated (800d2c94 /
+        # 800c48e8 clear), the message table [800d39f0] as 801e572c unpacks it (part 37); 80071964's three frame yields
+        # (800716d8) return at once; then 80079e18(7).
+        m.w(0x800d39f0, m.call(0x80032e88, m.part(37), 0)); m.w(0x800d2caf, case['message'], 'B'); m.w(0x800d2c94, 0, 'H'); m.w(0x800c48e8, 0, 'H')
+        m.stubs[0x800716d8] = lambda c: c.reg_write(UC_MIPS_REG_V0, 0)
+        m.call(0x80071964); m.call(0x80079e18, 7)
+        del m.stubs[0x800716d8]
     if 'attack_names' in case:
         spec = case['attack_names']; m.w(0x800c3e8c, 1, 'B'); m.w(state + 0x2da, 0, 'B')
         for row, name in enumerate(spec['rows']):
@@ -372,6 +380,10 @@ CASES = [
     dict(name='enemy-name', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=1)),
     dict(name='enemy-name-event', mode=2, enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=2)),
     dict(name='attack-name', enemies=[3], party=[dict(character=0, hp=50, max_hp=50), dict(character=3, hp=200, max_hp=200)], attack_names=dict(rows=[3, 4, 5], show=[2])),
+    # The condition message after a turn (label 7, window 4): 31h (the party lost control), 3dh (the guard at Gear level 4).
+    dict(name='message-31', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], message=0x31),
+    dict(name='message-3d', enemies=[3], party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1200, max_fuel=1200)], message=0x3d),
+    dict(name='message-names', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=1), message=0x39),
     dict(name='attack-names-pair', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=1), attack_names=dict(rows=[3, 4], show=[1, 2])),
 ]
 

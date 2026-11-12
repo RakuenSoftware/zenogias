@@ -48,6 +48,7 @@ public sealed partial class BattleEncounter
         if ((uint)buttons>65535) throw new ArgumentOutOfRangeException(nameof(buttons));
         if (!ReferenceEquals(World.Battle,State)) return false;
         var controls=State.Controls;int pressed=buttons&(~controls.Buttons&65535);controls.Buttons=buttons;
+        State.Message.Pressed=pressed!=0;
         if (pressed==0 || !PlayerCanAct) return false;
         if (State.Selection.Stage is BattleSelectionStage.List or BattleSelectionStage.Targeting) return SetSelectionButtons(pressed);
         if (!controls.Ready) return false;

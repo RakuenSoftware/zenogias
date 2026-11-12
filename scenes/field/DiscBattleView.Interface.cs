@@ -33,10 +33,15 @@ public partial class DiscBattleView
     /// <summary>The enemy set's name table (directory 13 file 2 * set from u16 +30h, the table 800c3ddc names).</summary>
     private byte[] _enemyNames = [];
     private BattleHudSource? _hudSource;
-    /// <summary>The turn the labels last began (80071b94), the label 80079e18 showed last, the input count the Deathblow display
-    /// was built for and the turn it belongs to.</summary>
+    /// <summary>The turn the labels last began (80071b94), the input count the Deathblow display was built for and the turn it
+    /// belongs to.</summary>
     private long _labelTurn = -1, _deathblowTurn = -1;
-    private int _shownLabel = -1, _deathblowInputs;
+    private int _deathblowInputs;
+    /// <summary>The label the condition message is rendered into (80071964: 800d39c0, label 7), the message last rendered and
+    /// whether it is shown.</summary>
+    private const int MessageLabel = 7;
+    private long _messageRendered;
+    private bool _messageShown;
     private bool _hideLabelsNext;
     /// <summary>The command page of the previous frame's command step (-1 outside a command phase).</summary>
     private int _hudPage = -1;
@@ -101,16 +106,13 @@ public partial class DiscBattleView
         switch (action.Kind)
         {
             case BattleActionKind.ShowName:
-                // 80078658 rendered the row's name into the next label (800c3e8c) when the plan was built; 80079e18 shows it.
-                if (_hudFrame?.Labels is { } labels)
-                {
-                    int label = labels.Name(EnemyName(action.Name));
-                    if (label >= 0) { labels.Show(label); _shownLabel = label; }
-                }
+                // 80078658 rendered the row's name into the label its record holds (+172h) when the plan was built; 80079e18
+                // shows it. A row past the eighth label has none.
+                if (_hudFrame?.Labels is { } labels && action.Label > 0) { labels.Name(action.Label, EnemyName(action.Name)); labels.Show(action.Label); }
                 break;
             case BattleActionKind.HideName:
-                // 80079e4c(the action record's label +172h): the label shown last.
-                if (_hudFrame?.Labels is { } shown && _shownLabel >= 0) { shown.Hide(_shownLabel); _shownLabel = -1; }
+                // 80079e4c(the record's +172h): the label rendered last when the hide row was built.
+                if (_hudFrame?.Labels is { } shown && action.Label >= 0) shown.Hide(action.Label);
                 break;
             case BattleActionKind.Camera:
                 if (state.Script is { CameraMode: 2 }) break;
@@ -128,7 +130,7 @@ public partial class DiscBattleView
         if (state.Cycle.Stage == TurnStage.Finished || state.Queue.Playback.AwaitingPlayback) _hud.HideCommands();
         else _hud.PresentCommands(Encounter);
         // 80071a8c at the end of an enemy's turn: every label and both windows hidden.
-        if (state.Queue.NameNext && state.Queue.Actor is { Slot: >= 3 }) { _hudFrame?.Labels?.HideAll(); _shownLabel = -1; state.Queue.NameNext = false; }
+        if (state.Queue.NameNext && state.Queue.Actor is { Slot: >= 3 }) { _hudFrame?.Labels?.HideAll(); state.Queue.NameNext = false; }
         // A sprite without a drawn frame stands at height 0 until its first frame shows.
         _hud.PresentStatus(Encounter, static _ => 0);
         PresentHudFrame();
@@ -164,6 +166,18 @@ public partial class DiscBattleView
             }
         }
         else if (_hideLabelsNext) { _hudFrame.Labels?.HideAll(); _hideLabelsNext = false; }
+        // 80071964: the condition message rendered into label 7; 80071ae0 shows it (window 4) and hides it.
+        var message = state.Message;
+        if (_hudFrame.Labels is { } labels)
+        {
+            if (message.Rendered != _messageRendered)
+            {
+                _messageRendered = message.Rendered;
+                labels.Name(MessageLabel, BattleInterfaceSource.Entry(_hudSource.Messages, message.Text) ?? throw new InvalidOperationException($"The battle messages have no entry {message.Text} (80033728 over [800d39f0])."));
+            }
+            bool shown = message.Stage == BattleMessage.Step.Shown;
+            if (shown != _messageShown) { _messageShown = shown; if (shown) labels.Show(MessageLabel); else labels.Hide(MessageLabel); }
+        }
         var display = _hudFrame.Deathblow;
         if (display == null) return;
         if (display.Shown && (cycle.Requested != _deathblowTurn || cycle.Completed == cycle.Requested)) { display.Clear(); _deathblowInputs = 0; }

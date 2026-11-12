@@ -137,6 +137,47 @@ public sealed class StatusExpiration
 
 /// <summary>The turn routine's end poses (80072238 -> 800bfe48, after the turn's status 80071a38): the battle loop waits while
 /// the sprites take the poses their status names. Requested only when a presenter (the action playback) draws them.</summary>
+/// <summary>
+/// The condition message after a turn (80071964 then 80071ae0, from the enemy turn's end 80071e04 and the party member's
+/// 80072100), while the message byte 800d2caf is set and none of the turn's hit slots (800d2c94) was defeated (800c48e8):
+/// the text [800d39f0] entry (the interface container's part 37) rendered into label 7 (odd plane of the pair 6 / 7), three
+/// frames; label 7 and window 4 shown (80079e18(7)) for 3bh frames or until a pad input (800d3014 other than 8); hidden
+/// (80079e4c(7)) and one frame more.
+/// </summary>
+public sealed class BattleMessage
+{
+    public enum Step : byte { None, Rendering, Shown, Closing, Done }
+    public Step Stage;
+    public int Frames, Text;
+    /// <summary>Counts each message rendered (for the presentation).</summary>
+    public long Rendered;
+    /// <summary>A button was newly pressed this battle frame (the pad decoder's input code 800d3014 other than 8).</summary>
+    public bool Pressed;
+
+    /// <summary>One battle frame of the message after a turn; true once it is over (or there is none).</summary>
+    public bool Advance(int message, bool defeatedHit)
+    {
+        switch (Stage)
+        {
+            case Step.None:
+                if (message == 0 || defeatedHit) { Stage = Step.Done; return true; }
+                Text = message; Rendered++; Stage = Step.Rendering; Frames = 3; return false;
+            case Step.Rendering:
+                if (--Frames > 0) return false;
+                Stage = Step.Shown; Frames = 0x3b; return false;
+            case Step.Shown:
+            {
+                bool pressed = Pressed; Pressed = false;
+                if (!pressed && --Frames > 0) return false;
+                Stage = Step.Closing; return false;
+            }
+            case Step.Closing:
+                Stage = Step.Done; return true;
+            default: return true;
+        }
+    }
+}
+
 public sealed class TurnEndPoses
 {
     public bool Presented;
@@ -188,6 +229,7 @@ public sealed class BattleState
     public StatusExpiration StatusExpiration { get; } = new();
     public BattleTiming Timing { get; } = new();
     public TurnEndPoses TurnEnd { get; } = new();
+    public BattleMessage Message { get; } = new();
     public BattleControls Controls { get; } = new();
     public BattleItems Items { get; } = new();
     public BattleSelection Selection { get; } = new();
@@ -196,6 +238,9 @@ public sealed class BattleState
     /// <summary>800d2d70 + 2 * slot / 800d2d5c + slot: the turn's running result totals and their kinds (ffh: none), cleared
     /// by 80085350 at the turn's start (80071bd8) and when an enemy's plan plays (80079790).</summary>
     public readonly int[] RunningTotals = new int[SlotCount], RunningTotalKinds = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+
+    /// <summary>800c3e8c: the next name label a plan's name row renders into (1 at each turn's start, 80071b94).</summary>
+    public int NameLabelCounter = 1;
 
     /// <summary>80085350: every running total 0, its kind ffh.</summary>
     public void ClearRunningTotals() { Array.Clear(RunningTotals); Array.Fill(RunningTotalKinds, 0xff); }

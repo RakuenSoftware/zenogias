@@ -62,6 +62,13 @@ internal static class HudFrames
                 }
             }
             if (item.TryGetProperty("enemy_name", out var en)) frame.Labels.EnemyName(Name(en.GetProperty("name").GetInt32()));
+            if (item.TryGetProperty("message", out var ms))
+            {
+                // 80071964 (the message into label 7), 80079e18(7).
+                int text = ms.GetInt32();
+                frame.Labels.Name(7, BattleInterfaceSource.Entry(source.Messages, text) ?? throw new InvalidDataException($"No battle message {text}."));
+                frame.Labels.Show(7);
+            }
             if (item.TryGetProperty("attack_names", out var an))
             {
                 frame.Labels.BeginTurn();
