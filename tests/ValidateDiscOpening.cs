@@ -400,6 +400,9 @@ public partial class ValidateDiscOpening : Node
     }
     private async System.Threading.Tasks.Task Tap(TitleLoop loop, string action)
     {
+        // The menu's openings and closings (top level, an entry's build and slide, its close) act on no press: wait them out.
+        var menu = loop.MainMenu;
+        for (int frame = 0; frame < 900 && menu.IsOpen && (menu.Opening || menu.Entering || menu.Closing); frame++) await Step(loop);
         Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true }); await Step(loop, 4);
         Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false }); await Step(loop, 4);
     }
