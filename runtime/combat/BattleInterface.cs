@@ -38,7 +38,6 @@ public sealed class BattleInterface : IDisposable
     /// <summary>The columns start at 800c3068 (<see cref="BattlePartyWindow.Columns"/>, on foot and mounted); without the
     /// foot rows only the mounted part from 800c3076 (<see cref="GearPartyWindow"/>).</summary>
     private readonly bool _footRows;
-    public int DamageQuadCapacity { get; }
     public int ItemQuadCapacity { get; }
 
     /// <summary>Everything the interface binds at load, from either source: the glyph atlas (which owns every texture), the
@@ -129,7 +128,6 @@ public sealed class BattleInterface : IDisposable
                 _partyColumns=columns;_partyOffsets=offsets;_footRows=source.FootRows;
             }
             int largestGlyph=0;foreach (var glyph in _atlas.Glyphs) if (glyph!=null) largestGlyph=Math.Max(largestGlyph,glyph.Length);
-            DamageQuadCapacity=7*largestGlyph;
             ItemQuadCapacity=34*largestGlyph+56;_drawings.EnsureCapacity(ItemQuadCapacity);
             if (_result)
             {
@@ -152,21 +150,6 @@ public sealed class BattleInterface : IDisposable
         catch { Dispose();throw; }
     }
 
-    public Error DrawDamage(string key,string actor,int kind,uint amount,Vector2 offset,Color tint)
-    {
-        if (_result || (uint)kind>11 || amount>=65535) return Error.InvalidParameter;
-        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
-        if (kind==4) _invalid|=_atlas.AppendGlyph(_drawings,0x7c,offset+new Vector2(-20,-16),tint)!=Error.Ok;
-        else
-        {
-            int count=1;for (uint value=amount;value>=10;value/=10) count++;
-            float x=-4*count;
-            if (kind is 1 or 3) { _invalid|=_atlas.AppendGlyph(_drawings,0x80,offset+new Vector2(x,-16),tint)!=Error.Ok;x+=32; }
-            else if (kind is 10 or 11) _invalid|=_atlas.AppendGlyph(_drawings,kind==10?0x7f:0x91,offset+new Vector2(x,0),tint)!=Error.Ok;
-            _invalid|=_atlas.AppendNumber(_drawings,amount,0x72,offset+new Vector2(x+10*(count-1),-16),10,tint)!=Error.Ok;
-        }
-        return Render(key,null,actor);
-    }
     public Error DrawItems(string key,ReadOnlySpan<int> order,InventoryState inventory,int cursor,int scroll,int pointer,ReadOnlySpan<bool> presentable=default)
     {
         if (_result || !presentable.IsEmpty && presentable.Length!=48 || order.Length!=48 || (uint)cursor>15 || (uint)scroll>16 || (uint)pointer>4) return Error.InvalidParameter;

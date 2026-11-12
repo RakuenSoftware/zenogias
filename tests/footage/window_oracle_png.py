@@ -2,7 +2,9 @@
 the frame's packets in order with the VRAM words the oracle recorded for each textured packet (a dump frame), draw modes
 (E1h page and blend rate, E2h texture window), SPRT / POLY_FT4 (axis-aligned) texels modulated by colour / 128 unless raw,
 word 0 transparent, semi-transparent texels (STP) and tiles blended at the rate (0 half, 1 add, 2 subtract, 3 quarter add).
-The backdrop is a capture of the field without its windows (FootageDriver --bare) at an integer multiple of 320 x 224.
+The backdrop is a capture of the field without its windows (FootageDriver --bare); the 320 x 224 frame is placed as the
+field scene's dialogue layer places it (FieldScene.ResizeDialogueLayer: the largest 4:3 box, centred, 224 lines to its
+height), each virtual pixel covering the screen pixels whose centres fall in it.
 
 usage: window_oracle_png.py cases.json CASE FRAME backdrop.png out.png
 """
@@ -19,22 +21,24 @@ def main():
     case = next(c for c in json.load(open(cases))['cases'] if c['name'] == name)
     record = next(f for f in case['frames'] if f['frame'] == frame)
     if 'texels' not in record: raise SystemExit(f'frame {frame} of {name} is not a dump frame')
-    image = Image.open(backdrop).convert('RGB'); scale = image.width // 320
-    if image.width != 320 * scale or image.height != 224 * scale: raise SystemExit('the backdrop is not a multiple of 320 x 224')
-    pixels = image.load(); mode = 0
+    image = Image.open(backdrop).convert('RGB'); pixels = image.load(); mode = 0
+    fit_w = min(image.width, image.height * 4 / 3); fit_h = min(image.height, image.width * 3 / 4)
+    left, top = (image.width - fit_w) / 2, (image.height - fit_h) / 2; sx, sy = fit_w / 320, fit_h / 224
+    columns = [[X for X in range(image.width) if int((X + 0.5 - left) // sx) == x] for x in range(320)]
+    rows = [[Y for Y in range(image.height) if int((Y + 0.5 - top) // sy) == y] for y in range(224)]
 
     def put(x, y, colour, semi):
         if not (0 <= x < 320 and 0 <= y < 224): return
         rate = mode >> 5 & 3
-        for dy in range(scale):
-            for dx in range(scale):
-                b = pixels[x * scale + dx, y * scale + dy]
+        for Y in rows[y]:
+            for X in columns[x]:
+                b = pixels[X, Y]
                 if not semi: c = colour
                 elif rate == 0: c = tuple((p + q) // 2 for p, q in zip(b, colour))
                 elif rate == 1: c = tuple(min(255, p + q) for p, q in zip(b, colour))
                 elif rate == 2: c = tuple(max(0, p - q) for p, q in zip(b, colour))
                 else: c = tuple(min(255, p + q // 4) for p, q in zip(b, colour))
-                pixels[x * scale + dx, y * scale + dy] = c
+                pixels[X, Y] = c
 
     def texel(word, tint, raw, semi_packet, x, y):
         if word == 0: return

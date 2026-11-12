@@ -36,9 +36,12 @@ public sealed class BattleHudSource
     /// <summary>The system texts (directory 1 file 5, [80059360]): bank c is character c's Deathblow names (80033784).</summary>
     public byte[][] System { get; }
     public XenoDisc Disc { get; }
+    /// <summary>The battle messages ([800d39f0] = part 37 of the interface container, unpacked by 801e572c), entries by
+    /// 80033728.</summary>
+    public byte[] Messages { get; }
 
-    private BattleHudSource(XenoDisc disc, GlyphTable glyphs, PsxVram vram, int[] columns, int[] offsets, CommandRingTables ring, DeathblowDisplayTables deathblows, XenoFont font, byte[][] system)
-    { Disc = disc; Glyphs = glyphs; Vram = vram; Columns = columns; Offsets = offsets; Ring = ring; Deathblows = deathblows; Font = font; System = system; }
+    private BattleHudSource(XenoDisc disc, GlyphTable glyphs, PsxVram vram, int[] columns, int[] offsets, CommandRingTables ring, DeathblowDisplayTables deathblows, XenoFont font, byte[][] system, byte[] messages)
+    { Messages = messages; Disc = disc; Glyphs = glyphs; Vram = vram; Columns = columns; Offsets = offsets; Ring = ring; Deathblows = deathblows; Font = font; System = system; }
 
     /// <summary>80033784(character, row): the character's Deathblow name, system text bank [character] entry row.</summary>
     public byte[]? DeathblowName(int character, int row) => (uint)character < (uint)System.Length ? BattleInterfaceSource.Entry(System[character], row) : null;
@@ -63,7 +66,7 @@ public sealed class BattleHudSource
         for (int index = 0; index < columns.Length; index++) columns[index] = overlay.Half(0x800c3068 + (uint)index * 2);
         for (int index = 0; index < offsets.Length; index++) offsets[index] = overlay.Half(0x800c3254 + (uint)index * 2);
         var system = ResourceContainer.Split(XenoDisc.Unpack(disc.DirectoryFile(BattleInterfaceSource.SystemDirectory, BattleInterfaceSource.SystemFile)), maxCount: 1024);
-        return new(disc, glyphs, vram, columns, offsets, CommandRingTables.Read(overlay), DeathblowDisplayTables.Read(overlay), XenoFont.Load(disc), system);
+        return new(disc, glyphs, vram, columns, offsets, CommandRingTables.Read(overlay), DeathblowDisplayTables.Read(overlay), XenoFont.Load(disc), system, XenoDisc.Unpack(banks[37]));
     }
 
     /// <summary>80033698(0, 1f0h): LoadImage of the 32 halfwords at 80050190 (the CLUTs 800595d4 = GetClut(0, 1f0h) and 80059414 =

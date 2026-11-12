@@ -307,6 +307,9 @@ class Machine:
         self.poke(record + 0x15d4, '3B', *self.peek(parameters + 0x10, '3B'))
         self.poke(record + 0xcc, 'h', 0)
         self.poke(record + 0x15fc, 'I', OPPONENT_BLOCKS[player])
+        # 80084e3c..80084ea8: the move counts +0x911 (moves with damage and a combo class) and +0x912 (damage, no class).
+        damage, classes = self.peek(rule + 0xa, '14B'), [self.peek(combos + move * 4 + 3, 'B')[0] for move in range(14)]
+        self.poke(record + 0x911, '2B', sum(1 for move in range(14) if damage[move] and classes[move]), sum(1 for move in range(14) if damage[move] and not classes[move]))
         return dict(root=root, payload=payload, pointers=pointers, records=records, nodes=nodes, blocks=blocks, bones=len(bones), combos=combos)
 
     def _malloc(self, cpu, address, size, user):

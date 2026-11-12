@@ -11,7 +11,9 @@ namespace Xeno.Tests;
 /// menus' canvas (<see cref="MenuFramePresenter.Canvas"/>). Each frame pixel must show, in every screen pixel of its block,
 /// the texel the GPU reads there: pixel (x, y) is drawn when its integer point is inside a triangle (0-1-2, 1-2-3; top-left
 /// rule), and reads the texel its affine coordinate truncates to; pixels a sloped edge crosses included (the canvas draws
-/// whole virtual pixels by the same rule; --plain, the canvas without it, skips them). Texel colours are saturated so the check holds in any colour space. Prints CANVAS_SAMPLING_PASS / _FAIL.
+/// whole virtual pixels by the same rule; --plain, the canvas without it, skips them). A stack of fourteen alternating mix /
+/// subtract runs must show the colour the list makes in its order (each run's canvas item keeps its place: ScreenPolygonCanvas
+/// draw indices). Texel colours are saturated so the check holds in any colour space. Prints CANVAS_SAMPLING_PASS / _FAIL.
 /// </summary>
 public partial class ValidateCanvasSampling : Node
 {
@@ -48,6 +50,16 @@ public partial class ValidateCanvasSampling : Node
                 for (int i = 0; i < 4; i++) { uv[i] = new Vector2(q.Texels[i].X / 16f, q.Texels[i].Y / 16f); corners[i] = q.Corners[i]; }
                 polygons.Add(new(texture, corners, uv, [Colors.White, Colors.White, Colors.White, Colors.White]));
             }
+            // Runs of blends drawn in list order (a window's subtracted fill under its text): fourteen alternating mix and
+            // subtract runs stacked on one 16 x 16 block at (200, 100); the block must show the colour the list makes in order.
+            Color[] stack = [new(1, 0, 0), new(1, 0, 0), new(0, 1, 0), new(0, 1, 1), new(1, 1, 0), new(1, 0, 0), new(0, 0, 1), new(0, 0, 0), new(1, 1, 1), new(0, 1, 1), new(1, 0, 1), new(0, 0, 1), new(0, 1, 1), new(0, 0, 1)];
+            var expectedStack = Colors.Black;
+            for (int k = 0; k < stack.Length; k++)
+            {
+                var blend = k % 2 == 0 ? CanvasItemMaterial.BlendModeEnum.Mix : CanvasItemMaterial.BlendModeEnum.Sub;
+                expectedStack = blend == CanvasItemMaterial.BlendModeEnum.Mix ? stack[k] : new Color(Math.Max(0, expectedStack.R - stack[k].R), Math.Max(0, expectedStack.G - stack[k].G), Math.Max(0, expectedStack.B - stack[k].B));
+                polygons.Add(new(null, [new(200, 100), new(216, 100), new(200, 116), new(216, 116)], [Vector2.Zero, Vector2.Zero, Vector2.Zero, Vector2.Zero], [stack[k], stack[k], stack[k], stack[k]], blend));
+            }
             if (canvas.Show(polygons, MenuFramePresenter.Frame) != Error.Ok) throw new Exception("The canvas refused the quads.");
             for (int i = 0; i < 6; i++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             var shot = GetViewport().GetTexture().GetImage();
@@ -79,7 +91,9 @@ public partial class ValidateCanvasSampling : Node
                     if (Covered(x + .999, y) != covered || Covered(x, y + .999) != covered || Covered(x + .999, y + .999) != covered || Covered(x + .5, y + .5) != covered) { edges++; if (plain && bad) continue; }
                     pixels++; if (bad) { wrong++; if (notes.Count < 12) notes.Add($"({x},{y}) want {want.R8},{want.G8},{want.B8} got {string.Join("/", Block(x, y))}"); }
                 }
-            GD.Print(wrong == 0 ? $"CANVAS_SAMPLING_PASS pixels={pixels} quads={quads.Count} scale={sx}x{sy} sloped_edge_pixels={edges} {(plain ? "edges_skipped" : "edges_checked")}" : $"CANVAS_SAMPLING_FAIL wrong={wrong}/{pixels} scale={sx}x{sy} {string.Join(" ", notes)}");
+            var stacked = Read((int)(208 * sx), (int)(108 * sy));
+            if (Math.Abs(stacked.R - expectedStack.R) > .1f || Math.Abs(stacked.G - expectedStack.G) > .1f || Math.Abs(stacked.B - expectedStack.B) > .1f) { wrong++; notes.Add($"blend runs: want {expectedStack.R8},{expectedStack.G8},{expectedStack.B8} got {stacked.R8},{stacked.G8},{stacked.B8} (runs {canvas.Runs})"); }
+            GD.Print(wrong == 0 ? $"CANVAS_SAMPLING_PASS blend_runs={canvas.Runs} pixels={pixels} quads={quads.Count} scale={sx}x{sy} sloped_edge_pixels={edges} {(plain ? "edges_skipped" : "edges_checked")}" : $"CANVAS_SAMPLING_FAIL wrong={wrong}/{pixels} scale={sx}x{sy} {string.Join(" ", notes)}");
         }
         catch (Exception e) { GD.PrintErr($"CANVAS_SAMPLING_FAIL {e}"); }
         GetTree().Quit();

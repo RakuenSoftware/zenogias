@@ -15,6 +15,8 @@ field's own code runs (its loader, its scripts, its camera, its draw); only hard
   - the field mecha module's COP2 words (directory 4 file 0x6b9 at 801dc000, which Gear fields load);
   - the LZSS decompressor 80032eb4 runs in Python (same bytes, faster);
   - streamed reads (800295d8 mode 0x100): the file's sectors through the ring buffer, one per call of 80028b14.
+Before the mode starts, the boot's state the field's text reads is set by retail code: the font and system text (80033558 /
+800335f4 over kernel directory 1 files 4 and 5), New Game's record (8001b970) and window colour (800594d4).
 The run stops after --frames frames (calls of DrawOTag). It writes the last frame's packets (DrawOTag order), the
 drawing environment, the camera words (800af880 eye, 800af890 target, 800af9f8 the projection distance), the GTE
 screen (H, OFX, OFY at each draw), the background block's panorama call (800273c4: its eye, target and the horizon it
@@ -73,8 +75,8 @@ class Field:
         c.mem_write(P(BSS[0]), bytes(BSS[1] - BSS[0]))
         c.mem_write(P(SAVE), kernel[:0x2400])
         # --field / --entry: the save record's field (+0x231a) and variable 2 (+0x2320, the entrance) the mode starts in.
-        if field is not None: c.mem_write(P(SAVE + 0x231a), struct.pack('<H', field))
-        if entry is not None: c.mem_write(P(SAVE + 0x2320), struct.pack('<H', entry))
+        self.field, self.entry = field, entry; self.record_start()
+        with XenogearsDisc(image) as d: self.font, self.system_text = unpack(d.file(d.dirs[1] + 4)), unpack(d.file(d.dirs[1] + 5))
         for bios in (0xa0, 0xb0, 0xc0): c.mem_write(bios, struct.pack('<2I', 0x03e00008, 0))
         # BIOS calls (addiu t2, zero, 0xa0/0xb0/0xc0; jr t2; addiu t1, zero, n): the BIOS is not modelled; each call returns
         # at its jr (as the vectors' jr ra above, without running from the kernel segment).
@@ -185,6 +187,30 @@ class Field:
         def distance(uc, access, address, size, value, data):
             self.distance_writes.append((len(self.frames), '%08x' % uc.reg_read(UC_MIPS_REG_PC), value))
         c.hook_add(UC_HOOK_MEM_WRITE, distance, begin=P(0x800af9f8), end=P(0x800af9fb))
+
+    def record_start(self):
+        # --field / --entry: the save record's field (+0x231a) and variable 2 (+0x2320, the entrance) the mode starts in.
+        if self.field is not None: self.cpu.mem_write(P(SAVE + 0x231a), struct.pack('<H', self.field))
+        if self.entry is not None: self.cpu.mem_write(P(SAVE + 0x2320), struct.pack('<H', self.entry))
+
+    def call(self, address, *arguments):
+        c = self.cpu
+        for register, value in zip((UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3), arguments): c.reg_write(register, value & 0xffffffff)
+        c.reg_write(UC_MIPS_REG_SP, 0x801fe000); c.reg_write(UC_MIPS_REG_RA, RET); c.emu_start(address, RET, count=50_000_000)
+        if c.reg_read(UC_MIPS_REG_PC) != RET: raise RuntimeError('%08x did not return (pc %08x)' % (address, c.reg_read(UC_MIPS_REG_PC)))
+        return c.reg_read(UC_MIPS_REG_V0)
+
+    def boot_state(self):
+        """What the boot leaves for the field mode that the field's text reads: the dialogue font and the system text
+        (80033558 / 800335f4 with kernel directory 1 files 4 and 5, each in a heap block of its own, as the boot keeps them),
+        New Game's record (8001b970: the kernel record into 8006d634 with the names as font codes, 80033b34) and New Game's
+        window colour (800594d4 = 88 76 54, 8001bb74)."""
+        c = self.cpu
+        for data, routine in ((self.font, 0x80033558), (self.system_text, 0x800335f4)):
+            c.reg_write(UC_MIPS_REG_A0, len(data)); c.reg_write(UC_MIPS_REG_A1, 0); self.malloc(c); at = c.reg_read(UC_MIPS_REG_V0)
+            c.mem_write(P(at), data); self.call(routine, at)
+        self.call(0x8001b970); self.record_start()
+        c.mem_write(P(0x800594d4), bytes([0x88, 0x76, 0x54]))
 
     def a(self, i): return self.cpu.reg_read((UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)[i])
     def w32(self, a): return struct.unpack('<I', self.cpu.mem_read(P(a), 4))[0]
@@ -323,6 +349,7 @@ class Field:
         # The boot's sound start (80019668 -> 80037b88 -> 80037bd4) gives the sound driver its memory pool: 80038ec0(80065b0c,
         # 0x6300) sets the pool head 80059410 and end 800595e4; the field's sound allocations (80038f18) come from it.
         c.reg_write(UC_MIPS_REG_A0, 0x80065b0c); c.reg_write(UC_MIPS_REG_A1, 0x6300); c.emu_start(0x80038ec0, RET, count=1000)
+        self.boot_state()
         c.reg_write(UC_MIPS_REG_SP, 0x801fe000); c.reg_write(UC_MIPS_REG_RA, RET)
         pc = ENTRY; chunks = 0
         while len(self.frames) < self.frames_wanted:
