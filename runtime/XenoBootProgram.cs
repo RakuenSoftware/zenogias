@@ -28,6 +28,12 @@ public sealed class XenoBootProgram
     public const int NextMode = 1;
     /// <summary>800768d8 / 80073b6c: the last frame when 8004fe44 has no bit 0x80.</summary>
     public const int LastFrame = 0xe9;
+    /// <summary>The last frame this run of the loop ends at: 739c's literal, or 80062514 when 8004fe44 has bit 0x80.</summary>
+    public int FinalFrame { get; } = LastFrame;
+    /// <summary>8004fe47: nonzero keeps the pad from skipping (800769a4 tests it).</summary>
+    public bool SkipLocked { get; }
+    /// <summary>8004fe46: the game mode entered when the loop leaves (80073b9c..80073bac).</summary>
+    public int Next { get; } = NextMode;
     public const int FirstFrame = 1, Sector = 0, AudioChannel = 1;
     /// <summary>800769a4: pad bits that skip (cross, start), and the held-button repeat delay.</summary>
     public const int SkipButtons = 0x40 | 0x800, RepeatDelay = 0x5a;
@@ -53,10 +59,29 @@ public sealed class XenoBootProgram
         Plays = selector < count;                                                                                  // 80076430
     }
 
+    /// <summary>
+    /// Game mode 6 entered from a battle (8001b77c..8001b808: end byte 1, 0x40 or 0x21 with 800d3338 set) after battle event
+    /// op 27 (801e77e4) set its request: 8004fe44 = <paramref name="mode"/> | 0x80, 8004fe45 = <paramref name="selector"/>,
+    /// 8004fe46 = 1 (the field mode next), 8004fe47 = <paramref name="skipLock"/>, 80062514 = <paramref name="lastFrame"/>.
+    /// </summary>
+    public XenoBootProgram(XenoDisc disc, int mode, int selector, int skipLock, int lastFrame) : this(disc, selector)
+    {
+        if ((mode & 0x80) != 0) FinalFrame = lastFrame;
+        SkipLocked = skipLock != 0; Next = 1;
+    }
+
+    private XenoBootProgram(XenoDisc disc, int selector)
+    {
+        MovieFile = selector + 2;
+        int marker = disc.Directories[XenoDisc.MovieDirectory] - 1;
+        int count = marker >= 0 && marker < disc.Entries.Count && disc.Entries[marker].Size < 0 ? -disc.Entries[marker].Size : 0;
+        Plays = selector < count;
+    }
+
     /// <summary>800768d8: the decoder reports frame <paramref name="frame"/>; at the last frame the loop ends.</summary>
     public void Frame(int frame)
     {
-        if (Ending == 0 && frame >= LastFrame) Ending = 1;
+        if (Ending == 0 && frame >= FinalFrame) Ending = 1;
     }
 
     /// <summary>80076a74 / 80076acc: the CD-input volume fades to 0 over 10 driver ticks (80038d18(0, 10)); the loop leaves
@@ -70,8 +95,8 @@ public sealed class XenoBootProgram
         int previous = _previous; _previous = pad;                                                                 // 800769a8..800769d0
         if (previous != pad || previous == 0) { _delay = RepeatDelay; _held = 0; }                                 // 80076a1c..80076a2c
         else if (++_held > _delay) { previous = 0; _delay = 1; _held = 0; }                                        // 800769e4..80076a28
-        if ((previous & 0x40) == 0 && (pad & 0x40) != 0) Skip();                                                   // 80076a30..80076a84
-        if ((previous & 0x800) == 0 && (pad & 0x800) != 0) Skip();                                                 // 80076a88..80076adc
+        if (!SkipLocked && (previous & 0x40) == 0 && (pad & 0x40) != 0) Skip();                                    // 80076a30..80076a84
+        if (!SkipLocked && (previous & 0x800) == 0 && (pad & 0x800) != 0) Skip();                                  // 80076a88..80076adc
         if (Ending == 1) return true;                                                                              // 80076814
         if (Ending > 1) Ending--;                                                                                  // 80076818..8007682c
         return false;

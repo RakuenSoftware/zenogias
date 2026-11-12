@@ -30,7 +30,7 @@ public partial class ValidateFieldFrame : Node
         int code = 1;
         try
         {
-            int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; bool trace = false, traceRandom = false, hideEffect = false, hideParticles = false;
+            int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; bool trace = false, traceRandom = false, hideEffect = false, hideParticles = false; var pads = new List<(int Word, int First, int Last)>(); int traceActor = -1;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--field=", StringComparison.Ordinal)) field = int.Parse(arg[8..]);
@@ -38,6 +38,13 @@ public partial class ValidateFieldFrame : Node
                 else if (arg.StartsWith("--frames=", StringComparison.Ordinal)) frames = new SortedSet<int>(arg[9..].Split(',').Select(int.Parse));
                 else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) capture = arg[10..];
                 else if (arg == "--trace-camera") trace = true;
+                else if (arg.StartsWith("--pad=", StringComparison.Ordinal))
+                    foreach (string pad in arg[6..].Split(','))
+                    {   // HEX@FIRST[-LAST]: the pad word held over field frames FIRST..LAST (a player's buttons, as the oracle's --pad)
+                        var parts = pad.Split('@'); var span = parts[1].Split('-'); int first = int.Parse(span[0]), lastFrame = span.Length > 1 ? int.Parse(span[1]) : first;
+                        pads.Add((Convert.ToInt32(parts[0], 16), first, lastFrame));
+                    }
+                else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = arg[14..] == "c" ? -2 : int.Parse(arg[14..]);
                 else if (arg == "--trace-random") traceRandom = true;
                 else if (arg == "--hide-screen-effect") hideEffect = true;
                 else if (arg == "--hide-particles") hideParticles = true;
@@ -61,8 +68,15 @@ public partial class ValidateFieldFrame : Node
                 if (loop.Failure != "") throw new InvalidOperationException(loop.Failure.Split('\n')[0]);
                 if (!IsInstanceValid(loop.DiscField) || loop.DiscField != view) { GD.Print($"FIELD_FRAME left field={field} after={done}"); break; }
                 uint seedBefore = view.Host.World.RandomSeed;
-                view.Tick(0); done++;
+                int buttons = 0; foreach (var pad in pads) if (done + 1 >= pad.First && done + 1 <= pad.Last) buttons |= pad.Word;
+                view.Tick(buttons); done++;
                 if (traceRandom) GD.Print($"FIELD_FRAME_RANDOM frame={done} draws={Draws(seedBefore, view.Host.World.RandomSeed)} seed={view.Host.World.RandomSeed:x8}");
+                if (traceActor != -1)
+                {
+                    int id = traceActor == -2 ? view.Host.ControlledActor : traceActor; var actor = view.Host.Actor(id); var model = actor.Model;
+                    int S32(int at) => BitConverter.ToInt32(model, at); int U16(int at) => BitConverter.ToUInt16(model, at);
+                    GD.Print($"FIELD_FRAME_ACTOR frame={done} pad={buttons:x} actor={id} pos={S32(0) >> 16},{S32(4) >> 16},{S32(8) >> 16} frame34={U16(0x34)} mirror={(BitConverter.ToUInt32(model, 0x3c) >> 3) & 1} m30={U16(0x30)} m32={U16(0x32)} dir={actor.Direction:x}/{actor.Direction106:x}/{actor.Direction108:x} view={view.Host.Camera.DrawnViewHeading:x} anim={actor.Animation:x} engine_mirror={(view.Field.SpriteStates.TryGetValue(id.ToString(), out var drawn) ? drawn.DirectionMirror ? "1" : "0" : "-")}");
+                }
                 var eased = view.Host.Camera;
                 if (trace) GD.Print($"FIELD_FRAME_CAMERA frame={done} eye={eased.EyeDrawn.X},{eased.EyeDrawn.Y},{eased.EyeDrawn.Z} target={eased.TargetDrawn.X},{eased.TargetDrawn.Y},{eased.TargetDrawn.Z} heading={eased.Heading:x} goal={eased.HeadingGoal:x} angles={eased.AngleX:x},{eased.AngleZ:x} mode={eased.Mode:x} bank={view.Host.Sound.MusicBankLoading} pending={view.Host.Sound.PendingMusic} fx1={view.State.Screen.Effects[1].Red >> 8}");
                 if (!frames.Contains(done)) continue;

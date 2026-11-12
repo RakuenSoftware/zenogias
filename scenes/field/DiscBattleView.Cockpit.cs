@@ -15,16 +15,19 @@ public partial class DiscBattleView
     private void PrepareCockpit(BattleCockpitFrame cockpit)
     {
         var state = Encounter.State;
-        GearCockpit.Flags(Encounter, out bool shown, out bool decorated);
-        if (!shown || !GearFuelLine.Visible(state)) { _cockpitTurn = -1; cockpit.Set(false, false, 0, 0); return; }
-        var actor = state[state.Cycle.Slot]; var gear = actor.Character.Gear;
-        if (_cockpitTurn != state.Cycle.Requested)
+        // The slot is the turn's, or slot 0 when battle event op 42 ran 8007ff14(0) (BattleState.EventCockpit).
+        GearCockpit.Flags(Encounter, out bool shown, out bool decorated, out int slot);
+        if (!shown || !GearFuelLine.Visible(state, slot)) { _cockpitTurn = -1; cockpit.Set(false, false, 0, 0); return; }
+        var actor = state[slot]; var gear = actor.Character.Gear;
+        // An event's cockpit latches once when it opens; a turn's once per turn.
+        long latch = state.EventCockpit >= 0 ? -2 - state.EventCockpit : state.Cycle.Requested;
+        if (_cockpitTurn != latch)
         {
             if (gear.Hp < 0 || gear.Hp > uint.MaxValue || gear.MaxHp < 0 || gear.MaxHp > uint.MaxValue) throw new InvalidOperationException("The Gear's HP does not fit the panel latch.");
-            if (!GearCommandPanel.Latch(out var values, state.Cycle.Slot, gear.Status7c, gear.Status80, (int)gear.Fuel, (int)gear.MaxFuel, gear.EngineOutput, XenogearsCombatRules.GearPowerScale(actor), gear.PowerTrait0, gear.PowerTrait2,
+            if (!GearCommandPanel.Latch(out var values, slot, gear.Status7c, gear.Status80, (int)gear.Fuel, (int)gear.MaxFuel, gear.EngineOutput, XenogearsCombatRules.GearPowerScale(actor), gear.PowerTrait0, gear.PowerTrait2,
                     actor.Character.CommandLoadout, XenogearsCombatRules.GearAgility(actor), actor.GearDefenceLoss, (uint)gear.Hp, (uint)gear.MaxHp, actor.HyperGauge, Encounter.World.AdvancedDeathblows, actor.Character.Level, gear.Id, actor.AttackLevel)
                 || !GearCommandPanel.TryBuild(values, out var panel)) throw new InvalidOperationException("The Gear cockpit panel cannot be latched.");
-            cockpit.BeginTurn(panel); _cockpitTurn = state.Cycle.Requested;
+            cockpit.BeginTurn(panel); _cockpitTurn = latch;
         }
         cockpit.Set(true, decorated, gear.Fuel, gear.MaxFuel);
     }

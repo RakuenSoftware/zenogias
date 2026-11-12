@@ -17,10 +17,12 @@ public static class GearFuelLine
 {
     public const int Capacity=9;
 
-    public static bool Visible(BattleState battle)
+    public static bool Visible(BattleState battle)=>Visible(battle,battle.Cycle.Slot);
+    /// <summary>8007ff14's test for one slot: a mounted combatant that is not character 7 (800d2d24[slot] != 7).</summary>
+    public static bool Visible(BattleState battle,int slot)
     {
-        if(battle.Cycle.Slot is <0 or >2)return false;
-        var actor=battle[battle.Cycle.Slot];return actor.Filled && actor.Mounted && actor.Character.Id!=7;
+        if(slot is <0 or >2)return false;
+        var actor=battle[slot];return actor.Filled && actor.Mounted && actor.Character.Id!=7;
     }
 
     /// <summary>Append the line's glyphs in retail draw order; false for an unrepresentable value.</summary>

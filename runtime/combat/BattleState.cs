@@ -118,6 +118,9 @@ public struct DamagePacket
 {
     public int Type;
     public long Amount;
+    /// <summary>The record's running total (+24h + 2 * slot) and its kind (+3ch + slot) as 80085454 left them at the action's
+    /// commit; the "total damage" display shows the last displayed slot's (800bd1fc -> 800c3d38 / 800d3630).</summary>
+    public int Total, TotalKind;
 }
 
 public struct FormationRow
@@ -134,6 +137,47 @@ public sealed class StatusExpiration
 
 /// <summary>The turn routine's end poses (80072238 -> 800bfe48, after the turn's status 80071a38): the battle loop waits while
 /// the sprites take the poses their status names. Requested only when a presenter (the action playback) draws them.</summary>
+/// <summary>
+/// The condition message after a turn (80071964 then 80071ae0, from the enemy turn's end 80071e04 and the party member's
+/// 80072100), while the message byte 800d2caf is set and none of the turn's hit slots (800d2c94) was defeated (800c48e8):
+/// the text [800d39f0] entry (the interface container's part 37) rendered into label 7 (odd plane of the pair 6 / 7), three
+/// frames; label 7 and window 4 shown (80079e18(7)) for 3bh frames or until a pad input (800d3014 other than 8); hidden
+/// (80079e4c(7)) and one frame more.
+/// </summary>
+public sealed class BattleMessage
+{
+    public enum Step : byte { None, Rendering, Shown, Closing, Done }
+    public Step Stage;
+    public int Frames, Text;
+    /// <summary>Counts each message rendered (for the presentation).</summary>
+    public long Rendered;
+    /// <summary>A button was newly pressed this battle frame (the pad decoder's input code 800d3014 other than 8).</summary>
+    public bool Pressed;
+
+    /// <summary>One battle frame of the message after a turn; true once it is over (or there is none).</summary>
+    public bool Advance(int message, bool defeatedHit)
+    {
+        switch (Stage)
+        {
+            case Step.None:
+                if (message == 0 || defeatedHit) { Stage = Step.Done; return true; }
+                Text = message; Rendered++; Stage = Step.Rendering; Frames = 3; return false;
+            case Step.Rendering:
+                if (--Frames > 0) return false;
+                Stage = Step.Shown; Frames = 0x3b; return false;
+            case Step.Shown:
+            {
+                bool pressed = Pressed; Pressed = false;
+                if (!pressed && --Frames > 0) return false;
+                Stage = Step.Closing; return false;
+            }
+            case Step.Closing:
+                Stage = Step.Done; return true;
+            default: return true;
+        }
+    }
+}
+
 public sealed class TurnEndPoses
 {
     public bool Presented;
@@ -185,11 +229,49 @@ public sealed class BattleState
     public StatusExpiration StatusExpiration { get; } = new();
     public BattleTiming Timing { get; } = new();
     public TurnEndPoses TurnEnd { get; } = new();
+    public BattleMessage Message { get; } = new();
     public BattleControls Controls { get; } = new();
     public BattleItems Items { get; } = new();
     public BattleSelection Selection { get; } = new();
     public AbilityTargets AbilityTargets { get; }
     public BattleDamageDisplays Displays { get; } = new();
+    /// <summary>800d2d70 + 2 * slot / 800d2d5c + slot: the turn's running result totals and their kinds (ffh: none), cleared
+    /// by 80085350 at the turn's start (80071bd8) and when an enemy's plan plays (80079790).</summary>
+    public readonly int[] RunningTotals = new int[SlotCount], RunningTotalKinds = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+
+    /// <summary>800c3e8c: the next name label a plan's name row renders into (1 at each turn's start, 80071b94).</summary>
+    public int NameLabelCounter = 1;
+
+    /// <summary>80085350: every running total 0, its kind ffh.</summary>
+    public void ClearRunningTotals() { Array.Clear(RunningTotals); Array.Fill(RunningTotalKinds, 0xff); }
+
+    /// <summary>80085454's totals for one committed result row (the action's packets): per slot, a damage (kind 0 or 5) adds
+    /// to a damage total and is subtracted from a heal total (the sign deciding the kind: 0 when the damage is the larger),
+    /// a heal (kind 2) the other way round (kind 2 when the heal is the larger); any other running kind is replaced by the
+    /// packet's amount and kind; kinds 1, 3, 4 and none (ffh) leave the total. Each packet then carries its slot's total.</summary>
+    public void CommitTotals(Span<DamagePacket> packets)
+    {
+        for (int slot = 0; slot < SlotCount; slot++)
+        {
+            ref var packet = ref packets[slot]; int kind = packet.Type & 0xff, amount = (int)(packet.Amount & 0xffff);
+            ref int total = ref RunningTotals[slot]; ref int running = ref RunningTotalKinds[slot];
+            bool damage = kind is 0 or 5, heal = kind == 2;
+            if (damage || heal)
+            {
+                int same = damage ? running is 0 or 5 ? 1 : 0 : running == 2 ? 1 : 0, opposite = damage ? running == 2 ? 1 : 0 : running is 0 or 5 ? 1 : 0;
+                if (same != 0) total = (ushort)(total + amount);
+                else if (opposite != 0)
+                {
+                    // 80085524..800855ac / 8008557c..800855ac: signed halfwords; the larger side keeps (or takes) the kind.
+                    int difference = (short)amount - (short)total;
+                    if (difference < 0) total = (ushort)((short)total - (short)amount);
+                    else { total = (ushort)difference; running = damage ? 0 : 2; }
+                }
+                else { total = amount; running = kind; }
+            }
+            packet.Total = total; packet.TotalKind = running;
+        }
+    }
     public EnemyDecisions Decisions { get; } = new();
     public BattleCinematicState? Script;
     public bool[,] PlayerForms { get; }=new bool[3,2];
@@ -214,9 +296,15 @@ public sealed class BattleState
     public int DeathblowsTriggered;
     /// <summary>Retail Gear attack input: completed inputs this turn ([800c3eac]+2e7h), the opened Deathblow tier (+2cch, -1 when closed) and the level latched at turn start (800d2c34).</summary>
     public int GearStep, GearTier = -1, GearTurnLevel;
+    /// <summary>The code (strength - 1) of each Gear input this turn, by +2e7h at the input (80083ed0: the code 80086f98 takes).</summary>
+    public readonly byte[] GearInputs = new byte[8];
     public bool FormationCommitted;
     public int EscapeRoll;
     public bool EscapeSucceeded;
+    /// <summary>The slot whose Gear cockpit a battle event opened (event op 42 -> 8007ff14(0): the turn setup's latch
+    /// 8009a2d4, the panel 80089af8 and fuel line 800898f0, work2 +adh / +c7h = 1), -1 when none; op 43 -> 800800e8 clears
+    /// +adh / +c7h / +a8h again.</summary>
+    public int EventCockpit = -1;
     public BattleRewards Rewards { get; set; } = new();
     public bool HealBaseStats;
     public int DamageResultMask,RecoveryMask;
