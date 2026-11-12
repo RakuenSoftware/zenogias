@@ -188,12 +188,18 @@ internal static class ActorCases
             var seats = item.GetProperty("seats"); for (int slot = 0; slot < 3; slot++) host.Menus.SeatsAtOpen[slot] = seats[slot].GetInt32();
             vm.RidingFlags();
         }
+        else if (item.TryGetProperty("call", out var toggleCall) && toggleCall[0].GetInt64() == 0x800ace90)
+        {
+            // 800ace90 from the field main loop (80078930): the marks, then 800ad978(1).
+            var seats = item.GetProperty("seats"); for (int slot = 0; slot < 3; slot++) host.Menus.SeatsAtOpen[slot] = seats[slot].GetInt32();
+            vm.GearToggle();
+        }
         else if (item.TryGetProperty("call", out var walkCall)) vm.WalkTo(walkCall[1].GetInt32());   // 80099ac0 called directly
         else vm.Step();
         var after = item.GetProperty("after");
         var expectedVars = Convert.FromHexString(after.GetProperty("vars").GetString()!);
         for (int offset = 0; offset < 0x800; offset += 2)
-            if (BinaryPrimitives.ReadUInt16LittleEndian(expectedVars.AsSpan(offset)) != bank.Read(offset, true)) return $"variable 0x{offset:x}";
+            if (BinaryPrimitives.ReadUInt16LittleEndian(expectedVars.AsSpan(offset)) != bank.Read(offset, true)) return $"variable 0x{offset:x} retail {BinaryPrimitives.ReadUInt16LittleEndian(expectedVars.AsSpan(offset)):x4}, runtime {bank.Read(offset, true):x4}";
         for (int actor = 0; actor < ActorCount; actor++)
         {
             string? difference = RetailCases.Diff(vm.Entities[actor], after.GetProperty("entities")[actor]);
@@ -334,7 +340,9 @@ internal static class ActorCases
         }
         if (after.TryGetProperty("seats", out var seatsAfter))
         {
-            for (int slot = 0; slot < 3; slot++) if (seatsAfter[slot].GetInt32() != host.Menus.SeatsAtOpen[slot]) return $"8006be2c slot {slot} retail {seatsAfter[slot].GetInt32()}, runtime {host.Menus.SeatsAtOpen[slot]}";
+            // 800ace90 on an empty slot (80062590 word 0xff): 8001acf0 reads past the character records; that mark is never read.
+            bool toggle = item.TryGetProperty("call", out var called) && called[0].GetInt64() == 0x800ace90;
+            for (int slot = 0; slot < 3; slot++) if (!(toggle && Ints("characters")[slot] == 0xff) && seatsAfter[slot].GetInt32() != host.Menus.SeatsAtOpen[slot]) return $"8006be2c slot {slot} retail {seatsAfter[slot].GetInt32()}, runtime {host.Menus.SeatsAtOpen[slot]}";
             if (after.GetProperty("running").GetInt32() != vm.Actor) return $"800afd1c retail {after.GetProperty("running").GetInt32()}, runtime {vm.Actor}";
         }
         if (after.TryGetProperty("drawn_objects", out var drawnObjects))
