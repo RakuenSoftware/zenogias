@@ -52,7 +52,9 @@ public sealed partial class XenoSceneBindings
             encounters.BeginFoot(world, encounters.Arrival ?? throw new InvalidOperationException("The map parks the Gears before its arrival."));
         ParkedGears(world, encounters);
         // A ship parked while the party walks (state 1, after leaving the Gears) is not the party's mover.
-        if (encounters.Gear != null || encounters.Ship is { State: not 1 })
+        // A type without a boarding branch leaves the party aboard a hull parked in phase 1 (8008e864 -> 8008ea9c): the tasks keep
+        // running with nobody under the pad, as the ship's frames do.
+        if (encounters.Gear != null || encounters.Ship is { State: not 1 } || encounters.Stranded)
         {
             var controlled = encounters.Ship;
             // 8009bd3a: the camera heading; up on the pad moves along the camera's view (80090e14).
@@ -68,10 +70,15 @@ public sealed partial class XenoSceneBindings
                 if (hullGround.Ok) hull.Y = hullGround.Position.Y;
                 // y grows downward on the map: a positive lift sinks the hull (8008f0bc), a negative one raises it.
                 hull.Y -= controlled.Lift / 4096f / 64f;
+                // Instances 0 and 1 take RotMatrixYXZ(-(+0x70 >> 12), +0x48, 8009bd3c) (8008ed48..8008ed8c, 8008f174..8008f1c0);
+                // the scene's axes are the draw's with y negated (S.R.S, S = diag(1, -1, 1)).
+                var turned = default(Xeno.Battling.BattlingMatrix);
+                Xeno.Battling.BattlingMath.RotMatrixYXZ((short)-(controlled.Pitch >> 12), (short)controlled.Heading, (short)controlled.Roll, ref turned);
+                var flip = new Basis(new Vector3(1, 0, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1));
+                var basis = flip * new Basis(new Vector3(turned.M00, turned.M10, turned.M20) / 4096f, new Vector3(turned.M01, turned.M11, turned.M21) / 4096f, new Vector3(turned.M02, turned.M12, turned.M22) / 4096f) * flip;
                 foreach (string part in new[] { "100", "101" })
-                    if (scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Rotation = new(0, controlled.Heading * Mathf.Tau / 4096, 0); model.Visible = part == "100" || !controlled.PartsHidden; }
+                    if (scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Basis = basis; model.Visible = part == "100" || !controlled.PartsHidden; }
             }
-            if (encounters.Stranded) throw new NotSupportedException("The party re-boarded a Yggdrasil type without a branch in 8008e834..8008e864: the hull stays parked (phase 1) with nobody under the pad; retail leaves the map there.");
             if (controlled != null) Parts(controlled);
             if (encounters.Gear is { } gear)
             {

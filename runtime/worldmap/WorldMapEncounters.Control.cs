@@ -76,7 +76,13 @@ public sealed partial class WorldMapEncounters
         var travel = world.WorldMap; var rules = Package.Controls ?? throw new InvalidOperationException("The installed map predates the converted Yggdrasil control.");
         if (!travel.Aboard) throw new InvalidOperationException("A mode-1 Yggdrasil arrival needs the party aboard (travel flag 0x4000).");
         int x = place.X >> 12, z = place.Z >> 12, heading = place.Heading & 0xffff;
-        Ship = new WorldMapShip(Package, rules, travel.TravelMode(false), travel.YggdrasilType, x << 12, z << 12, heading, world.PartyCount);
+        // 8008e358: travel mode 7 flies (phase 2) from the arrival place at the arrival's height 8009c5b0.
+        Ship = travel.TravelMode(false) == 7
+            ? WorldMapShip.Flying(Package, rules, travel.YggdrasilType, x << 12, place.Y ?? throw new InvalidOperationException("A travel-mode-7 arrival reads the arrival place's y (8008e388, 8009c5b0), which the arrival left unset."), z << 12, heading, world.PartyCount)
+            : new WorldMapShip(Package, rules, travel.TravelMode(false), travel.YggdrasilType, x << 12, z << 12, heading, world.PartyCount);
+        Ship.Camera = Camera;
+        // 8008e300 / 8008e3a0: the init writes its place (with its height) to 8009d55c.
+        _partyX = Ship.X; _partyZ = Ship.Z; _partyY = Ship.Y;
         // 8008e458..8008e470: the init stores the place (8008e034) and the heading as the saved ones before the first frame
         // turns from them.
         Ship.Store(travel); EnterSpacing(rules);
@@ -136,6 +142,7 @@ public sealed partial class WorldMapEncounters
     private void ParkShip(XenoWorld world, WorldMapControlRules rules)
     {
         Ship = WorldMapShip.Parked(Package, rules, world.WorldMap);
+        if (Ship != null) Ship.Camera = Camera;
         if (Ship != null) Ship.Cylinders ??= new WorldMapCylinders();
     }
 
@@ -155,7 +162,7 @@ public sealed partial class WorldMapEncounters
         // 8008a494: the player task fills the trail at its place; 8008c63c fills it again at the riding leader's.
         Trail = new WorldMapPartyTrail(rules, place.X, place.Z, place.Heading);
         Gear = new WorldMapGear(Package, rules, Ship, Trail, place);
-        _partyX = Gear.X; _partyZ = Gear.Z;    // 8008c608..8008c62c: 8009d55c
+        _partyX = Gear.X; _partyZ = Gear.Z; _partyY = Gear.Y;    // 8008c608..8008c62c: 8009d55c
         for (int slot = 1; slot < 3; slot++)
             Followers[slot - 1] = world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { Mounted: true } ? new WorldMapGearFollower(rules, Ship, Trail, 4 + slot, place) : null;
         // 8008c4bc..8008c50c: a riding slot's Gear is on the map (variable word 21 + 3 * slot = 0x400); each init then stores
@@ -182,7 +189,7 @@ public sealed partial class WorldMapEncounters
         // here on, a Gear drive and a re-board included (nothing stops them: 800977a8 / 800977c4 / 800977e0 have no caller).
         StartSeaObjects(world);
         Trail = new WorldMapPartyTrail(rules, place.X, place.Z, place.Heading);
-        _partyX = place.X; _partyZ = place.Z;    // 8008a414..8008a43c: 8009d55c
+        _partyX = place.X; _partyZ = place.Z; _partyY = null;    // 8008a414..8008a43c: 8009d55c
         _parkedGear = ParkedTask(world, rules, 0) as WorldMapGear;
         // 8008d45c..8008d4b4: a riding slot's Gear starts at the arrival place (travel mode 2 with the leader on foot); a walking
         // slot's stands parked (8008c364).
@@ -247,7 +254,7 @@ public sealed partial class WorldMapEncounters
         CopyGearBytes(world);
         // 800715cc..800715d8: all three bytes cleared, an empty slot's as well.
         for (int slot = 0; slot < 3; slot++) SetInGear(world, slot, false);
-        _partyX = Gear!.X; _partyZ = Gear.Z;
+        _partyX = Gear!.X; _partyZ = Gear.Z; _partyY = null;
         _parkedGear = Gear;
         for (int slot = 1; slot < 3; slot++)
             if (Followers[slot - 1] is { } follower)
@@ -311,7 +318,7 @@ public sealed partial class WorldMapEncounters
             TravelMode = rides ? 2 : 1;
         }
         if (Gear == null) return any;
-        _partyX = x; _partyZ = z;
+        _partyX = x; _partyZ = z; _partyY = null;
         return true;
     }
 
@@ -345,7 +352,7 @@ public sealed partial class WorldMapEncounters
             Package.Program.ExpectCylinders(); Package.Program.ExpectPartyMembers();
             cylinders.Test(Package, x, Package.GroundHeight(x, z), z, 0x10, 0x20); cylinders.Count = 0;
         }
-        _partyX = x; _partyZ = z;
+        _partyX = x; _partyZ = z; _partyY = null;
         PartyTasks(world, null);
         Ship?.ParkedFrame(world.WorldMap, world.PartyCount);
     }
@@ -382,6 +389,16 @@ public sealed partial class WorldMapEncounters
             if (GearTask(slot) is { } task) { task.Frame(world.WorldMap, InGear(world, slot), world.PartyIdentity(slot)); StoreGear(world, slot, task.X, task.Z, task.Heading); }
     }
 
+    /// <summary>80097770 from the Yggdrasil task to the camera tasks (slots 9 and 10), which read them in this frame's later pass.
+    /// Slots 8 (the hull's turning parts, 800907f4) and 11 (the screen offset 8009be0c, 800922ac) are not modelled: nothing the
+    /// scene draws reads them.</summary>
+    private void ShipMessages(WorldMapShip ship)
+    {
+        if (Camera is not { } camera) return;
+        foreach (var (slot, message) in ship.Messages)
+            if (slot == 9) camera.MessageWorld(message); else if (slot == 10) camera.MessageCamera(message);
+    }
+
     /// <summary>One map frame of the controlled mover, then the map loop's encounter check over its exit group.
     /// Returns what the ship asked for (exit, dock, bridge); a Gear's circle in an exit sets Confirmed.</summary>
     public WorldMapShipEvent AdvanceControl(XenoWorld world, int held, int pressed, int camera, bool busy)
@@ -405,15 +422,17 @@ public sealed partial class WorldMapEncounters
             });
             if (confirm) Confirmed = 1;
             // 8009d55c: the party's place follows the leader's Gear while it drives or walks into the ship (8008ceb0).
-            if (gear.State is 1 or 0xb) { _partyX = gear.X; _partyZ = gear.Z; }
-            if (Ship is { } parked && parked.ParkedFrame(world.WorldMap, world.PartyCount))
+            if (gear.State is 1 or 0xb or 0x31 or 0x32) { _partyX = gear.X; _partyZ = gear.Z; _partyY = gear.Y; }
+            bool board = Ship is { } parkedShip && parkedShip.ParkedFrame(world.WorldMap, world.PartyCount);
+            if (Ship != null) ShipMessages(Ship);
+            if (board && Ship is { } parked)
             {
                 // 8008e7d4..8008eafc: aboard; every present slot sits in its Gear, the timers reset (now the aboard period), the
                 // party's place is the ship's and no exit or message is shown.
                 // 8008ea9c..8008ead8: slot 0's byte, and slots 1 and 2 when present.
                 for (int slot = 0; slot < 3; slot++) if (slot == 0 || world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot) SetInGear(world, slot, true);
                 Reset(world.WorldMap.Flags);
-                _partyX = parked.X; _partyZ = parked.Z;
+                _partyX = parked.X; _partyZ = parked.Z; _partyY = parked.Y;   // 8008e7e0: the hull's place
                 for (int slot = 1; slot < 3; slot++) _aboardGear[slot - 1] = GearTask(slot) is { } task ? (task.X, task.Z, task.Heading) : null;
                 Gear = null; Followers[0] = Followers[1] = null; _parkedFollowers[0] = _parkedFollowers[1] = null;
                 if (parked.TravelMode != 0) TravelMode = parked.TravelMode;
@@ -437,7 +456,8 @@ public sealed partial class WorldMapEncounters
                 if (_gearTask[slot]) _aboardGear[slot - 1] = (ship.X, ship.Z, ship.Heading);
             }
             happened = ship.Frame(held, pressed, camera, Surface, world.WorldMap);
-            _partyX = ship.X; _partyZ = ship.Z; stepped = ship.Stepped;
+            ShipMessages(ship);
+            _partyX = ship.X; _partyZ = ship.Z; _partyY = ship.Y; stepped = ship.Stepped;
             if (happened == WorldMapShipEvent.Disembarked)
             {
                 // 8008f918..8008f980: each present slot sits in its Gear; 80075228 resets the timers (now the foot period).

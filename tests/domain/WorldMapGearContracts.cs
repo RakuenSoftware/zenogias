@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.IO;
 using System.Text.Json;
 
@@ -31,7 +32,7 @@ internal static class WorldMapGearContracts
             else throw new Exception("Unknown Gear case " + name);
         }
         Console.WriteLine($"XENO_WORLDMAP_GEAR_CONTRACT_PASS cases={cases} frames={frames} parked_checks={parked} board_frame={boardFrame} rise_frames={riseFrames}");
-        Console.WriteLine($"XENO_WORLDMAP_PARTY_CONTRACT_PASS scripted={stats.Cases} steps={stats.Steps} member_rows={stats.Members} gear_rows={stats.Gears} ship_rows={stats.Ships} emitter_checks={stats.Emitters} refused={string.Join(',', stats.Refused)}");
+        Console.WriteLine($"XENO_WORLDMAP_PARTY_CONTRACT_PASS scripted={stats.Cases} steps={stats.Steps} member_rows={stats.Members} gear_rows={stats.Gears} ship_rows={stats.Ships} emitter_checks={stats.Emitters} camera_rows={stats.Cameras} flight_rows={stats.Flights} ship_calls={stats.ShipCalls} refused={string.Join(',', stats.Refused)}");
     }
 
     private static int I(JsonElement row, int index) => row[index].GetInt32();
@@ -203,7 +204,7 @@ internal static class WorldMapGearContracts
         return count + 1;
     }
 
-    private sealed class ScriptStats { public int Cases, Steps, Members, Gears, Ships, Emitters; public readonly System.Collections.Generic.List<string> Refused = new(); }
+    private sealed class ScriptStats { public int Cases, Steps, Members, Gears, Ships, Emitters, Cameras, Flights, ShipCalls; public readonly System.Collections.Generic.List<string> Refused = new(); }
 
     /// <summary>A scripted case (tests/validate_worldmap_gears.py case()): the party per slot (ids, in-Gear bytes, Gears), the
     /// arrival's Begin (aboard, the leader riding, or the leader on foot), then every step: an on-foot frame runs
@@ -231,7 +232,7 @@ internal static class WorldMapGearContracts
         travel.Flags = (ushort)c.GetProperty("flags").GetInt32(); travel.YggdrasilX = (ushort)I(ygg, 0); travel.YggdrasilY = (ushort)I(ygg, 1); travel.YggdrasilZ = (ushort)I(ygg, 2); travel.YggdrasilHeading = (ushort)I(ygg, 3);
         var headings = c.GetProperty("gear_headings"); for (int slot = 0; slot < 3; slot++) travel.Saved[3 + slot] = (ushort)I(headings, slot);
         var place = c.GetProperty("place");
-        var arrival = new WorldMapArrivalPlace(I(place, 0), 0, I(place, 1), c.GetProperty("heading").GetInt32(), WorldMapArrivalSource.SavedPlace);
+        var arrival = new WorldMapArrivalPlace(I(place, 0), c.TryGetProperty("place_y", out var placeY) ? placeY.GetInt32() : 0, I(place, 1), c.GetProperty("heading").GetInt32(), WorldMapArrivalSource.SavedPlace);
         // 80073300 at the entry: the saved place the members' inits read (+0x1820..+0x1824) is the arrival's here.
         // 8008a4e0..8008a514 (task 1's init, before tasks 2 and 3): its place and heading; on foot the place is the arrival's,
         // riding or aboard it is still the cleared origin.
@@ -247,6 +248,9 @@ internal static class WorldMapGearContracts
         else if (I(inGear, 0) != 0) owner.BeginGears(world, arrival);
         else owner.BeginFoot(world, arrival);
         if (owner.TravelMode != mode) throw new Exception($"{name}: travel mode {owner.TravelMode}, retail {mode}.");
+        // With the camera tasks (slots 9 and 10 after the movers; their inits after the ship's, 80091430 / 80091b54).
+        bool camera = c.TryGetProperty("camera", out var withCamera) && withCamera.GetInt32() != 0;
+        if (camera) owner.StartCamera(mode, c.GetProperty("heading").GetInt32());
         var steps = c.GetProperty("steps"); stats.Cases++;
         var emitters = new System.Collections.Generic.Dictionary<int, bool>();
         int[] groups = [0x2c, 0x2d, 0x2e, 0x30, 0x31, 6, 7];
@@ -260,8 +264,9 @@ internal static class WorldMapGearContracts
                 {
                     int held = f.GetProperty("held").GetInt32(), pressed = f.GetProperty("pressed").GetInt32();
                     if (nextToggle) owner.FadeFrames = 0;
-                    if (owner.Gear != null || owner.Ship is { State: not (0 or 1) } || owner.Ship is { Wait: > 0 } || owner.Stranded) owner.AdvanceControl(world, held, pressed, 0, false);
+                    if (owner.Gear != null || owner.Ship is { State: not (0 or 1) } || owner.Ship is { Wait: > 0 } || owner.Stranded) owner.AdvanceControl(world, held, pressed, camera ? owner.Camera!.Yaw & 0xfff : 0, false);
                     else { var lead = f.GetProperty("tasks")[0]; owner.Advance(world, I(lead, X), I(lead, Z), I(lead, Heading), false); }
+                    if (camera) owner.CameraFrame(held, c.GetProperty("heading").GetInt32());
                 }
                 else if (kind == "resume") owner.ResumeTasks();
                 else if (kind == "toggle" && owner.Gear == null)
@@ -270,13 +275,8 @@ internal static class WorldMapGearContracts
                     owner.FootToggle(world, 3, false, I(lead, X), I(lead, Z));
                 }
             }
-            catch (NotSupportedException refused)
-            {
-                // A precise refusal ends the case where the retail state is not converted; it must be one the case expects.
-                if (!name.StartsWith("reboard_type3", StringComparison.Ordinal)) throw;
-                stats.Refused.Add($"{name}@{index}:{refused.Message[..Math.Min(40, refused.Message.Length)]}");
-                break;
-            }
+            catch (Exception error) { throw new Exception($"{name} step {index}: {error.Message}", error); }
+            if (camera && kind == "frame") Flight(name, index, f, owner, stats);
             foreach (var call in f.GetProperty("calls").EnumerateArray())
             {
                 long routine = call[0].GetInt64(); int group = call[1].GetInt32();
@@ -294,6 +294,42 @@ internal static class WorldMapGearContracts
             stats.Steps++;
         }
         return steps.GetArrayLength();
+    }
+
+    /// <summary>The camera record and tasks against the oracle (8009bd38 pitch / yaw / roll, 8009d3f0, slots 9 and 10's state and
+    /// message), the flight's words while the ship flies or lands, and the ship's emitter and music calls this frame.</summary>
+    private static void Flight(string name, int index, JsonElement f, WorldMapEncounters owner, ScriptStats stats)
+    {
+        string at = $"{name} step {index}"; var camera = owner.Camera!; var words = f.GetProperty("camera"); var tasks = f.GetProperty("camera_tasks");
+        int[] own = [camera.Pitch, camera.Yaw, camera.Roll, camera.Distance, camera.WorldState, camera.WorldMessage, camera.CameraState, camera.CameraMessage];
+        int[] retail = [I(words, 0), I(words, 1), I(words, 2), I(words, 3), I(tasks, 0), I(tasks, 1), I(tasks, 2), I(tasks, 3)];
+        if (!own.AsSpan().SequenceEqual(retail)) throw new Exception($"{at}: camera [{string.Join(',', own)}], retail [{string.Join(',', retail)}].");
+        // Slot 10's +0x50 step, +0x54 / +0x58 the wanted distance and pitch, +0x60 the pitch in 20.12; slot 9's place +0x28..+0x30.
+        int[] ownSlots = [camera.Index, camera.WantedDistance, camera.WantedPitch, camera.PitchAccumulated, camera.Place[0], camera.Place[1], camera.Place[2]];
+        int[] retailSlots = [I(tasks, 6), I(tasks, 7), I(tasks, 8), I(tasks, 9), I(tasks, 10), I(tasks, 11), I(tasks, 12)];
+        if (!ownSlots.AsSpan().SequenceEqual(retailSlots)) throw new Exception($"{at}: camera slots [{string.Join(',', ownSlots)}], retail [{string.Join(',', retailSlots)}] (ship state {owner.Ship?.State} riders {owner.Ship?.Riders} messages {string.Join(' ', owner.Ship?.Messages ?? new())} camera msg {camera.CameraMessage}).");
+        stats.Cameras++;
+        if (owner.Ship is not { } ship) return;
+        if (ship.State is 2 or 0x10)
+        {
+            var flight = f.GetProperty("flight"); var mine = ship.FlightWords();
+            // +0x58, +0x5c, +0x60, +0x64, +0x68 (the landing ground, phase 0x10 only), +0x6c, +0x70, +0x78 (landing only), +0x7c.
+            for (int word = 0; word < 9; word++)
+            {
+                if (word is 4 or 7 && ship.State != 0x10) continue;
+                if (mine[word] != I(flight, word)) throw new Exception($"{at}: flight word {word} {mine[word]:x}, retail {I(flight, word):x} (all [{string.Join(',', mine)}] vs {flight}).");
+            }
+            stats.Flights++;
+        }
+        string Call(JsonElement call) => $"{call[0].GetInt64():x8}({string.Join(',', call.EnumerateArray().Skip(1).Select(v => v.GetInt64()))})";
+        int[] groups = [0, 1, 2, 3, 4, 0x3c, 0x3d, 0x3e, 0x3f];
+        var retailCalls = f.GetProperty("calls").EnumerateArray().Where(call => call[0].GetInt64() is 0x80089160 or 0x800894c8 && Array.IndexOf(groups, call[1].GetInt32()) >= 0 || call[0].GetInt64() is 0x8003a89c or 0x800767d4).Select(Call).ToList();
+        var ownCalls = ship.Calls.Where(call => Array.IndexOf(groups, call.Arguments[0]) >= 0).Select(call => $"{call.Routine:x8}({string.Join(',', call.Arguments)})")
+            .Concat(ship.MusicCalls.Select(call => call.Routine == WorldMapShip.MusicVolume ? $"{call.Routine:x8}({call.A},{call.B})" : $"{call.Routine:x8}({call.A})")).ToList();
+        // Retail logs each call where it is made: the music calls come before the boarding's emitter start (8008e9dc), after the
+        // launch's (8008f6dc: none then), and the landing's switch before its stops (8008f760 / 8008f838).
+        if (!ownCalls.OrderBy(x => x).SequenceEqual(retailCalls.OrderBy(x => x))) throw new Exception($"{at}: ship calls [{string.Join(' ', ownCalls)}], retail [{string.Join(' ', retailCalls)}].");
+        stats.ShipCalls += ownCalls.Count;
     }
 
     private static void Compare(string name, int index, JsonElement f, XenoWorld world, WorldMapEncounters owner, WorldMapControlRules rules, WorldMapPackage map, ScriptStats stats)

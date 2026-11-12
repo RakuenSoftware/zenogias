@@ -69,9 +69,12 @@ public sealed partial class WorldMapEncounters
         var effects = Effects ?? throw new InvalidOperationException("The draw task runs the emitters before the set-up's 80088f64.");
         // The Yggdrasil task (slot 7) runs before the draw task: its emitter calls this frame reach 80089748.
         if (Ship != null) foreach (var call in Ship.Calls) WorldMapCutsceneRoutines.Emitters(effects, call.Routine, call.Arguments);
+        if (Departure != null) foreach (var call in Departure.Calls) WorldMapCutsceneRoutines.Emitters(effects, call.Routine, call.Arguments);
         effects.Frame(random, Package.Program.Yggdrasil.Arctangent);
         Packets.Clear(); WorldMapParticleDraw.Draw(Package.Program, effects, view, targetX, targetZ, Package, Package.Program.Projection, centreY, Packets);
         ObjectEmitters(effects);
+        // 800983a0 (80071b14) wrote 1f8000aa = 0; the object tasks run after it.
+        Ship?.Drawn(SeaObjects is { } objects && objects.Tasks.Count > 0);
     }
 
     /// <summary>The object tasks' emitter calls this frame. 8007272c registers the configuration's object tasks after the

@@ -102,7 +102,7 @@ public sealed partial class WorldMapEncounters
     /// name="busy"/> is a pending menu or departure.</summary>
     public bool Advance(XenoWorld world, int x, int z, int heading, bool busy)
     {
-        _partyX = x; _partyZ = z;
+        _partyX = x; _partyZ = z; _partyY = null;
         if (Formation >= 0) return false;
         if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _entered = true; }
         StartSeaObjects(world);
@@ -152,7 +152,9 @@ public sealed partial class WorldMapEncounters
     public bool AdvanceDeparture(XenoWorld world)
     {
         if (Departure is not { } ship || DepartureFinished != 0) return false;
+        ship.Camera ??= Camera;
         bool done = ship.Advance(); ship.Store(world.WorldMap); DepartureFrames++;
+        if (Camera is { } camera) foreach (var (slot, message) in ship.Messages) if (slot == 9) camera.MessageWorld(message);
         // The runner (80097800) passes the object tasks (slots 15..) after the ship (slot 7) while it flies the departure too.
         SeaObjects?.Advance(world);
         if (done) { DepartureFinished = _departureMode; Enabled = false; }

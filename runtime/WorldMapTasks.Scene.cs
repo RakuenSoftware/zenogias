@@ -294,6 +294,11 @@ public sealed partial class WorldMapTasks
         if (_leaving || _battle) return;
         Run(world, _update, "party update");
         var stepped = _step(world); if (stepped != Error.Ok) throw new InvalidOperationException("World-map frame failed: " + stepped);
+        // The Yggdrasil's music calls (8003a89c on the playing piece; 800767d4 the record's piece b+7 or b+5 from the start at 0x7f).
+        if (_owner.Ship is { } yggdrasil)
+            foreach (var (routine, a, b) in yggdrasil.MusicCalls)
+                if (routine == WorldMapShip.MusicVolume) _music.Sound.FadeMusic(a, b);
+                else { _music.Sound.PlayMusic(_music.MapFile(a), _music.Bank); _music.Sound.FadeMusic(0x7f, 0); }
         // The draw task (slot 14) after the movers, in its order: 80089748 and 80089c78 (80071a98 / 80071aa0, with the scene
         // camera's view), the landmark draw 800848f4 over the object tasks' instances (80071ac0), then the draw clock (80071b44).
         // Slots 9 and 10 after the movers (the held pad turns the heading by L1/R1), then the draw task's view 80097440.

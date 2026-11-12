@@ -38,7 +38,7 @@ import sys
 from pathlib import Path
 
 from unicorn import UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_S1,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_V1
+from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_S1,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_V1
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.xenogears_disc import XenogearsDisc
@@ -55,7 +55,10 @@ TRAIL,CURSOR,POSITION,POSITION_HEADING=0x8009cec4,0x8009d154,0x8009d55c,0x8009d5
 CYLINDERS,COUNT,HIT,OWNER=0x8009be6c,0x8009bd04,0x8009d738,0x8009bd60
 ALTITUDE_CALLS=(0x800954c0,0x80095538,0x8008bfac)
 MODELS=0x801c8000+0x54*INSTANCES   # the stand-in sprite records (0x100 bytes each), after the landmark instances
-LOGGED={0x80089160:'emitter start',0x800894c8:'emitter group stop',0x80074794:'minimap marker',0x80075228:'encounter timer reset',0x8003a89c:'music volume'}
+LOGGED={0x80089160:'emitter start',0x800894c8:'emitter group stop',0x80074794:'minimap marker',0x80075228:'encounter timer reset',0x8003a89c:'music volume',
+        0x800767d4:'music switch (a0 the piece buffer, a1 its file index; 8008f6dc [8009c888] b+7, 8008f760 [8009c884] b+5)'}
+MUSIC={0x8009c888:7,0x8009c884:5}   # the record's music buffers (80072090..80072178: b+5 [8009c884], b+7 [8009c888])
+YAW,PITCH_ROLL,DISTANCE,SCREEN_Y=0x8009bd3a,0x8009bd38,0x8009d3f0,0x8009be0c
 PARTS=(0x54,0xa8,0xfc)   # +0 of landmark instances 1..3 ([8009c620] + 0x54 * n): the draw skips a set instance
 ENCOUNTER_STEP=0x8007528c
 TOGGLE,TOGGLE_END=0x80071594,0x8007168c
@@ -65,7 +68,7 @@ def s16(value):return value-0x10000 if value&0x8000 else value
 
 
 class Tasks:
-    def __init__(self,disc,configuration=2):
+    def __init__(self,disc,configuration=2,camera=False):
         self.oracle=oracle=Retail(disc,configuration);self.box=box=oracle.box;self.package=oracle.package
         for call in ALTITUDE_CALLS:box.write(call,struct.pack('<I',JAL_ALTITUDE))
         self.steps=0;self.log=[];self.models=0
@@ -76,7 +79,16 @@ class Tasks:
             model=MODELS+self.models*0x100;self.models+=1;box.write(model,bytes(0x100));box.word(model+0x48,1);box.write(model+0xaf,b'\xff');back(model)
         def animate(c,address,size,data):
             model,index=cpu.reg_read(UC_MIPS_REG_A0),cpu.reg_read(UC_MIPS_REG_A1)&0xff;box.write(model+0xaf,bytes([index]));back()
-        def logged(c,address,size,data):self.log.append([address,s16(cpu.reg_read(UC_MIPS_REG_A0)&0xffff)]);back()
+        def logged(c,address,size,data):
+            a0,a1,a2=(cpu.reg_read(r) for r in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2))
+            if address==0x80089160:
+                # The start's place (a1, three halfwords) and angles (a2, when given), as the cutscene oracle logs them.
+                place=struct.unpack('<3h',box.read(a1,6)) if a1 else (0,0,0);angles=struct.unpack('<3h',box.read(a2,6)) if a2 else ()
+                self.log.append([address,s16(a0&0xffff),int(a1!=0),*place,a2&0xffffffff,*angles])
+            elif address==0x800767d4:self.log.append([address,{box.word(buffer)&0xffffffff:index for buffer,index in MUSIC.items()}[a0&0xffffffff]])
+            elif address==0x8003a89c:self.log.append([address,a1&0xffff,a2&0xffff])
+            else:self.log.append([address,s16(a0&0xffff)])
+            back()
         cpu.hook_add(UC_HOOK_CODE,encounter,begin=ENCOUNTER_STEP,end=ENCOUNTER_STEP)
         cpu.hook_add(UC_HOOK_CODE,create,begin=0x80024524,end=0x80024524)
         cpu.hook_add(UC_HOOK_CODE,animate,begin=0x800245d8,end=0x800245d8)
@@ -87,8 +99,15 @@ class Tasks:
         box.word(MATRICES,LANDMARKS);box.write(LANDMARKS,bytes(0x54*INSTANCES));cut.place(disc,configuration)
         box.word(TASKS,LIST);box.write(LIST,bytes(0x2000));box.word(CONFIGURATION,configuration)
         box.word(COUNT,0);box.write(CYLINDERS,bytes(32*0x18));box.write(HIT,b'\0');box.write(OWNER,b'\0')
-        for slot in range(1,8):
+        # With the camera: slots 8 (the hull's turning parts), 9 and 10 (the camera tasks) and 11 (the screen offset) as well, which
+        # the Yggdrasil task messages (8008e7d4, 8008ea4c..8008ea68, 8008ebe8, 8008f768..8008f784) and slot 9 answers (800917ac).
+        self.camera=camera
+        for slot in range(1,12 if camera else 8):
             init,update=struct.unpack('<2I',box.read(FIXED_LIST+slot*8,8));box.word(LIST+slot*0x80+0x18,init);box.word(LIST+slot*0x80+0x1c,update)
+        # 80072bc8..80072bd8: the set-up keeps H 0x100 at 8009bcdc (the camera's distance choice 80091ff8 reads it).
+        if camera:box.word(0x8009bcdc,0x100)
+        # The music buffers the set-up loaded (80072110 / 80072178): distinct stand-in addresses.
+        box.word(0x8009c884,0x801c0000);box.word(0x8009c888,0x801c4000)
 
     def ground(self,x,z):return self.box.call(0x80093978,x,z)
 
@@ -103,6 +122,7 @@ class Tasks:
         for character,gear in gears.items():box.write(CHARACTERS+character*0xa4,bytes([gear]))
         box.half(FLAGS,flags);box.write(YGGDRASIL,struct.pack('<4H',*yggdrasil));box.word(TRAVEL_MODE,travel_mode)
         box.word(PLACE,place[0]);box.word(PLACE+8,place[1]);box.half(PARTY_HEADING,heading);box.half(CAMERA,0)
+        if len(place)>2:box.word(PLACE+4,place[2])   # 8009c5b0: the arrival's height (8008e388, travel mode 7)
         box.word(PARTY_COUNT,sum(1 for value in ids if value!=0xff))
 
     def frame(self,held=0,pressed=0):
@@ -140,7 +160,19 @@ class Tasks:
             words=[list(u(WORDS+slot*6,'<3H')) for slot in range(3)],saved=list(u(SAVED,'<6H')),yggdrasil=list(u(YGGDRASIL,'<4H')),
             position=list(u(POSITION,'<3i')),position_heading=u(POSITION_HEADING,'<H')[0],count=box.half(COUNT),hit=box.read(HIT,1)[0],owner=box.read(OWNER,1)[0],
             cylinders=[list(struct.unpack_from('<h2x4ih2x',box.read(CYLINDERS+i*0x18,0x18))) for i in range(4)],calls=self.log,
-            parts=[s16(box.half(LANDMARKS+offset)&0xffff) for offset in PARTS],status=[u(LIST+slot*0x80,'<h')[0] for slot in range(1,8)])
+            parts=[s16(box.half(LANDMARKS+offset)&0xffff) for offset in PARTS],status=[u(LIST+slot*0x80,'<h')[0] for slot in range(1,8)],
+            **(self.camera_words() if self.camera else {}))
+
+    def camera_words(self):
+        """The camera record the flight shares with slots 9 and 10: pitch, yaw, roll 8009bd38, the distance 8009d3f0, the screen
+        offset 8009be0c (slot 11), slots 9 and 10's state and message, slot 8's state and angles, and the ship's flight words
+        +0x58 heading, +0x5c turn rate, +0x60 speed, +0x64, +0x68 landing ground, +0x6c pitch state, +0x70 pitch, +0x78, +0x7c."""
+        box=self.box
+        def u(address,fmt):return list(struct.unpack(fmt,box.read(address,struct.calcsize(fmt))))
+        ship=LIST+7*0x80
+        return dict(camera=u(PITCH_ROLL,'<3h')+[box.word(DISTANCE),box.word(SCREEN_Y)],
+            camera_tasks=[box.half(LIST+9*0x80+0x20),box.half(LIST+9*0x80+4),box.half(LIST+10*0x80+0x20),box.half(LIST+10*0x80+4),box.half(LIST+8*0x80+0x20),box.half(LIST+11*0x80+0x20)]+u(LIST+10*0x80+0x50,'<3i')+u(LIST+10*0x80+0x60,'<i')+u(LIST+9*0x80+0x28,'<3i'),
+            flight=u(ship+0x58,'<6i')+u(ship+0x70,'<i')+u(ship+0x78,'<2i'))
 
     def script(self,steps):
         """Run a list of steps: (held, pressed) a frame; 'toggle' the L2+R2 fragment after the frame before it (the loop serves
@@ -212,7 +244,7 @@ def case(t,name,ids,in_gear,words,flags,yggdrasil,travel_mode,place,heading,gear
     summary=checks(rows)
     print(f'XENO_WORLDMAP_GEARS case={name} steps={len(rows)} {summary}',flush=True)
     return dict(name=name,ids=list(ids),in_gear=list(in_gear),gears={str(k):v for k,v in gears.items()},words=[list(w) for w in words],flags=flags,yggdrasil=list(yggdrasil),
-                travel_mode=travel_mode,place=list(place),heading=heading,gear_headings=list(gear_headings),steps=rows)
+                travel_mode=travel_mode,place=list(place[:2]),**({'place_y':place[2]} if len(place)>2 else {}),heading=heading,gear_headings=list(gear_headings),steps=rows,camera=int(t.camera))
 
 
 def phases(rows,task):return sorted({row['tasks'][task-1][1] for row in rows})
@@ -342,14 +374,67 @@ def battle_return_aboard(disc):
     return case(t,'battle_return_aboard',(0,1,2),(0,0,0),((0x400,x,z),)*3,0x4001,(x,0,z,0x300),4,(x<<12,z<<12),0x300,{0:0,1:1,2:2},(0,0,0),steps,checks)
 
 
+SHIP_GROUPS=(0,1,2,3,4,0x3c,0x3d,0x3e,0x3f)
+
+
+def ship_calls(rows):return [call for row in rows for call in row['calls'] if call[0] in (0x80089160,0x800894c8) and call[1] in SHIP_GROUPS]
+
+
+def fly_launch(disc):
+    """The type-3 re-board with the camera tasks running (slots 8..11): the last rider (8008e9d4) fades the music, starts group
+    0x3d / 0x3e at the hull and sends slots 9..11 message 9; the world camera turns to the hull's heading (800914d0 state 2) and
+    answers 0xb (800917ac); at -0x1e0000 the ship takes it, plays the flight piece (800767d4 [8009c888]) and flies (phase 2,
+    80090fb4 / 80095cd4): square speeds up, the pad turns and banks it (8009bd3a / 8009bd3c), up and down pitch it; released it
+    slows to rest and levels, and cross lands it (phase 0x10, 8008f72c) back on the desert, where the Gears walk out."""
+    t=Tasks(disc,camera=True);sx,sz=21900,14700;x,z=sx,sz+0xa0
+    probe=Tasks(disc,camera=True);probe.campaign((0,1,2),(1,1,1),((0x400,x,z),)*3,3,(sx,0,sz,0x300),2,(x<<12,z<<12),0,{0:0,1:1,2:2})
+    approach=0
+    for _ in range(300):
+        approach+=1
+        if probe.frame(0x1000,0)['hit']:break
+    else:raise AssertionError('The Gear never reached the parked hull.')
+    def checks(rows):
+        phases_=[row['tasks'][6][1] for row in rows]
+        assert 2 in phases_ and 0x10 in phases_ and phases_[-1]==1,(sorted(set(phases_)),[(i,r["tasks"][6][1],r["tasks"][6][4]>>12,r["tasks"][6][6]>>12,t.package.terrain_type(r["tasks"][6][4],r["tasks"][6][6])) for i,r in enumerate(rows) if r["pressed"] or i%25==0])
+        calls=[c[0] for row in rows for c in row['calls']]
+        assert 0x800767d4 in calls and 0x8003a89c in calls,'no music calls'
+        return f'phases={sorted(set(phases_))} flight_frames={phases_.count(2)} ship_calls={len(ship_calls(rows))} yaws={len({row["camera"][1] for row in rows})} rolls={sorted({row["camera"][2] for row in rows})[:3]}..'
+    flight=[(0x80,0)]*10+[(0x2080,0)]*8+[(0x8084,0)]*10+[(0x1000,0)]*12+[(0x4000,0)]*12+[(0x82,0)]*24+[(0,0)]*50
+    steps=[(0x1000,0)]*approach+[(0,0x20)]+[(0,0)]*170+flight+[(0,0x40)]+[(0,0)]*90+[(0x1000,0)]*12
+    return case(t,'fly_launch',(0,1,2),(1,1,1),((0x400,x,z),)*3,3,(sx,0,sz,0x300),2,(x<<12,z<<12),0,{0:0,1:1,2:2},(0,0,0),steps,checks)
+
+
+def fly(disc):
+    """A travel-mode-7 arrival (flags 0x4003: 8008e358 phase 2 at the arrival place with its height 8009c5b0) low over the sea west
+    of the desert, flying east onto the land with the camera tasks running: the dust (8008ed90..8008ee64: group 0x3f over terrain
+    2, 0x3c over 3, within 0x5ffff of the ground with a speed), the floor (80095e04..80095e48) when it dives, the turns, the
+    reverse, then at rest cross lands it (8008eb84..8008ec4c, 8008f72c: dust 0x3d / 0x3e once, the map piece, the party to its
+    Gears) and the Gears walk out."""
+    t=Tasks(disc,camera=True);x,z=18700,14700
+    assert t.package.terrain_type(x<<12,z<<12)==2,('The arrival is not over the sea',t.package.terrain_type(x<<12,z<<12))
+    y=t.ground(x<<12,z<<12)-0x50000
+    def checks(rows):
+        starts={c[1] for c in ship_calls(rows) if c[0]==0x80089160}
+        assert {0x3c,0x3f}<=starts and ({0x3d,0x3e}&starts),starts
+        assert rows[-1]['tasks'][6][1]==1 and 0x10 in {row['tasks'][6][1] for row in rows},rows[-1]['tasks'][6]
+        return f'starts={sorted(starts)} lowest={max(row["tasks"][6][5] for row in rows)} end=({rows[-1]["tasks"][6][4]>>12},{rows[-1]["tasks"][6][6]>>12}) travel_mode={rows[-1]["travel_mode"]}'
+    steps=[(0x80,0)]*50+[(0x1080,0)]*16+[(0x80,0)]*20+[(0x4080,0)]*16+[(0x2080,0)]*14+[(0x0088,0)]*10+[(0x82,0)]*16+[(0,0)]*40+[(0,0x40)]+[(0,0)]*60+[(0x4000,0)]*10
+    return case(t,'fly',(0,1,2),(0,0,0),((0x400,x,z),)*3,0x4003,(x,0,z,0x400),7,(x<<12,z<<12,y),0x400,{0:0,1:1,2:2},(0,0,0),steps,checks)
+
+
 def main():
     repository=Path(__file__).resolve().parents[1]
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('disc',type=Path,nargs='?',default=repository/'disc1.bin')
     parser.add_argument('--export-cases',type=Path)
+    parser.add_argument('--only',help='comma-separated case functions to run (default all)')
     args=parser.parse_args()
     with XenogearsDisc(args.disc) as disc:
-        cases=[foot(disc),reboard(disc),foot_vacant(disc),foot_gearless(disc),foot_by_hull(disc),reboard_foot(disc),reboard_type(disc,3),reboard_type(disc,4),disembark(disc),battle_return(disc),battle_return_aboard(disc)]
+        runs=[lambda:foot(disc),lambda:reboard(disc),lambda:foot_vacant(disc),lambda:foot_gearless(disc),lambda:foot_by_hull(disc),lambda:reboard_foot(disc),lambda:reboard_type(disc,3),
+              lambda:reboard_type(disc,4),lambda:disembark(disc),lambda:battle_return(disc),lambda:battle_return_aboard(disc),lambda:fly_launch(disc),lambda:fly(disc)]
+        names=['foot','reboard','foot_vacant','foot_gearless','foot_by_hull','reboard_foot','reboard_type3','reboard_type4','disembark','battle_return','battle_return_aboard','fly_launch','fly']
+        only=set(args.only.split(',')) if args.only else None
+        cases=[run() for name,run in zip(names,runs) if only is None or name in only]
     if args.export_cases:args.export_cases.write_text(json.dumps(dict(configuration=2,cases=cases),separators=(',',':'))+'\n')
     print(f'XENO_WORLDMAP_GEARS_ORACLE cases={len(cases)} frames={sum(len(c.get("frames",[]))+len(c.get("after",[]))+len(c.get("steps",[])) for c in cases)}',flush=True)
 
