@@ -29,7 +29,7 @@ import struct
 import sys
 from pathlib import Path
 
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE,UC_HOOK_MEM_WRITE
 from unicorn.mips_const import UC_MIPS_REG_PC,UC_MIPS_REG_RA
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -139,6 +139,11 @@ def sandbox(disc,configuration):
     cut=Cutscene.__new__(Cutscene);cut.box=box;cut.cpu=box.cpu;cut.program=box.program;cut.saved={};cut.log=[];cut.disc=disc
     box.cpu.hook_add(UC_HOOK_CODE,cut.gte,begin=min(GTE),end=max(GTE))
     for address in LOGGED:box.cpu.hook_add(UC_HOOK_CODE,cut.gte,begin=address,end=address)
+    # Whether any routine the sandbox ran has written 1f8000aa (the y of the scratch place 1f8000a8): the ship's spray start at
+    # 8008f258 reads it when its frame did not write the place (no velocity).
+    def scratch(uc,access,address,size,value,data):
+        if address<=0x1f8000aa<address+size:cut.scratch_y=True
+    cut.scratch_y=False;box.cpu.hook_add(UC_HOOK_MEM_WRITE,scratch,begin=0x1f8000a8,end=0x1f8000ab)
     box.word(MATRICES,LANDMARKS);box.write(LANDMARKS,bytes(0x54*INSTANCES));cut.place(disc,configuration)
     box.word(TASKS,LIST);box.write(LIST,bytes(0x2000));box.word(CONFIGURATION,configuration)
     objects=Objects(box,cut,configuration)
@@ -198,13 +203,13 @@ def run(disc,configuration,name,progress,placed,anchor,offset,script,drifted=(0,
         box.half(HELD,held);box.half(PRESSED,pressed);box.word(0x8009d804,0);box.word(CLOCK,index*0x40)
         before=steps[0];cut.log=[]
         # The ship's slot as the runner passes it: after the return its resume init (8008e4f4) runs in place of the update.
-        resumed=box.half(ship)==0
+        resumed=box.half(ship)==0;scratch_y=int(cut.scratch_y)
         box.half(ship,oracle.run(box.word(ship+(0x18 if resumed else 0x1c))&0xffffffff,SHIP));ship_calls=cut.log
         calls=objects.run_pass(oracle);objects.only_thames_calls(name,calls)
         state=u(ship+0x20,'<h')[0]
         row=dict(held=held,pressed=pressed,x=u(ship+0x28,'<i')[0],z=u(ship+0x30,'<i')[0],y=u(ship+0x2c,'<i')[0],heading=u(ship+0x48,'<H')[0],state=state,
             shown=box.half(SHOWN),message=box.half(MESSAGE),exit_record=box.word(EXIT_RECORD)&0xffffffff,stepped=steps[0]-before,
-            saved=list(u(SAVED,'<4H')),ship_calls=ship_calls,calls=calls,ship_resumed=int(resumed),**objects.snapshot(index<3 or battle is not None and battle[0]<=index<battle[0]+3))
+            saved=list(u(SAVED,'<4H')),ship_calls=ship_calls,calls=calls,ship_resumed=int(resumed),scratch_y_written=scratch_y,**objects.snapshot(index<3 or battle is not None and battle[0]<=index<battle[0]+3))
         frames.append(row)
         if state not in (3,4):break
     final_packets=objects.packets()
@@ -258,11 +263,11 @@ def departure(disc,configuration,name,progress,anchor,limit=None):
     frames=[]
     for index in range(limit or 4000):
         box.half(HELD,0);box.half(PRESSED,0);box.word(0x8009d804,0);box.word(CLOCK,index*0x40)
-        cut.log=[];box.half(ship,oracle.run(0x8008e76c,SHIP))
+        cut.log=[];box.half(ship,oracle.run(0x8008e76c,SHIP));ship_calls=cut.log
         calls=objects.run_pass(oracle);objects.only_thames_calls(name,calls)
         done=box.half(LEAVING)==1
         frames.append(dict(x=u(ship+0x28,'<i')[0],z=u(ship+0x30,'<i')[0],y=u(ship+0x2c,'<i')[0],heading=u(ship+0x48,'<H')[0],state=u(ship+0x20,'<h')[0],
-            saved=list(u(SAVED,'<4H')),done=int(done),calls=calls,**objects.snapshot(index<3)))
+            saved=list(u(SAVED,'<4H')),done=int(done),calls=calls,ship_calls=ship_calls,**objects.snapshot(index<3)))
         if done:break
     else:
         # A limited case stops while the ship still flies (the waypoints 8009b1ac are configuration 2's).

@@ -7,6 +7,8 @@ namespace Xeno;
 public sealed partial class WorldMapEncounters
 {
     public WorldMapCamera? Camera { get; private set; }
+    /// <summary>Task slot 8, the spin of the Yggdrasil's instances 2 and 3.</summary>
+    public WorldMapShipParts? ShipParts { get; private set; }
     private readonly int[] _followed = new int[4];
     /// <summary>8009d560 as the party's mover last wrote it: the leader Gear's +0x2c (<see cref="WorldMapGear.Y"/>: 8008c614 its
     /// init, 8008cc68 / 8008cebc each frame it drives or walks in), the Yggdrasil's (8008e7e0 the boarding, 800905e8 / 8008ecf4 /
@@ -27,6 +29,8 @@ public sealed partial class WorldMapEncounters
     /// <summary>The set-up's inits 80091430 / 80091b54 for the travel mode, with the followed heading 8009d52c.</summary>
     public void StartCamera(int travelMode, int heading)
     {
+        // 800906e0: slot 8, the Yggdrasil's turning parts, before the camera tasks.
+        ShipParts = new WorldMapShipParts(Package.Program, travelMode);
         Camera = new WorldMapCamera(Package); Camera.Start(travelMode, Followed(), heading);
         if (Ship != null) Ship.Camera = Camera;
     }
@@ -36,6 +40,8 @@ public sealed partial class WorldMapEncounters
     public void CameraFrame(int held, int heading)
     {
         var camera = Camera ?? throw new InvalidOperationException("The camera tasks run before the set-up's 80091430 / 80091b54.");
+        // Slot 8 first (800907f4; on the return from a battle its resume 800907c4).
+        if (_partsResume) { _partsResume = false; ShipParts?.Resume(); } else ShipParts?.Frame();
         // 8009d52c: the Yggdrasil under control writes its heading there (8008e830, 8008ed2c, 80090614).
         if (Gear == null && Ship is { State: not 1 } mover) heading = mover.Heading;
         else if (Departure is { } departure) heading = departure.Heading;

@@ -276,7 +276,7 @@ internal static class WorldMapGearContracts
                 }
             }
             catch (Exception error) { throw new Exception($"{name} step {index}: {error.Message}", error); }
-            if (camera && kind == "frame") Flight(name, index, f, owner, stats);
+            if (camera && kind is "frame" or "resume") Flight(name, index, f, owner, stats);
             foreach (var call in f.GetProperty("calls").EnumerateArray())
             {
                 long routine = call[0].GetInt64(); int group = call[1].GetInt32();
@@ -309,6 +309,10 @@ internal static class WorldMapGearContracts
         int[] retailSlots = [I(tasks, 6), I(tasks, 7), I(tasks, 8), I(tasks, 9), I(tasks, 10), I(tasks, 11), I(tasks, 12)];
         if (!ownSlots.AsSpan().SequenceEqual(retailSlots)) throw new Exception($"{at}: camera slots [{string.Join(',', ownSlots)}], retail [{string.Join(',', retailSlots)}] (ship state {owner.Ship?.State} riders {owner.Ship?.Riders} messages {string.Join(' ', owner.Ship?.Messages ?? new())} camera msg {camera.CameraMessage}).");
         stats.Cameras++;
+        // Slot 8: state, message, the angles +0x50 / +0x54 and speeds +0x58 / +0x5c.
+        var parts = f.GetProperty("spin"); var p = owner.ShipParts!;
+        int[] ownParts = [p.State, p.Message, p.AngleTwo, p.AngleThree, p.SpeedTwo, p.SpeedThree];
+        if (!Enumerable.Range(0, 6).All(i => ownParts[i] == I(parts, i))) throw new Exception($"{at}: slot 8 [{string.Join(',', ownParts)}], retail {parts}.");
         if (owner.Ship is not { } ship) return;
         if (ship.State is 2 or 0x10)
         {

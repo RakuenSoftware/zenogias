@@ -360,7 +360,8 @@ public sealed partial class WorldMapEncounters
     private bool _resume;
     /// <summary>The return from a battle (8007565c restores the task list; the set-up's branch 80072784..8007280c registers
     /// each fixed slot's resume routine): the next map frame runs those instead of the updates.</summary>
-    public void ResumeTasks() => _resume = true;
+    public void ResumeTasks() { _resume = true; _partsResume = true; }
+    private bool _partsResume;
 
     /// <summary>The resume frame: the members (8008b498 / 8008bd1c) and the ship (8008e4f4) as converted; the Gear tasks' resumes
     /// (8008c6ec / 8008d520 / 8008de9c re-run 8008c364 for their slot) leave a parked Gear where its words keep it and are run
@@ -389,14 +390,14 @@ public sealed partial class WorldMapEncounters
             if (GearTask(slot) is { } task) { task.Frame(world.WorldMap, InGear(world, slot), world.PartyIdentity(slot)); StoreGear(world, slot, task.X, task.Z, task.Heading); }
     }
 
-    /// <summary>80097770 from the Yggdrasil task to the camera tasks (slots 9 and 10), which read them in this frame's later pass.
-    /// Slots 8 (the hull's turning parts, 800907f4) and 11 (the screen offset 8009be0c, 800922ac) are not modelled: nothing the
-    /// scene draws reads them.</summary>
+    /// <summary>80097770 from the Yggdrasil task to the hull's turning parts (slot 8) and the camera tasks (slots 9 and 10), which
+    /// read them in this frame's later pass. Slot 11 (the screen offset 8009be0c, 800922ac) is not modelled: the scene's camera
+    /// keeps its centre.</summary>
     private void ShipMessages(WorldMapShip ship)
     {
         if (Camera is not { } camera) return;
         foreach (var (slot, message) in ship.Messages)
-            if (slot == 9) camera.MessageWorld(message); else if (slot == 10) camera.MessageCamera(message);
+            if (slot == 9) camera.MessageWorld(message); else if (slot == 10) camera.MessageCamera(message); else if (slot == 8) ShipParts?.Send(message);
     }
 
     /// <summary>One map frame of the controlled mover, then the map loop's encounter check over its exit group.

@@ -134,7 +134,7 @@ class Tasks:
         fixed slot 1..7 gets its resume routine through 800976fc (status 0, +0x18 = routine), read here from the lui/addiu
         pairs of the branch; the next runner pass runs them instead of the updates."""
         box=self.box
-        for at in range(0x80072794,0x80072804,0x10):
+        for at in range(0x80072794,0x80072814 if self.camera else 0x80072804,0x10):
             hi,lo,_,slot=struct.unpack('<4I',box.read(at,16))
             assert hi>>16==0x3c04 and lo>>16==0x2484 and slot>>16==0x2405,('Unexpected resume registration',hex(at))
             routine=((hi&0xffff)<<16)+((lo&0xffff)^0x8000)-0x8000;slot&=0xffff
@@ -172,7 +172,7 @@ class Tasks:
         ship=LIST+7*0x80
         return dict(camera=u(PITCH_ROLL,'<3h')+[box.word(DISTANCE),box.word(SCREEN_Y)],
             camera_tasks=[box.half(LIST+9*0x80+0x20),box.half(LIST+9*0x80+4),box.half(LIST+10*0x80+0x20),box.half(LIST+10*0x80+4),box.half(LIST+8*0x80+0x20),box.half(LIST+11*0x80+0x20)]+u(LIST+10*0x80+0x50,'<3i')+u(LIST+10*0x80+0x60,'<i')+u(LIST+9*0x80+0x28,'<3i'),
-            flight=u(ship+0x58,'<6i')+u(ship+0x70,'<i')+u(ship+0x78,'<2i'))
+            flight=u(ship+0x58,'<6i')+u(ship+0x70,'<i')+u(ship+0x78,'<2i'),spin=[box.half(LIST+8*0x80+0x20),box.half(LIST+8*0x80+4)]+u(LIST+8*0x80+0x50,'<4i'))
 
     def script(self,steps):
         """Run a list of steps: (held, pressed) a frame; 'toggle' the L2+R2 fragment after the frame before it (the loop serves
@@ -418,7 +418,7 @@ def fly(disc):
         assert {0x3c,0x3f}<=starts and ({0x3d,0x3e}&starts),starts
         assert rows[-1]['tasks'][6][1]==1 and 0x10 in {row['tasks'][6][1] for row in rows},rows[-1]['tasks'][6]
         return f'starts={sorted(starts)} lowest={max(row["tasks"][6][5] for row in rows)} end=({rows[-1]["tasks"][6][4]>>12},{rows[-1]["tasks"][6][6]>>12}) travel_mode={rows[-1]["travel_mode"]}'
-    steps=[(0x80,0)]*50+[(0x1080,0)]*16+[(0x80,0)]*20+[(0x4080,0)]*16+[(0x2080,0)]*14+[(0x0088,0)]*10+[(0x82,0)]*16+[(0,0)]*40+[(0,0x40)]+[(0,0)]*60+[(0x4000,0)]*10
+    steps=[(0x80,0)]*50+[(0x1080,0)]*16+[(0x80,0)]*20+[(0x4080,0)]*16+[(0x2080,0)]*14+[(0x0088,0)]*10+[(0x82,0)]*16+[(0,0)]*40+[(0,0x40)]+[(0,0)]*24+['resume']+[(0,0)]*36+[(0x4000,0)]*10
     return case(t,'fly',(0,1,2),(0,0,0),((0x400,x,z),)*3,0x4003,(x,0,z,0x400),7,(x<<12,z<<12,y),0x400,{0:0,1:1,2:2},(0,0,0),steps,checks)
 
 

@@ -357,6 +357,8 @@ public sealed partial class WorldMapShip
     public readonly List<string> Refused = new();
     public const string StaleSpray = "8008f248..8008f25c: the spray (group 3) starts at the scratch place 1f8000a8 the ship did not write this frame (no velocity, 8008f1d4 skipped 8008f1e8..8008f20c); its y 1f8000aa was written by no map routine since the scratch pad was the map's (the module's entry 80070cfc, the set-up 80071cdc, every task's init and slots 0..6's updates write none), so it holds the previous module's value";
     private (short X, short Z) _cells;
+    /// <summary>The destination cells the last state-3 step's edge test left at 1f8000a8 / 1f8000ac (80094af8 / 80094b00).</summary>
+    public (short X, short Z) StaleCells => _cells;
     /// <summary>1f8000aa as the map's routines last wrote it (the y of the place 1f8000a8), or null while no map routine has
     /// written it since the scratch pad became the map's (the init; a battle's return): every ship emitter start at 1f8000a8 writes
     /// it (<see cref="Emit(int, int, int)"/>), the flight's dust test (8008edf4) too; the draw task (slot 14, 800983a0 at
