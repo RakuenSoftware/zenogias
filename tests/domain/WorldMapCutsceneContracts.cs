@@ -55,7 +55,7 @@ internal static class WorldMapCutsceneContracts
                 }
                 void One(string name, int mine) { int retail = (int)words.GetProperty(name).GetInt64(); if (mine != retail) throw new Exception($"{where}: {name} {mine}, retail {retail}."); }
                 Check("angles", [map.Pitch, map.Yaw, map.Roll]); Check("camera", map.Camera.Select(value => (int)value).ToArray()); Check("up", map.Up);
-                Check("focus", map.Focus[..3]); Check("target", map.Target[..3]);
+                Check("focus", map.Focus[..3]); Check("target", map.Target[..3]); Check("position", map.Position);
                 var view = map.View; Check("view", [view.M00, view.M01, view.M02, view.M10, view.M11, view.M12, view.M20, view.M21, view.M22, view.Tx, view.Ty, view.Tz]);
                 Check("window", map.Window);
                 var instances = words.GetProperty("instances").EnumerateArray().ToArray();

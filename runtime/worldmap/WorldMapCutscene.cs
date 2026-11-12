@@ -80,6 +80,9 @@ public sealed class WorldMapCutscene
     /// <summary>8009c5ac: the focus the set-up places (the party's place on the playable map) and its fourth word 8009c5b8;
     /// 8009be28: the camera target, four words.</summary>
     public readonly int[] Focus = new int[4], Target = new int[4];
+    /// <summary>8009d55c: the place the camera follows (x, y, z in 20.12; the party's place on the playable map); cutscene
+    /// tasks hand their place to it.</summary>
+    public readonly int[] Position = new int[3];
     /// <summary>8009c808: the view matrix the terrain draw's form 1 (80097244) builds from the camera record.</summary>
     public BattlingMatrix View;
     /// <summary>8009bbb4: the centre of the terrain window (x, y, z in 20.12): 800980d4 keeps it within 0x800000 of the
@@ -305,6 +308,15 @@ public static partial class WorldMapCutsceneRoutines
         (0x8007a410, 0x8007a430) => Trail.Instance,
         (0x8007a568, 0x8007a570) => Splash.Instance,
         (0x800794d8, 0x80079538) => Waves.Instance,
+        (0x8007c36c, 0x8007c3b8) => Director.Instance,
+        (0x8007c724, 0x8007c7d8) => FollowingCamera.Instance,
+        (0x8007cc6c, 0x8007cd20) => LeadShip.Instance,
+        (0x8007ce84, 0x8007cf18) => WaveShip.Escort,
+        (0x8007d078, 0x8007d110) => WaveShip.Sinking1,
+        (0x8007d228, 0x8007d2b8) => WaveShip.Sinking2,
+        (0x8007d414, 0x8007d4a4) => WaveShip.Sinking3,
+        (0x8007d600, 0x8007d690) => WaveShip.Steady,
+        (0x8007d774, 0x8007d7fc) => RisingShip.Instance,
         _ => throw new NotSupportedException($"World-map task {init:x8}/{update:x8} (registered by a cutscene set-up, 80097718) is not converted."),
     };
 
