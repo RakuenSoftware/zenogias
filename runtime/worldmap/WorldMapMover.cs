@@ -94,6 +94,9 @@ public static class WorldMapMover
     /// axis signed by the step, or zero).</summary>
     public static int Move(WorldMapPackage map, int mover, int px, int pz, int vx, int vz, int distance, out int outX, out int outZ)
     {
+        // 800955f4: the mover searches the landmark meshes (80084d00) of placements with the collision flag; that walk-on-mesh
+        // path (0x80095748) is not converted.
+        if (map.CollisionPlacements.Length > 0) throw new NotSupportedException($"World-map {map.Configuration} placement {map.CollisionPlacements[0]} enables landmark collision (+0x0c); the mover's walk-on-mesh path 0x80095748 is not converted.");
         int edge = Edge(map, mover, px, pz, vx, vz, distance, out int stopX, out int stopZ);
         switch (edge)
         {

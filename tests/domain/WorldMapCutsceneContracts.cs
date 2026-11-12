@@ -23,7 +23,7 @@ internal static class WorldMapCutsceneContracts
         foreach (var expected in document.RootElement.EnumerateArray())
         {
             int mode = expected.GetProperty("mode").GetInt32(); string script = expected.GetProperty("script").GetString()!;
-            var map = WorldMapCutscene.Start(program, mode, Package(mode));
+            var map = WorldMapCutscene.Start(program, mode, Package(mode), expected.GetProperty("position").GetInt32());
             // The kernel generator 8003fa38: the campaign's one generator started at the oracle's seed word 8005a1fc.
             var world = new XenoWorld { RandomSeed = expected.GetProperty("seed").GetUInt32() }; map.Random = world.NextRandom;
             if (map.Routines.Update != expected.GetProperty("setup").GetUInt32() || map.Routines.Free != expected.GetProperty("free").GetUInt32()) throw new Exception($"Mode {mode}: routines {map.Routines.Update:x8}/{map.Routines.Free:x8} differ from the oracle's.");

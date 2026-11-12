@@ -190,7 +190,11 @@ public sealed class WorldMapPackage
             try { Names[name] = XenoText.PlainMessage(names, name); }
             catch (Exception error) when (error is NotSupportedException or InvalidDataException) { LiveNames[name] = error.Message; }
         }
-        for (int group = 0; group < 4; group++)
+        // Groups 0..2 are the movers' (80094238 with the group of the party, Gear or Yggdrasil). Group 3 is read only by the
+        // progress re-resolve 80094364, which the leave path calls (80071140..80071158) only when the exit taken has kind 3;
+        // with no kind-3 exit it is never read, and its pointer need not be valid (record 17's fourth pointer is not).
+        ExitGroups[3] = [];
+        for (int group = 0; group < 3; group++)
         {
             cursor = start + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(start + groupsOffset + group * 4)); var exits = new List<WorldMapExit>();
             while (true)
@@ -207,7 +211,7 @@ public sealed class WorldMapPackage
             ExitGroups[group] = exits.ToArray();
         }
         // Kind 3 re-resolves in group 3 by progress (0x80094364); disc 1 has no such record, so its layout is unproven.
-        bool progress = ExitGroups[3].Length > 0;
+        bool progress = false;
         foreach (var group in ExitGroups) foreach (var exit in group) progress |= exit.Kind == WorldMapExitKind.Progress;
         if (progress) throw new NotSupportedException($"World-map {Configuration} has progress exits (group 3, kind 3, 0x80094364), whose layout is not established.");
     }
@@ -229,20 +233,26 @@ public sealed class WorldMapPackage
     }
 
     /// <summary>Placements (+0x10: count halfword, 16-byte records {model, flags, x, y, z, rx, ry, rz}). The party stands on a
-    /// landmark mesh (+0x0c) only for a placement with the program's collision flag (0x80084d38); no story map of disc 1 has
-    /// one, and the walk-on-mesh path 0x80095748 it would need is not converted, so such a placement is refused.</summary>
+    /// landmark mesh (+0x0c) only for a placement with the program's collision flag (0x80084d38): the flag is kept as data
+    /// (<see cref="CollisionPlacements"/>); the mover refuses where retail would search them (80095414 -> 80084d00 at
+    /// 800955f4, the walk-on-mesh path 0x80095748), see <see cref="WorldMapMover.Move"/>.</summary>
     private void ReadPlacements()
     {
         var (start, end) = _sections["placements"]; int count = BinaryPrimitives.ReadUInt16LittleEndian(Metadata.AsSpan(start));
         if (start + 2 + count * 16 > end) throw new InvalidDataException($"Truncated world-map {Configuration} placement table.");
-        Placements = new WorldMapPlacement[count];
+        Placements = new WorldMapPlacement[count]; var collision = new List<int>();
         for (int index = 0; index < count; index++)
         {
             int at = start + 2 + index * 16;
             var placement = Placements[index] = new(BinaryPrimitives.ReadUInt16LittleEndian(Metadata.AsSpan(at)), BinaryPrimitives.ReadUInt16LittleEndian(Metadata.AsSpan(at + 2)), Half(at + 4), Half(at + 6), Half(at + 8), Half(at + 10), Half(at + 12), Half(at + 14));
-            if ((placement.Flags & Program.LandmarkCollisionFlag) != 0) throw new NotSupportedException($"World-map {Configuration} placement {index} enables landmark collision (+0x0c); the walk-on-mesh path 0x80095748 is not converted.");
+            if ((placement.Flags & Program.LandmarkCollisionFlag) != 0) collision.Add(index);
         }
+        CollisionPlacements = collision.ToArray();
     }
+
+    /// <summary>The placements whose flags carry the program's landmark collision bit (0x80084d38..0x80084d44); the cutscene
+    /// record 16 has one (placement 18). No mode that moves a party runs on such a record.</summary>
+    public int[] CollisionPlacements { get; private set; } = [];
 
     private short Half(int offset) => BinaryPrimitives.ReadInt16LittleEndian(Metadata.AsSpan(offset));
 

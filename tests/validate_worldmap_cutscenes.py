@@ -61,6 +61,9 @@ LOGGED={
     0x80089160:'effect emitter start (a0 group, a1 -> place, a2)',
     0x800721e4:"the record's sound-effect set load (map file b+6 into [8006259c])",0x80038428:'sound: register a set (a0 = [8006259c])',
     0x800894c8:'effect emitter group stop (a0 group: clears bit 0x80 of its eight emitters)',
+    0x80072090:"the record's sound files load (b+4 bank, b+5 sequence, b+6 sound set into [8006259c], b+7, b+8)",
+    0x80037fd8:'sound: register a bank (a0 = [8009c88c]; returns its handle)',0x80039850:'sound: open a sequence (a0 = 80062648)',
+    0x80039a80:'sound: play a sequence (a0 handle, a1 volume, a2)',
 }
 GTE={0x8004947c:'ApplyMatrixLV',0x80049cec:'ApplyMatrixSV',0x80048d7c:'VectorNormal',0x8004a480:'OuterProduct12',0x8004a4d8:'OuterProduct0',
      0x8004920c:'MulMatrix0',0x80048c4c:'SquareRoot0'}
@@ -142,6 +145,8 @@ class Cutscene:
             elif address==0x80039e60:self.log.append([address,a0&0xffff])
             elif address in(0x800721e4,0x80038428):self.log.append([address])
             elif address==0x800894c8:self.log.append([address,a0])
+            elif address in(0x80072090,0x80037fd8,0x80039850):self.log.append([address])
+            elif address==0x80039a80:self.log.append([address,wrap(a1),wrap(a2)])
             elif address==0x8003a2e4:self.log.append([address,a0&0xffff,wrap(a1)])
             else:self.log.append([address,a0&0xffff,wrap(a1),wrap(a2)])
             cpu.reg_write(UC_MIPS_REG_V0,0);cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA));return
@@ -330,6 +335,10 @@ LIMIT=4000
 # The kernel generator's seed word 8005a1fc (8003fa38) at the mode's start, per pad script: the C# owner draws from the
 # campaign's one generator (XenoWorld.NextRandom) started at the same seed.
 SEEDS={'look':0x2545f491,'still':0x1b873593}
+# The arrival's position word 8009d3d4 (+0x231e, stored by the entry 80070fd8, which the oracle does not run), per pad script:
+# set-ups, tasks and free routines that index a table by it see both values.
+POSITIONS={'look':0,'still':1}
+ARRIVAL_POSITION=0x8009d3d4
 
 
 def run(disc,mode,script,progress,audit=False):
@@ -337,7 +346,7 @@ def run(disc,mode,script,progress,audit=False):
     # 80071ef0 (the mode's init) loads the record's metadata and terrain (record mode + 1, 80071b9c): the chunk table
     # 8009c184 and width 8009d160 the terrain routines read (80093660, 80093a5c).
     box.load_map(RetailMap(disc,box.program,mode+1))
-    box.word(SEED,SEEDS[script])
+    box.word(SEED,SEEDS[script]);box.word(ARRIVAL_POSITION,POSITIONS[script])
     # Campaign words: story progress (field variable word 0, 0x8006ef64 = 0x80070000 - 0x109c); the rest zero, so the
     # minimap shows (+0x1842 = 0).
     state=bytearray(0x2400)
@@ -364,7 +373,7 @@ def run(disc,mode,script,progress,audit=False):
             else:ranges.append([address,address])
         for start,end in ranges:print(f'XENO_WORLDMAP_CUTSCENE_AUDIT mode={mode} {start:08x}..{end+3:08x}',flush=True)
     exit_=cut.leave(plan['free'])
-    return dict(mode=mode,script=script,seed=SEEDS[script],setup=plan['setup'],free=plan['free'],tasks=[[a,b] for a,b in plan['tasks']],calls=plan['calls'],frames=frames,exit=exit_)
+    return dict(mode=mode,script=script,seed=SEEDS[script],position=POSITIONS[script],setup=plan['setup'],free=plan['free'],tasks=[[a,b] for a,b in plan['tasks']],calls=plan['calls'],frames=frames,exit=exit_)
 
 
 def main():

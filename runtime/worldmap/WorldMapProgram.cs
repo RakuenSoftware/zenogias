@@ -195,6 +195,8 @@ public sealed class WorldMapProgram
     }
     private bool _surfaceVerified;
 
+    /// <summary>Whether the range lies inside the program file's image (its code and initialised data, not the bss).</summary>
+    public bool InImage(long address, int size) { long offset = address - ProgramBase; return offset >= 0 && offset + size <= _program.Length; }
     public short Half(long address) => BinaryPrimitives.ReadInt16LittleEndian(_program.AsSpan(Offset(address, 2)));
     public int Word(long address) => BinaryPrimitives.ReadInt32LittleEndian(_program.AsSpan(Offset(address, 4)));
     public uint Code(long address) => BinaryPrimitives.ReadUInt32LittleEndian(_program.AsSpan(Offset(address, 4)));
