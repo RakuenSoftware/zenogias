@@ -455,6 +455,25 @@ internal static class MenuDrawContracts
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
             case "status" or "gear" or "equip" or "items" or "abilities" or "status-close" or "gearpage-close" or "equip-close" or "items-close" or "abilities-close" or "status-again" or "items-again": MainFrame(disc, program, world, state, screen, frame, table); break;
             case "file": FileFrame(disc, program, world, state, screen, frame, table); break;
+            // Equip / Abilities opened on Status's options: Status's entry and loop (its option cursor moved), the option's
+            // opening frame, then the option's loop (the static drawing, its list cursor counted back from the recorded frame).
+            case "status-equip" or "status-abilities":
+            {
+                var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).ToArray();
+                int first = Array.IndexOf(codes, 4), second = Array.IndexOf(codes, 4, first + 1);
+                if (frame > second + 1)
+                {
+                    int last = screen.GetProperty("frames").GetInt32() - 1, calls = screen.GetProperty("list_cursor_calls").GetInt32();
+                    return Draw(name, disc, program, screen, calls - (last - frame));
+                }
+                if (frame <= second) { MainFrame(disc, program, world, state, screen, frame, table); break; }
+                var status = new StatusScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
+                for (int k = 0; k < first; k++) if (codes[k] is 1 or 3) state.Press(codes[k] == 1 ? MainMenuInput.Down : MainMenuInput.Up);
+                if (!status.Open(state)) throw new Exception("Status did not open.");
+                for (int k = first + 1; k < second; k++) status.Press(codes[k]);
+                int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+                MenuStatusScreen.OptionOpening(program, MenuStatusScreen.View(disc, status, state.Cursor, listed, 0), name == "status-abilities", 1, table); break;
+            }
             // File / Save's question opening over its block choice (the oracle's frames from frame_from): the File loop's
             // state as the pad left it by the frame (the press read in frame k acts on frame k + 1), 801d01d0's calls counted
             // back from the recorded frame's.
@@ -505,6 +524,9 @@ internal static class MenuDrawContracts
             {
                 var status = new StatusScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
                 if (!status.Open(state)) throw new Exception("Status did not open.");
+                // Status's loop moves its option cursor: the press read in frame k shows from frame k + 2 (the oracle's frames:
+                // the options are linked as the frame before left them).
+                for (int k = entered; closed < 0 && k < frame - 1; k++) if (codes[k] is 1 or 3) status.Press(codes[k]);
                 var view = MenuStatusScreen.View(disc, status, state.Cursor, listed, 0);
                 if (closed >= 0) MenuStatusScreen.Closing(program, main, view, c, table, Top); else MenuStatusScreen.Entering(program, main, view, frame - entered, table, start); break;
             }
@@ -564,7 +586,7 @@ internal static class MenuDrawContracts
     /// while it builds and the panels slide out, one a loop frame after (Abilities' loop starts a frame later, after 801de0ec's frame).</summary>
     private static int EntryTicks(MainMenuView main, int frame) => Math.Max(0, frame - 1 - MenuEntry.SlideOutFrames(main));
 
-    private static string[]? Draw(string name, XenoDisc disc, MenuProgram program, JsonElement screen)
+    private static string[]? Draw(string name, XenoDisc disc, MenuProgram program, JsonElement screen, int? listTicks = null)
     {
         var world = Played(disc, screen); var table = new MenuOrderTable();
         var state = new MainMenuState(); state.Open(world, 0, RequestMode(screen));
@@ -650,7 +672,7 @@ internal static class MenuDrawContracts
                 var abilities = new AbilitiesScreenState(DiscMenuCatalogs.For(disc).MainMenu.Abilities!);
                 if (!abilities.Open(state, state.Member)) throw new Exception("Abilities did not open.");
                 int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
-                MenuAbilitiesScreen.Draw(program, MenuAbilitiesScreen.View(disc, program, abilities, state.Cursor, listed, screen.GetProperty("list_cursor_calls").GetInt32()), table, fromStatus: true); break;
+                MenuAbilitiesScreen.Draw(program, MenuAbilitiesScreen.View(disc, program, abilities, state.Cursor, listed, listTicks ?? screen.GetProperty("list_cursor_calls").GetInt32()), table, fromStatus: true); break;
             }
             case "abilities" or "abilities-next":
                 MenuAbilitiesScreen.Draw(program, AbilitiesView(disc, program, world, state, screen), table); break;

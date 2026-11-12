@@ -213,10 +213,13 @@ public partial class MainMenu : CanvasLayer
         var result=screen.Press(code);
         if(result==StatusScreenResult.Closed){_statusScreen=null;BeginClose();Build();Refresh("");return MainMenuResult.Moved;}
         // 801e2e54: the Equip option runs the Equip loop on the member on show.
+        // Equip and Abilities open on one frame of their own first (MenuStatusScreen.OptionOpening).
+        if(result==StatusScreenResult.Entered && screen.Option is StatusOption.Equip or StatusOption.Abilities)BeginOption(screen);
         if(result==StatusScreenResult.Entered && screen.Option==StatusOption.Equip && OpenEquip(screen.Member))return MainMenuResult.Moved;
         // 801e2da4: Abilities runs the Ether/Chi list and Skills the deathblow list, both on the member on show.
         if(result==StatusScreenResult.Entered && screen.Option==StatusOption.Abilities && OpenAbilities(screen.Member))return MainMenuResult.Moved;
         if(result==StatusScreenResult.Entered && screen.Option==StatusOption.Skills && OpenSkills(screen.Member))return MainMenuResult.Moved;
+        _optionFrame=-1;
         RefreshStatus(result switch
         {
             StatusScreenResult.Refused=>"This character has no deathblows.",

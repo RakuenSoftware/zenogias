@@ -69,7 +69,23 @@ public partial class MainMenu
     private int _entryFrame = -1;
     private MainMenuView? _entryTop;
     /// <summary>An entry's opening frames are on show: presses are lost.</summary>
-    public bool Entering => _entryFrame >= 0 && _program != null;
+    public bool Entering => (_entryFrame >= 0 || _optionFrame >= 0) && _program != null;
+
+    /// <summary>The opening frame of an option chosen on Status (0 while on show, -1 none) and Status as it was then.</summary>
+    private int _optionFrame = -1;
+    private MenuStatusView? _optionFrom;
+    private void BeginOption(StatusScreenState screen)
+    {
+        if (_program == null || _drawingDisc == null || State.Campaign is not { } world) return;
+        _optionFrom = MenuStatusScreen.View(_drawingDisc, screen, State.Cursor, State.Members, world.PlayTime); _optionFrame = 0;
+    }
+
+    /// <summary>The option's opening frame instead of its screen (true while it is on show).</summary>
+    private bool OptionOpening(MenuOrderTable table, bool abilities)
+    {
+        if (_optionFrame != 0 || _optionFrom is not { } from || _program == null) return false;
+        MenuStatusScreen.OptionOpening(_program, from, abilities, 1, table); return true;
+    }
     /// <summary>The entry opening's frame on show (-1: none), the closing's.</summary>
     public int EntryFrame => _entryFrame;
     public int CloseFrame => _closeFrame;
@@ -139,7 +155,7 @@ public partial class MainMenu
         var view = MenuEquipScreen.View(_drawingDisc!, _program, equip, State.Cursor, State.Members, _equipListTicks);
         _menuVram!.EquipPage(equip.Named, equip.Page); _menuVram.EquipList(view, MenuText.For(_drawingDisc!)); _presenter.Invalidate();
         var table = new MenuOrderTable();
-        DrawEntry((top, frame) => MenuEquipScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuEquipScreen.Draw(_program, view, table), table);
+        if (!OptionOpening(table, false)) DrawEntry((top, frame) => MenuEquipScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuEquipScreen.Draw(_program, view, table), table);
         _lastClose = (top, frame, t, drawTop) => MenuEquipScreen.Closing(_program, top, view, frame, t, drawTop);
         Show(table);
     }
@@ -199,7 +215,7 @@ public partial class MainMenu
         var text = MenuText.For(_drawingDisc!);
         _menuVram!.AbilitiesPage(view, text.EtherName, text.EtherDescription, text.Quantity); _presenter.Invalidate();
         var table = new MenuOrderTable();
-        DrawEntry((top, frame) => MenuAbilitiesScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuAbilitiesScreen.Draw(_program, view, table, fromStatus: State.Cursor == (int)MainMenuEntry.Status), table);
+        if (!OptionOpening(table, true)) DrawEntry((top, frame) => MenuAbilitiesScreen.Entering(_program, top, view, frame, table, _entryMatrix), () => MenuAbilitiesScreen.Draw(_program, view, table, fromStatus: State.Cursor == (int)MainMenuEntry.Status), table);
         _lastClose = (top, frame, t, drawTop) => MenuAbilitiesScreen.Closing(_program, top, view, frame, t, drawTop);
         Show(table);
     }
@@ -239,6 +255,12 @@ public partial class MainMenu
         _menuTicks++;
         if (_openingFrame >= 0) { _openingFrame++; DrawTop(); return; }
         if (_closeFrame >= 0) { _closeFrame++; DrawTop(); return; }
+        if (_optionFrame >= 0)
+        {
+            _optionFrame = -1; _optionFrom = null;
+            if (_equip != null) DrawEquip(); else if (_abilities != null) DrawAbilities();
+            return;
+        }
         if (_entryFrame >= 0)
         {
             _entryFrame++;

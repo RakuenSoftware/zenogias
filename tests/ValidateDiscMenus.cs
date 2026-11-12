@@ -84,6 +84,8 @@ public partial class ValidateDiscMenus : Node
                 GD.Print($"DISC_MENUS {name} status=\"{loop.MainMenu.Status.Replace('\n', ' ')}\"");
                 await Capture(name);
                 // Equip's list over the third row (Martial Cap: the blank row that removes it previewed against the snapshot).
+                // Status's options: Down twice (Equip), Confirm: Equip's one opening frame, then its loop on the member.
+                if (entry == MainMenuEntry.Status) { await Tap("ui_down"); await Tap("ui_down"); await Tap("ui_accept"); for (int frame = 0; loop.MainMenu.Entering && frame < 60; frame++) await Frame(); await Seconds(0.3); GD.Print($"DISC_MENUS status_equip open={loop.MainMenu.Equip != null}"); await Capture("status-equip"); await Tap("ui_cancel"); await Seconds(0.3); }
                 if (entry == MainMenuEntry.Equip) { await Tap("ui_down"); await Tap("ui_down"); await Tap("ui_accept"); await Seconds(0.3); GD.Print($"DISC_MENUS equip_list open={loop.MainMenu.Equip?.ListOpen} row={loop.MainMenu.Equip?.Row} compared={loop.MainMenu.Equip?.Compared}"); await Capture("equip-accessory"); await Tap("ui_cancel"); await Seconds(0.2); }
                 for (int i = 0; i < 4 && loop.MainMenu.IsOpen && !(loop.MainMenu.State.Cursor == (int)entry && loop.MainMenu.Status == "" && loop.MainMenu.State.IsOpen && TopLevel(loop.MainMenu)); i++) await Tap("ui_cancel");
                 // The entry's closing (the zoom out, the panels sliding back) loses presses until it ends.

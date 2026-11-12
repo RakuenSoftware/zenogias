@@ -343,7 +343,7 @@ for _name in ('status','items'):SCRIPTS[_name+'-again']=SCRIPTS[_name+'-close']+
 # Screens recorded frame by frame from a later frame (FRAMES_FROM): 'file-ask' from the block choice's loop through the
 # question's window opening (801d2f4c: 801d3b00's growth, the text's two frames) into its loop (801caa38).
 FRAMES_FROM={'file-ask':150}
-ANIMATED={'file','file-ask','main','main-party','status','gear','equip','items','abilities','status-close','equip-close','items-close','abilities-close','gearpage-close','status-again','items-again'}
+ANIMATED={'file','file-ask','status-equip','status-abilities','main','main-party','status','gear','equip','items','abilities','status-close','equip-close','items-close','abilities-close','gearpage-close','status-again','items-again'}
 def alphabet_rects(image):
     """The menu bundle's 8 x 8 alphabet (glyphs 10..61 of the glyph table, part 2): the VRAM rectangles its quads sample and
     their CLUT rows. Recorded with the title so the port's added Settings label (MenuTitleScreen) is checked against the
