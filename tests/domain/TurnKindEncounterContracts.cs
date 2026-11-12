@@ -24,6 +24,9 @@ internal static class TurnKindEncounterContracts
         // No Gear call and no Ether: the automatic turn either attacks or (never for Citan's loadout 2) guards.
         citan.CommandsEnabled|=0x120;fei.Status80|=0x1000;
         long turn=-1;int automatic=0,skipped=0,counted=0,attacks=0,returns=0,allies=0,forced=0;bool previousAutomatic=false;long playback=0;
+        // The AP display: 80080c94 draws neither the AP window (80085d34, from the approach 80087a38) nor the gauge (8007fbe0, only
+        // the command phase's loop 800806e8) and leaves the AP bytes (+2d4h/+2d5h) and the stock (800d32a0, 80080a0c) alone.
+        int stock=citan.ApStock,remaining=state.RemainingAp=0x5a;
         for(int tick=0;tick<40000 && state.Cycle.Stage!=TurnStage.Finished;tick++)
         {
             citan.Status80|=0x2000;fei.Status80|=0x1000;
@@ -53,11 +56,12 @@ internal static class TurnKindEncounterContracts
         }
         if(previousAutomatic && state.Cycle.Completed==state.Cycle.Requested && !state.Controls.Automatic.Guarded)counted++;
         if(automatic<3 || skipped<3 || attacks==0 || returns==0)throw new Exception($"Too few turn kinds were played: automatic={automatic} skipped={skipped} attacks={attacks} returns={returns}.");
+        if(citan.ApStock!=stock || state.RemainingAp!=remaining)throw new Exception($"An automatic turn changed the AP stock ({stock} -> {citan.ApStock}) or the turn's AP ({remaining} -> {state.RemainingAp}).");
         if(world.BattleCounter!=counted)throw new Exception($"8005941c is {world.BattleCounter}; {counted} automatic turns played and {skipped} were skipped.");
         world.EndBattle();
         int boarded=GearCall(fixture,disc,characters);
         string followed=FollowUpTurns(disc,characters);
-        Console.WriteLine($"XENO_TURN_KIND_ENCOUNTER_PASS gear_call_turn={boarded} automatic_turns={automatic} skipped_turns={skipped} attacks={attacks} ally_targets={allies} returns={returns} battle_counter={counted} player_offered=0 player_gear_page_call=1 follow_up={followed}");
+        Console.WriteLine($"XENO_TURN_KIND_ENCOUNTER_PASS gear_call_turn={boarded} automatic_turns={automatic} skipped_turns={skipped} attacks={attacks} ally_targets={allies} returns={returns} battle_counter={counted} player_offered=0 ap_untouched=1 player_gear_page_call=1 follow_up={followed}");
     }
 
     /// <summary>
