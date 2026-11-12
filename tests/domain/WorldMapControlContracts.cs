@@ -60,17 +60,17 @@ internal static class WorldMapControlContracts
         var drive = root.GetProperty("drive"); var start = drive.GetProperty("start"); int camera = drive.GetProperty("camera").GetInt32();
         var travel = new WorldMapTravelState { Flags = 0x4001 };
         var ship = new WorldMapShip(map, rules, travel.TravelMode(false), travel.YggdrasilType, I(start, 0) << 12, I(start, 1) << 12, I(start, 2));
-        int frame = 0;
+        int frame = 0; var surface = new WorldMapSurfaceClock(map.Program);
         foreach (var row in drive.GetProperty("frames").EnumerateArray())
         {
-            var happened = ship.Frame(I(row, 0), I(row, 1), camera, travel);
+            var happened = ship.Frame(I(row, 0), I(row, 1), camera, surface, travel); surface.Advance();
             if (ship.X != I(row, 2) || ship.Z != I(row, 3) || ship.State != I(row, 5) || I(row, 5) == 3 && (ship.Heading != I(row, 4) || ship.ShownName != I(row, 6) || ship.Message != I(row, 7) || ship.Record != I(row, 8)) || happened != WorldMapShipEvent.None)
                 throw new Exception($"Drive frame {frame} {row}: ship at {ship.X},{ship.Z} heading {ship.Heading} state {ship.State:x} shown {ship.ShownName} event {happened}.");
             frame++;
         }
         if (ship.DisembarkHeading != drive.GetProperty("disembark").GetInt32()) throw new Exception("The disembark heading differs.");
         int descent = 0; WorldMapShipEvent ended;
-        do { ended = ship.Frame(0, 0, camera, travel); descent++; } while (ended == WorldMapShipEvent.None && descent < 1000);
+        do { ended = ship.Frame(0, 0, camera, surface, travel); surface.Advance(); descent++; } while (ended == WorldMapShipEvent.None && descent < 1000);
         if (ended != WorldMapShipEvent.Disembarked || descent != drive.GetProperty("descent").GetInt32() || ship.State != 1 || travel.Flags != 0x0001 || travel.TravelMode(true) != 2)
             throw new Exception($"The disembark ended {ended} after {descent} frames, state {ship.State}, flags {travel.Flags:x4}.");
         var gear = new WorldMapGear(map, rules, ship); int gearFrame = 0, steps = 0; bool confirm = false;

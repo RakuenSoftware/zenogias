@@ -56,8 +56,10 @@ public enum WorldMapShipEvent { None, Exit, Dock, Bridge, Disembarked, Dismounte
 /// The Yggdrasil task (7: init 8008e190, update 8008e76c) under player control: type 1 driving (state 3, 8008ee78),
 /// the disembark (8008e0f0 and state 0x14, 8008f8d0) and the parked ship it leaves (state 1). Positions are 20.12 map
 /// units; Lift is the hull's height relative to the ground under it (y grows downward). One Frame is one 30 Hz frame;
-/// the campaign's saved Yggdrasil cells follow it (80090620 -> 8008e034, +0x1832). The saved height (+0x182e) needs
-/// the altitude routine 80093978, which is not converted: the cell keeps its last value.
+/// the campaign's saved Yggdrasil cells follow it (80090620 -> 8008e034: +0x182c..+0x1830 the place shifted down by 12,
+/// then +0x1832 the heading). Its height +0x2c (<see cref="Y"/>) is the ground's (80093978) or the sea surface's (80093a5c,
+/// read with the map's draw clock, <see cref="WorldMapSurfaceClock"/>) plus the state's lift, so the saved height +0x182e is
+/// the retail one.
 /// </summary>
 public sealed class WorldMapShip
 {
@@ -69,6 +71,12 @@ public sealed class WorldMapShip
     /// <summary>+0x48: the pad heading the input writes, turned toward from the saved heading; the drawn heading.</summary>
     public int Heading { get; private set; }
     public int Lift { get; private set; }
+    /// <summary>+0x2c, 20.12, y down: 8008e2d4..8008e2f4 the arrival 0x40000 above the ground, 8008e2a0 a parked ship on it,
+    /// 8008eb30..8008eb58 a parked ship's update 0x1000 above it, 8008f0b4..8008f118 the ground 0x18000 below each accepted
+    /// step in state 3, 8008f418..8008f4ec the sea surface 0x18000 below the ship in state 4, 8008f8d0..8008f8f4 the disembark
+    /// rising 0x800 a frame to the ground under the ship (+0x68, 8008eef0..8008eefc).</summary>
+    public int Y { get; private set; }
+    private int _ground;
     public int State { get; private set; } = 3;
     /// <summary>+0x78: the heading the disembark search found.</summary>
     public int DisembarkHeading { get; private set; } = -1;
@@ -99,7 +107,22 @@ public sealed class WorldMapShip
         var ygg = map.Yggdrasil ?? throw new InvalidOperationException("The installed map has no Yggdrasil rules.");
         if ((uint)type >= (uint)ygg.Speeds.Length || ygg.Speeds[type] is not int speed) throw new InvalidOperationException($"Yggdrasil type {type} has no speed.");
         _speed = speed; _mover = travelMode; X = x; Z = z; Heading = heading & 0xffff; Lift = rules.ArrivalLift;
+        ExpectHeights(map.Program);
+        Y = unchecked(map.GroundHeight(x, z) + rules.ArrivalLift);
     }
+
+    private static void ExpectHeights(WorldMapProgram program)
+    {
+        foreach (var (address, code) in HeightWords)
+            if (program.Code(address) != code) throw new System.IO.InvalidDataException($"Unverified Yggdrasil height: {address:x8} holds {program.Code(address):x8}, expected {code:x8}.");
+    }
+    private static readonly (long, uint)[] HeightWords =
+    [
+        (0x8008e2dc, 0x3c03fffc), (0x8008e2f0, 0x00431021), (0x8008eb38, 0x0c024e5e), (0x8008eb50, 0x2442f000), (0x8008eb58, 0xae42002c), (0x8008eef0, 0x0c024e5e),
+        (0x8008eefc, 0xae420068), (0x8008f8d8, 0x2442f800), (0x8008f8e0, 0x0062102a), (0x8008f8f4, 0xae43002c), (0x8008f420, 0x0c024e97), (0x8008f4c0, 0x00501021),
+        (0x8008f4d8, 0x0c024e97), (0x8008f4e8, 0x00431021), (0x8008f4ec, 0xae42002c), (0x8008f4c4, 0xae42002c), (0x8008f118, 0xae43002c), (0x8008e2a0, 0x0c024e5e),
+        (0x8008e2ac, 0xae22002c), (0x8008e058, 0xa422ee62), (0x8009065c, 0x0c02380d), (0x8008e458, 0x0c02380d),
+    ];
 
     private WorldMapShip(WorldMapPackage map, WorldMapControlRules rules) { _map = map; _rules = rules; }
 
@@ -108,12 +131,25 @@ public sealed class WorldMapShip
     public static WorldMapShip? Parked(WorldMapPackage map, WorldMapControlRules rules, WorldMapTravelState travel)
     {
         if (travel.YggdrasilType is < 1 or > 4) return null;
-        return new WorldMapShip(map, rules) { X = (short)travel.YggdrasilX << 12, Z = (short)travel.YggdrasilZ << 12, Heading = travel.YggdrasilHeading, State = 1, Lift = 0 };
+        ExpectHeights(map.Program);
+        int x = (short)travel.YggdrasilX << 12, z = (short)travel.YggdrasilZ << 12;
+        return new WorldMapShip(map, rules) { X = x, Z = z, Heading = travel.YggdrasilHeading, State = 1, Lift = 0, Y = map.GroundHeight(x, z) };
     }
 
+    /// <summary>8008e034 (80090620, and the init's 8008e458): x, y and z shifted down by 12 into +0x182c..+0x1830; then the
+    /// heading into +0x1832 (80090664 / 8008e460).</summary>
     public void Store(WorldMapTravelState travel)
     {
-        travel.YggdrasilX = unchecked((ushort)(X >> 12)); travel.YggdrasilZ = unchecked((ushort)(Z >> 12)); travel.YggdrasilHeading = unchecked((ushort)Heading);
+        travel.YggdrasilX = unchecked((ushort)(X >> 12)); travel.YggdrasilY = unchecked((ushort)(Y >> 12)); travel.YggdrasilZ = unchecked((ushort)(Z >> 12)); travel.YggdrasilHeading = unchecked((ushort)Heading);
+    }
+
+    /// <summary>A parked ship's update (state 1, 8008eb30): 0x1000 above the ground under it, then the saved cells (80090620).
+    /// Its cylinder (8008eb54: slot 7, radius 0x40, height 0x400) is registered only for the Gears' re-boarding test, which is
+    /// not converted.</summary>
+    public void ParkedFrame(WorldMapTravelState travel)
+    {
+        if (State != 1) throw new InvalidOperationException($"The Yggdrasil in state {State:x} is not parked.");
+        Y = unchecked(_map.GroundHeight(X, Z) - 0x1000); Store(travel);
     }
 
     /// <summary>8008e0f0: the first heading 0, 0x100, ... whose 0x68-unit Gear step (mover row 2) the terrain accepts, or -1.</summary>
@@ -128,17 +164,18 @@ public sealed class WorldMapShip
 
     private WorldMapExitKind ShownKind() => ObjectExit is { } exit ? exit.Kind : _map.ExitGroups[2][Record].Kind;
 
-    /// <summary>8008c040 over the step's place: the hull's height is its lift above the ground (80093978, on land) or the
-    /// sea surface (80093a5c, at sea; the surface's +-32 units never decide a test at sea, which tests/validate_worldmap_sea_objects.py
-    /// checks for every test: the surface is taken as 0 there). True when the step stays inside a cylinder (hit 2).</summary>
-    private bool Blocked(int x, int z, bool land)
+    /// <summary>8008c040 over the step's place at the hull's height there (the ground's or the sea surface's plus the lift).
+    /// True when the step stays inside a cylinder (hit 2).</summary>
+    private bool Blocked(int x, int z, int y)
     {
         if (Cylinders is not { } cylinders) return false;
         _map.Program.ExpectCylinders();
-        int y = cylinders.Count > 0 ? (land ? _map.GroundHeight(x, z) : 0) + _rules.DrivingLift : 0;
         cylinders.Test(_map, x, y, z, 0x40, 0x20);
         return cylinders.Hit == 2;
     }
+
+    /// <summary>80093a5c under the place, at the map's draw clock and wave phase.</summary>
+    private int Sea(WorldMapSurfaceClock surface, int x, int z) => _map.SurfaceHeight(x, z, surface.Clock, surface.Phase);
 
     /// <summary>8008e078: after the group's exit test a cylinder hit by task slot 15 or 16 shows that object's exit.</summary>
     private void ObjectExits()
@@ -176,8 +213,9 @@ public sealed class WorldMapShip
     }
 
     /// <summary>One map frame. <paramref name="held"/> and <paramref name="pressed"/> are the retail pad words (8009cd4c,
-    /// 8009bd10); <paramref name="camera"/> the camera heading 8009bd3a; <paramref name="travel"/> the campaign cells.</summary>
-    public WorldMapShipEvent Frame(int held, int pressed, int camera, WorldMapTravelState travel)
+    /// 8009bd10); <paramref name="camera"/> the camera heading 8009bd3a; <paramref name="surface"/> the map's draw clock the sea
+    /// surface reads; <paramref name="travel"/> the campaign cells.</summary>
+    public WorldMapShipEvent Frame(int held, int pressed, int camera, WorldMapSurfaceClock surface, WorldMapTravelState travel)
     {
         var result = WorldMapShipEvent.None; Frames++; Stepped = false;
         if (State == 3)
@@ -197,7 +235,7 @@ public sealed class WorldMapShip
             {
                 // 8008eec4: a frame whose search fails does nothing else.
                 int found = DisembarkSearch(_map, _rules, X, Z);
-                if (found >= 0) { State = 0x14; DisembarkHeading = found; Record = ShownName = Message = -1; }
+                if (found >= 0) { State = 0x14; DisembarkHeading = found; Record = ShownName = Message = -1; _ground = _map.GroundHeight(X, Z); }
             }
             else
             {
@@ -207,7 +245,8 @@ public sealed class WorldMapShip
                 {
                     // 8008f0b4..8008f124: the hull 0x18000 above the ground at the step (80093978) is tested against the
                     // registered cylinders; inside one (hit 2) it stays.
-                    if (!Blocked(nx, nz, true)) { X = nx; Z = nz; Lift = _rules.DrivingLift; }
+                    int y = unchecked(_map.GroundHeight(nx, nz) + _rules.DrivingLift);
+                    if (!Blocked(nx, nz, y)) { X = nx; Z = nz; Y = y; Lift = _rules.DrivingLift; }
                 }
                 ExitTest(); ObjectExits(); _vx = _vz = 0;
                 // 8008f22c..8008f270: off the ship terrain the ship enters state 4 with the entry spray (effect 3).
@@ -231,7 +270,8 @@ public sealed class WorldMapShip
                 // accepted step that no registered cylinder stops (8008c040, the hull 0x18000 above the surface) moves it,
                 // and a step with a velocity calls the encounter step.
                 Lift = _rules.DrivingLift;
-                if (accepted && !Blocked(nx, nz, false)) { X = nx; Z = nz; Stepped = _vx != 0 || _vz != 0; }
+                if (accepted && !Blocked(nx, nz, unchecked(Sea(surface, nx, nz) + _rules.DrivingLift))) { X = nx; Z = nz; Stepped = _vx != 0 || _vz != 0; }
+                Y = unchecked(Sea(surface, X, Z) + _rules.DrivingLift);
                 // 8008f4f0..8008f534: the saved place, the exit test (group 2) and the moving objects' exits (8008e078).
                 ExitTest(); ObjectExits();
                 // 8008f588..8008f648: the spray counts down; a frame without a velocity ends the wake and the spray.
@@ -250,8 +290,8 @@ public sealed class WorldMapShip
         {
             // 8008f8d0: sink to the ground, then hand the party to its Gears (messages 1:3, 4:3, 2:3/5:3, 3:3/6:3), clear the
             // aboard and resume bits (8008f9ac) and reset the encounter timers (80075228); the ship parks in state 1.
-            Lift -= _rules.Descent;
-            if (Lift <= 0) { Lift = 0; State = 1; travel.Flags = (ushort)(travel.Flags & 0x3fff); result = WorldMapShipEvent.Disembarked; }
+            Y = unchecked(Y - _rules.Descent); Lift = Y - _ground;
+            if (_ground >= Y) { Y = _ground; Lift = 0; State = 1; travel.Flags = (ushort)(travel.Flags & 0x3fff); result = WorldMapShipEvent.Disembarked; }
         }
         // 80090620: the campaign's saved cells follow the ship in every state.
         Store(travel);

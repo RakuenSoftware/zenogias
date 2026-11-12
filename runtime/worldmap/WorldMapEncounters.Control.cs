@@ -29,8 +29,9 @@ public sealed partial class WorldMapEncounters
         if (!travel.Aboard) throw new InvalidOperationException("A mode-1 Yggdrasil arrival needs the party aboard (travel flag 0x4000).");
         int x = place.X >> 12, z = place.Z >> 12, heading = place.Heading & 0xffff;
         Ship = new WorldMapShip(Package, rules, travel.TravelMode(false), travel.YggdrasilType, x << 12, z << 12, heading);
-        // 8008e460..8008e470: the init stores the heading as the saved one before the first frame turns from it.
-        travel.YggdrasilHeading = (ushort)Ship.Heading;
+        // 8008e458..8008e470: the init stores the place (8008e034) and the heading as the saved ones before the first frame
+        // turns from them.
+        Ship.Store(travel);
         StartSeaObjects(world);
     }
 
@@ -43,6 +44,7 @@ public sealed partial class WorldMapEncounters
         if (world.WorldMap.EntryTravelMode(true) != 2) throw new InvalidOperationException($"Travel flags {world.WorldMap.Flags:x4} do not put the party in its map Gears.");
         if (world.PartyRecord(0) is not { Mounted: true }) throw new InvalidOperationException("Travel mode 2 without the leader in its Gear (task 4 stays idle) is not converted.");
         Ship = WorldMapShip.Parked(Package, rules, world.WorldMap);
+        Ship?.Store(world.WorldMap);   // 8008e458: the init stores its place (on the ground) and heading
         Gear = new WorldMapGear(Package, rules, Ship, place);
         for (int slot = 1; slot < 3; slot++)
             Followers[slot - 1] = world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { Mounted: true } ? new WorldMapGearFollower(rules, Gear, 4 + slot, place) : null;
@@ -51,6 +53,7 @@ public sealed partial class WorldMapEncounters
         world.Variables.Write(GearWords, 0x400); StoreGear(world, 0, Gear.X, Gear.Z, Gear.Heading);
         for (int slot = 1; slot < 3; slot++)
             if (Followers[slot - 1] is { } follower) { world.Variables.Write(GearWords + slot * 6, 0x400); StoreGear(world, slot, follower.X, follower.Z, follower.Heading); }
+        StartSeaObjects(world);
     }
 
     /// <summary>8009c7e8: L2 and R2 held together on the last pad read (80090a18).</summary>
@@ -152,8 +155,8 @@ public sealed partial class WorldMapEncounters
         bool stepped = false; var happened = WorldMapShipEvent.None;
         if (Gear is { } gear)
         {
-            // 80090620: the parked ship keeps storing the saved Yggdrasil cells.
-            Ship?.Store(world.WorldMap);
+            // 8008eb30 / 80090620: the parked ship stands 0x1000 above the ground and keeps storing the saved Yggdrasil cells.
+            Ship?.ParkedFrame(world.WorldMap);
             stepped = gear.Frame(held, pressed, camera, world.WorldMap, out bool confirm);
             if (confirm) Confirmed = 1;
             // Tasks 5 and 6 run after task 4 in the same frame (80099e8c).
@@ -164,8 +167,7 @@ public sealed partial class WorldMapEncounters
         else
         {
             var ship = Ship!;
-            happened = ship.Frame(held, pressed, camera, world.WorldMap);
-            SeaObjects?.Frame(world);   // the object tasks (slots 15..) after the ship (slot 7)
+            happened = ship.Frame(held, pressed, camera, Surface, world.WorldMap);
             _partyX = ship.X; _partyZ = ship.Z; stepped = ship.Stepped;
             if (happened == WorldMapShipEvent.Disembarked)
             {
@@ -180,6 +182,7 @@ public sealed partial class WorldMapEncounters
             else if (happened == WorldMapShipEvent.Dock) throw new InvalidOperationException("The Yggdrasil docking sequence (exit kind 2, 8008f2a4, states 0x20..0x22) is not converted.");
             else if (happened == WorldMapShipEvent.Bridge) throw new InvalidOperationException("The return to the Yggdrasil bridge (triangle, 8007193c -> 290:3) is not converted.");
         }
+        SeaObjects?.Advance(world);   // the object tasks (slots 15..) after the movers (slots 4..7)
         if (!Armed) return happened;
         if (stepped) Step(world.NextRandom);
         // 800714c8..80071564: the mount toggle the Gear's pad read raised (80090a18: L2 and R2 newly held together) is served
