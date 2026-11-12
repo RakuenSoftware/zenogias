@@ -51,7 +51,7 @@ public partial class ValidateFieldFrame : Node
                 if (!IsInstanceValid(loop.DiscField) || loop.DiscField != view) { GD.Print($"FIELD_FRAME left field={field} after={done}"); break; }
                 view.Tick(0); done++;
                 var eased = view.Host.Camera;
-                if (trace) GD.Print($"FIELD_FRAME_CAMERA frame={done} eye={eased.EyeDrawn.X},{eased.EyeDrawn.Y},{eased.EyeDrawn.Z} target={eased.TargetDrawn.X},{eased.TargetDrawn.Y},{eased.TargetDrawn.Z} heading={eased.Heading:x} goal={eased.HeadingGoal:x} angles={eased.AngleX:x},{eased.AngleZ:x} mode={eased.Mode:x}");
+                if (trace) GD.Print($"FIELD_FRAME_CAMERA frame={done} eye={eased.EyeDrawn.X},{eased.EyeDrawn.Y},{eased.EyeDrawn.Z} target={eased.TargetDrawn.X},{eased.TargetDrawn.Y},{eased.TargetDrawn.Z} heading={eased.Heading:x} goal={eased.HeadingGoal:x} angles={eased.AngleX:x},{eased.AngleZ:x} mode={eased.Mode:x} bank={view.Host.Sound.MusicBankLoading} pending={view.Host.Sound.PendingMusic} fx1={view.State.Screen.Effects[1].Red >> 8}");
                 if (!frames.Contains(done)) continue;
                 // One engine frame passes (the screen layer's controls run their _Process, as between any two ticks of a
                 // played field), then the drawn frame is read.
@@ -60,7 +60,7 @@ public partial class ValidateFieldFrame : Node
                 using var image = GetViewport().GetTexture().GetImage();
                 string path = $"{capture}-f{done:d4}.png"; image.SavePng(path);
                 var camera = view.Host.Camera;
-                GD.Print($"FIELD_FRAME field={field} frame={done} eye={camera.EyeDrawn.X},{camera.EyeDrawn.Y},{camera.EyeDrawn.Z} target={camera.TargetDrawn.X},{camera.TargetDrawn.Y},{camera.TargetDrawn.Z} distance={camera.Distance} projection={camera.Projection} godot_eye={view.Field.Camera.GlobalPosition} scene_eye={view.Field.CameraEye} expected={XenoFieldHost.ToScene(camera.EyeDrawn)} compass={(view.Compass == null ? "none" : $"{view.Compass.Visible}/{view.Compass.Shown}")} hidden={view.State.CompassHidden} size={image.GetWidth()}x{image.GetHeight()} png={path}");
+                GD.Print($"FIELD_FRAME field={field} frame={done} eye={camera.EyeDrawn.X},{camera.EyeDrawn.Y},{camera.EyeDrawn.Z} target={camera.TargetDrawn.X},{camera.TargetDrawn.Y},{camera.TargetDrawn.Z} distance={camera.Distance} projection={camera.Projection} godot_eye={view.Field.Camera.GlobalPosition} scene_eye={view.Field.CameraEye} expected={XenoFieldHost.ToScene(camera.EyeDrawn)} fx0={view.State.Screen.Effects[0].Red >> 8},{view.State.Screen.Effects[0].Green >> 8},{view.State.Screen.Effects[0].Blue >> 8}/{view.State.Screen.Effects[0].Mode}/{view.State.Screen.Effects[0].Ticks} fx1={view.State.Screen.Effects[1].Red >> 8},{view.State.Screen.Effects[1].Green >> 8},{view.State.Screen.Effects[1].Blue >> 8}/{view.State.Screen.Effects[1].Mode}/{view.State.Screen.Effects[1].Ticks} warp={view.State.Screen.Warp.Active}/{view.Field.ScreenWarp?.Visible} compass={(view.Compass == null ? "none" : $"{view.Compass.Visible}/{view.Compass.Shown}")} hidden={view.State.CompassHidden} size={image.GetWidth()}x{image.GetHeight()} png={path}");
             }
             code = 0;
         }
