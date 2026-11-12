@@ -40,7 +40,9 @@ public sealed partial class WorldMapTasks
     private readonly WorldMapPackage _map;
     private readonly Func<XenoWorld, Error> _step;
     private readonly List<JsonDocument> _documents;
-    private readonly Func<XenoWorld, XenoPresentation> _party, _camera, _follow, _fade, _orbit, _update, _hidePrompt;
+    private readonly Func<XenoWorld, XenoPresentation> _party, _camera, _fade, _update, _hidePrompt;
+    /// <summary>The travel mode 8009be10 the arrival set (80073300), which the camera's init reads.</summary>
+    private int _travelMode;
     private readonly Music _music;
     private readonly Dictionary<(string Actor, int Bank), Func<XenoWorld, XenoPresentation>> _characters = new();
     /// <summary>Actors 4..6: the Gear tasks of party slots 0..2 drawn while parked (8008c364 -> 8008c28c loads the slot's Gear
@@ -69,11 +71,8 @@ public sealed partial class WorldMapTasks
         _camera = command(Invariant($"{{\"type\":\"camera.geometry\",\"args\":{{\"distance\":{program.CameraDistance / 64.0},\"vertical_fov\":{Mathf.RadToDeg(2 * Math.Atan(112.0 / program.Projection))},\"azimuth\":0,\"pitch\":{program.CameraPitch * 360.0 / 4096}}}}}"));
         // 8008c364 -> 8008c28c: the map draws a party member whose in-Gear byte is set with its Gear sprite; no shadow.
         _party = command("{\"type\":\"party.graphics\",\"args\":{\"gears\":true,\"shadow_scale\":0}}");
-        _follow = command("{\"type\":\"camera.follow\",\"args\":{\"actor\":\"1\"}}");
         // 0x800923dc: the fader opens the map.
         _fade = command("{\"type\":\"screen.fade\",\"args\":{\"direction\":\"in\",\"ticks\":15}}");
-        // 0x8009161c..0x80091648: the shoulder buttons move the camera heading by 0x200 at 0x40 a frame.
-        _orbit = command(Invariant($"{{\"type\":\"camera.orbit_control\",\"args\":{{\"enabled\":true,\"step_radians\":{Math.PI / 4},\"ticks\":8}}}}"));
         _update = command("{\"type\":\"actor.update\",\"args\":{\"actor\":\"1\",\"continuous\":true}}");
         _hidePrompt = command("{\"type\":\"screen.prompt\",\"args\":{\"visible\":false}}");
         for (int name = 0; name < _map.Names.Length; name++)
@@ -138,7 +137,10 @@ public sealed partial class WorldMapTasks
             throw new NotSupportedException($"World-map mode {mode} (+0x2320 {start.Mode:x4}, update {routines.Update:x8}) is not the playable map (update {_map.Program.Modes[1].Update:x8}); its routine is not converted.");
         Arrive(world, position, start);
         _owner.StartEffects(mode);
-        Run(world, _camera, "camera geometry"); Run(world, _follow, "camera follow"); Run(world, _fade, "fade"); _music.Sound.PlayMusic(_music.Sequence, _music.Bank); Run(world, _orbit, "camera control");
+        // Slots 9 and 10 (80091430, 80091b54) are the map's camera: the scene draws from the view they build each frame
+        // (WorldMapCamera), so the engine's follow camera and orbit control are not used.
+        _owner.StartCamera(_travelMode, _owner.Arrival!.Value.Heading);
+        Run(world, _camera, "camera geometry"); _scene.SetCameraScriptMode(true); PresentCamera(); Run(world, _fade, "fade"); _music.Sound.PlayMusic(_music.Sequence, _music.Bank);
     }
 
     /// <summary>The arrival (80070f5c 80073300 travel mode with the program's bss still zero; 800723d4 the place) and the
@@ -148,7 +150,8 @@ public sealed partial class WorldMapTasks
     {
         bool mounted = false;
         for (int slot = 0; slot < 3; slot++) mounted |= world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { Mounted: true };
-        var place = WorldMapArrivalRoutine.Resolve(world.WorldMap, _map, position, arrival.CameraYaw, (arrival.Mode & 0x8000) != 0, world.WorldMap.EntryTravelMode(mounted));
+        _travelMode = world.WorldMap.EntryTravelMode(mounted);
+        var place = WorldMapArrivalRoutine.Resolve(world.WorldMap, _map, position, arrival.CameraYaw, (arrival.Mode & 0x8000) != 0, _travelMode);
         // A map battle returns to the retained map (TitleLoop keeps it suspended under the battle), as retail restores its
         // saved block (8007565c); a fresh load with the bit has no block to restore.
         if (place.Source == WorldMapArrivalSource.BattleReturn) throw new InvalidOperationException($"World-map arrival mode {arrival.Mode:x4} returns from a battle, but no map block was kept.");
@@ -232,33 +235,19 @@ public sealed partial class WorldMapTasks
     {
         // The draws subtract the camera target 8009be28 (800848f4 reads it as the origin), so the record's x and z are relative
         // to the target (the focus while the overlook view holds it there; the flight moves it).
-        var cutscene = _cutscene!; var camera = cutscene.Camera; int fx = cutscene.Target[0] >> 12, fz = cutscene.Target[2] >> 12;
-        Vector3 Scene(float x, float y, float z) => new((fx + x) / 64f, -y / 64f, -(fz + z) / 64f);
-        var eye = Scene(camera[0], camera[1], camera[2]); Vector3 target;
-        if (cutscene.DrawForm == 0)
-        {
-            float yaw = cutscene.Yaw * Mathf.Tau / 4096, pitch = cutscene.Pitch * Mathf.Tau / 4096;
-            target = Scene(camera[0] + 256 * Mathf.Sin(yaw) * Mathf.Cos(pitch), camera[1] - 256 * Mathf.Sin(pitch), camera[2] + 256 * Mathf.Cos(yaw) * Mathf.Cos(pitch));
-        }
-        else target = Scene(camera[4], camera[5], camera[6]);
-        var error = _scene.SetCameraView(eye, target);
-        if (error != Error.Ok) throw new InvalidOperationException("The cutscene camera was refused: " + error);
+        var cutscene = _cutscene!;
+        ShowView(cutscene.Target, cutscene.Camera, cutscene.Pitch, cutscene.Yaw, cutscene.DrawForm);
         var blend = cutscene.FadeBlend switch
         {
             1 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub,
             var other => throw new InvalidOperationException($"Fader draw mode abr {other} (8009cca4) is not converted."),
         };
         PresentInstances(cutscene.Instances, null, cutscene.DrawBuffer);
-        // The particles the cutscene's draw task ran (80089748), drawn by 80089c78 with the scene camera's view (the camera
-        // the scene's terrain is drawn with), so they stand at their depth in that frame.
-        if (cutscene.Effects is { } effects)
-        {
-            var (targetX, targetZ) = CameraTarget(); _cutscenePackets.Clear();
-            WorldMapParticleDraw.Draw(_map.Program, effects, CameraView(targetX, targetZ), targetX, targetZ, _map, _map.Program.Projection, SceneCentreY, _cutscenePackets);
-            PresentParticles(_cutscenePackets, SceneCentreY);
-        }
+        // The packets the cutscene's draw task linked (80089748, 80089c78 with retail's view 8009c808, the view the scene's
+        // camera stands at), so they stand at their depth in that frame.
+        if (cutscene.Effects != null) PresentParticles(cutscene.Packets, cutscene.CentreY);
         float level = cutscene.FadeLevel / 255f;
-        error = _scene.SetScreenColorEffect(new Color(level, level, level, 1), 1, blend, releaseWhenZero: true);
+        var error = _scene.SetScreenColorEffect(new Color(level, level, level, 1), 1, blend, releaseWhenZero: true);
         if (error != Error.Ok) throw new InvalidOperationException("The cutscene fader was refused: " + error);
     }
 
@@ -307,8 +296,11 @@ public sealed partial class WorldMapTasks
         var stepped = _step(world); if (stepped != Error.Ok) throw new InvalidOperationException("World-map frame failed: " + stepped);
         // The draw task (slot 14) after the movers, in its order: 80089748 and 80089c78 (80071a98 / 80071aa0, with the scene
         // camera's view), the landmark draw 800848f4 over the object tasks' instances (80071ac0), then the draw clock (80071b44).
-        var (targetX, targetZ) = CameraTarget();
-        _owner.DrawEffects(world.NextRandom, CameraView(targetX, targetZ), targetX, targetZ, SceneCentreY);
+        // Slots 9 and 10 after the movers (the held pad turns the heading by L1/R1), then the draw task's view 80097440.
+        _owner.CameraFrame(_field.Input.Buttons, _owner.Arrival!.Value.Heading);
+        PresentCamera();
+        var camera = _owner.Camera!;
+        _owner.DrawEffects(world.NextRandom, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, SceneCentreY);
         PresentParticles(_owner.Packets, SceneCentreY);
         // The playable map does not keep the draw buffer 8009d7f0; the object tasks' writer sets both buffers alike.
         if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0);
@@ -415,7 +407,7 @@ public sealed partial class WorldMapTasks
         var program = _map.Program;
         program.ExpectMenuWords();
         world.WorldMap.Resume = 1;
-        var forward = -_scene.Camera.GlobalBasis.Z; int yaw = (int)Math.Round(Math.Atan2(forward.X, forward.Z) * 4096 / Math.Tau) & 0xfff;
+        int yaw = (_owner.Camera ?? throw new InvalidOperationException("The map menu opened before the camera tasks started.")).Yaw;
         world.Resume.Camera = (yaw + 0x2000) & 0x3fff;
     }
 

@@ -559,6 +559,10 @@ def run(disc,mode,script,progress,audit=False):
 
 
 PLAYABLE_SEED=0x6b8b4567
+# 8009d55c: the place the camera follows (four words) and 8009d52c the followed heading (the player task's 8008a414..8008a448).
+FOLLOWED,FOLLOWED_HEADING=0x8009d55c,0x8009d52c
+# The held pad per frame of the playable walk (else 0): L1 (0x4) and R1 (0x8) turn the world camera by 0x200, L1+R1 (3).
+PADS={60:0x4,61:0x4,200:0x8,330:0xc,331:0xc,332:0xc,450:0x8}
 MOVER=0x801cd000               # a task record for 8008c1dc (+0x28..+0x30 the place, +0x5c the heading)
 
 
@@ -567,9 +571,12 @@ def playable(disc,progress,start=None,frames=600):
     index, the configuration, to 8009c610); 80088f64 and 8008901c as the set-up runs them; the set-up's own instructions
     8007290c..80072938 (group 0xe started when 8009c610 is 0); then per frame the party task's trail (8008a8a8..8008a930: a
     frame whose place moved runs 8008c1dc(0x2f, task, 1f800000), a still frame 800894c8(0x2f)) for a party walking in x and
-    z over the map, and the draw task's 80089748 and 80089c78 with the form-0 view 80097440 of a camera behind and above
-    the party (8009be28 the party's place). Each frame exports the view, target and centre y the draw used, the place and
-    heading, the emitter and particle digests, the live count, the draw's packet digest and count and the seed word."""
+    z over the map (its height the ground 80093978 under the place, as the mover 80095414 stands it), the camera tasks of
+    slots 9 (init 80091430, update 800914d0) and 10 (80091b54, 80091c18) following the party's place 8009d55c with the held
+    pad 8009cd4c (L1 / R1 frames in PADS), and the draw task's 80097440 (form 0), 80089748 and 80089c78. Each frame exports
+    the held pad, the view 8009c808, target 8009be28, angles 8009bd38, camera record 8009bd40, distance 8009d3f0 and both
+    camera slots' words, the centre y, the place and heading, the emitter and particle digests, the live count, the draw's
+    packet digest and count and the seed word."""
     box=Sandbox(disc);cut=Cutscene(box)
     # 80071be0..80071bf8: entry 8009b57c + n * 8 for the band n (1-based), so the record table index (0x8009b584 + i * 8,
     # the C# configuration) is n - 1, which 8009c610 keeps.
@@ -580,28 +587,39 @@ def playable(disc,progress,start=None,frames=600):
     cut.call(EFFECTS_INIT);cut.call(PACKETS_INIT)
     box.cpu.emu_start(0x8007290c,0x8007293c,count=100000)
     box.word(0x8009be3c,0x8009bc40);box.word(0x8009d7f0,1);box.half(CENTRE_Y,0x70)
+    # 80072bc8..80072bd8: H 0x100 also kept at 8009bcdc (the camera's distance choice 80091ff8 reads it); travel mode 1 (foot).
+    box.word(0x8009bcdc,PROJECTION);box.word(0x8009be10,1);box.word(TASKS,LIST);box.write(LIST,bytes(0x2000))
     # The walk, 6 units in x and 3 in z a frame, standing still every 50th frame: from the start given (a stretch that
     # enters and leaves terrain type 3, the trail's), else from the group 0xe emitter's first offset (record metadata) less
     # 0x300 in x.
     emitter=0x80180000+struct.unpack_from('<I',retail.metadata,0x18)[0]+0xe*8*0x54
     sx,sy,sz=struct.unpack('<3h',box.read(emitter+0x24,6))
-    x,z,y=((sx-0x300)<<12,sz<<12,sy<<12) if start is None else (start[0]<<12,start[1]<<12,0);heading=0x400
+    x,z=((sx-0x300)<<12,sz<<12) if start is None else (start[0]<<12,start[1]<<12);heading=0x400
+    def follow(x,z):
+        y=wrap(box.call(0x80093978,x,z));box.write(FOLLOWED,struct.pack('<4i',x,y,z,0));box.half(FOLLOWED_HEADING,heading);return y
+    y=follow(x,z);camera_start=[x,y,z,0,heading]
+    for slot,init in ((9,0x80091430),(10,0x80091b54)):box.call(init,slot)
     rows=[];last=None
     for frame in range(frames):
         buffer=box.word(0x8009be3c)&0xffffffff;box.word(0x8009be3c,0x8009bc40+0x78 if buffer==0x8009bc40 else 0x8009bc40);box.word(0x8009d7f0,box.word(0x8009d7f0)==0)
         if frame%50!=49:x+=6<<12;z+=3<<12
+        y=follow(x,z);held=PADS.get(frame,0);box.half(HELD,held)
         box.write(MOVER+0x28,struct.pack('<3i',x,y,z));box.word(MOVER+0x5c,heading)
         moving=last is not None and last!=(x,z);last=(x,z)
         if moving:
             box.cpu.reg_write(UC_MIPS_REG_A2,SCRATCH_PAD);box.call(0x8008c1dc,0x2f,MOVER)
         else:box.call(0x800894c8,0x2f)
-        # The camera record 8009bd40 (eye relative to the target) and the angles 8009bd38: 0x300 behind, 0x200 above.
-        box.write(TARGET,struct.pack('<3i',x,y,z));box.write(CAMERA,struct.pack('<3h',0,-0x200,-0x300));box.write(ANGLES,struct.pack('<3h',-0x130,0,0))
+        # Slots 9 and 10 after the party task, then the draw task (form 0: 8009d144 is 0).
+        box.call(0x800914d0,9);box.call(0x80091c18,10)
+        if box.word(0x8009d144):raise AssertionError('The playable draw left form 0.')
         cut.cpu.reg_write(UC_MIPS_REG_A0,CAMERA);cut.call(0x80097440)
         cut.call(0x80089748);cut.call(DRAW)
         view=list(struct.unpack('<9h',box.read(VIEW,18)))+list(struct.unpack('<3i',box.read(VIEW+0x14,12)))
-        rows.append(dict(place=[x,y,z,heading],moving=int(moving),view=view,target=[x>>12,z>>12],centre=box.half(CENTRE_Y),effects=cut.effects(),draw=cut.packets(),seed=box.word(SEED)&0xffffffff,terrain=box.call(0x80093f18,MOVER+0x28)))
-    return dict(progress=progress,record=record,index=record,start=list(start or ()),seed=PLAYABLE_SEED,frames=rows)
+        slots=[list(struct.unpack_from('<2h',box.read(LIST+slot*0x80+0x20,4)))+list(struct.unpack('<4i',box.read(LIST+slot*0x80+0x28,16)))+list(struct.unpack('<5i',box.read(LIST+slot*0x80+0x50,20)))+[wrap(box.word(LIST+slot*0x80+0x64)),wrap(box.word(LIST+slot*0x80+0x68))] for slot in (9,10)]
+        target=list(struct.unpack('<4i',box.read(TARGET,16)))
+        rows.append(dict(place=[x,y,z,heading],held=held,moving=int(moving),view=view,target=[target[0]>>12,target[2]>>12],target_words=target,
+            angles=list(struct.unpack('<3h',box.read(ANGLES,6))),camera=list(struct.unpack('<8h',box.read(CAMERA,16))),distance=box.word(DISTANCE),slots=slots,centre=box.half(CENTRE_Y),effects=cut.effects(),draw=cut.packets(),seed=box.word(SEED)&0xffffffff,terrain=box.call(0x80093f18,MOVER+0x28)))
+    return dict(progress=progress,record=record,index=record,start=list(start or ()),seed=PLAYABLE_SEED,camera_start=camera_start,frames=rows)
 
 
 def main():

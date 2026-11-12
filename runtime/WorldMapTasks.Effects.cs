@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using Wol.Engine.World;
-using Xeno.Battling;
 
 namespace Xeno;
 
@@ -94,26 +93,30 @@ public sealed partial class WorldMapTasks
         }
     }
 
-    /// <summary>The camera target the draw subtracts (8009be28 / 8009be30, map units): here the scene camera's own x and z,
-    /// so the short way round the map (80093534) is taken about what the camera sees.</summary>
-    private (int X, int Z) CameraTarget()
+    /// <summary>The scene camera at retail's view: the camera record 8009bd40 (x and z relative to the target 8009be28, y
+    /// absolute; 64 map units to a scene unit, y and z negated). Draw form 0 (80097440) stands at the record's eye and turns by
+    /// the angles (RotMatrixX/Y/Z of -pitch, -yaw, -roll), so it looks along (sin yaw cos pitch, -sin pitch, cos yaw cos pitch);
+    /// form 1 (80097244) aims from the eye at the record's second point. The projection is the program's H at the centre
+    /// (camera geometry), so terrain and the particles 80089c78 projects with the same view register.</summary>
+    private void ShowView(int[] target, short[] camera, short pitch, short yaw, int drawForm)
     {
-        var eye = _scene.Camera.GlobalPosition; return ((int)Math.Round(eye.X * 64), (int)Math.Round(-eye.Z * 64));
+        int fx = target[0] >> 12, fz = target[2] >> 12;
+        Vector3 Scene(float x, float y, float z) => new((fx + x) / 64f, -y / 64f, -(fz + z) / 64f);
+        var eye = Scene(camera[0], camera[1], camera[2]); Vector3 at;
+        if (drawForm == 0)
+        {
+            float turn = yaw * Mathf.Tau / 4096, tilt = pitch * Mathf.Tau / 4096;
+            at = Scene(camera[0] + 256 * Mathf.Sin(turn) * Mathf.Cos(tilt), camera[1] - 256 * Mathf.Sin(tilt), camera[2] + 256 * Mathf.Cos(turn) * Mathf.Cos(tilt));
+        }
+        else at = Scene(camera[4], camera[5], camera[6]);
+        var error = _scene.SetCameraView(eye, at);
+        if (error != Error.Ok) throw new InvalidOperationException("The map camera was refused: " + error);
     }
 
-    /// <summary>The view 8009c808 the playable map's draw would build, read from the scene's camera (its terrain draw is the
-    /// scene's). 80089c78 rotates (place x - target x, place y, -(place z - target z)); the scene stands that vector at
-    /// (x, -y, z) / 64 from (target x, 0, -target z) / 64. So the rows are the camera's right, down and forward with y negated
-    /// (4.12), and the translation is that rotation applied to (target x, 0, -target z) less the scene eye (x, -y, z) * 64.</summary>
-    private BattlingMatrix CameraView(int targetX, int targetZ)
+    /// <summary>The playable map's scene camera from its camera tasks (<see cref="WorldMapCamera"/>).</summary>
+    private void PresentCamera()
     {
-        var camera = _scene.Camera; var basis = camera.GlobalBasis; var eye = camera.GlobalPosition;
-        static Vector3 Flip(Vector3 scene) => new(scene.X, -scene.Y, scene.Z);
-        Vector3 right = Flip(basis.X), down = -Flip(basis.Y), forward = -Flip(basis.Z);
-        static short S(float value) => (short)Math.Clamp(Math.Round(value * 4096), -0x8000, 0x7fff);
-        var view = new BattlingMatrix { M00 = S(right.X), M01 = S(right.Y), M02 = S(right.Z), M10 = S(down.X), M11 = S(down.Y), M12 = S(down.Z), M20 = S(forward.X), M21 = S(forward.Y), M22 = S(forward.Z) };
-        var offset = new Vector3(targetX, 0, -targetZ) - Flip(eye) * 64;
-        view.Tx = (int)Math.Round(right.Dot(offset)); view.Ty = (int)Math.Round(down.Dot(offset)); view.Tz = (int)Math.Round(forward.Dot(offset));
-        return view;
+        var camera = _owner.Camera ?? throw new InvalidOperationException("The map camera is presented before its tasks start.");
+        ShowView(camera.Target, camera.Camera, camera.Pitch, camera.Yaw, camera.DrawForm);
     }
 }
