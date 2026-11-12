@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Godot;
 using Wol.Engine.Flow;
 using Wol.Engine.Ui;
@@ -43,6 +44,15 @@ public partial class GearShopMenu : CanvasLayer
     public bool Opening => _state!=null && (_openingFrame>=0 || _optionsFrame>=0 || _listFrame>=0);
     /// <summary>The frame of a list's entry on show (<see cref="MenuGearShopListScreen.Entering"/>), -1 when none.</summary>
     private int _listFrame=-1;
+    /// <summary>The frame since a sub-screen returned to the options (801d5b78: <see cref="MenuGearShopListScreen.Leaving"/>), -1 when none.</summary>
+    private int _leaveFrame=-1;
+    /// <summary>[work+33ch]+53h: the L1 / R1 marks (cleared by a sub-screen's entry, set by the options' loop once the camera is still).</summary>
+    private bool _marks=true;
+    /// <summary>The sub-screen left was a list (801d0ec8 ran): <see cref="MenuGearShopListScreen.Leaving"/>'s listed.</summary>
+    private bool _leftList;
+    /// <summary>Fuel's paid frames after its Yes (<see cref="MenuGearShopListScreen.PaidFrames"/>), -1 when none, and the gold they show.</summary>
+    private int _paidFrame=-1;
+    private uint _paidGold;
     private double _accumulator,_gearAccumulator;
     public bool IsOpen => _state!=null;
     public GearShopState? State => _state;
@@ -70,7 +80,7 @@ public partial class GearShopMenu : CanvasLayer
         {
             _program=MenuProgram.Load(disc,8);_font=XenoFont.Load(disc);_vram=new MenuVram(_program,_font,disc);_disc=disc;_presenter.Vram=_vram.Vram;
         }
-        _vramPilot=_vramTexts=-1;_vramPage="";_decorations=new();_decorating=false;_listTicks=0;_accumulator=0;_openingFrame=0;_optionsFrame=-1;_listFrame=-1;
+        _vramPilot=_vramTexts=-1;_vramPage="";_decorations=new();_decorating=false;_listTicks=0;_accumulator=0;_openingFrame=0;_optionsFrame=-1;_listFrame=-1;_leaveFrame=-1;_marks=true;
         if(_retailLayer==null || !IsInstanceValid(_retailLayer))
         {
             // Above the field's scene and dialogue layers, as the main menu.
@@ -102,6 +112,11 @@ public partial class GearShopMenu : CanvasLayer
         {
             Page("sale",()=>{Portraits(world);vram.GearShopSalePage(state,sale,text);});
             if(state.Question is { } asked){Page("sale-q"+asked.Message,()=>vram.MessageLines(asked.Message));MenuGearShopListScreen.Question(program,_font!,state.Selection,asked,_decorations,table);}
+            else if(_listFrame>=0)
+            {
+                int entry=state.Selection*4+state.Option;vram.GearShopSalePage(state,sale,text);
+                if(MenuGearShopListScreen.Entering(program,MenuGearShopScreen.View(state),_decorations,portraits=>MenuGearShopListScreen.Sale(program,state,_decorations,MenuGearShopListScreen.Ticks(program,entry,_listFrame),disc,table,portraits),_listFrame,table,entry)){_listTicks=MenuGearShopListScreen.Ticks(program,entry,_listFrame);_listFrame=-1;}
+            }
             else{vram.GearShopSalePage(state,sale,text);MenuGearShopListScreen.Sale(program,state,_decorations,_listTicks,disc,table);}
         }
         else if(state.List!=null)
@@ -109,17 +124,31 @@ public partial class GearShopMenu : CanvasLayer
             var view=MenuGearShopListScreen.View(disc,program,state,_decorations,_listTicks);
             Page("list",()=>Portraits(world));
             if(state.Question is { } asked){Page("list-q"+asked.Message,()=>vram.MessageLines(asked.Message));MenuGearShopListScreen.Question(program,_font!,state.Selection,asked,_decorations,table);}
-            else if(_listFrame>=0){vram.GearShopListPage(view,state,text);if(MenuGearShopListScreen.Entering(program,_font!,MenuGearShopScreen.View(state),_decorations,()=>view,_listFrame,table,state.Selection*4+state.Option)){_listFrame=-1;_listTicks=0;}}
+            else if(_listFrame>=0)
+            {
+                int entry=state.Selection*4+state.Option;
+                view=MenuGearShopListScreen.View(disc,program,state,_decorations,MenuGearShopListScreen.Ticks(program,entry,_listFrame));
+                vram.GearShopListPage(view,state,text);
+                if(MenuGearShopListScreen.Entering(program,_font!,MenuGearShopScreen.View(state),_decorations,()=>view,_listFrame,table,entry)){_listTicks=MenuGearShopListScreen.Ticks(program,entry,_listFrame);_listFrame=-1;}
+            }
             else{vram.GearShopListPage(view,state,text);MenuGearShopListScreen.Draw(program,view,table);}
         }
         else if(state.Refuelling && state.Question is { } fuel)
         {
             Page("fuel-q"+fuel.Message,()=>vram.MessageLines(fuel.Message));
-            MenuGearShopListScreen.Question(program,_font!,state.Selection,fuel,_decorations,table,world.Gold);
+            if(_listFrame>=0){if(MenuGearShopListScreen.FuelEntering(program,_font!,MenuGearShopScreen.View(state),_decorations,fuel,world.Gold,_listFrame,table,state.Selection*4+state.Option))_listFrame=-1;}
+            else MenuGearShopListScreen.Question(program,_font!,state.Selection,fuel,_decorations,table,world.Gold);
         }
         else if(_openingFrame>=0){_vramPage="";if(MenuGearShopScreen.Opening(program,_font!,MenuGearShopScreen.View(state),_openingFrame,table))_openingFrame=-1;}
         else if(_optionsFrame>=0 && state.Options){_vramPage="";if(MenuGearShopScreen.OptionsOpening(program,_font!,MenuGearShopScreen.View(state),state.OptionCount,_optionsFrame,table))_optionsFrame=-1;}
-        else{_vramPage="";MenuGearShopScreen.Main(program,_font!,MenuGearShopScreen.View(state),table,_decorating?_decorations:null);}
+        else
+        {
+            _vramPage="";
+            bool marks=_marks && state.Listed().Count()>=2;
+            if(_paidFrame>=0)MenuGearShopListScreen.Paid(program,state.Selection,_decorations,_paidGold,table);
+            else if(_leaveFrame>=0)MenuGearShopListScreen.Leaving(program,_font!,MenuGearShopScreen.View(state),_decorations,_leaveFrame,marks,table,_leftList);
+            else MenuGearShopScreen.Main(program,_font!,MenuGearShopScreen.View(state),table,_decorating?_decorations:null,marks:marks);
+        }
         _presenter.Invalidate();
         var shown=_retailCanvas!.Show(_presenter.Polygons(table.Drawn()),MenuFramePresenter.Frame);
         if(shown!=Error.Ok)throw new InvalidOperationException($"The Gear merchant frame was refused by the canvas: {shown}.");
@@ -146,8 +175,9 @@ public partial class GearShopMenu : CanvasLayer
     public Error Press(int code)
     {
         if(_state is not { } state)return Error.InvalidParameter;
-        if(_openingFrame>=0 || _optionsFrame>=0 || _listFrame>=0)return Error.Ok;
-        bool sub=state.List!=null || state.Sale!=null || state.Refuelling;
+        if(_openingFrame>=0 || _optionsFrame>=0 || _listFrame>=0 || _paidFrame>=0 || _leaveFrame is >=0 and <MenuGearShopListScreen.LeavingFrames)return Error.Ok;
+        bool sub=state.List!=null || state.Sale!=null || state.Refuelling, wasList=state.List!=null;
+        bool paying=state.Refuelling && code==4 && state.Question is {Yes:true,Cursor:true};uint goldBefore=state.Campaign!.Gold;
         if(state.Sale!=null)state.SalePress(code);
         else if(state.List!=null)state.ListPress(code);
         else if(state.Refuelling)state.QuestionPress(code);
@@ -162,14 +192,16 @@ public partial class GearShopMenu : CanvasLayer
         {
             bool opened=state.Selection==1?state.OpenSale():state.Selection==3 && state.Option==3?state.OpenFuel():state.OpenList();
             // 801cfc60: Confirm on an option starts the decorations.
-            if(opened){_decorations.Start();_decorating=true;_listTicks=0;_messageFrames=0;_vramPage="";_vramTexts=-2;}
+            if(opened){_decorations.Start();_decorating=true;_listTicks=0;_messageFrames=0;_vramPage="";_vramTexts=-2;_marks=false;_leaveFrame=-1;}
             // A list (Buy's, Tune-up's parts) opens frame by frame (MenuGearShopListScreen.Entering): its first frame's tick now.
-            if(opened && state.List!=null){_listFrame=0;_accumulator=0;_decorations.Tick(_program!,state.Selection*4+state.Option,DecorationRandom);}
+            if(opened){_listFrame=0;_accumulator=0;_decorations.Tick(_program!,state.Selection*4+state.Option,DecorationRandom);}
         }
         else if(code==5 && !state.Options){Close();return Error.Ok;}
         else state.Move(code);
         // 801cff18: leaving a sub-screen retracts them.
-        if(sub && state.List==null && state.Sale==null && !state.Refuelling)_decorations.Close();
+        // Fuel's Yes shows its paid frames first (801d5398); the return follows them.
+        if(sub && paying && !state.Refuelling){_paidFrame=0;_paidGold=goldBefore;_accumulator=0;}
+        else if(sub && state.List==null && state.Sale==null && !state.Refuelling){_decorations.Close();_leaveFrame=0;_accumulator=0;_leftList=wasList;}
         ShowPage();return Error.Ok;
     }
 
@@ -194,15 +226,19 @@ public partial class GearShopMenu : CanvasLayer
             if(_openingFrame<0 && _optionsFrame<0)_accumulator=0;
             return;
         }
-        if(!_decorating && state.List==null && state.Sale==null && !state.Refuelling)return;
+        if(!_decorating && _leaveFrame<0 && _paidFrame<0 && _marks && state.List==null && state.Sale==null && !state.Refuelling)return;
         _accumulator+=delta*60;bool stepped=false;
         while(_accumulator>=1-.000001)
         {
             _accumulator-=1;stepped=true;
             if(state.List!=null || state.Sale!=null)_listTicks++;
             // 801cca40 mode 0 ("HP and fuel are at max."): the message closes on any press or after 3ch frames.
-            if(state.Refuelling && state.Question is {Answer:GearShopAnswer.None} && ++_messageFrames>=0x3c){_messageFrames=0;state.QuestionPress(4);_decorations.Close();}
+            if(state.Refuelling && state.Question is {Answer:GearShopAnswer.None} && _listFrame<0 && ++_messageFrames>=0x3c){_messageFrames=0;state.QuestionPress(4);_decorations.Close();if(!state.Refuelling){_leaveFrame=0;_leftList=false;}}
             if(_listFrame>=0)_listFrame++;
+            if(_leaveFrame>=0 && ++_leaveFrame>MenuGearShopListScreen.LeavingFrames)_leaveFrame=-1;
+            if(_paidFrame>=0 && ++_paidFrame>=MenuGearShopListScreen.PaidFrames){_paidFrame=-1;_decorations.Close();_leaveFrame=0;_leftList=true;}
+            // 801d5928: after an options' loop frame with the camera still, the marks show again.
+            if(!_marks && state.Options && state.List==null && state.Sale==null && !state.Refuelling && _leaveFrame is <0 or >=MenuGearShopListScreen.LeavingFrames && _camera.Moving==0)_marks=true;
             if(_decorating)_decorations.Tick(_program,state.Selection*4+state.Option,DecorationRandom);
             if(_decorations.Lines==0 && _decorations.Box==0 && _decorations.Blips[0]==0 && _decorations.Blips[1]==0)_decorating=false;
         }

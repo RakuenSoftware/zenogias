@@ -28,8 +28,13 @@ public sealed class MenuGearShopDecorations
     public const uint EntryIndex = 0x801d7030, BlipXs = 0x801d7040, BlipYs = 0x801d7044, BlipGlyphs = 0x801d6fe0, BoxXs = 0x801d705c, BoxYs = 0x801d7068, LineXs = 0x801d7074, LineYs = 0x801d7080;
 
     /// <summary>801cfc60's part of the decorations: all three start (1), waits and stages cleared, the line triple at (18h, 6eh).</summary>
+    /// <summary>[work+33ch]+65h: 801ce82c draws the decorations (instead of the panel, +66h). Set by 801cfc60; the options' loop
+    /// (801d59ec) clears it, and sets +66h, after a frame that found the first blip off.</summary>
+    public bool Linked;
+
     public void Start()
     {
+        Linked = true;
         Lines = Box = 1; Blips[0] = Blips[1] = 1;
         LinesWait = BoxWait = 0; BlipWait[0] = BlipWait[1] = 0; LinesPhase = 0;
         BoxStage = 0; BlipStage[0] = BlipStage[1] = 0; LinesX = 0x18; LinesY = 0x6e;
@@ -47,6 +52,8 @@ public sealed class MenuGearShopDecorations
     /// </summary>
     public void Tick(MenuProgram program, int entry, Func<int, int, int> random)
     {
+        // 801d59ec ran after the last frame: the first blip off unlinks them (the panel shows from this frame).
+        if (Linked && Blips[0] == 0) Linked = false;
         int index = program.Byte(EntryIndex + (uint)entry);
         for (int i = 0; i < 2; i++)
         {

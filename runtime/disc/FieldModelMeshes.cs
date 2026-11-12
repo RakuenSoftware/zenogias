@@ -19,6 +19,9 @@ public sealed class MeshGroup
     public List<List<double>> Morphs = new();
     /// <summary>Environment-mapped groups: per-vertex view normals (4096 = 1) and the map's place in its atlas.</summary>
     public List<double>? EnvironmentNormals;
+    /// <summary>The normal the GTE lights each vertex by when the model is drawn lit (x, y, z per vertex, converted axes, 4096 =
+    /// 1, lengths as retail keeps them): a Gouraud record's vertex normal, else its face normal (<see cref="FieldModelMeshes.FaceNormal"/>).</summary>
+    public List<double> LightNormals = new();
     public double[] EnvironmentOrigin = [0, 0], EnvironmentSize = [1, 1];
     public int VertexCount => Vertices.Count / 3;
 }
@@ -114,6 +117,7 @@ public static class FieldModelMeshes
                     if (!AddNormal(group, vertex)) group.Normals.AddRange(flat);
                     group.EnvironmentNormals!.Add(block.Normals[vertex * 3] / 4096.0); group.EnvironmentNormals.Add(-block.Normals[vertex * 3 + 1] / 4096.0); group.EnvironmentNormals.Add(block.Normals[vertex * 3 + 2] / 4096.0);
                     // A zero view normal samples texel (0x40, 0x40) of the 128-texel map.
+                    group.LightNormals.AddRange([0, 0, 0]);
                     group.Uv.Add(64.5 / 128); group.Uv.Add(64.5 / 128);
                     group.Colors.AddRange([1, 1, 1, 1]);
                 }
@@ -144,9 +148,15 @@ public static class FieldModelMeshes
             var flatNormal = FlatNormal(primitive);
             bool vertexNormals = (block.Flags & 0x10) != 0 && block.SeparateNormals;
             ReadOnlySpan<int> order = corners == 4 ? [0, 1, 2, 3, 2, 1] : [0, 1, 2];
+            // The lit draw (8002f2e0 NCS, 8002f4b4 NCT): a Gouraud record reads its vertices' normals (8002f550: the normal array at
+            // the vertex index), the others the face normal built with the packets (8002d8dc -> 8002db84, one per primitive).
+            bool gouraud = (primitive.MeshType & 2) != 0;
+            var face = gouraud ? default : FaceNormal(block.Vertices, primitive.I0, primitive.I1, primitive.I2);
             foreach (int corner in order)
             {
                 int vertex = primitive.Index(corner); AddVertex(target, vertex);
+                if (gouraud) target.LightNormals.AddRange([block.Normals[vertex * 3] / 4096.0, -block.Normals[vertex * 3 + 1] / 4096.0, block.Normals[vertex * 3 + 2] / 4096.0]);
+                else target.LightNormals.AddRange([face.X / 4096.0, -face.Y / 4096.0, face.Z / 4096.0]);
                 if (!vertexNormals || !AddNormal(target, vertex)) target.Normals.AddRange(flatNormal);
                 if (primitive.Textured) { var (u, v) = primitive.Uv(corner); target.Uv.Add((u - left + 0.5) / width); target.Uv.Add((v - top + 0.5) / height); }
                 else { target.Uv.Add(0); target.Uv.Add(0); }
@@ -163,6 +173,25 @@ public static class FieldModelMeshes
             }
         }
         return new() { Groups = groups, Flags = block.Flags };
+    }
+
+    /// <summary>
+    /// Kernel 8002db84, a face's normal as the packet builder stores it (source axes, 4096 = 1): OuterProduct0 (8004a4d8) of
+    /// v2 - v0 and v1 - v0, each component divided (truncating) by SquareRoot0 (80048c4c) of the largest magnitude
+    /// (8002dc9c), then VectorNormalS (80048d68).
+    /// </summary>
+    public static (int X, int Y, int Z) FaceNormal(short[] vertices, int i0, int i1, int i2)
+    {
+        var e1 = new Xeno.Battling.BattlingVector(vertices[i1 * 3] - vertices[i0 * 3], vertices[i1 * 3 + 1] - vertices[i0 * 3 + 1], vertices[i1 * 3 + 2] - vertices[i0 * 3 + 2]);
+        var e2 = new Xeno.Battling.BattlingVector(vertices[i2 * 3] - vertices[i0 * 3], vertices[i2 * 3 + 1] - vertices[i0 * 3 + 1], vertices[i2 * 3 + 2] - vertices[i0 * 3 + 2]);
+        var cross = Xeno.Battling.BattlingMath.OuterProduct0(e2, e1);
+        int x = cross.X, y = cross.Y, z = cross.Z, ax = Math.Abs(x), ay = Math.Abs(y), az = Math.Abs(z);
+        // 8002dc9c: x unless y or z is larger, then y unless z is larger, else z (the signed value; its magnitude is rooted).
+        int largest = ax >= ay && ax >= az ? x : ay >= az ? y : z;
+        int root = Xeno.Battling.BattlingMath.SquareRoot0(Math.Abs(largest));
+        if (root == 0) return (0, 0, 0);
+        Xeno.Battling.BattlingMath.Normalize(x / root, y / root, z / root, out var normal);
+        return (normal.X, normal.Y, normal.Z);
     }
 
     /// <summary>
@@ -212,7 +241,7 @@ public static class FieldModelMeshes
                 }
                 var key = (group.Texture, group.Blend, group.Opacity, group.Cull, group.EnvironmentNormals != null, group.Unshaded, group.DepthCued);
                 if (!lookup.TryGetValue(key, out var target)) { lookup[key] = group; merged.Add(group); continue; }
-                target.Vertices.AddRange(group.Vertices); target.Normals.AddRange(group.Normals); target.Uv.AddRange(group.Uv); target.Colors.AddRange(group.Colors);
+                target.Vertices.AddRange(group.Vertices); target.Normals.AddRange(group.Normals); target.LightNormals.AddRange(group.LightNormals); target.Uv.AddRange(group.Uv); target.Colors.AddRange(group.Colors);
                 if (group.EnvironmentNormals != null) target.EnvironmentNormals!.AddRange(group.EnvironmentNormals);
                 for (int shape = 0; shape < target.Morphs.Count && shape < group.Morphs.Count; shape++) target.Morphs[shape].AddRange(group.Morphs[shape]);
             }

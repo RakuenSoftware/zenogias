@@ -69,10 +69,50 @@ internal static class MenuDrawContracts
         foreach (var screen in cases.RootElement.GetProperty("screens").EnumerateArray())
             if (screen.TryGetProperty("camera", out var camera) && camera.ValueKind == JsonValueKind.Array) { cameraFrames += GearCamera(disc, screen, camera, failures); cameraScreens++; }
         if (cameraScreens != 0) Console.WriteLine($"XENO_GEAR_SHOP_CAMERA_PASS screens={cameraScreens} frames={cameraFrames}");
+        foreach (var screen in cases.RootElement.GetProperty("screens").EnumerateArray())
+            if (screen.TryGetProperty("light", out var light) && light.ValueKind == JsonValueKind.Array) GearLight(disc, screen, light, failures);
         if (cases.RootElement.TryGetProperty("wearers", out var wearers)) Wearers(disc, wearers, failures);
         foreach (var failure in failures) Console.WriteLine("MENU_DRAW_FAIL " + failure);
         if (failures.Count != 0) throw new Exception($"{failures.Count} menu screens differ from the retail menu program.");
         Console.WriteLine($"XENO_MENU_DRAW_PASS screens={passed} lines={lines}");
+    }
+
+    /// <summary>
+    /// The Gear's light (GearShopMenu.LightGear through scenes/field/GteLight.cs) against retail's NCS / NCT in the merchant's
+    /// last frame: (1) every normal the GTE read is one of the light normals the one model builder gives the pilot's Gear
+    /// (<see cref="MeshGroup.LightNormals"/>: Gouraud records' vertex normals, the others' 8002db84 face normals); (2) the engine's per-vertex light (<see cref="Wol.Engine.World.VertexLight"/>
+    /// with <see cref="Xeno.Field.GteColourSteps"/>, in single floats as the shader computes it) over retail's normal and light row gives retail's
+    /// colour, with the merchant's BK and LCM (<see cref="GearShopGear"/>) equal to the GTE's.
+    /// </summary>
+    private static void GearLight(XenoDisc disc, JsonElement screen, JsonElement light, List<string> failures)
+    {
+        var world = Played(disc, screen); var shop = GearMerchant(disc, world, screen); var program = MenuProgram.Load(disc, 8);
+        var gear = GearShopGear.For(program, shop.Pilot!.Gear.Id) ?? throw new Exception("The merchant shows no Gear.");
+        var ours = new HashSet<(int, int, int)>();
+        foreach (var block in GearRigSource.Load(disc, gear.Rig).Geometry.Blocks)
+            foreach (var group in block.Groups)
+                for (int i = 0; i + 2 < group.LightNormals.Count; i += 3)
+                    ours.Add(((int)Math.Round(group.LightNormals[i] * 4096), (int)Math.Round(-group.LightNormals[i + 1] * 4096), (int)Math.Round(group.LightNormals[i + 2] * 4096)));
+        ours.Remove((0, 0, 0));
+        var read = new HashSet<(int, int, int)>(); int vertices = 0, before = failures.Count;
+        float back = GearShopGear.BackColour / (float)GearShopGear.ColourUnit, colour = GearShopGear.LightColour / (float)GearShopGear.ColourUnit;
+        foreach (var entry in light.EnumerateArray())
+        {
+            int[] r = [.. entry.EnumerateArray().Select(static v => v.GetInt32())];
+            var normal = (r[0], r[1], r[2]); read.Add(normal);
+            if (!ours.Contains(normal)) { failures.Add($"Gear light: retail lit normal {normal} is not one of the Gear's light normals"); break; }
+            if (r[6] != GearShopGear.LightColour || r[7] != GearShopGear.LightColour || r[8] != GearShopGear.LightColour || r[9] != GearShopGear.BackColour || r[10] != GearShopGear.BackColour || r[11] != GearShopGear.BackColour)
+            { failures.Add($"Gear light: retail LCM {r[6]:x},{r[7]:x},{r[8]:x} BK {r[9]:x},{r[10]:x},{r[11]:x}, the merchant's {GearShopGear.LightColour:x} / {GearShopGear.BackColour:x}"); break; }
+            // The shader: ir = max(0, d.n) stepped to 1/1000h, back + colour.ir stepped to 1/80h, at most FFh/80h.
+            float ir = Math.Max(0f, r[3] / 4096f * (r[0] / 4096f) + r[4] / 4096f * (r[1] / 4096f) + r[5] / 4096f * (r[2] / 4096f));
+            ir = MathF.Floor(ir * Xeno.Field.GteColourSteps.Normal) / Xeno.Field.GteColourSteps.Normal;
+            float shade = Math.Clamp(MathF.Floor((back + colour * ir) * Xeno.Field.GteColourSteps.Shade) / Xeno.Field.GteColourSteps.Shade, 0, Xeno.Field.GteColourSteps.Limit);
+            int drawn = (int)MathF.Round(shade * 128);
+            if (drawn != r[12] || r[12] != r[13] || r[13] != r[14]) { failures.Add($"Gear light: normal {normal} under row ({r[3]},{r[4]},{r[5]}): retail colour {r[12]:x},{r[13]:x},{r[14]:x}, the vertex light {drawn:x}"); break; }
+            vertices++;
+        }
+        // The faces turned away are skipped before their light (NCLIP, 8002f43c): the frame reads part of the Gear's normals.
+        if (failures.Count == before) Console.WriteLine($"XENO_GEAR_SHOP_LIGHT_PASS screen={screen.GetProperty("name").GetString()} vertices={vertices} normals={read.Count} of_gear={ours.Count} equal");
     }
 
     /// <summary>
@@ -298,7 +338,7 @@ internal static class MenuDrawContracts
                 written = (slot, file);
                 if (Environment.GetEnvironmentVariable("MENU_DRAW_DUMP") is { Length: > 0 } dumpTo) { File.WriteAllBytes(Path.Combine(dumpTo, "port-" + name), file); File.WriteAllBytes(Path.Combine(dumpTo, "retail-" + name), retail); }
                 if (print) Console.WriteLine($"MENU_DRAW_FILE_SAVE screen={screen.GetProperty("name").GetString()} file={name} bytes={file.Length} equal_to_retail");
-                save.Written();
+                // The write's frames follow as idle frames (FileSaveChoice.Frame) until "Finished".
             }
             // "Finished" closed or the choice cancelled: the entry ends (back at the top level). The cards' map is the scan's
             // at File's start (801d9c84): the written file shows from the next File.
@@ -391,31 +431,57 @@ internal static class MenuDrawContracts
         // A sub-screen's list (801d5a60 -> 801cfc60, 801d498c): the decorations tick once a frame (801cf33c) from 801cfc60 with
         // retail's random values in order; the oracle records the entry through 801d498c's frame (FRAMES_TO).
         var values = screen.TryGetProperty("decoration_random", out var random) ? random.EnumerateArray().Select(static v => v.GetInt32()).ToArray() : [];
-        int next = 0; MenuGearShopDecorations? decorations = null; int listFrom = -1, entry = 0;
+        int next = 0; MenuGearShopDecorations? decorations = null; int listFrom = -1, entry = 0, leaveFrom = -1;
+        // The camera (801cba2c each frame; 801cfc60 turns it, 801cff18 turns it back) and the marks' flag [33ch]+53h.
+        var camera = new GearShopCamera(); bool marks = true, listed = true; int pilots = shop.Listed().Count(), paidFrom = -1; uint paidGold = 0;
         int Random(int lo, int hi) => next < values.Length ? values[next++] : throw new Exception("The decorations drew more random values than retail.");
         for (int k = 0; k <= frame; k++)
         {
             if (decorations != null && k >= listFrom) decorations.Tick(program, entry, Random);
+            if (k == listFrom) camera.Turn(program, shop.Pilot!.Gear.Id, shop.Selection, shop.Option);
+            if (k == leaveFrom) camera.Back();
+            if (k + 1 == leaveFrom && paidFrom >= 0) decorations!.Close();
+            camera.Step();
             if (k == frame)
             {
                 if (k < opening) MenuGearShopScreen.Opening(program, font, MenuGearShopScreen.View(shop), k, table);
                 else if (unfolding >= 0) MenuGearShopScreen.OptionsOpening(program, font, MenuGearShopScreen.View(shop), shop.OptionCount, k - unfoldFrom, table);
-                else if (decorations != null && shop.List != null) MenuGearShopListScreen.Entering(program, font, MenuGearShopScreen.View(shop), decorations, () => MenuGearShopListScreen.View(disc, program, shop, decorations, Math.Max(0, k - listFrom - MenuGearShopListScreen.EntryFrames(program, entry) )), k - listFrom, table, entry);
+                else if (decorations != null && shop.List != null) MenuGearShopListScreen.Entering(program, font, MenuGearShopScreen.View(shop), decorations, () => MenuGearShopListScreen.View(disc, program, shop, decorations, MenuGearShopListScreen.Ticks(program, entry, k - listFrom)), k - listFrom, table, entry);
+                else if (decorations != null && shop.Sale != null && shop.Question is { } sold) MenuGearShopListScreen.Question(program, font, shop.Selection, sold, decorations, table);
+                else if (decorations != null && shop.Sale != null) MenuGearShopListScreen.Entering(program, MenuGearShopScreen.View(shop), decorations, portraits => MenuGearShopListScreen.Sale(program, shop, decorations, MenuGearShopListScreen.Ticks(program, entry, k - listFrom), disc, table, portraits), k - listFrom, table, entry);
+                else if (decorations != null && shop.Refuelling && shop.Question is { } fuel) MenuGearShopListScreen.FuelEntering(program, font, MenuGearShopScreen.View(shop), decorations, fuel, world.Gold, k - listFrom, table, entry);
+                else if (decorations != null && paidFrom >= 0 && k < leaveFrom) MenuGearShopListScreen.Paid(program, shop.Selection, decorations, paidGold, table);
+                else if (decorations != null && leaveFrom >= 0) MenuGearShopListScreen.Leaving(program, font, MenuGearShopScreen.View(shop), decorations, k - leaveFrom, marks && pilots >= 2, table, listed);
                 else MenuGearShopScreen.Main(program, font, MenuGearShopScreen.View(shop), table);
                 return;
             }
             if (k < opening - 1) continue;
             if (unfolding >= 0) { if (k - unfoldFrom >= MenuGearShopScreen.OptionFrames(shop.OptionCount)) unfolding = -1; else continue; }
             // The sub-screen's entry and leaving frames read no pad.
-            if (shop.List != null && k + 1 - listFrom <= MenuGearShopListScreen.EntryFrames(program, entry)) continue;
+            if ((shop.List != null || shop.Sale != null) && k + 1 - listFrom <= MenuGearShopListScreen.EntryFrames(program, entry) + MenuGearShopListScreen.PortraitFrames) continue;
+            if (shop.Refuelling && k + 1 - listFrom <= MenuGearShopListScreen.EntryFrames(program, entry) + MenuWindows.OpeningCalls(MenuGearShopListScreen.QuestionWindow) + 2) continue;
+            if (leaveFrom >= 0 && k - leaveFrom >= MenuGearShopListScreen.LeavingFrames && camera.Moving == 0) marks = true;
+            if (leaveFrom >= 0 && k + 1 - leaveFrom <= MenuGearShopListScreen.LeavingFrames) continue;
+            if (paidFrom >= 0 && k + 1 < leaveFrom) continue;
             int code = k < codes.Length ? codes[k] : 8; if (code == 8) continue;
-            if (shop.List != null) throw new Exception("The Gear merchant's list loop is not drawn frame by frame yet.");
+            if (shop.List != null || shop.Sale != null || shop.Refuelling)
+            {
+                bool wasList = shop.List != null, paying = shop.Refuelling && code == 4 && shop.Question is { Yes: true, Cursor: true };
+                if (paying) paidGold = world.Gold;
+                if (shop.Sale != null) shop.SalePress(code); else if (shop.List != null) shop.ListPress(code); else shop.QuestionPress(code);
+                // A Cancel leaving the list (801d498c returns to 801d5b78): 801cff18 retracts the decorations before the next frame.
+                // Fuel's Yes: the paid frames first (801d5398), then the return; the decorations retract with it.
+                if (shop.List == null && shop.Sale == null && !shop.Refuelling && paying) { paidFrom = k + 1; leaveFrom = k + 1 + MenuGearShopListScreen.PaidFrames; listed = true; }
+                else if (shop.List == null && shop.Sale == null && !shop.Refuelling) { decorations!.Close(); leaveFrom = k + 1; listed = wasList; }
+                continue;
+            }
             if (code == 4 && !shop.Options) { shop.OpenOptions(MenuGearShopScreen.OptionCount(program, shop.Selection)); unfolding = 0; unfoldFrom = k + 1; continue; }
             if (code == 4 && shop.Options)
             {
                 entry = shop.Selection * 4 + shop.Option;
-                if (!shop.OpenList()) throw new Exception("The Gear merchant's list did not open.");
-                decorations = new MenuGearShopDecorations(); decorations.Start(); listFrom = k + 1; continue;
+                bool opened = shop.Selection == 1 ? shop.OpenSale() : shop.Selection == 3 && shop.Option == 3 ? shop.OpenFuel() : shop.OpenList();
+                if (!opened) throw new Exception("The Gear merchant's sub-screen did not open.");
+                decorations = new MenuGearShopDecorations(); decorations.Start(); listFrom = k + 1; marks = false; continue;
             }
             shop.Move(code);
         }
@@ -470,7 +536,7 @@ internal static class MenuDrawContracts
         {
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
             case "status" or "gear" or "equip" or "items" or "abilities" or "status-close" or "gearpage-close" or "equip-close" or "items-close" or "abilities-close" or "status-again" or "items-again": MainFrame(disc, program, world, state, screen, frame, table); break;
-            case "file": FileFrame(disc, program, world, state, screen, frame, table); break;
+            case "file" or "file-close": FileFrame(disc, program, world, state, screen, frame, table); break;
             // Equip / Abilities opened on Status's options: Status's entry and loop (its option cursor moved), the option's
             // opening frame, then the option's loop (the static drawing, its list cursor counted back from the recorded frame).
             case "status-equip" or "status-abilities":
@@ -493,13 +559,13 @@ internal static class MenuDrawContracts
             // File / Save's question opening over its block choice (the oracle's frames from frame_from): the File loop's
             // state as the pad left it by the frame (the press read in frame k acts on frame k + 1), 801d01d0's calls counted
             // back from the recorded frame's.
-            case "file-ask":
+            case "file-ask" or "file-finished":
             {
                 int last = screen.GetProperty("frames").GetInt32() - 1, calls = screen.GetProperty("card_calls").GetInt32();
                 MenuFileScreen.Draw(program, FileView(disc, world, screen, upTo: frame) with { Ticks = calls - (last - frame) }, table, XenoFont.Load(disc)); break;
             }
             case "shop-main" or "shop-sell-categories" or "shop-buy" or "shop-buy-close" or "shop-sell-close": ShopFrame(disc, world, screen, frame, table); break;
-            case "gear-main" or "gear-buy" or "gear-tune" or "gear-buy-parts-back": GearFrame(disc, world, screen, frame, table); break;
+            case "gear-main" or "gear-buy" or "gear-tune" or "gear-buy-parts-back" or "gear-sell-back" or "gear-fuel-yes": GearFrame(disc, world, screen, frame, table); break;
             default: return null;
         }
         return table.Drawn().SelectMany(static packet => packet.Lines()).ToArray();
@@ -595,7 +661,12 @@ internal static class MenuDrawContracts
             }
         var main = MenuViews.Main(world, state.Party, state.Cursor, 0);
         if (entered < 0) { MenuMainScreen.Draw(program, main, table); return; }
-        MenuFileScreen.Entering(program, main, FileView(disc, world, screen), frame - entered, table, XenoFont.Load(disc));
+        // A Cancel once File's loop runs closes it.
+        int closed = -1, cancel = Array.IndexOf(codes, 5, entered);
+        for (int k = entered; k < frame && closed < 0; k++) if (codes[k] == 5) closed = k + 1;
+        var view = FileView(disc, world, screen, upTo: cancel >= 0 ? cancel : int.MaxValue);
+        if (closed >= 0) { MenuFileScreen.Closing(program, main, view, frame - closed, table, XenoFont.Load(disc), t => MenuMainScreen.Draw(program, main, t, undimmed: true)); return; }
+        MenuFileScreen.Entering(program, main, view, frame - entered, table, XenoFont.Load(disc));
     }
 
     /// <summary>The list cursor's calls (801db0a8) an entry's loop has made by entry frame <paramref name="frame"/>: none
@@ -670,6 +741,7 @@ internal static class MenuDrawContracts
             }
             case "gear" or "gearpage-mounted" or "gearpage-weapon":
                 MenuGearScreen.Draw(program, MenuGearScreen.View(disc, program, GearPlayed(disc, state, screen), state, 0), table); break;
+            case "file-close": FileFrame(disc, program, world, state, screen, screen.GetProperty("frames").GetInt32() - 1, table); break;
             case "file" or "file-save" or "file-saved" or "file-block" or "file-block-moved" or "file-ask" or "file-ask-yes" or "file-finished":
                 MenuFileScreen.Draw(program, FileView(disc, world, screen, print: true), table, XenoFont.Load(disc)); break;
             // Equip and Abilities chosen on Status's options (the arc stays on Status).
