@@ -18,14 +18,15 @@ namespace Xeno.Tests;
 /// [--pad=T:ACTION[:LEN],... (ticks counted from the first field the run enters after the title; ACTION one of the
 /// input map's actions, '+' joins several; LEN frames held, default 2)] [--no-auto (no confirm taps, no battle player)].
 /// [--bare (each capture is followed by one with the dialogue windows' canvas hidden, for the window oracle's backdrop)]
-/// [--pages (a capture whenever a window's text stops: a full page or the message's end, waiting for the player)].
+/// [--pages (a capture whenever a window's text has stood still for eight field frames: a full page, a pause or the
+/// message's end, once per text shown)].
 /// Prints FOOTAGE lines: phase changes with the tick, every field entered, battles, captures (with the windows' frame
 /// count, XenoFieldHost.DialogueFrames; XENO_WINDOW_TRACE=1 logs the windows' opens and pad words against it).
 /// </summary>
 public partial class FootageDriver : Node
 {
     private string _capture = ""; private int _captures; private static int _tick;
-    private bool _bare, _pages; private DiscFieldView? _counted; private readonly int[] _stopped = new int[Xeno.Field.FieldDialogueWindows.Count];
+    private bool _bare, _pages; private DiscFieldView? _counted; private readonly string[] _page = new string[Xeno.Field.FieldDialogueWindows.Count], _captured = new string[Xeno.Field.FieldDialogueWindows.Count]; private readonly int[] _still = new int[Xeno.Field.FieldDialogueWindows.Count]; private int _pageFrame = -1;
 
     public override async void _Ready()
     {
@@ -124,14 +125,7 @@ public partial class FootageDriver : Node
                 // Each dialogue window record that starts (the opener's arguments, for the retail window-drawing oracle).
                 if (IsInstanceValid(loop.DiscField)) _counted = loop.DiscField;
                 if (frames > 0 && tick >= framesFrom && tick <= framesTo && tick % frames == 0) await Capture($"{phase}-t{tick}");
-                if (_pages && IsInstanceValid(loop.DiscField))
-                    for (int index = 0; index < _stopped.Length; index++)
-                    {
-                        var record = loop.DiscField!.Host.DialogueWindows[index];
-                        int stop = record.Closing == 0 && record.Transition == 0 ? record.Text.Stopped : 0;
-                        if (stop != 0 && _stopped[index] == 0) await Capture($"{phase}-page-w{index}-t{tick}");
-                        _stopped[index] = stop;
-                    }
+                if (_pages && IsInstanceValid(loop.DiscField)) await PageCapture(loop.DiscField!, phase, tick);
                 if (!GetTree().Paused) loop._PhysicsProcess(1.0 / 60);
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
@@ -165,6 +159,21 @@ public partial class FootageDriver : Node
     }
 
     private static void Press(string action, bool pressed) { foreach (var part in action.Split('+')) Input.ParseInputEvent(new InputEventAction { Action = part, Pressed = pressed }); }
+
+    /// <summary>--pages: once per field frame, each window in use whose shown text (not empty) has not changed for eight frames
+    /// is captured once.</summary>
+    private async System.Threading.Tasks.Task PageCapture(DiscFieldView view, string phase, int tick)
+    {
+        if (view.Host.DialogueFrames == _pageFrame) return;
+        _pageFrame = view.Host.DialogueFrames;
+        for (int index = 0; index < _page.Length; index++)
+        {
+            var record = view.Host.DialogueWindows[index];
+            string text = record.Closing == 0 ? record.Text.Shown() : "";
+            if (text != _page[index]) { _page[index] = text; _still[index] = 0; continue; }
+            if (++_still[index] == 8 && text.Trim('\n', ' ') != "" && text != _captured[index]) { _captured[index] = text; await Capture($"{phase}-page-w{index}-t{tick}"); }
+        }
+    }
 
     private async System.Threading.Tasks.Task Capture(string what)
     {
