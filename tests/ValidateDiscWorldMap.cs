@@ -235,6 +235,11 @@ public partial class ValidateDiscWorldMap : Node
                         if (stage == 1) { stage = 2; summary += $" cutscene_mode={cutscene.Mode} record={loop.WorldMapConfiguration} routine={cutscene.Routines.Update:x8}"; }
                         if (mapTicks % 120 == 60 && !cutscene.Ended) await Capture($"cutscene{cutscene.Mode}");
                         if (tick % 30 == 0) GD.Print($"DISC_WORLDMAP cutscene tick={tick} frame={cutscene.Frame} pitch={cutscene.Pitch} yaw={cutscene.Yaw} fade={cutscene.FadeLevel} held={cutscene.Held:x4} enabled={cutscene.Enabled} camera=[{string.Join(',', cutscene.Camera)}]");
+                        if (tick % 120 == 0 && loop.FieldView.Field.Actors.TryGetValue("100", out var body))
+                        {
+                            var view = body.GetChildCount() > 0 ? body.GetChild(0) as Node3D : null;
+                            GD.Print($"DISC_WORLDMAP cutscene landmark 0 node={body.GlobalPosition} visible={body.IsVisibleInTree()} view={view?.GlobalPosition} instance=({(cutscene.Instances.Length > 0 ? $"{cutscene.Instances[0].X},{cutscene.Instances[0].Y},{cutscene.Instances[0].Z}" : "none")}) eye={loop.FieldView.Field.Camera.GlobalPosition}");
+                        }
                     }
                     var owner = loop.FieldView.ScriptState!.WorldMap!;
                     if (owner.Gear == null && owner.Mounted == 0 && summary.Contains(" gear_seen=1") && !summary.Contains(" dismounted=")) { summary += $" dismounted=({owner.X >> 12},{owner.Z >> 12})"; _dismountTick = tick; }

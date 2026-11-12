@@ -29,6 +29,7 @@ from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_M
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.xenogears_disc import XenogearsDisc
 from tests.validate_worldmap_encounters import RETURN,STATE,Sandbox
+from tests.validate_worldmap_package import RetailMap
 
 MODES=0x8009a058
 TASKS=0x8009be24             # [8009be24]: the 64 task slots of 0x80 bytes (8009766c)
@@ -43,15 +44,29 @@ DESTINATION=STATE+0x231a     # +0x231a field, +0x231c heading, +0x2320 entry
 SCRATCH_PAD=0x1f800000
 # Calls a task makes that only draw or talk to the GPU, CD or sound unit, with the role each has (wm.asm, exe.asm).
 STUBS={
-    0x80097440:'terrain draw (camera at 8009bd40)',0x80097244:'terrain draw, second form',0x80089748:'effect draw',
+    0x80097440:'view matrix from the angles (form 0, not compared)',0x80089748:'effect draw',
     0x80089c78:'effect draw',0x80085cdc:'sprite draw',0x8008615c:'sprite draw',0x800747dc:'object draw',
-    0x800848f4:'landmark draw',0x800980d4:'sky draw',0x800981c8:'sea draw',0x80096130:'sea draw',0x80098cc0:'sea draw',
+    0x800848f4:'landmark draw',0x800980d4:'terrain window keep (chunk requests)',0x800981c8:'sea draw',0x80096130:'sea draw',0x80098cc0:'sea draw',
     0x800983a0:'horizon draw',0x8009932c:'ordering-table link',0x80073b04:'shadow draw',0x800737ec:'shadow draw',
     0x80086798:'particle draw (calls the frame hook 8009cd40)',0x800740b8:'minimap draw',0x8004a14c:'GTE: SetBackColor',
     0x80043a1c:'GPU: draw-mode word',0x80043e20:'GPU: draw-mode packet',0x80043bfc:'GPU: tile packet',
     0x8004a12c:'GTE: SetGeomOffset',
 }
-GTE={0x8004947c:'ApplyMatrixLV',0x80049cec:'ApplyMatrixSV'}
+# Form 0's view matrix from the angles (80097440, the draw form 8009d144 = 0) is not compared and stays stubbed. Form 1's
+# (80097244: the look-at of the camera record into 8009c808) runs as retail code: the camera-path task reads it back.
+# Calls that are recorded with their arguments and then return 0: the sound unit (kernel) and the effect emitter start.
+LOGGED={
+    0x80039e60:'sound: start (a0 = channel << 16 | sound)',0x8003a3b8:'sound: fade (a0, volume a1, frames a2)',
+    0x8003a2e4:'sound: volume (a0, a1)',
+    0x80089160:'effect emitter start (a0 group, a1 -> place, a2)',
+    0x800721e4:"the record's sound-effect set load (map file b+6 into [8006259c])",0x80038428:'sound: register a set (a0 = [8006259c])',
+}
+GTE={0x8004947c:'ApplyMatrixLV',0x80049cec:'ApplyMatrixSV',0x80048d7c:'VectorNormal',0x8004a480:'OuterProduct12',
+     0x8004920c:'MulMatrix0',0x80048c4c:'SquareRoot0'}
+LANDMARKS=0x801c8000         # [8009c620]: the map's landmark instances (0x54 bytes each)
+INSTANCES=128
+PLACE=0x80084580             # the set-up's landmark instance init (filled here from the record's placements, see place())
+VIEW,WINDOW,WINDOW_START=0x8009c808,0x8009bbb4,0x80097bc0
 
 
 def s16(value):return value-0x10000 if value&0x8000 else value
@@ -78,7 +93,10 @@ class Cutscene:
         self.box=box;self.cpu=box.cpu;self.program=box.program
         self.cpu.mem_map(SCRATCH_PAD,0x1000)
         self.cpu.hook_add(UC_HOOK_CODE,self.gte,begin=min(GTE),end=max(GTE))
-        self.saved={}
+        for address in LOGGED:self.cpu.hook_add(UC_HOOK_CODE,self.gte,begin=address,end=address)
+        self.saved={};self.log=[]
+        # [8009c620]: the landmark instances (a cleared block; place() fills one per placement).
+        box.word(0x8009c620,LANDMARKS);box.write(LANDMARKS,bytes(0x54*INSTANCES));self.count=0
 
     def code(self,address):return struct.unpack_from('<I',self.program,address-0x8006faf0)[0]
 
@@ -102,8 +120,20 @@ class Cutscene:
         self.saved.clear()
 
     def gte(self,cpu,address,size,data):
+        if address in LOGGED:
+            a0,a1,a2=(cpu.reg_read(r) for r in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2))
+            # Only the arguments each routine takes: start (sound), volume (sound, level), fade (sound, level, frames),
+            # music (a0, a1), emitter (group, place x/y/z, a2).
+            if address==0x80089160:self.log.append([address,a0,int(a1!=0),*(struct.unpack('<3h',self.box.read(a1,6)) if a1 else (0,0,0)),wrap(a2)])
+            elif address==0x80039e60:self.log.append([address,a0&0xffff])
+            elif address in(0x800721e4,0x80038428):self.log.append([address])
+            elif address==0x8003a2e4:self.log.append([address,a0&0xffff,wrap(a1)])
+            else:self.log.append([address,a0&0xffff,wrap(a1),wrap(a2)])
+            cpu.reg_write(UC_MIPS_REG_V0,0);cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA));return
         if address not in GTE:return
         a0,a1,a2=(cpu.reg_read(r) for r in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2))
+        if address in(0x80048d7c,0x8004a480,0x8004920c,0x80048c4c):
+            self.gte_more(cpu,address,a0,a1,a2);cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA));return
         m=struct.unpack('<9h',self.box.read(a0,18))
         if address==0x8004947c:
             v=struct.unpack('<3i',self.box.read(a1,12));parts=[split(x) for x in v]
@@ -119,28 +149,88 @@ class Cutscene:
         self.box.write(a2,struct.pack('<3i',*out))
         cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA))
 
+    def place(self,disc,record):
+        """80084580 over the record's placements (metadata section 3: count halfword, then 16-byte records {model, flags,
+        x, y, z, rx, ry, rz}): per instance +0 = 0, +2 model, +4 flags, +8 x, +0xc y, +0x10 -z (800846bc..800846c8), +0x18
+        rx, +0x1a ry, +0x1c rz, +0x20 RotMatrixYXZ of them (retail 8004a92c), +0x50 = 0; then instance +0x150 / 0x54 hidden
+        (800847f0..800847f4). Model setup calls (8002cb54, 8002c8cc, 8003f968) do not touch these words."""
+        box=self.box;metadata=RetailMap(disc,self.program,record).metadata
+        start=struct.unpack_from('<i',metadata,4+3*4)[0];count=struct.unpack_from('<H',metadata,start)[0]
+        if count>INSTANCES:raise AssertionError(f'Record {record} has {count} placements.')
+        for index in range(count):
+            model,flags,x,y,z,rx,ry,rz=struct.unpack_from('<2H6h',metadata,start+2+index*16);at=LANDMARKS+index*0x54
+            box.write(at,struct.pack('<hHH2x3i4x3h',0,model,flags,x,y,-z,rx,ry,rz));box.word(at+0x50,0)
+            box.call(0x8004a92c,at+0x18,at+0x20)
+        box.half(LANDMARKS+0x150,1);self.count=count
+
+    def gte_more(self,cpu,address,a0,a1,a2):
+        """The coprocessor routines the cutscene tasks reach, from the instruction sequences of the kernel (exe.asm):
+        VectorNormal 80048d7c (SQR lm=1 sf=0 on the low halves, LZCS of the sum, table 80056b94 read from kernel memory,
+        GPF sf=0 then an arithmetic shift), OuterProduct12 8004a480 (OP sf=1), MulMatrix0 8004920c (MVMVA sf=1 per column, IR
+        saturated to s16), SquareRoot0 80048c4c (LZCS, table 80056a00)."""
+        box=self.box
+        def lzc(value):
+            value&=0xffffffff
+            if value&0x80000000:value^=0xffffffff
+            count=0
+            while count<32 and not value&(0x80000000>>count):count+=1
+            return count
+        def table(base,mantissa):return struct.unpack('<h',box.read(base+(mantissa-64)*2,2))[0]
+        def mantissa(value,even):return value<<(even-24) if even>=24 else value>>(24-even)
+        if address==0x80048d7c:
+            ir=[s16(v&0xffff) for v in struct.unpack('<3i',box.read(a0,12))]
+            total=sum(v*v for v in ir)
+            if total>0x7fffffff:raise AssertionError('VectorNormal: the add traps on overflow.')
+            even=lzc(total)&~1;shift=(31-even)>>1
+            factor=table(0x80056b94,mantissa(total,even))
+            box.write(a1,struct.pack('<3i',*(wrap(factor*v)>>shift for v in ir)))
+        elif address==0x8004a480:
+            d=[s16(v&0xffff) for v in struct.unpack('<3i',box.read(a0,12))];i=[s16(v&0xffff) for v in struct.unpack('<3i',box.read(a1,12))]
+            box.write(a2,struct.pack('<3i',*(wrap((x)>>12) for x in (d[1]*i[2]-d[2]*i[1],d[2]*i[0]-d[0]*i[2],d[0]*i[1]-d[1]*i[0]))))
+        elif address==0x8004920c:
+            m=struct.unpack('<9h',box.read(a0,18));n=struct.unpack('<9h',box.read(a1,18));out=[0]*9
+            for column in range(3):
+                for row in range(3):
+                    value=sum(m[row*3+k]*n[k*3+column] for k in range(3))>>12
+                    out[row*3+column]=max(-0x8000,min(0x7fff,value))
+            box.write(a2,struct.pack('<9h',*out))
+            cpu.reg_write(UC_MIPS_REG_V0,a2)
+        else:
+            value=a0&0xffffffff;count=lzc(value)
+            if count==32:result=0
+            else:
+                even=count&~1;shift=(31-even)>>1
+                if value&0x80000000:raise AssertionError('SquareRoot0 of a negative word.')
+                result=((table(0x80056a00,mantissa(value,even))<<shift)&0xffffffff)>>12
+            cpu.reg_write(UC_MIPS_REG_V0,result)
+
     def call(self,address):
         cpu=self.cpu;cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_RA,RETURN)
         try:cpu.emu_start(address,RETURN,count=5000000)
         except Exception as error:raise AssertionError(f'Retail routine {address:#x} stopped at {cpu.reg_read(UC_MIPS_REG_PC):#x} (ra {cpu.reg_read(UC_MIPS_REG_RA):#x}): {error}') from None
         if cpu.reg_read(UC_MIPS_REG_PC)!=RETURN:raise AssertionError(f'Retail routine {address:#x} did not return.')
 
-    def setup(self,mode,state):
+    def setup(self,mode,state,disc):
         """The mode's set-up routine over the given campaign words; returns the registered tasks."""
         init,setup,free=self.mode(mode)
         box=self.box;box.write(STATE,state)
         targets,_=self.calls(setup)
-        for target in set(targets)-{REGISTER,ALLOCATE}:self.stub(target)
+        # 80097bc0 (the terrain window's start, called with the focus) runs as retail code; its own calls are stubbed.
+        if PLACE not in targets:raise AssertionError(f'Set-up {setup:x} does not place the landmarks (80084580).')
+        for target in set(targets)-{REGISTER,ALLOCATE,WINDOW_START}:self.stub(target)
+        for target in self.calls(WINDOW_START)[0]:self.stub(target)
         # 8009766c: the list is fixed here and cleared by the retail clear 800976c8.
         if ALLOCATE in targets:
             self.saved.setdefault(ALLOCATE,box.read(ALLOCATE,8));box.write(ALLOCATE,struct.pack('<2I',0x08000000|(CLEAR>>2&0x3ffffff),0))
         box.word(TASKS,LIST);box.write(LIST,bytes(0x2000))
-        self.call(setup);self.restore()
+        self.log=[];self.call(setup);self.restore();calls=self.log;self.log=[]
+        # 80071b9c: a cutscene mode loads map record mode + 1.
+        self.place(disc,mode+1)
         tasks=[]
         for slot in range(64):
             record=box.read(LIST+slot*0x80,0x80)
             if struct.unpack_from('<I',record,0x1c)[0]:tasks.append(struct.unpack_from('<2I',record,0x18))
-        return dict(init=init,setup=setup,free=free,tasks=tasks)
+        return dict(init=init,setup=setup,free=free,tasks=tasks,calls=calls)
 
     def snapshot(self):
         box=self.box;slots=[]
@@ -153,7 +243,16 @@ class Cutscene:
             up=list(struct.unpack('<3i',box.read(CAMERA+0x10,12))),focus=list(struct.unpack('<3i',box.read(FOCUS,12))),
             target=list(struct.unpack('<3i',box.read(TARGET,12))),distance=box.word(DISTANCE),fade_step=box.word(FADE_STEP),
             fade_colour=box.word(FADE_COLOUR),fading=box.word(FADING),hook=box.word(HOOK)&0xffffffff,clock=box.word(CLOCK),
-            enabled=box.word(ENABLED),exit_code=box.word(EXIT_CODE))
+            enabled=box.word(ENABLED),exit_code=box.word(EXIT_CODE),
+            view=list(struct.unpack('<9h',box.read(VIEW,18)))+list(struct.unpack('<3i',box.read(VIEW+0x14,12))),
+            window=list(struct.unpack('<3i',box.read(WINDOW,12))))
+        # Each landmark instance: +0x20 its rotation, +8 its place (x, y, z), +0x50 the instance it hangs from (index or -1).
+        instances=[]
+        for index in range(self.count):
+            record=box.read(LANDMARKS+index*0x54,0x54);parent=struct.unpack_from('<I',record,0x50)[0]
+            instances.append(list(struct.unpack_from('<9h',record,0x20))+list(struct.unpack_from('<3i',record,8))+[(parent-LANDMARKS)//0x54 if parent else -1,struct.unpack_from('<h',record,0)[0]])
+        words['instances']=instances
+        words['calls']=self.log;self.log=[]
         return slots,words
 
     def frame(self,held,pressed):
@@ -167,7 +266,7 @@ class Cutscene:
             update=struct.unpack_from('<I',record,0x1c)[0]
             if update:
                 for routine in struct.unpack_from('<2I',record,0x18):targets|=set(self.reach(routine))
-        for target in targets&set(STUBS):self.stub(target)
+        for target in (targets&set(STUBS))-set(LOGGED):self.stub(target)
         self.call(RUN);self.restore()
 
     def reach(self,routine,seen=None):
@@ -175,7 +274,7 @@ class Cutscene:
         seen=seen if seen is not None else set()
         if routine in seen:return seen
         seen.add(routine)
-        if routine in STUBS or routine in GTE or not 0x8006faf0<=routine<0x8009bbb0:return seen
+        if routine in STUBS or routine in GTE or routine in LOGGED or not 0x8006faf0<=routine<0x8009bbb0:return seen
         for target in self.calls(routine)[0]:self.reach(target,seen)
         return seen
 
@@ -195,6 +294,9 @@ SCRIPTS={
 }
 
 
+LIMIT=4000
+
+
 def run(disc,mode,script,progress):
     box=Sandbox(disc);cut=Cutscene(box)
     # Campaign words: story progress (field variable word 0, 0x8006ef64 = 0x80070000 - 0x109c); the rest zero, so the
@@ -203,16 +305,18 @@ def run(disc,mode,script,progress):
     struct.pack_into('<h',state,0x8006ef64-STATE,progress)
     # 80070ff4: the entry selects the map record (80071b9c: its files and the exit code 8009d7cc) before the loop.
     box.call(0x80071b9c,mode,progress)
-    plan=cut.setup(mode,bytes(state))
+    plan=cut.setup(mode,bytes(state),disc)
     # 800712d0..80071308: the frame loop starts with the draw buffer 8009bc40, buffer index 1 and the loop enabled.
     box.word(0x8009be3c,0x8009bc40);box.word(0x8009d7f0,1);box.word(ENABLED,1)
-    frames=[]
-    for held,pressed in SCRIPTS[script]:
+    frames=[];script_pads=SCRIPTS[script]
+    # After the script the pad rests until the mode's own tasks end the loop (modes that run a fixed flight).
+    for frame in range(LIMIT):
+        held,pressed=script_pads[frame] if frame<len(script_pads) else (0,0)
         cut.frame(held,pressed)
         slots,words=cut.snapshot();frames.append(dict(held=held,pressed=pressed,slots=slots,words=words))
         if words['enabled']==0:break
     exit_=cut.leave(plan['free'])
-    return dict(mode=mode,script=script,setup=plan['setup'],free=plan['free'],tasks=[[a,b] for a,b in plan['tasks']],frames=frames,exit=exit_)
+    return dict(mode=mode,script=script,setup=plan['setup'],free=plan['free'],tasks=[[a,b] for a,b in plan['tasks']],calls=plan['calls'],frames=frames,exit=exit_)
 
 
 def main():
@@ -234,7 +338,7 @@ def main():
         setups=[]
         for mode in range(8,19):
             box=Sandbox(disc);cut=Cutscene(box);box.call(0x80071b9c,mode,0)
-            plan=cut.setup(mode,bytes(0x2400))
+            plan=cut.setup(mode,bytes(0x2400),disc)
             words={f'{address:08x}':box.word(address)&0xffffffff for address in (FADE_COLOUR,FADE_STEP,0x8009d804,0x8009d144,HOOK,FOCUS,FOCUS+4,FOCUS+8,EXIT_CODE)}
             setups.append(dict(mode=mode,setup=plan['setup'],tasks=[[a,b] for a,b in plan['tasks']],words=words))
             print(f'XENO_WORLDMAP_CUTSCENE_SETUP mode={mode} setup={plan["setup"]:08x} tasks={len(plan["tasks"])} fade={words[f"{FADE_COLOUR:08x}"]}/{words[f"{FADE_STEP:08x}"]} focus=({box.word(FOCUS)>>12},{box.word(FOCUS+4)>>12},{box.word(FOCUS+8)>>12})',flush=True)

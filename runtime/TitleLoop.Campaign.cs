@@ -348,6 +348,7 @@ public partial class TitleLoop
         // 80078a98 hands the fe 99 word's low byte to the menu program (80059171); 800798bc chooses the body variant. The
         // world map's loop (80071904..80071914) writes 80059171 = 1 before the kernel menu 8001c634: saving is offered there.
         int mode=state.WorldMap!=null?WorldMapMenuMode:state.MenuMode&0xff;
+        if (state.WorldMap!=null) view.WorldMapTasks?.MenuOpening(view.ScriptEvents!.World);
         if (MainMenu.Present(view.ScriptEvents!.World,MainMenuState.Variant(state),mode,()=>FieldMainMenuClosed(view,processing))!=Error.Ok) { state.MainMenuRequested=false; return; }
         if (DiscFields) GD.Print($"DISC_MENUS main_menu open map={state.WorldMap!=null} request_mode={mode} members={MainMenu.State.Members} leader={MainMenu.Catalog!.Names[MainMenu.State.Party[MainMenu.State.Member]]}");
         Paused=true; view.Field.SetPhysicsProcess(false);
@@ -357,6 +358,7 @@ public partial class TitleLoop
     {
         if (FieldView!=owner || owner.ScriptState is not { } state || owner.ScriptEvents==null) return;
         state.MainMenuRequested=false;
+        if (state.WorldMap!=null) owner.WorldMapTasks?.MenuClosed(owner.ScriptEvents.World);
         // Buttons held through the menu were already down on the previous pad read: they are not new presses.
         state.Input.Raw=SourceButtons();
         owner.Field.SetPhysicsProcess(processing); _scenes.RestorePresentationPoses(); Paused=false;

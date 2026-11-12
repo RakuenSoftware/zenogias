@@ -54,6 +54,9 @@ public sealed class WorldMapProgram
     public int CameraPitch { get; }
     public int Projection { get; }
     public int LandmarkCollisionFlag { get; }
+    /// <summary>The configuration in which the playable set-up sets 80059179 to 1, so the frame loop never serves L2+R2
+    /// (80072910..80072938, 800714c8).</summary>
+    public int GearGateConfiguration { get; }
     /// <summary>The landmark instance the map's init hides: 800847f0..800847f4 store 1 into instance +0 at offset
     /// imm / 0x54 (instances are 0x54 bytes, 800847a8), and the draw loop 800848f4 skips an instance whose +0 is set
     /// (800849bc..800849c4).</summary>
@@ -156,6 +159,13 @@ public sealed class WorldMapProgram
         }
         Tasks = tasks.ToArray();
         if (Tasks.Length != 15 || Tasks[7] != (0x8008e190, 0x8008e76c) || Tasks[12] != (0x80092be4, 0x80092c70)) throw new InvalidDataException("Unverified world-map task list (0x80099e8c): 15 tasks with the Yggdrasil at 7 and the exit prompt at 12.");
+        // 80059179 on the map (the main menu's body byte, which the frame loop's L2+R2 test 800714c8..800714d4 also reads): the
+        // playable set-up clears it (80072918) and, when the configuration index 8009c610 (80071bf0) is 0, starts emitter 0xe
+        // and sets it to 1 (8007291c..80072938). The map menu (800758c0) saves and restores it around the menu (80075920,
+        // 80075d28); no other map routine writes it.
+        Expect("map body byte", (0x80072910, 0x8c42c610), (0x80072918, 0xa0209179), (0x8007291c, 0x14400007), (0x80072920, 0x2404000e), (0x80072930, 0x24020001),
+            (0x80072938, 0xa0229179), (0x800714cc, 0x90429179), (0x800714d4, 0x1440006f), (0x80071bf0, 0x2482ffff), (0x80071bf8, 0xac22c610));
+        GearGateConfiguration = 0;
         Minimap = ReadMinimap();
         Yggdrasil = ReadYggdrasil(executable);
         Controls = ReadControls(Yggdrasil.Arctangent);
@@ -270,6 +280,16 @@ public sealed class WorldMapProgram
         }
         return values;
     }
+
+    /// <summary>The landmark instance init 80084580..800847c4 as <see cref="WorldMapCutscene.PlaceInstances"/> reads it: the
+    /// placement words copied to the instance (z negated) and the angles turned into its matrix.</summary>
+    public void ExpectInstanceInit() => Expect("landmark instance init", (0x80084688, 0xa4600000), (0x80084694, 0xa4620002), (0x800846a0, 0xa4620004), (0x800846ac, 0xac620008), (0x800846b8, 0xac62000c),
+        (0x800846c4, 0x00021023), (0x800846c8, 0xac620010), (0x800846d4, 0xa4620018), (0x800846e0, 0xa462001a), (0x800846ec, 0x0c012a4b), (0x800846f0, 0xa462001c), (0x800847c4, 0xaca00050));
+
+    /// <summary>800758c0's resume words: +0x1836 = 1 (800758c8..800758e8), +0x231c = (8009bd3a + 0x2000) &amp; 0x3fff
+    /// (800758d4..800758f8); 80075d20 clears +0x1836.</summary>
+    public void ExpectMenuWords() => Expect("map menu resume words", (0x800758cc, 0x2442ee6a), (0x800758dc, 0x24040001), (0x800758e8, 0xa4440000), (0x800758d8, 0x9463bd3a),
+        (0x800758ec, 0x24632000), (0x800758f0, 0x30633fff), (0x800758f8, 0xa423f950), (0x80075d20, 0xa420ee6a));
 
     /// <summary>0x80071b9c for arrival modes below 8.</summary>
     public int Configuration(int progress) { int index = 0; foreach (int threshold in ProgressThresholds) if (progress >= threshold) index++; return index; }

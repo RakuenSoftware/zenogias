@@ -27,11 +27,12 @@ public partial class ValidateDiscTitle : Node
         int code = 1;
         try
         {
-            int saveField = -1, talk = -1, menuField = -1; bool saveWord = false; string[] skips = []; string saveRoot = ""; var requests = new System.Collections.Generic.List<(int Request, int Parameter)>();
+            int saveField = -1, talk = -1, menuField = -1; bool saveWord = false; string mapSave = ""; string[] skips = []; string saveRoot = ""; var requests = new System.Collections.Generic.List<(int Request, int Parameter)>();
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 string Value() => arg[(arg.IndexOf('=') + 1)..];
                 if (arg.StartsWith("--save=", StringComparison.Ordinal)) saveField = int.Parse(Value());
+                else if (arg.StartsWith("--map-save=", StringComparison.Ordinal)) mapSave = Value();
                 else if (arg.StartsWith("--save-root=", StringComparison.Ordinal)) saveRoot = Value();
                 else if (arg.StartsWith("--talk=", StringComparison.Ordinal)) talk = int.Parse(Value());
                 else if (arg == "--save-word") saveWord = true;
@@ -65,7 +66,11 @@ public partial class ValidateDiscTitle : Node
             if (assets.Failure != "") throw new Exception(assets.Failure);
             GD.Print($"DISC_TITLE content root={assets.RootPath} converted_manifest={FileAccess.FileExists(assets.RootPath + "manifest.json")} menu_pictures={string.Join(",", assets.MenuTextures.Keys)}");
 
-            if (menuField >= 0)
+            if (mapSave != "")
+            {
+                await MapSave(loop, mapSave, saveRoot);
+            }
+            else if (menuField >= 0)
             {
                 await MenuScreens(loop, menuField, requests);
             }
@@ -220,6 +225,75 @@ public partial class ValidateDiscTitle : Node
     }
 
     /// <summary>The startup scene starts field 490; confirm is tapped until its script raises the load screen.</summary>
+    /// <summary>
+    /// --map-save=SAVE:POSITION:MODE: a campaign earned by real play (SAVE, a route validator's campaign) enters the world map as
+    /// a field's 56 does (its resume words: +0x231a the map, +0x231e POSITION, +0x231c the camera heading (-1: 0) + 0x800,
+    /// +0x2320 MODE; then the map with that arrival). A JSON campaign carries no record image, so New Game's supplies the bytes
+    /// no typed owner holds, as for every campaign New Game started. The player walks a little (down), presses the menu button
+    /// (triangle): the map's menu path 800758c0 marks +0x1836 and the camera word, File / Save writes slot 1. Then the title
+    /// again, Continue, slot 1: the record's resume words start the world map, and its arrival resumes at the saved place
+    /// (800733d8: +0x1820/22/24), where the party stood when it saved.
+    /// </summary>
+    private async Task MapSave(TitleLoop loop, string argument, string saveRoot)
+    {
+        var parts = argument.Split(':'); string file = parts[0]; int position = int.Parse(parts[1]), mode = int.Parse(parts[2]);
+        using (var saved = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(file)))
+            loop.Campaign = XenoWorld.ReadSave(saved.RootElement.TryGetProperty("world", out var inner) ? inner : saved.RootElement);
+        var world = loop.Campaign;
+        world.RecordCarried ??= XenoNewGame.StateImage(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1)).AsSpan(0, XenoMemoryCard.RecordSize).ToArray();
+        var resume = world.Resume; resume.Field = TitleLoop.WorldMapField; resume.Position = position; resume.Camera = 0x800; resume.Entry = mode;
+        GD.Print($"DISC_TITLE map_save campaign={file} progress={world.Variables.Read(0, false)} resume={resume.Field:x}/{resume.Position}/{resume.Camera:x}/{resume.Entry}");
+        loop.ChangeField(resume.Field, resume.Position, new WorldMapArrival(resume.Camera, resume.Entry));
+        ulong end = Time.GetTicksMsec() + 60000;
+        while (Time.GetTicksMsec() < end && !(IsInstanceValid(loop.FieldView) && loop.FieldView!.WorldMapTasks != null && loop.FieldView.ScriptState?.WorldMap is { FadeFrames: 0, Enabled: true })) { await Frame(); Fail(loop); }
+        var owner = loop.FieldView!.ScriptState!.WorldMap!;
+        GD.Print($"DISC_TITLE map arrived at=({owner.X >> 12},{owner.Z >> 12}) source={owner.Arrival?.Source} gear={owner.Gear != null}");
+        // A party in its Gears leaves them first (L2+R2, served by 800714c8 once the arrival fade is over), as a player does
+        // to walk.
+        for (int i = 0; i < 6 && owner.Gear != null; i++)
+        {
+            await Seconds(0.5);
+            Input.ParseInputEvent(new InputEventAction { Action = "field_l2", Pressed = true }); Input.ParseInputEvent(new InputEventAction { Action = "field_r2", Pressed = true }); await Seconds(0.2);
+            Input.ParseInputEvent(new InputEventAction { Action = "field_l2", Pressed = false }); Input.ParseInputEvent(new InputEventAction { Action = "field_r2", Pressed = false }); await Seconds(0.5);
+        }
+        if (owner.Gear != null) throw new Exception("L2+R2 did not leave the Gears.");
+        Input.ParseInputEvent(new InputEventAction { Action = "ui_down", Pressed = true }); await Seconds(1.2);
+        Input.ParseInputEvent(new InputEventAction { Action = "ui_down", Pressed = false }); await Seconds(0.5);
+        int x = owner.X >> 12, z = owner.Z >> 12; var saved0 = (world.WorldMap.Saved[0], world.WorldMap.Saved[1], world.WorldMap.Saved[2]);
+        GD.Print($"DISC_TITLE map walked at=({x},{z}) saved_place={saved0}");
+        await Capture("map-before-save");
+        for (int i = 0; i < 6 && !loop.MainMenu.IsOpen; i++) { await Tap("battle_medium"); for (int frame = 0; frame < 30 && !loop.MainMenu.IsOpen; frame++) await Frame(); Fail(loop); }
+        if (!loop.MainMenu.IsOpen) throw new Exception("The menu button did not open the main menu on the map.");
+        GD.Print($"DISC_TITLE map menu open resume_mark={world.WorldMap.Resume} camera_word={world.Resume.Camera:x}");
+        if (world.WorldMap.Resume != 1) throw new Exception("The map's menu path did not mark +0x1836.");
+        while (loop.MainMenu.State.Cursor != (int)MainMenuEntry.File) await Tap("ui_up");
+        await Tap("ui_accept"); await Seconds(0.2);
+        for (int i = 0; i < 6 && loop.MainMenu.FileScreen is { } screen && screen.Cursor != (int)FileOption.Save; i++) await Tap("ui_up");
+        await Tap("ui_accept"); await Seconds(0.2); await Capture("map-file-save");
+        await Tap("ui_accept"); await Seconds(0.3);
+        GD.Print($"DISC_TITLE map save status=\"{loop.MainMenu.Status}\" occupied={loop.Occupied(0)}");
+        if (!loop.Occupied(0)) throw new Exception("The save was not written: " + loop.MainMenu.Status);
+        var card = System.IO.File.ReadAllBytes(System.IO.Path.Combine(ProjectSettings.GlobalizePath(saveRoot), XenoMemoryCard.FileName(0)[5..]));
+        var record = card.AsSpan(XenoMemoryCard.HeaderSize);
+        GD.Print($"DISC_TITLE map card file={XenoMemoryCard.FileName(0)} bytes={card.Length} sum_ok={XenoMemoryCard.Checksum(card.AsSpan(XenoMemoryCard.HeaderSize, XenoMemoryCard.DataSize)) == card[XenoMemoryCard.HeaderSize + 0x1eff]}");
+        uint gold = world.Gold;
+        while (loop.MainMenu.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
+        await Seconds(0.3);
+        GD.Print($"DISC_TITLE map menu closed resume_mark={world.WorldMap.Resume}");
+        if (world.WorldMap.Resume != 0) throw new Exception("The menu's return did not clear +0x1836.");
+        await Title(loop);
+        await Tap("ui_accept"); await Seconds(0.4); await Capture("map-continue-slots");
+        await Tap("ui_accept");
+        end = Time.GetTicksMsec() + 120000;
+        while (Time.GetTicksMsec() < end && !(IsInstanceValid(loop.FieldView) && loop.FieldView!.WorldMapTasks != null && loop.FieldView.ScriptState?.WorldMap?.Arrival != null)) { if (loop.DiscLoadScreenOpen || IsInstanceValid(loop.DiscField)) await Tap("ui_accept"); else await Frame(); Fail(loop); }
+        var after = loop.FieldView?.ScriptState?.WorldMap ?? throw new Exception($"Continue did not start the world map (field {loop.FieldId}).");
+        var place = after.Arrival!.Value;
+        GD.Print($"DISC_TITLE map continue field={loop.FieldId} source={place.Source} at=({place.X >> 12},{place.Z >> 12}) heading={place.Heading} saved=({saved0.Item1},{saved0.Item2},{saved0.Item3}) gold={loop.Campaign!.Gold}/{gold} resume_mark={loop.Campaign.WorldMap.Resume}");
+        if (place.Source != WorldMapArrivalSource.SavedPlace || place.X >> 12 != saved0.Item1 || place.Z >> 12 != saved0.Item2) throw new Exception("Continue did not resume at the saved place.");
+        if (loop.Campaign.Gold != gold) throw new Exception("The loaded campaign is not the saved one.");
+        await Seconds(2); await Capture("map-continued");
+    }
+
     private async Task Title(TitleLoop loop)
     {
         loop.ReturnToTitle();

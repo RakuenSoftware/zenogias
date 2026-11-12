@@ -17,15 +17,20 @@ internal static class WorldMapCutsceneContracts
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         using var set = Xeno.Disc.XenoDiscSet.Open(discs);
         var program = WorldMapProgram.Load(set.Disc(1));
-        int cases = 0, frames = 0, slots = 0; var modes = new System.Collections.Generic.SortedSet<int>();
+        var packages = new System.Collections.Generic.Dictionary<int, WorldMapPackage>();
+        WorldMapPackage Package(int mode) { int record = program.MapRecord(mode, 0); if (!packages.TryGetValue(record, out var package)) packages[record] = package = WorldMapPackage.Load(set, 1, record, program); return package; }
+        int cases = 0, frames = 0, slots = 0, instanceRecords = 0, calls = 0; var modes = new System.Collections.Generic.SortedSet<int>();
         foreach (var expected in document.RootElement.EnumerateArray())
         {
             int mode = expected.GetProperty("mode").GetInt32(); string script = expected.GetProperty("script").GetString()!;
-            var map = WorldMapCutscene.Start(program, mode);
+            var map = WorldMapCutscene.Start(program, mode, Package(mode));
             if (map.Routines.Update != expected.GetProperty("setup").GetUInt32() || map.Routines.Free != expected.GetProperty("free").GetUInt32()) throw new Exception($"Mode {mode}: routines {map.Routines.Update:x8}/{map.Routines.Free:x8} differ from the oracle's.");
             var registered = map.Tasks.Where(slot => slot.Update != 0).Select(slot => (slot.Init, slot.Update)).ToArray();
             var tasks = expected.GetProperty("tasks").EnumerateArray().Select(pair => (pair[0].GetUInt32(), pair[1].GetUInt32())).ToArray();
             if (!registered.SequenceEqual(tasks)) throw new Exception($"Mode {mode}: tasks {string.Join(' ', registered.Select(t => $"{t.Init:x8}/{t.Update:x8}"))} differ from the set-up's.");
+            static string Calls(System.Collections.Generic.IEnumerable<WorldMapCutsceneCall> calls) => string.Join(' ', calls.Select(call => $"{call.Routine:x8}({string.Join(',', call.Arguments)})"));
+            static string Retail(JsonElement calls) => string.Join(' ', calls.EnumerateArray().Select(call => { var values = call.EnumerateArray().Select(value => value.GetInt64()).ToArray(); return $"{values[0]:x8}({string.Join(',', values.Skip(1))})"; }));
+            if (Calls(map.SetUpCalls) != Retail(expected.GetProperty("calls"))) throw new Exception($"Mode {mode}: set-up calls [{Calls(map.SetUpCalls)}], retail [{Retail(expected.GetProperty("calls"))}].");
             int frame = 0;
             foreach (var row in expected.GetProperty("frames").EnumerateArray())
             {
@@ -48,7 +53,21 @@ internal static class WorldMapCutsceneContracts
                 }
                 void One(string name, int mine) { int retail = (int)words.GetProperty(name).GetInt64(); if (mine != retail) throw new Exception($"{where}: {name} {mine}, retail {retail}."); }
                 Check("angles", [map.Pitch, map.Yaw, map.Roll]); Check("camera", map.Camera.Select(value => (int)value).ToArray()); Check("up", map.Up);
-                Check("focus", map.Focus); Check("target", map.Target);
+                Check("focus", map.Focus[..3]); Check("target", map.Target[..3]);
+                var view = map.View; Check("view", [view.M00, view.M01, view.M02, view.M10, view.M11, view.M12, view.M20, view.M21, view.M22, view.Tx, view.Ty, view.Tz]);
+                Check("window", map.Window);
+                var instances = words.GetProperty("instances").EnumerateArray().ToArray();
+                if (instances.Length != map.Instances.Length) throw new Exception($"{where}: {map.Instances.Length} landmark instances, retail {instances.Length}.");
+                for (int index = 0; index < instances.Length; index++)
+                {
+                    var i = map.Instances[index]; var r = i.Rotation;
+                    int[] mine = [r.M00, r.M01, r.M02, r.M10, r.M11, r.M12, r.M20, r.M21, r.M22, i.X, i.Y, i.Z, i.Parent, i.Hidden];
+                    var retail = instances[index].EnumerateArray().Select(value => value.GetInt32()).ToArray();
+                    if (!mine.SequenceEqual(retail)) throw new Exception($"{where}: landmark instance {index} [{string.Join(',', mine)}], retail [{string.Join(',', retail)}].");
+                    instanceRecords++;
+                }
+                if (Calls(map.Calls) != Retail(words.GetProperty("calls"))) throw new Exception($"{where}: calls [{Calls(map.Calls)}], retail [{Retail(words.GetProperty("calls"))}].");
+                calls += map.Calls.Count;
                 One("distance", map.Distance); One("fade_step", map.FadeStep); One("fade_colour", map.FadeBlend); One("fading", map.Fading);
                 if ((uint)map.Hook != words.GetProperty("hook").GetUInt32()) throw new Exception($"{where}: hook {map.Hook:x8}.");
                 One("clock", map.Clock); One("enabled", map.Enabled); One("exit_code", map.ExitCode);
@@ -67,13 +86,13 @@ internal static class WorldMapCutsceneContracts
             string result;
             try
             {
-                var map = WorldMapCutscene.Start(program, mode); var (field, entry) = WorldMapCutsceneRoutines.Destination(map);
+                var map = WorldMapCutscene.Start(program, mode, Package(mode)); var (field, entry) = WorldMapCutsceneRoutines.Destination(map);
                 result = $"converted tasks={map.Tasks.Count(slot => slot.Update != 0)} returns={field}:{entry}"; converted++;
             }
             catch (Exception error) when (error is NotSupportedException or InvalidDataException) { result = "refused: " + error.Message; }
             Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_MODE mode={mode} setup={program.Modes[mode].Update:x8} free={program.Modes[mode].Free:x8} record={program.MapRecord(mode, 0)} base={program.MapRecords[program.MapRecord(mode, 0)].Base} {result}");
         }
-        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_CONTRACT_PASS converted_modes={converted}  cases={cases} frames={frames} task_records={slots} modes={string.Join(',', modes)}");
+        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_CONTRACT_PASS converted_modes={converted}  cases={cases} frames={frames} task_records={slots} instance_records={instanceRecords} calls={calls} modes={string.Join(',', modes)}");
     }
     /// <summary>Every cutscene mode's set-up (8..18) as the shared set-up decodes it (WorldMapCutsceneRoutines.Stores)
     /// against the retail routine run by the oracle (--export-setups): the tasks it registers, in order, and every word it
