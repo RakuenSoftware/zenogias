@@ -55,6 +55,7 @@ public partial class TitleLoop
     {
         var request = DiscBattleRequest ?? throw new InvalidOperationException("A disc battle returned without its request.");
         (Campaign ?? throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(BattleEncounter.FieldResultVariable, (int)exit);
+        GD.Print($"XENO_DISC_BATTLE_RETURN battle={request.Field}.{request.Formation} exit={exit} ({(int)exit:x})");
         DiscBattle = null; DiscBattleRequest = null; Paused = true;
         if (exit == BattleExit.GameOver) { _discSuspendedField = null; _discSuspendedMap = null; _startupAction = "title.return"; _titleAfterDefeat = true; ReturnToTitle(); return; }
         if (request.Resume) { _ = _discSuspendedMap != null ? ResumeDiscMap() : ResumeDiscField(); return; }

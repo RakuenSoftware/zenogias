@@ -36,6 +36,13 @@ public static class XenoSaveRecord
         public Func<CharacterState, long> Read(string name) { using var path = JsonDocument.Parse("[\"" + name + "\"]"); return IntegerPath(path.RootElement); }
     }
 
+    /// <summary>One record field into <paramref name="holder"/> through the same binding the save writes it from.</summary>
+    internal static void LoadField(CharacterState holder, string name, long value)
+    {
+        using var number = JsonDocument.Parse(value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Fields.Character.LoadValue(holder, name, number.RootElement);
+    }
+
     private static void Put(Span<byte> record, int at, char encoding, long value)
     {
         switch (encoding)

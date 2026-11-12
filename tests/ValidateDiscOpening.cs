@@ -158,7 +158,15 @@ public partial class ValidateDiscOpening : Node
                 {
                     if (!battles) { GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}"); break; }
                     // --battles: the battle plays with the same player (confirm taps), as the battle lanes' host runs it.
-                    if (!inBattle) { inBattle = true; battleStart = tick; GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}"); }
+                    if (!inBattle)
+                    {
+                        inBattle = true; battleStart = tick; GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}");
+                        // The party the battle starts from: each member's HP and, mounted, its Gear's HP and fuel.
+                        if (loop.Campaign != null)
+                            for (int k = 0; k < loop.Campaign.PartyCount; k++)
+                                if (loop.Campaign.PartyRecord(k) is { } member)
+                                    GD.Print($"DISC_OPENING battle_party slot={k} character={member.Id} hp={member.Hp}/{member.MaxHp} ep={member.Ep}/{member.MaxEp} level={member.Level} mounted={member.Mounted} gear={member.Gear.Id} gear_hp={member.Gear.Hp}/{member.Gear.MaxHp} fuel={member.Gear.Fuel}/{member.Gear.MaxFuel}");
+                    }
                     if ((tick - battleStart) % 600 == 300) await Capture("battle");
                     if (loop.Failure != "") { GD.Print("DISC_OPENING stop battle reason=" + loop.Failure.Split('\n')[0]); await Capture("stop"); break; }
                     // The battle player (RouteBattlePlayer): the ring's commands, heals, Deathblows, by pad presses only.
@@ -177,6 +185,7 @@ public partial class ValidateDiscOpening : Node
                 if (inBattle)
                 {
                     inBattle = false;
+                    if (loop.Campaign != null) GD.Print($"DISC_OPENING battle_result field={loop.FieldId} progress={loop.Campaign.Variables.Read(0, false)} " + string.Join(" ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, loop.Campaign.PartyCount), k => loop.Campaign.PartyRecord(k) is { } c ? $"{c.Id}:{c.Hp}/{c.MaxHp}{(c.Mounted ? $" gear {c.Gear.Hp}/{c.Gear.MaxHp}" : "")}" : "-")));
                     string party = loop.Campaign == null ? "" : string.Join(" ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, loop.Campaign.PartyCount), k => loop.Campaign.PartyRecord(k) is { } c ? $"{c.Hp}/{c.MaxHp}" : "-"));
                     GD.Print($"DISC_OPENING battle end tick={tick} field={loop.FieldId} party={party}" + (battlePlayer == null ? "" : $" turns={battlePlayer.Turns} inputs={battlePlayer.Attacks} deathblows={battlePlayer.Deathblows} items={battlePlayer.Items} ethers={battlePlayer.Ethers} escapes={battlePlayer.Escapes} combo_ends={battlePlayer.Ends}"));
                     battlePlayer = null; battleOf = null;

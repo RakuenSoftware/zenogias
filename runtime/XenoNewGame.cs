@@ -287,6 +287,17 @@ public static class XenoNewGame
         world["mounted"] = mounted; world["vars"] = new JsonObject(); world["random_seed"] = 0;
         var host = new JsonObject { ["schema"] = 1, ["catalog"] = new JsonArray(), ["source"] = new JsonObject { ["variable_signed"] = new JsonObject() }, ["world"] = world };
         using var document = JsonDocument.Parse(host.ToJsonString());
-        return new XenoFieldBindings<int>(document.RootElement).CreateCampaign(document.RootElement);
+        var campaign = new XenoFieldBindings<int>(document.RootElement).CreateCampaign(document.RootElement);
+        // The record holds all twenty Gear records (+0x978 + id * 0xa4) whether or not a character's +0xa0 names one; a field
+        // that later names one (fe a1, 80088360, writes only +0xa0) gives the character that record. Records no character
+        // names are the table's spare records.
+        for (int id = 0; id < campaign.Gears.Length; id++)
+        {
+            if (campaign.GearRecordLoaded(id)) continue;
+            var holder = new CharacterState(-1); var gear = new GearState { Id = id }; holder.BindGear(gear);
+            foreach (var (name, offset, encoding) in GearFields) XenoSaveRecord.LoadField(holder, name, Read(image, GearRecords + id * RecordSize + offset, encoding));
+            gear.Id = id; campaign.RestoreGearRecord(gear);
+        }
+        return campaign;
     }
 }
