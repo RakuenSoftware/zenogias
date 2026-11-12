@@ -49,6 +49,8 @@ public sealed partial class WorldMapTasks
     private long _sequence;
     /// <summary>The cutscene mode's own program state (modes 8..18), or null on the playable map.</summary>
     private readonly WorldMapCutscene? _cutscene;
+    private WorldMapTrees? _trees;
+    private readonly List<WorldMapQuad> _treeQuads = new();
     public WorldMapCutscene? Cutscene => _cutscene;
     /// <summary>Whether a running draw task draws the minimap: the playable map's, or a cutscene's 80071a50 / 80071a58 task
     /// (<see cref="WorldMapCutsceneRoutines.Draw.Map"/>); the flight draw 80078948 / 80078950 has none.</summary>
@@ -112,6 +114,8 @@ public sealed partial class WorldMapTasks
         // 80072488: the clouds (800863e0) before the effects (80072928), from the campaign's generator.
         _owner.StartClouds(world.NextRandom);
         _owner.StartEffects(mode);
+        // 80072508: the set-up's 80097bc0 starts the chunk window at the arrival place 8009c5ac.
+        _trees = new WorldMapTrees(_map); var place = _owner.Arrival!.Value; _trees.Keep(place.X, place.Z);
         // Slots 9 and 10 (80091430, 80091b54) are the map's camera: the scene draws from the view they build each frame
         // (WorldMapCamera), so the engine's follow camera and orbit control are not used.
         _owner.StartCamera(_travelMode, _owner.Arrival!.Value.Heading);
@@ -227,6 +231,7 @@ public sealed partial class WorldMapTasks
         // The packets the cutscene's draw task linked (80089748, 80089c78 with retail's view 8009c808, the view the scene's
         // camera stands at), so they stand at their depth in that frame.
         if (cutscene.Effects != null) PresentParticles(cutscene.Packets, cutscene.CentreY);
+        PresentQuads("worldmap.trees", WorldMapQuad.InDrawOrder(cutscene.TreeQuads), cutscene.CentreY);
         PresentQuads(CloudsKey, cutscene.CloudQuads, cutscene.CentreY);
         float level = cutscene.FadeLevel / 255f;
         var error = _scene.SetScreenColorEffect(new Color(level, level, level, 1), 1, blend, releaseWhenZero: true);
@@ -308,6 +313,11 @@ public sealed partial class WorldMapTasks
         _owner.DrawEffects(world.NextRandom, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, centre);
         world.ScratchPlaceY = _owner.ScratchPlaceY;
         PresentParticles(_owner.Packets, centre);
+        // 8008615c (80071ab0): the trees with the same view; 800980d4 (80071ad0) then keeps their window at the target.
+        _treeQuads.Clear();
+        _trees!.Draw(camera.View, camera.Roll, camera.Target[0] >> 12, camera.Target[2] >> 12, _map.Program.Projection, centre, WorldMapTrees.Cue(_map), _treeQuads);
+        _trees.Keep(camera.Target[0], camera.Target[2]);
+        PresentQuads("worldmap.trees", WorldMapQuad.InDrawOrder(_treeQuads), centre);
         // 800747dc (80071ab8): the ground shadows the movers registered this frame (80074794).
         _owner.Shadows.Draw(_map, camera.View, camera.Target[0], camera.Target[2], world.WorldMap.YggdrasilHeading, centre, _shadowQuads);
         PresentQuads("worldmap.shadows", _shadowQuads, centre);

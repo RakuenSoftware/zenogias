@@ -70,8 +70,6 @@ public sealed class WorldMapShadows
         if (Count == 0) return;
         Expect(program);
         var records = Take();
-        var linked = new List<(int Depth, int Order, WorldMapQuad Quad)>();
-        int order = 0;
         foreach (var (kind, x, z) in records)
         {
             int px = x << 12, pz = z << 12;
@@ -98,11 +96,10 @@ public sealed class WorldMapShadows
             var c3 = FieldProjection.Rtps(matrix, (16, 0, -16), program.Projection, WorldMapParticleDraw.OffsetX, offsetY);
             int depth = Math.Min(Math.Min(c0.Z, c1.Z), Math.Min(c2.Z, c3.Z));
             if (depth >= 0x1000) continue;
-            linked.Add((depth, order++, new WorldMapQuad(depth, (short)c0.X, (short)c0.Y, (short)c1.X, (short)c1.Y, (short)c2.X, (short)c2.Y, (short)c3.X, (short)c3.Y,
-                0x40, 0x40, 0x48, Page, Clut, 0xf080, 0xf08f, 0xff80, 0xff8f, true)));
+            quads.Add(new WorldMapQuad(depth, (short)c0.X, (short)c0.Y, (short)c1.X, (short)c1.Y, (short)c2.X, (short)c2.Y, (short)c3.X, (short)c3.Y,
+                0x40, 0x40, 0x48, Page, Clut, 0xf080, 0xf08f, 0xff80, 0xff8f, true));
         }
         // The GPU's order: the far slot first; within a slot the packet linked last first.
-        linked.Sort((a, b) => a.Depth >> 4 != b.Depth >> 4 ? (b.Depth >> 4).CompareTo(a.Depth >> 4) : b.Order.CompareTo(a.Order));
-        foreach (var item in linked) quads.Add(item.Quad);
+        WorldMapQuadOrder.DrawOrder(quads);
     }
 }
