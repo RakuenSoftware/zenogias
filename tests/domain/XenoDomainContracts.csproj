@@ -89,6 +89,7 @@
     <Compile Include="../../runtime/combat/GearSpecialOptions.cs" />
     <Compile Include="../../runtime/combat/BattlePartyWindow.cs" />
     <Compile Include="../../runtime/combat/GearCommandPanel.cs" />
+    <Compile Include="../../runtime/combat/GearTurnCells.cs" />
     <Compile Include="../../runtime/combat/GearCockpitDecoration.cs" />
     <Compile Include="../../runtime/combat/BattleEncounter*.cs" />
     <Compile Include="../../runtime/battle/*.cs" />
