@@ -168,7 +168,7 @@ public partial class TitleLoop : Node
                 SceneTickAccumulator += delta * SceneTickHz;
                 while (SceneTickAccumulator >= 1 - .000001 && !Paused && !GetTree().Paused && IsInstanceValid(DiscBattle)) { SceneTickAccumulator -= 1; DiscBattle!.Tick(SourceButtons()); }
             }
-            catch (Exception error) { FieldFailed("Disc battle tick failed: " + error.Message); }
+            catch (Exception error) { GD.PrintErr(error.ToString()); FieldFailed("Disc battle tick failed: " + error.Message); }
             return;
         }
         if (IsInstanceValid(DiscField))

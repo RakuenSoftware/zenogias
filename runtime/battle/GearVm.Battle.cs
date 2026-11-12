@@ -284,6 +284,7 @@ public sealed partial class GearVm
             }
             return;
         }
+        if ((uint)slot >= 11) throw new GearProgramException($"Gear {c.Name} (slot {c.Slot}) follows selector {selector:x} (+10a {c.U16(0x10a):x}, 800c3d40 {Host.ActingGear:x}): slot {slot:x} has no Gear and its home 800c3eb0 + {slot:x} * 1ch lies past the eleven combatants.");
         var home = Host.Home(slot);
         c.Set16(0x88, home.X); c.Set16(0x8a, home.Y); c.Set16(0x8c, home.Z);
     }
