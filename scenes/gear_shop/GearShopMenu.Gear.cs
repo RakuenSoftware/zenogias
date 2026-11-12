@@ -17,8 +17,9 @@ namespace Xeno;
 /// a fresh one: 801e738c clears the module's slots) running the Gear's controller, and the program's camera
 /// (<see cref="GearShopCamera"/>). The view is composed between the program's black clear and the menu's polygon canvas,
 /// as the order table draws the Gear before the menu.
-/// <para>Not drawn yet: the Gear's lighting (one light from above, colour matrix 1.5, back colour 3ch) and its shadow quad
-/// (801dcf5c); the textures show unshaded.</para>
+/// <para>Not matched yet: the Gear's lighting (one light from above, colour matrix 1.5, back colour 3ch) and its shadow quad
+/// (801dcf5c) are not drawn (the textures show unshaded); beside the oracle's Gear packets the drawn Gear shows its back and
+/// about 4/3 the size (as if a quarter nearer), so the root's facing and the view's depth still differ from retail.</para>
 /// </summary>
 public partial class GearShopMenu
 {
@@ -75,10 +76,9 @@ public partial class GearShopMenu
         if (_gearScene.SetAmbientLight(Colors.White) != Error.Ok) throw new InvalidOperationException("Cannot light the Gear merchant's Gear.");
         _gearScene.SetCameraScriptMode(true);
         var rig = GearRigSource.Load(_disc!, gear.Rig);
+        // The body is placed by its own root each frame (no actor: the scene's presentation poses would hold it).
         _gearBody = GearRigScene.Build(rig, _gearScene);
-        if (_gearScene.PrepareRigBank(GearActor, "gear", _gearBody) != Error.Ok || _gearScene.ActivateRig(_gearScene.RigBanks[(GearActor, "gear")]) != Error.Ok)
-            throw new InvalidOperationException($"Gear {gear.Gear}: the merchant's view cannot take rig {gear.Rig}.");
-        _gearScene.Rigs[GearActor].Visible = true;
+        _gearScene.Geometry.AddChild(_gearBody);
         // 801e738c clears the module's slots; 801e742c binds slot 1; 801cfab8 sets the ground, the drawing scale, the root's
         // heading and tilt, then starts the Gear's animation.
         _gearRigs = new FieldGearRigs(Xeno.Battling.BattlingArctangent.FromExecutable(_disc!.Executable()), (_, _, _, _, _, _) => { });
@@ -116,17 +116,20 @@ public partial class GearShopMenu
     }
 
     /// <summary>The skeleton as drawn and the camera of 801cbda0: RotMatrix(0, 400h, 0) with translation (0, height,
-    /// distance) puts the eye at (distance, -height, 0) looking along -x (retail units; /64 with y flipped here), with
-    /// SetGeomScreen(512) over the 224 lines.</summary>
+    /// distance) (retail units; /64 with y flipped here), with SetGeomScreen(512) over the 224 lines.</summary>
     private void PoseGear()
     {
         if (_gearScene == null || _gearBody == null || _gearController == null) return;
         var s = _gearController.Skeleton; const int r = GearSkeleton.Rotation, t = GearSkeleton.Translation;
         GearRigScene.Pose(_gearBody, s);
-        _gearBody.Quaternion = new Quaternion(Vector3.Up, (float)GearRigScene.ModelYaw) * GearRigScene.Rotation(s.S16(0, r), s.S16(0, r + 2), s.S16(0, r + 4));
-        _gearBody.Scale = Vector3.One * (float)_bodyScale;
-        if (_gearScene.SetActorPosition(GearActor, new(s.S32(0, t) / 64f, -s.S32(0, t + 4) / 64f, s.S32(0, t + 8) / 64f)) != Error.Ok) throw new InvalidOperationException("Cannot place the merchant's Gear.");
-        var eye = new Vector3(_camera.Distance / 64f, _camera.Height / 64f, 0); var target = eye + Vector3.Left;
+        // The root: record 0's place and rotation under the model's yaw, the merchant's +1c in place of the configuration's.
+        _gearBody.Transform = new Transform3D(new Basis(new Quaternion(Vector3.Up, (float)GearRigScene.ModelYaw) * GearRigScene.Rotation(s.S16(0, r), s.S16(0, r + 2), s.S16(0, r + 4))).Scaled(Vector3.One * (float)_bodyScale),
+            new Vector3(s.S32(0, t) / 64f, -s.S32(0, t + 4) / 64f, s.S32(0, t + 8) / 64f));
+        // The eye -R^T.T and the view's z row, from the one RotMatrix (8003f738) of work+218h; retail y is down.
+        var m = PsxGte.RotMatrix(0, 0x400, 0); int tx = 0, ty = _camera.Height, tz = _camera.Distance;
+        var eyeRetail = new Vector3(-(m.M11 * tx + m.M21 * ty + m.M31 * tz) / 4096f, -(m.M12 * tx + m.M22 * ty + m.M32 * tz) / 4096f, -(m.M13 * tx + m.M23 * ty + m.M33 * tz) / 4096f);
+        var eye = new Vector3(eyeRetail.X / 64, -eyeRetail.Y / 64, eyeRetail.Z / 64);
+        var target = eye + new Vector3(m.M31, -m.M32, m.M33) / 4096f;
         if (_gearScene.SnapCamera(CameraPart.Eye, eye) != Error.Ok || _gearScene.SnapCamera(CameraPart.Target, target) != Error.Ok) throw new InvalidOperationException("Cannot place the merchant's Gear camera.");
         const float Near = .05f;
         _gearScene.Camera.SetFrustum(224 * Near / 512, Vector2.Zero, Near, 4000);
