@@ -38,12 +38,12 @@ internal static class AbilityMenuContracts
     private static MainMenuState Menu(XenoWorld world,JsonElement party)
     {
         world.Roster.SetActive(party.EnumerateArray().Select(static value=>value.GetInt32()).Where(static id=>id!=0xff).ToArray());
-        var menu=new MainMenuState();Require(menu.Open(world,0,0),"The menu did not open.");return menu;
+        var menu=new MainMenuState();Require(menu.Open(world,0),"The menu did not open.");return menu;
     }
     public static void Run(string file)
     {
         using var fixture=JsonDocument.Parse(File.ReadAllText(file));var root=fixture.RootElement;
-        var catalog=new MainMenuCatalog(root.GetProperty("catalog")).Abilities??throw new Exception("The catalogue has no ability tables.");
+        var catalog=MenuCatalogSource.MainMenu.Abilities??throw new Exception("The catalogue has no ability tables.");
         int heals=0,lists=0,progress=0,rows=0,sessions=0,frames=0,skills=0;
         foreach(var test in root.GetProperty("heals").EnumerateArray())
         {

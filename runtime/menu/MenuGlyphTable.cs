@@ -44,6 +44,54 @@ public sealed class GlyphTable
 
     public ReadOnlySpan<GlyphPiece> this[int id] => (uint)id < (uint)_glyphs.Length && _glyphs[id] is { } pieces ? pieces : throw new InvalidDataException($"Glyph {id:#x} is not in the table.");
 
+    /// <summary>80026338(table, glyph, &amp;count, &amp;depth, &amp;clut x, &amp;clut y, &amp;x, &amp;y): the glyph's quad count and its
+    /// first quad's colour depth, CLUT origin and texel origin in VRAM words (page x &amp; ffc0h plus u / 4 for a depth other
+    /// than 0, u / 16 for 4-bit; page y &amp; ff00h plus v).</summary>
+    public (int Count, int Depth, int ClutX, int ClutY, int X, int Y) Source(int glyph)
+    {
+        var pieces = this[glyph]; var q = pieces[0];
+        return (pieces.Length, q.Depth, q.ClutX, q.ClutY, (short)(q.PageX & 0xffc0) + (q.Depth != 0 ? (short)q.U >> 2 : (short)q.U >> 4), (short)(q.PageY & 0xff00) + (short)q.V);
+    }
+
+    /// <summary>
+    /// 80025fa8(table, glyph, buffer, half, x, y, scale x, scale y, angle): each quad's corners (X, Y), (X + W, Y), (X + W, Y +
+    /// H), (X, Y + H) (the axes swapped on a flipped axis) at z 4096 (the executable's vertex block 8004fdc0) through the
+    /// matrix RotMatrixZ(angle) . ScaleMatrixL(identity, (scale x, scale y, 4096)) (8004974c, 8004b18c), projected with the
+    /// geometry offset (x, y) and H = 4096 (8004a12c, 8004a14c; RotTransPers4 8004a73c): a corner lands on (x + IR1, y + IR2),
+    /// the fourth corner as the GPU's second-last. Raw-textured, opaque; texels (u, v)..(u + W, v + H), u one less at angle
+    /// c00h, and at angle 0 one less on an axis the projection reversed (a negative origin becomes 0 with the size one less).
+    /// </summary>
+    public int EmitRotated(Action<MenuPacket> add, int glyph, int x, int y, int scaleX, int scaleY, int angle)
+    {
+        var m = new Xeno.Battling.BattlingMatrix { M00 = 0x1000, M11 = 0x1000, M22 = 0x1000 };
+        Xeno.Battling.BattlingMath.ScaleMatrixRows(ref m, scaleX, scaleY, 0x1000);
+        Xeno.Battling.BattlingMath.RotMatrixZ(angle, ref m);
+        static int Saturate(long value) => (int)Math.Clamp(value, short.MinValue, short.MaxValue);
+        (int X, int Y) Project(int vx, int vy)
+        {
+            int ir1 = Saturate((long)m.M00 * (short)vx + (long)m.M01 * (short)vy + (long)m.M02 * 0x1000 >> 12);
+            int ir2 = Saturate((long)m.M10 * (short)vx + (long)m.M11 * (short)vy + (long)m.M12 * 0x1000 >> 12);
+            return (Math.Clamp(x + ir1, -0x400, 0x3ff), Math.Clamp(y + ir2, -0x400, 0x3ff));
+        }
+        var pieces = this[glyph];
+        foreach (var q in pieces)
+        {
+            int left = q.FlipX ? q.X + q.Width : q.X, right = q.FlipX ? q.X : q.X + q.Width;
+            int top = q.FlipY ? q.Y + q.Height : q.Y, bottom = q.FlipY ? q.Y : q.Y + q.Height;
+            var c0 = Project(left, top); var c1 = Project(right, top); var c3 = Project(right, bottom); var c2 = Project(left, bottom);
+            int u = (short)q.U, v = (short)q.V, w = (short)q.Width, h = (short)q.Height;
+            if ((angle & 0xfff) == 0xc00) u -= 1;
+            if ((angle & 0xfff) == 0)
+            {
+                if (c3.X < c0.X) { u -= 1; if ((short)u < 0) { u = 0; w -= 1; } }
+                if (c3.Y < c0.Y) { v -= 1; if ((short)v < 0) { v = 0; h -= 1; } }
+            }
+            add(MenuPacket.TexturedQuad([c0, c1, c2, c3], [(u, v), (u + w, v), (u, v + h), (u + w, v + h)],
+                MenuPacket.Clut(q.ClutX, q.ClutY), MenuPacket.Page(q.Depth, 0, q.PageX, q.PageY), 0, semi: false, raw: true));
+        }
+        return pieces.Length;
+    }
+
     /// <summary>
     /// 8002675c(table, glyph, buffer, half, x, y, scale): one raw-textured, opaque POLY_FT4 per quad. Offsets and sizes are
     /// scaled by <paramref name="scale"/>/4096, rounded toward zero (y and height are shifted logically, which keeps the same low halfword);

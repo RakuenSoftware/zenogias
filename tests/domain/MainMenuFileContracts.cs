@@ -15,7 +15,7 @@ internal static class MainMenuFileContracts
         foreach(var test in fixture.RootElement.GetProperty("sessions").EnumerateArray())
         {
             var world=new XenoWorld();var member=new CharacterState(0) {Available=true};world.Roster.AddInactive(member);world.Roster.SetActive(new[]{0});
-            var menu=new MainMenuState();Require(menu.Open(world,0,test.GetProperty("request").GetInt32()),"The menu did not open.");
+            var menu=new MainMenuState();Require(menu.Open(world,test.GetProperty("request").GetInt32()),"The menu did not open.");
             var screen=new FileScreenState();Require(screen.Open(menu),"The File entry did not open.");
             var inputs=new System.Collections.Generic.Queue<int>(test.GetProperty("inputs").EnumerateArray().Select(static value=>value.GetInt32()));
             var log=test.GetProperty("log");var picked=test.GetProperty("chosen");int frame=0;bool open=true;

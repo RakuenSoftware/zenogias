@@ -299,6 +299,25 @@ public sealed class BattlingProgram
         return rules[(int)second..(int)end];
     }
 
+    /// <summary>The rule file's first section, stored at 80092880 (8008553c): the message block the tutorial and the
+    /// scripted bout open through 80033728 (u32 at +4.. a u16 table of message offsets from the block start).</summary>
+    public byte[] Messages()
+    {
+        var rules=DataFile(RulesFile);
+        uint first=BinaryPrimitives.ReadUInt32LittleEndian(rules.AsSpan(4)), second=BinaryPrimitives.ReadUInt32LittleEndian(rules.AsSpan(8));
+        if (first>=second || second>rules.Length) throw new InvalidDataException("Unexpected Battling rule file layout.");
+        return rules[(int)first..(int)second];
+    }
+
+    /// <summary>The script programs of the program's script machine 8007107c: the lesson table 8009105c (10 pointers)
+    /// and the scripted bout's event 800910c4 (800720e8). Scripts run from the program image at these addresses.</summary>
+    public uint Lesson(int index)
+    {
+        if ((uint)index>=10) throw new ArgumentOutOfRangeException(nameof(index));
+        return Word(0x8009105c+(uint)index*4);
+    }
+    public const uint EventScript=0x800910c4;
+
     /// <summary>The terrain file (id 4, unpacked into 800928dc by 800854e8) as the load 80082138 leaves it.</summary>
     public BattlingTerrain Terrain()
     {

@@ -13,7 +13,7 @@ namespace Xeno.Tests.Domain;
 /// globals) must equal retail's.</summary>
 public static class BattlingMatchContracts
 {
-    sealed record Accessor(Func<BattlingMatch,long> Get, Action<BattlingMatch,long> Set);
+    internal sealed record Accessor(Func<BattlingMatch,long> Get, Action<BattlingMatch,long> Set);
 
     static readonly Dictionary<string,BattlingStage?> Stages=new()
     {
@@ -32,7 +32,7 @@ public static class BattlingMatchContracts
     static Accessor Vector3(Func<BattlingMatch,BattlingVector> get, Action<BattlingMatch,BattlingVector> set, int axis)=>new(m=>axis==0?get(m).X:axis==1?get(m).Y:get(m).Z,
         (m,v)=>{ var vector=get(m); if (axis==0) vector.X=(int)v; else if (axis==1) vector.Y=(int)v; else vector.Z=(int)v; set(m,vector); });
 
-    static Dictionary<string,Accessor> Accessors(BattlingMatch sample)
+    internal static Dictionary<string,Accessor> Accessors(BattlingMatch sample)
     {
         var map=new Dictionary<string,Accessor>(StringComparer.Ordinal);
         foreach (var field in BattlingFighterContracts.Fields())
@@ -132,6 +132,43 @@ public static class BattlingMatchContracts
             map["camera_reference_"+axes[axis]]=Vector3(m=>m.Camera.Reference,(m,v)=>m.Camera.Reference=v,axis);
         }
         map["camera_side_word"]=new(m=>m.Camera.Side,(m,x)=>m.Camera.Side=(int)x);
+        // Computer flags, level, practice behaviour and the scripted bout's event state.
+        map["first_computer"]=new(m=>m.FirstComputer,(m,x)=>m.FirstComputer=(byte)x);
+        map["second_computer"]=new(m=>m.SecondComputer,(m,x)=>m.SecondComputer=(byte)x);
+        map["level"]=new(m=>m.Level,(m,x)=>m.Level=(byte)x);
+        map["practice_behaviour"]=new(m=>m.Computer.PracticeBehaviour,(m,x)=>m.Computer.PracticeBehaviour=(byte)x);
+        map["shown_behaviour"]=new(m=>m.Computer.ShownBehaviour,(m,x)=>m.Computer.ShownBehaviour=(byte)x);
+        map["event_running"]=new(m=>m.State.EventRunning,(m,x)=>m.State.EventRunning=(byte)x);
+        map["event_phase"]=new(m=>m.State.EventPhase,(m,x)=>m.State.EventPhase=(int)x);
+        for (int timer=0;timer<3;timer++) { int t=timer; map[$"event_timer_{t}"]=new(m=>m.State.EventTimers[t],(m,x)=>m.State.EventTimers[t]=(int)x); }
+        map["script_pc"]=new(m=>m.State.ScriptPc,(m,x)=>m.State.ScriptPc=(uint)x);
+        map["script_wait"]=new(m=>m.State.ScriptWait,(m,x)=>m.State.ScriptWait=(int)x);
+        map["message"]=new(m=>m.State.Message,(m,x)=>m.State.Message=(int)x);
+        map["message_shown"]=new(m=>m.State.MessageShown,(m,x)=>m.State.MessageShown=(int)x);
+        map["event_animation_type"]=new(m=>m.State.AnimationTypes[BattlingMatchState.EventAnimation].Type,(m,x)=>m.State.AnimationTypes[BattlingMatchState.EventAnimation]=m.State.AnimationTypes[BattlingMatchState.EventAnimation] with { Type=(byte)x });
+        map["event_animation_next"]=new(m=>m.State.AnimationTypes[BattlingMatchState.EventAnimation].Next,(m,x)=>m.State.AnimationTypes[BattlingMatchState.EventAnimation]=m.State.AnimationTypes[BattlingMatchState.EventAnimation] with { Next=(sbyte)x });
+        for (int player=0;player<2;player++)
+        {
+            int p=player; string n=$"block{p}.";
+            map[n+"timer"]=new(m=>m.Opponents[p].Timer,(m,x)=>m.Opponents[p].Timer=(short)x);
+            map[n+"init_sixteen"]=new(m=>m.Opponents[p].InitSixteen,(m,x)=>m.Opponents[p].InitSixteen=(byte)x);
+            map[n+"init_ten"]=new(m=>m.Opponents[p].InitTen,(m,x)=>m.Opponents[p].InitTen=(byte)x);
+            map[n+"state"]=new(m=>m.Opponents[p].State,(m,x)=>m.Opponents[p].State=(byte)x);
+            map[n+"count"]=new(m=>m.Opponents[p].Count,(m,x)=>m.Opponents[p].Count=(byte)x);
+            map[n+"angle"]=new(m=>m.Opponents[p].Angle,(m,x)=>m.Opponents[p].Angle=(short)x);
+            map[n+"magnitude"]=new(m=>m.Opponents[p].Magnitude,(m,x)=>m.Opponents[p].Magnitude=(short)x);
+            map[n+"hold"]=new(m=>m.Opponents[p].Hold,(m,x)=>m.Opponents[p].Hold=(byte)x);
+            map[n+"level"]=new(m=>m.Opponents[p].Level,(m,x)=>m.Opponents[p].Level=(byte)x);
+            map[n+"weight_a"]=new(m=>m.Opponents[p].WeightA,(m,x)=>m.Opponents[p].WeightA=(int)x);
+            map[n+"weight_b"]=new(m=>m.Opponents[p].WeightB,(m,x)=>m.Opponents[p].WeightB=(int)x);
+            map[n+"weight_c"]=new(m=>m.Opponents[p].WeightC,(m,x)=>m.Opponents[p].WeightC=(int)x);
+            map[n+"weight_d"]=new(m=>m.Opponents[p].WeightD,(m,x)=>m.Opponents[p].WeightD=(int)x);
+            map[n+"phase"]=new(m=>m.Opponents[p].Phase,(m,x)=>m.Opponents[p].Phase=(int)x);
+            map[n+"gauge_limit"]=new(m=>m.Opponents[p].GaugeLimit,(m,x)=>m.Opponents[p].GaugeLimit=(int)x);
+            map[n+"far_distance"]=new(m=>m.Opponents[p].FarDistance,(m,x)=>m.Opponents[p].FarDistance=(int)x);
+            map[n+"flags"]=new(m=>m.Opponents[p].Flags,(m,x)=>m.Opponents[p].Flags=(uint)x);
+            map[n+"hit_snap"]=new(m=>m.Opponents[p].HitSnap,(m,x)=>m.Opponents[p].HitSnap=(short)x);
+        }
         return map;
     }
 
@@ -172,10 +209,11 @@ public static class BattlingMatchContracts
                 // The round init 80079b44 and the start positions (80085b10) from the state before them. The record
                 // fields the setup 80084c88 left are loaded; the computer opponent's blocks are reset by the round reset.
                 foreach (var value in pre.EnumerateArray()) expected[at++]=value.GetInt64();
-                for (int index=0;index<accessors.Length;index++) accessors[index].Set(match,expected[index]);
                 match.Rounds=2; match.Level=0;
+                for (int index=0;index<accessors.Length;index++) accessors[index].Set(match,expected[index]);
                 match.StartRound();
-                at=0; foreach (var value in bout.GetProperty("initial").EnumerateArray()) expected[at++]=value.GetInt64();
+                // The round init's own result ("round_init" when the oracle then wrote start HP, else "initial").
+                at=0; foreach (var value in (bout.TryGetProperty("round_init",out var roundInit)?roundInit:bout.GetProperty("initial")).EnumerateArray()) expected[at++]=value.GetInt64();
                 Check(match,accessors,names,expected,bouts,-1,"round init");
                 roundInits++; at=0;
             }
@@ -251,7 +289,7 @@ public static class BattlingMatchContracts
         Console.WriteLine($"XENO_TYPED_BATTLING_MATCH_PASS bouts={bouts} round_inits={roundInits} frames={frames} stages={stages} values_compared={compared} hit_ticks={hits} live_shot_ticks={shots} live_volume_ticks={volumes} decided={decided} camera_stale_words_equal={staleChecked} differing_but_unused={staleUnused} round_first_frames_open={staleOpen} frames_where_the_word_mattered={staleUsed}");
     }
 
-    static void Check(BattlingMatch match, Accessor[] accessors, JsonElement names, long[] expected, int bout, int frame, string stage)
+    internal static void Check(BattlingMatch match, Accessor[] accessors, JsonElement names, long[] expected, int bout, int frame, string stage)
     {
         List<string>? wrong=null;
         for (int index=0;index<accessors.Length;index++)

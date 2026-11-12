@@ -17,8 +17,12 @@ namespace Xeno;
 /// flipped, no culling: the GPU fills either winding). The canvas (<see cref="Canvas"/>) samples each of the frame's pixels
 /// once at its integer corner, as the GPU does at 320 x 224, so a scaled or squashed quad reads the texels retail reads. Raw texture: white; otherwise texel × colour/128. Semi-transparent: the page's blend rate for texels with the
 /// STP bit (rate 0: half over half, 1: add, 2: subtract, 3: add a quarter).</item>
+/// <item>POLY_GT4 as POLY_FT4 with one colour per corner (texel × the corner's colour / 128).</item>
 /// <item>POLY_F4 / POLY_G4: the colour(s), semi-transparent through the current draw mode's blend rate.</item>
 /// <item>LINE_F2 / flat poly-lines: each segment a one-pixel band from its first to its last pixel.</item>
+/// <item>SPRT (64h..67h) samples through the draw mode's page and texture window (E2h: texel = (t &amp; ~(mask*8)) |
+/// ((offset &amp; mask)*8) per axis) at its CLUT; semi-transparent texels (STP bit) blend at the page's rate, the others
+/// are drawn opaque. TILE (60h..63h): a rectangle of its colour, semi-transparent through the draw mode's rate.</item>
 /// </list>
 /// </summary>
 public sealed class MenuFramePresenter : IDisposable
@@ -36,7 +40,7 @@ public sealed class MenuFramePresenter : IDisposable
 
     public List<CanvasPolygon> Polygons(IEnumerable<MenuPacket> packets)
     {
-        var polygons = new List<CanvasPolygon>(); int mode = 0;
+        var polygons = new List<CanvasPolygon>(); int mode = 0; uint window = 0;
         foreach (var packet in packets)
         {
             var w = packet.Words; int at = 0;
@@ -44,29 +48,42 @@ public sealed class MenuFramePresenter : IDisposable
             {
                 int code = (int)(w[at] >> 24);
                 if (code is 0xe1) { mode = (int)(w[at] & 0x7ff); at++; continue; }
+                if (code is 0xe2) { window = w[at] & 0xfffff; at++; continue; }
                 if (code is >= 0xe2 and <= 0xe6 || w[at] == 0) { at++; continue; }
                 Vector2 P(int i) => new((short)(w[i] & 0xffff), (short)(w[i] >> 16));
-                if (code is >= 0x2c and <= 0x2f)
+                if (code is >= 0x2c and <= 0x2f or >= 0x3c and <= 0x3f)
                 {
-                    bool semi = (code & 2) != 0, raw = (code & 1) != 0;
-                    int clut = (int)(w[at + 2] >> 16), page = (int)(w[at + 4] >> 16 & 0xffff);
-                    Span<int> us = [(int)(w[at + 2] & 0xff), (int)(w[at + 4] & 0xff), (int)(w[at + 6] & 0xff), (int)(w[at + 8] & 0xff)];
-                    Span<int> vs = [(int)(w[at + 2] >> 8 & 0xff), (int)(w[at + 4] >> 8 & 0xff), (int)(w[at + 6] >> 8 & 0xff), (int)(w[at + 8] >> 8 & 0xff)];
+                    // POLY_FT4 (words: colour, then xy / uv+clut, xy / uv+page, xy / uv, xy / uv) or POLY_GT4 (each corner
+                    // its own colour word before its xy): texel × the corner's colour / 128 (raw: white).
+                    bool shaded = code >= 0x3c, semi = (code & 2) != 0, raw = (code & 1) != 0; int stride = shaded ? 3 : 2;
+                    int Xy(int corner) => at + 1 + corner * stride; int Uv(int corner) => Xy(corner) + 1;
+                    int clut = (int)(w[Uv(0)] >> 16), page = (int)(w[Uv(1)] >> 16 & 0xffff);
+                    Span<int> us = [(int)(w[Uv(0)] & 0xff), (int)(w[Uv(1)] & 0xff), (int)(w[Uv(2)] & 0xff), (int)(w[Uv(3)] & 0xff)];
+                    Span<int> vs = [(int)(w[Uv(0)] >> 8 & 0xff), (int)(w[Uv(1)] >> 8 & 0xff), (int)(w[Uv(2)] >> 8 & 0xff), (int)(w[Uv(3)] >> 8 & 0xff)];
                     int u0 = Math.Min(Math.Min(us[0], us[1]), Math.Min(us[2], us[3])), u1 = Math.Max(Math.Max(us[0], us[1]), Math.Max(us[2], us[3]));
                     int v0 = Math.Min(Math.Min(vs[0], vs[1]), Math.Min(vs[2], vs[3])), v1 = Math.Max(Math.Max(vs[0], vs[1]), Math.Max(vs[2], vs[3]));
                     // The texels from the smallest to the largest coordinate, both included: a flipped quad reads its
                     // largest coordinate at its first pixel (u = n reads texel n), a quad the right way round stops a texel
                     // short of its last coordinate. Coordinates are in texel units over this rectangle.
                     int width = Math.Min(u1 - u0 + 1, 256 - u0), height = Math.Min(v1 - v0 + 1, 256 - v0);
+                    // A page at the right edge of VRAM: a quad the right way round whose last coordinate is the edge (the
+                    // battle ring's glyphs on page 8fh reach u 128) never reads that column, which lies past VRAM.
+                    int perWord = (page >> 7 & 3) switch { 0 => 4, 1 => 2, _ => 1 };
+                    if ((page & 15) * 64 + (u0 + width - 1) / perWord >= 1024 && width > 1) width--;
                     int blend = page >> 5 & 3;
                     var texture = Texture(page, clut, u0, v0, width, height, semi && blend == 0);
-                    var tint = raw ? Colors.White : Shade(w[at]);
-                    if (semi && blend == 3) tint = new Color(tint.R * .25f, tint.G * .25f, tint.B * .25f, tint.A);
-                    var corners = new[] { P(at + 1), P(at + 3), P(at + 5), P(at + 7) };
+                    var tints = new Color[4];
+                    for (int i = 0; i < 4; i++)
+                    {
+                        var tint = raw ? Colors.White : Shade(shaded ? w[at + i * 3] : w[at]);
+                        if (semi && blend == 3) tint = new Color(tint.R * .25f, tint.G * .25f, tint.B * .25f, tint.A);
+                        tints[i] = tint;
+                    }
+                    var corners = new[] { P(Xy(0)), P(Xy(1)), P(Xy(2)), P(Xy(3)) };
                     var uv = new Vector2[4];
                     for (int i = 0; i < 4; i++) uv[i] = new((us[i] - u0) / (float)width, (vs[i] - v0) / (float)height);
-                    polygons.Add(new(texture, corners, uv, [tint, tint, tint, tint], semi ? Blend(blend) : CanvasItemMaterial.BlendModeEnum.Mix));
-                    at += 9;
+                    polygons.Add(new(texture, corners, uv, tints, semi ? Blend(blend) : CanvasItemMaterial.BlendModeEnum.Mix));
+                    at += shaded ? 12 : 9;
                 }
                 else if (code is >= 0x28 and <= 0x2b)
                 {
@@ -89,6 +106,34 @@ public sealed class MenuFramePresenter : IDisposable
                     int end = poly ? at + 1 : at + 3; if (poly) while (end < w.Length && (w[end] & 0xf000f000) != 0x50005000) end++;
                     for (int i = at + 1; i + 1 < end; i++) polygons.Add(Segment(P(i), P(i + 1), colour, semi ? Blend(mode >> 5 & 3) : CanvasItemMaterial.BlendModeEnum.Mix));
                     at = poly ? end + 1 : at + 3;
+                }
+                else if (code is >= 0x64 and <= 0x67)
+                {
+                    bool semi = (code & 2) != 0, raw = (code & 1) != 0;
+                    var origin = P(at + 1); int width = (int)(w[at + 3] & 0xffff), height = (int)(w[at + 3] >> 16);
+                    int u = (int)(w[at + 2] & 0xff), v = (int)(w[at + 2] >> 8 & 0xff), clut = (int)(w[at + 2] >> 16);
+                    if (width > 0 && height > 0)
+                    {
+                        var tint = raw ? Colors.White : Shade(w[at]); int blend = mode >> 5 & 3;
+                        var corners = new[] { origin, origin + new Vector2(width, 0), origin + new Vector2(0, height), origin + new Vector2(width, height) };
+                        Vector2[] uv = [Vector2.Zero, Vector2.Right, Vector2.Down, Vector2.One];
+                        if (!semi) polygons.Add(new(Sprite(mode, window, clut, u, v, width, height, null), corners, uv, [tint, tint, tint, tint]));
+                        else
+                        {
+                            var applied = blend switch { 3 => new Color(tint.R * .25f, tint.G * .25f, tint.B * .25f, tint.A), 0 => new Color(tint.R, tint.G, tint.B, .5f), _ => tint };
+                            polygons.Add(new(Sprite(mode, window, clut, u, v, width, height, false), corners, uv, [tint, tint, tint, tint]));
+                            polygons.Add(new(Sprite(mode, window, clut, u, v, width, height, true), corners, uv, [applied, applied, applied, applied], Blend(blend)));
+                        }
+                    }
+                    at += 4;
+                }
+                else if (code is >= 0x60 and <= 0x63)
+                {
+                    bool semi = (code & 2) != 0; var origin = P(at + 1); int width = (int)(w[at + 2] & 0xffff), height = (int)(w[at + 2] >> 16);
+                    var colour = Flat(w[at], semi, mode);
+                    if (width > 0 && height > 0)
+                        polygons.Add(new(null, [origin, origin + new Vector2(width, 0), origin + new Vector2(0, height), origin + new Vector2(width, height)], [Vector2.Zero, Vector2.Zero, Vector2.Zero, Vector2.Zero], [colour, colour, colour, colour], semi ? Blend(mode >> 5 & 3) : CanvasItemMaterial.BlendModeEnum.Mix));
+                    at += 3;
                 }
                 else throw new InvalidOperationException($"The menu presenter has no drawing for GPU command {code:x2}.");
             }
@@ -124,6 +169,34 @@ public sealed class MenuFramePresenter : IDisposable
         if (_textures.TryGetValue(key, out var texture)) return texture;
         var vram = Vram ?? throw new InvalidOperationException("The menu presenter has no VRAM.");
         var picture = vram.DecodePage(page & 0x1ff, clut, u, v, width, height, semi);
+        texture = FieldDiscDocument.Texture(picture); _textures[key] = texture; return texture;
+    }
+
+    /// <summary>
+    /// A sprite's picture: each of its width x height texels (u + i, v + j) through the texture window, sampled from the
+    /// page and CLUT; <paramref name="stp"/> keeps only the texels with (true) or without (false) the STP bit, null all of them
+    /// (word 0 stays transparent either way).
+    /// </summary>
+    private ImageTexture Sprite(int mode, uint window, int clut, int u, int v, int width, int height, bool? stp)
+    {
+        string key = $"s{mode & 0x1ff:x3}-{window:x5}-{clut:x4}-{u}-{v}-{width}-{height}-{(stp == null ? 2 : stp.Value ? 1 : 0)}";
+        if (_textures.TryGetValue(key, out var texture)) return texture;
+        var vram = Vram ?? throw new InvalidOperationException("The menu presenter has no VRAM.");
+        int maskX = (int)(window & 0x1f) * 8, maskY = (int)(window >> 5 & 0x1f) * 8, offsetX = (int)(window >> 10 & 0x1f) * 8, offsetY = (int)(window >> 15 & 0x1f) * 8;
+        int depth = mode >> 7 & 3, perWord = depth switch { 0 => 4, 1 => 2, _ => 1 }, bits = 16 / perWord;
+        int pageX = (mode & 0xf) * 64, pageY = (mode >> 4 & 1) * 256 + (mode >> 11 & 1) * 512, clutX = (clut & 0x3f) * 16, clutY = clut >> 6 & 0x1ff;
+        var picture = new Xeno.Disc.RgbaImage(width, height);
+        for (int j = 0; j < height; j++)
+            for (int i = 0; i < width; i++)
+            {
+                int tu = (u + i) & 0xff, tv = (v + j) & 0xff;
+                tu = tu & ~maskX | offsetX & maskX; tv = tv & ~maskY | offsetY & maskY;
+                int word = vram[(pageX + tu / perWord) & 0x3ff, (pageY + tv) & 0x1ff];
+                int colour = perWord == 1 ? word : vram[(clutX + (word >> tu % perWord * bits & (1 << bits) - 1)) & 0x3ff, clutY];
+                if (colour == 0 || stp is { } kept && ((colour & 0x8000) != 0) != kept) continue;
+                Xeno.Disc.PsxVram.Color((ushort)colour, picture.Pixels.AsSpan((j * width + i) * 4, 4));
+                picture.Pixels[(j * width + i) * 4 + 3] = 255;
+            }
         texture = FieldDiscDocument.Texture(picture); _textures[key] = texture; return texture;
     }
 

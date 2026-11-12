@@ -32,6 +32,8 @@ public interface IFieldTextSource
     int PartyName(int code);
     /// <summary>80050238[code] (0f 0f): the pad button configuration entry, an index into system member 49 (button names).</summary>
     int ItemName(int code);
+    /// <summary>80034ffc's glyph bitmap (22 bytes) for a character: one byte (lead 0) or lead and code.</summary>
+    ReadOnlySpan<byte> Glyph(int lead, int code);
 }
 
 /// <summary>
@@ -66,14 +68,41 @@ public sealed class FieldTextWindow
     /// <summary>The colour 80034800 gave every line's glyph sprites (a9: 0xef 0x1e 0xf0); null while untouched.</summary>
     public (byte R, byte G, byte B)? LineColour;
 
+    /// <summary>
+    /// The line records' VRAM part (80032f54, line stride 0x60): +0x5c the strip's V, +0x5e its CLUT (800595d4 for an even
+    /// strip line, 80059414 for an odd one), +0x5a the plane (0: bits 0-1, 1: bits 2-3), +0x52 the upload rectangle's y.
+    /// </summary>
+    public struct LineSlot { public byte V; public ushort Clut; public byte Plane; public short RectY; }
+    public LineSlot[] Slots = [];
+    /// <summary>80032f54's VRAM origin (a1, the strip's x in words; +0x0e holds its y) and the text CLUTs 80033698 left
+    /// (800595d4 even, 80059414 odd).</summary>
+    public int VramX;
+    public ushort ClutEven, ClutOdd;
+    /// <summary>+0x12: words per raster row ((width | 1) + 3); +0x2c the raster (+0x12 * 14 words) 80034ffc draws into and
+    /// LoadImage (80044894) uploads one 13-row strip of after each character step. Only kept when <see cref="Rasterized"/>.</summary>
+    public int RowWords;
+    public ushort[] Raster = [];
+    public bool Rasterized;
+
     /// <summary>80032f54(record, ..., row, x, y, width, lines): the text fields it sets.</summary>
-    public void Initialise(int row, int x, int y, int width, int lines)
+    public void Initialise(int row, int x, int y, int width, int lines) => Initialise(row, x, y, width, lines, 0, 0, 0, false);
+
+    /// <summary>80032f54(record, vramX, vramY, x, y, width, lines) with the VRAM strip (+0x0e = vramY) and the text CLUTs;
+    /// line t takes the strip rows vramY + 13*(t/2) and plane t &amp; 1.</summary>
+    public void Initialise(int row, int x, int y, int width, int lines, int vramX, ushort clutEven, ushort clutOdd, bool rasterized)
     {
+        VramX = vramX; ClutEven = clutEven; ClutOdd = clutOdd; Rasterized = rasterized;
+        RowWords = (width | 1) + 3; Raster = rasterized ? new ushort[RowWords * 14] : [];
+        Slots = new LineSlot[Math.Max(0, lines)];
+        for (int t = 0; t < Slots.Length; t++) Slots[t] = Slot(row, t);
         X = (short)x; Flags = 0; Timer = 0; Queue.Clear(); Speed = FrameSpeed = 1; Width = (short)(width | 1);
         EndPending = SavedSpeed = Mark = Stop = 0; Highlight = 0xff; Row = (short)row; Y = (short)y; Lines = (short)lines;
         LineGlyphs = new List<(byte, byte)>[Math.Max(0, lines)]; for (int i = 0; i < LineGlyphs.Length; i++) LineGlyphs[i] = new();
         LineColumns = new short[Math.Max(0, lines)]; LineColour = null;
     }
+
+    /// <summary>The VRAM part of a line record that writes strip line <paramref name="k"/> (80032f54 / 80033ec8).</summary>
+    private LineSlot Slot(int row, int k) => new() { V = (byte)(row + 13 * (k / 2)), Clut = (k & 1) != 0 ? ClutOdd : ClutEven, Plane = (byte)(k & 1), RectY = (short)(row + 13 * (k / 2)) };
 
     /// <summary>The lines as drawn (80034888 draws line +0x16 first): one text line each, glyphs through the one text decoder's
     /// character map, wide glyphs (lead byte) in the plane <see cref="Xeno.Disc.XenoText.WidePlane"/>.</summary>
@@ -122,7 +151,11 @@ public sealed class FieldTextWindow
     public void Colour(byte r, byte g, byte b) { if (Lines > 0) LineColour = (r, g, b); }
 
     /// <summary>80034888 without drawing.</summary>
-    public void Frame(IFieldTextSource source)
+    public void Frame(IFieldTextSource source) => Frame(source, null, 0);
+
+    /// <summary>80034888: the frame's text; with a sink the line sprites, the two draw modes and the strip upload as
+    /// retail links and loads them (<see cref="FieldWindowPackets"/>), drawn from buffer <paramref name="buffer"/>.</summary>
+    public void Frame(IFieldTextSource source, IFieldWindowSink? sink, int buffer)
     {
         if ((Flags & 4) == 0)
         {
@@ -138,17 +171,26 @@ public sealed class FieldTextWindow
         {
             Top = Written = Line = Column = 0;
             for (int line = 0; line < Lines; line++) { LineColumns[line] = 0; LineGlyphs[line].Clear(); }
+            // 800349c0..800349f0: only the first line record's strip is reset (V and rectangle at +0x0e, the even CLUT, plane 0).
+            if (Slots.Length > 0) Slots[0] = new() { V = (byte)Row, Clut = ClutEven, Plane = 0, RectY = Row };
             Flags &= 0xffde;
         }
+        if (sink != null) FieldWindowPackets.TextLines(this, sink);
         if (Timer != 0) Timer--;
         else if (Delay != 0) Delay--;
         else
         {
             Delay = DelayReload;
-            if ((Flags & 0x58) == 0) Step(source);
+            if ((Flags & 0x58) == 0)
+            {
+                Step(source);
+                // 80034d58..80034d74: LoadImage(line[+2] + 0x50, raster): the strip of the line now written.
+                if (sink != null && Rasterized && Line < Slots.Length) sink.Upload(VramX, Slots[Line].RectY, RowWords, 13, Raster);
+            }
         }
         if (Timer != 0 && --Timer == -1) Flags &= 0xffef;
         Flags &= 0xfeff;
+        if (sink != null) sink.Link(FieldWindowPackets.TextMode(VramX, Row));   // 80034e78: AddPrim(+0x30)
     }
 
     /// <summary>80033df0: the characters of one frame.</summary>
@@ -164,6 +206,8 @@ public sealed class FieldTextWindow
                 LineColumns[Top] = 0; LineGlyphs[Top].Clear();
                 if (++Top >= Lines) Top = 0;
             }
+            // 80033ec8..80033fa8: the new line writes strip line Written mod (Lines + 1).
+            if (Line < Slots.Length) Slots[Line] = Slot(Row, Written % (Lines + 1));
         }
         if (EndPending != 0) { EndPending = 0; Flags &= 0xfffb; return; }
         count--;
@@ -188,6 +232,7 @@ public sealed class FieldTextWindow
             int width = lead == 0 ? (code - source.FontBase < source.FontNarrow ? 2 : 3) : lead == source.FontLead ? (code < source.FontTrail ? 2 : 3) : 3;
             if (Width < Column + width) { Column = (short)(Column + width); return; }
             LineGlyphs[Line].Add(((byte)lead, (byte)code));
+            if (Rasterized) Xeno.Disc.LabelRaster.Stamp(Raster, RowWords, Column, Slots[Line].Plane, source.Glyph(lead, code));   // 80034568
             Cursor = Cursor.Advance(length); Column = (short)(Column + width); LineColumns[Line] = Column;
             count--;
         }
@@ -288,8 +333,9 @@ public sealed class FieldTextWindow
 /// <summary>The text renderer's outside reads from the disc: the dialogue font (<see cref="Xeno.Disc.XenoFont"/>), the system
 /// text (directory 1 file 5, unpacked: u32 count, u32 member offsets; 8003342c makes them pointers, [80059360] = the
 /// table) and the campaign's name slots and party.</summary>
-public sealed class FieldTextSource(Xeno.Disc.XenoFont font, byte[] system, Func<int, byte[]> name, Func<int, int> partyName, byte[] buttonMap) : IFieldTextSource
+public sealed class FieldTextSource(Xeno.Disc.XenoFont font, byte[] system, Func<int, byte[]> name, Func<int, int> partyName, byte[] buttonMap, byte[]? fallbackGlyph = null) : IFieldTextSource
 {
+    public ReadOnlySpan<byte> Glyph(int lead, int code) => Xeno.Disc.LabelRaster.Glyph(font, lead, code, fallbackGlyph);
     public int FontLead => font.Lead;
     public int FontNarrow => font.Narrow;
     public int FontTrail => font.Trail;

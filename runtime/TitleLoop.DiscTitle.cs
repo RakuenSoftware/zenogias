@@ -184,7 +184,8 @@ public partial class TitleLoop
         { return "Could not read save: " + failure.Message; }
         if (restored.Resume.Field < 0 || restored.Resume.Entry < 0) return "The save has no resume field.";
         // 8005941c is a kernel word, not part of the save: a load keeps the running value (e.g. the lost battle's count).
-        if (Campaign != null) restored.BattleCounter = Campaign.BattleCounter;
+        // 80059179 and 800c3d64 are RAM words outside the record as well (the title field's exit writes both again, 80078abc).
+        if (Campaign != null) { restored.BattleCounter = Campaign.BattleCounter; restored.GearBodyByte = Campaign.GearBodyByte; }
         Campaign = restored;
         var menus = view.State.Menus; menus.Resume = restored.Resume; menus.RecordVariable = variable => restored.Variables.Read(variable, false);
         GD.Print($"DISC_MENUS loaded slot={slot + 1} file={XenoMemoryCard.FileName(slot)} field={restored.Resume.Field} entry={restored.Resume.Entry} play_time={restored.PlayTime}");

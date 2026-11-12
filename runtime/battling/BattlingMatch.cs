@@ -43,7 +43,10 @@ public sealed class BattlingMatch
     public byte HumanWinner;
     /// <summary>u8 [80099d9d], [80099d9e]: the fighters driven by the computer opponent; u8 [80099d9f] the round wins
     /// that decide the bout; u8 [80099d98] the computer level.</summary>
-    public byte FirstComputer, SecondComputer, Rounds, Level;
+    public byte FirstComputer, Rounds, Level;
+    /// <summary>u8 [80099d9e]: player 2 computer-driven. One byte: the practice step (8008f280) and the computer opponent's
+    /// globals (BattlingComputer) write the same word the fight update copies into player 2's flags.</summary>
+    public byte SecondComputer { get=>Computer.SecondComputer; set=>Computer.SecondComputer=value; }
     /// <summary>Program state [80092794]: 1 fight, 2 between rounds, 3 leave, 6 result table.</summary>
     public int Program=1;
     /// <summary>The computer opponent's shared globals and the two blocks (80096f30, 80096f64).</summary>
@@ -55,13 +58,19 @@ public sealed class BattlingMatch
     /// register in 800740e4 (800740f8) when a hit record ran. State.StaleWord keeps it; the lockstep oracle checks it
     /// every frame (presentation stubbed). UpdateCamera takes it unless a test sets UseRecordFrame false.</summary>
     public int CameraStaleY;
+    /// <summary>The event sequence 80072170 the fight update runs after the push (8007a184) while the event runs; the
+    /// mode owner binds its script machine here.</summary>
+    public Action? Sequence;
+    /// <summary>The pause test 80079f50..8007a044 the input stage runs before each pad sample's input, with that sample's
+    /// pressed words of both ports; the mode owner binds its menu (80080c48) here.</summary>
+    public Action<ushort,ushort>? PauseTest;
     public bool UseRecordFrame=true;
 
     public BattlingMatch(BattlingContent content, BattlingTerrain terrain, int firstGear, int secondGear, uint seed)
     {
         Content=content??throw new ArgumentNullException(nameof(content));
         if ((uint)firstGear>=(uint)content.Gears.Length || (uint)secondGear>=(uint)content.Gears.Length) throw new ArgumentOutOfRangeException(nameof(firstGear));
-        State=new BattlingMatchState(content.Tables,terrain) { Random=new BattlingRandom(seed),MotionSpeed=0x100,GameKind=1,ProgramState=1 };
+        State=new BattlingMatchState(content.Tables,terrain) { Random=new BattlingRandom(seed),MotionSpeed=0x100,GameKind=1,ProgramState=1,AnimationTypes=(BattlingAnimationType[])content.AnimationTypes.Clone() };
         First=Setup(0,content.Gears[firstGear]); Second=Setup(1,content.Gears[secondGear]);
         First.Opponent=Second; Second.Opponent=First;
         Computer=new BattlingComputer(content.ComputerSequences);
@@ -138,7 +147,12 @@ public sealed class BattlingMatch
         Camera.Divisor=0x40; State.CameraDivisor=0x40;
         State.CameraSide=1; Camera.Mirrored=true; Camera.Side=-1;
         Decided=0; DecidedTicks=0; Outcome=0; Countdown=0x5a; RoundTicks=0; State.HitLightLevel=0;
-        Result=0; State.ControlEnabled=0; RoundNumber++;
+        Result=0;
+        // 80079c10: 800720c4 ends a running event; 80079c2c..80079c44: control off, and the animation type record the event
+        // start rewrites (80091144/5) back to type 0 with no next animation.
+        State.EventRunning=0; State.ControlEnabled=0;
+        State.AnimationTypes[BattlingMatchState.EventAnimation]=new BattlingAnimationType(0,0);
+        RoundNumber++;
         First.Position=new(0x3e80,0,0x3f80); Second.Position=new(0x4080,0,0x3f80);
         Program=1; State.ProgramState=1;
     }
@@ -152,7 +166,7 @@ public sealed class BattlingMatch
     void Announce(BattlingAnnouncement text) { Announcement=text; State.Record(BattlingPresentationKind.Announce,BattlingPresentationEvent.NoFighter,BattlingAnchor.None,(int)text,RoundNumber); }
 
     /// <summary>
-    /// 800751c8: round ticks count. The scripted bout's event (launch 2) is not ported and refuses to start. Once a
+    /// 800751c8: round ticks count; the scripted bout's event may start (StartEvent). Once a
     /// round is decided the announcer holds for 61 ticks and the program moves to the between-rounds state (retail
     /// shows the knock-out replay, state 4, before it; the replay is not ported). Otherwise a knocked-out player 1
     /// with a knocked-out player 2 is a draw, player 1 alone loses (player 2's wins + 1, result 80075060(0)), player 2
@@ -162,8 +176,14 @@ public sealed class BattlingMatch
     public void RoundState()
     {
         RoundTicks++; Announcement=null;
-        if ((!BattlingRules.HpAbove(First.Hp,First.MaxHp,0x60) || !BattlingRules.HpAbove(Second.Hp,Second.MaxHp,0x60)) && State.HpFloor!=0)
-            throw new NotSupportedException("The scripted bout's event script (launch 2) is not ported.");
+        // 80075200..8007526c: in the scripted bout, once either fighter is at or below 0x60/255 of its HP and neither stands in
+        // the zone (8008f9b0), animation type record 80091144 becomes a loop into itself (type 1, next 0xa) and the event starts.
+        if ((!BattlingRules.HpAbove(First.Hp,First.MaxHp,0x60) || !BattlingRules.HpAbove(Second.Hp,Second.MaxHp,0x60)) && State.HpFloor!=0
+            && !BattlingOpponent.InZone(First,State) && !BattlingOpponent.InZone(Second,State))
+        {
+            State.AnimationTypes[BattlingMatchState.EventAnimation]=new BattlingAnimationType(1,BattlingMatchState.EventAnimation);
+            StartEvent();
+        }
         if (Decided!=0)
         {
             int before=DecidedTicks++;
@@ -203,6 +223,30 @@ public sealed class BattlingMatch
         State.Bearing=Content.Arctangent.Atan2(unchecked(First.Position.X-Second.Position.X),unchecked(First.Position.Z-Second.Position.Z));
     }
 
+    /// <summary>The program's event script (8009293c's sequence 80072170, run by the script machine 8007107c from 800910c4).</summary>
+    public const uint EventScript=0x800910c4;
+
+    /// <summary>
+    /// 800720d4: unless an event runs, the script machine is set up on the event script (80070f80: pc 800925f8, wait
+    /// counter 800925fc 0, both fighters' stick magnitude +0x48 0 and boost request 0x8000 cleared), the event runs
+    /// (8009293c), control stops (800928d4), neither player is computer-driven (80099d9d, 80099d9e), the sequence phase
+    /// 80092900 and the message words 800925d4 / 800925d8 are 0, the three sequence timers (800929f4 + 0xc + 16 n) are
+    /// 1, and both fighters' stagger counters (+0xe8) are 0. The sequence itself (80072170, with the script machine) is
+    /// the mode owner's; it starts on the 'model' stage of the same update (8007a184).
+    /// </summary>
+    public void StartEvent()
+    {
+        if (State.EventRunning!=0) return;
+        State.ScriptPc=EventScript; State.ScriptWait=0;
+        First.StickMagnitude=0; Second.StickMagnitude=0;
+        First.Flags&=~F.BoostRequested; Second.Flags&=~F.BoostRequested;
+        State.EventRunning=1; State.ControlEnabled=0;
+        FirstComputer=0; SecondComputer=0;
+        State.EventPhase=0; State.Message=0; State.MessageShown=0;
+        State.EventTimers[0]=1; State.EventTimers[1]=1; State.EventTimers[2]=1;
+        Second.Stagger=0; First.Stagger=0;
+    }
+
     /// <summary>Runs one stage of 80079df0.</summary>
     public void Run(BattlingStage stage, ReadOnlySpan<BattlingPadSample> samples)
     {
@@ -221,13 +265,15 @@ public sealed class BattlingMatch
             case BattlingStage.Input:
                 // 80079f0c..8007a058: one pass of the input routine per queued pad sample while control is on.
                 if (match.ControlEnabled==0) break;
-                foreach (var sample in samples) { BattlingFighterRules.Input(First,match,in sample.First); BattlingFighterRules.Input(Second,match,in sample.Second); }
+                // 80079f50..8007a044: before each sample's input the pause test (the mode owner's menu, 80080c48).
+                foreach (var sample in samples) { PauseTest?.Invoke(sample.First.Pressed,sample.Second.Pressed); BattlingFighterRules.Input(First,match,in sample.First); BattlingFighterRules.Input(Second,match,in sample.Second); }
                 break;
             case BattlingStage.Opponents:
                 if (match.ControlEnabled==0) break;
                 if (MatchClock!=0x2bf1f) MatchClock++;
-                if (match.GameKind==4) throw new NotSupportedException("The practice dummy behaviours (8008f280) are not ported.");
-                Computer.Level=Level; Computer.SecondComputer=SecondComputer;
+                Computer.Level=Level;
+                // 8007a098..8007a0c8: game kind 4 (practice) runs player 2's practice step instead of both opponent steps.
+                if (match.GameKind==4) { BattlingOpponent.Practice(Second,Opponents[1],match); break; }
                 BattlingOpponent.Step(First,Opponents[0],match);
                 BattlingOpponent.Step(Second,Opponents[1],match);
                 break;
@@ -245,11 +291,14 @@ public sealed class BattlingMatch
             case BattlingStage.GroundSecond: BattlingFighterRules.Ground(Second,match); break;
             case BattlingStage.GroundFirst: BattlingFighterRules.Ground(First,match); break;
             case BattlingStage.Push: BattlingFighterRules.Push(First,Second,match); break;
-            case BattlingStage.Model: break;
+            case BattlingStage.Model:
+                // 8007a184: the event sequence 80072170 (its script machine and cameras) while 8009293c is set.
+                if (match.EventRunning!=0) Sequence?.Invoke();
+                break;
             case BattlingStage.AnimationFirst:
                 // 80072170 runs the give-up self-destruct only while [80092900] is set; not ported (see GiveUp).
-                BattlingAttackRules.AnimationClock(First,Content); break;
-            case BattlingStage.AnimationSecond: BattlingAttackRules.AnimationClock(Second,Content); break;
+                BattlingAttackRules.AnimationClock(First,Content,match.AnimationTypes); break;
+            case BattlingStage.AnimationSecond: BattlingAttackRules.AnimationClock(Second,Content,match.AnimationTypes); break;
             case BattlingStage.Replay: break;
             case BattlingStage.BodyFirst: BattlingAttackRules.BodyPoints(First,match); break;
             case BattlingStage.BodySecond: BattlingAttackRules.BodyPoints(Second,match); break;
@@ -267,6 +316,8 @@ public sealed class BattlingMatch
     /// <summary>The fight camera 800796b8 over the current positions; its divisor and side are the match globals.</summary>
     public void UpdateCamera()
     {
+        // 800796bc: the fight camera stands down while the event sequence runs (its own cameras move the eye).
+        if (State.EventRunning!=0) return;
         Camera.Divisor=State.CameraDivisor;
         if (UseRecordFrame) CameraStaleY=State.StaleWord;
         Camera.Update(in First.Position,in Second.Position,State.Terrain,Content.Arctangent,CameraStaleY);

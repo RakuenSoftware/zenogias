@@ -96,6 +96,30 @@ public static class BattlingTableContracts
             foreach (var word in clut.GetProperty("words").EnumerateArray()) { Same(word.GetUInt16(),pictures.Vram[x+index,y],$"TIM {clut.GetProperty("tim").GetInt32()} CLUT word {index}"); index++; }
             Same(index,width,"CLUT width");
         }
-        Console.WriteLine($"XENO_BATTLING_TABLES_PASS terrain_cells={cell} setups={setups} hud_uploads={uploads} palettes={colours.Length} launches={launches} glyphs={found} cluts={root.GetProperty("cluts").GetArrayLength()} values={checkedValues}");
+        // The display names the result table hands the text printer (80072a54..80072a74).
+        int names=0;
+        foreach (var name in root.GetProperty("names").EnumerateArray()) { var gear=name.GetProperty("gear").GetInt32(); string expected=name.GetProperty("name").GetString()!; if (expected!=content.Gears[gear].Name) throw new Exception($"Battling table mismatch: Gear {gear} name: retail {expected}, decoder {content.Gears[gear].Name}."); checkedValues++; names++; }
+        if (names!=BattlingProgram.GearCount) throw new Exception("The table cases lack Gear names.");
+        // The horizon: the sky quad's bottom vertices (80081ecc) and the fight's clear fill (80081e00) start on it.
+        var horizonCase=root.GetProperty("horizon"); int horizon=program.Horizon(), screen=horizonCase.GetProperty("height").GetInt32();
+        foreach (var corner in horizonCase.GetProperty("quad").EnumerateArray().Skip(2)) Same(corner[1].GetInt32(),horizon,"sky quad bottom line");
+        foreach (var fill in horizonCase.GetProperty("fills").EnumerateArray()) { Same(fill[1].GetInt32(),horizon,"clear fill top line"); Same(fill[3].GetInt32(),screen-horizon,"clear fill height"); }
+        // The terrain corners: per cell (rows z, columns x in 0..126) the two triangles (0, 3, 1) and (0, 2, 3) as 80072d18 writes them.
+        var cornerTable=program.CornerTable(); int triangle=0;
+        foreach (var drawn in root.GetProperty("corners").EnumerateArray())
+        {
+            int cellIndex=triangle/2, z=cellIndex/(BattlingTerrain.Side-1), x=cellIndex%(BattlingTerrain.Side-1);
+            uint word=terrain.Cell(z*BattlingTerrain.Side+x);
+            ReadOnlySpan<int> order=triangle%2==0?[0,3,1]:[0,2,3];
+            for (int vertex=0;vertex<3;vertex++)
+            {
+                var (u,v)=BattlingPictures.CornerTexel(word,order[vertex],cornerTable);
+                Same(drawn[vertex*2].GetInt32(),u,$"terrain cell ({x},{z}) triangle {triangle%2} corner {order[vertex]} u");
+                Same(drawn[vertex*2+1].GetInt32(),v,$"terrain cell ({x},{z}) triangle {triangle%2} corner {order[vertex]} v");
+            }
+            triangle++;
+        }
+        if (triangle!=2*(BattlingTerrain.Side-1)*(BattlingTerrain.Side-1)) throw new Exception("The table cases lack terrain triangles.");
+        Console.WriteLine($"XENO_BATTLING_TABLES_PASS names={names} horizon={horizon} corner_triangles={triangle}  terrain_cells={cell} setups={setups} hud_uploads={uploads} palettes={colours.Length} launches={launches} glyphs={found} cluts={root.GetProperty("cluts").GetArrayLength()} values={checkedValues}");
     }
 }
