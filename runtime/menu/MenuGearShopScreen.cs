@@ -108,9 +108,8 @@ public static class MenuGearShopScreen
         return false;
     }
 
-    /// <summary>The frames the options' unfold (801cd56c) shows for <paramref name="count"/> options: rounds of two frames with
-    /// the orbs of options 0..k-1, then two with their labels, while the round found no absent option (ffffh); at most four.</summary>
-    public static int OptionFrames(int count) => 4 * Math.Min(count, 4);
+    /// <summary>The frames the options' unfold (801cd56c) shows: <see cref="MenuArcs.OptionFrames"/>.</summary>
+    public static int OptionFrames(int count) => MenuArcs.OptionFrames(count);
 
     /// <summary>
     /// Confirm on an entry: a frame with the arc dimmed and nothing else of the cursor's (no text item, the cursor's draw mode
@@ -125,13 +124,7 @@ public static class MenuGearShopScreen
         Add(MenuPacket.DrawMode(5, false, false, 0));
         for (int i = 0; i < 2; i++) program.Glyphs.Emit(Add, 0x164 + i, program.Word(MarkX + (uint)i * 4), 0x64);
         MenuMainScreen.Arc(program, view.Cursor, packet => Add(MenuArcs.Faded(packet, 0x20)), Entries, ArcTable);
-        if (frame > 0)
-        {
-            int round = (frame - 1) / 4 + 1, orbs = round, labels = (frame - 1) % 4 >= 2 ? round : round - 1;
-            uint row = OptionTable + (uint)(view.Cursor * 32);
-            for (int i = 0; i < labels; i++) program.Glyphs.Emit(Add, program.Word(row + (uint)i * 8 + 4), 0xa0, 0x96);
-            for (int i = 0; i < orbs; i++) program.Glyphs.Emit(Add, program.Word(row + (uint)i * 8), 0xa0, 0x96);
-        }
+        MenuArcs.OptionsUnfold(program, OptionTable + (uint)(view.Cursor * 32), frame, Add);
         Panel(program, view, Add);
         program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
         return false;

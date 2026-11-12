@@ -74,6 +74,20 @@ public static class MenuShopScreen
         MenuMainScreen.Backdrop(table);
     }
 
+    /// <summary>
+    /// Confirm on Sell: a frame with the arc dimmed (the cursor's draw mode alone), then 801cc278's unfold of the categories
+    /// (<see cref="MenuArcs.OptionsUnfold"/>), then <see cref="SellCategories"/>. Returns false while it lasts.
+    /// </summary>
+    public static bool CategoriesOpening(MenuProgram program, XenoFont font, int cursor, int frame, MenuOrderTable table)
+    {
+        if (frame > MenuArcs.OptionFrames(Categories)) { SellCategories(program, font, cursor, table); return true; }
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        MenuMainScreen.Arc(program, Sell, packet => Add(MenuArcs.Faded(packet, 0x20)), 3, ArcTable);
+        MenuArcs.OptionsUnfold(program, OptionTable + (uint)(Sell * 32), frame, Add);
+        MenuMainScreen.Backdrop(table); return false;
+    }
+
     /// <summary>Sell's text items' menu texts (801d1fd0 bytes), rendered by 801cbc88 -> 801c5cbc as the first screen's.</summary>
     public static int[] CategoryTextIds(MenuProgram program)
     {

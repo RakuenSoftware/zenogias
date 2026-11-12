@@ -373,6 +373,23 @@ public static class MenuArcs
     /// linked by 801cf308 labels first, then orbs. The merchant's copy (801cc278 builds, 801cc720 moves the cursor, 801cab0c =
     /// 801cf308 links) reads its rows at <paramref name="table"/> 801d1f6c.
     /// </summary>
+    /// <summary>
+    /// The options' unfold (the Gear merchant's 801cd56c, the merchant's 801cc278): round k = 1, 2, ... builds the orbs of
+    /// options 0..k-1 (two frames), then their labels (two frames), each at (a0h, 96h), linked as the settled options; the
+    /// round meeting an absent option shows no frame, so <paramref name="count"/> options (at most four) unfold over
+    /// <see cref="OptionFrames"/> frames after the frame that dimmed the arc (<paramref name="frame"/> 0, no option yet).
+    /// </summary>
+    public static void OptionsUnfold(MenuProgram program, uint row, int frame, Action<MenuPacket> add)
+    {
+        if (frame <= 0) return;
+        int round = (frame - 1) / 4 + 1, labels = (frame - 1) % 4 >= 2 ? round : round - 1;
+        for (int i = 0; i < labels; i++) program.Glyphs.Emit(add, program.Word(row + (uint)i * 8 + 4), 0xa0, 0x96);
+        for (int i = 0; i < round; i++) program.Glyphs.Emit(add, program.Word(row + (uint)i * 8), 0xa0, 0x96);
+    }
+
+    /// <summary>The frames an options' unfold shows for <paramref name="count"/> options (four a round).</summary>
+    public static int OptionFrames(int count) => 4 * Math.Min(count, 4);
+
     public static void Options(MenuProgram program, int variant, int mainCursor, int cursor, int count, Action<MenuPacket> add, uint table = 0x801ea1ec)
     {
         uint row = table + (uint)((variant + mainCursor) * 32);

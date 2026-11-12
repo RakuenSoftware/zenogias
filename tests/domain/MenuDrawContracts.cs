@@ -345,6 +345,33 @@ internal static class MenuDrawContracts
         }
     }
 
+    /// <summary>Frame <paramref name="frame"/> of a merchant session: its opening, then the loop (the pad read in a frame acts on
+    /// the next); Confirm on Sell: the categories' unfold.</summary>
+    private static void ShopFrame(XenoDisc disc, XenoWorld world, JsonElement screen, int frame, MenuOrderTable table)
+    {
+        var program = MenuProgram.Load(disc, 7); var font = XenoFont.Load(disc);
+        var shop = new ShopState(DiscMenuCatalogs.For(disc).Merchants);
+        if (!shop.Request(world, new PresentationReceipt(-1, 0, 1), 1)) throw new Exception("Merchant 1 did not open.");
+        var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).ToArray();
+        int opening = MenuShopScreen.UnfoldSteps * 2 + 1, unfoldFrom = -1;
+        for (int k = 0; k <= frame; k++)
+        {
+            if (k == frame)
+            {
+                if (k < opening) MenuShopScreen.Opening(program, font, shop.Selection, k, table);
+                else if (shop.Page == ShopPage.Categories) MenuShopScreen.CategoriesOpening(program, font, shop.Category, unfoldFrom < 0 ? int.MaxValue : k - unfoldFrom, table);
+                else if (shop.Page == ShopPage.Main) MenuShopScreen.Main(program, font, shop.Selection, table);
+                else throw new Exception($"The merchant's page {shop.Page} has no frame-by-frame drawing.");
+                return;
+            }
+            if (k < opening - 1) continue;
+            if (unfoldFrom >= 0) { if (k - unfoldFrom >= MenuArcs.OptionFrames(MenuShopScreen.Categories)) unfoldFrom = -1; else continue; }
+            int code = k < codes.Length ? codes[k] : 8; if (code == 8) continue;
+            var before = shop.Page; shop.Press(code, world.PartyFrameMask);
+            if (before == ShopPage.Main && shop.Page == ShopPage.Categories) unfoldFrom = k + 1;
+        }
+    }
+
     /// <summary>Frame <paramref name="frame"/> of an animated screen (the oracle's recording from the program's start).</summary>
     private static string[]? Animated(string name, XenoDisc disc, MenuProgram program, JsonElement screen, int frame)
     {
@@ -353,7 +380,7 @@ internal static class MenuDrawContracts
         switch (name)
         {
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
-            case "shop-main": MenuShopScreen.Opening(MenuProgram.Load(disc, 7), XenoFont.Load(disc), 2, frame, table); break;
+            case "shop-main" or "shop-sell-categories": ShopFrame(disc, world, screen, frame, table); break;
             case "gear-main" or "gear-buy" or "gear-tune": GearFrame(disc, world, screen, frame, table); break;
             default: return null;
         }

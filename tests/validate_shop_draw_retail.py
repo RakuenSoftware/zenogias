@@ -119,7 +119,7 @@ def main():
         text = [line for words in frame for line in lines(words)]
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
         # 'shop-main' frame by frame: the opening (801cc024, the arc unfold, then the loop).
-        every = [[l for p in f for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f in machine.frames] if name == 'shop-main' else None
+        every = [[l for p in f for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f in machine.frames] if name in ('shop-main', 'shop-sell-categories') else None
         screens.append(dict(name=name, merchant=MERCHANTS.get(name, MERCHANT), script=script, frames=len(machine.frames), settled=settled, list_cursor_calls=ticks[1], lines=text, vram=rects, frame_lines=every))
         print('SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d' % (name, len(machine.frames), settled, len(frame), len(text), len(rects)))
     cases = wearers(image)

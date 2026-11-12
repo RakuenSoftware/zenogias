@@ -71,7 +71,9 @@ public partial class ShopMenu
             case ShopPage.Categories:
                 // 801d1ca4: 801cbc88(1, 4, ..., 801d1fd0), Sell's text items over the same strips.
                 if (_drawnPage != ShopPage.Categories) vram.MenuTexts(MenuShopScreen.CategoryTextIds(program), MenuShopScreen.ItemRowBase);
-                MenuShopScreen.SellCategories(program, _merchantFont!, state.Category, table); break;
+                if (_categoriesFrame >= 0) { if (MenuShopScreen.CategoriesOpening(program, _merchantFont!, state.Category, _categoriesFrame, table)) _categoriesFrame = -1; }
+                else MenuShopScreen.SellCategories(program, _merchantFont!, state.Category, table);
+                break;
             case ShopPage.Buy:
             {
                 // 801cf780: the list's labels, rows, description and stored count rendered as the builders render them.
