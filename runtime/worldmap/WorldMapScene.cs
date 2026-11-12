@@ -27,13 +27,31 @@ public sealed class WorldMapScene
 {
     /// <summary>Travel mode of the party on foot (the passability row its walk surface uses).</summary>
     public const int FootMode = 1;
+    /// <summary>The scene object of terrain chunk <paramref name="chunk"/> (z * 16 + x).</summary>
+    public static int TerrainObject(int chunk) => 2000 + chunk;
+
+    /// <summary>800983a0, the terrain draw of every draw task: the 5 x 5 chunks (0x800 units) around the camera target's chunk
+    /// (1f800040 / 1f800048 = -((target &gt;&gt; 12) &amp; 0x7ff) - 0x1000, stepped by 0x800 five times each way, 800984a0..800986d4);
+    /// nothing beyond them is drawn. Yields each window cell's chunk (wrapped round the record's <paramref name="width"/> x
+    /// <paramref name="depth"/> chunks) and how many map widths / depths it stands away from the chunk's own place.</summary>
+    public static IEnumerable<(int Chunk, int ShiftX, int ShiftZ)> TerrainWindow(int targetX, int targetZ, int width, int depth)
+    {
+        int cx = targetX >> 11, cz = targetZ >> 11;
+        for (int z = cz - 2; z <= cz + 2; z++)
+            for (int x = cx - 2; x <= cx + 2; x++)
+            {
+                int wx = ((x % width) + width) % width, wz = ((z % depth) + depth) % depth;
+                yield return (wz * 16 + wx, (x - wx) / width, (z - wz) / depth);
+            }
+    }
     /// <summary>Movement class the engine blocks on an impassable walk triangle.</summary>
     public const int BlockedClass = 4;
 
     public required WorldMapPackage Map { get; init; }
     public required PsxVram Vram { get; init; }
     public required VramPictureSet Pictures { get; init; }
-    /// <summary>The terrain: one block, one group per texture page and CLUT.</summary>
+    /// <summary>The terrain: one block per chunk (z * 16 + x, 2048 map units square), one group per texture page and CLUT, so the
+    /// presentation can show only the chunks the terrain draw 800983a0 draws (<see cref="TerrainChunk"/>).</summary>
     public required MeshModel Terrain { get; init; }
     /// <summary>Walk surface vertices (engine units: x / 64, -height / 8, -z / 64) and triangles.</summary>
     public required List<double[]> WalkVertices { get; init; }
@@ -81,7 +99,7 @@ public sealed class WorldMapScene
     private static MeshModel BuildTerrain(XenoDisc disc, WorldMapPackage map, VramPictureSet pictures, out List<double[]> vertices, out List<WorldMapWalkTriangle> triangles)
     {
         var raw = disc.File(map.Program.FileIndex(disc, map.Configuration, 9));
-        var groups = new List<MeshGroup>(); var lookup = new Dictionary<string, MeshGroup>(StringComparer.Ordinal);
+        var blocks = new List<MeshBlock>(); List<MeshGroup> groups = null!; Dictionary<string, MeshGroup> lookup = null!;
         vertices = new(); var ids = new Dictionary<(int, int, int), int>(); var edges = new Dictionary<(int, int), (int Triangle, int Side)>();
         var walk = new List<WorldMapWalkTriangle>();
         var program = map.Program;
@@ -90,6 +108,7 @@ public sealed class WorldMapScene
         for (int chunk = 0; chunk < 256; chunk++)
         {
             int chunkX = chunk % 16, chunkZ = chunk / 16;
+            groups = new(); lookup = new(StringComparer.Ordinal); blocks.Add(new MeshBlock { Groups = groups });
             for (int tile = 0; tile < 4; tile++)
             {
                 int tileX = tile % 2, tileZ = tile / 2;
@@ -146,7 +165,7 @@ public sealed class WorldMapScene
             }
         }
         triangles = walk;
-        var model = new MeshModel(); model.Blocks.Add(new MeshBlock { Groups = groups });
+        var model = new MeshModel(); model.Blocks.AddRange(blocks);
         return model;
     }
 

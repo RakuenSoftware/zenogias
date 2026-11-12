@@ -210,6 +210,7 @@ public sealed partial class WorldMapTasks
         var cutscene = _cutscene!;
         ShowView(cutscene.Target, cutscene.Camera, cutscene.Pitch, cutscene.Yaw, cutscene.DrawForm);
         ShowCentre(cutscene.CentreY);
+        PresentTerrain(cutscene.Target[0] >> 12, cutscene.Target[2] >> 12);
         var blend = cutscene.FadeBlend switch
         {
             1 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub,
@@ -231,6 +232,26 @@ public sealed partial class WorldMapTasks
     /// <paramref name="drawBuffer"/> holds them (<see cref="PresentPackets"/>). <paramref name="only"/> limits the
     /// pass to the instances the playable map's object tasks own (the Yggdrasil's own instances follow its hull).</summary>
     /// <para><paramref name="drawn"/> is 800848f4's test of the instance's projected origin (<see cref="WorldMapLandmarkCull"/>).</para>
+    private readonly HashSet<int> _shownChunks = new();
+    /// <summary>The terrain chunks the draw 800983a0 draws this frame (<see cref="WorldMapScene.TerrainWindow"/>) shown, every
+    /// other chunk hidden; a window cell past the record's edge shows the wrapped chunk a map width / depth over.</summary>
+    private void PresentTerrain(int targetX, int targetZ)
+    {
+        var record = _map.Program.MapRecords[_map.Configuration];
+        if (record.ChunksX != 16 || record.ChunksZ != 16) throw new NotSupportedException($"World-map record {_map.Configuration} is {record.ChunksX} x {record.ChunksZ} chunks; the terrain is laid out 16 x 16 (WorldMapScene.BuildTerrain).");
+        var shown = new HashSet<int>();
+        foreach (var (chunk, shiftX, shiftZ) in WorldMapScene.TerrainWindow(targetX, targetZ, record.ChunksX, record.ChunksZ))
+        {
+            if (!_scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) throw new InvalidOperationException($"Terrain chunk {chunk} has no scene object.");
+            node.Visible = true; node.Position = new Vector3(shiftX * record.ChunksX * 2048, 0, -shiftZ * record.ChunksZ * 2048) / 64f; shown.Add(chunk);
+        }
+        foreach (int chunk in _shownChunks) if (!shown.Contains(chunk) && _scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) node.Visible = false;
+        if (_shownChunks.Count == 0)
+            for (int chunk = 0; chunk < 256; chunk++)
+                if (!shown.Contains(chunk) && _scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) node.Visible = false;
+        _shownChunks.Clear(); _shownChunks.UnionWith(shown);
+    }
+
     private void PresentInstances(WorldMapLandmarkInstance[] instances, IReadOnlyList<int>? only, int drawBuffer, Func<int, bool> drawn)
     {
         static (Basis Basis, Vector3 Origin) Local(WorldMapLandmarkInstance instance)
