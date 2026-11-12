@@ -24,6 +24,7 @@
     <Compile Include="RecordSaveContracts.cs" />
     <Compile Include="BattleCounterContracts.cs" />
     <Compile Include="TurnKindContracts.cs" />
+    <Compile Include="WorldMapMenuContracts.cs" />
     <Compile Include="GearShopRetailContracts.cs" />
     <Compile Include="../../runtime/menu/*.cs" />
     <Compile Include="MenuDrawContracts.cs" />
