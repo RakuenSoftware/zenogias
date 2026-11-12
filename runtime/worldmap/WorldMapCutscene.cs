@@ -168,30 +168,113 @@ public static class WorldMapCutsceneRoutines
         _ => throw new NotSupportedException($"World-map task {init:x8}/{update:x8} (registered by a cutscene set-up, 80097718) is not converted."),
     };
 
-    /// <summary>The set-up routine the mode table names for the mode.</summary>
+    /// <summary>The set-up routine the mode table names (the shared set-up, once for every mode): the routine's own
+    /// constant stores (<see cref="Stores"/>) give the fader blend 8009cca4 and step 8009d3cc, the leave countdown 8009d804,
+    /// the terrain draw form 8009d144, the frame hook 8009cd40 and the focus 8009c5ac..8009c5b4; its calls of 80097718 register
+    /// the tasks in order. Every other call loads files, sound or effects. A store the shared set-up does not know is refused.</summary>
     public static void SetUp(WorldMapCutscene map)
     {
-        switch (map.Routines.Update)
+        var (stores, registrations) = Stores(map.Program, map.Routines.Update);
+        foreach (var (address, value) in stores)
         {
-            case 0x80077214: Overlook(map); break;
-            default: throw new NotSupportedException($"World-map cutscene mode {map.Mode}: set-up routine {map.Routines.Update:x8} (0x8009a058) is not converted.");
+            int Known() => value ?? throw new InvalidDataException($"World-map cutscene set-up {map.Routines.Update:x8} stores an unknown value at {address:x8}.");
+            switch (address)
+            {
+                case 0x8009cca4: map.FadeBlend = Known(); break;
+                case 0x8009d3cc: map.FadeStep = Known(); break;
+                case 0x8009d804: map.Leaving = Known(); break;
+                case 0x8009d144: map.DrawForm = Known(); break;
+                case 0x8009cd40: map.Hook = Known(); break;
+                case >= 0x8009c5ac and <= 0x8009c5b4 when (address & 3) == 0: map.Focus[(address - 0x8009c5ac) / 4] = Known(); break;
+                // 80077284..800772d8: the base matrix 8009a180 copied to 8009be4c..8009be68 for the draw.
+                case >= 0x8009be4c and <= 0x8009be68: break;
+                default: throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} stores {value?.ToString("x") ?? "a computed value"} at {address:x8}, which the shared set-up does not convert.");
+            }
         }
+        foreach (var (init, update) in registrations) map.Register(init, update);
     }
 
     /// <summary>The field and entry the mode's free routine returns to, read before the mode runs (the presentation binds
     /// its field change ahead).</summary>
-    public static (int Field, int Entry) Destination(WorldMapCutscene map) => map.Routines.Free switch
-    {
-        0x80077480 => (Signed(map.Program, 0x80077530, 9), Signed(map.Program, 0x8007753c, 9)),
-        var free => throw new NotSupportedException($"World-map cutscene mode {map.Mode}: free routine {free:x8} (0x8009a058) is not converted."),
-    };
+    public static (int Field, int Entry) Destination(WorldMapCutscene map) { var exit = Free(map); return (exit.Field, exit.Entry); }
 
-    /// <summary>The free routine the mode table names for the mode.</summary>
-    public static WorldMapCutsceneExit Free(WorldMapCutscene map) => map.Routines.Free switch
+    /// <summary>The free routine the mode table names (once for every mode): its stores to the resume words +0x231a (field),
+    /// +0x2320 (entry), +0x231c (heading: the camera yaw 8009bd3a it loads) and 8009bbc4 (keep them). Every call frees
+    /// memory or stops sound.</summary>
+    public static WorldMapCutsceneExit Free(WorldMapCutscene map)
     {
-        0x80077480 => OverlookFree(map),
-        var free => throw new NotSupportedException($"World-map cutscene mode {map.Mode}: free routine {free:x8} (0x8009a058) is not converted."),
-    };
+        var (stores, _) = Stores(map.Program, map.Routines.Free);
+        int? field = null, entry = null, keep = null; bool heading = false;
+        foreach (var (address, value) in stores)
+        {
+            switch (address)
+            {
+                case 0x8006f94e: field = value; break;
+                case 0x8006f954: entry = value; break;
+                case 0x8006f950: heading = value == YawValue; break;
+                case 0x8009bbc4: keep = value; break;
+                default: throw new NotSupportedException($"World-map cutscene free routine {map.Routines.Free:x8} stores at {address:x8}, which the shared free does not convert.");
+            }
+        }
+        if (field is not int target || entry is not int at || keep is not int kept || !heading) throw new NotSupportedException($"World-map cutscene free routine {map.Routines.Free:x8} does not name a field, entry and the camera heading.");
+        return new(target, map.Yaw & 0xffff, at, kept != 0);
+    }
+
+    /// <summary>A register holding the camera yaw halfword 8009bd3a (lhu at -0x42c6), as the free routines store it.</summary>
+    private const int YawValue = int.MinValue;
+
+    /// <summary>
+    /// Reads a set-up or free routine from its first word to its jr $ra in order (a call's delay slot first), tracking
+    /// constant registers (lui, ori, addiu, addu/or with $zero) and the camera-yaw load, and returns each sw / sh to a known
+    /// address (lui $at or a constant base register) with its value (null when computed) and each 80097718 call's a0/a1. A
+    /// call leaves a0..a3, v0, v1 and t0..t9 unknown; branches are the routine's wait loops over its own calls.
+    /// </summary>
+    public static (List<(uint Address, int? Value)> Stores, List<(uint Init, uint Update)> Registrations) Stores(WorldMapProgram program, uint routine)
+    {
+        var registers = new int?[32]; registers[0] = 0;
+        var stores = new List<(uint, int?)>(); var registrations = new List<(uint, uint)>();
+        void Step(uint code)
+        {
+            uint op = code >> 26, rs = code >> 21 & 31, rt = code >> 16 & 31, rd = code >> 11 & 31; int immediate = (short)(code & 0xffff);
+            switch (op)
+            {
+                case 0xf: registers[rt] = (int)((code & 0xffff) << 16); break;                                                 // lui
+                case 9: registers[rt] = registers[rs] is int b ? b + immediate : null; break;                                  // addiu
+                case 0xd: registers[rt] = registers[rs] is int o ? o | (int)(code & 0xffff) : null; break;                     // ori
+                case 0x2b or 0x29 when rs == 29: break;                                                                        // the routine's own frame
+                case 0x2b or 0x29:                                                                                              // sw, sh
+                    if (registers[rs] is int @base) stores.Add(((uint)(@base + immediate), registers[rt] is int v && v != YawValue && op == 0x29 ? (short)v : registers[rt]));
+                    else throw new InvalidDataException($"World-map routine {routine:x8} stores through an unknown base register.");
+                    break;
+                case 0x25: registers[rt] = registers[rs] is int y && (uint)(y + immediate) == 0x8009bd3a ? YawValue : null; break; // lhu
+                case 0 when (code & 0x3f) is 0x21 or 0x25: registers[rd] = registers[rs] is int a && registers[rt] is int c ? (rs == 0 ? c : rt == 0 ? a : (code & 0x3f) == 0x21 ? a + c : a | c) : null; break;
+                case 0 when (code & 0x3f) is 0x00 or 0x08 or 0x0c: break;                                                       // sll $zero (nop), jr
+                case 4 or 5 or 6 or 7 or 1: break;                                                                             // branches
+                case 0x23 or 0x21 or 0x20 or 0x24 or 0x0a or 0x0b or 0x0c or 0x0e: if (rt != 0) registers[rt] = null; break; // loads, slti, andi, xori
+                case 0: if (rd != 0) registers[rd] = null; break;
+                default: throw new InvalidDataException($"World-map routine {routine:x8}: instruction {code:x8} is not read by the shared set-up.");
+            }
+        }
+        for (long pc = routine; ; pc += 4)
+        {
+            uint code = program.Code(pc);
+            if (code == 0x03e00008) return (stores, registrations);
+            if (code >> 26 == 3)
+            {
+                Step(program.Code(pc + 4));
+                uint target = (uint)(pc & 0xf0000000) | (code & 0x3ffffff) << 2;
+                if (target == RegisterRoutine)
+                {
+                    if (registers[4] is not int init || registers[5] is not int update) throw new InvalidDataException($"World-map set-up {routine:x8} registers a task with unknown routines at {pc:x8}.");
+                    registrations.Add(((uint)init, (uint)update));
+                }
+                foreach (int clobbered in new[] { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 24, 25, 31 }) registers[clobbered] = null;
+                pc += 4; continue;
+            }
+            Step(code);
+            if (pc - routine > 0x2000) throw new InvalidDataException($"World-map routine {routine:x8} has no jr $ra within 0x2000 bytes.");
+        }
+    }
 
     // ---- instruction words ----
 
@@ -209,47 +292,6 @@ public static class WorldMapCutsceneRoutines
     {
         foreach (var (address, code) in words)
             if (program.Code(address) != code) throw new InvalidDataException($"Unverified {what}: {address:x8} holds {program.Code(address):x8}, expected {code:x8}.");
-    }
-
-    /// <summary>The task registrations of a set-up routine, in order: each jal 80097718 with the a0/a1 its lui/addiu pairs
-    /// load (the routine is read from its first word to its jr $ra).</summary>
-    public static List<(uint Init, uint Update)> Registrations(WorldMapProgram program, uint routine)
-    {
-        var registers = new uint[32]; var found = new List<(uint, uint)>();
-        for (long pc = routine; ; pc += 4)
-        {
-            uint code = program.Code(pc); uint op = code >> 26, rs = code >> 21 & 31, rt = code >> 16 & 31; int immediate = (short)(code & 0xffff);
-            if (op == 0xf) registers[rt] = (code & 0xffff) << 16;
-            else if (op == 9) registers[rt] = (uint)(registers[rs] + immediate);
-            else if (op == 0xd) registers[rt] = registers[rs] | (code & 0xffff);
-            else if (op == 3 && ((uint)(pc & 0xf0000000) | (code & 0x3ffffff) << 2) == RegisterRoutine) found.Add((registers[4], registers[5]));
-            if (code == 0x03e00008) return found;
-            if (pc - routine > 0x2000) throw new InvalidDataException($"World-map set-up {routine:x8} has no jr $ra within 0x2000 bytes.");
-        }
-    }
-
-    // ---- modes 8 and 11: set-up 80077214, free 80077480 ----
-
-    /// <summary>80077214: the fader draws with abr 2 (subtractive) at step 4, the terrain draw form 0, the frame hook
-    /// 80086700, the focus at (0x7702, -0x300, 0x27c0) and the tasks fader, view, sky turn and draw (the rest of the routine
-    /// loads the record's files and starts the cloud emitter 0xe, 80089160).</summary>
-    private static void Overlook(WorldMapCutscene map)
-    {
-        var program = map.Program;
-        Expect(program, "mode 8 set-up stores", (0x800772e4, 0xac22cca4), (0x800772f0, 0xac22d3cc), (0x80077300, 0xac20d804), (0x80077308, 0xac20d144), (0x80077310, 0xac22cd40),
-            (0x80077334, 0xae020000), (0x80077340, 0xac22c5b0), (0x8007734c, 0xac22c5b4));
-        map.FadeBlend = Signed(program, 0x800772dc, 9); map.FadeStep = Signed(program, 0x800772e8, 9);
-        map.Leaving = 0; map.DrawForm = 0; map.Hook = Pair(program, 0x800772f4, 0x800772f8, 9);
-        map.Focus[0] = Pair(program, 0x80077324, 0x80077328); map.Focus[1] = Unsigned(program, 0x80077338, 0xf) << 16; map.Focus[2] = Unsigned(program, 0x80077344, 0xf) << 16;
-        foreach (var (init, update) in Registrations(program, map.Routines.Update)) map.Register(init, update);
-    }
-
-    /// <summary>80077480: back to field 0x11 entry 7 facing the camera's yaw (+0x231a, +0x2320, +0x231c), with 8009bbc4 = 1.</summary>
-    private static WorldMapCutsceneExit OverlookFree(WorldMapCutscene map)
-    {
-        var program = map.Program;
-        Expect(program, "mode 8 free stores", (0x80077528, 0x3c03800a), (0x8007752c, 0x9463bd3a), (0x80077538, 0xa422f94e), (0x80077544, 0xa422f954), (0x80077550, 0xac22bbc4), (0x80077558, 0xa423f950));
-        return new(Signed(program, 0x80077530, 9), map.Yaw & 0xffff, Signed(program, 0x8007753c, 9), Signed(program, 0x80077548, 9) != 0);
     }
 
     // ---- shared tasks ----

@@ -45,6 +45,23 @@ public sealed partial class WorldMapEncounters
         Gear = new WorldMapGear(Package, rules, Ship, place);
         for (int slot = 1; slot < 3; slot++)
             Followers[slot - 1] = world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { Mounted: true } ? new WorldMapGearFollower(rules, Gear, 4 + slot, place) : null;
+        // 8008c4bc..8008c50c: a riding slot's Gear is on the map (variable word 21 + 3 * slot = 0x400); each init then stores
+        // its place (8008c69c..8008c6d0, 8008d4d0..8008d504, 8008de4c..8008de80).
+        world.Variables.Write(GearWords, 0x400); StoreGear(world, 0, Gear.X, Gear.Z, Gear.Heading);
+        for (int slot = 1; slot < 3; slot++)
+            if (Followers[slot - 1] is { } follower) { world.Variables.Write(GearWords + slot * 6, 0x400); StoreGear(world, slot, follower.X, follower.Z, follower.Heading); }
+    }
+
+    /// <summary>Variable words 21..29 (+0x195a): per party slot {field the Gear stands in (0x400 the map), x, z} in map units.</summary>
+    public const int GearWords = 0x2a;
+
+    /// <summary>The Gear tasks' saved place: x, z (map units) into variable words 22 + 3 * slot, 23 + 3 * slot and the heading
+    /// into +0x1826 + 2 * slot (task 4: 8008c6ac..8008c6d0 at its init, 8008d390..8008d3c4 at the end of every update; tasks
+    /// 5 and 6: 8008d4e0 / 8008de5c at their inits, 8008dcf8..8008dd48 at the end of every update).</summary>
+    private static void StoreGear(XenoWorld world, int slot, int x, int z, int heading)
+    {
+        world.Variables.Write(GearWords + 2 + slot * 6, x >> 12); world.Variables.Write(GearWords + 4 + slot * 6, z >> 12);
+        world.WorldMap.Saved[3 + slot] = unchecked((ushort)heading);
     }
 
     /// <summary>One map frame of the controlled mover, then the map loop's encounter check over its exit group.
@@ -64,7 +81,8 @@ public sealed partial class WorldMapEncounters
             stepped = gear.Frame(held, pressed, camera, world.WorldMap, out bool confirm);
             if (confirm) Confirmed = 1;
             // Tasks 5 and 6 run after task 4 in the same frame (80099e8c).
-            foreach (var follower in Followers) follower?.Frame(world.WorldMap);
+            StoreGear(world, 0, gear.X, gear.Z, gear.Heading);
+            for (int slot = 1; slot < 3; slot++) if (Followers[slot - 1] is { } follower) { follower.Frame(world.WorldMap); StoreGear(world, slot, follower.X, follower.Z, follower.Heading); }
             _partyX = gear.X; _partyZ = gear.Z;
         }
         else

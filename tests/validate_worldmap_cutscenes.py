@@ -221,6 +221,7 @@ def main():
     parser.add_argument('disc',type=Path,nargs='?',default=repository/'disc1.bin')
     parser.add_argument('--modes',default='8,11')
     parser.add_argument('--export-cases',type=Path)
+    parser.add_argument('--export-setups',type=Path)
     args=parser.parse_args()
     cases=[]
     with XenogearsDisc(args.disc) as disc:
@@ -229,7 +230,16 @@ def main():
                 case=run(disc,mode,script,0);cases.append(case)
                 last=case['frames'][-1]['words']
                 print(f'XENO_WORLDMAP_CUTSCENE mode={mode} script={script} setup={case["setup"]:08x} tasks={" ".join(f"{a:08x}/{b:08x}" for a,b in case["tasks"])} frames={len(case["frames"])} enabled={last["enabled"]} exit_code={last["exit_code"]} angles={last["angles"]} exit={case["exit"]}',flush=True)
+        # Every cutscene mode's set-up alone (8..18): the words it leaves and the tasks it registers.
+        setups=[]
+        for mode in range(8,19):
+            box=Sandbox(disc);cut=Cutscene(box);box.call(0x80071b9c,mode,0)
+            plan=cut.setup(mode,bytes(0x2400))
+            words={f'{address:08x}':box.word(address)&0xffffffff for address in (FADE_COLOUR,FADE_STEP,0x8009d804,0x8009d144,HOOK,FOCUS,FOCUS+4,FOCUS+8,EXIT_CODE)}
+            setups.append(dict(mode=mode,setup=plan['setup'],tasks=[[a,b] for a,b in plan['tasks']],words=words))
+            print(f'XENO_WORLDMAP_CUTSCENE_SETUP mode={mode} setup={plan["setup"]:08x} tasks={len(plan["tasks"])} fade={words[f"{FADE_COLOUR:08x}"]}/{words[f"{FADE_STEP:08x}"]} focus=({box.word(FOCUS)>>12},{box.word(FOCUS+4)>>12},{box.word(FOCUS+8)>>12})',flush=True)
     if args.export_cases:args.export_cases.write_text(json.dumps(cases,separators=(',',':'))+'\n')
+    if args.export_setups:args.export_setups.write_text(json.dumps(setups,separators=(',',':'))+'\n')
     print(f'XENO_WORLDMAP_CUTSCENE_ORACLE cases={len(cases)} frames={sum(len(c["frames"]) for c in cases)} modes={args.modes}',flush=True)
 
 

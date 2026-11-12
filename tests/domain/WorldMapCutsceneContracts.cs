@@ -60,6 +60,53 @@ internal static class WorldMapCutsceneContracts
                 throw new Exception($"Mode {mode} script {script}: exit {exit} differs from retail {retailExit}.");
             cases++; modes.Add(mode);
         }
-        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_CONTRACT_PASS cases={cases} frames={frames} task_records={slots} modes={string.Join(',', modes)}");
+        // Every cutscene mode through the shared set-up and free: converted, or refused with the routine it stops at.
+        int converted = 0;
+        for (int mode = 8; mode < program.Modes.Length; mode++)
+        {
+            string result;
+            try
+            {
+                var map = WorldMapCutscene.Start(program, mode); var (field, entry) = WorldMapCutsceneRoutines.Destination(map);
+                result = $"converted tasks={map.Tasks.Count(slot => slot.Update != 0)} returns={field}:{entry}"; converted++;
+            }
+            catch (Exception error) when (error is NotSupportedException or InvalidDataException) { result = "refused: " + error.Message; }
+            Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_MODE mode={mode} setup={program.Modes[mode].Update:x8} free={program.Modes[mode].Free:x8} record={program.MapRecord(mode, 0)} base={program.MapRecords[program.MapRecord(mode, 0)].Base} {result}");
+        }
+        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_CONTRACT_PASS converted_modes={converted}  cases={cases} frames={frames} task_records={slots} modes={string.Join(',', modes)}");
     }
+    /// <summary>Every cutscene mode's set-up (8..18) as the shared set-up decodes it (WorldMapCutsceneRoutines.Stores)
+    /// against the retail routine run by the oracle (--export-setups): the tasks it registers, in order, and every word it
+    /// stores that the shared set-up converts (fader blend and step, leave countdown, draw form, frame hook, focus). A
+    /// set-up the decoder refuses is listed with the reason.</summary>
+    public static void SetUps(string path, string discs)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        using var set = Xeno.Disc.XenoDiscSet.Open(discs);
+        var program = WorldMapProgram.Load(set.Disc(1));
+        int matched = 0, refused = 0, words = 0, tasks = 0;
+        foreach (var expected in document.RootElement.EnumerateArray())
+        {
+            int mode = expected.GetProperty("mode").GetInt32(); uint setup = expected.GetProperty("setup").GetUInt32();
+            if (program.Modes[mode].Update != setup) throw new Exception($"Mode {mode}: set-up {program.Modes[mode].Update:x8}, retail {setup:x8}.");
+            var registered = expected.GetProperty("tasks").EnumerateArray().Select(pair => (pair[0].GetUInt32(), pair[1].GetUInt32())).ToArray();
+            System.Collections.Generic.List<(uint Address, int? Value)> stores; System.Collections.Generic.List<(uint Init, uint Update)> registrations;
+            try { (stores, registrations) = WorldMapCutsceneRoutines.Stores(program, setup); }
+            catch (Exception error) when (error is InvalidDataException) { Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_SETUP_REFUSED mode={mode} {error.Message}"); refused++; continue; }
+            if (!registrations.SequenceEqual(registered)) throw new Exception($"Mode {mode}: decoded tasks {string.Join(' ', registrations.Select(t => $"{t.Init:x8}/{t.Update:x8}"))} differ from the retail set-up's.");
+            tasks += registrations.Count;
+            var retail = expected.GetProperty("words"); string unconverted = "";
+            foreach (var (address, value) in stores)
+            {
+                if (!retail.TryGetProperty(address.ToString("x8"), out var word)) continue;
+                if (value is not int known) { unconverted += $" {address:x8}=computed"; continue; }
+                if ((uint)known != word.GetUInt32()) throw new Exception($"Mode {mode}: the set-up stores {known:x} at {address:x8}, retail {word.GetUInt32():x}.");
+                words++;
+            }
+            Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_SETUP_MATCH mode={mode} tasks={registrations.Count}{(unconverted.Length > 0 ? " computed:" + unconverted : "")}");
+            matched++;
+        }
+        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_SETUPS_PASS modes={matched} refused={refused} tasks={tasks} words={words}");
+    }
+
 }
