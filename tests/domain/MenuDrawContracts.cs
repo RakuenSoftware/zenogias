@@ -162,7 +162,7 @@ internal static class MenuDrawContracts
             frame++;
         }
         if (failures.Count == before) Console.WriteLine($"GEAR_SHOP_CAMERA screen={name} frames={frame} equal turns={turns.Count} final=({view.Distance},{view.Height},{view.Heading})");
-        // The shadow quad (801dcf5c, FieldGearShadow) from each drawn Gear's recorded inputs: its four points as retail wrote
+        // The shadow quad (801dcf5c, GearShadow) from each drawn Gear's recorded inputs: its four points as retail wrote
         // them, and the drawing's camera as the merchant's view (801cbda0) of that frame's distance and height.
         if (screen.TryGetProperty("shadows", out var shadows) && shadows.ValueKind == JsonValueKind.Array)
         {
@@ -178,7 +178,7 @@ internal static class MenuDrawContracts
                     var mine = Xeno.Field.PsxGte.RotMatrix(0, 0x400, 0) with { TX = 0, TY = r[2], TZ = r[1] };
                     if (mine != camMatrix) { failures.Add($"shadow {name} frame {at}: the drawing's camera {camMatrix} is not the merchant's view {mine}"); break; }
                 }
-                var packet = Xeno.Field.FieldGearShadow.Packet(B(shadow.GetProperty("root")), B(shadow.GetProperty("record1")), shadow.GetProperty("root_y").GetInt32(), c[2], c[3], c[4], c[5], camMatrix, arctangent, 512);
+                var packet = Xeno.Menu.GearShadow.Packet(B(shadow.GetProperty("root")), B(shadow.GetProperty("record1")), shadow.GetProperty("root_y").GetInt32(), c[2], c[3], c[4], c[5], camMatrix, arctangent, 512);
                 var points = shadow.GetProperty("points").EnumerateArray().Select(static x => x.GetUInt32()).ToArray();
                 uint[] drawn = [packet.Words[1], packet.Words[3], packet.Words[5], packet.Words[7]];
                 if (!drawn.SequenceEqual(points)) { failures.Add($"shadow {name} frame {at}: points {string.Join(",", drawn.Select(static p => p.ToString("x8")))}, retail {string.Join(",", points.Select(static p => p.ToString("x8")))}"); break; }

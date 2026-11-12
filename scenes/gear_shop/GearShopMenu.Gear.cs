@@ -164,7 +164,7 @@ public partial class GearShopMenu
         const float Near = .05f;
         _gearScene.Camera.SetFrustum(224 * Near / 512, Vector2.Zero, Near, 4000);
         _gearScene.CommitPresentationFrame();
-        GearShadow = FieldGearShadow.Packet(_gearController, _camera.View(), _arctangent!, 512);
+        GearShadow = Xeno.Menu.GearShadow.Packet(_gearController, _camera.View(), _arctangent!, 512);
         if (_shadowCanvas!.Show(GearShadow == null ? [] : _shadowPresenter.Polygons([GearShadow]), MenuFramePresenter.Frame) != Error.Ok) throw new InvalidOperationException("The Gear's shadow quad was refused by the canvas.");
     }
 }

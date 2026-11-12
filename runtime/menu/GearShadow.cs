@@ -1,8 +1,8 @@
 using Xeno.Battle;
 using Xeno.Battling;
-using Xeno.Menu;
+using Xeno.Field;
 
-namespace Xeno.Field;
+namespace Xeno.Menu;
 
 /// <summary>
 /// The mecha module's shadow quad under a Gear (801dcf5c, in the Gear drawing 801dcec8 of 801e7d14): a POLY_FT4 the slot's
@@ -21,7 +21,7 @@ namespace Xeno.Field;
 /// controller's s16 half sizes) into the packet's four points.</item>
 /// </list>
 /// </summary>
-public static class FieldGearShadow
+public static class GearShadow
 {
     public const uint Colour = 0x2e404040;
     public const int Clut = 0x3cd0, Page = 0x5a;
