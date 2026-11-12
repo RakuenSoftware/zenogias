@@ -337,27 +337,22 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     foreach (var candidate in arguments.Targets) if (action.TargetMask == 0 || (action.TargetMask & (1 << candidate.Slot)) != 0) { target = candidate; break; }
                     if (target == null) return new(false, "Unsupported combat approach target.");
                     participant.CurrentTarget=target.Slot;
-                    if(participant.Mounted && participant.Slot>=3 && action.Delay!=1)
+                    var move=BattleEncounter.ApproachMove(action.Delay,participant.Mounted);
+                    if(move==BattleEncounter.FirstMove.GearRow && participant.Slot>=3)
                     {
                         // 80078c04..80078c38: a mounted enemy's approach moves it to its target's Gear row (800881b8).
                         var moved=battle.MoveGearRow(participant.Slot,target.Slot);if(!moved.Succeeded)return moved;
                     }
-                    if(participant.Mounted || target.Mounted) { action.Target=target.Slot;action.Home=participant.Home;continue; }
+                    if(participant.Mounted) { action.Target=target.Slot;action.Home=participant.Home;continue; }
+                    // 800877e0 reads the route [config +140h + actor row*40h + target row*8] before the move, and an on-foot
+                    // actor's approach then calls 80087edc (80078c20) whatever the target's body: a mounted target's row
+                    // byte is its Gear row.
                     int row = participant.Row, targetRow = target.Row;
+                    if ((uint)row >= (uint)battle.Routes.Length || (uint)targetRow >= (uint)battle.Routes[row].Length) return new(false, $"800877e0: rows {row} -> {targetRow} of slots {participant.Slot} / {target.Slot} lie outside the eight routes of the arena configuration.");
                     action.Target = target.Slot; action.StartHome = participant.Home; action.Route = battle.Routes[row][targetRow];
-                    if (row != targetRow && action.Delay != 1 && !(participant.Slot < 3 && action.Kind == BattleActionKind.Approach))
+                    if (move == BattleEncounter.FirstMove.Row && !(participant.Slot < 3 && action.Kind == BattleActionKind.Approach))
                     {
-                        int offset = participant.Slot >= 3 ? 8 : 0;
-                        ref var oldRow = ref battle.Formations[row + offset]; ref var newRow = ref battle.Formations[targetRow + offset];
-                        if (newRow.Count < 4)
-                        {
-                            int bits = newRow.MemberMask, member = 0; while (member < 4 && (bits & (1 << member)) != 0) member++;
-                            if (member == 4) return new(false, "Invalid combat formation capacity.");
-                            oldRow.MemberMask = oldRow.MemberMask & ~(1 << (participant.Member & 31)) & 255;
-                            oldRow.Count = (oldRow.Count - 1) & 255; newRow.MemberMask = bits | (1 << member); newRow.Count = (newRow.Count + 1) & 255;
-                            participant.Row = targetRow; participant.Member = member;
-                            participant.Home = battle.RowPositions[targetRow][member + (participant.Slot >= 3 ? 3 : 0)];
-                        }
+                        var moved = battle.MoveRow(participant.Slot, target.Slot); if (!moved.Succeeded) return moved;
                     }
                     action.Home = participant.Home; continue;
                 }
@@ -1370,7 +1365,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             var target = battle[candidate];
             int targetRow = target.Row; bool matchesRow = targetRow == row;
             if (matchesRow != (pass == 0) || !target.Filled || target.Hidden || target.Hp <= 0 || ((target.Mounted?target.Character.Gear.Status7c:target.Character.Status7c) & 0xc001) != 0) continue;
-            if (!participant.Mounted && !target.Mounted && (row < 0 || row > 3 || targetRow < 0 || targetRow > 3 || !battle.AccessibleRows[row, targetRow])) continue;
+            if (!participant.Mounted && !target.Mounted && (row < 0 || row > 7 || targetRow < 0 || targetRow > 7 || !battle.AccessibleRows[row, targetRow])) continue;
             if (count == order.Length) return new(false, "Target priority exceeds the retail slot capacity.");
             order[count] = target.Slot; hp[count] = unchecked((int)target.Hp); same[count++] = matchesRow;
         }

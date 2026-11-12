@@ -8,8 +8,8 @@ namespace Xeno.Tests.Domain;
 
 /// <summary>
 /// Party attack inputs publish the enemy target's reaction inputs and run its reaction between the evaluation and
-/// the commit (retail 80087af0; tests/validate_enemy_reactions.py executes it). The compiled reaction programs
-/// themselves are checked against 80079ab0 by that oracle; these contracts own the scheduling around them.
+/// the commit (retail 80087af0). The reaction programs run in the one AI interpreter from the disc's enemy files
+/// (tests/battlevm retail AI cases); these contracts own the scheduling around them.
 /// </summary>
 internal static class ReactionContracts
 {
@@ -145,18 +145,28 @@ internal static class ReactionContracts
     }
 
     /// <summary>
-    /// The installed 199:5 package (Vargas, enemy set 3 type 5) played through the native turn cycle with player
+    /// Field 199's formation 5 as the disc loads it (Vargas, enemy set 3 type 5; --reaction-encounter=<disc1.bin>) played through the native turn cycle with player
     /// commands and exact playback receipts. Retail reaction (program 2): byte9 0x10 -> byte3 0x80, 0x40 -> byte3 0xff,
     /// otherwise byte4 + 1; the end-turn program (3) then counter-attacks byte4 times and clears bytes 3 and 4.
     /// Fei's basic records publish byte9 0x80, so each of three one-AP inputs adds one counter-attack.
     /// </summary>
-    public static void RunEncounter(string file)
+    /// <summary>Field 199's formation 5 from the disc image (BattleEncounterSource with Fei alone on foot) and enemy set
+    /// 3's AI file; <paramref name="patch"/> may change the file's bytes before the encounter binds them.</summary>
+    private static BattleEncounter Vargas(string image,XenoWorld world,out JsonDocument source,Func<byte[],byte[]>? patch=null)
     {
-        using var source=JsonDocument.Parse(File.ReadAllText(file));
-        var world=new XenoWorld();var fei=new CharacterState(0){Hp=9999,MaxHp=9999,Attack=21,Hit=85,Agility=12,ApPerTurn=3};
+        using var disc=Xeno.Disc.XenoDisc.OpenImage(image);
+        var fei=new CharacterState(0){Hp=9999,MaxHp=9999,Attack=21,Hit=85,Agility=12,ApPerTurn=3};fei.Gear.Id=-1;
         world.Roster.AddInactive(fei);world.Roster.SetActive(new[]{0});foreach(var fielded in world.Roster.Active)fielded.Available=true;
-        var executor=new CommandExecutor<XenoWorld,CombatCommand>(new XenogearsCombatRules());
-        var encounter=new BattleEncounter(world,source.RootElement,executor);var state=encounter.State;
+        var encounters=Xeno.Disc.FieldArchive.Load(disc,199).Encounters;
+        var row=new Xeno.Disc.BattleFormation(Xeno.Disc.BattleArenaSource.Formation(encounters,5));
+        source=Xeno.Disc.BattleEncounterSource.Build(disc,199,encounters,5,BattleEncounter.LiveFighters(world,false));
+        byte[] file=(byte[])disc.DirectoryFile(Xeno.Disc.BattleSource.EnemyDirectory,row.EnemySet*2).Clone();
+        if(row.EnemySet!=3)throw new Exception($"Field 199 formation 5 names enemy set {row.EnemySet}, not Vargas's 3.");
+        return new BattleEncounter(world,source.RootElement,new CommandExecutor<XenoWorld,CombatCommand>(new XenogearsCombatRules()),new EnemyAiScript(patch==null?file:patch(file)));
+    }
+    public static void RunEncounter(string image)
+    {
+        var world=new XenoWorld();var encounter=Vargas(image,world,out var source);using var _=source;var state=encounter.State;
         if(state[3].EnemyType!=5 || !state[3].EndTurnProgram)throw new Exception("The 199:5 package lost Vargas or his end-turn program.");
         state[3].Character.Hp=state[3].Character.MaxHp=30000;
         int inputs=0,counters=0,reactions=0;long seen=0;bool done=false;var memory=state.Decisions.Enemies[0];
@@ -194,13 +204,19 @@ internal static class ReactionContracts
         world.EndBattle();
     }
 
-    /// <summary>The 199:5 package with a reaction executing opcode 62: the first input ends Fei's turn and returns her home.</summary>
-    public static void RunEndingEncounter(string file)
+    /// <summary>The 199:5 encounter with Vargas's reaction (type 5, program 2: the table's +4 halfword) pointed at a program
+    /// made for the contract, 80 00 00 00 62 00 00 00 fd: opcode 62 makes 80079ab0 return 1 and the on-foot caller 80081fac
+    /// closes the attacker's turn (sets 18 and 45 run it; their battles do not install). The first input ends Fei's turn
+    /// and returns her home.</summary>
+    public static void RunEndingEncounter(string image)
     {
-        using var source=JsonDocument.Parse(File.ReadAllText(file));
-        var world=new XenoWorld();var fei=new CharacterState(0){Hp=9999,MaxHp=9999,Attack=21,Hit=85,Agility=12,ApPerTurn=3};
-        world.Roster.AddInactive(fei);world.Roster.SetActive(new[]{0});foreach(var fielded in world.Roster.Active)fielded.Available=true;
-        var encounter=new BattleEncounter(world,source.RootElement,new CommandExecutor<XenoWorld,CombatCommand>(new XenogearsCombatRules()));var state=encounter.State;
+        var world=new XenoWorld();
+        var encounter=Vargas(image,world,out var source,static file=>
+        {
+            int table=BitConverter.ToUInt16(file,5*2);byte[] code=[0x80,0,0,0, 0x62,0,0,0, 0xfd,0xff,0xff,0xff];
+            var patched=new byte[file.Length+code.Length];file.CopyTo(patched,0);code.CopyTo(patched,file.Length);
+            BitConverter.GetBytes((ushort)(file.Length-table)).CopyTo(patched,table+4);return patched;
+        });using var _=source;var state=encounter.State;
         state[3].Character.Hp=state[3].Character.MaxHp=30000;
         int inputs=0,returns=0,remaining=-1;long seen=0,firstTurn=-1,laterTurn=-1;bool done=false;
         for(int tick=0;tick<200000 && !done;tick++)

@@ -12,7 +12,7 @@ internal static class MainMenuContracts
     public static void Run(string file)
     {
         using var fixture=JsonDocument.Parse(File.ReadAllText(file));var root=fixture.RootElement;int cases=0;
-        var catalog=new MainMenuCatalog(root.GetProperty("catalog"));
+        var catalog=MenuCatalogSource.MainMenu;
         Require(catalog.Labels.SequenceEqual(new[]{"Exit","File","Gear","Abilities","Items","Equip","Status"}) && catalog.Names[0]=="Fei","The installed main-menu catalogue lost its original order.");
 
         foreach(var test in root.GetProperty("gates").EnumerateArray())
