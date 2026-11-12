@@ -39,6 +39,8 @@ public sealed partial class BattleEncounter
                         // 80072090 / 800720a0: the command phase, or the turn the game plays for the member.
                         result=cycle.Kind==TurnKind.Automatic?AutomaticTurn():InitializePlayerControls();if (!result.Succeeded) return result;
                     }
+                    // A Gear call (800826cc) holds the battle loop inside the command until its drawing has returned.
+                    if (_boardingSlot>=0 && !FinishBoarding()) return CommandResult.Success;
                     if (queue.Requested==queue.Completed) return CommandResult.Success;
                     if (queue.Running!=queue.Requested)
                     {
@@ -71,6 +73,8 @@ public sealed partial class BattleEncounter
                     }
                     break;
                 case TurnStage.Finished:return CommandResult.Success;
+                // A follow-up pass (80072324) ended: the main loop draws its frame (800716d8) and passes again.
+                case TurnStage.Check:return CommandResult.Success;
                 // 800bfe48's end poses: the loop waits until the presenter has drawn them.
                 case TurnStage.Poses:if (State.TurnEnd.Requested!=State.TurnEnd.Completed) return CommandResult.Success;break;
                 default:return new(false,"No native handler owns this turn boundary.");

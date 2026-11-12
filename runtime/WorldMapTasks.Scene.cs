@@ -432,8 +432,11 @@ public sealed partial class WorldMapTasks
         world.WorldMap.Resume = 1;
         int yaw = (_owner.Camera ?? throw new InvalidOperationException("The map menu opened before the camera tasks started.")).Yaw;
         world.Resume.Camera = (yaw + 0x2000) & 0x3fff;
+        _keptBodyByte = _owner.MenuBodyByte(world);
     }
+    /// <summary>8009d14c: the body byte 80059179 as the menu found it.</summary>
+    private int _keptBodyByte;
 
-    /// <summary>80075d0c..80075d28, the menu's return: +0x1836 = 0 again.</summary>
-    public void MenuClosed(XenoWorld world) => world.WorldMap.Resume = 0;
+    /// <summary>80075d0c..80075d28, the menu's return: +0x1836 = 0 again and the body byte as it was (80075d28).</summary>
+    public void MenuClosed(XenoWorld world) { world.WorldMap.Resume = 0; world.GearBodyByte = _keptBodyByte; }
 }

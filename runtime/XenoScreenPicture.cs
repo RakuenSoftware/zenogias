@@ -115,14 +115,7 @@ public sealed partial class XenoScreenPicture : Control
     private void Capture()
     {
         if (_vram is { } vram) { CaptureIntoVram(vram); return; }
-        _current = null;
-        if (DisplayServer.GetName() == "headless") return;
-        using var image = GetViewport().GetTexture().GetImage(); if (image == null || image.IsEmpty()) return;
-        image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb();
-        var shown = GetViewport().GetScreenTransform() * GetGlobalTransformWithCanvas() * Frame;
-        var frame = new Rect2I((Vector2I)shown.Position.Round(), (Vector2I)shown.Size.Round());
-        frame = frame.Intersection(new Rect2I(Vector2I.Zero, image.GetSize())); if (frame.Size.X <= 0 || frame.Size.Y <= 0) return;
-        _current = ImageTexture.CreateFromImage(image.GetRegion(frame));
+        _current = XenoVramPictures.CaptureDisplayPicture(_scene);
     }
     /// <summary>Disc path of 800a476c: the displayed frame's 15-bit words written to (704,256); a display without frames
     /// (headless) leaves black words.</summary>

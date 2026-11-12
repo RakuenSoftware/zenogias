@@ -29,6 +29,7 @@ internal static class Program
             case "projection": return ProjectionCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/dialogue2-work/projection.json"), disc1);
             case "windows": return WindowCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/dialogue2-work/windows.json"));
             case "encounters": return EncounterCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/actors2-work/encounters.json"), disc1);
+            case "window-draw": return WindowDrawCases.Run(disc1, Option("--scenarios", "/home/virant/dev/wol/xeno-agents/dialogue3-work/scenarios.json"), Option("--cases", "/home/virant/dev/wol/xeno-agents/dialogue3-work/window_draw.json"));
             case "text": return TextCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/dialogue2-work/text.json"));
             case "actors": return ActorCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/worldmapdisc-work/fvm/actors.json"), disc1);
             case "mover": return MoverCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/mover1-work/mover.json"), disc1);

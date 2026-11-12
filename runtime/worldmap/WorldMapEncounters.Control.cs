@@ -344,7 +344,7 @@ public sealed partial class WorldMapEncounters
     /// 8008b644); the Gear keeps its heading. Travel mode 2. Returns whether anyone boarded.</summary>
     public bool FootToggle(XenoWorld world, int held, bool exitShown, int x, int z)
     {
-        if (!Toggle(held) || BodyByte != 0 || FadeFrames > 0 || exitShown || Due != 0) return false;
+        if (!Toggle(held) || world.GearBodyByte != 0 || FadeFrames > 0 || exitShown || Due != 0) return false;
         if (Package.TerrainType(x, z) == 4) return false;
         CopyGearBytes(world);
         var before = new bool[3]; for (int slot = 0; slot < 3; slot++) before[slot] = InGear(world, slot);
@@ -388,10 +388,20 @@ public sealed partial class WorldMapEncounters
         return true;
     }
 
-    /// <summary>80059179 as the playable set-up leaves it (80072918..80072938): 1 in the configuration whose index is
-    /// <see cref="WorldMapProgram.GearGateConfiguration"/>, else 0; the frame loop serves L2+R2 only while it is 0
-    /// (800714c8). (The map menu changes it only while the menu is open, 80075920 / 80075d28.)</summary>
-    public int BodyByte => Package.Configuration == Package.Program.GearGateConfiguration ? 1 : 0;
+    /// <summary>80072910..80072938, the playable set-up: the body byte 80059179 (<see cref="XenoWorld.GearBodyByte"/>) is cleared,
+    /// then set to 1 in the configuration whose index is <see cref="WorldMapProgram.GearGateConfiguration"/> (emitter 0xe
+    /// starts there); the frame loop serves L2+R2 only while it is 0 (800714c8). The map menu changes it only while the menu
+    /// is open (<see cref="MenuBodyByte"/>).</summary>
+    public void SetUpBodyByte(XenoWorld world) => world.GearBodyByte = Package.Configuration == Package.Program.GearGateConfiguration ? 1 : 0;
+
+    /// <summary>800758c0's body byte (80075920..80075954): the byte is kept (8009d14c) and becomes 1 when the party's place
+    /// 8009d55c lies on terrain 4 (80093f18); the menu's return restores the kept value (80075d28). Returns the kept value.</summary>
+    public int MenuBodyByte(XenoWorld world)
+    {
+        int kept = world.GearBodyByte;
+        if (Package.TerrainType(_partyX, _partyZ) == 4) world.GearBodyByte = 1;
+        return kept;
+    }
 
     /// <summary>Variable words 21..29 (+0x195a): per party slot {field the Gear stands in (0x400 the map), x, z} in map units.</summary>
     public const int GearWords = 0x2a;
@@ -586,7 +596,7 @@ public sealed partial class WorldMapEncounters
         // 800714c8..80071564: the mount toggle the Gear's pad read raised (80090a18: L2 and R2 newly held together) is served
         // after the tasks when nothing else holds the party: no fade, no shown exit or message, no encounter due this frame
         // (8009d80c), and the party not on terrain 4 (80071578..8007158c).
-        if (Gear is { PadRead: true } mover && Toggle(held) && BodyByte == 0 && FadeFrames == 0 && mover.ShownName == -1 && mover.Message == -1 && Due == 0 && Package.TerrainType(mover.X, mover.Z) != 4)
+        if (Gear is { PadRead: true } mover && Toggle(held) && world.GearBodyByte == 0 && FadeFrames == 0 && mover.ShownName == -1 && mover.Message == -1 && Due == 0 && Package.TerrainType(mover.X, mover.Z) != 4)
         {
             Dismount(world); happened = WorldMapShipEvent.Dismounted;
         }

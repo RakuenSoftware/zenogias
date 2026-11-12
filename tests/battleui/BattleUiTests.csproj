@@ -15,5 +15,7 @@
   <ItemGroup>
     <Compile Include="../decode3d/Png.cs" />
     <Compile Include="*.cs" />
+    <Compile Include="../../runtime/menu/MenuGlyphTable.cs" />
+    <Compile Include="../../runtime/combat/BattleHudFrame.cs" />
   </ItemGroup>
 </Project>

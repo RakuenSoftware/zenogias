@@ -30,6 +30,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         if (arguments.Operation is CombatOperation.ItemEffect or CombatOperation.ConsumeItem or CombatOperation.SelectAbilityTargets or CombatOperation.BuildItemInventory or CombatOperation.ItemTransaction) return ExecuteItem(world,arguments,executor);
         if (arguments.Operation == CombatOperation.ChooseAutomaticCommand) return ChooseAutomaticCommand(world, battle, arguments.Attacker);
         if (arguments.Operation == CombatOperation.PayAutomaticEther) return PayAutomaticEther(battle, arguments);
+        if (arguments.Operation == CombatOperation.PrepareBoarding) return PrepareBoarding(battle, arguments.Attacker);
         if (arguments.Operation == CombatOperation.ApplyLevels)
         {
             var results = battle.Rewards; if (results.LevelsApplied) return CommandResult.Success;
@@ -336,6 +337,11 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     foreach (var candidate in arguments.Targets) if (action.TargetMask == 0 || (action.TargetMask & (1 << candidate.Slot)) != 0) { target = candidate; break; }
                     if (target == null) return new(false, "Unsupported combat approach target.");
                     participant.CurrentTarget=target.Slot;
+                    if(participant.Mounted && participant.Slot>=3 && action.Delay!=1)
+                    {
+                        // 80078c04..80078c38: a mounted enemy's approach moves it to its target's Gear row (800881b8).
+                        var moved=battle.MoveGearRow(participant.Slot,target.Slot);if(!moved.Succeeded)return moved;
+                    }
                     if(participant.Mounted || target.Mounted) { action.Target=target.Slot;action.Home=participant.Home;continue; }
                     int row = participant.Row, targetRow = target.Row;
                     action.Target = target.Slot; action.StartHome = participant.Home; action.Route = battle.Routes[row][targetRow];
@@ -363,6 +369,11 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     for (int slot=0;slot<BattleState.SlotCount;slot++) action.Impact[slot]=battle.Damage[slot];
                     if (queue.Program==BattleProgram.PlayerItem && participant.Slot<3) PublishCommitted(battle,participant,in action);
                     continue;
+                }
+                if (action.Kind == BattleActionKind.FollowUp)
+                {
+                    // 80078d48 as the plan is played (800793f0, from 80079778): 800d39e0 = the row's word +6.
+                    battle.Decisions.FollowUpMask = action.TargetMask & 0xffff; continue;
                 }
                 if (action.Kind == BattleActionKind.CopyEnemy)
                 {
@@ -471,8 +482,25 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if(outcome==BattlePhase.Defeat)battle.Rewards.ResultCode=0x81;
                         battle.Phase = outcome; timing.Enabled = false; cycle.Result = outcome; cycle.Stage = TurnStage.Finished; return CommandResult.Success;
                     }
+                    // 800723e0: while 800d39e0 is set the main loop plays the follow-up turns instead of choosing the next actor.
+                    if (battle.Decisions.FollowUpMask != 0) { cycle.Stage = TurnStage.FollowUp; continue; }
                     battle.Phase = BattlePhase.Waiting; timing.Enabled = true;
                     cycle.TimeSeen = timing.Completed; cycle.Stage = TurnStage.Time; return CommandResult.Success;
+                }
+                if (cycle.Stage == TurnStage.FollowUp)
+                {
+                    // 80072324: for each slot 3..10 in 800d39e0 the pass first clears 100h bytes at its caller's s2 (8007235c),
+                    // then revives the slot and plays a turn. No routine between the field main loop and this pass sets s2:
+                    // 8007954c, 8001996c, 80019acc, the battle mode 8001b6c4, the main loop 80070f40 (its own s2 store,
+                    // 800713f4, comes after its loop) and 800723e0; every later mode runs nested under the field loop's
+                    // 8007954c -> 80019acc. So s2 is the field loop's -1 (8007816c) and the clear writes ffffffffh and then
+                    // 0..feh, the kernel's low RAM with the exception vector at 80h: retail does not survive it. A mask
+                    // without slots 3..10 plays nothing and the main loop asks again (800723e0), so no turn follows.
+                    int mask = battle.Decisions.FollowUpMask;
+                    for (int follower = 3; follower < BattleState.SlotCount; follower++)
+                        if ((mask >> follower & 1) != 0)
+                            return new(false, $"80072324: the follow-up pass (800d39e0 = {mask:x}, slot {follower}) clears 100h bytes at its caller's s2, the field main loop's -1 (8007816c): ffffffffh and 0..feh, the kernel's exception vector; retail does not survive it.");
+                    cycle.Stage = TurnStage.Check; return CommandResult.Success;
                 }
                 if (cycle.Stage == TurnStage.Time)
                 {
@@ -511,6 +539,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     {
                         // 8008060c -> 8009ab00: the command phase clears the defending bit (enemies keep theirs).
                         actor.EntityFlags &= 254;
+                        // 800802f8..800804e8: the slot's command table from +7ah and the character's entries.
+                        participant.CommandTable = CommandTable(world, participant);
                         battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.FormationCommitted = false; battle.InputCount = 0;
                         // Retail 80085e78/8008024c clear the Gear input state; 8009a2d4 latches the attack level.
                         battle.GearStep = 0; battle.GearTier = -1; battle.GearTurnLevel = participant.AttackLevel;
@@ -600,7 +630,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         if (arguments.Operation==CombatOperation.AttemptEscape)
         {
             var actor=arguments.Attacker;var cycle=battle.Cycle;
-            if (actor==null || actor.Slot is <0 or >2 || !ReferenceEquals(battle[actor.Slot],actor) || cycle.Slot!=actor.Slot || battle.Phase!=BattlePhase.Player || cycle.Stage!=TurnStage.Active || cycle.Requested==cycle.Completed || battle.Queue.Requested!=battle.Queue.Completed || battle.FormationCommitted || !actor.Filled || actor.Hp<=0 || (actor.Status7c&0x8000)!=0 || (actor.Character.CommandsEnabled&0x80)!=0) return new(false,"The current player cannot attempt escape.");
+            if (actor==null || actor.Slot is <0 or >2 || !ReferenceEquals(battle[actor.Slot],actor) || cycle.Slot!=actor.Slot || battle.Phase!=BattlePhase.Player || cycle.Stage!=TurnStage.Active || cycle.Requested==cycle.Completed || battle.Queue.Requested!=battle.Queue.Completed || battle.FormationCommitted || !actor.Filled || actor.Hp<=0 || (actor.Status7c&0x8000)!=0 || (actor.CommandTable&0x80)!=0) return new(false,"The current player cannot attempt escape.");
             uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
             battle.EscapeRoll=(int)((seed>>16)&32767)%100;battle.EscapeSucceeded=battle.EscapeRoll<50;battle.Timing.Enabled=false;
             // 800835b4: a successful escape sets the end byte (0x40) and closes the command phase like any other, so it counts.

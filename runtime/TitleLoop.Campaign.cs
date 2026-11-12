@@ -43,21 +43,12 @@ public partial class TitleLoop
     {
         if (!FieldChangeOverlay.Valid(destination.Mode,destination.FadeTicks)) { FieldFailed($"Unsupported field change transition {destination.Mode}/{destination.FadeTicks}."); return; }
         var frame=field.DialogueLayer.GetGlobalTransformWithCanvas()*new Rect2(0,0,320,224);
-        Texture2D? picture=destination.Mode switch { 6=>null, 4=>screenPicture, _=>CaptureFrame(frame) };
+        Texture2D? picture=destination.Mode switch { 6=>null, 4=>screenPicture, _=>XenoVramPictures.CaptureDisplayPicture(field) };
         Paused=true;
         var overlay=new FieldChangeOverlay(destination.Mode,destination.FadeTicks,picture,frame); _fieldChange=overlay;
         overlay.Left+=()=> { if (_fieldChange==overlay && Failure=="") ChangeField(destination.Field,destination.Entry); };
         overlay.Completed+=()=> { if (_fieldChange==overlay) _fieldChange=null; };
         AddChild(overlay);
-    }
-    /// <summary>800a4748: MoveImage of the displayed 320x224 frame to (704,256). A display without frames keeps no picture.</summary>
-    private ImageTexture? CaptureFrame(Rect2 frame)
-    {
-        if (DisplayServer.GetName()=="headless") return null;
-        using var image=GetViewport().GetTexture().GetImage(); if (image==null || image.IsEmpty()) return null;
-        image.Convert(Image.Format.Rgba8); if (GetViewport().UseHdr2D) image.LinearToSrgb();
-        var shown=GetViewport().GetScreenTransform()*frame; var region=new Rect2I((Vector2I)shown.Position.Round(),(Vector2I)shown.Size.Round()).Intersection(new Rect2I(Vector2I.Zero,image.GetSize()));
-        return region.Size.X>0 && region.Size.Y>0 ? ImageTexture.CreateFromImage(image.GetRegion(region)) : null;
     }
     private void DropFieldChange()
     {
@@ -72,6 +63,10 @@ public partial class TitleLoop
         try { await _scenes.ChangeScene("res://scenes/battling/battling.tscn",0,mode:SceneManager.SceneChangeMode.Suspend); }
         catch (Exception error) { FieldFailed("Battling entry failed: "+error); }
     }
+
+    /// <summary>The kernel's text (font, system text) as the kept field left it resident: the Battling program's text
+    /// windows draw through the same kernel renderer.</summary>
+    public Xeno.Field.IFieldTextSource? BattlingText=>_discBattlingField?.View.Host.Text;
 
     /// <summary>The Battling program left (80085d44 -> 800851d4): the field resumes behind its fe 7f with the result byte
     /// 80050622 for fe c0.</summary>
@@ -96,7 +91,7 @@ public partial class TitleLoop
         bool processing=view.Field.IsPhysicsProcessing(); var world=view.World!;
         // The world map's loop (80071904..80071914) writes 80059171 = 1 before the kernel menu 8001c634: saving is offered there.
         view.Tasks?.MenuOpening(world);
-        if (MainMenu.Present(world,MainMenuState.Variant(state),WorldMapMenuMode,()=>MapMainMenuClosed(view,processing))!=Error.Ok) { state.MainMenuRequested=false; return; }
+        if (MainMenu.Present(world,WorldMapMenuMode,()=>MapMainMenuClosed(view,processing))!=Error.Ok) { state.MainMenuRequested=false; return; }
         GD.Print($"DISC_MENUS main_menu open map=True request_mode={WorldMapMenuMode} members={MainMenu.State.Members} leader={MainMenu.Catalog!.Names[MainMenu.State.Party[MainMenu.State.Member]]}");
         Paused=true; view.Field.SetPhysicsProcess(false);
     }

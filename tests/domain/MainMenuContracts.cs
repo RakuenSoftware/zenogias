@@ -40,14 +40,15 @@ internal static class MainMenuContracts
         }
         foreach(var test in root.GetProperty("variants").EnumerateArray())
         {
-            Require(MainMenuState.Variant(test.GetProperty("override").GetInt32(),test.GetProperty("controlled").GetBoolean(),test.GetProperty("flags").GetUInt32())==test.GetProperty("variant").GetInt32(),"The body variant differs from 800798bc: "+test);
+            // 800798bc over 800b2268 (party Gear graphics), the controlled actor's material word (+0x4c -> +0x14) and fe b7's override.
+            Require(Xeno.Field.FieldMenus.Variant(test.GetProperty("override").GetInt32(),test.GetProperty("gear_graphics").GetBoolean(),test.GetProperty("material").GetInt32())==test.GetProperty("variant").GetInt32(),"The body variant differs from 800798bc: "+test);
             cases++;
         }
         foreach(var test in root.GetProperty("opens").EnumerateArray())
         {
             // The remembered cursor is seeded by closing a menu on it.
             var menu=new MainMenuState();var seed=World(new[]{0},0x7ff,0xffff,null);
-            Require(menu.Open(seed,0,0),"The seed menu did not open.");
+            Require(menu.Open(seed,0),"The seed menu did not open.");
             for(int target=test.GetProperty("remembered").GetInt32();menu.Cursor!=target;)menu.Press(MainMenuInput.Up);
             Require(menu.Press(MainMenuInput.Cancel)==MainMenuResult.Closed && menu.RememberedCursor==test.GetProperty("remembered").GetInt32(),"Closing did not remember the cursor.");
             int[] party=test.GetProperty("party").EnumerateArray().Select(static value=>value.GetInt32()).ToArray();
@@ -57,7 +58,7 @@ internal static class MainMenuContracts
             int[] gears=test.GetProperty("gears").EnumerateArray().Select(static value=>value.GetInt32()).ToArray();
             var world=World(party.Where(static id=>id!=0xff).ToArray(),test.GetProperty("available").GetInt32(),test.GetProperty("frame").GetInt32(),gears);
             int[] listed=test.GetProperty("listed").EnumerateArray().Select(static value=>value.GetInt32()).ToArray();
-            bool opened=menu.Open(world,0,test.GetProperty("parameter").GetInt32());
+            bool opened=menu.Open(world,test.GetProperty("parameter").GetInt32());
             if(listed.All(static id=>id==0xff)){Require(!opened,"A menu with no listed member opened.");cases++;continue;}
             Require(opened,"The menu refused a listed party: "+test);
             int slot=0;
@@ -72,11 +73,11 @@ internal static class MainMenuContracts
             var menu=new MainMenuState();int parameter=test.GetProperty("parameter").GetInt32(),gearMembers=test.GetProperty("gear_members").GetInt32(),start=test.GetProperty("start").GetInt32();
             var world=World(gearMembers==3?new[]{0,1,2}:new[]{0},0x7ff,0xffff,Enumerable.Range(0,11).Select(id=>id<gearMembers?id:0xff).ToArray());
             // Place the cursor through the remembered value, then reopen with the case's parameter.
-            Require(menu.Open(world,0,0),"The loop menu did not open.");
+            Require(menu.Open(world,0),"The loop menu did not open.");
             while(menu.Cursor!=start)menu.Press(MainMenuInput.Up);
-            menu.Press(MainMenuInput.Cancel);Require(menu.Open(world,0,0) && menu.Cursor==start,"The cursor was not restored.");
+            menu.Press(MainMenuInput.Cancel);Require(menu.Open(world,0) && menu.Cursor==start,"The cursor was not restored.");
             menu.Press(MainMenuInput.Cancel);int remembered=menu.RememberedCursor;
-            Require(menu.Open(world,0,parameter),"The loop menu did not reopen.");
+            Require(menu.Open(world,parameter),"The loop menu did not reopen.");
             if(parameter!=0)while(menu.Cursor!=start)menu.Press(MainMenuInput.Up);
             Require(menu.GearMembers==gearMembers,"The fixture's Gear count is not the case's.");
             foreach(var step in test.GetProperty("steps").EnumerateArray())
@@ -101,7 +102,7 @@ internal static class MainMenuContracts
         foreach(var test in root.GetProperty("statuses").EnumerateArray())
         {
             int[] party=test.GetProperty("party").EnumerateArray().Select(static value=>value.GetInt32()).Where(static id=>id!=0xff).ToArray();
-            var world=World(party,0x7ff,0xffff,null);var menu=new MainMenuState();Require(menu.Open(world,0,0),"The status menu did not open.");
+            var world=World(party,0x7ff,0xffff,null);var menu=new MainMenuState();Require(menu.Open(world,0),"The status menu did not open.");
             var status=new StatusScreenState(catalog.Equipment);Require(status.Open(menu),"The Status screen did not open.");int shown=0;
             foreach(var step in test.GetProperty("steps").EnumerateArray())
             {

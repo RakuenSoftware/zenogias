@@ -1,0 +1,275 @@
+"""The retail battle HUD under unicorn: what the battle draws on screen in front of the arena, packet by packet.
+
+The boot executable, the battle overlay (directory 1 file 0x10 at 8006faf0) and the combat interface program (directory 12
+file 2 at 801e4000: its calls 801e5904 -> 801e6290 -> 801e5924 place it there) are loaded as on the PlayStation. The
+interface is set up the way the interface program's loader does it (801e5674..801e56f8):
+  - part 1 of directory 12 file 1 (the sprite uploads) unpacked by 80032e88, through 8002dde4 into the VRAM model
+    (LoadImage 80044894);
+  - part 0 (the glyph table) unpacked by 80032e88 into the heap, its pointer at 800d2f5c;
+  - part 35 (eleven 24x24 portraits) through 80078310(portraits, 61h): each party slot's portrait TIM uploaded over the
+    texels of glyph 61h + slot;
+then, with the battle state seeded, the interface's last set-up stage 801e5840(3) (800b8098 -> 800b7870 -> 800b7bf8, from
+the battle start 80071160): 801e6290 (801e5924: gauge CLUTs from glyph 5ch, bar and gauge primitives; 801e5ee8: each
+slot's portrait 61h + slot and its Ap / fuel labels 90h / 91h) and 801e62b8 (801e5d2c, 801e5e78); then the draw-mode
+words 80077990 (80071214, with 800c3e4c = 2 as 80071180 leaves it) and the battle windows 8007819c (80071240).
+
+Each case then seeds the battle state the HUD reads (party slots 800d2d24, slot types 800c3eb6 + 1ch * slot, the layout
+800d3280, the records 800ccce8 + 170h * slot, the AP stocks 800d32a0 + 8 * slot, the readiness 800d2e06 / 800d2df0, the
+per-slot HUD bytes of work2 = *800d2d28) and runs the per-frame HUD 80076548 (by the HUD mode 800c3e4c: 0 800764b4,
+1 80076418, 2 800764ec) for a number of frames, flipping the buffer index 800ccb34 after each as the battle loop does.
+After the last frame the order table entry the HUD links into ([800ccb04] + 4) is walked in the GPU's order and every packet
+is printed as a canonical line (the format of Xeno.Menu.MenuPacket.Lines) with the VRAM words its texture reads (the
+texel rectangle of each row and the CLUT row).
+
+Everything runs as retail code (COP2 on the GTE model of tests/psx_gte.py) except: the allocators 8008abb8 / 80031bdc (a bump heap), the image transfers StoreImage
+800448f8 (from the VRAM model) / MoveImage 8004495c / ClearImage 80044764 / DrawSync 800445d0 / 80044534 (return), and LoadImage 80044894 (into the
+VRAM model). The interface program's battle-state machine is not run; its HUD set-up routines are called directly.
+
+  retail_hud_frames.py DISC OUT.json            (the C# check: BattleUiTests hudframes --cases=OUT.json)
+"""
+import json
+import struct
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from psx_gte import Gte
+from oracle.xenogears_disc import XenogearsDisc, unpack
+from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_CODE, UC_HOOK_MEM_UNMAPPED
+from unicorn.mips_const import *
+
+P = lambda a: a & 0x1fffffff
+BASE, PROGRAM = 0x8006faf0, 0x801e4000
+WORK, WORK2, STATE = 0x80160000, 0x80158000, 0x80150000
+CONTAINER, OT, HEAP, HEAP_END = 0x80100000, 0x801dfc00, 0x80110000, 0x80150000
+ENTITY = 0x800ccce8
+PARTY, TYPES, LAYOUT, AP, MODE, HIDDEN = 0x800d2d24, 0x800c3eb6, 0x800d3280, 0x800d32a0, 0x800c3e4c, 0x800c492a
+BUFFER = 0x800ccb34
+
+
+def parts(data):
+    """A resource container: u32 count, u32 offsets; each part to the next non-zero offset."""
+    count = struct.unpack_from('<I', data)[0]; offsets = struct.unpack_from('<%dI' % count, data, 4)
+    return offsets
+
+
+class Machine:
+    def __init__(self, disc):
+        with XenogearsDisc(disc) as d:
+            exe = d.executable(); overlay = unpack(d.file(38)); self.container = d.file(d.dirs[12] + 1); program = d.file(d.dirs[12] + 2)
+        c = self.cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN); c.mem_map(0, 0x200000); c.mem_map(0x1f800000, 0x10000)
+        for bios in (0xa0, 0xb0, 0xc0): c.mem_write(bios, struct.pack('<2I', 0x03e00008, 0))
+        load, size = struct.unpack_from('<II', exe, 24); c.mem_write(P(load), exe[2048:2048 + size]); c.reg_write(UC_MIPS_REG_GP, struct.unpack_from('<I', exe, 0x14)[0])
+        c.mem_write(P(BASE), overlay); c.mem_write(P(PROGRAM), program); c.mem_write(P(CONTAINER), self.container)
+        self.vram = bytearray(1024 * 512 * 2); self.heap = HEAP; self.stubs = {}
+        ret = lambda m: m.reg_write(UC_MIPS_REG_V0, 0)
+        for address in (0x8004495c, 0x80044764, 0x800445d0, 0x80044534): self.stubs[address] = ret
+        self.stubs[0x800448f8] = self.store_image
+        self.stubs[0x8008abb8] = self.malloc; self.stubs[0x80031bdc] = self.malloc; self.stubs[0x800320e8] = ret
+        self.stubs[0x80044894] = self.load_image
+        # Who linked each primitive: AddPrim's (80043b48) call site, or for a chain linked by 800728b8 that routine's caller.
+        self.linker = {}; self.chain = None
+        c.hook_add(UC_HOOK_CODE, self.code, begin=0x80010000, end=0x801fffff)
+        c.hook_add(UC_HOOK_MEM_UNMAPPED, self.bad)
+        # The GTE: every COP2 instruction of the executable and both overlays on the one model (tests/psx_gte.py), after the
+        # boot's InitGeom (80048bf4).
+        self.cop2 = Gte(); self.cop2.patch(c, 0x80010000, 0x80059800); self.cop2.patch(c, BASE, BASE + len(overlay)); self.cop2.patch(c, PROGRAM, PROGRAM + len(program))
+        self.call(0x80048bf4, count=100)
+        self.w(0x800c3ea4, WORK); self.w(0x800d2d28, WORK2); self.w(0x800c3eac, STATE); self.w(0x800ccb04, OT)
+
+    def bad(self, m, access, address, size, value, _):
+        raise AssertionError('unmapped %x at pc %08x ra %08x' % (address, m.reg_read(UC_MIPS_REG_PC), m.reg_read(UC_MIPS_REG_RA)))
+
+    def a(self, i): return self.cpu.reg_read((UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)[i])
+
+    def malloc(self, m):
+        n = (self.a(0) + 15) & ~15; p = self.heap; self.heap += n
+        if self.heap > HEAP_END: raise AssertionError('heap')
+        m.mem_write(P(p), bytes(n)); m.reg_write(UC_MIPS_REG_V0, p)
+
+    def load_image(self, m):
+        x, y, w, h = struct.unpack('<4h', m.mem_read(P(self.a(0)), 8)); data = m.mem_read(P(self.a(1)), w * h * 2)
+        for r in range(h):
+            if 0 <= y + r < 512: self.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2] = data[r * w * 2:(r + 1) * w * 2]
+        m.reg_write(UC_MIPS_REG_V0, 0)
+
+    def store_image(self, m):
+        """StoreImage(rect, buffer) 800448f8: the VRAM rectangle's words into memory."""
+        x, y, w, h = struct.unpack('<4h', m.mem_read(P(self.a(0)), 8))
+        data = b''.join(bytes(self.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]) for r in range(h))
+        m.mem_write(P(self.a(1)), data); m.reg_write(UC_MIPS_REG_V0, 0)
+
+    def code(self, m, address, size, _):
+        cop2 = getattr(self, 'cop2', None)
+        if cop2 is not None: cop2.step(m, address)
+        if address == 0x800728b8: self.chain = m.reg_read(UC_MIPS_REG_RA) - 8
+        elif address == 0x80043b48:
+            site = m.reg_read(UC_MIPS_REG_RA) - 8
+            self.linker[m.reg_read(UC_MIPS_REG_A1) & 0xffffffff] = self.chain if site == 0x80072904 else site
+        f = self.stubs.get(address)
+        if f is None: return
+        f(m); m.reg_write(UC_MIPS_REG_PC, m.reg_read(UC_MIPS_REG_RA))
+
+    def w(self, a, v, e='I'): self.cpu.mem_write(P(a), struct.pack('<' + e, v & {'I': 0xffffffff, 'H': 0xffff, 'B': 0xff, 'h': 0xffff}[e]) if e != 'h' else struct.pack('<H', v & 0xffff))
+    def r(self, a, e='I'): return struct.unpack('<' + e, self.cpu.mem_read(P(a), struct.calcsize(e)))[0]
+
+    def call(self, address, *args, stack=(), count=20000000):
+        c = self.cpu
+        for reg, v in zip((UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3), args): c.reg_write(reg, v & 0xffffffff)
+        sp = 0x801fe000
+        for i, v in enumerate(stack): self.w(sp + 0x10 + 4 * i, v)
+        c.reg_write(UC_MIPS_REG_SP, sp); c.reg_write(UC_MIPS_REG_RA, 0x801ff000)
+        c.emu_start(address, 0x801ff000, count=count)
+        assert c.reg_read(UC_MIPS_REG_PC) == 0x801ff000, 'stopped at %08x' % c.reg_read(UC_MIPS_REG_PC)
+        return c.reg_read(UC_MIPS_REG_V0)
+
+    def part(self, index): return CONTAINER + parts(self.container)[index]
+
+    def set_up(self, case):
+        """The interface program's loader steps (801e5674..801e56f8), the seeded state, 801e5840(3), 80077990, 8007819c."""
+        for slot in range(3): self.w(PARTY + slot, case['party'][slot]['character'] if slot < len(case['party']) and case['party'][slot] else 0x7f, 'B')
+        self.call(0x8002dde4, self.call(0x80032e88, self.part(1)), 0, 0, 0, stack=(0, 0, 0))
+        self.w(0x800d2f5c, self.call(0x80032e88, self.part(0)))
+        portraits = self.call(0x80032e88, self.part(35)); self.call(0x80078310, portraits, 0x61)
+        seed(self, case); self.call(0x801e5840, 3)
+        self.w(MODE, 2, 'B'); self.call(0x80077990); self.call(0x8007819c)
+
+    def clear_ot(self, n=16):
+        for i in range(n): self.w(OT + 4 * i, 0x00ffffff if i == 0 else (OT + 4 * (i - 1)) & 0xffffff)
+
+    def walk(self, entry):
+        """The packets linked at OT entry <entry>, in the order the GPU draws them (to the next entry's tag), each with the
+        call site that linked it."""
+        p = self.r(OT + 4 * entry) | 0x80000000; out = []
+        while not OT <= p < OT + 64:
+            tag = self.r(p); n = tag >> 24
+            if n: out.append((bytes(self.cpu.mem_read(P(p + 4), n * 4)), self.linker.get(p, 0)))
+            p = (tag & 0xffffff) | 0x80000000
+        return out
+
+    def turn(self, slot, frames):
+        """The player's turn 80080160(slot) as the battle loop runs it: each frame yield (800716d8) draws the HUD (80076548
+        from 800be790) and ticks the frame twice (8008a9c0(0), 8008a9c0(1): two vertical blanks a battle frame), then the
+        turn goes on from the yield. Stops after <frames> frames (the turn waits for input from the first command page on)."""
+        cpu = self.cpu; pending = []
+        def yielded(c): pending.append(True); c.emu_stop()
+        self.stubs[0x800716d8] = yielded
+        cpu.reg_write(UC_MIPS_REG_A0, slot); cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000); cpu.reg_write(UC_MIPS_REG_RA, 0x801ff000)
+        pc = 0x80080160
+        for _ in range(frames):
+            pending.clear(); cpu.emu_start(pc, 0x801ff000, count=20000000); pc = cpu.reg_read(UC_MIPS_REG_PC)
+            if not pending: raise AssertionError('the turn ended at %08x' % pc)
+            context = cpu.context_save()
+            self.clear_ot(); self.linker.clear(); self.call(0x80076548)
+            for tick in (0, 1): self.call(0x8008a9c0, tick)
+            self.w(BUFFER, self.r(BUFFER) ^ 1)
+            cpu.context_restore(context)
+        del self.stubs[0x800716d8]
+
+    def texels(self, words):
+        """The VRAM words a textured packet samples: each texel row's words over its rectangle, then the CLUT row."""
+        code = words[0] >> 24
+        if 0x2c <= code <= 0x2f: uv = [words[i] for i in (2, 4, 6, 8)]; clut, page = words[2] >> 16, words[4] >> 16
+        elif 0x3c <= code <= 0x3f: uv = [words[i] for i in (2, 5, 8, 11)]; clut, page = words[2] >> 16, words[5] >> 16
+        else: return None
+        us = [t & 0xff for t in uv]; vs = [t >> 8 & 0xff for t in uv]
+        depth = page >> 7 & 3; px = (page & 15) * 64; py = (page >> 4 & 1) * 256
+        u0, u1, v0, v1 = min(us), max(us), min(vs), max(vs)
+        per = (4, 2, 1)[depth]
+        rows = []
+        for v in range(v0, v1 + 1):
+            x0, x1 = px + u0 // per, px + u1 // per
+            rows.append(self.vram[((py + v) * 1024 + x0) * 2:((py + v) * 1024 + x1 + 1) * 2].hex())
+        cx, cy = (clut & 0x3f) * 16, clut >> 6
+        n = (16, 256, 0)[depth]
+        return dict(rows=rows, clut=self.vram[(cy * 1024 + cx) * 2:(cy * 1024 + cx + n) * 2].hex() if n else '')
+
+
+def lines(data):
+    """Canonical GPU command lines, as Xeno.Menu.MenuPacket.Lines prints them."""
+    w = struct.unpack('<%dI' % (len(data) // 4), data); out = []; at = 0
+    s = lambda v: struct.unpack('<h', struct.pack('<H', v & 0xffff))[0]
+    P_ = lambda i: '(%d,%d)' % (s(w[i]), s(w[i] >> 16))
+    T = lambda i: '(%d,%d)' % (w[i] & 0xff, w[i] >> 8 & 0xff)
+    while at < len(w):
+        word = w[at]; code = word >> 24
+        if 0x2c <= code <= 0x2f: out.append('%02x %06x %s%s%s%s %s%s%s%s clut=%04x page=%04x' % (code, word & 0xffffff, P_(at + 1), P_(at + 3), P_(at + 5), P_(at + 7), T(at + 2), T(at + 4), T(at + 6), T(at + 8), w[at + 2] >> 16, w[at + 4] >> 16 & 0xffff)); at += 9
+        elif 0x28 <= code <= 0x2b: out.append('%02x %06x %s%s%s%s' % (code, word & 0xffffff, P_(at + 1), P_(at + 2), P_(at + 3), P_(at + 4))); at += 5
+        elif 0x38 <= code <= 0x3b: out.append('%02x %06x,%06x,%06x,%06x %s%s%s%s' % (code, word & 0xffffff, w[at + 2] & 0xffffff, w[at + 4] & 0xffffff, w[at + 6] & 0xffffff, P_(at + 1), P_(at + 3), P_(at + 5), P_(at + 7))); at += 8
+        elif 0x3c <= code <= 0x3f: out.append('%02x %06x,%06x,%06x,%06x %s%s%s%s %s%s%s%s clut=%04x page=%04x' % (code, word & 0xffffff, w[at + 3] & 0xffffff, w[at + 6] & 0xffffff, w[at + 9] & 0xffffff, P_(at + 1), P_(at + 4), P_(at + 7), P_(at + 10), T(at + 2), T(at + 5), T(at + 8), T(at + 11), w[at + 2] >> 16, w[at + 5] >> 16 & 0xffff)); at += 12
+        elif 0x40 <= code <= 0x43: out.append('%02x %06x %s%s' % (code, word & 0xffffff, P_(at + 1), P_(at + 2))); at += 3
+        elif 0xe1 <= code <= 0xe6: out.append('%02x %06x' % (code, word & 0xffffff)); at += 1
+        elif word == 0: at += 1
+        else: raise ValueError('GPU command %02x' % code)
+    return out
+
+
+def seed(m, case):
+    """The battle state a case names, written where the HUD reads it."""
+    filled = 0
+    for slot in range(11): m.w(TYPES + slot * 0x1c, 0x7f, 'B')
+    for slot, member in enumerate(case['party']):
+        if member is None: continue
+        filled += 1; entity = ENTITY + slot * 0x170
+        m.w(TYPES + slot * 0x1c, 0, 'B'); m.w(PARTY + slot, member['character'], 'B')
+        m.w(AP + slot * 8, member.get('ap_stock', 0), 'B'); m.w(AP + slot * 8 + 1, 2 if member.get('mounted') else 0, 'B')
+        m.w(WORK + 0x853d + slot * 0x1e4, 2 if member.get('mounted') else 1, 'B')
+        m.w(entity + 0xdc, member.get('fuel', 0), 'H'); m.w(entity + 0xde, member.get('max_fuel', 1), 'H')
+        if member.get('mounted'): m.w(entity + 0x104, member['hp']); m.w(entity + 0x108, member['max_hp'])
+        else: m.w(entity + 0x4c, member['hp'], 'H'); m.w(entity + 0x4e, member['max_hp'], 'H')
+        m.w(0x800d2e06 + slot * 2, member.get('readiness', 0), 'H'); m.w(0x800d2df0 + slot * 2, member.get('saved', 100), 'H')
+        m.w(WORK2 + 0x7c + slot, 1, 'B')
+        for offset, key in ((0x7c, 'status7c'), (0x84, 'status84'), (0x86, 'status86')): m.w(entity + offset, member.get(key, 0), 'H')
+        if 'turn_ap' in member: m.w(0x800d32a4 + slot * 8, member['turn_ap'], 'B')
+    m.w(LAYOUT, filled - 1, 'B'); m.w(MODE, case.get('mode', 1), 'B'); m.w(HIDDEN, case.get('hidden', 0), 'B')
+
+
+def run(m, case):
+    seed(m, case); m.w(BUFFER, 0)
+    if 'turn' in case:
+        # Idle frames first (the HUD as it stands before the turn), then the turn; the frame recorded is the last drawn one:
+        # the turn's HUD draws before its tick, so draw once more.
+        for _ in range(case.get('idle', 0)):
+            m.clear_ot(); m.call(0x80076548); m.w(BUFFER, m.r(BUFFER) ^ 1)
+        m.turn(case['turn'], case.get('frames', 40)); m.clear_ot(); m.linker.clear(); m.call(0x80076548)
+    else:
+        for _ in range(case.get('frames', 2)):
+            m.clear_ot(); m.linker.clear(); m.call(0x80076548); m.w(BUFFER, m.r(BUFFER) ^ 1)
+    out = []
+    for data, linker in m.walk(1):
+        words = struct.unpack('<%dI' % (len(data) // 4), data)
+        out.append(dict(lines=lines(data), texels=m.texels(words), linker='%08x' % linker))
+    return out
+
+
+CASES = [
+    dict(name='fei-alone', party=[dict(character=0, hp=50, max_hp=50, readiness=50, saved=100)]),
+    dict(name='fei-citan', party=[dict(character=0, hp=50, max_hp=50, readiness=20, saved=100), dict(character=3, hp=200, max_hp=200, readiness=70, saved=100, ap_stock=3)]),
+    dict(name='three-low', party=[dict(character=0, hp=5, max_hp=50), dict(character=1, hp=12, max_hp=50, ap_stock=28), dict(character=2, hp=999, max_hp=999, ap_stock=9)]),
+    dict(name='mounted', party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1200, max_fuel=1200), dict(character=3, hp=200, max_hp=200, mounted=True, fuel=200, max_fuel=1200)]),
+    dict(name='status-fuel', party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=140, max_fuel=1200, readiness=30, saved=90, status7c=0x1000),
+                                    dict(character=2, hp=70, max_hp=200, readiness=10, saved=100, status84=0x8000, ap_stock=12),
+                                    dict(character=3, hp=900, max_hp=2000, mounted=True, fuel=299, max_fuel=1200, readiness=99, saved=100, status86=0x8000)]),
+    dict(name='event-mode', mode=2, party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1200, max_fuel=1200)]),
+    dict(name='event-hidden', hidden=1, party=[dict(character=0, hp=50, max_hp=50)]),
+    # Slot 0's turn from its start (8008023c: state 3, the bar's move, state 1) into the first command page; the command
+    # ring (the glyph chain 80073e88 links at 80073edc) and the AP dividers (80073b64 at 80073bc0) are the command pages',
+    # not compared here ('skip').
+    dict(name='fei-turn', turn=0, frames=40, skip=['80073edc', '80073bc0'], party=[dict(character=0, hp=50, max_hp=50), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    dict(name='fei-turn-after-idle', turn=0, idle=2, frames=40, skip=['80073edc', '80073bc0'], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+]
+
+
+def main():
+    disc, out = sys.argv[1], sys.argv[2]
+    results = []
+    for case in CASES:
+        m = Machine(disc); m.set_up(case)
+        results.append(dict(case, packets=run(m, case)))
+        print('XENO_RETAIL_HUD_CASE %s packets=%d' % (case['name'], len(results[-1]['packets'])))
+    Path(out).write_text(json.dumps(results, indent=1))
+    print('XENO_RETAIL_HUD_FRAMES cases=%d packets=%d' % (len(results), sum(len(r['packets']) for r in results)))
+
+
+if __name__ == '__main__':
+    main()
