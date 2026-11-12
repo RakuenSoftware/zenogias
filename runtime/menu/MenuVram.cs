@@ -80,6 +80,14 @@ public sealed class MenuVram
         MenuTexts(texts, 4); EquipmentRows(weapon, accessories);
     }
 
+    /// <summary>Equip (801e0f78 -> 801de2c8) for a member: its labels (801e8018(6, ..., 801ea558 + character*6) -> the pair
+    /// uploads of 801e7e68, vbase 4) and the member's equipment rows (801d8ea4).</summary>
+    public void EquipPage(int character, int weapon, ReadOnlySpan<int> accessories)
+    {
+        Span<int> texts = stackalloc int[6]; for (int i = 0; i < 6; i++) texts[i] = _program.Byte(0x801ea558 + (uint)(character * 6 + i));
+        MenuTexts(texts, 4); EquipmentRows(weapon, accessories);
+    }
+
     /// <summary>801d8ea4: the equipment rows of a character page, each pair of rows one text pair of 28h x dh words at
     /// (140h + ((row/2)&amp;1)*20h, 27h + (row/4)*dh): row 0 the weapon (80033848, system text 23), rows 1..3 the accessories
     /// (800337e8, system text 17).</summary>

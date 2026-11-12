@@ -89,6 +89,7 @@ internal static class MenuDrawContracts
             vram.Portrait(slot, character); vram.PartyStrips(slot, character, world.Roster.Get(character).Gear.Id, id => world.Names.Resolve(id, installed[id]));
         }
         if (name == "status") { var record = world.Roster.Get(state.Party[0]); vram.StatusPage(record.WeaponId, record.Accessories); }
+        if (name == "equip") { var record = world.Roster.Get(state.Party[state.Member]); vram.EquipPage(record.Id, record.WeaponId, record.Accessories); }
         return vram;
     }
 

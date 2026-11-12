@@ -80,6 +80,17 @@ public partial class MainMenu
         Show(table);
     }
 
+    /// <summary>Equip (801e0f78 -> 801e05d0) on its member: the page's strips, then its elements (no play-time window).</summary>
+    private void DrawEquip()
+    {
+        if (_program == null || _equip is not { } equip || State.Campaign is null) return;
+        if (_menuVram == null) LoadMenuVram();
+        var record = equip.Character; _menuVram!.EquipPage(record.Id, record.WeaponId, record.Accessories); _presenter.Invalidate();
+        var table = new MenuOrderTable();
+        MenuEquipScreen.Draw(_program, MenuEquipScreen.View(_drawingDisc!, _program, equip, State.Cursor, State.Members), table);
+        Show(table);
+    }
+
     /// <summary>801d2968 redraws the play-time digits every frame; the frame changes when a second passes.</summary>
     private void RedrawTime()
     {
