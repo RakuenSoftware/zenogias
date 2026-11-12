@@ -117,6 +117,7 @@ public static class FieldDiscDocument
                     };
                     if (group.Unshaded) item["unshaded"] = true;
                     else if (group.EnvironmentNormals == null && group.LightNormals.Count == group.Vertices.Count) item["light_normals"] = Floats(group.LightNormals);
+                    if (group.DepthCued) item["depth_cue"] = true;
                     if (billboards != null) item["billboard"] = billboards[index];
                     if (group.Morphs.Count != 0)
                     {

@@ -1,3 +1,5 @@
+using System;
+
 namespace Xeno;
 
 public sealed partial class XenoWorld
@@ -7,10 +9,18 @@ public sealed partial class XenoWorld
     /// keeps its values from battle to battle for the session; it is not part of a save.</summary>
     public ushort[] EnemySharedWords { get; } = new ushort[256];
 
+    /// <summary>8003fa38 rand()'s seed step (8005a1fc = seed * 0x41c64e6d + 0x3039); returns the new seed word. Every battle and
+    /// field rule that draws the kernel random steps it here, so the one generator's draws are counted and ordered in one place.</summary>
+    public uint NextSeed() { RandomSeed = unchecked(RandomSeed * 1103515245u + 12345u); RandomDrawn?.Invoke(RandomSeed); return RandomSeed; }
+
+    /// <summary>Called with the new seed after every draw (checks that count and order the draws, --disc-battle-* with
+    /// XENO_TRACE_RANDOM).</summary>
+    public Action<uint>? RandomDrawn;
+
     /// <summary>8003fa38 rand(): seed 8005a1fc = seed * 0x41c64e6d + 0x3039; returns (seed &gt;&gt; 16) &amp; 0x7fff.</summary>
     public int NextRandom()
     {
-        RandomSeed = unchecked(RandomSeed * 1103515245u + 12345u);
+        NextSeed();
         return (int)((RandomSeed >> 16) & 0x7fff);
     }
 

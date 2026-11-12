@@ -117,7 +117,7 @@ public sealed partial class XenogearsCombatRules
 
     private static int Roll(XenoWorld world)
     {
-        uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;return (int)((seed>>16)&32767);
+        return world.NextRandom();
     }
 
     /// <summary>Retail 8009d3a0: 1 hit, 2 graze, 3 miss.</summary>
@@ -254,6 +254,7 @@ public sealed partial class XenogearsCombatRules
             int amount=result==0?hp:result==1?ep:fuel;if(amount==0)continue;
             foreach(ref var damage in battle.Damage.AsSpan()){damage.Type=-1;damage.Amount=0;}
             battle.Damage[participant.Slot].Type=8+result;battle.Damage[participant.Slot].Amount=amount&0xffff;
+            battle.Records.TurnEndResult(participant.Slot,8+result,amount&0xffff);
             var applied=Execute(world,new CombatCommand(CombatOperation.ApplyDamage),executor);if(!applied.Succeeded)return applied;
         }
         // 80085c10..80085c1c: 800be538(slot, hp, ep, fuel) shows them; its numbers belong to the slot's drawing record

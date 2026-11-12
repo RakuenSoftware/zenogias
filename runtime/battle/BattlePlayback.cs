@@ -64,6 +64,10 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         BattlePoint Point(int at) => new((short)(arenaConfiguration[at] | arenaConfiguration[at + 1] << 8), (short)(arenaConfiguration[at + 2] | arenaConfiguration[at + 3] << 8), (short)(arenaConfiguration[at + 4] | arenaConfiguration[at + 5] << 8));
         Camera.Start(Point(0x482), Point(0x47c));
         Vm.Camera = Camera;
+        // The hit numbers and the total's copies are objects of the update list the tasks are in (800bd3ac / 800be330 ->
+        // 8001d1d8 -> 8001cc18): they run in the battle frame's pass (800be8cc 8001c964) in their places, after the battle's
+        // turn code that ran before the frame.
+        var displays = encounter.State.Displays; displays.Serial = Vm.NextSerial; displays.InFramePass = true; Vm.Objects = displays;
         Vm.MusicFade = (volume, ticks) => MusicFade?.Invoke(volume, ticks);
         Vm.ModuleFile = module => disc.DirectoryFile(BattleEffectBanks.ModuleDirectory, module);
         var state = encounter.State;
@@ -276,6 +280,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         var body = ((uint)gear < (uint)Bodies.Length ? Bodies[gear] : null) ?? throw new BattleEffectException($"Battle event 23 (800aa384): slot {gear} has no drawing record.");
         EventAttack(body, first, "800aa384");
         if ((uint)first < (uint)EventResults.Length) EventResults[first] = 0;
+        _encounter.State.Records.SetType(0, first, 0);
         _gearEvent = true; _eventRecord = true;
         gears.EventAction(gear, mask, action, () => { _gearEvent = false; ended(); });
     }
@@ -347,6 +352,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         // 80085388: record 0's amounts (800c3fe8) 0 and result types (800c4000) ffh, then the target's type.
         Array.Fill(EventResults, 0xff); Array.Fill(EventAmounts, 0);
         EventResults[target] = damageType & 0xff;
+        _encounter.State.Records.ScriptedDamage(target, damageType);
     }
 
     /// <summary>One battle frame of the playback: start the current action's drawing, run the effect tasks, and
@@ -377,15 +383,16 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             LoadAbility(resource); Cast(); asking.AbilityCast = true;
         }
         if (Vm.CastRequest != null && Vm.Actor != null) { Vm.CastRequest = null; RunCast(); }
+        // 800be790: the Gear controllers (800be89c 800a9a50 -> 800a9d88) run before the update list (800be8cc 8001c964).
+        Gears?.Frame();
         Vm.Frame();
         if (!Vm.FrameHeld) FrameAfterTasks(state, playback);
     }
 
-    /// <summary>The battle frame after the effect tasks: the Gears, travel, turn end, the published sprite table and the
+    /// <summary>The battle frame after the effect tasks: travel, turn end, the published sprite table and the
     /// drawing's end.</summary>
     private void FrameAfterTasks(BattleState state, Wol.Engine.Combat.CommandSequence<BattleAction> playback)
     {
-        Gears?.Frame();
         AdvanceTravel();
         AdvanceTurnEnd();
         if (Trace && _travel is { } traced && !traced.Arrived) Console.WriteLine($"TRACE frame {Frames} pos ({traced.Task.S32(0) >> 16},{traced.Task.S32(4) >> 16},{traced.Task.S32(8) >> 16}) v ({traced.Task.S32(0xc)},{traced.Task.S32(0x10)},{traced.Task.S32(0x14)}) g {traced.Task.S32(0x1c)} speed {traced.Task.S32(0x18)} anim {traced.Task.Animation} cursor 0x{traced.Task.Cursor:x} wait {traced.Task.Wait} ground {traced.Task.S16(0x84)}");

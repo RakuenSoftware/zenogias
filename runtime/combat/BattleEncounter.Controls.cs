@@ -37,6 +37,17 @@ public sealed partial class BattleEncounter
         controls.TargetMask=State.SelectedTarget<0?0:1<<State.SelectedTarget;return CommandResult.Success;
     }
     /// <summary>Consume original button edges on the game thread, including input received during playback.</summary>
+    /// <summary>The page one press of a ring direction (0 right, 1 down, 2 left, 3 up) turns to from the current page, as the ring
+    /// shows it (a command the slot's table disables is greyed and not reached), or the current page when the press goes nowhere.
+    /// Changes nothing.</summary>
+    public int RingTarget(int direction)
+    {
+        var controls=State.Controls;
+        if ((uint)direction>3 || (uint)State.Cycle.Slot>=BattleState.SlotCount || controls.Menu is not (1 or 2 or 3 or 4 or 7 or 8 or 9 or 10 or (>=0x10 and <=0x13) or (>=0x15 and <=0x18))) return controls.Menu;
+        var route=_menuRoutes[controls.Menu,direction];
+        return route.Destination!=0 && (route.Disabled==0 || (State[State.Cycle.Slot].CommandTable&route.Disabled)==0) ? route.Destination : controls.Menu;
+    }
+
     public bool SetButtons(int buttons)
     {
         if ((uint)buttons>65535) throw new ArgumentOutOfRangeException(nameof(buttons));

@@ -10,7 +10,9 @@ public sealed partial class BattleEncounter
     {
         if (!ReferenceEquals(World.Battle,State)) return new(false,"The encounter has retired.");
         if(State.Script is {CombatActive:false})return CommandResult.Success;
-        State.Displays.AdvanceTick();State.Selection.AdvanceTick();
+        // The hit display's objects run in the battle frame's update pass when a playback runs it (BattlePlayback: 8001c964).
+        if(!State.Displays.InFramePass)State.Displays.AdvanceTick();
+        State.Selection.AdvanceTick();
         bool clockAdvanced=false;
         for (int transitions=0;transitions<32;transitions++)
         {
@@ -60,6 +62,7 @@ public sealed partial class BattleEncounter
                         bool continues=queue.ExpectedProgram==BattleProgram.PlayerAttack && State.RemainingAp>0 && actor.Hp>0 && (uint)State.SelectedTarget<11 && State[State.SelectedTarget].Hp>0 && !InputEndsTurn(actor);
                         if (returnsHome && queue.ExpectedProgram!=BattleProgram.PlayerApproach && queue.ExpectedProgram!=BattleProgram.PlayerReturn && !continues)
                             queue.Playback.AppendPrepared(new BattleAction(BattleActionKind.Return) { Home=actor.Home,Target=actor.CurrentTarget });
+                        State.Records.Build(State,actor,queue.ExpectedProgram,cycle.Kind,queue.Playback.Preparation);
                     }
                     if (queue.Playback.AwaitingPlayback) return CommandResult.Success;
                     result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.AdvanceSequence));if (!result.Succeeded) return result;

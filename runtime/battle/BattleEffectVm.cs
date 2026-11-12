@@ -149,7 +149,8 @@ public sealed partial class BattleEffectVm
     public bool Paused;
     private readonly List<Watch> _watches = new();
 
-    /// <summary>One battle frame of every task: the battle sprite tick 800bac50 (the VM countdown 80023210, then the motion
+    /// <summary>One battle frame of every task, newest first as the kernel's update list runs (8001c964, <see cref="NextSerial"/>),
+    /// with the list's other objects (<see cref="Objects"/>) in their places: the battle sprite tick 800bac50 (the VM countdown 80023210, then the motion
     /// 80022cdc; again when +ac bit 6 is set), then the per-task watchers (distance task 800bf73c, approach callback
     /// 800b5854) in the order they were armed. A c3 54 met in a task's step runs the screen warp's own VSync loop inside the
     /// opcode (801fc898): the frame stops right after it (<see cref="FrameHeld"/>) while <see cref="HoldFrame"/> plays the
@@ -208,33 +209,35 @@ public sealed partial class BattleEffectVm
 
     private IEnumerable<bool> FrameRun()
     {
-        if (!Paused)
-            foreach (var task in Tasks.ToArray())
+        // 8001c964: the update list newest first (NextSerial); the hit display's objects run in their places.
+        foreach (var (task, serial) in PassOrder())
+        {
+            if (task == null) { Objects!.Update(serial); continue; }
+            if (Paused || task.Released) continue;
+            task.Follow?.Invoke(task);
+            if (task.Ticker == BattleEffectTicker.ModuleDrawing) { if (task.ModuleDrawing!.Tick()) EndTask(task); continue; }
+            // 800bac50 / 800bab0c do nothing while 800c3664 is set (sub 11).
+            if (task.Ticker == BattleEffectTicker.Sprite && CombatantsFrozen) continue;
+            _inTaskLoop = true;
+            if (task.Ticker == BattleEffectTicker.Orbit) { foreach (bool held in Orbit(task)) yield return held; _inTaskLoop = false; if (task.Cursor < 0) EndTask(task); continue; }
+            if (task.Ticker == BattleEffectTicker.Sprite)
             {
-                if (task.Released) continue;
-                task.Follow?.Invoke(task);
-                if (task.Ticker == BattleEffectTicker.ModuleDrawing) { if (task.ModuleDrawing!.Tick()) EndTask(task); continue; }
-                // 800bac50 / 800bab0c do nothing while 800c3664 is set (sub 11).
-                if (task.Ticker == BattleEffectTicker.Sprite && CombatantsFrozen) continue;
-                _inTaskLoop = true;
-                if (task.Ticker == BattleEffectTicker.Orbit) { foreach (bool held in Orbit(task)) yield return held; _inTaskLoop = false; if (task.Cursor < 0) EndTask(task); continue; }
-                if (task.Ticker == BattleEffectTicker.Sprite)
-                {
-                    for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { foreach (bool held in Countdowns(task, 1)) yield return held; Motion(task); }
-                    _inTaskLoop = false; continue;
-                }
-                // 80022df4 / 800bc018: countdown and motion (a controller publishes its position); at the program's end the
-                // task's end callback runs (the default release, or the controller's 800bbee0); with +ac bit 6 a second pass.
-                for (int pass = 0; pass < 2; pass++)
-                {
-                    foreach (bool held in Countdowns(task, FrameSkip + 1)) yield return held;
-                    Motion(task);
-                    if (task.Ticker == BattleEffectTicker.CameraController) Camera!.PublishController(task);
-                    if (task.Cursor < 0) { EndTask(task); break; }
-                    if ((task.SpeedWord & 0x40) == 0) break;
-                }
-                _inTaskLoop = false;
+                for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { foreach (bool held in Countdowns(task, 1)) yield return held; Motion(task); }
+                _inTaskLoop = false; continue;
             }
+            // 80022df4 / 800bc018: countdown and motion (a controller publishes its position); at the program's end the
+            // task's end callback runs (the default release, or the controller's 800bbee0); with +ac bit 6 a second pass.
+            for (int pass = 0; pass < 2; pass++)
+            {
+                foreach (bool held in Countdowns(task, FrameSkip + 1)) yield return held;
+                Motion(task);
+                if (task.Ticker == BattleEffectTicker.CameraController) Camera!.PublishController(task);
+                if (task.Cursor < 0) { EndTask(task); break; }
+                if ((task.SpeedWord & 0x40) == 0) break;
+            }
+            _inTaskLoop = false;
+        }
+        Objects?.EndPass();
         TickWatches();
         TickPins();
         TickArenaTint();

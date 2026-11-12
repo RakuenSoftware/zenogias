@@ -28,10 +28,12 @@ public sealed partial class BattleEffectVm
     /// <summary>800bede8 / 800ab1d8: the window closes, the count is zero.</summary>
     public void CloseTaskCount() { CountedTasks = 0; CountTasks = false; _countWindow++; }
 
-    /// <summary>8001cc18: the task joins the task list, marked and counted while the window is open.</summary>
+    /// <summary>8001cc18: the task joins the task list (at the head of the kernel's update list: <see cref="BattleEffectTask.Serial"/>),
+    /// marked and counted while the window is open.</summary>
     public void Add(BattleEffectTask task)
     {
         if (CountTasks) { task.Counted = true; task.CountWindow = _countWindow; CountedTasks++; }
+        task.Serial = NextSerial();
         Tasks.Add(task);
     }
 

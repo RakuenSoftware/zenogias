@@ -64,7 +64,7 @@ public struct BattleTotalCopy
 /// The total object ends with the action driver (800b8f64 -> 800be0dc) and is not made while the turn-end popup runs
 /// (800c3780, 800be538).
 /// </summary>
-public sealed class BattleDamageDisplays
+public sealed class BattleDamageDisplays : Xeno.Battle.IKernelUpdateObjects
 {
     private readonly BattleDamagePopup[] _popups = new BattleDamagePopup[BattleState.SlotCount];
     private readonly List<BattleTotalCopy> _copies = new();
@@ -90,6 +90,13 @@ public sealed class BattleDamageDisplays
     /// <summary>The kernel's open task-count window (800591ac; 0 closed): numbers and copies made in it count in 80059464 until
     /// they end (the total object, 800d2d68, is the one 800bf720 allows).</summary>
     public Func<int>? CountWindow;
+    /// <summary>The kernel update list's next place (<see cref="Xeno.Battle.BattleEffectVm.NextSerial"/>): the numbers, the total and
+    /// its copies are objects of the list the effect tasks are in (8001d1d8 -> 8001cc18). Null: the display's own count.</summary>
+    public Func<long>? Serial;
+    /// <summary>The battle frame's update pass runs the objects (<see cref="Xeno.Battle.BattleEffectVm.Objects"/>), so the
+    /// encounter's tick does not (<see cref="AdvanceTick"/>).</summary>
+    public bool InFramePass;
+    private long NextOrder() => Serial?.Invoke() ?? ++_order;
 
     /// <summary>The numbers and copies still alive that window <paramref name="window"/> counted.</summary>
     public int Counted(int window)
@@ -108,7 +115,7 @@ public sealed class BattleDamageDisplays
         if ((uint)slot >= BattleState.SlotCount || (uint)kind > 11 || (uint)amount >= 65535) return false;
         if (driver) MakeTotal();
         ref var popup = ref _popups[slot]; long serial = checked(popup.Serial + 1);
-        popup = new() { Kind = kind, Amount = amount, Serial = serial, Order = ++_order, X = body.X, Y = body.Y, Z = body.Z, Side = body.Side, Red = 0x80, Green = 0x80, Blue = 0x80, Code = 0x2d, Timer = 8, Stage = HitStage.Drift, Active = true, CountWindow = CountWindow?.Invoke() ?? 0 };
+        popup = new() { Kind = kind, Amount = amount, Serial = serial, Order = NextOrder(), X = body.X, Y = body.Y, Z = body.Z, Side = body.Side, Red = 0x80, Green = 0x80, Blue = 0x80, Code = 0x2d, Timer = 8, Stage = HitStage.Drift, Active = true, CountWindow = CountWindow?.Invoke() ?? 0 };
         switch (kind)
         {
             case 2: popup.Red = popup.Blue = 0; popup.Code = 0x2c; break;
@@ -129,7 +136,7 @@ public sealed class BattleDamageDisplays
     private void MakeTotal()
     {
         if (TotalShown || Suppressed) return;
-        TotalShown = true; TotalOrder = ++_order; TotalBuilt = false; TotalLast = -1;
+        TotalShown = true; TotalOrder = NextOrder(); TotalBuilt = false; TotalLast = -1;
     }
 
     /// <summary>800be0dc -> 800bdcf8: the total object leaves the lists (800d2d68 = 0).</summary>
@@ -167,52 +174,72 @@ public sealed class BattleDamageDisplays
         int r = Random?.Invoke() ?? throw new InvalidOperationException("The total's drifting copy draws the kernel random (8003fa38), which the hit display was not given.");
         int step = -((r & 3) - 2) * 8; if (step == 0) step = 6;
         var colour = TotalColourOf(TotalKind);
-        _copies.Add(new() { Value = TotalValue, Life = 0x20, Step = step, Scale = 0x2000, Red = colour.Red, Green = colour.Green, Blue = colour.Blue, Order = ++_order, Active = true, CountWindow = CountWindow?.Invoke() ?? 0 });
+        _copies.Add(new() { Value = TotalValue, Life = 0x20, Step = step, Scale = 0x2000, Red = colour.Red, Green = colour.Green, Blue = colour.Blue, Order = NextOrder(), Active = true, CountWindow = CountWindow?.Invoke() ?? 0 });
         TotalBuilt = true; TotalBuiltValue = TotalValue; TotalColour = colour;
     }
 
-    /// <summary>One pass of the update list (8001c964): the numbers newest first, then the copies that were there before it.</summary>
+    /// <summary>One pass of the update list (8001c964) over the display's own objects, newest first (the encounter's tick when no
+    /// battle frame pass runs them, and the oracle checks).</summary>
     public void AdvanceTick()
     {
-        int copies = _copies.Count;
-        Span<int> order = stackalloc int[BattleState.SlotCount]; int count = 0;
-        for (int slot = 0; slot < BattleState.SlotCount; slot++) if ((ActiveMask & (1 << slot)) != 0) order[count++] = slot;
-        // Newest first.
-        for (int i = 1; i < count; i++) for (int j = i; j > 0 && _popups[order[j]].Order > _popups[order[j - 1]].Order; j--) (order[j], order[j - 1]) = (order[j - 1], order[j]);
-        for (int i = 0; i < count; i++)
+        var serials = new List<long>(); Collect(serials);
+        serials.Sort(static (a, b) => b.CompareTo(a));
+        foreach (long serial in serials) Update(serial);
+        EndPass();
+    }
+
+    /// <summary>The numbers and copies in the update list now (the total object's own update draws nothing).</summary>
+    public void Collect(List<long> serials)
+    {
+        for (int slot = 0; slot < BattleState.SlotCount; slot++) if ((ActiveMask & (1 << slot)) != 0) serials.Add(_popups[slot].Order);
+        foreach (var copy in _copies) if (copy.Active) serials.Add(copy.Order);
+    }
+
+    /// <summary>The object's update: a number's stage routine (each starting with 800bdf1c), a copy's 800be11c.</summary>
+    public void Update(long serial)
+    {
+        for (int slot = 0; slot < BattleState.SlotCount; slot++)
+            if ((ActiveMask & (1 << slot)) != 0 && _popups[slot].Order == serial) { UpdateNumber(slot); return; }
+        for (int i = 0; i < _copies.Count; i++)
+            if (_copies[i].Active && _copies[i].Order == serial) { UpdateCopy(i); return; }
+    }
+
+    /// <summary>Copies that ended leave the list.</summary>
+    public void EndPass() => _copies.RemoveAll(static c => !c.Active);
+
+    private void UpdateNumber(int slot)
+    {
+        ref var popup = ref _popups[slot]; popup.Age++;
+        Rebuild();
+        switch (popup.Stage)
         {
-            int slot = order[i]; ref var popup = ref _popups[slot]; popup.Age++;
-            Rebuild();
-            switch (popup.Stage)
-            {
-                case HitStage.Drift:
-                    popup.X += popup.Side ? 0xc0000 : -0xc0000;
-                    if (--popup.Timer < 0) { popup.Timer = 16; popup.Stage = HitStage.Hold; }
-                    break;
-                case HitStage.Hold:
-                    if (--popup.Timer < 0) { popup.Timer = 16; popup.Code = (byte)((popup.Code | 2) & ~1); popup.Stage = HitStage.Fade; }
-                    break;
-                case HitStage.Fade:
-                    popup.Red = Clamp(popup.Red - 8); popup.Green = Clamp(popup.Red - 8); popup.Blue = Clamp(popup.Red - 8);
-                    if (--popup.Timer < 0 || (popup.Red | popup.Green | popup.Blue) == 0) popup.Active = false;
-                    break;
-                case HitStage.Miss:
-                    popup.Red = unchecked((byte)(popup.Red - 2)); popup.Green = unchecked((byte)(popup.Green - 2)); popup.Blue = unchecked((byte)(popup.Blue - 2));
-                    if (--popup.Timer < 0) popup.Active = false;
-                    break;
-            }
-            if (!popup.Active) ActiveMask &= (ushort)~(1 << slot);
+            case HitStage.Drift:
+                popup.X += popup.Side ? 0xc0000 : -0xc0000;
+                if (--popup.Timer < 0) { popup.Timer = 16; popup.Stage = HitStage.Hold; }
+                break;
+            case HitStage.Hold:
+                if (--popup.Timer < 0) { popup.Timer = 16; popup.Code = (byte)((popup.Code | 2) & ~1); popup.Stage = HitStage.Fade; }
+                break;
+            case HitStage.Fade:
+                popup.Red = Clamp(popup.Red - 8); popup.Green = Clamp(popup.Red - 8); popup.Blue = Clamp(popup.Red - 8);
+                if (--popup.Timer < 0 || (popup.Red | popup.Green | popup.Blue) == 0) popup.Active = false;
+                break;
+            case HitStage.Miss:
+                popup.Red = unchecked((byte)(popup.Red - 2)); popup.Green = unchecked((byte)(popup.Green - 2)); popup.Blue = unchecked((byte)(popup.Blue - 2));
+                if (--popup.Timer < 0) popup.Active = false;
+                break;
         }
-        // 800be11c on each copy: angle + step, scale + 330h, colours - 4, the copy ends after 20h frames.
-        for (int i = 0; i < copies; i++)
-        {
-            var copy = _copies[i];
-            copy.Angle = unchecked((ushort)(copy.Angle + copy.Step)); copy.Scale += 0x330;
-            copy.Red = Clamp(copy.Red - 4); copy.Green = Clamp(copy.Green - 4); copy.Blue = Clamp(copy.Blue - 4);
-            if (--copy.Life == 0) copy.Active = false;
-            _copies[i] = copy;
-        }
-        _copies.RemoveAll(static c => !c.Active);
+        if (!popup.Active) ActiveMask &= (ushort)~(1 << slot);
+    }
+
+    /// <summary>800be11c: angle + step, scale + 330h, colours - 4; the copy ends after 20h frames.</summary>
+    private void UpdateCopy(int i)
+    {
+        var copy = _copies[i];
+        copy.Angle = unchecked((ushort)(copy.Angle + copy.Step)); copy.Scale += 0x330;
+        copy.Red = Clamp(copy.Red - 4); copy.Green = Clamp(copy.Green - 4); copy.Blue = Clamp(copy.Blue - 4);
+        if (--copy.Life == 0) copy.Active = false;
+        _copies[i] = copy;
     }
 
     /// <summary>80021ad8(c, d): c + d kept to 0..ffh.</summary>

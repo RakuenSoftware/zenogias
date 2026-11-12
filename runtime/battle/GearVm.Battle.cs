@@ -263,7 +263,8 @@ public sealed partial class GearVm
     /// bit of +10a, fe 800c3d40, fd +20, fc +21, fa 1fh, 1..7fh slot +58-1, else slot 0). For another Gear the goal is
     /// the offset +64..+68 carried through its root drawing matrix (+0c) or, with a record +5a, that record's matrix
     /// composed on it (8004931c), as RotTrans; the root's rotation track (+70) of kind 7/8 takes it as its target. For
-    /// this Gear or a slot without one, the goal is that slot's home (800c3eb0).
+    /// this Gear or a slot without one, the goal is that slot's home (800c3eb0 + slot*1ch +0e/+12/+10, read as halfwords:
+    /// past the eleven combatants, e.g. slot 0dh for an empty +10a, those bytes lie in the action records 800c3fe8).
     /// </summary>
     private void Follow(GearController c)
     {
@@ -287,7 +288,6 @@ public sealed partial class GearVm
             }
             return;
         }
-        if ((uint)slot >= 11) throw new GearProgramException($"Gear {c.Name} (slot {c.Slot}) follows selector {selector:x} (+10a {c.U16(0x10a):x}, 800c3d40 {Host.ActingGear:x}): slot {slot:x} has no Gear and its home 800c3eb0 + {slot:x} * 1ch lies past the eleven combatants.");
         var home = Host.Home(slot);
         c.Set16(0x88, home.X); c.Set16(0x8a, home.Y); c.Set16(0x8c, home.Z);
     }
