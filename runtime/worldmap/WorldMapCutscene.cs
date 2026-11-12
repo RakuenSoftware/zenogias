@@ -103,6 +103,13 @@ public sealed class WorldMapCutscene
     /// 8009cd40 the frame hook, 8009c5bc the draw clock, 8009d554 loop enabled, 8009d7cc exit code, 8009be0c the screen
     /// centre y (SetGeomOffset 0xa0, y), 8009d144 the terrain draw form, 8009d804 the leave countdown.</summary>
     public int Distance, FadeStep, FadeBlend, Fading, Hook, Clock, Enabled, ExitCode, CentreY, DrawForm, Leaving;
+    /// <summary>8009c618: the wave phase the sea surface (80093a5c) adds to each row's angle (the terrain window's start sets it).</summary>
+    public int WavePhase;
+    /// <summary>The kernel generator 8003fa38 the routines draw from: the campaign's one generator (XenoWorld.NextRandom on the
+    /// seed word 8005a1fc). The presentation binds it before the first frame.</summary>
+    public Func<int>? Random { get; set; }
+    /// <summary>One draw of 8003fa38 (0..0x7fff).</summary>
+    public int NextRandom() => (Random ?? throw new InvalidOperationException($"Cutscene mode {Mode} draws the kernel random (8003fa38) without the campaign's generator."))();
     /// <summary>8009cd4c and 8009bd10: the pad's held and pressed words this frame (800712d0 copies them from the kernel).</summary>
     public int Held, Pressed;
     public int Frame { get; private set; }
@@ -278,7 +285,7 @@ public sealed class WorldMapCutscene
 /// <summary>The cutscene routines of the map program, each reimplemented once. Constants are read from the installed
 /// program's own instruction words (each read checks the opcode at its address); a routine not reimplemented is refused with
 /// its address.</summary>
-public static class WorldMapCutsceneRoutines
+public static partial class WorldMapCutsceneRoutines
 {
     public const uint RegisterRoutine = 0x80097718;
 
@@ -292,6 +299,12 @@ public static class WorldMapCutsceneRoutines
         (0x80078948, 0x80078950) => Draw.Flight,
         (0x80077dc8, 0x80077e68) => Path.Instance,
         (0x8007828c, 0x800783e8) => Flight.Instance,
+        (0x80078e2c, 0x80078ea4) => ShakingCamera.Instance,
+        (0x800795e4, 0x80079778) => Descent.Instance,
+        (0x8007a144, 0x8007a1b4) => Wake.Instance,
+        (0x8007a410, 0x8007a430) => Trail.Instance,
+        (0x8007a568, 0x8007a570) => Splash.Instance,
+        (0x800794d8, 0x80079538) => Waves.Instance,
         _ => throw new NotSupportedException($"World-map task {init:x8}/{update:x8} (registered by a cutscene set-up, 80097718) is not converted."),
     };
 
@@ -314,6 +327,9 @@ public static class WorldMapCutsceneRoutines
                 if (call.A0 is not int focus || (uint)focus != 0x8009c5ac) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} starts the terrain window from {call.A0?.ToString("x8") ?? "a computed place"}, not the focus 8009c5ac.");
                 Expect(map.Program, "terrain window start", (0x80097c38, 0x3c04007f), (0x80097c3c, 0x3484ffff), (0x80097c4c, 0xac20bbb8), (0x80097c54, 0xac20c5bc), (0x80097c68, 0xac23bbb4), (0x80097c94, 0xac22bbbc));
                 map.Window[0] = map.Focus[0] & 0x7fffff; map.Window[1] = 0; map.Window[2] = map.Focus[2] & 0x7fffff; map.Clock = 0;
+                // 80097c44 / 80097c5c: the wave phase 8009c618 the sea surface (80093a5c) reads is 0x400.
+                Expect(map.Program, "terrain window start wave phase", (0x80097c44, 0x24020400), (0x80097c5c, 0xac22c618));
+                map.WavePhase = Signed(map.Program, 0x80097c44, 9);
             }
             // 80089160 with no place (a1 = 0): an emitter group started where its own records say (mode 8's clouds, group 0xe).
             else if (call.Target == PlaceRoutine) map.PlaceInstances();

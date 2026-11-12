@@ -177,6 +177,24 @@ public sealed class WorldMapProgram
         if (offset < 0 || offset + size > _program.Length) throw new InvalidDataException($"Address {address:x8} lies outside the world-map program.");
         return (int)offset;
     }
+    /// <summary>The instruction words <see cref="WorldMapPackage.SurfaceHeight"/> reimplements (80093a5c, 80093660, 800935dc):
+    /// the corner offsets, the wave shifts, the split bit, the triangle tables and the plane division.</summary>
+    public void ExpectSurfaceHeight()
+    {
+        if (_surfaceVerified) return;
+        foreach (var (address, code) in new (long, uint)[]
+        {
+            (0x80093a94, 0x00178cc2), (0x80093a98, 0x32310007), (0x80093a9c, 0x00119a40), (0x80093acc, 0x00021100), (0x80093ad0, 0x0002a0c3),
+            (0x80093b0c, 0x00071d03), (0x80093b04, 0x000210c0), (0x80093b54, 0x82c20004), (0x80093ba4, 0x82c20024), (0x80093be4, 0x82c20028),
+            (0x80093c30, 0x30420080), (0x80093c40, 0x8c42b254), (0x80093c54, 0x8c63b25c), (0x80093d00, 0x8c63b244), (0x80093d14, 0x8c63b24c),
+            (0x80093dd4, 0x0c012936), (0x80093de0, 0x0c01235f), (0x80093e44, 0x0c024d77), (0x80093e54, 0x00021300),
+            (0x80093674, 0x8c63d160), (0x80093724, 0x8c24c184), (0x80093618, 0x0043001a),
+        })
+            if (Code(address) != code) throw new System.IO.InvalidDataException($"Unverified surface height routine: {address:x8} holds {Code(address):x8}, expected {code:x8}.");
+        _surfaceVerified = true;
+    }
+    private bool _surfaceVerified;
+
     public short Half(long address) => BinaryPrimitives.ReadInt16LittleEndian(_program.AsSpan(Offset(address, 2)));
     public int Word(long address) => BinaryPrimitives.ReadInt32LittleEndian(_program.AsSpan(Offset(address, 4)));
     public uint Code(long address) => BinaryPrimitives.ReadUInt32LittleEndian(_program.AsSpan(Offset(address, 4)));

@@ -265,6 +265,14 @@ public static class BattlingMath
         return new(unchecked((int)(d2*i3-d3*i2>>12)), unchecked((int)(d3*i1-d1*i3>>12)), unchecked((int)(d1*i2-d2*i1>>12)));
     }
 
+    /// <summary>Kernel OuterProduct0 8004a4d8: as <see cref="OuterProduct12"/> with OP sf=0 (4b70000c): the products are kept
+    /// unshifted (MAC1..3, low 32 bits).</summary>
+    public static BattlingVector OuterProduct0(in BattlingVector a, in BattlingVector b)
+    {
+        long d1=(short)a.X, d2=(short)a.Y, d3=(short)a.Z, i1=(short)b.X, i2=(short)b.Y, i3=(short)b.Z;
+        return new(unchecked((int)(d2*i3-d3*i2)), unchecked((int)(d3*i1-d1*i3)), unchecked((int)(d1*i2-d2*i1)));
+    }
+
     /// <summary>Program 800731f8: multiplies the three columns of the rotation by three s16 factors (4096 = 1.0),
     /// each product shifted right by 12 and saturated to s16.</summary>
     public static void ScaleColumns(ref BattlingMatrix matrix, short x, short y, short z)

@@ -160,7 +160,9 @@ public sealed class WorldMapTasks
     private void StartCutscene(XenoWorld world)
     {
         // 800721e4 / 80038428: the record's sound-effect set (map file b+6), registered for the tasks' sound calls.
-        if (_cutscene!.SoundSetRegistered) _soundSet = _music.Sound.RegisterSet(_music.MapFile(_cutscene.SoundSetFile));
+        // 8003fa38: the routines draw from the campaign's one generator.
+        _cutscene!.Random = world.NextRandom;
+        if (_cutscene.SoundSetRegistered) _soundSet = _music.Sound.RegisterSet(_music.MapFile(_cutscene.SoundSetFile));
         foreach (string actor in new[] { "1", "2", "3" }) if (_scene.Actors.TryGetValue(actor, out var hidden)) hidden.Visible = false;
         _scene.SetControlEnabled(false);
         Run(world, _camera, "camera geometry");

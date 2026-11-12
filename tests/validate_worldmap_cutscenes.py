@@ -28,7 +28,7 @@ from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_M
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.xenogears_disc import XenogearsDisc
-from tests.validate_worldmap_encounters import RETURN,STATE,Sandbox
+from tests.validate_worldmap_encounters import RETURN,SEED,STATE,Sandbox
 from tests.validate_worldmap_package import RetailMap
 
 MODES=0x8009a058
@@ -60,13 +60,17 @@ LOGGED={
     0x8003a2e4:'sound: volume (a0, a1)',
     0x80089160:'effect emitter start (a0 group, a1 -> place, a2)',
     0x800721e4:"the record's sound-effect set load (map file b+6 into [8006259c])",0x80038428:'sound: register a set (a0 = [8006259c])',
+    0x800894c8:'effect emitter group stop (a0 group: clears bit 0x80 of its eight emitters)',
 }
-GTE={0x8004947c:'ApplyMatrixLV',0x80049cec:'ApplyMatrixSV',0x80048d7c:'VectorNormal',0x8004a480:'OuterProduct12',
+GTE={0x8004947c:'ApplyMatrixLV',0x80049cec:'ApplyMatrixSV',0x80048d7c:'VectorNormal',0x8004a480:'OuterProduct12',0x8004a4d8:'OuterProduct0',
      0x8004920c:'MulMatrix0',0x80048c4c:'SquareRoot0'}
 LANDMARKS=0x801c8000         # [8009c620]: the map's landmark instances (0x54 bytes each)
 INSTANCES=128
 PLACE=0x80084580             # the set-up's landmark instance init (filled here from the record's placements, see place())
 VIEW,WINDOW,WINDOW_START=0x8009c808,0x8009bbb4,0x80097bc0
+# The kernel heap (80031bdc allocate a0 bytes, 800320e8 release): the sandbox has no initialised heap, so allocations are
+# served from a cleared arena in order (a task's buffers are its own; their addresses are not compared).
+ALLOCATE_HEAP,RELEASE_HEAP,ARENA,ARENA_END=0x80031bdc,0x800320e8,0x801d4000,0x801f0000
 
 
 def s16(value):return value-0x10000 if value&0x8000 else value
@@ -94,6 +98,8 @@ class Cutscene:
         self.cpu.mem_map(SCRATCH_PAD,0x1000)
         self.cpu.hook_add(UC_HOOK_CODE,self.gte,begin=min(GTE),end=max(GTE))
         for address in LOGGED:self.cpu.hook_add(UC_HOOK_CODE,self.gte,begin=address,end=address)
+        for address in (ALLOCATE_HEAP,RELEASE_HEAP):self.cpu.hook_add(UC_HOOK_CODE,self.heap,begin=address,end=address)
+        self.arena=ARENA;self.memory=None;self.written=set()
         self.saved={};self.log=[]
         # [8009c620]: the landmark instances (a cleared block; place() fills one per placement).
         box.word(0x8009c620,LANDMARKS);box.write(LANDMARKS,bytes(0x54*INSTANCES));self.count=0
@@ -119,6 +125,14 @@ class Cutscene:
         for address,data in self.saved.items():self.box.write(address,data)
         self.saved.clear()
 
+    def heap(self,cpu,address,size,data):
+        value=0
+        if address==ALLOCATE_HEAP:
+            size_=cpu.reg_read(UC_MIPS_REG_A0);value=self.arena;self.arena=(self.arena+size_+7)&~7
+            if self.arena>ARENA_END:raise AssertionError(f'The sandbox heap arena is full ({size_:#x} bytes asked).')
+            self.box.write(value,bytes(size_))
+        cpu.reg_write(UC_MIPS_REG_V0,value);cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA))
+
     def gte(self,cpu,address,size,data):
         if address in LOGGED:
             a0,a1,a2=(cpu.reg_read(r) for r in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2))
@@ -127,12 +141,13 @@ class Cutscene:
             if address==0x80089160:self.log.append([address,a0,int(a1!=0),*(struct.unpack('<3h',self.box.read(a1,6)) if a1 else (0,0,0)),wrap(a2)])
             elif address==0x80039e60:self.log.append([address,a0&0xffff])
             elif address in(0x800721e4,0x80038428):self.log.append([address])
+            elif address==0x800894c8:self.log.append([address,a0])
             elif address==0x8003a2e4:self.log.append([address,a0&0xffff,wrap(a1)])
             else:self.log.append([address,a0&0xffff,wrap(a1),wrap(a2)])
             cpu.reg_write(UC_MIPS_REG_V0,0);cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA));return
         if address not in GTE:return
         a0,a1,a2=(cpu.reg_read(r) for r in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2))
-        if address in(0x80048d7c,0x8004a480,0x8004920c,0x80048c4c):
+        if address in(0x80048d7c,0x8004a480,0x8004a4d8,0x8004920c,0x80048c4c):
             self.gte_more(cpu,address,a0,a1,a2);cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA));return
         m=struct.unpack('<9h',self.box.read(a0,18))
         if address==0x8004947c:
@@ -184,9 +199,11 @@ class Cutscene:
             even=lzc(total)&~1;shift=(31-even)>>1
             factor=table(0x80056b94,mantissa(total,even))
             box.write(a1,struct.pack('<3i',*(wrap(factor*v)>>shift for v in ir)))
-        elif address==0x8004a480:
+        elif address in(0x8004a480,0x8004a4d8):
+            # OP with sf=1 (OuterProduct12) or sf=0 (OuterProduct0, 4b70000c): MAC1..3 stored (swc2 25..27), low 32 bits.
+            shift=12 if address==0x8004a480 else 0
             d=[s16(v&0xffff) for v in struct.unpack('<3i',box.read(a0,12))];i=[s16(v&0xffff) for v in struct.unpack('<3i',box.read(a1,12))]
-            box.write(a2,struct.pack('<3i',*(wrap((x)>>12) for x in (d[1]*i[2]-d[2]*i[1],d[2]*i[0]-d[0]*i[2],d[0]*i[1]-d[1]*i[0]))))
+            box.write(a2,struct.pack('<3i',*(wrap((x)>>shift) for x in (d[1]*i[2]-d[2]*i[1],d[2]*i[0]-d[0]*i[2],d[0]*i[1]-d[1]*i[0]))))
         elif address==0x8004920c:
             m=struct.unpack('<9h',box.read(a0,18));n=struct.unpack('<9h',box.read(a1,18));out=[0]*9
             for column in range(3):
@@ -243,7 +260,7 @@ class Cutscene:
             up=list(struct.unpack('<3i',box.read(CAMERA+0x10,12))),focus=list(struct.unpack('<3i',box.read(FOCUS,12))),
             target=list(struct.unpack('<3i',box.read(TARGET,12))),distance=box.word(DISTANCE),fade_step=box.word(FADE_STEP),
             fade_colour=box.word(FADE_COLOUR),fading=box.word(FADING),hook=box.word(HOOK)&0xffffffff,clock=box.word(CLOCK),
-            enabled=box.word(ENABLED),exit_code=box.word(EXIT_CODE),
+            enabled=box.word(ENABLED),exit_code=box.word(EXIT_CODE),seed=box.word(SEED)&0xffffffff,
             view=list(struct.unpack('<9h',box.read(VIEW,18)))+list(struct.unpack('<3i',box.read(VIEW+0x14,12))),
             window=list(struct.unpack('<3i',box.read(WINDOW,12))))
         # Each landmark instance: +0x20 its rotation, +8 its place (x, y, z), +0x50 the instance it hangs from (index or -1).
@@ -254,6 +271,21 @@ class Cutscene:
         words['instances']=instances
         words['calls']=self.log;self.log=[]
         return slots,words
+
+    def audit(self):
+        """--audit: after each frame, the words that changed outside what the snapshot compares (the task list, the landmark
+        instances, the shared words, the stack, the scratch pad, the heap arena), so a conversion knows the state it leaves
+        out. Pages are compared whole, then word by word where they differ."""
+        compared=[(LIST,LIST+0x2000),(LANDMARKS,LANDMARKS+0x54*INSTANCES),(0x801f0000,0x80200000),(ARENA,ARENA_END)]
+        compared+=[(a,a+n) for a,n in ((ANGLES,6),(CAMERA,0x1c),(FOCUS,12),(TARGET,16),(DISTANCE,4),(FADE_STEP,4),(FADE_COLOUR,4),(FADING,4),(HOOK,4),(CLOCK,4),(ENABLED,4),(EXIT_CODE,4),(VIEW,0x20),(WINDOW,12),(0x8005a1fc,4),(0x8009be3c,4),(0x8009d7f0,4),(HELD,2),(PRESSED,2))]
+        memory=bytes(self.cpu.mem_read(0,0x200000))
+        if self.memory is not None:
+            for page in range(0,0x200000,0x1000):
+                if memory[page:page+0x1000]==self.memory[page:page+0x1000]:continue
+                for at in range(page,page+0x1000,4):
+                    address=0x80000000|at
+                    if memory[at:at+4]!=self.memory[at:at+4] and not any(a<=address<b for a,b in compared):self.written.add(address)
+        self.memory=memory
 
     def frame(self,held,pressed):
         box=self.box
@@ -295,10 +327,17 @@ SCRIPTS={
 
 
 LIMIT=4000
+# The kernel generator's seed word 8005a1fc (8003fa38) at the mode's start, per pad script: the C# owner draws from the
+# campaign's one generator (XenoWorld.NextRandom) started at the same seed.
+SEEDS={'look':0x2545f491,'still':0x1b873593}
 
 
-def run(disc,mode,script,progress):
+def run(disc,mode,script,progress,audit=False):
     box=Sandbox(disc);cut=Cutscene(box)
+    # 80071ef0 (the mode's init) loads the record's metadata and terrain (record mode + 1, 80071b9c): the chunk table
+    # 8009c184 and width 8009d160 the terrain routines read (80093660, 80093a5c).
+    box.load_map(RetailMap(disc,box.program,mode+1))
+    box.word(SEED,SEEDS[script])
     # Campaign words: story progress (field variable word 0, 0x8006ef64 = 0x80070000 - 0x109c); the rest zero, so the
     # minimap shows (+0x1842 = 0).
     state=bytearray(0x2400)
@@ -308,15 +347,24 @@ def run(disc,mode,script,progress):
     plan=cut.setup(mode,bytes(state),disc)
     # 800712d0..80071308: the frame loop starts with the draw buffer 8009bc40, buffer index 1 and the loop enabled.
     box.word(0x8009be3c,0x8009bc40);box.word(0x8009d7f0,1);box.word(ENABLED,1)
+    if audit:cut.audit()
     frames=[];script_pads=SCRIPTS[script]
     # After the script the pad rests until the mode's own tasks end the loop (modes that run a fixed flight).
     for frame in range(LIMIT):
         held,pressed=script_pads[frame] if frame<len(script_pads) else (0,0)
         cut.frame(held,pressed)
+        if audit:cut.audit()
         slots,words=cut.snapshot();frames.append(dict(held=held,pressed=pressed,slots=slots,words=words))
         if words['enabled']==0:break
+    if audit:
+        # Contiguous written ranges with the routines (task code addresses) that wrote them.
+        ranges=[]
+        for address in sorted(cut.written):
+            if ranges and address<=ranges[-1][1]+4:ranges[-1][1]=address
+            else:ranges.append([address,address])
+        for start,end in ranges:print(f'XENO_WORLDMAP_CUTSCENE_AUDIT mode={mode} {start:08x}..{end+3:08x}',flush=True)
     exit_=cut.leave(plan['free'])
-    return dict(mode=mode,script=script,setup=plan['setup'],free=plan['free'],tasks=[[a,b] for a,b in plan['tasks']],calls=plan['calls'],frames=frames,exit=exit_)
+    return dict(mode=mode,script=script,seed=SEEDS[script],setup=plan['setup'],free=plan['free'],tasks=[[a,b] for a,b in plan['tasks']],calls=plan['calls'],frames=frames,exit=exit_)
 
 
 def main():
@@ -326,12 +374,13 @@ def main():
     parser.add_argument('--modes',default='8,11')
     parser.add_argument('--export-cases',type=Path)
     parser.add_argument('--export-setups',type=Path)
+    parser.add_argument('--audit',action='store_true',help='list the memory the frames write that the snapshot does not compare')
     args=parser.parse_args()
     cases=[]
     with XenogearsDisc(args.disc) as disc:
         for mode in (int(value) for value in args.modes.split(',')):
             for script in SCRIPTS:
-                case=run(disc,mode,script,0);cases.append(case)
+                case=run(disc,mode,script,0,args.audit and script=='look');cases.append(case)
                 last=case['frames'][-1]['words']
                 print(f'XENO_WORLDMAP_CUTSCENE mode={mode} script={script} setup={case["setup"]:08x} tasks={" ".join(f"{a:08x}/{b:08x}" for a,b in case["tasks"])} frames={len(case["frames"])} enabled={last["enabled"]} exit_code={last["exit_code"]} angles={last["angles"]} exit={case["exit"]}',flush=True)
         # Every cutscene mode's set-up alone (8..18): the words it leaves and the tasks it registers.

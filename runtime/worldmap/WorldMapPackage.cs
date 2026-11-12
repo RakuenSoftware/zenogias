@@ -1,4 +1,5 @@
 using System;
+using Xeno.Battling;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
@@ -51,6 +52,8 @@ public sealed class WorldMapPackage
     public int Width { get; private init; }
     public int Depth { get; private init; }
     private byte[] _cells = [];
+    /// <summary>The raw terrain b+9 (256 chunks of 2048 bytes) as the program reads it through the chunk table 8009c184.</summary>
+    private byte[] _terrain = [];
     private readonly int[] _originX = new int[16], _originZ = new int[16], _normalX = new int[16], _normalZ = new int[16];
     private readonly int[] _slideX = new int[16], _slideZ = new int[16];
     private readonly bool[] _passable = new bool[8 * 8];
@@ -248,7 +251,7 @@ public sealed class WorldMapPackage
     private void ReadTerrain(ReadOnlySpan<byte> raw)
     {
         if (raw.Length != 256 * 2048) throw new InvalidDataException($"World-map {Configuration} terrain (b+9) is {raw.Length} bytes, not 256 chunks.");
-        TerrainSha256 = Convert.ToHexString(SHA256.HashData(raw)).ToLowerInvariant();
+        TerrainSha256 = Convert.ToHexString(SHA256.HashData(raw)).ToLowerInvariant(); _terrain = raw.ToArray();
         VertexWords = new uint[256 * 256]; Materials = new ushort[256 * 256]; _cells = new byte[256 * 256 * 4];
         for (int chunkZ = 0; chunkZ < 16; chunkZ++) for (int chunkX = 0; chunkX < 16; chunkX++)
         {
@@ -315,6 +318,53 @@ public sealed class WorldMapPackage
         int column = x >> 19, row = z >> 19;
         if ((uint)column >= (uint)Width || (uint)row >= (uint)Depth) throw new ArgumentOutOfRangeException(nameof(x), "The point is outside the world map.");
         return (row * Width + column) * 4;
+    }
+
+    /// <summary>
+    /// 80093a5c: the height of the moving surface (the sea) under a point (x, z in 20.12), in 20.12. 80093660 finds the
+    /// point's vertex word (chunk (z &gt;&gt; 23) * the record's chunks in x + (x &gt;&gt; 23) of the chunk table 8009c184, tile
+    /// bits 1 (x) and 2 (z) of the 0x400-unit halves, then row * 9 + column of the tile's 9x9 words). Each of the cell's four
+    /// corners is its height byte (signed, times 8) plus a wave: (sin(clock + i * 0x200) * 2 sin(phase + j * 0x200)) &gt;&gt; 20,
+    /// i and j the corner's column and row inside the chunk's eighth (bits 19..21 of x and z, plus one for the far corners),
+    /// clock the draw clock 8009c5bc and phase the word 8009c618. Bit 7 of the word's second byte picks the cell's diagonal;
+    /// the point's side of it (table 8009b244..8009b25c) picks the triangle; its normal is OuterProduct0 (8004a4d8) of two
+    /// edges, normalised (VectorNormal 80048d7c); the plane through the triangle's first corner gives the height at the point
+    /// (800935dc, integer division).
+    /// </summary>
+    public int SurfaceHeight(int x, int z, int clock, int phase)
+    {
+        Program.ExpectSurfaceHeight();
+        var record = Program.MapRecords[Configuration];
+        unchecked
+        {
+            int chunk = (short)((z >> 20) / 8 * record.ChunksX + (x >> 20) / 8);
+            int localX = (x >> 12) & 0x7ff, localZ = (z >> 12) & 0x7ff, tile = 0;
+            if (localX >= 0x400) { tile |= 1; localX -= 0x400; }
+            if (localZ >= 0x400) { tile |= 2; localZ -= 0x400; }
+            int word = (short)((localZ >> 4) / 8 * 9 + (localX >> 4) / 8);
+            int at = chunk * 2048 + tile * 0x144 + word * 4;
+            if (chunk < 0 || at + 0x2c > _terrain.Length) throw new ArgumentOutOfRangeException(nameof(x), $"The point ({x:x}, {z:x}) lies outside the record's terrain.");
+            int column = (int)((uint)x >> 19 & 7), row = (int)((uint)z >> 19 & 7);
+            int Corner(int offset, int i, int j)
+            {
+                int wave = BattlingMath.Sin(phase + (j << 9)) << 4 >> 3;
+                return (BattlingMath.Sin(clock + (i << 9)) * wave >> 20) + ((sbyte)_terrain[at + offset] << 3);
+            }
+            int h0 = (short)Corner(0, column, row), h1 = (short)Corner(4, column + 1, row), h2 = (short)Corner(0x24, column, row + 1), h3 = Corner(0x28, column + 1, row + 1);
+            int u = ((x < 0 ? x + 7 : x) >> 3) & 0xffff, v = ((z < 0 ? z + 7 : z) >> 3) & 0xffff;
+            bool split = (_terrain[at + 1] & 0x80) != 0;
+            int side = split ? u * Program.Word(0x8009b254) + -v * Program.Word(0x8009b25c) : (u - 0x10000) * Program.Word(0x8009b244) + -v * Program.Word(0x8009b24c);
+            BattlingVector a, b;
+            if (split) { if (side < 0) { a = new(0x80, h3 - h0, -0x80); b = new(0, h2 - h0, -0x80); } else { a = new(0x80, h1 - h0, 0); b = new(0x80, h3 - h0, -0x80); } }
+            else if (side < 0) { a = new(-0x80, h2 - h1, -0x80); b = new(-0x80, h0 - h1, 0); }
+            else { a = new(0, h3 - h1, -0x80); b = new(-0x80, h2 - h1, -0x80); }
+            var cross = BattlingMath.OuterProduct0(b, a);
+            BattlingMath.Normalize(cross.X, cross.Y, cross.Z, out var normal);
+            int px = (x >> 12) & 0x7f, pz = -((z >> 12) & 0x7f), qx = split ? 0 : 0x80, qy = split ? h0 : h1;
+            if (normal.Y == 0) throw new InvalidOperationException($"80093a5c: the surface triangle under ({x:x}, {z:x}) is vertical (the retail division traps).");
+            int height = (-(normal.X * (px - qx)) - normal.Z * pz) / normal.Y + qy;
+            return height << 12;
+        }
     }
 
     /// <summary>80093f18: the terrain type on the point's side of its cell's split line.</summary>

@@ -24,6 +24,8 @@ internal static class WorldMapCutsceneContracts
         {
             int mode = expected.GetProperty("mode").GetInt32(); string script = expected.GetProperty("script").GetString()!;
             var map = WorldMapCutscene.Start(program, mode, Package(mode));
+            // The kernel generator 8003fa38: the campaign's one generator started at the oracle's seed word 8005a1fc.
+            var world = new XenoWorld { RandomSeed = expected.GetProperty("seed").GetUInt32() }; map.Random = world.NextRandom;
             if (map.Routines.Update != expected.GetProperty("setup").GetUInt32() || map.Routines.Free != expected.GetProperty("free").GetUInt32()) throw new Exception($"Mode {mode}: routines {map.Routines.Update:x8}/{map.Routines.Free:x8} differ from the oracle's.");
             var registered = map.Tasks.Where(slot => slot.Update != 0).Select(slot => (slot.Init, slot.Update)).ToArray();
             var tasks = expected.GetProperty("tasks").EnumerateArray().Select(pair => (pair[0].GetUInt32(), pair[1].GetUInt32())).ToArray();
@@ -71,6 +73,7 @@ internal static class WorldMapCutsceneContracts
                 One("distance", map.Distance); One("fade_step", map.FadeStep); One("fade_colour", map.FadeBlend); One("fading", map.Fading);
                 if ((uint)map.Hook != words.GetProperty("hook").GetUInt32()) throw new Exception($"{where}: hook {map.Hook:x8}.");
                 One("clock", map.Clock); One("enabled", map.Enabled); One("exit_code", map.ExitCode);
+                if (world.RandomSeed != words.GetProperty("seed").GetUInt32()) throw new Exception($"{where}: random seed {world.RandomSeed:x8}, retail {words.GetProperty("seed").GetUInt32():x8}.");
                 frame++; frames++;
             }
             if (!map.Ended) throw new Exception($"Mode {mode} script {script}: the loop did not end where retail's did.");
