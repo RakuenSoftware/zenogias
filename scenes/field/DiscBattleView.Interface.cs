@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Xeno.Combat;
 using Xeno.Disc;
 
@@ -30,6 +31,7 @@ public partial class DiscBattleView
     private CanvasLayer? _hudLayer;
     private Wol.Engine.Ui.ScreenPolygonCanvas? _hudCanvas;
     private readonly BattleHudMember[] _hudMembers = new BattleHudMember[3];
+    private bool _hudOpened;
     /// <summary>The packets of the HUD frame shown last (for validators).</summary>
     public Xeno.Menu.MenuOrderTable? HudFrame => _hudFrame?.Table;
 
@@ -131,6 +133,13 @@ public partial class DiscBattleView
                 actor.Readiness, actor.ReadinessSaved, actor.Status7c, actor.Mounted ? gear.Status84 : character.Status84, actor.Mounted ? gear.Status86 : character.Status86, turn ? 1 : 0, turn);
         }
         int mode = state.Script?.CameraMode ?? 1;
+        if (!_hudOpened)
+        {
+            // The battle opens in HUD mode 2 (80071180) and its first frames run 800764ec, whose 80073538 marks every idle
+            // slot's AP parts drawable before the first command phase (80071304 sets mode 1).
+            _hudOpened = true;
+            _hudFrame.Draw(_hudMembers.Select(m => m with { State = 0, Commanding = false }).ToArray(), 2, false);
+        }
         var table = _hudFrame.Draw(_hudMembers, mode, Playback.Vm.Flag800c492a);
         // 8008a9c0(0) and (1) after the frame's draw: the gauge colours run (8008a144) in modes 1 and 2.
         if (mode != 0) { bool written = _hudFrame.Tick(); written |= _hudFrame.Tick(); if (written) _hudPresenter.Invalidate(); }
