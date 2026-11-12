@@ -375,12 +375,12 @@ public sealed class WorldMapSeaObjectSet
         {
             case (WorldMapThames.InitRoutine, WorldMapThames.UpdateRoutine): return new WorldMapThames(map, slot);
             case (WorldMapDrift.InitRoutine, WorldMapDrift.UpdateRoutine): return new WorldMapDrift(map, slot);
-            case (WorldMapTurnedPair.InitRoutine, WorldMapTurnedPair.UpdateRoutine): return new WorldMapTurnedPair(map, slot);
             case (WorldMapSpinningPair.InitRoutine, WorldMapSpinningPair.UpdateRoutine): return new WorldMapSpinningPair(map, slot);
             case (WorldMapStoryObject.InitRoutine, WorldMapStoryObject.UpdateRoutine): return new WorldMapStoryObject(map, slot);
             case (WorldMapIdleObject.InitRoutine, WorldMapIdleObject.UpdateRoutine): return new WorldMapIdleObject(map, slot);
         }
         foreach (var shape in WorldMapStandingCylinder.Shapes) if ((init, update) == (shape.Init, shape.Update)) return new WorldMapStandingCylinder(map, slot, shape);
+        foreach (var shape in WorldMapTurnedPair.Shapes) if ((init, update) == (shape.Init, shape.Update)) return new WorldMapTurnedPair(map, slot, shape);
         return null;
     }
 

@@ -52,20 +52,23 @@ public abstract class WorldMapSeaObjectTask
 }
 
 /// <summary>
-/// The turned pair 800877e0 / 80087804: the init sets the angle +0x50 to 0 and its step +0x54 to 8; each update adds the step
-/// (low 12 bits) and gives the two instances the table 8009b624 names for the configuration (halfwords at +cfg*4, +2) the
-/// rotation RotMatrix (8003f738) of (0, the instance's placed y angle +0x1a, the angle).
+/// The turned pair: the init sets the angle +0x50 to 0 and its step +0x54 to 8; each update adds the step (low 12 bits) and
+/// gives two instances the rotation RotMatrix (8003f738) of (0, the instance's placed y angle +0x1a, the angle). Two routine
+/// pairs share it: 800877e0 / 80087804 turns the two instances the table 8009b624 names for the configuration (halfwords at
+/// +cfg*4, +2); 80087710 / 80087734 (configuration 0's list) turns instances 12 and 14 (+0x40a / +0x410, +0x4b2 / +0x4b8).
 /// </summary>
 public sealed class WorldMapTurnedPair : WorldMapSeaObjectTask
 {
-    public const uint InitRoutine = 0x800877e0, UpdateRoutine = 0x80087804;
-    private const long Pairs = 0x8009b624;
+    public readonly record struct Shape(uint Init, uint Update, long Table, int First, int Second, (long Start, long End, string Hash) Words);
+    public static readonly Shape Listed = new(0x800877e0, 0x80087804, 0x8009b624, -1, -1, (0x800877e0, 0x80087904, "38f20168d36e4971"));
+    public static readonly Shape Fixed = new(0x80087710, 0x80087734, 0, 12, 14, (0x80087710, 0x800877e0, "3177ab20ba27d65e"));
+    public static readonly Shape[] Shapes = [Listed, Fixed];
     private readonly int _first, _second;
 
-    public WorldMapTurnedPair(WorldMapPackage map, int slot) : base(map, slot, InitRoutine, UpdateRoutine)
+    public WorldMapTurnedPair(WorldMapPackage map, int slot, Shape shape) : base(map, slot, shape.Init, shape.Update)
     {
-        Expect("turned pair task", (0x800877e0, 0x80087904, "38f20168d36e4971"));
-        _first = Table(Pairs, 4); _second = Table(Pairs, 4, 1);
+        Expect("turned pair task", shape.Words);
+        (_first, _second) = shape.First >= 0 ? (shape.First, shape.Second) : (Table(shape.Table, 4), Table(shape.Table, 4, 1));
     }
 
     public override IEnumerable<int> Owned => [_first, _second];

@@ -166,7 +166,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('disc',type=Path,nargs='?',default=repository/'disc1.bin')
     parser.add_argument('--export-cases',type=Path)
-    parser.add_argument('--configurations',default='3,4,5,6,7,8')
+    parser.add_argument('--configurations',default='0,3,4,5,6,7,8')
     args=parser.parse_args()
     # Pad words (800712d0's layout): 0x2000 right, 0x8000 left, 0x1000 up, 0x4000 down, 0x20 circle.
     ram=[(0x2000,0)]*45+[(0,0)]*20+[(0,0x20)]+[(0,0)]*4
@@ -174,7 +174,7 @@ def main():
     cases=[];configurations=[int(value) for value in args.configurations.split(',')]
     with XenogearsDisc(args.disc) as disc:
         for configuration in configurations:
-            thames=configuration<=7
+            thames=3<=configuration<=7
             # Story progress from 0xcd: the Thames sails its route (first placing: route point 0); before, it lies still.
             if thames:
                 cases.append(run(disc,configuration,f'c{configuration}-ram',0xcd,(0,0,0,0),'thames',(-0x140,0),ram))
@@ -190,6 +190,8 @@ def main():
         for configuration,instance in ((6,67),(7,79),(8,64)):
             if configuration in configurations:cases.append(run(disc,configuration,f'c{configuration}-buoy',0x100,(0,0,0,0),instance,None,90))
         if 8 in configurations:cases.append(run(disc,8,'c8-fixed',0x100,(0,0,0,0),0x4b,None,90))
+        # Configuration 0's one object (80087710 / 80087734, the turned pair of instances 12 and 14).
+        if 0 in configurations:cases.append(run(disc,0,'c0-turned',0x10,(0,0,0,0),12,None,90))
     routines=sorted({f'{p[0]:x}/{p[1]:x}' for case in cases for p in case['pairs']})
     print(f'XENO_WORLDMAP_SEA_OBJECTS_ORACLE cases={len(cases)} frames={sum(len(c["frames"]) for c in cases)} configurations={args.configurations} routines={",".join(routines)},8008bfd4,8008c040,8008e078,80093978,80093a5c,8008e034',flush=True)
     if args.export_cases:args.export_cases.write_text(json.dumps(cases,separators=(',',':'))+'\n')
