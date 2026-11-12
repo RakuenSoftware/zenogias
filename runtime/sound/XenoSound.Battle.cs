@@ -127,6 +127,8 @@ public sealed partial class XenoSound
     public void StopSetSounds(uint handle) => Driver.StopSetSounds(handle);
     /// <summary>800b4260 / 801cb038: a set sound on a free channel (80039e60), as the battle effect programs and the menu play them.</summary>
     public void PlaySetSound(int identifier, int sound) => Driver.PlaySetSound(identifier << 16 | sound & 0xffff);
+    /// <summary>80039e18 (the map's cutscenes): the set's sound started without the free-channel search.</summary>
+    public void PlayFixedSetSound(int identifier, int sound) => Driver.PlayFixedSetSound(identifier << 16 | sound & 0xffff);
     /// <summary>801e7f70 (battle event OP31): 80039f18(identifier &lt;&lt; 16 | sound, volume, pan) on a free channel.</summary>
     public void PlaySetSound(int identifier, int sound, int volume, int pan) => Driver.PlaySound(identifier << 16 | sound & 0xffff, volume, pan);
     /// <summary>800b429c / 8008aa40: 80039db8, the reserved last channel.</summary>

@@ -1,4 +1,5 @@
 using System;
+using Xeno.Battling;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
@@ -51,6 +52,8 @@ public sealed class WorldMapPackage
     public int Width { get; private init; }
     public int Depth { get; private init; }
     private byte[] _cells = [];
+    /// <summary>The raw terrain b+9 (256 chunks of 2048 bytes) as the program reads it through the chunk table 8009c184.</summary>
+    private byte[] _terrain = [];
     private readonly int[] _originX = new int[16], _originZ = new int[16], _normalX = new int[16], _normalZ = new int[16];
     private readonly int[] _slideX = new int[16], _slideZ = new int[16];
     private readonly bool[] _passable = new bool[8 * 8];
@@ -89,13 +92,13 @@ public sealed class WorldMapPackage
         return disc.File(index);
     }
 
-    /// <summary>Metadata: count word 0x1a, 26 section offsets and the end offset; sections in header order.</summary>
-    private static readonly string[] SectionNames = ["tables", "models", "collision", "placements", "section_14", "section_18", "names", "section_20", "section_24", "section_28"];
+    /// <summary>Metadata: count word 0x1a, 26 section offsets and the end offset; sections in header order. +0x18 "effects" is
+    /// the emitter table (<see cref="WorldMapEffects"/>).</summary>
+    private static readonly string[] SectionNames = ["tables", "models", "collision", "placements", "section_14", "effects", "names", "section_20", "section_24", "section_28"];
     /// <summary>Sections whose consumer is not established; reading them is refused.</summary>
     public static readonly IReadOnlyDictionary<string, string> Unconverted = new Dictionary<string, string>
     {
         ["section_14"] = "+0x14 (0x6800 bytes, read at 0x80085f5c/0x800862d8): content not identified",
-        ["section_18"] = "+0x18 (0xa800 bytes, read by 0x80088f70..0x80089754): content not identified",
         ["section_20"] = "+0x20 (read at 0x80074e5c): content not identified",
         ["section_24"] = "+0x24 (read at 0x80075034): content not identified",
         ["section_28"] = "+0x28: no reader identified",
@@ -187,7 +190,11 @@ public sealed class WorldMapPackage
             try { Names[name] = XenoText.PlainMessage(names, name); }
             catch (Exception error) when (error is NotSupportedException or InvalidDataException) { LiveNames[name] = error.Message; }
         }
-        for (int group = 0; group < 4; group++)
+        // Groups 0..2 are the movers' (80094238 with the group of the party, Gear or Yggdrasil). Group 3 is read only by the
+        // progress re-resolve 80094364, which the leave path calls (80071140..80071158) only when the exit taken has kind 3;
+        // with no kind-3 exit it is never read, and its pointer need not be valid (record 17's fourth pointer is not).
+        ExitGroups[3] = [];
+        for (int group = 0; group < 3; group++)
         {
             cursor = start + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(start + groupsOffset + group * 4)); var exits = new List<WorldMapExit>();
             while (true)
@@ -204,7 +211,7 @@ public sealed class WorldMapPackage
             ExitGroups[group] = exits.ToArray();
         }
         // Kind 3 re-resolves in group 3 by progress (0x80094364); disc 1 has no such record, so its layout is unproven.
-        bool progress = ExitGroups[3].Length > 0;
+        bool progress = false;
         foreach (var group in ExitGroups) foreach (var exit in group) progress |= exit.Kind == WorldMapExitKind.Progress;
         if (progress) throw new NotSupportedException($"World-map {Configuration} has progress exits (group 3, kind 3, 0x80094364), whose layout is not established.");
     }
@@ -226,20 +233,26 @@ public sealed class WorldMapPackage
     }
 
     /// <summary>Placements (+0x10: count halfword, 16-byte records {model, flags, x, y, z, rx, ry, rz}). The party stands on a
-    /// landmark mesh (+0x0c) only for a placement with the program's collision flag (0x80084d38); no story map of disc 1 has
-    /// one, and the walk-on-mesh path 0x80095748 it would need is not converted, so such a placement is refused.</summary>
+    /// landmark mesh (+0x0c) only for a placement with the program's collision flag (0x80084d38): the flag is kept as data
+    /// (<see cref="CollisionPlacements"/>); the mover refuses where retail would search them (80095414 -> 80084d00 at
+    /// 800955f4, the walk-on-mesh path 0x80095748), see <see cref="WorldMapMover.Move"/>.</summary>
     private void ReadPlacements()
     {
         var (start, end) = _sections["placements"]; int count = BinaryPrimitives.ReadUInt16LittleEndian(Metadata.AsSpan(start));
         if (start + 2 + count * 16 > end) throw new InvalidDataException($"Truncated world-map {Configuration} placement table.");
-        Placements = new WorldMapPlacement[count];
+        Placements = new WorldMapPlacement[count]; var collision = new List<int>();
         for (int index = 0; index < count; index++)
         {
             int at = start + 2 + index * 16;
             var placement = Placements[index] = new(BinaryPrimitives.ReadUInt16LittleEndian(Metadata.AsSpan(at)), BinaryPrimitives.ReadUInt16LittleEndian(Metadata.AsSpan(at + 2)), Half(at + 4), Half(at + 6), Half(at + 8), Half(at + 10), Half(at + 12), Half(at + 14));
-            if ((placement.Flags & Program.LandmarkCollisionFlag) != 0) throw new NotSupportedException($"World-map {Configuration} placement {index} enables landmark collision (+0x0c); the walk-on-mesh path 0x80095748 is not converted.");
+            if ((placement.Flags & Program.LandmarkCollisionFlag) != 0) collision.Add(index);
         }
+        CollisionPlacements = collision.ToArray();
     }
+
+    /// <summary>The placements whose flags carry the program's landmark collision bit (0x80084d38..0x80084d44); the cutscene
+    /// record 16 has one (placement 18). No mode that moves a party runs on such a record.</summary>
+    public int[] CollisionPlacements { get; private set; } = [];
 
     private short Half(int offset) => BinaryPrimitives.ReadInt16LittleEndian(Metadata.AsSpan(offset));
 
@@ -248,7 +261,7 @@ public sealed class WorldMapPackage
     private void ReadTerrain(ReadOnlySpan<byte> raw)
     {
         if (raw.Length != 256 * 2048) throw new InvalidDataException($"World-map {Configuration} terrain (b+9) is {raw.Length} bytes, not 256 chunks.");
-        TerrainSha256 = Convert.ToHexString(SHA256.HashData(raw)).ToLowerInvariant();
+        TerrainSha256 = Convert.ToHexString(SHA256.HashData(raw)).ToLowerInvariant(); _terrain = raw.ToArray();
         VertexWords = new uint[256 * 256]; Materials = new ushort[256 * 256]; _cells = new byte[256 * 256 * 4];
         for (int chunkZ = 0; chunkZ < 16; chunkZ++) for (int chunkX = 0; chunkX < 16; chunkX++)
         {
@@ -315,6 +328,100 @@ public sealed class WorldMapPackage
         int column = x >> 19, row = z >> 19;
         if ((uint)column >= (uint)Width || (uint)row >= (uint)Depth) throw new ArgumentOutOfRangeException(nameof(x), "The point is outside the world map.");
         return (row * Width + column) * 4;
+    }
+
+    /// <summary>
+    /// 80093a5c: the height of the moving surface (the sea) under a point (x, z in 20.12), in 20.12. 80093660 finds the
+    /// point's vertex word (chunk (z &gt;&gt; 23) * the record's chunks in x + (x &gt;&gt; 23) of the chunk table 8009c184, tile
+    /// bits 1 (x) and 2 (z) of the 0x400-unit halves, then row * 9 + column of the tile's 9x9 words). Each of the cell's four
+    /// corners is its height byte (signed, times 8) plus a wave: (sin(clock + i * 0x200) * 2 sin(phase + j * 0x200)) &gt;&gt; 20,
+    /// i and j the corner's column and row inside the chunk's eighth (bits 19..21 of x and z, plus one for the far corners),
+    /// clock the draw clock 8009c5bc and phase the word 8009c618. Bit 7 of the word's second byte picks the cell's diagonal;
+    /// the point's side of it (table 8009b244..8009b25c) picks the triangle; its normal is OuterProduct0 (8004a4d8) of two
+    /// edges, normalised (VectorNormal 80048d7c); the plane through the triangle's first corner gives the height at the point
+    /// (800935dc, integer division).
+    /// </summary>
+    public int SurfaceHeight(int x, int z, int clock, int phase)
+    {
+        Program.ExpectSurfaceHeight();
+        int at = VertexAt(x, z);
+        unchecked
+        {
+            int column = (int)((uint)x >> 19 & 7), row = (int)((uint)z >> 19 & 7);
+            int Corner(int offset, int i, int j)
+            {
+                int wave = BattlingMath.Sin(phase + (j << 9)) << 4 >> 3;
+                return (BattlingMath.Sin(clock + (i << 9)) * wave >> 20) + ((sbyte)_terrain[at + offset] << 3);
+            }
+            int h0 = (short)Corner(0, column, row), h1 = (short)Corner(4, column + 1, row), h2 = (short)Corner(0x24, column, row + 1), h3 = Corner(0x28, column + 1, row + 1);
+            bool split = (_terrain[at + 1] & 0x80) != 0;
+            var normal = TriangleNormal(x, z, split, h0, h1, h2, h3, 0x80);
+            int px = (x >> 12) & 0x7f, pz = -((z >> 12) & 0x7f), qx = split ? 0 : 0x80, qy = split ? h0 : h1;
+            if (normal.Y == 0) throw new InvalidOperationException($"80093a5c: the surface triangle under ({x:x}, {z:x}) is vertical (the retail division traps).");
+            int height = (-(normal.X * (px - qx)) - normal.Z * pz) / normal.Y + qy;
+            return height << 12;
+        }
+    }
+
+    /// <summary>
+    /// 80093978: the terrain's height under a point (x, z in 20.12), in 20.12 (as the player task's 8008a3e0 places a party).
+    /// The same cell triangle as <see cref="SurfaceHeight"/> without the wave: the corners are the height bytes, the edges
+    /// 0x10 (80093740: OuterProduct0 8004a4d8 of two edges, normalised by VectorNormal 80048d7c); the point (x / 8, z / 8 in
+    /// the cell's 16 bits) on the plane through the first corner (0 or 0x10000, the byte &lt;&lt; 12) by 800935dc, shifted
+    /// left by 3.
+    /// </summary>
+    public int GroundHeight(int x, int z)
+    {
+        Program.ExpectGroundHeight();
+        int at = VertexAt(x, z);
+        unchecked
+        {
+            int h0 = (sbyte)_terrain[at], h1 = (sbyte)_terrain[at + 4], h2 = (sbyte)_terrain[at + 0x24], h3 = (sbyte)_terrain[at + 0x28];
+            bool split = (_terrain[at + 1] & 0x80) != 0;
+            var normal = TriangleNormal(x, z, split, h0, h1, h2, h3, 0x10);
+            int px = ((x < 0 ? x + 7 : x) >> 3) & 0xffff, pz = -(((z < 0 ? z + 7 : z) >> 3) & 0xffff), qx = split ? 0 : 0x10000, qy = (split ? h0 : h1) << 12;
+            if (normal.Y == 0) throw new InvalidOperationException($"80093978: the terrain triangle under ({x:x}, {z:x}) is vertical (the retail division traps).");
+            int height = (-(normal.X * (px - qx)) - normal.Z * pz) / normal.Y + qy;
+            return height << 3;
+        }
+    }
+
+    /// <summary>80093660: the offset in the terrain of the point's vertex word (chunk (z &gt;&gt; 23) * the record's chunks in x +
+    /// (x &gt;&gt; 23) of the chunk table 8009c184, tile bits 1 (x) and 2 (z) of the 0x400-unit halves, then row * 9 + column
+    /// of the tile's 9x9 words).</summary>
+    private int VertexAt(int x, int z)
+    {
+        var record = Program.MapRecords[Configuration];
+        unchecked
+        {
+            int chunk = (short)((z >> 20) / 8 * record.ChunksX + (x >> 20) / 8);
+            int localX = (x >> 12) & 0x7ff, localZ = (z >> 12) & 0x7ff, tile = 0;
+            if (localX >= 0x400) { tile |= 1; localX -= 0x400; }
+            if (localZ >= 0x400) { tile |= 2; localZ -= 0x400; }
+            int word = (short)((localZ >> 4) / 8 * 9 + (localX >> 4) / 8);
+            int at = chunk * 2048 + tile * 0x144 + word * 4;
+            if (chunk < 0 || at + 0x2c > _terrain.Length) throw new ArgumentOutOfRangeException(nameof(x), $"The point ({x:x}, {z:x}) lies outside the record's terrain.");
+            return at;
+        }
+    }
+
+    /// <summary>The normal of the point's cell triangle (80093740 / 80093a5c): bit 7 of the vertex word's second byte picks the
+    /// diagonal, the point's side of it (table 8009b244..8009b25c) the triangle; two edges of the given length with the corner
+    /// height differences, OuterProduct0 (8004a4d8) of the second and the first, VectorNormal (80048d7c).</summary>
+    private BattlingDirection TriangleNormal(int x, int z, bool split, int h0, int h1, int h2, int h3, int edge)
+    {
+        unchecked
+        {
+            int u = ((x < 0 ? x + 7 : x) >> 3) & 0xffff, v = ((z < 0 ? z + 7 : z) >> 3) & 0xffff;
+            int side = split ? u * Program.Word(0x8009b254) + -v * Program.Word(0x8009b25c) : (u - 0x10000) * Program.Word(0x8009b244) + -v * Program.Word(0x8009b24c);
+            BattlingVector a, b;
+            if (split) { if (side < 0) { a = new(edge, h3 - h0, -edge); b = new(0, h2 - h0, -edge); } else { a = new(edge, h1 - h0, 0); b = new(edge, h3 - h0, -edge); } }
+            else if (side < 0) { a = new(-edge, h2 - h1, -edge); b = new(-edge, h0 - h1, 0); }
+            else { a = new(0, h3 - h1, -edge); b = new(-edge, h2 - h1, -edge); }
+            var cross = BattlingMath.OuterProduct0(b, a);
+            BattlingMath.Normalize(cross.X, cross.Y, cross.Z, out var normal);
+            return normal;
+        }
     }
 
     /// <summary>80093f18: the terrain type on the point's side of its cell's split line.</summary>

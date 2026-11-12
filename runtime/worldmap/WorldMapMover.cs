@@ -14,10 +14,12 @@ public static class WorldMapMover
 {
     private const int CellMask = unchecked((int)0xfff80000), Cell = 0x80000;
 
-    /// <summary>80093354: positions wrap at the map's extent (16 chunks of 1 &lt;&lt; 23).</summary>
+    /// <summary>80093354 (the one implementation): a place's x and z (20.12) kept inside the map, the record's chunks in x and z
+    /// (8009d160, 8009d2b4) shifted left by 23.</summary>
     public static void Wrap(ref int x, ref int z, WorldMapPackage map)
     {
-        int width = map.Width << 19, depth = map.Depth << 19;
+        var record = map.Program.MapRecords[map.Configuration];
+        int width = record.ChunksX << 23, depth = record.ChunksZ << 23;
         if (x >= width) x -= width;
         if (x < 0) x += width;
         if (z >= depth) z -= depth;
@@ -94,6 +96,9 @@ public static class WorldMapMover
     /// axis signed by the step, or zero).</summary>
     public static int Move(WorldMapPackage map, int mover, int px, int pz, int vx, int vz, int distance, out int outX, out int outZ)
     {
+        // 800955f4: the mover searches the landmark meshes (80084d00) of placements with the collision flag; that walk-on-mesh
+        // path (0x80095748) is not converted.
+        if (map.CollisionPlacements.Length > 0) throw new NotSupportedException($"World-map {map.Configuration} placement {map.CollisionPlacements[0]} enables landmark collision (+0x0c); the mover's walk-on-mesh path 0x80095748 is not converted.");
         int edge = Edge(map, mover, px, pz, vx, vz, distance, out int stopX, out int stopZ);
         switch (edge)
         {

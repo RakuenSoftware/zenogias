@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Xeno.Tests;
 
@@ -24,10 +25,12 @@ public partial class ValidateDiscWorldMap : Node
 {
     private static readonly Dictionary<string, string> Directions = new() { ["up"] = "ui_up", ["down"] = "ui_down", ["left"] = "ui_left", ["right"] = "ui_right" };
     /// <summary>Buttons a walk step may hold besides the directions: cross (cancel) and the shoulder buttons L1 / R1.</summary>
-    private static readonly Dictionary<string, string> Buttons = new() { ["confirm"] = "ui_accept", ["cancel"] = "ui_cancel", ["l1"] = "field_camera_left", ["r1"] = "field_camera_right", ["l2r2"] = "field_l2+field_r2" };
+    private static readonly Dictionary<string, string> Buttons = new() { ["confirm"] = "ui_accept", ["cancel"] = "ui_cancel", ["l1"] = "field_camera_left", ["r1"] = "field_camera_right", ["l2r2"] = "field_l2+field_r2", ["start"] = "field_start", ["select"] = "field_select" };
     private string _capture = ""; private int _captures;
     private string? _held;
-    private int _dismountTick = -1;
+    private int _dismountTick = -1, _boardTick = -1;
+    /// <summary>The map's start pause as a player sees it: when it began, the play time and party place it found.</summary>
+    private int _pauseTick = -1, _pauses; private uint _pausePlayTime; private (int X, int Z) _pausePlace;
 
     private static List<(string? Action, int Ticks)> Walk(string text)
     {
@@ -170,7 +173,21 @@ public partial class ValidateDiscWorldMap : Node
                         GD.Print($"DISC_WORLDMAP battle start tick={tick} from={(battleField == TitleLoop.WorldMapField ? "map" : "field")} field={request.Field} formation={request.Formation} entry={request.Entry} resume={request.Resume} map_block={(request.Encounters != null ? 1 : 0)} gold={goldBefore} fei_exp_to_next={expBefore}");
                     }
                     if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Field.Visible && (tick % 900 == 300)) await Capture("battle");
-                    confirmAge++; Hold(confirmAge % 12 < 2 ? "ui_accept" : null);
+                    // A player confirms the ring's command; on the attack page on foot they press the attack buttons the
+                    // remaining AP buys (AttackStrings), in a Gear they play the Gear page (GearPlayer).
+                    confirmAge++;
+                    string press = "ui_accept";
+                    if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { PlayerCanAct: true } fighting)
+                    {
+                        var acting = fighting.State; int buttons = acting[acting.Cycle.Slot].Mounted ? GearPlayer.Command(fighting, booster: true) : acting.Controls.AttackPage ? AttackStrings.Button(acting) : 0x20;
+                        press = PadAction(buttons) ?? "ui_accept";
+                    }
+                    Hold(confirmAge % 12 < 2 ? press : null);
+                    if (IsInstanceValid(loop.DiscBattle) && tick % 300 == 0)
+                    {
+                        var encounter = loop.DiscBattle!.Encounter; var state = encounter.State; int actor = state.Cycle.Slot;
+                        GD.Print($"DISC_WORLDMAP battle state tick={tick} phase={state.Phase} stage={state.Cycle.Stage} slot={actor} can_act={encounter.PlayerCanAct} menu={state.Controls.Menu:x} attack_page={state.Controls.AttackPage} selection={state.Selection.Stage} target={state.SelectedTarget} ap={state.RemainingAp} chain={state.Chain} inputs={state.InputCount} hp=[{string.Join(',', System.Linq.Enumerable.Range(0, 11).Where(slot => state[slot].Filled).Select(slot => $"{slot}:{state[slot].Hp}{(state[slot].Mounted ? "m" : "")}"))}]");
+                    }
                     loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     continue;
                 }
@@ -178,6 +195,8 @@ public partial class ValidateDiscWorldMap : Node
                 {
                     if (loop.Paused) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
                     inBattle = false; Hold(null);
+                    // A lost battle ends the campaign (game over): the title takes over.
+                    if (world == null) throw new InvalidOperationException($"The battle was lost at tick {tick}: the campaign ended (game over), field {loop.FieldId}.");
                     var result = (Combat.BattleExit)world!.Variables.Read(Combat.BattleEncounter.FieldResultVariable, false);
                     long exp = world.Roster.Get(0).PhysicalExpRemaining;
                     GD.Print($"DISC_WORLDMAP battle end tick={tick} result={result} back_in={loop.FieldId} gold={goldBefore}->{world.Gold} fei_exp_to_next={expBefore}->{exp}");
@@ -242,9 +261,27 @@ public partial class ValidateDiscWorldMap : Node
                         }
                     }
                     var owner = loop.FieldView.ScriptState!.WorldMap!;
+                    // 8007634c: start pauses the map; nothing moves and the play time stands until start again.
+                    if (loop.FieldView.WorldMapTasks.Paused && _pauseTick < 0) { _pauseTick = tick; _pausePlayTime = world!.PlayTime; _pausePlace = (owner.X, owner.Z); GD.Print($"DISC_WORLDMAP paused tick={tick} play_time={world.PlayTime} at=({owner.X >> 12},{owner.Z >> 12})"); }
+                    if (_pauseTick >= 0 && loop.FieldView.WorldMapTasks.Paused && tick - _pauseTick == 30) await Capture("paused");
+                    if (_pauseTick >= 0 && !loop.FieldView.WorldMapTasks.Paused)
+                    {
+                        bool kept = world!.PlayTime - _pausePlayTime <= 2 && (owner.X, owner.Z) == _pausePlace; _pauses++;
+                        GD.Print($"DISC_WORLDMAP resumed tick={tick} paused_ticks={tick - _pauseTick} play_time={_pausePlayTime}->{world.PlayTime} at=({owner.X >> 12},{owner.Z >> 12}) kept={kept}");
+                        if (!kept) throw new InvalidOperationException("The map moved or the play time ran during its pause.");
+                        summary += $" paused={tick - _pauseTick}ticks:kept"; _pauseTick = -1;
+                    }
                     if (owner.Gear == null && owner.Mounted == 0 && summary.Contains(" gear_seen=1") && !summary.Contains(" dismounted=")) { summary += $" dismounted=({owner.X >> 12},{owner.Z >> 12})"; _dismountTick = tick; }
                     if (_dismountTick >= 0 && (tick - _dismountTick) is 20 or 200) { var p = Position(loop); GD.Print($"DISC_WORLDMAP on foot tick={tick} at=({p?.X:0},{p?.Z:0}) mounted={owner.Mounted}"); await Capture("on-foot"); }
                     if (owner.Gear != null && !summary.Contains(" gear_seen=1")) summary += " gear_seen=1";
+                    // 80075d4c: L2+R2 on foot seats the party in its parked Gears again (+0x183c keeps the bytes before).
+                    if (owner.Gear != null && summary.Contains(" dismounted=") && !summary.Contains(" boarded="))
+                    {
+                        summary += $" boarded=({owner.Gear.X >> 12},{owner.Gear.Z >> 12}):copy={string.Join(',', world!.WorldMap.GearCopy)}:words={world.Variables.Read(0x2a, false):x}";
+                        GD.Print($"DISC_WORLDMAP boarded tick={tick} gear=({owner.Gear.X >> 12},{owner.Gear.Z >> 12}) followers={(owner.Followers[0] != null ? 1 : 0)},{(owner.Followers[1] != null ? 1 : 0)} copy={string.Join(',', world.WorldMap.GearCopy)}");
+                        _boardTick = tick;
+                    }
+                    if (_boardTick >= 0 && tick - _boardTick is 30 or 240) { GD.Print($"DISC_WORLDMAP in Gear tick={tick} gear=({owner.Gear?.X >> 12},{owner.Gear?.Z >> 12}) state={owner.Gear?.State}"); await Capture("boarded"); }
                     if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} prompt=\"{(loop.FieldView.Field.InputPrompt.Visible ? loop.FieldView.Field.InputPrompt.Text : "")}\"");
                     // A shown exit name (stage 2): confirm enters it as a player does.
                     if (stage == 2 && loop.FieldView.Field.InputPrompt.Visible && exitRoute is null or { Done: true }) { confirmAge++; Hold(confirmAge % 12 < 2 ? "ui_accept" : null); loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
@@ -278,6 +315,15 @@ public partial class ValidateDiscWorldMap : Node
         catch (Exception error) { GD.PrintErr("DISC_WORLDMAP error " + error); await Capture("error"); }
         Hold(null);
         GetTree().Quit(code);
+    }
+
+    /// <summary>The Godot actions that stand for a pad word (TitleLoop.SourceButtons), joined as Hold takes them.</summary>
+    private static string? PadAction(int buttons)
+    {
+        var actions = new List<string>();
+        foreach (var (bit, action) in new[] { (0x10, "battle_medium"), (0x20, "ui_accept"), (0x40, "ui_cancel"), (0x80, "field_jump"), (0x4, "field_camera_left"), (0x8, "field_camera_right"), (0x1000, "ui_up"), (0x2000, "ui_right"), (0x4000, "ui_down"), (0x8000, "ui_left") })
+            if ((buttons & bit) != 0) actions.Add(action);
+        return actions.Count == 0 ? null : string.Join('+', actions);
     }
 
     /// <summary>The controlled party member's place: field units (the interpreter's actor words) in a field, map units on the map.</summary>

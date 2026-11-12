@@ -39,6 +39,10 @@ public sealed class WorldMapTravelState
     /// <summary>+0x1856: set to 1 by fe d7 (80087b3c). No reader was found in the world-map program.</summary>
     public ushort DriftScriptMark;
 
+    /// <summary>+0x183c, +0x183e, +0x1840: the in-Gear bytes of party slots 0..2 as they were before the map's last L2+R2
+    /// (80071594..800715b8 copy +0x22b1..+0x22b3 here; 80075d4c compares the two). No field instruction touches them.</summary>
+    public readonly ushort[] GearCopy = new ushort[3];
+
     /// <summary>+0x1842: the minimap is drawn while this word is 0 (80071b6c -> 800740b8). Select toggles it in the
     /// map loop (8007186c..8007188c); no field instruction touches it.</summary>
     public ushort Minimap;
@@ -68,6 +72,7 @@ public sealed class WorldMapTravelState
         if (Minimap != 0) writer.WriteNumber("minimap",Minimap);
         if (Resume != 0) writer.WriteNumber("resume",Resume);
         if (Array.Exists(Saved, word => word != 0)) { writer.WriteStartArray("saved"); foreach (ushort word in Saved) writer.WriteNumberValue(word); writer.WriteEndArray(); }
+        if (Array.Exists(GearCopy, word => word != 0)) { writer.WriteStartArray("gear_copy"); foreach (ushort word in GearCopy) writer.WriteNumberValue(word); writer.WriteEndArray(); }
         writer.WriteStartArray("thames"); writer.WriteNumberValue(ThamesX); writer.WriteNumberValue(ThamesZ); writer.WriteNumberValue(ThamesRoute); writer.WriteNumberValue(ThamesPlaced); writer.WriteEndArray();
         writer.WriteStartArray("drift"); writer.WriteNumberValue(DriftLowX); writer.WriteNumberValue(DriftX); writer.WriteNumberValue(DriftLowZ); writer.WriteNumberValue(DriftZ); writer.WriteNumberValue(DriftPlaced); writer.WriteNumberValue(DriftScriptMark); writer.WriteEndArray();
         writer.WriteEndObject();
@@ -88,6 +93,7 @@ public sealed class WorldMapTravelState
         Minimap=source.TryGetProperty("minimap",out var minimap)?minimap.GetUInt16():(ushort)0;
         Resume=source.TryGetProperty("resume",out var resume)?resume.GetUInt16():(ushort)0;
         if (source.TryGetProperty("saved",out _)) Words(source,"saved",Saved); else Array.Clear(Saved);
+        if (source.TryGetProperty("gear_copy",out _)) Words(source,"gear_copy",GearCopy); else Array.Clear(GearCopy);
         Words(source,"thames",words[..4]); (ThamesX,ThamesZ,ThamesRoute,ThamesPlaced)=(words[0],words[1],words[2],words[3]);
         Words(source,"drift",words); (DriftLowX,DriftX,DriftLowZ,DriftZ,DriftPlaced,DriftScriptMark)=(words[0],words[1],words[2],words[3],words[4],words[5]);
     }
