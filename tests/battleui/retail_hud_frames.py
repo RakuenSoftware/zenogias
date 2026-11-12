@@ -219,13 +219,17 @@ def seed(m, case):
         else: m.w(entity + 0x4c, member['hp'], 'H'); m.w(entity + 0x4e, member['max_hp'], 'H')
         m.w(0x800d2e06 + slot * 2, member.get('readiness', 0), 'H'); m.w(0x800d2df0 + slot * 2, member.get('saved', 100), 'H')
         m.w(WORK2 + 0x7c + slot, 1, 'B')
+        if 'turn_ap' in member: m.w(0x800d32a4 + slot * 8, member['turn_ap'], 'B')
     m.w(LAYOUT, filled - 1, 'B'); m.w(MODE, case.get('mode', 1), 'B'); m.w(HIDDEN, case.get('hidden', 0), 'B')
 
 
 def run(m, case):
     seed(m, case); m.w(BUFFER, 0)
     if 'turn' in case:
-        # The frame recorded is the last drawn one: the turn's HUD draws before its tick, so draw once more.
+        # Idle frames first (the HUD as it stands before the turn), then the turn; the frame recorded is the last drawn one:
+        # the turn's HUD draws before its tick, so draw once more.
+        for _ in range(case.get('idle', 0)):
+            m.clear_ot(); m.call(0x80076548); m.w(BUFFER, m.r(BUFFER) ^ 1)
         m.turn(case['turn'], case.get('frames', 40)); m.clear_ot(); m.linker.clear(); m.call(0x80076548)
     else:
         for _ in range(case.get('frames', 2)):
@@ -248,6 +252,7 @@ CASES = [
     # ring (the glyph chain 80073e88 links at 80073edc) and the AP dividers (80073b64 at 80073bc0) are the command pages',
     # not compared here ('skip').
     dict(name='fei-turn', turn=0, frames=40, skip=['80073edc', '80073bc0'], party=[dict(character=0, hp=50, max_hp=50), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    dict(name='fei-turn-after-idle', turn=0, idle=2, frames=40, skip=['80073edc', '80073bc0'], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
 ]
 
 

@@ -41,6 +41,12 @@ internal static class HudFrames
             var frame = new BattleHudFrame(source);
             int mode = item.TryGetProperty("mode", out var mo) ? mo.GetInt32() : 1;
             bool hidden = item.TryGetProperty("hidden", out var hi) && hi.GetInt32() != 0;
+            // Idle frames before the turn, as the oracle drew them.
+            if (turn >= 0 && item.TryGetProperty("idle", out var idle))
+            {
+                var waiting = party.Select(m => m with { State = 0, Commanding = false }).ToArray();
+                for (int i = 0; i < idle.GetInt32(); i++) frame.Draw(waiting, mode, hidden);
+            }
             // The turn case ran two frame ticks a frame (8008a9c0(0) and (1)).
             if (turn >= 0) for (int tick = 0; tick < 2 * (item.TryGetProperty("frames", out var fr) ? fr.GetInt32() : 40); tick++) frame.Tick();
             var ours = frame.Draw(party, mode, hidden).Drawn().ToList();

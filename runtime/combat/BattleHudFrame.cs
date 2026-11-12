@@ -105,6 +105,9 @@ public sealed class BattleHudFrame
     private static readonly int[] GaugeRowOffsets = [-1, 0, -2, -3];
     private const int GaugeRowWords = 0xc6;
     private int _ticks, _cycle;
+    /// <summary>work2+cch+slot: the slot's AP / fuel parts are drawable (set by 80073538 on an idle frame, kept through an
+    /// on-foot turn).</summary>
+    private readonly bool[] _drawable = new bool[3];
 
     public BattleHudFrame(BattleHudSource source)
     {
@@ -141,9 +144,10 @@ public sealed class BattleHudFrame
         int filled = 0; foreach (var member in party) if (member.Filled) filled++;
         if (filled == 0) return Table;
         int layout = filled - 1;
-        // 800764ec (mode 2, while a battle event runs) builds but links none of the party window: only 80073fb8's draw modes.
-        if (mode != 1) { DrawModes(party, mode); return Table; }
-        Span<bool> drawable = stackalloc bool[3];
+        var drawable = _drawable;
+        // 800764ec (mode 2, while a battle event runs) runs 80073538 but links none of the party window: only 80073fb8's
+        // draw modes.
+        bool linked = mode == 1;
         // 80073b64: the Time labels (pool 2e08h + 320h * slot) of the idle slots (80073538 state 0); a slot taking its turn
         // (state 1, once 800765c4 / 80076710 have moved the bar to the command area) has its bar frame there instead:
         // 80025fa8 with glyph 52h, then 53h in shadow, at (10h, 98h), scale 1000h, angle c00h (80073838) into the fourth pool
@@ -151,12 +155,15 @@ public sealed class BattleHudFrame
         // not drawable (800739b4 clears work2+cch+slot). The move itself (states 3 and 2, 80076710) is drawn as settled.
         for (int slot = 0; slot < 3; slot++)
         {
-            var member = party[slot]; if (!member.Filled || member.State != 0) continue;
+            var member = party[slot]; if (!member.Filled) { drawable[slot] = false; continue; }
+            // 80073988: a slot past its bar's move keeps its AP parts drawable on foot, a mounted one (not character 7) not.
+            if (member.State != 0) { if (member.Mounted && member.Character != 7) drawable[slot] = false; continue; }
             int count = 0;
             if (!BattlePartyWindow.AppendTimeLabel(_labels, ref count, _source.Offsets, layout, slot)) throw new InvalidDataException("Unrepresentable Time label.");
-            foreach (var label in _labels.AsSpan(0, count)) Glyph(label.Glyph, label.X, label.Y, label.Scale, label.Shadow);
+            if (linked) foreach (var label in _labels.AsSpan(0, count)) Glyph(label.Glyph, label.X, label.Y, label.Scale, label.Shadow);
             drawable[slot] = true;
         }
+        if (!linked) { DrawModes(party, mode); return Table; }
         // The command area's frame is built into the fourth label pool (work+3768h), linked after the three slots'.
         foreach (var member in party)
             if (member.Filled && member.State != 0) { Rotated(0x52, 0x10, 0x98, 0x1000, 0xc00); Rotated(0x53, 0x10, 0x98, 0x1000, 0xc00, shadow: true); break; }

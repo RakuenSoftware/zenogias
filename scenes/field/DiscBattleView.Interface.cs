@@ -126,7 +126,7 @@ public partial class DiscBattleView
             var character = actor.Character; var gear = character.Gear;
             bool turn = state.Cycle.Stage == TurnStage.Active && state.Cycle.Slot == slot;
             _hudMembers[slot] = new(true, character.Id, actor.Mounted, actor.Mounted ? 2 : 1, actor.Hp, actor.MaxHp, character.ApStock, gear.Fuel, gear.MaxFuel,
-                actor.Readiness, actor.ReadinessSaved, actor.Status7c, actor.Mounted ? gear.Status84 : character.Status84, actor.Mounted ? gear.Status86 : character.Status86, turn ? 3 : 0);
+                actor.Readiness, actor.ReadinessSaved, actor.Status7c, actor.Mounted ? gear.Status84 : character.Status84, actor.Mounted ? gear.Status86 : character.Status86, turn ? 1 : 0, turn && Encounter.PlayerCanAct);
         }
         int mode = state.Script?.CameraMode ?? 1;
         var table = _hudFrame.Draw(_hudMembers, mode, Playback.Vm.Flag800c492a);
