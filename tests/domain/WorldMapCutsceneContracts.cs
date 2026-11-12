@@ -23,7 +23,7 @@ internal static class WorldMapCutsceneContracts
         foreach (var expected in document.RootElement.EnumerateArray())
         {
             int mode = expected.GetProperty("mode").GetInt32(); string script = expected.GetProperty("script").GetString()!;
-            var map = WorldMapCutscene.Start(program, mode, Package(mode), expected.GetProperty("position").GetInt32());
+            var map = WorldMapCutscene.Start(program, mode, Package(mode), expected.GetProperty("arrival").GetInt32());
             // The kernel generator 8003fa38: the campaign's one generator started at the oracle's seed word 8005a1fc.
             var world = new XenoWorld { RandomSeed = expected.GetProperty("seed").GetUInt32() }; map.Random = world.NextRandom;
             if (map.Routines.Update != expected.GetProperty("setup").GetUInt32() || map.Routines.Free != expected.GetProperty("free").GetUInt32()) throw new Exception($"Mode {mode}: routines {map.Routines.Update:x8}/{map.Routines.Free:x8} differ from the oracle's.");
@@ -55,7 +55,7 @@ internal static class WorldMapCutsceneContracts
                 }
                 void One(string name, int mine) { int retail = (int)words.GetProperty(name).GetInt64(); if (mine != retail) throw new Exception($"{where}: {name} {mine}, retail {retail}."); }
                 Check("angles", [map.Pitch, map.Yaw, map.Roll]); Check("camera", map.Camera.Select(value => (int)value).ToArray()); Check("up", map.Up);
-                Check("focus", map.Focus[..3]); Check("target", map.Target[..3]);
+                Check("focus", map.Focus[..3]); Check("target", map.Target[..3]); Check("position", map.Position);
                 var view = map.View; Check("view", [view.M00, view.M01, view.M02, view.M10, view.M11, view.M12, view.M20, view.M21, view.M22, view.Tx, view.Ty, view.Tz]);
                 Check("window", map.Window);
                 var instances = words.GetProperty("instances").EnumerateArray().ToArray();
@@ -132,4 +132,24 @@ internal static class WorldMapCutsceneContracts
         Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_SETUPS_PASS modes={matched} refused={refused} tasks={tasks} words={words}");
     }
 
+    /// <summary>The sea surface 80093a5c (<see cref="WorldMapPackage.SurfaceHeight"/>) against the retail routine run by the
+    /// oracle (--export-surface): random points of several records' terrain at random draw clocks and wave phases.</summary>
+    public static void Surface(string path, string discs)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        using var set = Xeno.Disc.XenoDiscSet.Open(discs);
+        var program = WorldMapProgram.Load(set.Disc(1));
+        var packages = new System.Collections.Generic.Dictionary<int, WorldMapPackage>();
+        int points = 0, nonzero = 0; var records = new System.Collections.Generic.SortedSet<int>();
+        foreach (var row in document.RootElement.EnumerateArray())
+        {
+            var v = row.EnumerateArray().Select(value => value.GetInt64()).ToArray();
+            int record = (int)v[0];
+            if (!packages.TryGetValue(record, out var package)) packages[record] = package = WorldMapPackage.Load(set, 1, record, program);
+            int mine = package.SurfaceHeight((int)v[1], (int)v[2], (int)v[3], (int)v[4]);
+            if (mine != (int)v[5]) throw new Exception($"Surface of record {record} at ({v[1]:x}, {v[2]:x}) clock {v[3]:x} phase {v[4]:x}: {mine:x}, retail {v[5]:x}.");
+            points++; if (mine != 0) nonzero++; records.Add(record);
+        }
+        Console.WriteLine($"XENO_WORLDMAP_SURFACE_PASS points={points} nonzero={nonzero} records={string.Join(',', records)}");
+    }
 }

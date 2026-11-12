@@ -63,23 +63,23 @@ public static partial class WorldMapCutsceneRoutines
     }
 
     /// <summary>
-    /// The rising camera 800813e8 / 80081470. Init: draw form 0, +0x7c 0x1000, screen centre y 0x78, the target (and the party
-    /// place 8009d55c, not typed) at the focus, message 1 to itself, phase 0. Update: message 1 starts the rise (phase 1)
+    /// The rising camera 800813e8 / 80081470. Init: draw form 0, +0x7c 0x1000, screen centre y 0x78, the target and the
+    /// place 8009d55c at the focus, message 1 to itself, phase 0. Update: message 1 starts the rise (phase 1)
     /// from pitch -0x80, yaw -0x200, distance 0x980000 (+0x50 the wanted distance, +0x54 / +0x58 the wanted and drawn pitch,
     /// +0x5c / +0x60 the yaw, in 20.12); with draw form 0 the camera record follows (80096f18); phase 1 lowers the wanted
     /// distance 0x10000 a frame to 0x630000, raises the wanted pitch 0x1000 to 0x10000 and the yaw 0x10000 to 0x4b0000, and
     /// closes the drawn values by a 32nd (distance, yaw) and a 16th (pitch) of the gap. Every frame shakes the record's y by
     /// rand % (+0x7c &gt;&gt; 12) - (+0x7c &gt;&gt; 13) (kernel 8003fa38).
     /// </summary>
-    public sealed class RisingCamera : IWorldMapTask
+    public sealed class StormCamera : IWorldMapTask
     {
-        public static readonly RisingCamera Instance = new();
+        public static readonly StormCamera Instance = new();
         private static void Verify(WorldMapProgram program) => ExpectDigest(program, "rising camera", (0x800813e8, 0x800816dc, "77763293e4eb6bcd"));
         public short Init(WorldMapCutscene map, WorldMapTaskSlot slot)
         {
             Verify(map.Program);
             map.DrawForm = 0; slot.Word(0x7c, 0x1000); map.CentreY = 0x78;
-            for (int word = 0; word < 3; word++) map.Target[word] = map.Focus[word];
+            for (int word = 0; word < 3; word++) map.Target[word] = map.Position[word] = map.Focus[word];   // 80081430..8008145c
             slot.Message = 1; slot.Phase = 0;
             return 1;
         }

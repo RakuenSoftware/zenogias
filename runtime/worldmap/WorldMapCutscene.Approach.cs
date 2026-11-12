@@ -33,6 +33,11 @@ public static partial class WorldMapCutsceneRoutines
     private const int ScratchAngles = 0x1f8000a8;
 
     private static void EmitAt(WorldMapCutscene map, int group, int x, int y, int z, int third) => map.Call(EmitterStart, group, 1, (short)x, (short)y, (short)z, third);
+    /// <summary>An emitter start with the scratch angles 1f8000a8 (pitch, yaw, roll) as its turn.</summary>
+    private static void EmitTurned(WorldMapCutscene map, int group, int x, int y, int z, (short Pitch, short Yaw, short Roll) turn)
+        => map.Call(EmitterStart, group, 1, (short)x, (short)y, (short)z, ScratchAngles, turn.Pitch, turn.Yaw, turn.Roll);
+    /// <summary>The turn of the fixed tilt: (0, ratan2(0x85a, 0xda6) &amp; 0xfff, 0) (8007f6cc..8007f708, 8007fb0c..8007fb54).</summary>
+    private static (short, short, short) TiltTurn(WorldMapCutscene map) => (0, (short)(map.Program.Yggdrasil.Arctangent.Atan2(0x85a, 0xda6) & 0xfff), 0);
 
     private static void Messages(WorldMapCutscene map, params (int Slot, int Message)[] messages) { foreach (var (slot, message) in messages) map.Message(slot, message); }
 
@@ -52,7 +57,7 @@ public static partial class WorldMapCutsceneRoutines
         public short Init(WorldMapCutscene map, WorldMapTaskSlot slot)
         {
             var program = map.Program; Verify(program);
-            long scripts = 0x8009a65c + map.Position * 8;                                            // 8007de34 / 8007de48
+            long scripts = 0x8009a65c + map.Arrival * 8;                                            // 8007de34 / 8007de48
             uint commands = (uint)program.Word(scripts), waits = (uint)program.Word(scripts + 4);
             slot.Word(0x54, unchecked((int)commands)); slot.Word(0x50, 0); slot.Word(0x58, unchecked((int)waits));
             slot.Phase = program.Half(commands); slot.Frames = program.Half(waits); slot.Word(0x50, 1);
@@ -92,7 +97,7 @@ public static partial class WorldMapCutsceneRoutines
                 case 24: Messages(map, (2, 4), (3, 0x18)); Messages(map, others); break;                  // 8007e260
                 case 25: Messages(map, (2, 0x18)); break;                                                 // 8007e2bc
                 case 61:                                                                                   // 8007e2d0: 8009a5a0 + position * 6
-                    for (int index = 0; index < 3; index++) map.Call(SoundStart, program.Half(0x8009a5a0 + map.Position * 6 + index * 2) & 0xffff);
+                    for (int index = 0; index < 3; index++) map.Call(SoundStart, program.Half(0x8009a5a0 + map.Arrival * 6 + index * 2) & 0xffff);
                     break;
                 case 62: Sounds(0x19, 0x1a, 0x1b); break;                                                 // 8007e38c
                 case 63: Fader(0xd, 2, 4); break;                                                         // 8007e3f4
@@ -105,8 +110,8 @@ public static partial class WorldMapCutsceneRoutines
     }
 
     /// <summary>
-    /// The approaching camera 8007e450 / 8007e4e4. Init: draw form 0, +0x7c 0x1000, screen centre y 0x78, the target (and the
-    /// party place 8009d55c, not typed) at the focus, message 1 to itself, +0x58 0x40, phase and +0x50 cleared. Update: a
+    /// The approaching camera 8007e450 / 8007e4e4. Init: draw form 0, +0x7c 0x1000, screen centre y 0x78, the target and the
+    /// place 8009d55c at the focus, message 1 to itself, +0x58 0x40, phase and +0x50 cleared. Update: a
     /// message (jump table 0x8006fe94) sets the distance and angles of a view (1..4, 6, 17) or starts a move (5, 16, 24; 7
     /// a shake); with draw form 0 the camera record follows (80096f18). Phases (jump table 0x8006fef4): 1, 16 and 24 move the
     /// target -0x42d00 in x and 0x6d300 in z a frame (the terrain window with it) to their stops, turning (yaw -8, pitch by
@@ -122,7 +127,7 @@ public static partial class WorldMapCutsceneRoutines
         {
             Verify(map.Program);
             map.DrawForm = 0; slot.Word(0x7c, 0x1000); map.CentreY = 0x78;
-            for (int word = 0; word < 3; word++) map.Target[word] = map.Focus[word];
+            for (int word = 0; word < 3; word++) map.Target[word] = map.Position[word] = map.Focus[word];   // 8007e49c..8007e4c4
             slot.Message = 1; slot.Word(0x58, 0x40); slot.Phase = 0; slot.Word(0x50, 0);
             return 1;
         }
@@ -232,7 +237,7 @@ public static partial class WorldMapCutsceneRoutines
         private static void Aim(WorldMapCutscene map, WorldMapTaskSlot slot)
         {
             slot.Word(0x38, -0x85a); slot.Word(0x3c, 0); slot.Word(0x40, 0xda6);
-            long stop = 0x8009a674 + map.Position * 8;                                                   // 8007ed88 / 8007eda0
+            long stop = 0x8009a674 + map.Arrival * 8;                                                   // 8007ed88 / 8007eda0
             slot.Word(0x50, map.Program.Half(stop) << 12); slot.Word(0x54, map.Program.Half(stop + 4) << 12);
         }
         /// <summary>The place on the lander's line: the focus less 13952 directions, plus the given multiple in x and z.</summary>
@@ -336,26 +341,29 @@ public static partial class WorldMapCutsceneRoutines
             map.Wrap(slot, 0x28);
             var body = map.Instances[1];
             body.X = slot.Word(0x28) >> 12; body.Y = slot.Word(0x2c) >> 12; body.Z = slot.Word(0x30) >> 12; body.Moved = true;
+            (short, short, short) turn;
             switch (slot.Phase)
             {
-                case 0 or 1 or 0x10 or 0x18: Spin(body, Tilt(), 0x800, 0x800, 0x1800); break;            // 8007f630
+                case 0 or 1 or 0x10 or 0x18: Spin(body, Tilt(), 0x800, 0x800, 0x1800); turn = TiltTurn(map); break; // 8007f630
                 case 2 or 3:                                                                              // 8007f71c
                 {
-                    // 80097070 reads the facing's angles into the scratch the emitter takes; they are not recorded.
+                    // 80097070 reads the facing's angles into the scratch the emitter takes.
                     var direction = new BattlingVector(0x988, -0x227, -0xcab);
                     var side = BattlingMath.OuterProduct12(new BattlingVector(0, 0x1000, 0), direction);
                     BattlingMath.Normalize(side.X, side.Y, side.Z, out var c);
                     var top = BattlingMath.OuterProduct12(direction, new BattlingVector(c.X, c.Y, c.Z));
                     BattlingMath.Normalize(top.X, top.Y, top.Z, out var u);
                     var facing = new BattlingMatrix { M00 = (short)c.X, M01 = (short)c.Y, M02 = (short)c.Z, M10 = (short)u.X, M11 = (short)u.Y, M12 = (short)u.Z, M20 = (short)direction.X, M21 = (short)direction.Y, M22 = (short)direction.Z };
-                    BattlingMath.Transpose(facing, out var turn);
-                    Spin(body, turn, 0x800, 0x800, 0x1800);
+                    if (!map.AnglesOf(facing, out short pitch, out short yaw, out short roll)) throw new InvalidDataException("Lander: the facing is vertical (80097070 would keep stale scratch angles).");
+                    turn = (pitch, yaw, roll);
+                    BattlingMath.Transpose(facing, out var transposed);
+                    Spin(body, transposed, 0x800, 0x800, 0x1800);
                     break;
                 }
                 case 4 or 0x11 or 0x41: map.Call(EmitterStop, 0x22); return result;                     // 8007f70c
                 default: return result;
             }
-            EmitAt(map, 0x22, slot.Word(0x28) >> 12, slot.Word(0x2c) >> 12, slot.Word(0x30) >> 12, ScratchAngles);
+            EmitTurned(map, 0x22, slot.Word(0x28) >> 12, slot.Word(0x2c) >> 12, slot.Word(0x30) >> 12, turn);
             return result;
         }
     }
@@ -409,7 +417,7 @@ public static partial class WorldMapCutsceneRoutines
                 var lander = map.Tasks[3];                                                                // 8007f998: the task list + 0x180
                 slot.Word(0x28, lander.Word(0x28)); slot.Word(0x2c, lander.Word(0x2c)); slot.Word(0x30, lander.Word(0x30));
                 int ex = (slot.Word(0x28) + 0x42d000) >> 12, ey = slot.Word(0x2c) >> 12, ez = (slot.Word(0x30) + unchecked((int)0xff92d000)) >> 12;
-                EmitAt(map, 0x23, ex, ey, ez, ScratchAngles); EmitAt(map, 0x24, ex, ey, ez, ScratchAngles);
+                EmitTurned(map, 0x23, ex, ey, ez, TiltTurn(map)); EmitTurned(map, 0x24, ex, ey, ez, TiltTurn(map));
             }
             else if (slot.Phase == 1)                                                                     // 8007fb70
             {

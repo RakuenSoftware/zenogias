@@ -177,6 +177,20 @@ public sealed class WorldMapProgram
         if (offset < 0 || offset + size > _program.Length) throw new InvalidDataException($"Address {address:x8} lies outside the world-map program.");
         return (int)offset;
     }
+    /// <summary>The map loop's pause gate (800716a0..80071704: fader 8009c178, leave 8009d804, loop 8009d554, due battle
+    /// 8009d80c, start 0x800 pressed) and the pause 8007634c (play-time word 80059488 kept and put back, voices 80037ee4 /
+    /// 80037e8c, the picture 8001fab4(0x88, 0x64), start ends the wait) that <see cref="WorldMapTasks"/> reimplements.</summary>
+    public void ExpectPause()
+    {
+        foreach (var (address, code) in new (long, uint)[]
+        {
+            (0x800716a0, 0x8c42c178), (0x800716b4, 0x8c42d804), (0x800716c8, 0x8c42d554), (0x800716dc, 0x8c42d80c), (0x800716f0, 0x9442bd10), (0x800716f8, 0x30420800),
+            (0x80071704, 0x0c01d8d3), (0x80076358, 0x8e319488), (0x800763c4, 0x0c00dfb9), (0x800763dc, 0x24040088), (0x800763e0, 0x0c007ead), (0x800763e4, 0x24050064),
+            (0x800764e4, 0x30420800), (0x800764f0, 0x0c00dfa3), (0x80076578, 0xac319488),
+        })
+            if (Code(address) != code) throw new System.IO.InvalidDataException($"Unverified map pause: {address:x8} holds {Code(address):x8}, expected {code:x8}.");
+    }
+
     /// <summary>The instruction words <see cref="WorldMapPackage.SurfaceHeight"/> reimplements (80093a5c, 80093660, 800935dc):
     /// the corner offsets, the wave shifts, the split bit, the triangle tables and the plane division.</summary>
     public void ExpectSurfaceHeight()

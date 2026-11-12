@@ -28,7 +28,7 @@ from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_M
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.xenogears_disc import XenogearsDisc
-from tests.validate_worldmap_encounters import RETURN,SEED,STATE,Sandbox
+from tests.validate_worldmap_encounters import CHUNKS as CHUNK_TABLE,RETURN,SEED,STATE,TERRAIN,Sandbox
 from tests.validate_worldmap_package import RetailMap
 
 MODES=0x8009a058
@@ -37,6 +37,7 @@ REGISTER,ALLOCATE,CLEAR,RUN=0x80097718,0x8009766c,0x800976c8,0x80097800
 LIST=0x801d0000
 HELD,PRESSED=0x8009cd4c,0x8009bd10
 ENABLED,EXIT_CODE,KEEP=0x8009d554,0x8009d7cc,0x8009bbc4
+POSITION=0x8009d55c           # the place the camera follows (x, y, z)
 ANGLES,CAMERA,FOCUS,TARGET=0x8009bd38,0x8009bd40,0x8009c5ac,0x8009be28
 FADE_STEP,FADE_COLOUR,FADING,DISTANCE,HOOK,CLOCK=0x8009d3cc,0x8009cca4,0x8009c178,0x8009d3f0,0x8009cd40,0x8009c5bc
 MINIMAP_HIDDEN=STATE+0x1842
@@ -58,14 +59,14 @@ STUBS={
 LOGGED={
     0x80039e60:'sound: start (a0 = channel << 16 | sound)',0x8003a3b8:'sound: fade (a0, volume a1, frames a2)',
     0x8003a2e4:'sound: volume (a0, a1)',
+    0x80039e18:'sound: start without a channel (a0 = channel << 16 | sound; 8003b644 with 0x600c, unlike 80039e60 which first asks 8003a65c for a voice)',
     0x80089160:'effect emitter start (a0 group, a1 -> place, a2)',
     0x800721e4:"the record's sound-effect set load (map file b+6 into [8006259c])",0x80038428:'sound: register a set (a0 = [8006259c])',
     0x800894c8:'effect emitter group stop (a0 group: clears bit 0x80 of its eight emitters)',
-    0x80072090:"the record's sound files load (b+4 bank, b+5 sequence, b+6 sound set into [8006259c], b+7, b+8)",
-    0x80037fd8:'sound: register a bank (a0 = [8009c88c]; returns its handle)',0x80039850:'sound: open a sequence (a0 = 80062648)',
-    0x80039a80:'sound: play a sequence (a0 handle, a1 volume, a2)',
-    0x8003a89c:'sound: a sequence volume over frames (a0 handle, a1 volume, a2 frames)',
-    0x80089514:"effect particles cleared (a0 group: its particles' ids group * 8 + n in [8009bdf4])",
+    0x80089514:'effect emitter group release (a0 group: clears +4 of the live effects the group started, list [8009bdf4])',
+    0x8003a89c:'sound: music volume (a0 = the music handle [80062528], volume a1 over a2 frames)',
+    0x80037fd8:'sound: load a bank (a0 = the map file b+4 buffer [8009c88c]; the handle goes to 8006258c)',
+    0x80039a80:'sound: play the opened music (a0 = the handle [80062528], volume a1, a2)',
 }
 GTE={0x8004947c:'ApplyMatrixLV',0x80049cec:'ApplyMatrixSV',0x80048d7c:'VectorNormal',0x8004a480:'OuterProduct12',0x8004a4d8:'OuterProduct0',
      0x8004920c:'MulMatrix0',0x80048c4c:'SquareRoot0'}
@@ -143,12 +144,13 @@ class Cutscene:
             a0,a1,a2=(cpu.reg_read(r) for r in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2))
             # Only the arguments each routine takes: start (sound), volume (sound, level), fade (sound, level, frames),
             # music (a0, a1), emitter (group, place x/y/z, a2).
-            if address==0x80089160:self.log.append([address,a0,int(a1!=0),*(struct.unpack('<3h',self.box.read(a1,6)) if a1 else (0,0,0)),wrap(a2)])
-            elif address==0x80039e60:self.log.append([address,a0&0xffff])
+            # The emitter's a2, when given, points at three halfwords (its direction angles): logged after the pointer.
+            if address==0x80089160:self.log.append([address,a0,int(a1!=0),*(struct.unpack('<3h',self.box.read(a1,6)) if a1 else (0,0,0)),wrap(a2),*(struct.unpack('<3h',self.box.read(a2,6)) if a2 else ())])
+            elif address in(0x80039e60,0x80039e18):self.log.append([address,a0&0xffff])
             elif address in(0x800721e4,0x80038428):self.log.append([address])
             elif address in(0x800894c8,0x80089514):self.log.append([address,a0])
-            elif address in(0x80072090,0x80037fd8,0x80039850):self.log.append([address])
-            elif address in(0x80039a80,0x8003a89c):self.log.append([address,wrap(a1),wrap(a2)])
+            elif address==0x80037fd8:self.log.append([address,wrap(a1)])
+            elif address in(0x8003a89c,0x80039a80):self.log.append([address,wrap(a1),wrap(a2)])
             elif address==0x8003a2e4:self.log.append([address,a0&0xffff,wrap(a1)])
             else:self.log.append([address,a0&0xffff,wrap(a1),wrap(a2)])
             cpu.reg_write(UC_MIPS_REG_V0,0);cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA));return
@@ -248,6 +250,9 @@ class Cutscene:
             self.saved.setdefault(ALLOCATE,box.read(ALLOCATE,8));box.write(ALLOCATE,struct.pack('<2I',0x08000000|(CLEAR>>2&0x3ffffff),0))
         box.word(TASKS,LIST);box.write(LIST,bytes(0x2000))
         self.log=[];self.call(setup);self.restore();calls=self.log;self.log=[]
+        # 80097bc0 (the window start, retail code here) clears the chunk table 8009c184..8009c580; the chunk loader it calls
+        # (stubbed) fills it again around the window before a frame reads the terrain: the whole record's table is put back.
+        box.write(CHUNK_TABLE,struct.pack('<256I',*(TERRAIN+index*2048 for index in range(256))))
         # 80071b9c: a cutscene mode loads map record mode + 1.
         self.place(disc,mode+1)
         tasks=[]
@@ -265,7 +270,7 @@ class Cutscene:
         words=dict(
             angles=list(struct.unpack('<3h',box.read(ANGLES,6))),camera=list(struct.unpack('<8h',box.read(CAMERA,16))),
             up=list(struct.unpack('<3i',box.read(CAMERA+0x10,12))),focus=list(struct.unpack('<3i',box.read(FOCUS,12))),
-            target=list(struct.unpack('<3i',box.read(TARGET,12))),distance=box.word(DISTANCE),fade_step=box.word(FADE_STEP),
+            target=list(struct.unpack('<3i',box.read(TARGET,12))),position=list(struct.unpack('<3i',box.read(POSITION,12))),distance=box.word(DISTANCE),fade_step=box.word(FADE_STEP),
             fade_colour=box.word(FADE_COLOUR),fading=box.word(FADING),hook=box.word(HOOK)&0xffffffff,clock=box.word(CLOCK),
             enabled=box.word(ENABLED),exit_code=box.word(EXIT_CODE),seed=box.word(SEED)&0xffffffff,
             view=list(struct.unpack('<9h',box.read(VIEW,18)))+list(struct.unpack('<3i',box.read(VIEW+0x14,12))),
@@ -287,7 +292,7 @@ class Cutscene:
         instances, the shared words, the stack, the scratch pad, the heap arena), so a conversion knows the state it leaves
         out. Pages are compared whole, then word by word where they differ."""
         compared=[(LIST,LIST+0x2000),(LANDMARKS,LANDMARKS+0x54*INSTANCES),(0x801f0000,0x80200000),(ARENA,ARENA_END)]
-        compared+=[(a,a+n) for a,n in ((ANGLES,6),(CAMERA,0x1c),(FOCUS,12),(TARGET,16),(DISTANCE,4),(FADE_STEP,4),(FADE_COLOUR,4),(FADING,4),(HOOK,4),(CLOCK,4),(ENABLED,4),(EXIT_CODE,4),(VIEW,0x20),(WINDOW,12),(0x8005a1fc,4),(0x8009be3c,4),(0x8009d7f0,4),(HELD,2),(PRESSED,2))]
+        compared+=[(a,a+n) for a,n in ((ANGLES,6),(CAMERA,0x1c),(FOCUS,12),(TARGET,16),(POSITION,12),(DISTANCE,4),(FADE_STEP,4),(FADE_COLOUR,4),(FADING,4),(HOOK,4),(CLOCK,4),(ENABLED,4),(EXIT_CODE,4),(VIEW,0x20),(WINDOW,12),(0x8005a1fc,4),(0x8009be3c,4),(0x8009d7f0,4),(HELD,2),(PRESSED,2))]
         memory=bytes(self.cpu.mem_read(0,0x200000))
         if self.memory is not None:
             for page in range(0,0x200000,0x1000):
@@ -342,8 +347,8 @@ LIMIT=4000
 SEEDS={'look':0x2545f491,'still':0x1b873593}
 # The arrival's position word 8009d3d4 (+0x231e, stored by the entry 80070fd8, which the oracle does not run), per pad script:
 # set-ups, tasks and free routines that index a table by it see both values.
-POSITIONS={'look':0,'still':1}
-ARRIVAL_POSITION=0x8009d3d4
+ARRIVALS={'look':0,'still':1}
+ARRIVAL=0x8009d3d4
 
 
 def run(disc,mode,script,progress,audit=False):
@@ -351,7 +356,7 @@ def run(disc,mode,script,progress,audit=False):
     # 80071ef0 (the mode's init) loads the record's metadata and terrain (record mode + 1, 80071b9c): the chunk table
     # 8009c184 and width 8009d160 the terrain routines read (80093660, 80093a5c).
     box.load_map(RetailMap(disc,box.program,mode+1))
-    box.word(SEED,SEEDS[script]);box.word(ARRIVAL_POSITION,POSITIONS[script])
+    box.word(SEED,SEEDS[script]);box.word(ARRIVAL,ARRIVALS[script])
     # Campaign words: story progress (field variable word 0, 0x8006ef64 = 0x80070000 - 0x109c); the rest zero, so the
     # minimap shows (+0x1842 = 0).
     state=bytearray(0x2400)
@@ -381,7 +386,7 @@ def run(disc,mode,script,progress,audit=False):
             else:ranges.append([address,address])
         for start,end in ranges:print(f'XENO_WORLDMAP_CUTSCENE_AUDIT mode={mode} {start:08x}..{end+3:08x}',flush=True)
     exit_=cut.leave(plan['free'])
-    return dict(mode=mode,script=script,seed=SEEDS[script],position=POSITIONS[script],setup=plan['setup'],free=plan['free'],tasks=[[a,b] for a,b in plan['tasks']],calls=plan['calls'],frames=frames,exit=exit_)
+    return dict(mode=mode,script=script,seed=SEEDS[script],arrival=ARRIVALS[script],setup=plan['setup'],free=plan['free'],tasks=[[a,b] for a,b in plan['tasks']],calls=plan['calls'],frames=frames,exit=exit_)
 
 
 def main():
@@ -391,6 +396,7 @@ def main():
     parser.add_argument('--modes',default='8,11')
     parser.add_argument('--export-cases',type=Path)
     parser.add_argument('--export-setups',type=Path)
+    parser.add_argument('--export-surface',type=Path,help='80093a5c at random points of the cutscene records (sea surface contract)')
     parser.add_argument('--audit',action='store_true',help='list the memory the frames write that the snapshot does not compare')
     args=parser.parse_args()
     cases=[]
@@ -408,6 +414,26 @@ def main():
             words={f'{address:08x}':box.word(address)&0xffffffff for address in (FADE_COLOUR,FADE_STEP,0x8009d804,0x8009d144,HOOK,FOCUS,FOCUS+4,FOCUS+8,EXIT_CODE)}
             setups.append(dict(mode=mode,setup=plan['setup'],tasks=[[a,b] for a,b in plan['tasks']],words=words))
             print(f'XENO_WORLDMAP_CUTSCENE_SETUP mode={mode} setup={plan["setup"]:08x} tasks={len(plan["tasks"])} fade={words[f"{FADE_COLOUR:08x}"]}/{words[f"{FADE_STEP:08x}"]} focus=({box.word(FOCUS)>>12},{box.word(FOCUS+4)>>12},{box.word(FOCUS+8)>>12})',flush=True)
+        # 80093a5c (the sea surface) alone over the cutscene records' terrain: random points, draw clocks and wave phases,
+        # run as retail code with the coprocessor routines computed (OuterProduct0, VectorNormal).
+        surface=[]
+        if args.export_surface:
+            import random
+            draw=random.Random(0x5eaf00d)
+            for record in (2,11,13,15):
+                box=Sandbox(disc);cut=Cutscene(box);retail=RetailMap(disc,box.program,record);box.load_map(retail)
+                width=retail.width
+                for _ in range(400):
+                    x=draw.randrange(0,width<<23);z=draw.randrange(0,16<<23);clock=draw.randrange(0,0x10000);phase=draw.choice((0x400,draw.randrange(0,0x1000)))
+                    box.word(CLOCK,clock);box.word(0x8009c618,phase)
+                    cut.cpu.reg_write(UC_MIPS_REG_A0,x);cut.cpu.reg_write(UC_MIPS_REG_A1,z)
+                    try:cut.call(0x80093a5c)
+                    except AssertionError as error:
+                        if 'traps' in str(error) or 'stopped' in str(error):continue
+                        raise
+                    surface.append([record,x,z,clock,phase,wrap(cut.cpu.reg_read(UC_MIPS_REG_V0))])
+            args.export_surface.write_text(json.dumps(surface,separators=(',',':'))+'\n')
+            print(f'XENO_WORLDMAP_SURFACE_ORACLE points={len(surface)} records=2,11,13,15 nonzero={sum(1 for row in surface if row[5])}',flush=True)
     if args.export_cases:args.export_cases.write_text(json.dumps(cases,separators=(',',':'))+'\n')
     if args.export_setups:args.export_setups.write_text(json.dumps(setups,separators=(',',':'))+'\n')
     print(f'XENO_WORLDMAP_CUTSCENE_ORACLE cases={len(cases)} frames={sum(len(c["frames"]) for c in cases)} modes={args.modes}',flush=True)
