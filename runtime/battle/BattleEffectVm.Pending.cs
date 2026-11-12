@@ -20,6 +20,8 @@ public sealed partial class BattleEffectVm
     /// <summary>80059464: counted tasks allocated and not yet freed.</summary>
     public int CountedTasks;
     private int _countWindow;
+    /// <summary>The open count window's number (0 while closed), for other kernel objects the window counts (the hit display's).</summary>
+    public int CountWindow => CountTasks ? _countWindow : 0;
 
     /// <summary>800bedc4 / 800aa3d4: the window opens with a zero count.</summary>
     public void OpenTaskCount() { CountedTasks = 0; CountTasks = true; _countWindow++; }

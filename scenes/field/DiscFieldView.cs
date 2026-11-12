@@ -111,6 +111,11 @@ public partial class DiscFieldView : Node3D
             // 80078d44 -> 80079118: a start of the field main loop (from another game mode, or after a battle) runs the record
             // step once after field init; a field change inside the loop (80078540 -> 800a5c40) does not.
             if (change == null) Interpreter.RecordFrame();
+            // The particle pass stops over the load: the field mode's start (80078d64) until its main loop's start frames
+            // have run (8007923c); a field change (800a5c84) until the new field's first frames have run (800a63b4: the
+            // fade in's frames in the fading styles, four otherwise). Style 6 neither stops nor resumes it (800a5c7c,
+            // 800a63ac).
+            SuspendParticles(change == null ? FieldControl.MainLoopStartFrames(Host.ResultByte, (int)loop.BattleReturnMode) : change.Mode == 6 ? 0 : change.Mode is 0 or 2 or 4 ? entryTicks : 4);
             // 800a5f0c: the field fades in from black over those frames (80071e58). A field change's overlay draws that
             // fade itself (FieldChangeOverlay's entering stage); otherwise the scene's fader does.
             // A field change's routine (800a5c40) fades the new field in from black in modes 0, 2, 4 and 6 (80071e58, the
@@ -126,8 +131,14 @@ public partial class DiscFieldView : Node3D
     /// the movie loop (800789a8). While the loop runs, each frame runs what its state allows (<see cref="FieldMovieFrame"/>)
     /// and one pass of the loop. <paramref name="buttons"/> is the held pad word (800afe9c, original layout).
     /// </summary>
-    public void Tick(int buttons)
+    public void Tick(int buttons) { var blanks = new int[System.Math.Max(2, FrameVblanks)]; System.Array.Fill(blanks, buttons); Tick(blanks); }
+
+    /// <summary>One field frame with the pad word each vertical blank of it saw (<paramref name="blanks"/>, oldest first): the
+    /// pad's vsync step (8003634c) runs on every blank with that blank's buttons, so a press shorter than the frame still
+    /// reaches the frame's gathering (80074700) as retail's interrupt sees it.</summary>
+    public void Tick(int[] blanks)
     {
+        int Blank(int index) => blanks.Length == 0 ? 0 : blanks[System.Math.Min(index, blanks.Length - 1)];
         if (Movies.Running)
         {
             // The pad's vsync step (8003634c) twice per pass. State 1's frame (80075910) gathers the pad (80074700) before
@@ -135,17 +146,17 @@ public partial class DiscFieldView : Node3D
             switch (Movies.FieldWork)
             {
                 case FieldMovieFrame.Scripts:                                // 800a7ec4 -> 80073f50 (buffer swap), 80075910: actor 0 only (800a2054), dialogue windows
-                    State.Input.Poll(buttons);
+                    State.Input.Poll(Blank(0));
                     State.Input.BeginFrame(); DrawBuffer ^= 1; State.Pictures.BeginFrame(); Interpreter.Frame(); Host.DialogueFrame();
-                    State.Input.Poll(buttons); break;
-                case FieldMovieFrame.Field: State.Input.Poll(buttons); State.Input.Poll(buttons); FieldFrame(); break;   // 80077dac + 8007554c
-                default: State.Input.Poll(buttons); State.Input.Poll(buttons); break;
+                    State.Input.Poll(Blank(1)); break;
+                case FieldMovieFrame.Field: State.Input.Poll(Blank(0)); State.Input.Poll(Blank(1)); FieldFrame(); break;   // 80077dac + 8007554c
+                default: State.Input.Poll(Blank(0)); State.Input.Poll(Blank(1)); break;
             }
             State.Input.Pressed = 0;
             Movies.Frame(() => { State.Input.BeginFrame(); return State.Input.FrameRepeat; });   // 80074700, then 800c3900
             return;
         }
-        for (int blank = 0; blank < FrameVblanks; blank++) State.Input.Poll(buttons); // the pad's vsync step (8003634c), once per vertical blank of the frame
+        for (int blank = 0; blank < FrameVblanks; blank++) State.Input.Poll(Blank(blank)); // the pad's vsync step (8003634c), once per vertical blank of the frame
         // 800a5884: the screen picture's four still frames run inside 800a5924; nothing else of the field advances.
         if (ScreenPicture.Frozen) { ScreenPicture.EndTick(); return; }
         FieldFrame();
@@ -219,6 +230,14 @@ public partial class DiscFieldView : Node3D
 
     private bool _leftMode;
 
+    /// <summary>800a915c: the particle pass stops (800adb34 = 1); 800a91f0 resumes it after <paramref name="frames"/> field
+    /// frames (none: at once; -1: not here).</summary>
+    private void SuspendParticles(int frames)
+    {
+        State.Control.ParticlesSuspended = frames != 0; State.Control.ParticleResumeFrames = frames > 0 ? frames : -1;
+        Field.ParticlesSuspended = State.Control.ParticlesSuspended;
+    }
+
     private void FieldFrame()
     {
         State.Input.BeginFrame(); // 80074700
@@ -243,10 +262,12 @@ public partial class DiscFieldView : Node3D
         ScreenPicture.EndTick(); // 800782e4 -> 800a5924 after the frame's scripts and draw
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         MenuFrame();
+        Host.KernelRandom(); // 80078b5c's head (80078b64): one rand() per main-loop frame, its value unused
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
         Host.Control.CountStartFrame(); // 80078b5c's tail: 800adc18
         State.Screen.Warp.Frame(); // 80075638 -> 800a4dac: the distortion's parameters and phases (the engine draws it)
         Field.AdvancePresentation(); // the frame's draw (800756f0): the scene's jobs (camera moves, fader, windows) step once
+        if (State.Control.CountParticleResume()) Field.ParticlesSuspended = false; // 8007923c / 800a63b4 -> 800a91f0 after the start frames
         if (State.Control.DrawHeld && Field.Visible) Field.Visible = false; // 800adb05: 800752c8 draws nothing more of this field
         State.Input.Pressed = 0; // 80074754 builds the pressed word per frame: this frame's edges are spent
         // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.
@@ -278,6 +299,7 @@ public partial class DiscFieldView : Node3D
     public void Restarted()
     {
         Host.Control.Restart();
+        SuspendParticles(FieldControl.MainLoopStartFrames(Host.ResultByte, (int)GetNode<TitleLoop>("/root/TitleLoop").BattleReturnMode)); // 80078d64 .. 8007923c
         _leftMode = false;
         Interpreter.RecordFrame(); // 80078d44 -> 80079118: the restarted main loop's record step (publishes the battle's result byte as variable 0x46)
     }

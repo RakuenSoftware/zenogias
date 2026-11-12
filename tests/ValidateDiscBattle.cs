@@ -25,7 +25,7 @@ public partial class ValidateDiscBattle : Node
         int code = 1;
         try
         {
-            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false, gearPlayer = false; string worldSave = ""; System.Collections.Generic.HashSet<int> shots = new(); string lastFx = ""; string dumpShatter = "";
+            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false, gearPlayer = false; string worldSave = ""; System.Collections.Generic.HashSet<int> shots = new(); string lastFx = ""; string dumpShatter = ""; var keys = new System.Collections.Generic.List<(int Tick, string Action)>(); var keyShots = new System.Collections.Generic.HashSet<int>();
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--battle=", StringComparison.Ordinal)) battle = arg[9..];
@@ -45,6 +45,11 @@ public partial class ValidateDiscBattle : Node
                 // --acknowledge: action receipts are acknowledged without drawings (DiscBattleView.AcknowledgePlayback).
                 else if (arg == "--acknowledge") acknowledge = true;
                 // --shots=T1,T2..: captures at those ticks (PNG with -tN), with the effect tasks drawn then.
+                // --keys=T:action,..: the player presses the action at turn tick T (the tick the party's turn opened plus T) and
+                // releases it two ticks later (a pad press, as a player would).
+                else if (arg.StartsWith("--keys=", StringComparison.Ordinal)) foreach (var key in arg[7..].Split(',')) { var parts = key.Split(':'); keys.Add((int.Parse(parts[0]), parts[1])); }
+                // --turn-shots=T1,..: captures at those ticks after the party's turn opened.
+                else if (arg.StartsWith("--turn-shots=", StringComparison.Ordinal)) keyShots = arg[13..].Split(',').Select(int.Parse).ToHashSet();
                 else if (arg.StartsWith("--shots=", StringComparison.Ordinal)) shots = arg[8..].Split(',').Select(int.Parse).ToHashSet();
                 // --dump-shatter=FILE: the first frame a shatter draws, its inputs and the screen corners drawn (for
                 // tests/battlefx/retail/retail_shatter_projection_check.py).
@@ -95,6 +100,7 @@ public partial class ValidateDiscBattle : Node
             for (; tick < ticks && (loop.Failure == "" || escape && pressed || fight); tick++)
             {
                 for (; reported < host.Calls.Count; reported++) GD.Print($"DISC_BATTLE_EVENT tick={tick} {host.Calls[reported]}");
+                if (turnTick >= 0) foreach (var (at, action) in keys) { if (tick == turnTick + at) Input.ActionPress(action); else if (tick == turnTick + at + 2) Input.ActionRelease(action); }
                 if (IsInstanceValid(view) && view.Encounter.Event is { Calling: true }) eventFrames++;
                 if (IsInstanceValid(view) && state.Queue.Playback is { AwaitingPlayback: true } current && current.Requested != lastRequest)
                 {
@@ -120,7 +126,7 @@ public partial class ValidateDiscBattle : Node
                         });
                     System.IO.File.WriteAllText(dumpShatter, Json.Stringify(dumped)); GD.Print($"DISC_BATTLE_SHATTER_DUMP tick={tick} shatters={dumped.Count} file={dumpShatter}"); dumpShatter = "";
                 }
-                if (shots.Contains(tick) && IsInstanceValid(view) && capture != "")
+                if ((shots.Contains(tick) || turnTick >= 0 && keyShots.Contains(tick - turnTick)) && IsInstanceValid(view) && capture != "")
                 {
                     await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                     GetViewport().GetTexture().GetImage().SavePng(capture.Replace(".png", $"-t{tick}.png"));
