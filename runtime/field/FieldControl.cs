@@ -57,6 +57,34 @@ public sealed class FieldControl
 
     /// <summary>80078b98..80078bb4: the frame's countdown of <see cref="StartFrames"/>.</summary>
     public void CountStartFrame() { if (StartFrames != 0) StartFrames--; }
+
+    /// <summary>
+    /// The field main loop's exits after a frame (80078558..800786ec), on a frame whose draw buffer (800adb08) is 1 with
+    /// nothing busy (80078bc8 == 0): reason 1 when 56 cleared 800adbe4 (the world map), else 2 when fe bf cleared 800adbe8
+    /// (the Battling program: 8004f310 counts, 800a3f4c keeps the field), else 3 when fe 83 cleared 800adbd8 (the next game
+    /// mode); 0 stays. Each reason is handed to 8007954c.
+    /// </summary>
+    public int MainLoopExit(int drawBuffer, bool busy)
+    {
+        if (drawBuffer != 1 || busy) return 0;
+        if (Ready == 0) return 1;
+        if (BattlingExit == 0) { BattlingEntries++; return 2; }
+        if (ModuleExit == 0) return 3;
+        return 0;
+    }
+
+    /// <summary>8004f310: the field's departures for the Battling program (80078648..8007865c); cleared by 8007954c reason
+    /// 3 (80079690) and when the field mode starts afresh (8007906c).</summary>
+    public int BattlingEntries;
+
+    /// <summary>The field main loop starts again over a field kept beneath a battle or the Battling program (8004f30c set,
+    /// field init 800707e8 / 80077fc8..80077fec): 800adbe8, 800adbe4, 800adbe0, 800adbdc and 800adbd8 are -1 once more and
+    /// 800adb88 is clear, so fe 7f lets the script go on.</summary>
+    public void Restart()
+    {
+        BattlingExit = -1; Ready = -1; Prepared = -1; Running = -1; ModuleExit = -1;
+        BattleRequested = false;
+    }
     /// <summary>800adbd8: -1 while the field stays (80077fec at field start); fe 83 clears it, and the field main loop then
     /// leaves the field mode (80078684: on a frame whose draw buffer is 1 and nothing is busy, 80078bc8) for
     /// <see cref="NextMode"/> (8007954c reason 3).</summary>
@@ -72,6 +100,12 @@ public sealed class FieldControl
     /// field into the record (800a30fc: resume words, then the variable bank copy). 56 (800931cc) and the load screen's
     /// result (80079ee4 / 80079f3c) set it.</summary>
     public bool RecordFrozen;
+    /// <summary>800adbe8: -1 while the field stays (80077fcc at field start); fe bf clears it, and the field main loop then
+    /// leaves for the Battling program (800785e8..80078660: 800a3f4c, with nothing busy, 80078bc8).</summary>
+    public int BattlingExit = -1;
+    /// <summary>800b2350: fe 68 keeps the controlled actor's script entity +0 here on its walk's first frame (while the word
+    /// is 0) and clears it on arrival (80092d10..80092ddc); 0 at field start (80070900).</summary>
+    public uint WalkKeptFlags;
     /// <summary>800adb05: the field is not drawn (0 at field start, 800708e0). Party organisation's tail sets it
     /// (8007a364) while the field leaves to reload the party: the draw 800752c8 returns at once and 80073d5c skips the actor
     /// pass, so nothing of the old field is drawn again.</summary>

@@ -13,6 +13,49 @@ public readonly record struct GteMatrix(short M11, short M12, short M13, short M
 public readonly record struct GteProjection(int X, int Y, int Z, uint Flag);
 
 /// <summary>
+/// The GTE's depth-cue registers DQA (s16) and DQB (s32), which every perspective transform uses for MAC0 = DQB + DQA * n
+/// (n = H / SZ3, the division RTPS computes): InitGeom (80048bc4: 80048c18 / 80048c24) sets DQA = -1062h and DQB =
+/// 1400000h; SetFogNearFar (80048ab0, the field's 80074990 each frame while its depth cue 800b218e is on, near 800b2198,
+/// far 800b219a, H 800af9f8) replaces them unless far - near &lt; 100. Nothing in the battle overlay writes them, so a battle
+/// projects with what the scene before it left.
+/// </summary>
+public readonly record struct GteDepthCue(int Dqa, int Dqb)
+{
+    /// <summary>InitGeom's values (80048c18..80048c28).</summary>
+    public static readonly GteDepthCue InitGeom = new(-0x1062, 0x1400000);
+
+    /// <summary>80048ab0 SetFogNearFar(near, far, h): with far - near &gt;= 100, DQA = ((-near * far / (far - near)) &lt;&lt; 8) /
+    /// h clamped to -8000h..7fffh and DQB = ((far &lt;&lt; 12) / (far - near)) &lt;&lt; 12 (32-bit arithmetic, divisions truncated);
+    /// otherwise the registers stay.</summary>
+    public GteDepthCue FogNearFar(int near, int far, int h)
+    {
+        int span = unchecked(far - near);
+        if (span < 100) return this;
+        if (h == 0) throw new DivideByZeroException("SetFogNearFar (80048ab0) divides by the projection distance 0 (break 7 at 80048b50).");
+        int a = unchecked(-near * far) / span, b = unchecked(far << 12) / span;
+        int dqa = Math.Clamp(unchecked(a << 8) / h, -0x8000, 0x7fff);
+        return new(dqa, unchecked(b << 12));
+    }
+
+    /// <summary>The registers a field leaves: InitGeom at its start (80071fe0), then its draw's SetFogNearFar each frame while
+    /// the depth cue is on (800748e8: 800b218e, 800b2198 / 800b219a, H 800af9f8 = the camera distance).</summary>
+    public static GteDepthCue Field(FieldLighting lighting, int distance) => lighting.Fog != 0 ? InitGeom.FogNearFar((short)lighting.FogNear, (short)lighting.FogFar, distance) : InitGeom;
+
+    /// <summary>The MAC0 flags of a transform whose division gave <paramref name="n"/>: bit 16 (positive overflow) and bit
+    /// 15 (negative overflow) of DQB + DQA * n beyond 32 bits, bit 12 when IR0 = MAC0 &gt;&gt; 12 leaves 0..1000h.</summary>
+    public uint Flags(long n)
+    {
+        long mac0 = Dqb + (long)Dqa * n; uint flag = 0;
+        if (mac0 > int.MaxValue) flag |= 1u << 16; else if (mac0 < int.MinValue) flag |= 1u << 15;
+        long ir0 = mac0 >> 12; if (ir0 is < 0 or > 0x1000) flag |= 1u << 12;
+        return flag;
+    }
+
+    /// <summary>FLAG bit 15 of an RTPS whose SZ3 is <paramref name="sz3"/> (0..ffffh) with projection distance <paramref name="h"/>.</summary>
+    public bool NegativeOverflow(int sz3, int h) => (Flags(FieldProjection.Divide(h, sz3)) & 0x8000) != 0;
+}
+
+/// <summary>
 /// The one field screen projection: 8007f814 (dialogue openers) and 80086200 (positional sound) both compose the view
 /// matrix 800afa64 (<see cref="FieldCamera.ViewMatrix"/>) with the actor's model matrix (field entity +0xc) through
 /// CompMatrix 8004931c (<see cref="PsxGte"/>), set it as the GTE rotation and translation (80049efc / 80049f8c) and project
@@ -44,10 +87,26 @@ public static class FieldProjection
     /// <summary>One RTPS step (sf=1, lm=0) as the hardware computes it: MAC1..3 = (TR &lt;&lt; 12 + R.V) &gt;&gt; 12, IR1/IR2
     /// saturated to s16, SZ3 = MAC3 clamped to 0..0xffff, the unsigned Newton-Raphson division of H by SZ3 (0x1ffff when
     /// H &gt;= SZ3 * 2), SX2/SY2 clamped to -0x400..0x3ff. <see cref="GteProjection.Flag"/> holds the FLAG bits this step
-    /// raises: MAC1..3 overflow (30..25, beyond 44 bits), IR1 / IR2 saturated (24, 23), SZ3 clamped (18), the division
+    /// raises: MAC1..3 overflow (30..25, beyond 44 bits), IR1 / IR2 / IR3 saturated (24, 23, 22; not in the summary), SZ3 clamped (18), the division
     /// overflow (17), SX2 / SY2 clamped (14, 13); bit 31 is their summary (bits 30..23 and 18..13). The depth-cue MAC0 /
-    /// IR0 (16, 15, 12) are not computed (no caller reads them).</summary>
-    public static GteProjection Rtps(in GteMatrix m, (int X, int Y, int Z) vector, int h, int offsetX, int offsetY)
+    /// IR0 flags (16, 15, 12) are computed by the overload that takes the depth cue.</summary>
+    public static GteProjection Rtps(in GteMatrix m, (int X, int Y, int Z) vector, int h, int offsetX, int offsetY) => Rtps(m, vector, h, offsetX, offsetY, null);
+
+    /// <summary>The GTE's unsigned Newton-Raphson division of H by SZ3 (16.16, at most 1ffffh); 1ffffh when H &gt;= SZ3 * 2.</summary>
+    public static long Divide(int h, int sz)
+    {
+        if (h >= sz * 2) return 0x1ffff;
+        int shift = 0; while (shift < 16 && (sz << shift & 0x8000) == 0) shift++;
+        long numerator = (long)h << shift, divisor = (long)sz << shift;
+        long u = Unr[(divisor - 0x7fc0) >> 7] + 0x101;
+        divisor = (0x2000080 - divisor * u) >> 8;
+        divisor = (0x0000080 + divisor * u) >> 8;
+        return Math.Min(0x1ffff, (numerator * divisor + 0x8000) >> 16);
+    }
+
+    /// <summary><see cref="Rtps(in GteMatrix, (int, int, int), int, int, int)"/> with the depth cue's MAC0 flags (bits 16,
+    /// 15, 12; <see cref="GteDepthCue.Flags"/>) when <paramref name="cue"/> is given.</summary>
+    public static GteProjection Rtps(in GteMatrix m, (int X, int Y, int Z) vector, int h, int offsetX, int offsetY, GteDepthCue? cue)
     {
         uint flag = 0; long[] mac = new long[3]; int[] tr = [m.TX, m.TY, m.TZ]; int[] v = [(short)vector.X, (short)vector.Y, (short)vector.Z];
         for (int row = 0; row < 3; row++)
@@ -58,20 +117,13 @@ public static class FieldProjection
         }
         if (mac[0] is < -0x8000 or > 0x7fff) flag |= 1u << 24;
         if (mac[1] is < -0x8000 or > 0x7fff) flag |= 1u << 23;
+        if (mac[2] is < -0x8000 or > 0x7fff) flag |= 1u << 22;
         int ir1 = Saturate16(mac[0]), ir2 = Saturate16(mac[1]);
         if (mac[2] is < 0 or > 0xffff) flag |= 1u << 18;
         int sz = (int)Math.Clamp(mac[2], 0, 0xffff);
-        long n;
-        if (h < sz * 2)
-        {
-            int shift = 0; while (shift < 16 && (sz << shift & 0x8000) == 0) shift++;
-            long numerator = (long)h << shift, divisor = (long)sz << shift;
-            long u = Unr[(divisor - 0x7fc0) >> 7] + 0x101;
-            divisor = (0x2000080 - divisor * u) >> 8;
-            divisor = (0x0000080 + divisor * u) >> 8;
-            n = Math.Min(0x1ffff, (numerator * divisor + 0x8000) >> 16);
-        }
-        else { n = 0x1ffff; flag |= 1u << 17; }
+        long n = Divide(h, sz);
+        if (h >= sz * 2) flag |= 1u << 17;
+        if (cue is { } depthCue) flag |= depthCue.Flags(n);
         long x = (n * ir1 + ((long)offsetX << 16)) >> 16, y = (n * ir2 + ((long)offsetY << 16)) >> 16;
         if (x is < -0x400 or > 0x3ff) flag |= 1u << 14;
         if (y is < -0x400 or > 0x3ff) flag |= 1u << 13;

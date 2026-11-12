@@ -217,16 +217,21 @@ public sealed class WorldMapCutscene
     /// <summary>80096f18: the camera record for the target and distance at the angles: eye = target + RotMatrixYXZ(pitch, yaw,
     /// 0) applied to (0, 0, -distance) (8004a92c, ApplyMatrixLV 8004947c), x and z kept relative to the target; the point
     /// looked at is (0, target y, 0); up = RotMatrixYXZ(0, yaw, roll) applied to (0, -0x1000, 0) (80049cec).</summary>
-    public void Look()
+    public void Look() => Look(Camera, Up, Target[1], Distance, Pitch, Yaw, Roll);
+
+    /// <summary>80096f18 over any record (the one implementation, shared with the playable map's camera
+    /// <see cref="WorldMapCamera"/>): <paramref name="camera"/> eye and point, <paramref name="up"/> the up vector, the target's
+    /// y (20.12), the distance (20.12) and the angles.</summary>
+    public static void Look(short[] camera, int[] up, int targetY, int distance, short pitch, short yaw, short roll)
     {
-        Camera[4] = 0; Camera[6] = 0; Camera[5] = (short)(Target[1] >> 12);
-        var matrix = new BattlingMatrix(); BattlingMath.RotMatrixYXZ(Pitch, Yaw, 0, ref matrix);
-        var forward = new BattlingVector { X = 0, Y = 0, Z = -(Distance >> 12) };
+        camera[4] = 0; camera[6] = 0; camera[5] = (short)(targetY >> 12);
+        var matrix = new BattlingMatrix(); BattlingMath.RotMatrixYXZ(pitch, yaw, 0, ref matrix);
+        var forward = new BattlingVector { X = 0, Y = 0, Z = -(distance >> 12) };
         BattlingMath.Apply(matrix, forward, out var eye);
-        Camera[0] = (short)eye.X; Camera[1] = (short)(Camera[5] + eye.Y); Camera[2] = (short)eye.Z;
-        var turn = new BattlingMatrix(); BattlingMath.RotMatrixYXZ(0, Yaw, Roll, ref turn);
-        var up = BattlingMath.ApplyShort(turn, 0, -0x1000, 0, false);
-        Up[0] = up.X; Up[1] = up.Y; Up[2] = up.Z;
+        camera[0] = (short)eye.X; camera[1] = (short)(camera[5] + eye.Y); camera[2] = (short)eye.Z;
+        var turn = new BattlingMatrix(); BattlingMath.RotMatrixYXZ(0, yaw, roll, ref turn);
+        var vector = BattlingMath.ApplyShort(turn, 0, -0x1000, 0, false);
+        up[0] = vector.X; up[1] = vector.Y; up[2] = vector.Z;
     }
 
     /// <summary>80097770: a message to a task slot; taken only when the slot has none (+4 is 0): the slot runs again (+0 = 1)
@@ -272,13 +277,19 @@ public sealed class WorldMapCutscene
     /// stays in the scratch pad, where the map scripts keep their place (<see cref="ScriptPlace"/>).</summary>
     public void ViewFromAngles()
     {
-        BattlingMatrix x = BaseMatrix(), y = BaseMatrix(), z = BaseMatrix(), xy = default;
-        BattlingMath.RotMatrixX(-Pitch, ref x); BattlingMath.RotMatrixY(-Yaw, ref y); BattlingMath.RotMatrixZ(-Roll, ref z);
-        BattlingMath.MulMatrix0(x, y, ref xy);
-        var view = View; BattlingMath.MulMatrix0(z, xy, ref view);
+        View = ViewFromAngles(Program, Camera, Pitch, Yaw, Roll);
         ScriptPlace = (unchecked((short)-Camera[0]), unchecked((short)-Camera[1]), unchecked((short)-Camera[2]));
-        var moved = BattlingMath.ApplyShort(view, ScriptPlace.X, ScriptPlace.Y, ScriptPlace.Z, false);
-        view.Tx = moved.X; view.Ty = moved.Y; view.Tz = moved.Z; View = view;
+    }
+
+    /// <summary>80097440 over any camera record and angles (the one implementation, shared with <see cref="WorldMapCamera"/>).</summary>
+    public static BattlingMatrix ViewFromAngles(WorldMapProgram program, short[] camera, short pitch, short yaw, short roll)
+    {
+        BattlingMatrix x = program.BaseMatrixValue(), y = program.BaseMatrixValue(), z = program.BaseMatrixValue(), xy = default, view = default;
+        BattlingMath.RotMatrixX(-pitch, ref x); BattlingMath.RotMatrixY(-yaw, ref y); BattlingMath.RotMatrixZ(-roll, ref z);
+        BattlingMath.MulMatrix0(x, y, ref xy);
+        BattlingMath.MulMatrix0(z, xy, ref view);
+        var moved = BattlingMath.ApplyShort(view, unchecked((short)-camera[0]), unchecked((short)-camera[1]), unchecked((short)-camera[2]), false);
+        view.Tx = moved.X; view.Ty = moved.Y; view.Tz = moved.Z; return view;
     }
 
     /// <summary>The packets the particles' draw 80089c78 linked this frame (<see cref="WorldMapParticleDraw"/>), in particle
@@ -645,7 +656,14 @@ public static partial class WorldMapCutsceneRoutines
     internal static void Emitters(WorldMapCutscene map, uint routine, int[] a)
     {
         if (routine is not (EmitterStart or EmitterStop or EmitterRelease)) return;
-        var effects = map.Effects ?? throw new InvalidOperationException($"Emitter call {routine:x8} before the set-up's 80088f64.");
+        Emitters(map.Effects ?? throw new InvalidOperationException($"Emitter call {routine:x8} before the set-up's 80088f64."), routine, a);
+    }
+
+    /// <summary>A recorded emitter call (80089160 start, 800894c8 stop, 80089514 release) on any map's emitters: the one
+    /// dispatch for the cutscenes' routines and the playable map's tasks.</summary>
+    internal static void Emitters(WorldMapEffects effects, uint routine, int[] a)
+    {
+        if (routine is not (EmitterStart or EmitterStop or EmitterRelease)) throw new InvalidOperationException($"{routine:x8} is not an emitter call.");
         if (routine == EmitterStop) effects.StopGroup(a[0]);
         else if (routine == EmitterRelease) effects.ReleaseGroup(a[0]);
         else

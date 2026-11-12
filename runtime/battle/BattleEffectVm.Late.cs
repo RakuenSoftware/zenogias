@@ -24,11 +24,12 @@ public sealed partial class BattleEffectVm
     /// (headless runs).</summary>
     public Func<ushort[]?>? CaptureDisplay;
 
-    /// <summary>c3 54 runs the warp's loop inside the opcode: in the frame's own task step the step stops after it and the frame
-    /// waits (<see cref="Frame"/>); met elsewhere (a nested step, a step outside the task loop) the frame cannot stop there,
-    /// and the warp holds the frames that follow.</summary>
-    private void HoldStep() { if (_inTaskLoop && _stepDepth == 1) _stepHeld = true; else WarpOutsideFrame++; }
-    /// <summary>c3 54s met outside the frame's own task step (reports).</summary>
+    /// <summary>c3 54 runs the warp's loop inside the opcode: met in the frame's task loop, at any step depth (the task's own
+    /// step, or a step nested in one of its instructions: 82 800c1e5c steps the restarted program at once), every step stops
+    /// right after it and the frame waits (<see cref="Frame"/>), then goes on from that instruction; met outside the task loop
+    /// (a step the playback runs between frames) the frame cannot stop there, and the warp holds the frames that follow.</summary>
+    private void HoldStep() { if (_inTaskLoop && _stepDepth >= 1) _stepHeld = true; else WarpOutsideFrame++; }
+    /// <summary>c3 54s met outside the frame's task loop (reports).</summary>
     public int WarpOutsideFrame;
 
     /// <summary>One frame of the battle frame held by the screen warp's own VSync loop (801fcad8..801fcc5c): its tick, which

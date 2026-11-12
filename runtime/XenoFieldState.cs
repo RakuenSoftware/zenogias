@@ -118,7 +118,7 @@ public sealed class FieldInputState
     public void SetButtons(int raw)
     {
         int buttons=raw&EnabledMask;
-        Pressed|=raw&~Raw&EnabledMask; Accumulated|=buttons; Raw=raw;
+        Pressed|=raw&~Raw&EnabledMask; Raw=raw; // 800afc6c gathers in the record step (FieldInterpreter.RecordFrame)
         if (Buttons!=buttons) { Buttons=buttons; Serial++; }
     }
     /// <summary>The pad driver's vsync step (8003634c -> 800358bc): poll count 80059488 + 1; new presses 8005948c =

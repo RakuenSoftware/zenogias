@@ -55,6 +55,13 @@ public sealed class WorldMapScene
         return vram;
     }
 
+    /// <summary>The landmark models alone, decoded as <see cref="Load"/> decodes them (same atlas names and layouts) into their own
+    /// picture set: the packet writers' page and CLUT rewrites are drawn from it.</summary>
+    public static (VramPictureSet Pictures, List<WorldMapLandmark> Landmarks) LoadLandmarks(XenoDisc disc, WorldMapPackage map)
+    {
+        var pictures = new VramPictureSet(LoadVram(disc, map)); return (pictures, BuildLandmarks(map, pictures));
+    }
+
     public static WorldMapScene Load(XenoDisc disc, WorldMapPackage map)
     {
         var program = map.Program;

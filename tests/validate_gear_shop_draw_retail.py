@@ -5,9 +5,8 @@ Mode 5 makes the launcher call the Gear merchant's entry 801ce024; merchant 8005
 program shows the pilot's Gear turning beside the menu: it calls the field mecha module (disc file 2604, resident at
 801dc000 while the field runs; 801d5d38 -> 801e738c set-up, 801cfab8 / 801cf9bc load the Gear's model from directory 4,
 801ce7e0 -> 801e7d14 draws it each frame) and the executable's part renderer (8002c700), which run on the GTE: every COP2
-instruction runs on the one GTE model (tests/fieldvm/psx_gte_full.py, through tests/psx_gte.py), the boot's InitGeom settings (80048bc4 from 800195f0:
-ZSF3, ZSF4, H, DQA, DQB, offsets) set first. The module's GTE wrappers are not stubbed here (SetRotMatrix, RotTransPers4..
-run as retail code).
+instruction runs on the one GTE model (Machine.load_program: tests/fieldvm/psx_gte_full.py through tests/psx_gte.py, the
+boot's InitGeom settings first), as for the main menu.
 The program has its own pad reader 801cb4e4 (it leaves the scripted code at work+0x325) and its frame routine 801cc1c4:
 ClearOTagR of the 16-entry menu table [work+1d4]+70h and the 400h-entry table [[work+1d4]+b0h], the element list 801cb3d0,
 AddPrims of the menu table into entry 0 of the large one (80043b84), DrawOTag from its last entry. The walk passes entry 0
@@ -23,9 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validate_menu_draw_retail import Machine, P, BASE, lines, texel_rects
 from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
-from psx_gte import Gte
 from unicorn import UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_V0, UC_MIPS_REG_SP, UC_MIPS_REG_RA
+from unicorn.mips_const import UC_MIPS_REG_V0, UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_S5, UC_MIPS_REG_T1
 
 MERCHANT = 1
 MECHA = 0x801dc000
@@ -67,9 +65,16 @@ SCRIPTS['gear-fuel-full'] = TUNE + [4] + [8] * 20
 # Tune-up's Armor over the route save, Confirm on its first row: 801d4888 finds no upgrade, so the notice afh shows first
 # (801ccc18(afh, b2h, 1)), twenty frames in.
 SCRIPTS['gear-tune-notice'] = TUNE + [3, 8, 8, 4] + [8] * 90 + [4] + [8] * 20
+# The Gear's camera (801cba2c each frame: work+228h distance, +224h height, the root's heading [801e8674]+4 +56h) recorded per
+# frame on the sub-screens' entries (801cfc60 turns it: Buy's Parts, Tune-up's Armor and Engine) and on leaving a list
+# (801cff18 turns it back: Parts, then Cancel).
+SCRIPTS['gear-buy-parts-back'] = SCRIPTS['gear-buy-parts'] + [5] + [8] * 90
+# Sell's entry turns it too (801d2804 -> 801cfc60 with Sell's option) and its Cancel with nothing chosen turns it back.
+SCRIPTS['gear-sell-back'] = SELL + [5] + [8] * 90
+CAMERA = {'gear-buy-parts', 'gear-tune-armor', 'gear-tune-engine', 'gear-buy-parts-back', 'gear-sell-parts', 'gear-sell-back'}
 MERCHANTS = {}
 # Route saves earned by play, written into the save block by the C# contracts (--save-record, as the main menu oracle's).
-SAVES = {name: '/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json' for name in ('gear-buy-chosen', 'gear-buy-confirm', 'gear-buy-confirm-yes', 'gear-buy-cancel', 'gear-tune-confirm', 'gear-tune-confirm-no', 'gear-sell-parts', 'gear-sell-chosen', 'gear-sell-confirm', 'gear-sell-cancel', 'gear-fuel', 'gear-fuel-yes', 'gear-tune-notice')}
+SAVES = {name: '/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json' for name in ('gear-buy-chosen', 'gear-buy-confirm', 'gear-buy-confirm-yes', 'gear-buy-cancel', 'gear-tune-confirm', 'gear-tune-confirm-no', 'gear-sell-parts', 'gear-sell-back', 'gear-sell-chosen', 'gear-sell-confirm', 'gear-sell-cancel', 'gear-fuel', 'gear-fuel-yes', 'gear-tune-notice')}
 
 
 class GearMerchant(Machine):
@@ -80,21 +85,13 @@ class GearMerchant(Machine):
         try: module = unpack(raw)
         except Exception: module = raw
         cpu = self.cpu
-        cpu.mem_write(P(BASE), self.overlay); cpu.mem_write(P(0x80059171), bytes((merchant,))); cpu.mem_write(P(MECHA), module)
-        # The main menu program's pad reader and sound routine addresses hold other code here; the GTE wrappers run as code.
-        for address in (0x801c7d78, 0x801c8574, 0x8004a12c, 0x8004a14c, 0x80049efc, 0x80049f8c, 0x8004960c, 0x800496ac, 0x8004a73c, 0x8004a67c):
+        self.load_program(self.overlay, ((MECHA, module),)); cpu.mem_write(P(0x80059171), bytes((merchant,)))
+        # The main menu program's pad reader and sound routine addresses hold other code here.
+        for address in (0x801c7d78, 0x801c8574):
             self.stubs.pop(address, None)
         self.stubs[0x801cb4e4] = self.pad
         self.stubs[0x80039db8] = lambda m: m.reg_write(UC_MIPS_REG_V0, 0)
-        self.cop2 = Gte()
-        for start, end in ((0x80010000, 0x80059800), (BASE, BASE + len(self.overlay)), (MECHA, MECHA + len(module))): self.cop2.patch(cpu, start, end)
-        cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000); cpu.reg_write(UC_MIPS_REG_RA, 0x801ff000); cpu.emu_start(0x80048bf4, 0x801ff000, count=100)
         self.splits = []
-
-    def code(self, m, address, size, _):
-        cop2 = getattr(self, 'cop2', None)
-        if cop2 is not None: cop2.step(m, address)
-        Machine.code(self, m, address, size, _)
 
     def draw_ot(self, m):
         # The large table's entry 0 (DrawOTag starts at its last entry, 0xffc on): where the menu's table is linked in.
@@ -145,6 +142,37 @@ def main():
         machine.cpu.hook_add(UC_HOOK_CODE, made, begin=0x801c7870, end=0x801c7870)
         machine.cpu.hook_add(UC_HOOK_CODE, tick, begin=0x801c78ec, end=0x801c78ec)
         machine.cpu.hook_add(UC_HOOK_CODE, drawn, begin=0x80044bd0, end=0x80044bd0)
+        # Per drawn frame: the camera's moving bits (work+329h), distance, height and the root's heading; and each turn's
+        # inputs as 801cfc60 reads them (the Gear 801d9084, work+336h, work+338h).
+        camera = []; turns = []
+        def shot(m, a, s_, _):
+            if name not in CAMERA: return
+            w = struct.unpack('<I', m.mem_read(P(0x800625a0), 4))[0]; root = struct.unpack('<I', m.mem_read(P(struct.unpack('<I', m.mem_read(P(0x801e8674), 4))[0] + 4), 4))[0]
+            camera.append([m.mem_read(P(w + 0x329), 1)[0] & 7, struct.unpack('<i', m.mem_read(P(w + 0x228), 4))[0], struct.unpack('<i', m.mem_read(P(w + 0x224), 4))[0], struct.unpack('<h', m.mem_read(P(root + 0x56), 2))[0]])
+        def turn(m, a, s_, _):
+            w = struct.unpack('<I', m.mem_read(P(0x800625a0), 4))[0]
+            turns.append(dict(frame=len(machine.frames), kind='turn' if a == 0x801cfc60 else 'back', gear=m.mem_read(P(0x801d9084), 1)[0], main=m.mem_read(P(w + 0x336), 1)[0], option=m.mem_read(P(w + 0x338), 1)[0]))
+        # The shadow quad (801dcf5c) per drawn Gear: its inputs (the controller's +34, +4a, +60, +1c, +26, +28; record 0's
+        # drawing matrix +0c and translation y +60; record 1's local matrix +2c; the drawing's camera matrix [sp+68h]) and the
+        # four points it wrote into the packet (801dd28c: t1 = the controller's +b8 buffer).
+        shadows = []
+        def matrix(m, at, translation):
+            r = list(struct.unpack('<9h', m.mem_read(P(at), 18))); return r + list(struct.unpack('<3i', m.mem_read(P(at + translation), 12)))
+        def shadow_in(m, a, s_, _):
+            if name not in CAMERA: return
+            c = m.reg_read(UC_MIPS_REG_S5); sk = struct.unpack('<I', m.mem_read(P(c + 4), 4))[0]
+            sp = m.reg_read(UC_MIPS_REG_SP); cam = struct.unpack('<I', m.mem_read(P(sp + 0x68), 4))[0]
+            h = lambda at: struct.unpack('<h', m.mem_read(P(at), 2))[0]
+            shadows.append(dict(frame=len(machine.frames), controller=[m.mem_read(P(c + 0x34), 1)[0], h(c + 0x4a) & 0xffff, h(c + 0x60), h(c + 0x1c), h(c + 0x26), h(c + 0x28)],
+                                root=matrix(m, sk + 0xc, 0x14), root_y=struct.unpack('<i', m.mem_read(P(sk + 0x60), 4))[0], record1=matrix(m, sk + 0x7c + 0x2c, 0x14), camera=matrix(m, cam, 0x14), points=None))
+        def shadow_out(m, a, s_, _):
+            if name not in CAMERA or not shadows: return
+            t1 = m.reg_read(UC_MIPS_REG_T1); shadows[-1]['points'] = [struct.unpack('<I', m.mem_read(P(t1 + k), 4))[0] for k in (8, 0x10, 0x18, 0x20)]
+        machine.cpu.hook_add(UC_HOOK_CODE, shadow_in, begin=0x801dcf5c, end=0x801dcf5c)
+        machine.cpu.hook_add(UC_HOOK_CODE, shadow_out, begin=0x801dd28c, end=0x801dd28c)
+        machine.cpu.hook_add(UC_HOOK_CODE, shot, begin=0x80044bd0, end=0x80044bd0)
+        machine.cpu.hook_add(UC_HOOK_CODE, turn, begin=0x801cfc60, end=0x801cfc60)
+        machine.cpu.hook_add(UC_HOOK_CODE, turn, begin=0x801cff18, end=0x801cff18)
         machine.run(codes=script)
         split = machine.splits[-1]
         packets = machine.frames[-1]
@@ -155,7 +183,7 @@ def main():
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
         # 'gear-main' frame by frame (the menu's part of each frame): the opening (801cd310, the arc unfold; the marks; the loop).
         every = [[l for p in f[s:] for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f, s in zip(machine.frames, machine.splits)] if name in ('gear-main', 'gear-buy', 'gear-tune') else None
-        screens.append(dict(name=name, merchant=merchant, script=script, frames=len(machine.frames), settled=settled, gear_lines=gear, frame_lines=every, list_cursor_calls=ticks[1], decoration_frames=deco['drawn'][0], decoration_random=deco['random'][:deco['drawn'][1]], lines=text, vram=rects, save=SAVES.get(name)))
+        screens.append(dict(name=name, merchant=merchant, script=script, frames=len(machine.frames), settled=settled, gear_lines=gear, frame_lines=every, list_cursor_calls=ticks[1], decoration_frames=deco['drawn'][0], decoration_random=deco['random'][:deco['drawn'][1]], camera=camera if name in CAMERA else None, camera_turns=turns if name in CAMERA else None, shadows=shadows if name in CAMERA else None, lines=text, vram=rects, save=SAVES.get(name)))
         print('GEAR_SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s menu_lines=%d gear_lines=%d vram_rects=%d gte_ops=%d' % (name, len(machine.frames), settled, len(text), gear, len(rects), machine.cop2.count))
     if export:
         Path(export).write_text(json.dumps(dict(disc=image, screens=screens)))

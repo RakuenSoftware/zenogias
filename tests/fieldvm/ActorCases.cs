@@ -141,6 +141,12 @@ internal static class ActorCases
             if (words.TryGetProperty("drawn40", out var drawn40)) state.Drawn = (drawn40[0].GetInt32(), drawn40[1].GetInt32(), drawn40[2].GetInt32());
             if (words.TryGetProperty("model_speed", out var modelSpeed)) state.ModelSpeed = modelSpeed.GetInt32();
             if (words.TryGetProperty("elevation", out var elevation)) state.Elevation = (short)elevation.GetInt32();
+            if (words.TryGetProperty("triangles", out var triangles))   // 800a0524's walk words
+            {
+                for (int index = 0; index < 4; index++) state.Triangles[index] = (short)triangles[index].GetInt32();
+                state.WalkHeight = (short)words.GetProperty("walk_height").GetInt32();
+                var n = words.GetProperty("normal"); host.Normals[actor] = (n[0].GetInt32(), n[1].GetInt32(), n[2].GetInt32());
+            }
             if (words.TryGetProperty("linked", out var linked)) { state.Linked = (byte)linked.GetInt32(); state.Direction11C = (ushort)words.GetProperty("direction11c").GetInt32(); state.ObjectC = words.GetProperty("object_c").GetInt32(); state.Object14 = words.GetProperty("object_14").GetInt32(); }
             if (words.TryGetProperty("scales", out var scales)) { state.ScaleX = (short)scales[0].GetInt32(); state.ScaleY = (short)scales[1].GetInt32(); state.ScaleZ = (short)scales[2].GetInt32(); state.Model2C = (ushort)words.GetProperty("model2c").GetInt32(); state.Model82 = (ushort)words.GetProperty("model82").GetInt32(); }
             if (words.TryGetProperty("zone", out var zone)) for (int corner = 0; corner < 8; corner++) state.Zone[corner] = (short)zone[corner].GetInt32();
@@ -176,7 +182,13 @@ internal static class ActorCases
             if (moving.GetProperty("blocked").GetBoolean()) host.Blocked.Add(0);
             vm.WalkPass();
         }
-        else if (item.TryGetProperty("call", out var call)) vm.WalkTo(call[1].GetInt32());   // 80099ac0 called directly
+        else if (item.TryGetProperty("call", out var call) && call[0].GetInt64() == 0x800ace24)
+        {
+            // 800ace24 after the menu: the snapshot 8006be2c, 800afd1c clear (800a22ac), then 800ad978(0).
+            var seats = item.GetProperty("seats"); for (int slot = 0; slot < 3; slot++) host.Menus.SeatsAtOpen[slot] = seats[slot].GetInt32();
+            vm.RidingFlags();
+        }
+        else if (item.TryGetProperty("call", out var walkCall)) vm.WalkTo(walkCall[1].GetInt32());   // 80099ac0 called directly
         else vm.Step();
         var after = item.GetProperty("after");
         var expectedVars = Convert.FromHexString(after.GetProperty("vars").GetString()!);
@@ -187,6 +199,9 @@ internal static class ActorCases
             string? difference = RetailCases.Diff(vm.Entities[actor], after.GetProperty("entities")[actor]);
             if (difference is not null) return $"actor {actor}: {difference}";
             var words = after.GetProperty("actors")[actor]; var state = host.Actor(actor);
+            // The oracle reads object words at object index "actor" (0x80110000 + 0x100 * actor); after an exchange of drawn
+            // objects (16, fe 1f) another actor reaches that object.
+            var model = host.Actor(Array.IndexOf(host.DrawnObjects, actor));
             if (vm.Entities[actor].ObjectFlags != words.GetProperty("object_flags").GetInt32()) return $"actor {actor} object flags retail {words.GetProperty("object_flags").GetInt32():x}, runtime {vm.Entities[actor].ObjectFlags:x}";
             var direction = words.GetProperty("direction");
             (string Name, int Retail, int Runtime)[] fields =
@@ -206,23 +221,30 @@ internal static class ActorCases
             if (After("step") != state.Step) return $"actor {actor} step retail {Show(After("step"))}, runtime {Show(state.Step)}";
             if (words.TryGetProperty("jump_frames", out var jumpAfter))
             {
-                (string Name, int Retail, int Runtime)[] jumpWords = [("+0xe0", jumpAfter.GetInt32(), state.JumpFrames), ("lift (model +0x10)", words.GetProperty("lift").GetInt32(), state.Lift),
+                (string Name, int Retail, int Runtime)[] jumpWords = [("+0xe0", jumpAfter.GetInt32(), state.JumpFrames), ("lift (model +0x10)", words.GetProperty("lift").GetInt32(), model.Lift),
                     ("+0xea", words.GetProperty("walk").GetInt32(), (short)state.WalkAnimation), ("+0x18", words.GetProperty("bounds")[0].GetInt32(), state.Width),
                     ("+0x1a", words.GetProperty("bounds")[1].GetInt32(), state.Height), ("+0x1c", words.GetProperty("bounds")[2].GetInt32(), state.Depth), ("+0x1e", words.GetProperty("bounds")[3].GetInt32(), state.Radius),
-                    ("model +0x18", words.GetProperty("model_speed").GetInt32(), state.ModelSpeed),
-                    ("gravity (model +0x1c)", words.GetProperty("gravity").GetInt32(), state.Gravity), ("layer +0x10", words.GetProperty("layer").GetInt32(), host.Layers.GetValueOrDefault(actor))];
+                    ("model +0x18", words.GetProperty("model_speed").GetInt32(), model.ModelSpeed),
+                    ("gravity (model +0x1c)", words.GetProperty("gravity").GetInt32(), model.Gravity), ("layer +0x10", words.GetProperty("layer").GetInt32(), host.Layers.GetValueOrDefault(actor))];
                 foreach (var (field, retail, runtime) in jumpWords) if (retail != runtime) return $"actor {actor} {field} retail {retail:x}, runtime {runtime:x}";
             }
             if (words.TryGetProperty("zone", out var zoneAfter) && !zoneAfter.EnumerateArray().Select(e => (short)e.GetInt32()).SequenceEqual(state.Zone)) return $"actor {actor} zone (+0x114) retail [{string.Join(',', zoneAfter.EnumerateArray())}], runtime [{string.Join(',', state.Zone)}]";
-            if (words.TryGetProperty("scales", out var scalesAfter) && (scalesAfter[0].GetInt32() != state.ScaleX || scalesAfter[1].GetInt32() != state.ScaleY || scalesAfter[2].GetInt32() != state.ScaleZ || words.GetProperty("model2c").GetInt32() != state.Model2C || words.GetProperty("model82").GetInt32() != state.Model82))
-                return $"actor {actor} scales / model +0x2c / +0x82 retail {string.Join(',', scalesAfter.EnumerateArray())} {words.GetProperty("model2c")} {words.GetProperty("model82")}, runtime {state.ScaleX},{state.ScaleY},{state.ScaleZ} {state.Model2C} {state.Model82}";
-            if (words.TryGetProperty("linked", out var linkedAfter) && (linkedAfter.GetInt32() != state.Linked || words.GetProperty("direction11c").GetInt32() != state.Direction11C || words.GetProperty("object_c").GetInt32() != state.ObjectC || words.GetProperty("object_14").GetInt32() != state.Object14))
-                return $"actor {actor} +0x75 / +0x11c / model +0xc / +0x14 retail {linkedAfter} {words.GetProperty("direction11c")} {words.GetProperty("object_c")} {words.GetProperty("object_14")}, runtime {state.Linked} {state.Direction11C} {state.ObjectC} {state.Object14}";
+            if (words.TryGetProperty("scales", out var scalesAfter) && (scalesAfter[0].GetInt32() != state.ScaleX || scalesAfter[1].GetInt32() != state.ScaleY || scalesAfter[2].GetInt32() != state.ScaleZ || words.GetProperty("model2c").GetInt32() != model.Model2C || words.GetProperty("model82").GetInt32() != model.Model82))
+                return $"actor {actor} scales / model +0x2c / +0x82 retail {string.Join(',', scalesAfter.EnumerateArray())} {words.GetProperty("model2c")} {words.GetProperty("model82")}, runtime {state.ScaleX},{state.ScaleY},{state.ScaleZ} {model.Model2C} {model.Model82}";
+            if (words.TryGetProperty("linked", out var linkedAfter) && (linkedAfter.GetInt32() != state.Linked || words.GetProperty("direction11c").GetInt32() != state.Direction11C || words.GetProperty("object_c").GetInt32() != model.ObjectC || words.GetProperty("object_14").GetInt32() != model.Object14))
+                return $"actor {actor} +0x75 / +0x11c / model +0xc / +0x14 retail {linkedAfter} {words.GetProperty("direction11c")} {words.GetProperty("object_c")} {words.GetProperty("object_14")}, runtime {state.Linked} {state.Direction11C} {model.ObjectC} {model.Object14}";
+            if (words.TryGetProperty("triangles", out var trianglesAfter))
+            {
+                if (!trianglesAfter.EnumerateArray().Select(e => (short)e.GetInt32()).SequenceEqual(state.Triangles)) return $"actor {actor} +8 triangles retail [{string.Join(',', trianglesAfter.EnumerateArray())}], runtime [{string.Join(',', state.Triangles)}]";
+                if (words.GetProperty("walk_height").GetInt32() != state.WalkHeight) return $"actor {actor} +0x72 retail {words.GetProperty("walk_height")}, runtime {state.WalkHeight}";
+                var n = words.GetProperty("normal"); var normal = host.SurfaceNormal(actor);
+                if ((n[0].GetInt32(), n[1].GetInt32(), n[2].GetInt32()) != normal) return $"actor {actor} +0x50 normal retail {n}, runtime {normal}";
+            }
             if (words.TryGetProperty("elevation", out var elevationAfter) && elevationAfter.GetInt32() != state.Elevation) return $"actor {actor} +0xec retail {elevationAfter.GetInt32()}, runtime {state.Elevation}";
             if (words.TryGetProperty("parts", out var partsAfter) && !partsAfter.EnumerateArray().Select(e => e.GetInt32()).SequenceEqual(state.PartWords)) return $"actor {actor} +0x118 part words retail [{string.Join(',', partsAfter.EnumerateArray())}], runtime [{string.Join(',', state.PartWords)}]";
             if (words.TryGetProperty("previous", out var previousAfter) && (previousAfter[0].GetInt32() != state.Previous.X || previousAfter[1].GetInt32() != state.Previous.Y || previousAfter[2].GetInt32() != state.Previous.Z || words.GetProperty("stuck").GetInt32() != state.StuckFrames))
                 return $"actor {actor} +0x68..+0x6e retail {previousAfter} {words.GetProperty("stuck")}, runtime {state.Previous} {state.StuckFrames}";
-            if (words.TryGetProperty("model_speed", out var speedAfter) && speedAfter.GetInt32() != state.ModelSpeed) return $"actor {actor} model +0x18 retail {speedAfter.GetInt32():x}, runtime {state.ModelSpeed:x}";
+            if (words.TryGetProperty("model_speed", out var speedAfter) && speedAfter.GetInt32() != model.ModelSpeed) return $"actor {actor} model +0x18 retail {speedAfter.GetInt32():x}, runtime {model.ModelSpeed:x}";
             if (words.TryGetProperty("tilt", out var tiltAfter) && tiltAfter.GetInt32() != state.Tilt) return $"actor {actor} +0x70 retail {tiltAfter.GetInt32():x}, runtime {state.Tilt:x}";
             if (words.TryGetProperty("idle", out var idleAfter) && (idleAfter.GetInt32() != (short)state.IdleAnimation || words.GetProperty("walk").GetInt32() != (short)state.WalkAnimation))
                 return $"actor {actor} +0xe6 / +0xea retail {idleAfter} {words.GetProperty("walk")}, runtime {(short)state.IdleAnimation} {(short)state.WalkAnimation}";
@@ -235,6 +257,7 @@ internal static class ActorCases
                 string runtime = host.Calls.LastOrDefault(call => call.StartsWith("drawn(", StringComparison.Ordinal)) ?? "";
                 if (expected != runtime) return $"drawn position retail {expected}, runtime {runtime}";
             }
+            if (words.TryGetProperty("object_position", out var objectAfter) && After("object_position") != model.ModelPosition) return $"object {actor} +0..+8 retail {Show(After("object_position"))}, runtime {Show(model.ModelPosition)}";
             if (words.GetProperty("frames").GetInt32() != state.Frames) return $"actor {actor} frames retail {words.GetProperty("frames").GetInt32()}, runtime {state.Frames}";
         }
         int[] charactersAfter = after.TryGetProperty("staging", out var staged) ? staged.GetProperty("characters").EnumerateArray().Select(e => (int)e.GetInt64()).ToArray() : Ints("characters");
@@ -249,7 +272,7 @@ internal static class ActorCases
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
         if ((after.GetProperty("ended").GetInt32() != 0) != vm.SlotEnded) return $"slot ended retail {after.GetProperty("ended").GetInt32()}, runtime {vm.SlotEnded}";
         // Engine calls: the retail stubs against the host's.
-        var retailCalls = new List<string>(); long drawer = 0;   // 16's entry placement belongs to the actor it drew
+        var retailCalls = new List<string>(); long drawer = 0; var retailAnimations = new List<string>();   // 16's entry placement belongs to the actor it drew
         foreach (var call in after.GetProperty("calls").EnumerateArray())
         {
             var a = call.GetProperty("args").EnumerateArray().Select(e => e.GetInt64()).ToArray(); long ra = call.GetProperty("ra").GetInt64();
@@ -271,6 +294,14 @@ internal static class ActorCases
                 case "recreate": retailCalls.Add($"recreate({a[0]})"); break;
                 case "placeat": retailCalls.Add($"place-at({a[0]},{a[1]})"); break;
                 case "surface" when ra == 0x80080d80: break;   // 80080a74's per-layer triangles: the host's RecreateActor
+                case "sprite" when ra == 0x800a13ec:   // 93: 80076ac0 and 800a0c94 make the actor the rig body of the next slot
+                {
+                    // 800b21dc[slot] holds resource * 2 as a halfword: the host's call names the resource it was given.
+                    int rigSlot = item.GetProperty("rigs").GetInt32(), doubled = after.GetProperty("rig_resources")[rigSlot].GetInt32();
+                    string? given = host.Calls.FirstOrDefault(c => c.StartsWith($"rig(0,{rigSlot},", StringComparison.Ordinal));
+                    if (given == null || ((int.Parse(given[(given.LastIndexOf(',') + 1)..^1]) * 2) & 0xffff) != doubled) return $"93: retail slot {rigSlot} resource*2 {doubled:x}, runtime {given ?? "no rig call"}";
+                    retailCalls.Add(given); break;
+                }
                 case "sprite" when ra == GearActor: retailCalls.Add($"member({a[0]},{charactersAfter[a[1]]},{a[1]})"); break;   // 5c
                 case "sprite" when ra is BankA or BankB or DefaultDrawing:
                     if (host.Sprites.Count != 1) return $"{host.Sprites.Count} runtime sprite setups";
@@ -288,7 +319,17 @@ internal static class ActorCases
                 case "graphics": break; // fe 1e's kernel bank reload (drawings decode on demand) // motion cases compare the walk steps above // battle preloads; the encounter cases compare the request
                 case "sound": retailCalls.Add($"sound-or-stop {a[0]} {a[1]}"); break;
                 case "face": retailCalls.Add($"face(0,{(short)a[1]})"); break;
-                case "animate": break; // +0xe8 is compared
+                // 800821f4's starts: 800245d8(object, animation) for a model (by the actor holding the object afterwards), 801e8330(slot, ..)
+                // for a rig body. fe 20 compares them (the Gear's animation 6); elsewhere +0xe8 is compared.
+                case "animate" when ra == 0x800822d0:
+                {
+                    int drawnObject = (int)((a[0] & 0xffffffffL) - 0x80110000L) / 0x100;
+                    int holder = after.TryGetProperty("drawn_objects", out var holders) ? Enumerable.Range(0, ActorCount).FirstOrDefault(actor => holders[actor].GetInt32() == drawnObject, -1) : drawnObject;
+                    retailAnimations.Add($"animate({holder},{a[1]})"); break;
+                }
+                case "animate" when ra is 0x800822fc or 0x80082340: retailAnimations.Add($"rig-animate({a[0]})"); break;
+                case "animate": break;
+                case "particles_stop": retailCalls.Add($"particles-stop({a[0]},{a[1] & 0xff})"); break;   // 800a98e8
                 case "rig_remove": retailCalls.Add($"rig_remove({a[0]})"); break;     // 801e8030
                 case "rig_pause": retailCalls.Add($"rig_pause({a[0]})"); break;       // the slot's controller +0x34 = 0
                 case "blend": retailCalls.Add($"blend({((a[0] & 0xffffffffL) - 0x80110000L) / 0x100},{a[1]})"); break;   // 80023290 on the actor's drawn object
@@ -296,6 +337,36 @@ internal static class ActorCases
                 case "speed" or "turn": break; // presented through ActorChanged
                 default: return $"unexpected retail call {call.GetProperty("name").GetString()} from {ra:x}";
             }
+        }
+        // 800a0524's matrix copy (field entity +0xc..+0x28): an actor whose matrix changed took another's (as it stood before).
+        for (int actor = 0; actor < ActorCount; actor++)
+        {
+            var words = after.GetProperty("actors")[actor];
+            if (!words.TryGetProperty("matrix", out var matrixAfter)) continue;
+            string Matrix(JsonElement m) => string.Join(',', m.EnumerateArray());
+            string now = Matrix(matrixAfter), was = Matrix(actors[actor].GetProperty("matrix"));
+            if (now == was) continue;
+            int from = Enumerable.Range(0, ActorCount).FirstOrDefault(other => Matrix(actors[other].GetProperty("matrix")) == now, -1);
+            retailCalls.Add($"matrix({actor},{from})");
+        }
+        if (instruction.Length > 1 && instruction[0] == 0xfe && instruction[1] == 0x20)
+        {
+            // The host presents an animation start as 800821f4 does: nothing without object flag 0x40, a rig body (+4 0x2000)
+            // through its slot (+0x12c bits 13..15), nothing with +4 0x1000000, else the model (0xff plays 0).
+            var runtimeAnimations = new List<string>();
+            foreach (var (actor, animation) in host.AnimationStarts)
+            {
+                var entity = vm.Entities[actor];
+                if ((entity.ObjectFlags & 0x40) == 0) continue;
+                if ((entity.Flags4 & 0x2000) != 0) runtimeAnimations.Add($"rig-animate({entity.Flags12C >> 13 & 7})");
+                else if ((entity.Flags4 & 0x1000000) == 0) runtimeAnimations.Add($"animate({actor},{((short)animation == 0xff ? 0 : animation)})");
+            }
+            if (!retailAnimations.SequenceEqual(runtimeAnimations)) return $"animation starts retail [{string.Join(' ', retailAnimations)}], runtime [{string.Join(' ', runtimeAnimations)}]";
+        }
+        if (after.TryGetProperty("seats", out var seatsAfter))
+        {
+            for (int slot = 0; slot < 3; slot++) if (seatsAfter[slot].GetInt32() != host.Menus.SeatsAtOpen[slot]) return $"8006be2c slot {slot} retail {seatsAfter[slot].GetInt32()}, runtime {host.Menus.SeatsAtOpen[slot]}";
+            if (after.GetProperty("running").GetInt32() != vm.Actor) return $"800afd1c retail {after.GetProperty("running").GetInt32()}, runtime {vm.Actor}";
         }
         if (after.TryGetProperty("drawn_objects", out var drawnObjects))
             for (int actor = 0; actor < ActorCount; actor++)
@@ -351,11 +422,25 @@ internal static class ActorCases
             if (walks != runtimeWalks) return $"walks retail [{walks}], runtime [{runtimeWalks}]";
             host.Calls.RemoveAll(call => call.StartsWith("walk(", StringComparison.Ordinal) || call.StartsWith("face(", StringComparison.Ordinal));
         }
-        var runtimeCalls = host.Calls.Where(call => !call.StartsWith("encounter(", StringComparison.Ordinal) && !call.StartsWith("party(", StringComparison.Ordinal) && !call.StartsWith("control(", StringComparison.Ordinal) && !call.StartsWith("board(", StringComparison.Ordinal) && !call.StartsWith("stop(", StringComparison.Ordinal) && !call.StartsWith("face(", StringComparison.Ordinal) && !call.StartsWith("commit(", StringComparison.Ordinal)).ToList();
+        var runtimeCalls = host.Calls.Where(call => !call.StartsWith("encounter(", StringComparison.Ordinal) && !call.StartsWith("party(", StringComparison.Ordinal) && !call.StartsWith("control(", StringComparison.Ordinal) && !call.StartsWith("board(", StringComparison.Ordinal) && !call.StartsWith("leave(", StringComparison.Ordinal) && !call.StartsWith("stop(", StringComparison.Ordinal) && !call.StartsWith("face(", StringComparison.Ordinal) && !call.StartsWith("commit(", StringComparison.Ordinal)).ToList();
         runtimeCalls.RemoveAll(call => call.StartsWith("drawn(", StringComparison.Ordinal));
         runtimeCalls.InsertRange(0, host.RecordedSound.Calls);
         foreach (var call in host.Calls) if (call.StartsWith("face(", StringComparison.Ordinal)) runtimeCalls.Add(call);
         retailCalls = retailCalls.Where(call => call.StartsWith("sound-or-stop", StringComparison.Ordinal)).Concat(retailCalls.Where(call => !call.StartsWith("face(", StringComparison.Ordinal) && !call.StartsWith("sound-or-stop", StringComparison.Ordinal))).Concat(retailCalls.Where(call => call.StartsWith("face(", StringComparison.Ordinal))).ToList();
+        // Matrix copies (synthesised from the retail matrices) are compared apart from the call order.
+        var retailMatrices = retailCalls.Where(call => call.StartsWith("matrix(", StringComparison.Ordinal)).ToList(); retailCalls.RemoveAll(call => call.StartsWith("matrix(", StringComparison.Ordinal));
+        var runtimeMatrices = runtimeCalls.Where(call => call.StartsWith("matrix(", StringComparison.Ordinal)).ToList(); runtimeCalls.RemoveAll(call => call.StartsWith("matrix(", StringComparison.Ordinal));
+        // Several copies in one call (800ad978 swaps up to three slots) chain: compare their effect on the matrices.
+        if (!retailMatrices.SequenceEqual(runtimeMatrices) && runtimeMatrices.Count > 1)
+        {
+            var matrices = Enumerable.Range(0, ActorCount).Select(actor => actors[actor].TryGetProperty("matrix", out var m) ? string.Join(',', m.EnumerateArray()) : "").ToArray();
+            foreach (var copy in runtimeMatrices) { var pair = copy[7..^1].Split(','); matrices[int.Parse(pair[0])] = matrices[int.Parse(pair[1])]; }
+            bool same = true;
+            for (int actor = 0; actor < ActorCount; actor++)
+                if (after.GetProperty("actors")[actor].TryGetProperty("matrix", out var m) && string.Join(',', m.EnumerateArray()) != matrices[actor]) same = false;
+            if (same) retailMatrices = runtimeMatrices;
+        }
+        if (!retailMatrices.SequenceEqual(runtimeMatrices)) return $"matrix copies retail [{string.Join(' ', retailMatrices)}], runtime [{string.Join(' ', runtimeMatrices)}]";
         if (!retailCalls.SequenceEqual(runtimeCalls)) return $"calls retail [{string.Join(' ', retailCalls)}], runtime [{string.Join(' ', runtimeCalls)}]";
         return null;
     }

@@ -27,6 +27,7 @@
     <Compile Include="../../runtime/battle/BattleEffectVm*.cs" />
     <Compile Include="../../runtime/battle/BattleArenaTint.cs" />
     <Compile Include="../../runtime/battle/BattleScreenWarp.cs" />
+    <Compile Include="../../runtime/battle/BattleModelPackets.cs" />
     <Compile Include="../../runtime/XenoWorld.PictureSlots.cs" />
     <Compile Include="../../runtime/battle/BattleGears.Ribbons.cs" />
     <Compile Include="../../runtime/battle/BattleEffectOpcodes*.cs" />
@@ -34,6 +35,8 @@
     <Compile Include="../../runtime/battle/GearProgramOpcodes*.cs" />
     <Compile Include="../../runtime/battling/BattlingMath.cs" />
     <Compile Include="*.cs" />
+    <!-- The reachability walk the opcode scan shares with battlevm's destination scan. -->
+    <Compile Include="../battlevm/FieldReach.cs" />
   </ItemGroup>
   <!-- The architecture rules fail the build when interpreter/decoder code conditions on field, actor or battle numbers. -->
   <Target Name="FieldArchitectureRules" AfterTargets="Build">

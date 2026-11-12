@@ -42,7 +42,7 @@ public sealed partial class FieldInterpreter
             int entry = vm.ImmediateOrVariable(2);
             // [8005a39c]+0x1932 (variable 2) and +0x2320 (the resume entry); 800c3a6a is written too, and nothing in the
             // field overlay or the executable reads it.
-            vm.Set(2, entry); vm.Host.Menus.ResumeEntry = entry & 0xffff;
+            vm.Set(2, entry); vm.RecordEntryCopy = entry & 0xffff; vm.Host.Menus.ResumeEntry = entry & 0xffff;
             vm.RaiseMenu(FieldMenus.PartyOrganization, 4);
         });
         Register(0x1cf, static vm =>                                                 // fe cf, 80093888: party organisation, then field operand 2 entry 4

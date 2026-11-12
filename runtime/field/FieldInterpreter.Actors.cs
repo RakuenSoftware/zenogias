@@ -735,7 +735,7 @@ public sealed partial class FieldInterpreter
             bool gears = Host.PartyGearGraphics;                              // 800b2268
             DrawPartySprite(Actor, character, slot);                   // 80076ac0 (800a09fc / 800a0afc)
             actor.Drawing = new FieldSpriteSetup(slot, slot, 1, 0, gears ? 0x80 : slot, 1); actor.DrawnAsMember = gears;
-            entity.Flags0 = (entity.Flags0 | 0x400) & ~0x301u;
+            entity.Flags0 = (entity.Flags0 | 0x400) & ~0x300u;   // 800a0a04: -0x301 is ~0x300 (bit 0 kept)
             if (gears && Host.PartySlotInGear(slot))                          // +0x22b1 + slot
             {
                 // 800a0a3c..800a0ac0: the member and the slot's Gear actor (8006f990 + 4*slot) exchange their drawn objects
@@ -743,7 +743,7 @@ public sealed partial class FieldInterpreter
                 int gear = GearActors[slot];
                 if ((uint)gear >= (uint)Entities.Length) throw Error($"16: party slot {slot} rides its Gear and has no Gear actor (8006f990 + 4*{slot} = {gear:x}; 5c sets it)");
                 Host.SwapDrawnObjects(Actor, gear);
-                entity.Flags0 = (entity.Flags0 | 0x200) & ~0x501u;
+                entity.Flags0 = (entity.Flags0 | 0x200) & ~0x500u;   // 800a0ac8: -0x501 is ~0x500
             }
             entity.ObjectFlags &= 0xffdf;
             Host.PlaceAtEntry(Actor, Get(2));                                 // 8009fa54(variable 2), 800a0c94

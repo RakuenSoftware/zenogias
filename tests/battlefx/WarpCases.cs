@@ -58,6 +58,7 @@ internal static class WarpCases
         }
         failed += Hold(disc, ref frames);
         failed += Order(disc);
+        failed += NestedOrder(disc);
         Console.WriteLine($"BATTLEFX_WARP frames={frames} failed={failed} triangles={triangles}");
         return failed == 0 ? 0 : 1;
     }
@@ -81,6 +82,33 @@ internal static class WarpCases
         string after = $"resumed: held {vm.FrameHeld} a {a.ObjectS16(6)} b {b.ObjectS16(6)} waits {a.Wait},{b.Wait}";
         bool ok = at == "after c3 54: held True warp True a 0 b 0" && during == "after the warp: held True a 0 b 0" && after == "resumed: held False a 2 b 2 waits 1,1";
         Console.WriteLine($"BATTLEFX_WARP_ORDER {(ok ? "ok" : "FAILED")} {at}; {during}; {after}");
+        return ok ? 0 : 1;
+    }
+
+    /// <summary>c3 54 in a nested step: 82 (800c1e5c) restarts the task's animation and steps the new program at once
+    /// (800c1ea0 -> 800c11cc); the program's c3 54 runs the warp's VSync loop inside that inner step, so retail holds this
+    /// very frame there: neither the rest of the inner step (e9 1) nor the next task (b) runs before the warp ends; then the
+    /// inner step goes on, 82's step ends (it left the step), and b runs (a: 82 -> animation 0: c3 54, e9 1, hold; b: e9 1,
+    /// hold; e9 adds 2 to the object's x scale +06).</summary>
+    private static int NestedOrder(string image)
+    {
+        byte[] module; using (var disc = Xeno.Disc.XenoDisc.OpenImage(image)) module = disc.DirectoryFile(BattleEffectBanks.ModuleDirectory, 6);
+        var vm = new BattleEffectVm(new ShatterCases.Host(new())) { ModuleFile = _ => module, ModuleWanted = 6 };
+        vm.StoreVram = (x, y, w, h) => new ushort[w * h]; vm.CaptureDisplay = () => null; vm.UploadVram = (x, y, w, h, words) => { }; vm.ClearVram = (x, y, w, h) => { };
+        vm.LoadModule();
+        // The animation bank: header at 0 (flags 0, program at +2 + 6, view table at +4 + 4 -> one entry), program at 8.
+        byte[] bank = [0, 0, 6, 0, 4, 0, 0, 0, 0xc3, 0x54, 0xe9, 1, 0, 0x30];
+        BattleEffectTask Task(string name, byte[] code) { var t = new BattleEffectTask { Name = name, Code = code, Cursor = 0, Ticker = BattleEffectTicker.EndsWithProgram }; t.Wait = 1; t.Set32(0x3c, 0x04000000); vm.Add(t); return t; }
+        var a = Task("a", [0x82]); a.Animations = _ => (bank, 0);
+        var b = Task("b", [0xe9, 1, 0, 0x30]);
+        vm.Frame();
+        string at = $"after c3 54: held {vm.FrameHeld} warp {vm.ScreenWarp != null} a {a.ObjectS16(6)} b {b.ObjectS16(6)} outside {vm.WarpOutsideFrame}";
+        int held = 0; while (vm.ScreenWarp != null && held < 1000) { vm.HoldFrame(); held++; }
+        string during = $"after the warp: held {vm.FrameHeld} a {a.ObjectS16(6)} b {b.ObjectS16(6)}";
+        vm.Frame();
+        string after = $"resumed: held {vm.FrameHeld} a {a.ObjectS16(6)} b {b.ObjectS16(6)} waits {a.Wait},{b.Wait} a at {a.Cursor}";
+        bool ok = at == "after c3 54: held True warp True a 0 b 0 outside 0" && during == "after the warp: held True a 0 b 0" && after == "resumed: held False a 2 b 2 waits 1,1 a at 14";
+        Console.WriteLine($"BATTLEFX_WARP_NESTED {(ok ? "ok" : "FAILED")} {at}; {during}; {after}");
         return ok ? 0 : 1;
     }
 

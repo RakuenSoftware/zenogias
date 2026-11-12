@@ -24,7 +24,7 @@ public sealed partial class CharacterState
     }
 
     /// <summary>Copies every instance field (array contents in place, so arrays keep their owner).</summary>
-    private static void CopyFields(object source, object target, Type type, Func<FieldInfo, bool> kept)
+    internal static void CopyFields(object source, object target, Type type, Func<FieldInfo, bool> kept)
     {
         foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
         {

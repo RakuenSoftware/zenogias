@@ -92,7 +92,7 @@ public static class XenoSaveRecord
             if (slot == guest) party[slot] = XenoWorld.FieldGuest; else if (index < world.Roster.Active.Count) party[slot] = (byte)world.Roster.Active[index++].Id;
         party.CopyTo(record.AsSpan(0x1d34));
         // +0x22b1 + slot: the slot's in-Gear byte (fe 41 / fe 42, the Gear entry's boarding 801e27f0; the battle reads it, 801e40d4).
-        for (int slot = 0; slot < 3; slot++) record[MountedBytes + slot] = party[slot] < XenoNewGame.Characters && world.Roster.Get(party[slot]).Mounted ? (byte)1 : (byte)0;
+        for (int slot = 0; slot < 3; slot++) record[MountedBytes + slot] = party[slot] < XenoNewGame.Characters ? world.Roster.Get(party[slot]).Mounted ? (byte)1 : (byte)0 : party[slot] == 0xff ? (byte)world.WorldMap.VacantInGear[slot] : (byte)0;
         BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(0x1924), world.Gold);
         for (int address = 0; address < VariableBytes; address += 2) W16(record, Variables + address, world.Variables.Read(address, false));
         foreach (var (category, ids, quantities, count) in XenoNewGame.InventoryBanks)
@@ -147,6 +147,7 @@ public static class XenoSaveRecord
         for (int address = 0; address < VariableBytes; address += 2) world.Variables.Write(address, U16(record, Variables + address));
         int flags = U16(record, Flags22b6); world.RecordOverwrites = (ushort)(flags & 0x3000); world.AdvancedDeathblows = (flags & 0x4000) != 0;
         for (int slot = 0; slot < 3; slot++) if (record[0x1d34 + slot] is var id && id < XenoNewGame.Characters) world.Roster.Get(id).Mounted = record[MountedBytes + slot] != 0;
+        for (int slot = 0; slot < 3; slot++) world.WorldMap.VacantInGear[slot] = record[0x1d34 + slot] == 0xff ? record[MountedBytes + slot] : (ushort)0;
         var map = world.WorldMap;
         for (int word = 0; word < map.Saved.Length; word++) map.Saved[word] = U16(record, 0x1820 + word * 2);
         map.Resume = U16(record, 0x1836);
