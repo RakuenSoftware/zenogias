@@ -40,6 +40,15 @@ internal static class WorldMapShadowsContracts
             if (!own.SequenceEqual(retail)) throw new Exception($"case {cases} (configuration {configuration}): shadows [{string.Join(' ', own)}], retail [{string.Join(' ', retail)}].");
             cases++; packets += own.Count;
         }
-        Console.WriteLine($"XENO_WORLDMAP_SHADOWS_PASS cases={cases} records={kinds} packets={packets}");
+        // The texels the packets name, from each record's VRAM (its texture files b+3, b+2).
+        var texels = new System.Text.StringBuilder();
+        foreach (var (configuration, map) in maps)
+        {
+            var picture = WorldMapScene.LoadVram(set.Disc(1), map).DecodePage(WorldMapShadows.Page, WorldMapShadows.Clut, 0x80, 0xf0, 16, 16, semiTransparent: true);
+            long r = 0, g = 0, b = 0; int shown = 0;
+            for (int at = 0; at < 256; at++) if (picture.Pixels[at * 4 + 3] != 0) { shown++; r += picture.Pixels[at * 4]; g += picture.Pixels[at * 4 + 1]; b += picture.Pixels[at * 4 + 2]; }
+            texels.Append($" texels{configuration}={shown}/256:{(shown == 0 ? 0 : r / shown)},{(shown == 0 ? 0 : g / shown)},{(shown == 0 ? 0 : b / shown)}");
+        }
+        Console.WriteLine($"XENO_WORLDMAP_SHADOWS_PASS cases={cases} records={kinds} packets={packets}{texels}");
     }
 }

@@ -86,6 +86,8 @@ public sealed partial class WorldMapTasks
 
     /// <summary>8008c364 -> 8008c28c: the map draws a party member whose in-Gear byte is set with its Gear sprite; no shadow.</summary>
     private readonly System.Collections.Generic.List<WorldMapQuad> _shadowQuads = new();
+    /// <summary>The ground-shadow packets of the last drawn frame (800747dc).</summary>
+    public System.Collections.Generic.IReadOnlyList<WorldMapQuad> ShadowQuads => _shadowQuads;
     private void PartyGraphics() { _field.GearGraphics = true; _field.GearShadowScale = 0; }
 
     /// <summary>Mode init 0x80071cdc: graphics, the leader's sprite (the campaign's party slot 0), the arrival place
