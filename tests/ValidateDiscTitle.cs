@@ -185,8 +185,11 @@ public partial class ValidateDiscTitle : Node
                 case FieldMenus.PartyOrganization:
                 {
                     var state = loop.PartyOrganization.State!;
-                    GD.Print($"DISC_TITLE party status=\"{loop.PartyOrganization.Status}\" party={string.Join(",", state.Party.ToArray())}");
-                    await Tap("ui_cancel");
+                    GD.Print($"DISC_TITLE party status=\"{loop.PartyOrganization.Status}\" party={string.Join(",", state.Party.ToArray())} lines={loop.PartyOrganization.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1}");
+                    // Pick the leader (the cursor goes to the reserve, the mark stays on him), then release and leave.
+                    await Tap("ui_accept"); await Seconds(0.3); await Capture("party-picked");
+                    GD.Print($"DISC_TITLE party picked={state.Picked} side={state.Side} row={state.Row} lines={loop.PartyOrganization.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1}");
+                    await Tap("ui_cancel"); await Tap("ui_cancel");
                     break;
                 }
                 case FieldMenus.NameEntry:
