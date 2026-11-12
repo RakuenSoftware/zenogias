@@ -37,6 +37,7 @@ REGISTER,ALLOCATE,CLEAR,RUN=0x80097718,0x8009766c,0x800976c8,0x80097800
 LIST=0x801d0000
 HELD,PRESSED=0x8009cd4c,0x8009bd10
 ENABLED,EXIT_CODE,KEEP=0x8009d554,0x8009d7cc,0x8009bbc4
+POSITION=0x8009d55c           # the place the camera follows (x, y, z)
 ANGLES,CAMERA,FOCUS,TARGET=0x8009bd38,0x8009bd40,0x8009c5ac,0x8009be28
 FADE_STEP,FADE_COLOUR,FADING,DISTANCE,HOOK,CLOCK=0x8009d3cc,0x8009cca4,0x8009c178,0x8009d3f0,0x8009cd40,0x8009c5bc
 MINIMAP_HIDDEN=STATE+0x1842
@@ -258,7 +259,7 @@ class Cutscene:
         words=dict(
             angles=list(struct.unpack('<3h',box.read(ANGLES,6))),camera=list(struct.unpack('<8h',box.read(CAMERA,16))),
             up=list(struct.unpack('<3i',box.read(CAMERA+0x10,12))),focus=list(struct.unpack('<3i',box.read(FOCUS,12))),
-            target=list(struct.unpack('<3i',box.read(TARGET,12))),distance=box.word(DISTANCE),fade_step=box.word(FADE_STEP),
+            target=list(struct.unpack('<3i',box.read(TARGET,12))),position=list(struct.unpack('<3i',box.read(POSITION,12))),distance=box.word(DISTANCE),fade_step=box.word(FADE_STEP),
             fade_colour=box.word(FADE_COLOUR),fading=box.word(FADING),hook=box.word(HOOK)&0xffffffff,clock=box.word(CLOCK),
             enabled=box.word(ENABLED),exit_code=box.word(EXIT_CODE),seed=box.word(SEED)&0xffffffff,
             view=list(struct.unpack('<9h',box.read(VIEW,18)))+list(struct.unpack('<3i',box.read(VIEW+0x14,12))),
@@ -277,7 +278,7 @@ class Cutscene:
         instances, the shared words, the stack, the scratch pad, the heap arena), so a conversion knows the state it leaves
         out. Pages are compared whole, then word by word where they differ."""
         compared=[(LIST,LIST+0x2000),(LANDMARKS,LANDMARKS+0x54*INSTANCES),(0x801f0000,0x80200000),(ARENA,ARENA_END)]
-        compared+=[(a,a+n) for a,n in ((ANGLES,6),(CAMERA,0x1c),(FOCUS,12),(TARGET,16),(DISTANCE,4),(FADE_STEP,4),(FADE_COLOUR,4),(FADING,4),(HOOK,4),(CLOCK,4),(ENABLED,4),(EXIT_CODE,4),(VIEW,0x20),(WINDOW,12),(0x8005a1fc,4),(0x8009be3c,4),(0x8009d7f0,4),(HELD,2),(PRESSED,2))]
+        compared+=[(a,a+n) for a,n in ((ANGLES,6),(CAMERA,0x1c),(FOCUS,12),(TARGET,16),(POSITION,12),(DISTANCE,4),(FADE_STEP,4),(FADE_COLOUR,4),(FADING,4),(HOOK,4),(CLOCK,4),(ENABLED,4),(EXIT_CODE,4),(VIEW,0x20),(WINDOW,12),(0x8005a1fc,4),(0x8009be3c,4),(0x8009d7f0,4),(HELD,2),(PRESSED,2))]
         memory=bytes(self.cpu.mem_read(0,0x200000))
         if self.memory is not None:
             for page in range(0,0x200000,0x1000):
