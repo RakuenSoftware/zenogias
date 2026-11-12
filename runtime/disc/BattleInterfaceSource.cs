@@ -307,6 +307,26 @@ public static class LabelRaster
 {
     public static RgbaImage? Render(XenoFont font, ReadOnlySpan<byte> encoded, XenoDisc? disc = null)
     {
+        var pixels = Cells(font, encoded, disc, out int cursor);
+        if (cursor == 0) return null;
+        var image = new RgbaImage(cursor, 13);
+        for (int y = 0; y < 13; y++)
+            for (int x = 0; x < cursor; x++)
+            {
+                int at = (y * cursor + x) * 4;
+                switch (pixels[y, x])
+                {
+                    case 1 or 3: image.Pixels[at] = image.Pixels[at + 1] = image.Pixels[at + 2] = 238; image.Pixels[at + 3] = 255; break;
+                    case 2: image.Pixels[at] = 49; image.Pixels[at + 1] = 33; image.Pixels[at + 2] = 132; image.Pixels[at + 3] = 255; break;
+                }
+            }
+        return image;
+    }
+
+    /// <summary>The raster's two-bit cells (bit 0 ink, bit 1 outline) over 13 rows and 240 columns; <paramref name="width"/>
+    /// is the advance drawn. The menu program packs two of these per 4-bit texel (<see cref="Xeno.Menu.MenuVram"/>).</summary>
+    public static int[,] Cells(XenoFont font, ReadOnlySpan<byte> encoded, XenoDisc? disc, out int width)
+    {
         var pixels = new int[13, 240]; int cursor = 0, position = 0;
         byte[] raw = font.Data; byte[]? fallback = null;
         while (position < encoded.Length)
@@ -356,18 +376,7 @@ public static class LabelRaster
             }
             cursor += advance;
         }
-        if (cursor == 0) return null;
-        var image = new RgbaImage(cursor, 13);
-        for (int y = 0; y < 13; y++)
-            for (int x = 0; x < cursor; x++)
-            {
-                int at = (y * cursor + x) * 4;
-                switch (pixels[y, x])
-                {
-                    case 1 or 3: image.Pixels[at] = image.Pixels[at + 1] = image.Pixels[at + 2] = 238; image.Pixels[at + 3] = 255; break;
-                    case 2: image.Pixels[at] = 49; image.Pixels[at + 1] = 33; image.Pixels[at + 2] = 132; image.Pixels[at + 3] = 255; break;
-                }
-            }
-        return image;
+        width = cursor;
+        return pixels;
     }
 }

@@ -1,0 +1,57 @@
+"""Run the retail merchant program (menu mode 4: kernel directory 16 file 7, base 801c5000) under unicorn and record what it
+draws, as tests/validate_menu_draw_retail.py does for the main menu (same machine: boot fonts, New Game, launcher 8001c634).
+
+Mode 4 makes the launcher's jump table (8001c4e4, table at 80018000-7c44h) call the merchant's entry 801ccd28; merchant
+80059171 = 1 (the field's fe 59 operand). The merchant program has its own pad reader 801cacc8 (it leaves the scripted
+code at work+0x325, as 801c7d78 does in the main menu) and its frame routine 801cb014 (ClearOTag, element list 801caed4,
+801cabf4, DrawOTag); its sound calls end in the executable's 80039db8, which returns here. Screens: the first screen
+(Buy / Sell / Exit) and the Buy list (confirm on Buy).
+Usage: validate_shop_draw_retail.py [disc1.bin] --export=FILE   (the C# contracts compare: --menu-draw-cases=FILE)
+"""
+import json
+import struct
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from validate_menu_draw_retail import Machine, P, BASE, lines, texel_rects
+from asset_pipeline.xenogears_disc import XenogearsDisc
+from unicorn.mips_const import UC_MIPS_REG_V0
+
+MERCHANT = 1
+SCRIPTS = {'shop-main': [8] * 60, 'shop-buy': [8] * 40 + [4] + [8] * 60}
+
+
+class Merchant(Machine):
+    def __init__(self, disc_path):
+        super().__init__(disc_path, mode=4)
+        with XenogearsDisc(disc_path) as disc:
+            self.overlay = disc.file(disc.dirs[16] + 7)
+        self.cpu.mem_write(P(BASE), self.overlay)
+        self.cpu.mem_write(P(0x80059171), bytes((MERCHANT,)))
+        # The main menu program's pad reader and sound routine addresses hold other code in this overlay.
+        for address in (0x801c7d78, 0x801c8574):
+            self.stubs.pop(address, None)
+        self.stubs[0x801cacc8] = self.pad
+        self.stubs[0x80039db8] = lambda m: m.reg_write(UC_MIPS_REG_V0, 0)
+
+
+def main():
+    image = next((a for a in sys.argv[1:] if not a.startswith('--')), '/home/virant/dev/wol/xeno/disc1.bin')
+    export = next((a[9:] for a in sys.argv if a.startswith('--export=')), None)
+    screens = []
+    for name, script in SCRIPTS.items():
+        machine = Merchant(image); machine.run(codes=script)
+        frame = [list(struct.unpack('<%dI' % (len(p) // 4), p)) for p in machine.frames[-1]]
+        settled = machine.frames[-1] == machine.frames[-2]
+        text = [line for words in frame for line in lines(words)]
+        rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
+        screens.append(dict(name=name, script=script, frames=len(machine.frames), settled=settled, lines=text, vram=rects))
+        print('SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d' % (name, len(machine.frames), settled, len(frame), len(text), len(rects)))
+    if export:
+        Path(export).write_text(json.dumps(dict(disc=image, screens=screens)))
+    print('SHOP_DRAW_RETAIL_PASS screens=%d' % len(screens))
+
+
+if __name__ == '__main__':
+    main()
