@@ -64,6 +64,7 @@ public partial class ShopMenu : Node
             var graphics=ShopGraphics.FromDisc(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
             _graphics?.Dispose();_graphics=graphics;_graphicsRevision=-2;
         }
+        PrepareRetail(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
         if (field.PrepareScreenQuads("shop.backdrop",1)!=Error.Ok || field.PrepareScreenQuads("shop.menu",256)!=Error.Ok) return Error.CantCreate;
         _owner=null;_scene=field;_shop=shop;_closed=closed;_receipt=receipt;_fieldProcessing=field.IsPhysicsProcessing();
         _sourceTick=_renderedCursorFrame=0;_accumulator=0;
@@ -80,7 +81,7 @@ public partial class ShopMenu : Node
     public void Close()
     {
         var scene=_scene;if (scene==null) return;var owner=_owner;var receipt=_receipt;var closed=_closed;var shop=_shop;
-        _owner=null;_scene=null;_shop=null;_closed=null;scene.HideScreenQuads("shop.menu");scene.HideScreenQuads("shop.backdrop");
+        _owner=null;_scene=null;_shop=null;_closed=null;scene.HideScreenQuads("shop.menu");scene.HideScreenQuads("shop.backdrop");HideRetail();
         if (owner==null) { shop?.Cancel(receipt);closed?.Invoke();return; }
         if (owner.ScriptEvents!=null) owner.Field.SetPhysicsProcess(_fieldProcessing);
         _loop.FieldShopFinished(owner,receipt);
@@ -88,7 +89,7 @@ public partial class ShopMenu : Node
     public void Cancel(FieldView owner,in PresentationReceipt receipt)
     {
         if (_owner!=owner || _receipt!=receipt) return;
-        _owner=null;_scene=null;_shop=null;owner.Field.HideScreenQuads("shop.menu");owner.Field.HideScreenQuads("shop.backdrop");
+        _owner=null;_scene=null;_shop=null;owner.Field.HideScreenQuads("shop.menu");owner.Field.HideScreenQuads("shop.backdrop");HideRetail();
         if (owner.ScriptEvents!=null) owner.Field.SetPhysicsProcess(_fieldProcessing);
     }
     public override void _PhysicsProcess(double delta)
@@ -111,6 +112,7 @@ public partial class ShopMenu : Node
         if (!IsInstanceValid(field) || sourceTick<0 || state.Campaign==null || state.Page==ShopPage.Closed || (uint)state.Cursor>7 || state.Scroll<0) return Error.InvalidParameter;
         bool confirmation=state.Page is ShopPage.BuyConfirm or ShopPage.BuyCancel or ShopPage.SellConfirm or ShopPage.SellCancel;
         if (state.Page==ShopPage.Main && (uint)state.Selection>2 || state.Page==ShopPage.Categories && (uint)state.Category>3) return Error.InvalidParameter;
+        if (DrawRetail(field,state)) return Error.Ok;
         if (_graphics==null) Prepare(field);var graphics=_graphics!;
         _glyphs.Clear();_rasters.Clear();_numbers.Clear();_drawings.Clear();foreach (var layer in _layers) layer.Clear();
         if (state.Page is ShopPage.Main or ShopPage.Categories)
