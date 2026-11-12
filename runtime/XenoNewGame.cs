@@ -18,11 +18,11 @@ namespace Xeno;
 public static class XenoNewGame
 {
     public const int KernelDirectory = 16, StateFile = 1, StateSize = 0x231c;
-    private const int Characters = 11, CharacterRecords = 0x26c, GearRecords = 0x978, RecordSize = 0xa4, AbilityRecords = 0x16c0;
+    internal const int Characters = 11, CharacterRecords = 0x26c, GearRecords = 0x978, RecordSize = 0xa4, AbilityRecords = 0x16c0;
     /// <summary>Inventory banks: category, item ids, quantities, slots.</summary>
-    private static readonly (int Category, int Ids, int Quantities, int Count)[] InventoryBanks = [(0, 0x2026, 0x1f90, 150), (1, 0x1d9c, 0x1d38, 100), (2, 0x1ec8, 0x1e00, 200), (3, 0x2120, 0x20bc, 100), (4, 0x221a, 0x2184, 150)];
-    private const int AmmunitionCounters = 0x22b8, AmmunitionCount = 96;
-    private static readonly (string Name, int Offset, char Encoding)[] CharacterFields =
+    internal static readonly (int Category, int Ids, int Quantities, int Count)[] InventoryBanks = [(0, 0x2026, 0x1f90, 150), (1, 0x1d9c, 0x1d38, 100), (2, 0x1ec8, 0x1e00, 200), (3, 0x2120, 0x20bc, 100), (4, 0x221a, 0x2184, 150)];
+    internal const int AmmunitionCounters = 0x22b8, AmmunitionCount = 96;
+    internal static readonly (string Name, int Offset, char Encoding)[] CharacterFields =
     [
         ("hp", 0x4c, 'H'),
         ("max_hp", 0x4e, 'H'),
@@ -104,7 +104,7 @@ public static class XenoNewGame
         ("status8c", 0x8c, 'H'),
         ("status8e", 0x8e, 'H')
     ];
-    private static readonly (string Name, int Offset, char Encoding)[] GearFields =
+    internal static readonly (string Name, int Offset, char Encoding)[] GearFields =
     [
         ("gear_hp", 0x60, 'I'),
         ("gear_max_hp", 0x64, 'I'),
@@ -218,7 +218,7 @@ public static class XenoNewGame
         for (int slot = 0; slot < 3; slot++)
         {
             int member = data[0x1d34 + slot]; if (member == 255) continue;
-            if (member > 10) throw new InvalidDataException($"Initial party slot {slot} names character {member}.");
+            if (member > 10 && member != XenoWorld.FieldGuest) throw new InvalidDataException($"Initial party slot {slot} names character {member}.");
             party.Add(member);
         }
         if (party.Count == 0) throw new InvalidDataException("The initial party is empty.");
@@ -248,7 +248,7 @@ public static class XenoNewGame
             for (int slot = 0; slot < count; slot++)
             {
                 int item = data[ids + slot], quantity = data[quantities + slot];
-                if (item != 255 && quantity > 0) { inventory[(category * 256 + item).ToString()] = Math.Min(99, quantity); bank.Add(category * 256 + item); }
+                if (item is not (0 or 255) && quantity > 0) { inventory[(category * 256 + item).ToString()] = Math.Min(99, quantity); bank.Add(category * 256 + item); }
                 else bank.Add(-1);
             }
             slots[category.ToString()] = bank;
@@ -266,7 +266,16 @@ public static class XenoNewGame
     /// Nobody is mounted, script variables start at zero and the random seed at 0 (the converted source's values).</summary>
     public static XenoWorld Create(XenoDisc disc)
     {
-        var world = World(StateImage(disc));
+        var image = StateImage(disc); var world = Campaign(image);
+        // The image is the campaign's save record: bytes no typed owner holds pass through a save unchanged.
+        world.RecordCarried = image.AsSpan(0, XenoMemoryCard.RecordSize).ToArray();
+        return world;
+    }
+
+    /// <summary>The campaign loader over a record image's fields (shared by New Game and a loaded card file).</summary>
+    internal static XenoWorld Campaign(ReadOnlySpan<byte> image)
+    {
+        var world = World(image);
         var mounted = new JsonObject(); for (int character = 0; character < Characters; character++) mounted[character.ToString()] = false;
         world["mounted"] = mounted; world["vars"] = new JsonObject(); world["random_seed"] = 0;
         var host = new JsonObject { ["schema"] = 1, ["catalog"] = new JsonArray(), ["source"] = new JsonObject { ["variable_signed"] = new JsonObject() }, ["world"] = world };
