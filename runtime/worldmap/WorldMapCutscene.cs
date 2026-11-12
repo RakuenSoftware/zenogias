@@ -178,6 +178,14 @@ public static class WorldMapCutsceneRoutines
         }
     }
 
+    /// <summary>The field and entry the mode's free routine returns to, read before the mode runs (the presentation binds
+    /// its field change ahead).</summary>
+    public static (int Field, int Entry) Destination(WorldMapCutscene map) => map.Routines.Free switch
+    {
+        0x80077480 => (Signed(map.Program, 0x80077530, 9), Signed(map.Program, 0x8007753c, 9)),
+        var free => throw new NotSupportedException($"World-map cutscene mode {map.Mode}: free routine {free:x8} (0x8009a058) is not converted."),
+    };
+
     /// <summary>The free routine the mode table names for the mode.</summary>
     public static WorldMapCutsceneExit Free(WorldMapCutscene map) => map.Routines.Free switch
     {

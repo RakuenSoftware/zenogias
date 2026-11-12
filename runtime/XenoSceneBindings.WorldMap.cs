@@ -113,11 +113,11 @@ public sealed partial class XenoSceneBindings
 
     /// <summary>The map scene's task owner (<see cref="WorldMapTasks"/>), with the engine calls it makes bound through
     /// the one binder of each call path before the bindings seal.</summary>
-    public WorldMapTasks BindWorldMapTasks(WorldMapEncounters encounters, int[] characterBanks, WorldMapTasks.Music music)
+    public WorldMapTasks BindWorldMapTasks(WorldMapEncounters encounters, int[] characterBanks, WorldMapTasks.Music music, WorldMapArrival? arrival = null)
     {
         if (_worldMap != encounters) throw new InvalidOperationException("Bind the world-map owner before its tasks.");
         var documents = new System.Collections.Generic.List<JsonDocument>();
         Func<XenoWorld, XenoPresentation> Command(string json) { var document = JsonDocument.Parse(json); documents.Add(document); return BindPresentation(document.RootElement); }
-        return new WorldMapTasks(this, Field, _scene, encounters, characterBanks, Command, world => WorldMapStep(world, encounters), documents, music);
+        return new WorldMapTasks(this, Field, _scene, encounters, characterBanks, Command, world => WorldMapStep(world, encounters), documents, music, arrival);
     }
 }

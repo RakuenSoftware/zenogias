@@ -23,6 +23,8 @@ namespace Xeno.Tests;
 public partial class ValidateDiscWorldMap : Node
 {
     private static readonly Dictionary<string, string> Directions = new() { ["up"] = "ui_up", ["down"] = "ui_down", ["left"] = "ui_left", ["right"] = "ui_right" };
+    /// <summary>Buttons a walk step may hold besides the directions: cross (cancel) and the shoulder buttons L1 / R1.</summary>
+    private static readonly Dictionary<string, string> Buttons = new() { ["confirm"] = "ui_accept", ["cancel"] = "ui_cancel", ["l1"] = "field_camera_left", ["r1"] = "field_camera_right" };
     private string _capture = ""; private int _captures;
     private string? _held;
 
@@ -32,8 +34,8 @@ public partial class ValidateDiscWorldMap : Node
         foreach (string step in text.Split(',', StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = step.Split(':');
-            if (parts.Length != 2 || !(parts[0] == "none" || parts[0] == "confirm" || Directions.ContainsKey(parts[0])) || !int.TryParse(parts[1], out int count) || count <= 0) throw new ArgumentException("Bad walk step: " + step);
-            walk.Add((parts[0] == "none" ? null : parts[0] == "confirm" ? "ui_accept" : Directions[parts[0]], count));
+            if (parts.Length != 2 || !(parts[0] == "none" || Buttons.ContainsKey(parts[0]) || Directions.ContainsKey(parts[0])) || !int.TryParse(parts[1], out int count) || count <= 0) throw new ArgumentException("Bad walk step: " + step);
+            walk.Add((parts[0] == "none" ? null : Buttons.TryGetValue(parts[0], out var button) ? button : Directions[parts[0]], count));
         }
         return walk;
     }
@@ -224,6 +226,13 @@ public partial class ValidateDiscWorldMap : Node
                 {
                     mapTicks++;
                     if (mapTicks == 90) await Capture("map");
+                    // A cutscene mode (8..18) runs its own tasks on the pad; leaving it is the map's exit (stage 2).
+                    if (loop.FieldView.WorldMapTasks.Cutscene is { } cutscene)
+                    {
+                        if (stage == 1) { stage = 2; summary += $" cutscene_mode={cutscene.Mode} record={loop.WorldMapConfiguration} routine={cutscene.Routines.Update:x8}"; }
+                        if (mapTicks % 120 == 60 && !cutscene.Ended) await Capture($"cutscene{cutscene.Mode}");
+                        if (tick % 30 == 0) GD.Print($"DISC_WORLDMAP cutscene tick={tick} frame={cutscene.Frame} pitch={cutscene.Pitch} yaw={cutscene.Yaw} fade={cutscene.FadeLevel} held={cutscene.Held:x4} enabled={cutscene.Enabled} camera=[{string.Join(',', cutscene.Camera)}]");
+                    }
                     var owner = loop.FieldView.ScriptState!.WorldMap!;
                     if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} prompt=\"{(loop.FieldView.Field.InputPrompt.Visible ? loop.FieldView.Field.InputPrompt.Text : "")}\"");
                     // A shown exit name (stage 2): confirm enters it as a player does.

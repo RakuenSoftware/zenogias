@@ -12,6 +12,8 @@ public readonly record struct FieldSpawn(Vector3 Position,int Layer);
 public sealed class FieldDefinition
 {
     public FieldSpawn[] Entries { get; }
+    /// <summary>The spawn of an entry id beyond <see cref="Entries"/>, where the document names one ("missing_entry").</summary>
+    public FieldSpawn? MissingEntry { get; }
     /// <summary>Party drawing banks by identity: the eleven roster characters and the field guest (11).</summary>
     public string[] CharacterAssets { get; }=new string[12];
     public System.Collections.Generic.Dictionary<int,string> GearAssets { get; }=new();
@@ -31,6 +33,12 @@ public sealed class FieldDefinition
             using var entry=entries[index].AsGodotDictionary();using var point=entry["position"].AsGodotArray();
             var position=new Vector3(point[0].AsSingle(),point[1].AsSingle(),point[2].AsSingle());int layer=entry["layer"].AsInt32();
             if (!position.IsFinite() || layer<0) throw new ArgumentException("Invalid original field spawn.");Entries[index]=new(position,layer);
+        }
+        if (source.TryGetValue("missing_entry",out var missing))
+        {
+            using var entry=missing.AsGodotDictionary();using var point=entry["position"].AsGodotArray();
+            var position=new Vector3(point[0].AsSingle(),point[1].AsSingle(),point[2].AsSingle());int layer=entry["layer"].AsInt32();
+            if (!position.IsFinite() || layer<0) throw new ArgumentException("Invalid original field spawn.");MissingEntry=new(position,layer);
         }
         for (int id=0;id<CharacterAssets.Length;id++) CharacterAssets[id]=id switch { 0=>"fei",2=>"citan",_=>"party-"+id.ToString(CultureInfo.InvariantCulture) };
         using var library=source.GetValueOrDefault("character_assets",new GDictionary()).AsGodotDictionary();

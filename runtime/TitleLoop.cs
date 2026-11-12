@@ -22,7 +22,10 @@ public partial class TitleLoop : Node
     public const int WorldMapDisc = 1;
     /// <summary>The world map's field number (0x400): 56 names it, map exits leave it.</summary>
     public const int WorldMapField = 1024;
-    public int WorldMapConfiguration => _assets.WorldMapProgram(WorldMapDisc).Configuration(Campaign?.Variables.Read(0,false)??0);
+    /// <summary>The map record the map loads (0x80071b9c): by progress for modes below 8, the cutscene mode's own record for
+    /// 8..18 (kept while that mode runs).</summary>
+    public int WorldMapConfiguration => _worldMapRecord ?? _assets.WorldMapProgram(WorldMapDisc).Configuration(Campaign?.Variables.Read(0,false)??0);
+    private int? _worldMapRecord;
     public float Volume = 1;
     public bool Stereo => SoundMode != 2;
     public readonly AudioEffectStereoEnhance SoundWidth = new();
@@ -112,7 +115,8 @@ public partial class TitleLoop : Node
         RetireTitle();
         if (IsInstanceValid(FieldView)) FieldView!.RetireTypedEvents();
         if(_nativeSuspendedField is { } retained) {retained.View.RetireTypedEvents();_nativeSuspendedField=null;}
-        DropBattleEntry(); _worldMapArrival=worldMap; NativeBattle=null; FieldGearGraphics=(id&0xc000)!=0; FieldId=id&0x3fff; FieldEntry=entry; FieldView=null; PresentationPrepared=false;
+        DropBattleEntry(); _worldMapArrival=worldMap; NativeBattle=null;
+        _worldMapRecord=(id&0x3fff)==WorldMapField && worldMap is { } cut && (cut.Mode&0x7fff)>=8 ? _assets.WorldMapProgram(WorldMapDisc).MapRecord(cut.Mode,Campaign?.Variables.Read(0,false)??0) : null; FieldGearGraphics=(id&0xc000)!=0; FieldId=id&0x3fff; FieldEntry=entry; FieldView=null; PresentationPrepared=false;
         SceneTickAccumulator=0; Paused=true;
         _ = _scenes.ChangeScene("res://scenes/field/field.tscn",0);
     }

@@ -82,7 +82,7 @@ public static class WorldMapSceneDocument
         {
             ["schema"] = 1, ["presentation_hz"] = 30, ["models"] = models, ["objects"] = objects,
             ["walkmeshes"] = new[] { new Dictionary<string, object?> { ["vertices"] = scene.WalkVertices, ["triangles"] = triangles } },
-            ["entries"] = entries, ["textures"] = pictures.Keys.ToDictionary(key => key, key => key), ["movement_classes"] = new Dictionary<string, int> { ["player"] = WorldMapScene.BlockedClass },
+            ["entries"] = entries, ["missing_entry"] = origin, ["textures"] = pictures.Keys.ToDictionary(key => key, key => key), ["movement_classes"] = new Dictionary<string, int> { ["player"] = WorldMapScene.BlockedClass },
             ["source"] = new Dictionary<string, object?> { ["worldmap"] = map.Configuration },
             ["worldmap_exits"] = exits,
             ["worldmap_minimap"] = new Dictionary<string, object?>
