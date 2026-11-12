@@ -56,7 +56,7 @@ public sealed class FieldDialogueWindow
 /// <summary>
 /// The dialogue window table and its allocation (field overlay 80080720 / 80080760 / 800807b4, lookup 8009cd18, open mask
 /// 800b2174 / 8009ccf8). One owner for the window records: the interpreter's handlers allocate and close through it, the
-/// runtime host binds each record to the engine's dialogue presenter.
+/// runtime host draws each record from its retail packets (FieldWindowPackets).
 /// </summary>
 public sealed class FieldDialogueWindows
 {

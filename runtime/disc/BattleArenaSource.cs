@@ -35,6 +35,9 @@ public sealed class BattleArenaData
     public required int[] TerrainTriangles { get; init; }
     public required List<ArenaLayer> Layers { get; init; }
     public required Dictionary<string, RgbaImage> LayerPictures { get; init; }
+    /// <summary>The model resource's five parts (textures, model, part links, configuration record, placements): the arena's
+    /// Gear controller (slot 1fh) is built from them as the battle starts (801e72f0..801e7310).</summary>
+    public byte[][] ModelParts { get; init; } = [];
 }
 
 /// <summary>
@@ -102,7 +105,7 @@ public static class BattleArenaSource
         return new()
         {
             Arena = arena, Configuration = config, Vram = vram, Textures = textures, Geometry = geometry, Models = models, ModelModes = modes, Objects = objects,
-            CameraTarget = target, CameraEye = eye, TerrainVertices = terrainVertices, TerrainTriangles = terrainTriangles, Layers = layers, LayerPictures = pictures,
+            CameraTarget = target, CameraEye = eye, TerrainVertices = terrainVertices, TerrainTriangles = terrainTriangles, Layers = layers, LayerPictures = pictures, ModelParts = resource,
         };
     }
 
