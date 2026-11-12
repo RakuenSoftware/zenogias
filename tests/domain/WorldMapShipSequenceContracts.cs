@@ -19,13 +19,15 @@ internal static class WorldMapShipSequenceContracts
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path)); var root = document.RootElement;
         using var set = Xeno.Disc.XenoDiscSet.Open(discs);
-        var map = WorldMapPackage.Load(set, 1, root.GetProperty("configuration").GetInt32());
+        var maps = new System.Collections.Generic.Dictionary<int, WorldMapPackage>();
         int cases = 0, frames = 0, calls = 0, cameras = 0, refused = 0; var names = new System.Collections.Generic.List<string>();
         foreach (var c in root.GetProperty("cases").EnumerateArray())
         {
+            int configuration = c.TryGetProperty("configuration", out var own) ? own.GetInt32() : root.GetProperty("configuration").GetInt32();
+            if (!maps.TryGetValue(configuration, out var map)) maps[configuration] = map = WorldMapPackage.Load(set, 1, configuration);
             var (f, k, r, m) = Case(map, c); frames += f; calls += k; refused += r; cameras += m; cases++; names.Add(c.GetProperty("name").GetString()!);
         }
-        Console.WriteLine($"XENO_WORLDMAP_SHIP_SEQUENCES_PASS cases={cases} frames={frames} camera_rows={cameras} ship_calls={calls} refused={refused} names={string.Join(',', names)}");
+        Console.WriteLine($"XENO_WORLDMAP_SHIP_SEQUENCES_PASS cases={cases} frames={frames} camera_rows={cameras} object_rows={_objectRows} ship_calls={calls} refused={refused} names={string.Join(',', names)}");
     }
 
     private static (int Frames, int Calls, int Refused, int Cameras) Case(WorldMapPackage map, JsonElement c)
@@ -35,6 +37,8 @@ internal static class WorldMapShipSequenceContracts
         for (int slot = 0; slot < 3; slot++) { members[slot] = I(ids, slot); world.Roster.AddInactive(new CharacterState(members[slot])); }
         world.Roster.SetActive(members);
         for (int slot = 0; slot < 3; slot++) { var member = world.PartyRecord(slot)!; world.AssignGear(member, member.Id); member.Mounted = false; }
+        // The story progress the object tasks read (8006ef64); a case without objects leaves it 0.
+        if (c.TryGetProperty("progress", out var progress)) world.Variables.Write(0, progress.GetInt32());
         var words = c.GetProperty("words");
         for (int slot = 0; slot < 3; slot++) for (int part = 0; part < 3; part++) world.Variables.Write(WorldMapEncounters.GearWords + slot * 6 + part * 2, I(words[slot], part));
         var ygg = c.GetProperty("yggdrasil"); var travel = world.WorldMap;
@@ -49,7 +53,7 @@ internal static class WorldMapShipSequenceContracts
         bool scripted = mode is 3 or 4 or 5;
         if (scripted) owner.BeginDeparture(world, mode, arrival); else owner.BeginShip(world, arrival, mode);
         owner.StartCamera(travelMode, heading);
-        int frames = 0, calls = 0, refused = 0, cameras = 0; bool left = false;
+        int frames = 0, calls = 0, refused = 0, cameras = 0, objects = 0; bool left = false;
         var steps = c.GetProperty("steps");
         for (int index = 0; index < steps.GetArrayLength(); index++)
         {
@@ -73,7 +77,7 @@ internal static class WorldMapShipSequenceContracts
             if (scripted)
             {
                 var ship = owner.Departure!;
-                (x, y, z, h, state, hull, parts) = (ship.X, ship.Y ?? int.MinValue, ship.Z, ship.Heading, ship.State, false, travelMode is 4 or 5);
+                (x, y, z, h, state, hull, parts) = (ship.X, ship.Y ?? int.MinValue, ship.Z, ship.Heading, ship.State, false, ship.PartsHidden);
                 if (index > 0 && ship.State is 0x32 or >= 0x34 && (short)ship.Timer != I(f.GetProperty("ship_words"), 0))
                     throw new Exception($"{at}: +0x22 {ship.Timer}, retail {f.GetProperty("ship_words")}.");
                 own = string.Join(' ', ship.Calls.Select(Call));
@@ -97,11 +101,20 @@ internal static class WorldMapShipSequenceContracts
             int phase = I(t, 1) == 0 ? 1 : I(t, 1);
             if (x != I(t, 4) || z != I(t, 6) || (h & 0xffff) != I(t, 7) || state != phase || y != I(t, 5))
                 throw new Exception($"{at}: ship ({x},{y},{z}) h{h:x} state {state:x}, retail {t}.");
-            if (!scripted && (hull != (f.GetProperty("hull").GetInt32() != 0) || f.GetProperty("parts").EnumerateArray().Any(p => (p.GetInt32() != 0) != parts)))
+            if (hull != (f.GetProperty("hull").GetInt32() != 0) || f.GetProperty("parts").EnumerateArray().Any(p => (p.GetInt32() != 0) != parts))
                 throw new Exception($"{at}: hull hidden {hull} parts {parts}, retail {f.GetProperty("hull")} {f.GetProperty("parts")}.");
             var saved = f.GetProperty("yggdrasil");
             int[] mine = [travel.YggdrasilX, travel.YggdrasilY, travel.YggdrasilZ, travel.YggdrasilHeading];
             if (!Enumerable.Range(0, 4).All(i => mine[i] == I(saved, i))) throw new Exception($"{at}: saved Yggdrasil [{string.Join(',', mine)}], retail {saved}.");
+            // The object tasks' states (slots 15..), when the case runs them.
+            var states = f.GetProperty("object_states");
+            if (states.GetArrayLength() > 0)
+            {
+                var tasks = owner.SeaObjects?.Tasks ?? throw new Exception($"{at}: retail runs object tasks, the owner none.");
+                if (tasks.Count != states.GetArrayLength() || Enumerable.Range(0, tasks.Count).Any(i => tasks[i].Slot.State != I(states, i)))
+                    throw new Exception($"{at}: object states [{string.Join(',', tasks.Select(task => task.Slot.State))}], retail {states}.");
+                objects++;
+            }
             if (index > 0)
             {
                 string Retail(JsonElement call) => $"{call[0].GetInt64():x8}({string.Join(',', call.EnumerateArray().Skip(1).Select(v => v.GetInt64()))})";
@@ -114,9 +127,11 @@ internal static class WorldMapShipSequenceContracts
             frames++;
         }
         if (scripted ? !left : owner.Ship!.State is not (3 or 4 or 0x40)) throw new Exception($"{name}: the sequence did not end.");
+        _objectRows += objects;
         return (frames, calls, refused, cameras);
     }
 
+    private static int _objectRows;
     private static string Call(WorldMapCutsceneCall call) => $"{call.Routine:x8}({string.Join(',', call.Arguments)})";
 
     /// <summary>The camera record and tasks (8009bd38 pitch / yaw / roll, 8009d3f0; slots 9 and 10's state and message, slot 10's

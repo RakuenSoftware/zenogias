@@ -31,7 +31,7 @@ public sealed partial class WorldMapShip
     /// states 3 and 4 (8008f190 / 8008f554), the flight (8008ed5c), the battle-return resume (8008e628), state 0x24 (8008fb84) and
     /// every emitter start with angles (-(+0x70 &gt;&gt; 12), +0x48, 8009bd3c). The dock's start (8008f2dc) and the surfacing's
     /// (8008fc38) read them without writing them. Between two ship frames the draw task overwrites them (800983a0,
-    /// <see cref="DrawnAngles"/>) and the object tasks after it may write them again (unknown: null).</summary>
+    /// <see cref="DrawnAngles"/>) and the object tasks after it may write them again (<see cref="ObjectAngles"/>).</summary>
     private (short P, short H, short R)? _angles;
 
     private void Angles() => _angles = ((short)-(_pitch >> 12), (short)Heading, (short)Roll);
@@ -40,13 +40,15 @@ public sealed partial class WorldMapShip
     /// 1f8000a2 = 0 (80098508) and 1f8000a4 = ((target z &gt;&gt; 12) &amp; 0x7ff) + 0x1000 - 5 * 0x800 (its 5 x 5 grid,
     /// 800984a0..800986d4) from the camera target 8009be28 / 8009be30; the draw routines after it (8009932c, 80073b04,
     /// 800737ec, 80086798, 800740b8 and their callees) store nothing at 1f8000a0..1f8000a5. Object tasks (slots 15..) run after
-    /// it; their writes are not kept, so with any of them the angles are unknown.</summary>
-    public void DrawnAngles(int targetX, int targetZ, bool objects)
+    /// it: the last one that wrote 1f8000a0 this frame (<paramref name="objects"/>, WorldMapSeaObjectSet.ScratchAngles) wins.</summary>
+    public void DrawnAngles(int targetX, int targetZ, (short P, short H, short R)? objects)
     {
-        if (objects) { _angles = null; return; }
         ExpectDock(_map.Program);
-        _angles = ((short)(-((targetX >> 12) & 0x7ff) - 0x1000 + 5 * 0x800), 0, (short)(((targetZ >> 12) & 0x7ff) + 0x1000 - 5 * 0x800));
+        _angles = objects ?? ((short)(-((targetX >> 12) & 0x7ff) - 0x1000 + 5 * 0x800), 0, (short)(((targetZ >> 12) & 0x7ff) + 0x1000 - 5 * 0x800));
     }
+
+    /// <summary>The object tasks' last write to 1f8000a0 this frame (they run after the draw task, slots 15..).</summary>
+    public void ObjectAngles((short P, short H, short R) written) => _angles = written;
 
     /// <summary>Slot 8 after the ship every frame (800909b4..800909ec, on every path through 80090994): 1f8000a0 = (0, +0x50,
     /// landmark instance 2's +0x1c), the angles its RotMatrix 8004abbc turns instance 2 by.</summary>
@@ -65,7 +67,7 @@ public sealed partial class WorldMapShip
     private void StaleDust(int y, string site)
     {
         if (_angles is { } a) Calls.Add(new(WorldMapCutsceneRoutines.EmitterStart, [2, 1, (short)(X >> 12), (short)(y >> 12), (short)(Z >> 12), 0x1f8000a0, a.P, a.H, a.R]));
-        else Refused.Add($"{site}: the dust (group 2) starts with the angles at 1f8000a0, which this frame did not write and an object task (slot 15..) may have written after the draw task (800983a0)");
+        else throw new InvalidOperationException($"{site}: the dust (group 2) reads the scratch angles 1f8000a0 before any routine wrote them.");
     }
 
     /// <summary>8008e474: arrival mode 2 starts the surfacing (state 0x24) instead of the init's state.</summary>

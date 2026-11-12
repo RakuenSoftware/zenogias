@@ -201,7 +201,7 @@ public sealed partial class WorldMapTasks
             player.Position = at; if (player.GetNodeOrNull<Node3D>("Sprite") is { } sprite) sprite.Visible = false;
             // Placements 0 and 1 are the Yggdrasil's two models (8008e534..8008e554 place instance 0; 80090620 both).
             foreach (string part in new[] { "100", "101" })
-                if (scene.Actors.TryGetValue(part, out var model)) { model.Position = at; model.Rotation = new(0, ship.Heading * Mathf.Tau / 4096, 0); model.Visible = true; }
+                if (scene.Actors.TryGetValue(part, out var model)) { model.Position = at; model.Rotation = new(0, ship.Heading * Mathf.Tau / 4096, 0); model.Visible = part == "100" || !ship.PartsHidden; }
             return;
         }
         // On foot the player task (task 1, WorldMapLeader) walks the leader with the pad: the scene's own walker is not used.

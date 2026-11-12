@@ -36,6 +36,8 @@ from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_PC,UC_MIPS_REG_RA
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from oracle.xenogears_disc import XenogearsDisc
 from tests.validate_worldmap_gears import Tasks,LIST,LANDMARKS,s16
+from tests.validate_worldmap_cutscenes import Cutscene
+from tests.validate_worldmap_sea_objects import Objects,PROGRESS,WORDS
 
 ARRIVAL_MODE,LEAVE,FIELD,ENTRY,ENABLED,EXIT_CODE,EXIT_RECORD=0x8009c5a8,0x8009bbc4,0x8006f94e,0x8006f954,0x8009d554,0x8009d7cc,0x8009d7d8
 CLOCK,PHASE,SOUND_SET,SOUND_STAND_IN=0x8009c5bc,0x8009c618,0x8006259c,0x801cfe00
@@ -43,8 +45,15 @@ SHIP=LIST+7*0x80
 
 
 class Sequence:
-    def __init__(self,disc,mode):
-        self.t=t=Tasks(disc,camera=True);box=t.box;cpu=box.cpu
+    def __init__(self,disc,mode,configuration=2,progress=None):
+        self.t=t=Tasks(disc,configuration,camera=True);box=t.box;cpu=box.cpu
+        self.objects=None
+        if progress is not None:
+            # The configuration's object list in slots 15.. (validate_worldmap_sea_objects.Objects), which the runner passes after
+            # slots 1..11 as retail does; the story progress and the object words +0x1844.. cleared.
+            box.cpu.mem_map(0x200000,0x400000)
+            cut=Cutscene.__new__(Cutscene);cut.box=box;cut.cpu=cpu;cut.program=box.program;cut.saved={};cut.log=[];cut.disc=disc;cut.place(disc,configuration)
+            self.objects=Objects(box,cut,configuration);box.half(PROGRESS,progress);box.write(WORDS,bytes(20))
         def sound(c,address,size,data):
             t.log.append([address,cpu.reg_read(UC_MIPS_REG_A0)&0xffff]);cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA))
         cpu.hook_add(UC_HOOK_CODE,sound,begin=0x80039e60,end=0x80039e60)
@@ -59,13 +68,13 @@ class Sequence:
         record=box.word(EXIT_RECORD)&0xffffffff
         row.update(leave=[box.word(LEAVE),box.half(FIELD)&0xffff,box.half(ENTRY)&0xffff,box.word(ENABLED),box.word(EXIT_CODE)],
                    exit=[s16(box.half(record+8)&0xffff),s16(box.half(record+10)&0xffff)] if record else [],
-                   hull=s16(box.half(LANDMARKS)&0xffff),ship_words=[s16(box.half(SHIP+0x22)&0xffff),box.word(SHIP+0x68),box.word(SHIP+0x7c)])
+                   object_states=self.objects.states() if self.objects else [],hull=s16(box.half(LANDMARKS)&0xffff),ship_words=[s16(box.half(SHIP+0x22)&0xffff),box.word(SHIP+0x68),box.word(SHIP+0x7c)])
         return row
 
 
-def run(disc,name,mode,x,z,heading,script,until):
+def run(disc,name,mode,x,z,heading,script,until,configuration=2,progress=None):
     """The aboard arrival at (x, z), then the script's pad steps, then idle frames until until(row) (at most 3000)."""
-    s=Sequence(disc,mode);t=s.t
+    s=Sequence(disc,mode,configuration,progress);t=s.t
     t.campaign((0,1,2),(0,0,0),((0x400,x,z),)*3,0x4002,(x,0,z,heading),5,(x<<12,z<<12),heading,{0:0,1:1,2:2})
     rows=[s.frame()];rows[0]['kind']='init'
     for held,pressed in script:row=s.frame(held,pressed);row['kind']='frame';rows.append(row)
@@ -79,8 +88,8 @@ def run(disc,name,mode,x,z,heading,script,until):
     calls=sorted({(c[0],c[1]) for row in rows for c in row['calls'] if c[0] in (0x80089160,0x800894c8,0x80039e60)})
     print(f'XENO_WORLDMAP_SHIP_SEQUENCE case={name} arrival_mode={mode} frames={len(rows)} states={",".join(f"{v:x}" for v in states)} '
           f'end=({rows[-1]["tasks"][6][4]>>12},{rows[-1]["tasks"][6][6]>>12}) leave={rows[-1]["leave"]} exit={rows[-1]["exit"]} hull={sorted({r["hull"] for r in rows})} '
-          f'calls={",".join(f"{a:x}:{g:x}" for a,g in calls)}',flush=True)
-    return dict(name=name,arrival_mode=mode,ids=[0,1,2],in_gear=[0,0,0],gears={'0':0,'1':1,'2':2},words=[[0x400,x,z]]*3,flags=0x4002,yggdrasil=[x,0,z,heading],
+          f'calls={",".join(f"{a:x}:{g:x}" for a,g in calls)} objects={[hex(p[1]) for p in s.objects.pairs] if s.objects else []}',flush=True)
+    return dict(name=name,configuration=configuration,**({'progress':progress} if progress is not None else {}),arrival_mode=mode,ids=[0,1,2],in_gear=[0,0,0],gears={'0':0,'1':1,'2':2},words=[[0x400,x,z]]*3,flags=0x4002,yggdrasil=[x,0,z,heading],
                 travel_mode=5,place=[x<<12,z<<12],heading=heading,gear_headings=[0,0,0],camera=1,steps=rows)
 
 
@@ -108,6 +117,14 @@ def main():
                 if ship(row)[1]==0x40:ended.append(1)
                 return len(ended)>=4
             cases.append(run(disc,'dock',1,18634+110,8127+150,0,[(0x1000,0),(0,0),(0,0x20)],docked))
+        if only is None or 'dock_objects' in only:
+            # Configuration 4's dock record (the same place) with its object tasks running after slots 1..11 (the Thames sails
+            # from story progress 0xcd): the dust's angles at 1f8000a0 are the last object write of the frame before.
+            ended=[]
+            def docked4(row):
+                if ship(row)[1]==0x40:ended.append(1)
+                return len(ended)>=4
+            cases.append(run(disc,'dock_objects',1,18634+110,8127+150,0,[(0x1000,0),(0,0),(0,0x20)],docked4,4,0x100))
         if only is None or 'sail' in only:
             cases.append(run(disc,'sail',4,8951-0x40,19484+0x40,0x400,[],lambda row:row['leave'][0]==1))
         if only is None or 'dive' in only:

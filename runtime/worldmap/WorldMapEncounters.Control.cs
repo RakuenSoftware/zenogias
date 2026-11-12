@@ -564,6 +564,7 @@ public sealed partial class WorldMapEncounters
             else if (happened == WorldMapShipEvent.Bridge) throw new InvalidOperationException("The return to the Yggdrasil bridge (triangle, 8007193c -> 290:3) is not converted.");
         }
         SeaObjects?.Advance(world);   // the object tasks (slots 15..) after the movers (slots 4..7)
+        ObjectAngles();
         // A map that is not armed never steps; the loop's toggle is served all the same.
         if (Armed && stepped) Step(world.NextRandom);
         // 800714c8..80071564: the mount toggle the Gear's pad read raised (80090a18: L2 and R2 newly held together) is served

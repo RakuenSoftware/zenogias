@@ -41,6 +41,9 @@ public sealed partial class WorldMapYggdrasil
     /// <summary>The drawn heading (+48, 4096 to the turn).</summary>
     public int Heading { get; private set; }
     public int State { get; private set; } = 0x28;
+    /// <summary>+0 of landmark instances 1..3 ([8009c620] + 0x54, + 0xa8, + 0xfc): set by the init in travel modes 4 and 5
+    /// (8008e33c..8008e344); no state of 0x28..0x39 writes it.</summary>
+    public bool PartsHidden { get; }
     public int Aim { get; private set; }
     public int Index { get; private set; }
     public int Timer { get; private set; }
@@ -71,6 +74,8 @@ public sealed partial class WorldMapYggdrasil
         }
         if (departure == null) throw new InvalidOperationException($"World-map arrival mode {mode} has no scripted Yggdrasil sequence (8008e474: modes 3, 4 and 5; mode 2 is WorldMapShip's).");
         if ((uint)type >= (uint)rules.Speeds.Length || rules.Speeds[type] is not int speed) throw new InvalidOperationException($"Yggdrasil type {type} has no speed.");
+        // 8008e33c..8008e344 (travel modes 4 and 5, 8008e2b0): the init hides landmark instances 1..3; mode 7 (8008e358) does not.
+        PartsHidden = travelMode is 4 or 5;
         _departure = departure; _speed = speed; X = x << 12; Z = z << 12; Heading = heading & 0xffff; _saved = Heading;
     }
 

@@ -146,6 +146,7 @@ public sealed partial class WorldMapEncounters
             FootTasks(world);
         }
         SeaObjects?.Advance(world);   // the object tasks (slots 15..) run their updates, or their resume inits (WorldMapSeaObjectSet)
+        ObjectAngles();
         if (!Armed) { Due = 0; return false; }
         if (stepped) Step(world.NextRandom);
         bool start = Gear == null && !Aboard && Check(_partyX, _partyZ, world.Variables.Read(0, false), busy, world.NextRandom);

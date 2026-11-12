@@ -246,7 +246,9 @@ public sealed class WorldMapThames : WorldMapSeaObjectTask
                 // 80088484..800884c8: the wake at the Thames, turned as its frame (8004a8ec, 80097070).
                 BattlingMath.Transpose(body.Rotation, out var frame);
                 if (!_program.AnglesOf(frame, out short pitch, out short yaw, out short roll)) throw new InvalidOperationException("80097070 over the Thames's frame keeps the scratch angles of an earlier call (row 2 x and z both 0).");
-                Calls.Add(new(WorldMapCutsceneRoutines.EmitterStart, [0x13, 1, (short)body.X, (short)body.Y, (short)body.Z, ScratchAngles, pitch, yaw, roll]));
+                Calls.Add(new(WorldMapCutsceneRoutines.EmitterStart, [0x13, 1, (short)body.X, (short)body.Y, (short)body.Z, WakeAngles, pitch, yaw, roll]));
+                // 8008848c..800884a8: the wake's place goes through 1f8000a0.
+                ScratchAngles = ((short)body.X, (short)body.Y, (short)body.Z);
             }
             else Calls.Add(new(WorldMapCutsceneRoutines.EmitterStop, [0x13]));
         }
@@ -256,7 +258,7 @@ public sealed class WorldMapThames : WorldMapSeaObjectTask
     }
 
     /// <summary>The scratch address 1f8000a8 the wake's angles are passed at (the emitter keeps the pointer's three halfwords).</summary>
-    private const int ScratchAngles = 0x1f8000a8;
+    private const int WakeAngles = 0x1f8000a8;
 
     private static readonly (long Address, uint Code)[] Words =
     [
@@ -355,6 +357,7 @@ public sealed class WorldMapDrift : WorldMapSeaObjectTask
         Expect();
         Slot.Word(0x50, (Slot.Word(0x50) + Slot.Word(0x54)) & 0xfff);
         Slot.Word(0x58, (Slot.Word(0x58) + Slot.Word(0x5c)) & 0xfff);
+        ScratchAngles = (0, (short)Slot.Word(0x50), 0);   // 8008879c..800887c4
         var turns = new BattlingMatrix[2];
         BattlingMath.RotMatrixYXZ(0, (short)Slot.Word(0x50), 0, ref turns[0]);
         BattlingMath.RotMatrixYXZ(0, (short)Slot.Word(0x58), 0, ref turns[1]);
@@ -470,13 +473,18 @@ public sealed class WorldMapSeaObjectSet
     /// returns them; such a state is refused.)</summary>
     public void Advance(XenoWorld world) => Advance(Frame(world.WorldMap, world.Variables.Read(0, false)));
 
+    /// <summary>The last of this pass's writes to the scratch 1f8000a0 (<see cref="WorldMapSeaObjectTask.ScratchAngles"/>, in
+    /// slot order), or null when no task wrote there.</summary>
+    public (short P, short H, short R)? ScratchAngles { get; private set; }
+
     public void Advance(WorldMapSeaObjectFrame frame)
     {
+        ScratchAngles = null;
         foreach (var task in _tasks)
             switch (task.Slot.State)
             {
                 case 0: task.Slot.State = task.RunInit(frame); break;
-                case 1: task.Slot.State = task.Update(frame); break;
+                case 1: task.ClearScratch(); task.Slot.State = task.Update(frame); if (task.ScratchAngles is { } written) ScratchAngles = written; break;
                 case 3: break;
                 default: throw new NotSupportedException($"World-map object task slot {task.SlotIndex} is in runner state {task.Slot.State} (80097800: 2 waits 8009788c, 4 releases 800978b0), which no object reaches in retail.");
             }

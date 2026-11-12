@@ -69,7 +69,7 @@ public sealed partial class WorldMapEncounters
         // 800983a0 (80071b14) wrote 1f8000aa = 0; the object tasks run after it.
         Ship?.Drawn(SeaObjects is { } objects && objects.Tasks.Count > 0);
         // 800983a0 also left its grid's last corner at 1f8000a0 (the dock's and the surfacing's dust read it).
-        Ship?.DrawnAngles(targetX << 12, targetZ << 12, SeaObjects is { } drawn && drawn.Tasks.Count > 0);
+        Ship?.DrawnAngles(targetX << 12, targetZ << 12, _objectAngles);
     }
 
     /// <summary>The object tasks' emitter calls this frame. 8007272c registers the configuration's object tasks after the

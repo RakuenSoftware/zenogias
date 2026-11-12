@@ -37,6 +37,16 @@ public sealed partial class WorldMapEncounters
 
     /// <summary>Slots 9 and 10 and the view for this frame (held pad 8009cd4c, the followed heading 8009d52c: the arrival's, or the
     /// Yggdrasil's while it is the mover); slot 9's message 0xb goes to the Yggdrasil task (800917ac).</summary>
+    /// <summary>This frame's last object-task write to the scratch 1f8000a0 (<see cref="WorldMapSeaObjectSet.ScratchAngles"/>).</summary>
+    private (short P, short H, short R)? _objectAngles;
+
+    /// <summary>After the object pass: its write to 1f8000a0 (if any) is the newest the ship's next frame can read.</summary>
+    private void ObjectAngles()
+    {
+        _objectAngles = SeaObjects?.ScratchAngles;
+        if (_objectAngles is { } written) Ship?.ObjectAngles(written);
+    }
+
     public void CameraFrame(int held, int heading)
     {
         var camera = Camera ?? throw new InvalidOperationException("The camera tasks run before the set-up's 80091430 / 80091b54.");
@@ -54,6 +64,9 @@ public sealed partial class WorldMapEncounters
         int looks = camera.Looks;
         int answer = camera.Frame(held, Followed(), heading);
         if (camera.Looks != looks) Ship?.LookAngles(Package.Program);
+        // The object tasks (slots 15..) run after slots 8..11 and the draw task: their write is the last (the owner ran them
+        // earlier in its frame).
+        if (_objectAngles is { } written) Ship?.ObjectAngles(written);
         if (answer == 0xb)
             (Ship ?? throw new NotSupportedException("Camera slot 9 sends message 0xb (800917ac) with no Yggdrasil task.")).Send(0xb);
     }
