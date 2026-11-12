@@ -105,6 +105,16 @@ public sealed class WorldMapCutscene
     public int Distance, FadeStep, FadeBlend, Fading, Hook, Clock, Enabled, ExitCode, CentreY, DrawForm, Leaving;
     /// <summary>8009c618: the wave phase the sea surface (80093a5c) adds to each row's angle (the terrain window's start sets it).</summary>
     public int WavePhase;
+    /// <summary>8009d55c: the place the directing cameras move the target toward (80076fa8), 20.12.</summary>
+    public readonly int[] Goal = new int[3];
+    /// <summary>The set-up's music: the bank file (b+4, 80037fd8) and the music file (b+5, 80039850/80039a80) with its
+    /// volume; -1 when the set-up plays none (the field's music keeps playing).</summary>
+    public int MusicBankFile { get; internal set; } = -1;
+    public int MusicFile { get; internal set; } = -1;
+    public int MusicVolume { get; internal set; }
+    internal bool MusicOpened, MusicFilesLoaded;
+    /// <summary>The place a map script's opcode 4 keeps in the scratch pad (1f8000a0) for opcode 5's emitter.</summary>
+    internal (short X, short Y, short Z) ScriptPlace;
     /// <summary>The kernel generator 8003fa38 the routines draw from: the campaign's one generator (XenoWorld.NextRandom on the
     /// seed word 8005a1fc). The presentation binds it before the first frame.</summary>
     public Func<int>? Random { get; set; }
@@ -305,6 +315,17 @@ public static partial class WorldMapCutsceneRoutines
         (0x8007a410, 0x8007a430) => Trail.Instance,
         (0x8007a568, 0x8007a570) => Splash.Instance,
         (0x800794d8, 0x80079538) => Waves.Instance,
+        (0x80076a14, 0x80076a1c) => Draw.Scripted,
+        (_, ScriptUpdate) => Script.Of(init),
+        (0x8008032c, 0x80080370) => Sequencer.Instance,
+        (0x80080578, 0x80080600) => RisingCamera.Instance,
+        (0x80080900, 0x80080944) => Burst.Instance,
+        (0x80080a28, 0x80080ac4) => Halo.Instance,
+        (0x800827ec, 0x800828dc) => TourCamera.Instance,
+        (0x80083214, 0x80083264) => Lights.Instance,
+        (0x800834d0, 0x800834d8) => WindowRestart.Instance,
+        (0x8008390c, 0x80083a00) => ColumnCamera.Instance,
+        (0x80083fe4, 0x80084068) => Column.Instance,
         _ => throw new NotSupportedException($"World-map task {init:x8}/{update:x8} (registered by a cutscene set-up, 80097718) is not converted."),
     };
 
@@ -325,11 +346,29 @@ public static partial class WorldMapCutsceneRoutines
             if (call.Target == WindowStart)
             {
                 if (call.A0 is not int focus || (uint)focus != 0x8009c5ac) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} starts the terrain window from {call.A0?.ToString("x8") ?? "a computed place"}, not the focus 8009c5ac.");
-                Expect(map.Program, "terrain window start", (0x80097c38, 0x3c04007f), (0x80097c3c, 0x3484ffff), (0x80097c4c, 0xac20bbb8), (0x80097c54, 0xac20c5bc), (0x80097c68, 0xac23bbb4), (0x80097c94, 0xac22bbbc));
-                map.Window[0] = map.Focus[0] & 0x7fffff; map.Window[1] = 0; map.Window[2] = map.Focus[2] & 0x7fffff; map.Clock = 0;
-                // 80097c44 / 80097c5c: the wave phase 8009c618 the sea surface (80093a5c) reads is 0x400.
-                Expect(map.Program, "terrain window start wave phase", (0x80097c44, 0x24020400), (0x80097c5c, 0xac22c618));
-                map.WavePhase = Signed(map.Program, 0x80097c44, 9);
+                StartWindow(map);
+            }
+            // 80072090: the record's files b+4 (music bank, into [8009c88c]), b+5 (music, [8009c884]), b+6 (the sound-effect
+            // set, [8006259c]) and the others the draw reads, loaded in one call.
+            else if (call.Target == RecordFilesLoad)
+            {
+                Expect(map.Program, "record files load", (0x80072094, 0x8c84cc98), (0x800720dc, 0xac22c88c), (0x800720d4, 0x8c84d3d0), (0x80072110, 0xac22c884), (0x80072108, 0x8c84d3c8), (0x80072144, 0xac22259c),
+                    (0x80071c7c, 0x24420006), (0x80071c84, 0xac22d3c8));
+                map.SoundSetFile = 6; map.MusicFilesLoaded = true;
+            }
+            // 80037fd8 on map file b+4 (the music bank, [8009c88c]): the bank's handle goes to 8006258c (as the playable
+            // set-up's 800724d0..800724e0 does); 80039a80 plays the music b+5 the set-up opened (80039850) at volume a1.
+            else if (call.Target == MusicBankLoad)
+            {
+                if (call.A0 != MusicBankFileValue || call.A1 is not int second || !map.MusicFilesLoaded) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} loads a sound bank that is not the record's music bank.");
+                Expect(map.Program, "music bank file", (0x80071c5c, 0x24420004), (0x80071c64, 0xac22cc98), (0x800720dc, 0xac22c88c));
+                map.MusicBankFile = 4; map.SetUpCalls.Add(new(MusicBankLoad, [second]));
+            }
+            else if (call.Target == MusicPlay)
+            {
+                if (call.A1 is not int volume || call.A2 is not int third || !map.MusicOpened) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} plays music it did not open.");
+                Expect(map.Program, "music file", (0x80071c4c, 0x24630005), (0x80071c54, 0xac23d3d0), (0x80072110, 0xac22c884));
+                map.MusicFile = 5; map.MusicVolume = volume; map.SetUpCalls.Add(new(MusicPlay, [volume, third]));
             }
             // 80089160 with no place (a1 = 0): an emitter group started where its own records say (mode 8's clouds, group 0xe).
             else if (call.Target == PlaceRoutine) map.PlaceInstances();
@@ -366,12 +405,31 @@ public static partial class WorldMapCutsceneRoutines
                 case 0x8009d144: map.DrawForm = Known(); break;
                 case 0x8009cd40: map.Hook = Known(); break;
                 case >= 0x8009c5ac and <= 0x8009c5b4 when (address & 3) == 0: map.Focus[(address - 0x8009c5ac) / 4] = Known(); break;
+                // 8006258c: the music bank's handle (80037fd8); 80062528: the opened music's handle (80039850).
+                case 0x8006258c when value == MusicBankHandleValue: break;
+                case 0x80062528 when value == MusicHandleValue: map.MusicOpened = true; break;
                 // 80077284..800772d8: the base matrix 8009a180 copied to 8009be4c..8009be68 for the draw.
                 case >= 0x8009be4c and <= 0x8009be68: break;
                 default: throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} stores {value?.ToString("x") ?? "a computed value"} at {address:x8}, which the shared set-up does not convert.");
             }
         }
     }
+
+    /// <summary>80097bc0: the terrain window starts at the focus (x and z masked to 0x7fffff, 80097c38..80097c94), the draw
+    /// clock 8009c5bc at 0 and the wave phase 8009c618 (the sea surface 80093a5c reads it) at 0x400. Every set-up calls it,
+    /// and 800834d8 calls it again on its message.</summary>
+    public static void StartWindow(WorldMapCutscene map)
+    {
+        Expect(map.Program, "terrain window start", (0x80097c38, 0x3c04007f), (0x80097c3c, 0x3484ffff), (0x80097c4c, 0xac20bbb8), (0x80097c54, 0xac20c5bc), (0x80097c68, 0xac23bbb4), (0x80097c94, 0xac22bbbc));
+        map.Window[0] = map.Focus[0] & 0x7fffff; map.Window[1] = 0; map.Window[2] = map.Focus[2] & 0x7fffff; map.Clock = 0;
+        Expect(map.Program, "terrain window start wave phase", (0x80097c44, 0x24020400), (0x80097c5c, 0xac22c618));
+        map.WavePhase = Signed(map.Program, 0x80097c44, 9);
+    }
+
+    /// <summary>80037fd8 loads a sound bank (the record's music bank, map file b+4); 80039a80 plays opened music at a volume.</summary>
+    public const uint MusicBankLoad = 0x80037fd8, MusicPlay = 0x80039a80;
+    /// <summary>80072090 loads the record's files b+4, b+5, b+6, b+8 and the draw's into the kernel heap.</summary>
+    public const uint RecordFilesLoad = 0x80072090;
 
     /// <summary>800721e4 loads the record's sound set; 80038428 registers a sound set (kernel).</summary>
     public const uint SoundSetLoad = 0x800721e4, SoundSetRegister = 0x80038428;
@@ -416,6 +474,9 @@ public static partial class WorldMapCutsceneRoutines
     private const int YawValue = int.MinValue;
     /// <summary>A register holding the sound set pointer [8006259c] (lw at 0x259c).</summary>
     private const int SoundSetValue = int.MinValue + 1;
+    /// <summary>A register holding the music bank buffer [8009c88c] (map file b+4), the bank handle 80037fd8 returns, and the
+    /// music handle 80039850 returns.</summary>
+    private const int MusicBankFileValue = int.MinValue + 2, MusicBankHandleValue = int.MinValue + 3, MusicHandleValue = int.MinValue + 4;
 
     /// <summary>
     /// Reads a set-up or free routine from its first word to its jr $ra in order (a call's delay slot first), tracking
@@ -453,6 +514,7 @@ public static partial class WorldMapCutsceneRoutines
                 case 0 when (code & 0x3f) is 0x00 or 0x08 or 0x0c: break;                                                       // sll $zero (nop), jr
                 case 4 or 5 or 6 or 7 or 1: break;                                                                             // branches
                 case 0x23 when registers[rs] is int set && (uint)(set + immediate) == 0x8006259c: registers[rt] = SoundSetValue; break; // lw [8006259c]
+                case 0x23 when registers[rs] is int bank && (uint)(bank + immediate) == 0x8009c88c: registers[rt] = MusicBankFileValue; break; // lw [8009c88c]
                 case 0x23 or 0x21 or 0x20 or 0x24 or 0x0a or 0x0b or 0x0c or 0x0e: if (rt != 0) registers[rt] = null; break; // loads, slti, andi, xori
                 case 0: if (rd != 0) registers[rd] = null; break;
                 default: throw new InvalidDataException($"World-map routine {routine:x8}: instruction {code:x8} is not read by the shared set-up.");
@@ -473,6 +535,7 @@ public static partial class WorldMapCutsceneRoutines
                 }
                 calls.Add((target, registers[4], registers[5], registers[6], stores.Count));
                 foreach (int clobbered in new[] { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 24, 25, 31 }) registers[clobbered] = null;
+                if (target == MusicBankLoad) registers[2] = MusicBankHandleValue; else if (target == MusicOpen) registers[2] = MusicHandleValue;
                 pc += 4; continue;
             }
             Step(code);
@@ -624,6 +687,8 @@ public static partial class WorldMapCutsceneRoutines
     {
         public static readonly Draw Map = new(0x80071a58, 0x80071a90, 0x80071b3c, 0x80071b44, 0x80071b4c, sprites: true);
         public static readonly Draw Flight = new(0x80078950, 0x80078988, 0x80078a1c, 0x80078a24, 0x80078a2c, sprites: false);
+        /// <summary>80076a14 / 80076a1c (modes 13, 17): the map's draw with sprites and shadows, no minimap.</summary>
+        public static readonly Draw Scripted = new(0x80076a1c, 0x80076a54, 0x80076af0, 0x80076af8, 0x80076b00, sprites: true);
         private readonly uint _update, _form, _load, _add, _store;
         public bool Sprites { get; }
         private Draw(uint update, uint form, uint load, uint add, uint store, bool sprites) { _update = update; _form = form; _load = load; _add = add; _store = store; Sprites = sprites; }
