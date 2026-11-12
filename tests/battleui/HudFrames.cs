@@ -50,16 +50,19 @@ internal static class HudFrames
                 var waiting = party.Select(m => m with { State = 0, Commanding = false }).ToArray();
                 for (int i = 0; i < idle.GetInt32(); i++) frame.Draw(waiting, mode, hidden);
             }
-            // The turn loop's state at each frame the oracle drew (page, AP, the ring linked), replayed into the command area.
+            // The turn as the oracle's driver ran it: per frame the turn loop's step (the command area from the state the
+            // oracle recorded: page, AP, ring and counter linked), the HUD draw, two frame ticks (8008a9c0(0) and (1)); then
+            // the frame drawn once more.
             if (turn >= 0 && item.TryGetProperty("pages", out var pages))
                 foreach (var step in pages.EnumerateArray())
                 {
-                    int page = step.GetProperty("page").GetInt32();
-                    frame.Command(step.GetProperty("ring").GetInt32() == 0 ? null
+                    int page = step.GetProperty("page").GetInt32(); bool open = step.GetProperty("ring").GetInt32() != 0;
+                    frame.Command(!open ? null
                         : new BattleCommandArea(page, mappings[turn], enabled[turn], page is 0x64 or 0x65, step.GetProperty("ap").GetInt32(), step.GetProperty("turn_ap").GetInt32(), step.GetProperty("counter").GetInt32() != 0));
+                    // work2 + cbh also gates the command-area gauge.
+                    var now = party.Select((m, i) => i == turn ? m with { Commanding = open } : m).ToArray();
+                    frame.Draw(now, mode, hidden); frame.Tick(); frame.Tick(); party = now;
                 }
-            // The turn case ran two frame ticks a frame (8008a9c0(0) and (1)).
-            if (turn >= 0) for (int tick = 0; tick < 2 * (item.TryGetProperty("frames", out var fr) ? fr.GetInt32() : 40); tick++) frame.Tick();
             var ours = frame.Draw(party, mode, hidden).Drawn().ToList();
             // Packets linked from a call site the case names as not drawn by this frame (the command pages') are left out.
             var retail = item.GetProperty("packets").EnumerateArray().Where(p => !skip.Contains(p.GetProperty("linker").GetString()!)).ToList();

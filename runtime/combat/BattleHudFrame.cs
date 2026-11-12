@@ -107,6 +107,45 @@ public sealed class BattleHudFrame
     private static readonly int[] GaugeRowOffsets = [-1, 0, -2, -3];
     private const int GaugeRowWords = 0xc6;
     private int _ticks, _cycle;
+
+    // The bar's move into the command area (work2: +90h + slot the state, +34h / +44h the start, +54h / +5ch the step,
+    // +64h / +6ch the travelled distance in 1/256, +104h / +106h scale and angle, +a9h / +abh the steps and turns due).
+    private readonly int[] _moveState = new int[3];
+    private int _moveStartX, _moveStartY, _moveStepX, _moveTravelX, _moveTravelY, _moveX, _moveY, _moveScaleDrawn, _moveAngleDrawn;
+    private ushort _moveScale, _moveAngle;
+    private byte _moveSteps, _moveTurns;
+    private bool _moving;
+
+    /// <summary>800765c4(slot): the start at the slot's bar (x = 800c3254[layout * 3 + slot] + 60h * slot + 48h, y 1ch; a
+    /// mounted slot other than character 7: + 44h, 24h), the goal (10h, 98h), the x step ((x - 5 - 10h) &lt;&lt; 8) / (98h - (y +
+    /// 5)) per 1/256 of y, scale 800h, angle 0, six steps and one turn due; state 2.</summary>
+    private void StartMove(int slot, int layout, in BattleHudMember member)
+    {
+        int column = _source.Offsets[layout * 3 + slot] + 0x60 * slot;
+        bool cockpit = member.Mounted && member.Character != 7;
+        _moveStartX = column + (cockpit ? 0x44 : 0x48); _moveStartY = cockpit ? 0x24 : 0x1c;
+        uint height = (uint)(0x98 - (_moveStartY + 5));
+        _moveStepX = (int)(((uint)(_moveStartX - 5 - 0x10) << 8) / height);
+        _moveScale = 0x800; _moveSteps = 6; _moveTravelX = _moveTravelY = 0; _moveAngle = 0; _moveTurns = 1;
+        _moveState[slot] = 2;
+    }
+
+    /// <summary>80076710(slot): the steps due (x travel -= step, y travel += 100h; place = start + travel / 256 as the
+    /// unsigned shift leaves its low halfword), drawn at the last; then each turn due adds 66h to the scale and 80h to the
+    /// angle; the bar has arrived (state 1) once x is at most 10h or y at least 98h.</summary>
+    private void StepMove(int slot)
+    {
+        if (_moveSteps == 0) throw new InvalidOperationException("The bar's move has no step due (80076710 would draw from an unset place).");
+        for (int i = 0; i < _moveSteps; i++)
+        {
+            _moveTravelX -= _moveStepX; _moveTravelY += 0x100;
+            _moveX = (short)(((uint)_moveTravelX >> 8) + (uint)_moveStartX); _moveY = (short)(((uint)_moveTravelY >> 8) + (uint)_moveStartY);
+        }
+        _moveSteps = 0; _moveScaleDrawn = _moveScale; _moveAngleDrawn = _moveAngle;
+        for (int i = 0; i < _moveTurns; i++) { _moveScale += 0x66; _moveAngle += 0x80; }
+        _moveTurns = 0;
+        if ((ushort)_moveX <= 0x10 || (ushort)_moveY >= 0x98) _moveState[slot] = 1;
+    }
     /// <summary>work2+cch+slot: the slot's AP / fuel parts are drawable (set by 80073538 on an idle frame, kept through an
     /// on-foot turn).</summary>
     private readonly bool[] _drawable = new bool[3];
@@ -125,6 +164,8 @@ public sealed class BattleHudFrame
     /// gauges' colours run. True when the rows were written.</summary>
     public bool Tick()
     {
+        // 8008a274: the bar move's step counts (work2 + a9h += 6, + abh += 1).
+        _moveSteps = (byte)(_moveSteps + 6); _moveTurns = (byte)(_moveTurns + 1);
         if ((++_ticks & 1) == 0) return false;
         var window = new ushort[GaugeRowWords];
         for (int row = 0; row < 4; row++)
@@ -151,7 +192,7 @@ public sealed class BattleHudFrame
     /// 800c492a.</summary>
     public MenuOrderTable Draw(ReadOnlySpan<BattleHudMember> party, int mode, bool hidden)
     {
-        Table.Clear();
+        Table.Clear(); _moving = false;
         int commanding = -1;
         for (int slot = 0; slot < Math.Min(3, party.Length); slot++) if (party[slot].Filled && party[slot].Commanding) commanding = slot;
         var command = commanding >= 0 ? _command : null;
@@ -169,13 +210,23 @@ public sealed class BattleHudFrame
         // 80073b64: the Time labels (pool 2e08h + 320h * slot) of the idle slots (80073538 state 0); a slot taking its turn
         // (state 1, once 800765c4 / 80076710 have moved the bar to the command area) has its bar frame there instead:
         // 80025fa8 with glyph 52h, then 53h in shadow, at (10h, 98h), scale 1000h, angle c00h (80073838) into the fourth pool
-        // (work+3768h); its AP parts are
-        // not drawable (800739b4 clears work2+cch+slot). The move itself (states 3 and 2, 80076710) is drawn as settled.
+        // (work+3768h); its AP parts are not drawable (800739b4 clears work2+cch+slot). Before, the bar moves there (states 3
+        // and 2: 800765c4, 80076710).
         for (int slot = 0; slot < 3; slot++)
         {
             var member = party[slot]; if (!member.Filled) { drawable[slot] = false; continue; }
             // 80073988: a slot past its bar's move keeps its AP parts drawable on foot, a mounted one (not character 7) not.
-            if (member.State != 0) { if (member.Mounted && member.Character != 7) drawable[slot] = false; continue; }
+            if (member.State != 0)
+            {
+                if (member.Mounted && member.Character != 7) drawable[slot] = false;
+                // work2 + 90h + slot: 8008023c sets 3 as the turn begins; 800765c4 sets the move up (state 2), 80076710 steps it
+                // until the bar reaches the command area (state 1).
+                if (_moveState[slot] == 0) _moveState[slot] = 3;
+                if (_moveState[slot] == 3) StartMove(slot, layout, member);
+                if (_moveState[slot] == 2) { _moving = true; StepMove(slot); }
+                continue;
+            }
+            _moveState[slot] = 0;
             int count = 0;
             if (!BattlePartyWindow.AppendTimeLabel(_labels, ref count, _source.Offsets, layout, slot)) throw new InvalidDataException("Unrepresentable Time label.");
             if (linked) foreach (var label in _labels.AsSpan(0, count)) Glyph(label.Glyph, label.X, label.Y, label.Scale, label.Shadow);
@@ -183,7 +234,14 @@ public sealed class BattleHudFrame
         }
         if (!linked) { DrawModes(party, mode); return Table; }
         // The command area's frame is built into the fourth label pool (work+3768h), linked after the three slots'.
-        foreach (var member in party)
+        if (_moving)
+        {
+            // 80076710: glyph 52h, then 53h semi-transparent (80043bfc), at the step's place, scale and angle.
+            Rotated(0x52, _moveX, _moveY, _moveScaleDrawn, _moveAngleDrawn);
+            _scratch.Clear(); _source.Glyphs.EmitRotated(_scratch.Add, 0x53, _moveX, _moveY, _moveScaleDrawn, _moveScaleDrawn, _moveAngleDrawn);
+            foreach (var packet in _scratch) { var words = (uint[])packet.Words.Clone(); words[0] |= 0x02000000u; Table.Add(HudEntry, new MenuPacket(words)); }
+        }
+        else foreach (var member in party)
             if (member.Filled && member.State != 0) { Rotated(0x52, 0x10, 0x98, 0x1000, 0xc00); Rotated(0x53, 0x10, 0x98, 0x1000, 0xc00, shadow: true); break; }
         // The Ap / fuel label (pools 835ch / 83fch), then the AP or fuel digits (pool 6008h + 140h * slot).
         Span<int> rowCounts = stackalloc int[3]; var rows = new PartyWindowGlyph[3][];

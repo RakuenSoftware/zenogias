@@ -285,6 +285,9 @@ CASES = [
     # not compared here ('skip').
     dict(name='fei-turn', turn=0, frames=40, party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
     dict(name='fei-turn-after-idle', turn=0, idle=2, frames=40, party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    # The bar's move into the command area (800765c4, 80076710): the turn's first frames.
+    *[dict(name='bar-move-%d' % n, turn=0, frames=n, party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]) for n in (1, 2, 3, 5, 8, 12)],
+    dict(name='bar-move-mounted', turn=1, frames=3, party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=1200, max_hp=1200, mounted=True, fuel=500, max_fuel=1200)]),
     # The command ring's pages: slot 0 moves from Attack (page 1) to Item (code 1 -> page 2), back, and confirms Attack
     # (page 5, the attack page's ring and the AP dividers).
     dict(name='ring-item', turn=0, frames=46, inputs={'40': 1}, party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
