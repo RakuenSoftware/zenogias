@@ -54,7 +54,10 @@ public sealed partial class GearVm
             if (f.Argument == 0xfd) c.Set8(0x2b, 0);
             // The mask 1 << slot (u16) visits slots 0..12; 800aa934 does nothing for a missing Gear or program source.
             if (slot < 13 && Host.Gear(slot) is { } target && ((word & 0xff) == 0xff ? target : Host.Gear(source)) is { } programs)
-                StartFrom(target, programs, animation);
+            {
+                try { StartFrom(target, programs, animation); }
+                catch (GearProgramException error) { throw new GearProgramException($"14 in {c.Name} (slot {c.Slot}) animation {c.Animation:x} word {word:x4} argument {f.Argument:x}, 800c3e30 {Host.Targets:x}, 800c3d40 {Host.ActingGear:x}: {error.Message}"); }
+            }
             c.Set8(0x2b, held);
             if (f.Argument == 0xfd) f.Left = true;
         });
