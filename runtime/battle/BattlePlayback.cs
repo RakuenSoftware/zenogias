@@ -49,6 +49,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     {
         EntryMode = entryMode;
         _encounter = encounter; _random = random; _disc = disc; _enemySet = enemySet; _arenaConfiguration = arenaConfiguration;
+        // The Gear call's drawing (800826cc -> 800baf48) is this playback's boarding.
+        encounter.BoardingDrawing = Board;
         Array.Fill(EventResults, 0xff);
         var executable = disc.Executable();
         Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(executable), StaticLights = BattleModelPackets.StaticLights.FromExecutable(executable), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
@@ -861,6 +863,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             }
             // The calculation already moved the formation membership; the action draws nothing.
             case BattleActionKind.Relocate: break;
+            // Context type 5 (80078d48) only sets 800d39e0; it makes no action record.
+            case BattleActionKind.FollowUp: break;
             case BattleActionKind.CopyEnemy:
             {
                 // Record fb (80078e24 wrote +1a = the source). Mounted, 800b9e50: driver state 9 (800bf0b4), 800aa79c(actor,

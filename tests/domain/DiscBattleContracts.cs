@@ -79,14 +79,14 @@ internal static class DiscBattleContracts
     /// <summary>--battle-world: the save the campaign starts from (null: New Game).</summary>
     internal static string? World;
 
-    public static void Run(string spec, string image, bool drawn = false, bool menu = false, bool items = false, bool fight = false, bool ether = false, bool player = false)
+    public static void Run(string spec, string image, bool drawn = false, bool menu = false, bool items = false, bool fight = false, bool ether = false, bool player = false, bool gear = false)
     {
         var parts = spec.Split(':'); int field = int.Parse(parts[0].Split('.')[0], CultureInfo.InvariantCulture), formation = int.Parse(parts[0].Split('.')[1], CultureInfo.InvariantCulture);
         using var disc = XenoDisc.OpenImage(image);
         var world = Campaign(disc, parts, out string newGame);
         var arena = BattleArenaSource.Load(disc, BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation));
         var encounter = BattleEncounter.FromDisc(world, disc, field, formation);
-        Run(disc, world, encounter, arena, field, formation, newGame, parts, drawn, menu, items, fight, ether, player);
+        Run(disc, world, encounter, arena, field, formation, newGame, parts, drawn, menu, items, fight, ether, player, gear);
     }
 
     /// <summary>New Game from the kernel block with the spec's field party instructions (joins, leaves, mounts) and items.</summary>
@@ -113,15 +113,15 @@ internal static class DiscBattleContracts
         return world;
     }
 
-    private static void Run(XenoDisc disc, XenoWorld world, BattleEncounter encounter, BattleArenaData arena, int field, int formation, string newGame, string[] parts, bool drawn, bool menu, bool items, bool fight, bool ether = false, bool player = false)
+    private static void Run(XenoDisc disc, XenoWorld world, BattleEncounter encounter, BattleArenaData arena, int field, int formation, string newGame, string[] parts, bool drawn, bool menu, bool items, bool fight, bool ether = false, bool player = false, bool gear = false)
     {
         var state = encounter.State;
         // Gear bytes no routine writes (+f, +74): a save that predates them reads the kernel's (GearKernelRecords).
         foreach (int slot in Enumerable.Range(0, 3)) if (state[slot].Filled && state[slot].Mounted)
         {
-            var gear = state[slot].Character.Gear; bool saved = gear.SavedAttribute74 >= 0;
-            Console.WriteLine($"DISC_BATTLE_GEAR_KERNEL slot={slot} gear={gear.Id} attribute74={gear.Attribute74} second_gun={gear.SecondGunId} from={(saved ? "record" : "kernel")}");
-            if (gear.Attribute74 < 0 || gear.SecondGunId < 0) throw new Exception($"Gear {gear.Id} has no +74/+f after the battle loaded.");
+            var record = state[slot].Character.Gear; bool saved = record.SavedAttribute74 >= 0;
+            Console.WriteLine($"DISC_BATTLE_GEAR_KERNEL slot={slot} gear={record.Id} attribute74={record.Attribute74} second_gun={record.SecondGunId} from={(saved ? "record" : "kernel")}");
+            if (record.Attribute74 < 0 || record.SecondGunId < 0) throw new Exception($"Gear {record.Id} has no +74/+f after the battle loaded.");
         }
         Console.WriteLine($"DISC_BATTLE battle={field}.{formation} new_game_party={newGame} arena_models={arena.Models.Count} arena_objects={arena.Objects.Count}");
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
@@ -143,6 +143,7 @@ internal static class DiscBattleContracts
         if (drawing != null) drawing.Vm.PictureSlots = world.PictureSlots;
         Host? host = null;
         if (encounter.EventProgram != null) { host = new Host { State = state.Script, Playback = drawing, Encounter = encounter }; host.Interpreter = encounter.AttachEvent(host); }
+        int gearPresses = 0, gearCalls = 0;
         for (; ticks < 36000; ticks++)
         {
             // c3 54's screen warp holds the battle frame for its own loop (BattleEffectVm.HoldFrame).
@@ -194,14 +195,22 @@ internal static class DiscBattleContracts
                 encounter.SetButtons(ticks % 2 == 0 ? press : 0);
                 if (before != BattleSelectionStage.Committed && state.Selection.Stage == BattleSelectionStage.Committed) ethers++;
             }
+            else if (gear && encounter.PlayerCanAct && !state[state.Cycle.Slot].Mounted && gearPresses < 6)
+            {
+                // --disc-battle-gear: a player on foot turns the ring up (one press, released on the next tick) to the Gear page
+                // and confirms it (800826cc); a page it cannot reach falls back to --disc-battle-fight's play.
+                if (ticks % 2 == 0) { encounter.SetButtons(state.Controls.GearCommand ? 0x20 : 0x1000); gearPresses++; if (state.Controls.GearCommand) gearCalls++; }
+                else encounter.SetButtons(0);
+            }
             else if (routePlayer != null)
             {
                 // --disc-battle-player: the rendered route's battle player (RouteBattlePlayer), its held button as the pad word.
                 string? held = routePlayer.Step(encounter);
                 encounter.SetButtons(held == null ? 0 : Xeno.Tests.RouteBattlePlayer.Mask(held));
             }
-            else if (fight)
+            else if (fight || gear)
             {
+                if (encounter.PlayerCanAct && state[state.Cycle.Slot].Mounted) gearPresses = 0;
                 // --disc-battle-fight: controller buttons, pressed on one tick and released on the next. A mounted fighter plays
                 // the Gear page as a player would (GearPlayer: Booster while the tank is at least half full, Bart's Wild Smile,
                 // attack levels, learned Deathblows, Charge); on foot the player
@@ -240,7 +249,7 @@ internal static class DiscBattleContracts
         }
         if (drawing != null && stop == "" && state.Queue.Playback.AwaitingPlayback)
             stop = $"tick budget: waiting on {state.Queue.Playback.Current.Kind} of slot {state.Queue.Actor?.Slot}; " + drawing.Describe();
-        Console.WriteLine($"DISC_BATTLE_RUN battle={field}.{formation}{(drawn ? $" drawn drawings={drawing!.Drawings} frames={drawing.Frames} spawns={drawing.Vm.Spawns} controllers={drawing.Vm.ControllersStarted} most_tasks={drawing.Vm.MostTasks} modules={drawing.Vm.ModuleDrawingsStarted}{(drawing.Vm.ModuleKinds.Count > 0 ? "(" + string.Join(',', drawing.Vm.ModuleKinds.Select(k => $"{k.Key}:{k.Value}")) + ")" : "")} {(warpFrames > 0 ? $" warp_frames={warpFrames}" : "")} status_drawings={drawing.StatusDrawingsStarted} vram_moves={drawing.VramMoves}" : "")} ticks={ticks}{(items ? $" item_commits={itemsUsed}" : "")}{(ether ? $" ether_commits={ethers} ability_gear_frames={abilityGearFrames}" : "")} player_attacks={attacks} receipts={receipts} stop=\"{stop}\"");
+        Console.WriteLine($"DISC_BATTLE_RUN battle={field}.{formation}{(drawn ? $" drawn drawings={drawing!.Drawings} frames={drawing.Frames} spawns={drawing.Vm.Spawns} controllers={drawing.Vm.ControllersStarted} most_tasks={drawing.Vm.MostTasks} modules={drawing.Vm.ModuleDrawingsStarted}{(drawing.Vm.ModuleKinds.Count > 0 ? "(" + string.Join(',', drawing.Vm.ModuleKinds.Select(k => $"{k.Key}:{k.Value}")) + ")" : "")} {(warpFrames > 0 ? $" warp_frames={warpFrames}" : "")} status_drawings={drawing.StatusDrawingsStarted} vram_moves={drawing.VramMoves}" : "")} ticks={ticks}{(items ? $" item_commits={itemsUsed}" : "")}{(ether ? $" ether_commits={ethers} ability_gear_frames={abilityGearFrames}" : "")} player_attacks={attacks}{(gear ? $" gear_calls={gearCalls} boarded={string.Join(',', Enumerable.Range(0, 3).Where(slot => state[slot].Filled && state[slot].Mounted))}" : "")} receipts={receipts} stop=\"{stop}\"");
         Console.WriteLine($"DISC_BATTLE_END battle={field}.{formation} " + string.Join(" ", Enumerable.Range(0, BattleState.SlotCount).Where(slot => state[slot].Filled).Select(slot => $"slot{slot}={state[slot].Hp}/{state[slot].MaxHp}")));
         if (host != null) Console.WriteLine($"DISC_BATTLE_EVENT battle={field}.{formation} event={new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).Event} calls={calls} event_frames={eventFrames} executed={encounter.Event!.Executed} halted={(state.Script!.Halted ? 1 : 0)} camera_mode={state.Script.CameraMode} routines={string.Join(',', host.Calls.Select(p => $"{p.Key}:{p.Value}"))}");
         world.EndBattle();

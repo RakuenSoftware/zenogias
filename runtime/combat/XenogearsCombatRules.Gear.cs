@@ -237,6 +237,7 @@ public sealed partial class XenogearsCombatRules
     /// </summary>
     private CommandResult TurnEndStatus(XenoWorld world,BattleState battle,BattleParticipant participant,CommandExecutor<XenoWorld,CombatCommand> executor)
     {
+        battle.TurnEnd.ResultSlot=-1;
         if(!participant.Filled)return CommandResult.Success;
         var a=participant.Character;
         if((a.Status7c&0x8000)!=0)return CommandResult.Success;
@@ -259,6 +260,7 @@ public sealed partial class XenogearsCombatRules
         {
             int amount=result==0?hp:result==1?ep:fuel;if(amount==0)continue;
             if(!battle.Displays.Begin(participant.Slot,result==0?0:result==1?1:10,amount&0xffff,participant.Position,participant.SourceMirror))return new(false,"The turn-end result has no hit number.");
+            battle.TurnEnd.ResultSlot=participant.Slot;
         }
         return CommandResult.Success;
     }

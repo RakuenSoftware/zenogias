@@ -41,6 +41,10 @@ public sealed class WorldMapControlRules
     public required int[] WalkerSpacing { get; init; }
     /// <summary>8008b3ac: the members' +0x4a (their walk into the ship, 8008bec8).</summary>
     public required int WalkerSpeed { get; init; }
+    /// <summary>8008b9d4..8008b9e0 / 8008ba0c..8008ba18: message 2's walk-out of a member (map units along the Gear's heading).</summary>
+    public required int MemberWalkOut { get; init; }
+    /// <summary>8008a384 / 8008a394: the player task's +0x4a on foot (its mover step and its walk into the hull, 8008bec8).</summary>
+    public required int LeaderSpeed { get; init; }
     public required int Trail { get; init; }
     /// <summary>8008eb30..8008eb54: the parked hull (states 0 and 1) stands this far from the ground (80093978 - 0x1000) and
     /// registers its cylinder (owner task 7) of this radius and height every frame (8008bfd4).</summary>
@@ -82,7 +86,7 @@ public enum WorldMapShipEvent { None, Exit, Dock, Bridge, Disembarked, Dismounte
 /// read with the map's draw clock, <see cref="WorldMapSurfaceClock"/>) plus the state's lift, so the saved height +0x182e is
 /// the retail one.
 /// </summary>
-public sealed class WorldMapShip
+public sealed partial class WorldMapShip
 {
     private readonly WorldMapPackage _map;
     private readonly WorldMapControlRules _rules;
@@ -166,11 +170,12 @@ public sealed class WorldMapShip
     /// <summary>+4: the message slot 80097770 fills only while it is empty; the ship reads and clears it at the top of its
     /// update (8008e7a8..8008e7c4).</summary>
     private int _message;
-    /// <summary>80097770: hand the ship a message; false while one is pending.</summary>
+    /// <summary>80097770: hand the ship a message; false while one is pending. Taking it sets the task's status to 1
+    /// (80097798), which ends a runner wait (status 2, <see cref="Wait"/>).</summary>
     public bool Send(int message)
     {
         if (_message != 0) return false;
-        _message = message; return true;
+        _message = message; Wait = 0; return true;
     }
     /// <summary>Frames the runner still holds the task in status 2 (80097888, +2) after the type-3 boarding (8008ea7c).</summary>
     public int Wait { get; private set; }
@@ -198,8 +203,8 @@ public sealed class WorldMapShip
     /// (8008e5d8), 6 and 7 shown (8008e5f4). The ship does not move and its saved cells are not stored.</summary>
     public void Resume(int travelMode)
     {
-        // The update does not run this frame, so the ship makes no emitter call.
-        Calls.Clear(); Refused.Clear();
+        // The update does not run this frame, so the ship makes no emitter call; the battle had the scratch pad.
+        Calls.Clear(); Refused.Clear(); Messages.Clear(); MusicCalls.Clear(); ScratchY = null;
         switch (travelMode)
         {
             case 1: Y = _map.GroundHeight(X, Z); Lift = 0; break;
@@ -211,7 +216,7 @@ public sealed class WorldMapShip
 
     public bool ParkedFrame(WorldMapTravelState travel, int party)
     {
-        bool boarded = false; int wait = 0; Calls.Clear(); Refused.Clear();
+        bool boarded = false; int wait = 0; Calls.Clear(); Refused.Clear(); Messages.Clear(); MusicCalls.Clear();
         // 80097888: status 2 counts +2 down; the update does not run (its message waits).
         if (Wait > 0) { Wait--; return false; }
         if (_message == 4)
@@ -222,10 +227,14 @@ public sealed class WorldMapShip
                 travel.Flags = (ushort)(travel.Flags | 0x4000);
                 int kind = travel.Flags & 0x1fff;
                 boarded = true;
+                // 8008e7d4: every type sends task 8 (the hull's turning parts) message 9.
+                Messages.Add((8, 9));
                 if (kind is 1 or 2)
                 {
                     // 8008e86c / 8008e91c: the rise (state 0xc), travel mode 4 / 5, the cylinder list emptied (8008ea94).
                     State = 0xc; _mover = kind == 1 ? 4 : 5; TravelMode = _mover; _ground = _map.GroundHeight(X, Z);
+                    // 8008e90c / 8008e9c4: the dust (group 2) at the hull, turned as the hull.
+                    Emit(2);
                     if (Cylinders != null) Cylinders.Count = 0;
                 }
                 else if (kind == 3)
@@ -233,7 +242,11 @@ public sealed class WorldMapShip
                     // 8008e9d4..8008ea94: the music fades (8003a89c over 0xf0 frames), emitter group 0x3e (0x3d off terrain 3,
                     // 80093f18) starts at the hull, tasks 9..11 get message 9, phase 8 with travel mode 7, the runner waits 0x3c
                     // frames (status 2, +2) and the cylinder list empties.
-                    State = 8; TravelMode = 7; wait = 0x3c; LaunchGroup = _map.TerrainType(X, Z) == 3 ? 0x3e : 0x3d;
+                    State = 8; TravelMode = 7; _mover = 7; wait = 0x3c; LaunchGroup = _map.TerrainType(X, Z) == 3 ? 0x3e : 0x3d;
+                    MusicCalls.Add((MusicVolume, 0, 0xf0));
+                    // 8008ea44: the group starts at the hull's place (1f8000a0, written 8008e9f0..8008ea1c) with no angles.
+                    Calls.Add(new(WorldMapCutsceneRoutines.EmitterStart, [LaunchGroup, 1, (short)(X >> 12), (short)(Y >> 12), (short)(Z >> 12), 0]));
+                    Messages.Add((9, 9)); Messages.Add((10, 9)); Messages.Add((11, 9));
                     if (Cylinders != null) Cylinders.Count = 0;
                 }
                 // Any other type has no branch (8008e864 -> 8008ea9c): only the flag, the in-Gear bytes and the timers; the hull
@@ -243,10 +256,15 @@ public sealed class WorldMapShip
         if (State == 0xc) RiseStep();
         else if (State == 8)
         {
-            // 8008f690..8008f6e4: the hull rises 0x8000 a frame to -0x1e0000; there it waits for message 0xb from the camera
-            // task (800917ac), whose turn toward the hull and the launch 800767d4 that follows are not converted.
+            // 8008f690..8008f6e4: the hull rises 0x8000 a frame to -0x1e0000; there it waits for message 0xb from the world camera
+            // (800917ac, once it has turned to the hull's heading); then +0x64 = 0 and phase 2, the player's flight, with the
+            // map's flight music b+7 (800767d4).
             Y = unchecked(Y - 0x8000); Lift = Y - _ground;
-            if (Y <= -0x1e0000) { Y = -0x1e0000; Lift = Y - _ground; Store(travel); throw new NotSupportedException("The Yggdrasil of type 3 reached its launch height (8008f6b0); it waits for message 0xb from the camera task (800917ac) and then leaves the map (800767d4), which is not converted."); }
+            if (Y <= -0x1e0000)
+            {
+                Y = -0x1e0000; Lift = Y - _ground;
+                if (_message == 0xb) { _flight = 0; State = 2; _message = 0; MusicCalls.Add((MusicSwitch, 7, 0)); }
+            }
         }
         else if (State is 0 or 1)
         {
@@ -338,26 +356,46 @@ public sealed class WorldMapShip
 
     /// <summary>The emitter calls this frame's update made (80089160 start, 800894c8 stop), in order, with the arguments the
     /// oracle logs; the map's one emitter dispatch runs them (<see cref="WorldMapEncounters"/>). Converted call sites: states
-    /// 3, 4 and 0x14 (8008ef4c, 8008ef54, 8008f208, 8008f218, 8008f248, 8008f258, 8008f5d0, 8008f5e4, 8008f630, 8008f640,
-    /// 8008f674, 8008f67c, 8008f9f4).</summary>
+    /// 3, 4, 2 and 0x10 and the boardings (8008ef4c, 8008ef54, 8008f208, 8008f218, 8008f248, 8008f258, 8008f5d0, 8008f5e4, 8008f630,
+    /// 8008f640, 8008f674, 8008f67c, 8008e90c, 8008e9c4, 8008ea44, 8008ec08, 8008ec10, 8008ee28..8008ee60, 8008f838, 8008f840, 8008f8c0).</summary>
     public readonly List<WorldMapCutsceneCall> Calls = new();
     /// <summary>Emitter calls this frame that were refused rather than run, with their reason.</summary>
     public readonly List<string> Refused = new();
-    public const string StaleSpray = "8008f248..8008f25c: the spray (group 3) starts at the scratch place 1f8000a8 the ship did not write this frame (no velocity, 8008f1d4 skipped 8008f1e8..8008f20c); its earlier writer is not modelled";
+    public const string StaleSpray = "8008f248..8008f25c: the spray (group 3) starts at the scratch place 1f8000a8 the ship did not write this frame (no velocity, 8008f1d4 skipped 8008f1e8..8008f20c); its y 1f8000aa was written by no map routine since the scratch pad was the map's (the module's entry 80070cfc, the set-up 80071cdc, every task's init and slots 0..6's updates write none), so it holds the previous module's value";
+    private (short X, short Z) _cells;
+    /// <summary>The destination cells the last state-3 step's edge test left at 1f8000a8 / 1f8000ac (80094af8 / 80094b00).</summary>
+    public (short X, short Z) StaleCells => _cells;
+    /// <summary>1f8000aa as the map's routines last wrote it (the y of the place 1f8000a8), or null while no map routine has
+    /// written it since the scratch pad became the map's (the init; a battle's return): every ship emitter start at 1f8000a8 writes
+    /// it (<see cref="Emit(int, int, int)"/>), the flight's dust test (8008edf4) too; the draw task (slot 14, 800983a0 at
+    /// 80071b14) writes 0 every frame (80098500) and the object tasks after it may write it again (<see cref="Drawn"/>).</summary>
+    public int? ScratchY { get; private set; }
+    /// <summary>The frame loop after the ship: the draw task's 800983a0 wrote 1f8000aa = 0; object tasks that run after it
+    /// (slots 15..) leave it unknown (their writes, 80087798 / 800878bc / 80087b34 / 800887d0 / 800970b8 / 80093b70, are not kept).</summary>
+    public void Drawn(bool objects) => ScratchY = objects ? null : 0;
 
     /// <summary>80089160(group, 1f8000a8, 1f8000a0): the hull's place (+0x28..+0x30 &gt;&gt; 12) and the angles (-(+0x70 &gt;&gt; 12), the
     /// heading +0x48, the camera roll 8009bd3c): +0x70 is only ever cleared (8008e1f0) and the playable map's roll is 0 (80091480).</summary>
-    private void Emit(int group) => Calls.Add(new(WorldMapCutsceneRoutines.EmitterStart, [group, 1, (short)(X >> 12), (short)(Y >> 12), (short)(Z >> 12), 0x1f8000a0, 0, (short)Heading, 0]));
+    private void Emit(int group) => Emit(group, _pitch, Roll);
+
+    /// <summary>80089160(group, 1f8000a8 = the hull's place &gt;&gt; 12, 1f8000a0 = the angles -(+0x70 &gt;&gt; 12), +0x48, 8009bd3c).</summary>
+    private void Emit(int group, int pitch, int roll)
+    {
+        ScratchY = (short)(Y >> 12);
+        Calls.Add(new(WorldMapCutsceneRoutines.EmitterStart, [group, 1, (short)(X >> 12), (short)(Y >> 12), (short)(Z >> 12), 0x1f8000a0, (short)-(pitch >> 12), (short)Heading, (short)roll]));
+    }
 
     /// <summary>One map frame. <paramref name="held"/> and <paramref name="pressed"/> are the retail pad words (8009cd4c,
     /// 8009bd10); <paramref name="camera"/> the camera heading 8009bd3a; <paramref name="surface"/> the map's draw clock the sea
     /// surface reads; <paramref name="travel"/> the campaign cells.</summary>
     public WorldMapShipEvent Frame(int held, int pressed, int camera, WorldMapSurfaceClock surface, WorldMapTravelState travel)
     {
-        var result = WorldMapShipEvent.None; Frames++; Stepped = false; Calls.Clear(); Refused.Clear();
+        var result = WorldMapShipEvent.None; Frames++; Stepped = false; Calls.Clear(); Refused.Clear(); Messages.Clear(); MusicCalls.Clear();
         // A boarded hull that does not drive: type 3 waiting (status 2) and lifting (phase 8), or a type without a branch still
         // parked (phase 1, 8008eb30, registering its cylinder every frame with nobody emptying the list).
         if (Wait > 0 || State is 8 or 0 or 1) { ParkedFrame(travel, -1); return result; }
+        if (State == 2) { result = FlightFrame(held, pressed, travel); Store(travel); return result; }
+        if (State == 0x10) { result = LandingFrame(travel); Store(travel); return result; }
         if (State == 3)
         {
             // 80090e14.
@@ -386,7 +424,7 @@ public sealed class WorldMapShip
             {
                 // 8008ef80..8008f034: turn the drawn heading toward the pad's from the saved one.
                 Heading = Turn(Heading, travel.YggdrasilHeading, _rules.ShipTurn);
-                if (WorldMapMover.Step(_map, _mover, X, Z, ref _vx, ref _vz, _speed << 12, out int nx, out int nz))
+                if (WorldMapMover.Step(_map, _mover, X, Z, ref _vx, ref _vz, _speed << 12, out int nx, out int nz, out _cells))
                 {
                     // 8008f0b4..8008f124: the hull 0x18000 above the ground at the step (80093978) is tested against the
                     // registered cylinders; inside one (hit 2) it stays.
@@ -403,9 +441,12 @@ public sealed class WorldMapShip
                 if (_map.TerrainType(X, Z) != _rules.ShipTerrain)
                 {
                     Calls.Add(new(WorldMapCutsceneRoutines.EmitterStop, [1]));
-                    // A frame without a velocity (an arrival at rest off the ship terrain) did not write 1f8000a8: the spray
-                    // starts at whatever an earlier routine left there, which is not modelled; that start is refused (not run).
-                    if (moving) Emit(3); else Refused.Add(StaleSpray);
+                    // A frame without a velocity (an arrival at rest off the ship terrain) did not write 1f8000a8 itself: x and z
+                    // are the destination cells the mover's edge test 80094a5c left there (80094af8 / 80094b00), y (1f8000aa) the
+                    // last write of any routine before (ScratchY).
+                    if (moving) Emit(3);
+                    else if (ScratchY is int y) Calls.Add(new(WorldMapCutsceneRoutines.EmitterStart, [3, 1, _cells.X, y, _cells.Z, 0x1f8000a0, (short)-(_pitch >> 12), (short)Heading, (short)Roll]));
+                    else Refused.Add($"{StaleSpray}: x {_cells.X}, z {_cells.Z} (80094a5c's destination cells), y unknown");
                     State = 4; Spray = _rules.SeaSpray;
                 }
             }
@@ -455,8 +496,9 @@ public sealed class WorldMapShip
             // 8008f8d0: sink to the ground, then hand the party to its Gears (messages 1:3, 4:3, 2:3/5:3, 3:3/6:3), clear the
             // aboard and resume bits (8008f9ac) and reset the encounter timers (80075228); the ship parks in state 1.
             Y = unchecked(Y - _rules.Descent); Lift = Y - _ground;
-            // 8008f9f4: landed, the landing dust (group 2) stops.
-            if (_ground >= Y) { Calls.Add(new(WorldMapCutsceneRoutines.EmitterStop, [2])); Y = _ground; Lift = 0; State = 1; Riders = 0; PartsHidden = false; travel.Flags = (ushort)(travel.Flags & 0x3fff); result = WorldMapShipEvent.Disembarked; }
+            // Landed (8008f8e4..8008f9bc) with no emitter call: the landing dust (group 2) is stopped only by the dock's descent
+            // (8008f9f4, state 0x20).
+            if (_ground >= Y) { Messages.Add((8, 0xa)); Y = _ground; Lift = 0; State = 1; Riders = 0; PartsHidden = false; travel.Flags = (ushort)(travel.Flags & 0x3fff); result = WorldMapShipEvent.Disembarked; }
         }
         // 80090620: the campaign's saved cells follow the ship in every state.
         Store(travel);
@@ -496,6 +538,33 @@ public sealed class WorldMapPartyTrail
     public (int X, int Z, int Heading) Behind(int behind) => _records[(Cursor - behind) & (_records.Length - 1)];
 }
 
+/// <summary>The vanish of a parked Gear task that message 8 sends into the ship (task 4: 8008d01c..8008d0f4; tasks 5 and 6:
+/// 8008da7c..8008db54, the same code): phase 0x18 skips the effect for character 7 (+0x22 = 1, phase 0x1a), otherwise starts
+/// effect group task + 1 (80089160) at the task's place in map units (+0x28..+0x30 shifted down by 12) and counts +0x22 = 8;
+/// phase 0x19 hides the task at the end of the count (+0x24 = 1) and counts 0x10; phase 0x1a at its end poses the sprite 3
+/// (800245d8), hides it and enters phase 2 (aboard).</summary>
+internal static class WorldMapGearVanish
+{
+    public static void Step(ref int state, ref int countdown, ref bool hidden, ref int pose, bool sprite, int identity, int task, int x, int y, int z, Action<int, int, int, int>? burst)
+    {
+        switch (state)
+        {
+            case 0x18:
+                if (identity == 7) { countdown = 1; state = 0x1a; return; }
+                burst?.Invoke(task + 1, x >> 12, y >> 12, z >> 12); countdown = 8; state = 0x19; return;
+            case 0x19:
+                if (--countdown > 0) return;
+                hidden = true; countdown = 0x10; state = 0x1a; return;
+            case 0x1a:
+                if (--countdown > 0) return;
+                // 800245d8 on a task whose init made no sprite (+0x4c = 0, cleared by 800976c8) touches no state of the map's.
+                if (sprite) pose = 3;
+                hidden = true; state = 2; return;
+            default: throw new InvalidOperationException($"Gear task {task} phase {state:x} is not part of the vanish.");
+        }
+    }
+}
+
 /// <summary>
 /// The player's Gear task (4: init 8008c530, update 8008c844). After the party leaves the Yggdrasil, state 0x30 places the
 /// Gear at the saved ship position facing the disembark heading, 0x31 walks it 0x60 units out (8008bec8), 0x32 makes it
@@ -510,10 +579,22 @@ public sealed class WorldMapGear
     private readonly WorldMapControlRules _rules;
     public int X { get; private set; }
     public int Z { get; private set; }
+    /// <summary>+0x2c (20.12, y down): the ground at its place at the init (8008c4ac, 8008c4e8, 8008c5ec; 0 for a Gear left in a
+    /// field, 8008c454) and after each walk step (8008bec8: 8008bfac); a driving step the mover accepts takes the mover's height,
+    /// the ground at the destination - 0x4000 (80095538..80095544, 8008cb88..8008cb9c). The camera follows it (8009d560).</summary>
+    public int Y { get; private set; }
     public int Heading { get; private set; }
-    public int State { get; private set; } = 0x30;
+    public int State { get => _state; private set => _state = value; }
+    private int _state = 0x30, _countdown, _message, _pose;
+    private bool _hidden;
     /// <summary>+0x24: the model is not drawn (a Gear left in a field, 8008c44c; a rider inside the Yggdrasil, 8008cf1c).</summary>
-    public bool Hidden { get; private set; }
+    public bool Hidden { get => _hidden; private set => _hidden = value; }
+    /// <summary>+0x22: the vanish's countdown (phases 0x19 / 0x1a).</summary>
+    public int Countdown => _countdown;
+    /// <summary>False for a task revived by a message after its init ended it (8008c400): 8008c28c never made its sprite.</summary>
+    public bool HasSprite { get; private set; } = true;
+    /// <summary>80089160(group, place, 0): the vanish's effect group at the place (map units).</summary>
+    public Action<int, int, int, int>? Burst { get; set; }
     public int ShownName { get; private set; } = -1;
     public int Message { get; private set; } = -1;
     public int Record { get; private set; } = -1;
@@ -523,7 +604,7 @@ public sealed class WorldMapGear
     public int Steps { get; private set; }
     /// <summary>The sprite animation +0xaf: 8008c28c starts it at 0 riding, 3 parked; riding 0 standing / 1 moving
     /// (8008ca2c..8008ca78); parked 3 (8008cca4).</summary>
-    public int Pose { get; private set; }
+    public int Pose { get => _pose; private set => _pose = value; }
     /// <summary>The trail emitters of state 1 (8008ca04..8008ca88: moving, place x, y, z in 20.12, heading), bound by the map's
     /// owner (<see cref="WorldMapEncounters.GearTrail"/>).</summary>
     public Action<bool, int, int, int, int>? TrailEmitters { get; set; }
@@ -550,7 +631,7 @@ public sealed class WorldMapGear
     /// Gear in state 1 at the arrival place with the party heading 8009c584 and fills the trail there.</summary>
     public WorldMapGear(WorldMapPackage map, WorldMapControlRules rules, WorldMapShip? parked, WorldMapPartyTrail trail, WorldMapArrivalPlace place) : this(parked, trail, map, rules)
     {
-        X = place.X; Z = place.Z; Heading = place.Heading & 0xffff; State = 1;
+        X = place.X; Z = place.Z; Heading = place.Heading & 0xffff; State = 1; Y = map.GroundHeight(X, Z);
         _trail.Fill(X, Z, Heading);
     }
 
@@ -558,14 +639,35 @@ public sealed class WorldMapGear
     /// at least 0x400, 8008c464) stands at its saved place, one left in a field (8008c408 with a Gear) is hidden at the origin;
     /// both keep the saved heading +0x1826 + 2 * slot. Phase 0 runs the update's phase-1 code (table 800707cc).</summary>
     public static WorldMapGear Parked(WorldMapPackage map, WorldMapControlRules rules, WorldMapShip? ship, WorldMapPartyTrail trail, int x, int z, int heading, bool hidden) =>
-        new(ship, trail, map, rules) { X = x, Z = z, Heading = heading & 0xffff, State = 1, Hidden = hidden, Pose = 3 };
+        new(ship, trail, map, rules) { X = x, Z = z, Y = hidden ? 0 : map.GroundHeight(x, z), Heading = heading & 0xffff, State = 1, Hidden = hidden, Pose = 3 };
+
+    /// <summary>80097770 to a task whose init ended it (8008c364 returned 3 through 8008c400, which left +0x24 = 1 and the place
+    /// 0 at 8008c44c..8008c460; the init went on to store the saved heading +0x1826, 8008c568): the message revives it in
+    /// status 1 with no sprite (+0x4c cleared by 800976c8).</summary>
+    public static WorldMapGear Revived(WorldMapPackage map, WorldMapControlRules rules, WorldMapShip? ship, WorldMapPartyTrail trail, int heading) =>
+        new(ship, trail, map, rules) { State = 1, Hidden = true, Heading = heading & 0xffff, HasSprite = false, Pose = -1 };
+
+    /// <summary>8008c6ec, the resume after a battle: 8008c364 placed the task again (place, +0x24) and made its sprite at
+    /// <paramref name="pose"/>; phase, heading and velocity are kept.</summary>
+    /// <remarks>8008c364 again: +0x2c the ground at the place (8008c4ac / 8008c4e8 / 8008c5ec), 0 for a Gear left in a field (8008c454).</remarks>
+    public void Resume(int x, int z, bool hidden, int pose, bool inField = false) { X = x; Z = z; Y = inField ? 0 : _map.GroundHeight(x, z); Hidden = hidden; Pose = pose; HasSprite = true; }
+
+    /// <summary>80097770: a message is taken only while none is pending (8008c87c reads and clears it); message 8 names the
+    /// ship the vanish goes into.</summary>
+    public bool Send(int message, WorldMapShip target)
+    {
+        if (_message != 0) return false;
+        if (target != _ship) throw new InvalidOperationException("The leader's Gear is sent into a ship other than the parked one.");
+        _message = message; return true;
+    }
 
     /// <summary>80075d4c: a parked Gear task is moved to its member when the slot boards (place +0x28..+0x30 from task 1 and
     /// +0x58, not the heading +0x48) and drawn again (+0x24 = 0); its phase and the trail stay as they were.</summary>
-    public void Board(int x, int z)
+    public void Board(int x, int y, int z)
     {
         if (State != 1) throw new InvalidOperationException($"A map Gear in state {State:x} cannot be boarded.");
-        X = x; Z = z; Hidden = false;
+        // 80075d90..80075da8: task 1's +0x28..+0x30, its height included.
+        X = x; Y = y; Z = z; Hidden = false;
     }
 
     /// <summary>Travel mode once the Gear has the party (8008d340); 0 before.</summary>
@@ -609,9 +711,17 @@ public sealed class WorldMapGear
     /// <paramref name="followers"/> are the party Gears of slots 1 and 2 riding with the leader (null for a slot that does not
     /// ride) and <paramref name="present"/> has bit n set for an occupied party slot n (character id not 0xff): the re-board
     /// hands them its message.</summary>
-    public bool Frame(int held, int pressed, int camera, WorldMapTravelState travel, out bool confirm, WorldMapGearFollower?[]? followers = null, int present = 0, int riding = -1, WorldMapPartyMember?[]? members = null)
+    public bool Frame(int held, int pressed, int camera, WorldMapTravelState travel, out bool confirm, WorldMapGearFollower?[]? followers = null, int present = 0, int riding = -1, WorldMapPartyMember?[]? members = null, Func<int, WorldMapGearFollower>? revive = null, int identity = -1)
     {
         confirm = false; PadRead = false;
+        // 8008c87c..8008c92c: message 8 (the leader's on-foot re-board, 8008ad04) starts the vanish (phase 0x18); messages 3, 4
+        // and 7 are sent by sequences this owner runs otherwise (the descent's walk-out, the walk to the Gears, the count).
+        switch (_message)
+        {
+            case 0: break;
+            case 8: State = 0x18; _message = 0; break;
+            default: throw new NotSupportedException($"Leader Gear message {_message} (8008c87c..8008c92c) is not converted.");
+        }
         // 8008c95c..8008c968: phase 1 with the leader's in-Gear byte clear is the parked branch 8008cca4: pose 3 once, the
         // trail group 0x2c stopped then.
         if (State == 1 && (riding & 1) == 0)
@@ -634,7 +744,7 @@ public sealed class WorldMapGear
             }
             case 0x31:
             {
-                int x = X, z = Z; bool reached = Walk(_rules, _rules.GearSpeed, ref x, ref z, _vx, _vz, _targetX, _targetZ); X = x; Z = z;
+                int x = X, z = Z; bool reached = Walk(_rules, _rules.GearSpeed, ref x, ref z, _vx, _vz, _targetX, _targetZ); X = x; Z = z; Y = _map.GroundHeight(X, Z);
                 if (reached) { _vx = _vz = 0; State = 0x32; }
                 return false;
             }
@@ -662,10 +772,11 @@ public sealed class WorldMapGear
                     // 8008cb28..8008cb80: the destination at its ground height (the mover's 80093978) against the cylinders; the
                     // hit's entry of 8009b180 (+3 for the Yggdrasil's own, owner 7) decides whether the Gear moves.
                     _map.Program.ExpectCylinders();
-                    Cylinders.Test(_map, nx, _map.GroundHeight(nx, nz), nz, _rules.GearRadius, _rules.GearHeight);
+                    int ny = unchecked(_map.GroundHeight(nx, nz) - 0x4000);
+                    Cylinders.Test(_map, nx, ny, nz, _rules.GearRadius, _rules.GearHeight);
                     if (_rules.CylinderMoves[Cylinders.Owner == 7 ? Cylinders.Hit + 3 : Cylinders.Hit])
                     {
-                        X = nx; Z = nz;
+                        X = nx; Z = nz; Y = ny;
                         // 8008cbc0..8008cc18: a step with a velocity advances the trail before the encounter step.
                         if (_vx != 0 || _vz != 0) { stepped = true; Steps++; _trail.Advance(X, Z, Heading); }
                     }
@@ -674,7 +785,7 @@ public sealed class WorldMapGear
                 {
                     // 8008cc24..8008cc40: a refused step tests the Gear's own place.
                     _map.Program.ExpectCylinders();
-                    Cylinders.Test(_map, X, _map.GroundHeight(X, Z), Z, _rules.GearRadius, _rules.GearHeight);
+                    Cylinders.Test(_map, X, Y, Z, _rules.GearRadius, _rules.GearHeight);
                 }
                 ExitTest(); _vx = _vz = 0; Cylinders.Count = 0;
                 return stepped;
@@ -696,9 +807,9 @@ public sealed class WorldMapGear
                     if (follower.Send(1, _ship)) State++;
                     return false;
                 }
-                if (members?[slot - 1] is not { } member) throw new NotSupportedException($"Re-boarding with party slot {slot} on foot needs its member task {1 + slot} (8008cd5c).");
-                if (followers?[slot - 1] is not { } parked)
-                    throw new NotSupportedException($"Re-boarding with party slot {slot} on foot whose Gear task ended at its init (8008c364): 8008cd7c's message 8 (80097770) revives task {4 + slot} with status 1, whose update then runs without a sprite model; not converted.");
+                if (members?[slot - 1] is not { } member) throw new InvalidOperationException($"Re-boarding with party slot {slot} on foot needs its member task {1 + slot} (8008cd5c).");
+                // 8008cd7c: a Gear task its init ended (8008c364 returned 3) is revived by the message (80097770: status 1).
+                var parked = followers?[slot - 1] ?? revive?.Invoke(slot) ?? throw new InvalidOperationException($"Party slot {slot}'s Gear task {4 + slot} cannot be revived.");
                 member.Send(1); member.Target = _ship; parked.Send(8, _ship);
                 State++;
                 return false;
@@ -715,7 +826,7 @@ public sealed class WorldMapGear
             {
                 // 8008ce8c: 8008bec8 until both axes are within reach; the party's place 8009d55c follows; 8008cef0 runs the trail
                 // group 0x2c at the new place.
-                int x = X, z = Z; bool reached = Walk(_rules, _rules.GearSpeed, ref x, ref z, _vx, _vz, _targetX, _targetZ); X = x; Z = z;
+                int x = X, z = Z; bool reached = Walk(_rules, _rules.GearSpeed, ref x, ref z, _vx, _vz, _targetX, _targetZ); X = x; Z = z; Y = _map.GroundHeight(X, Z);
                 if (reached) State = 0xc;
                 TrailEmitters?.Invoke(true, X, _map.GroundHeight(X, Z), Z, Heading);
                 return false;
@@ -727,6 +838,10 @@ public sealed class WorldMapGear
             case 2:
                 // 8008ccd4: aboard, the Gear keeps the ship's place and heading (task 7 runs after it: last frame's).
                 X = _ship!.X; Z = _ship.Z; Heading = _ship.Heading;
+                return false;
+            case 0x18 or 0x19 or 0x1a:
+                // 8008d01c..8008d0f4: the vanish (character byte 8006f368 = party slot 0).
+                WorldMapGearVanish.Step(ref _state, ref _countdown, ref _hidden, ref _pose, HasSprite, identity, 4, X, Hidden ? 0 : _map.GroundHeight(X, Z), Z, Burst);
                 return false;
             default: throw new InvalidOperationException($"Map Gear state {State:x} is not converted.");
         }
@@ -750,9 +865,13 @@ public sealed class WorldMapGearFollower
     public int X { get; private set; }
     public int Z { get; private set; }
     public int Heading { get; private set; }
-    public int State { get; private set; } = 0x30;
+    public int State { get => _state; private set => _state = value; }
+    private int _state = 0x30, _countdown, _pose;
+    private bool _hidden;
     /// <summary>+0x24 (see <see cref="WorldMapGear.Hidden"/>).</summary>
-    public bool Hidden { get; private set; }
+    public bool Hidden { get => _hidden; private set => _hidden = value; }
+    /// <summary>False for a task revived by message 8 after its init ended it (<see cref="Revived"/>).</summary>
+    public bool HasSprite { get; private set; } = true;
     private int _vx, _vz, _targetX, _targetZ, _message;
     private WorldMapShip? _target;
 
@@ -766,15 +885,18 @@ public sealed class WorldMapGearFollower
     /// <summary>8008d820 / 8008d84c / 8008d8ac: the trail emitter group task + 0x28.</summary>
     public int Group => Task + 0x28;
     /// <summary>The sprite animation +0xaf (8008c28c: 0 riding, 3 parked; 8008d7fc..8008d848 riding 0 / 1; 8008d88c parked 3).</summary>
-    public int Pose { get; private set; }
+    public int Pose { get => _pose; private set => _pose = value; }
     /// <summary>+0x5c: the saved heading the init read (+0x1826 + 2 * slot, 8008d458); the trail emitter's direction.</summary>
     public int Direction { get; set; }
     /// <summary>+0x22: the vanish's countdown (phases 0x19 / 0x1a).</summary>
-    public int Countdown { get; private set; }
+    public int Countdown => _countdown;
     /// <summary>The trail emitter calls (group, moving, place x, y, z, direction), as <see cref="WorldMapPartyMember.Emitters"/>.</summary>
     public Action<int, bool, int, int, int, int>? Emitters { get; set; }
     /// <summary>80089160(group, place, 0): the vanish's effect group started at the place (map units).</summary>
     public Action<int, int, int, int>? Burst { get; set; }
+    /// <summary>80093978: the height +0x2c of a parked task drawn on the map (8008c4ac; a hidden one keeps 0, 8008c454), which
+    /// the vanish's effect reads.</summary>
+    public Func<int, int, int>? Ground { get; set; }
 
     /// <summary>8008d45c..8008d4b4 (task 5; 8008dd6c task 6): an arrival in travel mode 1..3 with the slot in its Gear starts
     /// the party Gear in state 1 at the arrival place with the party heading; its update then stands it on the trail.</summary>
@@ -787,6 +909,11 @@ public sealed class WorldMapGearFollower
     public static WorldMapGearFollower Parked(WorldMapControlRules rules, WorldMapShip? ship, WorldMapPartyTrail trail, int task, int x, int z, int heading, bool hidden) =>
         new(rules, ship, trail, task) { X = x, Z = z, Heading = heading & 0xffff, State = 1, Hidden = hidden, Pose = 3, Direction = heading & 0xffff };
 
+    /// <summary>As <see cref="WorldMapGear.Revived"/> for task 5 or 6 (8008d3f0 / 8008dd6c go on after 8008c364 returned 3:
+    /// the saved heading +0x1828 / +0x182a, 8008d428).</summary>
+    public static WorldMapGearFollower Revived(WorldMapControlRules rules, WorldMapShip? ship, WorldMapPartyTrail trail, int task, int heading) =>
+        new(rules, ship, trail, task) { State = 1, Hidden = true, Heading = heading & 0xffff, Direction = heading & 0xffff, HasSprite = false, Pose = -1 };
+
     /// <summary>80075d4c: as <see cref="WorldMapGear.Board"/> for a party Gear (task 5 or 6), from its party member (task 2 or
     /// 3): its place and its +0x58, the member's trail spacing.</summary>
     public void Board(int x, int z, int spacing)
@@ -797,6 +924,9 @@ public sealed class WorldMapGearFollower
 
     /// <summary>Aboard (phase 2, 8008d8bc) the task stands on the ship's place until message 3 starts its walk-out.</summary>
     internal void StandAboard(WorldMapShip ship) { X = ship.X; Z = ship.Z; Heading = ship.Heading; }
+
+    /// <summary>8008d520 / 8008de9c, as <see cref="WorldMapGear.Resume"/>.</summary>
+    public void Resume(int x, int z, bool hidden, int pose) { X = x; Z = z; Hidden = hidden; Pose = pose; HasSprite = true; }
 
     /// <summary>80097770: message 1 names the ship to walk into (its +6); message 8 (the leader's re-board while this slot
     /// walks, 8008cd7c) sends the parked Gear into the ship by itself. False while a message is pending.</summary>
@@ -817,19 +947,10 @@ public sealed class WorldMapGearFollower
         _message = 0;
         switch (State)
         {
-            case 0x18:
-                // 8008da7c: character 7 skips the effect (+0x22 = 1, phase 0x1a); otherwise group task + 1 starts at the place
-                // and +0x22 = 8.
-                if (identity == 7) { Countdown = 1; State = 0x1a; return; }
-                Burst?.Invoke(Task + 1, X >> 12, 0, Z >> 12); Countdown = 8; State = 0x19; return;
-            case 0x19:
-                // 8008daec: at the end of +0x22 the Gear is hidden and +0x22 = 0x10.
-                if (--Countdown > 0) return;
-                Hidden = true; Countdown = 0x10; State = 0x1a; return;
-            case 0x1a:
-                // 8008db20: at the end pose 3, hidden, phase 2 (aboard).
-                if (--Countdown > 0) return;
-                Pose = 3; Hidden = true; State = 2; return;
+            case 0x18 or 0x19 or 0x1a:
+                // 8008da7c..8008db54: the vanish (character byte 8006f364 + task = the slot's).
+                WorldMapGearVanish.Step(ref _state, ref _countdown, ref _hidden, ref _pose, HasSprite, identity, Task, X, Hidden ? 0 : Ground?.Invoke(X, Z) ?? 0, Z, Burst);
+                return;
             case 0x30:
             {
                 if (_ship == null) throw new InvalidOperationException("A party Gear walks out only of a parked Yggdrasil.");

@@ -5,7 +5,7 @@ namespace Xeno.Combat;
 
 public sealed partial class BattleEncounter
 {
-    public bool PlayerCanAct=>ReferenceEquals(World.Battle,State) && State.Script is not {CombatActive:false} && State.Phase==BattlePhase.Player && State.Cycle.Stage==TurnStage.Active && State.Cycle.Kind==TurnKind.Command && State.Cycle.Slot is >=0 and <3 && State.Cycle.Requested!=State.Cycle.Completed && State.Queue.Requested==State.Queue.Completed;
+    public bool PlayerCanAct=>ReferenceEquals(World.Battle,State) && State.Script is not {CombatActive:false} && State.Phase==BattlePhase.Player && State.Cycle.Stage==TurnStage.Active && State.Cycle.Kind==TurnKind.Command && State.Cycle.Slot is >=0 and <3 && State.Cycle.Requested!=State.Cycle.Completed && State.Queue.Requested==State.Queue.Completed && _boardingSlot<0;
 
     /// <summary>Use the player target policy, distinct from enemy script target selection.</summary>
     public bool IsPlayerTarget(int target)
@@ -20,6 +20,10 @@ public sealed partial class BattleEncounter
         State.Controls.Menu=State[State.Cycle.Slot].Mounted?0x19:5;State.SelectedTarget=target;State.PlayerPlan.Add(new(BattleActionKind.Approach,TargetMask:1<<target));
         var queue=State.Queue;queue.ExpectedActor=State[State.Cycle.Slot];queue.ExpectedProgram=BattleProgram.PlayerApproach;queue.Requested=checked(queue.Requested+1);return true;
     }
+    /// <summary>80087af0..80087b9c: the command phase's first input (800c3e18 clear) moves an on-foot fighter into its target's
+    /// row (80087edc), except character 4 (800d2d24[slot] == 4), whose 800c3e18 is set all the same. The rule reads the
+    /// battle's character byte, for the player's command phase and the automatic turn (80080e64 clears 800c3e18) alike.</summary>
+    private static bool JoinsTargetRow(BattleParticipant actor)=>!actor.Mounted && actor.Character.Id!=4;
     public bool Attack(int cost,int target)
     {
         if(cost is <1 or >3 || !PlayerCanAct || !IsPlayerTarget(target) || (uint)State.Chain>=8 || State.FormationCommitted && State.SelectedTarget!=target) return false;
@@ -35,7 +39,7 @@ public sealed partial class BattleEncounter
         // 800861d0 appends every accepted on-foot input's code after the trigger test.
         if(!actor.Mounted)State.InputCodes[State.InputCount++]=FootDeathblowPatterns.InputCode(cost);
         State.SelectedTarget=target;actor.CurrentTarget=target;State.PlayerHitMask=1<<target;State.Controls.TargetMask=0;
-        if(input.Relocate && !State.FormationCommitted) {State.PlayerPlan.Add(new(BattleActionKind.Relocate,TargetMask:1<<target));State.FormationCommitted=true;}
+        if(!actor.Mounted && !State.FormationCommitted) {if(JoinsTargetRow(actor))State.PlayerPlan.Add(new(BattleActionKind.Relocate,TargetMask:1<<target));State.FormationCommitted=true;}
         if(row>=0)State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:_footDeathblows[actor.Slot]![row].DamageRecord,Animation:_footDeathblows[actor.Slot]![row].Animation,TargetMask:1<<target));
         else State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:input.DamageRecord,Animation:input.Animation,TargetMask:1<<target));
         var queue=State.Queue;queue.ExpectedActor=State[State.Cycle.Slot];queue.ExpectedProgram=BattleProgram.PlayerAttack;queue.Requested=checked(queue.Requested+1);return true;

@@ -86,16 +86,26 @@ public sealed class WorldMapYggdrasil
         return result;
     }
 
+    /// <summary>The emitter calls this frame made (80089160), in order, as <see cref="WorldMapShip.Calls"/>.</summary>
+    public readonly System.Collections.Generic.List<WorldMapCutsceneCall> Calls = new();
+    /// <summary>Messages this frame sent the map's other tasks (80097770: slot, message): 8008fd34 the world camera (slot 9) 0xf
+    /// when the second waypoint is taken; 8008fd64 the fader (slot 0) 0xd with the last.</summary>
+    public readonly System.Collections.Generic.List<(int Slot, int Message)> Messages = new();
+    /// <summary>8009bd3c, the camera roll the wake's angles take (the camera tasks' record; 0 without them, 80091480).</summary>
+    public WorldMapCamera? Camera { get; set; }
+
     /// <summary>One map frame. Returns true on the frame the departure names its field.</summary>
     public bool Advance()
     {
+        Calls.Clear(); Messages.Clear();
         if (Done) return false;
         bool moving = State is 0x28 or 0x29;
         if (State == 0x28)
         {
             if (_map != null) Y = _map.GroundHeight(X, Z) + 0x18000;
             State = 0x29; (_targetX, _targetZ) = _departure.Waypoints[Index]; AimAt(_targetX, _targetZ); Aim = Heading; Index++;
-            if (Index == _departure.Waypoints.Length) { State = 0x2a; Timer = _departure.Wait; }
+            if (Index == 2) Messages.Add((9, 0xf));
+            if (Index == _departure.Waypoints.Length) { State = 0x2a; Timer = _departure.Wait; Messages.Add((0, 0xd)); }
         }
         else if (State == 0x2a && --Timer < 0) Done = true;
         if (moving && Move() == 3) State--;
@@ -104,6 +114,9 @@ public sealed class WorldMapYggdrasil
         if (Math.Abs(difference) > 0x800) difference += difference < 0 ? 0x1000 : -0x1000;
         if (Math.Abs(difference) > _rules.Turn) Heading = _saved + (difference >= 0 ? _rules.Turn : -_rules.Turn);
         Heading &= 0xfff; _saved = Heading;
+        // 8008fe44..8008fe8c: the wake (group 1) starts at the place (1f8000a8, its height +0x2c) turned by -(+0x70 >> 12) (cleared
+        // at the init, 8008e1f0), the heading and the camera roll 8009bd3c (1f8000a0).
+        if (Y is int y) Calls.Add(new(WorldMapCutsceneRoutines.EmitterStart, [1, 1, (short)(X >> 12), (short)(y >> 12), (short)(Z >> 12), 0x1f8000a0, 0, (short)Heading, Camera?.Roll ?? 0]));
         return Done;
     }
 
