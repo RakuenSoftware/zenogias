@@ -28,7 +28,7 @@ public partial class ValidateDiscWorldMap : Node
     private static readonly Dictionary<string, string> Buttons = new() { ["confirm"] = "ui_accept", ["cancel"] = "ui_cancel", ["l1"] = "field_camera_left", ["r1"] = "field_camera_right", ["l2r2"] = "field_l2+field_r2", ["start"] = "field_start", ["select"] = "field_select" };
     private string _capture = ""; private int _captures;
     private string? _held;
-    private int _dismountTick = -1, _boardTick = -1, _objectCaptures;
+    private int _dismountTick = -1, _boardTick = -1, _objectCaptures, _spinCaptures;
     /// <summary>The map's start pause as a player sees it: when it began, the play time and party place it found.</summary>
     private int _pauseTick = -1, _pauses; private uint _pausePlayTime; private (int X, int Z) _pausePlace;
 
@@ -282,6 +282,15 @@ public partial class ValidateDiscWorldMap : Node
                     }
                     if (_boardTick >= 0 && tick - _boardTick is 30 or 240) { GD.Print($"DISC_WORLDMAP in Gear tick={tick} gear=({owner.Gear?.X >> 12},{owner.Gear?.Z >> 12}) state={owner.Gear?.State}"); await Capture("boarded"); }
                     if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} particles={owner.Effects?.Live ?? -1} packets={owner.Packets.Count} configuration={owner.Package.Configuration} groups=[{string.Join(',', (owner.Effects?.GroupsOn() ?? []).Select(g => g.ToString("x")))}] camera=({owner.Camera?.Yaw ?? -1},{owner.Camera?.Pitch ?? 0},{(owner.Camera?.Distance ?? 0) >> 12},{owner.Camera?.Index ?? -1}) prompt=\"{(loop.WorldMapView.Field.InputPrompt.Visible ? loop.WorldMapView.Field.InputPrompt.Text : "")}\"");
+                    // Slot 8's turning instances 2 and 3 (actors 102 / 103) on the hull and slot 11's screen centre: logged every 30
+                    // ticks while the hull's parts spin, captured once at full spin and once while spinning up or down.
+                    if (owner.Ship is { } hullShip && owner.ShipParts is { } spin && (tick % 120 == 0 || spin.State is 1 or 2 && tick % 30 == 0))
+                    {
+                        var eye = loop.WorldMapView.GetViewport().GetCamera3D(); var screen = loop.WorldMapView.GetViewport().GetVisibleRect();
+                        string Part(string id) => loop.WorldMapView.Field.Actors.TryGetValue(id, out var node) ? $"{id}:{(node.Visible ? "shown" : "hidden")}:({node.GlobalPosition.X:0.00},{node.GlobalPosition.Y:0.00},{node.GlobalPosition.Z:0.00}):screen={(eye != null && !eye.IsPositionBehind(node.GlobalPosition) ? eye.UnprojectPosition(node.GlobalPosition).ToString("0") : "behind")}" : id + ":none";
+                        GD.Print($"DISC_WORLDMAP parts tick={tick} ship=({hullShip.X >> 12},{hullShip.Z >> 12}) state={hullShip.State} riders={hullShip.Riders} spin={spin.State}:{spin.AngleTwo & 0xfff},{spin.AngleThree & 0xfff}:{spin.SpeedTwo},{spin.SpeedThree} centre={owner.ScreenOffset?.CentreY ?? -1} {Part("100")} {Part("102")} {Part("103")} view={screen.Size}");
+                        if (!hullShip.PartsHidden && (spin.State == 1 && spin.SpeedTwo >= 0x40 && _spinCaptures == 0 || spin.State == 3 && _spinCaptures == 1)) { _spinCaptures++; await Capture("spin"); }
+                    }
                     // The object tasks' instances (WorldMapSeaObjectSet.Owned) as the scene draws them: shown, and where on the screen.
                     if (tick % 120 == 0 && owner.SeaObjects is { } seaObjects)
                     {
