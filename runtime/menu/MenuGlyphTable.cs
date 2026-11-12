@@ -44,6 +44,15 @@ public sealed class GlyphTable
 
     public ReadOnlySpan<GlyphPiece> this[int id] => (uint)id < (uint)_glyphs.Length && _glyphs[id] is { } pieces ? pieces : throw new InvalidDataException($"Glyph {id:#x} is not in the table.");
 
+    /// <summary>80026338(table, glyph, &amp;count, &amp;depth, &amp;clut x, &amp;clut y, &amp;x, &amp;y): the glyph's quad count and its
+    /// first quad's colour depth, CLUT origin and texel origin in VRAM words (page x &amp; ffc0h plus u / 4 for a depth other
+    /// than 0, u / 16 for 4-bit; page y &amp; ff00h plus v).</summary>
+    public (int Count, int Depth, int ClutX, int ClutY, int X, int Y) Source(int glyph)
+    {
+        var pieces = this[glyph]; var q = pieces[0];
+        return (pieces.Length, q.Depth, q.ClutX, q.ClutY, (short)(q.PageX & 0xffc0) + (q.Depth != 0 ? (short)q.U >> 2 : (short)q.U >> 4), (short)(q.PageY & 0xff00) + (short)q.V);
+    }
+
     /// <summary>
     /// 8002675c(table, glyph, buffer, half, x, y, scale): one raw-textured, opaque POLY_FT4 per quad. Offsets and sizes are
     /// scaled by <paramref name="scale"/>/4096, rounded toward zero (y and height are shifted logically, which keeps the same low halfword);

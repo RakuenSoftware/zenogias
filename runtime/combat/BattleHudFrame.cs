@@ -1,0 +1,217 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Xeno.Disc;
+using Xeno.Menu;
+
+namespace Xeno.Combat;
+
+/// <summary>One party slot as the battle HUD reads it (the live combatant: party record, entity record, AP stock and the
+/// slot's HUD state byte).</summary>
+/// <param name="Selector">The AP-or-fuel selector work+853dh+slot*1e4h: 1 the AP stock, 2 the fuel.</param>
+/// <param name="State">The slot's HUD state work2+90h+slot: 0 idle (waiting for its turn), 3 its turn (8008023c).</param>
+public readonly record struct BattleHudMember(bool Filled, int Character, bool Mounted, int Selector, long Hp, long MaxHp, long ApStock, long Fuel, long MaxFuel,
+    int Readiness, int SavedReadiness, int Status7c = 0, int Status84 = 0, int Status86 = 0, int State = 0);
+
+/// <summary>
+/// What the combat interface puts into VRAM and the tables the HUD positions from, loaded at battle start as the combat
+/// interface program does (directory 12 file 2 at 801e4000, its loader 801e5674..801e56f8): the glyph table (directory 12
+/// file 1 part 0, pointer 800d2f5c), the sprite uploads (part 1 through 8002dde4), each party slot's portrait (part 35,
+/// eleven 24 x 24 8-bit TIMs of 460h bytes, through 80078310(portraits, 61h)); the party window columns 800c3068 and slot
+/// offsets 800c3254 of the battle overlay.
+/// </summary>
+public sealed class BattleHudSource
+{
+    public const int PortraitGlyph = 0x61, GaugeGlyph = 0x5c, PortraitBytes = 0x460;
+    public GlyphTable Glyphs { get; }
+    public PsxVram Vram { get; }
+    public int[] Columns { get; }
+    public int[] Offsets { get; }
+
+    private BattleHudSource(GlyphTable glyphs, PsxVram vram, int[] columns, int[] offsets) { Glyphs = glyphs; Vram = vram; Columns = columns; Offsets = offsets; }
+
+    /// <param name="party">The character of each party slot (800d2d24), -1 for an empty slot.</param>
+    public static BattleHudSource Load(XenoDisc disc, ReadOnlySpan<int> party)
+    {
+        var banks = ResourceContainer.Split(disc.DirectoryFile(BattleInterfaceSource.CombatDirectory, BattleInterfaceSource.CombatFile), maxCount: 1024);
+        var glyphs = new GlyphTable(XenoDisc.Unpack(banks[0]));
+        var vram = new PsxVram(); ModelTextures.Upload(vram, XenoDisc.Unpack(banks[1]), relocate: false);
+        UploadPortraits(vram, glyphs, XenoDisc.Unpack(banks[35]), party);
+        var overlay = new BattleOverlayTables(disc);
+        var columns = new int[BattlePartyWindow.Columns]; var offsets = new int[BattlePartyWindow.LayoutOffsets];
+        for (int index = 0; index < columns.Length; index++) columns[index] = overlay.Half(0x800c3068 + (uint)index * 2);
+        for (int index = 0; index < offsets.Length; index++) offsets[index] = overlay.Half(0x800c3254 + (uint)index * 2);
+        return new(glyphs, vram, columns, offsets);
+    }
+
+    /// <summary>80078310(portraits, 61h): for each filled slot, the character's TIM (portraits + character * 460h) with its
+    /// CLUT at glyph 61h + slot's CLUT origin and its pixels at that glyph's texel origin (80026338) moved right by six
+    /// words a slot. (The overlay's alternative for 800d3294 set, character 0bh in slots 1 and 2, is not modelled: no battle
+    /// of this port sets 800d3294.)</summary>
+    public static void UploadPortraits(PsxVram vram, GlyphTable glyphs, byte[] portraits, ReadOnlySpan<int> party)
+    {
+        for (int slot = 0; slot < Math.Min(3, party.Length); slot++)
+        {
+            int character = party[slot]; if (character < 0) continue;
+            if ((character + 1) * PortraitBytes > portraits.Length) throw new InvalidDataException($"No battle portrait for character {character}.");
+            var tim = PsxTim.Read(portraits, character * PortraitBytes);
+            var source = glyphs.Source(PortraitGlyph + slot);
+            vram.Upload(tim, pixelsAt: (source.X + 6 * slot, source.Y), clutAt: (source.ClutX, source.ClutY));
+        }
+    }
+}
+
+/// <summary>
+/// The battle HUD drawn as the battle overlay draws it every frame (80076548 by the HUD mode 800c3e4c: 1 80076418, 2
+/// 800764ec, 0 800764b4; nothing while 800c492a is set), into the order-table entry the HUD links at ([800ccb04] + 4), as
+/// GPU packets (<see cref="MenuPacket"/>) drawn by the one packet presenter. The primitives are the ones the combat
+/// interface builds at battle start and the per-frame builders refresh:
+/// <list type="bullet">
+/// <item>801e5924: the gauge primitives (POLY_GT4, texels from glyph 5ch's first quad through 80026338, colours 80h above and
+/// 0 below, CLUT rows (5ch's CLUT y) - 1 normal, - 3 status 1000h, - 2 status 8000h, + 0 the command gauge) and the AP /
+/// fuel bars (POLY_G4, bottom colour 4fh grey).</item>
+/// <item>801e5ee8, per filled slot at x = 800c3254[layout * 3 + slot] + 60h * slot: the bar frame (glyph 52h half size at
+/// (x + 44h, 24h), then 53h half size there in shadow, 80076c34), the portrait (glyph 61h + slot at (x + 1ch, 14h)) and the
+/// Ap / fuel labels (90h at (x + 38h, 27h), 91h at (x + 3ch, 27h)).</item>
+/// <item>80077990: the draw modes 8908h (texture page of glyph 5ch, window from (2 * (x &amp; 3fh), y, 100h, 100h)) and 8920h
+/// (window 0, 0, 100h, 100h).</item>
+/// <item>Per frame: 800742a0 (<see cref="BattlePartyWindow.AppendRows"/>: AP or fuel digits, HP digits with the 80072938
+/// shade), 80075938 / 80075168 (<see cref="BattlePartyWindow.Gauge"/> / <see cref="BattlePartyWindow.Bar"/>), 80073538
+/// (<see cref="BattlePartyWindow.AppendTimeLabel"/>; it marks the slot's AP parts drawable, work2+cch+slot).</item>
+/// </list>
+/// Linked by 80073b64 (each slot's Time label; for each drawable slot the Ap or fuel label and the AP / fuel digits; the HP
+/// digits; per filled slot the portrait, then for a drawable slot the bar frame and the bar) and 80073fb8 (draw mode 8920h,
+/// the gauges of slots whose gauge is shown while the mode is 1, draw mode 8908h). AddPrim links at the head of the entry,
+/// so the GPU draws them last-linked first.
+/// </summary>
+public sealed class BattleHudFrame
+{
+    public const int HudEntry = 1;
+    private const int Normal = 0x80, Grey = 0x4f, Shadow = 0x40;
+    private readonly BattleHudSource _source;
+    private readonly int _gaugeDepth, _gaugeX, _gaugeY, _gaugeClutX, _gaugeClutY;
+    private readonly PartyWindowGlyph[] _rows = new PartyWindowGlyph[BattlePartyWindow.RowGlyphs];
+    private readonly PartyWindowSprite[] _labels = new PartyWindowSprite[BattlePartyWindow.TimeLabelGlyphs];
+    private readonly List<MenuPacket> _scratch = new(16);
+    public MenuOrderTable Table { get; } = new();
+    public PsxVram Vram => _source.Vram;
+
+    public BattleHudFrame(BattleHudSource source)
+    {
+        _source = source;
+        var gauge = source.Glyphs.Source(BattleHudSource.GaugeGlyph);
+        _gaugeDepth = gauge.Depth; _gaugeX = gauge.X; _gaugeY = gauge.Y; _gaugeClutX = gauge.ClutX; _gaugeClutY = gauge.ClutY;
+    }
+
+    /// <summary>One frame of the HUD for the three party slots. <paramref name="mode"/>: 800c3e4c; <paramref name="hidden"/>:
+    /// 800c492a.</summary>
+    public MenuOrderTable Draw(ReadOnlySpan<BattleHudMember> party, int mode, bool hidden)
+    {
+        Table.Clear();
+        if (party.Length != 3) throw new ArgumentException("The battle HUD draws three party slots.");
+        if (hidden || mode == 0) return Table; // 800764b4 draws only the windows and the event program's own pictures.
+        int filled = 0; foreach (var member in party) if (member.Filled) filled++;
+        if (filled == 0) return Table;
+        int layout = filled - 1;
+        // 800764ec (mode 2, while a battle event runs) builds but links none of the party window: only 80073fb8's draw modes.
+        if (mode != 1) { DrawModes(party, mode); return Table; }
+        Span<bool> drawable = stackalloc bool[3];
+        // 80073b64: the Time labels (pool 2e08h + 320h * slot) of the idle slots (80073538 state 0).
+        for (int slot = 0; slot < 3; slot++)
+        {
+            var member = party[slot]; if (!member.Filled || member.State != 0) continue;
+            int count = 0;
+            if (!BattlePartyWindow.AppendTimeLabel(_labels, ref count, _source.Offsets, layout, slot)) throw new InvalidDataException("Unrepresentable Time label.");
+            foreach (var label in _labels.AsSpan(0, count)) Glyph(label.Glyph, label.X, label.Y, label.Scale, label.Shadow);
+            drawable[slot] = true;
+        }
+        // The Ap / fuel label (pools 835ch / 83fch), then the AP or fuel digits (pool 6008h + 140h * slot).
+        Span<int> rowCounts = stackalloc int[3]; var rows = new PartyWindowGlyph[3][];
+        for (int slot = 0; slot < 3; slot++)
+        {
+            var member = party[slot]; if (!member.Filled) continue;
+            int count = 0; rows[slot] = new PartyWindowGlyph[BattlePartyWindow.RowGlyphs];
+            if (!BattlePartyWindow.AppendRows(rows[slot], ref count, _source.Columns, _source.Offsets, layout, slot, member.Mounted, member.Selector, member.Hp, member.MaxHp, member.ApStock, member.Fuel))
+                throw new InvalidDataException($"Unrepresentable party window values in slot {slot}.");
+            rowCounts[slot] = count;
+            if (!drawable[slot]) continue;
+            int x = _source.Offsets[layout * 3 + slot] + 0x60 * slot;
+            if (member.Selector == 1) Glyph(0x90, x + 0x38, 0x27); else if (member.Selector == 2) Glyph(0x91, x + 0x3c, 0x27);
+            foreach (var glyph in rows[slot].AsSpan(0, count)) if (IsPoint(glyph.Glyph)) Glyph(glyph.Glyph, glyph.X, glyph.Y);
+        }
+        // The HP digits (pool 3a88h + c80h * slot) with the 80072938 shade.
+        for (int slot = 0; slot < 3; slot++)
+            if (party[slot].Filled) foreach (var glyph in rows[slot].AsSpan(0, rowCounts[slot])) if (!IsPoint(glyph.Glyph)) Glyph(glyph.Glyph, glyph.X, glyph.Y, shade: glyph.Shade);
+        // Per filled slot: the portrait (pool 818h + 50h * slot), then for a drawable slot the bar frame and the bar.
+        for (int slot = 0; slot < 3; slot++)
+        {
+            var member = party[slot]; if (!member.Filled) continue;
+            int x = _source.Offsets[layout * 3 + slot] + 0x60 * slot;
+            Glyph(BattleHudSource.PortraitGlyph + slot, x + 0x1c, 0x14);
+            if (!drawable[slot]) continue;
+            Glyph(0x52, x + 0x44, 0x24, 0x800); Glyph(0x53, x + 0x44, 0x24, 0x800, shadow: true);
+            if (!BattlePartyWindow.Bar(_source.Offsets, layout, slot, member.Selector, member.ApStock, member.Fuel, Math.Max(1, member.MaxFuel), out var bar, out bool shown))
+                throw new InvalidDataException($"Unrepresentable bar in slot {slot}.");
+            // 80075168 rewrites the bar of selectors 1 and 2; any other keeps the primitive 801e5924 left (empty corners).
+            if (!shown) bar = new(0, 0, 0, 0, 0);
+            int top = Rgb(bar.Colour), bottom = Grey | Grey << 8 | Grey << 16;
+            Table.Add(HudEntry, MenuPacket.ShadedQuad([(bar.X0, bar.Y0), (bar.X1, bar.Y0), (bar.X0, bar.Y1), (bar.X1, bar.Y1)], [top, top, bottom, bottom], false));
+        }
+        DrawModes(party, mode);
+        return Table;
+    }
+
+    /// <summary>80073fb8: draw mode 8920h, the gauges shown (80075938 marks an idle slot's gauge, work2+7fh+slot, and
+    /// links nothing unless the mode is 1), draw mode 8908h.</summary>
+    private void DrawModes(ReadOnlySpan<BattleHudMember> party, int mode)
+    {
+        int page = MenuPacket.Page(_gaugeDepth, 0, _gaugeX, _gaugeY);
+        Table.Add(HudEntry, MenuPacket.DrawMode(page, false, false, Window(0, 0, 0x100, 0x100)));
+        if (mode == 1)
+        {
+            int filled = 0; foreach (var member in party) if (member.Filled) filled++;
+            for (int slot = 0; slot < 3; slot++)
+            {
+                var member = party[slot]; if (!member.Filled || member.State != 0) continue;
+                if (!BattlePartyWindow.Gauge(_source.Offsets, filled - 1, slot, true, member.Mounted, member.Character, member.Readiness, member.SavedReadiness, member.Fuel, member.MaxFuel, member.Status7c, member.Status84, member.Status86, out var gauge)) continue;
+                Gauge(gauge);
+            }
+        }
+        Table.Add(HudEntry, MenuPacket.DrawMode(page, false, false, Window(2 * (_gaugeX & 0x3f), _gaugeY, 0x100, 0x100)));
+    }
+
+    /// <summary>A gauge POLY_GT4 of 801e5924 / 80075938: texels from u = 2 * (x &amp; 3fh) (glyph 5ch's) along the gauge's
+    /// width and v .. v + 4 across, the slot's CLUT row, top corners 80h grey, bottom corners black.</summary>
+    private void Gauge(in PartyWindowGauge gauge)
+    {
+        int u = 2 * (_gaugeX & 0x3f), v = _gaugeY & 0xff, u1 = (byte)(2 * (gauge.Width + (_gaugeX & 0x3f)));
+        int row = gauge.Clut switch { BattlePartyWindow.ClutNormal => -1, BattlePartyWindow.ClutStatus1000 => -3, BattlePartyWindow.ClutStatus8000 => -2, _ => 0 };
+        int top = Normal | Normal << 8 | Normal << 16;
+        Table.Add(HudEntry, MenuPacket.ShadedTexturedQuad([(gauge.X0, gauge.Y0), (gauge.X1, gauge.Y1), (gauge.X2, gauge.Y2), (gauge.X3, gauge.Y3)],
+            [(u, v), (u1, v), (u, (byte)(v + 4)), (u1, (byte)(v + 4))], [top, top, 0, 0], MenuPacket.Clut(_gaugeClutX, _gaugeClutY + row),
+            MenuPacket.Page(_gaugeDepth, 0, _gaugeX, _gaugeY), semi: false, raw: false));
+    }
+
+    private static bool IsPoint(int glyph) => glyph is >= 0x83 and <= 0x8c;
+    private static int Rgb(int colour) => colour >> 16 & 0xff | colour & 0xff00 | (colour & 0xff) << 16;
+
+    /// <summary>SetDrawMode's texture window (80045c10) from a rectangle: offsets x / 8, y / 8, masks (-w &amp; ffh) / 8,
+    /// (-h &amp; ffh) / 8.</summary>
+    private static uint Window(int x, int y, int width, int height) =>
+        (uint)((-width & 0xff) >> 3 | ((-height & 0xff) >> 3) << 5 | ((x & 0xff) >> 3) << 10 | ((y & 0xff) >> 3) << 15);
+
+    /// <summary>A glyph as the battle builds it (80076a10 full size, 80076a6c at 800h: 8002675c), then 80076c34 for a
+    /// shadow (semi-transparent, shaded 40h grey, blend rate 2) or 80072938's HP shade (level 1 80h,80h,0 and level 2 80h,0,0,
+    /// the raw bit cleared); linked quad by quad in order (800728b8).</summary>
+    private void Glyph(int glyph, int x, int y, int scale = 0x1000, bool shadow = false, int shade = 0)
+    {
+        _scratch.Clear(); _source.Glyphs.Emit(_scratch.Add, glyph, x, y, scale);
+        foreach (var packet in _scratch)
+        {
+            var words = (uint[])packet.Words.Clone();
+            if (shadow) { words[0] = 0x2eu << 24 | Shadow | Shadow << 8 | Shadow << 16; words[4] |= 0x40u << 16; }
+            else if (shade != 0) words[0] = 0x2cu << 24 | (shade == 1 ? 0x008080u : 0x000080u);
+            Table.Add(HudEntry, new MenuPacket(words));
+        }
+    }
+}

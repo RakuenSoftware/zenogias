@@ -1,0 +1,80 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using Xeno.Combat;
+using Xeno.Disc;
+using Xeno.Menu;
+
+namespace Xeno.Tests.BattleUi;
+
+/// <summary>
+/// hudframes --cases=FILE: each case of retail_hud_frames.py (the retail interface set-up and per-frame HUD under unicorn)
+/// drawn by <see cref="BattleHudFrame"/> from the same battle state; the packets (canonical lines, GPU order) and the VRAM
+/// words every textured packet samples (texel rows and CLUT row) must equal the retail ones.
+/// </summary>
+internal static class HudFrames
+{
+    public static int Run(XenoDisc disc, string path)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        int cases = 0, packets = 0, texels = 0, failed = 0;
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            string name = item.GetProperty("name").GetString()!;
+            var party = new BattleHudMember[3]; var characters = new[] { -1, -1, -1 };
+            int index = 0;
+            foreach (var m in item.GetProperty("party").EnumerateArray())
+            {
+                if (m.ValueKind == JsonValueKind.Null) { index++; continue; }
+                int I(string key, int fallback = 0) => m.TryGetProperty(key, out var v) ? v.GetInt32() : fallback;
+                bool mounted = m.TryGetProperty("mounted", out var mv) && mv.GetBoolean();
+                characters[index] = I("character");
+                party[index] = new(true, I("character"), mounted, mounted ? 2 : 1, I("hp"), I("max_hp"), I("ap_stock"), I("fuel"), I("max_fuel", 1), I("readiness"), I("saved", 100));
+                index++;
+            }
+            var source = BattleHudSource.Load(disc, characters);
+            var frame = new BattleHudFrame(source);
+            int mode = item.TryGetProperty("mode", out var mo) ? mo.GetInt32() : 1;
+            bool hidden = item.TryGetProperty("hidden", out var hi) && hi.GetInt32() != 0;
+            var ours = frame.Draw(party, mode, hidden).Drawn().ToList();
+            var retail = item.GetProperty("packets").EnumerateArray().ToList();
+            var problems = new List<string>();
+            if (ours.Count != retail.Count) problems.Add($"packets ours={ours.Count} retail={retail.Count}");
+            for (int i = 0; i < Math.Min(ours.Count, retail.Count); i++)
+            {
+                var ourLines = ours[i].Lines().ToArray(); var retailLines = retail[i].GetProperty("lines").EnumerateArray().Select(l => l.GetString()!).ToArray();
+                if (!ourLines.SequenceEqual(retailLines)) { problems.Add($"#{i} ours [{string.Join(" | ", ourLines)}] retail [{string.Join(" | ", retailLines)}]"); continue; }
+                packets++;
+                if (retail[i].GetProperty("texels") is { ValueKind: JsonValueKind.Object } t)
+                {
+                    var (rows, clut) = Texels(source.Vram, ours[i].Words);
+                    var retailRows = t.GetProperty("rows").EnumerateArray().Select(r => r.GetString()!).ToArray();
+                    if (!rows.SequenceEqual(retailRows) || clut != t.GetProperty("clut").GetString()) problems.Add($"#{i} texels differ ({ourLines[0]})");
+                    else texels++;
+                }
+            }
+            cases++;
+            if (problems.Count == 0) Console.WriteLine($"BATTLE_HUD_FRAME {name} packets={ours.Count} EQUAL");
+            else { failed++; Console.WriteLine($"BATTLE_HUD_FRAME {name} DIFFER"); foreach (var p in problems.Take(12)) Console.WriteLine("  " + p); }
+        }
+        Console.WriteLine($"BATTLE_HUD_FRAMES cases={cases} equal={cases - failed} differ={failed} packets={packets} textured={texels}");
+        return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>The VRAM words a textured packet samples (as the oracle prints them): each texel row over the rectangle the
+    /// packet's texels span, then the CLUT row (16 or 256 words).</summary>
+    private static (string[] Rows, string Clut) Texels(PsxVram vram, uint[] w)
+    {
+        int code = (int)(w[0] >> 24); int[] uvAt = code >= 0x3c ? [2, 5, 8, 11] : [2, 4, 6, 8];
+        int clut = (int)(w[2] >> 16), page = (int)(w[uvAt[1]] >> 16 & 0xffff);
+        var us = uvAt.Select(i => (int)(w[i] & 0xff)).ToArray(); var vs = uvAt.Select(i => (int)(w[i] >> 8 & 0xff)).ToArray();
+        int depth = page >> 7 & 3, px = (page & 15) * 64, py = (page >> 4 & 1) * 256, per = depth switch { 0 => 4, 1 => 2, _ => 1 };
+        var rows = new List<string>();
+        string Hex(int x0, int x1, int y) { var s = new System.Text.StringBuilder(); for (int x = x0; x <= x1; x++) { ushort word = vram[x, y]; s.Append((word & 0xff).ToString("x2")).Append((word >> 8).ToString("x2")); } return s.ToString(); }
+        for (int v = vs.Min(); v <= vs.Max(); v++) rows.Add(Hex(px + us.Min() / per, px + us.Max() / per, py + v));
+        int n = depth switch { 0 => 16, 1 => 256, _ => 0 };
+        return (rows.ToArray(), n == 0 ? "" : Hex((clut & 0x3f) * 16, (clut & 0x3f) * 16 + n - 1, clut >> 6));
+    }
+}
