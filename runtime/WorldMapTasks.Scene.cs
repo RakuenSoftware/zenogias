@@ -85,6 +85,7 @@ public sealed partial class WorldMapTasks
     }
 
     /// <summary>8008c364 -> 8008c28c: the map draws a party member whose in-Gear byte is set with its Gear sprite; no shadow.</summary>
+    private readonly System.Collections.Generic.List<WorldMapQuad> _shadowQuads = new();
     private void PartyGraphics() { _field.GearGraphics = true; _field.GearShadowScale = 0; }
 
     /// <summary>Mode init 0x80071cdc: graphics, the leader's sprite (the campaign's party slot 0), the arrival place
@@ -299,6 +300,9 @@ public sealed partial class WorldMapTasks
         _owner.DrawEffects(world.NextRandom, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, centre);
         world.ScratchPlaceY = _owner.ScratchPlaceY;
         PresentParticles(_owner.Packets, centre);
+        // 800747dc (80071ab8): the ground shadows the movers registered this frame (80074794).
+        _owner.Shadows.Draw(_map, camera.View, camera.Target[0], camera.Target[2], world.WorldMap.YggdrasilHeading, centre, _shadowQuads);
+        PresentQuads("worldmap.shadows", _shadowQuads, centre);
         // The playable map does not keep the draw buffer 8009d7f0; the object tasks' writer sets both buffers alike.
         if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0);
         _owner.Surface.Advance();

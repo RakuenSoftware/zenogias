@@ -15,8 +15,8 @@ Stand-ins, each for a part with no effect on the exported words:
     animation start takes its normal path), 800245d8 (animation start) stores its animation index at +0xaf as its own
     store 800246d0 does (the tasks read +0xaf back to decide whether to start an animation; the index is exported),
     80022000 (a model word) returns;
-  * the effect emitter start 80089160 and group stop 800894c8 (effects; drawn by the effect lane) and the minimap marker
-    ring 80074794 are recorded and return;
+  * the effect emitter start 80089160 and group stop 800894c8 (effects; drawn by the effect lane) and the ground-shadow
+    ring 80074794 (the ground shadows: kind, x >> 12, z >> 12) are recorded and return;
   * the encounter step 8007528c is counted and returns (converted as WorldMapEncounters.Step); the timer reset 80075228
     is recorded and returns (WorldMapEncounters.Reset);
   * the map loop's L2+R2 toggle runs as retail code from 80071594 (the copy to +0x183c, the seating 800715dc..80071680
@@ -55,7 +55,7 @@ TRAIL,CURSOR,POSITION,POSITION_HEADING=0x8009cec4,0x8009d154,0x8009d55c,0x8009d5
 CYLINDERS,COUNT,HIT,OWNER=0x8009be6c,0x8009bd04,0x8009d738,0x8009bd60
 ALTITUDE_CALLS=(0x800954c0,0x80095538,0x8008bfac)
 MODELS=0x801c8000+0x54*INSTANCES   # the stand-in sprite records (0x100 bytes each), after the landmark instances
-LOGGED={0x80089160:'emitter start',0x800894c8:'emitter group stop',0x80074794:'minimap marker',0x80075228:'encounter timer reset',0x8003a89c:'music volume',
+LOGGED={0x80089160:'emitter start',0x800894c8:'emitter group stop',0x80074794:'ground shadow',0x80075228:'encounter timer reset',0x8003a89c:'music volume',
         0x800767d4:'music switch (a0 the piece buffer, a1 its file index; 8008f6dc [8009c888] b+7, 8008f760 [8009c884] b+5)'}
 MUSIC={0x8009c888:7,0x8009c884:5}   # the record's music buffers (80072090..80072178: b+5 [8009c884], b+7 [8009c888])
 YAW,PITCH_ROLL,DISTANCE,SCREEN_Y=0x8009bd3a,0x8009bd38,0x8009d3f0,0x8009be0c
@@ -94,6 +94,7 @@ class Tasks:
                 self.log.append([address,s16(a0&0xffff),int(a1!=0),*place,a2&0xffffffff,*angles])
             elif address==0x800767d4:self.log.append([address,{box.word(buffer)&0xffffffff:index for buffer,index in MUSIC.items()}[a0&0xffffffff]])
             elif address==0x8003a89c:self.log.append([address,a1&0xffff,a2&0xffff])
+            elif address==0x80074794:self.log.append([address,s16(a0&0xffff),*(s16((v>>12)&0xffff) for v in struct.unpack('<i4xi',box.read(a1,12)))])
             else:self.log.append([address,s16(a0&0xffff)])
             back()
         cpu.hook_add(UC_HOOK_CODE,encounter,begin=ENCOUNTER_STEP,end=ENCOUNTER_STEP)
@@ -151,7 +152,7 @@ class Tasks:
         fixed slot 1..7 gets its resume routine through 800976fc (status 0, +0x18 = routine), read here from the lui/addiu
         pairs of the branch; the next runner pass runs them instead of the updates. The landmark instances are placed again first
         (8007244c, as on every set-up)."""
-        box=self.box
+        box=self.box;self.log=[]
         # 8007565c: the arrival place 8009c5ac.. is restored from the party's place 8009d55c.. saved at the battle (80075460).
         for offset in (0,4,8):box.word(PLACE+offset,box.word(POSITION+offset))
         # 8007244c: both arrival branches of the set-up place the landmark instances again (80084580: placement matrices, +0 and
@@ -165,7 +166,7 @@ class Tasks:
 
     def toggle(self):
         """80071594..80071688: the in-Gear bytes copied to +0x183c.., the slots with a Gear seated, 80075d4c."""
-        cpu=self.box.cpu;cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_S1,IN_GEAR);cpu.reg_write(UC_MIPS_REG_V1,0)
+        self.log=[];cpu=self.box.cpu;cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_S1,IN_GEAR);cpu.reg_write(UC_MIPS_REG_V1,0)
         cpu.emu_start(TOGGLE,TOGGLE_END,count=200000)
         if cpu.reg_read(UC_MIPS_REG_PC)!=TOGGLE_END:raise AssertionError('The L2+R2 fragment did not end.')
 

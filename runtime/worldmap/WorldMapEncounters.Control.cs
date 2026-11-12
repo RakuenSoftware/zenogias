@@ -10,6 +10,18 @@ public sealed partial class WorldMapEncounters
     public WorldMapGear? Gear { get; private set; }
     /// <summary>Party Gears of slots 1 and 2 (tasks 5 and 6), null for an empty slot.</summary>
     public readonly WorldMapGearFollower?[] Followers = new WorldMapGearFollower?[2];
+    /// <summary>The ground shadows the movers register (80074794) for the draw task's 800747dc.</summary>
+    public readonly WorldMapShadows Shadows = new();
+    /// <summary>8008b274 / 8008bafc: a walker (the player task, a party member) not hidden (+0x24) registers kind 0.</summary>
+    private void WalkerShadow(bool hidden, int x, int z) { if (!hidden) Shadows.Register(WorldMapShadows.Walker, x, z); }
+    /// <summary>8008d34c..8008d388 / 8008dcac..8008dcec: a Gear task not in phase 2 registers kind 1, unless its slot carries
+    /// character 7 (8006f364 + task) outside travel mode 2 (8009be10).</summary>
+    private void GearShadow(XenoWorld world, int slot, int phase, int x, int z)
+    {
+        if (phase != 2 && (TravelMode == 2 || world.PartyIdentity(slot) != 7)) Shadows.Register(WorldMapShadows.Gear, x, z);
+    }
+    /// <summary>80090670..800906a8: the Yggdrasil registers kind 2 in states 2 (flying), 8 (lifting) and 0x10 (landing).</summary>
+    private void ShipShadow(WorldMapShip ship) { if (ship.Ran && ship.State is 2 or 8 or 0x10) Shadows.Register(WorldMapShadows.Ship, ship.X, ship.Z); }
     /// <summary>The party members of slots 1 and 2 (tasks 2 and 3, <see cref="WorldMapPartyMember"/>), null for an empty slot.</summary>
     public readonly WorldMapPartyMember?[] Members = new WorldMapPartyMember?[2];
     /// <summary>8009be10 as the map's tasks and 80075d4c last wrote it.</summary>
@@ -430,7 +442,7 @@ public sealed partial class WorldMapEncounters
         Package.Program.ExpectPartyMembers();
         PartyTasks(world, null);
         bool board = Ship is { } parkedShip && parkedShip.ParkedFrame(world.WorldMap, world.PartyCount);
-        if (Ship != null) ShipMessages(Ship);
+        if (Ship != null) { ShipMessages(Ship); ShipShadow(Ship); }
         if (board && Ship is { } parked) Board(world, parked);
         else PartyHandover(world);
     }
@@ -502,11 +514,14 @@ public sealed partial class WorldMapEncounters
         int riding = Riding(world);
         for (int slot = 1; slot < 3; slot++)
             if (Members[slot - 1] is { } member)
+            {
                 member.Frame(InGear(world, slot), GearTask(slot) is { } task ? (task.X, task.Z, task.Heading) : null, Ship);
-        if (leader != null) leader(riding);
-        else if (_parkedGear is { } parked) { parked.Frame(0, 0, 0, world.WorldMap, out _, riding: riding); StoreGear(world, 0, parked.X, parked.Z, parked.Heading); }
+                WalkerShadow(member.Hidden, member.X, member.Z);
+            }
+        if (leader != null) { leader(riding); if (Gear is { } riddenGear) GearShadow(world, 0, riddenGear.State, riddenGear.X, riddenGear.Z); }
+        else if (_parkedGear is { } parked) { parked.Frame(0, 0, 0, world.WorldMap, out _, riding: riding); StoreGear(world, 0, parked.X, parked.Z, parked.Heading); GearShadow(world, 0, parked.State, parked.X, parked.Z); }
         for (int slot = 1; slot < 3; slot++)
-            if (GearTask(slot) is { } task) { task.Frame(world.WorldMap, InGear(world, slot), world.PartyIdentity(slot)); StoreGear(world, slot, task.X, task.Z, task.Heading); }
+            if (GearTask(slot) is { } task) { task.Frame(world.WorldMap, InGear(world, slot), world.PartyIdentity(slot)); StoreGear(world, slot, task.X, task.Z, task.Heading); GearShadow(world, slot, task.State, task.X, task.Z); }
     }
 
     /// <summary>80097770 from the Yggdrasil task to the hull's turning parts (slot 8), the camera tasks (slots 9 and 10) and the
@@ -538,7 +553,7 @@ public sealed partial class WorldMapEncounters
             // After the walk to the Gears it stays in phase 2 (8008abb4: the Yggdrasil's place), which nothing but a message ends.
             if ((Riding(world) & 1) != 0)
             {
-                if (Leader is { State: not (0 or 1) } aboard) aboard.Frame(0, 0, 0, TravelMode, FootCylinders, LeaderParty(world));
+                if (Leader is { State: not (0 or 1) } aboard) { aboard.Frame(0, 0, 0, TravelMode, FootCylinders, LeaderParty(world)); WalkerShadow(aboard.Hidden, aboard.X, aboard.Z); }
                 else Leader?.Ride(gear);
             }
             PartyTasks(world, riding =>
@@ -551,7 +566,7 @@ public sealed partial class WorldMapEncounters
             // 8009d55c: the party's place follows the leader's Gear while it drives or walks into the ship (8008ceb0).
             if (gear.State is 1 or 0xb or 0x31 or 0x32) { _partyX = gear.X; _partyZ = gear.Z; _partyY = gear.Y; }
             bool board = Ship is { } parkedShip && parkedShip.ParkedFrame(world.WorldMap, world.PartyCount);
-            if (Ship != null) ShipMessages(Ship);
+            if (Ship != null) { ShipMessages(Ship); ShipShadow(Ship); }
             if (board && Ship is { } parked) { Board(world, parked); happened = WorldMapShipEvent.Boarded; }
         }
         else
@@ -565,11 +580,11 @@ public sealed partial class WorldMapEncounters
             // 8008d8bc) before the ship moves.
             for (int slot = 1; slot < 3; slot++)
             {
-                Members[slot - 1]?.Frame(InGear(world, slot), _aboardGear[slot - 1], ship);
+                if (Members[slot - 1] is { } member) { member.Frame(InGear(world, slot), _aboardGear[slot - 1], ship); WalkerShadow(member.Hidden, member.X, member.Z); }
                 if (_gearTask[slot]) _aboardGear[slot - 1] = (ship.X, ship.Z, ship.Heading);
             }
             happened = ship.Frame(held, pressed, camera, Surface, world.WorldMap);
-            ShipMessages(ship);
+            ShipMessages(ship); ShipShadow(ship);
             _partyX = ship.X; _partyZ = ship.Z; _partyY = ship.Y; stepped = ship.Stepped;
             if (happened == WorldMapShipEvent.Disembarked)
             {

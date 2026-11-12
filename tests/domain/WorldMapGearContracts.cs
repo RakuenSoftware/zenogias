@@ -34,7 +34,7 @@ internal static class WorldMapGearContracts
         PartySprites(set, map);
         Console.WriteLine($"XENO_WORLDMAP_GEAR_CONTRACT_PASS cases={cases} frames={frames} parked_checks={parked} board_frame={boardFrame} rise_frames={riseFrames}");
         WorldMapPartsContracts.Report();
-        Console.WriteLine($"XENO_WORLDMAP_PARTY_CONTRACT_PASS scripted={stats.Cases} steps={stats.Steps} leader_rows={stats.Leaders} gear_heights={stats.GearHeights} member_rows={stats.Members} gear_rows={stats.Gears} ship_rows={stats.Ships} emitter_checks={stats.Emitters} camera_rows={stats.Cameras} flight_rows={stats.Flights} ship_calls={stats.ShipCalls} refused={string.Join(',', stats.Refused)}");
+        Console.WriteLine($"XENO_WORLDMAP_PARTY_CONTRACT_PASS scripted={stats.Cases} steps={stats.Steps} leader_rows={stats.Leaders} gear_heights={stats.GearHeights} member_rows={stats.Members} gear_rows={stats.Gears} ship_rows={stats.Ships} emitter_checks={stats.Emitters} camera_rows={stats.Cameras} flight_rows={stats.Flights} ship_calls={stats.ShipCalls} shadows={stats.Shadows} refused={string.Join(',', stats.Refused)}");
     }
 
     private static int I(JsonElement row, int index) => row[index].GetInt32();
@@ -229,7 +229,7 @@ internal static class WorldMapGearContracts
         return count + 1;
     }
 
-    private sealed class ScriptStats { public int Cases, Steps, Members, Gears, Ships, Emitters, Leaders, Cameras, Flights, ShipCalls, GearHeights; public readonly System.Collections.Generic.List<string> Refused = new(); }
+    private sealed class ScriptStats { public int Cases, Steps, Members, Gears, Ships, Emitters, Leaders, Cameras, Flights, ShipCalls, GearHeights, Shadows; public readonly System.Collections.Generic.List<string> Refused = new(); }
 
     /// <summary>A scripted case (tests/validate_worldmap_gears.py case()): the party per slot (ids, in-Gear bytes, Gears), the
     /// arrival's Begin (aboard, the leader riding, or the leader on foot), then every step: an on-foot frame runs
@@ -333,6 +333,11 @@ internal static class WorldMapGearContracts
                 if (Array.IndexOf(groups, group) < 0) continue;
                 if (routine == 0x80089160) emitters[group] = true; else if (routine == 0x800894c8) emitters[group] = false;
             }
+            // 80074794: the ground shadows the movers registered this step, in the runner's order.
+            var retailShadows = f.GetProperty("calls").EnumerateArray().Where(call => call[0].GetInt64() == 0x80074794).Select(call => $"{call[1].GetInt32()}:{call[2].GetInt32()}:{call[3].GetInt32()}").ToList();
+            var ownShadows = owner.Shadows.Take().Select(r => $"{r.Kind}:{r.X}:{r.Z}").ToList();
+            if (!ownShadows.SequenceEqual(retailShadows)) throw new Exception($"{name} step {index} ({kind}): shadows [{string.Join(' ', ownShadows)}], retail [{string.Join(' ', retailShadows)}].");
+            stats.Shadows += ownShadows.Count;
             if (kind == "frame" && nextToggle && ridingBefore) continue;   // riding: the toggle row checks the frame
             Compare(name, index, f, world, owner, rules, map, stats);
             foreach (var (group, on) in emitters)

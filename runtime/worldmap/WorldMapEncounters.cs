@@ -139,6 +139,7 @@ public sealed partial class WorldMapEncounters
             BindTaskEmitters(world);
             stepped = leader.Frame(held, pressed, camera, TravelMode, FootCylinders, LeaderParty(world));
             if (leader.State != 2) { _partyX = leader.X; _partyZ = leader.Z; _partyY = leader.Y; }   // 8008ab24 / 8008adc0: 8009d55c
+            WalkerShadow(leader.Hidden, leader.X, leader.Z);   // 8008b274..8008b288
             // 8008b240..8008b270: the update stores its place and heading as the saved place (+0x1820/22/24).
             world.WorldMap.Saved[0] = unchecked((ushort)(leader.X >> 12)); world.WorldMap.Saved[1] = unchecked((ushort)(leader.Z >> 12)); world.WorldMap.Saved[2] = unchecked((ushort)leader.Heading);
             // 8008a854..8008a868: circle in a shown exit (or a shown contact exit) ends the walk and the map's encounters.
