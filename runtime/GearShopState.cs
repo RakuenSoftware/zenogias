@@ -6,7 +6,6 @@ namespace Xeno;
 
 public enum GearPartKind : byte { Armour,Frame,Engine,Accessory,Weapon }
 public readonly record struct GearStockEntry(GearPartKind Kind,int Item);
-public enum GearShopResult : byte { None,Ok,Unavailable,InsufficientGold,InventoryFull,NoSelection }
 
 /// <summary>
 /// A question of the Gear merchant (801ccc18(message, second, 1) -> 801cc530 / 801cca40): the message shown, whether the Yes
@@ -84,7 +83,6 @@ public sealed class GearShopState
     public GearMerchantCatalog Merchant { get; private set; }
     public XenoWorld? Campaign { get; private set; }
     public PresentationReceipt? Receipt { get; private set; }
-    public GearShopResult Result { get; private set; }
     public bool IsOpen => Receipt.HasValue;
     public CharacterState? Pilot { get; private set; }
     /// <summary>The first screen's arc cursor (work+336h: 0 Exit, 1 Sell, 2 Buy, 3 Tune-up); 801cdd74 starts it on Buy.</summary>
@@ -101,7 +99,7 @@ public sealed class GearShopState
         Pilot=null;Campaign=world;
         foreach(var pilot in Listed()){Equipment.Recalculate(pilot);Pilot??=pilot;}
         if(Pilot==null){Campaign=null;return false;}
-        Receipt=receipt;Merchant=_merchants[index];Result=GearShopResult.None;Selection=2;Options=ArcUndimmed=false;Option=OptionCount=0;List=null;return true;
+        Receipt=receipt;Merchant=_merchants[index];Selection=2;Options=ArcUndimmed=false;Option=OptionCount=0;List=null;return true;
     }
     /// <summary>
     /// The first screen's moves (801cde2c over the pad code work+325h, jump table 801c5010): 1 steps the cursor down the arc
@@ -156,7 +154,7 @@ public sealed class GearShopState
     {
         var list=List!;if(!list.Tune)return;
         int index=list.Scroll+list.Cursor;bool bright=RowBright(index);
-        uint price=bright?(uint)Price((GearPartKind)list.Kind,list.Items[index]):0,tradeIn=bright?(uint)(Price((GearPartKind)list.Kind,Present((GearPartKind)list.Kind))>>1):0;
+        uint price=bright?(uint)Price((GearPartKind)list.Kind,list.Items[index]):0,tradeIn=bright?TradeIn((GearPartKind)list.Kind):0;
         list.Cost=price;list.TradeIn=tradeIn;list.Left=unchecked(Campaign!.Gold-price+tradeIn);
     }
 
@@ -509,53 +507,6 @@ public sealed class GearShopState
     public string Name(GearPartKind kind,int item) => kind switch { GearPartKind.Armour=>Equipment.Armour[item].Name,GearPartKind.Frame=>Equipment.Frames[item].Name,GearPartKind.Engine=>Equipment.Engines[item].Name,GearPartKind.Accessory=>Equipment.Accessories[item].Name,GearPartKind.Weapon=>Equipment.Weapons[item].Name,_=>throw new ArgumentOutOfRangeException(nameof(kind)) };
     public string Description(GearPartKind kind,int item) => kind switch { GearPartKind.Armour=>Equipment.Armour[item].Description,GearPartKind.Frame=>Equipment.Frames[item].Description,GearPartKind.Engine=>Equipment.Engines[item].Description,GearPartKind.Accessory=>Equipment.Accessories[item].Description,GearPartKind.Weapon=>Equipment.Weapons[item].Description,_=>throw new ArgumentOutOfRangeException(nameof(kind)) };
     public int Price(GearPartKind kind,int item) => kind switch { GearPartKind.Armour=>Equipment.Armour[item].Price,GearPartKind.Frame=>Equipment.Frames[item].Price,GearPartKind.Engine=>Equipment.Engines[item].Price,GearPartKind.Accessory=>Equipment.Accessories[item].Price,GearPartKind.Weapon=>Equipment.Weapons[item].Price,_=>throw new ArgumentOutOfRangeException(nameof(kind)) };
-    public bool Compatible(GearPartKind kind,int item)
-    {
-        if(Pilot==null)return false;
-        uint flags=kind switch { GearPartKind.Armour=>Equipment.Armour[item].Flags,GearPartKind.Frame=>Equipment.Frames[item].Flags,GearPartKind.Engine=>Equipment.Engines[item].Flags,GearPartKind.Accessory=>Equipment.Accessories[item].Flags,GearPartKind.Weapon=>Equipment.Weapons[item].Compatibility,_=>0 };
-        return (flags&(1u<<Pilot.Gear.Id))!=0;
-    }
-    public long UpgradeCost(GearPartKind kind,int item)
-    {
-        var gear=Pilot?.Gear??throw new InvalidOperationException("No Gear selected.");
-        int old=kind switch { GearPartKind.Armour=>gear.ArmourId,GearPartKind.Frame=>gear.FrameId,GearPartKind.Engine=>gear.EngineId,_=>throw new ArgumentOutOfRangeException(nameof(kind)) };
-        return Price(kind,item)-(Price(kind,old)>>1);
-    }
-    public GearShopResult Buy(int row)
-    {
-        if(Campaign==null || Pilot==null || (uint)row>=Merchant.Stock.Length)return Result=GearShopResult.Unavailable;
-        var stock=Merchant.Stock[row];bool upgrade=stock.Kind<=GearPartKind.Engine;
-        if(upgrade && !Compatible(stock.Kind,stock.Item))return Result=GearShopResult.Unavailable;
-        long cost=upgrade?UpgradeCost(stock.Kind,stock.Item):Price(stock.Kind,stock.Item);
-        if(cost>Campaign.Gold)return Result=GearShopResult.InsufficientGold;
-        var gear=Pilot.Gear;
-        if(upgrade)
-        {
-            if(stock.Kind==GearPartKind.Armour)gear.ArmourId=stock.Item;else if(stock.Kind==GearPartKind.Frame)gear.FrameId=stock.Item;else gear.EngineId=stock.Item;
-            Equipment.Recalculate(Pilot);
-        }
-        else if(!Campaign.Inventory.Add(stock.Kind==GearPartKind.Weapon?3:4,stock.Item,1))return Result=GearShopResult.InventoryFull;
-        Campaign.Gold=(uint)Math.Min(9999999L,Campaign.Gold-cost);return Result=GearShopResult.Ok;
-    }
-    public GearShopResult Sell(GearPartKind kind,int slot)
-    {
-        if(Campaign==null || kind is not (GearPartKind.Accessory or GearPartKind.Weapon))return Result=GearShopResult.Unavailable;
-        int category=kind==GearPartKind.Weapon?3:4;if((uint)category>=Campaign.Inventory.Categories.Length || (uint)slot>=Campaign.Inventory.Categories[category].Length)return Result=GearShopResult.Unavailable;
-        ref var stack=ref Campaign.Inventory.Categories[category][slot];if(stack.Item==0 || stack.Quantity==0)return Result=GearShopResult.NoSelection;
-        Campaign.Gold=(uint)Math.Min(9999999L,Campaign.Gold+(Price(kind,stack.Item)>>1));stack.Quantity--;if(stack.Quantity==0)stack=default;return Result=GearShopResult.Ok;
-    }
-    public long ServiceCost => Pilot==null || Pilot.Gear.Fuel==Pilot.Gear.MaxFuel?0:Math.Max(1,(Pilot.Gear.MaxFuel-Pilot.Gear.Fuel)/100)*10;
-    public GearShopResult Service(bool partial=false)
-    {
-        if(Campaign==null || Pilot==null)return Result=GearShopResult.Unavailable;
-        var gear=Pilot.Gear;long cost=ServiceCost;
-        if(cost>Campaign.Gold)
-        {
-            if(!partial)return Result=GearShopResult.InsufficientGold;
-            uint units=Campaign.Gold/10;if(Campaign.Gold==0)return Result=GearShopResult.NoSelection;
-            gear.Fuel=Math.Min(gear.MaxFuel,gear.Fuel+units*100);Campaign.Gold-=units*10;
-        }
-        else { Campaign.Gold-=(uint)cost;gear.Fuel=gear.MaxFuel; }
-        gear.Hp=gear.MaxHp;return Result=GearShopResult.Ok;
-    }
+    /// <summary>The trade-in of a Tune-up part kind (801d2b74's sp+70h): half the price of the Gear's present part.</summary>
+    public uint TradeIn(GearPartKind kind) => (uint)(Price(kind,Present(kind))>>1);
 }

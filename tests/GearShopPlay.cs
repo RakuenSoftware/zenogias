@@ -6,8 +6,8 @@ namespace Xeno.Tests;
 
 /// <summary>
 /// Playing the Gear merchant as a player does, with the pad: its first screen and options are the retail drawing, so the
-/// validators move the arc cursor (Up / Down), confirm, switch pilots (R1) and cancel out, as on the console. The parts lists
-/// behind an option are still a list of buttons.
+/// validators move the arc cursor (Up / Down), confirm, switch pilots (R1), walk the lists behind the options (Down to a row,
+/// Right to choose one more, Confirm, Left onto Yes) and cancel out, as on the console.
 /// </summary>
 public static class GearShopPlay
 {
@@ -49,6 +49,37 @@ public static class GearShopPlay
         var shop=menu.State??throw new InvalidOperationException("The Gear merchant is not open.");
         for(int i=0;i<12 && shop.Pilot!.Id!=pilot;i++)await Tap(node,"ui_page_down");
         if(shop.Pilot!.Id!=pilot)throw new InvalidOperationException($"R1 never showed pilot {pilot}.");
+    }
+
+    /// <summary>Answers the question showing with Yes (Left, Confirm); a notice first (no cursor) is confirmed.</summary>
+    public static async Task Yes(Node node,GearShopMenu menu)
+    {
+        var shop=menu.State!;
+        if(shop.Question is {Cursor:false})await Tap(node,"ui_accept");
+        if(shop.Question==null)throw new InvalidOperationException("The Gear merchant asks nothing.");
+        await Tap(node,"ui_left");await Tap(node,"ui_accept");
+    }
+
+    /// <summary>Buys (Parts, Weapons) or puts on (Armor, Frame, Engine) <paramref name="item"/>: its option chosen, Down to its row,
+    /// Right once on Buy, Confirm, Yes. Returns false when the merchant asks nothing (nothing to pay).</summary>
+    public static async Task<bool> Get(Node node,GearShopMenu menu,GearPartKind kind,int item)
+    {
+        var shop=menu.State!;var (entry,option)=Where(kind);await Choose(node,menu,entry,option);
+        var list=shop.List??throw new InvalidOperationException("The Gear merchant's list did not open.");
+        int index=Array.IndexOf(list.Items,item);if(index<0)throw new InvalidOperationException($"The Gear merchant does not list {kind} {item}.");
+        for(int i=0;i<index;i++)await Tap(node,"ui_down");
+        if(!list.Tune)await Tap(node,"ui_right");
+        await Tap(node,"ui_accept");if(shop.Question==null){await Tap(node,"ui_cancel");return false;}
+        await Yes(node,menu);if(shop.List!=null)throw new InvalidOperationException("The Gear merchant's list stayed open after Yes.");
+        return true;
+    }
+
+    /// <summary>Tune-up's Fuel: its question answered Yes, and "Buy as much as possible?" too when the gold falls short.</summary>
+    public static async Task Refuel(Node node,GearShopMenu menu)
+    {
+        var shop=menu.State!;await Choose(node,menu,TuneUp,Fuel);
+        if(shop.Question is {Cursor:false}){await Tap(node,"ui_accept");return;}
+        await Yes(node,menu);if(shop.Question!=null)await Yes(node,menu);
     }
 
     /// <summary>Cancel until the merchant closes.</summary>

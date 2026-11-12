@@ -94,8 +94,8 @@ public partial class ValidateCaveWorkshop : Node
                         {
                             if(shop.Pilot!.Id!=pilotId)await GearShopPlay.Pilot(this,loop.GearShop,pilotId);
                             var selected=shop.Pilot!.Gear;if(selected.Hp==selected.MaxHp && selected.Fuel==selected.MaxFuel)continue;
-                            long serviceCost=shop.ServiceCost;uint beforeService=world.Gold;
-                            await GearShopPlay.Choose(this,loop.GearShop,GearShopPlay.TuneUp,GearShopPlay.Fuel);await Press(loop.GearShop,"Yes");
+                            long serviceCost=selected.Fuel==selected.MaxFuel?0:Math.Max(1L,(selected.MaxFuel-selected.Fuel)/100)*10;uint beforeService=world.Gold;
+                            await GearShopPlay.Refuel(this,loop.GearShop);
                             if(selected.Hp!=selected.MaxHp || selected.Fuel!=selected.MaxFuel || world.Gold!=beforeService-serviceCost)throw new InvalidOperationException("The repair visit did not restore the selected canonical Gear at its original price.");
                         }
                         serviced=true;GD.Print($"CAVE_WORKSHOP_SERVICE fei={fei.Gear.Hp}/{fei.Gear.Fuel} bart={bart.Gear.Hp}/{bart.Gear.Fuel} gold={world.Gold}");
@@ -103,17 +103,17 @@ public partial class ValidateCaveWorkshop : Node
                     if(!purchased)
                     {
                         if(shop.Pilot!=fei)await GearShopPlay.Pilot(this,loop.GearShop,0);
-                        var gear=fei.Gear;long cost=shop.UpgradeCost(GearPartKind.Engine,5);
-                        {var (entry,option)=GearShopPlay.Where(GearPartKind.Engine);await GearShopPlay.Choose(this,loop.GearShop,entry,option);}await Press(loop.GearShop,"G6-1200");await Press(loop.GearShop,"Yes");
+                        var gear=fei.Gear;long cost=shop.Price(GearPartKind.Engine,5)-shop.TradeIn(GearPartKind.Engine);
+                        await GearShopPlay.Get(this,loop.GearShop,GearPartKind.Engine,5);
                         if(gear.EngineId!=5 || gear.EngineOutput!=6 || world.Gold!=gold-cost || !ReferenceEquals(fei.Gear,gear))throw new InvalidOperationException("The conversation's Gear merchant failed its actual engine upgrade.");
-                        long armourCost=shop.UpgradeCost(GearPartKind.Armour,6);uint beforeArmour=world.Gold;
-                        {var (entry,option)=GearShopPlay.Where(GearPartKind.Armour);await GearShopPlay.Choose(this,loop.GearShop,entry,option);}await Press(loop.GearShop,shop.Name(GearPartKind.Armour,6));await Press(loop.GearShop,"Yes");
+                        long armourCost=shop.Price(GearPartKind.Armour,6)-shop.TradeIn(GearPartKind.Armour);uint beforeArmour=world.Gold;
+                        await GearShopPlay.Get(this,loop.GearShop,GearPartKind.Armour,6);
                         if(gear.ArmourId!=6 || gear.Armour!=60 || world.Gold!=beforeArmour-armourCost)throw new InvalidOperationException("The Gear merchant failed the original armour upgrade and canonical defence recalculation.");
                         foreach(int pilotId in new[]{0,3})
                         {
                             if(shop.Pilot!.Id!=pilotId)await GearShopPlay.Pilot(this,loop.GearShop,pilotId);
-                            var selected=shop.Pilot!.Gear;long serviceCost=shop.ServiceCost;uint beforeService=world.Gold;
-                            await GearShopPlay.Choose(this,loop.GearShop,GearShopPlay.TuneUp,GearShopPlay.Fuel);await Press(loop.GearShop,"Yes");
+                            var selected=shop.Pilot!.Gear;long serviceCost=selected.Fuel==selected.MaxFuel?0:Math.Max(1L,(selected.MaxFuel-selected.Fuel)/100)*10;uint beforeService=world.Gold;
+                            await GearShopPlay.Refuel(this,loop.GearShop);
                             if(selected.Hp!=selected.MaxHp || selected.Fuel!=selected.MaxFuel || world.Gold!=beforeService-serviceCost)throw new InvalidOperationException("The original Gear servicing price or resources did not reach the selected canonical pilot.");
                         }
                         purchased=true;GD.Print($"CAVE_WORKSHOP_PURCHASE engine={gear.EngineId} output={gear.EngineOutput} cost={cost} gold={world.Gold}");

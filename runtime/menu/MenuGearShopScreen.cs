@@ -58,7 +58,7 @@ public static class MenuGearShopScreen
     /// raw off at 20h, additive, as the main menu's 801ceca8), the options (801cb2e8 = 801cf308: labels, then orbs), the
     /// Gear's panel and the merchant's mark.
     /// </summary>
-    public static void Main(MenuProgram program, XenoFont font, MenuGearShopView view, MenuOrderTable table)
+    public static void Main(MenuProgram program, XenoFont font, MenuGearShopView view, MenuOrderTable table, MenuGearShopDecorations? decorations = null)
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
         if (view.Option is { } option)
@@ -81,6 +81,8 @@ public static class MenuGearShopScreen
         }
         else if (view.ArcUndimmed) MenuMainScreen.Arc(program, view.Cursor, packet => Add(MenuArcs.Undimmed(packet)), Entries, ArcTable);
         else MenuMainScreen.Arc(program, view.Cursor, Add, Entries, ArcTable);
+        // 801ce82c: the decorations while they run (+65h: retracting after a sub-screen, 801cff18), then the panel (+66h).
+        decorations?.Draw(program, Add);
         Panel(program, view, Add);
         // 801c7340: the merchant's mark, glyph 166h at (108h, 18h), linked by 801c94cc([work+454h]+80h).
         program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);

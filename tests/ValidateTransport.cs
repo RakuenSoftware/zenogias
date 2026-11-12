@@ -211,8 +211,8 @@ public partial class ValidateTransport:Node
                         foreach(string purchase in gearPurchases)
                         {
                             var parts=purchase.Split(':');var kind=Enum.Parse<GearPartKind>(parts[0]);uint before=world.Gold;
-                            {var (entry,option)=GearShopPlay.Where(kind);await GearShopPlay.Choose(this,loop.GearShop,entry,option);}await PressButton(loop.GearShop,parts[1]+"  ");await PressButton(loop.GearShop,"Yes");
-                            if(shop.Result!=GearShopResult.Ok)throw new InvalidOperationException($"The Gear workshop refused {purchase}: {shop.Result}.");
+                            int item=-1;foreach(var stock in shop.Merchant.Stock)if(stock.Kind==kind && shop.Name(kind,stock.Item)==parts[1])item=stock.Item;
+                            if(item<0 || !await GearShopPlay.Get(this,loop.GearShop,kind,item))throw new InvalidOperationException($"The Gear workshop refused {purchase}.");
                             GD.Print($"ROUTE_GEAR_PURCHASE part={purchase} gold={before}->{world.Gold} frame={shop.Pilot!.Gear.FrameId} engine={shop.Pilot.Gear.EngineId} hp={shop.Pilot.Gear.Hp}/{shop.Pilot.Gear.MaxHp} output={shop.Pilot.Gear.EngineOutput}");
                         }
                         gearPurchases=[];await GearShopPlay.Leave(this,loop.GearShop);waitStarted=0;await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);continue;
