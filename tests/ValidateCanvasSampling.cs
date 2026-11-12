@@ -10,7 +10,8 @@ namespace Xeno.Tests;
 /// own colour, drawn 1:1, flipped in x and y, squashed (16 rows into 4) and stretched (8 texels over 24 pixels), through the
 /// menus' canvas (<see cref="MenuFramePresenter.Canvas"/>). Each frame pixel must show, in every screen pixel of its block,
 /// the texel the GPU reads there: pixel (x, y) is drawn when its integer point is inside a triangle (0-1-2, 1-2-3; top-left
-/// rule), and reads the texel its affine coordinate truncates to. Texel colours are saturated so the check holds in any colour space. Prints CANVAS_SAMPLING_PASS / _FAIL.
+/// rule), and reads the texel its affine coordinate truncates to; pixels a sloped edge crosses included (the canvas draws
+/// whole virtual pixels by the same rule; --plain, the canvas without it, skips them). Texel colours are saturated so the check holds in any colour space. Prints CANVAS_SAMPLING_PASS / _FAIL.
 /// </summary>
 public partial class ValidateCanvasSampling : Node
 {
@@ -23,7 +24,8 @@ public partial class ValidateCanvasSampling : Node
             var root = new Control(); root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect); AddChild(root);
             var black = new ColorRect { Color = Colors.Black }; black.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect); root.AddChild(black);
             var canvas = MenuFramePresenter.Canvas(); root.AddChild(canvas);
-            if (Array.IndexOf(OS.GetCmdlineUserArgs(), "--plain") >= 0) canvas.SamplesVirtualPixels = false;
+            bool plain = Array.IndexOf(OS.GetCmdlineUserArgs(), "--plain") >= 0;
+            if (plain) canvas.SamplesVirtualPixels = false;
             using var image = Image.CreateEmpty(16, 16, false, Image.Format.Rgba8);
             for (int v = 0; v < 16; v++) for (int u = 0; u < 16; u++) image.SetPixel(u, v, Colour(u, v));
             var texture = ImageTexture.CreateFromImage(image);
@@ -68,15 +70,16 @@ public partial class ValidateCanvasSampling : Node
                             var got = Read(px, py);
                             if (Math.Abs(got.R - want.R) > .1f || Math.Abs(got.G - want.G) > .1f || Math.Abs(got.B - want.B) > .1f) bad = true;
                         }
-                    // A frame pixel a sloped edge crosses: the GPU draws it whole or not at all by its integer point, the
-                    // canvas covers the part inside the edge (counted, not failed).
-                    // (The triangle that covers a point: a quad's diagonal is such an edge too, each side reading its own plane.)
+                    // A frame pixel a sloped edge crosses (a quad's diagonal too, each side reading its own plane): the GPU
+                    // draws it whole or not at all by its integer point. The canvas drawing whole virtual pixels must match it
+                    // there as everywhere (checked and counted); with --plain the canvas covers the part inside the edge, so
+                    // such pixels are counted, not failed.
                     int Covered(double px, double py) { int found = -1; for (int k = 0; k < quads.Count; k++) if (Triangle(quads[k], px, py) is int t and >= 0) found = k * 2 + t; return found; }
                     int covered = Covered(x, y);
-                    if (bad && (Covered(x + .999, y) != covered || Covered(x, y + .999) != covered || Covered(x + .999, y + .999) != covered || Covered(x + .5, y + .5) != covered)) { edges++; continue; }
+                    if (Covered(x + .999, y) != covered || Covered(x, y + .999) != covered || Covered(x + .999, y + .999) != covered || Covered(x + .5, y + .5) != covered) { edges++; if (plain && bad) continue; }
                     pixels++; if (bad) { wrong++; if (notes.Count < 12) notes.Add($"({x},{y}) want {want.R8},{want.G8},{want.B8} got {string.Join("/", Block(x, y))}"); }
                 }
-            GD.Print(wrong == 0 ? $"CANVAS_SAMPLING_PASS pixels={pixels} quads={quads.Count} scale={sx}x{sy} sloped_edge_pixels={edges}" : $"CANVAS_SAMPLING_FAIL wrong={wrong}/{pixels} scale={sx}x{sy} {string.Join(" ", notes)}");
+            GD.Print(wrong == 0 ? $"CANVAS_SAMPLING_PASS pixels={pixels} quads={quads.Count} scale={sx}x{sy} sloped_edge_pixels={edges} {(plain ? "edges_skipped" : "edges_checked")}" : $"CANVAS_SAMPLING_FAIL wrong={wrong}/{pixels} scale={sx}x{sy} {string.Join(" ", notes)}");
         }
         catch (Exception e) { GD.PrintErr($"CANVAS_SAMPLING_FAIL {e}"); }
         GetTree().Quit();
