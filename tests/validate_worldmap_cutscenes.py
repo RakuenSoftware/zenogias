@@ -59,6 +59,7 @@ STUBS={
 LOGGED={
     0x80039e60:'sound: start (a0 = channel << 16 | sound)',0x8003a3b8:'sound: fade (a0, volume a1, frames a2)',
     0x8003a2e4:'sound: volume (a0, a1)',
+    0x80039e18:'sound: start without a channel (a0 = channel << 16 | sound; 8003b644 with 0x600c, unlike 80039e60 which first asks 8003a65c for a voice)',
     0x80089160:'effect emitter start (a0 group, a1 -> place, a2)',
     0x800721e4:"the record's sound-effect set load (map file b+6 into [8006259c])",0x80038428:'sound: register a set (a0 = [8006259c])',
     0x800894c8:'effect emitter group stop (a0 group: clears bit 0x80 of its eight emitters)',
@@ -139,8 +140,9 @@ class Cutscene:
             a0,a1,a2=(cpu.reg_read(r) for r in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2))
             # Only the arguments each routine takes: start (sound), volume (sound, level), fade (sound, level, frames),
             # music (a0, a1), emitter (group, place x/y/z, a2).
-            if address==0x80089160:self.log.append([address,a0,int(a1!=0),*(struct.unpack('<3h',self.box.read(a1,6)) if a1 else (0,0,0)),wrap(a2)])
-            elif address==0x80039e60:self.log.append([address,a0&0xffff])
+            # The emitter's a2, when given, points at three halfwords (its direction angles): logged after the pointer.
+            if address==0x80089160:self.log.append([address,a0,int(a1!=0),*(struct.unpack('<3h',self.box.read(a1,6)) if a1 else (0,0,0)),wrap(a2),*(struct.unpack('<3h',self.box.read(a2,6)) if a2 else ())])
+            elif address in(0x80039e60,0x80039e18):self.log.append([address,a0&0xffff])
             elif address in(0x800721e4,0x80038428):self.log.append([address])
             elif address==0x800894c8:self.log.append([address,a0])
             elif address==0x8003a2e4:self.log.append([address,a0&0xffff,wrap(a1)])

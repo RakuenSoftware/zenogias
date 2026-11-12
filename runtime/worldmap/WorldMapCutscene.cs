@@ -242,15 +242,24 @@ public sealed class WorldMapCutscene
     /// gives roll = -ratan2(m10, m11).</summary>
     public void Angles()
     {
-        if ((View.M20 | View.M22) == 0) return;
+        if (AnglesOf(View, out var pitch, out var yaw, out var roll)) { Pitch = pitch; Yaw = yaw; Roll = roll; }
+    }
+
+    /// <summary>80097070 over any matrix (a0) into any angle triple (a1): false when its row 2 x and z are both 0 (the
+    /// routine then leaves the angles as they were).</summary>
+    public bool AnglesOf(in BattlingMatrix matrix, out short pitch, out short yaw, out short roll)
+    {
+        pitch = yaw = roll = 0;
+        if ((matrix.M20 | matrix.M22) == 0) return false;
         var arctangent = Program.Yggdrasil.Arctangent;
-        Yaw = (short)(arctangent.Atan2(View.M20, View.M22) & 0xfff);
-        var turned = BaseMatrix(); BattlingMath.RotMatrixY(Yaw, ref turned);
-        var product = new BattlingMatrix(); BattlingMath.MulMatrix0(View, turned, ref product);
-        Pitch = (short)arctangent.Atan2(product.M12, product.M11);
-        var tilted = BaseMatrix(); BattlingMath.RotMatrixX(Pitch, ref tilted);
+        yaw = (short)(arctangent.Atan2(matrix.M20, matrix.M22) & 0xfff);
+        var turned = BaseMatrix(); BattlingMath.RotMatrixY(yaw, ref turned);
+        var product = new BattlingMatrix(); BattlingMath.MulMatrix0(matrix, turned, ref product);
+        pitch = (short)arctangent.Atan2(product.M12, product.M11);
+        var tilted = BaseMatrix(); BattlingMath.RotMatrixX(pitch, ref tilted);
         var rolled = new BattlingMatrix(); BattlingMath.MulMatrix0(product, tilted, ref rolled);
-        Roll = (short)-arctangent.Atan2(rolled.M10, rolled.M11);
+        roll = (short)-arctangent.Atan2(rolled.M10, rolled.M11);
+        return true;
     }
 
     /// <summary>80084580 (every set-up calls it): one landmark instance per placement of the record (+2 model, +4 flags, +8 x,
@@ -317,6 +326,12 @@ public static partial class WorldMapCutsceneRoutines
         (0x8007d414, 0x8007d4a4) => WaveShip.Sinking3,
         (0x8007d600, 0x8007d690) => WaveShip.Steady,
         (0x8007d774, 0x8007d7fc) => RisingShip.Instance,
+        (0x8007a9b4, 0x8007a9f8) => QuakeDirector.Instance,
+        (0x8007ad34, 0x8007add4) => QuakeCamera.Instance,
+        (0x8007b200, 0x8007b394) => Rings.First,
+        (0x8007b604, 0x8007b798) => Rings.Second,
+        (0x8007ba08, 0x8007ba10) => Stream.Instance,
+        (0x8007bb60, 0x8007bbec) => TrackFlight.Instance,
         _ => throw new NotSupportedException($"World-map task {init:x8}/{update:x8} (registered by a cutscene set-up, 80097718) is not converted."),
     };
 
