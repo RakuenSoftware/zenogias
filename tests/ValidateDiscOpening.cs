@@ -352,7 +352,7 @@ public partial class ValidateDiscOpening : Node
                     confirmAge = 0; want = walk[walkStep].Action;
                     if (--walkLeft <= 0 && (walkStep < walk.Count - 1 || cycle)) { walkStep = (walkStep + 1) % walk.Count; walkLeft = walk[walkStep].Ticks; GD.Print($"DISC_OPENING walk step={walkStep} {walk[walkStep].Action ?? "none"} tick={tick}"); }
                 }
-                else if (want == null && !(control && routeIndex < route.Count && route[routeIndex].Field == loop.DiscField!.FieldId)) { confirmAge++; if (confirmAge % 12 < 2) want = "ui_accept"; }
+                else if (want == null && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < 2) want = "ui_accept"; }
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
                 if (endAfterRoute && route.Count > 0 && routeIndex >= route.Count)
                 {
