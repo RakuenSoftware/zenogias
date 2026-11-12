@@ -47,14 +47,18 @@ public partial class TitleLoop
     }
 
     /// <summary>
-    /// The battle has ended (its result program finished): the field reads the result byte as variable 0x46 (800a3148);
+    /// The battle has ended (its result program finished): the result byte 800594d0, which the field reads as variable 0x46
+    /// (800a3148);
     /// a lost battle (end byte 0x81) goes to the title; a resuming battle hands control back to its retained field;
     /// otherwise the field the request named is loaded.
     /// </summary>
     public void DiscBattleReturned(BattleExit exit)
     {
         var request = DiscBattleRequest ?? throw new InvalidOperationException("A disc battle returned without its request.");
-        (Campaign ?? throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(BattleEncounter.FieldResultVariable, (int)exit);
+        // 800594d0 = the result; the field's start after a battle (80078d44 -> 80079118) runs the record step, which
+        // publishes it as variable 0x46 (800a314c), and every record step after it does again.
+        var campaign = Campaign ?? throw new InvalidOperationException("A battle return has no campaign.");
+        campaign.ResultByte = (int)exit & 0xff; campaign.Variables.Write(BattleEncounter.FieldResultVariable, campaign.ResultByte);
         DiscBattle = null; DiscBattleRequest = null; Paused = true;
         if (exit == BattleExit.GameOver) { _discSuspendedField = null; _discSuspendedMap = null; _startupAction = "title.return"; _titleAfterDefeat = true; ReturnToTitle(); return; }
         if (request.Resume) { _ = _discSuspendedMap != null ? ResumeDiscMap() : ResumeDiscField(); return; }

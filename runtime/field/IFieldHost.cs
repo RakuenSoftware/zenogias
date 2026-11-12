@@ -431,6 +431,16 @@ public interface IFieldHost
     void CopyActorMatrix(int actor, int from);
     /// <summary>fe 9e changed the draw environments' clip rectangle (<see cref="FieldScreen.ClipX"/>..).</summary>
     void ScreenClipChanged();
+    /// <summary>800594d0, the result byte: a battle's result, the load screen's (0 New Game, 2 a save was loaded; read by
+    /// 800799d4 after module 7), 0 when a menu module starts (80079e30). 800a314c publishes it as variable 0x46 every
+    /// record step (XenoWorld.ResultByte).</summary>
+    int ResultByte { get; set; }
+    /// <summary>8005941c (u16): the battle overlay adds one to it (800720c8); 800a3100 publishes it as variable 0x44
+    /// (XenoWorld.BattleCounter).</summary>
+    int BattleCounter { get; }
+    /// <summary>The play-time bytes the vertical-blank step 80035e44 counts: hours 80059484, minutes 80059420, seconds
+    /// 80059418 (XenoWorld.PlayClock); 800a336c publishes them as variables 0xc and 0xe.</summary>
+    (int Hours, int Minutes, int Seconds) PlayClock { get; }
 }
 
 /// <summary>Which background words an opcode changed: the panorama (fe 80), its anchor (fe 81) or the gradient (fe 82).</summary>
@@ -624,6 +634,9 @@ public class UnboundFieldHost : IFieldHost
     }
     public int BattlingResult { get; set; }
     public virtual void ScreenClipChanged() => Calls.Add("clip");
+    public int ResultByte { get; set; }
+    public int BattleCounter { get; set; }
+    public (int Hours, int Minutes, int Seconds) PlayClock { get; set; }
     public virtual void CopyActorMatrix(int actor, int from) => Calls.Add($"matrix({actor},{from})");
     public virtual void StopMotion(int actor) => Calls.Add($"stop({actor})");
     public virtual void MoveActorTo(int actor, Fixed3 position) => Positions[actor] = position;

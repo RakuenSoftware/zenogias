@@ -111,14 +111,14 @@ internal static class UnitTests
         vm.Start(); vm.Frame();
         Check(host.Menus.Request == FieldMenus.Load && host.Menus.Pending == 1, "fe 57 raises request 2 (module 7)");
         Check(FieldMenuDispatch.Begin(vm), "the load screen is served");
-        host.Menus.LoadResult = 0; FieldMenuDispatch.End(vm);
+        host.ResultByte = 0; FieldMenuDispatch.End(vm);
         Check(campaign.Read(0x46, false) == 0 && campaign.Read(4, false) == 4 && host.Control.Field == 4 && host.Menus.ResumeField == 4 && host.Menus.ResumeEntry == 0 && host.Control.RecordFrozen,
             "New Game (80079ec4): variable 0x46 = 0, variable 4 = 4, 8004f34c = 4, +0x231a = 4, +0x2320 = 0, 800b02c8 = 1");
         vm.Frame(); vm.Frame();
         Check(host.Control.ModuleExit == 0 && host.Control.NextMode == 1 && host.Control.PlayerHold == -1, "fe 83 8001 clears 800adbd8 and names game mode 1 (800b0064), holding the player");
         // A loaded save: the record is the loaded campaign; +0x2320 = its variable 0x54 below field 0x400 (80079f88).
         var loaded = new SaveRecordResume { Field = 6, Entry = 9 };
-        host.Menus.Resume = loaded; host.Menus.RecordVariable = variable => variable == 0x54 ? 3 : 0; host.Menus.Request = FieldMenus.Load; host.Menus.LoadResult = 2;
+        host.Menus.Resume = loaded; host.Menus.RecordVariable = variable => variable == 0x54 ? 3 : 0; host.Menus.Request = FieldMenus.Load; host.ResultByte = 2;
         FieldMenuDispatch.End(vm);
         Check(campaign.Read(0x46, false) == 2 && campaign.Read(4, false) == 6 && loaded.Entry == 3, "a loaded save (80079f20): variable 0x46 = 2, variable 4 = +0x231a, +0x2320 = the record's variable 0x54");
     }

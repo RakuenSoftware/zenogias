@@ -152,12 +152,7 @@ public partial class DiscFieldView : Node3D
         State.Input.BeginFrame(); // 80074700
         DrawBuffer ^= 1;
         State.Pictures.BeginFrame(); // 80073f50: the swap clears the next ordering table (no fe d4 sprite linked yet)
-        if (!State.Control.RecordFrozen)
-        {
-            State.Menus.Resume.Store(Interpreter); // 80078acc -> 800a31e8 -> 800a30fc
-            // 800a325c..800a336c: the game clock (94 / 95 set it) counts the frame and every 31st frame steps variable 0xa.
-            if (Host.World.StepClock(out int clock)) Interpreter.Set(0xa, clock);
-        }
+        Interpreter.RecordFrame(); // 80077dac -> 800a31e8: the record step (resume words, clock, Gear places, published words)
         Host.CameraFrame();
         Interpreter.Frame();
         Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
@@ -184,6 +179,7 @@ public partial class DiscFieldView : Node3D
         if (State.Transition.Phase == FieldTransitionPhase.Ready && _sound.PendingMusic == 0 && (short)State.Screen.Effects[0].Ticks == 0)
         {
             var destination = State.Transition.Destination;
+            if (!_leftMode) { _leftMode = true; Interpreter.RecordFrame(); } // 80078acc: the main loop's exit runs the record step once more
             // 800a5c40: the field leaves in the style 12 chose (800b0048 / 800afd14; 2 over 0x20 frames by default).
             GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, ScreenPicture.Current, destination);
         }
@@ -191,10 +187,10 @@ public partial class DiscFieldView : Node3D
         // 80078670..800786ec: fe 83 cleared 800adbd8; on a frame whose draw buffer is 1 with nothing busy (80078bc8: no music
         // change pending, 8004f308) the main loop leaves with reason 3 and 8007954c hands 800b0064 to the next game mode.
         // 80078558..800785cc: 56 cleared 800adbe4; on such a frame the main loop leaves with reason 1: the world map.
-        if (!_leftMode && State.Control.Ready == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; loop.LeaveForWorldMap(this); return; }
-        if (!_leftMode && State.Control.ModuleExit == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; loop.LeaveFieldMode(this, State.Control.NextMode); return; }
+        if (!_leftMode && State.Control.Ready == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; Interpreter.RecordFrame(); loop.LeaveForWorldMap(this); return; }
+        if (!_leftMode && State.Control.ModuleExit == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; Interpreter.RecordFrame(); loop.LeaveFieldMode(this, State.Control.NextMode); return; }
         // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
-        if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) loop.StartDiscBattle(battle);
+        if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) { Interpreter.RecordFrame(); loop.StartDiscBattle(battle); }   // 80078acc
         // fe bf cleared 800adbe8: the main loop leaves for the Battling program (800785e8..80078660). The disc path does not
         // hand the field to that program yet: stop with the request rather than wait behind fe 7f forever.
         if (State.Battling.Active is { } bout) throw new NotSupportedException($"Field {FieldId}: fe bf requested the Battling program ({bout}); the disc path does not run it yet.");

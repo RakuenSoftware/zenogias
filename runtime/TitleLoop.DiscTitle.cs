@@ -171,7 +171,7 @@ public partial class TitleLoop
     public void DiscLoadSelected(int result)
     {
         var view = _discLoadOwner; if (view == null || !IsInstanceValid(view)) return;
-        var menus = view.State.Menus; menus.LoadResult = result;
+        view.Host.ResultByte = result; // 800594d0
         // A new game's file starts at 0:00:00 (the play-time counter is word 0 of the memory-card file).
         if (result == 0 && Campaign != null) Campaign.PlayTime = 0;
         GD.Print($"DISC_MENUS load_screen closed result={result}");
@@ -206,7 +206,8 @@ public partial class TitleLoop
         var view = DiscField;
         bool map = view == null && IsInstanceValid(FieldView) && FieldView!.ScriptState?.WorldMap != null;
         if (Campaign == null || DiscBattle != null || view == null && !map) return "The party cannot save here.";
-        if (view != null && !view.State.Control.RecordFrozen) Campaign.Resume.Store(view.Interpreter);
+        // The resume words are the ones the field's last record step wrote (800a31e8 at the start of the frame that served
+        // the menu); the menu itself does not run the step.
         // On the map the resume words are the ones 56 left (+0x231a the map, +0x231e, +0x2320) with the menu's +0x231c and
         // +0x1836 (WorldMapTasks.MenuOpening, 800758c0).
         try { WriteCardFile(slot); return ""; }

@@ -38,8 +38,6 @@ public sealed class FieldMenus
     /// <summary>8006be2c: the party's in-Gear bytes (+0x22b1 + slot) when the menu opened (80079e4c); 800ace24 turns them
     /// into "changed" flags when it closes.</summary>
     public readonly int[] SeatsAtOpen = new int[3];
-    /// <summary>800594d0: the load screen's result (0 New Game, 2 a save was loaded); read by 800799d4 after module 7.</summary>
-    public int LoadResult;
 
     /// <summary>The script opcodes' common tail (80093740..80093a64): the request, 8004f350 + 1.</summary>
     public void Raise(int request) { Request = request; Pending++; }
