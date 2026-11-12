@@ -190,15 +190,25 @@ public partial class DiscFieldView : Node3D
             GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, ScreenPicture.Current, destination);
         }
         var loop = GetNode<TitleLoop>("/root/TitleLoop");
-        // 80078670..800786ec: fe 83 cleared 800adbd8; on a frame whose draw buffer is 1 with nothing busy (80078bc8: no music
-        // change pending, 8004f308) the main loop leaves with reason 3 and 8007954c hands 800b0064 to the next game mode.
-        // 80078558..800785cc: 56 cleared 800adbe4; on such a frame the main loop leaves with reason 1: the world map.
-        if (!_leftMode && State.Control.Ready == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; loop.LeaveForWorldMap(this); return; }
-        if (!_leftMode && State.Control.ModuleExit == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; loop.LeaveFieldMode(this, State.Control.NextMode); return; }
+        // 80078558..800786ec (FieldControl.MainLoopExit): on a frame whose draw buffer is 1 with nothing busy (80078bc8: no
+        // music change pending, 8004f308) the main loop leaves with reason 1 (56: the world map), 2 (fe bf: the Battling
+        // program) or 3 (fe 83: 8007954c hands 800b0064 to the next game mode).
+        if (!_leftMode)
+            switch (State.Control.MainLoopExit(DrawBuffer, _sound.PendingMusic != 0 || Host.FieldBusy))
+            {
+                case 1: _leftMode = true; loop.LeaveForWorldMap(this); return;
+                case 2: _leftMode = true; loop.LeaveForBattling(this); return;
+                case 3: _leftMode = true; loop.LeaveFieldMode(this, State.Control.NextMode); return;
+            }
         // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
         if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) loop.StartDiscBattle(battle);
-        // fe bf cleared 800adbe8: the main loop leaves for the Battling program (800785e8..80078660). The disc path does not
-        // hand the field to that program yet: stop with the request rather than wait behind fe 7f forever.
-        if (State.Battling.Active is { } bout) throw new NotSupportedException($"Field {FieldId}: fe bf requested the Battling program ({bout}); the disc path does not run it yet.");
+    }
+
+    /// <summary>The field kept beneath a battle or the Battling program starts its main loop again (8004f30c set: field
+    /// init restores the snapshot 800a3f4c took): the lifecycle words are -1 once more and 800adb88 is clear.</summary>
+    public void Restarted()
+    {
+        Host.Control.Restart();
+        _leftMode = false;
     }
 }
