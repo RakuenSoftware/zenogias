@@ -29,7 +29,6 @@ public partial class FootageDriver : Node
         int code = 1;
         try
         {
-            TitleLoop.DiscFields = true;
             int ticks = 3600, frames = 0, framesFrom = 0, framesTo = int.MaxValue, watchBoot = 0, continueSlot = 0; bool watchOpening = false, auto = true; string saveRoot = "";
             var pad = new List<(int At, string Action, int Length)>(); var dumps = new HashSet<int>(); int traceFrom = -1, traceTo = -1;
             foreach (string arg in OS.GetCmdlineUserArgs())
