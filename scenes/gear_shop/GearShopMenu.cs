@@ -36,7 +36,7 @@ public partial class GearShopMenu : CanvasLayer
     private bool _decorating;
     private readonly Random _decorationRandom=new();
     /// <summary>801c78ec's calls since the list or sale opened (the list cursor's glyph phase) and the 60 Hz accumulator.</summary>
-    private int _listTicks;
+    private int _listTicks,_messageFrames;
     private double _accumulator;
     public bool IsOpen => _state!=null;
     public GearShopState? State => _state;
@@ -163,7 +163,7 @@ public partial class GearShopMenu : CanvasLayer
         {
             bool opened=state.Selection==1?state.OpenSale():state.Selection==3 && state.Option==3?state.OpenFuel():state.OpenList();
             // 801cfc60: Confirm on an option starts the decorations.
-            if(opened){_decorations.Start();_decorating=true;_listTicks=0;_vramPage="";_vramTexts=-2;}
+            if(opened){_decorations.Start();_decorating=true;_listTicks=0;_messageFrames=0;_vramPage="";_vramTexts=-2;}
         }
         else if(code==5 && !state.Options){Close();return Error.Ok;}
         else state.Move(code);
@@ -182,12 +182,14 @@ public partial class GearShopMenu : CanvasLayer
     public override void _PhysicsProcess(double delta)
     {
         if(_state is not { } state || _program==null)return;
-        if(!_decorating && state.List==null && state.Sale==null)return;
+        if(!_decorating && state.List==null && state.Sale==null && !state.Refuelling)return;
         _accumulator+=delta*60;bool stepped=false;
         while(_accumulator>=1-.000001)
         {
             _accumulator-=1;stepped=true;
             if(state.List!=null || state.Sale!=null)_listTicks++;
+            // 801cca40 mode 0 ("HP and fuel are at max."): the message closes on any press or after 3ch frames.
+            if(state.Refuelling && state.Question is {Answer:GearShopAnswer.None} && ++_messageFrames>=0x3c){_messageFrames=0;state.QuestionPress(4);_decorations.Close();}
             if(_decorating)_decorations.Tick(_program,state.Selection*4+state.Option,(lo,hi)=>hi-lo>=0xff?_decorationRandom.Next(256):lo+_decorationRandom.Next(256)%(hi-lo+1));
             if(_decorations.Lines==0 && _decorations.Box==0 && _decorations.Blips[0]==0 && _decorations.Blips[1]==0)_decorating=false;
         }
