@@ -14,7 +14,8 @@ namespace Xeno;
 public sealed class FieldMovieScreen : IFieldMovieScreen
 {
     private readonly Node _owner;
-    private readonly XenoDisc _disc;
+    private readonly Func<int, (XenoDisc Disc, int File)> _source;
+    private readonly ICdVolume? _cdVolume;
     private CanvasLayer? _layer;
     private MovieView? _view;
 
@@ -23,20 +24,24 @@ public sealed class FieldMovieScreen : IFieldMovieScreen
     private XenoMoviePlayer? _texture;
     private Rect2I _rectangle;
 
+    /// <param name="source">The disc and directory 0x19 file a request's file plays from (<see cref="TitleLoop.FieldMovieSource"/>).</param>
+    /// <param name="cdVolume">The sound driver's CD-input volume, which the decoder sets and the XA audio follows.</param>
     /// <param name="vram">The field's live VRAM owner, which state-2 movies (fe 67) decode into.</param>
     /// <param name="picture">The screen picture whose next displayed-frame copy is the last frame of a full-screen movie.</param>
-    public FieldMovieScreen(Node owner, XenoDisc disc, XenoVramPictures? vram = null, XenoScreenPicture? picture = null) { _owner = owner; _disc = disc; _vram = vram; _picture = picture; }
+    public FieldMovieScreen(Node owner, Func<int, (XenoDisc Disc, int File)> source, ICdVolume? cdVolume, XenoVramPictures? vram = null, XenoScreenPicture? picture = null) { _owner = owner; _source = source; _cdVolume = cdVolume; _vram = vram; _picture = picture; }
 
     public void Play(int file, int sector, int firstFrame, int audioChannel, FieldMovie request)
     {
-        var stream = new StrStream(_disc.Movie(file), sector, firstFrame, audioChannel);
+        var (disc, played) = _source(file);
+        var stream = new StrStream(disc.Movie(played), sector, firstFrame, audioChannel) { LastFrame = request.LastFrame };
+        if (played != file || disc.DiscNumber != 1) GD.Print($"XENO_FIELD_MOVIE source request_file={file} disc={disc.DiscNumber} file={played}");
         if (request.State == 2) { PlayIntoVram(stream, file, request); return; }
-        if (_view != null) { _view.PlayDisc(stream); return; }   // a looping movie seeks back to its start (801d41ac)
+        if (_view != null) { _view.PlayDisc(stream, _cdVolume); return; }   // a looping movie seeks back to its start (801d41ac)
         _layer = new CanvasLayer { Layer = 100 }; _owner.AddChild(_layer);
         _view = GD.Load<PackedScene>("res://scenes/movie/boot.tscn").Instantiate<MovieView>();
         _view.Skippable = false; // the loop reads the pad itself (800a7ffc)
         _layer.AddChild(_view);
-        _view.PlayDisc(stream);
+        _view.PlayDisc(stream, _cdVolume);
         GD.Print($"XENO_FIELD_MOVIE start file={file} sector={sector} first={firstFrame} last={request.LastFrame} state={request.State} xa_channel={audioChannel} cues={request.CueList} sectors={stream.Length}");
     }
 
@@ -53,7 +58,7 @@ public sealed class FieldMovieScreen : IFieldMovieScreen
             throw new InvalidOperationException($"fe 67 texture movie rectangle {_rectangle} leaves VRAM.");
         if (_texture == null)
         {
-            _texture = new XenoMoviePlayer { Name = "TextureMovie" }; _owner.AddChild(_texture);
+            _texture = new XenoMoviePlayer { Name = "TextureMovie", CdVolume = _cdVolume }; _owner.AddChild(_texture);
             _texture.FramePresented += (width, height, rgb) =>
             {
                 int w = Math.Min(width, _rectangle.Size.X), h = Math.Min(height, _rectangle.Size.Y); var words = new ushort[w * h];

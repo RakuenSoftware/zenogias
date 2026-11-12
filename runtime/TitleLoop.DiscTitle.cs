@@ -118,6 +118,36 @@ public partial class TitleLoop
         catch (Exception error) { FieldFailed("Leaving for the world map failed: " + error.Message); }
     }
 
+    /// <summary>Attract showings of the title's movie since launch (validator report).</summary>
+    public int AttractShowings { get; private set; }
+    /// <summary>The movie each attract showing played ("eldridge" or "star_of_tears"), in order.</summary>
+    public System.Collections.Generic.List<string> AttractMovies { get; } = new();
+
+    /// <summary>
+    /// The disc and directory 0x19 file a field movie request plays from (the field movie loop's file + 2, 800a72f0, on
+    /// the running disc). One port rule on top of retail (the owner's decision of 2026-11-12): the title's attract
+    /// showings alternate Eldridge and Star of Tears (disc 2's movie, <see cref="MovieView.TitleMovies"/>), Eldridge first.
+    /// The title script (field 490) raises Eldridge (fe 60, file 13 + 2) from two places: after the load screen chose New
+    /// Game (pc 00c0 / 00cf) and when the title sat idle (pc 0104, after its count-down 007a..0094 jumps to 00ef). The load
+    /// screen's result freezes the save record (800b02c8, <see cref="FieldControl.RecordFrozen"/>, 80079ee4 / 80079f3c), so
+    /// a request for Eldridge in the title field with the record not frozen is an attract showing; New Game's Eldridge is
+    /// played as retail plays it and does not turn the rotation. The rotation's one state is <see cref="_titleExtraAmvNext"/>
+    /// (also the converted title's): false plays Eldridge next.
+    /// </summary>
+    public (Disc.XenoDisc Disc, int File) FieldMovieSource(DiscFieldView view, int file)
+    {
+        var discs = DiscFieldView.Discs(DiscRoot);
+        var opening = MovieView.TitleMovies["opening_movie"];
+        bool attract = view.FieldId == TitleField && file == opening.File && !view.State.Control.RecordFrozen;
+        if (!attract) return (discs.Disc(1), file);
+        bool stars = _titleExtraAmvNext; _titleExtraAmvNext = !stars;
+        var (disc, played) = stars ? MovieView.TitleMovies["stars_movie"] : opening;
+        string name = stars ? "star_of_tears" : "eldridge";
+        AttractMovies.Add(name);
+        GD.Print($"DISC_TITLE attract_movie showing={++AttractShowings} movie={name} disc={disc} file={played}");
+        return (discs.Disc(disc), played);
+    }
+
     /// <summary>Menu request 2 (module 7): the load screen over the title field.</summary>
     private void OpenDiscLoadScreen(DiscFieldView view)
     {

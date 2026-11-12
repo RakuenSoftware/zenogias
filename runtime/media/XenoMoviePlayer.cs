@@ -11,6 +11,12 @@ namespace Xeno.Media;
 /// </summary>
 public partial class XenoMoviePlayer : Node
 {
+    /// <summary>The SPU's CD-input volume (the sound driver's, 80038d18), which scales the XA audio; null: full volume.
+    /// The decoder sets it to 0 when a stream starts (801d41ac -> 801d41e0) and when it stops (801d4318 -> 801d4324), ramps
+    /// it to 0x7fff over 0x28 driver ticks once a frame after the first is shown (801d3f94..801d3fd4) and to 0 over 0x28
+    /// from three frames before the last (801d3fd8..801d4018), once each per start.</summary>
+    public ICdVolume? CdVolume { get; set; }
+    private bool _fadeIn, _fadeOut;
     [Signal] public delegate void FinishedEventHandler();
     private const double ReadAhead = 0.3;
     private StrStream? _stream;
@@ -41,12 +47,13 @@ public partial class XenoMoviePlayer : Node
     public void Play(StrStream stream)
     {
         Stop();
+        CdVolume?.RampCdVolume(0, 0); _fadeIn = _fadeOut = true;
         _stream = stream; _clock = 0; FramesShown = 0; AudioFramesPushed = 0; CurrentFrame = -1; _audio.Clear(); _audioRead = 0;
         Fill();
         if (_stream.AudioRate != 0)
         {
             _player = new AudioStreamPlayer { Bus = Bus, VolumeLinear = VolumeLinear, Stream = new AudioStreamGenerator { MixRate = _stream.AudioRate, BufferLength = 1f } };
-            AddChild(_player); _player.Play(); _playback = (AudioStreamGeneratorPlayback)_player.GetStreamPlayback();
+            AddChild(_player); StepCdVolume(); _player.Play(); _playback = (AudioStreamGeneratorPlayback)_player.GetStreamPlayback();
             PushAudio();
         }
         Present();
@@ -54,6 +61,7 @@ public partial class XenoMoviePlayer : Node
 
     public void Stop()
     {
+        if (_stream != null) CdVolume?.RampCdVolume(0, 0);
         _stream = null; _frames.Clear(); _playback = null;
         if (_player != null) { _player.Stop(); _player.QueueFree(); _player = null; }
     }
@@ -63,10 +71,20 @@ public partial class XenoMoviePlayer : Node
         if (_stream == null) return;
         _clock += delta;
         Fill(); PushAudio(); Present();
+        StepCdVolume();
         if (_stream.Finished && _frames.Count == 0 && _clock * StrStream.SectorsPerSecond >= _stream.Length)
         {
             Stop(); EmitSignal(SignalName.Finished);
         }
+    }
+
+    /// <summary>801d3f7c's volume part, then the XA output at the CD-input volume.</summary>
+    private void StepCdVolume()
+    {
+        if (_stream == null || CdVolume == null) return;
+        if (_fadeIn && CurrentFrame > _stream.FirstFrame) { _fadeIn = false; CdVolume.RampCdVolume(0x7fff, 0x28); }
+        if (_fadeOut && CurrentFrame >= _stream.LastFrame - 3) { _fadeOut = false; CdVolume.RampCdVolume(0, 0x28); }
+        if (_player != null) _player.VolumeLinear = VolumeLinear * Math.Clamp(CdVolume.CdVolume, 0, 0x7fff) / 0x7fff;
     }
 
     private void Fill()
@@ -102,4 +120,12 @@ public partial class XenoMoviePlayer : Node
     }
 
     public override void _ExitTree() => Stop();
+}
+
+/// <summary>The SPU's CD-input volume, owned by the sound driver: 80038d18 sets it (at once when ticks is 0, else ramped
+/// over that many 240 Hz driver ticks); <see cref="CdVolume"/> is the level the driver hands to the SPU (0..0x7fff).</summary>
+public interface ICdVolume
+{
+    void RampCdVolume(int volume, int ticks);
+    int CdVolume { get; }
 }

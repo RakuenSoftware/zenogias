@@ -14,7 +14,7 @@ namespace Xeno;
 public partial class MovieView : Control
 {
     /// <summary>Title movies on the disc: (disc, directory 0x19 file) as the import named them.</summary>
-    private static readonly Dictionary<string, (int Disc, int File)> TitleMovies = new() { ["boot_movie"] = (1, 18), ["opening_movie"] = (1, 15), ["stars_movie"] = (2, 8) };
+    internal static readonly Dictionary<string, (int Disc, int File)> TitleMovies = new() { ["boot_movie"] = (1, 18), ["opening_movie"] = (1, 15), ["stars_movie"] = (2, 8) };
 
     public VideoStreamPlayer Player = null!;
     /// <summary>The one movie player (disc path); null until a disc movie plays.</summary>
@@ -37,7 +37,11 @@ public partial class MovieView : Control
         if (TitleLoop.DiscFields && _loop.Boot is { } boot)
         {
             _boot = boot; Skippable = false; // the boot loop reads the pad itself (800769a4)
-            PlayDisc(new StrStream(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1).Movie(boot.MovieFile), XenoBootProgram.Sector, XenoBootProgram.FirstFrame, XenoBootProgram.AudioChannel));
+            var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
+            var sound = _assets.Sound(disc);
+            sound.RampCdVolume(0, 0);                                                             // 8007384c: game mode 6 starts with the CD-input volume at 0
+            boot.CdVolume = sound.RampCdVolume;                                                   // the skip's fade (80076a74 / 80076acc)
+            PlayDisc(new StrStream(disc.Movie(boot.MovieFile), XenoBootProgram.Sector, XenoBootProgram.FirstFrame, XenoBootProgram.AudioChannel) { LastFrame = XenoBootProgram.LastFrame }, sound);
             GD.Print($"XENO_BOOT movie_start file={boot.MovieFile} first={XenoBootProgram.FirstFrame} last={XenoBootProgram.LastFrame}");
             return;
         }
@@ -70,7 +74,7 @@ public partial class MovieView : Control
     }
 
     /// <summary>Shows <paramref name="stream"/> full screen through the one movie player (title movies and the field movie loop).</summary>
-    public void PlayDisc(StrStream stream)
+    public void PlayDisc(StrStream stream, ICdVolume? cdVolume = null)
     {
         Player.Hide(); Player.Stop();
         if (Disc == null)
@@ -79,6 +83,7 @@ public partial class MovieView : Control
             _picture = new TextureRect { Texture = Disc.Texture, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.Scale, MouseFilter = MouseFilterEnum.Ignore };
             GetNode<AspectRatioContainer>("Frame/Aspect").AddChild(_picture);
         }
+        Disc.CdVolume = cdVolume;
         Disc.Play(stream);
     }
 
