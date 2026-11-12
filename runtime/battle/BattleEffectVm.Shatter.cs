@@ -28,6 +28,11 @@ public sealed class BattleShatterDrawing : BattleModuleDrawing
     public int Life;
     /// <summary>Each fragment's TMD primitive mode byte (bit 3: a quad, four corners; else three).</summary>
     public readonly byte[] Modes;
+    /// <summary>The packet colours of buffer +2c as the shatter took them (<see cref="BattleModelPackets.Stride"/> bytes a
+    /// primitive); <see cref="ColoursUnknown"/>: a type-7 draw lit them with registers left by other drawing;
+    /// <see cref="BuffersDiffer"/>: the other buffer held other colours (the frame parity decided).</summary>
+    public byte[] Colours = [];
+    public bool ColoursUnknown, BuffersDiffer;
 
     public BattleShatterDrawing(BattleEffectTask source, byte[] model, int modelAt, byte[] matrix, int count, int life)
     {
@@ -91,14 +96,44 @@ public sealed partial class BattleEffectVm
     /// (<see cref="BattleModuleDrawing.Draw"/>).</summary>
     private void DrawModelMatrices()
     {
+        // 800be804..800be840: the frame's packet buffer flips before the draws ([gp+188], 800250e0).
+        DrawBuffer ^= 1;
         foreach (var task in Tasks)
         {
             if (task.Released || task.Model == null || (task.U32(0x3c) & 3) != 2 || task.DrawRoutine != 0) continue;
             int type = (int)((task.U32(0x40) >> 13) & 0xf);
             if (type is not (2 or 7 or 15)) continue;
             RebuildObjectMatrix(task);
+            if (type == 7 && task.ModelKind == SpriteModelKind.Tmd) LightPackets(task);
         }
         foreach (var task in Tasks) if (!task.Released && task.ModuleDrawing is { } drawing) drawing.Draw();
+    }
+
+    /// <summary>The packet buffer of this frame (800d3b34: 0 at battle start, 800b7980; flipped each frame), 0 = object +2c.</summary>
+    public int DrawBuffer;
+    /// <summary>The executable's light and colour matrices (8004fda0 / 8004fd80) a type-7 draw with +40 bit 1 starts from;
+    /// null = not loaded (type-7 packet colours are then not computed).</summary>
+    public BattleModelPackets.StaticLights? StaticLights;
+    private readonly System.Collections.Generic.Dictionary<(byte[], int), Xeno.Disc.TmdObject> _tmds = new();
+
+    /// <summary>The first object of a task's TMD (f3), decoded once.</summary>
+    internal Xeno.Disc.TmdObject TmdOf(BattleEffectTask task)
+    {
+        var key = (task.Model!, task.ModelAt);
+        if (!_tmds.TryGetValue(key, out var model)) _tmds[key] = model = Xeno.Disc.PsxTmd.Decode(task.Model!, task.ModelAt)[0];
+        return model;
+    }
+
+    /// <summary>800257f0's packet colours (<see cref="BattleModelPackets"/>): with +40 bit 1 the lights it sets, NCS / NCT
+    /// into this frame's buffer; without, the registers other drawing left (marked unknown).</summary>
+    private void LightPackets(BattleEffectTask task)
+    {
+        if (StaticLights is not { } statics) return;
+        var model = TmdOf(task); int buffer = DrawBuffer;
+        var colours = task.PacketColours[buffer] ??= BattleModelPackets.Prepared(model);
+        if ((task.U32(0x40) & 2) == 0) { task.PacketLightsUnknown[buffer] = true; return; }
+        BattleModelPackets.Light(model, colours, BattleModelPackets.Lights(statics, task));
+        task.PacketLightsUnknown[buffer] = false;
     }
 
     /// <summary>80022038 (rebuild the object's matrix +0c when +3c bit 28 is set, then clear it) and 80049d9c (the place's whole
@@ -192,6 +227,10 @@ public sealed partial class BattleEffectVm
         int table = modelAt + 12, vertices = table + U32(table), primitives = table + U32(table + 0x10), count = U32(table + 0x14);
         if (count < 0 || count > 0x10000 || primitives < 0 || primitives >= model.Length) throw new BattleEffectException($"Battle effect f9 1d on {task.Name}: the TMD at 0x{modelAt:x} has {count} primitives at 0x{primitives:x}, outside its bank.");
         var drawing = new BattleShatterDrawing(task, model, modelAt, task.Object.AsSpan(0xc, 0x20).ToArray(), count, life);
+        // The shatter takes buffer +2c with the colours the draws left in it.
+        drawing.Colours = (byte[]?)task.PacketColours[0]?.Clone() ?? BattleModelPackets.Prepared(TmdOf(task));
+        drawing.ColoursUnknown = task.PacketLightsUnknown[0];
+        drawing.BuffersDiffer = !System.Linq.Enumerable.SequenceEqual(task.PacketColours[0] ?? drawing.Colours, task.PacketColours[1] ?? BattleModelPackets.Prepared(TmdOf(task)));
         int cursor = primitives;
         ushort H(int at) => BinaryPrimitives.ReadUInt16LittleEndian(model.AsSpan(at));
         for (int n = 0; n < count; n++)
