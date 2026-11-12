@@ -76,7 +76,9 @@ public sealed partial class BattlingMode : Node3D
         if (request.Launch==BattlingLaunch.Menu)
         {
             Menu.Open(); _menuLoop=true;
+            // Behind the menu the arena of the menu's Gears is drawn as a round start leaves it.
             Begin(Menu.PlayerGears[0],Menu.PlayerGears[1],1,1);
+            Match.StartRound(); Match.Traverse(); OpenView(0);
             Match.Program=0; Match.State.ProgramState=0;
             Present(true);
             return;
@@ -104,12 +106,16 @@ public sealed partial class BattlingMode : Node3D
         Script=new BattlingScript(Installation.Program,Match); Script.ProgramStart();
         Match.Sequence=()=>Script.EventFrame(Match,_pressed);
         Match.PauseTest=PauseTest;
-        Match.StartRound(); Match.Traverse();
+    }
+
+    /// <summary>The view for the match's two Gears (rebuilt when the menu chose others).</summary>
+    void OpenView(int palette)
+    {
         if (View!=null) { RemoveChild(View); View.QueueFree(); }
         Scene=new BattlingScene(Installation.Terrain,Installation.Arctangent);
         Sync();
         View=new BattlingView { Name="View" }; AddChild(View);
-        View.Open(Installation,Scene,first,second,0);
+        View.Open(Installation,Scene,Match.First.Gear.Id,Match.Second.Gear.Id,palette);
     }
 
     /// <summary>The first round (80085ae8) in the program state the set-up chose.</summary>
@@ -118,7 +124,7 @@ public sealed partial class BattlingMode : Node3D
         Match.StartRound();
         Match.Program=program; Match.State.ProgramState=program;
         Match.Traverse();
-        if (palette!=0) { RemoveChild(View); View.QueueFree(); View=new BattlingView { Name="View" }; AddChild(View); View.Open(Installation,Scene,Match.First.Gear.Id,Match.Second.Gear.Id,palette); }
+        OpenView(palette);
         Present(true);
     }
 

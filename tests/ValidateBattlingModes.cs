@@ -56,7 +56,7 @@ public partial class ValidateBattlingModes : Node
             GD.Print($"BATTLING_MODES start mode={which} launch={request.Launch} rule={request.Rule} gears={request.PlayerGear}:{request.OpponentGear} program={mode.Match.Program} kind={mode.Match.State.GameKind}");
             ushort[] directions=[0x1000,0x2000,0x4000,0x8000,0x3000,0x6000,0xc000,0x9000];
             int direction=0, trial=0, trialStart=0, best=int.MaxValue; bool settled=false;
-            int lessons=0, eventFrames=0, pauses=0; bool sawList=false, sawEvent=false, sawMenu=false;
+            int lessons=0, eventFrames=0, pauses=0; bool sawList=false, sawEvent=false, sawMenu=false, tutorialFromMenu=false;
             ushort Fight(BattlingMatch match, int frame)
             {
                 int distance=match.State.DistanceXZ;
@@ -105,13 +105,21 @@ public partial class ValidateBattlingModes : Node
                             if (menu.Current==BattlingMenu.PracticeMenu && menu.Menus[menu.Current].Cursor!=3) return (Tap(frame,0x4000),0);
                             return (Tap(frame,0x20),0);
                         }
-                        return (0,0);
+                        return (Tap(frame,0x20),0);
                     case "menu":
+                        if (match.Program==7)
+                        {
+                            // TUTORIAL from the menu: the lesson list's last line leaves back to the menu.
+                            tutorialFromMenu=true;
+                            if (script.LessonList && script.LessonCursor!=7) return (Tap(frame,0x4000),0);
+                            return (Tap(frame,0x20),0);
+                        }
                         if (menu.Current==BattlingMenu.Main)
                         {
                             sawMenu=true;
-                            // The main record: up to EXIT (4), circle.
-                            if (menu.Menus[menu.Current].Cursor!=4) return (Tap(frame,0x1000),0);
+                            // The main record: first TUTORIAL (3), after it EXIT (4); circle.
+                            int goal=tutorialFromMenu?4:3;
+                            if (menu.Menus[menu.Current].Cursor!=goal) return (Tap(frame,0x4000),0);
                             return (Tap(frame,0x20),0);
                         }
                         return (Tap(frame,0x20),0);
@@ -142,10 +150,10 @@ public partial class ValidateBattlingModes : Node
             {
                 "tutorial"=>sawList && lessons>=1,
                 "practice"=>sawMenu,
-                "menu"=>sawMenu,
+                "menu"=>sawMenu && tutorialFromMenu,
                 _=>sawEvent && match.Result==0x7f,
             };
-            GD.Print($"XENO_BATTLING_MODES {(pass?"PASS":"FAIL")} mode={which} finished={mode.Finished} frames={frames} result=0x{match.Result:x2} rounds={match.RoundNumber} hp={match.First.Hp}/{match.Second.Hp} lesson_lists={lessons} event_frames={eventFrames} menu={sawMenu}");
+            GD.Print($"XENO_BATTLING_MODES {(pass?"PASS":"FAIL")} mode={which} finished={mode.Finished} frames={frames} result=0x{match.Result:x2} rounds={match.RoundNumber} hp={match.First.Hp}/{match.Second.Hp} lesson_lists={lessons} event_frames={eventFrames} menu={sawMenu} tutorial_from_menu={tutorialFromMenu}");
             code=pass?0:2;
         }
         catch (Exception error) { GD.PrintErr("BATTLING_MODES error "+error); }
