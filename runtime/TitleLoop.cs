@@ -65,7 +65,7 @@ public partial class TitleLoop : Node
         if (_nativeSuspendedField is { } suspended && IsInstanceValid(suspended.View)) suspended.View.RetireTypedEvents();
         _nativeSuspendedField=null; Campaign=null; NativeBattle=null; _nativeMovieOwner=null; _nativeMovieReceipt=null; DropBattleEntry(); DropFieldChange();
         if (_battlingSuspendedField is { } bout && IsInstanceValid(bout.View)) bout.View.RetireTypedEvents();
-        _battlingSuspendedField=null; ActiveBattling=null;
+        _battlingSuspendedField=null; _discBattlingField=null; ActiveBattling=null;
 
         for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
         // 800790a8: a field that starts with battle result 1 frees the piece an encounter kept (80085eec).

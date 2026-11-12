@@ -182,7 +182,13 @@ internal static class ActorCases
             if (moving.GetProperty("blocked").GetBoolean()) host.Blocked.Add(0);
             vm.WalkPass();
         }
-        else if (item.TryGetProperty("call", out var call)) vm.WalkTo(call[1].GetInt32());   // 80099ac0 called directly
+        else if (item.TryGetProperty("call", out var call) && call[0].GetInt64() == 0x800ace24)
+        {
+            // 800ace24 after the menu: the snapshot 8006be2c, 800afd1c clear (800a22ac), then 800ad978(0).
+            var seats = item.GetProperty("seats"); for (int slot = 0; slot < 3; slot++) host.Menus.SeatsAtOpen[slot] = seats[slot].GetInt32();
+            vm.RidingFlags();
+        }
+        else if (item.TryGetProperty("call", out var walkCall)) vm.WalkTo(walkCall[1].GetInt32());   // 80099ac0 called directly
         else vm.Step();
         var after = item.GetProperty("after");
         var expectedVars = Convert.FromHexString(after.GetProperty("vars").GetString()!);
@@ -357,6 +363,11 @@ internal static class ActorCases
             }
             if (!retailAnimations.SequenceEqual(runtimeAnimations)) return $"animation starts retail [{string.Join(' ', retailAnimations)}], runtime [{string.Join(' ', runtimeAnimations)}]";
         }
+        if (after.TryGetProperty("seats", out var seatsAfter))
+        {
+            for (int slot = 0; slot < 3; slot++) if (seatsAfter[slot].GetInt32() != host.Menus.SeatsAtOpen[slot]) return $"8006be2c slot {slot} retail {seatsAfter[slot].GetInt32()}, runtime {host.Menus.SeatsAtOpen[slot]}";
+            if (after.GetProperty("running").GetInt32() != vm.Actor) return $"800afd1c retail {after.GetProperty("running").GetInt32()}, runtime {vm.Actor}";
+        }
         if (after.TryGetProperty("drawn_objects", out var drawnObjects))
             for (int actor = 0; actor < ActorCount; actor++)
                 if (drawnObjects[actor].GetInt32() != host.DrawnObjects[actor]) return $"actor {actor} drawn object (field entity +4) retail {drawnObjects[actor].GetInt32()}, runtime {host.DrawnObjects[actor]}";
@@ -419,6 +430,16 @@ internal static class ActorCases
         // Matrix copies (synthesised from the retail matrices) are compared apart from the call order.
         var retailMatrices = retailCalls.Where(call => call.StartsWith("matrix(", StringComparison.Ordinal)).ToList(); retailCalls.RemoveAll(call => call.StartsWith("matrix(", StringComparison.Ordinal));
         var runtimeMatrices = runtimeCalls.Where(call => call.StartsWith("matrix(", StringComparison.Ordinal)).ToList(); runtimeCalls.RemoveAll(call => call.StartsWith("matrix(", StringComparison.Ordinal));
+        // Several copies in one call (800ad978 swaps up to three slots) chain: compare their effect on the matrices.
+        if (!retailMatrices.SequenceEqual(runtimeMatrices) && runtimeMatrices.Count > 1)
+        {
+            var matrices = Enumerable.Range(0, ActorCount).Select(actor => actors[actor].TryGetProperty("matrix", out var m) ? string.Join(',', m.EnumerateArray()) : "").ToArray();
+            foreach (var copy in runtimeMatrices) { var pair = copy[7..^1].Split(','); matrices[int.Parse(pair[0])] = matrices[int.Parse(pair[1])]; }
+            bool same = true;
+            for (int actor = 0; actor < ActorCount; actor++)
+                if (after.GetProperty("actors")[actor].TryGetProperty("matrix", out var m) && string.Join(',', m.EnumerateArray()) != matrices[actor]) same = false;
+            if (same) retailMatrices = runtimeMatrices;
+        }
         if (!retailMatrices.SequenceEqual(runtimeMatrices)) return $"matrix copies retail [{string.Join(' ', retailMatrices)}], runtime [{string.Join(' ', runtimeMatrices)}]";
         if (!retailCalls.SequenceEqual(runtimeCalls)) return $"calls retail [{string.Join(' ', retailCalls)}], runtime [{string.Join(' ', runtimeCalls)}]";
         return null;

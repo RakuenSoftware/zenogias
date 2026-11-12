@@ -26,6 +26,13 @@ public sealed class SaveRecordResume
     /// <summary>+0x231e: the world-map entry point 56 names (operand 3); 800a30fc does not write it.</summary>
     public int Position;
 
+    /// <summary>8007954c reasons 0 and 2 (800795b4..800795c8, 80079644..80079658): +0x2320 = variable 2 (+0x1932) and
+    /// +0x2322 = the field's music (8004f324), whatever 800b02c8 says.</summary>
+    public void StoreLeaving(int variable2, int music)
+    {
+        Entry = variable2 & 0xffff; Music = music & 0xffff;
+    }
+
     public void WriteSave(Utf8JsonWriter writer)
     {
         writer.WriteStartObject(); writer.WriteNumber("field", Field); writer.WriteNumber("camera", Camera); writer.WriteNumber("entry", Entry); writer.WriteNumber("music", Music); writer.WriteNumber("position", Position); writer.WriteEndObject();
