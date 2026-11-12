@@ -71,6 +71,14 @@ public sealed partial class FieldInterpreter
         {
             var row = archive.Object(index); var words = host.Actor(index);
             words.RotationX = (ushort)row.RotationX; words.RotationY = (ushort)row.RotationY; words.RotationZ = (ushort)row.RotationZ;
+            // 80071444 -> 8007153c..8007157c: a sprite row (flags 0x40) starts hidden (+0x58 |= 0x20) with no rotation. Only a
+            // drawing opcode (0b, fe 15, 16, fe 21, ...) clears 0x20; the startup's default drawing (800a2f40, bank member 0)
+            // leaves it, so an actor whose script draws nothing is never shown.
+            if ((interpreter.Entities[index].ObjectFlags & 0x40) != 0)
+            {
+                interpreter.Entities[index].ObjectFlags |= 0x20;
+                words.RotationX = 0; words.RotationY = 0; words.RotationZ = 0;
+            }
         }
         Xeno.Disc.FieldModel[]? models = null;
         interpreter.ObjectModel = actor =>
