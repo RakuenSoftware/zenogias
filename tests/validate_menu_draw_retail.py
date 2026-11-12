@@ -171,13 +171,16 @@ def texel_rects(lines_words):
     return sorted(out)
 SCRIPTS={'main':[8]*60,'status':[8]*40+[1]+[8]*10+[4]+[8]*60,'equip':[8]*40+[1,8,8,1]+[8]*10+[4]+[8]*60,
  'items':[8]*40+[1,8,8,1,8,8,1]+[8]*10+[4]+[8]*60,'abilities':[8]*40+[3,8,8,3,8,8,3]+[8]*10+[4]+[8]*60,
- 'gear':[8]*40+[3,8,8,3]+[8]*10+[4]+[8]*60}
+ 'gear':[8]*40+[3,8,8,3]+[8]*10+[4]+[8]*60,
+ 'title':[8]*60}
+# Menu mode per screen (80059460): 0 the field's main menu, 2 the title's load screen (New Game / Continue / Sound).
+MODES={'title':2}
 def main():
     image=next((a for a in sys.argv[1:] if not a.startswith('--')),'/home/virant/dev/wol/xeno/disc1.bin')
     export=next((a[9:] for a in sys.argv if a.startswith('--export=')),None)
     screens=[]
     for name,script in SCRIPTS.items():
-        machine=Machine(image);machine.run(codes=script)
+        machine=Machine(image,mode=MODES.get(name,0));machine.run(codes=script)
         frame=[list(struct.unpack('<%dI'%(len(p)//4),p)) for p in machine.frames[-1]]
         settled=machine.frames[-1]==machine.frames[-2]
         text=[line for words in frame for line in lines(words)]

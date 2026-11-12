@@ -71,6 +71,8 @@ internal static class MenuDrawContracts
                 int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
                 MenuEquipScreen.Draw(program, MenuEquipScreen.View(disc, program, equip, state.Cursor, listed), table); break;
             }
+            // Mode 2 (the title's load screen): 801c6aa0 starts the cursor at 1 (Continue) outside mode 0.
+            case "title": MenuTitleScreen.Draw(program, 1, table); break;
             default: return null;
         }
         return table.Drawn().SelectMany(static packet => packet.Lines()).ToArray();
