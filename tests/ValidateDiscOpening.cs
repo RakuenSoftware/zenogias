@@ -342,18 +342,22 @@ public partial class ValidateDiscOpening : Node
                             // turns to face it (the talk check looks in front of the character), as a player does.
                             bool actorTarget = route[routeIndex].X < int.MinValue + 256;
                             if (actorTarget && distance < 56 && facing < 8) { facing++; distance = 56; }
-                            if (distance < (actorTarget ? 56 : field == TitleLoop.WorldMapField ? 12 : 8) || stuck > 600)
+                            if (distance < (actorTarget ? 56 : field == TitleLoop.WorldMapField ? 12 : 8) || stuck > 1200)
                             {
                                 if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < 2 ? "ui_accept" : null;
-                                else { GD.Print($"DISC_OPENING route {(stuck > 600 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}"); routeIndex++; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; }
+                                else { GD.Print($"DISC_OPENING route {(stuck > 1200 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}"); routeIndex++; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; }
                             }
                             else
                             {
+                                // Held against something for 4 s (an actor standing in the way), the player steps aside for a
+                                // moment, one side then the other on later stalls, before heading for the point again.
+                                double aimX = gx, aimZ = gz;
+                                if (stuck >= 240 && stuck % 240 < 40) { int side = (stuck / 240) % 2 == 1 ? 1 : -1; aimX = -gz * side + gx * 0.2; aimZ = gx * side + gz * 0.2; }
                                 double best = double.MinValue;
                                 foreach (var (button, way) in learned)
                                 {
                                     double length = Math.Sqrt(way.X * way.X + way.Z * way.Z); if (length < 1e-6) continue;
-                                    double score = (way.X * gx + way.Z * gz) / length;
+                                    double score = (way.X * aimX + way.Z * aimZ) / length;
                                     if (score > best) { best = score; want = button; }
                                 }
                                 jumpWant = jumps.Contains(routeIndex) && distance < 130 && tick % 6 < 3;
