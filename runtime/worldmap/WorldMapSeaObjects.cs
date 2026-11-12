@@ -255,3 +255,95 @@ public sealed class WorldMapThames
         (0x80087c9c, 0x0c021fd8), (0x80087d1c, 0xacc20020), (0x80087d0c, 0x24a5a180),
     ];
 }
+
+/// <summary>
+/// The drifting object (object task 80088570 / 80088720, the second object of the configurations whose list names it, so
+/// task slot 16 and the exit record 8009b6d4). It owns the landmark instances from the one the table 8009b688 gives for the
+/// configuration: the pairs at 8009afa0 (offsets {parent, child}, ended by a parent of -1) hang them together (8008868c), the
+/// two turns +0x50 (by +0x54 = 4) and +0x58 (by +0x5c = 0xc) give RotMatrixYXZ(0, turn, 0) to the instances 5 and 3, 2, 1, 0
+/// above it, and instance 12 above it stands at its place. It hangs 0x280 units up and drifts 0xb50 a frame in x and z
+/// (speed +0x4a 1) unless the Yggdrasil's saved place is within 0x300 units and above -0x240 (y), from (0, 0x4800) the first
+/// time (+0x1854 placed) and from the campaign words +0x184c..+0x1852 (low 16 bits of the 20.12 place, then map units)
+/// after; it keeps them and registers its cylinder (radius 0x180, height 0xc0) every frame.
+/// </summary>
+public sealed class WorldMapDrift
+{
+    public const uint InitRoutine = 0x80088570, UpdateRoutine = 0x80088720;
+    private const long Instances = 0x8009b688, Hangs = 0x8009afa0;
+    private readonly WorldMapPackage _map;
+    private readonly WorldMapProgram _program;
+    public readonly WorldMapTaskSlot Slot = new();
+    public int SlotIndex { get; }
+    public int Instance { get; }
+    private static readonly (uint Store, int Offset, int Matrix)[] Copies = [(0x80088824, 5, 0), (0x8008887c, 3, 1), (0x800888c0, 2, 1), (0x80088900, 1, 1), (0x80088940, 0, 1)];
+
+    public WorldMapDrift(WorldMapPackage map, int slot)
+    {
+        _map = map; _program = map.Program; SlotIndex = slot;
+        Instance = (ushort)_program.Half(Instances + map.Configuration * 2);
+        Slot.Init = InitRoutine; Slot.Update = UpdateRoutine;
+    }
+
+    private void Expect()
+    {
+        foreach (var (address, code) in Words)
+            if (_program.Code(address) != code) throw new InvalidDataException($"Unverified drifting object task: {address:x8} holds {_program.Code(address):x8}, expected {code:x8}.");
+    }
+
+    private void Keep(WorldMapTravelState travel)
+    {
+        int x = Slot.Word(0x28), z = Slot.Word(0x30);
+        travel.DriftLowX = unchecked((ushort)x); travel.DriftX = unchecked((ushort)(x >> 12)); travel.DriftLowZ = unchecked((ushort)z); travel.DriftZ = unchecked((ushort)(z >> 12));
+    }
+
+    /// <summary>80088570 (with 8008868c).</summary>
+    public void Init(WorldMapLandmarkInstance[] instances, WorldMapTravelState travel)
+    {
+        Expect();
+        for (long pair = Hangs; _program.Half(pair) != -1; pair += 4) instances[Instance + _program.Half(pair + 2)].Parent = Instance + _program.Half(pair);
+        Slot.Word(0x54, 4); Slot.Phase = 0; Slot.Word(0x50, 0); Slot.Word(0x58, 0); Slot.Word(0x5c, 0xc);
+        Slot.Word(0x2c, unchecked((int)0xffd80000));
+        if (travel.DriftPlaced == 0) { travel.DriftPlaced = 1; Slot.Word(0x28, 0); Slot.Word(0x30, 0x480 << 16); }
+        else { Slot.Word(0x28, ((short)travel.DriftX << 12) + travel.DriftLowX); Slot.Word(0x30, ((short)travel.DriftZ << 12) + travel.DriftLowZ); }
+        Slot.Word(0x40, 0xb50); Slot.Word(0x38, 0xb50); Slot.Word(0x3c, 0); Slot.Half(0x4a, 1);
+        Keep(travel);
+    }
+
+    /// <summary>80088720.</summary>
+    public void Update(WorldMapLandmarkInstance[] instances, WorldMapTravelState travel, WorldMapCylinders cylinders)
+    {
+        Expect();
+        Slot.Word(0x50, (Slot.Word(0x50) + Slot.Word(0x54)) & 0xfff);
+        Slot.Word(0x58, (Slot.Word(0x58) + Slot.Word(0x5c)) & 0xfff);
+        var turns = new BattlingMatrix[2];
+        BattlingMath.RotMatrixYXZ(0, (short)Slot.Word(0x50), 0, ref turns[0]);
+        BattlingMath.RotMatrixYXZ(0, (short)Slot.Word(0x58), 0, ref turns[1]);
+        foreach (var (store, offset, matrix) in Copies)
+        {
+            if ((_program.Code(store) & 0xffff) != 0x20 + offset * 0x54) throw new InvalidDataException($"Unverified drifting object copy: {store:x8} holds {_program.Code(store):x8}.");
+            var target = instances[Instance + offset]; target.Rotation = turns[matrix]; target.Turned = true;
+        }
+        int x = Slot.Word(0x28), z = Slot.Word(0x30);
+        int dx = travel.YggdrasilX - (x >> 12), dy = (short)travel.YggdrasilY, dz = travel.YggdrasilZ - (z >> 12);
+        WorldMapSeaObjects.WrapUnits(_map, ref dx, ref dz);
+        int distance = BattlingMath.SquareRoot0(unchecked(dx * dx + dz * dz));
+        Slot.Half(0x4a, distance < 0x300 && dy < -0x240 ? 0 : 1);
+        int speed = Slot.Half(0x4a);
+        unchecked { x += Slot.Word(0x38) * speed; z += Slot.Word(0x40) * speed; }
+        WorldMapSeaObjects.Wrap(_map, ref x, ref z); Slot.Word(0x28, x); Slot.Word(0x30, z);
+        var body = instances[Instance + 12]; body.X = x >> 12; body.Y = Slot.Word(0x2c) >> 12; body.Z = z >> 12; body.Moved = true;
+        cylinders.Register(SlotIndex, x, Slot.Word(0x2c), z, 0x180, 0xc0);
+        Keep(travel);
+    }
+
+    private static readonly (long Address, uint Code)[] Words =
+    [
+        (0x80088594, 0x2463ee88), (0x800885a0, 0xaca20054), (0x800885b4, 0xaca2005c), (0x800885cc, 0x3c02ffd8), (0x800885d4, 0x3c020480), (0x800885e4, 0x8442ee82),
+        (0x800885ec, 0x9484ee80), (0x80088608, 0x8442ee86), (0x80088610, 0x9463ee84), (0x80088624, 0x24020b50), (0x80088640, 0xa423ee80), (0x80088654, 0xa422ee82),
+        (0x80088660, 0xa422ee84), (0x80088674, 0xa423ee86), (0x8008869c, 0x8c42c610), (0x800886c4, 0x9432b688), (0x800886ec, 0x0c02122d), (0x80088778, 0x9432b688),
+        (0x80088784, 0x30630fff), (0x80088790, 0x30420fff), (0x800887d4, 0x0c012a4b), (0x800887e8, 0x0c012a4b), (0x80088978, 0x9463ee60), (0x80088990, 0x8442ee62),
+        (0x800889a0, 0x9442ee64), (0x800889b4, 0x0c024d4d), (0x800889e0, 0x0c012313), (0x800889e8, 0x28420300), (0x80088a00, 0x2842fdc0), (0x80088a10, 0xa620004a),
+        (0x80088a14, 0xa622004a), (0x80088a5c, 0x0c024cd5), (0x80088ac0, 0xac4303f8), (0x80088ad0, 0x24060180), (0x80088ad4, 0x0c022ff5), (0x80088ad8, 0x240700c0),
+        (0x80088ae4, 0xa422ee80), (0x80088af8, 0xa422ee82), (0x80088b04, 0xa422ee84), (0x80088b18, 0xa423ee86),
+    ];
+}
