@@ -275,6 +275,7 @@ public sealed partial class FieldInterpreter
             // 8001b044, 8001b3a8): drawings are decoded on demand here, so the mode words are the whole effect.
             vm.Host.Control.Field |= 0xc000;
             vm.Host.PartyGearGraphics = vm.U8(2) != 0;                                         // 800b2268 = byte +2
+            vm.Host.PartyGearMode = vm.U8(2);
             vm.Advance(3);
         });
         Register(0x2d, static vm =>                                                          // 8009a024: an actor's drawn position into variables
@@ -733,8 +734,22 @@ public sealed partial class FieldInterpreter
             }
             Host.SetPartyActor(slot, Actor);                                  // 8005a444 + 4*slot
             bool gears = Host.PartyGearGraphics;                              // 800b2268
-            DrawPartySprite(Actor, character, slot);                   // 80076ac0 (800a09fc / 800a0afc)
-            actor.Drawing = new FieldSpriteSetup(slot, slot, 1, 0, gears ? 0x80 : slot, 1); actor.DrawnAsMember = gears;
+            if (gears)
+            {
+                // 800a09a4..800a09fc: 80076ac0(actor, s, table + table[1 + s + mode], 0, 0, (s + mode) | 0x80, 1) with s the
+                // character's VRAM slot (overlay bytes 800ae294 + character) and mode 800b2268: the field's own sprite member
+                // s + mode, CLUT bank 0.
+                int at = unchecked((int)0x800ae294u) + character, vramSlot = Host.OverlayHalf(at & ~1) >> (8 * (at & 1)) & 0xff, member = vramSlot + Host.PartyGearMode;
+                var setup = new FieldSpriteSetup(vramSlot, member, 0, 0, member | 0x80, 1);
+                Host.ActorSprite(Actor, setup); DrawingsMade++;
+                actor.Drawing = setup;
+            }
+            else
+            {
+                DrawPartySprite(Actor, character, slot);                   // 80076ac0 (800a0afc)
+                actor.Drawing = new FieldSpriteSetup(slot, slot, 1, 0, slot, 1);
+            }
+            actor.DrawnAsMember = gears;
             entity.Flags0 = (entity.Flags0 | 0x400) & ~0x300u;   // 800a0a04: -0x301 is ~0x300 (bit 0 kept)
             if (gears && Host.PartySlotInGear(slot))                          // +0x22b1 + slot
             {
