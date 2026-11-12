@@ -54,7 +54,7 @@ public static class FieldModelMeshes
 
     private static MeshBlock BuildBlock(FieldModelBlock block, VramPictureSet textures, bool fullPages, (int X, int Y)? textureOrigin, FieldLighting? lighting)
     {
-        var groups = new List<MeshGroup>(); var lookup = new Dictionary<(string, string, double, bool), MeshGroup>();
+        var groups = new List<MeshGroup>(); var lookup = new Dictionary<(string, string, double, bool, bool), MeshGroup>();
         int shapes = block.Morphs.Length;
         var morphValues = new double[shapes][];
         for (int shape = 0; shape < shapes; shape++)
@@ -67,11 +67,11 @@ public static class FieldModelMeshes
                 values[vertex * 3] = morph.Offsets[entry * 3] / 64.0; values[vertex * 3 + 1] = -morph.Offsets[entry * 3 + 1] / 64.0; values[vertex * 3 + 2] = morph.Offsets[entry * 3 + 2] / 64.0;
             }
         }
-        MeshGroup Group(string texture, string blend, double opacity, bool environment)
+        MeshGroup Group(string texture, string blend, double opacity, bool environment, bool unshaded = false)
         {
-            var key = (texture, blend, opacity, environment);
+            var key = (texture, blend, opacity, environment, unshaded);
             if (lookup.TryGetValue(key, out var found)) return found;
-            var group = new MeshGroup { Texture = texture, Blend = blend, Opacity = opacity, EnvironmentNormals = environment ? new() : null };
+            var group = new MeshGroup { Texture = texture, Blend = blend, Opacity = opacity, EnvironmentNormals = environment ? new() : null, Unshaded = unshaded };
             for (int shape = 0; shape < shapes; shape++) group.Morphs.Add(new());
             lookup[key] = group; groups.Add(group); return group;
         }
@@ -129,7 +129,9 @@ public static class FieldModelMeshes
             double opacity = blendMode == 0 ? 0.5 : 1.0, gain = blendMode == 3 ? 0.25 : 1.0;
             double[] color = primitive.Textured ? [1, 1, 1, 1] : [(primitive.Command & 255) / 255.0, (primitive.Command >> 8 & 255) / 255.0, (primitive.Command >> 16 & 255) / 255.0, 1];
             color = [color[0] * gain, color[1] * gain, color[2] * gain, color[3]];
-            var target = Group(texture, blend, opacity, false);
+            // A raw-textured primitive (command bit 0) draws its texels as they are: the GPU ignores its colour, so neither
+            // the back colour (fe 3f) nor any light reaches it.
+            var target = Group(texture, blend, opacity, false, primitive.Textured && primitive.RawTexture);
             var flatNormal = FlatNormal(primitive);
             bool vertexNormals = (block.Flags & 0x10) != 0 && block.SeparateNormals;
             ReadOnlySpan<int> order = corners == 4 ? [0, 1, 2, 3, 2, 1] : [0, 1, 2];
@@ -189,7 +191,7 @@ public static class FieldModelMeshes
         }
         foreach (var block in model.Blocks)
         {
-            var merged = new List<MeshGroup>(); var lookup = new Dictionary<(string, string, double, string?, bool), MeshGroup>();
+            var merged = new List<MeshGroup>(); var lookup = new Dictionary<(string, string, double, string?, bool, bool), MeshGroup>();
             foreach (var group in block.Groups)
             {
                 if (group.Texture != "")
@@ -199,7 +201,7 @@ public static class FieldModelMeshes
                     group.Texture = atlas;
                     if (group.EnvironmentNormals != null) { group.EnvironmentOrigin = [(double)x / width, (double)y / height]; group.EnvironmentSize = [(double)w / width, (double)h / height]; }
                 }
-                var key = (group.Texture, group.Blend, group.Opacity, group.Cull, group.EnvironmentNormals != null);
+                var key = (group.Texture, group.Blend, group.Opacity, group.Cull, group.EnvironmentNormals != null, group.Unshaded);
                 if (!lookup.TryGetValue(key, out var target)) { lookup[key] = group; merged.Add(group); continue; }
                 target.Vertices.AddRange(group.Vertices); target.Normals.AddRange(group.Normals); target.Uv.AddRange(group.Uv); target.Colors.AddRange(group.Colors);
                 if (group.EnvironmentNormals != null) target.EnvironmentNormals!.AddRange(group.EnvironmentNormals);
