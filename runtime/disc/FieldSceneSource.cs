@@ -55,6 +55,11 @@ public sealed class FieldSharedResources
     public PsxVram SharedVram { get; }
     public FieldCompassArt Compass { get; }
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<XenoDisc, FieldSharedResources> Cache = new();
+    /// <summary>The disc's shared field resources, read once per disc (every field load clones <see cref="SharedVram"/>;
+    /// nothing writes these).</summary>
+    public static FieldSharedResources For(XenoDisc disc) => Cache.GetValue(disc, static d => new FieldSharedResources(d));
+
     public FieldSharedResources(XenoDisc disc)
     {
         Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
