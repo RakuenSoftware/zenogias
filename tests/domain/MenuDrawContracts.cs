@@ -112,7 +112,11 @@ internal static class MenuDrawContracts
         int number = screen.TryGetProperty("merchant", out var m) ? m.GetInt32() : 1;
         if (!shop.Request(world, new PresentationReceipt(-1, 0, 1), number)) throw new Exception($"Gear merchant {number} did not open.");
         foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()))
-            if (code != 8 && !shop.Move(code)) throw new Exception($"The Gear merchant's first screen does not model pad code {code}.");
+        {
+            if (code == 8) continue;
+            if (code == 4 && !shop.Options) { if (!shop.OpenOptions(MenuGearShopScreen.OptionCount(MenuProgram.Load(disc, 8), shop.Selection))) throw new Exception("The Gear merchant's options did not open."); continue; }
+            if (!shop.Move(code)) throw new Exception($"The Gear merchant does not model pad code {code} here.");
+        }
         return shop;
     }
 
@@ -234,7 +238,7 @@ internal static class MenuDrawContracts
             }
             // The merchant (tests/validate_shop_draw_retail.py, merchant 1): its first screen, cursor on Buy (801cc9xx starts it at 2).
             // The Gear merchant (tests/validate_gear_shop_draw_retail.py, merchant 1): its first screen, the oracle's moves.
-            case "gear-main" or "gear-main-up" or "gear-main-down":
+            case "gear-main" or "gear-main-up" or "gear-main-down" or "gear-buy" or "gear-sell" or "gear-tune" or "gear-tune-moved" or "gear-buy-back":
                 MenuGearShopScreen.Main(MenuProgram.Load(disc, 8), XenoFont.Load(disc), MenuGearShopScreen.View(GearMerchant(disc, world, screen)), table); break;
             case "shop-main": MenuShopScreen.Main(MenuProgram.Load(disc, 7), XenoFont.Load(disc), 2, table); break;
             case "shop-sell-categories" or "shop-sell-categories-moved":
@@ -391,6 +395,8 @@ internal static class MenuDrawContracts
             var gearProgram = MenuProgram.Load(disc, 8); var gearVram = new MenuVram(gearProgram, XenoFont.Load(disc), disc);
             gearVram.MenuTexts(MenuGearShopScreen.ItemTextIds(gearProgram), MenuGearShopScreen.ItemRowBase);
             var shop = GearMerchant(disc, world, screen); int slot = shop.Pilot!.Gear.Id + 0xb;
+            // 801d5828: the open entry's option texts over the same strips (801cce90, row base 2).
+            if (shop.Options) gearVram.MenuTexts(MenuGearShopScreen.OptionTextIds(gearProgram, shop.Selection), MenuGearShopScreen.ItemRowBase);
             gearVram.GearShopName(world.Names.Resolve(slot, installed[slot]));
             return gearVram;
         }

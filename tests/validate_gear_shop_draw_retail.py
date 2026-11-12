@@ -29,7 +29,12 @@ from unicorn.mips_const import UC_MIPS_REG_V0, UC_MIPS_REG_SP, UC_MIPS_REG_RA
 MERCHANT = 1
 MECHA = 0x801dc000
 # The first screen (cursor on Buy, work+336h = 2); Up once (Tune-up), Down once (Sell).
-SCRIPTS = {'gear-main': [8] * 60, 'gear-main-up': [8] * 60 + [3] + [8] * 30, 'gear-main-down': [8] * 60 + [1] + [8] * 30}
+SCRIPTS = {'gear-main': [8] * 60, 'gear-main-up': [8] * 60 + [3] + [8] * 30, 'gear-main-down': [8] * 60 + [1] + [8] * 30,
+           # Confirm on Buy (Parts, Weapons), on Sell (Down first), on Tune-up (Up first: Fuel, Engine, Frame, Armor, cursor on
+           # its fourth), Tune-up moved Down once; Buy's options closed again (Cancel).
+           'gear-buy': [8] * 60 + [4] + [8] * 60, 'gear-sell': [8] * 60 + [1, 8, 8, 4] + [8] * 60,
+           'gear-tune': [8] * 60 + [3, 8, 8, 4] + [8] * 60, 'gear-tune-moved': [8] * 60 + [3, 8, 8, 4] + [8] * 60 + [1] + [8] * 30,
+           'gear-buy-back': [8] * 60 + [4] + [8] * 60 + [5] + [8] * 60}
 MERCHANTS = {}
 
 

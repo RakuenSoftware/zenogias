@@ -293,6 +293,18 @@ public static class MenuArcs
     /// </summary>
     public static void Dimmed(MenuProgram program, int cursor, Action<MenuPacket> add) => MenuMainScreen.Arc(program, cursor, packet => add(Faded(packet, 0x20)));
 
+    /// <summary>
+    /// The arc link's undim (the Gear merchant's 801cac20 = 801cec40, when [work+350h]+1192h drops back to 0): the dimmed
+    /// packets edited in place, semi-transparency and raw off cleared (SetSemiTrans 0, SetShadeTex 0) at colour 80h; the
+    /// texture page keeps the blend bit the dim set. They stay so until the arc is built again (the cursor moves).
+    /// </summary>
+    public static MenuPacket Undimmed(MenuPacket packet)
+    {
+        var words = (uint[])Faded(packet, 0x80).Words.Clone();
+        words[0] &= ~0x03000000u;
+        return new MenuPacket(words);
+    }
+
     public static MenuPacket Faded(MenuPacket packet, int level)
     {
         var words = (uint[])packet.Words.Clone();

@@ -51,7 +51,7 @@ public sealed class GearShopState
             Equipment.Recalculate(pilot);Pilot??=pilot;
         }
         if(Pilot==null)return false;
-        Campaign=world;Receipt=receipt;Merchant=_merchants[index];Result=GearShopResult.None;Selection=2;return true;
+        Campaign=world;Receipt=receipt;Merchant=_merchants[index];Result=GearShopResult.None;Selection=2;Options=ArcUndimmed=false;Option=OptionCount=0;return true;
     }
     /// <summary>
     /// The first screen's moves (801cde2c over the pad code work+325h, jump table 801c5010): 1 steps the cursor down the arc
@@ -60,9 +60,34 @@ public sealed class GearShopState
     public bool Move(int code)
     {
         if(!IsOpen)return false;
-        if(code==1){Selection=Selection==0?3:Selection-1;return true;}
-        if(code==3){Selection=Selection+1>=4?0:Selection+1;return true;}
+        if(Options)
+        {
+            // 801d5a20 (jump table 801c50c8): 1 down (0 wraps to the count - 1), 3 up (the count wraps to 0), 5 back.
+            if(code==1){Option=Option==0?OptionCount-1:Option-1;return true;}
+            if(code==3){Option=Option+1>=OptionCount?0:Option+1;return true;}
+            if(code==5){Options=false;ArcUndimmed=true;return true;}
+            return false;
+        }
+        // 801cdf7c: a moved cursor builds the arc again (801cd838), over the undimmed packets.
+        if(code==1){Selection=Selection==0?3:Selection-1;ArcUndimmed=false;return true;}
+        if(code==3){Selection=Selection+1>=4?0:Selection+1;ArcUndimmed=false;return true;}
         return false;
+    }
+    /// <summary>The arc's packets were undimmed in place when the options closed and not built since (801cac20's undim).</summary>
+    public bool ArcUndimmed { get; private set; }
+    /// <summary>Whether the open entry's options show (801d5828's loop) beside the dimmed arc.</summary>
+    public bool Options { get; private set; }
+    /// <summary>The option cursor (work+338h) and the open entry's option count (work+33ah).</summary>
+    public int Option { get; private set; }
+    public int OptionCount { get; private set; }
+    /// <summary>
+    /// Confirm on an entry other than Exit (801cdc68 -> 801d5828): the entry's options open, <paramref name="count"/> of them
+    /// (its row of the program's option table), the cursor on the first (801d5888), Tune-up's on its fourth (801d58b8).
+    /// </summary>
+    public bool OpenOptions(int count)
+    {
+        if(!IsOpen || Options || Selection==0 || count<=0)return false;
+        OptionCount=count;Option=Selection==3?3:0;Options=true;return true;
     }
     public bool SelectPilot(int id)
     {

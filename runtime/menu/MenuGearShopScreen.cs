@@ -6,7 +6,7 @@ namespace Xeno.Menu;
 /// <summary>What the Gear merchant's first screen shows: the arc cursor (work+336h: 0 Exit, 1 Sell, 2 Buy, 3 Tune-up), the
 /// pilot's Gear (801d9084 = record +a0h of the first character the merchant lists) with its name and the Gear record's HP
 /// (+60h), maximum HP (+64h), fuel (+38h), maximum fuel (+3ah) and weight (+68h).</summary>
-public sealed record MenuGearShopView(int Cursor, int Gear, uint Hp, uint MaxHp, uint Fuel, uint MaxFuel, uint Weight);
+public sealed record MenuGearShopView(int Cursor, int Gear, uint Hp, uint MaxHp, uint Fuel, uint MaxFuel, uint Weight, int? Option = null, bool ArcUndimmed = false);
 
 /// <summary>
 /// The Gear merchant (menu mode 5: kernel directory 16 file 8 at 801c5000, entry 801ce024), linked by its frame routine
@@ -37,14 +37,50 @@ public static class MenuGearShopScreen
     /// 28h x dh words) and the packet 801c7340 sets over it: x 10h..70h, y 20h..2dh, texels (0, 48h)..(60h, 55h).</summary>
     public const int NameX = 0x180, NameY = 0x48, NameWords = 0x28;
 
+    /// <summary>The options of each entry (801d69a0: rows of four (orb, label) pairs, ffffh absent, row = the main cursor;
+    /// 801cda0c builds them as the main menu's 801e8b4c), their text items (801d5828: 801cce90 over 801d6a24 + 4 for Tune-up,
+    /// placed by 801ccee8 with the offsets 801d6a40 + 10h for Tune-up, cursor places from index 4).</summary>
+    public const uint OptionTable = 0x801d69a0, OptionTexts = 0x801d6a24, OptionOffsets = 0x801d6a40;
+    public const int OptionPlaces = 4, TuneUp = 3;
+
+    /// <summary>The options of entry <paramref name="entry"/>: the row's pairs up to the first ffffh (801cc528's count, work+33ah).</summary>
+    public static int OptionCount(MenuProgram program, int entry)
+    {
+        int count = 0;
+        while (count < 4 && program.Word(OptionTable + (uint)(entry * 32 + count * 8)) != 0xffff) count++;
+        return count;
+    }
+
+    /// <summary>
+    /// The first screen (801cde18's frames) or, with <see cref="MenuGearShopView.Option"/>, an entry's options (801d58e4's
+    /// frames): the text item of the cursor's entry or option (801ca7e4), the cursor (801c959c at the entry's place, or the
+    /// option's place + 4), the L1 / R1 marks (801c962c), the arc (801cac20; dimmed while the options show: semi-transparent,
+    /// raw off at 20h, additive, as the main menu's 801ceca8), the options (801cb2e8 = 801cf308: labels, then orbs), the
+    /// Gear's panel and the merchant's mark.
+    /// </summary>
     public static void Main(MenuProgram program, XenoFont font, MenuGearShopView view, MenuOrderTable table)
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
-        // 801ca7e4: the text item of the cursor's entry ([work+33ch]+ch + item set by 801ccee8 for the cursor only).
-        Add(MenuShopScreen.TextItem(program, font, view.Cursor, ItemTexts, ItemOffsets, ItemRowBase, program.Word(CursorX + (uint)view.Cursor * 4), program.Word(CursorY + (uint)view.Cursor * 4)));
-        MenuMainScreen.Cursor(program, view.Cursor, Add, CursorX, CursorY);
+        if (view.Option is { } option)
+        {
+            int shift = view.Cursor == TuneUp ? 4 : 0, place = option + OptionPlaces;
+            Add(MenuShopScreen.TextItem(program, font, option, OptionTexts + (uint)shift, OptionOffsets + (uint)shift * 4, ItemRowBase, program.Word(CursorX + (uint)place * 4), program.Word(CursorY + (uint)place * 4)));
+            MenuMainScreen.Cursor(program, place, Add, CursorX, CursorY);
+        }
+        else
+        {
+            // 801ca7e4: the text item of the cursor's entry ([work+33ch]+ch + item set by 801ccee8 for the cursor only).
+            Add(MenuShopScreen.TextItem(program, font, view.Cursor, ItemTexts, ItemOffsets, ItemRowBase, program.Word(CursorX + (uint)view.Cursor * 4), program.Word(CursorY + (uint)view.Cursor * 4)));
+            MenuMainScreen.Cursor(program, view.Cursor, Add, CursorX, CursorY);
+        }
         for (int i = 0; i < 2; i++) program.Glyphs.Emit(Add, 0x164 + i, program.Word(MarkX + (uint)i * 4), 0x64);
-        MenuMainScreen.Arc(program, view.Cursor, Add, Entries, ArcTable);
+        if (view.Option is { } open)
+        {
+            MenuMainScreen.Arc(program, view.Cursor, packet => Add(MenuArcs.Faded(packet, 0x20)), Entries, ArcTable);
+            MenuArcs.Options(program, 0, view.Cursor, open, OptionCount(program, view.Cursor), Add, OptionTable);
+        }
+        else if (view.ArcUndimmed) MenuMainScreen.Arc(program, view.Cursor, packet => Add(MenuArcs.Undimmed(packet)), Entries, ArcTable);
+        else MenuMainScreen.Arc(program, view.Cursor, Add, Entries, ArcTable);
         Panel(program, view, Add);
         // 801c7340: the merchant's mark, glyph 166h at (108h, 18h), linked by 801c94cc([work+454h]+80h).
         program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
@@ -89,10 +125,18 @@ public static class MenuGearShopScreen
         return ids;
     }
 
+    /// <summary>The option texts of entry <paramref name="entry"/> (801d6a24 + 4 for Tune-up), rendered as the first screen's.</summary>
+    public static int[] OptionTextIds(MenuProgram program, int entry)
+    {
+        var ids = new int[Items]; uint at = OptionTexts + (entry == TuneUp ? 4u : 0u);
+        for (int i = 0; i < Items; i++) ids[i] = program.Byte(at + (uint)i);
+        return ids;
+    }
+
     /// <summary>The first screen of <paramref name="state"/>: its cursor and the pilot's Gear record.</summary>
     public static MenuGearShopView View(GearShopState state)
     {
         var gear = (state.Pilot ?? throw new InvalidOperationException("The Gear merchant has no pilot.")).Gear;
-        return new(state.Selection, gear.Id, unchecked((uint)gear.Hp), unchecked((uint)gear.MaxHp), unchecked((uint)gear.Fuel), unchecked((uint)gear.MaxFuel), unchecked((uint)(gear.Weight & 0xffff)));
+        return new(state.Selection, gear.Id, unchecked((uint)gear.Hp), unchecked((uint)gear.MaxHp), unchecked((uint)gear.Fuel), unchecked((uint)gear.MaxFuel), unchecked((uint)(gear.Weight & 0xffff)), state.Options ? state.Option : null, state.ArcUndimmed);
     }
 }
