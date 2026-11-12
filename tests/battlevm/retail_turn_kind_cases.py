@@ -20,6 +20,11 @@ Runs the battle overlay (disc 1 file 38, base 8006faf0, with the main executable
   (80072254), else +2d3 - 1 is the actor.
 * s2_chain: every instruction writing s2 in the frames between the field main loop's s2 = -1 (8007816c) and 80072324
   (none), from the disc's field overlay (file 36), executable and battle overlay.
+* module_clear: the module switch 80019acc (field 1, battle 2, world map 3: table 8001808c, 16 bytes each: entry, code end,
+  BSS end, clear flag) at 80019b4c..80019b6c over a RAM of 55h bytes: with the flag set, 80019560 zeroes the module's BSS
+  from code end + 4 to BSS end before the overlay is read (80019b74); the heap starts at BSS end + 4 (80019bdc 80031b10).
+  The battle's BSS (800c3a70..800d39f0) holds 800c3d64, so every battle starts with it 0; the world map's heap
+  (from 8009d810) covers the field bank 800c3a68..800c4267.
 * field_bank: field init 80070b3c..80070bb4 (field overlay) loads 800c3a68.. from the record's +1930h words: 800c3d64.
 * gear_rows: 800881b8(slot, target), the mounted row move, on random rows, counts and Gear spots.
 * foot_rows: 80087edc(slot, target), the on-foot row move, on random rows (eight), counts (0..5), member bytes, mounted
@@ -37,7 +42,7 @@ usage: retail_turn_kind_cases.py disc1.bin out.json [cases]
 import json, random, struct, sys
 from pathlib import Path
 from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_CODE, UC_HOOK_MEM_UNMAPPED, UcError
-from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_V0, UC_MIPS_REG_S2
+from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_V0, UC_MIPS_REG_S1, UC_MIPS_REG_S2
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from oracle.xenogears_disc import XenogearsDisc, unpack
@@ -131,6 +136,23 @@ def s2_chain(image):
                 if writes_s2(word): found.append(f'{name} {address:08x} {word:08x}')
     set_word = struct.unpack_from('<I', field, 0x8007816c - BATTLE)[0]
     return dict(scanned=scanned, writers=found, field_loop_set=f'{set_word:08x}')
+
+
+def module_clear(image):
+    with XenogearsDisc(image) as disc: exe = disc.executable()
+    load, size = struct.unpack_from('<II', exe, 24)
+    cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN); cpu.mem_map(0, 0x200000)
+    cases = []
+    for module in (1, 2, 3):
+        cpu.mem_write(0, b'\x55' * 0x200000); cpu.mem_write(P(load), exe[2048:2048 + size])
+        entry = 0x8001808c + module * 16; words = struct.unpack('<4I', bytes(cpu.mem_read(P(entry), 16)))
+        cpu.reg_write(UC_MIPS_REG_S1, entry); cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000)
+        cpu.emu_start(0x80019b4c, 0x80019b6c, count=2_000_000)
+        if words[3] and cpu.reg_read(UC_MIPS_REG_PC) != 0x80019b6c: raise RuntimeError('80019560 did not return')
+        half = lambda address: struct.unpack('<H', bytes(cpu.mem_read(P(address), 2)))[0]
+        cases.append(dict(module=module, entry=words[0], code_end=words[1], bss_end=words[2], flag=words[3], heap=words[2] + 4,
+                          mask_800c3d64=half(0x800c3d64), first=half(words[1]), cleared_first=half(words[1] + 4), last=half(words[2] - 4), past=half(words[2])))
+    return cases
 
 
 def field_bank(image, count):
@@ -387,9 +409,10 @@ def main():
         popups.append(dict(slot=slot, present=present, hp=hp, ep=ep, fuel=fuel, pose=pose,
                            numbers=[dict(record=c['pointer'] == BODY, amount=c['amount'], kind=c['kind']) for c in m.calls if c['name'] == 'number'],
                            after=dict(pose=m.r(BODY + 0xaf, 1)[0], program=struct.unpack('<I', m.r(BODY + 0x64, 4))[0])))
-    chain = s2_chain(image); bank = field_bank(image, count)
+    chain = s2_chain(image); bank = field_bank(image, count); modules = module_clear(image)
     Path(out).write_text(json.dumps(dict(dispatch=dispatch, automatic=automatic, results=results, boarding=boarding, followups=followups,
-                                         gear_rows=gear_rows, foot_rows=foot_rows, approaches=approaches, first_inputs=first_inputs, command_tables=tables, popups=popups, s2_chain=chain, field_bank=bank)))
+                                         gear_rows=gear_rows, foot_rows=foot_rows, approaches=approaches, first_inputs=first_inputs, command_tables=tables, popups=popups, s2_chain=chain, field_bank=bank, module_clear=modules)))
+    print('module clear: ' + ', '.join(f"module {c['module']} code end {c['code_end']:x} BSS end {c['bss_end']:x} flag {c['flag']} 800c3d64={c['mask_800c3d64']:x}" for c in modules))
     print(f's2 chain: {chain["scanned"]} instructions, s2 writers {chain["writers"]}, field loop 8007816c = {chain["field_loop_set"]}; '
           f'field bank: 80070b04 = {bank["restart_branch"]}, {sum(c["word"] == c["record"] for c in bank["cases"])}/{len(bank["cases"])} 800c3d64 = record +1930h+2fch')
     kinds = {}

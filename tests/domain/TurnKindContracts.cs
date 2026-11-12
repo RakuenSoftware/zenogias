@@ -198,11 +198,26 @@ internal static class TurnKindContracts
         if (bank.GetProperty("restart_branch").GetString() != "1460000d") throw new Exception("80070b04 does not branch to the bank load.");
         foreach (var item in bank.GetProperty("cases").EnumerateArray())
         {
-            // 800c3d64 after field init is the record's word at +1930h + 2fch: bank byte 2fch, which DiscFieldView.LeaveMainLoop
-            // hands to XenoWorld.AbilityTargetMask.
+            // 800c3d64 after field init is the record's word at +1930h + 2fch (bank byte 2fch, field BSS).
             if (item.GetProperty("word").GetInt32() != item.GetProperty("record").GetInt32()) throw new Exception($"Field bank case {bankCases}: {item}.");
             bankCases++;
         }
+        // The module switch zeroes each module's BSS (80019560): the battle's holds 800c3d64, the world map's heap starts below the field bank.
+        int modules = 0;
+        foreach (var item in root.GetProperty("module_clear").EnumerateArray())
+        {
+            int module = item.GetProperty("module").GetInt32(); modules++;
+            if (item.GetProperty("flag").GetInt32() != 1 || item.GetProperty("first").GetInt32() != 0x5555 || item.GetProperty("cleared_first").GetInt32() != 0 || item.GetProperty("past").GetInt32() != 0) throw new Exception($"Module {module} clear differs: {item}.");
+            if (module == 2)
+            {
+                if (item.GetProperty("mask_800c3d64").GetInt32() != 0) throw new Exception("The battle module switch does not clear 800c3d64.");
+                var cleared = NewWorld(); cleared.AbilityTargetMask = 0x1234; cleared.BeginBattle();
+                if (cleared.AbilityTargetMask != 0) throw new Exception("BeginBattle keeps 800c3d64 from before the battle module.");
+                cleared.EndBattle();
+            }
+            if (module == 3 && !(item.GetProperty("heap").GetInt64() <= 0x800c3a68)) throw new Exception("The world map's heap does not start below the field bank.");
+        }
+        if (modules != 3) throw new Exception("The module clear cases are missing.");
         int gearRows = 0, gearMoves = 0;
         foreach (var item in root.GetProperty("gear_rows").EnumerateArray())
         {
@@ -303,7 +318,7 @@ internal static class TurnKindContracts
         }
         if (dispatches < 100 || skipped == 0 || automaticTurns == 0 || attacks == 0 || ethers == 0 || guards == 0 || poorEthers == 0 || amounts == 0 || gears == 0 || boardings == 0 || chuchu == 0 || bart == 0 || bodyHeld == 0 || refusedPasses == 0 || emptyPasses == 0
             || gearMoves == 0 || firstGear == 0 || billy == 0 || chuchuTables == 0 || gearBodies == 0 || popups == gearBodies) throw new Exception($"Too few turn-kind cases of some kind: body_held={bodyHeld} refused={refusedPasses} empty={emptyPasses} gear_moves={gearMoves} first_gear={firstGear} billy={billy} chuchu={chuchuTables} gear_bodies={gearBodies}/{popups} chuchu_boardings={chuchu} bart={bart}.");
-        Console.WriteLine($"XENO_TURN_KIND_PASS dispatches={dispatches} skipped={skipped} automatic={automaticTurns} automatic_turns={automatic} attacks={attacks} ethers={ethers} gear_calls={gears} guards={guards} (poor_ethers={poorEthers}) endless_loops={hangs} turn_end_results={results} hp_ep={amounts} boardings={boardings} (loadout7={chuchu} loadout3={bart} field_bytes_set={fieldBytes} body_byte_held={bodyHeld}) follow_up_passes={followUps} (refused_at_ffffffff={refusedPasses} empty={emptyPasses}) s2_chain_instructions={chain.GetProperty("scanned").GetInt32()} field_bank={bankCases} gear_rows={gearRows} (moved={gearMoves}) foot_rows={footRows} (moved={footMoves} to_gear_row={footToGear}) approaches={approaches} (foot_to_mounted={approachToGear}) first_inputs={firstInputs} (gear_row={firstGear}) command_tables={tables} (billy_ammo={billy} chuchu_mounted={chuchuTables}) popups={popups} (gear_body={gearBodies})");
+        Console.WriteLine($"XENO_TURN_KIND_PASS dispatches={dispatches} skipped={skipped} automatic={automaticTurns} automatic_turns={automatic} attacks={attacks} ethers={ethers} gear_calls={gears} guards={guards} (poor_ethers={poorEthers}) endless_loops={hangs} turn_end_results={results} hp_ep={amounts} boardings={boardings} (loadout7={chuchu} loadout3={bart} field_bytes_set={fieldBytes} body_byte_held={bodyHeld}) follow_up_passes={followUps} (refused_at_ffffffff={refusedPasses} empty={emptyPasses}) s2_chain_instructions={chain.GetProperty("scanned").GetInt32()} field_bank={bankCases} module_clear={modules} gear_rows={gearRows} (moved={gearMoves}) foot_rows={footRows} (moved={footMoves} to_gear_row={footToGear}) approaches={approaches} (foot_to_mounted={approachToGear}) first_inputs={firstInputs} (gear_row={firstGear}) command_tables={tables} (billy_ammo={billy} chuchu_mounted={chuchuTables}) popups={popups} (gear_body={gearBodies})");
     }
 
     /// <summary>All eleven characters in the roster (8006ecf4's ability records), the first three active.</summary>

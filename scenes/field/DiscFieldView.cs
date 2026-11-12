@@ -160,21 +160,16 @@ public partial class DiscFieldView : Node3D
 
     /// <summary>
     /// 80078abc, the head of every exit of the field main loop (the battle launch 8007848c, the exits 800785a4 / 800785cc /
-    /// 80078668 / 800786ec): 800798bc writes the body byte 80059179 (<see cref="FieldMenus.StoreVariant"/>). The field's
-    /// variable bank (800c3a68..800c4267, field overlay data) is also the RAM the battle overlay's work word 800c3d64 lies in
-    /// (bank byte 0x2fc): whatever program runs next finds the bank's word there, so the campaign's
-    /// <see cref="XenoWorld.AbilityTargetMask"/> takes it (field init reloads the bank from the record at every start,
-    /// 80070b3c..80070bb4, the restart after a battle included, so a battle's value does not come back).
+    /// 80078668 / 800786ec): 800798bc writes the body byte 80059179 (<see cref="FieldMenus.StoreVariant"/>). (The field's
+    /// variable bank shares its RAM with the battle module's BSS, which the module switch zeroes: see
+    /// <see cref="XenoWorld.AbilityTargetMask"/>.)
     /// </summary>
     private void LeaveMainLoop()
     {
         var world = LiveCampaign; int controlled = Host.ControlledActor;
         int material = (uint)controlled < (uint)Interpreter.Entities.Length ? Host.Actor(controlled).Material : 0;
         State.Menus.StoreVariant(ref world.GearBodyByte, Host.PartyGearGraphics, material);
-        world.AbilityTargetMask = Interpreter.Variables.Read(AbilityTargetMaskByte, true) & 0xffff;
     }
-    /// <summary>800c3d64 - 800c3a68: the bank byte holding the battle's ability target mask.</summary>
-    public const int AbilityTargetMaskByte = 0x2fc;
 
     /// <summary>800adb08: the draw buffer index, 0 at field start (80070ab0), toggled by each frame's swap (80077dac -> 80073fe0 -> 80073f50).</summary>
     public int DrawBuffer { get; private set; }
