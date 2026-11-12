@@ -225,7 +225,14 @@ public partial class ValidateDiscOpening : Node
                     var texts = new List<string>();
                     foreach (var (actor, dialogue) in view.Field.Dialogues) texts.Add($"{actor} text=\"{dialogue.Label.Text.Replace("\n", " ")}\" box={dialogue.Panel.Position}/{dialogue.Panel.Size}");
                     string now = string.Join(" | ", texts);
-                    if (now != pending) { pending = now; settled = 0; }
+                    if (now != pending)
+                    {
+                        // A window confirmed away before its text stood still for 20 frames is still logged, with the text it
+                        // had last when it closed.
+                        if (pending != "" && pending != shown && !pending.Contains("text=\"\"", StringComparison.Ordinal) && now == "")
+                        { shown = pending; GD.Print($"DISC_OPENING dialogue tick={tick} field={view.FieldId} {pending} (closed)"); }
+                        pending = now; settled = 0;
+                    }
                     else if (++settled == 20 && window && now != shown && !now.Contains("text=\"\"", StringComparison.Ordinal))
                     {
                         shown = now; GD.Print($"DISC_OPENING dialogue tick={tick} field={view.FieldId} {now}");
