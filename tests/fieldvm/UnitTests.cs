@@ -153,22 +153,26 @@ internal static class UnitTests
         Check(!FieldMenuDispatch.Begin(vm) && host.Menus.Request == FieldMenus.None, "a button request is dropped when fe 50 disabled the menu meanwhile (80079a14)");
     }
 
-    // 800ace24: the in-Gear bytes against the snapshot taken when the menu opened; a change in a field with party Gear
-    // graphics needs the actor swap (800ad4d4 / 800acfd0), which stops with its address.
+    // 800ace24: the in-Gear bytes against the snapshot taken when the menu opened; in a field with party Gear graphics a
+    // changed slot's member boards (800ad4d4) or leaves (800acfd0) its Gear, the Gear actor running (800ad978).
     private static void MenuRidingFlagsMarkChangedSeats()
     {
         var code = Code(0x00, 0x00);
         var host = new UnboundFieldHost();
-        var (vm, _, _) = Build(1, new() { [(0, 0)] = 0, [(0, 3)] = 1 }, code, host);
+        var (vm, _, _) = Build(2, new() { [(0, 0)] = 0, [(0, 3)] = 1, [(1, 0)] = 0 }, code, host);
         vm.Start();
         host.Menus.Request = FieldMenus.MainMenu; FieldMenuDispatch.Begin(vm);
         host.InGear[1] = true;
         FieldMenuDispatch.End(vm);
         Check(host.Menus.SeatsAtOpen[0] == 0 && host.Menus.SeatsAtOpen[1] == 1, "800ace24 marks the slot whose in-Gear byte changed");
-        host.PartyGearGraphics = true; host.SetPartyActor(1, 0);
+        host.PartyGearGraphics = true; host.SetPartyActor(1, 0); vm.GearActors[1] = 1;
+        host.Positions[0] = new(0x10000, 0, 0x20000); host.Positions[1] = default;
         host.Menus.Request = FieldMenus.MainMenu; FieldMenuDispatch.Begin(vm); host.InGear[1] = false;
-        bool stopped = false; try { FieldMenuDispatch.End(vm); } catch (NotSupportedException error) { stopped = error.Message.Contains("800acfd0"); }
-        Check(stopped, "a Gear field's swap of a changed slot stops with 800acfd0");
+        host.Calls.Clear(); FieldMenuDispatch.End(vm);
+        Check(host.Calls.Contains("leave(1)") && host.DrawnObjects[0] == 1 && host.DrawnObjects[1] == 0, "a Gear field's changed slot leaves its Gear (800acfd0): the drawn objects are exchanged");
+        host.Menus.Request = FieldMenus.MainMenu; FieldMenuDispatch.Begin(vm); host.InGear[1] = true;
+        host.Calls.Clear(); FieldMenuDispatch.End(vm);
+        Check(host.Calls.Contains("board(1)") && host.DrawnObjects[0] == 0 && host.DrawnObjects[1] == 1, "and a slot now riding boards it again (800ad4d4)");
     }
 
     // Request 1 (fe 56): no rerun; the field is left for 8004f350's field at the entry fe 56 wrote (800adbec = 0).
