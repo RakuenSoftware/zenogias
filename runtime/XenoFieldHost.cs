@@ -173,6 +173,16 @@ public sealed partial class XenoFieldHost : IFieldHost
     public int MoveMask { get => Field.Input.MoveMask; set => Field.Input.MoveMask = value & 0xffff; }
     /// <summary>800c2694 (<see cref="XenoFieldState.Input"/>).</summary>
     public int PressedButtons => Field.Input.FramePressed;
+    /// <summary>Every scene actor's body takes no part in the scene's own actor collision (ActorPhysicsState.Collision): the
+    /// field's collision is the interpreter's (80084158) and its moves are the walk surface's.</summary>
+    private void RetireSceneCollision()
+    {
+        foreach (var id in Scene.Actors.Keys)
+        {
+            if (!Scene.ActorPhysics.TryGetValue(id, out var body)) Scene.ActorPhysics[id] = body = new ActorPhysicsState();
+            if (body.Collision != false) body.Collision = false;
+        }
+    }
     public int ActorLayer(int actor) => Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
     /// <summary>800adb68 (XenoFieldState.PlayerControlTick).</summary>
     public bool PlayerControlTicked { get => Field.PlayerControlTick; set => Field.PlayerControlTick = value; }
@@ -784,6 +794,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <summary>The actor stands at the 16.16 point (the scene node takes it; the engine keeps the position).</summary>
     public void MoveActorTo(int actor, Fixed3 position)
     {
+        RetireSceneCollision();
         var placed = Scene.SetActorPosition(Id(actor), ToScene(position));
         if (placed != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot move: {placed}.");
         if (Scene.Actors.TryGetValue(Id(actor), out var node)) _positions[actor] = (position, node.Position);
