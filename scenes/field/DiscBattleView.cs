@@ -122,7 +122,9 @@ public partial class DiscBattleView : Node3D
             }
             AddTargetMarkers(document, state, disc);
             AddEffectActors(document); AddModelActors(document); AddCloneActors(document);
-            Field = new FieldScene(); AddChild(Field);
+            // The arena is placed as (x, -y, z) / 64 like a field, a reflection, while the battle look-at 800bb844 (up 800c3730) is
+            // a proper rotation: drawn through the mirrored view (XenoHandedness), as the disc fields are.
+            Field = new FieldScene { MirrorView = XenoHandedness.MirrorView }; AddChild(Field);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
             var loaded = Field.LoadField(document, textures);
