@@ -244,6 +244,23 @@ public sealed class XenoVramPictures
         for (int row = 0; row < area.Size.Y; row++) words.Slice(row * area.Size.X, area.Size.X).CopyTo(_words.AsSpan((area.Position.Y + row) * Width + area.Position.X, area.Size.X));
         return Error.Ok;
     }
+    /// <summary>800a4748 / 800a476c: the displayed frame as the picture a MoveImage of the frame buffer leaves, a 320x224 opaque
+    /// texture of the frame's 15-bit words (<see cref="FrameWords"/>, each channel widened back to eight bits). A frame
+    /// buffer has no alpha: the viewport's alpha (0 where subtractive or additive effects drew) is not carried, so a
+    /// picture drawn additively over the next field adds the whole frame, dark pixels included. A word of 0 draws nothing
+    /// in retail; here it is black, which adds nothing and covers the cleared screen as black. Null without a drawn frame.</summary>
+    public static ImageTexture? CaptureDisplayPicture(FieldScene scene)
+    {
+        using var frame = CaptureDisplay(scene); if (frame == null) return null;
+        var words = FrameWords(frame); var pixels = new byte[words.Length * 4];
+        static byte Wide(int channel) => (byte)(channel << 3 | channel >> 2);
+        for (int index = 0; index < words.Length; index++)
+        {
+            int word = words[index];
+            pixels[index * 4] = Wide(word & 31); pixels[index * 4 + 1] = Wide(word >> 5 & 31); pixels[index * 4 + 2] = Wide(word >> 10 & 31); pixels[index * 4 + 3] = 255;
+        }
+        return ImageTexture.CreateFromImage(Image.CreateFromData(320, 224, false, Image.Format.Rgba8, pixels));
+    }
     /// <summary>The 15-bit words of a 320x224 frame: each channel keeps its top five bits, bit 15 clear.</summary>
     public static ushort[] FrameWords(Image frame)
     {
