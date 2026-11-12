@@ -108,6 +108,35 @@ public static class MenuGearShopScreen
         return false;
     }
 
+    /// <summary>The frames the options' unfold (801cd56c) shows for <paramref name="count"/> options: rounds of two frames with
+    /// the orbs of options 0..k-1, then two with their labels, while the round found no absent option (ffffh); at most four.</summary>
+    public static int OptionFrames(int count) => 4 * Math.Min(count, 4);
+
+    /// <summary>
+    /// Confirm on an entry: a frame with the arc dimmed and nothing else of the cursor's (no text item, the cursor's draw mode
+    /// alone), then 801cd56c(variant): round k = 1, 2, ... builds the orbs of options 0..k-1 (two frames), then their labels
+    /// (two frames), each at (a0h, 96h), linked as the settled options (labels, then orbs: 801cb2e8); the round that meets an
+    /// absent option (ffffh) shows no frame. <paramref name="frame"/> 0 is the dimmed frame. Returns false while it lasts.
+    /// </summary>
+    public static bool OptionsOpening(MenuProgram program, XenoFont font, MenuGearShopView view, int count, int frame, MenuOrderTable table)
+    {
+        if (frame > OptionFrames(count)) { Main(program, font, view, table); return true; }
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        for (int i = 0; i < 2; i++) program.Glyphs.Emit(Add, 0x164 + i, program.Word(MarkX + (uint)i * 4), 0x64);
+        MenuMainScreen.Arc(program, view.Cursor, packet => Add(MenuArcs.Faded(packet, 0x20)), Entries, ArcTable);
+        if (frame > 0)
+        {
+            int round = (frame - 1) / 4 + 1, orbs = round, labels = (frame - 1) % 4 >= 2 ? round : round - 1;
+            uint row = OptionTable + (uint)(view.Cursor * 32);
+            for (int i = 0; i < labels; i++) program.Glyphs.Emit(Add, program.Word(row + (uint)i * 8 + 4), 0xa0, 0x96);
+            for (int i = 0; i < orbs; i++) program.Glyphs.Emit(Add, program.Word(row + (uint)i * 8), 0xa0, 0x96);
+        }
+        Panel(program, view, Add);
+        program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
+        return false;
+    }
+
     /// <summary>
     /// 801ce82c's panel (while [work+33ch]+66h is set), in its link order: the name (801c7340's packet: raw off, colour 80h,
     /// page 6, the even text CLUT), the fourteen labels (+12a0h), then 801cf448's figures, each from the nine digits of

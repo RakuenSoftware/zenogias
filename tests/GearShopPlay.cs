@@ -48,7 +48,7 @@ public static class GearShopPlay
         for(int i=0;i<4 && shop.Options;i++)await Tap(node,"ui_cancel");
         for(int i=0;i<4 && shop.Selection!=entry;i++)await Tap(node,"ui_up");
         if(shop.Selection!=entry)throw new InvalidOperationException($"The Gear merchant's arc did not reach entry {entry}.");
-        await Tap(node,"ui_accept");
+        await Tap(node,"ui_accept");await Opened(node,menu);
         for(int i=0;i<4 && shop.Option!=option;i++)await Tap(node,"ui_down");
         if(!shop.Options || shop.Option!=option)throw new InvalidOperationException($"The Gear merchant's options did not reach option {option} of entry {entry}.");
         await Tap(node,"ui_accept");

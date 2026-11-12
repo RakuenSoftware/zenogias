@@ -39,8 +39,10 @@ public partial class GearShopMenu : CanvasLayer
     private int _listTicks,_messageFrames;
     /// <summary>The frame of the opening on show (<see cref="MenuGearShopScreen.Opening"/>), -1 once the loop runs.</summary>
     private int _openingFrame=-1;
+    /// <summary>The frame of the options' unfold on show (<see cref="MenuGearShopScreen.OptionsOpening"/>), -1 when none.</summary>
+    private int _optionsFrame=-1;
     /// <summary>The opening's frames (the arc unfolding, the marks) are on show; presses are lost meanwhile.</summary>
-    public bool Opening => _state!=null && _openingFrame>=0;
+    public bool Opening => _state!=null && (_openingFrame>=0 || _optionsFrame>=0);
     private double _accumulator;
     public bool IsOpen => _state!=null;
     public GearShopState? State => _state;
@@ -81,7 +83,7 @@ public partial class GearShopMenu : CanvasLayer
         {
             _program=MenuProgram.Load(disc,8);_font=XenoFont.Load(disc);_vram=new MenuVram(_program,_font,disc);_disc=disc;_presenter.Vram=_vram.Vram;
         }
-        _vramPilot=_vramTexts=-1;_vramPage="";_decorations=new();_decorating=false;_listTicks=0;_accumulator=0;_openingFrame=0;
+        _vramPilot=_vramTexts=-1;_vramPage="";_decorations=new();_decorating=false;_listTicks=0;_accumulator=0;_openingFrame=0;_optionsFrame=-1;
         if(_retailLayer==null || !IsInstanceValid(_retailLayer))
         {
             // Above the field's scene and dialogue layers, as the main menu.
@@ -127,6 +129,7 @@ public partial class GearShopMenu : CanvasLayer
             MenuGearShopListScreen.Question(program,_font!,state.Selection,fuel,_decorations,table,world.Gold);
         }
         else if(_openingFrame>=0){_vramPage="";if(MenuGearShopScreen.Opening(program,_font!,MenuGearShopScreen.View(state),_openingFrame,table))_openingFrame=-1;}
+        else if(_optionsFrame>=0 && state.Options){_vramPage="";if(MenuGearShopScreen.OptionsOpening(program,_font!,MenuGearShopScreen.View(state),state.OptionCount,_optionsFrame,table))_optionsFrame=-1;}
         else{_vramPage="";MenuGearShopScreen.Main(program,_font!,MenuGearShopScreen.View(state),table,_decorating?_decorations:null);}
         _presenter.Invalidate();
         var shown=_retailCanvas!.Show(_presenter.Polygons(table.Drawn()),MenuFramePresenter.Frame);
@@ -154,7 +157,7 @@ public partial class GearShopMenu : CanvasLayer
     public Error Press(int code)
     {
         if(_state is not { } state)return Error.InvalidParameter;
-        if(_openingFrame>=0)return Error.Ok;
+        if(_openingFrame>=0 || _optionsFrame>=0)return Error.Ok;
         bool sub=state.List!=null || state.Sale!=null || state.Refuelling;
         if(state.Sale!=null)state.SalePress(code);
         else if(state.List!=null)state.ListPress(code);
@@ -163,7 +166,8 @@ public partial class GearShopMenu : CanvasLayer
         else if(code==4 && !state.Options)
         {
             if(state.Selection==0){Close();return Error.Ok;}
-            state.OpenOptions(MenuGearShopScreen.OptionCount(_program!,state.Selection));
+            // 801cd56c: the options unfold over the next frames.
+            if(state.OpenOptions(MenuGearShopScreen.OptionCount(_program!,state.Selection))){_optionsFrame=0;_accumulator=0;}
         }
         else if(code==4)
         {
@@ -188,12 +192,12 @@ public partial class GearShopMenu : CanvasLayer
     public override void _PhysicsProcess(double delta)
     {
         if(_state is not { } state || _program==null)return;
-        if(_openingFrame>=0)
+        if(_openingFrame>=0 || _optionsFrame>=0)
         {
             _accumulator+=delta*60;bool advanced=false;
-            while(_accumulator>=1-.000001 && _openingFrame>=0){_accumulator-=1;_openingFrame++;advanced=true;}
+            while(_accumulator>=1-.000001 && (_openingFrame>=0 || _optionsFrame>=0)){_accumulator-=1;if(_openingFrame>=0)_openingFrame++;else _optionsFrame++;advanced=true;}
             if(advanced)DrawRetail(state);
-            if(_openingFrame<0)_accumulator=0;
+            if(_openingFrame<0 && _optionsFrame<0)_accumulator=0;
             return;
         }
         if(!_decorating && state.List==null && state.Sale==null && !state.Refuelling)return;

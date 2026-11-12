@@ -316,6 +316,35 @@ internal static class MenuDrawContracts
         return gear;
     }
 
+    /// <summary>
+    /// Frame <paramref name="frame"/> of a Gear merchant session as the program shows it: its opening (the pad is read, not
+    /// acted on), then the loop, where the code read in a frame acts on the next (a Confirm on an entry: the options' unfold,
+    /// whose frames read the pad without acting on it).
+    /// </summary>
+    private static void GearFrame(XenoDisc disc, XenoWorld world, JsonElement screen, int frame, MenuOrderTable table)
+    {
+        var program = MenuProgram.Load(disc, 8); var font = XenoFont.Load(disc); var catalogs = DiscMenuCatalogs.For(disc);
+        var shop = new GearShopState(catalogs.GearEquipment, catalogs.GearMerchants);
+        if (!shop.Request(world, new PresentationReceipt(-1, 0, 1), screen.TryGetProperty("merchant", out var m) ? m.GetInt32() : 1)) throw new Exception("The Gear merchant did not open.");
+        var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).ToArray();
+        int opening = MenuGearShopScreen.UnfoldSteps * 2 + 1, unfolding = -1, unfoldFrom = 0;
+        for (int k = 0; k <= frame; k++)
+        {
+            if (k == frame)
+            {
+                if (k < opening) MenuGearShopScreen.Opening(program, font, MenuGearShopScreen.View(shop), k, table);
+                else if (unfolding >= 0) MenuGearShopScreen.OptionsOpening(program, font, MenuGearShopScreen.View(shop), shop.OptionCount, k - unfoldFrom, table);
+                else MenuGearShopScreen.Main(program, font, MenuGearShopScreen.View(shop), table);
+                return;
+            }
+            if (k < opening - 1) continue;
+            if (unfolding >= 0) { if (k - unfoldFrom >= MenuGearShopScreen.OptionFrames(shop.OptionCount)) unfolding = -1; else continue; }
+            int code = k < codes.Length ? codes[k] : 8; if (code == 8) continue;
+            if (code == 4 && !shop.Options) { shop.OpenOptions(MenuGearShopScreen.OptionCount(program, shop.Selection)); unfolding = 0; unfoldFrom = k + 1; continue; }
+            shop.Move(code);
+        }
+    }
+
     /// <summary>Frame <paramref name="frame"/> of an animated screen (the oracle's recording from the program's start).</summary>
     private static string[]? Animated(string name, XenoDisc disc, MenuProgram program, JsonElement screen, int frame)
     {
@@ -325,7 +354,7 @@ internal static class MenuDrawContracts
         {
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
             case "shop-main": MenuShopScreen.Opening(MenuProgram.Load(disc, 7), XenoFont.Load(disc), 2, frame, table); break;
-            case "gear-main": MenuGearShopScreen.Opening(MenuProgram.Load(disc, 8), XenoFont.Load(disc), MenuGearShopScreen.View(GearMerchant(disc, world, screen)), frame, table); break;
+            case "gear-main" or "gear-buy" or "gear-tune": GearFrame(disc, world, screen, frame, table); break;
             default: return null;
         }
         return table.Drawn().SelectMany(static packet => packet.Lines()).ToArray();
