@@ -198,6 +198,8 @@ public sealed class WorldMapShip
     /// (8008e5d8), 6 and 7 shown (8008e5f4). The ship does not move and its saved cells are not stored.</summary>
     public void Resume(int travelMode)
     {
+        // The update does not run this frame, so the ship makes no emitter call.
+        Calls.Clear(); Refused.Clear();
         switch (travelMode)
         {
             case 1: Y = _map.GroundHeight(X, Z); Lift = 0; break;

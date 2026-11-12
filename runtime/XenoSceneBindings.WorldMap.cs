@@ -133,6 +133,9 @@ public sealed partial class XenoSceneBindings
     {
         var scene = _scene; string key = (slot + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (!scene.Actors.TryGetValue(key, out var body)) return;
+        // The member tasks register no cylinder (only 8008bfd4's owners: the hull, the objects): the leader walks through them, so
+        // the drawn members never block it (the engine would collide with a visible character actor).
+        if (scene.ActorPhysics.GetValueOrDefault(key)?.Collision != false) scene.SetActorPhysics(key, collision: false);
         (int X, int Z, int Heading, bool Hidden, bool Walking)? task = WorldMapEncounters.InGear(world, slot)
             ? encounters.Followers[slot - 1] is { } follower ? (follower.X, follower.Z, follower.Heading, follower.Hidden, follower.Pose == 1) : null
             : encounters.Members[slot - 1] is { } member ? (member.X, member.Z, member.Heading, member.Hidden, member.Pose == 1) : null;

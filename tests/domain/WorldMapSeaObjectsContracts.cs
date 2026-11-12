@@ -190,8 +190,9 @@ internal static class WorldMapSeaObjectsContracts
                     ComparePackets($"{where} return", returned.GetProperty("packets"));
                 }
                 // After the return the runner passes the ship's slot through its resume init 8008e4f4 once instead of the update
-                // (WorldMapShip does not model that init; the ship stands that frame as retail's does).
-                if (!(row.TryGetProperty("ship_resumed", out var resumed) && resumed.GetInt32() == 1)) ship.Frame(G("held"), G("pressed"), 0, surface, travel);
+                // (WorldMapShip.Resume: the ship stands that frame and makes no emitter call).
+                if (row.TryGetProperty("ship_resumed", out var resumed) && resumed.GetInt32() == 1) ship.Resume(travel.TravelMode(false));
+                else ship.Frame(G("held"), G("pressed"), 0, surface, travel);
                 objects.Advance(objects.Frame(travel, progress)); surface.Advance();
                 if (ship.X != G("x") || ship.Z != G("z") || ship.Y != G("y") || ship.Heading != G("heading") || ship.State != G("state"))
                     throw new Exception($"{where}: ship ({ship.X},{ship.Y},{ship.Z}) h{ship.Heading:x} state {ship.State}, retail ({G("x")},{G("y")},{G("z")}) h{G("heading"):x} state {G("state")}.");
