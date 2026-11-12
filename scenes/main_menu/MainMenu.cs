@@ -33,7 +33,7 @@ public partial class MainMenu : CanvasLayer
     public Error Present(XenoWorld world,int variant,int requestMode,Action closed)
     {
         if(Catalog==null || IsOpen || !State.Open(world,variant,requestMode))return Error.InvalidParameter;
-        _closed=closed;Build();Refresh("");return Error.Ok;
+        _closed=closed;_menuVram=null;Build();Refresh("");return Error.Ok;
     }
     private void Close()
     {
@@ -54,8 +54,9 @@ public partial class MainMenu : CanvasLayer
         // above the scene's screen and dialogue layers and the map's minimap.
         Layer=60;
         Clear();_root=new Control();_root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);AddChild(_root);
-        var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);
-        var margin=new MarginContainer();margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
+        // With the menu program's drawing (DrawTop) the text panel below is kept for validators only and not shown.
+        if(!DrawsRetail){var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);}
+        var margin=new MarginContainer {Visible=!DrawsRetail};margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
         var layout=new VBoxContainer();margin.AddChild(layout);
         layout.AddChild(new Label {Text="Menu",HorizontalAlignment=HorizontalAlignment.Center});
         var columns=new HBoxContainer {SizeFlagsVertical=Control.SizeFlags.ExpandFill};columns.AddThemeConstantOverride("separation",48);layout.AddChild(columns);
@@ -91,6 +92,7 @@ public partial class MainMenu : CanvasLayer
             _entries[entry].Modulate=cursor?new Color(1,.9f,.35f):disabled?new Color(1,1,1,.4f):Colors.White;
         }
         _status.Text=status;
+        DrawTop();
     }
     /// <summary>One original pad input: up, down, left, right, accept or cancel.</summary>
     public MainMenuResult Press(string input)
