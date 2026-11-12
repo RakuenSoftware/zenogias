@@ -42,12 +42,15 @@ public partial class ValidateDiscOpening : Node
             // New Game, chosen on the title's load screen (Continue, the slot list) as a player loads it, and the route resumes
             // after its N-th save step.
             string saveDir = ""; int continueSlot = 0, saves = 0;
+            // --end-after-route: the run ends 300 frames after its last route step (a final capture of where it stands).
+            bool endAfterRoute = false; int routeDoneTick = -1;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
                 else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) _capture = arg[10..];
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = arg[7..].Split(',');
                 else if (arg == "--battles") battles = true;
+                else if (arg == "--end-after-route") endAfterRoute = true;
                 else if (arg.StartsWith("--escape-share=", StringComparison.Ordinal)) RouteBattlePlayer.EscapeShare = double.Parse(arg[15..], System.Globalization.CultureInfo.InvariantCulture);
                 else if (arg.StartsWith("--save-dir=", StringComparison.Ordinal)) saveDir = arg[11..];
                 else if (arg.StartsWith("--continue=", StringComparison.Ordinal)) continueSlot = int.Parse(arg[11..]);
@@ -351,6 +354,11 @@ public partial class ValidateDiscOpening : Node
                 }
                 else if (want == null && !(control && routeIndex < route.Count && route[routeIndex].Field == loop.DiscField!.FieldId)) { confirmAge++; if (confirmAge % 12 < 2) want = "ui_accept"; }
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
+                if (endAfterRoute && route.Count > 0 && routeIndex >= route.Count)
+                {
+                    if (routeDoneTick < 0) { routeDoneTick = tick; GD.Print($"DISC_OPENING route done tick={tick} field={loop.FieldId} progress={loop.Campaign?.Variables.Read(0, false)}"); }
+                    else if (tick - routeDoneTick >= 300) break;
+                }
                 if (jumpWant != jumpHeld) { Press("field_jump", jumpWant); jumpHeld = jumpWant; }
                 jumpWant = false;
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
