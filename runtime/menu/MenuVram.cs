@@ -115,12 +115,33 @@ public sealed class MenuVram
         TextPair(Accessory(accessories[2]), null, 0x140, 0x27 + 0xd, 0x28);
     }
 
-    /// <summary>Equip (801e0f78 -> 801de2c8) for a member: its labels (801e8018(6, ..., 801ea558 + character*6) -> the pair
-    /// uploads of 801e7e68, vbase 4) and the member's equipment rows (801d8ea4).</summary>
-    public void EquipPage(int character, int weapon, ReadOnlySpan<int> accessories)
+    /// <summary>Equip (801e0f78 -> 801de2c8(0)): its labels (801e8018(6, ..., 801ea558, the character screen's set) -> the pair
+    /// uploads of 801e7e68, vbase 4) and the rows 801d8ea4 names (<see cref="EquipScreenState.Named"/>: page 0 the weapon and
+    /// accessories, page 1 the four ammunition rows, weapon names).</summary>
+    public void EquipPage(ReadOnlySpan<int> named, int page)
     {
-        Span<int> texts = stackalloc int[6]; for (int i = 0; i < 6; i++) texts[i] = _program.Byte(0x801ea558 + (uint)(character * 6 + i));
-        MenuTexts(texts, 4); EquipmentRows(weapon, accessories);
+        Span<int> texts = stackalloc int[6]; for (int i = 0; i < 6; i++) texts[i] = _program.Byte(0x801ea558 + (uint)i);
+        MenuTexts(texts, 4);
+        if (page == 0) { EquipmentRows(named[0], named[1..]); return; }
+        var system = ResourceContainer.Split(XenoDisc.Unpack(_disc!.DirectoryFile(1, 5)));
+        for (int row = 0; row < 4; row += 2) TextPair(BattleInterfaceSource.Entry(system[23], named[row]), BattleInterfaceSource.Entry(system[23], named[row + 1]), 0x140 + (row / 2 & 1) * 0x20, 0x27 + row / 4 * 0xd, 0x28);
+    }
+
+    /// <summary>
+    /// The Equip list (801de5cc): each candidate with an id, its name (80033848 / 800337e8) in the low bits and its quantity in
+    /// the high bits of one 28h x dh upload at (180h + (i&amp;1)*18h, 80h + (i/2)*dh), in row order; then 801dff5c's three
+    /// description lines (80033728 over work[434h]+a00h + 4*table), each alone in the low bits at (180h + ((line+8)&amp;1)*18h,
+    /// 80h + ((line+8)/2)*dh).
+    /// </summary>
+    public void EquipList(MenuEquipView view, MenuText text)
+    {
+        if (view.Rows != null)
+            for (int i = 0; i < view.Rows.Length; i++)
+                if (view.Rows[i] is { } row)
+                    TextPair(view.ListAccessory ? text.AccessoryName(row.Item) : text.WeaponName(row.Item), text.Quantity(row.Quantity), 0x180 + (i & 1) * 0x18, 0x80 + (i >> 1) * 0xd, 0x28);
+        if (view.Described == 0) return;
+        for (int line = 0; line < 3; line++)
+            TextPair(text.EquipDescription(view.DescribedTable, view.Described, line), null, 0x180 + ((line + 8) & 1) * 0x18, 0x80 + ((line + 8) >> 1) * 0xd, 0x28);
     }
 
     /// <summary>801d8ea4: the equipment rows of a character page, each pair of rows one text pair of 28h x dh words at

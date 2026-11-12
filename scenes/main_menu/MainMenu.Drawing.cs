@@ -85,11 +85,16 @@ public partial class MainMenu
     {
         if (_program == null || _equip is not { } equip || State.Campaign is null) return;
         if (_menuVram == null) LoadMenuVram();
-        var record = equip.Character; _menuVram!.EquipPage(record.Id, record.WeaponId, record.Accessories); _presenter.Invalidate();
+        var view = MenuEquipScreen.View(_drawingDisc!, _program, equip, State.Cursor, State.Members, _equipListTicks);
+        _menuVram!.EquipPage(equip.Named, equip.Page); _menuVram.EquipList(view, MenuText.For(_drawingDisc!)); _presenter.Invalidate();
         var table = new MenuOrderTable();
-        MenuEquipScreen.Draw(_program, MenuEquipScreen.View(_drawingDisc!, _program, equip, State.Cursor, State.Members), table);
+        MenuEquipScreen.Draw(_program, view, table);
         Show(table);
     }
+
+    /// <summary>Calls of the list cursor 801db0a8 while an Equip list is open (one per shown frame; 801e0de4 / 801e0e7c add
+    /// one as the list closes).</summary>
+    private int _equipListTicks;
 
     /// <summary>The Gear entry (801e23cc) on the member's Gear: the page's strips, then its elements.</summary>
     private void DrawGear()
@@ -177,6 +182,7 @@ public partial class MainMenu
         // The Items list cursor steps its glyph every sixth call (801db0a8): redraw when the step changes.
         if (_items != null && _file == null && !_items.Targeting && ++_itemListTicks % 6 == 0) { DrawItems(); return; }
         if (_abilities != null && DrawsAbilities && !_abilities.Targeting) { if (++_abilityListTicks % 6 == 0) DrawAbilities(); return; }
+        if (_equip is { ListOpen: true } && _gearEquip == null) { if (++_equipListTicks % 6 == 0) DrawEquip(); return; }
         if (world.PlayTime / 60 == _drawnTime) return;
         if (_items != null) { if (_file == null && !_items.Targeting) DrawItems(); return; }
         if (_file == null && _gearEquip == null && _gearAbilities == null && _equip == null && _abilities == null && _skills == null)

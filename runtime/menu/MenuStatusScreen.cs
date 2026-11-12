@@ -120,7 +120,7 @@ public sealed class MenuText
     private readonly XenoFont _font; private readonly byte[] _menu, _weapons, _accessories, _gearWeapons, _gearAccessories, _items, _itemText, _ethers, _etherText; private readonly XenoDisc _disc;
     private readonly XenoNameCodes _codes; private readonly byte[] _itemRecords; private readonly byte[][] _techniques;
     private readonly byte[] _shopWeaponText, _shopAccessoryText, _shopItemText, _weaponRecords, _accessoryRecords;
-    private readonly byte[][] _gearPartNames, _gearPartText;
+    private readonly byte[][] _gearPartNames, _gearPartText, _equipText;
     private MenuText(XenoDisc disc)
     {
         _disc = disc; _font = XenoFont.Load(disc);
@@ -140,6 +140,9 @@ public sealed class MenuText
         // descriptions of its Buy list (work[450h]+4634h, +4638h, +4630h).
         // 801c68a0..801c68e4: members 1 and 2 (+8, +ch) the weapon and accessory records ([work+330h]+0, +4), 16 bytes each.
         _weaponRecords = XenoDisc.Unpack(tables[1]); _accessoryRecords = XenoDisc.Unpack(tables[2]);
+        // 801c76fc..801c7788 (the Equip entry): members 52..55 (+d4h..+e0h) the character weapon, character accessory, Gear
+        // weapon and Gear accessory descriptions (work[434h]+a00h..+a0ch), three lines per id (80033728(table, id*3 + line)).
+        _equipText = [XenoDisc.Unpack(tables[52]), XenoDisc.Unpack(tables[53]), XenoDisc.Unpack(tables[54]), XenoDisc.Unpack(tables[55])];
         _shopWeaponText = XenoDisc.Unpack(tables[39]); _shopAccessoryText = XenoDisc.Unpack(tables[40]); _shopItemText = XenoDisc.Unpack(tables[41]);
         // The Gear merchant (801c6b80..801c6c9c): members 44, 45, 46 (+b4h, +b8h, +bch) the armour, frame and engine names
         // (work[450h]+4648h, +464ch, +4650h), members 47, 48, 49, 50, 51 (+c0h..+d0h) the armour, frame, engine, Gear weapon and
@@ -151,6 +154,9 @@ public sealed class MenuText
     /// <summary>A Gear part's name by kind (0 armour, 1 frame, 2 engine: 80033728 over work[450h]+4648h / +464ch / +4650h;
     /// 3 accessory 80033a2c, 4 weapon 80033a5c).</summary>
     public byte[]? GearPartName(int kind, int id) => BattleInterfaceSource.Entry(_gearPartNames[kind], id);
+    /// <summary>801dff5c: line <paramref name="line"/> (0..2) of an Equip description, by table (0 character weapon, 1 character
+    /// accessory, 2 Gear weapon, 3 Gear accessory: work[434h]+a00h + 4*table).</summary>
+    public byte[]? EquipDescription(int table, int id, int line) => BattleInterfaceSource.Entry(_equipText[table], id * 3 + line);
     /// <summary>A Gear part's description by kind (801d3c78: 80033728 over work[450h]+463ch, +4640h, +4644h, +4638h, +4634h).</summary>
     public byte[]? GearPartDescription(int kind, int id) => BattleInterfaceSource.Entry(_gearPartText[kind], id);
     /// <summary>A character weapon's 16-byte record ([work+330h]+0): +0 the class mask, +6 the type, +ch the power.</summary>
@@ -235,18 +241,22 @@ public static class MenuStatBlock
 {
     /// <summary>
     /// Labels: glyph 801ea45c[page*7 + row] at (x + 801e9d40[row], y + 801e9d5c[row]), odd rows raw-off at 40h (801d8064..).
-    /// Rows: the bar (801d827c colour 0: ffh, 80h, 80h on top fading to black, a POLY_G4 at (x + 801e9d78, y + 801e9d7c +
-    /// 8*row), 6 high, value*100/max*64/100 wide (801d84b4; max of both value sets, 801d85dc)) and the value's digits 5..8 of
-    /// 801c80b8 by position at (x + 801e9d80 + 8*i, y + 801e9d84 + 8*row), odd rows raw-off at 40h (801d83ac). The comparison
-    /// bar and arrow of an Equip preview (+2228h, +1770h) are drawn only when the values differ, which is not reproduced.
+    /// Rows (801d8644 over the values A and B, both T+b8h unless an Equip list is open, then A the snapshot's work[360h]+280h):
+    /// the bar (801d827c colour 0: ffh, 80h, 80h on top fading to black, a POLY_G4 at (x + 801e9d78, y + 801e9d7c + 8*row),
+    /// 6 high, A*100/max*64/100 wide (801d84b4; max of both value sets, 801d85dc)) and A's digits 5..8 of 801c80b8 by
+    /// position at (x + 801e9d80 + 8*i, y + 801e9d84 + 8*row), odd rows raw-off at 40h (801d83ac). With the compare flag
+    /// (work[35ch]+32f2h, <paramref name="compared"/>) each row also links, first, the change bar (+2228h: colour 2, ffh 0 0, for
+    /// B &gt;= A, at the bar's end; colour 3, 0 0 ffh, for a fall, ending at the bar's end; |B-A|*100/max*64/100 wide) and,
+    /// when B differs, the sign (glyph e3h or e5h at x + 801e9d80 + 20h) and |B-A|'s digits 6..8 left-aligned from + 28h
+    /// (+1770h), shaded 80h, 40h, 40h for a rise, 40h, 40h, 80h for a fall (801d83ac modes 0 and 1).
     /// </summary>
-    public static void Draw(MenuProgram program, int x, int y, int page, CharacterDisplayStats shown, CharacterDisplayStats compare, Action<MenuPacket> add) =>
+    public static void Draw(MenuProgram program, int x, int y, int page, CharacterDisplayStats shown, CharacterDisplayStats compare, Action<MenuPacket> add, bool compared = false) =>
         Draw(program, x, y, page, [shown.Attack, shown.Hit, shown.Defence, shown.Evade, shown.Ether, shown.EtherDefence, shown.Agility],
-            [compare.Attack, compare.Hit, compare.Defence, compare.Evade, compare.Ether, compare.EtherDefence, compare.Agility], add);
+            [compare.Attack, compare.Hit, compare.Defence, compare.Evade, compare.Ether, compare.EtherDefence, compare.Agility], add, compared);
 
     /// <summary>The block over the page's rows of values (page 0 the seven character values, page 1 the Gear's six: attack,
-    /// defence, ether defence, response, agility, ether amplification).</summary>
-    public static void Draw(MenuProgram program, int x, int y, int page, int[] values, int[] other, Action<MenuPacket> add)
+    /// defence, ether defence, response, agility, ether amplification): <paramref name="values"/> A, <paramref name="other"/> B.</summary>
+    public static void Draw(MenuProgram program, int x, int y, int page, int[] values, int[] other, Action<MenuPacket> add, bool compared = false)
     {
         int rows = 7 - page;
         for (int row = 0; row < rows; row++)
@@ -260,20 +270,52 @@ public static class MenuStatBlock
         foreach (var v in values) max = Math.Max(max, (ushort)v);
         foreach (var v in other) max = Math.Max(max, (ushort)v);
         Span<int> digits = stackalloc int[MainMenuPanel.NumberDigits];
+        int digitX = x + program.Word(0x801e9d80), digitY = y + program.Word(0x801e9d84);
         for (int row = 0; row < rows; row++)
         {
-            int percent = values[row] * 100 / max, width = percent * 64 / 100;
+            int width = Width(values[row], max);
             int bx = x + program.Word(0x801e9d78), by = y + program.Word(0x801e9d7c) + 8 * row;
+            if (compared)
+            {
+                int change = other[row] - values[row], amount = Math.Abs(change), changeWidth = Width(amount, max);
+                int at = change >= 0 ? bx + width : bx + width - changeWidth;
+                add(MenuPacket.ShadedQuad([(at, by), (at + changeWidth, by), (at, by + 6), (at + changeWidth, by + 6)], [change >= 0 ? 0x0000ff : 0xff0000, change >= 0 ? 0x0000ff : 0xff0000, 0, 0], semi: false));
+                if (change != 0)
+                {
+                    uint shade = change > 0 ? 0x404080u : 0x804040u;
+                    var glyphs = new System.Collections.Generic.List<MenuPacket>();
+                    program.Glyphs.Emit(glyphs.Add, change > 0 ? 0xe3 : 0xe5, digitX + 0x20, digitY + 8 * row);
+                    MainMenuPanel.Number((uint)amount, digits);
+                    int place = 0x28;
+                    for (int i = 6; i < 9; i++)
+                    {
+                        if (digits[i] == MainMenuPanel.Blank) continue;
+                        program.Glyphs.Emit(glyphs.Add, digits[i], digitX + place, digitY + 8 * row); place += 8;
+                    }
+                    foreach (var packet in glyphs) add(Shade(packet, shade));
+                }
+            }
             add(MenuPacket.ShadedQuad([(bx, by), (bx + width, by), (bx, by + 6), (bx + width, by + 6)], [0x8080ff, 0x8080ff, 0, 0], semi: false));
             MainMenuPanel.Number((uint)values[row], digits);
             for (int i = 0; i < 4; i++)
             {
                 if (digits[5 + i] == MainMenuPanel.Blank) continue;
                 var packets = new System.Collections.Generic.List<MenuPacket>();
-                program.Glyphs.Emit(packets.Add, digits[5 + i], x + program.Word(0x801e9d80) + 8 * i, y + program.Word(0x801e9d84) + 8 * row);
+                program.Glyphs.Emit(packets.Add, digits[5 + i], digitX + 8 * i, digitY + 8 * row);
                 foreach (var packet in packets) add(row % 2 == 1 ? Dim(packet) : packet);
             }
         }
+    }
+
+    /// <summary>801d84b4: a value's bar width, value*100/max*64/100.</summary>
+    private static int Width(int value, int max) => value * 100 / max * 64 / 100;
+
+    /// <summary>SetShadeTex(off) with a colour (801d83ac).</summary>
+    private static MenuPacket Shade(MenuPacket packet, uint colour)
+    {
+        var words = (uint[])packet.Words.Clone();
+        words[0] = (words[0] & 0xfe000000) | colour;
+        return new MenuPacket(words);
     }
 
     /// <summary>SetShadeTex(off) with colour 40h (801d8090.., 801d83ac mode 2).</summary>

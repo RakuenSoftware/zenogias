@@ -261,6 +261,23 @@ internal static class MenuDrawContracts
         return MenuAbilitiesScreen.View(disc, program, abilities, state.Cursor, listed, screen.GetProperty("list_cursor_calls").GetInt32());
     }
 
+    /// <summary>The oracle's Equip script: Down twice (Exit -> Status -> Equip), Confirm: Equip on the first listed member;
+    /// then each press after that Confirm is one frame of the screen, each change shown on the frames after it.</summary>
+    private static EquipScreenState EquipPlayed(XenoDisc disc, MainMenuState state, JsonElement screen)
+    {
+        state.Press(MainMenuInput.Down); state.Press(MainMenuInput.Down);
+        var equip = new EquipScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
+        if (!equip.Open(state, state.Member)) throw new Exception("Equip did not open.");
+        while (equip.Settling) equip.Frame(EquipScreenState.NoInput);
+        bool open = false;
+        foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()))
+        {
+            if (open && code != 8) { if (!equip.Frame(code)) throw new Exception("Equip closed before the script ended."); while (equip.Settling) equip.Frame(EquipScreenState.NoInput); }
+            open |= code == 4;
+        }
+        return equip;
+    }
+
     private static string[]? Draw(string name, XenoDisc disc, MenuProgram program, JsonElement screen)
     {
         var world = Played(disc, screen); var table = new MenuOrderTable();
@@ -312,15 +329,10 @@ internal static class MenuDrawContracts
                 MenuShopQuestionScreen.Draw(merchant, XenoFont.Load(disc), message, shop.Confirmation, total, shop.Selection, table); break;
             }
             case "shop-buy" or "shop-buy-chosen" or "shop-buy-weapon" or "shop-buy-scrolled": { var merchant = MenuProgram.Load(disc, 7); MenuShopBuyScreen.Draw(merchant, MenuShopBuyScreen.View(disc, merchant, Merchant(disc, world, screen), screen.GetProperty("list_cursor_calls").GetInt32()), table); break; }
-            case "equip":
+            case "equip" or "equip-list" or "equip-accessory" or "equip-bag" or "equip-bag-moved" or "equip-bag-chosen" or "equip-bag-next" or "equip-bag-third":
             {
-                // The oracle's script: Down twice (Exit -> Status -> Equip), Confirm: Equip on the first listed member.
-                state.Press(MainMenuInput.Down); state.Press(MainMenuInput.Down);
-                var equip = new EquipScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
-                if (!equip.Open(state, state.Member)) throw new Exception("Equip did not open.");
-                equip.Frame(EquipScreenState.NoInput);
                 int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
-                MenuEquipScreen.Draw(program, MenuEquipScreen.View(disc, program, equip, state.Cursor, listed), table); break;
+                MenuEquipScreen.Draw(program, MenuEquipScreen.View(disc, program, EquipPlayed(disc, state, screen), state.Cursor, listed, screen.GetProperty("list_cursor_calls").GetInt32()), table); break;
             }
             case "items" or "items-bag" or "items-bag-right":
             {
@@ -559,13 +571,18 @@ internal static class MenuDrawContracts
         }
         if (name == "status") { var record = world.Roster.Get(state.Party[0]); vram.StatusPage(record.WeaponId, record.Accessories); }
         if (name == "gear") { int first = 0; while (!state.HasGear[first]) first++; var record = world.Roster.Get(state.Party[first]); var g = record.Gear; vram.GearPage(record.Mounted, g.WeaponId, g.SecondGunId, g.Accessories); }
-        if (name == "equip") { var record = world.Roster.Get(state.Party[state.Member]); vram.EquipPage(record.Id, record.WeaponId, record.Accessories); }
+        if (name == "equip" || name.StartsWith("equip-", StringComparison.Ordinal))
+        {
+            var equip = EquipPlayed(disc, state, screen); vram.EquipPage(equip.Named, equip.Page);
+            int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+            vram.EquipList(MenuEquipScreen.View(disc, program, equip, state.Cursor, listed), MenuText.For(disc));
+        }
         // From Status: its page first, then the entry's.
         if (name.StartsWith("status-", StringComparison.Ordinal))
         {
             var record = world.Roster.Get(state.Party[0]); vram.StatusPage(record.WeaponId, record.Accessories);
             state.Press(MainMenuInput.Down);
-            if (name == "status-equip") vram.EquipPage(record.Id, record.WeaponId, record.Accessories);
+            if (name == "status-equip") vram.EquipPage([record.WeaponId, .. record.Accessories], 0);
             else
             {
                 var abilities = new AbilitiesScreenState(DiscMenuCatalogs.For(disc).MainMenu.Abilities!); abilities.Open(state, state.Member);

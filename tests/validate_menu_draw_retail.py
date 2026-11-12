@@ -286,11 +286,25 @@ PROGRAMS={1:(4,0x801c92ac)}
 SCRIPTS['status-equip']=SCRIPTS['status']+[1,8,8,1]+[8]*10+[4]+[8]*60
 SCRIPTS['status-abilities']=SCRIPTS['status']+[1]+[8]*10+[4]+[8]*60
 SCRIPTS['party']=[8]*60
+# Equip's list (801e05d0 with sp+60h set: 801dff5c's rows, the list cursor 801db0a8, the compare bars of 801d8de4): Confirm on
+# the Weapon row (New Game's bank holds no weapon: the empty list); Down twice and Confirm on Martial Cap's row (the blank row
+# that removes it, previewed: Defense 15-1).
+SCRIPTS['equip-list']=SCRIPTS['equip']+[4]+[8]*40
+SCRIPTS['equip-accessory']=SCRIPTS['equip']+[1,8,8,1,8,8,4]+[8]*40
+# Over a route save earned by play (bledavik-work 74bledavik: Fei, Elly and Citan; accessory bank 2 holds one id 18): Down
+# (Martial Wear's row: its description); Down, Confirm, Down (the list's second row, id 18, previewed against the snapshot);
+# then Confirm (the exchange: the closed screen over the rebuilt list).
+SCRIPTS['equip-bag']=SCRIPTS['equip']+[1]+[8]*40
+SCRIPTS['equip-bag-chosen']=SCRIPTS['equip']+[1,8,8,4,8,8,1]+[8]*40
+SCRIPTS['equip-bag-next']=SCRIPTS['equip']+[9]+[8]*20+[1,8,8,4,8,8,1]+[8]*40
+SCRIPTS['equip-bag-third']=SCRIPTS['equip']+[9]+[8]*20+[9]+[8]*20+[1,8,8,4,8,8,1]+[8]*40
+SCRIPTS['equip-bag-moved']=SCRIPTS['equip']+[1,8,8,4,8,8,1,8,8,4]+[8]*40
 # Party order over a route save earned by play (gangway-work 45sigurd: Fei in the party, Citan and Bart recruited and held
 # out of it): its save block written by the C# contracts (--save-record, New Game's image under the save's typed fields)
 # into 8006d634 after New Game. 'party-reserve': cursor 0; 'party-picked': Confirm (Fei picked, the cursor on the reserve);
 # 'party-picked-moved': then Down.
 SAVES={'party-reserve':'/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json'}
+for _name in ('equip-bag','equip-bag-chosen','equip-bag-moved','equip-bag-next','equip-bag-third'):SAVES[_name]='/home/virant/dev/wol/xeno-agents/bledavik-work/saves/74bledavik.json'
 SAVES['party-picked']=SAVES['party-picked-moved']=SAVES['party-reserve']
 SCRIPTS['party-reserve']=[8]*60
 SCRIPTS['party-picked']=[8]*60+[4]+[8]*30
