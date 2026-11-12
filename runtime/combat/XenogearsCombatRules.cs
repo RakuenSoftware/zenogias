@@ -8,6 +8,15 @@ namespace Xeno.Combat;
 public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, CombatCommand>
 {
     /// <summary>
+    /// 800720a8..800720d8: a party member's command phase (80080160 / 80080c94) has returned; when it still counts
+    /// ([800c3eac]+2eah, <see cref="BattleControls.CommandCounts"/>) the battle count 8005941c (u16) goes up by one.
+    /// </summary>
+    public static void CommandPhaseReturned(XenoWorld world, BattleState battle)
+    {
+        if (battle.Controls.CommandCounts) world.BattleCounter = (world.BattleCounter + 1) & 0xffff;
+    }
+
+    /// <summary>
     /// Retail 8009a5ec..8009a618 in the Gear turn setup's latch (8009a2d4, from 8007ff14 for a mounted slot): a tank of 0
     /// (Gear +38h, unsigned halfword) clears bit 8000h of the Gear's +80h and of the pilot entity's +84h (the Booster).
     /// </summary>
@@ -19,6 +28,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         var battle = world.Battle;
         if (battle == null) return new(false, "No encounter is active.");
         if (arguments.Operation is CombatOperation.ItemEffect or CombatOperation.ConsumeItem or CombatOperation.SelectAbilityTargets or CombatOperation.BuildItemInventory or CombatOperation.ItemTransaction) return ExecuteItem(world,arguments,executor);
+        if (arguments.Operation == CombatOperation.ChooseAutomaticCommand) return ChooseAutomaticCommand(world, battle, arguments.Attacker);
+        if (arguments.Operation == CombatOperation.PayAutomaticEther) return PayAutomaticEther(battle, arguments);
         if (arguments.Operation == CombatOperation.ApplyLevels)
         {
             var results = battle.Rewards; if (results.LevelsApplied) return CommandResult.Success;
@@ -486,10 +497,21 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 {
                     if (battle.StatusExpiration.Completed != battle.StatusExpiration.Requested) return CommandResult.Success;
                     battle.Phase = slot < 3 ? BattlePhase.Player : BattlePhase.Enemy; cycle.Requested = checked(cycle.Requested + 1);
-                    var actor = participant.Character; actor.EntityFlags &= 254;
-                    if (slot < 3)
+                    var actor = participant.Character;
+                    // 80071c50: every turn starts with the hit mask 800d2c94 clear (a skipped turn's post pass finds no one hit).
+                    battle.PlayerHitMask = 0; cycle.Kind = TurnKindOf(participant);
+                    if (slot < 3 && cycle.Kind == TurnKind.Skipped)
                     {
-                        battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.PlayerHitMask = 0; battle.FormationCommitted = false; battle.InputCount = 0;
+                        // 80072064 / 80072080 -> 800720f8: no command phase, so no count (800720a8) and no AP stock.
+                        cycle.Completed = cycle.Requested; cycle.Stage = TurnStage.Active; continue;
+                    }
+                    // The automatic turn (80080c94) is played by the encounter (ChooseAutomaticCommand); none of the command
+                    // phase's setup (8007ff14, 80085e78) runs for it.
+                    if (slot < 3 && cycle.Kind == TurnKind.Command)
+                    {
+                        // 8008060c -> 8009ab00: the command phase clears the defending bit (enemies keep theirs).
+                        actor.EntityFlags &= 254;
+                        battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.FormationCommitted = false; battle.InputCount = 0;
                         // Retail 80085e78/8008024c clear the Gear input state; 8009a2d4 latches the attack level.
                         battle.GearStep = 0; battle.GearTier = -1; battle.GearTurnLevel = participant.AttackLevel;
                         if (participant.Mounted && (actor.Gear.Fuel & 0xffff) == 0)
@@ -504,8 +526,9 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                             Roll(world);
                         }
                     }
-                    else
+                    else if (slot >= 3)
                     {
+                        // A skipped enemy turn still decides (800799c8, 80071ca8); the encounter drops the plan unplayed.
                         battle.Decisions.ReadySlot = -1; battle.Decisions.TurnSlot = slot;
                         queue.ExpectedActor = participant; queue.ExpectedProgram = BattleProgram.Turn; queue.Requested = checked(queue.Requested + 1);
                     }
@@ -520,7 +543,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                         cycle.Completed = cycle.Requested; cycle.Stage = TurnStage.Finish; if (OfferEvent(battle)) return CommandResult.Success; continue;
                     }
                     if (cycle.Completed != cycle.Requested) return CommandResult.Success;
-                    if (battle.FormationCommitted) participant.Character.ApStock = Math.Min(28, (participant.Character.ApStock + battle.RemainingAp) & 255);
+                    if (cycle.Kind != TurnKind.Skipped) CommandPhaseReturned(world, battle);
+                    if (cycle.Kind == TurnKind.Command && battle.FormationCommitted) participant.Character.ApStock = Math.Min(28, (participant.Character.ApStock + battle.RemainingAp) & 255);
                     // 80072110: the party member's turn played; the event is called before the hit enemies' programs (80079c24).
                     cycle.PostIndex = 0; cycle.Stage = TurnStage.Post; if (OfferEvent(battle)) return CommandResult.Success; continue;
                 }
@@ -547,13 +571,12 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     for (int each = 0; each < BattleState.SlotCount; each++)
                     {
                         var p = battle[each]; if (!p.Filled) continue;
-                        var opponents = new List<BattleParticipant>();
-                        foreach (int other in each < 3 ? cycle.Enemies : cycle.Party) if (battle[other].Filled) opponents.Add(battle[other]);
-                        var chosen = Execute(world, new CombatCommand(CombatOperation.PrioritizeTargets, p, Targets: opponents.ToArray()), executor); if (!chosen.Succeeded) return chosen;
+                        // The opposing side's slots are walked in place (an unfilled slot is skipped by the priority rule).
+                        var chosen = PrioritizeTargets(battle, p, each < 3 ? cycle.Enemies : cycle.Party); if (!chosen.Succeeded) return chosen;
                         p.CurrentTarget = battle.Priority.Default;
                         p.Side = (uint)p.CurrentTarget < BattleState.SlotCount && (ushort)Math.Round(battle[p.CurrentTarget].Home.X * 64) < (ushort)Math.Round(p.Home.X * 64);
                     }
-                    var tick = TurnEndStatus(battle, participant); if (!tick.Succeeded) return tick;
+                    var tick = TurnEndStatus(world, battle, participant, executor); if (!tick.Succeeded) return tick;
                     // 80072238: the end poses (800bfe48) run before the turn's reload; the presenter completes them.
                     if (battle.TurnEnd.Presented) { battle.TurnEnd.Requested = checked(battle.TurnEnd.Requested + 1); cycle.Stage = TurnStage.Poses; return CommandResult.Success; }
                     cycle.Stage = TurnStage.Poses;
@@ -580,7 +603,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             if (actor==null || actor.Slot is <0 or >2 || !ReferenceEquals(battle[actor.Slot],actor) || cycle.Slot!=actor.Slot || battle.Phase!=BattlePhase.Player || cycle.Stage!=TurnStage.Active || cycle.Requested==cycle.Completed || battle.Queue.Requested!=battle.Queue.Completed || battle.FormationCommitted || !actor.Filled || actor.Hp<=0 || (actor.Status7c&0x8000)!=0 || (actor.Character.CommandsEnabled&0x80)!=0) return new(false,"The current player cannot attempt escape.");
             uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
             battle.EscapeRoll=(int)((seed>>16)&32767)%100;battle.EscapeSucceeded=battle.EscapeRoll<50;battle.Timing.Enabled=false;
-            if (battle.EscapeSucceeded) { battle.Phase=cycle.Result=BattlePhase.Escaped;cycle.Stage=TurnStage.Finished;battle.Rewards.ResultCode=0x40; }
+            // 800835b4: a successful escape sets the end byte (0x40) and closes the command phase like any other, so it counts.
+            if (battle.EscapeSucceeded) { battle.Phase=cycle.Result=BattlePhase.Escaped;cycle.Stage=TurnStage.Finished;battle.Rewards.ResultCode=0x40;CommandPhaseReturned(world,battle); }
             else cycle.Completed=cycle.Requested;
             return CommandResult.Success;
         }
@@ -718,26 +742,15 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         if (arguments.Operation == CombatOperation.PrioritizeTargets)
         {
             var participant = arguments.Attacker;
-            if (participant == null || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled || arguments.Targets == null) return new(false, "Invalid priority participants.");
-            int row = participant.Row; var state = battle.Priority;
-            Span<int> order = stackalloc int[12]; Span<int> hp = stackalloc int[12]; Span<bool> same = stackalloc bool[12]; int count = 0;
-            order.Fill(-1); same.Clear();
-            for (int pass = 0; pass < 2; pass++) foreach (var target in arguments.Targets)
+            if (participant == null || arguments.Targets == null || arguments.Targets.Length > 12) return new(false, "Invalid priority participants.");
+            Span<int> slots = stackalloc int[arguments.Targets.Length];
+            for (int index = 0; index < slots.Length; index++)
             {
+                var target = arguments.Targets[index];
                 if (!ReferenceEquals(battle[target.Slot], target)) return new(false, "Target belongs to another encounter.");
-                int targetRow = target.Row; bool matchesRow = targetRow == row;
-                if (matchesRow != (pass == 0) || !target.Filled || target.Hidden || target.Hp <= 0 || ((target.Mounted?target.Character.Gear.Status7c:target.Character.Status7c) & 0xc001) != 0) continue;
-                if (!participant.Mounted && !target.Mounted && (row < 0 || row > 3 || targetRow < 0 || targetRow > 3 || !battle.AccessibleRows[row, targetRow])) continue;
-                if (count == order.Length) return new(false, "Target priority exceeds the retail slot capacity.");
-                order[count] = target.Slot; hp[count] = unchecked((int)target.Hp); same[count++] = matchesRow;
+                slots[index] = target.Slot;
             }
-            // Preserve the retail ID swaps without moving the row-priority flags.
-            for (int index = 1; index < count; index++)
-                if ((!same[0] || same[index]) && hp[index] < hp[0])
-                { (order[0], order[index]) = (order[index], order[0]); (hp[0], hp[index]) = (hp[index], hp[0]); }
-            order.CopyTo(state.Entries); same.CopyTo(state.SameRows);
-            state.Count = count; state.Default = order[0]; state.Completed = state.Requested;
-            return CommandResult.Success;
+            return PrioritizeTargets(battle, participant, slots);
         }
         if (arguments.Operation == CombatOperation.TickReadiness)
         {
@@ -1312,5 +1325,31 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         }
         if (index == 0) recipient.Character.StopTicks = duration;
         else recipient.Character.StatusTimers[index - 1] = duration;
+    }
+    /// <summary>800841e0: the participant's opponents in priority order (same row first, the lowest HP swapped to the front);
+    /// <paramref name="slots"/> is the candidate side in its order. Allocation free: the turn end calls it for every slot.</summary>
+    private static CommandResult PrioritizeTargets(BattleState battle, BattleParticipant participant, ReadOnlySpan<int> slots)
+    {
+        if (!ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled) return new(false, "Invalid priority participants.");
+        int row = participant.Row; var state = battle.Priority;
+        Span<int> order = stackalloc int[12]; Span<int> hp = stackalloc int[12]; Span<bool> same = stackalloc bool[12]; int count = 0;
+        order.Fill(-1); same.Clear();
+        for (int pass = 0; pass < 2; pass++) foreach (int candidate in slots)
+        {
+            if ((uint)candidate >= BattleState.SlotCount) return new(false, "Invalid priority participant.");
+            var target = battle[candidate];
+            int targetRow = target.Row; bool matchesRow = targetRow == row;
+            if (matchesRow != (pass == 0) || !target.Filled || target.Hidden || target.Hp <= 0 || ((target.Mounted?target.Character.Gear.Status7c:target.Character.Status7c) & 0xc001) != 0) continue;
+            if (!participant.Mounted && !target.Mounted && (row < 0 || row > 3 || targetRow < 0 || targetRow > 3 || !battle.AccessibleRows[row, targetRow])) continue;
+            if (count == order.Length) return new(false, "Target priority exceeds the retail slot capacity.");
+            order[count] = target.Slot; hp[count] = unchecked((int)target.Hp); same[count++] = matchesRow;
+        }
+        // Preserve the retail ID swaps without moving the row-priority flags.
+        for (int index = 1; index < count; index++)
+            if ((!same[0] || same[index]) && hp[index] < hp[0])
+            { (order[0], order[index]) = (order[index], order[0]); (hp[0], hp[index]) = (hp[index], hp[0]); }
+        order.CopyTo(state.Entries); same.CopyTo(state.SameRows);
+        state.Count = count; state.Default = order[0]; state.Completed = state.Requested;
+        return CommandResult.Success;
     }
 }

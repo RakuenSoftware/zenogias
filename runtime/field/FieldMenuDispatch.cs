@@ -47,7 +47,7 @@ public static class FieldMenuDispatch
             host.Control.RecordFrozen = true;                                                          // 800b02c8 = 1
             vm.Set(0x46, 2); vm.Set(4, menus.ResumeField & 0x3fff);
             // 80079f88: +0x2320 = the record's +0x1984 (variable 0x54 of the loaded save).
-            if ((menus.ResumeField & 0x3fff) < 0x400) menus.ResumeEntry = (menus.RecordVariable?.Invoke(0x54) ?? vm.Get(0x54)) & 0xffff;
+            if ((menus.ResumeField & 0x3fff) < 0x400) menus.ResumeEntry = (menus.RecordVariable?.Invoke(0x54) ?? host.RecordVariables.Read(0x54, false)) & 0xffff;
         }
         if (request == FieldMenus.PartyOrganization)                                                    // 8007a308
         {
