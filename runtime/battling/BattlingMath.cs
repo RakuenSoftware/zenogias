@@ -113,6 +113,25 @@ public static class BattlingMath
         normal.X=(short)(shortX*factor>>shift); normal.Y=(short)(shortY*factor>>shift); normal.Z=(short)(shortZ*factor>>shift);
     }
 
+    /// <summary>Kernel 8004a92c (RotMatrixYXZ): the rotation Ry.Rx.Rz of three s16 angles into the 3x3 part, translation
+    /// left. Each angle indexes the sine/cosine pairs 800523f0 by its low 12 bits, a negative angle by the low 12 bits of
+    /// its negation with the sine negated; every product is shifted right by 12 on its own, in the retail order.</summary>
+    public static void RotMatrixYXZ(short angleX, short angleY, short angleZ, ref BattlingMatrix matrix)
+    {
+        static (int Sin, int Cos) Pair(int angle) => angle >= 0 ? (Sine[angle & 0xfff], Cosine[angle & 0xfff]) : (-Sine[-angle & 0xfff], Cosine[-angle & 0xfff]);
+        var (sinX, cosX) = Pair(angleX); var (sinY, cosY) = Pair(angleY); var (sinZ, cosZ) = Pair(angleZ);
+        matrix.M12=(short)-sinX;
+        matrix.M02=(short)(sinY*cosX>>12);
+        matrix.M22=(short)(cosY*cosX>>12);
+        matrix.M10=(short)(sinZ*cosX>>12);
+        matrix.M11=(short)(cosZ*cosX>>12);
+        int sinYsinX=sinY*sinX>>12, cosYsinX=cosY*sinX>>12;
+        matrix.M00=(short)((cosY*cosZ>>12)+(sinYsinX*sinZ>>12));
+        matrix.M01=(short)(-(cosY*sinZ>>12)+(sinYsinX*cosZ>>12));
+        matrix.M21=(short)((sinY*sinZ>>12)+(cosYsinX*cosZ>>12));
+        matrix.M20=(short)(-(sinY*cosZ>>12)+(cosYsinX*sinZ>>12));
+    }
+
     /// <summary>Kernel RotMatrix 8003f738: writes the rotation Rx.Ry.Rz of three angles into the 3x3 part and
     /// leaves the translation. Every product is shifted right by 12 on its own, and the three-factor terms shift
     /// twice, exactly in the retail order.</summary>

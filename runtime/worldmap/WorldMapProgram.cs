@@ -35,6 +35,9 @@ public sealed class WorldMapProgram
     public int[] ProgressThresholds { get; }
     /// <summary>0x80071be0: per configuration {base file, chunks x, chunks z, exit mode}.</summary>
     public (int Base, int ChunksX, int ChunksZ, int ExitMode)[] Configurations { get; }
+    /// <summary>Every map record 0x8009b584 + index*8 {base file, chunks x, chunks z, exit code}: the nine configurations,
+    /// then the records of the cutscene modes 8..18 (0x8009b58c + mode*8, index mode + 1). See <see cref="MapRecord"/>.</summary>
+    public (int Base, int ChunksX, int ChunksZ, int ExitMode)[] MapRecords { get; }
     public int[] EncounterStages { get; }
     public (int X, int Z)[] SplitOrigins { get; } = new (int, int)[16];
     public (int X, int Z)[] SplitNormals { get; } = new (int, int)[16];
@@ -82,6 +85,15 @@ public sealed class WorldMapProgram
             var record = Halves(0x8009b584 + index * 8, 4);
             if (record[1] != 16 || record[2] != 16) throw new InvalidDataException($"World-map configuration {index} has {record[1]}x{record[2]} chunks (0x8009b584); only 16x16 is established.");
             Configurations[index] = (record[0], record[1], record[2], record[3]);
+        }
+        // 0x80071c04..0x80071c0c: a mode of 8 or more takes record 0x8009b58c + mode*8; the mode table has 19 modes.
+        Expect("map record selection", (0x80071b9c, 0x28820008), (0x80071ba4, 0x000418c0), (0x80071c08, 0x2442b58c), (0x80071c0c, 0x00622821));
+        MapRecords = new (int, int, int, int)[20];
+        for (int index = 0; index < MapRecords.Length; index++)
+        {
+            var record = Halves(0x8009b584 + index * 8, 4);
+            if (index >= 9 && (record[1] != 16 || record[2] != 16)) throw new InvalidDataException($"World-map record {index} has {record[1]}x{record[2]} chunks (0x8009b584); only 16x16 is established.");
+            MapRecords[index] = index < 9 ? Configurations[index] : (record[0], record[1], record[2], record[3]);
         }
         // 0x80075ecc: weight row thresholds start at 0x8009b57a and end with -1.
         var rows = Halves(0x8009b57a, 4);
@@ -261,10 +273,21 @@ public sealed class WorldMapProgram
     /// <summary>0x80071b9c for arrival modes below 8.</summary>
     public int Configuration(int progress) { int index = 0; foreach (int threshold in ProgressThresholds) if (progress >= threshold) index++; return index; }
 
-    /// <summary>The disc files of a configuration: directory 0x24 entry base + n - 2 is map file b+n.</summary>
+    /// <summary>0x80071b9c: the map record an arrival loads. A mode below 8 takes the configuration of the story progress;
+    /// a mode of 8 or more (a cutscene) its own record, index mode + 1 (0x8009b58c + mode*8).</summary>
+    public int MapRecord(int mode, int progress)
+    {
+        mode &= 0x7fff;
+        if (mode < 8) return Configuration(progress);
+        if (mode >= Modes.Length) throw new ArgumentOutOfRangeException(nameof(mode), mode, "The mode table 0x8009a058 has 19 modes.");
+        return mode + 1;
+    }
+
+    /// <summary>The disc files of a map record (a configuration 0..8 or a cutscene record): directory 0x24 entry base + n - 2
+    /// is map file b+n.</summary>
     public int FileIndex(XenoDisc disc, int configuration, int number)
     {
-        if ((uint)configuration >= (uint)Configurations.Length) throw new ArgumentOutOfRangeException(nameof(configuration), configuration, "The world-map program has nine configurations (0x8009b584).");
-        return disc.Directories[DataDirectory] + Configurations[configuration].Base + number - 2;
+        if ((uint)configuration >= (uint)MapRecords.Length) throw new ArgumentOutOfRangeException(nameof(configuration), configuration, "The world-map program has twenty map records (0x8009b584).");
+        return disc.Directories[DataDirectory] + MapRecords[configuration].Base + number - 2;
     }
 }
