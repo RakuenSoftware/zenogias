@@ -39,6 +39,16 @@ public sealed class MenuPacket
     public static MenuPacket ShadedQuad(ReadOnlySpan<(int X, int Y)> corners, ReadOnlySpan<int> rgb, bool semi) =>
         new([(uint)(0x38 | (semi ? 2 : 0)) << 24 | (uint)rgb[0] & 0xffffff, Point(corners[0].X, corners[0].Y), (uint)rgb[1] & 0xffffff, Point(corners[1].X, corners[1].Y),
             (uint)rgb[2] & 0xffffff, Point(corners[2].X, corners[2].Y), (uint)rgb[3] & 0xffffff, Point(corners[3].X, corners[3].Y)]);
+    /// <summary>LINE_F2 (code 40h | 2 semi-transparent): one segment.</summary>
+    public static MenuPacket Line((int X, int Y) from, (int X, int Y) to, int rgb, bool semi) =>
+        new([(uint)(0x40 | (semi ? 2 : 0)) << 24 | (uint)rgb & 0xffffff, Point(from.X, from.Y), Point(to.X, to.Y)]);
+    /// <summary>A flat poly-line (code 48h | 2 semi-transparent): its vertices, then the terminator 55555555h.</summary>
+    public static MenuPacket PolyLine(ReadOnlySpan<(int X, int Y)> points, int rgb, bool semi)
+    {
+        var words = new uint[points.Length + 2]; words[0] = (uint)(0x48 | (semi ? 2 : 0)) << 24 | (uint)rgb & 0xffffff;
+        for (int i = 0; i < points.Length; i++) words[i + 1] = Point(points[i].X, points[i].Y);
+        words[^1] = 0x55555555; return new(words);
+    }
     /// <summary>DR_MODE (SetDrawMode): the draw-mode word (E1h: texture page, dither, draw-to-display) and the texture window
     /// (E2h).</summary>
     public static MenuPacket DrawMode(int page, bool dither, bool drawDisplayed, uint window) =>
@@ -57,6 +67,14 @@ public sealed class MenuPacket
             if (code is >= 0x2c and <= 0x2f) { line.Append($" {word & 0xffffff:x6} {P(at + 1)}{P(at + 3)}{P(at + 5)}{P(at + 7)} {T(at + 2)}{T(at + 4)}{T(at + 6)}{T(at + 8)} clut={Words[at + 2] >> 16:x4} page={Words[at + 4] >> 16 & 0xffff:x4}"); size = 9; }
             else if (code is >= 0x28 and <= 0x2b) { line.Append($" {word & 0xffffff:x6} {P(at + 1)}{P(at + 2)}{P(at + 3)}{P(at + 4)}"); size = 5; }
             else if (code is >= 0x38 and <= 0x3b) { line.Append($" {word & 0xffffff:x6},{Words[at + 2] & 0xffffff:x6},{Words[at + 4] & 0xffffff:x6},{Words[at + 6] & 0xffffff:x6} {P(at + 1)}{P(at + 3)}{P(at + 5)}{P(at + 7)}"); size = 8; }
+            else if (code is >= 0x40 and <= 0x43) { line.Append($" {word & 0xffffff:x6} {P(at + 1)}{P(at + 2)}"); size = 3; }
+            else if (code is >= 0x48 and <= 0x4b)
+            {
+                // A flat poly-line: its vertices up to the terminator (5xxx5xxxh).
+                int end = at + 1; line.Append($" {word & 0xffffff:x6} ");
+                while (end < Words.Length && (Words[end] & 0xf000f000) != 0x50005000) line.Append(P(end++));
+                size = end + 1 - at;
+            }
             else if (code is 0xe1 or 0xe2 or 0xe3 or 0xe4 or 0xe5 or 0xe6) { line.Append($" {word & 0xffffff:x6}"); size = 1; }
             else if (word == 0) { at++; continue; }
             else throw new InvalidOperationException($"GPU command {code:x2} has no canonical form.");

@@ -141,6 +141,90 @@ class Machine:
         try:c.emu_start(entry,0x801ff000,count=count)
         except Exception as e:raise AssertionError('%s at %08x ra %08x after %d frames'%(e,c.reg_read(UC_MIPS_REG_PC),c.reg_read(UC_MIPS_REG_RA),len(self.frames)))
         return c.reg_read(UC_MIPS_REG_PC)
+class MemoryCard:
+    """
+    The card side of the BIOS as the menu program uses it, over a modelled card per port (bu00: and bu10:): files of 8 KiB
+    blocks (15 per card), each a name and its bytes. The menu calls (all through the BIOS tables at a0h / b0h, t1 the function):
+      - events: OpenEvent b0:08 (class f4000001h = SwCARD, spec 4 IOE / 8000h ERROR / 100h TIMEOUT / 2000h NEWCARD) returns a
+        handle; EnableEvent b0:0c, CloseEvent b0:09, UnDeliverEvent b0:20 (clears a delivered spec); TestEvent b0:0b returns 1
+        once for the spec the last card operation delivered;
+      - _card_info a0:ab(chan): a card in the port delivers IOE (it was acknowledged at the title), an empty port TIMEOUT;
+      - InitCARD b0:4a, StartCARD b0:4b, StopCARD b0:4c, ChangeClearPad b0:5b and _bu_init a0:70 set nothing;
+      - files: firstfile b0:42(name, dirent) / nextfile b0:43(dirent) over the port's files matching the pattern ('*', '?'),
+        dirent = name[20], attr, size, next, head (28h bytes); open b0:32(name, mode: 1 read, 2 write, 200h | blocks << 16
+        create), read b0:34 / write b0:35 (whole 80h-byte sectors), close b0:36, erase b0:45, rename b0:44.
+    EnterCriticalSection / ExitCriticalSection (800404d4 / 800404e4, syscall 1 and 2) return.
+    """
+    BLOCK=0x2000;BLOCKS=15
+    def __init__(self,ports):
+        self.ports=ports;self.events={};self.next_handle=0xf1000000;self.delivered=set();self.fds={};self.next_fd=3;self.found=None;self.calls=[]
+    def install(self,machine):
+        self.m=machine
+        machine.stubs[0x800404d4]=lambda m:m.reg_write(UC_MIPS_REG_V0,1)
+        machine.stubs[0x800404e4]=lambda m:m.reg_write(UC_MIPS_REG_V0,1)
+        # 8004e794 (InitCARD: b0:4a, then the kernel patches through GetC0Table b0:56 / GetB0Table b0:57) and 8004e7e8
+        # (StartCARD b0:4b, ChangeClearPad b0:5b): the card driver's set-up inside the BIOS, nothing the model needs.
+        for address in (0x8004e794,0x8004e7e8):machine.stubs[address]=lambda m:m.reg_write(UC_MIPS_REG_V0,1)
+        machine.cpu.hook_add(UC_HOOK_CODE,self.bios,begin=0xa0,end=0xc0)
+    @staticmethod
+    def match(pattern,name):
+        if len(pattern)!=len(name) and '*' not in pattern:return False
+        for i,c in enumerate(pattern):
+            if c=='*':return True
+            if i>=len(name) or (c!='?' and c!=name[i]):return False
+        return len(pattern)==len(name)
+    def port(self,path):
+        if not path.startswith('bu'):raise AssertionError('card path %r'%path)
+        return int(path[2]),path[5:]
+    def string(self,address):
+        b=bytes(self.m.cpu.mem_read(P(address),64));return b[:b.index(0)].decode('latin1')
+    def dirent(self,address,name,data):
+        e=name.encode('latin1')[:19].ljust(20,b'\0')+struct.pack('<5I',0x50,len(data),0,0,0)
+        self.m.cpu.mem_write(P(address),e[:0x28])
+    def bios(self,m,address,size,_):
+        if address not in (0xa0,0xb0,0xc0):return
+        f=m.reg_read(UC_MIPS_REG_T1);a=[self.m.a(i) for i in range(4)];v=0
+        key=('%02x'%address,f)
+        if key==('b0',0x08):v=self.next_handle;self.next_handle+=1;self.events[v]=a[1]
+        elif key in (('b0',0x09),('b0',0x0c),('b0',0x0d),('a0',0x70),('a0',0x44),('b0',0x4a),('b0',0x4b),('b0',0x4c),('b0',0x5b)):v=1
+        elif key==('b0',0x20):self.delivered.discard(a[1]);v=1
+        elif key==('b0',0x0b):
+            spec=self.events.get(a[0])
+            if spec in self.delivered:self.delivered.discard(spec);v=1
+        elif key==('a0',0xab):
+            self.delivered.add(4 if self.ports.get(a[0]>>4) is not None else 0x100);v=1
+        elif key==('b0',0x42):
+            port,pattern=self.port(self.string(a[0]));files=self.ports.get(port) or {}
+            self.found=[(n,d) for n,d in files.items() if self.match(pattern,n)];v=self.nextfile(a[1])
+        elif key==('b0',0x43):v=self.nextfile(a[0])
+        elif key==('b0',0x32):
+            port,name=self.port(self.string(a[0]));files=self.ports.get(port)
+            if files is None:v=0xffffffff
+            elif a[1]&0x200:
+                blocks=a[1]>>16
+                if name in files or sum((len(d)+self.BLOCK-1)//self.BLOCK for d in files.values())+blocks>self.BLOCKS:v=0xffffffff
+                else:files[name]=bytearray(blocks*self.BLOCK);v=0xffffffff  # create: closed again by the caller before writing
+                if v==0xffffffff and name in files:v=self.open(port,name)
+            elif name in files:v=self.open(port,name)
+            else:v=0xffffffff
+        elif key in (('b0',0x34),('b0',0x35)):
+            port,name,at=self.fds[a[0]];data=self.ports[port][name];n=a[2]
+            if key[1]==0x34:m.mem_write(P(a[1]),bytes(data[at:at+n]))
+            else:data[at:at+n]=bytes(m.mem_read(P(a[1]),n))
+            self.fds[a[0]]=(port,name,at+n);v=n
+        elif key==('b0',0x36):self.fds.pop(a[0],None);v=a[0]
+        elif key==('b0',0x45):
+            port,name=self.port(self.string(a[0]));v=1 if self.ports.get(port,{}).pop(name,None) is not None else 0
+        elif key==('b0',0x44):
+            (p1,n1),(p2,n2)=self.port(self.string(a[0])),self.port(self.string(a[1]));files=self.ports.get(p1)
+            if files is not None and n1 in files and n2 not in files:files[n2]=files.pop(n1);v=1
+        else:raise AssertionError('BIOS %s:%02x(%x, %x, %x, %x) is not modelled (ra %08x)'%(key[0],f,a[0],a[1],a[2],a[3],m.reg_read(UC_MIPS_REG_RA)))
+        self.calls.append((key,v));m.reg_write(UC_MIPS_REG_V0,v);m.reg_write(UC_MIPS_REG_PC,m.reg_read(UC_MIPS_REG_RA))
+    def open(self,port,name):
+        fd=self.next_fd;self.next_fd+=1;self.fds[fd]=(port,name,0);return fd
+    def nextfile(self,address):
+        if not self.found:return 0
+        name,data=self.found.pop(0);self.dirent(address,name,data);return address
 def lines(words):
     out=[];i=0
     P=lambda k:'(%d,%d)'%(struct.unpack('<h',struct.pack('<H',words[k]&0xffff))[0],struct.unpack('<h',struct.pack('<H',words[k]>>16))[0])
@@ -150,6 +234,12 @@ def lines(words):
         if 0x2c<=c<=0x2f:out.append('%02x %06x %s%s%s%s %s%s%s%s clut=%04x page=%04x'%(c,w&0xffffff,P(i+1),P(i+3),P(i+5),P(i+7),T(i+2),T(i+4),T(i+6),T(i+8),words[i+2]>>16,(words[i+4]>>16)&0xffff));i+=9
         elif 0x28<=c<=0x2b:out.append('%02x %06x %s%s%s%s'%(c,w&0xffffff,P(i+1),P(i+2),P(i+3),P(i+4)));i+=5
         elif 0x38<=c<=0x3b:out.append('%02x %06x,%06x,%06x,%06x %s%s%s%s'%(c,w&0xffffff,words[i+2]&0xffffff,words[i+4]&0xffffff,words[i+6]&0xffffff,P(i+1),P(i+3),P(i+5),P(i+7)));i+=8
+        elif 0x40<=c<=0x43:out.append('%02x %06x %s%s'%(c,w&0xffffff,P(i+1),P(i+2)));i+=3
+        elif 0x48<=c<=0x4b:
+            # A flat poly-line: its vertices up to the terminator 5555_5555h (the GPU ends on 5xxx5xxxh).
+            j=i+1
+            while j<len(words) and (words[j]&0xf000f000)!=0x50005000:j+=1
+            out.append('%02x %06x %s'%(c,w&0xffffff,''.join(P(k) for k in range(i+1,j))));i=j+1
         elif c in(0xe1,0xe2,0xe3,0xe4,0xe5,0xe6):out.append('%02x %06x'%(c,w&0xffffff));i+=1
         elif w==0:i+=1
         else:out.append('?? '+' '.join('%08x'%x for x in words[i:]));break
@@ -169,7 +259,7 @@ def texel_rects(lines_words):
         out.add((x0,y0,x1-x0,y1-y0))
         if depth<2:out.add(((clut&63)*16,clut>>6,16 if depth==0 else 256,1))
     return sorted(out)
-SCRIPTS={'main':[8]*60,'status':[8]*40+[1]+[8]*10+[4]+[8]*60,'equip':[8]*40+[1,8,8,1]+[8]*10+[4]+[8]*60,
+SCRIPTS={'file':[8]*40+[3]+[8]*10+[4]+[8]*140,'main':[8]*60,'status':[8]*40+[1]+[8]*10+[4]+[8]*60,'equip':[8]*40+[1,8,8,1]+[8]*10+[4]+[8]*60,
  'items':[8]*40+[1,8,8,1,8,8,1]+[8]*10+[4]+[8]*60,'abilities':[8]*40+[3,8,8,3,8,8,3]+[8]*10+[4]+[8]*60,
  'gear':[8]*40+[3,8,8,3]+[8]*10+[4]+[8]*60,
  'title':[8]*60}
@@ -196,6 +286,8 @@ def main():
     screens=[]
     for name,script in SCRIPTS.items():
         machine=Machine(image,mode=MODES.get(name,0))
+        # The File entry reads the cards: an empty formatted card in port 1, none in port 2.
+        if name.startswith('file'):MemoryCard({0:{},1:None}).install(machine)
         prelude=PRELUDES.get(name)
         if prelude:machine.cpu.mem_write(P(SAVE),played(image,prelude))
         # 801db0a8(index, top, mode, 0): the list cursor's calls, each one tick of its glyph animation (state for the C# view).
