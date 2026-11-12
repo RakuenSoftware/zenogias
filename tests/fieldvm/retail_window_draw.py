@@ -18,7 +18,7 @@ Everything is retail code except what touches hardware or other modules:
 usage: retail_window_draw.py disc1.bin scenarios.json out.json
 scenario: {"name", "field", "frames", "confirm": [frame, ...], "dump": [frame, ...], "opens": [{"frame", "x", "y", "message",
 "width", "height", "owner", "anchor", "mode", "facing", "flags", "point": [x, y], "portrait", "flags12c", "numbers": [4],
-"transition"}], "choices": [{"frame", "window", "lines"}], "closes": [{"frame", "window"}],
+"transition", "record" (optional: +0x3f4 as 8009c5a8 set it)}], "choices": [{"frame", "window", "lines"}], "closes": [{"frame", "window"}],
 "pad": [[frame, pressed 800c2694, repeat 800c3900], ...]}
 """
 import json, struct, sys
@@ -156,6 +156,8 @@ class Oracle:
                 window = self.call(0x800807b4)
                 if window != open_['window']: raise RuntimeError(f'800807b4 gave window {window}, the runtime {open_["window"]}')
                 mask = struct.unpack('<H', box.r(0x800b2174, 2))[0]; box.w(0x800b2174, struct.pack('<H', mask | 1 << window))
+                # 8009c5a8 sets the record's flags (+0x3f4: 0x81 below / 1 above, | 0x40 frameless) before calling 8007f8dc.
+                if 'record' in open_: box.w(0x800c26b0 + 0x498 * window + 0x3f4, struct.pack('<H', open_['record']))
                 self.call(0x8007f8dc, open_['x'], open_['y'], open_['message'], window,
                           stack=(open_['width'], open_['height'], open_['owner'], open_['anchor'], open_['mode'], open_['facing'], open_['flags']))
             for choice in scenario.get('choices', []):
