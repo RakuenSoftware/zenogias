@@ -152,7 +152,12 @@ public partial class DiscFieldView : Node3D
         State.Input.BeginFrame(); // 80074700
         DrawBuffer ^= 1;
         State.Pictures.BeginFrame(); // 80073f50: the swap clears the next ordering table (no fe d4 sprite linked yet)
-        if (!State.Control.RecordFrozen) State.Menus.Resume.Store(Interpreter); // 80078acc -> 800a31e8 -> 800a30fc
+        if (!State.Control.RecordFrozen)
+        {
+            State.Menus.Resume.Store(Interpreter); // 80078acc -> 800a31e8 -> 800a30fc
+            // 800a325c..800a336c: the game clock (94 / 95 set it) counts the frame and every 31st frame steps variable 0xa.
+            if (Host.World.StepClock(out int clock)) Interpreter.Set(0xa, clock);
+        }
         Host.CameraFrame();
         Interpreter.Frame();
         Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
