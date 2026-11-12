@@ -19,7 +19,8 @@ namespace Xeno;
 /// as the order table draws the Gear before the menu.
 /// <para>Not matched yet: the Gear's lighting (one light from above, colour matrix 1.5, back colour 3ch) and its shadow quad
 /// (801dcf5c) are not drawn (the textures show unshaded); beside the oracle's Gear packets the drawn Gear shows its back and
-/// about 4/3 the size (as if a quarter nearer), so the root's facing and the view's depth still differ from retail.</para>
+/// about 4/3 the size (as if a quarter nearer); without the mirrored view it still shows its back, so the root's facing and
+/// the view's depth still differ from retail (the rig builder's model conversion against this camera is to be traced).</para>
 /// </summary>
 public partial class GearShopMenu
 {
@@ -122,8 +123,11 @@ public partial class GearShopMenu
         if (_gearScene == null || _gearBody == null || _gearController == null) return;
         var s = _gearController.Skeleton; const int r = GearSkeleton.Rotation, t = GearSkeleton.Translation;
         GearRigScene.Pose(_gearBody, s);
-        // The root: record 0's place and rotation under the model's yaw, the merchant's +1c in place of the configuration's.
-        _gearBody.Transform = new Transform3D(new Basis(new Quaternion(Vector3.Up, (float)GearRigScene.ModelYaw) * GearRigScene.Rotation(s.S16(0, r), s.S16(0, r + 2), s.S16(0, r + 4))).Scaled(Vector3.One * (float)_bodyScale),
+        // The root: record 0's place and rotation under the model's yaw, scaled by +1c * record 0's +4c (801dc5c0), the
+        // merchant's +1c in place of the configuration's.
+        const int k = GearSkeleton.Scale;
+        var rootScale = new Vector3(s.S16(0, k), s.S16(0, k + 2), s.S16(0, k + 4)) / 4096f;
+        _gearBody.Transform = new Transform3D(new Basis(new Quaternion(Vector3.Up, (float)GearRigScene.ModelYaw) * GearRigScene.Rotation(s.S16(0, r), s.S16(0, r + 2), s.S16(0, r + 4))).Scaled(rootScale * (float)_bodyScale),
             new Vector3(s.S32(0, t) / 64f, -s.S32(0, t + 4) / 64f, s.S32(0, t + 8) / 64f));
         // The eye -R^T.T and the view's z row, from the one RotMatrix (8003f738) of work+218h; retail y is down.
         var m = PsxGte.RotMatrix(0, 0x400, 0); int tx = 0, ty = _camera.Height, tz = _camera.Distance;
