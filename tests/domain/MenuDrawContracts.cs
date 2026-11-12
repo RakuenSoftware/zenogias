@@ -31,7 +31,7 @@ internal static class MenuDrawContracts
             int first = Enumerable.Range(0, Math.Min(drawn.Length, expected.Length)).FirstOrDefault(i => drawn[i] != expected[i], -1);
             var vram = Vram(name, disc, program, screen); int vramFailures = failures.Count;
             var (texels, unshown) = CompareTexels(screen, expected, vram.Vram, name, failures);
-            if (name == "title") TitleSettings(program, expected, failures, screen, vram.Vram);
+            if (name == "title") TitleSettings(program, expected, failures, screen, vram);
             if (first < 0 && drawn.Length == expected.Length)
             {
                 passed++; lines += drawn.Length;
@@ -152,15 +152,15 @@ internal static class MenuDrawContracts
     /// label's offset from its orb, one 8 x 8 letter per 8 pixels, and the cursor on it is the cursor's packets at table
     /// index 3.
     /// </summary>
-    private static void TitleSettings(MenuProgram program, string[] retail, List<string> failures, JsonElement screen, PsxVram vram)
+    private static void TitleSettings(MenuProgram program, string[] retail, List<string> failures, JsonElement screen, MenuVram vram)
     {
         static string[] Lines(System.Collections.Generic.IEnumerable<MenuPacket> packets) => packets.SelectMany(static p => p.Lines()).ToArray();
         static (int X, int Y) Corner(MenuPacket p) => ((short)(p.Words[1] & 0xffff), (short)(p.Words[1] >> 16));
         void Fail(string what) => failures.Add("title Settings: " + what);
         for (int entry = 0; entry < MenuTitleScreen.Entries; entry++)
             if (program.Word(MenuTitleScreen.ArcTable + (uint)entry * 8) != program.Word(MenuMainScreen.ArcTable + (uint)entry * 8)) Fail($"title arc entry {entry} is not the top level's place");
-        var table = new MenuOrderTable(); MenuTitleScreen.Draw(program, MenuTitleScreen.Continue, table, settings: true);
-        var label = new List<MenuPacket>(); MenuTitleScreen.SettingsLabel(program, label.Add);
+        var table = new MenuOrderTable(); MenuTitleScreen.Draw(program, MenuTitleScreen.Continue, table, vram);
+        var label = new List<MenuPacket>(); MenuTitleScreen.SettingsLabel(program, vram, label.Add);
         var orb = new List<MenuPacket>(); MenuTitleScreen.SettingsOrb(program, orb.Add, false);
         var row = Lines(label.Concat(orb)).ToHashSet();
         var drawn = Lines(table.Drawn());
@@ -187,25 +187,32 @@ internal static class MenuDrawContracts
             var thirdSelected = new List<MenuPacket>(); program.Glyphs.Emit(thirdSelected.Add, program.Word(MenuTitleScreen.ArcTable + MenuTitleScreen.NewGame * 8) + 0xd, 0xa0, 0x96);
             for (int i = 0; i < 9; i += 2) if (i > 0 && selected[0].Words[i] != thirdSelected[0].Words[i]) Fail($"selected orb word {i} differs from the third's selected form");
         }
-        var labelOffset = (X: Corner(label[0]).X - Corner(orb[0]).X, Y: Corner(label[0]).Y - Corner(orb[0]).Y);
+        var places = MenuTitleScreen.LetterPlaces(program, vram, out _);
+        var labelOffset = (X: Corner(label[0]).X - places[0] - Corner(orb[0]).X, Y: Corner(label[0]).Y - Corner(orb[0]).Y);
         var thirdOffset = (X: Corner(thirdLabel[0]).X - Corner(third[0]).X, Y: Corner(thirdLabel[0]).Y - Corner(third[0]).Y);
         if (labelOffset != thirdOffset) Fail($"label offset {labelOffset} from its orb, the third's {thirdOffset}");
         for (int i = 0; i < label.Count; i++)
         {
             if (label[i].Code != thirdLabel[0].Code || label[i].Words.Length != thirdLabel[0].Words.Length) Fail($"letter {i} is GPU command {label[i].Code:x2}, the third label's {thirdLabel[0].Code:x2}");
-            if (Corner(label[i]) != (Corner(label[0]).X + 8 * i, Corner(label[0]).Y)) Fail($"letter {i} is not 8 pixels after the one before");
+            if (i > 0)
+            {
+                // Ink one column after the previous letter's ink (the ink read from the VRAM checked against retail below).
+                var (first, _) = vram.Ink(program.Glyphs[MenuTitleScreen.Letter(MenuTitleScreen.SettingsWord[i])][0]);
+                var (_, previousLast) = vram.Ink(program.Glyphs[MenuTitleScreen.Letter(MenuTitleScreen.SettingsWord[i - 1])][0]);
+                if (Corner(label[i]).X + first != Corner(label[i - 1]).X + previousLast + 2 || Corner(label[i]).Y != Corner(label[0]).Y) Fail($"letter {i}'s ink does not start one column after letter {i - 1}'s");
+            }
         }
-        var cursorTable = new MenuOrderTable(); MenuTitleScreen.Draw(program, MenuTitleScreen.Settings, cursorTable, settings: true);
+        var cursorTable = new MenuOrderTable(); MenuTitleScreen.Draw(program, MenuTitleScreen.Settings, cursorTable, vram);
         var cursor = new List<MenuPacket>(); MenuMainScreen.Cursor(program, MenuTitleScreen.Settings, cursor.Add);
         var cursorThird = new List<MenuPacket>(); MenuMainScreen.Cursor(program, MenuTitleScreen.NewGame, cursorThird.Add);
         if (!Lines(cursorTable.Drawn()).Contains(Lines(cursor)[^1]) || cursor.Count != cursorThird.Count || cursor[^1].Words[2] != cursorThird[^1].Words[2] || cursor[^1].Words[4] != cursorThird[^1].Words[4]) Fail("the cursor on the fourth row is not the cursor's form at table index 3");
         if (failures.Any(static f => f.StartsWith("title Settings", StringComparison.Ordinal))) return;
         // The letters' texels against the VRAM the retail load screen has filled (the oracle records the alphabet with it).
-        int before = failures.Count; var (texels, _) = CompareTexels(screen, Lines(label), vram, "title Settings label", failures);
+        int before = failures.Count; var (texels, _) = CompareTexels(screen, Lines(label), vram.Vram, "title Settings label", failures);
         if (failures.Count != before) return;
         // Each 8 x 8 quad samples its 9 x 9 texel rectangle (the compare takes the corner texels inclusive).
         if (texels != label.Count * 9 * 9) { Fail($"{texels} label texels found in the retail VRAM, {label.Count * 9 * 9} sampled"); return; }
-        Console.WriteLine($"MENU_DRAW_TITLE_SETTINGS rows=4 retail_rows=equal added={label.Count + orb.Count} orb=third_form step=({step.X},{step.Y}) arc_place=next label=2d x{label.Count} offset=({labelOffset.X},{labelOffset.Y})=third letter_texels={texels} equal cursor=index3");
+        Console.WriteLine($"MENU_DRAW_TITLE_SETTINGS rows=4 retail_rows=equal added={label.Count + orb.Count} orb=third_form step=({step.X},{step.Y}) arc_place=next label=2d x{label.Count} offset=({labelOffset.X},{labelOffset.Y})=third letters=ink+1 width={MenuTitleScreen.SettingsWidth(program, vram)} letter_texels={texels} equal cursor=index3");
     }
 
     /// <summary>The VRAM the menu program has filled when the screen is drawn (same New Game state).</summary>

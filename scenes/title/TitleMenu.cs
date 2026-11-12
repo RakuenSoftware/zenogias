@@ -16,6 +16,7 @@ public partial class TitleMenu : Control
     public static readonly int[] Entries = { MenuTitleScreen.NewGame, MenuTitleScreen.Continue, MenuTitleScreen.Sound, MenuTitleScreen.Settings };
     public int Selected = 1;
     private MenuProgram? _program;
+    private MenuVram? _vram;
     private ScreenPolygonCanvas? _canvas;
     private readonly MenuFramePresenter _presenter = new();
     /// <summary>The packets of the frame shown last (for validators).</summary>
@@ -27,7 +28,7 @@ public partial class TitleMenu : Control
         if (XenogearsAssets.CopiedDiscsInstalled)
         {
             var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
-            _program = MenuProgram.Load(disc); _presenter.Vram = new MenuVram(_program, Xeno.Disc.XenoFont.Load(disc), disc).Vram;
+            _program = MenuProgram.Load(disc); _vram = new MenuVram(_program, Xeno.Disc.XenoFont.Load(disc), disc); _presenter.Vram = _vram.Vram;
             _canvas = new ScreenPolygonCanvas(); _canvas.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect); AddChild(_canvas, false, InternalMode.Front);
         }
         else GD.PushWarning("The title menu is drawn from the copied discs; none are installed.");
@@ -42,7 +43,7 @@ public partial class TitleMenu : Control
         if (_program == null) return; var factor = Size / MenuFramePresenter.Frame;
         for (int index = 0; index < GetChildCount(); index++)
         {
-            var (x, y, width, height) = MenuTitleScreen.EntryBounds(_program, Entries[index]); var button = GetChild<Button>(index);
+            var (x, y, width, height) = MenuTitleScreen.EntryBounds(_program, _vram!, Entries[index]); var button = GetChild<Button>(index);
             button.Position = new Vector2(x, y) * factor; button.Size = new Vector2(width, height) * factor;
         }
         Redraw();
@@ -51,7 +52,7 @@ public partial class TitleMenu : Control
     public void Redraw()
     {
         if (_program == null || _canvas == null || !IsVisibleInTree()) return;
-        var table = new MenuOrderTable(); MenuTitleScreen.Draw(_program, Entries[Selected], table, settings: true); DrawnFrame = table;
+        var table = new MenuOrderTable(); MenuTitleScreen.Draw(_program, Entries[Selected], table, _vram); DrawnFrame = table;
         var shown = _canvas.Show(_presenter.Polygons(table.Drawn()), MenuFramePresenter.Frame);
         if (shown != Error.Ok) throw new System.InvalidOperationException($"The title menu frame was refused by the canvas: {shown}.");
     }

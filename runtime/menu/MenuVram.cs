@@ -153,6 +153,24 @@ public sealed class MenuVram
         }
     }
 
+    /// <summary>The first and last texel columns of a glyph quad that show a colour (CLUT word not 0, the GPU's
+    /// transparent), as the quad samples them through its page and CLUT.</summary>
+    public (int First, int Last) Ink(GlyphPiece piece)
+    {
+        int perWord = piece.Depth switch { 0 => 4, 1 => 2, _ => 1 }, bits = 16 / perWord, first = -1, last = -1;
+        int pageX = piece.PageX & ~0x3f, pageY = piece.PageY & ~0xff, clutX = piece.ClutX & ~0xf;
+        for (int column = 0; column < piece.Width; column++)
+            for (int row = 0; row < piece.Height; row++)
+            {
+                int u = piece.U + column, word = Vram[pageX + u / perWord, pageY + piece.V + row];
+                int colour = perWord == 1 ? word : Vram[clutX + (word >> u % perWord * bits & (1 << bits) - 1), piece.ClutY];
+                if (colour == 0) continue;
+                if (first < 0) first = column; last = column; break;
+            }
+        if (first < 0) throw new InvalidDataException($"The glyph quad at texels ({piece.U},{piece.V}) shows no colour.");
+        return (first, last);
+    }
+
     private byte[]? MenuString(int id) => BattleInterfaceSource.Entry(XenoDisc.Unpack(_program.Bundle[3]), id);
 
     /// <summary>
