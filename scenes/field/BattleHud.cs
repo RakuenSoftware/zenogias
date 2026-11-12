@@ -46,8 +46,10 @@ public sealed class BattleHud
         var state = encounter.State;
         if (state.Selection.Stage == BattleSelectionStage.List)
         {
-            var items = state.Items; var selection = state.Selection;
-            if ((selection.Kind switch { BattleSelectionKind.Techniques => Interface.DrawTechniques("battle.items", encounter), BattleSelectionKind.SpecialOptions => Interface.DrawSpecialOptions("battle.items", encounter), _ => Interface.DrawItems("battle.items", items.Order, encounter.World.Inventory, selection.Cursor, selection.Scroll, selection.Pointer, items.Presentable) }) != Error.Ok) throw new InvalidOperationException("Cannot draw the original item selector.");
+            var selection = state.Selection;
+            // The Item list is the HUD frame's (BattleHudLists).
+            if (selection.Kind == BattleSelectionKind.Items) { _field.HideScreenQuads("battle.items"); return; }
+            if ((selection.Kind switch { BattleSelectionKind.Techniques => Interface.DrawTechniques("battle.items", encounter), _ => Interface.DrawSpecialOptions("battle.items", encounter) }) != Error.Ok) throw new InvalidOperationException("Cannot draw the original item selector.");
             return;
         }
         // The command ring and the AP dividers are the HUD frame's (BattleHudFrame / BattleCommandRing).
