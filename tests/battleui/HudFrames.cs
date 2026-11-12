@@ -56,7 +56,7 @@ internal static class HudFrames
                 {
                     int page = step.GetProperty("page").GetInt32();
                     frame.Command(step.GetProperty("ring").GetInt32() == 0 ? null
-                        : new BattleCommandArea(page, mappings[turn], enabled[turn], page is 0x64 or 0x65, step.GetProperty("ap").GetInt32(), step.GetProperty("turn_ap").GetInt32()));
+                        : new BattleCommandArea(page, mappings[turn], enabled[turn], page is 0x64 or 0x65, step.GetProperty("ap").GetInt32(), step.GetProperty("turn_ap").GetInt32(), step.GetProperty("counter").GetInt32() != 0));
                 }
             // The turn case ran two frame ticks a frame (8008a9c0(0) and (1)).
             if (turn >= 0) for (int tick = 0; tick < 2 * (item.TryGetProperty("frames", out var fr) ? fr.GetInt32() : 40); tick++) frame.Tick();

@@ -56,7 +56,10 @@ public sealed class CommandRingTables
 /// <param name="Fading">The ring fades out (page 64h / 65h after the first attack input on an attack page, +2e0h = 1).</param>
 /// <param name="Ap">The AP left this turn (+2d4h).</param>
 /// <param name="TurnAp">The turn's AP (+2d5h, 800d32a4 + 8 * slot).</param>
-public readonly record struct BattleCommandArea(int Page, int[] Mapping, int Enabled, bool Fading, int Ap, int TurnAp);
+/// <param name="Counter">The AP counter is linked (work2 + afh: set by the on-foot attack page's handler 80081b58 at
+/// 80081dc4 each time it runs, so from the frame after the page opened; cleared on cancel 80081c48 and when the command
+/// phase ends 8008098c).</param>
+public readonly record struct BattleCommandArea(int Page, int[] Mapping, int Enabled, bool Fading, int Ap, int TurnAp, bool Counter = false);
 
 /// <summary>
 /// The command ring as the battle overlay builds and draws it:
@@ -121,6 +124,16 @@ public sealed class BattleCommandRing
             int y = 0x5e + _tables.Dividers[at];
             table.Add(entry, MenuPacket.Line((0xc, y), (0x12, y), 0xffffff, false));
         }
+    }
+
+    /// <summary>80073b64 at 80073d48: the AP counter 80085d34 builds when the attack page opens (80087a38) and after each
+    /// attack (80081f6c) into work + 9c8h: glyph 0fh + AP left at (2ah, d0h), '/' (19h) at (32h, d0h), 0fh + the turn's AP
+    /// at (3ah, d0h), raw and opaque.</summary>
+    public void LinkCounter(MenuOrderTable table, int entry, int ap, int turnAp)
+    {
+        _scratch.Clear();
+        _glyphs.Emit(_scratch.Add, ap + 0xf, 0x2a, 0xd0); _glyphs.Emit(_scratch.Add, 0x19, 0x32, 0xd0); _glyphs.Emit(_scratch.Add, turnAp + 0xf, 0x3a, 0xd0);
+        foreach (var packet in _scratch) table.Add(entry, packet);
     }
 
     private void Build(int page, int[] mapping, int enabled)

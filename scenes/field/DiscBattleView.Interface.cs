@@ -32,6 +32,8 @@ public partial class DiscBattleView
     private Wol.Engine.Ui.ScreenPolygonCanvas? _hudCanvas;
     private readonly BattleHudMember[] _hudMembers = new BattleHudMember[3];
     private bool _hudOpened;
+    /// <summary>The command page of the previous frame's command step (-1 outside a command phase).</summary>
+    private int _hudPage = -1;
     /// <summary>The packets of the HUD frame shown last (for validators).</summary>
     public Xeno.Menu.MenuOrderTable? HudFrame => _hudFrame?.Table;
 
@@ -140,8 +142,13 @@ public partial class DiscBattleView
             var actor = state[slotTurn]; var controls = state.Controls; int turnAp = actor.Character.ApPerTurn;
             // An attack input on an attack page moves it to page 64h / 65h (80081ef4 / 80083e70): the ring fades out.
             bool fading = controls.AttackPage && state.RemainingAp != turnAp;
-            area = new BattleCommandArea(controls.Menu, Encounter.CommandMapping.ToArray(), actor.Character.CommandsEnabled, fading, state.RemainingAp, turnAp);
+            // The AP counter: the on-foot attack page's handler (80081b58) sets work2 + afh each time it runs, i.e. from the
+            // frame after the page opened, while the page stays (a cancel clears it, 80081c48).
+            bool counter = !actor.Mounted && controls.Menu == 5 && _hudPage == 5;
+            area = new BattleCommandArea(controls.Menu, Encounter.CommandMapping.ToArray(), actor.Character.CommandsEnabled, fading, state.RemainingAp, turnAp, counter);
+            _hudPage = controls.Menu;
         }
+        else _hudPage = -1;
         _hudFrame.Command(area);
         int mode = state.Script?.CameraMode ?? 1;
         if (!_hudOpened)

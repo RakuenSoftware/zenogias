@@ -173,7 +173,7 @@ class Machine:
             state = self.r(0x800c3eac)
             # The turn state this frame's ring and dividers were built from (+2ddh page, +2d4h AP left, +2d5h turn AP,
             # work2 + cbh the ring linked).
-            self.pages.append(dict(page=self.r(state + 0x2dd, 'B'), ap=self.r(state + 0x2d4, 'B'), turn_ap=self.r(state + 0x2d5, 'B'), ring=self.r(WORK2 + 0xcb, 'B')))
+            self.pages.append(dict(page=self.r(state + 0x2dd, 'B'), ap=self.r(state + 0x2d4, 'B'), turn_ap=self.r(state + 0x2d5, 'B'), ring=self.r(WORK2 + 0xcb, 'B'), counter=self.r(WORK2 + 0xaf, 'B')))
             # The input code the pad decoder (8008a3ec) leaves in 800d3014 for the turn's next step: the case's code for
             # this frame (0..7), otherwise none (8, 80089ccc's default).
             self.w(0x800d3014, (inputs or {}).get(str(frame), 8), 'B')
@@ -184,6 +184,8 @@ class Machine:
             if page is not None:
                 self.w(state + 0x2dd, page, 'B')
                 if page in (0x64, 0x65): self.w(state + 0x2e2, 0xff, 'B'); self.w(state + 0x2e0, 1, 'B')
+                # Attack's confirm (80081194 -> 80087a38) builds the AP counter (80085d34) as it opens page 5.
+                if page == 5: self.call(0x80085d34)
             cpu.context_restore(context)
         del self.stubs[0x800716d8]
 

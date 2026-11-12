@@ -199,6 +199,8 @@ public sealed class BattleHudFrame
             if (member.Selector == 1) Glyph(0x90, x + 0x38, 0x27); else if (member.Selector == 2) Glyph(0x91, x + 0x3c, 0x27);
             foreach (var glyph in rows[slot].AsSpan(0, count)) if (IsPoint(glyph.Glyph)) Glyph(glyph.Glyph, glyph.X, glyph.Y);
         }
+        // The AP counter (work + 9c8h) while work2 + afh is set.
+        if (command is { Counter: true } counted) _ring.LinkCounter(Table, HudEntry, counted.Ap, counted.TurnAp);
         // The HP digits (pool 3a88h + c80h * slot) with the 80072938 shade.
         for (int slot = 0; slot < 3; slot++)
             if (party[slot].Filled) foreach (var glyph in rows[slot].AsSpan(0, rowCounts[slot])) if (!IsPoint(glyph.Glyph)) Glyph(glyph.Glyph, glyph.X, glyph.Y, shade: glyph.Shade);
