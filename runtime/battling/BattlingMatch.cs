@@ -58,6 +58,9 @@ public sealed class BattlingMatch
     /// register in 800740e4 (800740f8) when a hit record ran. State.StaleWord keeps it; the lockstep oracle checks it
     /// every frame (presentation stubbed). UpdateCamera takes it unless a test sets UseRecordFrame false.</summary>
     public int CameraStaleY;
+    /// <summary>The event sequence 80072170 the fight update runs after the push (8007a184) while the event runs; the
+    /// mode owner binds its script machine here.</summary>
+    public Action? Sequence;
     public bool UseRecordFrame=true;
 
     public BattlingMatch(BattlingContent content, BattlingTerrain terrain, int firstGear, int secondGear, uint seed)
@@ -284,7 +287,10 @@ public sealed class BattlingMatch
             case BattlingStage.GroundSecond: BattlingFighterRules.Ground(Second,match); break;
             case BattlingStage.GroundFirst: BattlingFighterRules.Ground(First,match); break;
             case BattlingStage.Push: BattlingFighterRules.Push(First,Second,match); break;
-            case BattlingStage.Model: break;
+            case BattlingStage.Model:
+                // 8007a184: the event sequence 80072170 (its script machine and cameras) while 8009293c is set.
+                if (match.EventRunning!=0) Sequence?.Invoke();
+                break;
             case BattlingStage.AnimationFirst:
                 // 80072170 runs the give-up self-destruct only while [80092900] is set; not ported (see GiveUp).
                 BattlingAttackRules.AnimationClock(First,Content,match.AnimationTypes); break;
@@ -306,6 +312,8 @@ public sealed class BattlingMatch
     /// <summary>The fight camera 800796b8 over the current positions; its divisor and side are the match globals.</summary>
     public void UpdateCamera()
     {
+        // 800796bc: the fight camera stands down while the event sequence runs (its own cameras move the eye).
+        if (State.EventRunning!=0) return;
         Camera.Divisor=State.CameraDivisor;
         if (UseRecordFrame) CameraStaleY=State.StaleWord;
         Camera.Update(in First.Position,in Second.Position,State.Terrain,Content.Arctangent,CameraStaleY);

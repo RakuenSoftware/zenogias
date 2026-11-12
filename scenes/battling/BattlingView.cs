@@ -123,6 +123,25 @@ public sealed partial class BattlingView : Node3D
         Field.ScreenQuads[AnnounceKey].Control.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
     }
 
+    readonly System.Collections.Generic.HashSet<string> _windows=new();
+
+    /// <summary>A kernel text window of the program (the script machine's message window 800a868c, the lesson list
+    /// 80092954) as the renderer 80034888 left its lines: shown through the engine's dialogue presenter at the window's
+    /// text origin (record +4 / +6), as wide as its columns (+0xa * 4) and as tall as its lines (14 each), with the
+    /// highlighted line drawn raw; null closes it. The window's background box (80071724) is not drawn.</summary>
+    public void ShowText(string channel, Xeno.Field.FieldTextWindow? text)
+    {
+        if (text==null || text.Lines<=0) { if (_windows.Remove(channel)) Field.CloseDialogue(channel); return; }
+        var rect=new Rect2(text.X-8,text.Y-8,text.Width*4+16,text.Lines*14+16);
+        if (_windows.Add(channel))
+        {
+            var style=new DialogueStyle(rect.Position,rect.Size,new(8,8),Frameless:false,ShowPortrait:false,PortraitRight:false,DismissOnConfirm:false,Wrap:false);
+            if (Field.OpenDialogue(channel,new DialogueMessage(" "),style)!=Error.Ok) throw new InvalidOperationException($"Cannot open the Battling text window {channel}.");
+        }
+        var tint=text.LineColour is { } c?new Color(Math.Min(1f,c.R/128f),Math.Min(1f,c.G/128f),Math.Min(1f,c.B/128f)):Colors.White;
+        if (Field.SetDialogueView(channel,new DialogueView(text.Shown(),rect,tint,text.Highlight==0xff?-1:text.Highlight,Colors.White,null))!=Error.Ok) throw new InvalidOperationException($"The Battling text window {channel} was refused.");
+    }
+
     /// <summary>Builds the scene for two Gears over the typed scene state, which the caller has started.</summary>
     public void Open(BattlingInstallation installation, BattlingScene scene, int firstGear, int secondGear, int palette)
     {

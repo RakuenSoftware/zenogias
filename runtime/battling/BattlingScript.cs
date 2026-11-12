@@ -20,19 +20,23 @@ public sealed class BattlingScript
     public const int Opcodes=0x23;
     readonly BattlingProgram _program;
     readonly TextCursor _messages;
-    public uint Pc;
-    public int Counter;
+    readonly BattlingMatchState _state;
+    /// <summary>The machine's pc 800925f8 and counter 800925fc, the message 800925d4 / shown 800925d8, the event latch
+    /// 8009293c, state 80092900 and spark timers 800929f4.. live on the match state (BattlingMatch.StartEvent writes them).</summary>
+    public uint Pc { get=>_state.ScriptPc; set=>_state.ScriptPc=value; }
+    public int Counter { get=>_state.ScriptWait; set=>_state.ScriptWait=value; }
+    public int Message { get=>_state.Message; set=>_state.Message=value; }
+    public int Shown { get=>_state.MessageShown; set=>_state.MessageShown=value; }
+    public int EventState { get=>_state.EventPhase; set=>_state.EventPhase=value; }
+    public bool EventRunning=>_state.EventRunning!=0;
     /// <summary>[80092894]: the fighter the script drives: 0 player 1 (8009872c), 1 player 2 (80097010).</summary>
     public int Actor;
-    public int Message, Shown=-1;
     public int WindowX=0xa0, WindowY=0x6d, WindowGoalX=0xa0, WindowGoalY=0x6d;
     public bool WindowMoving;
-    public int CameraMode, EventState;
+    public int CameraMode;
     public short HeatPin;
     public sbyte LessonCursor;
     public bool LessonList;
-    /// <summary>u8 [8009293c]: the event script runs (the fight camera 800796b8 stands down while it does).</summary>
-    public bool EventRunning;
     /// <summary>[800925f4]: the lift the follow cameras add (0, 0xa0 or 0x80).</summary>
     public int CameraLift;
     /// <summary>s16 [8009260c]: the self-destruct's volume / fade (0xff at its start, 8008e2b8).</summary>
@@ -42,9 +46,10 @@ public sealed class BattlingScript
     /// <summary>The program left (800851d4 from the event's state 4, or op 1e's state 3 request).</summary>
     public int ProgramRequest=-1;
 
-    public BattlingScript(BattlingProgram program)
+    public BattlingScript(BattlingProgram program, BattlingMatch match)
     {
         _program=program??throw new ArgumentNullException(nameof(program));
+        _state=match.State;
         _messages=new TextCursor(program.Messages(),0);
         // 800718c0 (program start): the message window 800a868c at row 0x30, x 0x1c, y 0x9a, 0x40 wide, 4 lines; no message shown.
         Window.Initialise(0x30,0x1c,0x9a,0x40,4); Shown=-1; Message=0;
@@ -311,19 +316,6 @@ public sealed class BattlingScript
 
     // ---- the scripted event (80072170) --------------------------------------------------------------------------
 
-    /// <summary>800720d4: the event starts once: script 800910c4, the fight stops running and neither fighter is
-    /// computer-driven, event state and message cleared, the three spark timers 1, both staggers 0.</summary>
-    public void StartEvent(BattlingMatch match)
-    {
-        if (EventRunning) return;
-        Begin(BattlingProgram.EventScript,match);
-        EventRunning=true; match.State.ControlEnabled=0; match.FirstComputer=0; match.SecondComputer=0;
-        EventState=0; Message=0; Shown=0;
-        _sparkTimers[0]=_sparkTimers[1]=_sparkTimers[2]=1;
-        match.Second.Stagger=0; match.First.Stagger=0;
-    }
-
-    readonly int[] _sparkTimers=new int[3];
 
     /// <summary>
     /// 80072170, run by the fight update after the push (8007a184) while the event runs. Event states (table 8006fb9c,
@@ -371,8 +363,8 @@ public sealed class BattlingScript
     {
         for (int index=0;index<3;index++)
         {
-            if (--_sparkTimers[index]==-1) _sparkTimers[index]=(int)(match.State.CosmeticRandom.Next()%16)+8;
-            if ((_sparkTimers[index]&1)!=0) match.State.Record(BattlingPresentationKind.Effect,0,BattlingAnchor.Position,9,index);
+            if (--_state.EventTimers[index]==-1) _state.EventTimers[index]=(int)(match.State.CosmeticRandom.Next()%16)+8;
+            if ((_state.EventTimers[index]&1)!=0) match.State.Record(BattlingPresentationKind.Effect,0,BattlingAnchor.Position,9,index);
         }
     }
 
