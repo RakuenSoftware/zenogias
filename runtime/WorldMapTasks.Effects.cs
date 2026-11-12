@@ -83,7 +83,17 @@ public sealed partial class WorldMapTasks
         {
             var texture = QuadPage(k.Page, k.Clut); float width = texture.GetWidth(), height = texture.GetHeight();
             Vector2 Screen(int x, int y) => new(x - WorldMapParticleDraw.OffsetX + SceneCentreX, y - centreY + _shownCentre);
-            Vector2 Texel(ushort uv) => new((uv & 0xff) / width, (uv >> 8) / height);
+            // The GPU samples only texels inside the span the corners name; the scene's rasteriser can reach a hair past a
+            // corner's texel edge, where the page wraps to its far side, so each corner is held 1/64 texel inside the span.
+            int u0 = Math.Min(Math.Min(k.Uv0 & 0xff, k.Uv1 & 0xff), Math.Min(k.Uv2 & 0xff, k.Uv3 & 0xff)), u1 = Math.Max(Math.Max(k.Uv0 & 0xff, k.Uv1 & 0xff), Math.Max(k.Uv2 & 0xff, k.Uv3 & 0xff));
+            int v0 = Math.Min(Math.Min(k.Uv0 >> 8, k.Uv1 >> 8), Math.Min(k.Uv2 >> 8, k.Uv3 >> 8)), v1 = Math.Max(Math.Max(k.Uv0 >> 8, k.Uv1 >> 8), Math.Max(k.Uv2 >> 8, k.Uv3 >> 8));
+            Vector2 Texel(ushort uv)
+            {
+                float u = uv & 0xff, v = uv >> 8;
+                u += u == u0 && u1 > u0 ? 1 / 64f : u == u1 && u1 > u0 ? -1 / 64f : 0;
+                v += v == v0 && v1 > v0 ? 1 / 64f : v == v1 && v1 > v0 ? -1 / 64f : 0;
+                return new(u / width, v / height);
+            }
             var tint = new Color(k.R / 128f, k.G / 128f, k.B / 128f);
             var blend = CanvasItemMaterial.BlendModeEnum.Mix;
             if (k.SemiTransparent)
