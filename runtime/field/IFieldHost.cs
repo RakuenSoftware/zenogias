@@ -492,7 +492,9 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.List<string> Calls = new();
     public readonly System.Collections.Generic.Dictionary<int, FieldActor> Actors = new();
     public virtual FieldActor Actor(int actor) => Actors.TryGetValue(actor, out var found) ? found : Actors[actor] = new FieldActor();
-    public virtual void ActorChanged(int actor, ActorChange change) { }
+    /// <summary>Each animation start the interpreter hands over (ActorChange.Animation), with the +0xe8 it named.</summary>
+    public readonly System.Collections.Generic.List<(int Actor, int Animation)> AnimationStarts = new();
+    public virtual void ActorChanged(int actor, ActorChange change) { if (change == ActorChange.Animation) AnimationStarts.Add((actor, Actor(actor).Animation)); }
     /// <summary>The drawn object each actor holds (field entity +4), by the actor that held it first.</summary>
     public readonly int[] DrawnObjects = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Range(0, 64));
     /// <summary>Field entity +4 exchanged: the actors' object indices and the object words (FieldActor.Model) they reach.</summary>
