@@ -39,7 +39,11 @@ public sealed class BattleItems
 
 public sealed class AbilityTargets
 {
+    private readonly XenoWorld _world;
+    internal AbilityTargets(XenoWorld world) { _world=world; }
     public readonly int[] Order=new int[BattleState.SlotCount];
-    public int Count,CandidateCount,Mask,Default=-1;
+    public int Count,CandidateCount,Default=-1;
+    /// <summary>800c3d64, the last ability selection's target mask (<see cref="XenoWorld.AbilityTargetMask"/>).</summary>
+    public int Mask { get=>_world.AbilityTargetMask; set=>_world.AbilityTargetMask=value&0xffff; }
     public bool Candidate(BattleParticipant actor,bool revival)=>actor.Filled && !actor.Hidden && (revival || ((actor.Mounted?actor.Character.Gear.Status7c:actor.Character.Status7c)&0xc001)==0);
 }

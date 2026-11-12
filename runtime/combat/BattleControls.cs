@@ -26,6 +26,8 @@ public sealed class BattleControls
     public bool GuardCommand => Menu is 3 or 0x12;
     public bool TechniqueCommand => Menu is 4 or 0x13;
     public bool EscapeCommand => Menu is 9 or 0x17;
+    /// <summary>Page 0ah, the Gear (80080888 -> 80082820).</summary>
+    public bool GearCommand => Menu==0xa;
     public bool BoosterCommand => Menu==0x15;
     public bool SpecialCommand => Menu==0x18;
     public ushort CameraMask => (ushort)(CameraActor<0?TargetMask:(1<<CameraActor)|((uint)CameraTarget<11?1<<CameraTarget:0));

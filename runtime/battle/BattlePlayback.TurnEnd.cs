@@ -94,7 +94,9 @@ public sealed partial class BattlePlayback
     {
         var turnEnd = _encounter.State.TurnEnd;
         if (turnEnd.Requested == turnEnd.Completed) return false;
-        if (_turnEndReceipt != turnEnd.Requested) { _turnEndReceipt = turnEnd.Requested; _turnEndStep = 0; StandUp(); _turnEndStep = 1; }
+        if (_turnEndReceipt != turnEnd.Requested) { _turnEndReceipt = turnEnd.Requested; _turnEndStep = turnEnd.ResultSlot >= 0 ? -2 : 0; if (_turnEndStep == -2) ShowResults(turnEnd.ResultSlot); }
+        if (_turnEndStep < 0) { if (!ResultsShown(turnEnd.ResultSlot)) return true; turnEnd.ResultSlot = -1; _turnEndStep = 0; }
+        if (_turnEndStep == 0) { StandUp(); _turnEndStep = 1; }
         if (_turnEndStep == 1) { if (!Settled()) return true; WalkHome(); _turnEndStep = 2; }
         if (_turnEndStep == 2)
         {
@@ -119,6 +121,33 @@ public sealed partial class BattlePlayback
         return false;
     }
     private int _turnEndSlot;
+
+    /// <summary>The pose the sprite had when the turn-end popup started (800be5a8, +af), restored at its end.</summary>
+    private int _resultPose;
+
+    /// <summary>800be538(slot, hp, ep, fuel), called by 80085b58 (80072220) before the end poses, only for a slot with a sprite
+    /// record (800ccb3c[slot]): the sprite plays animation 0ah (800245d8) while the hit numbers run. Its three numbers (800bd3ac
+    /// with 800c3610 = 1: HP kind 0, EP kind 1, fuel kind 0ah) start in one frame and each one first ends the sprite's
+    /// previous number (800bd3fc..800bd418: +0ch = 800bd7a0 unlinks and frees it), so the last is the one shown
+    /// (<see cref="Xeno.Combat.BattleDamageDisplays"/>, begun by the rules). A Gear body record is not given the pose.</summary>
+    private void ShowResults(int slot)
+    {
+        if (OnFoot(slot) is not { } task) { _turnEndStep = -1; return; }
+        _resultPose = (sbyte)task.U8(0xaf); Vm.StartAnimation(task, 0xa); _turnEndStep = -1;
+    }
+
+    /// <summary>800be604..800be654: battle frames run until the hit numbers are gone (800bf6f8), then while the sprite is still
+    /// in animation 0ah; then it takes back the pose it had (800245d8(sprite, saved +af)).</summary>
+    private bool ResultsShown(int slot)
+    {
+        if (++_settleFrames > 0x800) throw new BattleEffectException($"800be604: the turn-end popup of slot {slot} does not end after {_settleFrames} frames.");
+        if ((_encounter.State.Displays.ActiveMask & (1 << slot)) != 0) return false;
+        if (OnFoot(slot) is not { } task) { _settleFrames = 0; return true; }
+        if ((sbyte)task.U8(0xaf) == 0xa) return false;
+        _settleFrames = 0;
+        Vm.StartAnimation(task, _resultPose);
+        return true;
+    }
 
     /// <summary>800baeb8(slot): unless lying dead (15h), the sprite faces by its side byte (+0a): heading and view 800h when set,
     /// else 0 (800223b0, 80021fe0).</summary>

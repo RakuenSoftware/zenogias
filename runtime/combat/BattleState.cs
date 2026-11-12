@@ -33,6 +33,11 @@ public sealed class BattleParticipant
     public long MaxHp => Mounted ? Character.Gear.MaxHp : Character.MaxHp;
     public int Status7c => Mounted ? Character.Gear.Status7c : Character.Status7c;
     public int Row, Member,FootRow,CurrentTarget = -1;
+    /// <summary>[800c3eac] + slot*40h + 2ah: the Gear command's halfword of the slot's command table (+1ch..+3ah, entry i =
+    /// entity +7ah &amp; (8000h &gt;&gt; i)). The loader (801e51e8) copies it from +7ah and sets it to 100h when the slot has no Gear
+    /// (entity +a0h = ffh) or the formation has flag 40h (801e5220..801e528c); every command phase copies it again (80080160 ->
+    /// 800802f8); the automatic turn (80080c94) reads it as it stands (8009bb80). Nonzero: the Gear cannot be called.</summary>
+    public int GearCommandHalfword;
     /// <summary>Retail side byte 800c3eba + slot*0x1c: 1 when the current target's home x (+0e) is below the participant's own
     /// (80085310); the turn routine sets it with the target (800721ac) and the sprites face by it (800baeb8: heading 800h).</summary>
     public bool Side;
@@ -127,6 +132,8 @@ public sealed class TurnEndPoses
 {
     public bool Presented;
     public long Requested, Completed;
+    /// <summary>The slot whose turn-end results (80085b58) the popup 800be538 shows before the end poses, or -1.</summary>
+    public int ResultSlot = -1;
 }
 
 public sealed class BattleTiming
@@ -173,7 +180,7 @@ public sealed class BattleState
     public BattleControls Controls { get; } = new();
     public BattleItems Items { get; } = new();
     public BattleSelection Selection { get; } = new();
-    public AbilityTargets AbilityTargets { get; } = new();
+    public AbilityTargets AbilityTargets { get; }
     public BattleDamageDisplays Displays { get; } = new();
     public EnemyDecisions Decisions { get; } = new();
     public BattleCinematicState? Script;
@@ -291,6 +298,7 @@ public sealed class BattleState
 
     internal BattleState(XenoWorld world)
     {
+        AbilityTargets = new(world);
         for (int slot = 0; slot < SlotCount; slot++)
         {
             _participants[slot] = slot < 3 ? new(world.Roster,slot,world.BattlePartyMember(slot),world.PartyRecord(slot) is { Mounted: true }) : new(slot);
@@ -299,7 +307,7 @@ public sealed class BattleState
     }
 }
 
-public enum CombatOperation : byte { Physical, Healing, ResourceDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction, Recovery, GearRepair, GearStatus, GearFuel, ReloadAllReadiness, SetHidden, ClearStatus, GearFrameRepair, ChooseAutomaticCommand, PayAutomaticEther }
+public enum CombatOperation : byte { Physical, Healing, ResourceDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction, Recovery, GearRepair, GearStatus, GearFuel, ReloadAllReadiness, SetHidden, ClearStatus, GearFrameRepair, ChooseAutomaticCommand, PayAutomaticEther, PrepareBoarding }
 
 /// <summary>Concrete, load-bound request parameters; participant references never contain stat copies.</summary>
 public readonly record struct CombatCommand(

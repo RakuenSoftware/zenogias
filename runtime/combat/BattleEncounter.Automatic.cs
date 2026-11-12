@@ -8,7 +8,7 @@ public sealed partial class BattleEncounter
     /// 80080c94, the turn the game plays for a party member (entity +80h bit 2000h). The rules choose the command and the
     /// target (<see cref="CombatOperation.ChooseAutomaticCommand"/>); a guard has already closed the phase. An attack is one
     /// input of the chosen strength (80080e60 -> 80087af0(slot, strength + 1)): on foot the chain's first row with its
-    /// approach (80087edc), mounted the basic record of that strength with no fuel spent; then the fighter returns home
+    /// move into the target's row (80087edc; not for character 4, <see cref="JoinsTargetRow"/>), mounted the basic record of that strength with no fuel spent; then the fighter returns home
     /// (80080b64). An Ether (80081004) costs its record's EP or falls back to the guard, then 8008add0 casts it at the
     /// target, or at the last ability selection's whole mask (800c3d64) when its descriptor targets a group.
     /// </summary>
@@ -18,6 +18,8 @@ public sealed partial class BattleEncounter
         controls.TurnSeen=cycle.Requested;controls.Ready=false;
         var chosen=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.ChooseAutomaticCommand,actor));if (!chosen.Succeeded) return chosen;
         var choice=controls.Automatic;if (choice.Guarded) return CommandResult.Success;
+        // 80081098: command 4 calls the Gear (800826cc), which closes the phase (800810ac).
+        if (choice.Kind==4) return CallGear(actor);
         int target=choice.Target;var queue=State.Queue;
         if ((uint)target>=BattleState.SlotCount) return new(false,"80080c94: the automatic command has no target.");
         if (choice.Kind==2)
@@ -27,7 +29,6 @@ public sealed partial class BattleEncounter
             var paid=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.PayAutomaticEther,actor,Power:technique.Cost));if (!paid.Succeeded) return paid;
             if (choice.Guarded) return CommandResult.Success;
             int mask=(technique.Descriptor&7)!=0?State.AbilityTargets.Mask:1<<target;
-            if (mask==0) return new(false,"8008af10: the automatic Ether targets a group, and the last ability selection's mask 800c3d64 is empty.");
             if (technique.PrepareAnimation>=0) State.PlayerPlan.Add(new(BattleActionKind.CastPrepare,Animation:technique.PrepareAnimation));
             State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:technique.Record,Animation:technique.Animation,TargetMask:mask));
             queue.ExpectedActor=actor;queue.ExpectedProgram=BattleProgram.PlayerTechnique;queue.Requested=checked(queue.Requested+1);return CommandResult.Success;
@@ -37,7 +38,7 @@ public sealed partial class BattleEncounter
         // 80080f6c..80080f8c: the chain starts at row 0 on foot (80087bf0 takes chain 800c34b4 + strength).
         if (!actor.Mounted) State.Chain=input.NextChain;
         State.FormationCommitted=true;State.PlayerHitMask=1<<target;
-        if (input.Relocate) State.PlayerPlan.Add(new(BattleActionKind.Relocate,TargetMask:1<<target));
+        if (JoinsTargetRow(actor)) State.PlayerPlan.Add(new(BattleActionKind.Relocate,TargetMask:1<<target));
         State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:input.DamageRecord,Animation:input.Animation,TargetMask:1<<target));
         queue.ExpectedActor=actor;queue.ExpectedProgram=BattleProgram.PlayerAttack;queue.Requested=checked(queue.Requested+1);return CommandResult.Success;
     }
