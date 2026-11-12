@@ -15,16 +15,11 @@ public partial class TitleLoop
     {
         var world = Campaign ?? throw new InvalidOperationException("There is no campaign to save.");
         var disc = DiscFieldView.Discs(DiscRoot).Disc(1); const int discNumber = 1;
-        world.Variables.Write(XenoMemoryCard.DiscWord - XenoSaveRecord.Variables, discNumber - 1);
-        var record = XenoSaveRecord.Write(world);
-        XenoMemoryCard.PrepareRecord(record, world.EnemySharedWords.AsSpan(0, XenoMemoryCard.EnemyWordCount), discNumber);
         // [800625a0]+0x33c+0x30: the menu's three party slots (0xff empty).
         Span<int> party = [0xff, 0xff, 0xff];
         if (MainMenu.IsOpen) for (int index = 0; index < 3; index++) party[index] = MainMenu.State.Party[index] < 0 ? 0xff : MainMenu.State.Party[index];
         else for (int index = 0; index < Math.Min(3, world.Roster.Active.Count); index++) party[index] = world.Roster.Active[index].Id;
-        var location = XenoMemoryCard.Location(disc.DirectoryFile(XenoDisc.KernelDirectory, 11), world.Variables.Read(0, false));
-        var icon = XenoDisc.Unpack(ResourceContainer.Split(disc.DirectoryFile(XenoDisc.KernelDirectory, -1))[0]);
-        var file = XenoMemoryCard.Pack(record, world.PlayTime, slot, party, location, icon);
+        var file = XenoMemoryCard.Save(disc, world, party, slot, discNumber, out var record);
         string path = SlotPath(slot), folder = Path.GetDirectoryName(path)!; Directory.CreateDirectory(folder);
         string temporary = Path.Combine(folder, "__tmp_file");
         File.WriteAllBytes(temporary, file); File.Move(temporary, path, true);
