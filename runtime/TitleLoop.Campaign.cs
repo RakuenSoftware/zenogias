@@ -68,6 +68,10 @@ public partial class TitleLoop
     /// windows draw through the same kernel renderer.</summary>
     public Xeno.Field.IFieldTextSource? BattlingText=>_discBattlingField?.View.Host.Text;
 
+    /// <summary>The one sound service as the kept field left it: the Battling program registers its own set on it and plays
+    /// through the same driver.</summary>
+    public Xeno.Sound.XenoSound? BattlingSound=>_discBattlingField?.View.Host.Sound as Xeno.Sound.XenoSound;
+
     /// <summary>The Battling program left (80085d44 -> 800851d4): the field resumes behind its fe 7f with the result byte
     /// 80050622 for fe c0.</summary>
     public void FinishBattling(BattlingMode mode, byte result)

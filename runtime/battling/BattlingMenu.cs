@@ -34,7 +34,7 @@ public sealed class BattlingMenuRecord
 }
 
 /// <summary>A glyph the text printer 8007e964 put down: character, cursor and the colour bytes 800926f0/f4/f8.</summary>
-public readonly record struct BattlingMenuGlyph(char Code, short X, short Y, byte Red, byte Green, byte Blue);
+public readonly record struct BattlingMenuGlyph(char Code, short X, short Y, byte Red, byte Green, byte Blue, int Scale=0x100);
 
 public enum BattlingMenuEventKind
 {
@@ -291,7 +291,7 @@ public sealed class BattlingMenu
         {
             if (!_lookup.TryGetValue(code,out int index)) continue;
             var glyph=_glyphs[index];
-            if (code!='(') Glyphs.Add(new BattlingMenuGlyph(code,TextX,TextY,TextRed,TextGreen,TextBlue));
+            if (code!='(') Glyphs.Add(new BattlingMenuGlyph(code,TextX,TextY,TextRed,TextGreen,TextBlue,TextScale));
             TextX=(short)(TextX+2+(glyph.Width*TextScale>>8));
         }
     }

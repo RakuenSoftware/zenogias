@@ -60,6 +60,7 @@ internal static class WindowDrawCases
                     windows.OpenMask |= (ushort)(1 << window);
                     var point = open.GetProperty("point").EnumerateArray().Select(e => e.GetInt32()).ToArray();
                     var numbers = open.GetProperty("numbers").EnumerateArray().Select(e => e.GetInt32()).ToArray();
+                    if (open.TryGetProperty("record", out var record)) windows[window].Flags = (ushort)record.GetInt32();   // 8009c5a8's +0x3f4
                     windows.Open(new FieldDialogueRequest(I("x"), I("y"), I("message"), window, I("width"), I("height"), I("owner"), I("anchor"), I("mode"), I("facing"), I("flags")),
                         owner, 0, () => (point[0], point[1]), transition, numbers, archive.Dialogue, packets);
                 }

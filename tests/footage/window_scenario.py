@@ -26,7 +26,7 @@ def main():
                               width=int(fields['width']), height=int(fields['height']), owner=int(fields['owner']), anchor=int(fields['anchor']),
                               mode=int(fields['mode']), facing=int(fields['facing']), flags=int(fields['flags']), point=[int(v) for v in fields['point'].split(',')],
                               portrait=int(fields['portrait']), flags12c=int(fields['flags12c']), numbers=[int(v) for v in fields['numbers'].split(',')],
-                              transition=int(fields['transition'])))
+                              transition=int(fields['transition']), **({'record': int(fields['record'])} if 'record' in fields else {})))
         elif kind == 'choice': choices.append(dict(frame=at, window=int(fields['window']), lines=int(fields['lines'])))
         elif kind == 'close': closes.append(dict(frame=at, window=int(fields['window'])))
         elif kind == 'pad': pad.append([at, int(fields['pressed']), int(fields['repeat'])])

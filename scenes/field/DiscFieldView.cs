@@ -65,7 +65,6 @@ public partial class DiscFieldView : Node3D
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             var sound = _sound = assets.Sound(disc);
             sound.EnterField(); // 80077f18/80077f20 slots, 80085890 common field set
-            Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
             Host = new XenoFieldHost(Field, world, State)
             {
                 Sound = sound, Drawings = new FieldSpriteDrawings(archive, Vram, assets), Vram = Vram, SceneData = data, SceneTextures = textures, FieldFile = number => disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),

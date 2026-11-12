@@ -242,7 +242,7 @@ public partial class ValidateDiscWorldMap : Node
                     if (IsInstanceValid(loop.DiscField) && loop.DiscField!.Interpreter.Executed > 0 && ++mapTicks == 120) await Capture("field-after-map");
                     if (mapTicks >= 120 && fieldWins >= fieldBattles) { code = 0; break; }
                 }
-                bool window = IsInstanceValid(loop.DiscField) && loop.DiscField!.Field.Dialogues.Count > 0;
+                bool window = IsInstanceValid(loop.DiscField) && loop.DiscField!.Host.WindowsOpen;
                 bool control = IsInstanceValid(loop.DiscField) ? loop.DiscField!.State.Control.PlayerHold == 0 : IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null;
                 if (IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null)
                 {

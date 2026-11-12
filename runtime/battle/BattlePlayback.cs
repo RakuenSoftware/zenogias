@@ -45,7 +45,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// Gear 33 jumps while it is nonzero).</summary>
     public BattleEntryMode EntryMode { get; }
 
-    public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, byte[] arenaConfiguration, Func<int> random, BattleEntryMode entryMode)
+    public BattlePlayback(BattleEncounter encounter, XenoDisc disc, int enemySet, byte[] arenaConfiguration, Func<int> random, BattleEntryMode entryMode, byte[][]? arenaModel = null)
     {
         EntryMode = entryMode;
         _encounter = encounter; _random = random; _disc = disc; _enemySet = enemySet; _arenaConfiguration = arenaConfiguration;
@@ -72,6 +72,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         state.TurnEnd.Presented = true;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
             if (state[slot].Filled && state[slot].Mounted) { CreateGears(); Gears!.StartPrograms(); break; }
+        // 801e72f0..801e7488: the arena is Gear slot 1fh, its programs (arena configuration +514) run with the Gears' frame.
+        if (arenaModel != null) { if (Gears == null) CreateGears(); Gears!.SetUpArena(arenaModel); }
         EnemySpriteRoster? roster = null;
         int partyColumns = 0;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
