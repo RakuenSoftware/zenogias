@@ -190,6 +190,12 @@ internal static class MenuDrawContracts
             }
             // The merchant (tests/validate_shop_draw_retail.py, merchant 1): its first screen, cursor on Buy (801cc9xx starts it at 2).
             case "shop-main": MenuShopScreen.Main(MenuProgram.Load(disc, 7), XenoFont.Load(disc), 2, table); break;
+            case "shop-sell-categories" or "shop-sell-categories-moved":
+            {
+                var shop = Merchant(disc, world, screen);
+                if (shop.Page != ShopPage.Categories) throw new Exception($"The merchant is on page {shop.Page}, not Sell's categories.");
+                MenuShopScreen.SellCategories(MenuProgram.Load(disc, 7), XenoFont.Load(disc), shop.Category, table); break;
+            }
             case "shop-buy-confirm" or "shop-buy-confirm-yes" or "shop-buy-cancel":
             {
                 var merchant = MenuProgram.Load(disc, 7); var shop = Merchant(disc, world, screen);

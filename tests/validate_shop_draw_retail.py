@@ -29,7 +29,10 @@ SCRIPTS = {'shop-main': [8] * 60, 'shop-buy': [8] * 40 + [4] + [8] * 60,
            # One Aquasol chosen, then Confirm (the total question, cursor on No), Left (Yes); Cancel (cancel all purchases?).
            'shop-buy-confirm': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 4] + [8] * 60,
            'shop-buy-confirm-yes': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 4] + [8] * 60 + [2] + [8] * 20,
-           'shop-buy-cancel': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 5] + [8] * 60}
+           'shop-buy-cancel': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 5] + [8] * 60,
+           # Sell (Up from Buy), Confirm: the four categories, cursor on Items (801d1ca4 starts work+338h at 3); then Up once.
+           'shop-sell-categories': [8] * 40 + [1, 8, 8, 4] + [8] * 60,
+           'shop-sell-categories-moved': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1] + [8] * 30}
 MERCHANTS = {'shop-buy-weapon': 3, 'shop-buy-scrolled': 3}
 
 
