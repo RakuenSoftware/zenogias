@@ -73,15 +73,18 @@ public partial class XenogearsAssets
         return new() { ["document"] = document, ["textures"] = textures };
     }
 
-    /// <summary>A sprite bank named by <see cref="DiscBank"/>: the one sprite-bank decoder over the directory file, every
-    /// animation (0 stand, 1 walk, a Gear's 3 parked) on the field sprite VM.</summary>
+    /// <summary>A sprite bank named by <see cref="DiscBank"/>: the one sprite-bank decoder over the directory file, animations
+    /// 0 and 1 (stand and walk) and a Gear's 3 (parked) on the field sprite VM.</summary>
     private GDictionary DiscBankContent(string id)
     {
         var parts = id[DiscBankPrefix.Length..].Split(':');
         if (parts.Length != 3) throw new ArgumentException("A disc sprite bank is disc:DISC:DIRECTORY:NUMBER, not " + id);
         int disc = int.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture), directory = int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture), number = int.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
-        // Every animation of the bank: the map starts any of them (800245d8: a Gear's parked pose is 3, 8008cca4).
+        // Stand and walk; a party Gear's bank (directory file Gear + 0x11) also its parked pose 3 (8008cca4 / 8008c28c start
+        // animation 3 through 800245d8). The other animations are not started by the converted tasks (some use sprite opcodes the
+        // field VM does not decode, e.g. 0xba).
         var bank = new SpriteBank(Discs.Disc(disc).DirectoryFile(directory, number));
-        return CharacterContent(bank, SpriteHost.Field, System.Linq.Enumerable.Range(0, bank.AnimationCount));
+        int[] animations = directory == WorldMapSpriteDirectory && number >= WorldMapGearFiles && bank.AnimationCount > 3 ? [0, 1, 3] : [0, 1];
+        return CharacterContent(bank, SpriteHost.Field, animations);
     }
 }
