@@ -63,6 +63,10 @@ internal static class MenuDrawContracts
             if (failures.Count == before) { animated++; animatedFrames += frame; Console.WriteLine($"MENU_DRAW_FRAMES screen={name} frames={frame} equal"); }
         }
         if (animated != 0) Console.WriteLine($"XENO_MENU_DRAW_FRAMES_PASS screens={animated} frames={animatedFrames}");
+        int cameraScreens = 0, cameraFrames = 0;
+        foreach (var screen in cases.RootElement.GetProperty("screens").EnumerateArray())
+            if (screen.TryGetProperty("camera", out var camera) && camera.ValueKind == JsonValueKind.Array) { cameraFrames += GearCamera(disc, screen, camera, failures); cameraScreens++; }
+        if (cameraScreens != 0) Console.WriteLine($"XENO_GEAR_SHOP_CAMERA_PASS screens={cameraScreens} frames={cameraFrames}");
         if (cases.RootElement.TryGetProperty("wearers", out var wearers)) Wearers(disc, wearers, failures);
         foreach (var failure in failures) Console.WriteLine("MENU_DRAW_FAIL " + failure);
         if (failures.Count != 0) throw new Exception($"{failures.Count} menu screens differ from the retail menu program.");
@@ -130,6 +134,36 @@ internal static class MenuDrawContracts
 
     /// <summary>The Gear merchant oracle's session (tests/validate_gear_shop_draw_retail.py): its pad codes through the one
     /// Gear merchant state's first-screen moves.</summary>
+    /// <summary>
+    /// The Gear merchant's camera on the pilot's Gear (<see cref="GearShopCamera"/>) against the oracle's per-frame record
+    /// (moving bits, distance, height, the root's heading): the set-up's values until 801cfc60 / 801cff18, each turn with the
+    /// Gear and options of the one merchant state (checked against the ones retail read), one step a frame from the turn's.
+    /// </summary>
+    private static int GearCamera(XenoDisc disc, JsonElement screen, JsonElement camera, List<string> failures)
+    {
+        string name = screen.GetProperty("name").GetString()!;
+        var world = Played(disc, screen); var shop = GearMerchant(disc, world, screen); var program = MenuProgram.Load(disc, 8);
+        int gear = shop.Pilot!.Gear.Id;
+        var turns = screen.GetProperty("camera_turns").EnumerateArray().ToDictionary(static t => t.GetProperty("frame").GetInt32());
+        var view = new GearShopCamera(); int frame = 0, before = failures.Count;
+        foreach (var retail in camera.EnumerateArray())
+        {
+            if (turns.TryGetValue(frame, out var turn))
+            {
+                if (turn.GetProperty("gear").GetInt32() != gear || turn.GetProperty("main").GetInt32() != shop.Selection || turn.GetProperty("option").GetInt32() != shop.Option)
+                { failures.Add($"camera {name} frame {frame}: retail turns for Gear {turn.GetProperty("gear").GetInt32()} option {turn.GetProperty("main").GetInt32()}/{turn.GetProperty("option").GetInt32()}, the merchant state has Gear {gear} option {shop.Selection}/{shop.Option}"); break; }
+                if (turn.GetProperty("kind").GetString() == "turn") view.Turn(program, gear, shop.Selection, shop.Option); else view.Back();
+            }
+            view.Step();
+            int[] r = [.. retail.EnumerateArray().Select(static v => v.GetInt32())];
+            if (r[0] != view.Moving || r[1] != view.Distance || r[2] != view.Height || r[3] != view.Heading)
+            { failures.Add($"camera {name} frame {frame}: retail moving={r[0]} distance={r[1]} height={r[2]} heading={r[3]}, drawn moving={view.Moving} distance={view.Distance} height={view.Height} heading={view.Heading}"); break; }
+            frame++;
+        }
+        if (failures.Count == before) Console.WriteLine($"GEAR_SHOP_CAMERA screen={name} frames={frame} equal turns={turns.Count} final=({view.Distance},{view.Height},{view.Heading})");
+        return frame;
+    }
+
     private static GearShopState GearMerchant(XenoDisc disc, XenoWorld world, JsonElement screen)
     {
         var catalogs = DiscMenuCatalogs.For(disc); var shop = new GearShopState(catalogs.GearEquipment, catalogs.GearMerchants);
@@ -478,7 +512,7 @@ internal static class MenuDrawContracts
             case "gear-main" or "gear-main-up" or "gear-main-down" or "gear-buy" or "gear-sell" or "gear-tune" or "gear-tune-moved" or "gear-buy-back":
                 MenuGearShopScreen.Main(MenuProgram.Load(disc, 8), XenoFont.Load(disc), MenuGearShopScreen.View(GearMerchant(disc, world, screen)), table); break;
             // The Gear merchant's lists (801d498c): Buy's Parts and Weapons, Tune-up's Armor, Frame and Engine.
-            case "gear-buy-parts" or "gear-buy-weapons" or "gear-tune-armor" or "gear-tune-frame" or "gear-tune-engine" or "gear-buy-chosen" or "gear-buy-confirm" or "gear-buy-confirm-yes" or "gear-buy-cancel" or "gear-tune-confirm" or "gear-tune-confirm-no" or "gear-sell-parts" or "gear-sell-chosen" or "gear-sell-confirm" or "gear-sell-cancel" or "gear-fuel" or "gear-fuel-yes" or "gear-fuel-full" or "gear-tune-notice":
+            case "gear-buy-parts" or "gear-buy-parts-back" or "gear-buy-weapons" or "gear-tune-armor" or "gear-tune-frame" or "gear-tune-engine" or "gear-buy-chosen" or "gear-buy-confirm" or "gear-buy-confirm-yes" or "gear-buy-cancel" or "gear-tune-confirm" or "gear-tune-confirm-no" or "gear-sell-parts" or "gear-sell-chosen" or "gear-sell-confirm" or "gear-sell-cancel" or "gear-fuel" or "gear-fuel-yes" or "gear-fuel-full" or "gear-tune-notice":
             {
                 var gearProgram = MenuProgram.Load(disc, 8); var shop = GearMerchant(disc, world, screen);
                 if (shop.Question is { } question) { MenuGearShopListScreen.Question(gearProgram, XenoFont.Load(disc), shop.Selection, question, GearDecorations(gearProgram, shop, screen), table, shop.Refuelling ? world.Gold : null); break; }

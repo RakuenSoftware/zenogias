@@ -65,6 +65,11 @@ SCRIPTS['gear-fuel-full'] = TUNE + [4] + [8] * 20
 # Tune-up's Armor over the route save, Confirm on its first row: 801d4888 finds no upgrade, so the notice afh shows first
 # (801ccc18(afh, b2h, 1)), twenty frames in.
 SCRIPTS['gear-tune-notice'] = TUNE + [3, 8, 8, 4] + [8] * 90 + [4] + [8] * 20
+# The Gear's camera (801cba2c each frame: work+228h distance, +224h height, the root's heading [801e8674]+4 +56h) recorded per
+# frame on the sub-screens' entries (801cfc60 turns it: Buy's Parts, Tune-up's Armor and Engine) and on leaving a list
+# (801cff18 turns it back: Parts, then Cancel).
+SCRIPTS['gear-buy-parts-back'] = SCRIPTS['gear-buy-parts'] + [5] + [8] * 90
+CAMERA = {'gear-buy-parts', 'gear-tune-armor', 'gear-tune-engine', 'gear-buy-parts-back'}
 MERCHANTS = {}
 # Route saves earned by play, written into the save block by the C# contracts (--save-record, as the main menu oracle's).
 SAVES = {name: '/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json' for name in ('gear-buy-chosen', 'gear-buy-confirm', 'gear-buy-confirm-yes', 'gear-buy-cancel', 'gear-tune-confirm', 'gear-tune-confirm-no', 'gear-sell-parts', 'gear-sell-chosen', 'gear-sell-confirm', 'gear-sell-cancel', 'gear-fuel', 'gear-fuel-yes', 'gear-tune-notice')}
@@ -135,6 +140,19 @@ def main():
         machine.cpu.hook_add(UC_HOOK_CODE, made, begin=0x801c7870, end=0x801c7870)
         machine.cpu.hook_add(UC_HOOK_CODE, tick, begin=0x801c78ec, end=0x801c78ec)
         machine.cpu.hook_add(UC_HOOK_CODE, drawn, begin=0x80044bd0, end=0x80044bd0)
+        # Per drawn frame: the camera's moving bits (work+329h), distance, height and the root's heading; and each turn's
+        # inputs as 801cfc60 reads them (the Gear 801d9084, work+336h, work+338h).
+        camera = []; turns = []
+        def shot(m, a, s_, _):
+            if name not in CAMERA: return
+            w = struct.unpack('<I', m.mem_read(P(0x800625a0), 4))[0]; root = struct.unpack('<I', m.mem_read(P(struct.unpack('<I', m.mem_read(P(0x801e8674), 4))[0] + 4), 4))[0]
+            camera.append([m.mem_read(P(w + 0x329), 1)[0] & 7, struct.unpack('<i', m.mem_read(P(w + 0x228), 4))[0], struct.unpack('<i', m.mem_read(P(w + 0x224), 4))[0], struct.unpack('<h', m.mem_read(P(root + 0x56), 2))[0]])
+        def turn(m, a, s_, _):
+            w = struct.unpack('<I', m.mem_read(P(0x800625a0), 4))[0]
+            turns.append(dict(frame=len(machine.frames), kind='turn' if a == 0x801cfc60 else 'back', gear=m.mem_read(P(0x801d9084), 1)[0], main=m.mem_read(P(w + 0x336), 1)[0], option=m.mem_read(P(w + 0x338), 1)[0]))
+        machine.cpu.hook_add(UC_HOOK_CODE, shot, begin=0x80044bd0, end=0x80044bd0)
+        machine.cpu.hook_add(UC_HOOK_CODE, turn, begin=0x801cfc60, end=0x801cfc60)
+        machine.cpu.hook_add(UC_HOOK_CODE, turn, begin=0x801cff18, end=0x801cff18)
         machine.run(codes=script)
         split = machine.splits[-1]
         packets = machine.frames[-1]
@@ -145,7 +163,7 @@ def main():
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
         # 'gear-main' frame by frame (the menu's part of each frame): the opening (801cd310, the arc unfold; the marks; the loop).
         every = [[l for p in f[s:] for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f, s in zip(machine.frames, machine.splits)] if name in ('gear-main', 'gear-buy', 'gear-tune') else None
-        screens.append(dict(name=name, merchant=merchant, script=script, frames=len(machine.frames), settled=settled, gear_lines=gear, frame_lines=every, list_cursor_calls=ticks[1], decoration_frames=deco['drawn'][0], decoration_random=deco['random'][:deco['drawn'][1]], lines=text, vram=rects, save=SAVES.get(name)))
+        screens.append(dict(name=name, merchant=merchant, script=script, frames=len(machine.frames), settled=settled, gear_lines=gear, frame_lines=every, list_cursor_calls=ticks[1], decoration_frames=deco['drawn'][0], decoration_random=deco['random'][:deco['drawn'][1]], camera=camera if name in CAMERA else None, camera_turns=turns if name in CAMERA else None, lines=text, vram=rects, save=SAVES.get(name)))
         print('GEAR_SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s menu_lines=%d gear_lines=%d vram_rects=%d gte_ops=%d' % (name, len(machine.frames), settled, len(text), gear, len(rects), machine.cop2.count))
     if export:
         Path(export).write_text(json.dumps(dict(disc=image, screens=screens)))
