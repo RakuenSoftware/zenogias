@@ -492,6 +492,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         var owner = Interpreter!.Entities[request.Owner];
         var numbers = new int[4]; for (int index = 0; index < 4; index++) numbers[index] = Interpreter.Get(0x16 + 2 * index);
+        ushort record = DialogueWindows[request.Window].Flags; // +0x3f4 as 8009c5a8 set it (0x81 / 1, | 0x40)
         int anchor = request.Anchor;
         var window = DialogueWindows.Open(request, owner, Interpreter.Entities[anchor].Flags4, () => ActorScreenPoint(anchor, -0x40), TransitionTicks, numbers, DialogueBlock, WindowPackets);
         bool shown = window.PortraitShown == 1, right = (window.Flags & 0x20) != 0;
@@ -502,7 +503,7 @@ public sealed partial class XenoFieldHost : IFieldHost
                 throw new InvalidOperationException($"Dialogue window {request.Window}: portrait {owner.DialoguePortrait} is not resident in cache slot {slot} (8009c154).");
         }
         if (WindowTrace)
-            GD.Print($"WINDOW open frame={DialogueFrames} field={ArchiveField} window={request.Window} x={request.X} y={request.Y} message={request.Message} width={request.Width} height={request.Height} owner={request.Owner} anchor={request.Anchor} mode={request.Mode} facing={request.Facing} flags={request.Flags} point={window.OpenPoint.X},{window.OpenPoint.Y} portrait={owner.DialoguePortrait} flags12c={owner.Flags12C} transition={TransitionTicks} numbers={string.Join(',', numbers)}");
+            GD.Print($"WINDOW open frame={DialogueFrames} field={ArchiveField} window={request.Window} x={request.X} y={request.Y} message={request.Message} width={request.Width} height={request.Height} owner={request.Owner} anchor={request.Anchor} mode={request.Mode} facing={request.Facing} flags={request.Flags} record={record} point={window.OpenPoint.X},{window.OpenPoint.Y} portrait={owner.DialoguePortrait} flags12c={owner.Flags12C} transition={TransitionTicks} numbers={string.Join(',', numbers)}");
     }
 
     /// <summary>The interpreter whose entities the window model reads (+0x80 portrait, +4 off screen) and writes (+0x81).</summary>
