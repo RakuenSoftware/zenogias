@@ -46,7 +46,7 @@ SCRATCH_PAD=0x1f800000
 STUBS={
     0x80097440:'view matrix from the angles (form 0, not compared)',0x80089748:'effect draw',
     0x80089c78:'effect draw',0x80085cdc:'sprite draw',0x8008615c:'sprite draw',0x800747dc:'object draw',
-    0x800848f4:'landmark draw',0x800980d4:'sky draw',0x800981c8:'sea draw',0x80096130:'sea draw',0x80098cc0:'sea draw',
+    0x800848f4:'landmark draw',0x800980d4:'terrain window keep (chunk requests)',0x800981c8:'sea draw',0x80096130:'sea draw',0x80098cc0:'sea draw',
     0x800983a0:'horizon draw',0x8009932c:'ordering-table link',0x80073b04:'shadow draw',0x800737ec:'shadow draw',
     0x80086798:'particle draw (calls the frame hook 8009cd40)',0x800740b8:'minimap draw',0x8004a14c:'GTE: SetBackColor',
     0x80043a1c:'GPU: draw-mode word',0x80043e20:'GPU: draw-mode packet',0x80043bfc:'GPU: tile packet',
@@ -59,13 +59,14 @@ LOGGED={
     0x80039e60:'sound: start (a0 = channel << 16 | sound)',0x8003a3b8:'sound: fade (a0, volume a1, frames a2)',
     0x8003a2e4:'sound: volume (a0, a1)',
     0x80089160:'effect emitter start (a0 group, a1 -> place, a2)',
+    0x800721e4:"the record's sound-effect set load (map file b+6 into [8006259c])",0x80038428:'sound: register a set (a0 = [8006259c])',
 }
 GTE={0x8004947c:'ApplyMatrixLV',0x80049cec:'ApplyMatrixSV',0x80048d7c:'VectorNormal',0x8004a480:'OuterProduct12',
      0x8004920c:'MulMatrix0',0x80048c4c:'SquareRoot0'}
 LANDMARKS=0x801c8000         # [8009c620]: the map's landmark instances (0x54 bytes each)
 INSTANCES=128
 PLACE=0x80084580             # the set-up's landmark instance init (filled here from the record's placements, see place())
-VIEW,SKY,SKY_START=0x8009c808,0x8009bbb4,0x80097bc0
+VIEW,WINDOW,WINDOW_START=0x8009c808,0x8009bbb4,0x80097bc0
 
 
 def s16(value):return value-0x10000 if value&0x8000 else value
@@ -125,6 +126,7 @@ class Cutscene:
             # music (a0, a1), emitter (group, place x/y/z, a2).
             if address==0x80089160:self.log.append([address,a0,int(a1!=0),*(struct.unpack('<3h',self.box.read(a1,6)) if a1 else (0,0,0)),wrap(a2)])
             elif address==0x80039e60:self.log.append([address,a0&0xffff])
+            elif address in(0x800721e4,0x80038428):self.log.append([address])
             elif address==0x8003a2e4:self.log.append([address,a0&0xffff,wrap(a1)])
             else:self.log.append([address,a0&0xffff,wrap(a1),wrap(a2)])
             cpu.reg_write(UC_MIPS_REG_V0,0);cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA));return
@@ -213,10 +215,10 @@ class Cutscene:
         init,setup,free=self.mode(mode)
         box=self.box;box.write(STATE,state)
         targets,_=self.calls(setup)
-        # 80097bc0 (the sky and sea start, called with the focus) runs as retail code; its own calls are stubbed.
+        # 80097bc0 (the terrain window's start, called with the focus) runs as retail code; its own calls are stubbed.
         if PLACE not in targets:raise AssertionError(f'Set-up {setup:x} does not place the landmarks (80084580).')
-        for target in set(targets)-{REGISTER,ALLOCATE,SKY_START}:self.stub(target)
-        for target in self.calls(SKY_START)[0]:self.stub(target)
+        for target in set(targets)-{REGISTER,ALLOCATE,WINDOW_START}:self.stub(target)
+        for target in self.calls(WINDOW_START)[0]:self.stub(target)
         # 8009766c: the list is fixed here and cleared by the retail clear 800976c8.
         if ALLOCATE in targets:
             self.saved.setdefault(ALLOCATE,box.read(ALLOCATE,8));box.write(ALLOCATE,struct.pack('<2I',0x08000000|(CLEAR>>2&0x3ffffff),0))
@@ -243,7 +245,7 @@ class Cutscene:
             fade_colour=box.word(FADE_COLOUR),fading=box.word(FADING),hook=box.word(HOOK)&0xffffffff,clock=box.word(CLOCK),
             enabled=box.word(ENABLED),exit_code=box.word(EXIT_CODE),
             view=list(struct.unpack('<9h',box.read(VIEW,18)))+list(struct.unpack('<3i',box.read(VIEW+0x14,12))),
-            sky=list(struct.unpack('<3i',box.read(SKY,12))))
+            window=list(struct.unpack('<3i',box.read(WINDOW,12))))
         # Each landmark instance: +0x20 its rotation, +8 its place (x, y, z), +0x50 the instance it hangs from (index or -1).
         instances=[]
         for index in range(self.count):

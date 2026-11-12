@@ -25,10 +25,11 @@ public sealed class WorldMapTasks
     /// routed configurations); 800711b0..80071258 a battle keeps the piece (8004f2fc) and plays b+8 (on the resident
     /// bank 38); 800723a4..800726bc the return stops it and resumes the kept piece over 0xf0.
     /// </summary>
-    public sealed record Music(Xeno.Sound.XenoSound Sound, byte[] Sequence, byte[] Bank, byte[] BattleSequence)
+    public sealed record Music(Xeno.Sound.XenoSound Sound, byte[] Sequence, byte[] Bank, byte[] BattleSequence, Func<int, byte[]> MapFile)
     {
         public static Music Load(Xeno.Sound.XenoSound sound, Xeno.Disc.XenoDisc disc, WorldMapProgram program, int configuration) =>
-            new(sound, disc.File(program.FileIndex(disc, configuration, 5)), disc.File(program.FileIndex(disc, configuration, 4)), disc.File(program.FileIndex(disc, configuration, 8)));
+            new(sound, disc.File(program.FileIndex(disc, configuration, 5)), disc.File(program.FileIndex(disc, configuration, 4)), disc.File(program.FileIndex(disc, configuration, 8)),
+                number => disc.File(program.FileIndex(disc, configuration, number)));
     }
     /// <summary>Exit prompt task (0x80092c70): circle (pad bit 0x20) enters a confirm exit.</summary>
     public const int ConfirmButton = 0x20;
@@ -46,10 +47,14 @@ public sealed class WorldMapTasks
     private readonly Dictionary<(int Field, int Entry), Func<XenoWorld, XenoPresentation>> _changes = new();
     private (int Group, int Record) _inside = (-1, -1);
     private bool _prompted, _leaving, _mounted, _battle;
+    private (uint Handle, int Identifier)? _soundSet;
     private long _sequence;
     /// <summary>The cutscene mode's own program state (modes 8..18), or null on the playable map.</summary>
     private readonly WorldMapCutscene? _cutscene;
     public WorldMapCutscene? Cutscene => _cutscene;
+    /// <summary>Whether a running draw task draws the minimap: the playable map's, or a cutscene's 80071a50 / 80071a58 task
+    /// (<see cref="WorldMapCutsceneRoutines.Draw.Map"/>); the flight draw 80078948 / 80078950 has none.</summary>
+    public bool MinimapDrawn => _cutscene == null || Array.Exists(_cutscene.Tasks, slot => slot.Update != 0 && slot.Task == WorldMapCutsceneRoutines.Draw.Map);
 
     internal WorldMapTasks(XenoSceneBindings bindings, XenoFieldState field, FieldScene scene, WorldMapEncounters owner, int[] characterBanks,
         Func<string, Func<XenoWorld, XenoPresentation>> command, Func<XenoWorld, Error> step, List<JsonDocument> documents, Music music, WorldMapArrival? arrival = null)
@@ -154,7 +159,9 @@ public sealed class WorldMapTasks
     /// projection 0x100; the map music is not started (the set-ups do not call 800725d8).</summary>
     private void StartCutscene(XenoWorld world)
     {
-        foreach (string actor in new[] { "1", "2", "3", "100", "101" }) if (_scene.Actors.TryGetValue(actor, out var hidden)) hidden.Visible = false;
+        // 800721e4 / 80038428: the record's sound-effect set (map file b+6), registered for the tasks' sound calls.
+        if (_cutscene!.SoundSetRegistered) _soundSet = _music.Sound.RegisterSet(_music.MapFile(_cutscene.SoundSetFile));
+        foreach (string actor in new[] { "1", "2", "3" }) if (_scene.Actors.TryGetValue(actor, out var hidden)) hidden.Visible = false;
         _scene.SetControlEnabled(false);
         Run(world, _camera, "camera geometry");
         _scene.SetCameraScriptMode(true);
@@ -166,21 +173,45 @@ public sealed class WorldMapTasks
     private void CutsceneFrame(XenoWorld world, WorldMapCutscene cutscene)
     {
         if (_leaving) return;
-        if (!cutscene.Ended) { cutscene.Advance(_field.Input.Buttons, _field.Input.Pressed); PresentCutscene(); }
+        if (!cutscene.Ended) { cutscene.Advance(_field.Input.Buttons, _field.Input.Pressed); Sounds(cutscene); PresentCutscene(); }
         if (!cutscene.Ended) return;
+        // The free routine stops every sound and releases the set (80039ff8, 8003852c).
+        if (_soundSet is { } set) { _music.Sound.StopAllSounds(); _music.Sound.UnregisterSet(set.Handle); _soundSet = null; }
         if (cutscene.ExitCode != 0) throw new InvalidOperationException($"Cutscene mode {cutscene.Mode} ended with exit code {cutscene.ExitCode}; only 0 (to a field) is converted.");
         var exit = cutscene.Leave();
         Leave(world, exit.Field, exit.Entry);
     }
 
-    /// <summary>The view the draw task's terrain draw takes from the camera record (x and z relative to the focus, y absolute;
+    /// <summary>The sound calls the cutscene's routines made this frame, through the one sound service on the record's set:
+    /// start 80039e60 (identifier &lt;&lt; 16 | sound), level 8003a2e4, volume over ticks 8003a3b8. The effect emitter's start
+    /// (80089160) has no drawn effect yet (map effect groups, metadata +0x18, are not decoded).</summary>
+    private void Sounds(WorldMapCutscene cutscene)
+    {
+        foreach (var call in cutscene.Calls)
+        {
+            if (call.Routine == WorldMapCutsceneRoutines.EmitterStart) continue;
+            var set = _soundSet ?? throw new InvalidOperationException($"Cutscene mode {cutscene.Mode} calls sound routine {call.Routine:x8} without a registered set.");
+            var a = call.Arguments;
+            switch (call.Routine)
+            {
+                case WorldMapCutsceneRoutines.SoundStart: _music.Sound.PlaySetSound(set.Identifier, a[0]); break;
+                case WorldMapCutsceneRoutines.SoundVolume: _music.Sound.SetSetSoundLevel(set.Identifier, a[0], a[1]); break;
+                case WorldMapCutsceneRoutines.SoundFade: _music.Sound.SetSetSoundVolume(set.Identifier, a[0], a[1], a[2]); break;
+                default: throw new NotSupportedException($"Cutscene mode {cutscene.Mode}: call {call.Routine:x8} has no presentation.");
+            }
+        }
+    }
+
+    /// <summary>The view the draw task's terrain draw takes from the camera record (x and z relative to the target, y absolute;
     /// 64 map units to a scene unit, y and z negated): draw form 0 (80097440, 8009d144 = 0) stands at the record's eye and
     /// turns by the angles (RotMatrixX/Y/Z of -pitch, -yaw, -roll, 8004ae4c / 8004afec / 8004b18c), so it looks along
     /// (sin yaw cos pitch, -sin pitch, cos yaw cos pitch); form 1 (80097244) aims from the eye at the record's second point.
     /// The fader tile: abr 1 adds the level, abr 2 subtracts it.</summary>
     private void PresentCutscene()
     {
-        var cutscene = _cutscene!; var camera = cutscene.Camera; int fx = cutscene.Focus[0] >> 12, fz = cutscene.Focus[2] >> 12;
+        // The draws subtract the camera target 8009be28 (800848f4 reads it as the origin), so the record's x and z are relative
+        // to the target (the focus while the overlook view holds it there; the flight moves it).
+        var cutscene = _cutscene!; var camera = cutscene.Camera; int fx = cutscene.Target[0] >> 12, fz = cutscene.Target[2] >> 12;
         Vector3 Scene(float x, float y, float z) => new((fx + x) / 64f, -y / 64f, -(fz + z) / 64f);
         var eye = Scene(camera[0], camera[1], camera[2]); Vector3 target;
         if (cutscene.DrawForm == 0)
@@ -196,9 +227,38 @@ public sealed class WorldMapTasks
             1 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub,
             var other => throw new InvalidOperationException($"Fader draw mode abr {other} (8009cca4) is not converted."),
         };
+        PresentInstances(cutscene);
         float level = cutscene.FadeLevel / 255f;
         error = _scene.SetScreenColorEffect(new Color(level, level, level, 1), 1, blend, releaseWhenZero: true);
         if (error != Error.Ok) throw new InvalidOperationException("The cutscene fader was refused: " + error);
+    }
+
+    /// <summary>The landmark instances as the draw 800848f4 places them: an instance whose +0 is set is skipped; its rotation
+    /// with the translation (x, y, -z) is composed with the instance it hangs from (CompMatrix of the parent's rotation and
+    /// place). The scene's axes are the retail draw's with y negated (64 units to one): basis S.R.S with S = diag(1, -1, 1),
+    /// origin (x, -y, z) / 64, the convention the map document places the landmarks in.</summary>
+    private void PresentInstances(WorldMapCutscene cutscene)
+    {
+        static (Basis Basis, Vector3 Origin) Local(WorldMapLandmarkInstance instance)
+        {
+            var r = instance.Rotation;
+            var basis = new Basis(new Vector3(r.M00, r.M10, r.M20) / 4096f, new Vector3(r.M01, r.M11, r.M21) / 4096f, new Vector3(r.M02, r.M12, r.M22) / 4096f);
+            return (basis, new Vector3(instance.X, instance.Y, -instance.Z));
+        }
+        var flip = new Basis(new Vector3(1, 0, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1));
+        for (int index = 0; index < cutscene.Instances.Length; index++)
+        {
+            if (!_scene.Actors.TryGetValue((100 + index).ToString(CultureInfo.InvariantCulture), out var node)) continue;
+            var instance = cutscene.Instances[index];
+            if (instance.Hidden != 0) { node.Visible = false; continue; }
+            var (basis, origin) = Local(instance);
+            if (instance.Parent >= 0)
+            {
+                var (parentBasis, parentOrigin) = Local(cutscene.Instances[instance.Parent]);
+                origin = parentBasis * origin + parentOrigin; basis = parentBasis * basis;
+            }
+            node.Basis = flip * basis * flip; node.Position = new Vector3(origin.X, -origin.Y, origin.Z) / 64f;
+        }
     }
 
     /// <summary>One map frame (update 0x80072238): the party task, the movers and the map loop's checks.</summary>

@@ -74,7 +74,7 @@ public sealed class WorldMapCutscene
     /// <summary>8009bd38: camera pitch, yaw and roll.</summary>
     public short Pitch, Yaw, Roll;
     /// <summary>8009bd40: the camera record 80096f18 fills: eye x,y,z,pad then the point looked at x,y,z,pad (x and z
-    /// relative to the focus, y absolute); 8009bd50: the up vector.</summary>
+    /// relative to the camera target 8009be28, y absolute); 8009bd50: the up vector.</summary>
     public readonly short[] Camera = new short[8];
     public readonly int[] Up = new int[3];
     /// <summary>8009c5ac: the focus the set-up places (the party's place on the playable map) and its fourth word 8009c5b8;
@@ -82,9 +82,9 @@ public sealed class WorldMapCutscene
     public readonly int[] Focus = new int[4], Target = new int[4];
     /// <summary>8009c808: the view matrix the terrain draw's form 1 (80097244) builds from the camera record.</summary>
     public BattlingMatrix View;
-    /// <summary>8009bbb4: the sky's place (x, y, z in 20.12), which the sky draw 800980d4 takes; 80097bc0 starts it at the
-    /// focus.</summary>
-    public readonly int[] Sky = new int[3];
+    /// <summary>8009bbb4: the centre of the terrain window (x, y, z in 20.12): 800980d4 keeps it within 0x800000 of the
+    /// loaded chunks and asks for the chunks ahead (8009d558); 80097bc0 starts it at the focus.</summary>
+    public readonly int[] Window = new int[3];
     /// <summary>8009d160 and 8009d2b4: the map record's chunks in x and z (80071b9c), the wrap of a place (80093354).</summary>
     public int ChunksX, ChunksZ;
     /// <summary>[8009c620]: the map's landmark instances (0x54 bytes each, 800847a8); the tasks that move them are typed here
@@ -95,6 +95,10 @@ public sealed class WorldMapCutscene
     /// <summary>The calls the routines made this frame that reach the sound unit or start an effect (recorded in order for
     /// the presentation); <see cref="SetUpCalls"/> holds the set-up's.</summary>
     public readonly List<WorldMapCutsceneCall> Calls = new(), SetUpCalls = new();
+    /// <summary>The map file (b+n) the set-up loads as its sound-effect set (800721e4), or -1.</summary>
+    public int SoundSetFile { get; internal set; } = -1;
+    /// <summary>Whether the set-up registered that set (80038428): the sound calls address its identifier.</summary>
+    public bool SoundSetRegistered => SetUpCalls.Exists(call => call.Routine == WorldMapCutsceneRoutines.SoundSetRegister);
     /// <summary>8009d3f0 camera distance (20.12), 8009d3cc fader step, 8009cca4 fader blend (draw mode abr), 8009c178 fading,
     /// 8009cd40 the frame hook, 8009c5bc the draw clock, 8009d554 loop enabled, 8009d7cc exit code, 8009be0c the screen
     /// centre y (SetGeomOffset 0xa0, y), 8009d144 the terrain draw form, 8009d804 the leave countdown.</summary>
@@ -303,16 +307,28 @@ public static class WorldMapCutsceneRoutines
         foreach (var call in calls)
         {
             Through(call.StoresBefore);
-            // 80097bc0 (every set-up calls it with the focus): the sky starts at the focus (x and z masked to 0x7fffff,
-            // 80097c38..80097c94) and the draw clock 8009c5bc at 0.
-            if (call.Target == SkyStart)
+            // 80097bc0 (every set-up calls it with the focus): the terrain window starts at the focus (x and z masked to
+            // 0x7fffff, 80097c38..80097c94) and the draw clock 8009c5bc at 0.
+            if (call.Target == WindowStart)
             {
-                if (call.A0 is not int focus || (uint)focus != 0x8009c5ac) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} starts the sky from {call.A0?.ToString("x8") ?? "a computed place"}, not the focus 8009c5ac.");
-                Expect(map.Program, "sky start", (0x80097c38, 0x3c04007f), (0x80097c3c, 0x3484ffff), (0x80097c4c, 0xac20bbb8), (0x80097c54, 0xac20c5bc), (0x80097c68, 0xac23bbb4), (0x80097c94, 0xac22bbbc));
-                map.Sky[0] = map.Focus[0] & 0x7fffff; map.Sky[1] = 0; map.Sky[2] = map.Focus[2] & 0x7fffff; map.Clock = 0;
+                if (call.A0 is not int focus || (uint)focus != 0x8009c5ac) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} starts the terrain window from {call.A0?.ToString("x8") ?? "a computed place"}, not the focus 8009c5ac.");
+                Expect(map.Program, "terrain window start", (0x80097c38, 0x3c04007f), (0x80097c3c, 0x3484ffff), (0x80097c4c, 0xac20bbb8), (0x80097c54, 0xac20c5bc), (0x80097c68, 0xac23bbb4), (0x80097c94, 0xac22bbbc));
+                map.Window[0] = map.Focus[0] & 0x7fffff; map.Window[1] = 0; map.Window[2] = map.Focus[2] & 0x7fffff; map.Clock = 0;
             }
             // 80089160 with no place (a1 = 0): an emitter group started where its own records say (mode 8's clouds, group 0xe).
             else if (call.Target == PlaceRoutine) map.PlaceInstances();
+            // 800721e4: the record's sound-effect set, map file b+6 (80071c78..80071c84 keep b+6 at 8009d3c8), into [8006259c];
+            // 80038428 with that pointer registers it (its identifier +0x14 addresses the set's sounds).
+            else if (call.Target == SoundSetLoad)
+            {
+                Expect(map.Program, "sound set load", (0x800721e8, 0x8c84d3c8), (0x80071c7c, 0x24420006), (0x80071c84, 0xac22d3c8), (0x8007221c, 0xac25259c));
+                map.SoundSetFile = 6; map.SetUpCalls.Add(new(SoundSetLoad, []));
+            }
+            else if (call.Target == SoundSetRegister)
+            {
+                if (call.A0 != SoundSetValue || map.SoundSetFile < 0) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} registers a sound set that is not the record's.");
+                map.SetUpCalls.Add(new(SoundSetRegister, []));
+            }
             else if (call.Target == EmitterStart)
             {
                 if (call.A0 is not int group || call.A1 != 0 || call.A2 is not int third) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} starts an emitter with computed arguments.");
@@ -341,10 +357,12 @@ public static class WorldMapCutsceneRoutines
         }
     }
 
+    /// <summary>800721e4 loads the record's sound set; 80038428 registers a sound set (kernel).</summary>
+    public const uint SoundSetLoad = 0x800721e4, SoundSetRegister = 0x80038428;
     /// <summary>80084580: the landmark instances from the record's placements.</summary>
     public const uint PlaceRoutine = 0x80084580;
-    /// <summary>80097bc0: the sky and sea start every set-up calls with the focus.</summary>
-    public const uint SkyStart = 0x80097bc0;
+    /// <summary>80097bc0: the terrain window's start every set-up calls with the focus.</summary>
+    public const uint WindowStart = 0x80097bc0;
     /// <summary>The kernel's sound routines the cutscene routines call: start (80039e60), volume (8003a2e4), fade (8003a3b8).</summary>
     public const uint SoundStart = 0x80039e60, SoundVolume = 0x8003a2e4, SoundFade = 0x8003a3b8;
     /// <summary>The effect emitter's start 80089160 (group, place, a2); recorded as group, whether a place is given, the place
@@ -380,6 +398,8 @@ public static class WorldMapCutsceneRoutines
 
     /// <summary>A register holding the camera yaw halfword 8009bd3a (lhu at -0x42c6), as the free routines store it.</summary>
     private const int YawValue = int.MinValue;
+    /// <summary>A register holding the sound set pointer [8006259c] (lw at 0x259c).</summary>
+    private const int SoundSetValue = int.MinValue + 1;
 
     /// <summary>
     /// Reads a set-up or free routine from its first word to its jr $ra in order (a call's delay slot first), tracking
@@ -416,6 +436,7 @@ public static class WorldMapCutsceneRoutines
                 case 0 when (code & 0x3f) is 0x21 or 0x25: registers[rd] = registers[rs] is int a && registers[rt] is int c ? (rs == 0 ? c : rt == 0 ? a : (code & 0x3f) == 0x21 ? a + c : a | c) : null; break;
                 case 0 when (code & 0x3f) is 0x00 or 0x08 or 0x0c: break;                                                       // sll $zero (nop), jr
                 case 4 or 5 or 6 or 7 or 1: break;                                                                             // branches
+                case 0x23 when registers[rs] is int set && (uint)(set + immediate) == 0x8006259c: registers[rt] = SoundSetValue; break; // lw [8006259c]
                 case 0x23 or 0x21 or 0x20 or 0x24 or 0x0a or 0x0b or 0x0c or 0x0e: if (rt != 0) registers[rt] = null; break; // loads, slti, andi, xori
                 case 0: if (rd != 0) registers[rd] = null; break;
                 default: throw new InvalidDataException($"World-map routine {routine:x8}: instruction {code:x8} is not read by the shared set-up.");
@@ -578,7 +599,7 @@ public static class WorldMapCutsceneRoutines
         }
     }
 
-    /// <summary>The draw tasks: 80071a50 / 80071a58 (the playable map's and modes 8, 11: terrain, landmarks, sky, sea,
+    /// <summary>The draw tasks: 80071a50 / 80071a58 (the playable map's and modes 8, 11: terrain, landmarks, the terrain window, sea,
     /// shadows, the party's sprites and, while +0x1842 is 0, the minimap) and 80078948 / 80078950 (modes 9, 10, 12, 14..16,
     /// 18: the same without sprites, objects or minimap). Init does nothing; the update builds the view matrix of the draw
     /// form 8009d144 (form 1: <see cref="WorldMapCutscene.LookAt"/>; form 0 from the angles, 80097440, is not converted
@@ -707,7 +728,7 @@ public static class WorldMapCutsceneRoutines
     /// The flight 8007828c / 800783e8 (mode 9). Init: landmark instances 1..13 hang from instance 0 (800848b4); the phase
     /// cleared; the place +0x28..+0x34 is the focus and the camera target follows it; turns +0x50 / +0x58 / +0x60 start at
     /// 0, 0x200 and 0x300 and turn by +0x54 0x40, +0x5c 0x60 and +0x64 0x50 a frame. Update: the place moves 4 map units
-    /// down z a frame and the sky with it (8009bbbc), kept inside the map (80093354); instance 0 stands at the place; the
+    /// down z a frame and the terrain window with it (8009bbbc), kept inside the map (80093354); instance 0 stands at the place; the
     /// target follows; the turns advance (12 bits) and give four rotations (RotMatrixYXZ 8004a92c: yaw +0x50, yaw +0x58,
     /// yaw +0x60 and roll +0x60) copied to the hanging instances (3, 2, 1 roll; 5, 4 yaw +0x60; 12, 8, 10, 6 yaw +0x50;
     /// 13, 9, 11, 7 yaw +0x58).
@@ -746,7 +767,7 @@ public static class WorldMapCutsceneRoutines
             Expect(program, "flight update", (0x8007840c, 0x2463bbbc), (0x80078424, 0x0c024cd5), (0x80078478, 0xac620008), (0x8007848c, 0x24a5be28), (0x800784c8, 0x30420fff),
                 (0x8007856c, 0x0c012a4b), (0x80078580, 0x0c012a4b), (0x80078594, 0x0c012a4b), (0x800785a8, 0x0c012a4b));
             int step = Signed(program, 0x80078410, 9);
-            slot.Word(0x30, slot.Word(0x30) + step); map.Sky[2] += Signed(program, 0x80078420, 9);
+            slot.Word(0x30, slot.Word(0x30) + step); map.Window[2] += Signed(program, 0x80078420, 9);
             map.Wrap(slot, 0x28);
             var body = map.Instances[0];
             body.X = slot.Word(0x28) >> 12; body.Y = slot.Word(0x2c) >> 12; body.Z = slot.Word(0x30) >> 12; body.Moved = true;

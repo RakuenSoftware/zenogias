@@ -63,8 +63,11 @@ public partial class WorldMapMinimap : Control
     {
         if(_additive.IsValid){RenderingServer.FreeRid(_additive);_additive=default;}
     }
+    /// <summary>Whether the map program's running draw task draws the minimap at all (the playable map's and modes 8 / 11's
+    /// 80071a58 do; the flight draw 80078950 does not). Null: the playable map.</summary>
+    public Func<bool>? Drawn { get; set; }
     /// <summary>80071b6c: drawn only while the campaign word +0x1842 is 0.</summary>
-    public bool Shown => Visible && _world() is { } world && !world.WorldMap.MinimapHidden && _field.PlayerId!="";
+    public bool Shown => Visible && (Drawn?.Invoke() ?? true) && _world() is { } world && !world.WorldMap.MinimapHidden && _field.PlayerId!="";
     /// <summary>The radar centre in the 320-wide frame for the party's map position (retail 8007414c..800741bc).</summary>
     public Vector2 RadarCenter
     {
