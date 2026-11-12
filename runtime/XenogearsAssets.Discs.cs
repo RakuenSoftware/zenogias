@@ -43,7 +43,8 @@ public partial class XenogearsAssets
 
     /// <summary>
     /// The drawable world map decoded from the installed disc (<see cref="WorldMapScene"/>) in the field load format, with the
-    /// party's sprite objects (actors 1..3: the leader and party slots 1 and 2, tasks 1..6) and the map's own party sprite banks
+    /// party's sprite objects (actors 1..3: the leader and party slots 1 and 2, tasks 1..3 and, riding, 4..6; actors 4..6: the
+    /// party Gears' tasks 4..6 while parked) and the map's own party sprite banks
     /// (directory 0x24, <see cref="WorldMapSpriteDirectory"/>), both read from the disc.
     /// </summary>
     public GDictionary WorldMapContent(int disc, int configuration)
@@ -54,7 +55,8 @@ public partial class XenogearsAssets
         if (parsed.VariantType != Variant.Type.Dictionary) throw new InvalidOperationException("The decoded world-map document did not round-trip.");
         var document = parsed.AsGodotDictionary();
         var objects = document["objects"].AsGodotArray();
-        for (int actor = 1; actor <= 3; actor++) objects.Add(new GDictionary { ["id"] = actor, ["model"] = -1, ["position"] = new GArray { 0, 0, 0 }, ["sprite"] = true });
+        // Actors 1..3 the party (tasks 1..3; a riding member draws its Gear), 4..6 the parked Gears (tasks 4..6).
+        for (int actor = 1; actor <= 6; actor++) objects.Add(new GDictionary { ["id"] = actor, ["model"] = -1, ["position"] = new GArray { 0, 0, 0 }, ["sprite"] = true });
         var source = Discs.Disc(disc); var characters = new GDictionary(); var gears = new GDictionary();
         for (int character = 0; character < WorldMapCharacters; character++)
             if (source.DirectoryFile(WorldMapSpriteDirectory, character).Length != 0) characters[character.ToString(System.Globalization.CultureInfo.InvariantCulture)] = DiscBank(disc, WorldMapSpriteDirectory, character);
@@ -71,13 +73,15 @@ public partial class XenogearsAssets
         return new() { ["document"] = document, ["textures"] = textures };
     }
 
-    /// <summary>A sprite bank named by <see cref="DiscBank"/>: the one sprite-bank decoder over the directory file, animations
-    /// 0 and 1 (stand and walk) on the field sprite VM.</summary>
+    /// <summary>A sprite bank named by <see cref="DiscBank"/>: the one sprite-bank decoder over the directory file, every
+    /// animation (0 stand, 1 walk, a Gear's 3 parked) on the field sprite VM.</summary>
     private GDictionary DiscBankContent(string id)
     {
         var parts = id[DiscBankPrefix.Length..].Split(':');
         if (parts.Length != 3) throw new ArgumentException("A disc sprite bank is disc:DISC:DIRECTORY:NUMBER, not " + id);
         int disc = int.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture), directory = int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture), number = int.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
-        return CharacterContent(new SpriteBank(Discs.Disc(disc).DirectoryFile(directory, number)), SpriteHost.Field, [0, 1]);
+        // Every animation of the bank: the map starts any of them (800245d8: a Gear's parked pose is 3, 8008cca4).
+        var bank = new SpriteBank(Discs.Disc(disc).DirectoryFile(directory, number));
+        return CharacterContent(bank, SpriteHost.Field, System.Linq.Enumerable.Range(0, bank.AnimationCount));
     }
 }

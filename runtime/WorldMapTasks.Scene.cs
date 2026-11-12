@@ -43,6 +43,9 @@ public sealed partial class WorldMapTasks
     private readonly Func<XenoWorld, XenoPresentation> _party, _camera, _follow, _fade, _orbit, _update, _hidePrompt;
     private readonly Music _music;
     private readonly Dictionary<(string Actor, int Bank), Func<XenoWorld, XenoPresentation>> _characters = new();
+    /// <summary>Actors 4..6: the Gear tasks of party slots 0..2 drawn while parked (8008c364 -> 8008c28c loads the slot's Gear
+    /// sprite).</summary>
+    private readonly List<Func<XenoWorld, XenoPresentation>> _gearTasks = new();
     private readonly Dictionary<int, Func<XenoWorld, XenoPresentation>> _prompts = new();
     private readonly Dictionary<(int Field, int Entry), Func<XenoWorld, XenoPresentation>> _changes = new();
     private (int Group, int Record) _inside = (-1, -1);
@@ -90,6 +93,8 @@ public sealed partial class WorldMapTasks
             _cutscene = WorldMapCutscene.Start(program, arrivalMode, _map, arrivalPosition);   // 8009d3d4: the arrival's +0x231e
             var (target, entry) = WorldMapCutsceneRoutines.Destination(_cutscene); Change(target, entry);
         }
+        for (int slot = 0; slot < 3; slot++)
+            if (scene.Actors.ContainsKey((4 + slot).ToString(CultureInfo.InvariantCulture))) _gearTasks.Add(command(Invariant($"{{\"type\":\"actor.map_gear\",\"args\":{{\"actor\":\"{4 + slot}\",\"slot\":{slot}}}}}")));
         // The party's sprite banks (party members 0..2: actors 1..3).
         foreach (string actor in new[] { "1", "2", "3" })
         {
@@ -119,6 +124,7 @@ public sealed partial class WorldMapTasks
     {
         Run(world, _party, "party graphics");
         Character(world, "1", 0);
+        foreach (var gearTask in _gearTasks) Run(world, gearTask, "parked Gear sprite");
         var start = arrival ?? new WorldMapArrival(0, 1); int mode = start.Mode & 0x7fff;
         if (_cutscene != null)
         {
@@ -305,6 +311,8 @@ public sealed partial class WorldMapTasks
         Exits(world);
         // 8008f918..8008f980: once the party sits in its Gears every present member is drawn as its Gear (8008c28c).
         // 80075d4c: after L2+R2 the party stands where its Gears were and walks; the leader is drawn on foot again.
+        // 8008e7d4: the Gears went aboard; the hull is drawn and the party rides inside it (XenoSceneBindings.WorldMapStep).
+        if (_mounted && _owner.Mounted == 0 && _owner.Aboard) _mounted = false;
         if (_mounted && _owner.Mounted == 0)
         {
             _mounted = false;

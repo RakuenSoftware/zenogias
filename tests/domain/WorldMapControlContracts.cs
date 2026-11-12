@@ -73,8 +73,9 @@ internal static class WorldMapControlContracts
         do { ended = ship.Frame(0, 0, camera, travel); descent++; } while (ended == WorldMapShipEvent.None && descent < 1000);
         if (ended != WorldMapShipEvent.Disembarked || descent != drive.GetProperty("descent").GetInt32() || ship.State != 1 || travel.Flags != 0x0001 || travel.TravelMode(true) != 2)
             throw new Exception($"The disembark ended {ended} after {descent} frames, state {ship.State}, flags {travel.Flags:x4}.");
-        var gear = new WorldMapGear(map, rules, ship); int gearFrame = 0, steps = 0; bool confirm = false;
-        var followers = new[] { new WorldMapGearFollower(rules, ship, gear, 5), new WorldMapGearFollower(rules, ship, gear, 6) };
+        var trail = new WorldMapPartyTrail(rules, 0, 0, 0);
+        var gear = new WorldMapGear(map, rules, ship, trail); int gearFrame = 0, steps = 0; bool confirm = false;
+        var followers = new[] { new WorldMapGearFollower(rules, ship, trail, 5), new WorldMapGearFollower(rules, ship, trail, 6) };
         foreach (var row in drive.GetProperty("gear").EnumerateArray())
         {
             bool stepped = gear.Frame(I(row, 0), I(row, 1), camera, travel, out confirm);

@@ -107,19 +107,19 @@ public partial class WorldMapContracts : Node
             {
                 var world=new XenoWorld { RandomSeed=item.GetProperty("seed").GetUInt32() };
                 var idle=new WorldMapEncounters(opening,false);
-                for (int tick=0;tick<500;tick++) if (idle.Advance(world,entryX+tick*4096,outside,false)) throw new Exception("An unarmed map started a battle.");
+                for (int tick=0;tick<500;tick++) if (idle.Advance(world,entryX+tick*4096,outside,0,false)) throw new Exception("An unarmed map started a battle.");
                 if (world.RandomSeed!=item.GetProperty("seed").GetUInt32() || idle.Steps!=0) throw new Exception("An unarmed map used the campaign's random seed.");
                 var owner=new WorldMapEncounters(opening,true); int started=-1;
-                for (int tick=0;tick<500 && started<0;tick++) if (owner.Advance(world,entryX+tick*4096,outside,false)) started=owner.Steps;
+                for (int tick=0;tick<500 && started<0;tick++) if (owner.Advance(world,entryX+tick*4096,outside,0,false)) started=owner.Steps;
                 if (started!=item.GetProperty("due_step").GetInt32() || owner.Formation!=item.GetProperty("formation").GetInt32() || owner.Region!=0 || owner.Source!=0x800 || owner.Enabled) throw new Exception($"The first encounter differs from retail: step {started}, formation {owner.Formation}.");
                 uint frozen=world.RandomSeed; int halted=owner.Steps;
-                if (owner.Advance(world,entryX,outside,false) || world.RandomSeed!=frozen || owner.Steps!=halted) throw new Exception("A chosen battle did not freeze the map.");
+                if (owner.Advance(world,entryX,outside,0,false) || world.RandomSeed!=frozen || owner.Steps!=halted) throw new Exception("A chosen battle did not freeze the map.");
                 owner.Enter(); if (!owner.Enabled || owner.Formation!=-1 || owner.FadeFrames!=opening.FadeFrames || owner.Timers[0]!=0) throw new Exception("The battle return lost the map's timers or did not restart its fade.");
                 // An encounter that falls due during the fade is lost (80071868).
                 var early=new WorldMapEncounters(opening,true); var second=new XenoWorld { RandomSeed=item.GetProperty("seed").GetUInt32() }; bool battle=false;
-                early.Advance(second,entryX,outside,false); early.Timers[0]=0; early.Countdown=1;
+                early.Advance(second,entryX,outside,0,false); early.Timers[0]=0; early.Countdown=1;
                 var probe=new XenoWorld { RandomSeed=second.RandomSeed }; int first=probe.NextRandom()%early.Period+1;
-                if (first<opening.FadeFrames-1) { for (int tick=1;tick<=first+1;tick++) battle|=early.Advance(second,entryX+tick*4096,outside,false); if (battle) throw new Exception("An encounter started behind the fade."); }
+                if (first<opening.FadeFrames-1) { for (int tick=1;tick<=first+1;tick++) battle|=early.Advance(second,entryX+tick*4096,outside,0,false); if (battle) throw new Exception("An encounter started behind the fade."); }
                 rendered++;
             }
             // Menu and minimap buttons against tests/validate_worldmap_controls.py --export-cases.
@@ -131,7 +131,7 @@ public partial class WorldMapContracts : Node
                 {
                     bool inExit=item.GetProperty("in_exit").GetBoolean(),inMessage=item.GetProperty("in_message").GetBoolean();
                     var owner=new WorldMapEncounters(inMessage?border:opening,false);
-                    owner.Advance(new XenoWorld(),inMessage?borderX:inExit?villageX:entryX,inMessage?borderZ:inExit?villageZ:outside,false);
+                    owner.Advance(new XenoWorld(),inMessage?borderX:inExit?villageX:entryX,inMessage?borderZ:inExit?villageZ:outside,0,false);
                     if (owner.MenuRequested(item.GetProperty("pressed").GetInt32(),false)!=item.GetProperty("requested").GetBoolean()) throw new Exception("A menu request differs from retail 80090b88.");
                     if (owner.MenuRequested(item.GetProperty("pressed").GetInt32(),true)) throw new Exception("A pending menu request was raised twice.");
                     requests++;
