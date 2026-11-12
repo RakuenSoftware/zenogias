@@ -18,6 +18,10 @@ public sealed partial class XenoFieldHost : IFieldHost
     public XenoFieldHost(FieldScene scene, XenoWorld world, XenoFieldState field)
     {
         Scene = scene; World = world; Field = field;
+        // 800aa6b4 (a particle born): rand() & 0xfff for the rotation (template +0x2a bit 0), 800a987c(+0x26) for the start
+        // range (unless bit 0x80), 800a987c(0xfff) for the angle and 800a987c(+0x28) for the end range, every draw the
+        // kernel rand() (8003fa38) the scripts share; the engine's emitter takes its draws in that order.
+        scene.ParticleRandomSource = () => KernelRandom() / 32768f;
     }
 
     public FieldScene Scene { get; }
@@ -722,7 +726,9 @@ public sealed partial class XenoFieldHost : IFieldHost
         else
         {
             error = Scene.SetAmbientLight(Color.Color8(lighting.CueRed, lighting.CueGreen, lighting.CueBlue), true);
-            if (error == Error.Ok) error = Scene.SetDepthFog(Color.Color8(lighting.FogRed, lighting.FogGreen, lighting.FogBlue), lighting.FogNear / 64f, lighting.FogFar / 64f, 100 / 64f);
+            // Only the models take the cue (80073e38 gives each model draw mode 4 / 5); the frame's clear colour (e7,
+            // 800756f0) and the backdrops stay as they are.
+            if (error == Error.Ok) error = Scene.SetDepthFog(Color.Color8(lighting.FogRed, lighting.FogGreen, lighting.FogBlue), lighting.FogNear / 64f, lighting.FogFar / 64f, 100 / 64f, affectBackground: false);
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field lighting: the engine refused {(fog ? "e5" : "fe 3f")} ({error}).");
     }
