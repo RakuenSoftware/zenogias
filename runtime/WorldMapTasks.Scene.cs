@@ -228,7 +228,11 @@ public sealed class WorldMapTasks
         // 80075d4c: after L2+R2 the party stands where its Gears were and walks; the leader is drawn on foot again.
         if (_mounted && _owner.Mounted == 0)
         {
-            _mounted = false; _scene.SetControlEnabled(true);
+            _mounted = false;
+            var at = new Vector3(_owner.X / 4096f / 64f, 0, -_owner.Z / 4096f / 64f); var ground = _scene.SurfacePosition(at);
+            if (ground.Ok) at.Y = ground.Position.Y;
+            if (_scene.SetActorPosition(_scene.PlayerId, at) != Error.Ok) throw new InvalidOperationException("The party leader could not stand where its Gear was.");
+            _scene.SetControlEnabled(true);
             foreach (string follower in new[] { "2", "3" }) if (_scene.Actors.TryGetValue(follower, out var body)) body.Visible = false;
             Character(world, "1", 0);
         }

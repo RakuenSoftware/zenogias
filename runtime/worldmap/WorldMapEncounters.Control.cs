@@ -12,7 +12,7 @@ public sealed partial class WorldMapEncounters
     public readonly WorldMapGearFollower?[] Followers = new WorldMapGearFollower?[2];
     /// <summary>The exit group the active mover tests (8008cc48 Gear: 1, 8008f16c ship: 2), 0 on foot, -1 while a
     /// scripted part (descent, walk-out) owns the party.</summary>
-    public int ExitGroup => Gear is { State: 1 } ? 1 : Gear != null ? -1 : Ship is { State: 3 or 4 } ? 2 : Ship != null ? -1 : 0;
+    public int ExitGroup => Gear is { State: 1 } ? 1 : Gear != null ? -1 : Ship is { State: 3 or 4 } ? 2 : Ship is null or { State: 1 } ? 0 : -1;
     /// <summary>The record of the exit group the mover stands in (800ad7d8), or -1.</summary>
     public int ShownRecord => Gear is { State: 1 } gear ? gear.Record : Gear == null && Ship is { State: 3 or 4 } ship ? ship.Record : -1;
     /// <summary>1 on the frame circle asks to enter the shown exit (8008c9b4 / 8008faac hand it to the exit prompt).</summary>
