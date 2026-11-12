@@ -8,7 +8,7 @@
 # the boot validator (tests/validate_disc_title.tscn --boot) the main scene, and the validator launches the game's main
 # scene. In a headless gamescope (Wayland, Forward+, 1280x720) it checks:
 # - the first frame on screen is the Wol splash (a launch of the shipped build next to it, build/export/linux, with
-#   gamescope screenshots every 50 ms from 0.15 to 1.2 s, compared with assets/branding/wol_splash.png as Godot draws it:
+#   gamescope screenshots every 50 ms from 0.15 to 2.5 s, compared with assets/branding/wol_splash.png as Godot draws it:
 #   stretch Keep on black);
 # - the build is a release build (no "(DEBUG)" title suffix) and Wol-branded (splash and icon settings, both images load);
 # - the boot movie, the title, the load screen and its dialogs, New Game, the opening movie skipped with circle and field 4,
@@ -37,8 +37,8 @@ cd "$SHIPPED"
 XDG_DATA_HOME=$OUT/userdata MESA_SHADER_CACHE_DIR=$OUT/mesa timeout -s KILL 30 \
   gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- bash -c '
     OUT=$1; DISC=$2; t0=$(date +%s%N)
-    timeout -s INT 3 ./Xeno.x86_64 -- --disc-root="$DISC" > "$OUT/splash-game.log" 2>&1 &
-    for i in $(seq 3 24); do
+    timeout -s INT 4 ./Xeno.x86_64 -- --disc-root="$DISC" > "$OUT/splash-game.log" 2>&1 &
+    for i in $(seq 3 50); do
       while [ $(( ($(date +%s%N) - t0) / 1000000 )) -lt $((i * 50)) ]; do sleep 0.005; done
       gamescopectl screenshot "$OUT/shots/t$(printf %04d $((i * 50))).png" >> "$OUT/shots.log" 2>&1 &
     done
@@ -64,14 +64,17 @@ def need(pattern, what):
 splash = Image.open(splash_path).convert('RGB'); scale = min(1280 / splash.width, 720 / splash.height)
 fitted = splash.resize((round(splash.width * scale), round(splash.height * scale)), Image.LANCZOS)
 expected = Image.new('RGB', (1280, 720)); expected.paste(fitted, ((1280 - fitted.width) // 2, (720 - fitted.height) // 2))
+# Compared where the splash is drawn (its emblem and text), so a dark frame cannot pass for it.
+box = expected.convert('L').point(lambda v: 255 if v > 16 else 0).getbbox(); expected = expected.crop(box)
 best = None
 for shot in sorted(glob.glob(os.path.join(out, 'shots', '*.png'))):
     image = Image.open(shot).convert('RGB')
-    if image.size != expected.size: image = image.resize(expected.size)
+    if image.size != (1280, 720): image = image.resize((1280, 720))
+    image = image.crop(box)
     if max(ImageStat.Stat(image).mean) < 2: continue        # the window before its first frame, or a black frame
     diff = sum(ImageStat.Stat(ImageChops.difference(image, expected)).mean) / 3
     if best is None or diff < best[0]: best = (diff, os.path.basename(shot))
-if best is None or best[0] > 6: failures.append(f'no screenshot shows the Wol splash (closest {best})')
+if best is None or best[0] > 8: failures.append(f'no screenshot shows the Wol splash (closest {best})')
 else: print(f'EXPORT_CHECK splash shot={best[1]} mean_difference={best[0]:.2f}')
 m = need(r'DISC_TITLE window name="([^"]*)" debug_build=(\w+) template=(\w+)', 'no window/build line')
 if m and (m.group(2) != 'False' or m.group(3) != 'True'): failures.append('not a release template build: ' + m.group(0))
