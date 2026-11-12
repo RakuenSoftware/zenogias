@@ -29,8 +29,9 @@ public sealed partial class WorldMapEncounters
         if (!travel.Aboard) throw new InvalidOperationException("A mode-1 Yggdrasil arrival needs the party aboard (travel flag 0x4000).");
         int x = place.X >> 12, z = place.Z >> 12, heading = place.Heading & 0xffff;
         Ship = new WorldMapShip(Package, rules, travel.TravelMode(false), travel.YggdrasilType, x << 12, z << 12, heading);
-        // 8008e460..8008e470: the init stores the heading as the saved one before the first frame turns from it.
-        travel.YggdrasilHeading = (ushort)Ship.Heading; EnterSpacing(rules);
+        // 8008e458..8008e470: the init stores the place (8008e034) and the heading as the saved ones before the first frame
+        // turns from them.
+        Ship.Store(travel); EnterSpacing(rules);
         // 8008c364 / 8008c690: the Gear tasks start aboard (phase 2, hidden); a riding slot's Gear is on the map (8008c4bc).
         for (int slot = 0; slot < 3; slot++)
         {
@@ -92,6 +93,10 @@ public sealed partial class WorldMapEncounters
         if (world.WorldMap.EntryTravelMode(true) != 2) throw new InvalidOperationException($"Travel flags {world.WorldMap.Flags:x4} do not put the party in its map Gears.");
         if (world.PartyRecord(0) is not { Mounted: true }) throw new InvalidOperationException("Travel mode 2 without the leader in its Gear (task 4 stays idle) is not converted.");
         ParkShip(world, rules); EnterSpacing(rules);
+        Ship?.Store(world.WorldMap);   // 8008e458: the init stores its place (on the ground) and heading
+        // The set-up registers the object tasks (StartSeaObjects); without any the parked hull keeps a list of its own.
+        StartSeaObjects(world);
+        if (Ship != null) Ship.Cylinders ??= new WorldMapCylinders();
         // 8008a494: the player task fills the trail at its place; 8008c63c fills it again at the riding leader's.
         Trail = new WorldMapPartyTrail(rules, place.X, place.Z, place.Heading);
         Gear = new WorldMapGear(Package, rules, Ship, Trail, place);
@@ -264,8 +269,7 @@ public sealed partial class WorldMapEncounters
             // 8008ccd4 / 8008d8bc: aboard, each living Gear task (phase 2) copies the ship's place and heading before the ship
             // moves and stores them as its saved place (8008d390, 8008dcf8).
             for (int slot = 0; slot < 3; slot++) if (_gearTask[slot] && world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot) StoreGear(world, slot, ship.X, ship.Z, ship.Heading);
-            happened = ship.Frame(held, pressed, camera, world.WorldMap);
-            SeaObjects?.Frame(world);   // the object tasks (slots 15..) after the ship (slot 7)
+            happened = ship.Frame(held, pressed, camera, Surface, world.WorldMap);
             _partyX = ship.X; _partyZ = ship.Z; stepped = ship.Stepped;
             if (happened == WorldMapShipEvent.Disembarked)
             {
@@ -285,6 +289,7 @@ public sealed partial class WorldMapEncounters
             else if (happened == WorldMapShipEvent.Dock) throw new InvalidOperationException("The Yggdrasil docking sequence (exit kind 2, 8008f2a4, states 0x20..0x22) is not converted.");
             else if (happened == WorldMapShipEvent.Bridge) throw new InvalidOperationException("The return to the Yggdrasil bridge (triangle, 8007193c -> 290:3) is not converted.");
         }
+        SeaObjects?.Advance(world);   // the object tasks (slots 15..) after the movers (slots 4..7)
         if (!Armed) return happened;
         if (stepped) Step(world.NextRandom);
         // 800714c8..80071564: the mount toggle the Gear's pad read raised (80090a18: L2 and R2 newly held together) is served

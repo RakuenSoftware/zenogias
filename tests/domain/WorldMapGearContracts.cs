@@ -169,7 +169,8 @@ internal static class WorldMapGearContracts
             // Aboard the Gear tasks stay in phase 2, hidden, on the ship's place of the frame before (the owner keeps only
             // their saved words, checked below).
             else for (int slot = 0; slot < 3; slot++) Task($"Aboard Gear {4 + slot}", frame, t[3 + slot], before.X, before.Z, before.Heading, 2, true);
-            var s = t[6]; int y = map.GroundHeight(ship.X, ship.Z) + ship.Lift;
+            var s = t[6]; int y = ship.Y;
+            if (y - ship.Lift != map.GroundHeight(ship.X, ship.Z) && ship.State is 1 or 0xc) throw new Exception($"Ship frame {frame}: height {y} and lift {ship.Lift} disagree with the ground.");
             // The ship's height is compared once it has updated (the init frame stands it on the ground, 8008e2a0).
             if (frame > 0 && y != I(s, Y)) throw new Exception($"Ship frame {frame}: height {y} (lift {ship.Lift}), retail {s}.");
             Task("Ship", frame, s, ship.X, ship.Z, ship.Heading, ship.State, false);

@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 
 from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN
-from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
+from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
@@ -206,6 +206,44 @@ def main():
                                 assert (box.word(EXIT_CODE)==1)==bool(starts) and box.word(ENABLED)==(0 if starts else enabled) and (box.word(SEED)&0xffffffff!=99)==bool(starts),('Start check',fading,menu,exit_name,message,enabled,due)
                                 if starts:assert box.read(0x8005954c,1)[0]==0,'A map battle uses entry mode 0.'
                                 cases['checks'].append(dict(fading=bool(fading),menu=bool(menu),in_exit=exit_name!=-1,in_message=message!=-1,enabled=bool(enabled),due=bool(due),starts=bool(starts)));checks+=1
+        # The battle the map requests, through the battle loader's party set-up (does a party on foot fight its formation in
+        # Gears?). The start check reads the in-Gear bytes 8006f8e5..8006f8e7 only to copy them to +0x183c..+0x1840
+        # (80071814..80071858) and the battle start 800711b0..800711ec copies them again; neither changes them, and the
+        # selection 80075e7c reads no travel state. The battle program copies the chosen row of the formation buffer to
+        # 8006f9dc (80071130..80071154: 8003f99c(8006f9dc, 800658dc + [80059508] * 0x20, 0x20)); the loader's step 0
+        # (801e5888 -> 801e5384) sets 800d3294 from row flag 0x10 (8006f9dd, 801e5384..801e53d8) and step 1 (801e589c ->
+        # 801e4048) gives battle slot n the body 800c3eb8 + n * 0x1c = 800d3294 ? 1 : in-Gear byte of party slot n
+        # (801e40d4..801e4144). So a party on foot fights on foot unless the formation has flag 0x10 (party slot 0 and the
+        # two guest Gears, all mounted).
+        box.write(0x801e4000,disc.file(2615));seating=[]
+        # Step 0 continues into the party packing at 801e53dc; the sandbox returns from there instead.
+        box.write(0x801e53dc,struct.pack('<2I',0x08000000|RETURN>>2&0x3ffffff,0));escorts=set();copies=0
+        for gear_bytes in ((0,0,0),(1,0,0),(1,1,1),(0,1,1)):
+            for flags in (0x0001,0x4001):
+                box.write(0x8006f8e5,bytes(gear_bytes));box.write(STATE+0x183c,b'\xee'*6)
+                box.word(FADING,0);box.word(MENU,0);box.half(EXIT_NAME,-1);box.half(MESSAGE,-1);box.word(ENABLED,1);box.word(DUE,1);box.word(EXIT_CODE,0)
+                box.half(STATE+0x1834,flags);box.write(POSITION,struct.pack('<4i',entry[0],0,entry[2],0));box.half(STATE+0x1930,7);box.word(SEED,99)
+                box.call(0x80071774)
+                assert box.word(EXIT_CODE)==1 and box.read(0x8006f8e5,3)==bytes(gear_bytes),('Battle start changed the in-Gear bytes',gear_bytes,flags)
+                assert list(struct.unpack('<3H',box.read(STATE+0x183c,6)))==list(gear_bytes),('In-Gear copy',gear_bytes,flags);copies+=1
+        for configuration in range(9):
+            retail=RetailMap(disc,box.program,configuration)
+            for region,offset in enumerate(retail.regions):
+                block=retail.metadata[offset:offset+0x200];weights=retail.metadata[offset+0x200:offset+0x260]
+                for formation in sorted({index for row in range(6) for index in range(16) if weights[row*16+index]}):
+                    for gear_bytes in ((0,0,0),(1,1,1),(1,0,1)):
+                        box.write(0x800658dc,block);box.write(0x80059508,bytes([formation]));box.write(0x8006f8e5,bytes(gear_bytes))
+                        box.write(0x800d3294,b'\xee');box.write(0x800c3eb8,b'\xee'*(11*0x1c))
+                        box.cpu.reg_write(UC_MIPS_REG_A2,0x20);box.call(0x8003f99c,0x8006f9dc,0x800658dc+formation*0x20)
+                        assert box.read(0x8006f9dc,0x20)==block[formation*32:formation*32+32],('Formation row copy',configuration,region,formation)
+                        box.call(0x801e5384);box.call(0x801e4048)
+                        row_flags=block[formation*32+1];escort=bool(row_flags&0x10)
+                        bodies=[box.read(0x800c3eb8+slot*0x1c,1)[0] for slot in range(3)]
+                        assert box.read(0x800d3294,1)[0]==int(escort) and bodies==([1,1,1] if escort else list(gear_bytes)),('Loader bodies',configuration,region,formation,gear_bytes,bodies)
+                        if escort:escorts.add((configuration,region,formation))
+                        if configuration in (0,1,2,8) or escort:seating.append(dict(configuration=configuration,region=region,formation=formation,flags=row_flags,gear_bytes=list(gear_bytes),bodies=bodies))
+        cases['seating']=seating
+        print(f'XENO_WORLDMAP_BATTLE_SEATING_PASS start_copies={copies} seated={len(seating)} escort_formations={len(escorts)} foot_party_bodies=in_gear_bytes routines=80071774,8003f99c,801e5384,801e4048',flush=True)
         # No story progress gate: at progress 0 the opening map starts a battle from region 0 next to Lahan.
         lahan=RetailMap(disc,box.program,0);pointer=box.point(entry[0],entry[2]+(40<<12))
         assert lahan.encounter_region(entry[0],entry[2]+(40<<12))==0 and lahan.exit_hit(entry[0],entry[2]+(40<<12),0)==(-1,-1,-1)

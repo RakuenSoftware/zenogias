@@ -105,6 +105,8 @@ public sealed partial class WorldMapEncounters
         _partyX = x; _partyZ = z;
         if (Formation >= 0) return false;
         if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _entered = true; }
+        // The object tasks (slots 15..) run on foot as well: registered by the set-up, updated after the party task.
+        StartSeaObjects(world); SeaObjects?.Advance(world);
         // An arrival places the party (80073398); only movement after it is a step.
         if (_arrived) { _lastX = x; _lastZ = z; _arrived = false; }
         if (FadeFrames > 0) FadeFrames--;

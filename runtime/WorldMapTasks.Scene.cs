@@ -247,7 +247,7 @@ public sealed partial class WorldMapTasks
             1 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub,
             var other => throw new InvalidOperationException($"Fader draw mode abr {other} (8009cca4) is not converted."),
         };
-        PresentInstances(cutscene);
+        PresentInstances(cutscene.Instances, null);
         PresentEffects(cutscene);
         float level = cutscene.FadeLevel / 255f;
         error = _scene.SetScreenColorEffect(new Color(level, level, level, 1), 1, blend, releaseWhenZero: true);
@@ -257,8 +257,9 @@ public sealed partial class WorldMapTasks
     /// <summary>The landmark instances as the draw 800848f4 places them: an instance whose +0 is set is skipped; its rotation
     /// with the translation (x, y, -z) is composed with the instance it hangs from (CompMatrix of the parent's rotation and
     /// place). The scene's axes are the retail draw's with y negated (64 units to one): basis S.R.S with S = diag(1, -1, 1),
-    /// origin (x, -y, z) / 64, the convention the map document places the landmarks in.</summary>
-    private void PresentInstances(WorldMapCutscene cutscene)
+    /// origin (x, -y, z) / 64, the convention the map document places the landmarks in. <paramref name="only"/> limits the
+    /// pass to the instances the playable map's object tasks own (the Yggdrasil's own instances follow its hull).</summary>
+    private void PresentInstances(WorldMapLandmarkInstance[] instances, IReadOnlyList<int>? only)
     {
         static (Basis Basis, Vector3 Origin) Local(WorldMapLandmarkInstance instance)
         {
@@ -267,21 +268,45 @@ public sealed partial class WorldMapTasks
             return (basis, new Vector3(instance.X, instance.Y, -instance.Z));
         }
         var flip = new Basis(new Vector3(1, 0, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1));
-        for (int index = 0; index < cutscene.Instances.Length; index++)
+        for (int at = 0; at < (only?.Count ?? instances.Length); at++)
         {
+            int index = only?[at] ?? at;
             if (!_scene.Actors.TryGetValue((100 + index).ToString(CultureInfo.InvariantCulture), out var node)) continue;
-            var instance = cutscene.Instances[index];
+            var instance = instances[index];
+            if (instance.SemiTransparentPage is { } page) SemiTransparent(node, page);
             if (instance.Hidden != 0) { node.Visible = false; continue; }
             var (basis, origin) = Local(instance);
             if (instance.Parent >= 0)
             {
-                var (parentBasis, parentOrigin) = Local(cutscene.Instances[instance.Parent]);
+                var (parentBasis, parentOrigin) = Local(instances[instance.Parent]);
                 origin = parentBasis * origin + parentOrigin; basis = parentBasis * basis;
             }
             // A model scaled to nothing (the wake's first frames, ScaleMatrix by 0) draws nothing.
             if (Mathf.IsZeroApprox(basis.Determinant())) { node.Visible = false; continue; }
             node.Visible = true;
             node.Basis = flip * basis * flip; node.Position = new Vector3(origin.X, -origin.Y, origin.Z) / 64f;
+        }
+    }
+
+    private readonly HashSet<Node3D> _semiTransparent = new();
+
+    /// <summary>An instance whose packets a task made semi-transparent (80087904): every packet draws with blend rate 3 (back +
+    /// front / 4), as the mesh builder draws an abr-3 primitive (additive, the colour at a quarter). The page's origin and depth are the model's own (tests/domain --worldmap-sea-objects checks it).</summary>
+    private void SemiTransparent(Node3D node, WorldMapPacketPage page)
+    {
+        if (!_semiTransparent.Add(node)) return;
+        if (page.Rate != 3) throw new NotSupportedException($"A landmark made semi-transparent with {page} has no converted draw.");
+        foreach (var child in node.FindChildren("*", "MeshInstance3D", true, false))
+        {
+            var mesh = (MeshInstance3D)child; int surfaces = mesh.Mesh?.GetSurfaceCount() ?? 0;
+            for (int surface = 0; surface < surfaces; surface++)
+            {
+                if (mesh.GetActiveMaterial(surface) is not StandardMaterial3D material) continue;
+                var drawn = (StandardMaterial3D)material.Duplicate();
+                drawn.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; drawn.BlendMode = BaseMaterial3D.BlendModeEnum.Add; drawn.DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled;
+                var colour = material.AlbedoColor; drawn.AlbedoColor = new Color(colour.R * .25f, colour.G * .25f, colour.B * .25f, 1);
+                mesh.SetSurfaceOverrideMaterial(surface, drawn);
+            }
         }
     }
 
@@ -293,6 +318,10 @@ public sealed partial class WorldMapTasks
         if (_leaving || _battle) return;
         Run(world, _update, "party update");
         var stepped = _step(world); if (stepped != Error.Ok) throw new InvalidOperationException("World-map frame failed: " + stepped);
+        // The draw task (slot 14) after the movers: the landmark draw 800848f4 over the object tasks' instances, then the draw
+        // clock (80071b44).
+        if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned);
+        _owner.Surface.Advance();
         // 8008fef8..8008ff38: a scripted departure names its field when it is done.
         if (_owner.DepartureFinished != 0 && _owner.Departure is { } ship) { Leave(world, ship.Departure.Field, ship.Departure.Entry); return; }
         // 80071774..80071858: a chosen formation starts the battle with entry mode 0 (8005954c); the map resumes at the
@@ -336,7 +365,8 @@ public sealed partial class WorldMapTasks
 
     private void Returned(XenoWorld world)
     {
-        _battle = false; _owner.Enter();
+        // The return runs the set-up again, whose terrain window start sets the draw clock to 0 (80072548 -> 80097d38).
+        _battle = false; _owner.Enter(); _owner.Surface.Reset();
         _music.Sound.ResumeHeldMusic();
     }
 

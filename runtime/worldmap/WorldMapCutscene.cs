@@ -39,6 +39,10 @@ public sealed class WorldMapLandmarkInstance
     /// <summary>Whether a task has written the instance (its place or rotation): the presentation leaves the others where the
     /// package placed them.</summary>
     public bool Moved, Turned;
+    /// <summary>The GetTPage (80043a1c) arguments of the page every packet of the instance's buffers draws with once a task made
+    /// them semi-transparent (the code byte's bit 2 set and +0x16 rewritten, 80087904), or null while they are as the model
+    /// built them.</summary>
+    public WorldMapPacketPage? SemiTransparentPage;
 
     /// <summary>80084580 (every set-up, the playable map's and the cutscenes', calls it): one instance per placement of the
     /// record (+2 model, +4 flags, +8 x, +0xc y, +0x10 the negated z, 800846bc..800846c8; +0x18..+0x1c the angles and +0x20
