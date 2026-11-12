@@ -438,6 +438,10 @@ public interface IFieldHost
     /// <summary>8005941c (u16): the battle overlay adds one to it (800720c8); 800a3100 publishes it as variable 0x44
     /// (XenoWorld.BattleCounter).</summary>
     int BattleCounter { get; }
+    /// <summary>[8005a39c]+0x1930: the save record's 0x200 campaign words (XenoWorld.Variables). The field runs on its own bank
+    /// (<see cref="FieldVariableBank"/>, 800c3a68), loaded from these at field init (80070b94) and copied into them by
+    /// the record step (800a31a8); fe 56 and 800a30fc read and write +0x1932 / +0x1938 (variables 2 and 8) here.</summary>
+    ScriptVariables RecordVariables { get; }
     /// <summary>The play-time bytes the vertical-blank step 80035e44 counts: hours 80059484, minutes 80059420, seconds
     /// 80059418 (XenoWorld.PlayClock); 800a336c publishes them as variables 0xc and 0xe.</summary>
     (int Hours, int Minutes, int Seconds) PlayClock { get; }
@@ -638,6 +642,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual void ScreenClipChanged() => Calls.Add("clip");
     public int ResultByte { get; set; }
     public int BattleCounter { get; set; }
+    public ScriptVariables RecordVariables { get; set; } = new(0, FieldVariableBank.Split);
     public (int Hours, int Minutes, int Seconds) PlayClock { get; set; }
     public virtual void CopyActorMatrix(int actor, int from) => Calls.Add($"matrix({actor},{from})");
     public virtual void StopMotion(int actor) => Calls.Add($"stop({actor})");

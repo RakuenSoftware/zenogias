@@ -78,6 +78,8 @@ public sealed partial class BattleEncounter
         _rewardCategories=new int[categories.GetArrayLength()];
         for (int index=0;index<_rewardCategories.Length;index++) { int category=categories[index].GetInt32();if ((uint)category>=5) throw new ArgumentException("Invalid original reward category.");_rewardCategories[index]=category; }
         var rewards=BattleRewards.Import(results);
+        // 801e4048 (battle setup stage 1, 801e5840(1) from 800b7a54): 8005941c = 0.
+        world.BattleCounter=0;
         State=world.BeginBattle();State.Controls.MarkerColors=markerColors;State.Rewards=rewards;State.Navigation.Order=State.Priority.Entries;
         try
         {

@@ -297,7 +297,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         Control.Running = 0;                                                         // 800adbdc = 0 (80079514)
         var entry = Field.BattleEntry; entry.Selected = entry.Encounter;
-        if (!Field.BattleHandoff.Request(new BattleHandoff(ArchiveField, formation, true, null, entry.Selected, DepthCue: GteDepthCue.Field(Lighting, Camera.Distance))))
+        if (!Field.BattleHandoff.Request(new BattleHandoff(ArchiveField, formation, true, null, entry.Selected)))
             throw new InvalidOperationException($"Field {CurrentField} encounter formation {formation} while another battle is pending.");
     }
     /// <summary>fe b8: 800b2355 / 800b2356 in the field's battle entry registers (the byte as a mode).</summary>
@@ -330,7 +330,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void RequestBattle(int formation, FieldBattleReturn? destination)
     {
         var entry = Field.BattleEntry; entry.Selected = entry.Scripted;
-        var handoff = new BattleHandoff(ArchiveField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected, DepthCue: GteDepthCue.Field(Lighting, Camera.Distance));
+        var handoff = new BattleHandoff(ArchiveField, formation, destination == null, destination is { } leave ? new FieldDestination(leave.Field, leave.Entry) : null, entry.Selected);
         if (!Field.BattleHandoff.Request(handoff)) throw new InvalidOperationException($"Field {CurrentField} requested battle {formation} while another is pending.");
     }
     /// <summary>The field whose archive is loaded: its encounter block is the formation buffer 800658dc (copied at field
@@ -698,7 +698,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void FieldChangeRequested()
     {
         var control = Control;
-        if (!Field.Transition.Request(new FieldDestination(control.Field, World.Variables.Read(2, false), control.TransitionMode, control.TransitionTicks), new PresentationReceipt(0, 0, 0), approach: false))
+        if (!Field.Transition.Request(new FieldDestination(control.Field, Interpreter!.Variables.Read(2, unsigned: true), control.TransitionMode, control.TransitionTicks), new PresentationReceipt(0, 0, 0), approach: false))
             throw new InvalidOperationException($"Field change to {control.Field}: the transition owner already has one ({Field.Transition.Phase}).");
     }
     public FieldLighting Lighting => Field.Lighting;

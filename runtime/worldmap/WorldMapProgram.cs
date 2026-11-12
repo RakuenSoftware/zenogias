@@ -386,6 +386,9 @@ public sealed class WorldMapProgram
             (0x8008f63c, 0x36640090), (0x8008f64c, 0x36640090), (0x8008f658, 0x0c024fc6), (0x8008f4a0, 0x0c01d4a3), (0x8008c57c, 0x2403000c), (0x8008d1c4, 0x21840), (0x8008d1d0, 0x31940), (0x8008d340, 0x24020002), (0x8008f9a4, 0x30423fff));
         var ship = Directions(0x80070bb4, 0x80090ee0); var gear = Directions(0x80070b84, 0x80090d34);
         for (int index = 0; index < 12; index++) if (ship[index] != gear[index]) throw new InvalidDataException($"The Gear (80070b84) and Yggdrasil (80070bb4) pad tables differ at direction {index + 1}.");
+        // The player task's on-foot pad read 80090a84 (table 80070b54) turns the same way.
+        var foot = Directions(0x80070b54, 0x80090b50);
+        for (int index = 0; index < 12; index++) if (foot[index] != gear[index]) throw new InvalidDataException($"The on-foot (80070b54) and Gear (80070b84) pad tables differ at direction {index + 1}.");
         // Party Gears (tasks 5 and 6, update 8008d678) stand 0xf and 0x1f records behind the leader's 32-record trail cursor.
         Expect("world-map party Gears", (0x8008d438, 0x2403000f), (0x8008ddb4, 0x2403001f), (0x8008dbe8, 0x21840), (0x8008dbf4, 0x31940), (0x8008dc20, 0x21840), (0x8008dc2c, 0x31940), (0x8008d2f4, 0x2406001f));
         // The parked hull's height and cylinder (8008eb30..8008eb58), the Gear's cylinder test and its table (8008cb28..8008cb80,
@@ -401,7 +404,7 @@ public sealed class WorldMapProgram
         return new()
         {
             Directions = ship, ShipTurn = 0x80, DisembarkDistance = 0x68000, DisembarkStep = 0x100, DisembarkMover = 2, Descent = 0x800, DrivingLift = 0x18000, ArrivalLift = -0x40000,
-            ShipTerrain = 3, SeaSpray = 0x28, GearSpeed = 0xc, GearWalkOut = 0x60, Arrive = 5, Arctangent = arctangent, FollowerSpacing = [0xf, 0x1f], WalkerSpacing = [0xf, 0x1e], WalkerSpeed = 8, Trail = 32,
+            ShipTerrain = 3, SeaSpray = 0x28, GearSpeed = 0xc, GearWalkOut = 0x60, Arrive = 5, Arctangent = arctangent, FollowerSpacing = [0xf, 0x1f], WalkerSpacing = [0xf, 0x1e], WalkerSpeed = 8, LeaderSpeed = 8, MemberWalkOut = 0x30, Trail = 32,
             ParkedLift = -0x1000, ShipRadius = 0x40, ShipHeight = 0x400, GearRadius = 0x18, GearHeight = 0x30, CylinderMoves = moves, BoardLift = 0x18000, Rise = 0x800,
         };
     }
@@ -429,10 +432,23 @@ public sealed class WorldMapProgram
     /// in travel modes 4..7 (8008b460); the re-board's on-foot branch (8008cd5c message 1, 8008cd80 the target, 8008cd7c
     /// message 8); the leader's on-foot cylinder test (8008a9e0 radius 0x10, 8008a9e4 height 0x20) and its list reset
     /// 8008ab60.</summary>
+    /// <summary>The player task on foot (8008a2c8 / 8008a72c): speed +0x4a = 8 (8008a384 / 8008a394), the mover 80095414 and
+    /// its retry (8008a958 / 8008a9ac), the cylinder tests of the destination and of its own place (8008a9f8 / 8008ab04) and the
+    /// table 8009b180 (8008aa40); circle at the Yggdrasil's cylinder (owner 7, 8008a87c) starts phase 8 (8008a888); the
+    /// re-board's messages (8008ac1c / 8008ac34 / 8008ad04: 80097770), the aim 8008ad48, the walk 8008ad9c and the report
+    /// (8008ae18, message 4 at 8008ae1c); phase 0x2a's +0x58 (8008b0c0); the Gear tasks' ended init (8008c400 / 8008c404:
+    /// j 8008c44c with 3, which stores +0x24 = 1 and the place 0 at 8008c450..8008c460).</summary>
+    public void ExpectLeader() => Expect("world-map player task on foot", (0x8008a384, 0x24020008), (0x8008a394, 0xa602004a), (0x8008a958, 0x0c025505), (0x8008a9ac, 0x0c025505),
+        (0x8008a9f8, 0x0c023010), (0x8008ab04, 0x0c023010), (0x8008aa40, 0x9422b180), (0x8008a87c, 0x24020007), (0x8008a888, 0x24020008), (0x8008ac1c, 0x0c025ddc), (0x8008ac34, 0x0c025ddc),
+        (0x8008ad04, 0x0c025ddc), (0x8008ae18, 0x0c025ddc), (0x8008ae1c, 0x24050004), (0x8008ad48, 0x0c025071), (0x8008ad9c, 0x0c022fb2), (0x8008b0c0, 0xae020058),
+        (0x8008c400, 0x08023113), (0x8008c404, 0x24120003), (0x8008c450, 0xa6020024), (0x8008c460, 0xae000028));
+
     public void ExpectPartyMembers() => Expect("world-map party members", (0x8008b3ac, 0x24020008), (0x8008b7c0, 0x2644002e), (0x8008b7ec, 0x2644002e), (0x8008b85c, 0x2644002e),
         (0x8008b870, 0x0c022532), (0x8008b6c4, 0xa6200004), (0x8008b8bc, 0x26240028), (0x8008b93c, 0x86240006), (0x8008d820, 0x26440028), (0x8008d84c, 0x26440028), (0x8008d8ac, 0x0c022532),
         (0x8008da88, 0x24020007), (0x8008da90, 0x26440001), (0x8008dad0, 0x0c022458), (0x8008dadc, 0x24030008), (0x8008db10, 0x24030010), (0x8008db40, 0x0c009176), (0x8008b460, 0x3c038007),
-        (0x8008cd5c, 0x0c025ddc), (0x8008cd7c, 0x0c025ddc), (0x8008cd80, 0xa4620106), (0x8008a9e0, 0x24050010), (0x8008a9e4, 0x24060020), (0x8008ab60, 0xa420bd04));
+        (0x8008cd5c, 0x0c025ddc), (0x8008cd7c, 0x0c025ddc), (0x8008cd80, 0xa4620106), (0x8008a9e0, 0x24050010), (0x8008a9e4, 0x24060020), (0x8008ab60, 0xa420bd04),
+        (0x8008b6dc, 0x24020028), (0x8008b6b4, 0x24020030), (0x8008b9d4, 0x00021840), (0x8008b9e0, 0x00031900), (0x8008ba0c, 0x00021840), (0x8008ba18, 0x00031900),
+        (0x8008ba48, 0x24020040), (0x8008ba54, 0xa020f8e4), (0x8008ba78, 0x24a500a8), (0x8008bae4, 0x24040001), (0x8008baec, 0x24050006));
 
     /// <summary>800715dc..80071680: L2+R2 seats a slot when its character record's +0 (8006d940 + id * 0xa4, 80071600) is not
     /// 0xff. An empty slot's id 0xff reads 8006d940 + 0xff * 0xa4 = 80077c9c, a byte of this program; true when it is not 0xff

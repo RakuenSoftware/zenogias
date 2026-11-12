@@ -5,7 +5,7 @@ namespace Xeno.Combat;
 
 public sealed partial class BattleEncounter
 {
-    public bool PlayerCanAct=>ReferenceEquals(World.Battle,State) && State.Script is not {CombatActive:false} && State.Phase==BattlePhase.Player && State.Cycle.Stage==TurnStage.Active && State.Cycle.Slot is >=0 and <3 && State.Cycle.Requested!=State.Cycle.Completed && State.Queue.Requested==State.Queue.Completed;
+    public bool PlayerCanAct=>ReferenceEquals(World.Battle,State) && State.Script is not {CombatActive:false} && State.Phase==BattlePhase.Player && State.Cycle.Stage==TurnStage.Active && State.Cycle.Kind==TurnKind.Command && State.Cycle.Slot is >=0 and <3 && State.Cycle.Requested!=State.Cycle.Completed && State.Queue.Requested==State.Queue.Completed;
 
     /// <summary>Use the player target policy, distinct from enemy script target selection.</summary>
     public bool IsPlayerTarget(int target)
@@ -108,10 +108,9 @@ public sealed partial class BattleEncounter
             var gear=actor.Character.Gear;int amount=gear.Attribute57!=0?(gear.Attribute57&255)*(_gearAttacks[actor.Slot] is { } table?table[0].Fuel:0):30;
             amount&=0xffff;if(actor.AttackLevel is >=1 and <=3)amount=(amount+actor.AttackLevel*20)&0xffff;
             gear.Fuel=Math.Min(gear.MaxFuel,(gear.Fuel+amount)&0xffff);
-            // 8009aa9c: a Gear with part flag 10h in its second passive word sheds these conditions while charging.
-            if((gear.Status82&0x10)!=0){gear.Status7c&=0xfe4f;actor.Character.Status7c&=0xefff;}
         }
-        actor.Character.EntityFlags=(actor.Character.EntityFlags|1)&255;State.Cycle.Completed=State.Cycle.Requested;return true;
+        // 8008154c / 80082e20: after the guard 8009aa44 the command phase no longer counts (+2ea = 0).
+        XenogearsCombatRules.Guard(State,actor);State.Controls.CommandCounts=false;State.Cycle.Completed=State.Cycle.Requested;return true;
     }
     /// <summary>
     /// Retail 800830dc (menu 15h). A running Booster stops: Gear status 80h bit 8000h and the pilot's status 84h

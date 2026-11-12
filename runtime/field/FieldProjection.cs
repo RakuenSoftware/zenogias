@@ -16,8 +16,10 @@ public readonly record struct GteProjection(int X, int Y, int Z, uint Flag);
 /// The GTE's depth-cue registers DQA (s16) and DQB (s32), which every perspective transform uses for MAC0 = DQB + DQA * n
 /// (n = H / SZ3, the division RTPS computes): InitGeom (80048bc4: 80048c18 / 80048c24) sets DQA = -1062h and DQB =
 /// 1400000h; SetFogNearFar (80048ab0, the field's 80074990 each frame while its depth cue 800b218e is on, near 800b2198,
-/// far 800b219a, H 800af9f8) replaces them unless far - near &lt; 100. Nothing in the battle overlay writes them, so a battle
-/// projects with what the scene before it left.
+/// far 800b219a, H 800af9f8; the world map's frame 80072bb0 at 80072d94) replaces them unless far - near &lt; 100. A battle
+/// does not inherit them: every battle runs as game module 2 (record 800180ac, entry 8001b6c4; the field's 800795d4 and the
+/// map's 800711b0 select it), whose set-up 8001b844 calls InitGeom at 8001b894 before the battle overlay's 80070f40, and
+/// nothing after that writes DQA / DQB (the only writers are 80048c18 / 80048c24 and SetFogNearFar's 8004a0a4 / 8004a0b0).
 /// </summary>
 public readonly record struct GteDepthCue(int Dqa, int Dqb)
 {
@@ -37,9 +39,9 @@ public readonly record struct GteDepthCue(int Dqa, int Dqb)
         return new(dqa, unchecked(b << 12));
     }
 
-    /// <summary>The registers a field leaves: InitGeom at its start (80071fe0), then its draw's SetFogNearFar each frame while
-    /// the depth cue is on (800748e8: 800b218e, 800b2198 / 800b219a, H 800af9f8 = the camera distance).</summary>
-    public static GteDepthCue Field(FieldLighting lighting, int distance) => lighting.Fog != 0 ? InitGeom.FogNearFar((short)lighting.FogNear, (short)lighting.FogFar, distance) : InitGeom;
+    /// <summary>The registers every battle projects with: InitGeom's, which the battle module's set-up runs (8001b894 in
+    /// 8001b844, called at 8001b748 before the overlay's 80070f40), whatever the field or the map left.</summary>
+    public static GteDepthCue Battle => InitGeom;
 
     /// <summary>The MAC0 flags of a transform whose division gave <paramref name="n"/>: bit 16 (positive overflow) and bit
     /// 15 (negative overflow) of DQB + DQA * n beyond 32 bits, bit 12 when IR0 = MAC0 &gt;&gt; 12 leaves 0..1000h.</summary>
