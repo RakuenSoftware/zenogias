@@ -1577,8 +1577,22 @@ rendered frame. SDR output retains the original effect values. This does not add
 HDR video decoding. Physical HDR appearance still requires an HDR display with
 OS HDR enabled. See the upstream engine README for usage and validation.
 
-New Game, Continue, Sound and Settings now share the left-hand title-menu arc,
-with equal vertical spacing and matching focus order.
+New Game, Continue, Sound and Settings share the left-hand title-menu arc in that
+order (the owner's decision of 2026-11-12): Settings is a fourth row one arc step
+below Sound, and the whole block is raised 8 lines so it stays inside the 224-line
+frame (`MenuTitleScreen.Raise`, contract `MENU_DRAW_TITLE_SETTINGS`).
+
+On the disc path the launch runs the executable's first game mode, 6
+(`XenoBootProgram`, 800737ec): the boot movie (disc 1 movie 18, frames 1..0xe9;
+cross or start skips it), then the field mode in the save record's field, the
+title field 490. New Game plays the opening movie (Eldridge, movie 15) through the
+title script's own `fe 60`; circle skips it (mode bit 0x80). The title field is
+drawn by the field renderer: the projection plane is the camera distance word
+(800af9f8, 0x200 from the camera's initialisation) every frame, so fe 80's picture
+fills the 320x224 frame; the title's actor has object flag 0x20 and is not drawn.
+`tests/fieldvm/retail_field_frame.py` renders retail's frame of a field for
+comparison; `validate_disc_title.tscn -- --boot` plays the launch from the main
+scene and captures each stage.
 
 ## Community content packs
 

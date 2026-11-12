@@ -23,15 +23,15 @@ public sealed class MenuProgram
 
     public MenuProgram(byte[] overlay, byte[] executable, byte[][] bundle)
     {
-        if (overlay.Length is not (153864 or 53860)) throw new InvalidDataException($"The menu program is {overlay.Length} bytes, neither the main menu's 153864 nor the merchant's 53860 of the US disc 1.");
+        if (overlay.Length is not (153864 or 53860 or 26012)) throw new InvalidDataException($"The menu program is {overlay.Length} bytes, not the main menu's 153864, the merchant's 53860 or the party order's 26012 of the US disc 1.");
         Overlay = overlay; Executable = executable; Bundle = bundle;
         ExecutableLoad = BinaryPrimitives.ReadUInt32LittleEndian(executable.AsSpan(24));
         Glyphs = new GlyphTable(XenoDisc.Unpack(bundle[2]));
     }
 
     public static MenuProgram Load(XenoDisc disc) => Load(disc, 3);
-    /// <summary>A program of the menu directory at 801c5000: file 3 the main menu (modes 0, 2 and 6 use its copies), file 7
-    /// the merchant (mode 4, entry 801ccd28).</summary>
+    /// <summary>A program of the menu directory at 801c5000: file 3 the main menu (modes 0, 2 and 6 use its copies), file 4
+    /// the party order (mode 1, entry 801cb0a8), file 7 the merchant (mode 4, entry 801ccd28).</summary>
     public static MenuProgram Load(XenoDisc disc, int file) =>
         new(disc.DirectoryFile(XenoDisc.KernelDirectory, file), disc.Executable(), ResourceContainer.Split(disc.DirectoryFile(XenoDisc.KernelDirectory, -1)));
 

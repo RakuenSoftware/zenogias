@@ -37,6 +37,35 @@ public static class MenuShopScreen
         MenuMainScreen.Backdrop(table);
     }
 
+    /// <summary>Sell's categories (801d1ca4): the option rows of 801cc278 (801d1f6c, row variant 0 + the first screen's
+    /// cursor), the text items 801d1fd0 placed by 801cbcf0 at the cursor places from index 3 (offsets 801d1fe8).</summary>
+    public const uint OptionTable = 0x801d1f6c, CategoryTexts = 0x801d1fd0, CategoryOffsets = 0x801d1fe8;
+    public const int Categories = 4, CategoryPlaces = 3, Sell = 1;
+
+    /// <summary>
+    /// Sell's categories with the cursor on option <paramref name="cursor"/> (work+338h, 801d1ca4 starts it at 3): the
+    /// text item (801cbcf0(4, 4, 801d1fd0, 801d1fe8, ..., cursor, 3, 0)), the cursor (801c8e28 at place cursor + 3), the
+    /// first screen's arc dimmed on Sell (801ca444), the four options (801cab0c over 801cc278 / 801cc720) and the backdrop.
+    /// </summary>
+    public static void SellCategories(MenuProgram program, XenoFont font, int cursor, MenuOrderTable table)
+    {
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        int place = cursor + CategoryPlaces;
+        Add(TextItem(program, font, cursor, CategoryTexts, CategoryOffsets, ItemRowBase, program.Word(CursorX + (uint)place * 4), program.Word(CursorY + (uint)place * 4)));
+        MenuMainScreen.Cursor(program, place, Add, CursorX, CursorY);
+        MenuMainScreen.Arc(program, Sell, packet => Add(MenuArcs.Faded(packet, 0x20)), 3, ArcTable);
+        MenuArcs.Options(program, 0, Sell, cursor, Categories, Add, OptionTable);
+        MenuMainScreen.Backdrop(table);
+    }
+
+    /// <summary>Sell's text items' menu texts (801d1fd0 bytes), rendered by 801cbc88 -> 801c5cbc as the first screen's.</summary>
+    public static int[] CategoryTextIds(MenuProgram program)
+    {
+        var ids = new int[Categories];
+        for (int i = 0; i < Categories; i++) ids[i] = program.Byte(CategoryTexts + (uint)i);
+        return ids;
+    }
+
     /// <summary>The text items' menu texts (801d1fcc bytes), as 801c5cbc renders them two to a strip (<see cref="MenuVram.MenuTexts"/>).</summary>
     public static int[] ItemTextIds(MenuProgram program)
     {

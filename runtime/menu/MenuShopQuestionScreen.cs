@@ -13,7 +13,7 @@ namespace Xeno.Menu;
 /// </summary>
 public static class MenuShopQuestionScreen
 {
-    public const int BuyTotal = 0x8f, BuyCancel = 0x8c, SellTotal = 0x95, SellCancel = 0x92;
+    public const int BuyTotal = 0x8f, BuyCancel = 0x8c, SellTotal = 0x95, SellCancel = 0x92, ChooseMember = 0x98;
     public const uint CursorX = 0x801d1ff8, CursorY = 0x801d2008;
     public static readonly MenuWindow Window = new(4, 0x42, 0x46, 0xbc, 0x40, ScreenMatrix: true);
 
@@ -41,6 +41,25 @@ public static class MenuShopQuestionScreen
             for (int i = 0; i < digits.Length; i++) if (digits[i] != MainMenuPanel.Blank) program.Glyphs.Emit(Add, digits[i], 0x6b + 8 * i, 0x54);
         }
         MenuMainScreen.Arc(program, selection, packet => Add(MenuArcs.Faded(packet, 0x20)), 3, MenuShopScreen.ArcTable);
+        MenuWindows.Link(program, table, [Window]);
+        MenuMainScreen.Backdrop(table);
+    }
+
+    /// <summary>
+    /// Sell's Equipment category: "Choose party member." (98h) in the question's window over the characters of work+30ch,
+    /// 801ccff4 linking the frame pair (801c6b90, red LINE_F3s) of the member under the cursor (<paramref name="cursor"/>,
+    /// 469ch + i) and the portraits (801cd5d0), then the first screen's arc dimmed on Sell, the window and the backdrop.
+    /// </summary>
+    public static void Equipped(MenuProgram program, XenoFont font, int[] shown, int cursor, MenuOrderTable table)
+    {
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        MenuFileScreen.MessageLines(program, font, ChooseMember, Add, 0x50, 0x50);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        var wearers = new MenuShopWearer[shown.Length];
+        for (int i = 0; i < shown.Length; i++) wearers[i] = new(shown[i], i == cursor, false, 0, false, 0, false);
+        MenuShopBuyScreen.Frames(program, wearers, Add);
+        MenuShopBuyScreen.Portraits(program, wearers, Add);
+        MenuMainScreen.Arc(program, MenuShopScreen.Sell, packet => Add(MenuArcs.Faded(packet, 0x20)), 3, MenuShopScreen.ArcTable);
         MenuWindows.Link(program, table, [Window]);
         MenuMainScreen.Backdrop(table);
     }

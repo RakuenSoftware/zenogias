@@ -42,8 +42,14 @@ public static class MenuMainScreen
     /// </summary>
     public static void Cursor(MenuProgram program, int index, Action<MenuPacket> add, uint xTable = 0x801e9a00, uint yTable = 0x801e9a2c)
     {
+        CursorAt(program, program.Word(xTable + (uint)index * 4), program.Word(yTable + (uint)index * 4), add);
+    }
+
+    /// <summary>The cursor's packets (its draw mode, then glyph 108h) at (<paramref name="x"/>, <paramref name="y"/>).</summary>
+    public static void CursorAt(MenuProgram program, int x, int y, Action<MenuPacket> add)
+    {
         add(MenuPacket.DrawMode(5, false, false, 0));
-        program.Glyphs.Emit(add, 0x108, program.Word(xTable + (uint)index * 4), program.Word(yTable + (uint)index * 4));
+        program.Glyphs.Emit(add, 0x108, x, y);
     }
 
     /// <summary>The settled origin of party slot <paramref name="slot"/> (801d29a8 slides slot s to (60h+8s, 6+38h*s)).</summary>
@@ -99,10 +105,13 @@ public static class MenuMainScreen
     public static MenuPacket NameStrip(MenuProgram program, int slot, int character, int x, int y)
     {
         int left = x + program.Word(0x801e9b58), top = y + program.Word(0x801e9b5c);
-        int u = program.Word(0x801ea578 + (uint)slot * 4) << 2 & 0xfc, v = program.Byte(0x801ea5c4 + (uint)slot * 4);
-        return MenuPacket.TexturedQuad([(left, top), (left + 0x48, top), (left, top + 0xd), (left + 0x48, top + 0xd)], [(u, v), (u + 0x48, v), (u, v + 0xd), (u + 0x48, v + 0xd)],
-            MenuPacket.Clut((character & 1) * 16, 0x1d1), MenuPacket.Page(0, 0, 0x180, 0), 0x808080, semi: false, raw: false);
+        return NameQuad(left, top, program.Word(0x801ea578 + (uint)slot * 4) << 2 & 0xfc, program.Byte(0x801ea5c4 + (uint)slot * 4), character);
     }
+
+    /// <summary>A name strip's packet: 48h x dh at (left, top), texels (u, v) of page 6, the CLUT of the character's parity.</summary>
+    public static MenuPacket NameQuad(int left, int top, int u, int v, int character) =>
+        MenuPacket.TexturedQuad([(left, top), (left + 0x48, top), (left, top + 0xd), (left + 0x48, top + 0xd)], [(u, v), (u + 0x48, v), (u, v + 0xd), (u + 0x48, v + 0xd)],
+            MenuPacket.Clut((character & 1) * 16, 0x1d1), MenuPacket.Page(0, 0, 0x180, 0), 0x808080, semi: false, raw: false);
 
     /// <summary>801d28a8 -> 801d5ba4(d8h, b6h): the gold's nine digits (801c80b8), non-blank ones as glyph = digit at x + 8 per
     /// position, then the 'G' glyph 10h at x + 50h; linked by 801ce464 (count work[340h]+320h, then the 'G').</summary>
@@ -134,12 +143,13 @@ public static class MenuMainScreen
     /// </summary>
     /// <remarks><paramref name="extra"/>: an entry after the table's (the title's added Settings, see
     /// <see cref="MenuTitleScreen"/>), its label linked after the labels and its orb after the orbs.</remarks>
+    /// <param name="raise">Lines the whole arc is drawn above its place (the title's four rows, see <see cref="MenuTitleScreen"/>).</param>
     public static void Arc(MenuProgram program, int cursor, Action<MenuPacket> add, int entries = 7, uint table = ArcTable,
-        (Action<Action<MenuPacket>> Labels, Action<Action<MenuPacket>, bool> Orb)? extra = null)
+        (Action<Action<MenuPacket>> Labels, Action<Action<MenuPacket>, bool> Orb)? extra = null, int raise = 0)
     {
-        for (int entry = 0; entry < entries; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8 + 4), 0xa0, 0x96);
+        for (int entry = 0; entry < entries; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8 + 4), 0xa0, 0x96 - raise);
         extra?.Labels(add);
-        for (int entry = 0; entry < entries; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8) + (entry == cursor ? 0xd : 0), 0xa0, 0x96);
+        for (int entry = 0; entry < entries; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8) + (entry == cursor ? 0xd : 0), 0xa0, 0x96 - raise);
         extra?.Orb(add, cursor == entries);
     }
 

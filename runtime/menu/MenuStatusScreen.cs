@@ -143,6 +143,9 @@ public sealed class MenuText
     }
     /// <summary>A character weapon's 16-byte record ([work+330h]+0): +0 the class mask, +6 the type, +ch the power.</summary>
     public ReadOnlySpan<byte> WeaponRecord(int id) => _weaponRecords.AsSpan(id * 16, 16);
+    /// <summary>The records the kernel tables hold (16 bytes each): character weapons, accessories.</summary>
+    public int WeaponRecords => _weaponRecords.Length / 16;
+    public int AccessoryRecords => _accessoryRecords.Length / 16;
     /// <summary>A character accessory's 16-byte record ([work+330h]+4): +0 the class mask, +8 the defence, +eh the group.</summary>
     public ReadOnlySpan<byte> AccessoryRecord(int id) => _accessoryRecords.AsSpan(id * 16, 16);
     /// <summary>80033728 over the merchant's description tables: category 0 items, 1 weapons, 2 accessories.</summary>
@@ -301,11 +304,12 @@ public static class MenuArcs
     /// <summary>
     /// 801e8b4c(variant): the open entry's options, row variant + main cursor of 801ea1ec (four (orb, label) pairs, ffffh
     /// absent; work+33ah of them), each drawn at (a0h, 96h): the orb (+dh for the option cursor work+338h) and the label;
-    /// linked by 801cf308 labels first, then orbs.
+    /// linked by 801cf308 labels first, then orbs. The merchant's copy (801cc278 builds, 801cc720 moves the cursor, 801cab0c =
+    /// 801cf308 links) reads its rows at <paramref name="table"/> 801d1f6c.
     /// </summary>
-    public static void Options(MenuProgram program, int variant, int mainCursor, int cursor, int count, Action<MenuPacket> add)
+    public static void Options(MenuProgram program, int variant, int mainCursor, int cursor, int count, Action<MenuPacket> add, uint table = 0x801ea1ec)
     {
-        uint row = 0x801ea1ec + (uint)((variant + mainCursor) * 32);
+        uint row = table + (uint)((variant + mainCursor) * 32);
         for (int i = 0; i < count; i++) program.Glyphs.Emit(add, program.Word(row + (uint)i * 8 + 4), 0xa0, 0x96);
         for (int i = 0; i < count; i++) program.Glyphs.Emit(add, program.Word(row + (uint)i * 8) + (i == cursor ? 0xd : 0), 0xa0, 0x96);
     }

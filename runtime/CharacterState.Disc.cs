@@ -125,6 +125,7 @@ public sealed partial class CharacterState
                         case "ammunition_1": schema.Integer(prefix + stat.Name, world => resolve(world).Ammunition[1], (world, value) => resolve(world).Ammunition[1] = checked((int)value)); break;
                         case "ammunition_2": schema.Integer(prefix + stat.Name, world => resolve(world).Ammunition[2], (world, value) => resolve(world).Ammunition[2] = checked((int)value)); break;
                         case "ammunition_3": schema.Integer(prefix + stat.Name, world => resolve(world).Ammunition[3], (world, value) => resolve(world).Ammunition[3] = checked((int)value)); break;
+                        case "ammunition_4": schema.Integer(prefix + stat.Name, world => resolve(world).Ammunition4, (world, value) => resolve(world).Ammunition4 = checked((int)value)); break;
                         case "extra_gun_0": schema.Integer(prefix + stat.Name, world => resolve(world).ExtraGuns[0], (world, value) => resolve(world).ExtraGuns[0] = checked((int)value)); break;
                         case "extra_gun_1": schema.Integer(prefix + stat.Name, world => resolve(world).ExtraGuns[1], (world, value) => resolve(world).ExtraGuns[1] = checked((int)value)); break;
                         case "extra_gun_2": schema.Integer(prefix + stat.Name, world => resolve(world).ExtraGuns[2], (world, value) => resolve(world).ExtraGuns[2] = checked((int)value)); break;

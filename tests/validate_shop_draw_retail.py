@@ -17,9 +17,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validate_menu_draw_retail import Machine, P, BASE, lines, texel_rects
 from asset_pipeline.xenogears_disc import XenogearsDisc
 from unicorn import UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_V0
+from unicorn.mips_const import UC_MIPS_REG_V0, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_SP, UC_MIPS_REG_RA
 
 MERCHANT = 1
+SELL = [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 0, 8, 8, 4] + [8] * 60 + [2, 8, 8, 4] + [8] * 60 + [1, 8, 8, 4] + [8] * 60 + [4] + [8] * 60
 SCRIPTS = {'shop-main': [8] * 60, 'shop-buy': [8] * 40 + [4] + [8] * 60,
            # Two Aquasols chosen (Right twice), the cursor moved onto the row the gold does not cover.
            'shop-buy-chosen': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 0, 8, 8, 1, 8, 8, 1, 8, 8, 1] + [8] * 20,
@@ -29,7 +30,22 @@ SCRIPTS = {'shop-main': [8] * 60, 'shop-buy': [8] * 40 + [4] + [8] * 60,
            # One Aquasol chosen, then Confirm (the total question, cursor on No), Left (Yes); Cancel (cancel all purchases?).
            'shop-buy-confirm': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 4] + [8] * 60,
            'shop-buy-confirm-yes': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 4] + [8] * 60 + [2] + [8] * 20,
-           'shop-buy-cancel': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 5] + [8] * 60}
+           'shop-buy-cancel': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 5] + [8] * 60,
+           # Sell (Up from Buy), Confirm: the four categories, cursor on Items (801d1ca4 starts work+338h at 3); then Up once.
+           'shop-sell-categories': [8] * 40 + [1, 8, 8, 4] + [8] * 60,
+           'shop-sell-categories-moved': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1] + [8] * 30,
+           # Bought two Aquasols (Buy, Right twice, Confirm, Yes), then Sell / Items: the list; one chosen (Right); Confirm (the
+           # sale total question) and Cancel (cancel all sales?).
+           'shop-sell-items': SELL,
+           'shop-sell-chosen': SELL + [0, 8, 8] + [8] * 20,
+           'shop-sell-confirm': SELL + [0, 8, 8, 4] + [8] * 60,
+           'shop-sell-cancel': SELL + [0, 8, 8, 5] + [8] * 60,
+           # Sell, Up three times to Equipment, Confirm: "Choose party member." over the members; then Right once.
+           'shop-sell-equipped': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60,
+           'shop-sell-equipped-moved': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60 + [0] + [8] * 30,
+           # Fei chosen (Confirm): his worn accessories as the Sell list; one chosen.
+           'shop-sell-worn': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60 + [4] + [8] * 60,
+           'shop-sell-worn-chosen': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60 + [4] + [8] * 60 + [0] + [8] * 20}
 MERCHANTS = {'shop-buy-weapon': 3, 'shop-buy-scrolled': 3}
 
 
@@ -47,18 +63,54 @@ class Merchant(Machine):
         self.stubs[0x80039db8] = lambda m: m.reg_write(UC_MIPS_REG_V0, 0)
 
 
+def wearers(image):
+    """
+    801cdba0(id, kind) and 801ce480(&changes, &falls, id, kind, character) called on the New Game records (character 4 holds
+    his guns +6ah..+6eh and ammunition +6fh..+73h there): for kind 0 (character weapons) and 1 (accessories), every id 1..ffh,
+    the wearer mask over characters 0..10 (work+30ch set for each, as the routine's shown list) and each character's two
+    changes and falls. Returns the cases for the C# contract.
+    """
+    machine = Merchant(image)
+    machine.run(codes=[8] * 40)
+    cpu = machine.cpu
+    work = struct.unpack('<I', cpu.mem_read(P(0x800625a0), 4))[0]
+    cpu.mem_write(P(work + 0x30c), bytes([1] * 11 + [0] * 5))
+    def call(address, args, stack=()):
+        sp = 0x801fd000
+        for i, value in enumerate(args): cpu.reg_write((UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)[i], value)
+        for i, value in enumerate(stack): cpu.mem_write(P(sp + 0x10 + 4 * i), struct.pack('<I', value))
+        cpu.reg_write(UC_MIPS_REG_SP, sp); cpu.reg_write(UC_MIPS_REG_RA, 0x801ff000)
+        cpu.emu_start(address, 0x801ff000, count=1000000)
+        return cpu.reg_read(UC_MIPS_REG_V0)
+    out = 0x801fe800
+    cases = []
+    for kind in (0, 1):
+        for item in range(1, 0x100):
+            mask = call(0x801cdba0, (item, kind)) & 0xffff
+            changes = []
+            for character in range(11):
+                call(0x801ce480, (out, out + 8, item, kind), (character,))
+                attack, defence = struct.unpack('<ii', cpu.mem_read(P(out), 8)); falls = cpu.mem_read(P(out + 8), 2)
+                changes.append([attack, falls[0], defence, falls[1]])
+            cases.append(dict(kind=kind, item=item, mask=mask, changes=changes))
+    return cases
+
+
 def main():
     image = next((a for a in sys.argv[1:] if not a.startswith('--')), '/home/virant/dev/wol/xeno/disc1.bin')
     export = next((a[9:] for a in sys.argv if a.startswith('--export=')), None)
     screens = []
     for name, script in SCRIPTS.items():
         machine = Merchant(image, MERCHANTS.get(name, MERCHANT))
-        # 801c7178(row, first, 0, 0): the Buy list cursor's calls, each one tick of its glyph animation (state for the C#
-        # view), counted up to the recorded frame's DrawOTag (80044bd0).
+        # 801c7178(row, first, 0, 0): the list cursor's calls since the list was entered, each one tick of its glyph animation
+        # (state for the C# view), counted up to the recorded frame's DrawOTag (80044bd0).
         ticks = [0, 0]
         def tick(m, a, s_, _):
             if machine.a(3) & 0xff == 0: ticks[0] += 1
         def drawn(m, a, s_, _): ticks[1] = ticks[0]
+        # 801c70fc (Buy's 801cf864, Sell's 801d10a4) makes the cursor's record anew on each list's entry: phase 4, count 0.
+        def made(m, a, s_, _): ticks[0] = 0
+        machine.cpu.hook_add(UC_HOOK_CODE, made, begin=0x801c70fc, end=0x801c70fc)
         machine.cpu.hook_add(UC_HOOK_CODE, tick, begin=0x801c7178, end=0x801c7178)
         machine.cpu.hook_add(UC_HOOK_CODE, drawn, begin=0x80044bd0, end=0x80044bd0)
         machine.run(codes=script)
@@ -68,8 +120,10 @@ def main():
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
         screens.append(dict(name=name, merchant=MERCHANTS.get(name, MERCHANT), script=script, frames=len(machine.frames), settled=settled, list_cursor_calls=ticks[1], lines=text, vram=rects))
         print('SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d' % (name, len(machine.frames), settled, len(frame), len(text), len(rects)))
+    cases = wearers(image)
+    print('SHOP_WEARERS_RETAIL cases=%d' % len(cases))
     if export:
-        Path(export).write_text(json.dumps(dict(disc=image, screens=screens)))
+        Path(export).write_text(json.dumps(dict(disc=image, screens=screens, wearers=cases)))
     print('SHOP_DRAW_RETAIL_PASS screens=%d' % len(screens))
 
 

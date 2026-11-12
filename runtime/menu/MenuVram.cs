@@ -46,10 +46,22 @@ public sealed class MenuVram
     /// 801e8da8(character, strip*2): the names of the pair (character &amp; ~1, character | 1) as one text pair (<see cref="TextPair"/>),
     /// 28h x dh words at (180h + 801ea578[strip], 801ea5c4[strip]); strips 0..2 hold the slots' members, 3..5 their Gears (<see cref="PartyStrips"/>).
     /// </summary>
-    public void NameStrip(int strip, int character, Func<int, string> name)
+    public void NameStrip(int strip, int character, Func<int, string> name) =>
+        NamePair(character, 0x180 + _program.UHalf(0x801ea578 + (uint)strip * 4), _program.UHalf(0x801ea5c4 + (uint)strip * 4), name);
+
+    /// <summary>The names of the pair (character &amp; ~1, character | 1) as one 28h x dh text pair at (x, y).</summary>
+    public void NamePair(int character, int x, int y, Func<int, string> name)
     {
         byte[] Encoded(int id) => XenoText.Encode(name(id))[..^1];
-        TextPair(Encoded(character & ~1), Encoded(character | 1), 0x180 + _program.UHalf(0x801ea578 + (uint)strip * 4), _program.UHalf(0x801ea5c4 + (uint)strip * 4), 0x28);
+        TextPair(Encoded(character & ~1), Encoded(character | 1), x, y, 0x28);
+    }
+
+    /// <summary>The party order program's start (801c99d4..801c99ec: 801c95a0(2k, 2k) for k 0..5): every character pair's
+    /// names at (180h + 801cb344[k], 801cb390[k]).</summary>
+    public void PartyOrderNames(Func<int, string> name)
+    {
+        for (int pair = 0; pair < 6; pair++)
+            NamePair(pair * 2, 0x180 + _program.UHalf(MenuPartyScreen.NameU + (uint)pair * 4), _program.Byte(MenuPartyScreen.NameV + (uint)pair * 4), name);
     }
 
     /// <summary>801d2dd0..801d2e7c (the party init): per listed slot the member's name strip (801e8da8(character, slot*2)) and
@@ -144,6 +156,19 @@ public sealed class MenuVram
                 TextPair(MenuShopBuyScreen.Name(text, item.Item), text.Price(item.Price), 0x180 + (row & 1) * 0x18, 0x80 + (row >> 1) * 0xd, 0x28);
         if (view.Item != 0) TextPair(MenuShopBuyScreen.Description(text, view.Item), null, 0x140, 0x4e, 0x3c);
         TextPair(null, text.Quantity(view.Stored), 0x198, 0xb4, 0x28);
+    }
+
+    /// <summary>
+    /// The merchant's Sell list (801d0e68): 801d05bc's rows (the name in the low bits, the quantity in the high bits of one
+    /// 28h x dh upload at (180h + (row&amp;1)*18h, 80h + (row/2)*dh)) and 801cff58's name and sale price of the item under the
+    /// cursor (one 3ch x dh upload at (140h, 4eh)).
+    /// </summary>
+    public void ShopSellPage(MenuShopSellView view, MenuText text)
+    {
+        for (int row = 0; row < view.Rows.Length; row++)
+            if (view.Rows[row] is { } item)
+                TextPair(MenuShopBuyScreen.Name(text, item.Item), text.Price(item.Held), 0x180 + (row & 1) * 0x18, 0x80 + (row >> 1) * 0xd, 0x28);
+        if (view.Item != 0) TextPair(MenuShopBuyScreen.Name(text, view.Item), text.Price(view.Price), 0x140, 0x4e, 0x3c);
     }
 
     /// <summary>
