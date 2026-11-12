@@ -39,6 +39,39 @@ public static class MenuStatusScreen
     }
 
     /// <summary>
+    /// The Status entry's opening frame by frame (801e2be4 from the top level's Confirm), <paramref name="frame"/> 0 the
+    /// first: the strips (801e2ae0: 801d249c(1)) and the markers (801d3488) through the far screen matrix, the arc dimmed, the
+    /// top level still shown (frame 0, 801e2c88); the page (801d2ec0: a frame at 801d2f04), the stat block (a frame at
+    /// 801d2f20); then 801d1e80 and 801d29a8(0, 0): the equipment names with the panels' slide-out while the screen matrix
+    /// zooms in; a frame without panels or the gold window (801d2cb4); the options' unfold 801e86c8(0) (the shared
+    /// <see cref="MenuArcs.OptionsUnfold"/>, four frames an option); then the loop (<see cref="Draw"/>). Returns false while
+    /// the opening lasts.
+    /// </summary>
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuStatusView view, int frame, MenuOrderTable table)
+    {
+        const int Build = 3, Options = 3;
+        int slide = MenuEntry.SlideOutFrames(main), unfold = Build + slide;
+        if (frame > unfold + MenuArcs.OptionFrames(Options)) { Draw(program, view, table); return true; }
+        void Add(MenuPacket packet) => table.Add(Entry, packet);
+        var matrix = MenuEntry.Matrix(frame, Build);
+        var through = matrix.Through(Add);
+        LabelStrips(program, view.LabelWidths, through);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        if (frame < Build + slide) MenuEntry.Panels(program, main, Math.Max(0, frame - Build), Add);
+        if (frame >= 1) Page(program, view, through);
+        if (frame >= 2) MenuStatBlock.Draw(program, 0x98, 0x26, 0, view.Shown, view.Shown, through);
+        if (frame >= Build) EquipmentNames(program, view, 0xd0, 0, 5, through);
+        if (frame < Build + slide) MenuMainScreen.Money(program, main.Gold, Add);
+        MenuMainScreen.PlayTime(program, view.PlayTicks, Add);
+        MenuMarkers.Draw(program, 0, view.ListedMembers, through);
+        MenuWindows.Link(program, table, frame < Build + slide ? MenuMainScreen.Windows : [MenuMainScreen.Windows[1]]);
+        MenuArcs.Dimmed(program, view.MainCursor, Add);
+        MenuArcs.OptionsUnfold(program, 0x801ea1ec + (uint)(view.MainCursor * 32), frame - unfold, Add);
+        MenuMainScreen.Backdrop(table);
+        return false;
+    }
+
+    /// <summary>
     /// 801d249c(1): menu text 12h, 11h, 10h, 13h, 14h, 15h (table 801ea534) rendered by 801e7e68 into the strip records
     /// work+ae0h + 80h*i (two texts per 1ch x dh upload at (140h + ((i/2)&amp;1)*20h, ((i+4)/4)*dh), the even one in the low
     /// pixel bits and the odd one in the high, 80034eac); the last three (Weapon, Accessories, Gear) placed at

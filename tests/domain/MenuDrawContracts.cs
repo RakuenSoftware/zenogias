@@ -380,11 +380,43 @@ internal static class MenuDrawContracts
         switch (name)
         {
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
+            case "status": MainFrame(disc, program, world, state, screen, frame, table); break;
             case "shop-main" or "shop-sell-categories": ShopFrame(disc, world, screen, frame, table); break;
             case "gear-main" or "gear-buy" or "gear-tune": GearFrame(disc, world, screen, frame, table); break;
             default: return null;
         }
         return table.Drawn().SelectMany(static packet => packet.Lines()).ToArray();
+    }
+
+    /// <summary>
+    /// A main-menu session frame by frame as the oracle plays it: the opening (presses lost), the top level's moves (the pad
+    /// read in frame k acts on frame k + 1), then the entry Confirm opens, frame by frame from its first frame.
+    /// </summary>
+    private static void MainFrame(XenoDisc disc, MenuProgram program, XenoWorld world, MainMenuState state, JsonElement screen, int frame, MenuOrderTable table)
+    {
+        var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).ToArray();
+        int opening = MenuMainScreen.OpeningFrames(MenuViews.Main(world, state.Party, state.Cursor, 0)), entered = -1;
+        if (frame < opening) { MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); return; }
+        for (int k = opening; k < frame && entered < 0; k++)
+            switch (codes[k])
+            {
+                case 1: state.Press(MainMenuInput.Down); break;
+                case 3: state.Press(MainMenuInput.Up); break;
+                case 4: entered = k + 1; break;
+            }
+        var main = MenuViews.Main(world, state.Party, state.Cursor, 0);
+        if (entered < 0) { MenuMainScreen.Draw(program, main, table); return; }
+        int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+        switch ((MainMenuEntry)state.Cursor)
+        {
+            case MainMenuEntry.Status:
+            {
+                var status = new StatusScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
+                if (!status.Open(state)) throw new Exception("Status did not open.");
+                MenuStatusScreen.Entering(program, main, MenuStatusScreen.View(disc, status, state.Cursor, listed, 0), frame - entered, table); break;
+            }
+            default: throw new Exception($"No frame-by-frame entry for main entry {state.Cursor}.");
+        }
     }
 
     private static string[]? Draw(string name, XenoDisc disc, MenuProgram program, JsonElement screen)

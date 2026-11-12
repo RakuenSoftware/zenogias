@@ -210,6 +210,9 @@ public static class MenuMainScreen
     /// unbuilt packets (<see cref="MenuWindows.Unbuilt"/>); a frame with the play-time window; then the loop
     /// (<see cref="Draw"/>: the cursor glyph and the selected orb). Returns false while the opening lasts.
     /// </summary>
+    /// <summary>The frames <see cref="Opening"/> shows before the loop.</summary>
+    public static int OpeningFrames(MainMenuView view) => UnfoldSteps * 2 + SlideFrames(view) + 2;
+
     public static bool Opening(MenuProgram program, MainMenuView view, int frame, MenuOrderTable table)
     {
         void Add(MenuPacket packet) => table.Add(ElementEntry, packet);
