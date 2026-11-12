@@ -26,6 +26,10 @@ public sealed partial class WorldMapEncounters
         return _followed;
     }
 
+    /// <summary>8009d55c as a party task on foot writes it (8008ab24 / 8008adc0): the place, its height the ground under it, for a
+    /// caller that walks the party itself (the playable effects contract).</summary>
+    public void Follow(int x, int z) { _partyX = x; _partyZ = z; _partyY = null; }
+
     /// <summary>The set-up's inits 80091430 / 80091b54 for the travel mode, with the followed heading 8009d52c.</summary>
     public void StartCamera(int travelMode, int heading)
     {

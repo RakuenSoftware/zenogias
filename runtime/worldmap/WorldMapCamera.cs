@@ -81,6 +81,11 @@ public sealed class WorldMapCamera
         else if (travelMode == 7) { Index = 3; Distance = 0x280000; Pitch = -0x260; PitchTable = ShipPitch; LimitTable = ShipLimit; }
     }
 
+    /// <summary>The battle return (<see cref="WorldMapEncounters.ReturnFromBattle"/>): the module runner zeroed the camera record
+    /// 8009bd40, the up vector 8009bd50 and the view 8009c808, which nothing writes before slot 10 and the draw task's next
+    /// frame; the set-up stores the draw form 8009d144 = 0 (8007235c). Every other camera word is restored or a slot word.</summary>
+    public void ReturnFromBattle() { Array.Clear(Camera); Array.Clear(Up); View = default; DrawForm = 0; }
+
     /// <summary>80097770 to slot 9 or 10: taken only while the slot has none.</summary>
     public bool MessageWorld(int message) { if (WorldMessage != 0) return false; WorldMessage = message; return true; }
     public bool MessageCamera(int message) { if (CameraMessage != 0) return false; CameraMessage = message; return true; }

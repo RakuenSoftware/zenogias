@@ -356,7 +356,7 @@ public sealed partial class WorldMapTasks
     /// spin the map does not draw.</summary>
     private void Returned(XenoWorld world)
     {
-        _battle = false; _owner.Enter(); _owner.Surface.Reset(); _owner.ResumeTasks(); _owner.ResumeSeaObjects();
+        _battle = false; _owner.ReturnFromBattle();
         _scene.FadeScreen(true, 15);   // slot 0 resumes with the fader's init 800923a8: the fade in, as at the map's start
         _music.Sound.ResumeHeldMusic();
     }
@@ -368,7 +368,8 @@ public sealed partial class WorldMapTasks
         // The map's field change serves the field program's entry values (80070868): mode 2 over 0x20 frames; the departing
         // facing and camera sectors are written as the field's change writes them.
         int direction = _scene.TryGetActorFacing(_scene.PlayerId, out var facing) ? facing.Sector : 0;
-        var camera = _scene.CameraTarget - _scene.CameraEye;
+        // The sector is taken in the draw space (z = -scene z), as it was before the scene camera stood at retail's side.
+        var camera = _scene.CameraTarget - _scene.CameraEye; camera.Z = -camera.Z;
         int cameraTan = (Mathf.RoundToInt(Mathf.Atan2(camera.Z, camera.X) * 4096 / Mathf.Tau) - 0x400) & 0xfff;
         int cameraDirection = (7 - ((cameraTan - 0x100) >> 9)) & 7;
         if (_field.Transition.Phase != FieldTransitionPhase.Idle || !_field.RequestTransition(world, new(target, entry, 2, 0x20), Receipt(), direction, cameraDirection, false)) return;

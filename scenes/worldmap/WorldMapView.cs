@@ -38,7 +38,7 @@ public partial class WorldMapView : Node3D
         catch (Exception error) when (error is InvalidOperationException or System.IO.IOException or System.IO.InvalidDataException or NotSupportedException or ArgumentException) { _loop.FieldFailed("Cannot decode the world map from the installed discs: " + error.Message); return; }
         using var _content = content;
         using var document = content["document"].AsGodotDictionary(); using var textures = content["textures"].AsGodotDictionary();
-        Field = new FieldScene { AdditiveHighlightLimit = 4 }; AddChild(Field);
+        Field = new FieldScene { AdditiveHighlightLimit = 4, MirrorView = XenoHandedness.MirrorView }; AddChild(Field);   // retail's view is a proper rotation of the draw space (x, y, -z): see XenoHandedness
         var result = Field.LoadField(document, textures); if (result != Error.Ok) { _loop.FieldFailed("Cannot construct the world map: " + result); return; }
         Field.ControlEnabled = true;
         if (Field.ScreenLayer == null) Field.CreateScreenLayer();
