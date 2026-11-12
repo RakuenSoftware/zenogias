@@ -33,18 +33,20 @@ public partial class MainMenu
         if(!screen.Open(State)){refusal="Gears 17 to 19 are not converted: their pilot table entry names no character record.";return false;}
         _gearScreen=screen;BuildGear();RefreshGear("");return true;
     }
-    private VBoxContainer Frame(string title)
+    /// <param name="retail">The screen has the menu program's drawing: the text panel is kept for validators only.</param>
+    private VBoxContainer Frame(string title,bool retail=false)
     {
         Clear();_root=new Control();_root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);AddChild(_root);
-        var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);
-        var margin=new MarginContainer();margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
+        retail&=DrawsRetail;
+        if(!retail){var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);}
+        var margin=new MarginContainer {Visible=!retail};margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
         var layout=new VBoxContainer();margin.AddChild(layout);
         layout.AddChild(new Label {Text=title,HorizontalAlignment=HorizontalAlignment.Center});
         return layout;
     }
     private void BuildGear()
     {
-        var layout=Frame(Catalog!.Labels[(int)MainMenuEntry.Gear]);
+        var layout=Frame(Catalog!.Labels[(int)MainMenuEntry.Gear],retail:true);
         var columns=new HBoxContainer {SizeFlagsVertical=Control.SizeFlags.ExpandFill};columns.AddThemeConstantOverride("separation",48);layout.AddChild(columns);
         _gearPage=new Label {SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,SizeFlagsStretchRatio=3};columns.AddChild(_gearPage);
         var options=new VBoxContainer {SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};columns.AddChild(options);
@@ -80,6 +82,7 @@ public partial class MainMenu
             _gearOptions[option].Text=(cursor?"> ":"  ")+label;_gearOptions[option].Modulate=cursor?new Color(1,.9f,.35f):Colors.White;
         }
         _status.Text=status;
+        DrawGear();
     }
     private MainMenuResult PressGear(string input)
     {

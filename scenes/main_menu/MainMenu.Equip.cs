@@ -29,8 +29,8 @@ public partial class MainMenu
     private void BuildEquip()
     {
         Clear();_root=new Control();_root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);AddChild(_root);
-        var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);
-        var margin=new MarginContainer();margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
+        if(!DrawsRetail){var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);}
+        var margin=new MarginContainer {Visible=!DrawsRetail};margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
         var layout=new VBoxContainer();margin.AddChild(layout);
         layout.AddChild(new Label {Text=Catalog!.Labels[(int)MainMenuEntry.Equip],HorizontalAlignment=HorizontalAlignment.Center});
         var columns=new HBoxContainer {SizeFlagsVertical=Control.SizeFlags.ExpandFill};columns.AddThemeConstantOverride("separation",48);layout.AddChild(columns);
@@ -81,6 +81,7 @@ public partial class MainMenu
         int described=screen.ListOpen?screen.Candidate(screen.Top+screen.Cursor):screen.Equipped(screen.Row);
         _description.Text=described!=0?Described(weapons,described):"";
         _status.Text=status;
+        DrawEquip();
     }
     private MainMenuResult PressEquip(string input)
     {

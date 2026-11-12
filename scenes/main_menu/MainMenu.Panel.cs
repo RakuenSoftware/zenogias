@@ -14,6 +14,6 @@ public partial class MainMenu
     }
     public override void _Process(double delta)
     {
-        if(IsOpen)RefreshTime();
+        if(IsOpen){RefreshTime();RedrawTime();}
     }
 }

@@ -1,0 +1,239 @@
+using System;
+using Xeno.Disc;
+
+namespace Xeno.Menu;
+
+/// <summary>
+/// The Status screen's figures for one member (page 0 of 801d2ec0): the record's fields, the displayed values of 801e3a80
+/// (<see cref="CharacterEquipmentCatalog.Display"/>), the weight of 801d78b8 (<see cref="CharacterEquipmentCatalog.Weight"/>)
+/// and the pixel widths 80034eac returned for the equipment names (+7eh of each row's record).
+/// </summary>
+public sealed record MenuStatusView(int Slot, int Character, int GearId, MenuMember Member, uint Exp, CharacterDisplayStats Shown,
+    (int Whole, int Tenth) Weight, int[] EquipmentWidths, int[] LabelWidths, int MainCursor, int Cursor, int ListedMembers, uint PlayTicks);
+
+/// <summary>
+/// The Status entry's drawing (801e2be4 with page 801d2ec0(slot, 0)), linked as the mode-0 frame list 801d1b20 links it:
+/// the label strips (801d0e38), the cursor (801ce338), the page (801ce660), the stat block (801ceb5c), the equipment names
+/// (801cebb4), the play time (801ce464), the L1/R1 markers (801d14b0), the play-time window (801d0c78), the dimmed arc
+/// (801cec40), the option list (801cf308) and the backdrop (801d1258). The page's packets are projected from their vertices
+/// (801ce198, RotTransPers4 with the identity of a settled frame), so the places are the builders' (x, y).
+/// </summary>
+public static class MenuStatusScreen
+{
+    private const int Entry = MenuMainScreen.ElementEntry;
+
+    public static void Draw(MenuProgram program, MenuStatusView view, MenuOrderTable table)
+    {
+        void Add(MenuPacket packet) => table.Add(Entry, packet);
+        LabelStrips(program, view.LabelWidths, Add);
+        MenuMainScreen.Cursor(program, view.Cursor + 7, Add);
+        Page(program, view, Add);
+        MenuStatBlock.Draw(program, 0x98, 0x26, 0, view.Shown, view.Shown, Add);
+        EquipmentNames(program, view, 0xd0, 0, 5, Add);
+        MenuMainScreen.PlayTime(program, view.PlayTicks, Add);
+        MenuMarkers.Draw(program, 0, view.ListedMembers, Add);
+        MenuWindows.Link(program, table, [new MenuWindow(1, 0xcc, 0xc6, 0x50, 0x10)]);
+        MenuArcs.Dimmed(program, view.MainCursor, Add);
+        MenuArcs.Options(program, 0, view.MainCursor, view.Cursor, 3, Add);
+        MenuMainScreen.Backdrop(table);
+    }
+
+    /// <summary>
+    /// 801d249c(1): menu text 12h, 11h, 10h, 13h, 14h, 15h (table 801ea534) rendered by 801e7e68 into the strip records
+    /// work+ae0h + 80h*i (two texts per 1ch x dh upload at (140h + ((i/2)&amp;1)*20h, ((i+4)/4)*dh), the even one in the low
+    /// pixel bits and the odd one in the high, 80034eac); the last three (Weapon, Accessories, Gear) placed at
+    /// (801e9e4c[i], 801e9e58[i]) and linked by 801d0e38. Each is 801e7c50's raw-off POLY_FT4 (80h) on texture page 5,
+    /// texels ((i/2&amp;1)*80h, ((i+4)/4)*dh), the text's width, CLUT of the text's parity.
+    /// </summary>
+    public static void LabelStrips(MenuProgram program, int[] widths, Action<MenuPacket> add)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            int record = 3 + i;
+            add(Strip(record, 4, widths[i], program.Word(0x801e9e4c + (uint)i * 4), program.Word(0x801e9e58 + (uint)i * 4)));
+        }
+    }
+
+    /// <summary>801e7c50(record, row, vbase, 0) placed by 801c851c at (x, y): texture page 5 (GetTPage(0,0,140h,0)), texels
+    /// (((row/2)&amp;1)*80h, ((row+vbase)/4)*dh), the row's width by dh, CLUT 800595d4 for an even row, 80059414 for an odd one.</summary>
+    public static MenuPacket Strip(int row, int vbase, int width, int x, int y)
+    {
+        int u = (row >> 1 & 1) << 7, v = (row + vbase) / 4 * 13;
+        return MenuPacket.TexturedQuad([(x, y), (x + width, y), (x, y + 13), (x + width, y + 13)], [(u, v), (u + width, v), (u, v + 13), (u + width, v + 13)],
+            MenuPacket.Clut((row & 1) * 16, 0x1d1), MenuPacket.Page(0, 0, 0x140, 0), 0x808080, semi: false, raw: false);
+    }
+
+    /// <summary>
+    /// 801ce660's page in its link order: the portrait (801d5ed4: glyph 14bh + slot at (18h, eh)), the name (801e920c over
+    /// the party name strip: texels (801ea578[slot]*4, 801ea5c4[slot]), 48h x dh, placed at (801e9d38, 801e9d3c)), the label
+    /// list (801d6194: glyphs 801ea39c[i], at (801e9b60[i], 801e9c20[i]), 24 entries, ffffh none), HP and maximum (801d6338),
+    /// EP and maximum (801d680c), the level (801d6cf4), the experience and the experience to the next level (801d7154,
+    /// 801d74ec) and the weight (801d7884), through the one page drawing <see cref="MenuCharacterPage"/> (page 0; the boarding
+    /// icons 801d7cfc are page 1's only).
+    /// </summary>
+    public static void Page(MenuProgram program, MenuStatusView view, Action<MenuPacket> add)
+    {
+        var m = view.Member;
+        MenuCharacterPage.Draw(program, 0, view.Slot, view.Character, view.GearId, false,
+            new((uint)m.Hp, (uint)m.MaxHp, (uint)m.Ep, (uint)m.MaxEp, m.Level, view.Exp, m.ExpToNext, (uint)view.Weight.Whole, view.Weight.Tenth), add);
+    }
+
+    /// <summary>
+    /// 801d8ea4(slot, screen, 0, 0) linked by 801cebb4: rows 0 weapon (record +6ah, names 80033848), 1..3 accessories
+    /// (+74h.., names 800337e8), 4 the Gear (on the Status screen only). Rows 0..3 are text strips (801e7c50 with vbase ch;
+    /// the pair of rows 2k, 2k+1 is one 28h x dh upload at (140h + ((k&amp;1)*20h), 27h + (row/4)*dh)) at (x, 801e9d88[row +
+    /// first]) as wide as the name. Row 4 samples the Gear's name in the party name strip (texture page 6, texels
+    /// (801ea584[slot]*4, 801ea5d0[slot]), 60h wide, CLUT of the Gear's parity +bh).
+    /// </summary>
+    public static void EquipmentNames(MenuProgram program, MenuStatusView view, int x, int first, int rows, Action<MenuPacket> add)
+    {
+        for (int row = 0; row < rows; row++)
+        {
+            int y = program.Word(0x801e9d88 + (uint)(row + first) * 4);
+            if (row == 4)
+            {
+                int u = program.Word(0x801ea584 + (uint)view.Slot * 4) << 2 & 0xfc, v = program.Byte(0x801ea5d0 + (uint)view.Slot * 4);
+                add(MenuPacket.TexturedQuad([(x, y), (x + 0x60, y), (x, y + 13), (x + 0x60, y + 13)], [(u, v), (u + 0x60, v), (u, v + 13), (u + 0x60, v + 13)],
+                    MenuPacket.Clut((view.GearId + 0xb & 1) * 16, 0x1d1), MenuPacket.Page(0, 0, 0x180, 0), 0x808080, semi: false, raw: false));
+                continue;
+            }
+            add(Strip(row, 0xc, view.EquipmentWidths[row], x, y));
+        }
+    }
+
+    /// <summary>The Status view of the first listed member (801e2c34) from the one roster record, after the screen's
+    /// recalculation (<see cref="StatusScreenState"/>), with the text widths the font gives the names.</summary>
+    public static MenuStatusView View(XenoDisc disc, StatusScreenState status, int mainCursor, int listed, uint playTicks)
+    {
+        var record = status.Character; var text = MenuText.For(disc);
+        int[] widths = [text.Weapon(record.WeaponId), text.Accessory(record.Accessories[0]), text.Accessory(record.Accessories[1]), text.Accessory(record.Accessories[2])];
+        int[] labels = [text.Menu(0x13), text.Menu(0x14), text.Menu(0x15)];
+        return new(status.Member, record.Id, record.Gear.Id, MenuViews.Member(record), record.PhysicalExp, status.Shown, CharacterEquipmentCatalog.Weight(record),
+            widths, labels, mainCursor, status.Cursor, listed, playTicks);
+    }
+}
+
+/// <summary>The menu's texts as 80034eac measures them (its return value: the advances of the drawn characters).</summary>
+public sealed class MenuText
+{
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<XenoDisc, MenuText> Cache = new();
+    private readonly XenoFont _font; private readonly byte[] _menu, _weapons, _accessories, _gearWeapons, _gearAccessories; private readonly XenoDisc _disc;
+    private MenuText(XenoDisc disc)
+    {
+        _disc = disc; _font = XenoFont.Load(disc);
+        _menu = XenoDisc.Unpack(ResourceContainer.Split(disc.DirectoryFile(XenoDisc.KernelDirectory, -1))[3]);
+        var system = ResourceContainer.Split(XenoDisc.Unpack(disc.DirectoryFile(1, 5)));
+        _weapons = system[23]; _accessories = system[17]; _gearAccessories = system[50]; _gearWeapons = system[51];
+    }
+    public static MenuText For(XenoDisc disc) => Cache.GetValue(disc, static d => new MenuText(d));
+    private int Width(byte[]? encoded) => encoded is { Length: > 0 } bytes ? LabelRaster.Render(_font, bytes, _disc)?.Width ?? 0 : 0;
+    /// <summary>80033728: menu text <paramref name="id"/> (menu bundle part 3).</summary>
+    public int Menu(int id) => Width(BattleInterfaceSource.Entry(_menu, id));
+    /// <summary>80033848: a character weapon's name.</summary>
+    public int Weapon(int id) => Width(BattleInterfaceSource.Entry(_weapons, id));
+    /// <summary>800337e8: a character accessory's name.</summary>
+    public int Accessory(int id) => Width(BattleInterfaceSource.Entry(_accessories, id));
+    /// <summary>80033a5c: a Gear weapon's name (system text 51).</summary>
+    public int GearWeapon(int id) => Width(BattleInterfaceSource.Entry(_gearWeapons, id));
+    /// <summary>80033a2c: a Gear accessory's name (system text 50).</summary>
+    public int GearAccessory(int id) => Width(BattleInterfaceSource.Entry(_gearAccessories, id));
+}
+
+/// <summary>
+/// The stat block of 801d8de4(slot, screen, compare, page): its labels (801d7f50) and values with bars (801d8644), linked by
+/// 801ceb5c (all label packets, then per row its bar and digits).
+/// </summary>
+public static class MenuStatBlock
+{
+    /// <summary>
+    /// Labels: glyph 801ea45c[page*7 + row] at (x + 801e9d40[row], y + 801e9d5c[row]), odd rows raw-off at 40h (801d8064..).
+    /// Rows: the bar (801d827c colour 0: ffh, 80h, 80h on top fading to black, a POLY_G4 at (x + 801e9d78, y + 801e9d7c +
+    /// 8*row), 6 high, value*100/max*64/100 wide (801d84b4; max of both value sets, 801d85dc)) and the value's digits 5..8 of
+    /// 801c80b8 by position at (x + 801e9d80 + 8*i, y + 801e9d84 + 8*row), odd rows raw-off at 40h (801d83ac). The comparison
+    /// bar and arrow of an Equip preview (+2228h, +1770h) are drawn only when the values differ, which is not reproduced.
+    /// </summary>
+    public static void Draw(MenuProgram program, int x, int y, int page, CharacterDisplayStats shown, CharacterDisplayStats compare, Action<MenuPacket> add) =>
+        Draw(program, x, y, page, [shown.Attack, shown.Hit, shown.Defence, shown.Evade, shown.Ether, shown.EtherDefence, shown.Agility],
+            [compare.Attack, compare.Hit, compare.Defence, compare.Evade, compare.Ether, compare.EtherDefence, compare.Agility], add);
+
+    /// <summary>The block over the page's rows of values (page 0 the seven character values, page 1 the Gear's six: attack,
+    /// defence, ether defence, response, agility, ether amplification).</summary>
+    public static void Draw(MenuProgram program, int x, int y, int page, int[] values, int[] other, Action<MenuPacket> add)
+    {
+        int rows = 7 - page;
+        for (int row = 0; row < rows; row++)
+        {
+            int glyph = program.Word(0x801ea45c + (uint)(page * 7 + row) * 4);
+            var packets = new System.Collections.Generic.List<MenuPacket>();
+            program.Glyphs.Emit(packets.Add, glyph, x + program.Word(0x801e9d40 + (uint)row * 4), y + program.Word(0x801e9d5c + (uint)row * 4));
+            foreach (var packet in packets) add(row % 2 == 1 ? Dim(packet) : packet);
+        }
+        int max = 0;
+        foreach (var v in values) max = Math.Max(max, (ushort)v);
+        foreach (var v in other) max = Math.Max(max, (ushort)v);
+        Span<int> digits = stackalloc int[MainMenuPanel.NumberDigits];
+        for (int row = 0; row < rows; row++)
+        {
+            int percent = values[row] * 100 / max, width = percent * 64 / 100;
+            int bx = x + program.Word(0x801e9d78), by = y + program.Word(0x801e9d7c) + 8 * row;
+            add(MenuPacket.ShadedQuad([(bx, by), (bx + width, by), (bx, by + 6), (bx + width, by + 6)], [0x8080ff, 0x8080ff, 0, 0], semi: false));
+            MainMenuPanel.Number((uint)values[row], digits);
+            for (int i = 0; i < 4; i++)
+            {
+                if (digits[5 + i] == MainMenuPanel.Blank) continue;
+                var packets = new System.Collections.Generic.List<MenuPacket>();
+                program.Glyphs.Emit(packets.Add, digits[5 + i], x + program.Word(0x801e9d80) + 8 * i, y + program.Word(0x801e9d84) + 8 * row);
+                foreach (var packet in packets) add(row % 2 == 1 ? Dim(packet) : packet);
+            }
+        }
+    }
+
+    /// <summary>SetShadeTex(off) with colour 40h (801d8090.., 801d83ac mode 2).</summary>
+    public static MenuPacket Dim(MenuPacket packet)
+    {
+        var words = (uint[])packet.Words.Clone();
+        words[0] = (words[0] & 0xfe000000) | 0x404040;
+        return new MenuPacket(words);
+    }
+}
+
+/// <summary>The L1/R1 markers of 801d3488(index, gear): glyphs 164h and 165h at (801ea164[i], 801ea16c[index]), built
+/// unless a single member is listed (work+32bh, +33bh for the Gear screens); linked by 801d14b0.</summary>
+public static class MenuMarkers
+{
+    public static void Draw(MenuProgram program, int index, int listed, Action<MenuPacket> add)
+    {
+        if (listed == 1) return;
+        for (int i = 0; i < 2; i++) program.Glyphs.Emit(add, 0x164 + i, program.Word(0x801ea164 + (uint)i * 4), program.Word(0x801ea16c + (uint)index * 4));
+    }
+}
+
+/// <summary>The arc of the main entries and the option lists that open beside it.</summary>
+public static class MenuArcs
+{
+    /// <summary>
+    /// 801cec40 once an entry is open: the arc (801e8978(7, cursor, 801ea19c)) with every packet semi-transparent, raw-off
+    /// at 20h (801ceca8) and additive (texture page blend 1).
+    /// </summary>
+    public static void Dimmed(MenuProgram program, int cursor, Action<MenuPacket> add) => MenuMainScreen.Arc(program, cursor, packet => add(Faded(packet, 0x20)));
+
+    public static MenuPacket Faded(MenuPacket packet, int level)
+    {
+        var words = (uint[])packet.Words.Clone();
+        words[0] = (words[0] & 0xfc000000) | 0x02000000 | (uint)(level * 0x010101);
+        words[4] |= 1u << 21;
+        return new MenuPacket(words);
+    }
+
+    /// <summary>
+    /// 801e8b4c(variant): the open entry's options, row variant + main cursor of 801ea1ec (four (orb, label) pairs, ffffh
+    /// absent; work+33ah of them), each drawn at (a0h, 96h): the orb (+dh for the option cursor work+338h) and the label;
+    /// linked by 801cf308 labels first, then orbs.
+    /// </summary>
+    public static void Options(MenuProgram program, int variant, int mainCursor, int cursor, int count, Action<MenuPacket> add)
+    {
+        uint row = 0x801ea1ec + (uint)((variant + mainCursor) * 32);
+        for (int i = 0; i < count; i++) program.Glyphs.Emit(add, program.Word(row + (uint)i * 8 + 4), 0xa0, 0x96);
+        for (int i = 0; i < count; i++) program.Glyphs.Emit(add, program.Word(row + (uint)i * 8) + (i == cursor ? 0xd : 0), 0xa0, 0x96);
+    }
+}

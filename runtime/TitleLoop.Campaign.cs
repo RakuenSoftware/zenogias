@@ -332,7 +332,8 @@ public partial class TitleLoop
     private bool PrepareMainMenu()
     {
         if (!DiscFields) return MainMenu.Prepare(_assets);
-        MainMenu.Prepare(DiscMenuCatalogs.For(DiscFieldView.Discs(DiscRoot).Disc(1)).MainMenu); return true;
+        var disc = DiscFieldView.Discs(DiscRoot).Disc(1);
+        MainMenu.Prepare(DiscMenuCatalogs.For(disc).MainMenu); MainMenu.PrepareDrawing(disc); return true;
     }
     private void OpenFieldMainMenu(FieldView view,XenoFieldState state)
     {
