@@ -56,6 +56,7 @@ public sealed partial class FieldInterpreter
         RegisterWords();
         RegisterRecords();
         RegisterValues();
+        RegisterGearBoarding();
     }
 
     /// <summary>The interpreter of a field archive's script section, its actors flagged from the object table.</summary>

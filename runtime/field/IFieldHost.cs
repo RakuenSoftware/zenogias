@@ -482,7 +482,12 @@ public class UnboundFieldHost : IFieldHost
     public virtual void ActorChanged(int actor, ActorChange change) { }
     /// <summary>The drawn object each actor holds (field entity +4), by the actor that held it first.</summary>
     public readonly int[] DrawnObjects = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Range(0, 64));
-    public virtual void SwapDrawnObjects(int actor, int other) => (DrawnObjects[actor], DrawnObjects[other]) = (DrawnObjects[other], DrawnObjects[actor]);
+    /// <summary>Field entity +4 exchanged: the actors' object indices and the object words (FieldActor.Model) they reach.</summary>
+    public virtual void SwapDrawnObjects(int actor, int other)
+    {
+        (DrawnObjects[actor], DrawnObjects[other]) = (DrawnObjects[other], DrawnObjects[actor]);
+        Actor(actor).SwapDrawnObject(Actor(other));
+    }
     public virtual void SpriteBlend(int actor, int mode) => Calls.Add($"blend({actor},{mode})");
     public virtual void SpritePages(int actor, (int X, int Y)[] pages) => Calls.Add($"pages({actor}{string.Concat(System.Linq.Enumerable.Select(pages, page => $",{page.X},{page.Y}"))})");
     /// <summary>The travel record word +0x0c of each actor's drawn object.</summary>

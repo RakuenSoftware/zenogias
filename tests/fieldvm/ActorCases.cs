@@ -187,6 +187,9 @@ internal static class ActorCases
             string? difference = RetailCases.Diff(vm.Entities[actor], after.GetProperty("entities")[actor]);
             if (difference is not null) return $"actor {actor}: {difference}";
             var words = after.GetProperty("actors")[actor]; var state = host.Actor(actor);
+            // The oracle reads object words at object index "actor" (0x80110000 + 0x100 * actor); after an exchange of drawn
+            // objects (16, fe 1f) another actor reaches that object.
+            var model = host.Actor(Array.IndexOf(host.DrawnObjects, actor));
             if (vm.Entities[actor].ObjectFlags != words.GetProperty("object_flags").GetInt32()) return $"actor {actor} object flags retail {words.GetProperty("object_flags").GetInt32():x}, runtime {vm.Entities[actor].ObjectFlags:x}";
             var direction = words.GetProperty("direction");
             (string Name, int Retail, int Runtime)[] fields =
@@ -206,23 +209,23 @@ internal static class ActorCases
             if (After("step") != state.Step) return $"actor {actor} step retail {Show(After("step"))}, runtime {Show(state.Step)}";
             if (words.TryGetProperty("jump_frames", out var jumpAfter))
             {
-                (string Name, int Retail, int Runtime)[] jumpWords = [("+0xe0", jumpAfter.GetInt32(), state.JumpFrames), ("lift (model +0x10)", words.GetProperty("lift").GetInt32(), state.Lift),
+                (string Name, int Retail, int Runtime)[] jumpWords = [("+0xe0", jumpAfter.GetInt32(), state.JumpFrames), ("lift (model +0x10)", words.GetProperty("lift").GetInt32(), model.Lift),
                     ("+0xea", words.GetProperty("walk").GetInt32(), (short)state.WalkAnimation), ("+0x18", words.GetProperty("bounds")[0].GetInt32(), state.Width),
                     ("+0x1a", words.GetProperty("bounds")[1].GetInt32(), state.Height), ("+0x1c", words.GetProperty("bounds")[2].GetInt32(), state.Depth), ("+0x1e", words.GetProperty("bounds")[3].GetInt32(), state.Radius),
-                    ("model +0x18", words.GetProperty("model_speed").GetInt32(), state.ModelSpeed),
-                    ("gravity (model +0x1c)", words.GetProperty("gravity").GetInt32(), state.Gravity), ("layer +0x10", words.GetProperty("layer").GetInt32(), host.Layers.GetValueOrDefault(actor))];
+                    ("model +0x18", words.GetProperty("model_speed").GetInt32(), model.ModelSpeed),
+                    ("gravity (model +0x1c)", words.GetProperty("gravity").GetInt32(), model.Gravity), ("layer +0x10", words.GetProperty("layer").GetInt32(), host.Layers.GetValueOrDefault(actor))];
                 foreach (var (field, retail, runtime) in jumpWords) if (retail != runtime) return $"actor {actor} {field} retail {retail:x}, runtime {runtime:x}";
             }
             if (words.TryGetProperty("zone", out var zoneAfter) && !zoneAfter.EnumerateArray().Select(e => (short)e.GetInt32()).SequenceEqual(state.Zone)) return $"actor {actor} zone (+0x114) retail [{string.Join(',', zoneAfter.EnumerateArray())}], runtime [{string.Join(',', state.Zone)}]";
-            if (words.TryGetProperty("scales", out var scalesAfter) && (scalesAfter[0].GetInt32() != state.ScaleX || scalesAfter[1].GetInt32() != state.ScaleY || scalesAfter[2].GetInt32() != state.ScaleZ || words.GetProperty("model2c").GetInt32() != state.Model2C || words.GetProperty("model82").GetInt32() != state.Model82))
-                return $"actor {actor} scales / model +0x2c / +0x82 retail {string.Join(',', scalesAfter.EnumerateArray())} {words.GetProperty("model2c")} {words.GetProperty("model82")}, runtime {state.ScaleX},{state.ScaleY},{state.ScaleZ} {state.Model2C} {state.Model82}";
-            if (words.TryGetProperty("linked", out var linkedAfter) && (linkedAfter.GetInt32() != state.Linked || words.GetProperty("direction11c").GetInt32() != state.Direction11C || words.GetProperty("object_c").GetInt32() != state.ObjectC || words.GetProperty("object_14").GetInt32() != state.Object14))
-                return $"actor {actor} +0x75 / +0x11c / model +0xc / +0x14 retail {linkedAfter} {words.GetProperty("direction11c")} {words.GetProperty("object_c")} {words.GetProperty("object_14")}, runtime {state.Linked} {state.Direction11C} {state.ObjectC} {state.Object14}";
+            if (words.TryGetProperty("scales", out var scalesAfter) && (scalesAfter[0].GetInt32() != state.ScaleX || scalesAfter[1].GetInt32() != state.ScaleY || scalesAfter[2].GetInt32() != state.ScaleZ || words.GetProperty("model2c").GetInt32() != model.Model2C || words.GetProperty("model82").GetInt32() != model.Model82))
+                return $"actor {actor} scales / model +0x2c / +0x82 retail {string.Join(',', scalesAfter.EnumerateArray())} {words.GetProperty("model2c")} {words.GetProperty("model82")}, runtime {state.ScaleX},{state.ScaleY},{state.ScaleZ} {model.Model2C} {model.Model82}";
+            if (words.TryGetProperty("linked", out var linkedAfter) && (linkedAfter.GetInt32() != state.Linked || words.GetProperty("direction11c").GetInt32() != state.Direction11C || words.GetProperty("object_c").GetInt32() != model.ObjectC || words.GetProperty("object_14").GetInt32() != model.Object14))
+                return $"actor {actor} +0x75 / +0x11c / model +0xc / +0x14 retail {linkedAfter} {words.GetProperty("direction11c")} {words.GetProperty("object_c")} {words.GetProperty("object_14")}, runtime {state.Linked} {state.Direction11C} {model.ObjectC} {model.Object14}";
             if (words.TryGetProperty("elevation", out var elevationAfter) && elevationAfter.GetInt32() != state.Elevation) return $"actor {actor} +0xec retail {elevationAfter.GetInt32()}, runtime {state.Elevation}";
             if (words.TryGetProperty("parts", out var partsAfter) && !partsAfter.EnumerateArray().Select(e => e.GetInt32()).SequenceEqual(state.PartWords)) return $"actor {actor} +0x118 part words retail [{string.Join(',', partsAfter.EnumerateArray())}], runtime [{string.Join(',', state.PartWords)}]";
             if (words.TryGetProperty("previous", out var previousAfter) && (previousAfter[0].GetInt32() != state.Previous.X || previousAfter[1].GetInt32() != state.Previous.Y || previousAfter[2].GetInt32() != state.Previous.Z || words.GetProperty("stuck").GetInt32() != state.StuckFrames))
                 return $"actor {actor} +0x68..+0x6e retail {previousAfter} {words.GetProperty("stuck")}, runtime {state.Previous} {state.StuckFrames}";
-            if (words.TryGetProperty("model_speed", out var speedAfter) && speedAfter.GetInt32() != state.ModelSpeed) return $"actor {actor} model +0x18 retail {speedAfter.GetInt32():x}, runtime {state.ModelSpeed:x}";
+            if (words.TryGetProperty("model_speed", out var speedAfter) && speedAfter.GetInt32() != model.ModelSpeed) return $"actor {actor} model +0x18 retail {speedAfter.GetInt32():x}, runtime {model.ModelSpeed:x}";
             if (words.TryGetProperty("tilt", out var tiltAfter) && tiltAfter.GetInt32() != state.Tilt) return $"actor {actor} +0x70 retail {tiltAfter.GetInt32():x}, runtime {state.Tilt:x}";
             if (words.TryGetProperty("idle", out var idleAfter) && (idleAfter.GetInt32() != (short)state.IdleAnimation || words.GetProperty("walk").GetInt32() != (short)state.WalkAnimation))
                 return $"actor {actor} +0xe6 / +0xea retail {idleAfter} {words.GetProperty("walk")}, runtime {(short)state.IdleAnimation} {(short)state.WalkAnimation}";
@@ -235,6 +238,7 @@ internal static class ActorCases
                 string runtime = host.Calls.LastOrDefault(call => call.StartsWith("drawn(", StringComparison.Ordinal)) ?? "";
                 if (expected != runtime) return $"drawn position retail {expected}, runtime {runtime}";
             }
+            if (words.TryGetProperty("object_position", out var objectAfter) && After("object_position") != model.ModelPosition) return $"object {actor} +0..+8 retail {Show(After("object_position"))}, runtime {Show(model.ModelPosition)}";
             if (words.GetProperty("frames").GetInt32() != state.Frames) return $"actor {actor} frames retail {words.GetProperty("frames").GetInt32()}, runtime {state.Frames}";
         }
         int[] charactersAfter = after.TryGetProperty("staging", out var staged) ? staged.GetProperty("characters").EnumerateArray().Select(e => (int)e.GetInt64()).ToArray() : Ints("characters");
@@ -289,6 +293,7 @@ internal static class ActorCases
                 case "sound": retailCalls.Add($"sound-or-stop {a[0]} {a[1]}"); break;
                 case "face": retailCalls.Add($"face(0,{(short)a[1]})"); break;
                 case "animate": break; // +0xe8 is compared
+                case "particles_stop": retailCalls.Add($"particles-stop({a[0]},{a[1] & 0xff})"); break;   // 800a98e8
                 case "rig_remove": retailCalls.Add($"rig_remove({a[0]})"); break;     // 801e8030
                 case "rig_pause": retailCalls.Add($"rig_pause({a[0]})"); break;       // the slot's controller +0x34 = 0
                 case "blend": retailCalls.Add($"blend({((a[0] & 0xffffffffL) - 0x80110000L) / 0x100},{a[1]})"); break;   // 80023290 on the actor's drawn object
