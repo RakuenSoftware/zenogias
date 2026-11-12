@@ -26,6 +26,11 @@ public sealed partial class BattleCamera
     /// <summary>The entry of an otz RotTransPers handed back: otz &gt;&gt; [80050100] plus the depth bias, kept as an s16.</summary>
     public static short OtzEntry(int otz, short bias) => unchecked((short)((otz >> EntryShift) + bias));
 
+    /// <summary>A flat primitive's entry +2e (types 8 / 9: 8002541c / 80025544, the lines 800b5df4 / 800b6004): RotTransPers'
+    /// (or RotTransPers3's third point's) otz SZ3 &gt;&gt; 2, shifted by [80050100], no bias: always 0 .. fffh, and filed
+    /// without a range gate.</summary>
+    public static short FlatEntry(int viewZ) => OtzEntry(ScreenZ(viewZ) >> 2, 0);
+
     /// <summary>RotTransPers4's otz (8004a7bc): AVSZ4's OTZ = (SZ0 + SZ1 + SZ2 + SZ3) * ZSF4 &gt;&gt; 12 (ZSF4 = 100h from InitGeom
     /// 80048c00), saturated to 0..ffffh.</summary>
     public static int QuadOtz(int z0, int z1, int z2, int z3) => Math.Min(0xffff, (ScreenZ(z0) + ScreenZ(z1) + ScreenZ(z2) + ScreenZ(z3)) * 0x100 >> 12);
