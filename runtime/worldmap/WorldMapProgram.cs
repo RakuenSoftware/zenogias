@@ -271,6 +271,11 @@ public sealed class WorldMapProgram
         return values;
     }
 
+    /// <summary>The landmark instance init 80084580..800847c4 as <see cref="WorldMapCutscene.PlaceInstances"/> reads it: the
+    /// placement words copied to the instance (z negated) and the angles turned into its matrix.</summary>
+    public void ExpectInstanceInit() => Expect("landmark instance init", (0x80084688, 0xa4600000), (0x80084694, 0xa4620002), (0x800846a0, 0xa4620004), (0x800846ac, 0xac620008), (0x800846b8, 0xac62000c),
+        (0x800846c4, 0x00021023), (0x800846c8, 0xac620010), (0x800846d4, 0xa4620018), (0x800846e0, 0xa462001a), (0x800846ec, 0x0c012a4b), (0x800846f0, 0xa462001c), (0x800847c4, 0xaca00050));
+
     /// <summary>0x80071b9c for arrival modes below 8.</summary>
     public int Configuration(int progress) { int index = 0; foreach (int threshold in ProgressThresholds) if (progress >= threshold) index++; return index; }
 

@@ -69,6 +69,7 @@ public sealed partial class WorldMapEncounters
     /// <summary>80075e7c: choose a formation of the region under the point. A region whose row sums to zero has no battle.</summary>
     public bool Select(int x, int z, int progress, Func<int> random, out int region, out int formation)
     {
+        if (!Package.HasRegions) throw new InvalidOperationException($"World-map record {Package.Configuration} has no encounter regions (ten-section metadata).");
         region = Package.EncounterRegion(x, z); formation = -1;
         var weights = Package.Regions[region].Weights.AsSpan(Package.EncounterRow(progress) * 16, 16);
         int sum = 0; foreach (byte weight in weights) sum += weight;

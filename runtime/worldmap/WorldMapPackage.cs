@@ -56,7 +56,9 @@ public sealed class WorldMapPackage
     private readonly bool[] _passable = new bool[8 * 8];
     public WorldMapEntry[] Entries { get; private set; } = [];
     public readonly WorldMapExit[][] ExitGroups = new WorldMapExit[4][];
-    public string[] Names { get; private set; } = [];
+    public string?[] Names { get; private set; } = [];
+    /// <summary>Names that are not plain text (null in <see cref="Names"/>), with the reason.</summary>
+    public readonly Dictionary<int, string> LiveNames = new();
     public int FootPeriod { get; private init; }
     public int AboardPeriod { get; private init; }
     public int FadeFrames { get; private init; }
@@ -133,12 +135,17 @@ public sealed class WorldMapPackage
     private void ReadSections()
     {
         var data = Metadata;
-        if (data.Length < 0x70 || BinaryPrimitives.ReadUInt32LittleEndian(data) != 0x1a) throw new InvalidDataException($"World-map {Configuration} metadata (b+1) does not have 26 sections.");
-        var offsets = new int[27];
-        for (int index = 0; index < 27; index++) offsets[index] = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4 + index * 4));
-        bool sorted = true; for (int index = 1; index < 27; index++) sorted &= offsets[index] >= offsets[index - 1];
-        if (offsets[0] != 0x70 || !sorted || offsets[26] > data.Length || data.Length >= offsets[26] + 8) throw new InvalidDataException($"Invalid world-map {Configuration} metadata section table.");
+        // The story maps carry 26 sections (the ten below and sixteen encounter regions); some cutscene records (10, 11, 13..16)
+        // carry only the ten, with no encounter regions (their modes run no encounter check).
+        int count = data.Length < 4 ? 0 : (int)BinaryPrimitives.ReadUInt32LittleEndian(data);
+        if (count is not (0x1a or 0x0a) || data.Length < 4 + (count + 1) * 4) throw new InvalidDataException($"World-map {Configuration} metadata (b+1) has {count} sections, neither 26 nor 10.");
+        var offsets = new int[count + 1];
+        for (int index = 0; index <= count; index++) offsets[index] = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4 + index * 4));
+        bool sorted = true; for (int index = 1; index <= count; index++) sorted &= offsets[index] >= offsets[index - 1];
+        if (offsets[0] != 4 + (count + 1) * 4 || !sorted || offsets[count] > data.Length || data.Length >= offsets[count] + 8) throw new InvalidDataException($"Invalid world-map {Configuration} metadata section table.");
         for (int index = 0; index < SectionNames.Length; index++) _sections[SectionNames[index]] = (offsets[index], offsets[index + 1]);
+        HasRegions = count == 0x1a;
+        if (!HasRegions) return;
         for (int region = 0; region < 16; region++)
         {
             int start = offsets[10 + region], end = offsets[11 + region];
@@ -172,7 +179,14 @@ public sealed class WorldMapPackage
         }
         Entries = entries.ToArray();
         // 0x80094238: four group pointers; 16-byte records {x, z, width, depth, field, entry, name, kind}, field -1 ends.
-        Names = XenoText.PlainMessages(Section("names"));
+        // A name that is not plain text (live campaign text, or a code with no glyph) is kept undecoded with the reason; only its
+        // prompt is refused.
+        var names = Section("names").ToArray(); Names = new string?[XenoText.Count(names)];
+        for (int name = 0; name < Names.Length; name++)
+        {
+            try { Names[name] = XenoText.PlainMessage(names, name); }
+            catch (Exception error) when (error is NotSupportedException or InvalidDataException) { LiveNames[name] = error.Message; }
+        }
         for (int group = 0; group < 4; group++)
         {
             cursor = start + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(start + groupsOffset + group * 4)); var exits = new List<WorldMapExit>();
@@ -195,8 +209,12 @@ public sealed class WorldMapPackage
         if (progress) throw new NotSupportedException($"World-map {Configuration} has progress exits (group 3, kind 3, 0x80094364), whose layout is not established.");
     }
 
+    /// <summary>Whether the metadata carries the sixteen encounter regions (sections 10..25).</summary>
+    public bool HasRegions { get; private set; }
+
     private void ReadRegions()
     {
+        if (!HasRegions) return;
         for (int region = 0; region < 16; region++)
         {
             var block = Section($"region.{region}");

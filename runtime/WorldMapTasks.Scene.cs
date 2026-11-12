@@ -69,7 +69,7 @@ public sealed class WorldMapTasks
         _update = command("{\"type\":\"actor.update\",\"args\":{\"actor\":\"1\",\"continuous\":true}}");
         _hidePrompt = command("{\"type\":\"screen.prompt\",\"args\":{\"visible\":false}}");
         for (int name = 0; name < _map.Names.Length; name++)
-            _prompts[name] = command("{\"type\":\"screen.prompt\",\"args\":{\"text\":" + JsonSerializer.Serialize(_map.Names[name]) + ",\"visible\":true}}");
+            if (_map.Names[name] != null) _prompts[name] = command("{\"type\":\"screen.prompt\",\"args\":{\"text\":" + JsonSerializer.Serialize(_map.Names[name]) + ",\"visible\":true}}");
         void Change(int target, int entry)
         {
             if (!_changes.ContainsKey((target, entry))) _changes[(target, entry)] = command(Invariant($"{{\"type\":\"field.change\",\"args\":{{\"field\":{target},\"entry\":{entry}}},\"await\":true}}"));
@@ -81,7 +81,7 @@ public sealed class WorldMapTasks
         int arrivalMode = (arrival?.Mode ?? 1) & 0x7fff;
         if (arrivalMode >= 8 && arrivalMode < program.Modes.Length && program.Modes[arrivalMode].Update != program.Modes[1].Update)
         {
-            _cutscene = WorldMapCutscene.Start(program, arrivalMode);
+            _cutscene = WorldMapCutscene.Start(program, arrivalMode, _map);
             var (target, entry) = WorldMapCutsceneRoutines.Destination(_cutscene); Change(target, entry);
         }
         // The party's sprite banks (party members 0..2: actors 1..3).
@@ -263,7 +263,8 @@ public sealed class WorldMapTasks
     private void Prompt(XenoWorld world, int name)
     {
         if (name < 0) { if (_prompted) Run(world, _hidePrompt, "prompt"); _prompted = false; return; }
-        Run(world, _prompts[name], "prompt"); _prompted = true;
+        if (!_prompts.TryGetValue(name, out var prompt)) throw new NotSupportedException($"World-map {_map.Configuration} name {name} is not plain text: {_map.LiveNames.GetValueOrDefault(name)}");
+        Run(world, prompt, "prompt"); _prompted = true;
     }
 
     /// <summary>The exit test 80094238 over the active mover's group (0 on foot, 1 Gear, 2 Yggdrasil): the first record

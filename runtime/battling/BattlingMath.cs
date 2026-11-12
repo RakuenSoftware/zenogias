@@ -132,6 +132,49 @@ public static class BattlingMath
         matrix.M20=(short)(-(sinY*cosZ>>12)+(cosYsinX*sinZ>>12));
     }
 
+    // The sine/cosine pair of an s16 angle as 8004a92c, 8004ae4c and 8004afec read table 800523f0: the low 12 bits of a
+    // non-negative angle, of the negation of a negative one with the sine negated.
+    static (int Sin, int Cos) SinCos(int angle) => angle >= 0 ? (Sine[angle & 0xfff], Cosine[angle & 0xfff]) : (-Sine[-angle & 0xfff], Cosine[-angle & 0xfff]);
+
+    /// <summary>Kernel RotMatrixY 8004afec: the rotation about Y applied in front of the matrix (rows 0 and 2 become
+    /// (cos.row0 + sin.row2) &gt;&gt; 12 and (cos.row2 - sin.row0) &gt;&gt; 12 from the old rows, 32-bit products, each
+    /// stored as its low 16 bits); row 1 and the translation are left.</summary>
+    public static void RotMatrixY(int angle, ref BattlingMatrix matrix)
+    {
+        var (sin, cos) = SinCos(angle);
+        int m00 = matrix.M00, m01 = matrix.M01, m02 = matrix.M02, m20 = matrix.M20, m21 = matrix.M21, m22 = matrix.M22;
+        unchecked
+        {
+            matrix.M00 = (short)(cos * m00 + sin * m20 >> 12); matrix.M01 = (short)(cos * m01 + sin * m21 >> 12); matrix.M02 = (short)(cos * m02 + sin * m22 >> 12);
+            matrix.M20 = (short)(-sin * m00 + cos * m20 >> 12); matrix.M21 = (short)(-sin * m01 + cos * m21 >> 12); matrix.M22 = (short)(-sin * m02 + cos * m22 >> 12);
+        }
+    }
+
+    /// <summary>Kernel RotMatrixX 8004ae4c: the rotation about X applied in front of the matrix (rows 1 and 2 become
+    /// (cos.row1 - sin.row2) &gt;&gt; 12 and (sin.row1 + cos.row2) &gt;&gt; 12 from the old rows, each stored as its low 16
+    /// bits); row 0 and the translation are left.</summary>
+    public static void RotMatrixX(int angle, ref BattlingMatrix matrix)
+    {
+        var (sin, cos) = SinCos(angle);
+        int m10 = matrix.M10, m11 = matrix.M11, m12 = matrix.M12, m20 = matrix.M20, m21 = matrix.M21, m22 = matrix.M22;
+        unchecked
+        {
+            matrix.M10 = (short)(cos * m10 - sin * m20 >> 12); matrix.M11 = (short)(cos * m11 - sin * m21 >> 12); matrix.M12 = (short)(cos * m12 - sin * m22 >> 12);
+            matrix.M20 = (short)(sin * m10 + cos * m20 >> 12); matrix.M21 = (short)(sin * m11 + cos * m21 >> 12); matrix.M22 = (short)(sin * m12 + cos * m22 >> 12);
+        }
+    }
+
+    /// <summary>Kernel MulMatrix0 8004920c: the rotation of a . b into the result (MVMVA per column of b, shifted right by 12,
+    /// IR saturated to s16); the result's translation is left.</summary>
+    public static void MulMatrix0(in BattlingMatrix a, in BattlingMatrix b, ref BattlingMatrix result)
+    {
+        var product = result;
+        product.M00 = Row(a.M00, a.M01, a.M02, b.M00, b.M10, b.M20); product.M10 = Row(a.M10, a.M11, a.M12, b.M00, b.M10, b.M20); product.M20 = Row(a.M20, a.M21, a.M22, b.M00, b.M10, b.M20);
+        product.M01 = Row(a.M00, a.M01, a.M02, b.M01, b.M11, b.M21); product.M11 = Row(a.M10, a.M11, a.M12, b.M01, b.M11, b.M21); product.M21 = Row(a.M20, a.M21, a.M22, b.M01, b.M11, b.M21);
+        product.M02 = Row(a.M00, a.M01, a.M02, b.M02, b.M12, b.M22); product.M12 = Row(a.M10, a.M11, a.M12, b.M02, b.M12, b.M22); product.M22 = Row(a.M20, a.M21, a.M22, b.M02, b.M12, b.M22);
+        result = product;
+    }
+
     /// <summary>Kernel RotMatrix 8003f738: writes the rotation Rx.Ry.Rz of three angles into the 3x3 part and
     /// leaves the translation. Every product is shifted right by 12 on its own, and the three-factor terms shift
     /// twice, exactly in the retail order.</summary>

@@ -26,6 +26,24 @@ public sealed class WorldMapTaskSlot
     public short Frames { get => Half(0x22); set => Half(0x22, value); }
 }
 
+/// <summary>One landmark instance as the map's tasks move it: its rotation (+0x20), its place (+8: x, y, z in map units) and
+/// the instance it hangs from (+0x50, -1 for none; the draw 800848f4 composes the two).</summary>
+public sealed class WorldMapLandmarkInstance
+{
+    public BattlingMatrix Rotation;
+    public int X, Y, Z;
+    public int Parent = -1;
+    /// <summary>+0 (the draw skips a set instance), +2 the model, +4 the flags, +0x18..+0x1c the placement's angles.</summary>
+    public int Hidden, Model, Flags;
+    public short RotationX, RotationY, RotationZ;
+    /// <summary>Whether a task has written the instance (its place or rotation): the presentation leaves the others where the
+    /// package placed them.</summary>
+    public bool Moved, Turned;
+}
+
+/// <summary>A call a cutscene routine makes into the sound unit or the effect emitter, with its arguments.</summary>
+public sealed record WorldMapCutsceneCall(uint Routine, int[] Arguments);
+
 /// <summary>A task routine pair of the map program, reimplemented once: its init and update return the slot's next state.</summary>
 public interface IWorldMapTask
 {
@@ -59,8 +77,24 @@ public sealed class WorldMapCutscene
     /// relative to the focus, y absolute); 8009bd50: the up vector.</summary>
     public readonly short[] Camera = new short[8];
     public readonly int[] Up = new int[3];
-    /// <summary>8009c5ac: the focus the set-up places (the party's place on the playable map); 8009be28: the camera target.</summary>
-    public readonly int[] Focus = new int[3], Target = new int[3];
+    /// <summary>8009c5ac: the focus the set-up places (the party's place on the playable map) and its fourth word 8009c5b8;
+    /// 8009be28: the camera target, four words.</summary>
+    public readonly int[] Focus = new int[4], Target = new int[4];
+    /// <summary>8009c808: the view matrix the terrain draw's form 1 (80097244) builds from the camera record.</summary>
+    public BattlingMatrix View;
+    /// <summary>8009bbb4: the sky's place (x, y, z in 20.12), which the sky draw 800980d4 takes; 80097bc0 starts it at the
+    /// focus.</summary>
+    public readonly int[] Sky = new int[3];
+    /// <summary>8009d160 and 8009d2b4: the map record's chunks in x and z (80071b9c), the wrap of a place (80093354).</summary>
+    public int ChunksX, ChunksZ;
+    /// <summary>[8009c620]: the map's landmark instances (0x54 bytes each, 800847a8); the tasks that move them are typed here
+    /// and the draw (800848f4) composes each with the instance it hangs from.</summary>
+    public WorldMapLandmarkInstance[] Instances { get; private set; } = [];
+    /// <summary>The map record's package (its placements give the landmark instances).</summary>
+    public WorldMapPackage Package { get; }
+    /// <summary>The calls the routines made this frame that reach the sound unit or start an effect (recorded in order for
+    /// the presentation); <see cref="SetUpCalls"/> holds the set-up's.</summary>
+    public readonly List<WorldMapCutsceneCall> Calls = new(), SetUpCalls = new();
     /// <summary>8009d3f0 camera distance (20.12), 8009d3cc fader step, 8009cca4 fader blend (draw mode abr), 8009c178 fading,
     /// 8009cd40 the frame hook, 8009c5bc the draw clock, 8009d554 loop enabled, 8009d7cc exit code, 8009be0c the screen
     /// centre y (SetGeomOffset 0xa0, y), 8009d144 the terrain draw form, 8009d804 the leave countdown.</summary>
@@ -69,19 +103,22 @@ public sealed class WorldMapCutscene
     public int Held, Pressed;
     public int Frame { get; private set; }
 
-    private WorldMapCutscene(WorldMapProgram program, int mode)
+    private WorldMapCutscene(WorldMapProgram program, int mode, WorldMapPackage package)
     {
-        Program = program; Mode = mode; Routines = program.Modes[mode];
+        Program = program; Mode = mode; Routines = program.Modes[mode]; Package = package;
+        if (package.Program != program || package.Configuration != program.MapRecord(mode, 0)) throw new ArgumentException($"Cutscene mode {mode} loads map record {program.MapRecord(mode, 0)}, not {package.Configuration}.", nameof(package));
         for (int slot = 0; slot < Slots; slot++) Tasks[slot] = new();
-        ExitCode = program.MapRecords[program.MapRecord(mode, 0)].ExitMode;                     // 80071ccc: the record's exit code
+        var record = program.MapRecords[program.MapRecord(mode, 0)];
+        ExitCode = record.ExitMode;                                                                  // 80071ccc: the record's exit code
+        ChunksX = record.ChunksX; ChunksZ = record.ChunksZ;                                          // 80071cb4..80071cbc
     }
 
     /// <summary>Runs the mode's set-up routine (the mode table's second word) and starts the frame loop.</summary>
-    public static WorldMapCutscene Start(WorldMapProgram program, int mode)
+    public static WorldMapCutscene Start(WorldMapProgram program, int mode, WorldMapPackage package)
     {
         mode &= 0x7fff;
         if (mode < 8 || mode >= program.Modes.Length) throw new ArgumentOutOfRangeException(nameof(mode), mode, "The cutscene modes are 8..18 (0x8009a058).");
-        var map = new WorldMapCutscene(program, mode);
+        var map = new WorldMapCutscene(program, mode, package);
         WorldMapCutsceneRoutines.SetUp(map);
         map.Enabled = 1;                                                                            // 800712f0..80071308
         return map;
@@ -104,7 +141,7 @@ public sealed class WorldMapCutscene
     public void Advance(int held, int pressed)
     {
         if (Enabled == 0) throw new InvalidOperationException("The cutscene's loop has ended (8009d554 = 0).");
-        Held = held & 0xffff; Pressed = pressed & 0xffff;
+        Held = held & 0xffff; Pressed = pressed & 0xffff; Calls.Clear();
         foreach (var slot in Tasks)
         {
             if (slot.Update == 0) continue;
@@ -143,6 +180,89 @@ public sealed class WorldMapCutscene
         Up[0] = up.X; Up[1] = up.Y; Up[2] = up.Z;
     }
 
+    /// <summary>80097770: a message to a task slot; taken only when the slot has none (+4 is 0): the slot runs again (+0 = 1)
+    /// with the message. Returns whether it was taken.</summary>
+    public bool Message(int slot, int message)
+    {
+        var task = Tasks[slot];
+        if (task.Message != 0) return false;
+        task.State = 1; task.Message = (short)message; return true;
+    }
+
+    /// <summary>A recorded sound or effect call (routine and its arguments).</summary>
+    internal void Call(uint routine, params int[] arguments) => Calls.Add(new(routine, arguments));
+
+    /// <summary>The base matrix 8009a180 (identity in the installed program) the angle routine 80097070 starts from.</summary>
+    public BattlingMatrix BaseMatrix()
+    {
+        var m = new BattlingMatrix();
+        m.M00 = Program.Half(0x8009a180); m.M01 = Program.Half(0x8009a182); m.M02 = Program.Half(0x8009a184);
+        m.M10 = Program.Half(0x8009a186); m.M11 = Program.Half(0x8009a188); m.M12 = Program.Half(0x8009a18a);
+        m.M20 = Program.Half(0x8009a18c); m.M21 = Program.Half(0x8009a18e); m.M22 = Program.Half(0x8009a190);
+        m.Tx = Program.Word(0x8009a194); m.Ty = Program.Word(0x8009a198); m.Tz = Program.Word(0x8009a19c);
+        return m;
+    }
+
+    /// <summary>80097244 (the terrain draw's form 1): the view matrix 8009c808 looking from the camera record's eye at its
+    /// second point. The direction (point - eye) is normalised (VectorNormal 80048d7c), crossed with the up vector 8009bd50
+    /// (OuterProduct12 8004a480) and normalised, crossed again and normalised; the rows are the side, the up and the
+    /// direction; the translation is the rotation applied to the negated eye (ApplyMatrixSV 80049cec, TransMatrix
+    /// 80049d9c).</summary>
+    public void LookAt()
+    {
+        var forward = new BattlingVector(Camera[4] - Camera[0], Camera[5] - Camera[1], Camera[6] - Camera[2]);
+        BattlingMath.Normalize(forward.X, forward.Y, forward.Z, out var n3);
+        var direction = new BattlingVector(n3.X, n3.Y, n3.Z);
+        var side = BattlingMath.OuterProduct12(direction, new BattlingVector(Up[0], Up[1], Up[2]));
+        BattlingMath.Normalize(side.X, side.Y, side.Z, out var n1);
+        var top = BattlingMath.OuterProduct12(direction, new BattlingVector(n1.X, n1.Y, n1.Z));
+        BattlingMath.Normalize(top.X, top.Y, top.Z, out var n2);
+        View.M00 = n1.X; View.M01 = n1.Y; View.M02 = n1.Z; View.M10 = n2.X; View.M11 = n2.Y; View.M12 = n2.Z; View.M20 = n3.X; View.M21 = n3.Y; View.M22 = n3.Z;
+        var moved = BattlingMath.ApplyShort(View, -Camera[0], -Camera[1], -Camera[2], false);
+        View.Tx = moved.X; View.Ty = moved.Y; View.Tz = moved.Z;
+    }
+
+    /// <summary>80097070: the camera angles 8009bd38 read back from the view matrix (skipped while its row 2 x and z are
+    /// both 0): yaw = ratan2(m20, m22) &amp; 0xfff; the view times the base turned by the yaw (RotMatrixY 8004afec,
+    /// MulMatrix0 8004920c) gives pitch = ratan2(m12, m11); that times the base turned by the pitch (RotMatrixX 8004ae4c)
+    /// gives roll = -ratan2(m10, m11).</summary>
+    public void Angles()
+    {
+        if ((View.M20 | View.M22) == 0) return;
+        var arctangent = Program.Yggdrasil.Arctangent;
+        Yaw = (short)(arctangent.Atan2(View.M20, View.M22) & 0xfff);
+        var turned = BaseMatrix(); BattlingMath.RotMatrixY(Yaw, ref turned);
+        var product = new BattlingMatrix(); BattlingMath.MulMatrix0(View, turned, ref product);
+        Pitch = (short)arctangent.Atan2(product.M12, product.M11);
+        var tilted = BaseMatrix(); BattlingMath.RotMatrixX(Pitch, ref tilted);
+        var rolled = new BattlingMatrix(); BattlingMath.MulMatrix0(product, tilted, ref rolled);
+        Roll = (short)-arctangent.Atan2(rolled.M10, rolled.M11);
+    }
+
+    /// <summary>80084580 (every set-up calls it): one landmark instance per placement of the record (+2 model, +4 flags, +8 x,
+    /// +0xc y, +0x10 the negated z, 800846bc..800846c8; +0x18..+0x1c the angles and +0x20 their RotMatrixYXZ 8004a92c; +0x50
+    /// no parent), then the instance 800847f4 names hidden.</summary>
+    public void PlaceInstances()
+    {
+        Program.ExpectInstanceInit();
+        var placements = Package.Placements; Instances = new WorldMapLandmarkInstance[placements.Length];
+        for (int index = 0; index < placements.Length; index++)
+        {
+            var p = placements[index];
+            var instance = Instances[index] = new() { Model = p.Model, Flags = p.Flags, X = p.X, Y = p.Y, Z = -p.Z, RotationX = (short)p.RotationX, RotationY = (short)p.RotationY, RotationZ = (short)p.RotationZ };
+            BattlingMath.RotMatrixYXZ(instance.RotationX, instance.RotationY, instance.RotationZ, ref instance.Rotation);
+        }
+        if (Program.HiddenPlacement < Instances.Length) Instances[Program.HiddenPlacement].Hidden = 1;
+    }
+
+    /// <summary>80093354: a place's x and z kept inside the map (the record's chunks shifted left by 23).</summary>
+    public void Wrap(WorldMapTaskSlot slot, int offset)
+    {
+        int width = ChunksX << 23, depth = ChunksZ << 23;
+        int x = slot.Word(offset); if (x >= width) x -= width; if (x < 0) x += width; slot.Word(offset, x);
+        int z = slot.Word(offset + 8); if (z >= depth) z -= depth; if (z < 0) z += depth; slot.Word(offset + 8, z);
+    }
+
     /// <summary>The eight-byte swap the view task makes after 80096f18 (8007764c..800776c4): the eye and the point looked at
     /// change places, so the camera stands at the target and looks out.</summary>
     public void SwapEye()
@@ -164,7 +284,10 @@ public static class WorldMapCutsceneRoutines
         (0x800923a8, 0x800925a0) => Fader.Instance,
         (0x8007756c, 0x800776e0) => View.Instance,
         (0x80087710, 0x80087734) => Turn.Instance,
-        (0x80071a50, 0x80071a58) => Draw.Instance,
+        (0x80071a50, 0x80071a58) => Draw.Map,
+        (0x80078948, 0x80078950) => Draw.Flight,
+        (0x80077dc8, 0x80077e68) => Path.Instance,
+        (0x8007828c, 0x800783e8) => Flight.Instance,
         _ => throw new NotSupportedException($"World-map task {init:x8}/{update:x8} (registered by a cutscene set-up, 80097718) is not converted."),
     };
 
@@ -174,8 +297,33 @@ public static class WorldMapCutsceneRoutines
     /// the tasks in order. Every other call loads files, sound or effects. A store the shared set-up does not know is refused.</summary>
     public static void SetUp(WorldMapCutscene map)
     {
-        var (stores, registrations) = Stores(map.Program, map.Routines.Update);
-        foreach (var (address, value) in stores)
+        var (stores, registrations, calls) = Routine(map.Program, map.Routines.Update);
+        int next = 0;
+        void Through(int count) { for (; next < count; next++) Store(stores[next].Address, stores[next].Value); }
+        foreach (var call in calls)
+        {
+            Through(call.StoresBefore);
+            // 80097bc0 (every set-up calls it with the focus): the sky starts at the focus (x and z masked to 0x7fffff,
+            // 80097c38..80097c94) and the draw clock 8009c5bc at 0.
+            if (call.Target == SkyStart)
+            {
+                if (call.A0 is not int focus || (uint)focus != 0x8009c5ac) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} starts the sky from {call.A0?.ToString("x8") ?? "a computed place"}, not the focus 8009c5ac.");
+                Expect(map.Program, "sky start", (0x80097c38, 0x3c04007f), (0x80097c3c, 0x3484ffff), (0x80097c4c, 0xac20bbb8), (0x80097c54, 0xac20c5bc), (0x80097c68, 0xac23bbb4), (0x80097c94, 0xac22bbbc));
+                map.Sky[0] = map.Focus[0] & 0x7fffff; map.Sky[1] = 0; map.Sky[2] = map.Focus[2] & 0x7fffff; map.Clock = 0;
+            }
+            // 80089160 with no place (a1 = 0): an emitter group started where its own records say (mode 8's clouds, group 0xe).
+            else if (call.Target == PlaceRoutine) map.PlaceInstances();
+            else if (call.Target == EmitterStart)
+            {
+                if (call.A0 is not int group || call.A1 != 0 || call.A2 is not int third) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} starts an emitter with computed arguments.");
+                map.SetUpCalls.Add(new(EmitterStart, [group, 0, 0, 0, 0, third]));
+            }
+            else if (SoundRoutines.Contains(call.Target)) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} calls the sound routine {call.Target:x8}, which the shared set-up does not convert.");
+        }
+        Through(stores.Count);
+        foreach (var (init, update) in registrations) map.Register(init, update);
+
+        void Store(uint address, int? value)
         {
             int Known() => value ?? throw new InvalidDataException($"World-map cutscene set-up {map.Routines.Update:x8} stores an unknown value at {address:x8}.");
             switch (address)
@@ -191,8 +339,18 @@ public static class WorldMapCutsceneRoutines
                 default: throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} stores {value?.ToString("x") ?? "a computed value"} at {address:x8}, which the shared set-up does not convert.");
             }
         }
-        foreach (var (init, update) in registrations) map.Register(init, update);
     }
+
+    /// <summary>80084580: the landmark instances from the record's placements.</summary>
+    public const uint PlaceRoutine = 0x80084580;
+    /// <summary>80097bc0: the sky and sea start every set-up calls with the focus.</summary>
+    public const uint SkyStart = 0x80097bc0;
+    /// <summary>The kernel's sound routines the cutscene routines call: start (80039e60), volume (8003a2e4), fade (8003a3b8).</summary>
+    public const uint SoundStart = 0x80039e60, SoundVolume = 0x8003a2e4, SoundFade = 0x8003a3b8;
+    /// <summary>The effect emitter's start 80089160 (group, place, a2); recorded as group, whether a place is given, the place
+    /// x, y, z and a2.</summary>
+    public const uint EmitterStart = 0x80089160;
+    private static readonly HashSet<uint> SoundRoutines = [SoundStart, SoundVolume, SoundFade];
 
     /// <summary>The field and entry the mode's free routine returns to, read before the mode runs (the presentation binds
     /// its field change ahead).</summary>
@@ -203,7 +361,7 @@ public static class WorldMapCutsceneRoutines
     /// memory or stops sound.</summary>
     public static WorldMapCutsceneExit Free(WorldMapCutscene map)
     {
-        var (stores, _) = Stores(map.Program, map.Routines.Free);
+        var (stores, _, _) = Routine(map.Program, map.Routines.Free);
         int? field = null, entry = null, keep = null; bool heading = false;
         foreach (var (address, value) in stores)
         {
@@ -231,8 +389,16 @@ public static class WorldMapCutsceneRoutines
     /// </summary>
     public static (List<(uint Address, int? Value)> Stores, List<(uint Init, uint Update)> Registrations) Stores(WorldMapProgram program, uint routine)
     {
+        var (stores, registrations, _) = Routine(program, routine);
+        return (stores, registrations);
+    }
+
+    /// <summary><see cref="Stores"/> with every call the routine makes: its target, a0, a1 and a2 when constant, and how many
+    /// stores came before it.</summary>
+    public static (List<(uint Address, int? Value)> Stores, List<(uint Init, uint Update)> Registrations, List<(uint Target, int? A0, int? A1, int? A2, int StoresBefore)> Calls) Routine(WorldMapProgram program, uint routine)
+    {
         var registers = new int?[32]; registers[0] = 0;
-        var stores = new List<(uint, int?)>(); var registrations = new List<(uint, uint)>();
+        var stores = new List<(uint Address, int? Value)>(); var registrations = new List<(uint, uint)>(); var calls = new List<(uint, int?, int?, int?, int)>();
         void Step(uint code)
         {
             uint op = code >> 26, rs = code >> 21 & 31, rt = code >> 16 & 31, rd = code >> 11 & 31; int immediate = (short)(code & 0xffff);
@@ -258,7 +424,7 @@ public static class WorldMapCutsceneRoutines
         for (long pc = routine; ; pc += 4)
         {
             uint code = program.Code(pc);
-            if (code == 0x03e00008) return (stores, registrations);
+            if (code == 0x03e00008) return (stores, registrations, calls);
             if (code >> 26 == 3)
             {
                 Step(program.Code(pc + 4));
@@ -268,6 +434,7 @@ public static class WorldMapCutsceneRoutines
                     if (registers[4] is not int init || registers[5] is not int update) throw new InvalidDataException($"World-map set-up {routine:x8} registers a task with unknown routines at {pc:x8}.");
                     registrations.Add(((uint)init, (uint)update));
                 }
+                calls.Add((target, registers[4], registers[5], registers[6], stores.Count));
                 foreach (int clobbered in new[] { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 24, 25, 31 }) registers[clobbered] = null;
                 pc += 4; continue;
             }
@@ -384,7 +551,8 @@ public static class WorldMapCutsceneRoutines
     }
 
     /// <summary>The sky turn 80087710 / 80087734: +0x50 angle starts at 0 and turns by +0x54 = 8 a frame (12 bits); the
-    /// update builds the two sky layers' matrices from it (RotMatrix 8003f738 at the loaded sky +0x410 / +0x4b8).</summary>
+    /// update turns the two sky layers, landmark instances 12 and 14 (their rotations at +0x410 / +0x4b8 of the instance
+    /// table): RotMatrix 8003f738 of (0, the instance's own yaw +0x1a, the angle).</summary>
     public sealed class Turn : IWorldMapTask
     {
         public static readonly Turn Instance = new();
@@ -395,21 +563,208 @@ public static class WorldMapCutsceneRoutines
         }
         public short Update(WorldMapCutscene map, WorldMapTaskSlot slot)
         {
-            Expect(map.Program, "sky turn update", (0x80087760, 0x00431021), (0x80087764, 0x30420fff));
-            slot.Word(0x50, (slot.Word(0x50) + slot.Word(0x54)) & 0xfff); return 1;
+            Expect(map.Program, "sky turn update", (0x80087760, 0x00431021), (0x80087764, 0x30420fff),
+                (0x800877b0, 0x0c00fdce), (0x800877c0, 0x0c00fdce));
+            slot.Word(0x50, (slot.Word(0x50) + slot.Word(0x54)) & 0xfff);
+            foreach (var (load, store) in new[] { (0x8008777cL, 0x800877b4L), (0x8008778cL, 0x800877c4L) })
+            {
+                uint read = map.Program.Code(load), write = map.Program.Code(store);
+                if (read >> 16 != 0x9602 || write >> 16 != 0x2605 || ((read & 0xffff) - 0x1a) % 0x54 != 0 || (write & 0xffff) != (read & 0xffff) + 6)
+                    throw new InvalidDataException($"Unverified sky turn: {load:x8} / {store:x8} hold {read:x8} / {write:x8}, not an instance's yaw and rotation.");
+                var layer = map.Instances[(int)((read & 0xffff) - 0x1a) / 0x54];
+                BattlingMath.RotMatrix(0, layer.RotationY, (short)slot.Word(0x50), ref layer.Rotation); layer.Turned = true;
+            }
+            return 1;
         }
     }
 
-    /// <summary>The draw task 80071a50 / 80071a58: init does nothing; the update draws terrain, landmarks, sky, sea, shadows
-    /// and (while +0x1842 is 0) the minimap, and advances the draw clock 8009c5bc by 0x40.</summary>
+    /// <summary>The draw tasks: 80071a50 / 80071a58 (the playable map's and modes 8, 11: terrain, landmarks, sky, sea,
+    /// shadows, the party's sprites and, while +0x1842 is 0, the minimap) and 80078948 / 80078950 (modes 9, 10, 12, 14..16,
+    /// 18: the same without sprites, objects or minimap). Init does nothing; the update builds the view matrix of the draw
+    /// form 8009d144 (form 1: <see cref="WorldMapCutscene.LookAt"/>; form 0 from the angles, 80097440, is not converted
+    /// and not used by a typed consumer) and advances the draw clock 8009c5bc by 0x40.</summary>
     public sealed class Draw : IWorldMapTask
     {
-        public static readonly Draw Instance = new();
+        public static readonly Draw Map = new(0x80071a58, 0x80071a90, 0x80071b3c, 0x80071b44, 0x80071b4c, sprites: true);
+        public static readonly Draw Flight = new(0x80078950, 0x80078988, 0x80078a1c, 0x80078a24, 0x80078a2c, sprites: false);
+        private readonly uint _update, _form, _load, _add, _store;
+        public bool Sprites { get; }
+        private Draw(uint update, uint form, uint load, uint add, uint store, bool sprites) { _update = update; _form = form; _load = load; _add = add; _store = store; Sprites = sprites; }
         public short Init(WorldMapCutscene map, WorldMapTaskSlot slot) => 1;
         public short Update(WorldMapCutscene map, WorldMapTaskSlot slot)
         {
-            Expect(map.Program, "draw clock", (0x80071b3c, 0x8c42c5bc), (0x80071b4c, 0xac22c5bc));
-            map.Clock += Signed(map.Program, 0x80071b44, 9); return 1;
+            Expect(map.Program, "draw task", (_update, 0x3c02800a), (_update + 4, 0x8c42d144), (_form, 0x0c025c91), (_load, 0x8c42c5bc), (_store, 0xac22c5bc));
+            if (map.DrawForm != 0) map.LookAt();
+            map.Clock += Signed(map.Program, _add, 9); return 1;
+        }
+    }
+
+    /// <summary>The track 8009a3f0 the camera path flies: records of four halfwords {x, y, z, w} relative to the focus; a
+    /// record whose w is -1 two records on ends it.</summary>
+    public const uint Track = 0x8009a3f0;
+
+    /// <summary>80076858: the quadratic B-spline of three short points at t (0..0xfff): weights ((1-t)^2 * 8) &gt;&gt; 12,
+    /// ((1-t) t &gt;&gt; 8) + 0x8000 and (t^2 * 8) &gt;&gt; 12 (32-bit products), so the result is the point in 16.16.</summary>
+    public static BattlingVector Spline(int t, (int X, int Y, int Z) p0, (int X, int Y, int Z) p1, (int X, int Y, int Z) p2)
+    {
+        unchecked
+        {
+            int u = 0x1000 - t, w0 = (u * u << 3) >> 12, w1 = (u * t >> 8) + 0x8000, w2 = (t * t << 3) >> 12;
+            return new(p0.X * w0 + p1.X * w1 + p2.X * w2, p0.Y * w0 + p1.Y * w1 + p2.Y * w2, p0.Z * w0 + p1.Z * w1 + p2.Z * w2);
+        }
+    }
+
+    /// <summary>
+    /// The camera path 80077dc8 / 80077e68 (mode 9). Init: screen centre y 0x78, distance 0x200000, phase +0x20 and the
+    /// track place +0x50, its record +0x54 and speed +0x58 cleared, the angles 0, draw form 1, the engine sound 0xa4 started
+    /// (80039e60), +0x22 = 0x18. Update: while the track has three more records (<see cref="Track"/>, record = +0x50 &gt;&gt; 12)
+    /// the eye is the spline of the three (<see cref="Spline"/>; x and y its upper halves, z negated) looking at (0, target
+    /// y, 0) with up (0, -0x1000, 0); the view (80097244) and the angles read back from it (80097070); then the phases (jump
+    /// table 0x8006fb40): 0 speeds +5 a frame for +0x22 frames, then starts emitter 8 beside the target and takes speed
+    /// 0x80; 1 waits for place 0x6000; 2 slows by 2 to 0x18; 3 waits past 0x7fff; 4 slows by 1 to 4; 5 past 0x83ff fades
+    /// the engine out (8003a3b8: 0 over 0x100), asks the fader to darken (message 0xd to slot 0) with blend 2 and step 4,
+    /// and waits 0x50 frames in 6, which ends the loop with exit code 0. The place advances by the speed; before phase 6
+    /// the engine's volume is 0x87 less an eighth of the eye's distance from the target in x and z (80094154, SquareRoot0).
+    /// </summary>
+    public sealed class Path : IWorldMapTask
+    {
+        public static readonly Path Instance = new();
+        public short Init(WorldMapCutscene map, WorldMapTaskSlot slot)
+        {
+            var program = map.Program;
+            Expect(program, "camera path init", (0x80077de0, 0xac22be0c), (0x80077dec, 0xac22d3f0), (0x80077e38, 0xac22d144), (0x80077e40, 0x0c00e798), (0x80077e44, 0x348400a4), (0x80077e4c, 0xa6020022));
+            map.CentreY = Signed(program, 0x80077dd8, 9); map.Distance = Unsigned(program, 0x80077de4, 0xf) << 16;
+            slot.Phase = 0; slot.Word(0x58, 0); slot.Word(0x54, 0); slot.Word(0x50, 0);
+            map.Roll = 0; map.Yaw = 0; map.Pitch = 0;
+            map.DrawForm = Signed(program, 0x80077e30, 9);
+            map.Call(SoundStart, Unsigned(program, 0x80077e44, 0xd));
+            slot.Frames = (short)Signed(program, 0x80077e48, 9);
+            return 1;
+        }
+
+        public short Update(WorldMapCutscene map, WorldMapTaskSlot slot)
+        {
+            var program = map.Program;
+            Expect(program, "camera path update", (0x80077e90, 0x2484a3f0), (0x80077ea4, 0x84830016), (0x80077ea8, 0x2402ffff), (0x80077f40, 0x0c01da16), (0x80077f6c, 0x2402f000),
+                (0x80077f98, 0x00021023), (0x80077fc0, 0x0c025c91), (0x80077fd8, 0x0c025c1c), (0x80077ffc, 0x8c22fb40), (0x80078248, 0x000210c3), (0x80078254, 0x24050087), (0x80078268, 0x0c00e8b9));
+            int place = slot.Word(0x50), record = place >> 12; slot.Word(0x54, record);
+            long at = Track + record * 8;
+            if (program.Half(at + 0x16) != -1)
+            {
+                (int, int, int) Point(long address) => (program.Half(address), program.Half(address + 2), program.Half(address + 4));
+                var eye = Spline(place & 0xfff, Point(at), Point(at + 8), Point(at + 0x10));
+                map.Camera[6] = 0; map.Camera[4] = 0; map.Up[2] = 0; map.Up[0] = 0; map.Up[1] = Signed(program, 0x80077f6c, 9);
+                map.Camera[0] = (short)(eye.X >> 16); map.Camera[2] = (short)-(short)(eye.Z >> 16); map.Camera[1] = (short)(eye.Y >> 16);
+                map.Camera[5] = (short)(map.Target[1] >> 12);
+            }
+            map.LookAt(); map.Angles();
+            switch (slot.Phase)
+            {
+                case 0:
+                    slot.Word(0x58, slot.Word(0x58) + Signed(program, 0x80078014, 9)); slot.Frames--;
+                    if (slot.Frames >= 0) break;
+                    slot.Word(0x58, Signed(program, 0x8007803c, 9)); slot.Phase++;
+                    map.Call(EmitterStart, Signed(program, 0x8007802c, 9), 1, (short)((map.Target[0] >> 12) + Signed(program, 0x80078068, 9)), Signed(program, 0x80078054, 9),
+                        (short)((map.Target[2] >> 12) + Signed(program, 0x80078070, 9)), 0);
+                    break;
+                case 1: if (slot.Word(0x50) >= Signed(program, 0x80078090, 0xa)) slot.Phase++; break;
+                case 2:
+                    slot.Word(0x58, slot.Word(0x58) + Signed(program, 0x800780b0, 9));
+                    if (slot.Word(0x58) < Signed(program, 0x800780b8, 0xa)) { slot.Word(0x58, Signed(program, 0x800780c0, 9)); slot.Phase++; }
+                    break;
+                case 3: if (Signed(program, 0x800780d4, 9) < slot.Word(0x50)) slot.Phase++; break;
+                case 4:
+                    slot.Word(0x58, slot.Word(0x58) + Signed(program, 0x800780f8, 9));
+                    if (slot.Word(0x58) < Signed(program, 0x80078100, 0xa)) { slot.Word(0x58, Signed(program, 0x80078108, 9)); slot.Phase++; }
+                    break;
+                case 5:
+                    if (Unsigned(program, 0x80078124, 0xd) >= slot.Word(0x50)) break;
+                    map.Call(SoundFade, Unsigned(program, 0x80078150, 0xd), 0, Signed(program, 0x80078144, 9));
+                    map.Message(0, Signed(program, 0x8007815c, 9));
+                    map.FadeBlend = Signed(program, 0x80078164, 9); map.FadeStep = Signed(program, 0x80078170, 9);
+                    slot.Frames = (short)Signed(program, 0x8007817c, 9); slot.Word(0x58, 0); slot.Phase++;
+                    break;
+                case 6:
+                    slot.Frames--;
+                    if (slot.Frames > 0) break;
+                    map.Enabled = 0; map.ExitCode = 0;
+                    break;
+            }
+            slot.Word(0x50, slot.Word(0x50) + slot.Word(0x58));
+            if (slot.Phase < 6)
+            {
+                // 80094154: the target's (0, y, 0) against the eye, x and z only, each difference made positive and shifted
+                // down by 12 before it is squared.
+                int dx = Math.Abs((map.Camera[4] << 12) - (map.Camera[0] << 12)) >> 12, dz = Math.Abs((map.Camera[6] << 12) - (map.Camera[2] << 12)) >> 12;
+                int distance = BattlingMath.SquareRoot0(unchecked(dx * dx + dz * dz)) >> 3;
+                map.Call(SoundVolume, Unsigned(program, 0x8007826c, 0xd), Signed(program, 0x80078254, 9) - distance);
+            }
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// The flight 8007828c / 800783e8 (mode 9). Init: landmark instances 1..13 hang from instance 0 (800848b4); the phase
+    /// cleared; the place +0x28..+0x34 is the focus and the camera target follows it; turns +0x50 / +0x58 / +0x60 start at
+    /// 0, 0x200 and 0x300 and turn by +0x54 0x40, +0x5c 0x60 and +0x64 0x50 a frame. Update: the place moves 4 map units
+    /// down z a frame and the sky with it (8009bbbc), kept inside the map (80093354); instance 0 stands at the place; the
+    /// target follows; the turns advance (12 bits) and give four rotations (RotMatrixYXZ 8004a92c: yaw +0x50, yaw +0x58,
+    /// yaw +0x60 and roll +0x60) copied to the hanging instances (3, 2, 1 roll; 5, 4 yaw +0x60; 12, 8, 10, 6 yaw +0x50;
+    /// 13, 9, 11, 7 yaw +0x58).
+    /// </summary>
+    public sealed class Flight : IWorldMapTask
+    {
+        public static readonly Flight Instance = new();
+        private static readonly (uint Store, int Instance, int Matrix)[] Copies =
+        [
+            (0x800785cc, 3, 3), (0x80078610, 2, 3), (0x80078650, 1, 3), (0x8007869c, 5, 2), (0x800786e0, 4, 2), (0x8007872c, 12, 0), (0x80078770, 8, 0), (0x800787b0, 10, 0), (0x800787f0, 6, 0),
+            (0x80078840, 13, 1), (0x80078884, 9, 1), (0x800788c4, 11, 1), (0x80078904, 7, 1),
+        ];
+        public short Init(WorldMapCutscene map, WorldMapTaskSlot slot)
+        {
+            var program = map.Program;
+            // 8007829c..80078334: thirteen calls 800848b4(0, n), n = 1..13 (each a1 in the call's delay slot).
+            for (int child = 1; child <= 13; child++)
+            {
+                long call = 0x800782a0 + (child - 1) * 12;
+                Expect(program, "landmark hanging", (child == 1 ? 0x80078298 : call - 4, 0x00002021), (call, 0x0c02122d));
+                map.Instances[Signed(program, call + 4, 9)].Parent = 0;
+            }
+            Expect(program, "flight init", (0x80078350, 0x24c6c5ac), (0x80078348, 0xa4400020), (0x8007837c, 0xac430054), (0x80078384, 0xac430058), (0x8007838c, 0xac43005c), (0x80078394, 0xac430060),
+                (0x8007839c, 0xac400050), (0x800783a0, 0xac430064), (0x800783a8, 0x24c6be28));
+            slot.Phase = 0;
+            for (int word = 0; word < 4; word++) slot.Word(0x28 + word * 4, map.Focus[word]);
+            slot.Word(0x54, Signed(program, 0x80078378, 9)); slot.Word(0x58, Signed(program, 0x80078380, 9)); slot.Word(0x5c, Signed(program, 0x80078388, 9));
+            slot.Word(0x60, Signed(program, 0x80078390, 9)); slot.Word(0x50, 0); slot.Word(0x64, Signed(program, 0x80078398, 9));
+            for (int word = 0; word < 4; word++) map.Target[word] = slot.Word(0x28 + word * 4);
+            return 1;
+        }
+
+        public short Update(WorldMapCutscene map, WorldMapTaskSlot slot)
+        {
+            var program = map.Program;
+            Expect(program, "flight update", (0x8007840c, 0x2463bbbc), (0x80078424, 0x0c024cd5), (0x80078478, 0xac620008), (0x8007848c, 0x24a5be28), (0x800784c8, 0x30420fff),
+                (0x8007856c, 0x0c012a4b), (0x80078580, 0x0c012a4b), (0x80078594, 0x0c012a4b), (0x800785a8, 0x0c012a4b));
+            int step = Signed(program, 0x80078410, 9);
+            slot.Word(0x30, slot.Word(0x30) + step); map.Sky[2] += Signed(program, 0x80078420, 9);
+            map.Wrap(slot, 0x28);
+            var body = map.Instances[0];
+            body.X = slot.Word(0x28) >> 12; body.Y = slot.Word(0x2c) >> 12; body.Z = slot.Word(0x30) >> 12; body.Moved = true;
+            for (int word = 0; word < 4; word++) map.Target[word] = slot.Word(0x28 + word * 4);
+            slot.Word(0x50, (slot.Word(0x50) + slot.Word(0x54)) & 0xfff);
+            slot.Word(0x58, (slot.Word(0x58) + slot.Word(0x5c)) & 0xfff);
+            slot.Word(0x60, (slot.Word(0x60) + slot.Word(0x64)) & 0xfff);
+            var rotations = new BattlingMatrix[4];
+            BattlingMath.RotMatrixYXZ(0, (short)slot.Word(0x50), 0, ref rotations[0]);
+            BattlingMath.RotMatrixYXZ(0, (short)slot.Word(0x58), 0, ref rotations[1]);
+            BattlingMath.RotMatrixYXZ(0, (short)slot.Word(0x60), 0, ref rotations[2]);
+            BattlingMath.RotMatrixYXZ(0, 0, (short)slot.Word(0x60), ref rotations[3]);
+            foreach (var (store, instance, matrix) in Copies)
+            {
+                if ((program.Code(store) >> 26) != 0x2b || (program.Code(store) & 0xffff) != 0x20 + instance * 0x54) throw new InvalidDataException($"Unverified flight copy: {store:x8} holds {program.Code(store):x8}, not a store to instance {instance}'s rotation.");
+                var target = map.Instances[instance]; target.Rotation = rotations[matrix]; target.Turned = true;
+            }
+            return 1;
         }
     }
 }
