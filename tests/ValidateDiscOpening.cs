@@ -318,9 +318,9 @@ public partial class ValidateDiscOpening : Node
                             }
                             if (++learnTick == 24)
                             {
-                                // A sample taken across a jump of the position (the scene still placing the body) is no walk:
-                                // learn again.
-                                if (System.Linq.Enumerable.Any(learned.Values, way => way.X * way.X + way.Z * way.Z > 200 * 200)) { learnTick = 0; GD.Print($"DISC_OPENING route relearn field={field} tick={tick}"); goto Learned; }
+                                // A sample taken across a jump of the position (the scene still placing the body), or one in which
+                                // the body did not turn or move (the field still paused at its entry), is no walk: learn again.
+                                if (System.Linq.Enumerable.Any(learned.Values, way => way.X * way.X + way.Z * way.Z > 200 * 200 || way.X * way.X + way.Z * way.Z < 0.25)) { learnTick = 0; GD.Print($"DISC_OPENING route relearn field={field} tick={tick}"); goto Learned; }
                                 learnField = field; learnTick = 0; bestDistance = double.MaxValue; stuck = 0;
                                 foreach (var (a, b) in new[] { (0, 1), (1, 2), (2, 3), (3, 0) }) learned[buttons[a] + "+" + buttons[b]] = (learned[buttons[a]].X + learned[buttons[b]].X, learned[buttons[a]].Z + learned[buttons[b]].Z);
                                 GD.Print($"DISC_OPENING route learned field={field} " + string.Join(" ", System.Linq.Enumerable.Select(learned, pair => $"{pair.Key}=({pair.Value.X:0.#},{pair.Value.Z:0.#})")));
