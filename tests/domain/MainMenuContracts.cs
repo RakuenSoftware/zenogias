@@ -40,8 +40,8 @@ internal static class MainMenuContracts
         }
         foreach(var test in root.GetProperty("variants").EnumerateArray())
         {
-            // The case's "controlled" is 800b2268 (party Gear graphics) and "flags" the controlled actor's material word (+0x4c -> +0x14).
-            Require(Xeno.Field.FieldMenus.Variant(test.GetProperty("override").GetInt32(),test.GetProperty("controlled").GetBoolean(),(int)test.GetProperty("flags").GetUInt32())==test.GetProperty("variant").GetInt32(),"The body variant differs from 800798bc: "+test);
+            // 800798bc over 800b2268 (party Gear graphics), the controlled actor's material word (+0x4c -> +0x14) and fe b7's override.
+            Require(Xeno.Field.FieldMenus.Variant(test.GetProperty("override").GetInt32(),test.GetProperty("gear_graphics").GetBoolean(),test.GetProperty("material").GetInt32())==test.GetProperty("variant").GetInt32(),"The body variant differs from 800798bc: "+test);
             cases++;
         }
         foreach(var test in root.GetProperty("opens").EnumerateArray())
