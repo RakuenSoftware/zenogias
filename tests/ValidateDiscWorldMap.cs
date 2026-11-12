@@ -115,7 +115,7 @@ public partial class ValidateDiscWorldMap : Node
         try
         {
             int field = 15, entry = 0, ticks = 30000, fieldBattles = 1, exitField = -1; bool map = false, cycle = false;
-            string worldFile = ""; WorldMapArrival? arrival = null; int arrivalPosition = 0;
+            string worldFile = "", cardFile = ""; WorldMapArrival? arrival = null; int arrivalPosition = 0;
             Steering? fieldRoute = null, mapRoute = null, exitRoute = null;
             var walk = Walk("up:90,right:90,down:90,left:90"); List<(string?, int)> mapWalk = Walk("up:60,left:60,down:60,right:60"), exitWalk = new();
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -133,6 +133,7 @@ public partial class ValidateDiscWorldMap : Node
                 else if (arg.StartsWith("--map-route=", StringComparison.Ordinal)) mapRoute = new Steering(Points(arg[12..]), "map route");
                 else if (arg.StartsWith("--exit-route=", StringComparison.Ordinal)) exitRoute = new Steering(Points(arg[13..]), "exit route");
                 else if (arg.StartsWith("--world=", StringComparison.Ordinal)) worldFile = arg[8..];
+                else if (arg.StartsWith("--card=", StringComparison.Ordinal)) cardFile = arg[7..];
                 else if (arg.StartsWith("--map-arrival=", StringComparison.Ordinal))
                 {
                     var parts = arg[14..].Split(':'); arrivalPosition = int.Parse(parts[0]);
@@ -151,6 +152,15 @@ public partial class ValidateDiscWorldMap : Node
                 using var saved = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(worldFile));
                 loop.Campaign = XenoWorld.ReadSave(saved.RootElement.TryGetProperty("world", out var inner) ? inner : saved.RootElement);
                 GD.Print($"DISC_WORLDMAP campaign {worldFile} progress={loop.Campaign.Variables.Read(0, false)} flags={loop.Campaign.WorldMap.Flags:x4} party={loop.Campaign.PartyIdentity(0)},{loop.Campaign.PartyIdentity(1)},{loop.Campaign.PartyIdentity(2)}");
+            }
+            if (cardFile != "")
+            {
+                // Continue on an earned memory-card block (801cb304): a record saved on the map resumes there (fe 83 game mode
+                // 3 from the resume words, as TitleLoop.LeaveFieldMode).
+                var world = loop.Campaign = TitleLoop.ReadCard(System.IO.File.ReadAllBytes(cardFile), DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
+                GD.Print($"DISC_WORLDMAP card {cardFile} progress={world.Variables.Read(0, false)} resume={world.Resume.Field}:{world.Resume.Entry} position={world.Resume.Position} camera={world.Resume.Camera:x}");
+                if ((world.Resume.Field & 0x3fff) == TitleLoop.WorldMapField && arrival == null) { arrival = new WorldMapArrival(world.Resume.Camera, world.Resume.Entry); arrivalPosition = world.Resume.Position; }
+                else if (arrival == null) { field = world.Resume.Field; entry = world.Resume.Entry; }
             }
             if (arrival is { } start) { map = true; field = TitleLoop.WorldMapField; entry = arrivalPosition; loop.ChangeField(TitleLoop.WorldMapField, arrivalPosition, start); }
             else loop.ChangeField(field, entry);

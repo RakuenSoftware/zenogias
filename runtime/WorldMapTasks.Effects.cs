@@ -57,6 +57,48 @@ public sealed partial class WorldMapTasks
         if (_scene.ShowScreenPolygons(EffectsKey, _particlePolygons) != Error.Ok) throw new InvalidOperationException("The map's particles could not be drawn.");
     }
 
+    private readonly Dictionary<(int Page, int Clut), ImageTexture> _quadPages = new();
+    private readonly Dictionary<string, List<ScreenPolygon>> _quadPolygons = new();
+
+    /// <summary>The page a draw word names (abr bits masked) through the CLUT word <paramref name="clut"/>.</summary>
+    private ImageTexture QuadPage(int page, int clut)
+    {
+        page &= ~0x60;
+        if (_quadPages.TryGetValue((page, clut), out var known)) return known;
+        var vram = WorldMapScene.LoadVram(_music.Sound.Disc, _map);
+        var decoded = vram.DecodePage(page, clut);
+        using var image = Image.CreateFromData(decoded.Width, decoded.Height, false, Image.Format.Rgba8, decoded.Pixels);
+        return _quadPages[(page, clut)] = ImageTexture.CreateFromImage(image);
+    }
+
+    /// <summary>A map draw's linked primitives (<see cref="WorldMapQuad"/>, in the GPU's order) at their depth under
+    /// <paramref name="key"/>, projected with the GTE offset y <paramref name="centreY"/>: texels from the record's VRAM through
+    /// each primitive's CLUT, modulated by its colour (0x80 leaves them); a semi-transparent one blends by its draw word's abr
+    /// (0 half, 1 add, 2 subtract, 3 add a quarter), an opaque one replaces the frame where its texel is not 0.</summary>
+    private void PresentQuads(string key, IReadOnlyList<WorldMapQuad> quads, int centreY)
+    {
+        if (!_quadPolygons.TryGetValue(key, out var polygons)) _quadPolygons[key] = polygons = new();
+        polygons.Clear();
+        foreach (var k in quads)
+        {
+            var texture = QuadPage(k.Page, k.Clut); float width = texture.GetWidth(), height = texture.GetHeight();
+            Vector2 Screen(int x, int y) => new(x - WorldMapParticleDraw.OffsetX + SceneCentreX, y - centreY + _shownCentre);
+            Vector2 Texel(ushort uv) => new((uv & 0xff) / width, (uv >> 8) / height);
+            var tint = new Color(k.R / 128f, k.G / 128f, k.B / 128f);
+            var blend = CanvasItemMaterial.BlendModeEnum.Mix;
+            if (k.SemiTransparent)
+            {
+                int abr = k.Page >> 5 & 3; float strength;
+                (blend, strength) = abr switch { 1 => (CanvasItemMaterial.BlendModeEnum.Add, 1f), 2 => (CanvasItemMaterial.BlendModeEnum.Sub, 1f), 3 => (CanvasItemMaterial.BlendModeEnum.Add, .25f), _ => (CanvasItemMaterial.BlendModeEnum.Mix, .5f) };
+                tint = abr == 0 ? new Color(tint.R, tint.G, tint.B, strength) : new Color(tint.R * strength, tint.G * strength, tint.B * strength);
+            }
+            polygons.Add(new ScreenPolygon(texture, [Screen(k.X0, k.Y0), Screen(k.X1, k.Y1), Screen(k.X2, k.Y2), Screen(k.X3, k.Y3)],
+                [Texel(k.Uv0), Texel(k.Uv1), Texel(k.Uv2), Texel(k.Uv3)], [tint, tint, tint, tint], k.Depth / 64f, blend));
+        }
+        if (polygons.Count == 0) { _scene.HideScreenPolygons(key); return; }
+        if (_scene.ShowScreenPolygons(key, polygons) != Error.Ok) throw new InvalidOperationException($"The map's {key} could not be drawn.");
+    }
+
     private readonly List<WorldMapParticlePacket> _cutscenePackets = new();
     private readonly Dictionary<Node3D, string> _packetLooks = new();
     private readonly Dictionary<(MeshInstance3D, int), BaseMaterial3D> _modelMaterials = new();
