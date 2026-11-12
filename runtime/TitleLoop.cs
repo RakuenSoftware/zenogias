@@ -224,6 +224,8 @@ public partial class TitleLoop : Node
     public override void _PhysicsProcess(double delta)
     {
         AdvancePlayTime(delta);
+        // While a menu module owns the pad the driver still reads it every vertical blank (DiscMenuOpen: the field waits).
+        if (DiscFields && _discMenuOwner is { } menuField && IsInstanceValid(menuField) && menuField.State != null) menuField.State.Input.Track(SourceButtons());
         if (Paused || Failure != "" || GetTree().Paused) return;
         if (Title != null && FieldId < 0)
         {

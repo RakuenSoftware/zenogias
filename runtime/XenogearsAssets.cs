@@ -92,7 +92,10 @@ public partial class XenogearsAssets : Node
         Revision=unchecked(Revision+1);
         if (RootPath.Length > 0 && !RootPath.EndsWith('/')) RootPath += "/";
         _characterImages.Clear(); _portraitImages.Clear(); Failure = "";
-        if (!FileAccess.FileExists(RootPath + "manifest.json"))
+        // The disc path runs from the copy install alone. An old converted install left beside it is not read: verifying it
+        // hashed every converted file (gigabytes) on the main thread at each launch, so the window froze before it drew.
+        bool converted = OS.GetEnvironment("XENO_DISC_FIELDS") == "0" || Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--converted-fields");
+        if (!FileAccess.FileExists(RootPath + "manifest.json") || CopiedDiscsInstalled && !converted)
         {
             // The copy install alone runs the game: the disc path reads every scene from the copied discs and the load
             // screen from the menu program (Xeno.Menu.MenuTitleScreen). No converted content is needed.

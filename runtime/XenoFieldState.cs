@@ -137,6 +137,14 @@ public sealed class FieldInputState
         _framePressed|=pressed&EnabledMask; _frameRepeat|=repeat&EnabledMask;
         SetButtons(raw);
     }
+    /// <summary>The pad driver's vsync step while another program owns the pad (a menu module over the field): the driver
+    /// keeps reading the pad (8003634c every vertical blank), so the previous-poll word follows it and a button still held
+    /// when the field resumes is not a new press. Nothing is gathered for the field.</summary>
+    public void Track(int raw)
+    {
+        _previousPoll=raw; Raw=raw; int buttons=raw&EnabledMask;
+        if (Buttons!=buttons) { Buttons=buttons; Serial++; }
+    }
     /// <summary>80035db0: the pad driver's poll queue (8005937c..80059384, its 16 entries) and current words start over: the
     /// polls queued since the frame's gathering (80074700) are not gathered.</summary>
     public void ResetQueue() { _framePressed=_frameRepeat=0; }

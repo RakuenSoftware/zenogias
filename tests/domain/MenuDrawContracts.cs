@@ -339,56 +339,71 @@ internal static class MenuDrawContracts
     }
 
     /// <summary>
-    /// The title's added Settings entry (<see cref="MenuTitleScreen"/>): with it drawn, the retail packets are unchanged and in
-    /// retail order (the screen with the Settings packets removed equals the retail recording, cursor on Continue), and the
-    /// fourth row has the third's packet forms and spacing: the title arc's places are the top level's (so its entry 3 is
-    /// the arc's next place), the orb is the third orb's packet (same size, texels, CLUT, page; selected: the selected
-    /// form) moved by the arc's step, the label is opaque raw POLY_FT4s (the label glyphs' form) starting at the third
-    /// label's offset from its orb, one 8 x 8 letter per 8 pixels, and the cursor on it is the cursor's packets at table
-    /// index 3.
+    /// The title's added Settings entry underneath Sound (<see cref="MenuTitleScreen"/>, the owner's decision of 2026-11-12):
+    /// with it drawn, the retail packets keep their shapes and retail order, moved only up by the block's raise (the screen
+    /// with the Settings packets removed equals the retail recording with every vertex raised; the backdrop stays); the raise
+    /// is the fewest lines that keep the fourth row inside the 224-line frame; the fourth row is one arc step below Sound (the
+    /// step Continue to Sound, on the orbs and the cursor table): its orb is Sound's orb packet (same size, texels, CLUT,
+    /// page; selected: the selected form) moved by that step, the label is opaque raw POLY_FT4s (the label glyphs' form) at
+    /// Sound's label offset from its orb, each letter's ink one column after the previous one, and the cursor on it is the
+    /// cursor's packets at Sound's place moved by the cursor table's step.
     /// </summary>
     private static void TitleSettings(MenuProgram program, string[] retail, List<string> failures, JsonElement screen, MenuVram vram)
     {
         static string[] Lines(System.Collections.Generic.IEnumerable<MenuPacket> packets) => packets.SelectMany(static p => p.Lines()).ToArray();
         static (int X, int Y) Corner(MenuPacket p) => ((short)(p.Words[1] & 0xffff), (short)(p.Words[1] >> 16));
         void Fail(string what) => failures.Add("title Settings: " + what);
-        for (int entry = 0; entry < MenuTitleScreen.Entries; entry++)
-            if (program.Word(MenuTitleScreen.ArcTable + (uint)entry * 8) != program.Word(MenuMainScreen.ArcTable + (uint)entry * 8)) Fail($"title arc entry {entry} is not the top level's place");
+        int raise = MenuTitleScreen.Raise(program, vram);
+        // A retail line with every vertex raised (textured quads: the four corners; draw modes and the full-frame backdrop
+        // are not moved).
+        string Raised(string line)
+        {
+            if (!line.StartsWith("2c", StringComparison.Ordinal) && !line.StartsWith("2d", StringComparison.Ordinal) && !line.StartsWith("2e", StringComparison.Ordinal) && !line.StartsWith("2f", StringComparison.Ordinal)) return line;
+            var parts = line.Split(' ');
+            var corners = parts[2].Trim('(', ')').Split(")(").Select(static c => c.Split(',').Select(int.Parse).ToArray());
+            parts[2] = string.Concat(corners.Select(c => $"({c[0]},{c[1] - raise})"));
+            return string.Join(' ', parts);
+        }
         var table = new MenuOrderTable(); MenuTitleScreen.Draw(program, MenuTitleScreen.Continue, table, vram);
-        var label = new List<MenuPacket>(); MenuTitleScreen.SettingsLabel(program, vram, label.Add);
-        var orb = new List<MenuPacket>(); MenuTitleScreen.SettingsOrb(program, orb.Add, false);
+        var label = new List<MenuPacket>(); MenuTitleScreen.SettingsLabel(program, vram, label.Add, raise);
+        var orb = new List<MenuPacket>(); MenuTitleScreen.SettingsOrb(program, orb.Add, false, raise);
         var row = Lines(label.Concat(orb)).ToHashSet();
         var drawn = Lines(table.Drawn());
         var without = drawn.Where(line => !row.Contains(line)).ToArray();
-        if (!without.SequenceEqual(retail)) Fail("the retail rows changed when the fourth row is drawn");
+        if (!without.SequenceEqual(retail.Select(Raised))) Fail("the retail rows are not the retail packets raised by " + raise);
         if (drawn.Length != retail.Length + label.Count + orb.Count) Fail($"{drawn.Length - retail.Length} packets added, expected {label.Count + orb.Count}");
-        // The third row's packets.
-        var third = new List<MenuPacket>(); program.Glyphs.Emit(third.Add, program.Word(MenuTitleScreen.ArcTable + MenuTitleScreen.NewGame * 8), 0xa0, 0x96);
-        var thirdLabel = new List<MenuPacket>(); program.Glyphs.Emit(thirdLabel.Add, program.Word(MenuTitleScreen.ArcTable + MenuTitleScreen.NewGame * 8 + 4), 0xa0, 0x96);
-        var step = (X: Corner(orb[0]).X - Corner(third[0]).X, Y: Corner(orb[0]).Y - Corner(third[0]).Y);
-        var nextPlace = new List<MenuPacket>(); program.Glyphs.Emit(nextPlace.Add, program.Word(MenuMainScreen.ArcTable + 3 * 8), 0xa0, 0x96);
-        if (orb.Count != 1 || third.Count != 1) Fail("an orb is not one packet");
+        // Inside the frame, and no lower raise would be.
+        int bottom = table.Drawn().Where(static p => p.Code is >= 0x2c and <= 0x2f).Max(static p => new[] { 1, 3, 5, 7 }.Max(i => (int)(short)(p.Words[i] >> 16)));
+        if (bottom > MenuTitleScreen.FrameHeight) Fail($"the block reaches line {bottom}, past the frame");
+        if (raise > 0 && bottom != MenuTitleScreen.FrameHeight) Fail($"raised {raise} lines but the block ends at line {bottom}, not at the frame's last");
+        // Sound's (the retail last row's) packets, raised.
+        var sound = new List<MenuPacket>(); program.Glyphs.Emit(sound.Add, program.Word(MenuTitleScreen.ArcTable + MenuTitleScreen.Sound * 8), 0xa0, 0x96 - raise);
+        var continueOrb = new List<MenuPacket>(); program.Glyphs.Emit(continueOrb.Add, program.Word(MenuTitleScreen.ArcTable + MenuTitleScreen.Continue * 8), 0xa0, 0x96 - raise);
+        var soundLabel = new List<MenuPacket>(); program.Glyphs.Emit(soundLabel.Add, program.Word(MenuTitleScreen.ArcTable + MenuTitleScreen.Sound * 8 + 4), 0xa0, 0x96 - raise);
+        var step = (X: Corner(orb[0]).X - Corner(sound[0]).X, Y: Corner(orb[0]).Y - Corner(sound[0]).Y);
+        var arcStep = (X: Corner(sound[0]).X - Corner(continueOrb[0]).X, Y: Corner(sound[0]).Y - Corner(continueOrb[0]).Y);
+        if (step != arcStep) Fail($"the fourth row is {step} from Sound, the arc's last step is {arcStep}");
+        if (orb.Count != 1 || sound.Count != 1) Fail("an orb is not one packet");
         else
         {
             for (int i = 0; i < 9; i++)
             {
-                uint mine = orb[0].Words[i], theirs = third[0].Words[i];
+                uint mine = orb[0].Words[i], theirs = sound[0].Words[i];
                 // Corner words (1, 3, 5, 7) move by the step; the rest (code, texels, CLUT, page) are the same.
                 if (i % 2 == 1) theirs = (uint)(ushort)((short)(theirs & 0xffff) + step.X) | (uint)(ushort)((short)(theirs >> 16) + step.Y) << 16;
-                if (mine != theirs) Fail($"orb word {i} is {mine:x8}, the third orb's form {theirs:x8}");
+                if (mine != theirs) Fail($"orb word {i} is {mine:x8}, Sound's orb form {theirs:x8}");
             }
-            if (!orb[0].Words.SequenceEqual(nextPlace[0].Words)) Fail("the fourth orb is not the arc's next place");
-            var selected = new List<MenuPacket>(); MenuTitleScreen.SettingsOrb(program, selected.Add, true);
-            var thirdSelected = new List<MenuPacket>(); program.Glyphs.Emit(thirdSelected.Add, program.Word(MenuTitleScreen.ArcTable + MenuTitleScreen.NewGame * 8) + 0xd, 0xa0, 0x96);
-            for (int i = 0; i < 9; i += 2) if (i > 0 && selected[0].Words[i] != thirdSelected[0].Words[i]) Fail($"selected orb word {i} differs from the third's selected form");
+            var selected = new List<MenuPacket>(); MenuTitleScreen.SettingsOrb(program, selected.Add, true, raise);
+            var soundSelected = new List<MenuPacket>(); program.Glyphs.Emit(soundSelected.Add, program.Word(MenuTitleScreen.ArcTable + MenuTitleScreen.Sound * 8) + 0xd, 0xa0, 0x96 - raise);
+            for (int i = 0; i < 9; i += 2) if (i > 0 && selected[0].Words[i] != soundSelected[0].Words[i]) Fail($"selected orb word {i} differs from Sound's selected form");
         }
         var places = MenuTitleScreen.LetterPlaces(program, vram, out _);
         var labelOffset = (X: Corner(label[0]).X - places[0] - Corner(orb[0]).X, Y: Corner(label[0]).Y - Corner(orb[0]).Y);
-        var thirdOffset = (X: Corner(thirdLabel[0]).X - Corner(third[0]).X, Y: Corner(thirdLabel[0]).Y - Corner(third[0]).Y);
-        if (labelOffset != thirdOffset) Fail($"label offset {labelOffset} from its orb, the third's {thirdOffset}");
+        var soundOffset = (X: Corner(soundLabel[0]).X - Corner(sound[0]).X, Y: Corner(soundLabel[0]).Y - Corner(sound[0]).Y);
+        if (labelOffset != soundOffset) Fail($"label offset {labelOffset} from its orb, Sound's {soundOffset}");
         for (int i = 0; i < label.Count; i++)
         {
-            if (label[i].Code != thirdLabel[0].Code || label[i].Words.Length != thirdLabel[0].Words.Length) Fail($"letter {i} is GPU command {label[i].Code:x2}, the third label's {thirdLabel[0].Code:x2}");
+            if (label[i].Code != soundLabel[0].Code || label[i].Words.Length != soundLabel[0].Words.Length) Fail($"letter {i} is GPU command {label[i].Code:x2}, Sound's label {soundLabel[0].Code:x2}");
             if (i > 0)
             {
                 // Ink one column after the previous letter's ink (the ink read from the VRAM checked against retail below).
@@ -397,17 +412,20 @@ internal static class MenuDrawContracts
                 if (Corner(label[i]).X + first != Corner(label[i - 1]).X + previousLast + 2 || Corner(label[i]).Y != Corner(label[0]).Y) Fail($"letter {i}'s ink does not start one column after letter {i - 1}'s");
             }
         }
+        // The cursor on the fourth row: the cursor's packets at Sound's table place moved by the table's last step, raised.
         var cursorTable = new MenuOrderTable(); MenuTitleScreen.Draw(program, MenuTitleScreen.Settings, cursorTable, vram);
-        var cursor = new List<MenuPacket>(); MenuMainScreen.Cursor(program, MenuTitleScreen.Settings, cursor.Add);
-        var cursorThird = new List<MenuPacket>(); MenuMainScreen.Cursor(program, MenuTitleScreen.NewGame, cursorThird.Add);
-        if (!Lines(cursorTable.Drawn()).Contains(Lines(cursor)[^1]) || cursor.Count != cursorThird.Count || cursor[^1].Words[2] != cursorThird[^1].Words[2] || cursor[^1].Words[4] != cursorThird[^1].Words[4]) Fail("the cursor on the fourth row is not the cursor's form at table index 3");
+        int X(int e) => program.Word(MenuTitleScreen.CursorX + (uint)e * 4);
+        int Y(int e) => program.Word(MenuTitleScreen.CursorY + (uint)e * 4);
+        var cursor = new List<MenuPacket>(); MenuMainScreen.CursorAt(program, 2 * X(MenuTitleScreen.Sound) - X(MenuTitleScreen.Continue), 2 * Y(MenuTitleScreen.Sound) - Y(MenuTitleScreen.Continue) - raise, cursor.Add);
+        var cursorSound = new List<MenuPacket>(); MenuMainScreen.Cursor(program, MenuTitleScreen.Sound, cursorSound.Add);
+        if (!Lines(cursorTable.Drawn()).Contains(Lines(cursor)[^1]) || cursor.Count != cursorSound.Count || cursor[^1].Words[2] != cursorSound[^1].Words[2] || cursor[^1].Words[4] != cursorSound[^1].Words[4]) Fail("the cursor on the fourth row is not the cursor's form one table step below Sound's place");
         if (failures.Any(static f => f.StartsWith("title Settings", StringComparison.Ordinal))) return;
         // The letters' texels against the VRAM the retail load screen has filled (the oracle records the alphabet with it).
         int before = failures.Count; var (texels, _) = CompareTexels(screen, Lines(label), vram.Vram, "title Settings label", failures);
         if (failures.Count != before) return;
         // Each 8 x 8 quad samples its 9 x 9 texel rectangle (the compare takes the corner texels inclusive).
         if (texels != label.Count * 9 * 9) { Fail($"{texels} label texels found in the retail VRAM, {label.Count * 9 * 9} sampled"); return; }
-        Console.WriteLine($"MENU_DRAW_TITLE_SETTINGS rows=4 retail_rows=equal added={label.Count + orb.Count} orb=third_form step=({step.X},{step.Y}) arc_place=next label=2d x{label.Count} offset=({labelOffset.X},{labelOffset.Y})=third letters=ink+1 width={MenuTitleScreen.SettingsWidth(program, vram)} letter_texels={texels} equal cursor=index3");
+        Console.WriteLine($"MENU_DRAW_TITLE_SETTINGS rows=4 order=new_game,continue,sound,settings fourth=below_sound raise={raise} bottom={bottom} retail_rows=raised_equal added={label.Count + orb.Count} orb=sound_form step=({step.X},{step.Y})=arc_last label=2d x{label.Count} offset=({labelOffset.X},{labelOffset.Y})=sound letters=ink+1 width={MenuTitleScreen.SettingsWidth(program, vram)} letter_texels={texels} equal cursor=sound_place+step");
     }
 
     /// <summary>The VRAM the menu program has filled when the screen is drawn (same New Game state).</summary>

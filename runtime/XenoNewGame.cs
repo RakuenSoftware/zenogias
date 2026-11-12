@@ -211,6 +211,12 @@ public static class XenoNewGame
         return data;
     }
 
+    /// <summary>The field the field mode starts in at power-on: the image's resume field (+0x231a), which the field mode's
+    /// start reads from the save record (80078044..80078084); the kernel image names the title field.</summary>
+    public static int InitialField(XenoDisc disc) => BinaryPrimitives.ReadUInt16LittleEndian(StateImage(disc).AsSpan(XenoSaveRecord.Resume)) & 0x3fff;
+    /// <summary>The image's +0x2320 word, variable 2 of the field mode's first field (80078084).</summary>
+    public static int InitialEntry(XenoDisc disc) => BinaryPrimitives.ReadUInt16LittleEndian(StateImage(disc).AsSpan(XenoSaveRecord.Resume + 6));
+
     /// <summary>The campaign fields of the image, named as the campaign loader reads them.</summary>
     public static JsonObject World(ReadOnlySpan<byte> data)
     {

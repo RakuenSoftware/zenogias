@@ -44,15 +44,18 @@ public partial class TitleScreen : Control
     private void OnMenuFocusChanged() => _loop.MenuActivity();
     private void OnNewGamePressed() { if (LoadScreen) { _loop.DiscLoadSelected(0); return; } _loop.MenuActivity(); _loop.MenuSelected(0); }
     private void OnContinuePressed() { _loop.MenuActivity(); _loop.OpenSaveSlots(false); }
-    private void OnSoundPressed() { _loop.MenuActivity(); GetNode<OptionButton>("Sound/Choice").Select(_loop.SoundMode); Sound.PopupCentered(); _loop.Paused = true; }
+    /// <summary>The pause state when the Sound or Settings dialog opened, restored when it closes: over the disc path's
+    /// load screen the field is already held by its menu module, and unpausing it there served the menu request again.</summary>
+    private bool _pausedBeforeDialog;
+    private void OnSoundPressed() { _loop.MenuActivity(); GetNode<OptionButton>("Sound/Choice").Select(_loop.SoundMode); Sound.PopupCentered(); _pausedBeforeDialog = _loop.Paused; _loop.Paused = true; }
     private void OnSoundConfirmed() { _loop.SoundMode = GetNode<OptionButton>("Sound/Choice").Selected; _loop.ApplyAudio(); _loop.SavePreferences(); OnSoundClosed(); }
-    private void OnSoundClosed() { _loop.Paused = false; _loop.MenuActivity(); Menu.GetNode<Button>("Sound").GrabFocus(); }
+    private void OnSoundClosed() { _loop.Paused = _pausedBeforeDialog; _loop.MenuActivity(); Menu.GetNode<Button>("Sound").GrabFocus(); }
     private void OnSettingsPressed()
     {
-        _loop.MenuActivity(); GetNode<Godot.Range>("Settings/Scroll/Options/Volume").SetValueNoSignal(_loop.Volume * 100); GetNode<GraphicsSettings>("Settings/Scroll/Options/Graphics").Refresh(); RefreshPacks(); Settings.PopupCenteredClamped(new Vector2I(820, 600), .9f); _loop.Paused = true; GetNode<Control>("Settings/Scroll/Options/Graphics/Fullscreen").GrabFocus();
+        _loop.MenuActivity(); GetNode<Godot.Range>("Settings/Scroll/Options/Volume").SetValueNoSignal(_loop.Volume * 100); GetNode<GraphicsSettings>("Settings/Scroll/Options/Graphics").Refresh(); RefreshPacks(); Settings.PopupCenteredClamped(new Vector2I(820, 600), .9f); _pausedBeforeDialog = _loop.Paused; _loop.Paused = true; GetNode<Control>("Settings/Scroll/Options/Graphics/Fullscreen").GrabFocus();
     }
     private void OnVolumeChanged(double value) { _loop.Volume = (float)value / 100; _loop.ApplyAudio(); }
-    private void OnSettingsClosed() { _loop.Paused = false; _loop.SavePreferences(); _loop.MenuActivity(); Menu.GetNode<Button>("Settings").GrabFocus(); }
+    private void OnSettingsClosed() { _loop.Paused = _pausedBeforeDialog; _loop.SavePreferences(); _loop.MenuActivity(); Menu.GetNode<Button>("Settings").GrabFocus(); }
     private void RefreshPacks()
     {
         _assets.ScanPacks(); var list = GetNode<ItemList>("Settings/Scroll/Options/Packs"); list.Clear(); var ordered = new List<ContentPack>();

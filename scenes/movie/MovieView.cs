@@ -25,11 +25,22 @@ public partial class MovieView : Control
     private int _finalFrame;
     private PresentationReceipt? _titleReceipt, _fieldReceipt;
     private FieldMovieState? _fieldMovie;
+    private XenoBootProgram? _boot;
+    private int _bootTicks;
+    /// <summary>The frame on screen (-1 before the first).</summary>
+    public int ShownFrame => Disc?.CurrentFrame ?? -1;
     private TitleLoop _loop = null!;
     private XenogearsAssets _assets = null!;
     public override void _Ready()
     {
         _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); Player = GetNode<VideoStreamPlayer>("Frame/Aspect/Player");
+        if (TitleLoop.DiscFields && _loop.Boot is { } boot)
+        {
+            _boot = boot; Skippable = false; // the boot loop reads the pad itself (800769a4)
+            PlayDisc(new StrStream(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1).Movie(boot.MovieFile), XenoBootProgram.Sector, XenoBootProgram.FirstFrame, XenoBootProgram.AudioChannel));
+            GD.Print($"XENO_BOOT movie_start file={boot.MovieFile} first={XenoBootProgram.FirstFrame} last={XenoBootProgram.LastFrame}");
+            return;
+        }
         if (TitleLoop.DiscFields && _loop.Title?.Movie is { } discMovie)
         {
             _titleReceipt = _loop.Title.MovieReceipt;
@@ -74,6 +85,15 @@ public partial class MovieView : Control
     public override void _PhysicsProcess(double delta)
     {
         if (Leaving) return;
+        if (_boot != null && Disc != null)
+        {
+            // One pass of the boot movie loop per field-rate frame (two vertical blanks: 8004b54c(1) twice per pass).
+            if ((_bootTicks++ & 1) != 0) return;
+            if (Disc.CurrentFrame >= 0) _boot.Frame(Disc.CurrentFrame);
+            if (!Disc.Playing && _boot.Ending == 0) _boot.Frame(XenoBootProgram.LastFrame); // the stream ended before the last frame
+            if (_boot.Pass(TitleLoop.SourceButtons())) { Leaving = true; Disc.Stop(); _loop.BootFinished(_boot); }
+            return;
+        }
         if (Disc != null)
         {
             if (_titleReceipt != null && _finalFrame > 0 && Disc.CurrentFrame >= _finalFrame) OnFinished();
