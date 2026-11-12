@@ -155,7 +155,7 @@ class Field:
         # Field frames: each call of the field frame 8007554c (its scripts 800739c0 -> 8008110c -> 800a2030, its draw) is one,
         # the port's DiscFieldView.Tick; the field mode's start runs 0x20 of them (80079160..800791dc) before the main
         # loop's (800782dc). The frame drawn by field frame k is field frame k. --dump renders the field frames it names.
-        self.passes = 0; self.dumps = set(dumps); self.out = out; self.dumped = {}; self.draw_frames = bool(dumps)
+        self.passes = 0; self.dumps = set(dumps); self.out = out; self.dumped = {}; self.draw_frames = bool(dumps); self.feedback = False
         self.site = 0
         def field_frame(m): self.passes += 1; self.site = m.reg_read(UC_MIPS_REG_RA) - 8
         self.watch = {0x8007554c: field_frame}
@@ -294,7 +294,16 @@ class Field:
         # the distortion) sees the frames before it.
         from retail_frame_raster import Gpu
         env = frame['drawenv'] or dict(clip=[0, 0, 320, 224], offset=[0, 0])
-        drawn = Gpu(self.vram, env['clip'], env['offset'], into_vram=True).run(frame['prims']) if self.draw_frames else None
+        # (Drawing costs seconds a frame in Python: frames are drawn from two before the first dump, and every frame once one
+        # samples the frame buffer area x < 320 with a texture page.)
+        def page(p):   # a textured polygon's tpage (word 4, or word 5 when shaded), else None
+            if len(p) < 24 or (p[3] & 0xe4) != 0x24: return None
+            at = 22 if p[3] & 0x10 else 18
+            return p[at] | p[at + 1] << 8
+        if self.draw_frames and not self.feedback and any((t := page(p)) is not None and (t & 0xf) * 64 < 320 for p in frame['prims']):
+            self.feedback = True
+        draw = self.draw_frames and (self.feedback or self.passes >= min(self.dumps) - 2)
+        drawn = Gpu(self.vram, env['clip'], env['offset'], into_vram=True).run(frame['prims']) if draw else None
         if self.passes in self.dumps and self.passes not in self.dumped:
             name = self.out / ('retail-f%04d' % self.passes)
             drawn.save(str(name) + '.png')
