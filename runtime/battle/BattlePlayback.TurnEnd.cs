@@ -125,27 +125,43 @@ public sealed partial class BattlePlayback
     /// <summary>The pose the sprite had when the turn-end popup started (800be5a8, +af), restored at its end.</summary>
     private int _resultPose;
 
-    /// <summary>800be538(slot, hp, ep, fuel), called by 80085b58 (80072220) before the end poses, only for a slot with a sprite
-    /// record (800ccb3c[slot]): the sprite plays animation 0ah (800245d8) while the hit numbers run. Its three numbers (800bd3ac
-    /// with 800c3610 = 1: HP kind 0, EP kind 1, fuel kind 0ah) start in one frame and each one first ends the sprite's
-    /// previous number (800bd3fc..800bd418: +0ch = 800bd7a0 unlinks and frees it), so the last is the one shown
-    /// (<see cref="Xeno.Combat.BattleDamageDisplays"/>, begun by the rules). A Gear body record is not given the pose.</summary>
+    /// <summary>800be538(slot, hp, ep, fuel), called by 80085b58 (80072220) before the end poses whenever 8009ada0 returned
+    /// results: nothing at all when the slot has no drawing record (800ccb3c[slot] = 0, <see cref="Bodies"/>). Otherwise the
+    /// record plays animation 0ah (800245d8: a Gear's body record has no set, +48 = 0, so the call only ends its program,
+    /// +64 = 0, and +af keeps its value) and the three numbers start on it in one frame (800bd3ac with 800c3610 = 1: HP kind
+    /// 0, EP kind 1, fuel kind 0ah, each only when nonzero); each one first ends the record's previous number
+    /// (800bd3fc..800bd418: +0ch = 800bd7a0 unlinks and frees it), so the last is the one shown.</summary>
     private void ShowResults(int slot)
     {
-        if (OnFoot(slot) is not { } task) { _turnEndStep = -1; return; }
-        _resultPose = (sbyte)task.U8(0xaf); Vm.StartAnimation(task, 0xa); _turnEndStep = -1;
+        _turnEndStep = -1;
+        var turnEnd = _encounter.State.TurnEnd;
+        if (Bodies[slot] is not { } record) { turnEnd.ResultSlot = -1; _turnEndStep = 0; return; }
+        _resultPose = (sbyte)record.U8(0xaf); Vm.StartAnimation(record, 0xa);
+        var p = _encounter.State[slot];
+        foreach (var (kind, amount) in ResultNumbers(turnEnd.ResultHp, turnEnd.ResultEp, turnEnd.ResultFuel))
+            if (!_encounter.State.Displays.Begin(slot, kind, amount & 0xffff, p.Position, p.SourceMirror))
+                throw new BattleEffectException($"800bd3ac: slot {slot}'s turn-end number (kind {kind}) did not start.");
     }
 
-    /// <summary>800be604..800be654: battle frames run until the hit numbers are gone (800bf6f8), then while the sprite is still
-    /// in animation 0ah; then it takes back the pose it had (800245d8(sprite, saved +af)).</summary>
+    /// <summary>800be5c0..800be5fc: the numbers 800be538 starts on a drawing record, in order: HP (kind 0), EP (1), fuel (0ah),
+    /// each only when nonzero.</summary>
+    public static System.Collections.Generic.IEnumerable<(int Kind, int Amount)> ResultNumbers(int hp, int ep, int fuel)
+    {
+        if (hp != 0) yield return (0, hp);
+        if (ep != 0) yield return (1, ep);
+        if (fuel != 0) yield return (10, fuel);
+    }
+
+    /// <summary>800be604..800be654: battle frames run until the hit numbers are gone (800bf6f8), then while the record is still
+    /// in animation 0ah (+af); then it takes back the value +af had (800245d8(record, saved +af)).</summary>
     private bool ResultsShown(int slot)
     {
         if (++_settleFrames > 0x800) throw new BattleEffectException($"800be604: the turn-end popup of slot {slot} does not end after {_settleFrames} frames.");
         if ((_encounter.State.Displays.ActiveMask & (1 << slot)) != 0) return false;
-        if (OnFoot(slot) is not { } task) { _settleFrames = 0; return true; }
-        if ((sbyte)task.U8(0xaf) == 0xa) return false;
+        if (Bodies[slot] is not { } record) { _settleFrames = 0; return true; }
+        if ((sbyte)record.U8(0xaf) == 0xa) return false;
         _settleFrames = 0;
-        Vm.StartAnimation(task, _resultPose);
+        Vm.StartAnimation(record, _resultPose);
         return true;
     }
 

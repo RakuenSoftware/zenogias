@@ -87,7 +87,7 @@ public partial class TitleLoop
         bool processing=view.Field.IsPhysicsProcessing(); var world=view.World!;
         // The world map's loop (80071904..80071914) writes 80059171 = 1 before the kernel menu 8001c634: saving is offered there.
         view.Tasks?.MenuOpening(world);
-        if (MainMenu.Present(world,MainMenuState.Variant(state),WorldMapMenuMode,()=>MapMainMenuClosed(view,processing))!=Error.Ok) { state.MainMenuRequested=false; return; }
+        if (MainMenu.Present(world,WorldMapMenuMode,()=>MapMainMenuClosed(view,processing))!=Error.Ok) { state.MainMenuRequested=false; return; }
         GD.Print($"DISC_MENUS main_menu open map=True request_mode={WorldMapMenuMode} members={MainMenu.State.Members} leader={MainMenu.Catalog!.Names[MainMenu.State.Party[MainMenu.State.Member]]}");
         Paused=true; view.Field.SetPhysicsProcess(false);
     }

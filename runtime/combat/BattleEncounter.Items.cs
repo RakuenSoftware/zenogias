@@ -7,7 +7,7 @@ public sealed partial class BattleEncounter
 {
     public bool OpenItems()
     {
-        if (!PlayerCanAct || !State.Controls.ItemsEnabled || !State.Controls.Ready || !State.Controls.ItemCommand || State.Selection.Stage!=BattleSelectionStage.Idle || (State[State.Cycle.Slot].Character.CommandsEnabled&0x10)!=0) return false;
+        if (!PlayerCanAct || !State.Controls.ItemsEnabled || !State.Controls.Ready || !State.Controls.ItemCommand || State.Selection.Stage!=BattleSelectionStage.Idle || (State[State.Cycle.Slot].CommandTable&0x10)!=0) return false;
         var result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.BuildItemInventory));if (!result.Succeeded) throw new InvalidOperationException(result.Error);
         var selection=State.Selection;selection.Kind=BattleSelectionKind.Items;selection.Stage=BattleSelectionStage.List;selection.Cursor=selection.Scroll=selection.Counter=0;selection.Pointer=4;selection.Target=-1;selection.Revision++;
         State.Controls.Ready=false;return true;
@@ -23,7 +23,7 @@ public sealed partial class BattleEncounter
     }
     public bool OpenTechniques()
     {
-        if(!PlayerCanAct || !State.Controls.Ready || !State.Controls.TechniqueCommand || State.Selection.Stage!=BattleSelectionStage.Idle || (State[State.Cycle.Slot].Character.CommandsEnabled&0x20)!=0)return false;
+        if(!PlayerCanAct || !State.Controls.Ready || !State.Controls.TechniqueCommand || State.Selection.Stage!=BattleSelectionStage.Idle || (State[State.Cycle.Slot].CommandTable&0x20)!=0)return false;
         var selection=State.Selection;selection.Kind=BattleSelectionKind.Techniques;selection.Stage=BattleSelectionStage.List;selection.Cursor=selection.Scroll=selection.Counter=0;selection.Pointer=4;selection.Target=-1;selection.Revision++;State.Controls.Ready=false;return true;
     }
     private bool SetSelectionButtons(int pressed)

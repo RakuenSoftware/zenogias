@@ -39,8 +39,6 @@ public sealed class FieldMenus
     /// into "changed" flags when it closes.</summary>
     public readonly int[] SeatsAtOpen = new int[3];
 
-    /// <summary>80059179: the main menu's body variant 800798bc writes (0 on foot, else the Gear menu or fe b7's value).</summary>
-    public int BodyVariant;
     /// <summary>The field main loop's L2 + R2 latch ($s4 of 80077e88): cleared on a frame with neither held (80078888), set
     /// when the pair calls 800798bc (800788bc), so one press asks once.</summary>
     public bool GearButtonLatched;
@@ -50,20 +48,26 @@ public sealed class FieldMenus
     public static int Variant(int menuOverride, bool gearGraphics, int material) =>
         menuOverride != None ? menuOverride & 0xff : !gearGraphics || (material & 0xc0) != 0 ? 1 : 0;
 
+    /// <summary>800798bc: writes <see cref="Variant"/> into the executable's body byte 80059179 (<paramref name="bodyByte"/>,
+    /// the campaign's <c>XenoWorld.GearBodyByte</c>). Called on L2 + R2 (800788b8), when a menu is served (80079e68) and on
+    /// every exit of the field main loop (80078abc).</summary>
+    public void StoreVariant(ref int bodyByte, bool gearGraphics, int material) => bodyByte = Variant(Override, gearGraphics, material);
+
     /// <summary>
     /// 80078810..80078934 of the field main loop: while the field stays (800adbd8, 800adbdc, 800adbe4 and 800adbec all -1)
     /// and nothing is busy (80078bc8), L2 and R2 held together (800afe9c bits 1 and 2) on a frame the controlled body's
-    /// update owned (800adb68) run 800798bc once per press (<see cref="GearButtonLatched"/>); with no menu request pending
-    /// (800adb64 = 0xff), the controlled body neither jumping nor falling (+0 bits 0x1800) and the on-foot variant
-    /// (80059179 = 0) the loop calls 800ace90 (<see cref="FieldInterpreter.GearToggle"/>): returns whether it does.
+    /// update owned (800adb68) run 800798bc once per press (<see cref="GearButtonLatched"/>) into the body byte 80059179
+    /// (<paramref name="bodyByte"/>); with no menu request pending (800adb64 = 0xff), the controlled body neither jumping nor
+    /// falling (+0 bits 0x1800) and the byte 0 (80078920) the loop calls 800ace90 (<see cref="FieldInterpreter.GearToggle"/>):
+    /// returns whether it does.
     /// </summary>
-    public bool GearButton(FieldControl control, bool busy, int held, bool controlTicked, bool gearGraphics, uint bodyFlags0, int material)
+    public bool GearButton(ref int bodyByte, FieldControl control, bool busy, int held, bool controlTicked, bool gearGraphics, uint bodyFlags0, int material)
     {
         if (control.ModuleExit != -1 || control.Running != -1 || control.Ready != -1 || busy || control.Exit != -1) return false;
         if ((held & 3) == 0) GearButtonLatched = false;
         if ((held & 1) == 0 || !controlTicked || (held & 2) == 0 || GearButtonLatched) return false;
-        BodyVariant = Variant(Override, gearGraphics, material); GearButtonLatched = true;              // 800788b8
-        return Request == None && (bodyFlags0 & 0x1800) == 0 && BodyVariant == 0;
+        StoreVariant(ref bodyByte, gearGraphics, material); GearButtonLatched = true;              // 800788b8
+        return Request == None && (bodyFlags0 & 0x1800) == 0 && bodyByte == 0;
     }
 
     /// <summary>The script opcodes' common tail (80093740..80093a64): the request, 8004f350 + 1.</summary>

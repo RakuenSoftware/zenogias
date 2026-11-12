@@ -56,7 +56,7 @@ public partial class ShopMenu
         if (!_portraitsLoaded)
         {
             // 801c55e0..801c5814: the party slots' portraits (work[33ch]+30h..), as the main menu loads them.
-            var party = new MainMenuState(); party.Open(state.Campaign!, 0, 0);
+            var party = new MainMenuState(); party.Open(state.Campaign!, 0);
             for (int slot = 0; slot < 3; slot++) if (party.Party[slot] >= 0) vram.Portrait(slot, party.Party[slot]);
             _portraitsLoaded = true;
         }

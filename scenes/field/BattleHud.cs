@@ -58,7 +58,7 @@ public sealed class BattleHud
         _field.HideScreenQuads("battle.items");
         if (encounter.PlayerCanAct && state.Selection.Stage == BattleSelectionStage.Idle)
         {
-            if (Interface.DrawMenu("battle.menu", state.Controls.Menu, encounter.CommandMapping, state[state.Cycle.Slot].Character.CommandsEnabled) != Error.Ok) throw new InvalidOperationException("Cannot draw the original command ring.");
+            if (Interface.DrawMenu("battle.menu", state.Controls.Menu, encounter.CommandMapping, state[state.Cycle.Slot].CommandTable) != Error.Ok) throw new InvalidOperationException("Cannot draw the original command ring.");
         }
         else _field.HideScreenQuads("battle.menu");
     }

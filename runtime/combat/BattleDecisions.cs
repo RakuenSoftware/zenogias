@@ -68,11 +68,6 @@ public sealed class TurnCycle
     public TurnKind Kind;
     public BattlePhase Result;
     public int Slot = -1, PostIndex;
-    /// <summary>The turn is a follow-up turn (80072324 -> 80071b94(1)): an enemy's decision (800799c8) is skipped and the
-    /// preset plan (context type 4, animation 17h) is played.</summary>
-    public bool FollowUp;
-    /// <summary>The next slot of 800d39e0 the follow-up pass visits (80072340..800723bc, slots 3..10).</summary>
-    public int FollowUpNext = 3;
     public long TimeSeen, Requested, Completed;
     public int[] Party { get; init; } = [0, 1, 2];
     public int[] Enemies { get; init; } = [3, 4, 5, 6, 7, 8, 9, 10];

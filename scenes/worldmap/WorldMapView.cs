@@ -86,6 +86,7 @@ public partial class WorldMapView : Node3D
         Field.CameraFollowHeightHold = true; Field.EventControlledInput = true;
         // Every formation a region names is read from the disc when the battle starts (BattleHandoff.Encounters).
         var owner = new WorldMapEncounters(package, true); state.WorldMap = owner;
+        owner.SetUpBodyByte(campaign);   // 80072918..80072938
         // The map party leader walks at the retail speed (map units per 30 Hz frame, 0x8008a384), 64 map units to the metre.
         Field.MovementSpeed = package.Program.FootSpeed * 30f / 64f;
         var source = _assets.Discs.Disc(disc); var characters = new Dictionary<int, string>(); var gears = new Dictionary<int, string>();

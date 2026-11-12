@@ -257,7 +257,7 @@ internal static class MenuDrawContracts
         var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).Where(static c => c != 8).ToArray();
         var cards = screen.TryGetProperty("card", out var card) ? card.EnumerateObject().ToDictionary(static f => f.Name, static f => Convert.FromHexString(f.Value.GetString()!)) : [];
         int ticks = screen.TryGetProperty("card_calls", out var calls) ? calls.GetInt32() : 1;
-        var menu = new MainMenuState(); menu.Open(world, 0, RequestMode(screen));
+        var menu = new MainMenuState(); menu.Open(world,RequestMode(screen));
         if (codes.Length == 0) throw new Exception("The File script has no input.");
         var files = new List<byte[]>(); FileScreenState? options = null; FileSaveChoice? save = null; (int, byte[])? written = null;
         foreach (int code in codes)
@@ -435,7 +435,7 @@ internal static class MenuDrawContracts
     private static string[]? Animated(string name, XenoDisc disc, MenuProgram program, JsonElement screen, int frame)
     {
         var world = Played(disc, screen); var table = new MenuOrderTable();
-        var state = new MainMenuState(); state.Open(world, 0, RequestMode(screen));
+        var state = new MainMenuState(); state.Open(world,RequestMode(screen));
         switch (name)
         {
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
@@ -525,7 +525,7 @@ internal static class MenuDrawContracts
     private static string[]? Draw(string name, XenoDisc disc, MenuProgram program, JsonElement screen)
     {
         var world = Played(disc, screen); var table = new MenuOrderTable();
-        var state = new MainMenuState(); state.Open(world, 0, RequestMode(screen));
+        var state = new MainMenuState(); state.Open(world,RequestMode(screen));
         switch (name)
         {
             case "main" or "main-party": MenuMainScreen.Draw(program, MenuViews.Main(world, state.Party, state.Cursor, 0), table); break;
@@ -728,7 +728,7 @@ internal static class MenuDrawContracts
     /// <summary>The VRAM the menu program has filled when the screen is drawn (same New Game state).</summary>
     private static MenuVram Vram(string name, XenoDisc disc, MenuProgram program, JsonElement screen)
     {
-        var world = Played(disc, screen); var state = new MainMenuState(); state.Open(world, 0, RequestMode(screen));
+        var world = Played(disc, screen); var state = new MainMenuState(); state.Open(world,RequestMode(screen));
         var vram = new MenuVram(program, XenoFont.Load(disc), disc); var installed = XenoNames.Load(disc);
         if (name.StartsWith("party", StringComparison.Ordinal))
         {
