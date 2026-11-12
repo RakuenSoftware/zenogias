@@ -61,7 +61,10 @@ public sealed class BattlingOverlay : IFieldWindowSink
         // 8007e634: [800926e0] = GetClut of the font TIM's CLUT, [800926e4] = GetTPage(0, 1, its pixels).
         _fontClut=MenuPacket.Clut(clut.X,clut.Y); _fontPage=MenuPacket.Page(0,1,font.Pixels.X,font.Pixels.Y);
         // 800853ec: 80033698(0x140, 0xff), the text colours the strips' CLUTs name.
-        FieldWindowPackets.UploadTextPalette(vram,executable,BattlingScript.TextPaletteX,BattlingScript.TextPaletteY);
+        var palette=new PsxVram();
+        FieldWindowPackets.UploadTextPalette(palette,executable,BattlingScript.TextPaletteX,BattlingScript.TextPaletteY);
+        var colours=palette.Read(BattlingScript.TextPaletteX,BattlingScript.TextPaletteY,32,1);
+        Upload(BattlingScript.TextPaletteX,BattlingScript.TextPaletteY,32,1,colours);
     }
 
     /// <summary>The frame buffer index 800928a0 (toggled by each swap, 80088f24); retail keeps two copies of each packet.</summary>

@@ -43,16 +43,25 @@ public static class BattlingDrawContracts
             overlay.FireStart();
             var script=scenario.GetProperty("script").EnumerateArray().Select(static x => (ushort)x.GetInt32()).ToArray();
             ushort previous=0; int counter=0, frame=0;
+            // The generator as retail's first frame found it: 112 draws (the first fire step) before the seed its draw left.
+            // The program start's draws before the menu loop (1176 from the boot's seed 0) are not modelled by the port's
+            // start, so the replay starts from retail's state.
+            uint seed=scenario.GetProperty("frames")[0].GetProperty("seed").GetUInt32();
+            for (int draw=0;draw<112;draw++) seed=unchecked((seed-0x3039)*0xeeb9eb65);
+            match.State.Random.Seed=seed;
             foreach (var retail in scenario.GetProperty("frames").EnumerateArray())
             {
                 ushort held=frame<script.Length?script[frame]:(ushort)0, pressed=(ushort)(held&~previous); previous=held;
-                overlay.BeginFrame(); overlay.Buffer=counter&1;
+                // The program start's loads (text colours, the fire's colours) belong to the first frame.
+                if (frame!=0) overlay.BeginFrame();
+                overlay.Buffer=counter&1;
                 menu.Frame(new BattlingMenuPad { Held0=held,Repeat0=pressed,Pressed0=pressed,Type0=0,Type1=0 });
                 foreach (var e in menu.Events) if (e.Kind==BattlingMenuEventKind.Help) overlay.Help(e.A,e.B,text);
-                if ((counter&1)!=0) overlay.FireStep(ref match.State.Random);
+                if ((counter&1)==0) overlay.FireStep(ref match.State.Random);
                 overlay.MenuLoop(menu);
                 try { Compare(name,frame,retail,overlay,ref packets,ref words,ref uploads); }
                 catch (Exception error) { throw new Exception(error.Message+" Port's printed text: "+string.Concat(menu.Glyphs.Select(static g => g.Code)),error); }
+
                 counter++; frame++; frames++;
             }
         }
@@ -70,7 +79,10 @@ public static class BattlingDrawContracts
         for (int index=0;index<port.Count;index++)
             if (!port[index].SequenceEqual(expected[index])) throw new Exception($"Battling draw {scenario} frame {frame} packet {index}: port {string.Join(' ',port[index].Select(static w => w.ToString("x8")))}, retail {string.Join(' ',expected[index].Select(static w => w.ToString("x8")))}");
         packets+=port.Count; words+=port.Sum(static p => p.Length);
-        var loads=retail.GetProperty("uploads").EnumerateArray().Select(static u => u.EnumerateArray().Select(static w => w.GetInt32()).ToArray()).ToList();
+        // The layer's loads: the text colours (0x140, 0xff), the fire's colours (0, 0x1fd) and picture (0x140, 0x100), the
+        // help strip (0x140, 0x30); the textures' loads at the program start are the pictures' (BattlingTableContracts).
+        var loads=retail.GetProperty("uploads").EnumerateArray().Select(static u => u.EnumerateArray().Select(static w => w.GetInt32()).ToArray())
+            .Where(static l => (l[0],l[1]) is (0x140,0xff) or (0,0x1fd) or (0x140,0x100) or (0x140,0x30)).ToList();
         if (loads.Count!=overlay.Uploads.Count) throw new Exception($"Battling draw {scenario} frame {frame}: port {overlay.Uploads.Count} VRAM loads, retail {loads.Count} ({string.Join(", ",loads.Select(static l => $"{l[0]:x},{l[1]:x} {l[2]:x}x{l[3]:x}"))}).");
         for (int index=0;index<loads.Count;index++)
         {

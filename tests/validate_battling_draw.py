@@ -170,7 +170,8 @@ class Battling(Machine):
 
     def draw(self, m):
         # Each packet: its address, then its words (GPU order).
-        self.overlay_frames.append(dict(head=self.a(0), packets=self.walk(self.a(0)), uploads=self.uploads))
+        seed, counter = struct.unpack('<I', m.mem_read(P(0x8005a1fc), 4))[0], struct.unpack('<I', m.mem_read(P(0x800928e8), 4))[0]
+        self.overlay_frames.append(dict(head=self.a(0), seed=seed, counter=counter, packets=self.walk(self.a(0)), uploads=self.uploads))
         self.uploads = []
         self.frames.append(None)
         if len(self.frames) >= len(self.script):

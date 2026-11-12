@@ -284,12 +284,12 @@ public sealed partial class BattlingMode : Node3D
     {
         if (_menuLoop)
         {
-            // 80085908: the outer loop's menu; a started mode leaves it (80092924). On odd frames the fire steps
+            // 80085908: the outer loop's menu; a started mode leaves it (80092924). Every other frame (the first one on) the fire steps
             // (80085930..80085948); then the loop's draw 80084a64.
             Menu.Frame(MenuPad(first)); MenuEvents();
             if (_finished) return;
             if (Menu.Start!=0) { BeginFromMenu(); return; }
-            if ((_frameCounter&1)!=0) Overlay.FireStep(ref Match.State.Random);
+            if ((_frameCounter&1)==0) Overlay.FireStep(ref Match.State.Random);
             Overlay.MenuLoop(Menu);
             Present(false);
             return;
