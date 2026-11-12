@@ -33,7 +33,7 @@ public partial class ValidateDiscOpening : Node
             // way each direction button walks (12 ticks each), then holds the button (or pair) whose walk points most toward
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
-            var route = new List<(int Field, int X, int Z, bool Talk)>(); int traceFrom = -1, traceActor = 10; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0;
+            var route = new List<(int Field, int X, int Z, bool Talk)>(); int traceFrom = -1, traceActor = 10; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0; var jumps = new HashSet<int>(); bool jumpHeld = false, jumpWant = false;
             var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false; int battleStart = 0;
@@ -52,6 +52,8 @@ public partial class ValidateDiscOpening : Node
                         // FIELD:aN[:t] steers to actor N (where it stands) instead of a fixed point.
                         if (parts[1].StartsWith('a')) route.Add((int.Parse(parts[0]), int.MinValue + int.Parse(parts[1][1..]), 0, parts.Length > 2 && parts[2] == "t"));
                         else route.Add((int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), parts.Length > 3 && parts[3] == "t"));
+                        // FIELD:X:Z:j jumps (field_jump, pad 0x80) while steering the last stretch to the point: a gap the walk cannot cross.
+                        if (parts.Length > 3 && parts[^1] == "j") jumps.Add(route.Count - 1);
                     }
                 else if (arg.StartsWith("--walk=", StringComparison.Ordinal))
                     foreach (string step in arg[7..].Split(',', StringSplitOptions.RemoveEmptyEntries))
@@ -230,6 +232,7 @@ public partial class ValidateDiscOpening : Node
                                     double score = (way.X * gx + way.Z * gz) / length;
                                     if (score > best) { best = score; want = button; }
                                 }
+                                jumpWant = jumps.Contains(routeIndex) && distance < 140 && tick % 20 < 3;
                             }
                         }
                     }
@@ -241,6 +244,8 @@ public partial class ValidateDiscOpening : Node
                 }
                 else if (want == null && !(control && routeIndex < route.Count && route[routeIndex].Field == loop.DiscField!.FieldId)) { confirmAge++; if (confirmAge % 12 < 2) want = "ui_accept"; }
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
+                if (jumpWant != jumpHeld) { Press("field_jump", jumpWant); jumpHeld = jumpWant; }
+                jumpWant = false;
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             if (held != null) Press(held, false);
