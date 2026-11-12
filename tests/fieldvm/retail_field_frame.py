@@ -7,7 +7,8 @@ field's own code runs (its loader, its scripts, its camera, its draw); only hard
   - GPU: ClearOTag 80044ad8, ClearOTagR 80044b70, DrawOTag 80044bd0 (the order table walked and recorded), LoadImage
     80044894, StoreImage 800448f8, ClearImage 80044764 and MoveImage 8004495c (into a 1024x512 VRAM), DrawSync, VSync,
     PutDrawEnv, PutDispEnv, SetDispMask return; the drawing environment PutDrawEnv receives (its clip and offset) is kept;
-  - the GTE (COP2) through tests/psx_gte.py (the model tests/fieldvm/psx_gte_full.py), on every COP2 instruction of the
+  - the GTE (COP2) through tests/psx_gte.py (the model tests/fieldvm/psx_gte_full.py, with its lighting and depth cue),
+    on every COP2 instruction of the
     executable's and the overlay's code, including those in branch delay slots;
   - the heap 80031bdc / 800320e8 (first fit between 800c4a70 and 801dc000), the pad (no buttons), sound (the SPU transfer queue 8003bca0 returns;
     the sound driver's memory pool is set as the boot sets it, 80038ec0);
@@ -83,7 +84,7 @@ class Field:
             if a in (0x240a00a0, 0x240a00b0, 0x240a00c0) and j == 0x01400008: self.bios_calls[load + at + 4] = (a & 0xff, struct.unpack_from('<I', exe, 2048 + at + 8)[0] & 0xffff)
         self.vram = bytearray(1024 * 512 * 2); self.blocks = {}; self.base = 0
         self.frames = []; self.drawenv = None; self.screens = []; self.panorama = []; self.count = 0
-        self.gte = Gte(); self.stubs = {}; self.vram_calls = []
+        self.gte = Gte(lighting=True); self.stubs = {}; self.vram_calls = []
         S = self.stubs
         def ret(v=0):
             def f(m): m.reg_write(UC_MIPS_REG_V0, v & 0xffffffff)

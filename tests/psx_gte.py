@@ -23,8 +23,8 @@ def s32(v): v &= 0xffffffff; return v - (1 << 32) if v & 0x80000000 else v
 
 
 class Gte:
-    def __init__(self):
-        self.model = psx_gte_full.Gte(); self.ops = {}; self.count = 0; self.slot = None
+    def __init__(self, lighting=False):
+        self.model = psx_gte_full.Gte(lighting); self.ops = {}; self.count = 0; self.slot = None
 
     # --- code patching -------------------------------------------------------------------------------------------
     @staticmethod
