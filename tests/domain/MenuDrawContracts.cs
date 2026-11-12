@@ -440,6 +440,7 @@ internal static class MenuDrawContracts
         {
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
             case "status" or "gear" or "equip" or "items" or "abilities" or "status-close" or "gearpage-close" or "equip-close" or "items-close" or "abilities-close" or "status-again" or "items-again": MainFrame(disc, program, world, state, screen, frame, table); break;
+            case "file": FileFrame(disc, program, world, state, screen, frame, table); break;
             case "shop-main" or "shop-sell-categories" or "shop-buy": ShopFrame(disc, world, screen, frame, table); break;
             case "gear-main" or "gear-buy" or "gear-tune": GearFrame(disc, world, screen, frame, table); break;
             default: return null;
@@ -516,6 +517,25 @@ internal static class MenuDrawContracts
             }
             default: throw new Exception($"No frame-by-frame entry for main entry {state.Cursor}.");
         }
+    }
+
+    /// <summary>The File entry frame by frame as the oracle plays it: the top level's opening and moves, then File's opening
+    /// (<see cref="MenuFileScreen.Entering"/>) from the Confirm's next frame.</summary>
+    private static void FileFrame(XenoDisc disc, MenuProgram program, XenoWorld world, MainMenuState state, JsonElement screen, int frame, MenuOrderTable table)
+    {
+        var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).ToArray();
+        int opening = MenuMainScreen.OpeningFrames(MenuViews.Main(world, state.Party, state.Cursor, 0)), entered = -1;
+        if (frame < opening) { MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); return; }
+        for (int k = opening; k < frame && entered < 0; k++)
+            switch (codes[k])
+            {
+                case 1: state.Press(MainMenuInput.Down); break;
+                case 3: state.Press(MainMenuInput.Up); break;
+                case 4: entered = k + 1; break;
+            }
+        var main = MenuViews.Main(world, state.Party, state.Cursor, 0);
+        if (entered < 0) { MenuMainScreen.Draw(program, main, table); return; }
+        MenuFileScreen.Entering(program, main, FileView(disc, world, screen), frame - entered, table, XenoFont.Load(disc));
     }
 
     /// <summary>The list cursor's calls (801db0a8) an entry's loop has made by entry frame <paramref name="frame"/>: none

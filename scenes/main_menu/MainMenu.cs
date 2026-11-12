@@ -122,8 +122,9 @@ public partial class MainMenu : CanvasLayer
         if(result==MainMenuResult.Closed){Close();return result;}
         // A cursor move builds the arc again (801e8978): the undimmed packets a close left are gone.
         if(result==MainMenuResult.Moved)_arcUndimmed=false;
-        // Status, Equip, Items, Abilities and Gear open over the top level frame by frame (MenuEntry); a refusal redraws it.
-        if(result==MainMenuResult.Entered && State.Entry is MainMenuEntry.Status or MainMenuEntry.Equip or MainMenuEntry.Items or MainMenuEntry.Abilities or MainMenuEntry.Gear)BeginEntry(top);
+        // Status, Equip, Items, Abilities, Gear and File open over the top level frame by frame (MenuEntry, File's card scan);
+        // a refusal redraws it.
+        if(result==MainMenuResult.Entered && State.Entry is MainMenuEntry.Status or MainMenuEntry.Equip or MainMenuEntry.Items or MainMenuEntry.Abilities or MainMenuEntry.Gear or MainMenuEntry.File)BeginEntry(top);
         if(result==MainMenuResult.Entered && State.Entry==MainMenuEntry.Items)
         {
             _items=new ItemsScreenState(Catalog!.Items);

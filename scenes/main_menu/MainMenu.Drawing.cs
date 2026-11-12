@@ -219,10 +219,13 @@ public partial class MainMenu
         }
         var view = MenuFileView.Of(State, file, files, _menuTicks, _save);
         _menuVram!.CardIcons(view);
+        // The opening's card check (801d9c84: 801d2f4c(20h)) or the save's message.
         if (_save?.Message is >= 0 and var message) _menuVram.MessageLines(message);
+        else if (_entryFrame >= 0) _menuVram.MessageLines(MenuFileScreen.ScanMessage);
         _presenter.Invalidate();
         var table = new MenuOrderTable();
-        MenuFileScreen.Draw(_program, view, table, _font);
+        DrawEntry((top, frame) => MenuFileScreen.Entering(_program, top, view, frame, table, _font!, _entryMatrix), () => MenuFileScreen.Draw(_program, view, table, _font), table);
+        _lastClose = null;
         Show(table);
     }
 
@@ -240,7 +243,7 @@ public partial class MainMenu
         {
             _entryFrame++;
             if (_gearScreen != null) DrawGear(); else if (_equip != null) DrawEquip(); else if (_items != null) DrawItems();
-            else if (_abilities != null) DrawAbilities(); else if (_statusScreen != null) DrawStatus(); else _entryFrame = -1;
+            else if (_abilities != null) DrawAbilities(); else if (_statusScreen != null) DrawStatus(); else if (_file != null) DrawFile(); else _entryFrame = -1;
             return;
         }
         if (_save != null) { FileFrame(); return; }

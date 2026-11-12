@@ -340,7 +340,7 @@ SCRIPTS['gearpage-close']=SCRIPTS['gear']+[5]+[8]*80
 # An entry opened again after its close (Confirm once the top level runs): the screen matrix as the close left it (801d1d40
 # keeps stepping the zoom out at the top level; work+1d8h / +1e0h are not reset) until 801d1e80 restarts the zoom.
 for _name in ('status','items'):SCRIPTS[_name+'-again']=SCRIPTS[_name+'-close']+[4]+[8]*60
-ANIMATED={'main','main-party','status','gear','equip','items','abilities','status-close','equip-close','items-close','abilities-close','gearpage-close','status-again','items-again'}
+ANIMATED={'file','main','main-party','status','gear','equip','items','abilities','status-close','equip-close','items-close','abilities-close','gearpage-close','status-again','items-again'}
 def alphabet_rects(image):
     """The menu bundle's 8 x 8 alphabet (glyphs 10..61 of the glyph table, part 2): the VRAM rectangles its quads sample and
     their CLUT rows. Recorded with the title so the port's added Settings label (MenuTitleScreen) is checked against the

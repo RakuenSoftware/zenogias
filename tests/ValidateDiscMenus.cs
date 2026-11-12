@@ -72,13 +72,13 @@ public partial class ValidateDiscMenus : Node
             for (int frame = 0; loop.MainMenu.Opening; frame++) { if (frame is 6 or 14 or 24 or 36) await Capture($"opening-{frame}"); await Frame(); if (frame > 600) throw new Exception("The menu's opening never ended."); }
             GD.Print($"DISC_MENUS main_menu open request=80 parameter={menus.Parameter} cursor={loop.MainMenu.State.Cursor} members={loop.MainMenu.State.Members} leader={loop.MainMenu.Catalog!.Names[loop.MainMenu.State.Party[0]]}");
             await Capture("main");
-            async Task Enter(MainMenuEntry entry, string name)
+            async Task Enter(MainMenuEntry entry, string name, int[]? at = null)
             {
                 while (loop.MainMenu.State.Cursor != (int)entry) await Tap("ui_up");
                 await Tap("ui_accept");
                 // The entry's opening (MenuEntry: the build, the slide-out, the zoom, the options' unfold): presses are lost.
                 // Captured at entry frames 5, 12 and 30 (the oracle's entry frames: the slide-out, then the zoom alone).
-                int[] shots = [5, 12, 16, 20, 30]; int shot = 0;
+                int[] shots = at ?? [5, 12, 16, 20, 30]; int shot = 0;
                 for (int frame = 0; loop.MainMenu.Entering; frame++) { if (shot < shots.Length && loop.MainMenu.EntryFrame >= shots[shot]) { shot++; await Capture(() => $"{name}-entering-{loop.MainMenu.EntryFrame}"); } await Frame(); if (frame > 600) throw new Exception("The entry's opening never ended."); }
                 await Seconds(0.3);
                 GD.Print($"DISC_MENUS {name} status=\"{loop.MainMenu.Status.Replace('\n', ' ')}\"");
@@ -94,6 +94,8 @@ public partial class ValidateDiscMenus : Node
             await Enter(MainMenuEntry.Equip, "equip");
             await Enter(MainMenuEntry.Status, "status");
             await Enter(MainMenuEntry.Abilities, "abilities");
+            // File: the zoom, the options' unfold, the card check's window growing (801d3b00), its text, the scan's result.
+            await Enter(MainMenuEntry.File, "file", [5, 12, 25, 33, 35, 38, 42, 45]);
             long before = view.Interpreter.Executed;
             while (loop.MainMenu.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
             await Seconds(0.3); Fail(loop);
