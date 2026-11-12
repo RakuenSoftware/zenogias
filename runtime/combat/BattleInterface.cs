@@ -200,16 +200,6 @@ public sealed class BattleInterface : IDisposable
         }
         return Render(key,Vector2.Zero);
     }
-    public Error DrawAttackName(int slot,int name,bool visible=true)
-    {
-        if (_result || slot is <1 or >8 || (uint)name>=256) return Error.InvalidParameter;
-        string key=_nameKeys[slot-1];if (!visible) { _scene.HideScreenQuads(key);return Error.Ok; }
-        if (_names[name] is not { } label) return Error.FileMissingDependencies;
-        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
-        _rasters.Add(label with { Offset=new(154-(int)label.Size.X/2,202) });return Render(key,Vector2.Zero);
-    }
-    private static readonly string[] _nameKeys=["battle.attack_name.1","battle.attack_name.2","battle.attack_name.3","battle.attack_name.4","battle.attack_name.5","battle.attack_name.6","battle.attack_name.7","battle.attack_name.8"];
-
     public Error DrawDamage(string key,string actor,int kind,uint amount,Vector2 offset,Color tint)
     {
         if (_result || (uint)kind>11 || amount>=65535) return Error.InvalidParameter;

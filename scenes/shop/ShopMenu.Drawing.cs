@@ -64,15 +64,17 @@ public partial class ShopMenu
         {
             case ShopPage.Main:
                 // 801cbc88(1, 4, ..., 801d1fcc) -> 801c5cbc: the first screen's text items (vbase 2).
-                if (_drawnPage != ShopPage.Main) vram.MenuTexts(MenuShopScreen.ItemTextIds(program), MenuShopScreen.ItemRowBase);
+                if (_drawnPage != ShopPage.Main && _leaveFrame != 0) vram.MenuTexts(MenuShopScreen.ItemTextIds(program), MenuShopScreen.ItemRowBase);
                 if (_openingFrame >= 0) { if (MenuShopScreen.Opening(program, _merchantFont!, state.Selection, _openingFrame, table)) _openingFrame = -1; }
-                else MenuShopScreen.Main(program, _merchantFont!, state.Selection, table);
+                // Buy's leaving frame: the list as the Cancel found it, its label gone (the strips still hold Buy's).
+                else if (_leaveFrame == 0 && _leftBuy is { } left) MenuShopBuyScreen.Draw(program, left, table, label: false);
+                else MenuShopScreen.Main(program, _merchantFont!, state.Selection, table, _arcUndimmed);
                 break;
             case ShopPage.Categories:
                 // 801d1ca4: 801cbc88(1, 4, ..., 801d1fd0), Sell's text items over the same strips.
                 if (_drawnPage != ShopPage.Categories) vram.MenuTexts(MenuShopScreen.CategoryTextIds(program), MenuShopScreen.ItemRowBase);
                 if (_categoriesFrame >= 0) { if (MenuShopScreen.CategoriesOpening(program, _merchantFont!, state.Category, _categoriesFrame, table)) _categoriesFrame = -1; }
-                else MenuShopScreen.SellCategories(program, _merchantFont!, state.Category, table);
+                else MenuShopScreen.SellCategories(program, _merchantFont!, state.Category, table, item: _leaveFrame != 0);
                 break;
             case ShopPage.Buy:
             {
@@ -87,7 +89,10 @@ public partial class ShopMenu
             {
                 // 801d0e68: the rows (801d05bc) and the name and price under the cursor (801cff58).
                 var view = MenuShopSellScreen.View(_merchantDisc!, state, _sourceTick);
-                vram.ShopSellPage(view, text); MenuShopSellScreen.Draw(program, view, table); break;
+                vram.ShopSellPage(view, text);
+                if (_sellFrame >= 0) { if (MenuShopSellScreen.Entering(program, view, _sellFrame, table)) { _sellFrame = -1; _sourceTick = 0; _accumulator = 0; } }
+                else MenuShopSellScreen.Draw(program, view, table);
+                break;
             }
             case ShopPage.Equipped:
             {
@@ -107,7 +112,7 @@ public partial class ShopMenu
         _retailPresenter.Invalidate();
         var shownFrame = _retailCanvas!.Show(_retailPresenter.Polygons(table.Drawn()), MenuFramePresenter.Frame);
         if (shownFrame != Error.Ok) throw new InvalidOperationException($"The merchant frame was refused by the canvas: {shownFrame}.");
-        DrawnFrame = table; _retailLayer!.Visible = true; _drawnPage = state.Page;
+        DrawnFrame = table; _retailLayer!.Visible = true; _drawnPage = _leaveFrame == 0 && state.Page == ShopPage.Main ? ShopPage.Buy : state.Page;
     }
 
     private void HideRetail()

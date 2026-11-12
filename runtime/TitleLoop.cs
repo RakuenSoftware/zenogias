@@ -91,7 +91,15 @@ public partial class TitleLoop : Node
                 using var frame = old.GetImage(); var written = view.Vram.WriteOldFrame(frame);
                 if (written != Error.Ok) { FieldFailed("The mode-5 field change could not move the old frame: " + written); return; }
             }
-            if (change.Mode == 1) change.Enter(view.Field, SceneTickHz); else change.Entered();
+            // The routine reads the new field from the disc first (FieldChangeOverlay.Read); the field runs after.
+            Paused = true;
+            var (archive, stream) = view.DiscReadBytes();
+            change.Read(archive, stream, () =>
+            {
+                if (_fieldChange != change || DiscField != view || Failure != "") return;
+                if (change.Mode == 1) change.Enter(view.Field, SceneTickHz); else change.Entered();
+                SceneTickAccumulator = 0; Paused = false;
+            });
         }
     }
 

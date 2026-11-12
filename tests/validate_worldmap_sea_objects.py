@@ -184,6 +184,8 @@ def run(disc,configuration,name,progress,placed,anchor,offset,script,drifted=(0,
     """A ship at sea beside the objects. battle=(frame, after): after that many frames the map leaves for a battle and comes
     back (see battle_return), then the script's rest runs (it is cut to the frame count before plus after)."""
     oracle,box,cut,objects,steps=sandbox(disc,configuration);package=oracle.package;slots,pairs=objects.slots,objects.pairs
+    # --scratch-y: 1f8000aa as the module before the map left it (no map write; the write hook does not see the host's store).
+    if SCRATCH_Y is not None:box.half(0x1f8000aa,SCRATCH_Y&0xffff)
     campaign(box,progress,placed,drifted)
     # The first runner pass: the objects' inits read no word the ship's init writes (instances 0..3, its slot), so they run first.
     init_calls=objects.run_pass(oracle)
@@ -205,6 +207,10 @@ def run(disc,configuration,name,progress,placed,anchor,offset,script,drifted=(0,
         # The ship's slot as the runner passes it: after the return its resume init (8008e4f4) runs in place of the update.
         resumed=box.half(ship)==0;scratch_y=int(cut.scratch_y)
         box.half(ship,oracle.run(box.word(ship+(0x18 if resumed else 0x1c))&0xffffffff,SHIP));ship_calls=cut.log
+        # The same pass runs slots 12 and 13's resume inits after slot 7: 80092be4 and 80092df8 store the shown name 8009bd24 and
+        # the message 8009ce68 = -1 (80092bf8..80092c00, 80092e18..80092e20, retail code here) before they reopen the windows.
+        if resumed:
+            for begin,until in ((0x80092bf8,0x80092c04),(0x80092e18,0x80092e24)):box.cpu.emu_start(begin,until,count=10)
         calls=objects.run_pass(oracle);objects.only_thames_calls(name,calls)
         state=u(ship+0x20,'<h')[0]
         row=dict(held=held,pressed=pressed,x=u(ship+0x28,'<i')[0],z=u(ship+0x30,'<i')[0],y=u(ship+0x2c,'<i')[0],heading=u(ship+0x48,'<H')[0],state=state,
@@ -220,14 +226,28 @@ def run(disc,configuration,name,progress,placed,anchor,offset,script,drifted=(0,
           +(f' battle_at={battle[0]} resumed={returned["resumed"]} states_after_return={frames[battle[0]]["states"]}'
              f' left_count={frames[battle[0]-1]["count"]} left_headings={sum(1 for h in frames[battle[0]-1]["headings"] if h)}'
              f' returned_count={returned["count"]} returned_headings={sum(1 for h in returned["headings"] if h)}'
-             f' after_return_count={frames[battle[0]]["count"]} after_return_headings={sum(1 for h in frames[battle[0]]["headings"] if h)}' if battle else ''),flush=True)
+             f' after_return_count={frames[battle[0]]["count"]} after_return_headings={sum(1 for h in frames[battle[0]]["headings"] if h)} cleared_words={len(returned["cleared"])}' if battle else ''),flush=True)
     case=dict(name=name,kind='sea',configuration=configuration,progress=progress,placed=list(placed),drifted=list(drifted),pairs=[list(p) for p in pairs],
         buffers=[n for _,n in objects.buffers],start=start,initial=initial,frames=frames,final_packets=final_packets)
     if battle:case.update(kind='battle',battle_frame=battle[0],returned=returned)
+    if SCRATCH_Y is not None:case['scratch_seed']=SCRATCH_Y
     return case
 
 
-MODULES=0x8001808c
+# 1f8000aa at the map's entry, as the previous module left it (None: the sandbox's own scratch pad). The field's last writer is
+# the model-surface collision's RotTrans (8004a54c's swc2 at 8004a564, called by 80083288 at 8008377c with its block at
+# 1f800080: IR3 of the last primitive's corner 2, sign-extended into 1f8000a8, so 1f8000aa = 0 or -1); a field without a
+# model-surface actor leaves the module before's value. The module runner 80019acc, the loader and the battle write none.
+SCRATCH_Y=None
+
+
+MODULES,BSS_CLEAR=0x8001808c,0x80019560
+# The map bss words the sandbox holds that the map's set-up writes on the return (the routines that write them are not run here):
+# (address, size, writer).
+KEPT=((0x8009c184,0x400,'the chunk table: 80097cb8 at 80072548 clears it, 80097dc0 fills it'),(0x8009d160,4,'80071cbc (80071b9c)'),
+      (0x8009d2b4,4,'80071cb4 (80071b9c)'),(0x8009c610,4,'80071bf8 (80071b9c)'),(0x8009d73c,0x40,'80073614 (80073530)'),(0x8009bd00,4,'80073640 (80073530)'),
+      (0x8009cd48,4,'800735a4 (80073530)'),(0x8009c620,4,'80084640 (80084580)'),(0x8009c840,4,'800847ec (80084580)'),(0x8009be24,4,'80097684 (8009766c)'),
+      (0x8009be10,4,'80075e70 (80075d4c)'),(0x8009c584,2,'80070fe0 (the entry, from the arrival words)'),(0x8009c618,4,'80097d40 (80097cb8)'))
 SAVE,RESTORE,CLEAR_LIST,RESUME_SETUP,RESUME_END,RESUMED=0x80075460,0x8007565c,0x800976c8,0x80072784,0x8007290c,0x8009c894
 
 
@@ -239,22 +259,27 @@ def battle_return(box,cut,objects,configuration):
     1..6, which hold nothing here) and the rest of the set-up (terrain, effects, sound).
     Between the two the battle runs as game module 2, and the map comes back as module 3 through the module runner 80019acc,
     which clears the module's bss before its entry 80070cfc (80019b4c..80019b64: record 8001808c + 3*16 {entry, +4 start,
-    +8 end, +0xc clear}; 80019560 zeroes start+4..end). The cylinder list 8009be6c, its count 8009bd04, the last test's hit
-    8009d738 / owner 8009bd60 and the Thames's headings 8009cd68 lie in that range and are not in the saved block, so the
-    return finds them zero; the set-up writes none of them (their writers are 8008bfd4 / 8008c040 / 8008ab60 / 8008ec44 and the
-    Thames's 80087ee8 / 80088200, all task code). Those words are cleared here as 80019560 does; the rest of the bss belongs to
-    the set-up the sandbox does not run."""
+    +8 end, +0xc clear}; 80019560 zeroes start+4..end). 80019560 runs here as retail code over the whole range; then the words
+    the sandbox stands in for (KEPT: the loaders and set-up routines the sandbox does not run, each with its writer) are put
+    back. Every other word of the range is zero, as retail finds it (the cylinder list 8009be6c, its count 8009bd04, the last
+    test's hit 8009d738 / owner 8009bd60 and the Thames's headings 8009cd68 among them: their writers 8008bfd4 / 8008c040 /
+    8008ab60 / 8008ec44 and the Thames's 80087ee8 / 80088200 are task code); the words the clear zeroed are returned
+    (cleared)."""
     box.call(SAVE)
     record=MODULES+3*16;start,end,clears=box.word(record+4)&0xffffffff,box.word(record+8)&0xffffffff,box.word(record+12)
     assert (box.word(record)&0xffffffff,clears)==(0x80070cfc,1) and box.word(0x80019b64)&0xffffffff==0x0c006558,('Unverified map module record / clear',hex(start),hex(end))
     for address,size in ((CYLINDERS,32*0x18),(COUNT,2),(HIT,1),(OWNER,1),(HEADINGS,32*8)):
         assert start+4<=address and address+size<=end+4,('Not in the cleared bss',hex(address))
-        box.write(address,bytes(size))
+    before=box.read(start+4,end-start);kept=[(address,box.read(address,size)) for address,size,_ in KEPT]
+    box.call(BSS_CLEAR,start,end)
+    for address,data in kept:box.write(address,data)
+    after=box.read(start+4,end-start)
+    cleared=[[start+4+at,struct.unpack_from('<I',before,at)[0]] for at in range(0,end-start,4) if before[at:at+4]!=after[at:at+4]]
     box.call(CLEAR_LIST)
     box.write(LANDMARKS,bytes(0x54*INSTANCES));cut.place(cut.disc,configuration);objects.fill()
     box.call(RESTORE);box.word(RESUMED,1);box.call(RESUME_SETUP,until=RESUME_END)
     resumed=[[slot,box.word(LIST+slot*0x80+0x18)&0xffffffff] for slot in objects.slots if box.half(LIST+slot*0x80)==0]
-    return dict(resumed=resumed,ship_init=box.word(LIST+SHIP*0x80+0x18)&0xffffffff,**objects.snapshot(True))
+    return dict(resumed=resumed,ship_init=box.word(LIST+SHIP*0x80+0x18)&0xffffffff,cleared=cleared,**objects.snapshot(True))
 
 
 ARRIVAL_MODE,LEAVING=0x8009c5a8,0x8006f954
@@ -349,7 +374,9 @@ def main():
     parser.add_argument('--export-cases',type=Path)
     parser.add_argument('--configurations',default='0,3,4,5,6,7,8')
     parser.add_argument('--kinds',default='sea,battle,departure,reboard',help='case kinds to run (sea: the ship at sea; battle: a battle return; departure: the scripted departure; reboard: the Gears re-board)')
+    parser.add_argument('--scratch-y',type=int,help='1f8000aa as the previous module left it (the field\'s surface collision leaves 0 or -1)')
     args=parser.parse_args();kinds=set(args.kinds.split(','))
+    global SCRATCH_Y;SCRATCH_Y=args.scratch_y
     # Pad words (800712d0's layout): 0x2000 right, 0x8000 left, 0x1000 up, 0x4000 down, 0x20 circle.
     ram=[(0x2000,0)]*45+[(0,0)]*20+[(0,0x20)]+[(0,0)]*4
     sail=[(0,0)]*150+[(0x8000,0)]*30+[(0,0)]*60

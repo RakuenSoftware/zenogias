@@ -26,7 +26,6 @@ public sealed class BattleHud
         if (field.PrepareScreenQuads("battle.items", face.ItemQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare the item selector.");
         if (field.PrepareScreenQuads("battle.fuel", face.FuelQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare the Gear fuel line.");
         foreach (string key in DamageKeys) if (field.PrepareScreenQuads(key, face.DamageQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare native hit-number drawings.");
-        for (int slot = 1; slot <= 8; slot++) if (field.PrepareScreenQuads("battle.attack_name." + slot, 1) != Error.Ok) throw new InvalidOperationException("Cannot prepare the original attack label.");
         foreach (var marker in markers) if (marker != null) field.Actors[marker].Visible = false;
     }
 
@@ -37,7 +36,6 @@ public sealed class BattleHud
     {
         HideCommands(); _field.HideScreenQuads("battle.fuel");
         foreach (string key in DamageKeys) _field.HideScreenQuads(key);
-        for (int slot = 1; slot <= 8; slot++) _field.HideScreenQuads("battle.attack_name." + slot);
         for (int slot = 0; slot < _markers.Length; slot++) if (_markers[slot] is { } marker) _field.Actors[marker].Visible = false;
         _popupMask = 0;
     }
