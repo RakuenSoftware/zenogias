@@ -472,9 +472,7 @@ public static partial class WorldMapCutsceneRoutines
     /// <summary>80093354 on the goal 8009d55c: x and z kept inside the map.</summary>
     private static void WrapGoal(WorldMapCutscene map)
     {
-        int width = map.ChunksX << 23, depth = map.ChunksZ << 23;
-        if (map.Position[0] >= width) map.Position[0] -= width; if (map.Position[0] < 0) map.Position[0] += width;
-        if (map.Position[2] >= depth) map.Position[2] -= depth; if (map.Position[2] < 0) map.Position[2] += depth;
+        WorldMapMover.Wrap(ref map.Position[0], ref map.Position[2], map.Package);
     }
 
     /// <summary>

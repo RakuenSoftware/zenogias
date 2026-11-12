@@ -81,6 +81,7 @@ public sealed partial class WorldMapTasks
         }
         for (int group = 0; group < 3; group++) foreach (var exit in _map.ExitGroups[group]) if (exit.Kind is WorldMapExitKind.Confirm or WorldMapExitKind.Contact) Change(exit.Field | exit.FieldFlags, exit.Entry);
         if (_map.Yggdrasil is { } ygg) foreach (var departure in ygg.Departures.Values) Change(departure.Field, departure.Entry);
+        foreach (var exit in WorldMapSeaObjectSet.Exits(program)) Change(exit.Field | exit.FieldFlags, exit.Entry);
         // A cutscene mode (8..18: its own set-up routine in the mode table) runs its own program state; the field its free
         // routine returns to is bound now, before the bindings seal.
         int arrivalMode = (arrival?.Mode ?? 1) & 0x7fff;
@@ -351,6 +352,7 @@ public sealed partial class WorldMapTasks
     /// confirm (8008c9b4 / 8008faac); a dock (kind 2) is the ship's own sequence.</summary>
     private void Exits(XenoWorld world)
     {
+        if (SeaObjectExit(world)) return;
         int group = _owner.ExitGroup, record = group >= 0 ? _map.ExitAt(group, _owner.X, _owner.Z) : -1;
         if ((group, record) != _inside)
         {

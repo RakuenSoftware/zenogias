@@ -39,6 +39,23 @@ public sealed class WorldMapLandmarkInstance
     /// <summary>Whether a task has written the instance (its place or rotation): the presentation leaves the others where the
     /// package placed them.</summary>
     public bool Moved, Turned;
+
+    /// <summary>80084580 (every set-up, the playable map's and the cutscenes', calls it): one instance per placement of the
+    /// record (+2 model, +4 flags, +8 x, +0xc y, +0x10 the negated z, 800846bc..800846c8; +0x18..+0x1c the angles and +0x20
+    /// their RotMatrixYXZ 8004a92c; +0x50 no parent), then the instance 800847f4 names hidden.</summary>
+    public static WorldMapLandmarkInstance[] Place(WorldMapPackage package)
+    {
+        var program = package.Program; program.ExpectInstanceInit();
+        var placements = package.Placements; var instances = new WorldMapLandmarkInstance[placements.Length];
+        for (int index = 0; index < placements.Length; index++)
+        {
+            var p = placements[index];
+            var instance = instances[index] = new() { Model = p.Model, Flags = p.Flags, X = p.X, Y = p.Y, Z = -p.Z, RotationX = (short)p.RotationX, RotationY = (short)p.RotationY, RotationZ = (short)p.RotationZ };
+            BattlingMath.RotMatrixYXZ(instance.RotationX, instance.RotationY, instance.RotationZ, ref instance.Rotation);
+        }
+        if (program.HiddenPlacement < instances.Length) instances[program.HiddenPlacement].Hidden = 1;
+        return instances;
+    }
 }
 
 /// <summary>A call a cutscene routine makes into the sound unit or the effect emitter, with its arguments.</summary>
@@ -220,15 +237,7 @@ public sealed class WorldMapCutscene
     public WorldMapEffects? Effects { get; internal set; }
 
     /// <summary>The base matrix 8009a180 (identity in the installed program) the angle routine 80097070 starts from.</summary>
-    public BattlingMatrix BaseMatrix()
-    {
-        var m = new BattlingMatrix();
-        m.M00 = Program.Half(0x8009a180); m.M01 = Program.Half(0x8009a182); m.M02 = Program.Half(0x8009a184);
-        m.M10 = Program.Half(0x8009a186); m.M11 = Program.Half(0x8009a188); m.M12 = Program.Half(0x8009a18a);
-        m.M20 = Program.Half(0x8009a18c); m.M21 = Program.Half(0x8009a18e); m.M22 = Program.Half(0x8009a190);
-        m.Tx = Program.Word(0x8009a194); m.Ty = Program.Word(0x8009a198); m.Tz = Program.Word(0x8009a19c);
-        return m;
-    }
+    public BattlingMatrix BaseMatrix() => Program.BaseMatrixValue();
 
     /// <summary>80097244 (the terrain draw's form 1): the view matrix 8009c808 looking from the camera record's eye at its
     /// second point. The direction (point - eye) is normalised (VectorNormal 80048d7c), crossed with the up vector 8009bd50
@@ -260,43 +269,21 @@ public sealed class WorldMapCutscene
 
     /// <summary>80097070 over any matrix (a0) into any angle triple (a1): false when its row 2 x and z are both 0 (the
     /// routine then leaves the angles as they were).</summary>
-    public bool AnglesOf(in BattlingMatrix matrix, out short pitch, out short yaw, out short roll)
-    {
-        pitch = yaw = roll = 0;
-        if ((matrix.M20 | matrix.M22) == 0) return false;
-        var arctangent = Program.Yggdrasil.Arctangent;
-        yaw = (short)(arctangent.Atan2(matrix.M20, matrix.M22) & 0xfff);
-        var turned = BaseMatrix(); BattlingMath.RotMatrixY(yaw, ref turned);
-        var product = new BattlingMatrix(); BattlingMath.MulMatrix0(matrix, turned, ref product);
-        pitch = (short)arctangent.Atan2(product.M12, product.M11);
-        var tilted = BaseMatrix(); BattlingMath.RotMatrixX(pitch, ref tilted);
-        var rolled = new BattlingMatrix(); BattlingMath.MulMatrix0(product, tilted, ref rolled);
-        roll = (short)-arctangent.Atan2(rolled.M10, rolled.M11);
-        return true;
-    }
+    public bool AnglesOf(in BattlingMatrix matrix, out short pitch, out short yaw, out short roll) => Program.AnglesOf(matrix, out pitch, out yaw, out roll);
 
     /// <summary>80084580 (every set-up calls it): one landmark instance per placement of the record (+2 model, +4 flags, +8 x,
     /// +0xc y, +0x10 the negated z, 800846bc..800846c8; +0x18..+0x1c the angles and +0x20 their RotMatrixYXZ 8004a92c; +0x50
     /// no parent), then the instance 800847f4 names hidden.</summary>
     public void PlaceInstances()
     {
-        Program.ExpectInstanceInit();
-        var placements = Package.Placements; Instances = new WorldMapLandmarkInstance[placements.Length];
-        for (int index = 0; index < placements.Length; index++)
-        {
-            var p = placements[index];
-            var instance = Instances[index] = new() { Model = p.Model, Flags = p.Flags, X = p.X, Y = p.Y, Z = -p.Z, RotationX = (short)p.RotationX, RotationY = (short)p.RotationY, RotationZ = (short)p.RotationZ };
-            BattlingMath.RotMatrixYXZ(instance.RotationX, instance.RotationY, instance.RotationZ, ref instance.Rotation);
-        }
-        if (Program.HiddenPlacement < Instances.Length) Instances[Program.HiddenPlacement].Hidden = 1;
+        Instances = WorldMapLandmarkInstance.Place(Package);
     }
 
     /// <summary>80093354: a place's x and z kept inside the map (the record's chunks shifted left by 23).</summary>
     public void Wrap(WorldMapTaskSlot slot, int offset)
     {
-        int width = ChunksX << 23, depth = ChunksZ << 23;
-        int x = slot.Word(offset); if (x >= width) x -= width; if (x < 0) x += width; slot.Word(offset, x);
-        int z = slot.Word(offset + 8); if (z >= depth) z -= depth; if (z < 0) z += depth; slot.Word(offset + 8, z);
+        int x = slot.Word(offset), z = slot.Word(offset + 8);
+        WorldMapMover.Wrap(ref x, ref z, Package); slot.Word(offset, x); slot.Word(offset + 8, z);
     }
 
     /// <summary>The eight-byte swap the view task makes after 80096f18 (8007764c..800776c4): the eye and the point looked at
@@ -902,8 +889,7 @@ public static partial class WorldMapCutsceneRoutines
             {
                 // 80094154: the target's (0, y, 0) against the eye, x and z only, each difference made positive and shifted
                 // down by 12 before it is squared.
-                int dx = Math.Abs((map.Camera[4] << 12) - (map.Camera[0] << 12)) >> 12, dz = Math.Abs((map.Camera[6] << 12) - (map.Camera[2] << 12)) >> 12;
-                int distance = BattlingMath.SquareRoot0(unchecked(dx * dx + dz * dz)) >> 3;
+                int distance = WorldMapSeaObjects.DistanceXZ(map.Camera[4] << 12, map.Camera[6] << 12, map.Camera[0] << 12, map.Camera[2] << 12) >> 3;
                 map.Call(SoundVolume, Unsigned(program, 0x8007826c, 0xd), Signed(program, 0x80078254, 9) - distance);
             }
             return 1;

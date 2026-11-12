@@ -31,6 +31,7 @@ public sealed partial class WorldMapEncounters
         Ship = new WorldMapShip(Package, rules, travel.TravelMode(false), travel.YggdrasilType, x << 12, z << 12, heading);
         // 8008e460..8008e470: the init stores the heading as the saved one before the first frame turns from it.
         travel.YggdrasilHeading = (ushort)Ship.Heading;
+        StartSeaObjects(world);
     }
 
     /// <summary>An arrival in travel mode 2 (8008c530 task 4, 8008d3f0 / 8008dd6c tasks 5 and 6, 8008e190 task 7): the
@@ -164,6 +165,7 @@ public sealed partial class WorldMapEncounters
         {
             var ship = Ship!;
             happened = ship.Frame(held, pressed, camera, world.WorldMap);
+            SeaObjects?.Frame(world);   // the object tasks (slots 15..) after the ship (slot 7)
             _partyX = ship.X; _partyZ = ship.Z; stepped = ship.Stepped;
             if (happened == WorldMapShipEvent.Disembarked)
             {

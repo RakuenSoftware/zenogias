@@ -14,10 +14,12 @@ public static class WorldMapMover
 {
     private const int CellMask = unchecked((int)0xfff80000), Cell = 0x80000;
 
-    /// <summary>80093354: positions wrap at the map's extent (16 chunks of 1 &lt;&lt; 23).</summary>
+    /// <summary>80093354 (the one implementation): a place's x and z (20.12) kept inside the map, the record's chunks in x and z
+    /// (8009d160, 8009d2b4) shifted left by 23.</summary>
     public static void Wrap(ref int x, ref int z, WorldMapPackage map)
     {
-        int width = map.Width << 19, depth = map.Depth << 19;
+        var record = map.Program.MapRecords[map.Configuration];
+        int width = record.ChunksX << 23, depth = record.ChunksZ << 23;
         if (x >= width) x -= width;
         if (x < 0) x += width;
         if (z >= depth) z -= depth;
