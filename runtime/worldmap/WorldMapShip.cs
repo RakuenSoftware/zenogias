@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using Xeno.Battling;
 
@@ -179,7 +180,7 @@ public sealed class WorldMapShip
     /// (80090620). Returns true on boarding.</summary>
     public bool ParkedFrame(WorldMapTravelState travel, int party)
     {
-        bool boarded = false;
+        bool boarded = false; Calls.Clear(); Refused.Clear();
         if (_message == 4)
         {
             _message = 0;
@@ -283,12 +284,25 @@ public sealed class WorldMapShip
         return heading & 0xfff;
     }
 
+    /// <summary>The emitter calls this frame's update made (80089160 start, 800894c8 stop), in order, with the arguments the
+    /// oracle logs; the map's one emitter dispatch runs them (<see cref="WorldMapEncounters"/>). Converted call sites: states
+    /// 3, 4 and 0x14 (8008ef4c, 8008ef54, 8008f208, 8008f218, 8008f248, 8008f258, 8008f5d0, 8008f5e4, 8008f630, 8008f640,
+    /// 8008f674, 8008f67c, 8008f9f4).</summary>
+    public readonly List<WorldMapCutsceneCall> Calls = new();
+    /// <summary>Emitter calls this frame that were refused rather than run, with their reason.</summary>
+    public readonly List<string> Refused = new();
+    public const string StaleSpray = "8008f248..8008f25c: the spray (group 3) starts at the scratch place 1f8000a8 the ship did not write this frame (no velocity, 8008f1d4 skipped 8008f1e8..8008f20c); its earlier writer is not modelled";
+
+    /// <summary>80089160(group, 1f8000a8, 1f8000a0): the hull's place (+0x28..+0x30 &gt;&gt; 12) and the angles (-(+0x70 &gt;&gt; 12), the
+    /// heading +0x48, the camera roll 8009bd3c): +0x70 is only ever cleared (8008e1f0) and the playable map's roll is 0 (80091480).</summary>
+    private void Emit(int group) => Calls.Add(new(WorldMapCutsceneRoutines.EmitterStart, [group, 1, (short)(X >> 12), (short)(Y >> 12), (short)(Z >> 12), 0x1f8000a0, 0, (short)Heading, 0]));
+
     /// <summary>One map frame. <paramref name="held"/> and <paramref name="pressed"/> are the retail pad words (8009cd4c,
     /// 8009bd10); <paramref name="camera"/> the camera heading 8009bd3a; <paramref name="surface"/> the map's draw clock the sea
     /// surface reads; <paramref name="travel"/> the campaign cells.</summary>
     public WorldMapShipEvent Frame(int held, int pressed, int camera, WorldMapSurfaceClock surface, WorldMapTravelState travel)
     {
-        var result = WorldMapShipEvent.None; Frames++; Stepped = false;
+        var result = WorldMapShipEvent.None; Frames++; Stepped = false; Calls.Clear(); Refused.Clear();
         if (State == 3)
         {
             // 80090e14.
@@ -306,7 +320,12 @@ public sealed class WorldMapShip
             {
                 // 8008eec4: a frame whose search fails does nothing else.
                 int found = DisembarkSearch(_map, _rules, X, Z);
-                if (found >= 0) { State = 0x14; DisembarkHeading = found; Record = ShownName = Message = -1; _ground = _map.GroundHeight(X, Z); }
+                if (found >= 0)
+                {
+                    State = 0x14; DisembarkHeading = found; Record = ShownName = Message = -1; _ground = _map.GroundHeight(X, Z);
+                    // 8008ef00..8008ef58: the landing dust (group 2) at the hull, the wake (group 1) stopped.
+                    Emit(2); Calls.Add(new(WorldMapCutsceneRoutines.EmitterStop, [1]));
+                }
             }
             else
             {
@@ -319,9 +338,21 @@ public sealed class WorldMapShip
                     int y = unchecked(_map.GroundHeight(nx, nz) + _rules.DrivingLift);
                     if (!Blocked(nx, nz, y)) { X = nx; Z = nz; Y = y; Lift = _rules.DrivingLift; }
                 }
-                ExitTest(); ObjectExits(); _vx = _vz = 0;
-                // 8008f22c..8008f270: off the ship terrain the ship enters state 4 with the entry spray (effect 3).
-                if (_map.TerrainType(X, Z) != _rules.ShipTerrain) { State = 4; Spray = _rules.SeaSpray; }
+                ExitTest(); ObjectExits();
+                // 8008f1c4..8008f21c: a frame with a velocity (+0x38 | +0x40) starts the wake (group 1) at the hull, else stops it.
+                bool moving = _vx != 0 || _vz != 0;
+                if (moving) Emit(1); else Calls.Add(new(WorldMapCutsceneRoutines.EmitterStop, [1]));
+                _vx = _vz = 0;
+                // 8008f22c..8008f270: off the ship terrain the ship enters state 4 with the entry spray (effect 3): the wake stops
+                // and group 3 starts at the place the scratch pad 1f8000a8 holds, the one 8008f1e8..8008f20c wrote this frame.
+                if (_map.TerrainType(X, Z) != _rules.ShipTerrain)
+                {
+                    Calls.Add(new(WorldMapCutsceneRoutines.EmitterStop, [1]));
+                    // A frame without a velocity (an arrival at rest off the ship terrain) did not write 1f8000a8: the spray
+                    // starts at whatever an earlier routine left there, which is not modelled; that start is refused (not run).
+                    if (moving) Emit(3); else Refused.Add(StaleSpray);
+                    State = 4; Spray = _rules.SeaSpray;
+                }
             }
         }
         else if (State == 4)
@@ -346,12 +377,18 @@ public sealed class WorldMapShip
                 // 8008f4f0..8008f534: the saved place, the exit test (group 2) and the moving objects' exits (8008e078).
                 ExitTest(); ObjectExits();
                 // 8008f588..8008f648: the spray counts down; a frame without a velocity ends the wake and the spray.
-                if (--Spray <= 0) Spray = 0;
-                if (_vx == 0 && _vz == 0) Spray = 0;
+                // 8008f588..8008f5e8: while it lasts the spray (group 3) starts at the hull, then stops; 8008f5ec..8008f648 a
+                // frame with a velocity starts the wake at sea (group 4), else stops it and the spray.
+                if (--Spray <= 0) { Spray = 0; Calls.Add(new(WorldMapCutsceneRoutines.EmitterStop, [3])); } else Emit(3);
+                if (_vx == 0 && _vz == 0) { Calls.Add(new(WorldMapCutsceneRoutines.EmitterStop, [4])); Spray = 0; } else Emit(4);
                 _vx = _vz = 0;
                 // 8008f63c..8008f68c: the terrain test reads the mover's output (scratch 1f800090): the destination, or after a
                 // second refusal the second slide vector. On the ship terrain the ship returns to state 3.
-                if (_map.TerrainType(nx, nz) == _rules.ShipTerrain) State = 3;
+                if (_map.TerrainType(nx, nz) == _rules.ShipTerrain)
+                {
+                    // 8008f674..8008f68c: back on the ship terrain the spray and the wake at sea stop.
+                    Calls.Add(new(WorldMapCutsceneRoutines.EmitterStop, [3])); Calls.Add(new(WorldMapCutsceneRoutines.EmitterStop, [4])); State = 3;
+                }
                 // 8008f66c / 8008f688 -> 8008ec44: the frame's end empties the cylinder list (8009bd04 = 0); the objects that
                 // run after the ship register again before its next test.
                 if (Cylinders != null) Cylinders.Count = 0;
@@ -363,7 +400,8 @@ public sealed class WorldMapShip
             // 8008f8d0: sink to the ground, then hand the party to its Gears (messages 1:3, 4:3, 2:3/5:3, 3:3/6:3), clear the
             // aboard and resume bits (8008f9ac) and reset the encounter timers (80075228); the ship parks in state 1.
             Y = unchecked(Y - _rules.Descent); Lift = Y - _ground;
-            if (_ground >= Y) { Y = _ground; Lift = 0; State = 1; Riders = 0; travel.Flags = (ushort)(travel.Flags & 0x3fff); result = WorldMapShipEvent.Disembarked; }
+            // 8008f9f4: landed, the landing dust (group 2) stops.
+            if (_ground >= Y) { Calls.Add(new(WorldMapCutsceneRoutines.EmitterStop, [2])); Y = _ground; Lift = 0; State = 1; Riders = 0; travel.Flags = (ushort)(travel.Flags & 0x3fff); result = WorldMapShipEvent.Disembarked; }
         }
         // 80090620: the campaign's saved cells follow the ship in every state.
         Store(travel);

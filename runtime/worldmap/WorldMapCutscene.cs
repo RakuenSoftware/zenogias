@@ -656,7 +656,14 @@ public static partial class WorldMapCutsceneRoutines
     internal static void Emitters(WorldMapCutscene map, uint routine, int[] a)
     {
         if (routine is not (EmitterStart or EmitterStop or EmitterRelease)) return;
-        var effects = map.Effects ?? throw new InvalidOperationException($"Emitter call {routine:x8} before the set-up's 80088f64.");
+        Emitters(map.Effects ?? throw new InvalidOperationException($"Emitter call {routine:x8} before the set-up's 80088f64."), routine, a);
+    }
+
+    /// <summary>A recorded emitter call (80089160 start, 800894c8 stop, 80089514 release) on any map's emitters: the one
+    /// dispatch for the cutscenes' routines and the playable map's tasks.</summary>
+    internal static void Emitters(WorldMapEffects effects, uint routine, int[] a)
+    {
+        if (routine is not (EmitterStart or EmitterStop or EmitterRelease)) throw new InvalidOperationException($"{routine:x8} is not an emitter call.");
         if (routine == EmitterStop) effects.StopGroup(a[0]);
         else if (routine == EmitterRelease) effects.ReleaseGroup(a[0]);
         else
