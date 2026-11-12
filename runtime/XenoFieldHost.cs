@@ -517,6 +517,12 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         get { foreach (var window in DialogueWindows.Windows) if (window.Closing == 0) return true; return false; }
     }
+    /// <summary>Some window in use waits for the player: its text stopped (80033cd0: a full page, 02, or the message's end)
+    /// or its choice runs (+0x364 = 0). A confirm pressed in a field frame (800c2694 bit 0x20) moves it on.</summary>
+    public bool WindowWaiting
+    {
+        get { foreach (var window in DialogueWindows.Windows) if (window.Closing == 0 && window.Transition == 0 && (window.Text.Stopped != 0 || window.Choice == 0)) return true; return false; }
+    }
     /// <summary>The windows in use with what each shows: the lines the text renderer drew from the top line on and the
     /// rectangle 8007e1c0 drew this frame (logs and checks read the retail records, the only dialogue path).</summary>
     public System.Collections.Generic.IEnumerable<(int Window, string Text, (int X, int Y, int Width, int Height) Box)> OpenWindows()
