@@ -175,11 +175,11 @@ public partial class ValidateDiscOpening : Node
                         GD.Print($"DISC_OPENING actors tick={tick} field={view.FieldId} " + string.Join(" ", at));
                     }
                     if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} field={view.FieldId} executed={view.Interpreter.Executed} player={view.Host.ControlledActor}:{(view.Host.TryActorPosition(view.Host.ControlledActor, out var me0) ? $"({me0.X >> 16},{me0.Y >> 16},{me0.Z >> 16})" : "-")} paused={loop.Paused}/{GetTree().Paused} menu={loop.DiscMenuOpen} hold={view.State.Control.PlayerHold} held=0x{view.State.Input.Buttons:x} camera mode={view.State.Camera.Mode} actor={view.State.Camera.Actor} eye={view.State.Camera.EyeDrawn.Integer} target={view.State.Camera.TargetDrawn.Integer} goal={view.State.Camera.TargetGoal.Integer} pitch={view.State.Camera.Pitch} distance={view.State.Camera.Distance} heading={view.State.Camera.Heading} area=({view.State.Camera.AreaX},{view.State.Camera.AreaZ},{view.State.Camera.AreaWidth},{view.State.Camera.AreaDepth})");
-                    window = view.Field.Dialogues.Count > 0;
+                    window = view.Host.WindowsOpen;
                     // The dialogue windows (8009c5a8 -> the window model -> the presenter): once their text has stood still for 20
                     // frames (typed out, waiting for the player), what they show, with a capture.
                     var texts = new List<string>();
-                    foreach (var (actor, dialogue) in view.Field.Dialogues) texts.Add($"{actor} text=\"{dialogue.Label.Text.Replace("\n", " ")}\" box={dialogue.Panel.Position}/{dialogue.Panel.Size}");
+                    foreach (var (index, text, box) in view.Host.OpenWindows()) texts.Add($"window{index} text=\"{text.Replace("\n", " ")}\" box=({box.X}, {box.Y})/({box.Width}, {box.Height})");
                     string now = string.Join(" | ", texts);
                     if (now != pending) { pending = now; settled = 0; }
                     else if (++settled == 20 && window && now != shown && !now.Contains("text=\"\"", StringComparison.Ordinal))
@@ -287,7 +287,7 @@ public partial class ValidateDiscOpening : Node
 
     private static long Signature(DiscFieldView view)
     {
-        long hash = view.Field.Dialogues.Count;
+        long hash = System.Linq.Enumerable.Count(view.Host.OpenWindows());
         foreach (var entity in view.Interpreter.Entities) hash = hash * 31 + entity.Pc * 7 + entity.CurrentSlot;
         return hash;
     }
