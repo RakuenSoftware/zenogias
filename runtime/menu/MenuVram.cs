@@ -130,6 +130,29 @@ public sealed class MenuVram
         if (view.Description is { } shown && view.Rows[shown.Cell] is { } item) TextPair(description(item.Item), null, 0x140, 0x4e, 0x3c);
     }
 
+    /// <summary>
+    /// The Abilities entry (mode 0): its labels (801dc28c: 801e8018 over 801ea548, vbase 4), 801dc3d8's rows in order (the name in
+    /// the low bits, the value's two digits in the high bits of one 28h x dh upload at (180h + (row&amp;1)*18h, 80h + (row/2)*dh);
+    /// rows 12 and 13 render only their value, over what the buffer kept) and 801dce60's two description lines (3ch x dh at
+    /// (140h, 4eh)).
+    /// </summary>
+    public void AbilitiesPage(MenuAbilitiesView view, Func<int, int, byte[]?> name, Func<int, byte[]?> description, Func<int, byte[]> digits)
+    {
+        MenuTexts(MenuItemsScreen.LabelTextIds(_program), 4);
+        byte[]? kept = null;
+        for (int row = 0; row < MenuAbilitiesScreen.Rows; row++)
+        {
+            if (view.Rows[row] is not { } shown) continue;
+            if (row < MenuAbilitiesScreen.Cells) kept = name(view.Character, row);
+            TextPair(kept, digits(shown.Value), 0x180 + (row & 1) * 0x18, 0x80 + (row >> 1) * 0xd, 0x28);
+        }
+        if (view.Description != null)
+        {
+            int line = (view.Character * 16 + view.Cell) * 2;
+            TextPair(description(line), description(line + 1), 0x140, 0x4e, 0x3c);
+        }
+    }
+
     private byte[]? MenuString(int id) => BattleInterfaceSource.Entry(XenoDisc.Unpack(_program.Bundle[3]), id);
 
     /// <summary>

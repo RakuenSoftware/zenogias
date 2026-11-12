@@ -90,10 +90,13 @@ public static class MenuEquipScreen
     /// (801ea578[slot]*4, 801ea5c4[slot]), 48h x dh, CLUT of the character's parity) placed by 801c851c at
     /// (801ea17c[0] - 24h, 801ea18c[0]); linked by 801d17c4.
     /// </summary>
-    public static void MemberName(MenuProgram program, MenuStatusView status, Action<MenuPacket> add)
+    public static void MemberName(MenuProgram program, MenuStatusView status, Action<MenuPacket> add) => MemberName(program, status.Slot, status.Character, 0, add);
+
+    /// <summary>801d36e0(record, slot, 0, place): a character's name strip at (801ea17c[place] - 24h, 801ea18c[place]).</summary>
+    public static void MemberName(MenuProgram program, int slot, int character, int place, Action<MenuPacket> add)
     {
-        int x = program.Word(0x801ea17c) - 0x24, y = program.UHalf(0x801ea18c);
-        add(MenuMainScreen.NameStrip(program, status.Slot, status.Character, x - program.Word(0x801e9b58), y - program.Word(0x801e9b5c)));
+        int x = program.Word(0x801ea17c + (uint)place * 4) - 0x24, y = program.UHalf(0x801ea18c + (uint)place * 4);
+        add(MenuMainScreen.NameStrip(program, slot, character, x - program.Word(0x801e9b58), y - program.Word(0x801e9b5c)));
     }
 
     /// <summary>

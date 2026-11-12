@@ -75,6 +75,23 @@ internal static class MenuDrawContracts
         return MenuItemsScreen.View(disc, program, items, state.Cursor, screen.GetProperty("list_cursor_calls").GetInt32(), 0);
     }
 
+    /// <summary>The oracle's script: Up three times (Exit -> File -> Gear -> Abilities), Confirm: the first listed member's
+    /// list, the list cursor's ticks retail's calls of 801db0a8 up to the recorded frame.</summary>
+    private static MenuAbilitiesView AbilitiesView(XenoDisc disc, MenuProgram program, XenoWorld world, MainMenuState state, JsonElement screen)
+    {
+        state.Press(MainMenuInput.Up); state.Press(MainMenuInput.Up); state.Press(MainMenuInput.Up);
+        var abilities = new AbilitiesScreenState(DiscMenuCatalogs.For(disc).MainMenu.Abilities!);
+        if (!abilities.Open(state, state.Member)) throw new Exception("Abilities did not open.");
+        bool open = false;
+        foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()))
+        {
+            if (open && code != 8) abilities.Frame(code);
+            open |= code == 4;
+        }
+        int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+        return MenuAbilitiesScreen.View(disc, program, abilities, state.Cursor, listed, screen.GetProperty("list_cursor_calls").GetInt32());
+    }
+
     private static string[]? Draw(string name, XenoDisc disc, MenuProgram program, JsonElement screen)
     {
         var world = Played(disc, screen); var table = new MenuOrderTable();
@@ -116,6 +133,8 @@ internal static class MenuDrawContracts
                 if (!gear.Open(state)) throw new Exception("Gear did not open.");
                 MenuGearScreen.Draw(program, MenuGearScreen.View(disc, program, gear, state, 0), table); break;
             }
+            case "abilities" or "abilities-next":
+                MenuAbilitiesScreen.Draw(program, AbilitiesView(disc, program, world, state, screen), table); break;
             // Mode 2 (the title's load screen): 801c6aa0 starts the cursor at 1 (Continue) outside mode 0.
             case "title": MenuTitleScreen.Draw(program, 1, table); break;
             default: return null;
@@ -139,6 +158,11 @@ internal static class MenuDrawContracts
         {
             var text = MenuText.For(disc);
             vram.ItemsPage(ItemsView(disc, program, world, state, screen), text.ItemName, text.ItemDescription, text.Quantity);
+        }
+        if (name.StartsWith("abilities", StringComparison.Ordinal))
+        {
+            var text = MenuText.For(disc);
+            vram.AbilitiesPage(AbilitiesView(disc, program, world, state, screen), text.EtherName, text.EtherDescription, text.Quantity);
         }
         if (name == "status") { var record = world.Roster.Get(state.Party[0]); vram.StatusPage(record.WeaponId, record.Accessories); }
         if (name == "gear") { int first = 0; while (!state.HasGear[first]) first++; var record = world.Roster.Get(state.Party[first]); var g = record.Gear; vram.GearPage(record.Mounted, g.WeaponId, g.SecondGunId, g.Accessories); }

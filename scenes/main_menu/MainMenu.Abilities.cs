@@ -28,11 +28,16 @@ public partial class MainMenu
         if(!screen.Open(State,member))return false;
         _abilities=screen;BuildAbilities();RefreshAbilities("");return true;
     }
+    private MarginContainer? _abilitiesPanel;
+    /// <summary>The list opened from the main menu is drawn as the menu program draws it; opened from Status (its arc state
+    /// unproven) it keeps the text panel.</summary>
+    private bool DrawsAbilities => DrawsRetail && _statusScreen==null;
     private void BuildAbilities()
     {
         Clear();_root=new Control();_root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);AddChild(_root);
-        var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);
-        var margin=new MarginContainer();margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
+        if(!DrawsAbilities){var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);}
+        // The use window (801dd790) has no retail drawing yet: the text panel shows while it is open.
+        var margin=_abilitiesPanel=new MarginContainer {Visible=!DrawsAbilities};_abilityListTicks=0;margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
         var layout=new VBoxContainer();margin.AddChild(layout);
         layout.AddChild(new Label {Text=Catalog!.Labels[(int)MainMenuEntry.Abilities],HorizontalAlignment=HorizontalAlignment.Center});
         var columns=new HBoxContainer {SizeFlagsVertical=Control.SizeFlags.ExpandFill};columns.AddThemeConstantOverride("separation",36);layout.AddChild(columns);
@@ -69,6 +74,7 @@ public partial class MainMenu
         }
         _description.Text=screen.Targeting?$"Use {screen.Using.Name} on whom?":screen.Flag(screen.Cursor)!=0?screen.Using.Description:"";
         _status.Text=status;
+        if(DrawsAbilities)DrawAbilities();
     }
     private MainMenuResult PressAbilities(string input)
     {

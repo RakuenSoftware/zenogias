@@ -8,7 +8,7 @@ namespace Xeno;
 /// the power byte the field heal multiplies by. That byte is +0x11 of row (cell) of the technique block's first table,
 /// the attack rows, not of the ether row: 801e35bc indexes the block without the ether offset.
 /// </summary>
-public readonly record struct FieldEther(string Name,string Description,int Cost,bool Party,int Power);
+public readonly record struct FieldEther(string Name,string Description,int Cost,bool Party,int Power,int Target=0);
 /// <summary>A character's deathblow rows: names, the AP cost of the first seven (attack row 7+i, +0x17) and the seven proficiency requirements of each.</summary>
 public sealed record DeathblowTable(string[] Names,int[] Ap,int[][] Requirements);
 public enum DeathblowRowState : byte { Hidden,Learned,Learning }
@@ -40,7 +40,7 @@ public sealed class AbilityCatalog
             if(list.GetArrayLength()!=Cells)throw new ArgumentException("The original ether list has twelve cells.");
             var cells=Ethers[id++]=new FieldEther[Cells];int cell=0;
             foreach(var ether in list.EnumerateArray())
-                cells[cell++]=new(ether.GetProperty("Name").GetString()!,ether.GetProperty("Description").GetString()!,ether.GetProperty("Cost").GetInt32(),ether.GetProperty("Party").GetBoolean(),ether.GetProperty("Power").GetInt32());
+                cells[cell++]=new(ether.GetProperty("Name").GetString()!,ether.GetProperty("Description").GetString()!,ether.GetProperty("Cost").GetInt32(),ether.GetProperty("Party").GetBoolean(),ether.GetProperty("Power").GetInt32(),ether.TryGetProperty("Target",out var target)?target.GetInt32():0);
         }
         id=0;
         foreach(var table in deathblows.EnumerateArray())

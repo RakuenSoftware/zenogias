@@ -117,7 +117,7 @@ public static class MenuStatusScreen
 public sealed class MenuText
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<XenoDisc, MenuText> Cache = new();
-    private readonly XenoFont _font; private readonly byte[] _menu, _weapons, _accessories, _gearWeapons, _gearAccessories, _items, _itemText; private readonly XenoDisc _disc;
+    private readonly XenoFont _font; private readonly byte[] _menu, _weapons, _accessories, _gearWeapons, _gearAccessories, _items, _itemText, _ethers, _etherText; private readonly XenoDisc _disc;
     private readonly XenoNameCodes _codes;
     private MenuText(XenoDisc disc)
     {
@@ -126,7 +126,10 @@ public sealed class MenuText
         var system = ResourceContainer.Split(XenoDisc.Unpack(disc.DirectoryFile(1, 5)));
         _weapons = system[23]; _accessories = system[17]; _gearAccessories = system[50]; _gearWeapons = system[51]; _items = system[22];
         // 801c72bc(0): kernel directory file 0's member 14 (+3ch) is the item descriptions (work[42ch]+1180h).
-        _itemText = XenoDisc.Unpack(ResourceContainer.Split(disc.DirectoryFile(XenoDisc.KernelDirectory, 0))[14]);
+        var tables = ResourceContainer.Split(disc.DirectoryFile(XenoDisc.KernelDirectory, 0));
+        _itemText = XenoDisc.Unpack(tables[14]);
+        // 801c72bc(2): member 15 (+40h) the ether descriptions (work[430h]+1080h); names system text 20 (80033908).
+        _etherText = XenoDisc.Unpack(tables[15]); _ethers = system[20];
         _codes = new XenoNameCodes(system[27], _font.Lead);
     }
     public static MenuText For(XenoDisc disc) => Cache.GetValue(disc, static d => new MenuText(d));
@@ -135,12 +138,17 @@ public sealed class MenuText
     public byte[]? ItemName(int id) => BattleInterfaceSource.Entry(_items, id);
     /// <summary>80033728(work[42ch]+1180h, item): an item's description.</summary>
     public byte[]? ItemDescription(int id) => BattleInterfaceSource.Entry(_itemText, id);
+    /// <summary>80033908(character*16 + cell): an ether's name.</summary>
+    public byte[]? EtherName(int character, int cell) => BattleInterfaceSource.Entry(_ethers, character * 16 + cell);
+    /// <summary>80033728(work[430h]+1080h, index): an ether description line ((character*16 + cell)*2 and + 1).</summary>
+    public byte[]? EtherDescription(int index) => BattleInterfaceSource.Entry(_etherText, index);
     /// <summary>
     /// 801da6b0..801da70c: a quantity as two font codes, the tens 10h + q/10 (c3h, a blank, for none) and the units 10h + q%10,
     /// turned into bytes by 80033b34.
     /// </summary>
     public byte[] Quantity(int quantity)
     {
+        // 801dc9c0..801dca90 builds an ability's cost and the EP the same way (two digits, a leading zero blank).
         int tens = quantity / 10 % 256;
         Span<byte> codes = stackalloc byte[XenoNameCodes.SlotBytes]; codes.Clear();
         codes[0] = (byte)(tens == 0 ? 0xc3 : 0x10 + tens); codes[2] = (byte)(quantity - quantity / 10 * 10 + 0x10);

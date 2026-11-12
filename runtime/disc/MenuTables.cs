@@ -147,7 +147,7 @@ public sealed class MenuTables
                 cells.Add(new JsonObject
                 {
                     ["Name"] = name, ["Description"] = string.Join(' ', Enumerable.Range(0, 2).Select(row => Line(etherText, (character * 16 + cell) * 2 + row)).Where(text => text.Length != 0)),
-                    ["Cost"] = block[0x370 + cell * 0x28 + 0x13], ["Party"] = party, ["Power"] = block[cell * 0x28 + 0x11],
+                    ["Cost"] = block[0x370 + cell * 0x28 + 0x13], ["Party"] = party, ["Power"] = block[cell * 0x28 + 0x11], ["Target"] = U16(block, 0x370 + cell * 0x28),
                 });
             }
             ethers.Add(cells);

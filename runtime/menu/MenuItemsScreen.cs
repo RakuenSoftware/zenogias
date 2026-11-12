@@ -94,7 +94,7 @@ public static class MenuItemsScreen
     }
 
     /// <summary>Colour 80h and semi-transparency off on a copied strip (801dabc4..801dad1c); its page is kept.</summary>
-    private static MenuPacket Full(MenuPacket packet)
+    public static MenuPacket Full(MenuPacket packet)
     {
         var words = (uint[])packet.Words.Clone();
         words[0] = (words[0] & 0xfd000000) | 0x808080;
@@ -102,12 +102,13 @@ public static class MenuItemsScreen
     }
 
     /// <summary>
-    /// 801daa94: 801e7c50(+1100h, 0, 0, 0) (page 5, even CLUT, colour 80h) set by 801e920c to texels (0, 4eh) .. +width, dh, and
-    /// placed by 801c851c at (1ch, a1h).
+    /// 801daa94: 801e7c50(+1100h, row, 0, 0) (page 5, the CLUT of the row's parity, colour 80h) set by 801e920c to texels
+    /// (0, 4eh) .. +width, dh, and placed by 801c851c at (x, y): (1ch, a1h) for the item's one line; the Abilities entry's two
+    /// lines (801dd094..801dd1b0: rows 0 and 1) at (1ch, 9eh) and (1ch, aeh).
     /// </summary>
-    public static MenuPacket Description(int width) =>
-        MenuPacket.TexturedQuad([(0x1c, 0xa1), (0x1c + width, 0xa1), (0x1c, 0xa1 + 13), (0x1c + width, 0xa1 + 13)], [(0, 0x4e), (width, 0x4e), (0, 0x4e + 13), (width, 0x4e + 13)],
-            MenuPacket.Clut(0, 0x1d1), MenuPacket.Page(0, 0, 0x140, 0), 0x808080, semi: false, raw: false);
+    public static MenuPacket Description(int width, int x = 0x1c, int y = 0xa1, int row = 0) =>
+        MenuPacket.TexturedQuad([(x, y), (x + width, y), (x, y + 13), (x + width, y + 13)], [(0, 0x4e), (width, 0x4e), (0, 0x4e + 13), (width, 0x4e + 13)],
+            MenuPacket.Clut((row & 1) * 16, 0x1d1), MenuPacket.Page(0, 0, 0x140, 0), 0x808080, semi: false, raw: false);
 
     /// <summary>
     /// 801e8070(8, work+10e0h, .., row, 0, mode 1): label <paramref name="row"/>'s strip (801e7c50 vbase 4) at (801e9ec4[row],
@@ -126,13 +127,15 @@ public static class MenuItemsScreen
     ];
 
     /// <summary>
-    /// 801db0a8(cell, scroll, 0, 0): its record (work[444h]) counts calls at +74h; every sixth the phase +70h steps down,
-    /// wrapping from -1 to 4, starting at 4. Glyph 15bh + phase at (1ch + (cell&amp;1)*88h, 11h + (cell/2)*10h).
+    /// 801db0a8(cell, scroll, mode, 0): its record (work[444h]) counts calls at +74h; every sixth the phase +70h steps down,
+    /// wrapping from -1 to 4, starting at 4. Glyph 15bh + phase at (1ch + (cell&amp;1)*88h, 11h + (cell/2)*10h) in mode 0 (Items),
+    /// (18h + (cell&amp;1)*88h, 14h + (cell/2)*10h) in mode 2 (the Abilities entry, 801db1f0).
     /// </summary>
-    public static void ListCursor(MenuProgram program, int cell, int ticks, Action<MenuPacket> add)
+    public static void ListCursor(MenuProgram program, int cell, int ticks, Action<MenuPacket> add, int mode = 0)
     {
         int phase = ((4 - ticks / 6) % 5 + 5) % 5;
-        program.Glyphs.Emit(add, 0x15b + phase, 0x1c + (cell & 1) * 0x88, 0x11 + (cell >> 1) * 0x10);
+        if (mode == 2) program.Glyphs.Emit(add, 0x15b + phase, 0x18 + (cell & 1) * 0x88, 0x14 + (cell >> 1) * 0x10);
+        else program.Glyphs.Emit(add, 0x15b + phase, 0x1c + (cell & 1) * 0x88, 0x11 + (cell >> 1) * 0x10);
     }
 
     /// <summary>

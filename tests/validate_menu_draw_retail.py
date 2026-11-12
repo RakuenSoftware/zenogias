@@ -181,6 +181,8 @@ MODES={'title':2}
 SHOP_SESSION=[8]*40+[4]+[8]*40+[0,8,8,8,8,8,8]*3+[4]+[8]*20+[2]+[8]*8+[4]+[8]*40
 PRELUDES={'items-bag':SHOP_SESSION,'items-bag-right':SHOP_SESSION}
 SCRIPTS['items-bag']=SCRIPTS['items']
+# The Abilities list of the next listed member (R1, code 9) once the window has opened.
+SCRIPTS['abilities-next']=SCRIPTS['abilities'][:-60]+[8]*30+[9]+[8]*40
 # The cursor moved right onto an empty cell once the window has opened: no description, no target labels.
 SCRIPTS['items-bag-right']=[8]*40+[1,8,8,1,8,8,1]+[8]*10+[4]+[8]*30+[0]+[8]*40
 def played(image,codes):

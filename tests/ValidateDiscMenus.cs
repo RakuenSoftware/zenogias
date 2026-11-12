@@ -81,6 +81,7 @@ public partial class ValidateDiscMenus : Node
             await Enter(MainMenuEntry.Items, "items");
             await Enter(MainMenuEntry.Equip, "equip");
             await Enter(MainMenuEntry.Status, "status");
+            await Enter(MainMenuEntry.Abilities, "abilities");
             long before = view.Interpreter.Executed;
             while (loop.MainMenu.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
             await Seconds(0.3); Fail(loop);
@@ -134,7 +135,7 @@ public partial class ValidateDiscMenus : Node
         GetTree().Quit(code);
     }
 
-    private static bool TopLevel(MainMenu menu) => menu.IsOpen && menu.GetType().GetField("_items", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(menu) == null
+    private static bool TopLevel(MainMenu menu) => menu.IsOpen && menu.Abilities == null && menu.GetType().GetField("_items", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(menu) == null
         && menu.GetType().GetField("_equip", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(menu) == null
         && menu.GetType().GetField("_statusScreen", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(menu) == null;
     private static void Fail(TitleLoop loop) { if (loop.Failure != "") throw new Exception(loop.Failure.Split('\n')[0]); }
