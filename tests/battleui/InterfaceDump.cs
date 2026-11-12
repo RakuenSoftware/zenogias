@@ -15,7 +15,7 @@ internal static class InterfaceDump
     public static int Run(XenoDisc disc, string output, int? enemySet, IReadOnlyDictionary<int, int> pilots)
     {
         var started = DateTime.UtcNow; var font = XenoFont.Load(disc);
-        var data = enemySet is { } set ? BattleInterfaceSource.Combat(disc, set, pilots, font) : BattleInterfaceSource.Result(disc, font);
+        var data = enemySet is { } set ? BattleInterfaceSource.Combat(disc, set, font) : BattleInterfaceSource.Result(disc, font);
         Directory.CreateDirectory(Path.Combine(output, "textures")); Directory.CreateDirectory(Path.Combine(output, "names"));
         foreach (var (key, image) in data.Textures) Png.Write(Path.Combine(output, "textures", key + ".png"), image);
         foreach (var (key, image) in data.Names) Png.Write(Path.Combine(output, "names", key + ".png"), image);

@@ -73,14 +73,12 @@ public partial class DiscBattleView
             if (state[slot].Filled) objects.Add(new Godot.Collections.Dictionary { ["id"] = MarkerActorBase + slot, ["model"] = model, ["position"] = new Godot.Collections.Array { 0, 0, 0 }, ["sprite"] = false });
     }
 
-    /// <summary>The combat interface of this battle's enemy set and the live party's Gears (Ether and Special Option texts
-    /// are read per pilot), then the HUD.</summary>
+    /// <summary>The combat interface of this battle's enemy set, then the HUD.</summary>
     private void StartInterface(XenoDisc disc, int enemySet)
     {
         _font = XenoFont.Load(disc); _disc = disc;
-        var state = Encounter.State; var pilots = new Dictionary<int, int>();
-        for (int slot = 0; slot < 3; slot++) if (state[slot].Filled && state[slot].Character.Gear.Id >= 0) pilots[state[slot].Character.Gear.Id] = state[slot].Character.Id;
-        _interface = new BattleInterface(Field, BattleInterfaceSource.Combat(disc, enemySet, pilots, _font));
+        var state = Encounter.State;
+        _interface = new BattleInterface(Field, BattleInterfaceSource.Combat(disc, enemySet, _font));
         var markers = new string?[BattleState.SlotCount];
         for (int slot = 0; slot < BattleState.SlotCount; slot++) if (state[slot].Filled) markers[slot] = (MarkerActorBase + slot).ToString(System.Globalization.CultureInfo.InvariantCulture);
         _hud = new BattleHud(Field, _interface, markers);
@@ -130,8 +128,6 @@ public partial class DiscBattleView
         PresentHitNumbers();
         var state = Encounter.State;
         if (_result != null) { _hud.Hide(state); _hudCanvas?.Show([], MenuFramePresenter.Frame); return; }
-        if (state.Cycle.Stage == TurnStage.Finished || state.Queue.Playback.AwaitingPlayback) _hud.HideCommands();
-        else _hud.PresentCommands(Encounter);
         // 80071a8c at the end of an enemy's turn: every label and both windows hidden.
         if (state.Queue.NameNext && state.Queue.Actor is { Slot: >= 3 }) { _hudFrame?.Labels?.HideAll(); state.Queue.NameNext = false; }
         // A sprite without a drawn frame stands at height 0 until its first frame shows.
@@ -219,6 +215,9 @@ public partial class DiscBattleView
         if (_hudFrame == null || _hudCanvas == null) return;
         var state = Encounter.State;
         PresentInterfaceEvents();
+        // A list (Items 8008bed8, techniques, Special Options) clears the ring's work2 + cbh while it or its target selection
+        // is open; the command-area gauge goes with it, the AP dividers (work2 + 97h) stay.
+        bool listed = state.Selection.Stage is BattleSelectionStage.List or BattleSelectionStage.Targeting;
         for (int slot = 0; slot < 3; slot++)
         {
             var actor = state[slot];
@@ -230,12 +229,12 @@ public partial class DiscBattleView
             bool attacking = state.Controls.AttackPage && state.Phase == BattlePhase.Player && state.Cycle.Kind == TurnKind.Command && state.Cycle.Requested != state.Cycle.Completed;
             bool turn = state.Cycle.Stage == TurnStage.Active && state.Cycle.Slot == slot && (Encounter.PlayerCanAct || attacking);
             _hudMembers[slot] = new(true, character.Id, actor.Mounted, actor.Mounted ? 2 : 1, actor.Hp, actor.MaxHp, character.ApStock, gear.Fuel, gear.MaxFuel,
-                actor.Readiness, actor.ReadinessSaved, actor.Status7c, actor.Mounted ? gear.Status84 : character.Status84, actor.Mounted ? gear.Status86 : character.Status86, turn ? 1 : 0, turn);
+                actor.Readiness, actor.ReadinessSaved, actor.Status7c, actor.Mounted ? gear.Status84 : character.Status84, actor.Mounted ? gear.Status86 : character.Status86, turn ? 1 : 0, turn && !listed);
         }
         // The turn loop's step before the frame's draw: the command area of the slot whose command phase is open.
         BattleCommandArea? area = null;
         int slotTurn = state.Cycle.Slot;
-        if ((uint)slotTurn < 3 && _hudMembers[slotTurn].Commanding)
+        if ((uint)slotTurn < 3 && _hudMembers[slotTurn].State != 0)
         {
             var actor = state[slotTurn]; var controls = state.Controls; int turnAp = actor.Character.ApPerTurn;
             // An attack input on an attack page moves it to page 64h / 65h (80081ef4 / 80083e70): the ring fades out.
@@ -243,13 +242,14 @@ public partial class DiscBattleView
             // The AP counter: the on-foot attack page's handler (80081b58) sets work2 + afh each time it runs, i.e. from the
             // frame after the page opened, while the page stays (a cancel clears it, 80081c48).
             bool counter = !actor.Mounted && controls.Menu == 5 && _hudPage == 5;
-            area = new BattleCommandArea(controls.Menu, Encounter.CommandMapping.ToArray(), actor.CommandTable, fading, state.RemainingAp, turnAp, counter);
+            area = new BattleCommandArea(controls.Menu, Encounter.CommandMapping.ToArray(), actor.CommandTable, fading, state.RemainingAp, turnAp, counter, Ring: !listed);
             _hudPage = controls.Menu;
         }
         else _hudPage = -1;
         _hudFrame.Command(area);
         PrepareCockpit(_hudFrame.Cockpit);
         int mode = state.Script?.CameraMode ?? 1;
+        PresentLists(_hudFrame, mode);
         if (!_hudOpened)
         {
             // The battle opens in HUD mode 2 (80071180) and draws a frame (800716d8 at 80071238) before 80071304 sets mode 1:

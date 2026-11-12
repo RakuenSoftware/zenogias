@@ -65,7 +65,7 @@ public interface IBattleEventHost
     void SpriteAttack(int attacker, int target, int animation);
     /// <summary>80085388 + 801e9700(caster, ability) + 801e9760(caster, target): a scripted ability cast.</summary>
     void AbilityCast(int caster, int target, int ability);
-    /// <summary>8007ff14(0) / 800800e8(0): opens / closes the party status window.</summary>
+    /// <summary>8007ff14(0) / 800800e8(0): the Gear turn setup of slot 0 (cockpit panel and fuel line up) / its close.</summary>
     void PartyStatus(bool open);
     /// <summary>800d3368[slot]+0x35 = 0 for the eleven slots.</summary>
     void ClearSpriteHighlights();

@@ -14,6 +14,9 @@
     <Compile Include="../../runtime/XenoWorld*.cs" />
     <Compile Include="../../runtime/ScriptVariables.cs" />
     <Compile Include="../../runtime/disc/*.cs" />
+    <Compile Include="../../addons/wol_engine/runtime/install/ContentPack.cs" />
+    <Compile Include="TextReplacementContracts.cs" />
+    <Compile Include="TextPackContracts.cs" />
     <Compile Include="../../runtime/field/*.cs" />
     <Compile Include="../../runtime/CharacterState.Disc.cs" />
     <Compile Include="../../runtime/XenoFieldState.cs" />

@@ -151,7 +151,11 @@ public static class XenoText
 
     /// <summary>Decodes text from <paramref name="cursor"/> to its 0. <paramref name="names"/> resolves 0f 05 name slots into the text
     /// (the slot's current name); without it the name is left to the token.</summary>
-    public static TextMessage Decode(byte[] block, int cursor, int? width = null, int? height = null, Func<int, string?>? names = null)
+    public static TextMessage Decode(byte[] block, int cursor, int? width = null, int? height = null, Func<int, string?>? names = null) => Decode(block, cursor, out _, width, height, names);
+
+    /// <summary>As <see cref="Decode(byte[], int, int?, int?, Func{int, string?}?)"/>; <paramref name="end"/> is the offset
+    /// after the message's 0 (the block's length when the text runs to the end without one).</summary>
+    public static TextMessage Decode(byte[] block, int cursor, out int end, int? width = null, int? height = null, Func<int, string?>? names = null)
     {
         var text = new StringBuilder(); var tokens = new List<TextToken>(); int automatic = 0;
         byte Next() => cursor < block.Length ? block[cursor++] : throw new InvalidDataException($"Message text runs past its block at 0x{cursor:x}.");
@@ -205,7 +209,73 @@ public static class XenoText
                     break;
             }
         }
+        end = cursor;
         return new(text.ToString(), tokens, automatic, width, height);
+    }
+
+    /// <summary>The window cells a message's own glyphs need: (widest line in pixels + 3) / 4 and the most lines on one
+    /// page. Text a control prints live (a name, an item, a number) is not counted.</summary>
+    public static (int Width, int Height) GlyphCells(TextMessage message, XenoFont font)
+    {
+        int widest = 0, tallest = 0, from = 0;
+        void Page(int to, bool broken)
+        {
+            // A page break wrote "\n\n" before its token.
+            string page = message.Text[from..(broken ? to - 2 : to)]; var lines = page.Split('\n');
+            tallest = Math.Max(tallest, lines.Length);
+            foreach (string line in lines)
+            {
+                int pixels = 0;
+                foreach (var rune in line.EnumerateRunes()) pixels += rune.Value >= WidePlane ? 12 : font.Advance(Encode(rune.ToString())[0]);
+                widest = Math.Max(widest, pixels);
+            }
+            from = to;
+        }
+        foreach (var token in message.Tokens) if (token.Kind == TextTokenKind.Page) Page(token.Offset, true);
+        Page(message.Text.Length, false);
+        return ((widest + 3) / 4, tallest);
+    }
+
+    /// <summary>
+    /// A message block with a pack's messages in place. For each entry of <paramref name="replacements"/> whose number is
+    /// a message of the block and whose source digest is that message's own bytes (offset through its 0), the entry's
+    /// bytes are appended to the block and the message's offset points at them; nothing else in the block moves, so every
+    /// read retail makes of the other messages is unchanged. The message's window size pair grows or shrinks by the
+    /// difference in <see cref="GlyphCells"/> between the two texts, keeping the room the original left for live text.
+    /// An entry that is not message text ending in 0 throws; an entry for other data is ignored (the original stands).
+    /// </summary>
+    public static byte[] Replace(byte[] block, Wol.Engine.Install.ContentReplacements replacements, XenoFont font)
+    {
+        if (IsEmptyBlock(block)) return block;
+        int count = Count(block), first = int.MaxValue;
+        for (int index = 0; index < count; index++) first = Math.Min(first, BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(4 + index * 2)));
+        byte[]? header = null; var added = new List<byte>();
+        foreach (int index in replacements.Indices.Order())
+        {
+            if (index >= count) continue;
+            int start = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(4 + index * 2));
+            if (start >= block.Length) continue;
+            TextMessage original; int end;
+            try { original = Decode(block, start, out end); }
+            catch (InvalidDataException) { continue; }
+            if (end > block.Length || block[end - 1] != 0 || replacements.For(index, block.AsSpan(start, end - start)) is not { } data) continue;
+            var replacement = Decode(data, 0, out int length);
+            if (length != data.Length || data[^1] != 0) throw new InvalidDataException($"Replacement message {index} is not message text ending in 0.");
+            foreach (var token in replacement.Tokens) if (token.Kind == TextTokenKind.UnknownCharacter && !original.Tokens.Any(known => known.Kind == TextTokenKind.UnknownCharacter && known.Value == token.Value)) throw new InvalidDataException($"Replacement message {index} has byte {token.Value}, which is no glyph and is not in the original.");
+            int at = block.Length + added.Count;
+            if (at > ushort.MaxValue) throw new InvalidDataException($"Replacement message {index} would start at 0x{at:x}, past the block's 16-bit offsets.");
+            header ??= (byte[])block.Clone();
+            BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(4 + index * 2), (ushort)at);
+            int metadata = 4 + count * 2 + index * 2;
+            if (metadata + 2 <= first)
+            {
+                var (oldWidth, oldHeight) = GlyphCells(original, font); var (newWidth, newHeight) = GlyphCells(replacement, font);
+                header[metadata] = (byte)Math.Clamp(block[metadata] + newWidth - oldWidth, 1, 255);
+                header[metadata + 1] = (byte)Math.Clamp(block[metadata + 1] + newHeight - oldHeight, 1, 255);
+            }
+            added.AddRange(data);
+        }
+        return header == null ? block : [.. header, .. added];
     }
 }
 
