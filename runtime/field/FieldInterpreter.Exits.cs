@@ -73,7 +73,7 @@ public sealed partial class FieldInterpreter
             walker.Direction = stand; walker.Direction106 = stand;                           // 80092a6c..80092a7c
             walker.ObjectSpeed = 0; walker.Animation = 0;                                    // 80092a80, 80092a84
             Host.ActorChanged(controlled, ActorChange.Direction);
-            Host.ActorChanged(controlled, ActorChange.Animation);                            // 800821f4
+            PlayAnimation(controlled);                                                       // 800821f4
             var slot = entity.Current;
             slot.State = 0xffff; slot.Flags &= 0xfe7fffff;                                   // 80092ad8..80092af8
             entity.Flags0 &= ~0x200000u;                                                     // 80092b04

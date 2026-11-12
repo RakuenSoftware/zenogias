@@ -68,6 +68,12 @@ public interface IFieldHost
     int SpriteSignal(int actor);
     /// <summary>fec1 (800885b8): the signal word cleared.</summary>
     void ClearSpriteSignal(int actor);
+    /// <summary>The landing test's read (800814cc / 800848c0): the drawn object's travel record word +0x0c, or null for an
+    /// object that carries no travel record (a model object; only sprites made outside a battle have one, 8002440c).</summary>
+    int? TravelSignal(int actor);
+    /// <summary>80035db0: the pad driver starts over (the poll queue 8005937c..80059384 and its current words cleared), as the
+    /// field frame's gathering does after reading it (80074850); the controlled actor's landing calls it (800848d8).</summary>
+    void ResetPad();
 
     /// <summary>Pad-1 words as the field reads them: the held buttons (800afe9c, read by 31/e2 at 800961a4) and the
     /// buttons pressed since the last 33 (800afc6c, read by 32/e3, cleared by 33 at 80096204).</summary>
@@ -449,6 +455,10 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.Dictionary<int, int> Signals = new();
     public virtual int SpriteSignal(int actor) => Signals.TryGetValue(actor, out int signal) ? signal : 0;
     public virtual void ClearSpriteSignal(int actor) => Signals[actor] = 0;
+    public virtual int? TravelSignal(int actor) => SpriteSignal(actor);
+    /// <summary>80035db0 calls (the landing's pad reset).</summary>
+    public int PadResets;
+    public virtual void ResetPad() => PadResets++;
     /// <summary>8009e574's placement: recorded, and the position becomes (x, the height of the actor's layer, z) from <see cref="Surfaces"/>.</summary>
     public virtual void PlaceActor(int actor, int x, int z)
     {

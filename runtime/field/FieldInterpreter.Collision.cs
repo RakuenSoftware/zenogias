@@ -34,7 +34,7 @@ public sealed partial class FieldInterpreter
             var entity = Entities[index];
             if ((entity.ObjectFlags & 0xf00) == 0 || (entity.Flags4 & 0x600) == 0x200 || (entity.ObjectFlags & 0xf80) != 0x200 || (entity.Flags0 & 0x10001) != 0 || index == controlled) continue;
             Commit(index, 0x7fffffff, 0);
-            JumpLanded(index);
+            JumpLanded(index, false);                                                              // 800814b4
         }
         if (!Host.PlayerControlHeld && !Host.PartyActorsSuspended) TalkContact(controlled);   // 80081530..8008158c
         ActorsSettled = true;                                                             // 8008159c: 800adc0c = 1
@@ -79,7 +79,9 @@ public sealed partial class FieldInterpreter
     {
         var (carrierTop, count, moves) = ControlledContacts(index);
         if (moves) Commit(index, carrierTop, count);
-        JumpLanded(index);
+        JumpLanded(index, true);                                                                   // 800848b8
+        // 800848f0: 8007cd60(0x20) takes 0x20 from the frame's work count 800adc10, which nothing decides by (80078008 clears
+        // it, 8007cd40 sets it): not kept.
     }
 
     /// <summary>80084158 up to its move: the contacts, and the carrier top, carrier count and whether the move commits
@@ -189,10 +191,6 @@ public sealed partial class FieldInterpreter
         return BattlingMath.NormalClip(a, b, point) >= 0 && BattlingMath.NormalClip(b, c, point) >= 0 && BattlingMath.NormalClip(c, d, point) >= 0 && BattlingMath.NormalClip(d, a, point) >= 0;
     }
 
-    /// <summary>800814b4 / 800848b8: an actor whose model's animation reached its end (model +0x7c, +0xc = 1) lands from its
-    /// jump (+0 &amp;= ~0x800): not on the disc path (the model's animation state is the engine's).</summary>
-    private void JumpLanded(int index) { }
-
     /// <summary>
     /// 80081c54: the controlled actor's move (unless 800b21cc suspends the party) writes the trail record at the head index
     /// (800b2360) and steps the head back (&amp; 0x1f); 800c3910 = 0.
@@ -292,7 +290,7 @@ public sealed partial class FieldInterpreter
     {
         var actor = Host.Actor(index);
         actor.Animation = (ushort)(animation < 0 ? 0 : animation);
-        Host.ActorChanged(index, ActorChange.Animation);
+        PlayAnimation(index);                                                                      // 800821f4
     }
 
     /// <summary>

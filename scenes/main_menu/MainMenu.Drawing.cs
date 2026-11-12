@@ -147,21 +147,33 @@ public partial class MainMenu
     /// their icons in the menu VRAM, then the File elements. The slot choice after an option shows the native slot list.</summary>
     private void DrawFile()
     {
-        if (_program == null || _file is not { } file || FileOperation != null || SaveSlots == null || State.Campaign is null) return;
+        if (_program == null || _file is not { } file || (FileOperation != null && _save == null) || SaveSlots == null || State.Campaign is null) return;
         if (_menuVram == null) LoadMenuVram();
-        var files = new System.Collections.Generic.List<byte[]>();
-        for (int slot = 0; slot < SaveSlots.Count; slot++) if (SaveSlots.CardFile(slot) is { } card) files.Add(card);
-        var view = MenuFileView.Of(State, file, [.. files]);
-        _menuVram!.CardIcons(view); _presenter.Invalidate();
+        byte[][] files = _saveFiles;
+        if (_save == null)
+        {
+            var listed = new System.Collections.Generic.List<byte[]>();
+            for (int slot = 0; slot < SaveSlots.Count; slot++) if (SaveSlots.CardFile(slot) is { } card) listed.Add(card);
+            files = [.. listed];
+        }
+        var view = MenuFileView.Of(State, file, files, _menuTicks, _save);
+        _menuVram!.CardIcons(view);
+        if (_save?.Message is >= 0 and var message) _menuVram.MessageLines(message);
+        _presenter.Invalidate();
         var table = new MenuOrderTable();
-        MenuFileScreen.Draw(_program, view, table);
+        MenuFileScreen.Draw(_program, view, table, _font);
         Show(table);
     }
+
+    /// <summary>Calls of 801d01d0 since the menu opened: one a frame (the highlight's level and the icons' step).</summary>
+    private int _menuTicks = 1;
 
     /// <summary>801d2968 redraws the play-time digits every frame; the frame changes when a second passes.</summary>
     private void RedrawTime()
     {
         if (_program == null || _canvas == null || !IsInstanceValid(_canvas) || State.Campaign is not { } world) return;
+        _menuTicks++;
+        if (_save != null) { FileFrame(); return; }
         // The Items list cursor steps its glyph every sixth call (801db0a8): redraw when the step changes.
         if (_items != null && _file == null && !_items.Targeting && ++_itemListTicks % 6 == 0) { DrawItems(); return; }
         if (_abilities != null && DrawsAbilities && !_abilities.Targeting) { if (++_abilityListTicks % 6 == 0) DrawAbilities(); return; }

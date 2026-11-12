@@ -20,6 +20,8 @@ public static class MenuShopScreen
     /// offsets at 801d1fd8 (one halfword per four bytes).</summary>
     public const uint ItemTexts = 0x801d1fcc, ItemOffsets = 0x801d1fd8;
     public const int Items = 4, ItemRowBase = 2;
+    /// <summary>The first screen's entries (work+336h): 0 Exit, 1 Sell, 2 Buy.</summary>
+    public const int Buy = 2;
 
     /// <summary>
     /// The first screen (Buy / Sell / Exit) with the cursor on entry <paramref name="cursor"/> (work+336h): the cursor's text
