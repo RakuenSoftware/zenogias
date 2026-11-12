@@ -388,19 +388,35 @@ internal static class MenuDrawContracts
         if (!shop.Request(world, new PresentationReceipt(-1, 0, 1), screen.TryGetProperty("merchant", out var m) ? m.GetInt32() : 1)) throw new Exception("The Gear merchant did not open.");
         var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).ToArray();
         int opening = MenuGearShopScreen.UnfoldSteps * 2 + 1, unfolding = -1, unfoldFrom = 0;
+        // A sub-screen's list (801d5a60 -> 801cfc60, 801d498c): the decorations tick once a frame (801cf33c) from 801cfc60 with
+        // retail's random values in order; the oracle records the entry through 801d498c's frame (FRAMES_TO).
+        var values = screen.TryGetProperty("decoration_random", out var random) ? random.EnumerateArray().Select(static v => v.GetInt32()).ToArray() : [];
+        int next = 0; MenuGearShopDecorations? decorations = null; int listFrom = -1, entry = 0;
+        int Random(int lo, int hi) => next < values.Length ? values[next++] : throw new Exception("The decorations drew more random values than retail.");
         for (int k = 0; k <= frame; k++)
         {
+            if (decorations != null && k >= listFrom) decorations.Tick(program, entry, Random);
             if (k == frame)
             {
                 if (k < opening) MenuGearShopScreen.Opening(program, font, MenuGearShopScreen.View(shop), k, table);
                 else if (unfolding >= 0) MenuGearShopScreen.OptionsOpening(program, font, MenuGearShopScreen.View(shop), shop.OptionCount, k - unfoldFrom, table);
+                else if (decorations != null && shop.List != null) MenuGearShopListScreen.Entering(program, font, MenuGearShopScreen.View(shop), decorations, () => MenuGearShopListScreen.View(disc, program, shop, decorations, Math.Max(0, k - listFrom - MenuGearShopListScreen.EntryFrames(program, entry) )), k - listFrom, table, entry);
                 else MenuGearShopScreen.Main(program, font, MenuGearShopScreen.View(shop), table);
                 return;
             }
             if (k < opening - 1) continue;
             if (unfolding >= 0) { if (k - unfoldFrom >= MenuGearShopScreen.OptionFrames(shop.OptionCount)) unfolding = -1; else continue; }
+            // The sub-screen's entry and leaving frames read no pad.
+            if (shop.List != null && k + 1 - listFrom <= MenuGearShopListScreen.EntryFrames(program, entry)) continue;
             int code = k < codes.Length ? codes[k] : 8; if (code == 8) continue;
+            if (shop.List != null) throw new Exception("The Gear merchant's list loop is not drawn frame by frame yet.");
             if (code == 4 && !shop.Options) { shop.OpenOptions(MenuGearShopScreen.OptionCount(program, shop.Selection)); unfolding = 0; unfoldFrom = k + 1; continue; }
+            if (code == 4 && shop.Options)
+            {
+                entry = shop.Selection * 4 + shop.Option;
+                if (!shop.OpenList()) throw new Exception("The Gear merchant's list did not open.");
+                decorations = new MenuGearShopDecorations(); decorations.Start(); listFrom = k + 1; continue;
+            }
             shop.Move(code);
         }
     }
@@ -483,7 +499,7 @@ internal static class MenuDrawContracts
                 MenuFileScreen.Draw(program, FileView(disc, world, screen, upTo: frame) with { Ticks = calls - (last - frame) }, table, XenoFont.Load(disc)); break;
             }
             case "shop-main" or "shop-sell-categories" or "shop-buy" or "shop-buy-close" or "shop-sell-close": ShopFrame(disc, world, screen, frame, table); break;
-            case "gear-main" or "gear-buy" or "gear-tune": GearFrame(disc, world, screen, frame, table); break;
+            case "gear-main" or "gear-buy" or "gear-tune" or "gear-buy-parts-back": GearFrame(disc, world, screen, frame, table); break;
             default: return null;
         }
         return table.Drawn().SelectMany(static packet => packet.Lines()).ToArray();

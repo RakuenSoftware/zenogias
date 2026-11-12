@@ -38,6 +38,7 @@ SCRIPTS = {'gear-main': [8] * 60, 'gear-main-up': [8] * 60 + [3] + [8] * 30, 'ge
 # 4, Down once on the options), Tune-up's Armor (Up once from Fuel: 801d498c(0, 1), list 0), Frame (list 1) and Engine
 # (list 2), Sell's Parts (801d2804(1)); New Game's 100 gold covers nothing.
 BUY = [8] * 60 + [4] + [8] * 60
+FRAMES_TO = {'gear-buy-parts-back': 133}
 TUNE = [8] * 60 + [3, 8, 8, 4] + [8] * 60
 SCRIPTS.update({'gear-buy-parts': BUY + [4] + [8] * 90, 'gear-buy-weapons': BUY + [1, 8, 8, 4] + [8] * 90,
                 'gear-tune-armor': TUNE + [3, 8, 8, 4] + [8] * 90, 'gear-tune-frame': TUNE + [3, 8, 8, 3, 8, 8, 4] + [8] * 90,
@@ -182,7 +183,9 @@ def main():
         text = [line for words in frame for line in lines(words)]
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
         # 'gear-main' frame by frame (the menu's part of each frame): the opening (801cd310, the arc unfold; the marks; the loop).
-        every = [[l for p in f[s:] for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f, s in zip(machine.frames, machine.splits)] if name in ('gear-main', 'gear-buy', 'gear-tune') else None
+        # 'gear-buy-parts-back' up to FRAMES_TO: the Parts list's entry (801cfc60's frames while the decorations open, 801d498c's
+        # frame); the list's loop (its gold panel shows from its twelfth frame) is not modelled frame by frame yet.
+        every = [[l for p in f[s:] for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f, s in zip(machine.frames[:FRAMES_TO.get(name)], machine.splits)] if name in ('gear-main', 'gear-buy', 'gear-tune', 'gear-buy-parts-back') else None
         screens.append(dict(name=name, merchant=merchant, script=script, frames=len(machine.frames), settled=settled, gear_lines=gear, frame_lines=every, list_cursor_calls=ticks[1], decoration_frames=deco['drawn'][0], decoration_random=deco['random'][:deco['drawn'][1]], camera=camera if name in CAMERA else None, camera_turns=turns if name in CAMERA else None, shadows=shadows if name in CAMERA else None, lines=text, vram=rects, save=SAVES.get(name)))
         print('GEAR_SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s menu_lines=%d gear_lines=%d vram_rects=%d gte_ops=%d' % (name, len(machine.frames), settled, len(text), gear, len(rects), machine.cop2.count))
     if export:

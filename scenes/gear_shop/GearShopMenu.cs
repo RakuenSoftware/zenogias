@@ -42,7 +42,9 @@ public partial class GearShopMenu : CanvasLayer
     /// <summary>The frame of the options' unfold on show (<see cref="MenuGearShopScreen.OptionsOpening"/>), -1 when none.</summary>
     private int _optionsFrame=-1;
     /// <summary>The opening's frames (the arc unfolding, the marks) are on show; presses are lost meanwhile.</summary>
-    public bool Opening => _state!=null && (_openingFrame>=0 || _optionsFrame>=0);
+    public bool Opening => _state!=null && (_openingFrame>=0 || _optionsFrame>=0 || _listFrame>=0);
+    /// <summary>The frame of a list's entry on show (<see cref="MenuGearShopListScreen.Entering"/>), -1 when none.</summary>
+    private int _listFrame=-1;
     private double _accumulator,_gearAccumulator;
     public bool IsOpen => _state!=null;
     public GearShopState? State => _state;
@@ -83,7 +85,7 @@ public partial class GearShopMenu : CanvasLayer
         {
             _program=MenuProgram.Load(disc,8);_font=XenoFont.Load(disc);_vram=new MenuVram(_program,_font,disc);_disc=disc;_presenter.Vram=_vram.Vram;
         }
-        _vramPilot=_vramTexts=-1;_vramPage="";_decorations=new();_decorating=false;_listTicks=0;_accumulator=0;_openingFrame=0;_optionsFrame=-1;
+        _vramPilot=_vramTexts=-1;_vramPage="";_decorations=new();_decorating=false;_listTicks=0;_accumulator=0;_openingFrame=0;_optionsFrame=-1;_listFrame=-1;
         if(_retailLayer==null || !IsInstanceValid(_retailLayer))
         {
             // Above the field's scene and dialogue layers, as the main menu.
@@ -122,6 +124,7 @@ public partial class GearShopMenu : CanvasLayer
             var view=MenuGearShopListScreen.View(disc,program,state,_decorations,_listTicks);
             Page("list",()=>Portraits(world));
             if(state.Question is { } asked){Page("list-q"+asked.Message,()=>vram.MessageLines(asked.Message));MenuGearShopListScreen.Question(program,_font!,state.Selection,asked,_decorations,table);}
+            else if(_listFrame>=0){vram.GearShopListPage(view,state,text);if(MenuGearShopListScreen.Entering(program,_font!,MenuGearShopScreen.View(state),_decorations,()=>view,_listFrame,table,state.Selection*4+state.Option)){_listFrame=-1;_listTicks=0;}}
             else{vram.GearShopListPage(view,state,text);MenuGearShopListScreen.Draw(program,view,table);}
         }
         else if(state.Refuelling && state.Question is { } fuel)
@@ -158,7 +161,7 @@ public partial class GearShopMenu : CanvasLayer
     public Error Press(int code)
     {
         if(_state is not { } state)return Error.InvalidParameter;
-        if(_openingFrame>=0 || _optionsFrame>=0)return Error.Ok;
+        if(_openingFrame>=0 || _optionsFrame>=0 || _listFrame>=0)return Error.Ok;
         bool sub=state.List!=null || state.Sale!=null || state.Refuelling;
         if(state.Sale!=null)state.SalePress(code);
         else if(state.List!=null)state.ListPress(code);
@@ -175,6 +178,8 @@ public partial class GearShopMenu : CanvasLayer
             bool opened=state.Selection==1?state.OpenSale():state.Selection==3 && state.Option==3?state.OpenFuel():state.OpenList();
             // 801cfc60: Confirm on an option starts the decorations.
             if(opened){_decorations.Start();_decorating=true;_listTicks=0;_messageFrames=0;_vramPage="";_vramTexts=-2;}
+            // A list (Buy's, Tune-up's parts) opens frame by frame (MenuGearShopListScreen.Entering): its first frame's tick now.
+            if(opened && state.List!=null){_listFrame=0;_accumulator=0;_decorations.Tick(_program!,state.Selection*4+state.Option,DecorationRandom);}
         }
         else if(code==5 && !state.Options){Close();return Error.Ok;}
         else state.Move(code);
@@ -212,11 +217,14 @@ public partial class GearShopMenu : CanvasLayer
             if(state.List!=null || state.Sale!=null)_listTicks++;
             // 801cca40 mode 0 ("HP and fuel are at max."): the message closes on any press or after 3ch frames.
             if(state.Refuelling && state.Question is {Answer:GearShopAnswer.None} && ++_messageFrames>=0x3c){_messageFrames=0;state.QuestionPress(4);_decorations.Close();}
-            if(_decorating)_decorations.Tick(_program,state.Selection*4+state.Option,(lo,hi)=>hi-lo>=0xff?_decorationRandom.Next(256):lo+_decorationRandom.Next(256)%(hi-lo+1));
+            if(_listFrame>=0)_listFrame++;
+            if(_decorating)_decorations.Tick(_program,state.Selection*4+state.Option,DecorationRandom);
             if(_decorations.Lines==0 && _decorations.Box==0 && _decorations.Blips[0]==0 && _decorations.Blips[1]==0)_decorating=false;
         }
         if(stepped)DrawRetail(state);
     }
+
+    private int DecorationRandom(int lo,int hi)=>hi-lo>=0xff?_decorationRandom.Next(256):lo+_decorationRandom.Next(256)%(hi-lo+1);
 
     public override void _Input(InputEvent @event)
     {
