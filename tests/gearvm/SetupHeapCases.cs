@@ -53,7 +53,10 @@ internal static class SetupHeapCases
             var heap = KernelHeap.FromBlocks(blocks, e.GetProperty("tag").GetInt32(), e.GetProperty("dirty").GetUInt32() != 0);
             string? failure = null;
             GearSetupHeap? mine = null;
-            try { mine = GearSetupHeap.SetUp(heap, rig, GearSkeleton.FromRig(rig), name); }
+            // 800a8bf0's flags (a1, recorded at its entry): 2 keeps the model where it is, 40h draws without the packet mode.
+            int flags = 0;
+            for (int back = i - 1; back >= 0; back--) if (events[back].GetProperty("op").GetString() == "setupcall") { flags = events[back].GetProperty("flags").GetInt32(); break; }
+            try { mine = GearSetupHeap.SetUp(heap, rig, GearSkeleton.FromRig(rig), name, (flags & 0x40) != 0 ? 0 : 2, (flags & 2) == 0); }
             catch (Exception error) { failure = error.Message; }
             if (mine != null)
             {
@@ -72,7 +75,7 @@ internal static class SetupHeapCases
                 heap.ByteAt(read, out string writer);
                 Console.WriteLine($"SETUP {setups} {name}: record 66 +2c at {read:x8}: {writer} +{read - block.Address:x}");
             }
-            Console.WriteLine($"SETUP {setups} {name}: {retail.Count} allocations, skeleton at {retail.FirstOrDefault(r => r.Site == "8009ecfc").Address:x8}: {failure ?? "match"}");
+            Console.WriteLine($"SETUP {setups} {name} flags {flags:x}: {retail.Count} allocations, skeleton at {retail.FirstOrDefault(r => r.Site == "8009ecfc").Address:x8}: {failure ?? "match"}");
             if (failure != null) failed++;
         }
         Console.WriteLine($"GEARVM_SETUP_HEAP setups={setups} compared={matched} failed={failed} allocations={allocations}");

@@ -83,9 +83,9 @@ public sealed class GearSetupHeap
             setup.Blocks.Add((role, at, size, mode, owner)); setup._live.Add(at); return at;
         }
         string Label(string role) => $"Gear {name} {role}";
+        heap.Tag = 4;   // 800a8c24: 80032498(4)
         Take("controller", 0x11c, 0, 0x800a8c8c, new Opaque(Label("controller (800a8c8c)")));
         uint copy = Take("model copy", (uint)model.Length, 1, 0x800a8e50, new Opaque(Label("model copy (800a8e50, relocated by 8002c3e8)")));
-        heap.Tag = 4;   // 8009eba8 and 8009ec4c start with 80032498(4)
         uint table = Take("object table", (uint)objects * 4, 0, 0x8009ebe0, new Opaque(Label("object table (8009eba8)")));
         setup.Skeleton = Take("skeleton", (uint)(skeleton.Count * GearSkeleton.RecordSize), 0, 0x8009ecfc, new SkeletonContents(skeleton, Label("skeleton (8009ec4c)")));
         var given = new bool[objects];

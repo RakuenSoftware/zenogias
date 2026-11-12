@@ -36,6 +36,7 @@ HEAP_BOOT, HEAP_TOP = 0x8006faf0, 0x801fc000
 ALLOC, ALLOC_RET, FREE, FREE_RET = 0x80031bdc, 0x80031f68, 0x800320e8, 0x80032184
 GEAR_SETUP = 0x800a979c
 SKELETON = 0x8009ec4c
+SETUP_CALL = 0x800a8bf0
 
 
 class Battle:
@@ -110,7 +111,7 @@ class Battle:
         # makes a run many times faster.
         if os.environ.get('HEAP_NODRAW'): S[0x8009f844] = ret()
         for a in (0x800404d4, 0x800404e4): S[a] = ret(1)
-        self.watch = {ALLOC: self.on_alloc, ALLOC_RET: self.on_alloc_ret, FREE: self.on_free, FREE_RET: self.on_free_ret, GEAR_SETUP: self.on_gear, SKELETON: self.on_skeleton}
+        self.watch = {ALLOC: self.on_alloc, ALLOC_RET: self.on_alloc_ret, FREE: self.on_free, FREE_RET: self.on_free_ret, GEAR_SETUP: self.on_gear, SKELETON: self.on_skeleton, SETUP_CALL: lambda m: self.events.append(dict(op='setupcall', slot=self.a(0), flags=self.a(1), frame=self.frames, ra='%08x' % (m.reg_read(UC_MIPS_REG_RA) - 8)))}
         for at in self.bios_calls: self.watch[at] = lambda m: m.reg_write(UC_MIPS_REG_PC, m.reg_read(UC_MIPS_REG_RA))
         for address in sorted(set(self.gte.ops) | {a - 4 for a in self.gte.ops} | set(S) | set(self.watch)): self.hook(address)
         self.trail = collections.deque(maxlen=60)
