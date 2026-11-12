@@ -335,6 +335,15 @@ public sealed class FieldPortraits
     public readonly short[] Ids = [0xff, 0xff, 0xff], States = [0xff, 0xff, 0xff], Seconds = [0, 0, 0];
     public int Cursor;
 
+    /// <summary>80070c84: every slot's id and state become 0xff (+0 / +2; the second-picture word +4 stays) and the cursor
+    /// 800adb0c 0. The field's start runs it (80070c4c), and so does the screen picture's service 800a5924 (800a594c) before it
+    /// draws over (704, 256..480), the rows the slots' pictures occupy.</summary>
+    public void Reset()
+    {
+        for (int slot = 0; slot < 3; slot++) { Ids[slot] = 0xff; States[slot] = 0xff; }
+        Cursor = 0;
+    }
+
     /// <summary>
     /// 8009c154(portrait): first a slot whose read was issued is uploaded (state 2; 80070340, both pictures) or an uploaded
     /// slot's buffers are freed (state 0), each returning -1; then a resident portrait returns 0 with its slot in the

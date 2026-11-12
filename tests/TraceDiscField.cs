@@ -53,7 +53,7 @@ public partial class TraceDiscField : Node
             using var log = new StreamWriter(output);
             var last = new (int Slot, int Pc)[vm.Entities.Length];
             for (int actor = 0; actor < last.Length; actor++) last[actor] = (-1, -1);
-            string lastWindows = "";
+            string lastWindows = "", lastPortraits = "";
             for (int frame = 1; frame <= frames && loop.Failure == ""; frame++)
             {
                 int pad = period > 0 && (frame / period) % 2 == 0 ? 0x20 : 0;
@@ -72,6 +72,9 @@ public partial class TraceDiscField : Node
                     log.WriteLine($"f{frame} p " + string.Join(' ', System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, last.Length), a => { var at = view.Host.ActorPosition(a); return $"{a}:{at.X >> 16},{at.Y >> 16},{at.Z >> 16}:{vm.Entities[a].Flags0:x}:{vm.Entities[a].Flags4:x}:{view.Host.Actor(a).Radius}"; })));
                 string windows = string.Join(' ', System.Linq.Enumerable.Select(view.Host.DialogueWindows.Windows, w => $"{w.Owner}/{w.Actor}/{w.Closing}/{w.State}/{w.Age}/{w.Text.Stopped}/{w.Text.Flags:x}/{w.Choice}"));
                 if (windows != lastWindows) { lastWindows = windows; log.WriteLine($"f{frame} w {windows} dialogues={view.Field.Dialogues.Count}"); }
+                var por = view.Host.DialogueWindows.Portraits;
+                string portraits = $"{string.Join(',', por.Ids)} {string.Join(',', por.States)} {string.Join(',', por.Seconds)} cursor {por.Cursor}";
+                if (portraits != lastPortraits) { lastPortraits = portraits; log.WriteLine($"f{frame} portraits {portraits}"); }
                 if (frame % 60 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             GD.Print($"TRACE_DISC_FIELD field={field} frames={frames} control={view.Host.PlayerControlTicked} failure={loop.Failure.Split('\n')[0]}");
