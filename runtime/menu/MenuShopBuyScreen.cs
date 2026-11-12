@@ -216,16 +216,29 @@ public static class MenuShopBuyScreen
     /// record +58h; new: the item's power plus +58h), defence for a character accessory (old: +59h plus the three worn
     /// accessories' defence +8; new: +59h plus each worn one, one of the item's group +eh (not 0) replaced by the item, or,
     /// when none is, the item in place of the last of the weakest). Each change is new - old, or old - new with the fall set.
-    /// Character 4's weapons (four slots +6fh..+72h) are not held by the roster record.
     /// </summary>
     public static (int Attack, bool AttackFalls, int Defence, bool DefenceFalls) Changes(MenuText text, CharacterState record, int item)
     {
         int id = item & 0xff, oldAttack = 0, newAttack = 0, oldDefence = 0, newDefence = 0;
         if (item >> 8 == 1)
         {
-            if (record.Id == 4) throw new NotSupportedException("801ce480 for character 4 reads its four weapon slots (+6fh..+72h), which the roster record does not hold.");
-            oldAttack = text.WeaponRecord(record.WeaponId)[0xc] + record.Attack;
-            newAttack = text.WeaponRecord(id)[0xc] + record.Attack;
+            if (record.Id == CharacterEquipRules.Gunner)
+            {
+                // 801ce550..801ce640: character 4's attack is the four ammunition rows' power +ch summed; the new sum takes the
+                // item's power in place of each row of the item's class (+6) unless that class is 5.
+                var bought = text.WeaponRecord(id);
+                foreach (int row in record.Ammunition)
+                {
+                    var held = text.WeaponRecord(row);
+                    oldAttack += held[0xc];
+                    newAttack += held[6] == bought[6] && held[6] != 5 ? bought[0xc] : held[0xc];
+                }
+            }
+            else
+            {
+                oldAttack = text.WeaponRecord(record.WeaponId)[0xc] + record.Attack;
+                newAttack = text.WeaponRecord(id)[0xc] + record.Attack;
+            }
         }
         else if (item >> 8 == 2)
         {
@@ -295,14 +308,18 @@ public static class MenuShopBuyScreen
         {
             var record = world.Roster.Get(character);
             if (!PartyOrganizationState.Selectable(world, record)) continue;
-            if (item >> 8 == 1 && record.Id == 4) throw new NotSupportedException("801cdba0 for character 4 reads its weapon slots +6fh..+73h, which the roster record does not hold.");
-            bool wears = item >> 8 == 1 ? record.WeaponId == (item & 0xff) : item >> 8 == 2 && Array.IndexOf(record.Accessories, item & 0xff) >= 0;
+            bool wears = item >> 8 == 1 ? Wears(record, item & 0xff) : item >> 8 == 2 && Array.IndexOf(record.Accessories, item & 0xff) >= 0;
             bool admits = (mask & 1 << character) != 0;
             var (attack, attackFalls, defence, defenceFalls) = admits && changes ? Changes(text, record, item) : default;
             shown.Add(new(character, admits, wears, attack, attackFalls, defence, defenceFalls));
         }
         return [.. shown];
     }
+
+    /// <summary>801cdba0 for a character weapon, every record alike: an id below 32h against the five bytes +6ah..+6eh (the
+    /// weapon and the four further guns), an ammunition id (32h and above) against +6fh..+73h (the four rows and +73h).</summary>
+    public static bool Wears(CharacterState record, int id) =>
+        id < 0x32 ? record.WeaponId == id || Array.IndexOf(record.ExtraGuns, id) >= 0 : Array.IndexOf(record.Ammunition, id) >= 0 || record.Ammunition4 == id;
 
     /// <summary>801ceb3c: 80033728 over the description table of the item's kind (work[450h]+4634h weapons, +4638h
     /// accessories, +4630h items).</summary>

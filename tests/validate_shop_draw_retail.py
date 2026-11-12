@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validate_menu_draw_retail import Machine, P, BASE, lines, texel_rects
 from asset_pipeline.xenogears_disc import XenogearsDisc
 from unicorn import UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_V0
+from unicorn.mips_const import UC_MIPS_REG_V0, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_SP, UC_MIPS_REG_RA
 
 MERCHANT = 1
 SELL = [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 0, 8, 8, 4] + [8] * 60 + [2, 8, 8, 4] + [8] * 60 + [1, 8, 8, 4] + [8] * 60 + [4] + [8] * 60
@@ -63,6 +63,39 @@ class Merchant(Machine):
         self.stubs[0x80039db8] = lambda m: m.reg_write(UC_MIPS_REG_V0, 0)
 
 
+def wearers(image):
+    """
+    801cdba0(id, kind) and 801ce480(&changes, &falls, id, kind, character) called on the New Game records (character 4 holds
+    his guns +6ah..+6eh and ammunition +6fh..+73h there): for kind 0 (character weapons) and 1 (accessories), every id 1..ffh,
+    the wearer mask over characters 0..10 (work+30ch set for each, as the routine's shown list) and each character's two
+    changes and falls. Returns the cases for the C# contract.
+    """
+    machine = Merchant(image)
+    machine.run(codes=[8] * 40)
+    cpu = machine.cpu
+    work = struct.unpack('<I', cpu.mem_read(P(0x800625a0), 4))[0]
+    cpu.mem_write(P(work + 0x30c), bytes([1] * 11 + [0] * 5))
+    def call(address, args, stack=()):
+        sp = 0x801fd000
+        for i, value in enumerate(args): cpu.reg_write((UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)[i], value)
+        for i, value in enumerate(stack): cpu.mem_write(P(sp + 0x10 + 4 * i), struct.pack('<I', value))
+        cpu.reg_write(UC_MIPS_REG_SP, sp); cpu.reg_write(UC_MIPS_REG_RA, 0x801ff000)
+        cpu.emu_start(address, 0x801ff000, count=1000000)
+        return cpu.reg_read(UC_MIPS_REG_V0)
+    out = 0x801fe800
+    cases = []
+    for kind in (0, 1):
+        for item in range(1, 0x100):
+            mask = call(0x801cdba0, (item, kind)) & 0xffff
+            changes = []
+            for character in range(11):
+                call(0x801ce480, (out, out + 8, item, kind), (character,))
+                attack, defence = struct.unpack('<ii', cpu.mem_read(P(out), 8)); falls = cpu.mem_read(P(out + 8), 2)
+                changes.append([attack, falls[0], defence, falls[1]])
+            cases.append(dict(kind=kind, item=item, mask=mask, changes=changes))
+    return cases
+
+
 def main():
     image = next((a for a in sys.argv[1:] if not a.startswith('--')), '/home/virant/dev/wol/xeno/disc1.bin')
     export = next((a[9:] for a in sys.argv if a.startswith('--export=')), None)
@@ -87,8 +120,10 @@ def main():
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
         screens.append(dict(name=name, merchant=MERCHANTS.get(name, MERCHANT), script=script, frames=len(machine.frames), settled=settled, list_cursor_calls=ticks[1], lines=text, vram=rects))
         print('SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d' % (name, len(machine.frames), settled, len(frame), len(text), len(rects)))
+    cases = wearers(image)
+    print('SHOP_WEARERS_RETAIL cases=%d' % len(cases))
     if export:
-        Path(export).write_text(json.dumps(dict(disc=image, screens=screens)))
+        Path(export).write_text(json.dumps(dict(disc=image, screens=screens, wearers=cases)))
     print('SHOP_DRAW_RETAIL_PASS screens=%d' % len(screens))
 
 

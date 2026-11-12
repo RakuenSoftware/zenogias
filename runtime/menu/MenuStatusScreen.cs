@@ -143,6 +143,9 @@ public sealed class MenuText
     }
     /// <summary>A character weapon's 16-byte record ([work+330h]+0): +0 the class mask, +6 the type, +ch the power.</summary>
     public ReadOnlySpan<byte> WeaponRecord(int id) => _weaponRecords.AsSpan(id * 16, 16);
+    /// <summary>The records the kernel tables hold (16 bytes each): character weapons, accessories.</summary>
+    public int WeaponRecords => _weaponRecords.Length / 16;
+    public int AccessoryRecords => _accessoryRecords.Length / 16;
     /// <summary>A character accessory's 16-byte record ([work+330h]+4): +0 the class mask, +8 the defence, +eh the group.</summary>
     public ReadOnlySpan<byte> AccessoryRecord(int id) => _accessoryRecords.AsSpan(id * 16, 16);
     /// <summary>80033728 over the merchant's description tables: category 0 items, 1 weapons, 2 accessories.</summary>

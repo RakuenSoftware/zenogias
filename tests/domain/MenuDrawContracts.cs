@@ -41,9 +41,41 @@ internal static class MenuDrawContracts
             if (first < 0) first = Math.Min(drawn.Length, expected.Length);
             failures.Add($"screen {name}: {drawn.Length} lines drawn, {expected.Length} retail; first difference at {first}:\n  retail {(first < expected.Length ? expected[first] : "-")}\n  drawn  {(first < drawn.Length ? drawn[first] : "-")}");
         }
+        if (cases.RootElement.TryGetProperty("wearers", out var wearers)) Wearers(disc, wearers, failures);
         foreach (var failure in failures) Console.WriteLine("MENU_DRAW_FAIL " + failure);
         if (failures.Count != 0) throw new Exception($"{failures.Count} menu screens differ from the retail menu program.");
         Console.WriteLine($"XENO_MENU_DRAW_PASS screens={passed} lines={lines}");
+    }
+
+    /// <summary>
+    /// The merchant's wearer test (801cdba0) and its changes (801ce480) as retail computed them on the New Game records for
+    /// every character weapon and accessory id (tests/validate_shop_draw_retail.py): the C# wearers
+    /// (<see cref="MenuShopBuyScreen.Wears"/>, the accessories) and <see cref="MenuShopBuyScreen.Changes"/> on the one roster.
+    /// </summary>
+    private static void Wearers(XenoDisc disc, JsonElement cases, List<string> failures)
+    {
+        var world = XenoNewGame.Create(disc); var text = MenuText.For(disc); int count = 0, worn = 0, gunner = 0;
+        foreach (var entry in cases.EnumerateArray())
+        {
+            int kind = entry.GetProperty("kind").GetInt32(), id = entry.GetProperty("item").GetInt32(), item = (kind + 1) << 8 | id, mask = 0;
+            // Ids past the kernel table read beyond it in retail; the merchants' stock and the records never name them.
+            if (id >= (kind == 0 ? text.WeaponRecords : text.AccessoryRecords)) continue;
+            for (int character = 0; character < 11; character++)
+            {
+                var record = world.Roster.Get(character);
+                if (kind == 0 ? MenuShopBuyScreen.Wears(record, id) : Array.IndexOf(record.Accessories, id) >= 0) mask |= 1 << character;
+                var expected = entry.GetProperty("changes")[character];
+                var (attack, attackFalls, defence, defenceFalls) = MenuShopBuyScreen.Changes(text, record, item);
+                int[] mine = [attack, attackFalls ? 1 : 0, defence, defenceFalls ? 1 : 0];
+                for (int i = 0; i < 4; i++)
+                    if (mine[i] != expected[i].GetInt32()) { failures.Add($"801ce480 kind {kind} id {id:x2} character {character}: {string.Join(",", mine)}, retail {string.Join(",", expected.EnumerateArray())}"); return; }
+                if (character == 4 && kind == 0) gunner++;
+            }
+            if (mask != entry.GetProperty("mask").GetInt32()) { failures.Add($"801cdba0 kind {kind} id {id:x2}: mask {mask:x}, retail {entry.GetProperty("mask").GetInt32():x}"); return; }
+            if (mask != 0) worn++;
+            count++;
+        }
+        Console.WriteLine($"MENU_DRAW_SHOP_WEARERS cases={count} worn={worn} character4_weapon_changes={gunner} equal");
     }
 
     /// <summary>
