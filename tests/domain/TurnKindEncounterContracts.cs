@@ -12,15 +12,15 @@ namespace Xeno.Tests.Domain;
 /// </summary>
 internal static class TurnKindEncounterContracts
 {
-    public static void Run(JsonElement fixture)
+    public static void Run(JsonElement fixture,Xeno.Disc.XenoDisc disc)
     {
-        if(!fixture.TryGetProperty("mixed_encounter",out var source))return;
+        if(!fixture.TryGetProperty("mixed_encounter",out var reference))return;
         var world=new XenoWorld();var characters=fixture.GetProperty("mixed_characters");
         var fei=CharacterState.ReadDisc(0,characters.GetProperty("0"));fei.Mounted=true;fei.Gear.Id=0;
         var citan=CharacterState.ReadDisc(2,characters.GetProperty("2"));citan.Gear.Id=3;
         world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(new[]{0,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;
         foreach(var member in world.Roster.Active){member.Hp=member.MaxHp=9999;member.Gear.Hp=member.Gear.MaxHp=99999;}
-        var encounter=new BattleEncounter(world,source,new(new XenogearsCombatRules()));var state=encounter.State;
+        var encounter=DiscEncounterFixture.Load(world,disc,reference,new(new XenogearsCombatRules()),out var document);using var owned=document;var state=encounter.State;
         // No Gear call and no Ether: the automatic turn either attacks or (never for Citan's loadout 2) guards.
         citan.CommandsEnabled|=0x120;fei.Status80|=0x1000;
         long turn=-1;int automatic=0,skipped=0,counted=0,attacks=0,returns=0,allies=0,forced=0;bool previousAutomatic=false;long playback=0;

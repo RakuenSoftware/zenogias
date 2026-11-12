@@ -19,22 +19,25 @@ public sealed partial class EnemyAiInterpreter
     /// <summary>Context buffer 800d2e5c: 0x100 bytes, 32 rows of 8 (zeroed by every routine runner).</summary>
     public const int ContextBytes = 0x100;
 
-    private EnemyAiInterpreter(XenoWorld world, CommandExecutor<XenoWorld, CombatCommand> commands, EnemyAiScript script, int slot, BattleProgram phase)
+    private EnemyAiInterpreter() { World = null!; Battle = null!; CommandsExecutor = null!; Script = null!; Memory = null!; }
+
+    /// <summary>Binds the runner to one enemy's routine (the routine runners take the slot and phase as arguments).</summary>
+    private void Bind(XenoWorld world, CommandExecutor<XenoWorld, CombatCommand> commands, EnemyAiScript script, int slot, BattleProgram phase)
     {
-        World = world; Battle = world.Battle ?? throw new InvalidOperationException("Enemy AI runs inside an encounter.");
-        CommandsExecutor = commands; Script = script; Slot = slot; Phase = phase;
-        if (slot is < 3 or >= BattleState.SlotCount || !Battle[slot].Filled) throw new ArgumentException($"Battle slot {slot} holds no enemy.", nameof(slot));
-        Memory = Battle.Decisions.Enemies[slot - 3];
+        var battle = world.Battle ?? throw new InvalidOperationException("Enemy AI runs inside an encounter.");
+        if (slot is < 3 or >= BattleState.SlotCount || !battle[slot].Filled) throw new ArgumentException($"Battle slot {slot} holds no enemy.", nameof(slot));
+        World = world; Battle = battle; CommandsExecutor = commands; Script = script; Slot = slot; Phase = phase;
+        Memory = battle.Decisions.Enemies[slot - 3]; Executed = 0;
     }
 
-    public XenoWorld World { get; }
-    public BattleState Battle { get; }
-    public CommandExecutor<XenoWorld, CombatCommand> CommandsExecutor { get; }
-    public EnemyAiScript Script { get; }
+    public XenoWorld World { get; private set; }
+    public BattleState Battle { get; private set; }
+    public CommandExecutor<XenoWorld, CombatCommand> CommandsExecutor { get; private set; }
+    public EnemyAiScript Script { get; private set; }
     /// <summary>The acting enemy's battle slot (enemy index e = slot - 3).</summary>
-    public int Slot { get; }
-    public BattleProgram Phase { get; }
-    public EnemyMemory Memory { get; }
+    public int Slot { get; private set; }
+    public BattleProgram Phase { get; private set; }
+    public EnemyMemory Memory { get; private set; }
     public BattleParticipant Self => Battle[Slot];
     /// <summary>The routine's program counter (offset in the AI file; retail keeps the address on the stack).</summary>
     public int Pc { get; private set; }
@@ -43,6 +46,8 @@ public sealed partial class EnemyAiInterpreter
     /// <summary>80079ab0: the reaction program executed opcode 62 (80079bb0), so the runner returns 1.</summary>
     public bool EndsTurn;
     public long Executed { get; private set; }
+    /// <summary>A routine is running on this runner.</summary>
+    internal bool Running;
 
     public ReadOnlySpan<byte> Code => Script.Code;
 
@@ -76,8 +81,13 @@ public sealed partial class EnemyAiInterpreter
         if (start < 0) return new(false, $"Enemy type {type} has no {phase} program.");
         var begun = commands.ExecuteChild(world, new CombatCommand(CombatOperation.BeginDecision));
         if (!begun.Succeeded) return begun;
-        var run = Execute(world, commands, script, slot, phase, start);
+        // The battle keeps one runner (no allocation per decision); a decision that starts while it runs gets its own.
         var ai = battle.Decisions;
+        var run = ai.Runner is { Running: false } kept ? kept : new EnemyAiInterpreter();
+        ai.Runner ??= run;
+        run.Bind(world, commands, script, slot, phase);
+        run.Running = true;
+        try { run.Run(start); } finally { run.Running = false; }
         if (phase == BattleProgram.Reaction) ai.ReactionEndsTurn = run.EndsTurn;
         var planned = run.PublishPlan();
         if (!planned.Succeeded) return planned;
@@ -90,7 +100,7 @@ public sealed partial class EnemyAiInterpreter
     /// <see cref="EnemyDecisions.Contexts"/>, the cursor, the opcode-62 result); no plan is published.</summary>
     public static EnemyAiInterpreter Execute(XenoWorld world, CommandExecutor<XenoWorld, CombatCommand> commands, EnemyAiScript script, int slot, BattleProgram phase, int start)
     {
-        var run = new EnemyAiInterpreter(world, commands, script, slot, phase);
+        var run = new EnemyAiInterpreter(); run.Bind(world, commands, script, slot, phase);
         run.Run(start);
         return run;
     }

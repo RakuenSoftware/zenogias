@@ -81,6 +81,8 @@ public sealed class EnemyMemory
 
 public sealed class EnemyDecisions
 {
+    /// <summary>The battle's enemy AI runner, reused by every decision (EnemyAiInterpreter.Decide).</summary>
+    internal EnemyAiInterpreter? Runner;
     public byte[,] Contexts { get; } = new byte[32, 8];
     public EnemyMemory[] Enemies { get; } = [new(), new(), new(), new(), new(), new(), new(), new()];
     public List<BattleAction> Plan = new(32);
