@@ -39,7 +39,7 @@ public sealed partial class FieldInterpreter
             var control = vm.Host.Control;
             if (control.Running == 0 || control.Ready == 0 || vm.Host.FieldBusy) { vm.Yielded = true; return; }
             var resume = vm.Host.Menus.Resume;
-            if (!control.RecordFrozen) resume.Store(vm);                                                     // 800a31e8
+            vm.RecordFrame();                                                                                // 800a31e8
             control.PlayerHold = -1; control.Ready = 0;
             int flags = vm.U8(9);
             resume.Field = vm.Operand(1, flags, 0x80) & 0xffff;

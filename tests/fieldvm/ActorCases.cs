@@ -278,7 +278,7 @@ internal static class ActorCases
         if ((after.GetProperty("yielded").GetInt32() != 0) != vm.Yielded) return $"yield retail {after.GetProperty("yielded").GetInt32()}, runtime {vm.Yielded}";
         if ((after.GetProperty("ended").GetInt32() != 0) != vm.SlotEnded) return $"slot ended retail {after.GetProperty("ended").GetInt32()}, runtime {vm.SlotEnded}";
         // Engine calls: the retail stubs against the host's.
-        var retailCalls = new List<string>(); long drawer = 0;   // 16's entry placement belongs to the actor it drew
+        var retailCalls = new List<string>(); long drawer = 0; var retailAnimations = new List<string>();   // 16's entry placement belongs to the actor it drew
         foreach (var call in after.GetProperty("calls").EnumerateArray())
         {
             var a = call.GetProperty("args").EnumerateArray().Select(e => e.GetInt64()).ToArray(); long ra = call.GetProperty("ra").GetInt64();
@@ -300,6 +300,14 @@ internal static class ActorCases
                 case "recreate": retailCalls.Add($"recreate({a[0]})"); break;
                 case "placeat": retailCalls.Add($"place-at({a[0]},{a[1]})"); break;
                 case "surface" when ra == 0x80080d80: break;   // 80080a74's per-layer triangles: the host's RecreateActor
+                case "sprite" when ra == 0x800a13ec:   // 93: 80076ac0 and 800a0c94 make the actor the rig body of the next slot
+                {
+                    // 800b21dc[slot] holds resource * 2 as a halfword: the host's call names the resource it was given.
+                    int rigSlot = item.GetProperty("rigs").GetInt32(), doubled = after.GetProperty("rig_resources")[rigSlot].GetInt32();
+                    string? given = host.Calls.FirstOrDefault(c => c.StartsWith($"rig(0,{rigSlot},", StringComparison.Ordinal));
+                    if (given == null || ((int.Parse(given[(given.LastIndexOf(',') + 1)..^1]) * 2) & 0xffff) != doubled) return $"93: retail slot {rigSlot} resource*2 {doubled:x}, runtime {given ?? "no rig call"}";
+                    retailCalls.Add(given); break;
+                }
                 case "sprite" when ra == GearActor: retailCalls.Add($"member({a[0]},{charactersAfter[a[1]]},{a[1]})"); break;   // 5c
                 case "sprite" when ra is BankA or BankB or DefaultDrawing:
                     if (host.Sprites.Count != 1) return $"{host.Sprites.Count} runtime sprite setups";
@@ -317,7 +325,16 @@ internal static class ActorCases
                 case "graphics": break; // fe 1e's kernel bank reload (drawings decode on demand) // motion cases compare the walk steps above // battle preloads; the encounter cases compare the request
                 case "sound": retailCalls.Add($"sound-or-stop {a[0]} {a[1]}"); break;
                 case "face": retailCalls.Add($"face(0,{(short)a[1]})"); break;
-                case "animate": break; // +0xe8 is compared
+                // 800821f4's starts: 800245d8(object, animation) for a model (by the actor holding the object afterwards), 801e8330(slot, ..)
+                // for a rig body. fe 20 compares them (the Gear's animation 6); elsewhere +0xe8 is compared.
+                case "animate" when ra == 0x800822d0:
+                {
+                    int drawnObject = (int)((a[0] & 0xffffffffL) - 0x80110000L) / 0x100;
+                    int holder = after.TryGetProperty("drawn_objects", out var holders) ? Enumerable.Range(0, ActorCount).FirstOrDefault(actor => holders[actor].GetInt32() == drawnObject, -1) : drawnObject;
+                    retailAnimations.Add($"animate({holder},{a[1]})"); break;
+                }
+                case "animate" when ra is 0x800822fc or 0x80082340: retailAnimations.Add($"rig-animate({a[0]})"); break;
+                case "animate": break;
                 case "particles_stop": retailCalls.Add($"particles-stop({a[0]},{a[1] & 0xff})"); break;   // 800a98e8
                 case "rig_remove": retailCalls.Add($"rig_remove({a[0]})"); break;     // 801e8030
                 case "rig_pause": retailCalls.Add($"rig_pause({a[0]})"); break;       // the slot's controller +0x34 = 0
@@ -337,6 +354,20 @@ internal static class ActorCases
             if (now == was) continue;
             int from = Enumerable.Range(0, ActorCount).FirstOrDefault(other => Matrix(actors[other].GetProperty("matrix")) == now, -1);
             retailCalls.Add($"matrix({actor},{from})");
+        }
+        if (instruction.Length > 1 && instruction[0] == 0xfe && instruction[1] == 0x20)
+        {
+            // The host presents an animation start as 800821f4 does: nothing without object flag 0x40, a rig body (+4 0x2000)
+            // through its slot (+0x12c bits 13..15), nothing with +4 0x1000000, else the model (0xff plays 0).
+            var runtimeAnimations = new List<string>();
+            foreach (var (actor, animation) in host.AnimationStarts)
+            {
+                var entity = vm.Entities[actor];
+                if ((entity.ObjectFlags & 0x40) == 0) continue;
+                if ((entity.Flags4 & 0x2000) != 0) runtimeAnimations.Add($"rig-animate({entity.Flags12C >> 13 & 7})");
+                else if ((entity.Flags4 & 0x1000000) == 0) runtimeAnimations.Add($"animate({actor},{((short)animation == 0xff ? 0 : animation)})");
+            }
+            if (!retailAnimations.SequenceEqual(runtimeAnimations)) return $"animation starts retail [{string.Join(' ', retailAnimations)}], runtime [{string.Join(' ', runtimeAnimations)}]";
         }
         if (after.TryGetProperty("seats", out var seatsAfter))
         {

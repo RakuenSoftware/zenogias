@@ -46,7 +46,11 @@ public static class MenuWindows
     private const int Grey = 0x686868, Shade = 0x808080;
 
     /// <summary>801d0c78: every open window in slot order, each into its own entry.</summary>
-    public static void Link(MenuProgram program, MenuOrderTable table, IEnumerable<MenuWindow> windows)
+    public static void Link(MenuProgram program, MenuOrderTable table, IEnumerable<MenuWindow> windows) => Link(program, table, windows, null);
+
+    /// <summary>801d0c78 with the screen's matrix (801d1d40) as this frame left it: the windows with +714h projected through
+    /// it (<see cref="MenuScreenMatrix.Project"/>), the others at their places.</summary>
+    public static void Link(MenuProgram program, MenuOrderTable table, IEnumerable<MenuWindow> windows, MenuScreenMatrix? matrix)
     {
         var open = new MenuWindow?[Slots];
         foreach (var window in windows)
@@ -55,7 +59,12 @@ public static class MenuWindows
             if (open[window.Slot] != null) throw new InvalidDataException($"Window slot {window.Slot} is open twice.");
             open[window.Slot] = window;
         }
-        foreach (var window in open) if (window is { } shown) Draw(program, shown, packet => table.Add(shown.Entry, packet));
+        foreach (var window in open)
+            if (window is { } shown)
+            {
+                Action<MenuPacket> add = packet => table.Add(shown.Entry, packet);
+                Draw(program, shown, shown.ScreenMatrix && matrix != null ? matrix.Through(add) : add);
+            }
     }
 
     /// <summary>One window's packets in 801d09f0's order (corners, ornament, edges), then the fill and draw mode (801d0c1c,

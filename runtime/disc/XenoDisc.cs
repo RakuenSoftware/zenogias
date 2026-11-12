@@ -366,16 +366,42 @@ public sealed class XenoDiscInstall : IXenoDiscSource
     {
         if (XenoDisc.IsEmpty(_entries[index])) return [];
         if (_streams.Contains(index)) throw new InvalidDataException($"File-table entry {index} is a real-time stream; read it with RawStream.");
-        return System.IO.File.ReadAllBytes(PathOf(EntryName(index, false)));
+        return Read(EntryName(index, false));
     }
     public byte[] RawStream(int index)
     {
         if (!_streams.Contains(index)) throw new InvalidDataException($"File-table entry {index} is not a real-time stream.");
-        return System.IO.File.ReadAllBytes(PathOf(EntryName(index, true)));
+        return Read(EntryName(index, true));
     }
-    /// <summary>Path of an entry's installed file, for decoders that stream large files (movies) instead of loading them.</summary>
-    public string EntryPath(int index) => PathOf(EntryName(index, _streams.Contains(index)));
-    public byte[] Executable() => System.IO.File.ReadAllBytes(PathOf(ExecutableName));
+    /// <summary>Path of an entry's installed file, for decoders that stream large files (movies) instead of loading them.
+    /// Its size is checked against disc.json first.</summary>
+    public string EntryPath(int index)
+    {
+        string name = EntryName(index, _streams.Contains(index)); var info = new FileInfo(PathOf(name));
+        Check(name, info.Exists ? info.Length : -1);
+        return info.FullName;
+    }
+    public byte[] Executable() => Read(ExecutableName);
+
+    /// <summary>
+    /// Every read checks the bytes it got against disc.json, so an install opened without the up-front size pass
+    /// (<see cref="XenoDiscVerification.None"/>, the game's start) still reports a missing or truncated file, by name,
+    /// when the file is first used. The check costs nothing: the whole file is read anyway.
+    /// </summary>
+    private byte[] Read(string name)
+    {
+        string path = PathOf(name);
+        if (!System.IO.File.Exists(path)) Check(name, -1);
+        var bytes = System.IO.File.ReadAllBytes(path);
+        Check(name, bytes.Length);
+        return bytes;
+    }
+    private void Check(string name, long length)
+    {
+        if (!_files.TryGetValue(name, out var listed)) throw new InvalidDataException($"Installed disc index lacks {name}.");
+        if (length < 0) throw new InvalidDataException($"Installed disc file {name} is missing.");
+        if (length != listed.Bytes) throw new InvalidDataException($"Installed disc file {name} has {length} bytes; disc.json says {listed.Bytes}.");
+    }
     public void Dispose() { }
 
     /// <summary>

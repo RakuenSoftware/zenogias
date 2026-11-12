@@ -38,8 +38,6 @@ public sealed class FieldMenus
     /// <summary>8006be2c: the party's in-Gear bytes (+0x22b1 + slot) when the menu opened (80079e4c); 800ace24 turns them
     /// into "changed" flags when it closes.</summary>
     public readonly int[] SeatsAtOpen = new int[3];
-    /// <summary>800594d0: the load screen's result (0 New Game, 2 a save was loaded); read by 800799d4 after module 7.</summary>
-    public int LoadResult;
 
     /// <summary>80059179: the main menu's body variant 800798bc writes (0 on foot, else the Gear menu or fe b7's value).</summary>
     public int BodyVariant;

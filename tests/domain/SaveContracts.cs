@@ -19,6 +19,9 @@ internal static class SaveContracts
     }
     public static void Run()
     {
+        // 80035e44's play-time bytes count the same vertical blanks as the play-time word and stop at 100 hours.
+        foreach (var (ticks,hours,minutes,seconds) in new (uint,int,int,int)[] { (0,0,0,0),(59,0,0,0),(60,0,0,1),(3600*60-1,0,59,59),(3600*60,1,0,0),(((99*60+59)*60+59)*60+59,99,59,59),(360000*60,100,0,0),(uint.MaxValue,100,0,0) })
+            if (new XenoWorld { PlayTime=ticks }.PlayClock()!=(hours,minutes,seconds)) throw new Exception($"Play clock of {ticks} ticks is {new XenoWorld { PlayTime=ticks }.PlayClock()}.");
         var original=new XenoWorld { Gold=12345,RandomSeed=0xfedcba98,PartyFrameMask=0xfffd,GeometryRegisters=new(-1,2,-3,4,-5,6) };
         var masked=new XenoWorld { PartyFrameMask=1 };
         var member0=new CharacterState(0);var member2=new CharacterState(2);

@@ -18,4 +18,8 @@ public sealed partial class WorldMapEncounters
         // Without object tasks the parked hull keeps the list its Gears test (8009be6c holds both).
         if (Ship != null) Ship.Cylinders = SeaObjects?.Cylinders ?? Ship.Cylinders;
     }
+
+    /// <summary>The battle return's set-up (8009c894 = 1, <see cref="WorldMapSeaObjectSet.Resume"/>): the object tasks keep
+    /// their saved slots, the landmark instances are placed again and the configuration's resume inits are registered.</summary>
+    public void ResumeSeaObjects() => SeaObjects?.Resume();
 }

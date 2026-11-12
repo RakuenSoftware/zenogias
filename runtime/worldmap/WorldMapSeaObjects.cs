@@ -150,11 +150,28 @@ public sealed class WorldMapThames : WorldMapSeaObjectTask
         return (n.X, n.Z);
     }
 
+    /// <summary>80087f60 (called by the init, 80087c9c, and the battle return's resume init): the four instances before the
+    /// body hang from it (800848b4); returns 1.</summary>
+    public const uint HangRoutine = 0x80087f60;
+
+    private void Hang(WorldMapLandmarkInstance[] instances)
+    {
+        for (int child = Instance - 4; child < Instance; child++) instances[child].Parent = Instance;
+    }
+
+    public override short Resume(uint routine, WorldMapSeaObjectFrame frame)
+    {
+        if (routine != HangRoutine) return base.Resume(routine, frame);
+        Expect(); Calls.Clear();
+        if (_program.Digest(0x80087f60, 0x80087fd0) != "a4946e9dc05eefe6") throw new InvalidDataException($"Unverified Thames hang routine 80087f60: digest {_program.Digest(0x80087f60, 0x80087fd0)}.");
+        Hang(frame.Instances); return 1;
+    }
+
     /// <summary>80087c6c.</summary>
     public void Init(WorldMapLandmarkInstance[] instances, WorldMapTravelState travel, int progress)
     {
         Expect();
-        for (int child = Instance - 4; child < Instance; child++) instances[child].Parent = Instance;
+        Hang(instances);
         Slot.Half(0x4a, 0x4000); Slot.Phase = 0;
         var body = instances[Instance];
         if ((progress & 0xffff) < 0xcd)
@@ -249,7 +266,7 @@ public sealed class WorldMapThames : WorldMapSeaObjectTask
         (0x800884d4, 0x0c022532), (0x800884d8, 0x24040013), (0x800884ec, 0xa422ee78), (0x80088500, 0xa422ee7a), (0x80088510, 0xa422ee7c), (0x80088518, 0x3c030003),
         (0x80088524, 0x24060080), (0x80088534, 0x240700b0), (0x80088538, 0x0c022ff5), (0x80087ee8, 0xa422cd68), (0x80087ef8, 0xa422cd6c), (0x80087f00, 0x28620100),
         (0x80087f0c, 0xae020058), (0x80087f8c, 0x0c02122d), (0x80087f98, 0x0c02122d), (0x80087fa4, 0x0c02122d), (0x80087fb0, 0x0c02122d), (0x80087fb4, 0x2485ffff),
-        (0x80087c9c, 0x0c021fd8), (0x80087d1c, 0xacc20020), (0x80087d0c, 0x24a5a180),
+        (0x80087c9c, 0x0c021fd8), (0x80087d1c, 0xacc20020), (0x80087d0c, 0x24a5a180), (0x80087f80, 0x9430b674), (0x80087fb8, 0x24020001),
     ];
 }
 
@@ -296,11 +313,28 @@ public sealed class WorldMapDrift : WorldMapSeaObjectTask
         travel.DriftLowX = unchecked((ushort)x); travel.DriftX = unchecked((ushort)(x >> 12)); travel.DriftLowZ = unchecked((ushort)z); travel.DriftZ = unchecked((ushort)(z >> 12));
     }
 
+    /// <summary>8008868c (called by the init and the battle return's resume init): the pairs 8009afa0 hang together
+    /// (800848b4); returns 1.</summary>
+    public const uint HangRoutine = 0x8008868c;
+
+    private void Hang(WorldMapLandmarkInstance[] instances)
+    {
+        for (long pair = Hangs; _program.Half(pair) != -1; pair += 4) instances[Instance + _program.Half(pair + 2)].Parent = Instance + _program.Half(pair);
+    }
+
+    public override short Resume(uint routine, WorldMapSeaObjectFrame frame)
+    {
+        if (routine != HangRoutine) return base.Resume(routine, frame);
+        Expect();
+        if (_program.Digest(0x8008868c, 0x80088720) != "a03fc9e3923057af") throw new InvalidDataException($"Unverified drifting object hang routine 8008868c: digest {_program.Digest(0x8008868c, 0x80088720)}.");
+        Hang(frame.Instances); return 1;
+    }
+
     /// <summary>80088570 (with 8008868c).</summary>
     public void Init(WorldMapLandmarkInstance[] instances, WorldMapTravelState travel)
     {
         Expect();
-        for (long pair = Hangs; _program.Half(pair) != -1; pair += 4) instances[Instance + _program.Half(pair + 2)].Parent = Instance + _program.Half(pair);
+        Hang(instances);
         Slot.Word(0x54, 4); Slot.Phase = 0; Slot.Word(0x50, 0); Slot.Word(0x58, 0); Slot.Word(0x5c, 0xc);
         Slot.Word(0x2c, unchecked((int)0xffd80000));
         if (travel.DriftPlaced == 0) { travel.DriftPlaced = 1; Slot.Word(0x28, 0); Slot.Word(0x30, 0x480 << 16); }
@@ -360,7 +394,9 @@ public sealed class WorldMapSeaObjectSet
 {
     public const long Lists = 0x8009a034, FirstSlot = 15;
     public WorldMapCylinders Cylinders { get; } = new();
-    public WorldMapLandmarkInstance[] Instances { get; }
+    /// <summary>The record's landmark instances (80084580); the battle return's set-up places them again.</summary>
+    public WorldMapLandmarkInstance[] Instances { get; private set; }
+    private readonly WorldMapPackage _map;
     public IReadOnlyList<WorldMapSeaObjectTask> Tasks => _tasks;
     public WorldMapThames? Thames { get; }
     public WorldMapDrift? Drift { get; }
@@ -399,6 +435,7 @@ public sealed class WorldMapSeaObjectSet
 
     private WorldMapSeaObjectSet(WorldMapPackage map, WorldMapTravelState travel, int progress)
     {
+        _map = map;
         Instances = WorldMapLandmarkInstance.Place(map);
         _tasks.AddRange(List(map));
         Thames = _tasks.Find(task => task is WorldMapThames) as WorldMapThames;
@@ -421,13 +458,91 @@ public sealed class WorldMapSeaObjectSet
         return set._tasks.Count == 0 ? null : set;
     }
 
-    /// <summary>One frame of the objects, in slot order after the movers: each task in state 1 runs its update.</summary>
+    /// <summary>One frame of the objects, in slot order after the movers, as the runner 80097800 passes them: state 0 runs the
+    /// routine at +0x18 (the listed init, or a resume init), state 1 the update, and the return becomes the state; state 3
+    /// does nothing. (No object reaches the runner's states 2 and 4: nothing calls 800977c4 / 800977e0 and no object routine
+    /// returns them; such a state is refused.)</summary>
     public void Advance(XenoWorld world) => Advance(Frame(world.WorldMap, world.Variables.Read(0, false)));
 
     public void Advance(WorldMapSeaObjectFrame frame)
     {
-        foreach (var task in _tasks) if (task.Slot.State == 1) task.Slot.State = task.Update(frame);
+        foreach (var task in _tasks)
+            switch (task.Slot.State)
+            {
+                case 0: task.Slot.State = task.RunInit(frame); break;
+                case 1: task.Slot.State = task.Update(frame); break;
+                case 3: break;
+                default: throw new NotSupportedException($"World-map object task slot {task.SlotIndex} is in runner state {task.Slot.State} (80097800: 2 waits 8009788c, 4 releases 800978b0), which no object reaches in retail.");
+            }
     }
+
+    /// <summary>
+    /// The return from a map battle. The map loop's battle start (8009d7cc = 1) leaves the map through 8007299c, which saves the
+    /// whole task list (80075460: 0x40 slots of 0x80 bytes to 8005a4e4) and sets arrival bit 0x8000; the map's entry turns that
+    /// bit into 8009c894 = 1 (80070f64..80070f7c) and the set-up then restores the list (800723f8 -> 8007565c), places the
+    /// record's landmark instances again (8007244c -> 80084580: rotations, places, parents and shown flags as the record has
+    /// them, fresh packet buffers) and, instead of registering the lists (800726c0 -> 80072784), puts a resume init into some
+    /// slots (800976fc: +0 = 0, +0x18 = the routine; <see cref="ResumeInits"/>). The objects keep every slot word, so each
+    /// continues where it stood; a slot given a resume init runs it on the runner's next pass. The cylinder list 8009be6c /
+    /// 8009bd04 and the Thames's headings 8009cd68 are not in the saved block (they stay as the map left them).
+    /// </summary>
+    public void Resume()
+    {
+        Instances = WorldMapLandmarkInstance.Place(_map);
+        foreach (var (slot, routine) in ResumeInits(_map.Program, _map.Configuration))
+        {
+            var task = _tasks.Find(task => task.SlotIndex == slot) ?? throw new InvalidDataException($"World-map {_map.Configuration}: the battle return registers {routine:x8} in slot {slot}, which holds no object task.");
+            task.Slot.State = 0; task.Slot.Init = routine;
+        }
+    }
+
+    /// <summary>
+    /// 80072844..80072908, the set-up's resume branch for the object slots: configurations 3..8 jump through the table 8006faf4
+    /// (80072850..80072870) to a run of 800976fc(routine, slot) calls ending at 8007290c; others register none. The run is read
+    /// from the program: lui / addiu build the arguments, jal 800976fc registers them after its delay slot, j continues.
+    /// </summary>
+    public static IReadOnlyList<(int Slot, uint Routine)> ResumeInits(WorldMapProgram program, int configuration)
+    {
+        foreach (var (address, code) in ResumeWords)
+            if (program.Code(address) != code) throw new InvalidDataException($"Unverified battle-return set-up: {address:x8} holds {program.Code(address):x8}, expected {code:x8}.");
+        var inits = new List<(int, uint)>();
+        if ((uint)(configuration - 3) >= 6) return inits;
+        const long End = 0x8007290c, Register = 0x800976fc;
+        var registers = new int[32];
+        void Execute(long address)
+        {
+            uint code = program.Code(address); int rs = (int)(code >> 21) & 31, rt = (int)(code >> 16) & 31; short immediate = unchecked((short)code);
+            switch (code >> 26)
+            {
+                case 0x0f: registers[rt] = immediate << 16; break;                                          // lui
+                case 0x09: registers[rt] = unchecked(registers[rs] + immediate); break;                       // addiu
+                case 0 when code == 0: break;                                                                 // nop
+                default: throw new NotSupportedException($"The battle-return set-up instruction {code:x8} at {address:x8} is not one the resume run uses.");
+            }
+            registers[0] = 0;
+        }
+        long pc = (uint)program.Word(0x8006faf4 + (configuration - 3) * 4);
+        for (int steps = 0; pc != End; steps++)
+        {
+            if (steps > 64 || pc < 0x80072878 || pc > End) throw new InvalidDataException($"The battle-return set-up of configuration {configuration} leaves its run at {pc:x8}.");
+            uint code = program.Code(pc); long target = (pc & 0xf0000000) | ((code & 0x3ffffff) << 2);
+            switch (code >> 26)
+            {
+                case 0x03:
+                    if (target != Register) throw new NotSupportedException($"The battle-return set-up calls {target:x8} at {pc:x8}.");
+                    Execute(pc + 4); inits.Add((registers[5], unchecked((uint)registers[4]))); pc += 8; break;
+                case 0x02: Execute(pc + 4); pc = target; break;
+                default: Execute(pc); pc += 4; break;
+            }
+        }
+        return inits;
+    }
+
+    private static readonly (long Address, uint Code)[] ResumeWords =
+    [
+        (0x800723fc, 0x8c42c894), (0x80072404, 0x14400007), (0x80072424, 0x0c01d597), (0x8007244c, 0x0c021160), (0x800726c4, 0x8c63c894), (0x800726d4, 0x1062002b),
+        (0x80072844, 0x3c02800a), (0x80072848, 0x8c42c610), (0x80072850, 0x2443fffd), (0x80072854, 0x2c620006), (0x80072858, 0x1040002c), (0x80072868, 0x8c22faf4), (0x80072870, 0x00400008),
+    ];
 
     /// <summary>The object exits 8008e078 can show (8009b6c4 for slot 15, 8009b6d4 for slot 16): their destinations.</summary>
     public static IEnumerable<WorldMapExit> Exits(WorldMapProgram program)

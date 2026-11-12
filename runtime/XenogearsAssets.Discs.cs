@@ -14,7 +14,7 @@ public partial class XenogearsAssets
     private XenoDiscSet? _discs;
     private readonly WorldMapProgram?[] _worldMapPrograms = new WorldMapProgram?[XenoDiscSet.DiscCount];
 
-    /// <summary>The installed Disc 1 and Disc 2, opened once (sizes verified) and shared by every decoder.</summary>
+    /// <summary>The installed Disc 1 and Disc 2, opened once and shared by every decoder (each read checks its file's size).</summary>
     public XenoDiscSet Discs
     {
         get
@@ -24,7 +24,7 @@ public partial class XenogearsAssets
             if (TitleLoop.DiscFields) return _discs = DiscFieldView.Discs(TitleLoop.DiscRoot);
             string root = ProjectSettings.GlobalizePath(DiscRoot);
             if (!XenoDiscSet.IsInstalled(root)) throw new InvalidOperationException($"The Xenogears discs are not installed at {root} (disc1/ and disc2/ with disc.json).");
-            return _discs = XenoDiscSet.Open(root);
+            return _discs = XenoDiscSet.Open(root, XenoDiscVerification.None); // each read checks its size (XenoDiscInstall)
         }
     }
 

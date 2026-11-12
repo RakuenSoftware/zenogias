@@ -73,7 +73,10 @@ public partial class ValidateShopPresentation : Node
                 }
                 if (visit==0)
                 {
-                    if (loop.Shop.Press(4)!=Error.Ok || shop.Page!=ShopPage.Buy || loop.Shop.Press(0)!=Error.Ok || shop.Basket[0]!=1 || shop.PurchaseTotal!=20) throw new InvalidOperationException("Original buy/right input did not edit the native basket.");
+                    if (loop.Shop.Press(4)!=Error.Ok || shop.Page!=ShopPage.Buy) throw new InvalidOperationException("Original buy input did not open the list.");
+                    // Buy's entry (the portraits, the zoom) loses presses until its loop runs.
+                    for (int frame=0;loop.Shop.Opening && frame<600;frame++) loop.Shop._PhysicsProcess(1d/60);
+                    if (loop.Shop.Press(0)!=Error.Ok || shop.Basket[0]!=1 || shop.PurchaseTotal!=20) throw new InvalidOperationException("Original buy/right input did not edit the native basket.");
                     if (capture!=null)
                     {
                         await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var image=GetViewport().GetTexture().GetImage();image.Convert(Image.Format.Rgba8);if (GetViewport().UseHdr2D) image.LinearToSrgb();image.SavePng(capture+"/native-shop-buy.png");

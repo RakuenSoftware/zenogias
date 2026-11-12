@@ -14,7 +14,7 @@ namespace Xeno;
 /// into the fragment's own packet, the TMD primitive it was made from (TMD order); every packet goes to the one OT entry at
 /// 8005956c (AddPrim 80043b48), entry 0, the frame's front (<see cref="AddPolygon"/>), the last one added drawn first. Each
 /// polygon takes its primitive's texture (page, CLUT and corner coordinates from the battle's VRAM), the colours 800b1720
-/// prepared in its packet (<see cref="ShatterLook"/>) and its semi-transparency (the
+/// its packet holds (<see cref="BattleShatterDrawing.Colours"/>, <see cref="ShatterLook"/>) and its semi-transparency (the
 /// model task's rate, else the page's).
 /// </summary>
 public partial class DiscBattleView
@@ -35,11 +35,11 @@ public partial class DiscBattleView
             var p = primitives[n]; var at = shatter.FragmentMatrix(frame, n); var vectors = shatter.FragmentCorners(n);
             var screen = new Vector2[vectors.Length];
             for (int k = 0; k < vectors.Length; k++) { var c = Screen(at, vectors[k].X, vectors[k].Y, vectors[k].Z); screen[k] = new(c.X, c.Y); }
-            // A model drawn lit (type 7, 800257f0 sets the light and colour matrices) or recoloured (type 15, 800b2aec) wrote its
-            // packets' colours each frame; the shatter keeps the last ones, which are not modelled.
-            int type = (int)((shatter.Source.U32(0x40) >> 13) & 0xf);
-            if (type is 7 or 15 && !((p.Mode & 4) != 0 && (p.Mode & 1) != 0)) Report($"shatter-colour{type}", $"shatter task={shatter.Source.Name} type={type} reason=\"the model draw's last packet colours (800257f0 lighting / 800b2aec recolour) are kept by the shatter; the prepared colours are drawn\"");
-            var (texture, uv, colours, blend) = ShatterLook(p, screen.Length, rate);
+            // The packet colours of buffer +2c as the model's draws left them (BattleModelPackets: 800b1720, type 15's
+            // recolour 800b2aec, type 7's lights 800b1f6c).
+            if (shatter.ColoursUnknown) Report("shatter-lights", $"shatter task={shatter.Source.Name} reason=\"a type-7 draw without +40 bit 1 lit the packets with light registers other drawing left; the colours before it are drawn\"");
+            if (shatter.BuffersDiffer) Report("shatter-parity", $"shatter task={shatter.Source.Name} reason=\"the two packet buffers hold different colours; buffer +2c is the one the frame parity (800d3b34) left\"");
+            var (texture, uv, colours, blend) = ShatterLook(p, shatter.Colours.AsSpan(n * BattleModelPackets.Stride, BattleModelPackets.Stride), screen.Length, rate);
             AddPolygon(0, texture, screen, uv, colours, blend);
         }
         return shatter.Count;
@@ -67,7 +67,7 @@ public partial class DiscBattleView
     }
 
     /// <summary>A shattered TMD primitive's texture, corner u/v, colours and blend.</summary>
-    private (Texture2D? Texture, Vector2[] Uv, Color[] Colours, CanvasItemMaterial.BlendModeEnum Blend) ShatterLook(TmdPrimitive p, int corners, int rate)
+    private (Texture2D? Texture, Vector2[] Uv, Color[] Colours, CanvasItemMaterial.BlendModeEnum Blend) ShatterLook(TmdPrimitive p, ReadOnlySpan<byte> packet, int corners, int rate)
     {
         var uv = new Vector2[corners]; var colours = new Color[corners];
         Texture2D? texture = null;
@@ -80,16 +80,13 @@ public partial class DiscBattleView
             texture = PartPicture(u0, v0, w, h, p.TexturePage, p.Clut);
             for (int k = 0; k < corners; k++) uv[k] = new((p.Uv[k * 2] - u0) / (float)w, (p.Uv[k * 2 + 1] - v0) / (float)h);
         }
-        // The packets' colours as 800b1720 prepared them (the shatter draw writes corners only): a lit textured primitive (flag
-        // bit 0 clear) 80h, 80h, 80h (800b19f8 / 800b1bf0 / 800b1ac4 / 800b1cd4), so texel x 1; the others the TMD's colours
-        // (texel x colour / 128, untextured colour / 255); a raw texture (mode bit 0) ignores them.
+        // The packet's colours (the shatter draw writes corners only): texel x colour / 128, untextured colour / 255; a raw
+        // texture (mode bit 0) ignores them.
         for (int k = 0; k < corners; k++)
         {
             if (textured && (p.Mode & 1) != 0) { colours[k] = Colors.White; continue; }
-            if (textured && p.Lit) { colours[k] = new(0x80 / 128f, 0x80 / 128f, 0x80 / 128f, 1); continue; }
-            if (p.Colors.Length == 0) { colours[k] = Colors.White; continue; }
-            int c = Math.Min(k, p.Colors.Length / 3 - 1) * 3; float scale = textured ? 128f : 255f;
-            colours[k] = new(Math.Min(2f, p.Colors[c] / scale), Math.Min(2f, p.Colors[c + 1] / scale), Math.Min(2f, p.Colors[c + 2] / scale), 1);
+            int c = k * 3; float scale = textured ? 128f : 255f;
+            colours[k] = new(packet[c] / scale, packet[c + 1] / scale, packet[c + 2] / scale, 1);
         }
         var blend = CanvasItemMaterial.BlendModeEnum.Mix;
         if ((p.Mode & 2) != 0)

@@ -91,6 +91,12 @@ public sealed class WorldMapEffects
         else StopGroup(group);
     }
 
+    /// <summary>The groups whose first emitter is on (flag 0x80 of +0x4f, set by 80089160): the groups emitting now.</summary>
+    public System.Collections.Generic.IEnumerable<int> GroupsOn()
+    {
+        for (int group = 0; group < EmitterCount / GroupSize; group++) if ((Emitters[group * GroupSize * EmitterSize + 0x4f] & 0x80) != 0) yield return group;
+    }
+
     /// <summary>800894c8: the group's eight emitters turned off (flag 0x80 cleared); their particles live on.</summary>
     public void StopGroup(int group) { for (int member = 0; member < GroupSize; member++) Emitters[(group * GroupSize + member) * EmitterSize + 0x4f] &= 0x7f; }
 

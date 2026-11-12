@@ -21,12 +21,24 @@ public abstract class WorldMapSeaObjectTask
     protected WorldMapPackage Map { get; }
     protected WorldMapProgram Program { get; }
 
+    /// <summary>The init routine the list 8009a034 registers for the task (+0x18 until a resume writes another).</summary>
+    public uint ListedInit { get; }
+
     protected WorldMapSeaObjectTask(WorldMapPackage map, int slot, uint init, uint update)
     {
-        Map = map; Program = map.Program; SlotIndex = slot; Slot.Init = init; Slot.Update = update;
+        Map = map; Program = map.Program; SlotIndex = slot; Slot.Init = init; Slot.Update = update; ListedInit = init;
     }
 
     public abstract short Init(WorldMapSeaObjectFrame frame);
+
+    /// <summary>The runner's state 0 (80097868): the routine at +0x18, the listed init or the one the battle return's set-up
+    /// put there (800976fc, <see cref="WorldMapSeaObjectSet.ResumeInits"/>).</summary>
+    public short RunInit(WorldMapSeaObjectFrame frame) => Slot.Init == ListedInit ? Init(frame) : Resume(Slot.Init, frame);
+
+    /// <summary>A resume init the battle return's set-up registers for the slot (80072844..80072908); a task with none
+    /// converted refuses it.</summary>
+    public virtual short Resume(uint routine, WorldMapSeaObjectFrame frame) =>
+        throw new NotSupportedException($"World-map object task slot {SlotIndex} ({ListedInit:x8} / {Slot.Update:x8}): the resume init {routine:x8} registered by 80072844..80072908 is not converted.");
     public abstract short Update(WorldMapSeaObjectFrame frame);
     /// <summary>The landmark instances the task writes (place, rotation, shown flag, parent): the map draws them as it leaves them.</summary>
     public abstract IEnumerable<int> Owned { get; }
@@ -111,9 +123,19 @@ public sealed class WorldMapSpinningPair : WorldMapSeaObjectTask
     public override short Init(WorldMapSeaObjectFrame frame)
     {
         Slot.Word(0x50, 0); Slot.Word(0x54, 0x10);
+        return WritePackets(frame);
+    }
+
+    /// <summary>800879e0, the second half of the init and the battle return's resume init: both instances' packets.</summary>
+    public const uint PacketRoutine = 0x800879e0;
+
+    private short WritePackets(WorldMapSeaObjectFrame frame)
+    {
         foreach (int index in new[] { _first, _second }) frame.Instances[index].Packets.SemiTransparentPage(Page);
         return 1;
     }
+
+    public override short Resume(uint routine, WorldMapSeaObjectFrame frame) => routine == PacketRoutine ? WritePackets(frame) : base.Resume(routine, frame);
 
     public override short Update(WorldMapSeaObjectFrame frame)
     {
@@ -143,7 +165,7 @@ public sealed class WorldMapStoryObject : WorldMapSeaObjectTask
 
     public WorldMapStoryObject(WorldMapPackage map, int slot) : base(map, slot, InitRoutine, UpdateRoutine)
     {
-        Expect("story object task", (0x80088b40, 0x80088c90, "42e02827d5043f7a"), (0x80088d00, 0x80088d64, "79766fc90e81f156"));
+        Expect("story object task", (0x80088b40, 0x80088c90, "42e02827d5043f7a"), (0x80088c90, 0x80088d00, "6368e965a7365f12"), (0x80088d00, 0x80088d64, "79766fc90e81f156"));
         for (long at = Hanging; Program.Half(at) != -1; at += 2) _hanging.Add(Program.Half(at));
     }
 
@@ -174,6 +196,18 @@ public sealed class WorldMapStoryObject : WorldMapSeaObjectTask
     {
         if ((frame.Progress & 0xffff) == Progress) Stand(frame.Instances);
         return 1;
+    }
+
+    /// <summary>80088c90, the battle return's resume init: instance 0x45 and every listed instance hidden (+0 = 1), whatever
+    /// the progress, and the task stops (returns 3). The place and the hangings are not written again.</summary>
+    public const uint HideRoutine = 0x80088c90;
+
+    public override short Resume(uint routine, WorldMapSeaObjectFrame frame)
+    {
+        if (routine != HideRoutine) return base.Resume(routine, frame);
+        frame.Instances[Body].Hidden = 1;
+        foreach (int index in _hanging) frame.Instances[index].Hidden = 1;
+        return 3;
     }
 }
 
