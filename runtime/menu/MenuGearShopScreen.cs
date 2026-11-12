@@ -1,0 +1,98 @@
+using System;
+using Xeno.Disc;
+
+namespace Xeno.Menu;
+
+/// <summary>What the Gear merchant's first screen shows: the arc cursor (work+336h: 0 Exit, 1 Sell, 2 Buy, 3 Tune-up), the
+/// pilot's Gear (801d9084 = record +a0h of the first character the merchant lists) with its name and the Gear record's HP
+/// (+60h), maximum HP (+64h), fuel (+38h), maximum fuel (+3ah) and weight (+68h).</summary>
+public sealed record MenuGearShopView(int Cursor, int Gear, uint Hp, uint MaxHp, uint Fuel, uint MaxFuel, uint Weight);
+
+/// <summary>
+/// The Gear merchant (menu mode 5: kernel directory 16 file 8 at 801c5000, entry 801ce024), linked by its frame routine
+/// 801cc1c4 through the element list 801cb3d0 into its 16-entry menu table (entry 4 at +80h): the text items (801cabe0 ->
+/// 801ca7e4), the cursor (801c959c = the main menu's 801ce338), the L1 / R1 marks (801c962c), the arc (801cac20 = 801cec40,
+/// built by 801cd838 = 801e8978), the Gear's panel (801ce82c: name, labels, figures) and the merchant's mark (801c94cc of
+/// [work+454h]+80h). The Gear itself (801ce7e0 -> the field mecha module's 801e7d14) goes into the frame's 400h-entry table
+/// by depth, beneath the menu table, and is drawn by the Gear rig, not here. The routines the main menu also has are the
+/// same code at other addresses (menudraw4's gear-vs-main.txt), so they are drawn by the one implementation with this
+/// program's tables.
+/// </summary>
+public static class MenuGearShopScreen
+{
+    /// <summary>The arc (801d6980: four (orb, label) pairs: Exit, Sell, Buy, Tune-up) and the cursor places (801c6250's x
+    /// words 801d6bfc, y words 801d6c20).</summary>
+    public const uint ArcTable = 0x801d6980, CursorX = 0x801d6bfc, CursorY = 0x801d6c20;
+    public const int Entries = 4, Buy = 2;
+    /// <summary>The text items (801cdd74: 801cce90(4, work+6e0h, 801d6a20, [work+33ch]+ch), the merchant's 801cbc88), placed
+    /// by 801ccee8 (the merchant's 801cbcf0) beside the cursor with the offsets at 801d6a30.</summary>
+    public const uint ItemTexts = 0x801d6a20, ItemOffsets = 0x801d6a30;
+    public const int Items = 4, ItemRowBase = 2;
+    /// <summary>801ce1d0: the L1 / R1 marks, glyphs 164h and 165h at (801d6fd0[i], 64h).</summary>
+    public const uint MarkX = 0x801d6fd0;
+    /// <summary>801cf448: the panel's fourteen label glyphs (halfwords 801d708c) at (801d70a8[i], 801d70c4[i]) and the figures'
+    /// places (halfword pairs 801d70e0: HP, maximum HP, fuel, maximum fuel, weight).</summary>
+    public const uint Labels = 0x801d708c, LabelX = 0x801d70a8, LabelY = 0x801d70c4, Figures = 0x801d70e0;
+    /// <summary>The name strip of 801cf38c (the Gear's name, name slot gear + bh, rendered by 80034eac and loaded at (180h, 48h),
+    /// 28h x dh words) and the packet 801c7340 sets over it: x 10h..70h, y 20h..2dh, texels (0, 48h)..(60h, 55h).</summary>
+    public const int NameX = 0x180, NameY = 0x48, NameWords = 0x28;
+
+    public static void Main(MenuProgram program, XenoFont font, MenuGearShopView view, MenuOrderTable table)
+    {
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        // 801ca7e4: the text item of the cursor's entry ([work+33ch]+ch + item set by 801ccee8 for the cursor only).
+        Add(MenuShopScreen.TextItem(program, font, view.Cursor, ItemTexts, ItemOffsets, ItemRowBase, program.Word(CursorX + (uint)view.Cursor * 4), program.Word(CursorY + (uint)view.Cursor * 4)));
+        MenuMainScreen.Cursor(program, view.Cursor, Add, CursorX, CursorY);
+        for (int i = 0; i < 2; i++) program.Glyphs.Emit(Add, 0x164 + i, program.Word(MarkX + (uint)i * 4), 0x64);
+        MenuMainScreen.Arc(program, view.Cursor, Add, Entries, ArcTable);
+        Panel(program, view, Add);
+        // 801c7340: the merchant's mark, glyph 166h at (108h, 18h), linked by 801c94cc([work+454h]+80h).
+        program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
+    }
+
+    /// <summary>
+    /// 801ce82c's panel (while [work+33ch]+66h is set), in its link order: the name (801c7340's packet: raw off, colour 80h,
+    /// page 6, the even text CLUT), the fourteen labels (+12a0h), then 801cf448's figures, each from the nine digits of
+    /// 801c5298 (= 801c80b8): HP digits 4..8 per position, maximum HP 4..8 per digit drawn, fuel 5..8 per position, maximum
+    /// fuel 5..8 per digit drawn, weight 4..8 per position, 8 apart.
+    /// </summary>
+    public static void Panel(MenuProgram program, MenuGearShopView view, Action<MenuPacket> add)
+    {
+        add(MenuPacket.TexturedQuad([(0x10, 0x20), (0x70, 0x20), (0x10, 0x2d), (0x70, 0x2d)], [(0, NameY), (0x60, NameY), (0, NameY + 0xd), (0x60, NameY + 0xd)],
+            MenuPacket.Clut(0, 0x1d1), MenuPacket.Page(0, 0, NameX, 0), 0x808080, semi: false, raw: false));
+        for (int i = 0; i < 14; i++)
+            program.Glyphs.Emit(add, program.UHalf(Labels + (uint)i * 2), program.Half(LabelX + (uint)i * 2), program.Half(LabelY + (uint)i * 2));
+        Figure(program, view.Hp, 4, 5, 0, true, add);
+        Figure(program, view.MaxHp, 4, 5, 1, false, add);
+        Figure(program, view.Fuel, 5, 4, 2, true, add);
+        Figure(program, view.MaxFuel, 5, 4, 3, false, add);
+        Figure(program, view.Weight, 4, 5, 4, true, add);
+    }
+
+    private static void Figure(MenuProgram program, uint value, int first, int count, int place, bool byPosition, Action<MenuPacket> add)
+    {
+        Span<int> digits = stackalloc int[MainMenuPanel.NumberDigits]; MainMenuPanel.Number(value, digits);
+        int x = program.Half(Figures + (uint)place * 4), y = program.Half(Figures + (uint)place * 4 + 2), drawn = 0;
+        for (int i = 0; i < count; i++)
+        {
+            int digit = digits[first + i]; if (digit == MainMenuPanel.Blank) continue;
+            program.Glyphs.Emit(add, digit, x + 8 * (byPosition ? i : drawn), y);
+            drawn++;
+        }
+    }
+
+    /// <summary>The text items' menu texts (801d6a20 bytes), rendered two to a strip as the merchant's.</summary>
+    public static int[] ItemTextIds(MenuProgram program)
+    {
+        var ids = new int[Items];
+        for (int i = 0; i < Items; i++) ids[i] = program.Byte(ItemTexts + (uint)i);
+        return ids;
+    }
+
+    /// <summary>The first screen of <paramref name="state"/>: its cursor and the pilot's Gear record.</summary>
+    public static MenuGearShopView View(GearShopState state)
+    {
+        var gear = (state.Pilot ?? throw new InvalidOperationException("The Gear merchant has no pilot.")).Gear;
+        return new(state.Selection, gear.Id, unchecked((uint)gear.Hp), unchecked((uint)gear.MaxHp), unchecked((uint)gear.Fuel), unchecked((uint)gear.MaxFuel), unchecked((uint)(gear.Weight & 0xffff)));
+    }
+}

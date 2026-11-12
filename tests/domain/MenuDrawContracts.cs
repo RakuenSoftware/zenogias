@@ -104,6 +104,18 @@ internal static class MenuDrawContracts
         return shop;
     }
 
+    /// <summary>The Gear merchant oracle's session (tests/validate_gear_shop_draw_retail.py): its pad codes through the one
+    /// Gear merchant state's first-screen moves.</summary>
+    private static GearShopState GearMerchant(XenoDisc disc, XenoWorld world, JsonElement screen)
+    {
+        var catalogs = DiscMenuCatalogs.For(disc); var shop = new GearShopState(catalogs.GearEquipment, catalogs.GearMerchants);
+        int number = screen.TryGetProperty("merchant", out var m) ? m.GetInt32() : 1;
+        if (!shop.Request(world, new PresentationReceipt(-1, 0, 1), number)) throw new Exception($"Gear merchant {number} did not open.");
+        foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()))
+            if (code != 8 && !shop.Move(code)) throw new Exception($"The Gear merchant's first screen does not model pad code {code}.");
+        return shop;
+    }
+
     /// <summary>The menu parameter byte 80059171 the oracle set (nonzero: a save point).</summary>
     private static int RequestMode(JsonElement screen) => screen.TryGetProperty("request_mode", out var mode) ? mode.GetInt32() : 0;
 
@@ -221,6 +233,9 @@ internal static class MenuDrawContracts
                 MenuStatusScreen.Draw(program, MenuStatusScreen.View(disc, status, state.Cursor, listed, 0), table); break;
             }
             // The merchant (tests/validate_shop_draw_retail.py, merchant 1): its first screen, cursor on Buy (801cc9xx starts it at 2).
+            // The Gear merchant (tests/validate_gear_shop_draw_retail.py, merchant 1): its first screen, the oracle's moves.
+            case "gear-main" or "gear-main-up" or "gear-main-down":
+                MenuGearShopScreen.Main(MenuProgram.Load(disc, 8), XenoFont.Load(disc), MenuGearShopScreen.View(GearMerchant(disc, world, screen)), table); break;
             case "shop-main": MenuShopScreen.Main(MenuProgram.Load(disc, 7), XenoFont.Load(disc), 2, table); break;
             case "shop-sell-categories" or "shop-sell-categories-moved":
             {
@@ -369,6 +384,15 @@ internal static class MenuDrawContracts
             for (int slot = 0; slot < 3; slot++) if (state.Party[slot] >= 0) partyVram.Portrait(slot, state.Party[slot]);
             partyVram.PartyOrderNames(id => world.Names.Resolve(id, installed[id]));
             return partyVram;
+        }
+        // The Gear merchant's start: its text items (801cce90, row base 2) and the pilot's Gear name (801cf38c).
+        if (name.StartsWith("gear-", StringComparison.Ordinal))
+        {
+            var gearProgram = MenuProgram.Load(disc, 8); var gearVram = new MenuVram(gearProgram, XenoFont.Load(disc), disc);
+            gearVram.MenuTexts(MenuGearShopScreen.ItemTextIds(gearProgram), MenuGearShopScreen.ItemRowBase);
+            var shop = GearMerchant(disc, world, screen); int slot = shop.Pilot!.Gear.Id + 0xb;
+            gearVram.GearShopName(world.Names.Resolve(slot, installed[slot]));
+            return gearVram;
         }
         // The merchant's first screen: its text items (801cbc88 -> 801c5cbc, row base 2).
         if (name.StartsWith("shop", StringComparison.Ordinal))

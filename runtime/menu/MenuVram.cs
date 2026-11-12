@@ -56,6 +56,11 @@ public sealed class MenuVram
         TextPair(Encoded(character & ~1), Encoded(character | 1), x, y, 0x28);
     }
 
+    /// <summary>801cf38c(gear + bh): the Gear merchant's name strip, the Gear's name (name slot gear + bh) rendered by 80034eac
+    /// into plane 0 and loaded at (180h, 48h), 28h x dh words.</summary>
+    public void GearShopName(string name) =>
+        TextPair(XenoText.Encode(name)[..^1], null, MenuGearShopScreen.NameX, MenuGearShopScreen.NameY, MenuGearShopScreen.NameWords);
+
     /// <summary>The party order program's start (801c99d4..801c99ec: 801c95a0(2k, 2k) for k 0..5): every character pair's
     /// names at (180h + 801cb344[k], 801cb390[k]).</summary>
     public void PartyOrderNames(Func<int, string> name)

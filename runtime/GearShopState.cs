@@ -34,6 +34,8 @@ public sealed class GearShopState
     public GearShopResult Result { get; private set; }
     public bool IsOpen => Receipt.HasValue;
     public CharacterState? Pilot { get; private set; }
+    /// <summary>The first screen's arc cursor (work+336h: 0 Exit, 1 Sell, 2 Buy, 3 Tune-up); 801cdd74 starts it on Buy.</summary>
+    public int Selection { get; private set; }
     public GearShopState(GearEquipmentCatalog equipment,params GearMerchantCatalog[] merchants)
     {
         if(merchants.Length==0)throw new ArgumentException("A Gear shop requires its original merchant stock.");
@@ -49,7 +51,18 @@ public sealed class GearShopState
             Equipment.Recalculate(pilot);Pilot??=pilot;
         }
         if(Pilot==null)return false;
-        Campaign=world;Receipt=receipt;Merchant=_merchants[index];Result=GearShopResult.None;return true;
+        Campaign=world;Receipt=receipt;Merchant=_merchants[index];Result=GearShopResult.None;Selection=2;return true;
+    }
+    /// <summary>
+    /// The first screen's moves (801cde2c over the pad code work+325h, jump table 801c5010): 1 steps the cursor down the arc
+    /// (0 wraps to 3), 3 up (4 wraps to 0). Returns false for a code the first screen does not move on.
+    /// </summary>
+    public bool Move(int code)
+    {
+        if(!IsOpen)return false;
+        if(code==1){Selection=Selection==0?3:Selection-1;return true;}
+        if(code==3){Selection=Selection+1>=4?0:Selection+1;return true;}
+        return false;
     }
     public bool SelectPilot(int id)
     {
