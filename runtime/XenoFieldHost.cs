@@ -437,15 +437,15 @@ public sealed partial class XenoFieldHost : IFieldHost
         if (Drawings?.Bind(Scene, actor, setup) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement, bound.Asset);
     }
     /// <summary>d6: 800b217c, the frame-rate word (0 at field init, 80070af0). Besides choosing the window transition
-    /// length (FieldScene.SetDialogueTransition) it paces the field loop: see <see cref="FrameVblanks"/>.</summary>
+    /// length (800b21d6, <see cref="TransitionTicks"/>) it paces the field loop: see <see cref="FrameVblanks"/>.</summary>
     public int DialogueTransitionMode { get; private set; }
     /// <summary>Vertical blanks one field frame lasts at least. The frame (8007554c) reads the blank count at its start
     /// (8007556c VSync(-1) -> s1) and, after its draw (DrawOTag 800758c8), waits until the count reaches s1 + 2 + [800b217c]
     /// (800758d0..800758f0); its VSync(0) (800756cc) makes it at least one. So mode 0 is 30 frames a second, d6 1 is 20,
     /// d6 2 is 15 (the window transitions of 8, 6 and 4 frames keep the same length in time).</summary>
     public int FrameVblanks => System.Math.Max(1, 2 + DialogueTransitionMode);
-    public void DialogueTransition(int mode, int ticks) { DialogueTransitionMode = mode; if (ticks >= 0) { TransitionTicks = ticks; Scene.SetDialogueTransition(ticks); } }
-    // ---- dialogue windows: the retail records (FieldDialogueWindows) bound to the engine's dialogue presenter ----
+    public void DialogueTransition(int mode, int ticks) { DialogueTransitionMode = mode; if (ticks >= 0) TransitionTicks = ticks; }
+    // ---- dialogue windows: the retail records (FieldDialogueWindows), drawn from their packets (the only dialogue path) ----
 
     public FieldDialogueWindows DialogueWindows { get; } = new();
     /// <summary>The field's dialogue block (archive section 7, 800adbf0).</summary>
@@ -494,6 +494,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         var owner = Interpreter!.Entities[request.Owner];
         var numbers = new int[4]; for (int index = 0; index < 4; index++) numbers[index] = Interpreter.Get(0x16 + 2 * index);
+        ushort record = DialogueWindows[request.Window].Flags; // +0x3f4 as 8009c5a8 set it (0x81 / 1, | 0x40)
         int anchor = request.Anchor;
         var window = DialogueWindows.Open(request, owner, Interpreter.Entities[anchor].Flags4, () => ActorScreenPoint(anchor, -0x40), TransitionTicks, numbers, DialogueBlock, WindowPackets);
         bool shown = window.PortraitShown == 1, right = (window.Flags & 0x20) != 0;
@@ -503,16 +504,8 @@ public sealed partial class XenoFieldHost : IFieldHost
             if (slot >= 3 || _portraitSlots[slot] != owner.DialoguePortrait)
                 throw new InvalidOperationException($"Dialogue window {request.Window}: portrait {owner.DialoguePortrait} is not resident in cache slot {slot} (8009c154).");
         }
-        // The engine's dialogue channel stays the window's registry (its text for logs and checks); the window itself is
-        // drawn from the retail packets (WindowsDrawn), so the engine's own panel is hidden.
-        string channel = WindowChannel(request.Window);
-        var engineStyle = new DialogueStyle(new(window.BoxX, window.BoxY), new(window.BoxWidth, window.BoxHeight), new(8, 8),
-            Frameless: true, ShowPortrait: false, PortraitRight: right, DismissOnConfirm: false, Wrap: false);
-        var opened = Scene.OpenDialogue(channel, new DialogueMessage(" "), engineStyle);
-        if (opened != Godot.Error.Ok) throw new System.InvalidOperationException($"Dialogue window {request.Window} for actor {request.Owner} did not open: {opened}");
-        Scene.Dialogues[channel].Panel.Hide();
         if (WindowTrace)
-            GD.Print($"WINDOW open frame={DialogueFrames} field={ArchiveField} window={request.Window} x={request.X} y={request.Y} message={request.Message} width={request.Width} height={request.Height} owner={request.Owner} anchor={request.Anchor} mode={request.Mode} facing={request.Facing} flags={request.Flags} point={window.OpenPoint.X},{window.OpenPoint.Y} portrait={owner.DialoguePortrait} flags12c={owner.Flags12C} transition={TransitionTicks} numbers={string.Join(',', numbers)}");
+            GD.Print($"WINDOW open frame={DialogueFrames} field={ArchiveField} window={request.Window} x={request.X} y={request.Y} message={request.Message} width={request.Width} height={request.Height} owner={request.Owner} anchor={request.Anchor} mode={request.Mode} facing={request.Facing} flags={request.Flags} record={record} point={window.OpenPoint.X},{window.OpenPoint.Y} portrait={owner.DialoguePortrait} flags12c={owner.Flags12C} transition={TransitionTicks} numbers={string.Join(',', numbers)}");
     }
 
     /// <summary>The interpreter whose entities the window model reads (+0x80 portrait, +4 off screen) and writes (+0x81).</summary>
@@ -521,12 +514,29 @@ public sealed partial class XenoFieldHost : IFieldHost
     public FieldTextSource? Text { get; set; }
     /// <summary>800b21d6: the window transition length d6 sets (8 at field entry).</summary>
     public int TransitionTicks { get; private set; } = 8;
-    private static string WindowChannel(int window) => "window" + window;
+    /// <summary>Some window record is in use (its closing word +0x3f6 is 0): what a player sees as a window up.</summary>
+    public bool WindowsOpen
+    {
+        get { foreach (var window in DialogueWindows.Windows) if (window.Closing == 0) return true; return false; }
+    }
+    /// <summary>Some window in use waits for the player: its text stopped (80033cd0: a full page, 02, or the message's end)
+    /// or its choice runs (+0x364 = 0). A confirm pressed in a field frame (800c2694 bit 0x20) moves it on.</summary>
+    public bool WindowWaiting
+    {
+        get { foreach (var window in DialogueWindows.Windows) if (window.Closing == 0 && window.Transition == 0 && (window.Text.Stopped != 0 || window.Choice == 0)) return true; return false; }
+    }
+    /// <summary>The windows in use with what each shows: the lines the text renderer drew from the top line on and the
+    /// rectangle 8007e1c0 drew this frame (logs and checks read the retail records, the only dialogue path).</summary>
+    public System.Collections.Generic.IEnumerable<(int Window, string Text, (int X, int Y, int Width, int Height) Box)> OpenWindows()
+    {
+        for (int index = 0; index < FieldDialogueWindows.Count; index++)
+            if (DialogueWindows[index].Closing == 0) yield return (index, DialogueWindows[index].Text.Shown(), DialogueWindows[index].Drawn);
+    }
 
     /// <summary>
     /// After the scripts: the windows' frame (800805f4 then 8008004c) with the field frame's pressed (800c2694) and repeat
-    /// (800c3900) words (<see cref="FieldInputState.BeginFrame"/>), then the presenter shows each record as it stands: closed records close, open ones show the lines
-    /// the text renderer drew from the top line on.
+    /// (800c3900) words (<see cref="FieldInputState.BeginFrame"/>); the strips it loads go to VRAM and its packets to the
+    /// presenter (<see cref="WindowsDrawn"/>).
     /// </summary>
     public void DialogueFrame()
     {
@@ -541,15 +551,6 @@ public sealed partial class XenoFieldHost : IFieldHost
         {
             if (Vram == null) throw new InvalidOperationException("The dialogue text strips have no VRAM to load into.");
             Vram.Words.Write(x, y, width, height, words);
-        }
-        for (int index = 0; index < FieldDialogueWindows.Count; index++)
-        {
-            var window = DialogueWindows[index]; string channel = WindowChannel(index);
-            if (window.Closing != 0) { if (Scene.Dialogues.ContainsKey(channel)) Scene.CloseDialogue(channel); continue; }
-            var text = window.Text; var (x, y, width, height) = window.Drawn;
-            var view = new DialogueView(text.Shown(), new Rect2(x, y, width, height), Colors.White, text.Highlight == 0xff ? -1 : text.Highlight, Colors.White, null);
-            var error = Scene.SetDialogueView(channel, view);
-            if (error != Godot.Error.Ok) throw new InvalidOperationException($"Dialogue window {index}: the registry did not take its view ({error}).");
         }
         int frame = DialogueFrames++;
         if (WindowTrace)

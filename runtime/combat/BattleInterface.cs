@@ -38,13 +38,6 @@ public sealed class BattleInterface : IDisposable
     /// <summary>The columns start at 800c3068 (<see cref="BattlePartyWindow.Columns"/>, on foot and mounted); without the
     /// foot rows only the mounted part from 800c3076 (<see cref="GearPartyWindow"/>).</summary>
     private readonly bool _footRows;
-    private readonly CockpitGlyph[] _cockpitGlyphs=new CockpitGlyph[GearCockpit.Capacity];
-    private GearCommandPanel? _panel;
-    /// <summary>80088b80's state for this battle, on its own generator (never <c>XenoWorld.RandomSeed</c>).</summary>
-    private readonly GearCockpitDecoration _decoration=new();
-    private long _panelTurn=-1;
-    private readonly PartyWindowGlyph[] _fuelGlyphs=new PartyWindowGlyph[GearFuelLine.Capacity];
-    public int FuelQuadCapacity { get; }
     public int DamageQuadCapacity { get; }
     public int ItemQuadCapacity { get; }
 
@@ -136,7 +129,6 @@ public sealed class BattleInterface : IDisposable
                 _partyColumns=columns;_partyOffsets=offsets;_footRows=source.FootRows;
             }
             int largestGlyph=0;foreach (var glyph in _atlas.Glyphs) if (glyph!=null) largestGlyph=Math.Max(largestGlyph,glyph.Length);
-            FuelQuadCapacity=GearCockpit.Capacity*largestGlyph;
             DamageQuadCapacity=7*largestGlyph;
             ItemQuadCapacity=34*largestGlyph+56;_drawings.EnsureCapacity(ItemQuadCapacity);
             if (_result)
@@ -160,42 +152,6 @@ public sealed class BattleInterface : IDisposable
         catch { Dispose();throw; }
     }
 
-    /// <summary>
-    /// The Gear cockpit of 80074ab8 while a mounted player (not character 7) takes a turn: the command panel latched at the
-    /// turn setup (8009a2d4 -> 80089af8, see <see cref="GearCommandPanel"/>) and the fuel line (<see cref="GearFuelLine"/>).
-    /// <paramref name="shown"/> is work2 +c7h (until the command phase closes), <paramref name="decorated"/> +adh (until the
-    /// first action commit 80085c88). The decoration 80088b80 (<see cref="GearCockpitDecoration"/>) is reset at the turn
-    /// setup (8007fec4) and advanced each decorated frame before 80074ab8 draws, as 80076418 does, but on its own
-    /// generator: retail rolls the battle seed here, which would make battle results depend on menu time.
-    /// </summary>
-    public Error DrawFuelLine(string key,BattleState battle,bool shown,bool decorated,bool advancedDeathblows)
-    {
-        if (_result) return Error.InvalidParameter;
-        if (!shown || !GearFuelLine.Visible(battle)) { _scene.HideScreenQuads(key);_panelTurn=-1;return Error.Ok; }
-        var actor=battle[battle.Cycle.Slot];var gear=actor.Character.Gear;int count=0;
-        if(_panelTurn!=battle.Cycle.Requested || _panel==null)
-        {
-            // 8007ff14 -> 8009a2d4 latches the values once per turn from the encounter's Gear record (800ccce8+slot*170h+a4h),
-            // whose +3f and +98 the initializer folded (80097d5c).
-            if(gear.Hp<0 || gear.Hp>uint.MaxValue || gear.MaxHp<0 || gear.MaxHp>uint.MaxValue)return Error.InvalidData;
-            if(!GearCommandPanel.Latch(out var values,battle.Cycle.Slot,gear.Status7c,gear.Status80,(int)gear.Fuel,(int)gear.MaxFuel,gear.EngineOutput,XenogearsCombatRules.GearPowerScale(actor),gear.PowerTrait0,gear.PowerTrait2,actor.Character.CommandLoadout,XenogearsCombatRules.GearAgility(actor),actor.GearDefenceLoss,(uint)gear.Hp,(uint)gear.MaxHp,actor.HyperGauge,advancedDeathblows,actor.Character.Level,gear.Id,actor.AttackLevel)
-                || !GearCommandPanel.TryBuild(values,out var panel))return Error.InvalidData;
-            _panel=panel;_panelTurn=battle.Cycle.Requested;_decoration.BeginTurn();
-        }
-        if(decorated)_decoration.Update();
-        if (!GearFuelLine.Append(_fuelGlyphs,ref count,gear.Fuel,gear.MaxFuel)) return Error.InvalidData;
-        int drawn=0;if(!GearCockpit.Append(_cockpitGlyphs,ref drawn,true,decorated,_panel,_fuelGlyphs.AsSpan(0,count),_decoration))return Error.InvalidData;
-        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
-        // Render() paints the list back to front; the cockpit list is already in paint order.
-        for (int index=drawn-1;index>=0;index--)
-        {
-            var glyph=_cockpitGlyphs[index];int first=_drawings.Count;
-            _invalid|=_atlas.AppendGlyph(_drawings,glyph.Glyph,new(glyph.X,glyph.Y),Colors.White)!=Error.Ok;
-            // 80076b68 additive, 80076bf0 subtractive.
-            if(glyph.Blend!=0)for(int quad=first;quad<_drawings.Count;quad++)_drawings[quad]=_drawings[quad] with {Blend=glyph.Blend==1?CanvasItemMaterial.BlendModeEnum.Add:CanvasItemMaterial.BlendModeEnum.Sub};
-        }
-        return Render(key,Vector2.Zero);
-    }
     public Error DrawDamage(string key,string actor,int kind,uint amount,Vector2 offset,Color tint)
     {
         if (_result || (uint)kind>11 || amount>=65535) return Error.InvalidParameter;

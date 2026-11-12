@@ -65,7 +65,6 @@ public partial class DiscFieldView : Node3D
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             var sound = _sound = assets.Sound(disc);
             sound.EnterField(); // 80077f18/80077f20 slots, 80085890 common field set
-            Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
             Host = new XenoFieldHost(Field, world, State)
             {
                 Sound = sound, Drawings = new FieldSpriteDrawings(archive, Vram, assets), Vram = Vram, SceneData = data, SceneTextures = textures, FieldFile = number => disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
@@ -172,6 +171,15 @@ public partial class DiscFieldView : Node3D
     /// frame's own wait, 2 + [800b217c] (<see cref="XenoFieldHost.FrameVblanks"/>). The title loop runs one <see cref="Tick"/>
     /// per that many blanks of its 60 Hz clock.</summary>
     public int FrameVblanks => Movies.Running ? 2 : Host.FrameVblanks;
+
+    /// <summary>The bytes a field change reads for this field (800a5c40): its archive in field init (directory 4 entry
+    /// 182 + 2n) and its texture stream after it (80070488: the next entry).</summary>
+    public (int Archive, int Stream) DiscReadBytes()
+    {
+        var disc = Discs(TitleLoop.DiscRoot).Disc(1);
+        int entry = disc.Directories[XenoDisc.FileTableDirectory] + FieldId * 2 + 182;
+        return (Math.Max(0, disc.Entries[entry].Size), Math.Max(0, disc.Entries[entry + 1].Size));
+    }
 
     /// <summary>The running campaign (after Continue the title field's host still holds New Game's).</summary>
     private XenoWorld LiveCampaign => GetNode<TitleLoop>("/root/TitleLoop").Campaign ?? Host.World;
