@@ -267,6 +267,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         var body = ((uint)gear < (uint)Bodies.Length ? Bodies[gear] : null) ?? throw new BattleEffectException($"Battle event 23 (800aa384): slot {gear} has no drawing record.");
         EventAttack(body, first, "800aa384");
         if ((uint)first < (uint)EventResults.Length) EventResults[first] = 0;
+        _encounter.State.Records.SetType(0, first, 0);
         _gearEvent = true; _eventRecord = true;
         gears.EventAction(gear, mask, action, () => { _gearEvent = false; ended(); });
     }
@@ -338,6 +339,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         // 80085388: record 0's amounts (800c3fe8) 0 and result types (800c4000) ffh, then the target's type.
         Array.Fill(EventResults, 0xff); Array.Fill(EventAmounts, 0);
         EventResults[target] = damageType & 0xff;
+        _encounter.State.Records.ScriptedDamage(target, damageType);
     }
 
     /// <summary>One battle frame of the playback: start the current action's drawing, run the effect tasks, and

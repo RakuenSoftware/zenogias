@@ -191,6 +191,8 @@ public sealed class BattleState
     public AbilityTargets AbilityTargets { get; }
     public BattleDamageDisplays Displays { get; } = new();
     public EnemyDecisions Decisions { get; } = new();
+    /// <summary>The action records 800c3fe8 (battle BSS) as the record builders leave them.</summary>
+    public BattleActionRecords Records { get; } = new();
     public BattleCinematicState? Script;
     public bool[,] PlayerForms { get; }=new bool[3,2];
     public TargetNavigation Navigation { get; } = new();

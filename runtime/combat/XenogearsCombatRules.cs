@@ -523,6 +523,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     var actor = participant.Character;
                     // 80071c50: every turn starts with the hit mask 800d2c94 clear (a skipped turn's post pass finds no one hit).
                     battle.PlayerHitMask = 0; cycle.Kind = TurnKindOf(participant);
+                    // 80071bd8 / 80071c20: the result accumulators reset and the action record index 0.
+                    battle.Records.BeginTurn();
                     if (slot < 3 && cycle.Kind == TurnKind.Skipped)
                     {
                         // 80072064 / 80072080 -> 800720f8: no command phase, so no count (800720a8) and no AP stock.

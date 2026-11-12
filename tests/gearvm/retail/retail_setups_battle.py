@@ -72,8 +72,10 @@ def follow(rng, ctrl, skel, prog, frame):
     extra = battle(rng, ctrl, skel, prog, frame)
     struct.pack_into('<h', prog, 0x102, rng.randrange(OTHER_COUNT))     # 52: record +5a within the other skeleton
     for a in range(3): struct.pack_into('<h', prog, 0x104 + 2 * a, rng.randrange(-0x400, 0x400))
-    prog[0x101] = rng.choice([0, 0xff, 0xfe, 0xfd, 0xfc, 0xfa, 1, 2, 3, 5, 13, 0x90])
-    struct.pack_into('<H', ctrl, 0x10a, rng.randrange(0x2000))
+    prog[0x101] = rng.choice([0, 0xff, 0xff, 0xfe, 0xfd, 0xfc, 0xfa, 1, 2, 3, 5, 13, 14, 0x90])
+    # +10a 0 (800c3e30 still 0 at the start): ff follows the first bit of an empty mask, slot 0dh, whose "home"
+    # 800c3eb0 + 0dh*1ch +0e.. lies in the action records 800c4000 (record 0 +42..+47).
+    struct.pack_into('<H', ctrl, 0x10a, rng.choice([0, 0, rng.randrange(0x2000)]))
     return extra
 
 
