@@ -62,6 +62,14 @@ internal static class MenuDrawContracts
         switch (name)
         {
             case "main": MenuMainScreen.Draw(program, MenuViews.Main(world, state.Party, state.Cursor, 0), table); break;
+            case "status":
+            {
+                // The oracle's script: Down (Exit -> Status), Confirm.
+                state.Press(MainMenuInput.Down); var status = new StatusScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
+                if (!status.Open(state)) throw new Exception("Status did not open.");
+                int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+                MenuStatusScreen.Draw(program, MenuStatusScreen.View(disc, status, state.Cursor, listed, 0), table); break;
+            }
             default: return null;
         }
         return table.Drawn().SelectMany(static packet => packet.Lines()).ToArray();
