@@ -175,11 +175,15 @@ public partial class ValidateDiscOpening : Node
                         GD.Print($"DISC_OPENING actors tick={tick} field={view.FieldId} " + string.Join(" ", at));
                     }
                     if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} field={view.FieldId} executed={view.Interpreter.Executed} player={view.Host.ControlledActor}:{(view.Host.TryActorPosition(view.Host.ControlledActor, out var me0) ? $"({me0.X >> 16},{me0.Y >> 16},{me0.Z >> 16})" : "-")} paused={loop.Paused}/{GetTree().Paused} menu={loop.DiscMenuOpen} hold={view.State.Control.PlayerHold} held=0x{view.State.Input.Buttons:x} camera mode={view.State.Camera.Mode} actor={view.State.Camera.Actor} eye={view.State.Camera.EyeDrawn.Integer} target={view.State.Camera.TargetDrawn.Integer} goal={view.State.Camera.TargetGoal.Integer} pitch={view.State.Camera.Pitch} distance={view.State.Camera.Distance} heading={view.State.Camera.Heading} area=({view.State.Camera.AreaX},{view.State.Camera.AreaZ},{view.State.Camera.AreaWidth},{view.State.Camera.AreaDepth})");
-                    window = view.Host.WindowsOpen;
+                    // The host's window records (800c26b0, FieldDialogueWindows): a window is up while its record is in use
+                    // (+0x3f6 == 0); its text is the lines 80034888 draws (FieldTextWindow.Shown).
+                    var records = view.Host.DialogueWindows.Windows;
+                    window = false; foreach (var record in records) if (record.Closing == 0) window = true;
                     // The dialogue windows (8009c5a8 -> the window model -> the presenter): once their text has stood still for 20
                     // frames (typed out, waiting for the player), what they show, with a capture.
                     var texts = new List<string>();
-                    foreach (var (index, text, box) in view.Host.OpenWindows()) texts.Add($"window{index} text=\"{text.Replace("\n", " ")}\" box=({box.X}, {box.Y})/({box.Width}, {box.Height})");
+                    for (int index = 0; index < records.Length; index++)
+                        if (records[index].Closing == 0) texts.Add($"window{index} text=\"{records[index].Text.Shown().Replace("\n", " ")}\" box=({records[index].BoxX}, {records[index].BoxY})/({records[index].BoxWidth}, {records[index].BoxHeight})");
                     string now = string.Join(" | ", texts);
                     if (now != pending) { pending = now; settled = 0; }
                     else if (++settled == 20 && window && now != shown && !now.Contains("text=\"\"", StringComparison.Ordinal))
@@ -247,8 +251,8 @@ public partial class ValidateDiscOpening : Node
                             if (actorTarget && distance < 56 && facing < 8) { facing++; distance = 56; }
                             if (distance < (actorTarget ? 56 : field == TitleLoop.WorldMapField ? 12 : 8) || stuck > 600)
                             {
-                                if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < 2 ? "ui_accept" : null;
-                                else { GD.Print($"DISC_OPENING route {(stuck > 600 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}"); routeIndex++; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; }
+                                if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < 4 ? "ui_accept" : null;
+                                else { GD.Print($"DISC_OPENING route {(stuck > 1200 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}"); routeIndex++; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; }
                             }
                             else
                             {
@@ -269,7 +273,9 @@ public partial class ValidateDiscOpening : Node
                     confirmAge = 0; want = walk[walkStep].Action;
                     if (--walkLeft <= 0 && (walkStep < walk.Count - 1 || cycle)) { walkStep = (walkStep + 1) % walk.Count; walkLeft = walk[walkStep].Ticks; GD.Print($"DISC_OPENING walk step={walkStep} {walk[walkStep].Action ?? "none"} tick={tick}"); }
                 }
-                else if (want == null && !(control && routeIndex < route.Count && route[routeIndex].Field == loop.DiscField!.FieldId)) { confirmAge++; if (confirmAge % 12 < 2) want = "ui_accept"; }
+                // A field frame lasts 2 + d6-mode vblanks and reads the pad once (800c2694): a confirm held 4 ticks spans a read
+                // at d6 mode 1 (3 vblanks), where a 2-tick tap in a 12-tick cycle can fall between reads every time.
+                else if (want == null && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < 4) want = "ui_accept"; }
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
                 if (jumpWant != jumpHeld) { Press("field_jump", jumpWant); jumpHeld = jumpWant; }
                 jumpWant = false;
@@ -287,7 +293,7 @@ public partial class ValidateDiscOpening : Node
 
     private static long Signature(DiscFieldView view)
     {
-        long hash = System.Linq.Enumerable.Count(view.Host.OpenWindows());
+        long hash = 0; foreach (var record in view.Host.DialogueWindows.Windows) hash = hash * 3 + (record.Closing == 0 ? 1 : 0);
         foreach (var entity in view.Interpreter.Entities) hash = hash * 31 + entity.Pc * 7 + entity.CurrentSlot;
         return hash;
     }
