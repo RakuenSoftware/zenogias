@@ -9,9 +9,11 @@ namespace Xeno.Combat;
 /// <summary>One party slot as the battle HUD reads it (the live combatant: party record, entity record, AP stock and the
 /// slot's HUD state byte).</summary>
 /// <param name="Selector">The AP-or-fuel selector work+853dh+slot*1e4h: 1 the AP stock, 2 the fuel.</param>
-/// <param name="State">The slot's HUD state work2+90h+slot: 0 idle (waiting for its turn), 3 its turn (8008023c).</param>
+/// <param name="State">The slot's HUD state work2+90h+slot: 0 idle (waiting for its turn), otherwise its turn (8008023c sets 3;
+/// the bar's move to the command area counts down to 1).</param>
+/// <param name="Commanding">The command phase of the slot's turn is open (work2+cbh): its command-area gauge is drawn.</param>
 public readonly record struct BattleHudMember(bool Filled, int Character, bool Mounted, int Selector, long Hp, long MaxHp, long ApStock, long Fuel, long MaxFuel,
-    int Readiness, int SavedReadiness, int Status7c = 0, int Status84 = 0, int Status86 = 0, int State = 0);
+    int Readiness, int SavedReadiness, int Status7c = 0, int Status84 = 0, int Status86 = 0, int State = 0, bool Commanding = false);
 
 /// <summary>
 /// What the combat interface puts into VRAM and the tables the HUD positions from, loaded at battle start as the combat
@@ -30,12 +32,13 @@ public sealed class BattleHudSource
 
     private BattleHudSource(GlyphTable glyphs, PsxVram vram, int[] columns, int[] offsets) { Glyphs = glyphs; Vram = vram; Columns = columns; Offsets = offsets; }
 
+    /// <param name="vram">The battle's one VRAM, which the interface's uploads go into.</param>
     /// <param name="party">The character of each party slot (800d2d24), -1 for an empty slot.</param>
-    public static BattleHudSource Load(XenoDisc disc, ReadOnlySpan<int> party)
+    public static BattleHudSource Load(XenoDisc disc, PsxVram vram, ReadOnlySpan<int> party)
     {
         var banks = ResourceContainer.Split(disc.DirectoryFile(BattleInterfaceSource.CombatDirectory, BattleInterfaceSource.CombatFile), maxCount: 1024);
         var glyphs = new GlyphTable(XenoDisc.Unpack(banks[0]));
-        var vram = new PsxVram(); ModelTextures.Upload(vram, XenoDisc.Unpack(banks[1]), relocate: false);
+        ModelTextures.Upload(vram, XenoDisc.Unpack(banks[1]), relocate: false);
         UploadPortraits(vram, glyphs, XenoDisc.Unpack(banks[35]), party);
         var overlay = new BattleOverlayTables(disc);
         var columns = new int[BattlePartyWindow.Columns]; var offsets = new int[BattlePartyWindow.LayoutOffsets];
@@ -96,11 +99,36 @@ public sealed class BattleHudFrame
     public MenuOrderTable Table { get; } = new();
     public PsxVram Vram => _source.Vram;
 
+    /// <summary>The gauge CLUT rows 80077990 saves (StoreImage at work+8970h / 8fa0h / 95d0h / 9c00h, four copies each):
+    /// rows (glyph 5ch's CLUT y) - 1, + 0, - 2, - 3, words 1..198.</summary>
+    private readonly ushort[][] _gaugeRows = new ushort[4][];
+    private static readonly int[] GaugeRowOffsets = [-1, 0, -2, -3];
+    private const int GaugeRowWords = 0xc6;
+    private int _ticks, _cycle;
+
     public BattleHudFrame(BattleHudSource source)
     {
         _source = source;
         var gauge = source.Glyphs.Source(BattleHudSource.GaugeGlyph);
         _gaugeDepth = gauge.Depth; _gaugeX = gauge.X; _gaugeY = gauge.Y; _gaugeClutX = gauge.ClutX; _gaugeClutY = gauge.ClutY;
+        for (int row = 0; row < 4; row++) _gaugeRows[row] = source.Vram.Read(1, _gaugeClutY + GaugeRowOffsets[row], GaugeRowWords, 1);
+    }
+
+    /// <summary>8008a144, run by the frame tick of HUD modes 1 and 2 (8008a274 / 8008a3ec; twice a battle frame): every
+    /// second call the four gauge CLUT rows are loaded again from their saved copies starting 2 * work2+30h words in
+    /// (LoadImage of the rectangles at work+8950h..8968h), the start then advancing by 4 and wrapping to 0 from c7h: the
+    /// gauges' colours run. True when the rows were written.</summary>
+    public bool Tick()
+    {
+        if ((++_ticks & 1) == 0) return false;
+        var window = new ushort[GaugeRowWords];
+        for (int row = 0; row < 4; row++)
+        {
+            for (int i = 0; i < GaugeRowWords; i++) window[i] = _gaugeRows[row][(2 * _cycle + i) % GaugeRowWords];
+            _source.Vram.Write(1, _gaugeClutY + GaugeRowOffsets[row], GaugeRowWords, 1, window);
+        }
+        _cycle += 4; if (_cycle >= 0xc7) _cycle = 0;
+        return true;
     }
 
     /// <summary>One frame of the HUD for the three party slots. <paramref name="mode"/>: 800c3e4c; <paramref name="hidden"/>:
@@ -116,7 +144,11 @@ public sealed class BattleHudFrame
         // 800764ec (mode 2, while a battle event runs) builds but links none of the party window: only 80073fb8's draw modes.
         if (mode != 1) { DrawModes(party, mode); return Table; }
         Span<bool> drawable = stackalloc bool[3];
-        // 80073b64: the Time labels (pool 2e08h + 320h * slot) of the idle slots (80073538 state 0).
+        // 80073b64: the Time labels (pool 2e08h + 320h * slot) of the idle slots (80073538 state 0); a slot taking its turn
+        // (state 1, once 800765c4 / 80076710 have moved the bar to the command area) has its bar frame there instead:
+        // 80025fa8 with glyph 52h, then 53h in shadow, at (10h, 98h), scale 1000h, angle c00h (80073838) into the fourth pool
+        // (work+3768h); its AP parts are
+        // not drawable (800739b4 clears work2+cch+slot). The move itself (states 3 and 2, 80076710) is drawn as settled.
         for (int slot = 0; slot < 3; slot++)
         {
             var member = party[slot]; if (!member.Filled || member.State != 0) continue;
@@ -125,6 +157,9 @@ public sealed class BattleHudFrame
             foreach (var label in _labels.AsSpan(0, count)) Glyph(label.Glyph, label.X, label.Y, label.Scale, label.Shadow);
             drawable[slot] = true;
         }
+        // The command area's frame is built into the fourth label pool (work+3768h), linked after the three slots'.
+        foreach (var member in party)
+            if (member.Filled && member.State != 0) { Rotated(0x52, 0x10, 0x98, 0x1000, 0xc00); Rotated(0x53, 0x10, 0x98, 0x1000, 0xc00, shadow: true); break; }
         // The Ap / fuel label (pools 835ch / 83fch), then the AP or fuel digits (pool 6008h + 140h * slot).
         Span<int> rowCounts = stackalloc int[3]; var rows = new PartyWindowGlyph[3][];
         for (int slot = 0; slot < 3; slot++)
@@ -176,6 +211,13 @@ public sealed class BattleHudFrame
                 if (!BattlePartyWindow.Gauge(_source.Offsets, filled - 1, slot, true, member.Mounted, member.Character, member.Readiness, member.SavedReadiness, member.Fuel, member.MaxFuel, member.Status7c, member.Status84, member.Status86, out var gauge)) continue;
                 Gauge(gauge);
             }
+            // Index 3: the command-area gauge (prim 6) of the slot taking its turn, drawn while the command phase is open
+            // (work2+cbh -> +82h).
+            for (int slot = 0; slot < 3; slot++)
+            {
+                var member = party[slot]; if (!member.Filled || member.State == 0 || !member.Commanding) continue;
+                if (BattlePartyWindow.Gauge(_source.Offsets, filled - 1, slot, false, member.Mounted, member.Character, member.Readiness, member.SavedReadiness, member.Fuel, member.MaxFuel, member.Status7c, member.Status84, member.Status86, out var gauge)) Gauge(gauge);
+            }
         }
         Table.Add(HudEntry, MenuPacket.DrawMode(page, false, false, Window(2 * (_gaugeX & 0x3f), _gaugeY, 0x100, 0x100)));
     }
@@ -190,6 +232,20 @@ public sealed class BattleHudFrame
         Table.Add(HudEntry, MenuPacket.ShadedTexturedQuad([(gauge.X0, gauge.Y0), (gauge.X1, gauge.Y1), (gauge.X2, gauge.Y2), (gauge.X3, gauge.Y3)],
             [(u, v), (u1, v), (u, (byte)(v + 4)), (u1, (byte)(v + 4))], [top, top, 0, 0], MenuPacket.Clut(_gaugeClutX, _gaugeClutY + row),
             MenuPacket.Page(_gaugeDepth, 0, _gaugeX, _gaugeY), semi: false, raw: false));
+    }
+
+    /// <summary>A glyph through 80025fa8 (rotated and scaled), then 80076c34 for a shadow.</summary>
+    private void Rotated(int glyph, int x, int y, int scale, int angle, bool shadow = false)
+    {
+        _scratch.Clear(); _source.Glyphs.EmitRotated(_scratch.Add, glyph, x, y, scale, scale, angle);
+        foreach (var packet in _scratch) Table.Add(HudEntry, shadow ? Shadowed(packet) : packet);
+    }
+
+    private static MenuPacket Shadowed(MenuPacket packet)
+    {
+        var words = (uint[])packet.Words.Clone();
+        words[0] = 0x2eu << 24 | Shadow | Shadow << 8 | Shadow << 16; words[4] |= 0x40u << 16;
+        return new MenuPacket(words);
     }
 
     private static bool IsPoint(int glyph) => glyph is >= 0x83 and <= 0x8c;
@@ -208,9 +264,9 @@ public sealed class BattleHudFrame
         _scratch.Clear(); _source.Glyphs.Emit(_scratch.Add, glyph, x, y, scale);
         foreach (var packet in _scratch)
         {
+            if (shadow) { Table.Add(HudEntry, Shadowed(packet)); continue; }
             var words = (uint[])packet.Words.Clone();
-            if (shadow) { words[0] = 0x2eu << 24 | Shadow | Shadow << 8 | Shadow << 16; words[4] |= 0x40u << 16; }
-            else if (shade != 0) words[0] = 0x2cu << 24 | (shade == 1 ? 0x008080u : 0x000080u);
+            if (shade != 0) words[0] = 0x2cu << 24 | (shade == 1 ? 0x008080u : 0x000080u);
             Table.Add(HudEntry, new MenuPacket(words));
         }
     }

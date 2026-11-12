@@ -24,6 +24,8 @@ internal static class HudFrames
         {
             string name = item.GetProperty("name").GetString()!;
             var party = new BattleHudMember[3]; var characters = new[] { -1, -1, -1 };
+            int turn = item.TryGetProperty("turn", out var tu) ? tu.GetInt32() : -1;
+            var skip = item.TryGetProperty("skip", out var sk) ? sk.EnumerateArray().Select(e => e.GetString()!).ToHashSet() : new HashSet<string>();
             int index = 0;
             foreach (var m in item.GetProperty("party").EnumerateArray())
             {
@@ -31,15 +33,19 @@ internal static class HudFrames
                 int I(string key, int fallback = 0) => m.TryGetProperty(key, out var v) ? v.GetInt32() : fallback;
                 bool mounted = m.TryGetProperty("mounted", out var mv) && mv.GetBoolean();
                 characters[index] = I("character");
-                party[index] = new(true, I("character"), mounted, mounted ? 2 : 1, I("hp"), I("max_hp"), I("ap_stock"), I("fuel"), I("max_fuel", 1), I("readiness"), I("saved", 100));
+                party[index] = new(true, I("character"), mounted, mounted ? 2 : 1, I("hp"), I("max_hp"), I("ap_stock"), I("fuel"), I("max_fuel", 1), I("readiness"), I("saved", 100),
+                    State: index == turn ? 1 : 0, Commanding: index == turn);
                 index++;
             }
-            var source = BattleHudSource.Load(disc, characters);
+            var source = BattleHudSource.Load(disc, new PsxVram(), characters);
             var frame = new BattleHudFrame(source);
             int mode = item.TryGetProperty("mode", out var mo) ? mo.GetInt32() : 1;
             bool hidden = item.TryGetProperty("hidden", out var hi) && hi.GetInt32() != 0;
+            // The turn case ran two frame ticks a frame (8008a9c0(0) and (1)).
+            if (turn >= 0) for (int tick = 0; tick < 2 * (item.TryGetProperty("frames", out var fr) ? fr.GetInt32() : 40); tick++) frame.Tick();
             var ours = frame.Draw(party, mode, hidden).Drawn().ToList();
-            var retail = item.GetProperty("packets").EnumerateArray().ToList();
+            // Packets linked from a call site the case names as not drawn by this frame (the command pages') are left out.
+            var retail = item.GetProperty("packets").EnumerateArray().Where(p => !skip.Contains(p.GetProperty("linker").GetString()!)).ToList();
             var problems = new List<string>();
             if (ours.Count != retail.Count) problems.Add($"packets ours={ours.Count} retail={retail.Count}");
             for (int i = 0; i < Math.Min(ours.Count, retail.Count); i++)

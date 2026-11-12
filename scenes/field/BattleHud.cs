@@ -71,7 +71,6 @@ public sealed class BattleHud
     public void PresentStatus(BattleEncounter encounter, ref bool impactShown, Func<int, int> spriteHeight)
     {
         var state = encounter.State; var displays = state.Displays; var playback = state.Queue.Playback;
-        if (Interface.DrawPartyWindow("battle.party", state) != Error.Ok) throw new InvalidOperationException("Cannot draw the original party window.");
         GearCockpit.Flags(encounter, out bool cockpit, out bool decorated);
         if (Interface.DrawFuelLine("battle.fuel", state, cockpit, decorated, encounter.World.AdvancedDeathblows) != Error.Ok) throw new InvalidOperationException("Cannot draw the original Gear cockpit panel.");
         if (displays.Requested != displays.Completed)

@@ -134,7 +134,7 @@ public partial class DiscBattleView : Node3D
             Field.PrepareEnvironment();
             PrepareEffectActors(); PrepareModelActors();
             _arenaModelCount = Field.ModelMeshes.Count; PrepareArenaDrawing(arena);
-            if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc arena.");
+            LightModels(arena.Configuration);
             int enemySet = new BattleFormation(row).EnemySet;
             var roster = EnemySpriteRoster.Load(disc, enemySet, Pictures.Words);
             // Arena pictures the roster's strips overwrote (decoded again from the one VRAM).

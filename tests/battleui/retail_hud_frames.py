@@ -21,8 +21,8 @@ After the last frame the order table entry the HUD links into ([800ccb04] + 4) i
 is printed as a canonical line (the format of Xeno.Menu.MenuPacket.Lines) with the VRAM words its texture reads (the
 texel rectangle of each row and the CLUT row).
 
-Everything runs as retail code except: the allocators 8008abb8 / 80031bdc (a bump heap), the image transfers StoreImage
-800448f8 / MoveImage 8004495c / ClearImage 80044764 / DrawSync 800445d0 / 80044534 (return), and LoadImage 80044894 (into the
+Everything runs as retail code (COP2 on the GTE model of tests/psx_gte.py) except: the allocators 8008abb8 / 80031bdc (a bump heap), the image transfers StoreImage
+800448f8 (from the VRAM model) / MoveImage 8004495c / ClearImage 80044764 / DrawSync 800445d0 / 80044534 (return), and LoadImage 80044894 (into the
 VRAM model). The interface program's battle-state machine is not run; its HUD set-up routines are called directly.
 
   retail_hud_frames.py DISC OUT.json            (the C# check: BattleUiTests hudframes --cases=OUT.json)
@@ -32,6 +32,8 @@ import struct
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from psx_gte import Gte
 from oracle.xenogears_disc import XenogearsDisc, unpack
 from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_CODE, UC_HOOK_MEM_UNMAPPED
 from unicorn.mips_const import *
@@ -61,11 +63,18 @@ class Machine:
         c.mem_write(P(BASE), overlay); c.mem_write(P(PROGRAM), program); c.mem_write(P(CONTAINER), self.container)
         self.vram = bytearray(1024 * 512 * 2); self.heap = HEAP; self.stubs = {}
         ret = lambda m: m.reg_write(UC_MIPS_REG_V0, 0)
-        for address in (0x800448f8, 0x8004495c, 0x80044764, 0x800445d0, 0x80044534): self.stubs[address] = ret
+        for address in (0x8004495c, 0x80044764, 0x800445d0, 0x80044534): self.stubs[address] = ret
+        self.stubs[0x800448f8] = self.store_image
         self.stubs[0x8008abb8] = self.malloc; self.stubs[0x80031bdc] = self.malloc; self.stubs[0x800320e8] = ret
         self.stubs[0x80044894] = self.load_image
+        # Who linked each primitive: AddPrim's (80043b48) call site, or for a chain linked by 800728b8 that routine's caller.
+        self.linker = {}; self.chain = None
         c.hook_add(UC_HOOK_CODE, self.code, begin=0x80010000, end=0x801fffff)
         c.hook_add(UC_HOOK_MEM_UNMAPPED, self.bad)
+        # The GTE: every COP2 instruction of the executable and both overlays on the one model (tests/psx_gte.py), after the
+        # boot's InitGeom (80048bf4).
+        self.cop2 = Gte(); self.cop2.patch(c, 0x80010000, 0x80059800); self.cop2.patch(c, BASE, BASE + len(overlay)); self.cop2.patch(c, PROGRAM, PROGRAM + len(program))
+        self.call(0x80048bf4, count=100)
         self.w(0x800c3ea4, WORK); self.w(0x800d2d28, WORK2); self.w(0x800c3eac, STATE); self.w(0x800ccb04, OT)
 
     def bad(self, m, access, address, size, value, _):
@@ -84,7 +93,19 @@ class Machine:
             if 0 <= y + r < 512: self.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2] = data[r * w * 2:(r + 1) * w * 2]
         m.reg_write(UC_MIPS_REG_V0, 0)
 
+    def store_image(self, m):
+        """StoreImage(rect, buffer) 800448f8: the VRAM rectangle's words into memory."""
+        x, y, w, h = struct.unpack('<4h', m.mem_read(P(self.a(0)), 8))
+        data = b''.join(bytes(self.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]) for r in range(h))
+        m.mem_write(P(self.a(1)), data); m.reg_write(UC_MIPS_REG_V0, 0)
+
     def code(self, m, address, size, _):
+        cop2 = getattr(self, 'cop2', None)
+        if cop2 is not None: cop2.step(m, address)
+        if address == 0x800728b8: self.chain = m.reg_read(UC_MIPS_REG_RA) - 8
+        elif address == 0x80043b48:
+            site = m.reg_read(UC_MIPS_REG_RA) - 8
+            self.linker[m.reg_read(UC_MIPS_REG_A1) & 0xffffffff] = self.chain if site == 0x80072904 else site
         f = self.stubs.get(address)
         if f is None: return
         f(m); m.reg_write(UC_MIPS_REG_PC, m.reg_read(UC_MIPS_REG_RA))
@@ -117,13 +138,33 @@ class Machine:
         for i in range(n): self.w(OT + 4 * i, 0x00ffffff if i == 0 else (OT + 4 * (i - 1)) & 0xffffff)
 
     def walk(self, entry):
-        """The packets linked at OT entry <entry>, in the order the GPU draws them (to the next entry's tag)."""
+        """The packets linked at OT entry <entry>, in the order the GPU draws them (to the next entry's tag), each with the
+        call site that linked it."""
         p = self.r(OT + 4 * entry) | 0x80000000; out = []
         while not OT <= p < OT + 64:
             tag = self.r(p); n = tag >> 24
-            if n: out.append(bytes(self.cpu.mem_read(P(p + 4), n * 4)))
+            if n: out.append((bytes(self.cpu.mem_read(P(p + 4), n * 4)), self.linker.get(p, 0)))
             p = (tag & 0xffffff) | 0x80000000
         return out
+
+    def turn(self, slot, frames):
+        """The player's turn 80080160(slot) as the battle loop runs it: each frame yield (800716d8) draws the HUD (80076548
+        from 800be790) and ticks the frame twice (8008a9c0(0), 8008a9c0(1): two vertical blanks a battle frame), then the
+        turn goes on from the yield. Stops after <frames> frames (the turn waits for input from the first command page on)."""
+        cpu = self.cpu; pending = []
+        def yielded(c): pending.append(True); c.emu_stop()
+        self.stubs[0x800716d8] = yielded
+        cpu.reg_write(UC_MIPS_REG_A0, slot); cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000); cpu.reg_write(UC_MIPS_REG_RA, 0x801ff000)
+        pc = 0x80080160
+        for _ in range(frames):
+            pending.clear(); cpu.emu_start(pc, 0x801ff000, count=20000000); pc = cpu.reg_read(UC_MIPS_REG_PC)
+            if not pending: raise AssertionError('the turn ended at %08x' % pc)
+            context = cpu.context_save()
+            self.clear_ot(); self.linker.clear(); self.call(0x80076548)
+            for tick in (0, 1): self.call(0x8008a9c0, tick)
+            self.w(BUFFER, self.r(BUFFER) ^ 1)
+            cpu.context_restore(context)
+        del self.stubs[0x800716d8]
 
     def texels(self, words):
         """The VRAM words a textured packet samples: each texel row's words over its rectangle, then the CLUT row."""
@@ -183,12 +224,16 @@ def seed(m, case):
 
 def run(m, case):
     seed(m, case); m.w(BUFFER, 0)
-    for _ in range(case.get('frames', 2)):
-        m.clear_ot(); m.call(0x80076548); m.w(BUFFER, m.r(BUFFER) ^ 1)
-    packets = m.walk(1); out = []
-    for data in packets:
+    if 'turn' in case:
+        # The frame recorded is the last drawn one: the turn's HUD draws before its tick, so draw once more.
+        m.turn(case['turn'], case.get('frames', 40)); m.clear_ot(); m.linker.clear(); m.call(0x80076548)
+    else:
+        for _ in range(case.get('frames', 2)):
+            m.clear_ot(); m.linker.clear(); m.call(0x80076548); m.w(BUFFER, m.r(BUFFER) ^ 1)
+    out = []
+    for data, linker in m.walk(1):
         words = struct.unpack('<%dI' % (len(data) // 4), data)
-        out.append(dict(lines=lines(data), texels=m.texels(words)))
+        out.append(dict(lines=lines(data), texels=m.texels(words), linker='%08x' % linker))
     return out
 
 
@@ -199,6 +244,10 @@ CASES = [
     dict(name='mounted', party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1200, max_fuel=1200), dict(character=3, hp=200, max_hp=200, mounted=True, fuel=200, max_fuel=1200)]),
     dict(name='event-mode', mode=2, party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1200, max_fuel=1200)]),
     dict(name='event-hidden', hidden=1, party=[dict(character=0, hp=50, max_hp=50)]),
+    # Slot 0's turn from its start (8008023c: state 3, the bar's move, state 1) into the first command page; the command
+    # ring (the glyph chain 80073e88 links at 80073edc) and the AP dividers (80073b64 at 80073bc0) are the command pages',
+    # not compared here ('skip').
+    dict(name='fei-turn', turn=0, frames=40, skip=['80073edc', '80073bc0'], party=[dict(character=0, hp=50, max_hp=50), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
 ]
 
 
