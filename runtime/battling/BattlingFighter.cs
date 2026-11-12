@@ -513,6 +513,22 @@ public sealed class BattlingMatchState
     public int ProgramState;
     /// <summary>u8 [800928c4]: scripted bout; player 2's HP is held at 80/256 of its maximum (80077368).</summary>
     public byte HpFloor;
+    /// <summary>The animation type record the event start rewrites: 80091144 = 80091130 + 2 * 0xa.</summary>
+    public const int EventAnimation=0xa;
+    /// <summary>The program's animation type table 80091130 as the program holds it: the disc's records, of which the event
+    /// start (80075258..80075268) and the round init (80079c38..80079c44) write record 0xa.</summary>
+    public BattlingAnimationType[] AnimationTypes=[];
+    /// <summary>u8 [8009293c]: the event sequence runs (800720d4 sets it, 800720c4 clears it); the fight camera keeps its
+    /// event branch (800796bc) and the update runs the sequence 80072170.</summary>
+    public byte EventRunning;
+    /// <summary>[80092900] (s32): phase of the event sequence 80072170 (script op 0x18 writes it).</summary>
+    public int EventPhase;
+    /// <summary>[800929f4 + 0xc + 16 n] (s32): the three countdowns of the sequence's phase 1 (1 at the event start).</summary>
+    public readonly int[] EventTimers=new int[3];
+    /// <summary>[800925f8] (address), [800925fc] (s32): the script machine's pc and wait counter (80070f80).</summary>
+    public uint ScriptPc; public int ScriptWait;
+    /// <summary>[800925d4], [800925d8] (s32): the message the script asks for (op 0x12) and the one the window shows.</summary>
+    public int Message, MessageShown;
     /// <summary>u8 [80092884]: the fighters are pulled together beyond a distance of 0x280 (800784ec).</summary>
     public byte Tether;
     /// <summary>u8 [800928f4]: camera side the controls are mapped for.</summary>

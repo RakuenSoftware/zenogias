@@ -26,11 +26,14 @@ public static class BattlingAttackRules
     /// the stepping: 0 once, then the next animation or 0x1000 cleared; 1 loop (chained on finishing, then the next
     /// animation); 2 hold until 0x400 asks for the next; 3 hold. The replay record writes are not kept.
     /// </summary>
-    public static void AnimationClock(BattlingFighter fighter, BattlingContent content)
+    public static void AnimationClock(BattlingFighter fighter, BattlingContent content)=>AnimationClock(fighter,content,content.AnimationTypes);
+
+    /// <summary>The clock with the program's animation type table as the match holds it (the event start rewrites a record).</summary>
+    public static void AnimationClock(BattlingFighter fighter, BattlingContent content, BattlingAnimationType[] types)
     {
         var body=fighter.Body; var gear=body.Gear;
         int animation=fighter.Animation;
-        if (animation>=content.AnimationTypes.Length || animation>=BattlingGearData.Slots) throw new InvalidOperationException("A Battling animation id has no type.");
+        if (animation>=types.Length || animation>=BattlingGearData.Slots) throw new InvalidOperationException("A Battling animation id has no type.");
         if (animation!=fighter.StartedAnimation || (fighter.Flags&F.AnimationChained)!=0)
         {
             fighter.StartedAnimation=(byte)animation;
@@ -43,9 +46,9 @@ public static class BattlingAttackRules
             body.Rewind(animation);
             fighter.AnimationClock=0; fighter.EventFrame=-1;
             fighter.Flags&=~F.AnimationChained;
-            fighter.HeldAnimation=content.AnimationTypes[animation].Type==2?(byte)animation:(byte)0;
+            fighter.HeldAnimation=types[animation].Type==2?(byte)animation:(byte)0;
         }
-        var type=content.AnimationTypes[animation];
+        var type=types[animation];
         int old=fighter.AnimationClock, clock=(short)(old+fighter.AnimationRate+fighter.WalkRate);
         fighter.AnimationClock=(short)clock;
         int frames=(clock>>4)-((short)old>>4);
