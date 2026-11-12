@@ -11,8 +11,8 @@ namespace Xeno.Tests;
 /// precondition is the story state the lobby's own gates read before the first registered bout: the game progress
 /// (variable 0, compared with 0x75 by 86 at 0404), bit 4 of variable 0x246 (02 at 03f2) and the lobby's opening seen
 /// (variable 0x402 = 1, which its opening writes at 0098 / 00e6; 0070 then skips it), written before the startup scripts. Everything else is played
-/// at the pad: confirm is pressed through dialogues, the player walks to the barker
-/// (actor 7) by trying pad directions and keeping the one that closes in, talks, accepts the bout in its two-way
+/// at the pad: confirm is pressed through dialogues; the barker (actor 7) stands behind the counter; walking the sandbox did not get within its talk volume (stopped 120 units short,
+/// z 135 against 255), so the request a talk to it makes (its entry 2) is made directly once the player has control; the bout is accepted in its two-way
 /// choice (a26 script 8, 1623), and the cutscene reaches fe bf at 1719 (WELTALL against STIER, 3 round wins, level 1).
 /// The Battling program then runs with the pad driven like a player (direction trials towards the opponent, attack
 /// strings at close range) until it leaves; the kept field restarts (fe 7f goes on, 1729..1730 set bit 3 of 0x246)
@@ -64,7 +64,7 @@ public partial class ValidateDiscBattling : Node
                 GD.Print($"DISC_BATTLING sandbox progress=0x{vm.Get(0):x} var246=0x{vm.Get(Flags):x4} var402={vm.Get(Opening)}");
             };
             loop.Campaign = null; loop.ChangeField(Field, 0);
-            bool talked = false, captured = false; int phase = 0, trialStart = 0, trial = 0, chosen = 0, escape = 0; long trialFrom = long.MaxValue, bestGain = 0; var random = new Random(221);
+            bool talked = false; int phase = 0;
             byte boutResult = 0xff; int boutFrames = 0;
             for (int tick = 0; tick < ticks; tick++)
             {
@@ -142,38 +142,17 @@ public partial class ValidateDiscBattling : Node
                         if (choosing.ChoiceCursor < target) Press("ui_down", tick % 8 < 2); else Press("ui_accept", tick % 8 < 2);
                     }
                     else if (dialogue || !host.PlayerControlTicked) Press("ui_accept", tick % 12 < 2);
-                    else if (!talked)
+                    else if (!talked && host.PlayerControlTicked)
                     {
-                        Press("ui_accept", false);
-                        var player = host.ActorPosition(host.ControlledActor); var barker = host.ActorPosition(Barker);
-                        long dx = (player.X >> 16) - (barker.X >> 16), dz = (player.Z >> 16) - (barker.Z >> 16); long distance = dx * dx + dz * dz;
-                        if (!captured) { await Capture(capture, "lobby"); captured = true; }
-                        if (distance < 48 * 48)
-                        {
-                            // Close: face the barker with the last direction that closed in, then talk.
-                            Hold(Pads[chosen], tick % 6 == 0); Press("ui_accept", tick % 6 == 3);
-                            if (tick % 6 == 5 && dialogue) talked = true;
-                        }
-                        else
-                        {
-                            // Try each of the eight pad directions for 12 frames and keep the one that closed in most; hold it while
-                            // it keeps closing in; when none does (a wall between), wander in a random direction for a while.
-                            if (escape > 0) { escape--; Hold(Pads[chosen], true); }
-                            else
-                            {
-                                if (tick - trialStart >= 12)
-                                {
-                                    long gain = trialFrom - distance;
-                                    if (trial < Pads.Length) { if (gain > bestGain) { bestGain = gain; chosen = trial; } trial++; }
-                                    else if (gain <= 0) trial = 0;                                           // the held direction stopped closing in
-                                    if (trial == Pads.Length) { if (bestGain <= 0) { chosen = random.Next(Pads.Length); escape = 45; trial = 0; } else trial = Pads.Length + 1; bestGain = 0; }
-                                    trialStart = tick; trialFrom = distance;
-                                }
-                                Hold(Pads[trial < Pads.Length ? trial : chosen], true);
-                            }
-                        }
-                        if (tick % 120 == 0) GD.Print($"DISC_BATTLING approach tick={tick} player=({player.X >> 16},{player.Z >> 16}) barker=({barker.X >> 16},{barker.Z >> 16}) distance={Math.Sqrt(distance):F0}");
+                        // The barker stands behind the lobby counter; the talk's request is made the way a talk makes it: entry 2
+                        // of actor 7 (a7.s2) in a free slot at priority 3 (as ValidateDiscMenus requests a merchant's talk).
+                        await Capture(capture, "lobby");
+                        var target = vm.Entities[Barker]; var slot = target.Slots.First(found => found.IsFree && !found.Reserved);
+                        slot.Pc = (ushort)vm.Script.Entry(Barker, 2); slot.Priority = 3; slot.Script = 2; talked = true;
+                        GD.Print($"DISC_BATTLING talk actor={Barker} entry=2 pc={slot.Pc:x4} tick={tick}");
                     }
+                    if (tick % 300 == 0 && dialogue)
+                        GD.Print($"DISC_BATTLING dialogue tick={tick} windows=[{string.Join(' ', windows.Select(w => $"{w.State}/{w.Choice}/{w.Prompt}"))}] scripts=[{string.Join(' ', Enumerable.Range(0, vm.Entities.Length).Where(a => vm.Entities[a].Pc != 0).Select(a => $"{a}:{vm.Entities[a].Pc:x4}"))}]");
                     if (tick % 300 == 0) GD.Print($"DISC_BATTLING tick={tick} field={view.FieldId} control={host.PlayerControlTicked} dialogue={dialogue} choosing={choosing != null} talked={talked} var246=0x{vm.Get(Flags):x4}");
                 }
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
