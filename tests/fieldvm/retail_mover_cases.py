@@ -27,7 +27,7 @@ import retail_field_cases as base
 import retail_camera_frame_cases as frame
 from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
 
-ACTORS, ENTITIES, MODELS = base.ACTORS, base.ENTITIES, 0x80110000
+ACTORS, ENTITIES, MODELS = base.ACTORS, base.ENTITIES, 0x80118000   # past the largest walkmesh (field 48, 0x13e1c bytes from 0x80100000)
 SCRATCH = 0x80168000             # the step (3 words), the edge buffer (+0x20), 8007b1c4's point (+0x40) and normal (+0x50)
 CONTROLLED, SUSPENDED, KEEP_UP, SETTLED, FREE, MASK, DEBUG = 0x800b226c, 0x800b21cc, 0x800b21cf, 0x800adc0c, 0x800adb98, 0x800adb00, 0x800c268c
 TRAIL = 0x80081c54
@@ -236,11 +236,16 @@ class JumpSandbox(MoverSandbox):
         self.bank = fei_bank(image); self.resets = 0
         for address in (SCRIPTS, ENCOUNTER, MUL_MATRIX, TALK): self.cpu.hook_add(UC_HOOK_CODE, self.skip, begin=address, end=address)
         self.cpu.hook_add(UC_HOOK_CODE, self.reset, begin=PAD_RESET, end=PAD_RESET)
+        for address in (0x8007bac0, 0x8007b814): self.cpu.hook_add(UC_HOOK_CODE, self.edge, begin=address, end=address)
         self.snapshot = bytes(self.cpu.mem_read(0, 0x200000))
 
     def trail(self, cpu, address, size, user): pass                       # the trail write 80081c54 runs live here
     def skip(self, cpu, address, size, user): cpu.reg_write(UC_MIPS_REG_PC, cpu.reg_read(UC_MIPS_REG_RA))
     def reset(self, cpu, address, size, user): self.resets += 1
+    def edge(self, cpu, address, size, user):
+        # The walk's wall-edge buffer (a2, 80082bb8's stack) zeroed, as the port and the walk cases start it: retail reads
+        # stale stack there when a probe is refused inside its start triangle (mover1's open point), which no port keeps.
+        self.w(cpu.reg_read(UC_MIPS_REG_A2), bytes(16))
     def pad_direction(self, pad):
         return struct.unpack('<H', self.r(PAD_TABLE + 2 * ((pad >> 12) ^ 0xf), 2))[0]
 
@@ -291,11 +296,12 @@ def make_jump_case(rng, box, meshes, target):
         jump = (style == 'press' and f == walk) or (style == 'hold' and f >= walk) or (style == 'twice' and f in (walk, walk + rng.randrange(2, 40))) or (style == 'still' and f >= 40)
         pads.append([held | (0x80 if jump else 0), 0x80 if jump and (style != 'hold' or f == walk) else 0])
     flags0 = 0x24430 if rng.random() < 0.7 else (0x4000 | rng.choice([0, 0x400, 0x200, 0x600, 0x100]) | rng.choice([0, 0x20000, 0x30]))
-    launch = [0, 0, 0, 3] if rng.random() < 0.85 else [rng.choice([0, 4, 10]), 0, 1, 3]   # 800b2340 ticks, 2342 counter, 2344 enabled, 2346 animation
+    launch = [0, 0, 0, 3] if rng.random() < 0.85 else [rng.choice([0, 4, 10]), 0, 1, rng.choice([3, 3, 5])]   # 800b2340 ticks, 2342 counter, 2344 enabled, 2346 animation
+    walk_animation = 0xff if rng.random() < 0.85 or kind == 'ledge' else rng.choice([1, 3, 5])   # +0xea (10 / 11's walk animation) overrides
     return dict(kind='jump', target=kind, actor=dict(
         field=field, layer=layer, triangles=triangles, flags0=flags0, flags4=rng.choice([0x04010400, 0x04010400, 0x10400, 0x400]),
         position=[s32(x << 16), s32(feet << 16), s32(z << 16)], record=jump_record([s32(x << 16), s32(feet << 16), s32(z << 16)], feet if kind != 'drop' else heights[layer]).hex(), material=word, walk_height=heights[layer], ground=feet if kind != 'drop' else heights[layer],
-        normal=[0, -4096, 0], height=0x30, radius=16, view=view, alternate=0, launch=launch, still=0, trail=rng.randrange(0x20), keep_up=0),
+        normal=[0, -4096, 0], height=0x30, radius=16, view=view, alternate=0, launch=launch, walk_animation=walk_animation, still=0, trail=rng.randrange(0x20), keep_up=0),
         pads=pads)
 
 
@@ -308,7 +314,7 @@ def jump_setup(box, case):
     struct.pack_into('<H', e, 0x1a, a['height']); struct.pack_into('<H', e, 0x1e, a['radius']); struct.pack_into('<3i', e, 0x20, *a['position'])
     struct.pack_into('<3i', e, 0x50, *a['normal']); struct.pack_into('<3h', e, 0x68, *[(v >> 16) for v in a['position']])
     struct.pack_into('<h', e, 0x72, a['walk_height']); e[0x74] = 0xff; e[0x75] = 0xff; struct.pack_into('<H', e, 0x76, 0x100)
-    struct.pack_into('<H', e, 0xe4, 0); struct.pack_into('<HHH', e, 0xe6, 0, 0, 0xff); struct.pack_into('<HHH', e, 0x104, 0x8000, 0x8000, 0x8000)
+    struct.pack_into('<H', e, 0xe4, 0); struct.pack_into('<HHH', e, 0xe6, 0, 0, a['walk_animation']); struct.pack_into('<HHH', e, 0x104, 0x8000, 0x8000, 0x8000)
     struct.pack_into('<h', e, 0x11e, 0x200)
     box.w(entity, e)
     record = jump_record(a['position'], a['ground'])

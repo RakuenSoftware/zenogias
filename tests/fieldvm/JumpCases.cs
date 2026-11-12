@@ -135,7 +135,7 @@ internal static class JumpCases
         actor.Previous = position.Integer;
         var n = Ints(a.GetProperty("normal")); host.Normals[0] = (n[0], n[1], n[2]);
         actor.WalkHeight = (short)a.GetProperty("walk_height").GetInt32(); actor.Carrier = 0xff; actor.Linked = 0xff;
-        actor.AnimationSpeed = 0x100; actor.Character = 0; actor.IdleAnimation = 0; actor.Animation = 0; actor.WalkAnimation = 0xff;
+        actor.AnimationSpeed = 0x100; actor.Character = 0; actor.IdleAnimation = 0; actor.Animation = 0; actor.WalkAnimation = (ushort)a.GetProperty("walk_animation").GetInt32();
         actor.Direction = actor.Direction106 = actor.Direction108 = 0x8000; actor.TurnRate11E = 0x200;
         Convert.FromHexString(a.GetProperty("record").GetString()!).CopyTo(actor.Model, 0);
 
@@ -158,7 +158,7 @@ internal static class JumpCases
             if ((entity.ObjectFlags & 0x60) == 0x40 && (entity.Flags4 & 0x600) != 0x200 && (entity.Flags4 & 0x1000) == 0 && (entity.Flags0 & 1) == 0)
                 sprites.Tick(task);                                                                   // 80075360..800753fc: 80023210
             string? problem = Words(expected, vm, host, task);
-            if (problem != null) return $"frame {frame} (pad {pad[0].GetInt32():x4}/{pad[1].GetInt32():x2}): {problem}";
+            if (problem != null) return $"frame {frame} (pad {pad[0].GetInt32():x4}/{pad[1].GetInt32():x2}): {problem} [runtime velocity ({actor.Velocity.X:x},{actor.Velocity.Y:x},{actor.Velocity.Z:x}) +0x72 {actor.WalkHeight} mask {host.MoveMask:x}]";
             frame++;
         }
         return null;
