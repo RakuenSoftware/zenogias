@@ -44,6 +44,7 @@ public partial class ValidateDiscOpening : Node
             string saveDir = ""; int continueSlot = 0, saves = 0;
             // --end-after-route: the run ends 300 frames after its last route step (a final capture of where it stands).
             bool endAfterRoute = false; int routeDoneTick = -1;
+            bool heals = true; int healRetry = 0;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
@@ -51,6 +52,7 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = arg[7..].Split(',');
                 else if (arg == "--battles") battles = true;
                 else if (arg == "--end-after-route") endAfterRoute = true;
+                else if (arg == "--no-menu-heal") heals = false;
                 else if (arg.StartsWith("--escape-share=", StringComparison.Ordinal)) RouteBattlePlayer.EscapeShare = double.Parse(arg[15..], System.Globalization.CultureInfo.InvariantCulture);
                 else if (arg.StartsWith("--save-dir=", StringComparison.Ordinal)) saveDir = arg[11..];
                 else if (arg.StartsWith("--continue=", StringComparison.Ordinal)) continueSlot = int.Parse(arg[11..]);
@@ -265,6 +267,17 @@ public partial class ValidateDiscOpening : Node
                 // A scene took control away: the camera may have turned, so the player learns the buttons again.
                 if (!control && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold != 0) learnField = -1;
                 bool walking = control && walk.Count > 0;
+                // Between battles a player eats from the bag what the main menu's Items can use on the field (Hob-Jerky and
+                // the like: availability 0x80, HP flag 0x8000) once the leader is under half HP: the menu button, Items, the
+                // stack, confirm twice, confirm on the member, then cancel out (MenuHeal).
+                if (control && !onMap && heals && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled && loop.Campaign?.PartyRecord(0) is { } leader && leader.Hp * 2 < leader.MaxHp && tick >= healRetry)
+                {
+                    if (held != null) { Press(held, false); held = null; }
+                    long before = leader.Hp; string used = await MenuHeal(loop, leader);
+                    GD.Print($"DISC_OPENING menu_heal tick={tick} field={loop.FieldId} {used} hp={before}->{leader.Hp}/{leader.MaxHp}");
+                    healRetry = leader.Hp * 2 < leader.MaxHp ? tick + 3600 : 0;
+                    continue;
+                }
                 if (control && routeIndex < route.Count)
                 {
                     // The scene the player walks: a disc field (the controlled actor), or the world map (field 0x400: the party's
@@ -375,6 +388,52 @@ public partial class ValidateDiscOpening : Node
     }
 
     private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1;
+
+    /// <summary>One frame of the run while a macro presses buttons (the title loop at 60 Hz, as the main loop drives it).</summary>
+    private async System.Threading.Tasks.Task Step(TitleLoop loop, int frames = 1)
+    {
+        for (int frame = 0; frame < frames; frame++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+    }
+    private async System.Threading.Tasks.Task Tap(TitleLoop loop, string action)
+    {
+        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true }); await Step(loop, 4);
+        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false }); await Step(loop, 4);
+    }
+
+    /// <summary>
+    /// The main menu's Items as a player uses it on the field: the menu button (pad 0x10), the cursor up to Items, confirm;
+    /// on the bag (two cells a row: right +1, down +2) the first stack the screen can use that restores HP, confirm to mark
+    /// it and again to use it, confirm on the member (the leader, where targeting starts) until the leader is over 80% or
+    /// the stack is gone; then cancel out. Returns what was used.
+    /// </summary>
+    private async System.Threading.Tasks.Task<string> MenuHeal(TitleLoop loop, CharacterState leader)
+    {
+        var menu = loop.MainMenu; string used = "nothing";
+        await Tap(loop, "battle_medium");
+        for (int frame = 0; frame < 120 && !menu.IsOpen; frame++) await Step(loop);
+        if (!menu.IsOpen) return "menu did not open";
+        for (int frame = 0; frame < 900 && menu.Opening; frame++) await Step(loop);
+        for (int tap = 0; tap < 10 && menu.State.Cursor != (int)MainMenuEntry.Items; tap++) await Tap(loop, "ui_up");
+        await Tap(loop, "ui_accept");
+        for (int frame = 0; frame < 120 && menu.Items == null; frame++) await Step(loop);
+        if (menu.Items is { } items)
+        {
+            int target = -1;
+            for (int index = 0; index < loop.Campaign!.Inventory.Categories[ItemsScreenState.Bank].Length && target < 0; index++)
+                if (items.Stack(index).Quantity > 0 && items.Usable(index) && (items.Item(index).Flags & 0x8000) != 0) target = index;
+            if (target >= 0)
+            {
+                used = items.Item(target).Name;
+                for (int tap = 0; tap < 200 && items.Index != target; tap++)
+                    await Tap(loop, target - items.Index >= 2 ? "ui_down" : target > items.Index ? "ui_right" : items.Index - target >= 2 ? "ui_up" : "ui_left");
+                await Tap(loop, "ui_accept"); await Tap(loop, "ui_accept");
+                for (int tap = 0; tap < 12 && items.Targeting && leader.Hp * 5 < leader.MaxHp * 4 && items.Stack(target).Quantity > 0; tap++) { await Tap(loop, "ui_accept"); await Step(loop, 20); }
+            }
+        }
+        for (int tap = 0; tap < 10 && menu.IsOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); }
+        for (int frame = 0; frame < 120 && menu.IsOpen; frame++) await Step(loop);
+        return used;
+    }
 
     private static long Signature(DiscFieldView view)
     {
