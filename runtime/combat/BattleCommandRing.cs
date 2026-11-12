@@ -59,7 +59,9 @@ public sealed class CommandRingTables
 /// <param name="Counter">The AP counter is linked (work2 + afh: set by the on-foot attack page's handler 80081b58 at
 /// 80081dc4 each time it runs, so from the frame after the page opened; cleared on cancel 80081c48 and when the command
 /// phase ends 8008098c).</param>
-public readonly record struct BattleCommandArea(int Page, int[] Mapping, int Enabled, bool Fading, int Ap, int TurnAp, bool Counter = false);
+/// <param name="Ring">The ring is linked (work2 + cbh; cleared while a list is open, 8008bed8, when only the AP dividers of
+/// work2 + 97h stay).</param>
+public readonly record struct BattleCommandArea(int Page, int[] Mapping, int Enabled, bool Fading, int Ap, int TurnAp, bool Counter = false, bool Ring = true);
 
 /// <summary>
 /// The command ring as the battle overlay builds and draws it:

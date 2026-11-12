@@ -87,6 +87,7 @@ public partial class DiscBattleView
         string? prefix = Prefix(slot, task.FrameSet);
         if (prefix == null) return;
         string clip = $"{prefix}.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
+        XenoFieldHost.ProgramMirror(Field, actor);
         if (clip != shown.Clip && Field.SetActorAnimation(actor, clip) != Error.Ok) throw new InvalidOperationException($"Battle sprite {task.Name} has no frame {clip}.");
         _shownEffects[actor] = (shown.Asset, clip, shown.Look);
     }

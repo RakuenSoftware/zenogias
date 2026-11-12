@@ -131,8 +131,14 @@ public partial class DiscFieldView : Node3D
     /// the movie loop (800789a8). While the loop runs, each frame runs what its state allows (<see cref="FieldMovieFrame"/>)
     /// and one pass of the loop. <paramref name="buttons"/> is the held pad word (800afe9c, original layout).
     /// </summary>
-    public void Tick(int buttons)
+    public void Tick(int buttons) { var blanks = new int[System.Math.Max(2, FrameVblanks)]; System.Array.Fill(blanks, buttons); Tick(blanks); }
+
+    /// <summary>One field frame with the pad word each vertical blank of it saw (<paramref name="blanks"/>, oldest first): the
+    /// pad's vsync step (8003634c) runs on every blank with that blank's buttons, so a press shorter than the frame still
+    /// reaches the frame's gathering (80074700) as retail's interrupt sees it.</summary>
+    public void Tick(int[] blanks)
     {
+        int Blank(int index) => blanks.Length == 0 ? 0 : blanks[System.Math.Min(index, blanks.Length - 1)];
         if (Movies.Running)
         {
             // The pad's vsync step (8003634c) twice per pass. State 1's frame (80075910) gathers the pad (80074700) before
@@ -140,17 +146,17 @@ public partial class DiscFieldView : Node3D
             switch (Movies.FieldWork)
             {
                 case FieldMovieFrame.Scripts:                                // 800a7ec4 -> 80073f50 (buffer swap), 80075910: actor 0 only (800a2054), dialogue windows
-                    State.Input.Poll(buttons);
+                    State.Input.Poll(Blank(0));
                     State.Input.BeginFrame(); DrawBuffer ^= 1; State.Pictures.BeginFrame(); Interpreter.Frame(); Host.DialogueFrame();
-                    State.Input.Poll(buttons); break;
-                case FieldMovieFrame.Field: State.Input.Poll(buttons); State.Input.Poll(buttons); FieldFrame(); break;   // 80077dac + 8007554c
-                default: State.Input.Poll(buttons); State.Input.Poll(buttons); break;
+                    State.Input.Poll(Blank(1)); break;
+                case FieldMovieFrame.Field: State.Input.Poll(Blank(0)); State.Input.Poll(Blank(1)); FieldFrame(); break;   // 80077dac + 8007554c
+                default: State.Input.Poll(Blank(0)); State.Input.Poll(Blank(1)); break;
             }
             State.Input.Pressed = 0;
             Movies.Frame(() => { State.Input.BeginFrame(); return State.Input.FrameRepeat; });   // 80074700, then 800c3900
             return;
         }
-        for (int blank = 0; blank < FrameVblanks; blank++) State.Input.Poll(buttons); // the pad's vsync step (8003634c), once per vertical blank of the frame
+        for (int blank = 0; blank < FrameVblanks; blank++) State.Input.Poll(Blank(blank)); // the pad's vsync step (8003634c), once per vertical blank of the frame
         // 800a5884: the screen picture's four still frames run inside 800a5924; nothing else of the field advances.
         if (ScreenPicture.Frozen) { ScreenPicture.EndTick(); return; }
         FieldFrame();
