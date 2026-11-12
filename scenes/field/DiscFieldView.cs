@@ -128,7 +128,7 @@ public partial class DiscFieldView : Node3D
             Movies.Frame(() => { State.Input.BeginFrame(); return State.Input.FrameRepeat; });   // 80074700, then 800c3900
             return;
         }
-        State.Input.Poll(buttons); State.Input.Poll(buttons); // the pad's vsync step (8003634c), twice per 30 Hz frame
+        for (int blank = 0; blank < FrameVblanks; blank++) State.Input.Poll(buttons); // the pad's vsync step (8003634c), once per vertical blank of the frame
         // 800a5884: the screen picture's four still frames run inside 800a5924; nothing else of the field advances.
         if (ScreenPicture.Frozen) { ScreenPicture.EndTick(); return; }
         FieldFrame();
@@ -149,6 +149,11 @@ public partial class DiscFieldView : Node3D
         if (menus.Dispatchable(DrawBuffer, body)) { GetNode<TitleLoop>("/root/TitleLoop").ServeDiscMenu(this); return; }
         menus.Button(State.Input.FrameRepeat, State.MenuDisabled, Host.PlayerControlTicked);
     }
+
+    /// <summary>Vertical blanks the next field frame lasts: the movie loop's pass waits two (VSync(2)); otherwise the field
+    /// frame's own wait, 2 + [800b217c] (<see cref="XenoFieldHost.FrameVblanks"/>). The title loop runs one <see cref="Tick"/>
+    /// per that many blanks of its 60 Hz clock.</summary>
+    public int FrameVblanks => Movies.Running ? 2 : Host.FrameVblanks;
 
     /// <summary>800adb08: the draw buffer index, 0 at field start (80070ab0), toggled by each frame's swap (80077dac -> 80073fe0 -> 80073f50).</summary>
     public int DrawBuffer { get; private set; }

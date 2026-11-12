@@ -69,8 +69,12 @@ public partial class TitleLoop : Node
     }
     /// <summary>The copy install's root (disc1/, disc2/; --disc-root=PATH).</summary>
     public static string DiscRoot = Array.Find(OS.GetCmdlineUserArgs(), a => a.StartsWith("--disc-root=", StringComparison.Ordinal))?[12..] ?? ProjectSettings.GlobalizePath("user://xenogears/");
-    /// <summary>Field frames per second: the field loop runs every second vertical blank (30 Hz).</summary>
+    /// <summary>Field frames per second at the field loop's shortest frame (two vertical blanks): the rate the field's
+    /// per-frame quantities are expressed in (scene presentation, transition scaling). The loop itself runs on
+    /// <see cref="VblankHz"/>, one field frame per <see cref="DiscFieldView.FrameVblanks"/> blanks.</summary>
     public const int DiscFieldHz = 30;
+    /// <summary>Vertical blanks per second (NTSC): the clock a field's frames are counted in.</summary>
+    public const int VblankHz = 60;
     /// <summary>The one sound service.</summary>
     public Xeno.Sound.XenoSound DiscSound() => _assets.Sound(DiscFieldView.Discs(DiscRoot).Disc(1));
     public DiscFieldView? DiscField;
@@ -171,10 +175,11 @@ public partial class TitleLoop : Node
         {
             try
             {
-                SceneTickAccumulator += delta * SceneTickHz;
-                while (SceneTickAccumulator >= 1 - .000001 && !Paused && !GetTree().Paused && IsInstanceValid(DiscField))
+                // The field clock counts vertical blanks; each field frame takes its own count of them (2 + 800b217c).
+                SceneTickAccumulator += delta * VblankHz;
+                while (!Paused && !GetTree().Paused && IsInstanceValid(DiscField) && SceneTickAccumulator >= DiscField!.FrameVblanks - .000001)
                 {
-                    SceneTickAccumulator -= 1; DiscField!.Tick(SourceButtons());
+                    SceneTickAccumulator -= DiscField.FrameVblanks; DiscField.Tick(SourceButtons());
                 }
             }
             catch (Exception error) { FieldFailed("Disc field tick failed: " + error.Message + "\n" + error.StackTrace); }

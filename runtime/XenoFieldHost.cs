@@ -434,8 +434,14 @@ public sealed partial class XenoFieldHost : IFieldHost
         Sprites.Add((actor, setup));
         if (Drawings?.Bind(Scene, actor, setup) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement, bound.Asset);
     }
-    /// <summary>d6: the engine's dialogue transition length (FieldScene.SetDialogueTransition); the mode word has no other reader yet.</summary>
+    /// <summary>d6: 800b217c, the frame-rate word (0 at field init, 80070af0). Besides choosing the window transition
+    /// length (FieldScene.SetDialogueTransition) it paces the field loop: see <see cref="FrameVblanks"/>.</summary>
     public int DialogueTransitionMode { get; private set; }
+    /// <summary>Vertical blanks one field frame lasts at least. The frame (8007554c) reads the blank count at its start
+    /// (8007556c VSync(-1) -> s1) and, after its draw (DrawOTag 800758c8), waits until the count reaches s1 + 2 + [800b217c]
+    /// (800758d0..800758f0); its VSync(0) (800756cc) makes it at least one. So mode 0 is 30 frames a second, d6 1 is 20,
+    /// d6 2 is 15 (the window transitions of 8, 6 and 4 frames keep the same length in time).</summary>
+    public int FrameVblanks => System.Math.Max(1, 2 + DialogueTransitionMode);
     public void DialogueTransition(int mode, int ticks) { DialogueTransitionMode = mode; if (ticks >= 0) { TransitionTicks = ticks; Scene.SetDialogueTransition(ticks); } }
     // ---- dialogue windows: the retail records (FieldDialogueWindows) bound to the engine's dialogue presenter ----
 
