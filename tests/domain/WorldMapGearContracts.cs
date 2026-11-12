@@ -56,6 +56,18 @@ internal static class WorldMapGearContracts
             }
             var guest = source.DirectoryFile(WorldMapProgram.PartySpriteDirectory, WorldMapProgram.PartySpriteFile(XenoWorld.FieldGuest));
             if (WorldMapProgram.PartySpriteFile(XenoWorld.FieldGuest) != 11) throw new Exception("The guest's map sprite is not directory 0x24 file 11 (800288ec(13)).");
+            // 80071d7c..80071d80: a slot's Gear bank is 800288ec(Gear byte + 0x13), directory 0x24 file byte + 0x11 (the program's
+            // numbering two ahead), the field guest's from its +0xa18 byte like any other character's.
+            if (map.Program.Code(0x80071d80) != 0x24840013) throw new Exception("80071d80 no longer adds 0x13 to the Gear byte.");
+            int gearBanks = 0;
+            for (int gear = 0; gear < 17; gear++)
+            {
+                var data = source.DirectoryFile(WorldMapProgram.PartySpriteDirectory, gear + 0x11);
+                if (data.Length == 0) continue;
+                if (new Xeno.Disc.SpriteBank(data).AnimationCount == 0) throw new Exception($"Disc {disc}: Gear {gear}'s map sprite bank has no animation.");
+                gearBanks++;
+            }
+            line.Append($" disc{disc}_gear_banks={gearBanks}");
             line.Append($" disc{disc}_banks={banks} guest_file=11 guest_is_file0={guest.AsSpan().SequenceEqual(source.DirectoryFile(WorldMapProgram.PartySpriteDirectory, 0))}");
         }
         Console.WriteLine("XENO_WORLDMAP_PARTY_SPRITES_PASS" + line);
@@ -279,6 +291,8 @@ internal static class WorldMapGearContracts
         else if (I(inGear, 0) != 0) owner.BeginGears(world, arrival);
         else owner.BeginFoot(world, arrival);
         if (owner.TravelMode != mode) throw new Exception($"{name}: travel mode {owner.TravelMode}, retail {mode}.");
+        // 80071d6c..80071d98: the set-up loads the guest's Gear bank from its +0xa18 byte (none for 0xff).
+        if (guest >= 0 && gears.TryGetProperty("11", out var guestGear) && owner.CharacterGearByte(world, XenoWorld.FieldGuest) != guestGear.GetInt32()) throw new Exception($"{name}: the guest's Gear byte {owner.CharacterGearByte(world, XenoWorld.FieldGuest):x}, retail {guestGear.GetInt32():x}.");
         // With the camera tasks (slots 9 and 10 after the movers; their inits after the ship's, 80091430 / 80091b54).
         bool camera = c.TryGetProperty("camera", out var withCamera) && withCamera.GetInt32() != 0;
         if (camera) owner.StartCamera(mode, c.GetProperty("heading").GetInt32());

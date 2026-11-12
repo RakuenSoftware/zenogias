@@ -154,7 +154,7 @@ public sealed partial class WorldMapEncounters
     /// field guest (id 11) that offset (+0xa18) lies past the eleven character records: byte +0xa0 of Gear record 0, which no
     /// typed field holds and the campaign's carried record keeps. An empty slot's id 0xff
     /// reads a byte of the map program (<see cref="WorldMapProgram.VacantSlotSeated"/>).</summary>
-    private int CharacterGearByte(XenoWorld world, int identity) =>
+    public int CharacterGearByte(XenoWorld world, int identity) =>
         identity == XenoWorld.EmptyPartySlot ? (Package.Program.VacantSlotSeated ? 0 : 0xff) : world.CampaignByte(XenoWorld.CharacterRecords + 0xa0 + identity * XenoWorld.CharacterRecordSize);
 
     /// <summary>Whether 8008c364 keeps slot's task at the arrival.</summary>
