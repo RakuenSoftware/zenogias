@@ -15,6 +15,7 @@
     <Compile Include="../../runtime/battling/BattlingMath.cs" />
     <Compile Include="../../runtime/battling/BattlingRandom.cs" />
     <Compile Include="../../runtime/field/*.cs" />
+    <Compile Include="../../runtime/menu/MenuPackets.cs" />
     <Compile Include="../../runtime/battle/GearVm*.cs" />
     <Compile Include="../../runtime/battle/GearController.cs" />
     <Compile Include="../../runtime/battle/GearSkeleton.cs" />

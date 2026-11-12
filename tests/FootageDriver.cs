@@ -1,5 +1,6 @@
 using Godot;
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using Xeno.Field;
 
@@ -16,11 +17,14 @@ namespace Xeno.Tests;
 /// movie plays out)] [--save-root=DIR --continue=N (Continue, slot N; DIR is never the player's user://saves)]
 /// [--pad=T:ACTION[:LEN],... (ticks counted from the first field the run enters after the title; ACTION one of the
 /// input map's actions, '+' joins several; LEN frames held, default 2)] [--no-auto (no confirm taps, no battle player)].
-/// Prints FOOTAGE lines: phase changes with the tick, every field entered, battles, captures.
+/// [--bare (each capture is followed by one with the dialogue windows' canvas hidden, for the window oracle's backdrop)].
+/// Prints FOOTAGE lines: phase changes with the tick, every field entered, battles, captures (with the windows' frame
+/// count, XenoFieldHost.DialogueFrames; XENO_WINDOW_TRACE=1 logs the windows' opens and pad words against it).
 /// </summary>
 public partial class FootageDriver : Node
 {
     private string _capture = ""; private int _captures; private static int _tick;
+    private bool _bare; private DiscFieldView? _counted;
 
     public override async void _Ready()
     {
@@ -42,6 +46,7 @@ public partial class FootageDriver : Node
                 else if (arg.StartsWith("--watch-boot=", StringComparison.Ordinal)) watchBoot = int.Parse(Value());
                 else if (arg == "--watch-opening") watchOpening = true;
                 else if (arg == "--no-auto") auto = false;
+                else if (arg == "--bare") _bare = true;
                 else if (arg.StartsWith("--trace-ops=", StringComparison.Ordinal)) { var range = Value().Split('-'); traceFrom = int.Parse(range[0]); traceTo = int.Parse(range[1]); }
                 else if (arg.StartsWith("--dump-at=", StringComparison.Ordinal)) foreach (string at in Value().Split(',')) dumps.Add(int.Parse(at));
                 else if (arg.StartsWith("--save-root=", StringComparison.Ordinal)) saveRoot = Value();
@@ -114,6 +119,8 @@ public partial class FootageDriver : Node
                 }
                 if (want != held) { if (held != "") Press(held, false); if (want != "") Press(want, true); held = want; }
                 if (dumps.Contains(tick)) Dump(GetTree().Root, tick);
+                // Each dialogue window record that starts (the opener's arguments, for the retail window-drawing oracle).
+                if (IsInstanceValid(loop.DiscField)) _counted = loop.DiscField;
                 if (frames > 0 && tick >= framesFrom && tick <= framesTo && tick % frames == 0) await Capture($"{phase}-t{tick}");
                 if (!GetTree().Paused) loop._PhysicsProcess(1.0 / 60);
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -155,6 +162,13 @@ public partial class FootageDriver : Node
         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
         using var image = GetViewport().GetTexture().GetImage();
         string path = $"{_capture}-{++_captures:d4}-{what}.png";
-        image.SavePng(path); GD.Print("FOOTAGE capture " + path);
+        image.SavePng(path); GD.Print($"FOOTAGE capture {path} frame={(IsInstanceValid(_counted) ? _counted!.Host.DialogueFrames - 1 : -1)}");
+        if (_bare && IsInstanceValid(_counted) && _counted!.WindowCanvas is { } canvas)
+        {
+            canvas.Visible = false;
+            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+            using var bare = GetViewport().GetTexture().GetImage();
+            bare.SavePng(path[..^4] + "-bare.png"); canvas.Visible = true;
+        }
     }
 }
