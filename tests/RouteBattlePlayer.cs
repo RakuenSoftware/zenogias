@@ -10,7 +10,7 @@ namespace Xeno.Tests;
 /// list with its inputs). Nothing is written into the battle: every action is a button press the battle's own input code
 /// accepts or refuses.
 /// On each turn: a member under 40% HP is healed (an HP item from the Item list, or an Ether that restores HP; with neither,
-/// the low member runs: Escape, once under 20%), else the
+/// the low member runs: Escape, once under 30%), else the
 /// actor attacks: the strongest learned Deathblow the turn's AP can input (its listed inputs, then the 3-AP button), else a
 /// combo that spends the AP (smaller inputs first, the 3-AP input last, so the turn's combo practises the Deathblow inputs).
 /// A Gear's turn is GearPlayer's (one Gear player for every check). The ring is learned by pressing directions and seeing which command
@@ -27,6 +27,8 @@ public sealed class RouteBattlePlayer
     // The turn's intent: what the player decided when the turn came.
     private long _turn = -1; private int _turnSlot = -1, _listed;
     private enum Intent { Attack, HealItem, HealEther, Escape }
+    /// <summary>The HP share under which a member with nothing to heal it runs (--escape-share, default 0.3).</summary>
+    public static double EscapeShare = 0.3;
     private Intent _intent; private int _wantIndex = -1, _wantTarget = -1, _listTries, _targetTries, _goalTries, _moves;
     private readonly List<int> _plan = new(); private int _planStep;
     // The last press, to see whether the battle took it.
@@ -113,7 +115,7 @@ public sealed class RouteBattlePlayer
         }
         string who = $"slot={actor.Slot} hp={actor.Hp}/{actor.MaxHp} ep={actor.Character.Ep}/{actor.Character.MaxEp} ap={state.RemainingAp}{(actor.Mounted ? $" fuel={actor.Character.Gear.Fuel}" : "")}";
         // The member to heal: the lowest HP share under 40%.
-        int low = -1; double share = 0.4;
+        int low = -1; double share = Math.Max(0.4, EscapeShare);
         for (int slot = 0; slot < 3; slot++)
         {
             var member = state[slot]; if (!member.Filled || member.Hidden || member.Hp <= 0 || member.MaxHp <= 0) continue;
@@ -148,9 +150,9 @@ public sealed class RouteBattlePlayer
                 _log($"turn {who}: slot {low} low, no heal on the lists (learned ethers 0x{actor.Character.Abilities1:x4}; {string.Join(" ", shown)})");
             }
             // Nothing heals: the actor runs (the ring's Escape), as a player with no recovery does.
-            // Above a fifth of its HP it still fights: an escape is a coin flip (XenogearsCombatRules: roll < 50) and each
+            // Above that share it still fights: an escape is a coin flip (XenogearsCombatRules: roll < 50) and each
             // refused one gives the opponents a free round, so a nearly won battle is better finished.
-            if (_intent == Intent.Attack && actor.Slot == low && share < 0.2) { _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape"); return; }
+            if (_intent == Intent.Attack && actor.Slot == low && share < EscapeShare) { _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape"); return; }
             if (_intent != Intent.Attack) { _wantTarget = low; _log($"turn {who}: heal slot {low} ({state[low].Hp}/{state[low].MaxHp}) with {(_intent == Intent.HealEther ? "ether" : "item")} #{_wantIndex}"); if (_intent == Intent.HealEther) Ethers++; else Items++; return; }
         }
         if (actor.Mounted) { _log($"turn {who}: gear page"); return; }
