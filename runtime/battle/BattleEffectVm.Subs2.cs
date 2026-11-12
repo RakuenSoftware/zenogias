@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Xeno.Battle;
 
@@ -22,9 +23,9 @@ public sealed partial class BattleEffectVm
     /// <summary>800b5cc0, the tick sub 20 gives a task (kernel +08): the program's countdown (80023210), then its place is the
     /// destination (+a0..+a4) plus RotMatrix(0, +10 &gt;&gt; 13, +14 &gt;&gt; 13) applied to (80022cac(+0c &gt;&gt; 13), 0, 0); at the program's
     /// end the end callback runs.</summary>
-    private void Orbit(BattleEffectTask task)
+    private IEnumerable<bool> Orbit(BattleEffectTask task)
     {
-        Countdown(task);
+        foreach (bool held in Countdowns(task, 1)) yield return held;
         var matrix = new Xeno.Battling.BattlingMatrix();
         Xeno.Battling.BattlingMath.RotMatrix(0, (short)(task.S32(0x10) >> 13), (short)(task.S32(0x14) >> 13), ref matrix);
         int radius = (short)MotionScale(task, task.S32(0xc) >> 13);
