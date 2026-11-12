@@ -49,6 +49,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     {
         EntryMode = entryMode;
         _encounter = encounter; _random = random; _disc = disc; _enemySet = enemySet; _arenaConfiguration = arenaConfiguration;
+        // The Gear call's drawing (800826cc -> 800baf48) is this playback's boarding.
+        encounter.BoardingDrawing = Board;
         Array.Fill(EventResults, 0xff);
         var executable = disc.Executable();
         Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(executable), StaticLights = BattleModelPackets.StaticLights.FromExecutable(executable), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };

@@ -39,6 +39,8 @@ public sealed partial class BattleEncounter
                         // 80072090 / 800720a0: the command phase, or the turn the game plays for the member.
                         result=cycle.Kind==TurnKind.Automatic?AutomaticTurn():InitializePlayerControls();if (!result.Succeeded) return result;
                     }
+                    // A Gear call (800826cc) holds the battle loop inside the command until its drawing has returned.
+                    if (_boardingSlot>=0 && !FinishBoarding()) return CommandResult.Success;
                     if (queue.Requested==queue.Completed) return CommandResult.Success;
                     if (queue.Running!=queue.Requested)
                     {

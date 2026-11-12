@@ -55,6 +55,80 @@ internal static class TurnKindEncounterContracts
         if(automatic<3 || skipped<3 || attacks==0 || returns==0)throw new Exception($"Too few turn kinds were played: automatic={automatic} skipped={skipped} attacks={attacks} returns={returns}.");
         if(world.BattleCounter!=counted)throw new Exception($"8005941c is {world.BattleCounter}; {counted} automatic turns played and {skipped} were skipped.");
         world.EndBattle();
-        Console.WriteLine($"XENO_TURN_KIND_ENCOUNTER_PASS automatic_turns={automatic} skipped_turns={skipped} attacks={attacks} ally_targets={allies} returns={returns} battle_counter={counted} player_offered=0");
+        int boarded=GearCall(fixture,disc,characters);
+        Console.WriteLine($"XENO_TURN_KIND_ENCOUNTER_PASS gear_call_turn={boarded} automatic_turns={automatic} skipped_turns={skipped} attacks={attacks} ally_targets={allies} returns={returns} battle_counter={counted} player_offered=0 player_gear_page_call=1");
+    }
+
+    /// <summary>
+    /// The Gear call in a whole encounter (the same formation): Citan on foot with Gear 3, automatic, Ether disabled (+7ah bit
+    /// 20h) and Fei asleep (+80h 1000h). Each automatic turn rolls the Gear 10% of the time (8009bb80: +2ah of the slot and
+    /// +7ah bit 100h clear); the call (800826cc, no drawing headless) mounts him on a party Gear row, writes the field mount
+    /// byte of his party slot and closes the turn. His later automatic turns attack from the Gear. Returns the automatic
+    /// turn that called the Gear.
+    /// </summary>
+    private static int GearCall(JsonElement fixture,Xeno.Disc.XenoDisc disc,JsonElement characters)
+    {
+        var world=new XenoWorld();
+        var fei=CharacterState.ReadDisc(0,characters.GetProperty("0"));fei.Mounted=true;fei.Gear.Id=0;
+        var citan=CharacterState.ReadDisc(2,characters.GetProperty("2"));citan.Gear.Id=3;citan.Mounted=false;
+        world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(new[]{0,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;
+        foreach(var member in world.Roster.Active){member.Hp=member.MaxHp=9999;member.Gear.Hp=member.Gear.MaxHp=99999;}
+        var encounter=DiscEncounterFixture.Load(world,disc,fixture.GetProperty("mixed_encounter"),new(new XenogearsCombatRules()),out var document);using var owned=document;var state=encounter.State;
+        citan.CommandsEnabled|=0x20;
+        if(state[1].Mounted || state[1].GearCommandHalfword!=0)throw new Exception("Citan does not start on foot with the Gear command allowed.");
+        int turns=0,calledAt=-1,gearAttacks=0;long turn=-1;
+        for(int tick=0;tick<200000 && state.Cycle.Stage!=TurnStage.Finished;tick++)
+        {
+            citan.Status80|=0x2000;fei.Status80|=0x1000;
+            if(encounter.PlayerCanAct)throw new Exception("The player was offered a turn.");
+            var advanced=encounter.AdvanceTick();if(!advanced.Succeeded)throw new Exception(advanced.Error);
+            if(state.Cycle.Requested!=turn && state.Cycle.Slot==1){turn=state.Cycle.Requested;turns++;}
+            if(calledAt<0 && state[1].Mounted)
+            {
+                calledAt=turns;
+                if(!citan.Mounted || (citan.EntityFlags&0x80)==0 || state.Formations[state[1].Row+16].Count!=1 || state.Cycle.Completed!=state.Cycle.Requested || (citan.Status80&~0x2000)!=0)
+                    throw new Exception($"The Gear call left Citan half boarded: field byte {citan.Mounted}, +15a {citan.EntityFlags:x}, Gear row {state[1].Row} count {state.Formations[state[1].Row+16].Count}, +80 {citan.Status80:x}.");
+            }
+            var drawing=state.Queue.Playback;
+            if(drawing.AwaitingPlayback)
+            {
+                if(calledAt>=0 && state.Queue.Actor!.Slot==1 && drawing.Current.Kind==BattleActionKind.Attack)gearAttacks++;
+                if(!encounter.CompletePlayback(drawing.Requested))throw new Exception("The queue rejected its own receipt.");
+            }
+            if(gearAttacks>=2 && state.Queue.Requested==state.Queue.Completed)break;
+        }
+        if(calledAt<0 || gearAttacks<2)throw new Exception($"No Gear call in {turns} automatic turns (or too few Gear attacks after it: {gearAttacks}).");
+        world.EndBattle();
+        PlayerGearCall(fixture,disc,characters);
+        return calledAt;
+    }
+
+    /// <summary>The command phase's Gear page: the player turns the ring (one direction per press) until page 0ah and confirms
+    /// (circle); the same call boards Citan and closes his turn.</summary>
+    private static void PlayerGearCall(JsonElement fixture,Xeno.Disc.XenoDisc disc,JsonElement characters)
+    {
+        var world=new XenoWorld();
+        var fei=CharacterState.ReadDisc(0,characters.GetProperty("0"));fei.Mounted=true;fei.Gear.Id=0;
+        var citan=CharacterState.ReadDisc(2,characters.GetProperty("2"));citan.Gear.Id=3;citan.Mounted=false;
+        world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(new[]{0,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;
+        foreach(var member in world.Roster.Active){member.Hp=member.MaxHp=9999;member.Gear.Hp=member.Gear.MaxHp=99999;}
+        var encounter=DiscEncounterFixture.Load(world,disc,fixture.GetProperty("mixed_encounter"),new(new XenogearsCombatRules()),out var document);using var owned=document;var state=encounter.State;
+        int presses=0;var seen=new System.Collections.Generic.HashSet<int>();
+        for(int tick=0;tick<100000 && !state[1].Mounted;tick++)
+        {
+            fei.Status80|=0x1000;
+            if(encounter.PlayerCanAct && state.Cycle.Slot==1 && tick%2==0)
+            {
+                seen.Add(state.Controls.Menu);
+                int press=state.Controls.GearCommand?0x20:0x1000;presses++;
+                if(presses>8)throw new Exception($"The ring never reached the Gear page (pages {string.Join(',',seen)}).");
+                encounter.SetButtons(press);
+            }
+            else encounter.SetButtons(0);
+            var advanced=encounter.AdvanceTick();if(!advanced.Succeeded)throw new Exception(advanced.Error);
+            if(state.Queue.Playback.AwaitingPlayback && !encounter.CompletePlayback(state.Queue.Playback.Requested))throw new Exception("The queue rejected its own receipt.");
+        }
+        if(!state[1].Mounted || !citan.Mounted || state.Cycle.Completed!=state.Cycle.Requested)throw new Exception("The Gear page's confirm did not board Citan.");
+        world.EndBattle();
     }
 }

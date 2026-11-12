@@ -11,6 +11,9 @@ Runs the battle overlay (disc 1 file 38, base 8006faf0, with the main executable
   80083ff4, 8001bd40, rand 8003fa38, the guard 8009aa44 and 8009ab00; the drawing / movement calls are stubs and the
   attack 80087af0, the Ether 8008add0 and the Gear 800826cc are recorded with their arguments.
 * the turn-end results 8009ada0(slot, out): HP, EP and fuel amounts and the return.
+* the Gear call 800826cc(slot) with the real 80088490, 8009aefc, 8009b104, 800883ac and 80089c48 (the drawing 800baf48 is a
+  stub): the rows and formation counts, the pilot's and the enemies' statuses, the Gear HP of loadout 7, 800d2caa, the
+  mounted bytes and the field mount bytes 8006f8e5 (80059179 = 0).
 
 usage: retail_turn_kind_cases.py disc1.bin out.json [cases]
 """
@@ -27,9 +30,10 @@ WORK_POINTER, WORK, ENTITY_POINTER, ENT = 0x800c3eac, 0x80150000, 0x800c34b0, 0x
 SEED, COUNTER, FILLED, PLACE, MOUNT, ROUTE_POINTER, ROUTES = 0x8005a1fc, 0x8005941c, 0x800d2dcc, 0x800c3eb4, 0x800d32a1, 0x800d3364, 0x80160000
 TARGET, LEVEL, LAST_RECORD, MESSAGE, CHARACTERS, ABILITIES = 0x800c3e2c, 0x800d2c34, 0x800d2caa, 0x800d2caf, 0x800d2d24, 0x8006ecf4
 WORK2_POINTER, WORK2, COSTS = 0x800d2d28, 0x80170000, 0x800cdd53
+ROWS, BODY_BYTE, PARTY_IDS, FIELD_MOUNT, WORK3_POINTER, WORK3, RECORD = 0x800d301c, 0x80059179, 0x8006f368, 0x8006f8e5, 0x800c3ea4, 0x80190000, 0x800c3eb4
 P = lambda address: address & 0x1fffffff
 # Calls of the automatic turn that only draw, move or wait: they return 0.
-STUBS = (0x800716d8, 0x800bc404, 0x800877e0, 0x80080ae4, 0x800b89fc, 0x80080b64, 0x800bcd98, 0x80071a8c, 0x80071964, 0x80071ae0)
+STUBS = (0x800baf48, 0x800716d8, 0x800bc404, 0x800877e0, 0x80080ae4, 0x800b89fc, 0x80080b64, 0x800bcd98, 0x80071a8c, 0x80071964, 0x80071ae0)
 RECORDED = {0x80087af0: 'attack', 0x8008add0: 'ether', 0x800826cc: 'gear', 0x80080160: 'command', 0x80080c94: 'automatic', 0x80079778: 'plays'}
 
 
@@ -58,7 +62,7 @@ class Machine:
         """Fresh memory; `active` are the recorded routines that return at once (the others run)."""
         self.cpu.mem_write(0, self.snapshot); self.calls = []; self.active = set(active); self.choice = None
         self.w(WORK_POINTER, struct.pack('<I', WORK)); self.w(ENTITY_POINTER, struct.pack('<I', ENT))
-        self.w(ROUTE_POINTER, struct.pack('<I', ROUTES)); self.w(WORK2_POINTER, struct.pack('<I', WORK2))
+        self.w(ROUTE_POINTER, struct.pack('<I', ROUTES)); self.w(WORK2_POINTER, struct.pack('<I', WORK2)); self.w(WORK3_POINTER, struct.pack('<I', WORK3))
     def w(self, address, data): self.cpu.mem_write(P(address), bytes(data))
     def r(self, address, size): return bytes(self.cpu.mem_read(P(address), size))
     def h(self, address): return struct.unpack('<H', self.r(address, 2))[0]
@@ -140,7 +144,45 @@ def main():
                               after=dict(target=m.r(TARGET, 1)[0], current=m.r(WORK + actor * 64 + 0x3c, 1)[0], counts=m.r(WORK + 0x2ea, 1)[0], closed=m.r(WORK + 0x2de, 1)[0],
                                          ether=m.r(WORK + 0x2e6, 1)[0], flags=m.r(e + 0x15a, 1)[0], ep=m.h(e + 0x50), status7c=m.h(e + 0x7c), gear7c=m.h(e + 0x120),
                                          last_record=m.r(LAST_RECORD, 1)[0], message=m.r(MESSAGE, 1)[0], seed=struct.unpack('<I', m.r(SEED, 4))[0])))
-    Path(out).write_text(json.dumps(dict(dispatch=dispatch, automatic=automatic, results=results)))
+    boarding = []; brng = random.Random(0x26cc)
+    for index in range(count):
+        # The Gear call 800826cc(slot).
+        m.reset(()); slot = brng.randrange(3)
+        ids = brng.sample(range(11), 3)
+        rows = [brng.randrange(4) for _ in range(3)]
+        counts = [brng.choice([0, 0, 1, 1, 2, 3]) for _ in range(32)]; masks = [brng.randrange(16) for _ in range(32)]
+        free = [r for r in range(8) if counts[16 + r] == 0]
+        if not free: counts[16 + brng.randrange(8)] = 0
+        counts[rows[slot]] = max(1, counts[rows[slot]])
+        for n in range(32): m.w(ROWS + n * 4, bytes([counts[n], masks[n]]))
+        gear_spots = [(brng.randrange(-3000, 3000), brng.randrange(-3000, 3000)) for _ in range(8)]
+        for n, (x, z) in enumerate(gear_spots): m.w(ROUTES + 0x100 + n * 8, struct.pack('<hh', x, z))
+        party = []
+        for s in range(3):
+            member = brng.randrange(4)
+            m.w(RECORD + s * 0x1c, bytes([rows[s], member])); m.w(MOUNT + s * 8, bytes([0])); m.w(CHARACTERS + s, bytes([ids[s]]))
+            m.w(PARTY_IDS + s, bytes([ids[s]]))
+            party.append(dict(row=rows[s], member=member))
+        field = [brng.choice([0, 1]) for _ in range(3)]; m.w(FIELD_MOUNT, bytes(field)); m.w(BODY_BYTE, b'\x00')
+        e = ENT + slot * 0x170
+        pilot = dict(status7c=brng.randrange(0x10000), status80=brng.randrange(0x10000), status84=brng.randrange(0x10000), status88=brng.randrange(0x10000),
+                     status8c=brng.randrange(0x10000), flags=brng.randrange(256), loadout=brng.choice([3, 7, 7, 3] + list(range(11))), hp=brng.randrange(0x10000), max_hp=brng.randrange(0x10000),
+                     gear_hp=brng.randrange(1 << 20), gear_max_hp=brng.randrange(1 << 20))
+        for name, offset in (('status7c', 0x7c), ('status80', 0x80), ('status84', 0x84), ('status88', 0x88), ('status8c', 0x8c), ('hp', 0x4c), ('max_hp', 0x4e)):
+            m.w(e + offset, struct.pack('<H', pilot[name]))
+        m.w(e + 0x15a, bytes([pilot['flags']])); m.w(e + 0x56, bytes([pilot['loadout']])); m.w(e + 0x104, struct.pack('<II', pilot['gear_hp'], pilot['gear_max_hp']))
+        enemies = [brng.randrange(0x10000) for _ in range(8)]
+        for n in range(8): m.w(ENT + (3 + n) * 0x170 + 0x80, struct.pack('<H', enemies[n]))
+        last = brng.randrange(256); m.w(LAST_RECORD, bytes([last]))
+        if not m.run(0x800826cc, RETURN, slot): raise RuntimeError('800826cc did not return')
+        boarding.append(dict(slot=slot, ids=ids, party=party, counts=counts, masks=masks, gear_spots=gear_spots, field=field, pilot=pilot, enemies=enemies, last_record=last,
+                             after=dict(row=m.r(RECORD + slot * 0x1c, 1)[0], member=m.r(RECORD + slot * 0x1c + 1, 1)[0], home=list(struct.unpack('<hh', m.r(RECORD + slot * 0x1c + 0xa, 4))),
+                                        mounted=m.r(RECORD + slot * 0x1c + 4, 1)[0], body=m.r(MOUNT + slot * 8, 1)[0],
+                                        counts=[m.r(ROWS + n * 4, 1)[0] for n in range(32)], masks=[m.r(ROWS + n * 4 + 1, 1)[0] for n in range(32)],
+                                        status7c=m.h(e + 0x7c), status80=m.h(e + 0x80), status84=m.h(e + 0x84), status88=m.h(e + 0x88), status8c=m.h(e + 0x8c), flags=m.r(e + 0x15a, 1)[0],
+                                        gear_hp=struct.unpack('<I', m.r(e + 0x104, 4))[0], gear_max_hp=struct.unpack('<I', m.r(e + 0x108, 4))[0],
+                                        enemies=[m.h(ENT + (3 + n) * 0x170 + 0x80) for n in range(8)], last_record=m.r(LAST_RECORD, 1)[0], field=list(m.r(FIELD_MOUNT, 3)))))
+    Path(out).write_text(json.dumps(dict(dispatch=dispatch, automatic=automatic, results=results, boarding=boarding)))
     kinds = {}
     for case in automatic: kinds[case['kind']] = kinds.get(case['kind'], 0) + 1
     print(f'turn-kind cases: {len(dispatch)} dispatches ({sum(d["kind"] == "skipped" for d in dispatch)} skipped, {sum(d["kind"] == "automatic" for d in dispatch)} automatic), '

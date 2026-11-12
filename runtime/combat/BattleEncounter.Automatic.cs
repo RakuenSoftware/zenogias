@@ -18,6 +18,8 @@ public sealed partial class BattleEncounter
         controls.TurnSeen=cycle.Requested;controls.Ready=false;
         var chosen=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.ChooseAutomaticCommand,actor));if (!chosen.Succeeded) return chosen;
         var choice=controls.Automatic;if (choice.Guarded) return CommandResult.Success;
+        // 80081098: command 4 calls the Gear (800826cc), which closes the phase (800810ac).
+        if (choice.Kind==4) return CallGear(actor);
         int target=choice.Target;var queue=State.Queue;
         if ((uint)target>=BattleState.SlotCount) return new(false,"80080c94: the automatic command has no target.");
         if (choice.Kind==2)

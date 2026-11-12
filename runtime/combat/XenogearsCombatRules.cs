@@ -30,6 +30,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         if (arguments.Operation is CombatOperation.ItemEffect or CombatOperation.ConsumeItem or CombatOperation.SelectAbilityTargets or CombatOperation.BuildItemInventory or CombatOperation.ItemTransaction) return ExecuteItem(world,arguments,executor);
         if (arguments.Operation == CombatOperation.ChooseAutomaticCommand) return ChooseAutomaticCommand(world, battle, arguments.Attacker);
         if (arguments.Operation == CombatOperation.PayAutomaticEther) return PayAutomaticEther(battle, arguments);
+        if (arguments.Operation == CombatOperation.PrepareBoarding) return PrepareBoarding(battle, arguments.Attacker);
         if (arguments.Operation == CombatOperation.ApplyLevels)
         {
             var results = battle.Rewards; if (results.LevelsApplied) return CommandResult.Success;
@@ -511,6 +512,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     {
                         // 8008060c -> 8009ab00: the command phase clears the defending bit (enemies keep theirs).
                         actor.EntityFlags &= 254;
+                        // 800802f8..8008031c: the slot's command table is copied from +7ah again (entry 7, +2ah: the Gear command).
+                        participant.GearCommandHalfword = actor.CommandsEnabled & 0x100;
                         battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.FormationCommitted = false; battle.InputCount = 0;
                         // Retail 80085e78/8008024c clear the Gear input state; 8009a2d4 latches the attack level.
                         battle.GearStep = 0; battle.GearTier = -1; battle.GearTurnLevel = participant.AttackLevel;

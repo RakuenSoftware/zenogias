@@ -66,7 +66,7 @@ internal static class TurnKindContracts
             battle.SelectedTarget = item.GetProperty("target").GetInt32(); battle.GearTurnLevel = item.GetProperty("level").GetInt32();
             battle.LastAttack = battle.LastAttack with { Record = (byte)item.GetProperty("last_record").GetInt32() }; battle.ConditionMessage = item.GetProperty("message").GetInt32();
             battle.Cycle.Slot = actorSlot; battle.Cycle.Requested = 1; battle.Cycle.Kind = TurnKind.Automatic; battle.Phase = BattlePhase.Player; battle.Cycle.Stage = TurnStage.Active;
-            var actor = battle[actorSlot];
+            var actor = battle[actorSlot]; actor.GearCommandHalfword = item.GetProperty("halfword").GetInt32();
             var chosen = executor.ExecuteImmediate(world, new CombatCommand(CombatOperation.ChooseAutomaticCommand, actor));
             int retailKind = item.GetProperty("kind").GetInt32();
             if (!item.GetProperty("finished").GetBoolean())
@@ -74,12 +74,7 @@ internal static class TurnKindContracts
                 if (chosen.Succeeded || !chosen.Error!.StartsWith("80080d78", StringComparison.Ordinal)) throw new Exception($"Automatic case {index}: retail never leaves the target loop; the port gave {(chosen.Succeeded ? "a target" : chosen.Error)}.");
                 hangs++; world.EndBattle(); continue;
             }
-            if (!chosen.Succeeded)
-            {
-                // The Gear roll is refused before the slot's halfword; retail took the Gear or found the halfword set.
-                if (!chosen.Error!.StartsWith("8009bb80", StringComparison.Ordinal) || retailKind != 4 && item.GetProperty("halfword").GetInt32() == 0) throw new Exception($"Automatic case {index}: {chosen.Error}");
-                gears++; world.EndBattle(); continue;
-            }
+            if (!chosen.Succeeded) throw new Exception($"Automatic case {index}: {chosen.Error}");
             var choice = battle.Controls.Automatic;
             if (choice.Kind != retailKind || choice.Ability != item.GetProperty("ability").GetInt32())
                 throw new Exception($"Automatic case {index}: command {choice.Kind} / {choice.Ability}, retail {retailKind} / {item.GetProperty("ability").GetInt32()}.");
@@ -98,8 +93,9 @@ internal static class TurnKindContracts
             Same("800c3e2c", battle.SelectedTarget & 0xff, after.GetProperty("target").GetInt32());
             Same("+3c", actor.CurrentTarget & 0xff, after.GetProperty("current").GetInt32());
             Same("+2ea", battle.Controls.CommandCounts ? 1 : 0, after.GetProperty("counts").GetInt32());
-            Same("+2de", choice.Guarded ? 1 : 0, after.GetProperty("closed").GetInt32());
-            Same("phase closed", battle.Cycle.Completed == battle.Cycle.Requested ? 1 : 0, after.GetProperty("closed").GetInt32());
+            // The Gear call closes the phase once its drawing has returned (800810ac; the encounter's FinishBoarding).
+            Same("+2de", choice.Guarded || choice.Kind == 4 ? 1 : 0, after.GetProperty("closed").GetInt32());
+            if (choice.Kind != 4) Same("phase closed", battle.Cycle.Completed == battle.Cycle.Requested ? 1 : 0, after.GetProperty("closed").GetInt32());
             Same("+15a", entity.EntityFlags, after.GetProperty("flags").GetInt32());
             Same("+50", entity.Ep, after.GetProperty("ep").GetInt32());
             Same("+7c", entity.Status7c, after.GetProperty("status7c").GetInt32());
@@ -107,7 +103,7 @@ internal static class TurnKindContracts
             Same("800d2caa", battle.LastAttack.Record, after.GetProperty("last_record").GetInt32());
             Same("800d2caf", battle.ConditionMessage, after.GetProperty("message").GetInt32());
             Same("seed", world.RandomSeed, after.GetProperty("seed").GetUInt32());
-            if (choice.Guarded) { guards++; if (choice.Kind == 2) poorEthers++; } else if (choice.Kind == 1) attacks++; else ethers++;
+            if (choice.Guarded) { guards++; if (choice.Kind == 2) poorEthers++; } else if (choice.Kind == 1) attacks++; else if (choice.Kind == 4) gears++; else ethers++;
             world.EndBattle();
         }
         int results = 0, amounts = 0;
@@ -121,8 +117,48 @@ internal static class TurnKindContracts
             if (hp != 0 || ep != 0) amounts++;
             results++;
         }
-        if (dispatches < 100 || skipped == 0 || automaticTurns == 0 || attacks == 0 || ethers == 0 || guards == 0 || poorEthers == 0 || amounts == 0) throw new Exception("Too few turn-kind cases of some kind.");
-        Console.WriteLine($"XENO_TURN_KIND_PASS dispatches={dispatches} skipped={skipped} automatic={automaticTurns} automatic_turns={automatic} attacks={attacks} ethers={ethers} guards={guards} (poor_ethers={poorEthers}) endless_loops={hangs} gear_refused={gears} turn_end_results={results} hp_ep={amounts}");
+        int boardings = 0, chuchu = 0, bart = 0, fieldBytes = 0;
+        if (root.TryGetProperty("boarding", out var boardingCases)) foreach (var item in boardingCases.EnumerateArray())
+        {
+            // 800826cc(slot) without its drawing: PrepareBoarding (80088490, 8009aefc), Boarded (+15a, 800883ac, mounted bytes)
+            // and the field mount bytes (80082788..80082808).
+            int index = boardings++, slot = item.GetProperty("slot").GetInt32(); var ids = item.GetProperty("ids");
+            var world = NewWorld(); world.Roster.SetActive(new[] { ids[0].GetInt32(), ids[1].GetInt32(), ids[2].GetInt32() });
+            foreach (var member in world.Roster.Active) { member.Available = true; member.Mounted = false; member.Gear.Id = 0; }
+            var battle = world.BeginBattle(); var party = item.GetProperty("party");
+            for (int s = 0; s < 3; s++) { var p = battle[s]; p.SetBody(false); p.Row = party[s].GetProperty("row").GetInt32(); p.Member = party[s].GetProperty("member").GetInt32(); p.Character.Mounted = item.GetProperty("field")[s].GetInt32() != 0; }
+            var counts = item.GetProperty("counts"); var masks = item.GetProperty("masks");
+            for (int n = 0; n < 32; n++) battle.Formations[n] = new() { Count = counts[n].GetInt32(), MemberMask = masks[n].GetInt32() };
+            var spots = item.GetProperty("gear_spots");
+            for (int n = 0; n < 8; n++) battle.GearPositions[n, 0] = new(spots[n][0].GetInt32() / 64f, 0, spots[n][1].GetInt32() / 64f);
+            var enemies = item.GetProperty("enemies");
+            for (int n = 0; n < 8; n++) { battle[3 + n].SetEnemy(new CharacterState(3 + n)); battle[3 + n].Character.Status80 = enemies[n].GetInt32(); }
+            var pilot = item.GetProperty("pilot"); var actor = battle[slot]; var entity = actor.Character;
+            entity.Status7c = pilot.GetProperty("status7c").GetInt32(); entity.Status80 = pilot.GetProperty("status80").GetInt32(); entity.Status84 = pilot.GetProperty("status84").GetInt32();
+            entity.Status88 = pilot.GetProperty("status88").GetInt32(); entity.Status8c = pilot.GetProperty("status8c").GetInt32(); entity.EntityFlags = pilot.GetProperty("flags").GetInt32();
+            entity.CommandLoadout = pilot.GetProperty("loadout").GetInt32(); entity.Hp = pilot.GetProperty("hp").GetInt32(); entity.MaxHp = pilot.GetProperty("max_hp").GetInt32();
+            entity.Gear.Hp = pilot.GetProperty("gear_hp").GetInt64(); entity.Gear.MaxHp = pilot.GetProperty("gear_max_hp").GetInt64();
+            battle.LastAttack = battle.LastAttack with { Record = (byte)item.GetProperty("last_record").GetInt32() };
+            var prepared = executor.ExecuteImmediate(world, new CombatCommand(CombatOperation.PrepareBoarding, actor)); if (!prepared.Succeeded) throw new Exception($"Boarding case {index}: {prepared.Error}");
+            battle.Boarded(slot); BattleEncounter.MountInField(world, entity);
+            var after = item.GetProperty("after");
+            void Same(string name, long port, long retail) { if (port != retail) throw new Exception($"Boarding case {index} (slot {slot}, loadout {entity.CommandLoadout}): {name} {port:x}, retail {retail:x}."); }
+            Same("800c3eb4", actor.Row, after.GetProperty("row").GetInt32()); Same("800c3eb5", actor.Member, after.GetProperty("member").GetInt32());
+            Same("800c3ebe", (long)Math.Round(actor.Home.X * 64), after.GetProperty("home")[0].GetInt32()); Same("800c3ec0", (long)Math.Round(actor.Home.Z * 64), after.GetProperty("home")[1].GetInt32());
+            Same("800c3eb8", actor.Mounted ? 1 : 0, after.GetProperty("mounted").GetInt32()); Same("800d32a1", actor.Mounted ? 2 : 0, after.GetProperty("body").GetInt32());
+            for (int n = 0; n < 32; n++) { Same($"800d301c row {n}", battle.Formations[n].Count, after.GetProperty("counts")[n].GetInt32()); Same($"800d301d row {n}", battle.Formations[n].MemberMask, after.GetProperty("masks")[n].GetInt32()); }
+            Same("+7c", entity.Status7c, after.GetProperty("status7c").GetInt32()); Same("+80", entity.Status80, after.GetProperty("status80").GetInt32());
+            Same("+84", entity.Status84, after.GetProperty("status84").GetInt32()); Same("+88", entity.Status88, after.GetProperty("status88").GetInt32());
+            Same("+8c", entity.Status8c, after.GetProperty("status8c").GetInt32()); Same("+15a", entity.EntityFlags, after.GetProperty("flags").GetInt32());
+            Same("+104", entity.Gear.Hp, after.GetProperty("gear_hp").GetInt64()); Same("+108", entity.Gear.MaxHp, after.GetProperty("gear_max_hp").GetInt64());
+            for (int n = 0; n < 8; n++) Same($"slot {3 + n} +80", battle[3 + n].Character.Status80, after.GetProperty("enemies")[n].GetInt32());
+            Same("800d2caa", battle.LastAttack.Record, after.GetProperty("last_record").GetInt32());
+            for (int s = 0; s < 3; s++) Same($"8006f8e5 + {s}", world.PartyRecord(s)!.Mounted ? 1 : 0, after.GetProperty("field")[s].GetInt32());
+            if (entity.CommandLoadout == 7) chuchu++; if (entity.CommandLoadout == 3) bart++; if (item.GetProperty("field")[slot].GetInt32() == 0) fieldBytes++;
+            world.EndBattle();
+        }
+        if (dispatches < 100 || skipped == 0 || automaticTurns == 0 || attacks == 0 || ethers == 0 || guards == 0 || poorEthers == 0 || amounts == 0 || gears == 0 || boardings == 0 || chuchu == 0 || bart == 0) throw new Exception("Too few turn-kind cases of some kind.");
+        Console.WriteLine($"XENO_TURN_KIND_PASS dispatches={dispatches} skipped={skipped} automatic={automaticTurns} automatic_turns={automatic} attacks={attacks} ethers={ethers} gear_calls={gears} guards={guards} (poor_ethers={poorEthers}) endless_loops={hangs} turn_end_results={results} hp_ep={amounts} boardings={boardings} (loadout7={chuchu} loadout3={bart} field_bytes_set={fieldBytes})");
     }
 
     /// <summary>All eleven characters in the roster (8006ecf4's ability records), the first three active.</summary>
