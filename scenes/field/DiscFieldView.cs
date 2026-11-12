@@ -152,7 +152,12 @@ public partial class DiscFieldView : Node3D
         State.Input.BeginFrame(); // 80074700
         DrawBuffer ^= 1;
         State.Pictures.BeginFrame(); // 80073f50: the swap clears the next ordering table (no fe d4 sprite linked yet)
-        if (!State.Control.RecordFrozen) State.Menus.Resume.Store(Interpreter); // 80078acc -> 800a31e8 -> 800a30fc
+        if (!State.Control.RecordFrozen)
+        {
+            State.Menus.Resume.Store(Interpreter); // 80078acc -> 800a31e8 -> 800a30fc
+            // 800a325c..800a336c: the game clock (94 / 95 set it) counts the frame and every 31st frame steps variable 0xa.
+            if (Host.World.StepClock(out int clock)) Interpreter.Set(0xa, clock);
+        }
         Host.CameraFrame();
         Interpreter.Frame();
         Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
@@ -190,5 +195,8 @@ public partial class DiscFieldView : Node3D
         if (!_leftMode && State.Control.ModuleExit == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; loop.LeaveFieldMode(this, State.Control.NextMode); return; }
         // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
         if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) loop.StartDiscBattle(battle);
+        // fe bf cleared 800adbe8: the main loop leaves for the Battling program (800785e8..80078660). The disc path does not
+        // hand the field to that program yet: stop with the request rather than wait behind fe 7f forever.
+        if (State.Battling.Active is { } bout) throw new NotSupportedException($"Field {FieldId}: fe bf requested the Battling program ({bout}); the disc path does not run it yet.");
     }
 }

@@ -24,6 +24,21 @@ public sealed partial class XenoWorld
     }
 }
 
+public sealed partial class XenoWorld
+{
+    /// <summary>Field fe e1 (80087580): Gear record <paramref name="destination"/> becomes a byte copy of record
+    /// <paramref name="source"/> (0xa4 bytes at +0x978 + 0xa4 * id). The destination keeps its identity (the index, not a
+    /// byte of the record); characters that name it see the copied values.</summary>
+    public void OverwriteGear(int source,int destination)
+    {
+        if (Battle!=null) throw new InvalidOperationException("A Gear record cannot be overwritten during an encounter.");
+        if ((uint)source>=(uint)Gears.Length || (uint)destination>=(uint)Gears.Length) throw new ArgumentOutOfRangeException(nameof(source),$"fe e1 names Gear records {source} and {destination} of {Gears.Length}.");
+        if (source==destination) return;
+        var from=GearRecord(source); var to=GearRecord(destination);
+        CharacterState.CopyFields(from,to,typeof(GearState),static field=>field.Name is "Id" or "<Id>k__BackingField");
+    }
+}
+
 public sealed partial class CharacterState
 {
     /// <summary>Copy the retail 0xa4-byte character record and 0x20-byte ability record. Retail's record names its

@@ -26,7 +26,7 @@ BANKS_POINTER, BANKS = 0x800afb1c, 0x80120000
 PAD, ALTERNATE, VIEW_HEADING, WINDOWS = 0x800afe9c, 0x800b2354, 0x800af98c, 0x800c2aa0
 # 800821f4 runs live (its jump rules on +0 0x800, 80082224..80082298); the animation starts it makes are stubbed: 800245d8 and
 # the field mecha module's 801e8330.
-STUBS = {0x80085634: 'sound', 0x800245d8: 'animate', 0x801e8330: 'animate', 0x80081f80: 'face', 0x80079288: 'encounter', 0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn', 0x8007b1c4: 'surface', 0x80080968: 'material', 0x80031bdc: 'alloc', 0x8001ad1c: 'graphics', 0x8001b044: 'graphics', 0x8001b3a8: 'graphics', 0x80023290: 'blend', 0x801e8030: 'rig_remove'}
+STUBS = {0x80085634: 'sound', 0x800245d8: 'animate', 0x801e8330: 'animate', 0x80081f80: 'face', 0x80079288: 'encounter', 0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn', 0x8007b1c4: 'surface', 0x80080968: 'material', 0x80031bdc: 'alloc', 0x8001ad1c: 'graphics', 0x8001b044: 'graphics', 0x8001b3a8: 'graphics', 0x80023290: 'blend', 0x801e8030: 'rig_remove', 0x800a98e8: 'particles_stop'}
 LAYER_COUNT = 0x800afb54
 ZONES = 0x80140000   # script entity +0x114 of actor a: ZONES + 0x10 * a (the zone 17 writes)
 PARTS = 0x80144000   # script entity +0x118 of actor a: PARTS + 0x80 * a (db's 32 part words)
@@ -139,6 +139,9 @@ class ActorSandbox(base.Sandbox):
             self.w(script + 0x75, bytes([words.get('linked', 0xff)])); self.w(script + 0x11c, struct.pack('<H', words.get('direction11c', 0)))
             self.w(0x80110000 + actor * 0x100 + 0xc, struct.pack('<i', words.get('object_c', 0))); self.w(0x80110000 + actor * 0x100 + 0x14, struct.pack('<i', words.get('object_14', 0)))
             self.w(script + 0xec, struct.pack('<h', words.get('elevation', 0)))
+            if 'triangles' in words:   # 800a0524's walk words: +8 triangles, +0x72, +0x50 normal, field entity +0xc matrix
+                self.w(script + 8, struct.pack('<4h', *words['triangles'])); self.w(script + 0x72, struct.pack('<h', words['walk_height']))
+                self.w(script + 0x50, struct.pack('<3i', *words['normal'])); self.w(field + 0xc, struct.pack('<9h', *words['matrix'][:9]) + bytes(2) + struct.pack('<3i', *words['matrix'][9:]))
             self.w(script + 0x118, struct.pack('<I', PARTS + 0x80 * actor)); self.w(PARTS + 0x80 * actor, struct.pack('<32i', *words.get('parts', [0] * 32)))
             self.w(script + 0x70, struct.pack('<H', words.get('tilt', 0)))
             self.w(script + 0x68, struct.pack('<4h', *words.get('previous', [0, 0, 0]), words.get('stuck', 0)))
@@ -207,6 +210,13 @@ class ActorSandbox(base.Sandbox):
                     calls=[call for call in self.calls if call['name'] not in ('sync', 'talk')],
                     yielded=struct.unpack('<I', self.r(0x800b00c0, 4))[0], ended=struct.unpack('<I', self.r(0x800affec, 4))[0])
         if 'gear_actors' in case: after['drawn_objects'] = [(struct.unpack('<I', self.r(ACTORS + actor * 0x5c + 4, 4))[0] - 0x80110000) // 0x100 for actor in range(ACTOR_COUNT)]
+        if code[:2] in (b'\xfe\x1f', b'\xfe\x20'):   # the objects' own positions (+0..+8, by object index)
+            for actor in range(ACTOR_COUNT): actors[actor]['object_position'] = list(struct.unpack('<3i', self.r(0x80110000 + actor * 0x100, 12)))
+        if any('triangles' in words for words in case['actors']):
+            for actor in range(ACTOR_COUNT):
+                field, script = ACTORS + actor * 0x5c, ENTITIES + actor * 0x200
+                actors[actor].update(triangles=list(struct.unpack('<4h', self.r(script + 8, 8))), walk_height=struct.unpack('<h', self.r(script + 0x72, 2))[0], normal=list(struct.unpack('<3i', self.r(script + 0x50, 12))),
+                                     matrix=list(struct.unpack('<9h', self.r(field + 0xc, 18))) + list(struct.unpack('<3i', self.r(field + 0x20, 12))))
         after['push'] = [struct.unpack('<h', self.r(0x800b218c, 2))[0], struct.unpack('<H', self.r(0x800b2178, 2))[0]]
         if 'rigs' in case:
             after['rigs'] = struct.unpack('<i', self.r(0x800b2264, 4))[0]
@@ -265,6 +275,8 @@ def instruction(rng, op):
     if op == 0x1c4: return bytes([0xfe, 0xc4, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe, 0xfd])])
     if op == 0x106: return bytes([0xfe, 0x06, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe, 0xfd])]) + literal_or_variable([0, 1, 2, 3]) + u16(rng.randrange(0x400))
     if op == 0x16: return bytes([op]) + literal_or_variable([0, 1, 2, 3, 5, 0xfc, 0xfd, 0xfe, 0xff, 11, 0x40])
+    if op == 0x11f: return bytes([0xfe, 0x1f])
+    if op == 0x120: return bytes([0xfe, 0x20, rng.randrange(3)])
     if op in (0x59,): return bytes([op])
     if op == 0x80: return bytes([op, rng.randrange(4), rng.choice([0, 1, 2, 3, 4, 0xff])]) + literal_or_variable([0, 1, 0x80, 0xff, 0x100, 0x7fff])
     if op == 0x1b6: return bytes([0xfe, 0xb6, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])])
@@ -377,7 +389,7 @@ def instruction(rng, op):
 
 WALK_TO = 0x100000  # pseudo opcode: 80099ac0 called directly with each slot mode
 WALK3D = (0x4c, 0x4d, 0x50, 0x51, 0x45, 0x54, 0x55)
-OPCODES = [*SPRITE_OPS, *LOOK_OPS, 0x1ae, 0x91, 0x1c3, 0x1c4, 0x106, 0x80, 0x1b6, 0x1b8, 0x59, 0x101, 0x147, 0x121, 0xf8, 0xf9, 0xf6, *WALK3D, 0x103, 0x108, 0x104, 0x109, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x1b5, 0x143, 0x144, 0x124, 0x123, 0x58, 0x5c, 0x5d, 0x5e, 0x145, 0x14d, 0x14c, 0x2e, 0x70, 0xd7, 0xd8, 0xd9, 0xfa, 0x89, 0xdb, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
+OPCODES = [0x11f, 0x120, *SPRITE_OPS, *LOOK_OPS, 0x1ae, 0x91, 0x1c3, 0x1c4, 0x106, 0x80, 0x1b6, 0x1b8, 0x59, 0x101, 0x147, 0x121, 0xf8, 0xf9, 0xf6, *WALK3D, 0x103, 0x108, 0x104, 0x109, 0x17, 0x1e, 0x139, 0x7f, 0x52, 0x53, 0x4e, 0x4f, 0x44, 0x11e, 0x2d, 0x4a, 0x4b, WALK_TO, 0x24, 0x25, 0x1b, 0x1c, 0x11c, 0x67, 0x68, 0x6b, 0x6c, 0xaa, 0x2c, 0x6f, 0x117, 0x1a, 0x18, 0x28, 0x29, 0x57, 0x16, 0x23, 0xa7, 0x0c, 0x19, 0x1d, 0x5f, 0x21, 0x46, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0x0b, 0x115, 0x141, 0x1b5, 0x143, 0x144, 0x124, 0x123, 0x58, 0x5c, 0x5d, 0x5e, 0x145, 0x14d, 0x14c, 0x2e, 0x70, 0xd7, 0xd8, 0xd9, 0xfa, 0x89, 0xdb, 0x69, 0x22, 0x6a, 0x27, 0x10, 0x11, 0xc4, 0xc5, 0xe8, 0xe9]
 
 
 def actor_words(rng):
@@ -484,6 +496,24 @@ def main():
             for words in case['actors']: words['drawn40'] = [rng.randrange(-0x8000, 0x8000) for _ in range(3)]
             for words in case['actors']: words['bounds'] = [rng.randrange(0x10000) for _ in range(4)]; words['layer'] = rng.randrange(4)
             if op == 0x16: case['gear_actors'] = [rng.randrange(ACTOR_COUNT) for _ in range(3)]
+            if op in (0x16, 0x5c):   # +0 bit 0 set or not (16 / 5c mask with -0x301 / -0x501, which keep it)
+                for entity in entities: entity['flags0'] |= rng.randrange(2)
+            if op == 0x120:   # fe 20: a slot's member (8005a444) riding or not, its Gear actor (8006f990) another actor; the walk state 800a0524 copies
+                pool = rng.sample(range(ACTOR_COUNT), 4)
+                case['gear_actors'] = [pool[0], pool[1], pool[2]]; case['party'] = [pool[3] if rng.random() < 0.5 else rng.choice([a for a in range(ACTOR_COUNT) if a != g]) for g in case['gear_actors']]
+                case['characters'] = [rng.choice([0, 1, 2, 5, 0xff]) for _ in range(3)]
+                case['in_gear'] = [rng.choice([0, 1, 1]) for _ in range(3)]; case['field'] = rng.randrange(0x10000)
+                for entity in entities: entity['flags0'] |= rng.randrange(2)   # a Gear actor that does not run (+0 bit 0) runs again
+                for words in case['actors']:
+                    words['layer'] = rng.randrange(4); words['position'] = [rng.randrange(-3000, 3000) << 16 | rng.randrange(0x10000) for _ in range(3)]
+                    words['triangles'] = [rng.randrange(-1, 0x400) for _ in range(4)]; words['walk_height'] = rng.randrange(-0x8000, 0x8000)
+                    words['normal'] = [rng.randrange(-0x1000, 0x1001) for _ in range(3)]; words['matrix'] = [rng.randrange(-0x8000, 0x8000) for _ in range(9)] + [rng.randrange(-0x100000, 0x100000) for _ in range(3)]
+            if op == 0x11f:   # fe 1f run by a Gear actor (8006f990) of some slot, its member (8005a444) another actor, on foot or not
+                case['gear_actors'] = [rng.choice([0, 0, 1, 2, 3, 0xff]) for _ in range(3)]
+                case['party'] = [rng.randrange(1, ACTOR_COUNT) for _ in range(3)]   # a slot whose Gear actor runs names a member (8005a444 0xff would index past the actors)
+                case['in_gear'] = [rng.choice([0, 0, 1]) for _ in range(3)]; case['field'] = rng.randrange(0x10000)
+                for entity in entities: entity['flags0'] |= rng.randrange(2)   # +0 bit 0 (the masks -0x501 / -0x1801 keep it)
+                for words in case['actors']: words['layer'] = rng.randrange(4); words['position'] = [rng.randrange(-3000, 3000) << 16 | rng.randrange(0x10000) for _ in range(3)]
             if op == 0x1ca:
                 case['rigs'] = rng.randrange(0, 8); entities[0]['flags12c'] |= rng.randrange(8) << 13; entities[0]['flags4'] |= rng.choice([0, 0x2000])
             if op == 0x1ce: case['rig_word'] = rng.randrange(-0x8000, 0x8000)

@@ -394,6 +394,43 @@ public interface IFieldHost
     int ItemSlots(int category);
     (int Item, int Count) ItemSlot(int category, int index);
     void SetItemSlot(int category, int index, int item, int count);
+    /// <summary>Character record +0x50 / +0x52 (u16): the character's EP and maximum EP (7c / 7e add, fe b4 reads).</summary>
+    int CharacterEp(int character);
+    int CharacterMaxEp(int character);
+    void SetCharacterEp(int character, int ep);
+    /// <summary>fe db (80097200): the one character's HP (+0x4c = +0x4e) and EP (+0x50 = +0x52) are restored.</summary>
+    void RestoreCharacter(int character);
+    /// <summary>fe d0 (8008764c): character record <paramref name="destination"/> (0xa4 bytes at +0x26c, and its 0x20-byte
+    /// record at +0x16c0) becomes a copy of <paramref name="source"/>'s; for destination 9 / 10 +0x22b6 gains 0x2000 / 0x1000
+    /// (XenoWorld.OverwriteCharacter).</summary>
+    void OverwriteCharacter(int source, int destination);
+    /// <summary>fe e1 (80087580): Gear record <paramref name="destination"/> (0xa4 bytes at +0x978) becomes a copy of
+    /// <paramref name="source"/>'s.</summary>
+    void OverwriteGear(int source, int destination);
+    /// <summary>+0x22b6 bit 0x4000 (fe d1 sets it): the advanced deathblow rules (XenoWorld.AdvancedDeathblows).</summary>
+    bool AdvancedDeathblows { get; set; }
+    /// <summary>The executable's game clock (94 / 95): the mode word 8004f328 and the field-frame counter 8004f318
+    /// (XenoWorld.ClockMode / ClockTicks).</summary>
+    int ClockMode { get; set; }
+    int ClockTicks { get; set; }
+    /// <summary>800b2354 (byte, fe d9): nonzero makes the pad use the second direction table (<see cref="AlternatePadDirections"/>).</summary>
+    int ControlsReversed { get; set; }
+    /// <summary>Campaign +0x1844 / +0x1846: the Thames position (fe d5 reads it); +0x184e / +0x1852: the second drifting map
+    /// object's position (fe d6 reads it). XenoWorld.WorldMap.</summary>
+    int ThamesX { get; }
+    int ThamesZ { get; }
+    int DriftX { get; }
+    int DriftZ { get; }
+    /// <summary>fe bf (80087848): the six bytes 8005061c..80050621 for the Battling program (kernel module 4); the field
+    /// main loop leaves for it (800adbe8 = 0).</summary>
+    void RequestBattling(int launch, int rule, int playerGear, int opponentGear, int rounds, int level);
+    /// <summary>80050622: the Battling program's result byte (fe c0 reads it).</summary>
+    int BattlingResult { get; }
+    /// <summary>800a0524 (8007409c / 80074078): <paramref name="actor"/>'s drawing matrix (field entity +0xc..+0x1c) becomes
+    /// a copy of <paramref name="from"/>'s.</summary>
+    void CopyActorMatrix(int actor, int from);
+    /// <summary>fe 9e changed the draw environments' clip rectangle (<see cref="FieldScreen.ClipX"/>..).</summary>
+    void ScreenClipChanged();
 }
 
 /// <summary>Which background words an opcode changed: the panorama (fe 80), its anchor (fe 81) or the gradient (fe 82).</summary>
@@ -448,7 +485,12 @@ public class UnboundFieldHost : IFieldHost
     public virtual void ActorChanged(int actor, ActorChange change) { }
     /// <summary>The drawn object each actor holds (field entity +4), by the actor that held it first.</summary>
     public readonly int[] DrawnObjects = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Range(0, 64));
-    public virtual void SwapDrawnObjects(int actor, int other) => (DrawnObjects[actor], DrawnObjects[other]) = (DrawnObjects[other], DrawnObjects[actor]);
+    /// <summary>Field entity +4 exchanged: the actors' object indices and the object words (FieldActor.Model) they reach.</summary>
+    public virtual void SwapDrawnObjects(int actor, int other)
+    {
+        (DrawnObjects[actor], DrawnObjects[other]) = (DrawnObjects[other], DrawnObjects[actor]);
+        Actor(actor).SwapDrawnObject(Actor(other));
+    }
     public virtual void SpriteBlend(int actor, int mode) => Calls.Add($"blend({actor},{mode})");
     public virtual void SpritePages(int actor, (int X, int Y)[] pages) => Calls.Add($"pages({actor}{string.Concat(System.Linq.Enumerable.Select(pages, page => $",{page.X},{page.Y}"))})");
     /// <summary>The travel record word +0x0c of each actor's drawn object.</summary>
@@ -547,7 +589,42 @@ public class UnboundFieldHost : IFieldHost
     public bool FieldLoopRunning { get; set; } = true;
     /// <summary>Records the request; the field no longer runs (800adbdc = 0).</summary>
     public virtual void StartEncounter(int formation) { Control.Running = 0; Calls.Add($"encounter({formation})"); }
-    public bool AlternatePadDirections { get; set; }
+    public bool AlternatePadDirections { get => ControlsReversed != 0; set => ControlsReversed = value ? 1 : 0; }
+    public int ControlsReversed { get; set; }
+    public int CharacterEp(int character) => Ep[character];
+    public int CharacterMaxEp(int character) => MaxEp[character];
+    public virtual void SetCharacterEp(int character, int ep) => Ep[character] = ep & 0xffff;
+    public virtual void RestoreCharacter(int character) { Hp[character] = MaxHp[character]; Ep[character] = MaxEp[character]; }
+    /// <summary>The plain-memory campaign: the compared words of a record copy (HP, EP, Gear, weights; the command word).</summary>
+    public virtual void OverwriteCharacter(int source, int destination)
+    {
+        Hp[destination] = Hp[source]; MaxHp[destination] = MaxHp[source]; Ep[destination] = Ep[source]; MaxEp[destination] = MaxEp[source];
+        Gears[destination] = Gears[source]; WeightBase[destination] = WeightBase[source]; WeightExtra[destination] = WeightExtra[source]; CommandFlags[destination] = CommandFlags[source];
+        Flags22B6 |= destination switch { 9 => 0x2000, 10 => 0x1000, _ => 0 };
+    }
+    public virtual void OverwriteGear(int source, int destination)
+    {
+        GearHp[destination] = GearHp[source]; GearMaxHp[destination] = GearMaxHp[source]; GearFuel[destination] = GearFuel[source]; GearMaxFuel[destination] = GearMaxFuel[source];
+    }
+    /// <summary>Campaign +0x22b6 as plain memory.</summary>
+    public int Flags22B6;
+    public bool AdvancedDeathblows { get => (Flags22B6 & 0x4000) != 0; set => Flags22B6 = value ? Flags22B6 | 0x4000 : Flags22B6 & ~0x4000; }
+    public int ClockMode { get; set; } = 0xff;
+    public int ClockTicks { get; set; }
+    public int ThamesX { get; set; }
+    public int ThamesZ { get; set; }
+    public int DriftX { get; set; }
+    public int DriftZ { get; set; }
+    /// <summary>8005061c..80050621 as the last fe bf stored them.</summary>
+    public readonly int[] BattlingBytes = new int[6];
+    public virtual void RequestBattling(int launch, int rule, int playerGear, int opponentGear, int rounds, int level)
+    {
+        BattlingBytes[0] = launch & 0xff; BattlingBytes[1] = rule & 0xff; BattlingBytes[2] = playerGear & 0xff; BattlingBytes[3] = opponentGear & 0xff; BattlingBytes[4] = rounds & 0xff; BattlingBytes[5] = level & 0xff;
+        Calls.Add($"battling({string.Join(',', BattlingBytes)})");
+    }
+    public int BattlingResult { get; set; }
+    public virtual void ScreenClipChanged() => Calls.Add("clip");
+    public virtual void CopyActorMatrix(int actor, int from) => Calls.Add($"matrix({actor},{from})");
     public virtual void StopMotion(int actor) => Calls.Add($"stop({actor})");
     public virtual void MoveActorTo(int actor, Fixed3 position) => Positions[actor] = position;
     public virtual void FaceDirection(int actor, int direction) => Calls.Add($"face({actor},{direction})");

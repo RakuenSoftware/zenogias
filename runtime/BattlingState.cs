@@ -35,6 +35,13 @@ public sealed class BattlingHandoffState
         if (Active.HasValue || !receipt.Awaited) return false;
         Active=request; Receipt=receipt; return true;
     }
+    /// <summary>The disc path's request (field fe bf run by the interpreter): no presentation receipt; the field waits behind
+    /// its fe 7f on 800adb88 instead.</summary>
+    public bool Request(in BattlingRequest request)
+    {
+        if (Active.HasValue) return false;
+        Active=request; Receipt=default; return true;
+    }
     public bool Finish(IFlowControl<XenoWorld> events, in PresentationReceipt receipt, byte result)
     {
         if (!Active.HasValue || Receipt!=receipt || !events.Complete(receipt)) return false;
