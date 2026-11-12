@@ -55,10 +55,11 @@ public partial class TitleLoop
     public void DiscBattleReturned(BattleExit exit)
     {
         var request = DiscBattleRequest ?? throw new InvalidOperationException("A disc battle returned without its request.");
-        // 800594d0 = the result; the field's start after a battle (80078d44 -> 80079118) runs the record step, which
-        // publishes it as variable 0x46 (800a314c), and every record step after it does again.
+        // 800594d0 = the result. Nothing writes variable 0x46 here: the field main loop's start after the battle
+        // (80078d44 -> 80079118, DiscFieldView.Restarted or a new field's start) runs the record step, which publishes the
+        // byte as variable 0x46 (800a314c), and every record step after it does again.
         var campaign = Campaign ?? throw new InvalidOperationException("A battle return has no campaign.");
-        campaign.ResultByte = (int)exit & 0xff; campaign.Variables.Write(BattleEncounter.FieldResultVariable, campaign.ResultByte);
+        campaign.ResultByte = (int)exit & 0xff;
         DiscBattle = null; DiscBattleRequest = null; Paused = true;
         if (exit == BattleExit.GameOver) { _discSuspendedField = null; _discSuspendedMap = null; _startupAction = "title.return"; _titleAfterDefeat = true; ReturnToTitle(); return; }
         if (request.Resume) { _ = _discSuspendedMap != null ? ResumeDiscMap() : ResumeDiscField(); return; }

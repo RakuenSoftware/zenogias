@@ -111,7 +111,8 @@ public sealed partial class BattleEncounter
             // 8009aa9c: a Gear with part flag 10h in its second passive word sheds these conditions while charging.
             if((gear.Status82&0x10)!=0){gear.Status7c&=0xfe4f;actor.Character.Status7c&=0xefff;}
         }
-        actor.Character.EntityFlags=(actor.Character.EntityFlags|1)&255;State.Cycle.Completed=State.Cycle.Requested;return true;
+        // 8008154c / 80082e20: after the guard 8009aa44 the command phase no longer counts (+2ea = 0).
+        actor.Character.EntityFlags=(actor.Character.EntityFlags|1)&255;State.Controls.CommandCounts=false;State.Cycle.Completed=State.Cycle.Requested;return true;
     }
     /// <summary>
     /// Retail 800830dc (menu 15h). A running Booster stops: Gear status 80h bit 8000h and the pilot's status 84h

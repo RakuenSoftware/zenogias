@@ -13,12 +13,21 @@ internal static class MixedEncounterContracts
         var fei=CharacterState.ReadDisc(0,characters.GetProperty("0"));fei.Mounted=true;fei.Gear.Id=0;
         var citan=CharacterState.ReadDisc(2,characters.GetProperty("2"));citan.Gear.Id=3;
         world.Roster.AddInactive(fei);world.Roster.AddInactive(citan);world.Roster.SetActive(new[]{0,2});foreach(var fielded in world.Roster.Active)fielded.Available=true;
+        world.BattleCounter=0x1234;
         var encounter=new BattleEncounter(world,source,new(new XenogearsCombatRules()));var state=encounter.State;
+        // 801e4048: the battle setup clears 8005941c; 800720c8 then counts each party command phase but a Defend / Charge.
+        if(world.BattleCounter!=0)throw new Exception("The battle setup kept 8005941c (801e4048 clears it).");
+        long partyTurn=-1;int partyTurns=0;
         if(!ReferenceEquals(state[0].Character,fei) || !ReferenceEquals(state[1].Character,citan) || !state[0].Mounted || state[1].Mounted || state[3].Mounted || !state[4].Mounted || state[4].Row!=7)throw new Exception("Mixed entry lost individual forms, high Gear row or canonical records.");
         if(state[4].CurrentTarget!=1)throw new Exception("A high-row Gear excluded a valid on-foot target from common priority.");
         long pilotHp=fei.Hp,unusedGearHp=citan.Gear.Hp;int party=0,enemies=0,approaches=0,returns=0;bool defended=false;long playback=0;int checkedInputs=0;
         for(int tick=0;tick<12000;tick++)
         {
+            if(encounter.PlayerCanAct && state.Cycle.Requested!=partyTurn)
+            {
+                if(world.BattleCounter!=partyTurns-(defended?1:0))throw new Exception($"8005941c is {world.BattleCounter} after {partyTurns} party turns (defended {defended}).");
+                partyTurn=state.Cycle.Requested;partyTurns++;
+            }
             if(encounter.PlayerCanAct)
             {
                 int slot=state.Cycle.Slot,target=slot==0 && encounter.IsPlayerTarget(3)?3:4;var actor=state[slot];
@@ -109,6 +118,6 @@ internal static class MixedEncounterContracts
             if(state.SetMounted(0,!mounted).Succeeded || fei.Mounted!=mounted)throw new Exception("An unfinished action admitted a body change.");
         }
         world.EndBattle();if(fei.InEncounter || citan.InEncounter)throw new Exception("Mixed retirement left a participant live.");
-        Console.WriteLine("XENO_MIXED_ENCOUNTER_PASS shared_input=1 shared_turns=1 shared_queue=1 shared_return=1 cross_form_targets=2 mounted_defend=1 rejected_costs_unchanged=1 canonical_records=2 drawing_selector=1 live_form_inputs=2 live_form_drawings=2");
+        Console.WriteLine("XENO_MIXED_ENCOUNTER_PASS shared_input=1 shared_turns=1 shared_queue=1 shared_return=1 cross_form_targets=2 mounted_defend=1 battle_counter="+world.BattleCounter+" party_turns="+partyTurns+" rejected_costs_unchanged=1 canonical_records=2 drawing_selector=1 live_form_inputs=2 live_form_drawings=2");
     }
 }
