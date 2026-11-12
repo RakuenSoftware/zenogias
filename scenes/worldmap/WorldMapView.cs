@@ -89,8 +89,9 @@ public partial class WorldMapView : Node3D
         // The map party leader walks at the retail speed (map units per 30 Hz frame, 0x8008a384), 64 map units to the metre.
         Field.MovementSpeed = package.Program.FootSpeed * 30f / 64f;
         var source = _assets.Discs.Disc(disc); var characters = new Dictionary<int, string>(); var gears = new Dictionary<int, string>();
+        package.Program.ExpectPartySprites();
         for (int character = 0; character < XenogearsAssets.WorldMapCharacters; character++)
-            if (source.DirectoryFile(XenogearsAssets.WorldMapSpriteDirectory, character).Length != 0) characters[character] = XenogearsAssets.DiscBank(disc, XenogearsAssets.WorldMapSpriteDirectory, character);
+            if (source.DirectoryFile(XenogearsAssets.WorldMapSpriteDirectory, XenogearsAssets.WorldMapCharacterFile(character)).Length != 0) characters[character] = XenogearsAssets.DiscBank(disc, XenogearsAssets.WorldMapSpriteDirectory, XenogearsAssets.WorldMapCharacterFile(character));
         for (int gear = 0; gear < XenogearsAssets.WorldMapGears; gear++)
             if (source.DirectoryFile(XenogearsAssets.WorldMapSpriteDirectory, gear + XenogearsAssets.WorldMapGearFiles).Length != 0) gears[gear] = XenogearsAssets.DiscBank(disc, XenogearsAssets.WorldMapSpriteDirectory, gear + XenogearsAssets.WorldMapGearFiles);
         var spawn = Vector3.Zero;

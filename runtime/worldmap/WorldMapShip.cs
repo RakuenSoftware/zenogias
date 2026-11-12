@@ -557,7 +557,11 @@ internal static class WorldMapGearVanish
                 hidden = true; countdown = 0x10; state = 0x1a; return;
             case 0x1a:
                 if (--countdown > 0) return;
-                // 800245d8 on a task whose init made no sprite (+0x4c = 0, cleared by 800976c8) touches no state of the map's.
+                // 800245d8 on a task whose init made no sprite (+0x4c = 0, cleared by 800976c8) reads the word at address 0x48 (800245ec),
+                // inside the COP0 debug-break vector 0x40..0x5f, which neither the kernel (psx-spx: not used by the kernel) nor any
+                // code of the executable, its start-up 80019524 (bss 8005_92b8.. only), the map, field or battle module writes. Zero
+                // there stores 0 at word 0x64 and returns (800245fc): no state of the map's. Its value at run time is the BIOS
+                // reset's, which no disc file holds; the model takes the zero branch.
                 if (sprite) pose = 3;
                 hidden = true; state = 2; return;
             default: throw new InvalidOperationException($"Gear task {task} phase {state:x} is not part of the vanish.");
@@ -573,7 +577,7 @@ internal static class WorldMapGearVanish
 /// walks the same state is the parked branch 8008cca4 (pose 3, place kept). Circle within the parked ship's cylinder starts
 /// the re-board (states 8..12 and 2).
 /// </summary>
-public sealed class WorldMapGear
+public sealed partial class WorldMapGear
 {
     private readonly WorldMapPackage _map;
     private readonly WorldMapControlRules _rules;
@@ -619,12 +623,6 @@ public sealed class WorldMapGear
     private WorldMapGear(WorldMapShip? ship, WorldMapPartyTrail trail, WorldMapPackage map, WorldMapControlRules rules)
     {
         _map = map; _rules = rules; _ship = ship; _trail = trail;
-    }
-
-    /// <summary>Message 3 of the parked ship (8008f90c): the Gear starts from the ship's saved cells and its +0x78.</summary>
-    public WorldMapGear(WorldMapPackage map, WorldMapControlRules rules, WorldMapShip ship, WorldMapPartyTrail trail) : this(ship, trail, map, rules)
-    {
-        if (ship.State != 1 || ship.DisembarkHeading < 0) throw new InvalidOperationException("A map Gear leaves only a parked Yggdrasil.");
     }
 
     /// <summary>8008c5b8..8008c688: an arrival in travel mode 1..3 with party slot 0 in its Gear (+0x22b1 == 1) starts the
@@ -714,17 +712,12 @@ public sealed class WorldMapGear
     public bool Frame(int held, int pressed, int camera, WorldMapTravelState travel, out bool confirm, WorldMapGearFollower?[]? followers = null, int present = 0, int riding = -1, WorldMapPartyMember?[]? members = null, Func<int, WorldMapGearFollower>? revive = null, int identity = -1)
     {
         confirm = false; PadRead = false;
-        // 8008c87c..8008c92c: message 8 (the leader's on-foot re-board, 8008ad04) starts the vanish (phase 0x18); messages 3, 4
-        // and 7 are sent by sequences this owner runs otherwise (the descent's walk-out, the walk to the Gears, the count).
-        switch (_message)
-        {
-            case 0: break;
-            case 8: State = 0x18; _message = 0; break;
-            default: throw new NotSupportedException($"Leader Gear message {_message} (8008c87c..8008c92c) is not converted.");
-        }
+        // 8008c87c..8008c92c: messages 3 (the descent's walk-out), 4 (the leader in), 7 (a party Gear in), 8 (the vanish).
+        TakeMessage();
+        if (PartyPhase()) return false;
         // 8008c95c..8008c968: phase 1 with the leader's in-Gear byte clear is the parked branch 8008cca4: pose 3 once, the
         // trail group 0x2c stopped then.
-        if (State == 1 && (riding & 1) == 0)
+        if (State is 0 or 1 && (riding & 1) == 0)
         {
             if (Pose != 3) { Pose = 3; TrailEmitters?.Invoke(false, X, 0, Z, Heading); }
             return false;
@@ -752,7 +745,7 @@ public sealed class WorldMapGear
                 // 8008d2c4: the trail starts here, every record at the Gear, and the Gear becomes the party's mover.
                 _trail.Fill(X, Z, Heading);
                 State = 1; return false;
-            case 1:
+            case 0 or 1:
             {
                 int heading = Heading; bool steering = _rules.Steer(held, camera, ref heading, out int vx, out int vz); Heading = heading;
                 if (steering) { _vx = vx; _vz = vz; }
@@ -854,7 +847,7 @@ public sealed class WorldMapGear
 /// 0x32 enters state 1, where a riding slot stands on the trail record +0x58 behind the cursor (8008d794..8008d888) and a
 /// walking slot's Gear stays parked (8008d88c: pose 3). Message 1 (the leader's re-board) walks it into the ship (8..10, 2).
 /// </summary>
-public sealed class WorldMapGearFollower
+public sealed partial class WorldMapGearFollower
 {
     private readonly WorldMapControlRules _rules;
     private readonly WorldMapShip? _ship;
@@ -940,11 +933,10 @@ public sealed class WorldMapGearFollower
     /// name="identity"/> its character (8008da7c).</summary>
     public void Frame(WorldMapTravelState travel, bool inGear = true, int identity = -1)
     {
-        // 8008d6a4..8008d74c: message 1 starts the walk into the named ship (phase 8), message 8 the vanish (phase 0x18).
-        if (_message == 1) State = 8;
-        else if (_message == 8) State = 0x18;
-        else if (_message != 0) throw new InvalidOperationException($"Party Gear message {_message} is not converted.");
-        _message = 0;
+        // 8008d6a4..8008d74c: message 1 starts the walk into the named ship (phase 8), 2 the step out (0x20), 3 the walk-out of
+        // the hull (0x30), 4 the slot in (0x40), 5 the walk to the leader's Gear (0x10), 8 the vanish (0x18).
+        TakeMessage();
+        if (PartyPhase()) return;
         switch (State)
         {
             case 0x18 or 0x19 or 0x1a:
@@ -966,7 +958,7 @@ public sealed class WorldMapGearFollower
                 return;
             }
             case 0x32: State = 1; return;
-            case 1:
+            case 0 or 1:
             {
                 // 8008d778..8008d8b8: a riding slot stands on the trail record +0x58 behind the cursor (the same place: animation
                 // 0, group stopped; another: animation 1 and 8008c1dc at the old place); a walking slot's Gear stays parked (pose 3
