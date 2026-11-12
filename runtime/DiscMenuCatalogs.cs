@@ -22,7 +22,7 @@ public sealed class DiscMenuCatalogs
     /// reason; a script that opens one stops with it. Merchant 15 is opened by no literal: only fe 5a with variable 16h, in
     /// the developer's leftover debug actor (field 488 actor 56, field 723 actor 20, entry 1: 37 sets 16h to 0, its choice
     /// steps it by +1 / -1 with 3c / 3d, so 15 is a value it can hold). That actor runs every frame (object flags 1e0h) and
-    /// opens its menu while variable 50h is 0 (New Game's value; only the debug fields 0, 488, 721, 723 and 728 write it)
+    /// opens its menu while variable 50h is 0 (New Game's value; only the debug actors and the debug fields 0, 721 and 728 write it)
     /// and the held pad word is exactly 2. In field 488, the only story field with it, the menu's first window (d2 0d)
     /// shows message 13 of a 13-message block: its text lies outside the block (retail prints the heap; the one text
     /// decoder throws), before any choice. Field 723 is entered only from the debug fields 0, 728 and the debug actors
