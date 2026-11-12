@@ -27,7 +27,7 @@ public partial class ValidateDiscTitle : Node
         int code = 1;
         try
         {
-            int saveField = -1, talk = -1, menuField = -1; bool saveWord = false; string mapSave = ""; string[] skips = []; string saveRoot = ""; var requests = new System.Collections.Generic.List<(int Request, int Parameter)>();
+            int saveField = -1, talk = -1, menuField = -1; bool saveWord = false, boot = false; string mapSave = ""; string[] skips = []; string saveRoot = ""; var requests = new System.Collections.Generic.List<(int Request, int Parameter)>();
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 string Value() => arg[(arg.IndexOf('=') + 1)..];
@@ -36,6 +36,8 @@ public partial class ValidateDiscTitle : Node
                 else if (arg.StartsWith("--save-root=", StringComparison.Ordinal)) saveRoot = Value();
                 else if (arg.StartsWith("--talk=", StringComparison.Ordinal)) talk = int.Parse(Value());
                 else if (arg == "--save-word") saveWord = true;
+                else if (arg == "--boot") boot = true;
+                else if (arg.StartsWith("--movie-seconds=", StringComparison.Ordinal)) _movieSeconds = double.Parse(Value(), System.Globalization.CultureInfo.InvariantCulture);
                 else if (arg.StartsWith("--menus=", StringComparison.Ordinal))
                 {
                     var parts = Value().Split(':'); menuField = int.Parse(parts[0]);
@@ -66,7 +68,11 @@ public partial class ValidateDiscTitle : Node
             if (assets.Failure != "") throw new Exception(assets.Failure);
             GD.Print($"DISC_TITLE content root={assets.RootPath} converted_manifest={FileAccess.FileExists(assets.RootPath + "manifest.json")} menu_pictures={string.Join(",", assets.MenuTextures.Keys)}");
 
-            if (mapSave != "")
+            if (boot)
+            {
+                await Boot(loop);
+            }
+            else if (mapSave != "")
             {
                 await MapSave(loop, mapSave, saveRoot);
             }
@@ -343,6 +349,72 @@ public partial class ValidateDiscTitle : Node
         int lines = 0; foreach (var packet in frame.Drawn()) foreach (var _ in packet.Lines()) lines++;
         GD.Print($"DISC_TITLE load_screen_frame selected={names[screen.Menu.Selected]} lines={lines} drawn_by=menu_program");
         if (names[screen.Menu.Selected] != expected) throw new Exception($"The load screen's cursor is on {names[screen.Menu.Selected]}, expected {expected}.");
+    }
+
+    private double _movieSeconds = 20;
+
+    /// <summary>
+    /// --boot: the launch as a player sees it, from process start: the startup scene (the game's main scene, which picks the
+    /// disc path and starts the title loop) runs as the launch runs it; the boot movie plays to its end with no input
+    /// (game mode 6); the title field starts and waits for confirm; the load screen opens on Continue; Up to New Game and
+    /// confirm; the opening movie (the title script's fe 60) plays for --movie-seconds, then circle skips it as the
+    /// player may (mode bit 0x80); field 4 starts. Each stage is captured.
+    /// </summary>
+    private async Task Boot(TitleLoop loop)
+    {
+        var scenes = GetNode<Wol.Engine.SceneManager>("/root/SceneManager");
+        await scenes.ChangeScene(ProjectSettings.GetSetting("application/run/main_scene").AsString(), 0);
+        ulong end = Time.GetTicksMsec() + 30000;
+        while (Time.GetTicksMsec() < end && loop.Boot == null && loop.FieldId < 0) { await Frame(); Fail(loop); }
+        var program = loop.Boot ?? throw new Exception("The launch did not start the boot movie (game mode 6).");
+        MovieView? View() => GetTree().Root.FindChildren("*", "", true, false).OfType<MovieView>().FirstOrDefault();
+        int[] wanted = [30, 120, 200]; int next = 0, lastFrame = -1;
+        end = Time.GetTicksMsec() + 60000;
+        while (Time.GetTicksMsec() < end && loop.Boot == program)
+        {
+            Fail(loop);
+            if (View() is { } view && view.ShownFrame >= 0)
+            {
+                lastFrame = view.ShownFrame;
+                if (next < wanted.Length && lastFrame >= wanted[next]) { await Capture($"logo-frame{wanted[next]}"); GD.Print($"DISC_TITLE boot_movie file={program.MovieFile} frame={lastFrame}"); next++; }
+            }
+            await Frame();
+        }
+        if (loop.Boot == program) throw new Exception($"The boot movie did not end (frame {lastFrame}).");
+        GD.Print($"DISC_TITLE boot_movie_end file={program.MovieFile} last_frame={lastFrame} skipped={program.Skipped} ended={program.Ended}");
+        if (program.Skipped || lastFrame < XenoBootProgram.LastFrame - 1) throw new Exception($"The boot movie ended at frame {lastFrame}, before its last frame {XenoBootProgram.LastFrame}.");
+        // The title field and its load screen (the title script waits for confirm, then raises it).
+        end = Time.GetTicksMsec() + 60000; bool captured = false;
+        while (Time.GetTicksMsec() < end && !loop.DiscLoadScreenOpen)
+        {
+            Fail(loop);
+            if (loop.FieldId == TitleLoop.TitleField && IsInstanceValid(loop.DiscField) && !captured) { await Seconds(2); await Capture("title"); captured = true; GD.Print($"DISC_TITLE title field={loop.FieldId}"); }
+            if (captured) await Tap("ui_accept"); else await Frame();
+        }
+        if (!loop.DiscLoadScreenOpen) throw new Exception($"The title field did not raise the load screen (field {loop.FieldId}).");
+        await Seconds(0.5); await Capture("load-screen"); LoadScreenFrame(loop, "continue");
+        await Tap("ui_down"); await Tap("ui_down"); await Seconds(0.2); await Capture("settings-cursor"); LoadScreenFrame(loop, "settings");
+        await Tap("ui_up"); await Tap("ui_up"); await Tap("ui_up"); await Seconds(0.2); await Capture("new-game-cursor"); LoadScreenFrame(loop, "new_game");
+        await Tap("ui_accept");
+        // The opening movie: the title script's fe 60 after New Game.
+        end = Time.GetTicksMsec() + 30000;
+        while (Time.GetTicksMsec() < end && !(IsInstanceValid(loop.DiscField) && loop.DiscField!.Movies.Running)) { await Frame(); Fail(loop); }
+        if (!(IsInstanceValid(loop.DiscField) && loop.DiscField!.Movies.Running)) throw new Exception($"No movie started after New Game (field {loop.FieldId}).");
+        var field = loop.DiscField!; var movie = field.State.ScriptMovie;
+        GD.Print($"DISC_TITLE opening_movie field={loop.FieldId} file={movie.File + 2} last={movie.LastFrame} mode_flags={movie.Flags:x2}");
+        double[] marks = [3, _movieSeconds * 0.5, _movieSeconds]; int frameNow = -1;
+        ulong started = Time.GetTicksMsec();
+        foreach (double mark in marks)
+        {
+            while (Time.GetTicksMsec() < started + (ulong)(mark * 1000) && field.Movies.Running) { await Frame(); Fail(loop); }
+            if (!field.Movies.Running) throw new Exception($"The opening movie ended after {(Time.GetTicksMsec() - started) / 1000.0:0.0} s, before the player skipped it.");
+            frameNow = movie.Frame; await Capture($"opening-{mark:0}s"); GD.Print($"DISC_TITLE opening_movie seconds={mark:0.0} frame={frameNow}");
+        }
+        if (frameNow < (int)(_movieSeconds * 15) - 30) throw new Exception($"The opening movie shows frame {frameNow} after {_movieSeconds} s (15 frames a second expected).");
+        await Tap("ui_accept");
+        await FieldStarts(loop, 4, 240);
+        GD.Print($"DISC_TITLE new_game field={loop.FieldId} entry={loop.FieldEntry} after_opening_frame={frameNow}");
+        await Seconds(3); await Capture("field4");
     }
 
     private async Task Title(TitleLoop loop)
