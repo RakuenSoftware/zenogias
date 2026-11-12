@@ -190,7 +190,8 @@ public static class BattlingMatchContracts
                 match.Rounds=2; match.Level=0;
                 for (int index=0;index<accessors.Length;index++) accessors[index].Set(match,expected[index]);
                 match.StartRound();
-                at=0; foreach (var value in bout.GetProperty("initial").EnumerateArray()) expected[at++]=value.GetInt64();
+                // The round init's own result ("round_init" when the oracle then wrote start HP, else "initial").
+                at=0; foreach (var value in (bout.TryGetProperty("round_init",out var roundInit)?roundInit:bout.GetProperty("initial")).EnumerateArray()) expected[at++]=value.GetInt64();
                 Check(match,accessors,names,expected,bouts,-1,"round init");
                 roundInits++; at=0;
             }

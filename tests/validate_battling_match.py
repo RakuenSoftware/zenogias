@@ -232,7 +232,7 @@ class Machine:
 
     def call(self, entry, *arguments, count=20_000_000):
         self.retail.call(entry, *arguments, count=count)
-        assert self.retail.finished, f'{entry:#x} did not return (pc {self.cpu.reg_read(UC_MIPS_REG_PC):#x})'
+        assert self.retail.finished or self.event_stopped, f'{entry:#x} did not return (pc {self.cpu.reg_read(UC_MIPS_REG_PC):#x})'
 
     # ------------------------------------------------------------ setup
 
@@ -584,6 +584,7 @@ def main():
                 machine.cpu.hook_add(UC_HOOK_CODE, lambda cpu, a, s, u: print('tag', hex(cpu.reg_read(UC_MIPS_REG_A1)), hex(cpu.reg_read(UC_MIPS_REG_A2)), 'ret', hex(cpu.reg_read(UC_MIPS_REG_V0))), begin=0x8007412c, end=0x8007412c)
             for player, x in ((0, 0x3e80), (1, 0x4080)):
                 machine.poke(RECORDS[player], '3i', x, 0, 0x3f80)
+            round_init = State(machine, models, None).read() if args.start_hp else None
             if args.start_hp:
                 hp_offset = dict((name, offset) for name, offset, fmt in fighter_oracle.FIELDS)['hp']
                 for player, hp in enumerate(int(value) for value in args.start_hp.split(':')):
@@ -683,7 +684,7 @@ def main():
             if trace is not None:
                 machine.cpu.hook_del(trace)
             totals['knockouts'] += sum(1 for player in (0, 1) if current[names.index(f'p{player}.flags')] & 0x800000)
-            bouts.append(dict(gears=[first, second], names=names, pre=pre, initial=initial, frames=frames))
+            bouts.append(dict(gears=[first, second], names=names, pre=pre, initial=initial, frames=frames, **({'round_init': round_init} if round_init else {})))
             print(f'bout {bout}: gears {first} vs {second} frames {len(frames)} program {program} hp {current[names.index("p0.hp")]}/{current[names.index("p1.hp")]}', flush=True)
         args.export_cases.parent.mkdir(parents=True, exist_ok=True)
         args.export_cases.write_text(json.dumps(dict(schema=1, terrain=list(struct.unpack_from('<16384I', terrain_file, 0)), bouts=bouts), separators=(',', ':')))
