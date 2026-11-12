@@ -341,7 +341,7 @@ public sealed partial class WorldMapTasks
     /// spin the map does not draw.</summary>
     private void Returned(XenoWorld world)
     {
-        _battle = false; _owner.Enter(); _owner.Surface.Reset(); _owner.ResumeTasks(); _owner.ResumeSeaObjects();
+        _battle = false; _owner.ReturnFromBattle();
         _scene.FadeScreen(true, 15);   // slot 0 resumes with the fader's init 800923a8: the fade in, as at the map's start
         _music.Sound.ResumeHeldMusic();
     }

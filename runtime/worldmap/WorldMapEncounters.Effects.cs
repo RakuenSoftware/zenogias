@@ -35,7 +35,7 @@ public sealed partial class WorldMapEncounters
     public void StartEffects(int mode)
     {
         if (mode is < 0 or > 7) throw new ArgumentOutOfRangeException(nameof(mode), mode, "The playable map's set-up runs for modes 0..7.");
-        ExpectPlayableEffects(Package.Program);
+        ExpectPlayableEffects(Package.Program); _setUpMode = mode;
         Effects = WorldMapEffects.Load(Package); Effects.Initialise(); Packets.Clear();
         // 80071be0..80071bf8: 8009c610 = the progress band (1-based) less one, the configuration (record table index).
         if (Package.Configuration == 0) Effects.StartGroup(SetUpGroup, null, null);
