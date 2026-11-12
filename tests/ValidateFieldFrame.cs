@@ -34,6 +34,8 @@ public partial class ValidateFieldFrame : Node
                 else if (arg == "--trace-camera") trace = true;
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false);
+            // Captures show each tick's own poses: the engine's render-rate blending between ticks is off here.
+            GetNode<Wol.Engine.SceneManager>("/root/SceneManager").PresentationInterpolation = false;
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             loop.Campaign = null; loop.ChangeField(field, entry);
             for (int wait = 0; wait < 600 && !IsInstanceValid(loop.DiscField); wait++)
@@ -42,6 +44,7 @@ public partial class ValidateFieldFrame : Node
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             var view = loop.DiscField ?? throw new InvalidOperationException($"Field {field} did not start.");
+            loop.Paused = true; // only this validator ticks the field (DiscFieldReady unpaused the loop's own 30 Hz ticks)
             int done = 0, last = frames.Max;
             while (done < last)
             {
