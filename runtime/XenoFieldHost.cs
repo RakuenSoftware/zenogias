@@ -524,6 +524,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         if (Text == null) throw new InvalidOperationException("The field's dialogue text source (font, system text) is not set.");
         _windowFrame.Clear();
+        bool wereOpen = System.Linq.Enumerable.Any(DialogueWindows.Windows, w => w.Closing == 0);
         if (WindowTrace)
             for (int index = 0; index < FieldDialogueWindows.Count; index++)
                 if (DialogueWindows[index].Closing == 0 && DialogueWindows[index].State == 0) GD.Print($"WINDOW close frame={DialogueFrames} window={index}");
@@ -545,7 +546,8 @@ public sealed partial class XenoFieldHost : IFieldHost
         int frame = DialogueFrames++;
         if (WindowTrace)
         {
-            if (System.Linq.Enumerable.Any(DialogueWindows.Windows, w => w.Closing == 0) && (Field.Input.FramePressed | Field.Input.FrameRepeat) != 0)
+            if (System.Linq.Enumerable.Any(DialogueWindows.Windows, w => w.Closing == 0)) GD.Print($"WINDOW shown frame={frame} field={ArchiveField}");
+            if ((wereOpen || System.Linq.Enumerable.Any(DialogueWindows.Windows, w => w.Closing == 0)) && (Field.Input.FramePressed | Field.Input.FrameRepeat) != 0)
                 GD.Print($"WINDOW pad frame={frame} pressed={Field.Input.FramePressed} repeat={Field.Input.FrameRepeat}");
             for (int index = 0; index < FieldDialogueWindows.Count; index++)
             {
