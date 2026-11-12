@@ -63,12 +63,7 @@ public partial class XenogearsAssets : Node
     {
         if (CopiedDiscsInstalled)
         {
-            // One source for the load screen's pictures: the disc's menu bundle (the converted PNGs are its old copies).
-            foreach (var (key, picture) in Xeno.Disc.TitleMenuSource.Load(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1)))
-            {
-                using var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels);
-                MenuTextures[key] = ScaledTexture(image, SpriteScaling); MenuSizes[key] = new(picture.Width, picture.Height);
-            }
+            // The load screen is drawn by the menu program's routines from the disc (TitleMenu, Xeno.Menu.MenuTitleScreen).
             // The converted reference still shows its title picture; on the disc path field 490 draws it.
             if (ResolvedAssets.TryGetValue("title", out var titlePath))
             {
@@ -100,7 +95,7 @@ public partial class XenogearsAssets : Node
         if (!FileAccess.FileExists(RootPath + "manifest.json"))
         {
             // The copy install alone runs the game: the disc path reads every scene from the copied discs and the load
-            // screen's pictures from the menu bundle (TitleMenuSource). No converted content is needed.
+            // screen from the menu program (Xeno.Menu.MenuTitleScreen). No converted content is needed.
             if (!CopiedDiscsInstalled) { Failure = "Provide your US Xenogears Disc1 and Disc2 images to install the game content."; return; }
             ResolvedAssets.Clear(); AssetMetadata.Clear(); TitleTexture = null;
             try { LoadTitleTextures(); } catch (Exception error) when (error is System.IO.IOException or System.IO.InvalidDataException or InvalidOperationException or FormatException) { Failure = "The copied discs did not load: " + error.Message; }

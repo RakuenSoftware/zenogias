@@ -275,6 +275,20 @@ SCRIPTS['items-bag']=SCRIPTS['items']
 SCRIPTS['abilities-next']=SCRIPTS['abilities'][:-60]+[8]*30+[9]+[8]*40
 # The cursor moved right onto an empty cell once the window has opened: no description, no target labels.
 SCRIPTS['items-bag-right']=[8]*40+[1,8,8,1,8,8,1]+[8]*10+[4]+[8]*30+[0]+[8]*40
+def alphabet_rects(image):
+    """The menu bundle's 8 x 8 alphabet (glyphs 10..61 of the glyph table, part 2): the VRAM rectangles its quads sample and
+    their CLUT rows. Recorded with the title so the port's added Settings label (MenuTitleScreen) is checked against the
+    VRAM the load screen has filled."""
+    with XenogearsDisc(image) as d:bundle=d.file(d.dirs[16]-1)
+    n=struct.unpack_from('<I',bundle,0)[0];offs=struct.unpack_from('<%dI'%n,bundle,4);g=unpack(bundle[offs[2]:offs[3]])
+    words=[]
+    for glyph in range(10,62):
+        o=struct.unpack_from('<H',g,4+2*glyph)[0]
+        for q in range(struct.unpack_from('<h',g,o)[0]):
+            u,v,w,h=struct.unpack_from('<4h',g,o+4+28*q);depth,cx,cy,px,py=struct.unpack_from('<5H',g,o+4+28*q+16)
+            page=((py&0x200)<<2)|((px&0x3ff)>>6)|((py&0x100)>>4)|((depth&3)<<7);clut=(cy<<6)|((cx>>4)&0x3f)
+            words.append([0x2d000000,0,clut<<16|v<<8|u,0,page<<16|v<<8|(u+w),0,(v+h)<<8|u,0,(v+h)<<8|(u+w)])
+    return texel_rects(words)
 def played(image,codes):
     """The save block after a merchant session played with the pad (the gold and banks the menu then reads)."""
     from validate_shop_draw_retail import Merchant
@@ -302,7 +316,8 @@ def main():
         frame=[list(struct.unpack('<%dI'%(len(p)//4),p)) for p in machine.frames[-1]]
         settled=machine.frames[-1]==machine.frames[-2]
         text=[line for words in frame for line in lines(words)]
-        rects=[dict(x=x,y=y,w=w,h=h,words=bytes(b for r in range(h) for b in machine.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]).hex()) for x,y,w,h in texel_rects(frame)]
+        shown=texel_rects(frame)+(alphabet_rects(image) if name=='title' else [])
+        rects=[dict(x=x,y=y,w=w,h=h,words=bytes(b for r in range(h) for b in machine.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]).hex()) for x,y,w,h in sorted(set(shown))]
         gold=struct.unpack('<I',machine.cpu.mem_read(P(0x8006ef58),4))[0]
         screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,list_cursor_calls=ticks[1],lines=text,vram=rects,
             shop_inputs=[c for c in prelude if c!=8] if prelude else [],gold=gold))

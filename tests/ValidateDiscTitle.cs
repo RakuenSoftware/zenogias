@@ -77,7 +77,10 @@ public partial class ValidateDiscTitle : Node
             else if (saveField < 0)
             {
                 await Title(loop);
-                await Tap("ui_up"); await Seconds(0.2); await Capture("new-game-cursor"); await Tap("ui_accept");
+                await Tap("ui_up"); await Seconds(0.2); await Capture("new-game-cursor"); LoadScreenFrame(loop, "new_game");
+                // The port's Settings entry: the arc's fourth entry above New Game (Up), and back (Down).
+                await Tap("ui_up"); await Seconds(0.2); await Capture("settings-cursor"); LoadScreenFrame(loop, "settings");
+                await Tap("ui_down"); await Seconds(0.2); LoadScreenFrame(loop, "new_game"); await Tap("ui_accept");
                 await FieldStarts(loop, 4, 240);
                 GD.Print($"DISC_TITLE new_game field={loop.FieldId} entry={loop.FieldEntry} resume={loop.Campaign!.Resume.Field}/{loop.Campaign.Resume.Entry} var46={loop.Campaign.Variables.Read(0x46, false)} play_time={loop.Campaign.PlayTime}");
                 await Seconds(3); await Capture("field4");
@@ -294,6 +297,17 @@ public partial class ValidateDiscTitle : Node
         await Seconds(2); await Capture("map-continued");
     }
 
+    /// <summary>The load screen's drawn frame (the menu program's packets) and its focused entry.</summary>
+    private static void LoadScreenFrame(TitleLoop loop, string expected)
+    {
+        if (loop.FindChildren("*", "", true, false).OfType<TitleScreen>().FirstOrDefault() is not { } screen) throw new Exception("The load screen is not open.");
+        string[] names = ["new_game", "continue", "sound", "settings"];
+        var frame = screen.Menu.DrawnFrame ?? throw new Exception("The load screen drew no frame.");
+        int lines = 0; foreach (var packet in frame.Drawn()) foreach (var _ in packet.Lines()) lines++;
+        GD.Print($"DISC_TITLE load_screen_frame selected={names[screen.Menu.Selected]} lines={lines} drawn_by=menu_program");
+        if (names[screen.Menu.Selected] != expected) throw new Exception($"The load screen's cursor is on {names[screen.Menu.Selected]}, expected {expected}.");
+    }
+
     private async Task Title(TitleLoop loop)
     {
         loop.ReturnToTitle();
@@ -307,7 +321,7 @@ public partial class ValidateDiscTitle : Node
         if (!loop.DiscLoadScreenOpen) throw new Exception($"The title field did not raise the load screen (field {loop.FieldId}).");
         var menus = loop.DiscField!.State.Menus;
         GD.Print($"DISC_TITLE load_screen request={menus.Request:x2} module={FieldMenus.Module(menus.Request)} pending={menus.Pending}");
-        await Seconds(0.5); await Capture("load-screen");
+        await Seconds(0.5); await Capture("load-screen"); LoadScreenFrame(loop, "continue");
     }
 
     private async Task FieldStarts(TitleLoop loop, int field, double seconds)

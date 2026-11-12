@@ -132,10 +132,15 @@ public static class MenuMainScreen
     /// the orb buffer and its label glyph into the label buffer; 801cec40 links the labels, then the orbs. The glyphs carry
     /// their places on the arc.
     /// </summary>
-    public static void Arc(MenuProgram program, int cursor, Action<MenuPacket> add, int entries = 7, uint table = ArcTable)
+    /// <remarks><paramref name="extra"/>: an entry after the table's (the title's added Settings, see
+    /// <see cref="MenuTitleScreen"/>), its label linked after the labels and its orb after the orbs.</remarks>
+    public static void Arc(MenuProgram program, int cursor, Action<MenuPacket> add, int entries = 7, uint table = ArcTable,
+        (Action<Action<MenuPacket>> Labels, Action<Action<MenuPacket>, bool> Orb)? extra = null)
     {
         for (int entry = 0; entry < entries; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8 + 4), 0xa0, 0x96);
+        extra?.Labels(add);
         for (int entry = 0; entry < entries; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8) + (entry == cursor ? 0xd : 0), 0xa0, 0x96);
+        extra?.Orb(add, cursor == entries);
     }
 
     /// <summary>801d1258: the backdrop (work[348h]+98h, a semi-transparent POLY_F4 over 320 x 224, colour 80h, subtracted:

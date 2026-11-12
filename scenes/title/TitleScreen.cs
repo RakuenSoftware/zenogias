@@ -30,13 +30,15 @@ public partial class TitleScreen : Control
         Settings.Confirmed += OnSettingsClosed; Settings.Canceled += OnSettingsClosed; GetNode<Godot.Range>("Settings/Scroll/Options/Volume").ValueChanged += OnVolumeChanged;
         Menu.AddToGroup("wol_ui"); Menu.TextureFilter = GetNode<DisplaySettings>("/root/DisplaySettings").SmoothUi ? TextureFilterEnum.Linear : TextureFilterEnum.Nearest;
         foreach (var child in Menu.GetChildren()) ((Button)child).FocusEntered += OnMenuFocusChanged;
-        if (LoadScreen) { GetNode<CanvasItem>("Black").Visible = false; Picture.Visible = false; }
+        // Over the title field the menu frame is the field's 320 x 224 frame (the native title keeps its 4:3 picture).
+        if (LoadScreen) { GetNode<CanvasItem>("Black").Visible = false; Picture.Visible = false; GetNode<AspectRatioContainer>("Frame/Aspect").Ratio = MenuFramePresenter.Frame.X / MenuFramePresenter.Frame.Y; }
         Menu.Visible = false; Picture.Material = null; Sound.Confirmed += OnSoundConfirmed; Sound.Canceled += OnSoundClosed; GetNode<OptionButton>("Sound/Choice").Select(_loop.SoundMode);
     }
     public void SetMenuVisible(bool enabled)
     {
-        if (MenuWasVisible == enabled) return; MenuWasVisible = enabled; Menu.Visible = enabled; Picture.Material = enabled && !LoadScreen ? GetNode<CanvasItem>("BackdropMaterialHolder").Material : null;
-        if (enabled) { Menu.RevealTicks = 0; Menu.SetPhysicsProcess(true); Menu.GetNode<Button>("Continue").GrabFocus(); }
+        // The menu program's backdrop packet darkens the frame; the shader stands in only when nothing is drawn.
+        if (MenuWasVisible == enabled) return; MenuWasVisible = enabled; Menu.Visible = enabled; Picture.Material = enabled && !LoadScreen && !Menu.DrawsRetail ? GetNode<CanvasItem>("BackdropMaterialHolder").Material : null;
+        if (enabled) Menu.GetNode<Button>("Continue").GrabFocus();
     }
     public void FadeScreen(string direction, int ticks) { FadeTween?.Kill(); FadeTween = CreateTween(); FadeTween.TweenProperty(GetNode<ColorRect>("Fade"), "color:a", direction == "in" ? 0f : 1f, ticks / (double)_loop.SceneTickHz); }
     private void OnMenuFocusChanged() => _loop.MenuActivity();
@@ -61,7 +63,7 @@ public partial class TitleScreen : Control
     }
     private void OnPackSelection(long index, bool selected)
     {
-        var list = GetNode<ItemList>("Settings/Scroll/Options/Packs"); var ids = new List<string>(); foreach (int item in list.GetSelectedItems()) ids.Add(list.GetItemMetadata(item).AsString()); _assets.SetEnabledPacks(ids); Picture.Texture = _assets.TitleTexture; Menu.QueueRedraw(); _loop.SavePreferences();
+        var list = GetNode<ItemList>("Settings/Scroll/Options/Packs"); var ids = new List<string>(); foreach (int item in list.GetSelectedItems()) ids.Add(list.GetItemMetadata(item).AsString()); _assets.SetEnabledPacks(ids); Picture.Texture = _assets.TitleTexture; _loop.SavePreferences();
     }
     private void MovePack(int direction) { var list = GetNode<ItemList>("Settings/Scroll/Options/Packs"); var selected = list.GetSelectedItems(); if (selected.Length == 0) return; int index = selected[0], destination = Math.Clamp(index + direction, 0, list.ItemCount - 1); list.MoveItem(index, destination); OnPackSelection(0, false); }
     private void InstallPack(string path)
