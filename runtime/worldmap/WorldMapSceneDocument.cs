@@ -40,8 +40,13 @@ public static class WorldMapSceneDocument
         }
         static Dictionary<string, object?> BlockDocument(MeshBlock block) => new() { ["groups"] = block.Groups.Select(group => GroupDocument(group, true)).ToArray(), ["flags"] = block.Flags };
 
-        var models = new List<object> { new Dictionary<string, object?> { ["blocks"] = scene.Terrain.Blocks.Select(block => new Dictionary<string, object?> { ["groups"] = block.Groups.Select(group => GroupDocument(group, false)).ToArray() }).ToArray() } };
-        var objects = new List<object> { new Dictionary<string, object?> { ["id"] = 0, ["model"] = 0, ["position"] = new[] { 0, 0, 0 }, ["sprite"] = false } };
+        // The terrain: one model and object per chunk (WorldMapScene.TerrainObject), placed at the origin (its vertices are the map's).
+        var models = new List<object>(); var objects = new List<object>();
+        for (int chunk = 0; chunk < scene.Terrain.Blocks.Count; chunk++)
+        {
+            models.Add(new Dictionary<string, object?> { ["blocks"] = new[] { new Dictionary<string, object?> { ["groups"] = scene.Terrain.Blocks[chunk].Groups.Select(group => GroupDocument(group, false)).ToArray() } } });
+            objects.Add(new Dictionary<string, object?> { ["id"] = WorldMapScene.TerrainObject(chunk), ["model"] = models.Count - 1, ["position"] = new[] { 0, 0, 0 }, ["sprite"] = false });
+        }
         foreach (var landmark in scene.Landmarks)
         {
             models.Add(new Dictionary<string, object?> { ["blocks"] = new[] { BlockDocument(landmark.Block) } });

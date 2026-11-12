@@ -439,7 +439,7 @@ class Cutscene:
             fade_colour=box.word(FADE_COLOUR),fading=box.word(FADING),hook=box.word(HOOK)&0xffffffff,clock=box.word(CLOCK),
             enabled=box.word(ENABLED),exit_code=box.word(EXIT_CODE),seed=box.word(SEED)&0xffffffff,
             view=list(struct.unpack('<9h',box.read(VIEW,18)))+list(struct.unpack('<3i',box.read(VIEW+0x14,12))),
-            window=list(struct.unpack('<3i',box.read(WINDOW,12))))
+            window=list(struct.unpack('<3i',box.read(WINDOW,12))),centre=box.half(0x8009be0c))
         # Each landmark instance: +0x20 its rotation, +8 its place (x, y, z), +0x50 the instance it hangs from (index or -1).
         instances=[]
         for index in range(self.count):

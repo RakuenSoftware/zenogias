@@ -28,7 +28,12 @@ internal static class WorldMapGearContracts
             string name = c.GetProperty("name").GetString()!; cases++;
             if (name == "foot") frames += Foot(map, rules, c, ref parked);
             else if (name == "reboard") frames += Reboard(map, rules, c, ref boardFrame, ref riseFrames);
-            else if (c.TryGetProperty("steps", out _)) frames += Script(map, rules, c, stats);
+            else if (c.TryGetProperty("steps", out _))
+            {
+                // A case on another configuration (its own "configuration") runs on that record's map.
+                var own = c.TryGetProperty("configuration", out var other) ? WorldMapPackage.Load(set, 1, other.GetInt32()) : map;
+                frames += Script(own, own.Controls ?? throw new Exception("The installed map has no control rules."), c, stats);
+            }
             else throw new Exception("Unknown Gear case " + name);
         }
         PartySprites(set, map);

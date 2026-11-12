@@ -222,12 +222,13 @@ public sealed partial class WorldMapTasks
         var cutscene = _cutscene!;
         ShowView(cutscene.Target, cutscene.Camera, cutscene.Pitch, cutscene.Yaw, cutscene.DrawForm);
         ShowCentre(cutscene.CentreY);
+        PresentTerrain(cutscene.Target[0] >> 12, cutscene.Target[2] >> 12);
         var blend = cutscene.FadeBlend switch
         {
             1 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub,
             var other => throw new InvalidOperationException($"Fader draw mode abr {other} (8009cca4) is not converted."),
         };
-        PresentInstances(cutscene.Instances, null, cutscene.DrawBuffer);
+        PresentInstances(cutscene.Instances, null, cutscene.DrawBuffer, index => WorldMapLandmarkCull.Drawn(_map, cutscene.Instances, index, cutscene.View, cutscene.Target[0] >> 12, cutscene.Target[2] >> 12, _map.Program.Projection, cutscene.CentreY));
         // The packets the cutscene's draw task linked (80089748, 80089c78 with retail's view 8009c808, the view the scene's
         // camera stands at), so they stand at their depth in that frame.
         if (cutscene.Effects != null) PresentParticles(cutscene.Packets, cutscene.CentreY);
@@ -244,7 +245,28 @@ public sealed partial class WorldMapTasks
     /// origin (x, -y, z) / 64, the convention the map document places the landmarks in; their packets as the draw buffer
     /// <paramref name="drawBuffer"/> holds them (<see cref="PresentPackets"/>). <paramref name="only"/> limits the
     /// pass to the instances the playable map's object tasks own (the Yggdrasil's own instances follow its hull).</summary>
-    private void PresentInstances(WorldMapLandmarkInstance[] instances, IReadOnlyList<int>? only, int drawBuffer)
+    /// <para><paramref name="drawn"/> is 800848f4's test of the instance's projected origin (<see cref="WorldMapLandmarkCull"/>).</para>
+    private readonly HashSet<int> _shownChunks = new();
+    /// <summary>The terrain chunks the draw 800983a0 draws this frame (<see cref="WorldMapScene.TerrainWindow"/>) shown, every
+    /// other chunk hidden; a window cell past the record's edge shows the wrapped chunk a map width / depth over.</summary>
+    private void PresentTerrain(int targetX, int targetZ)
+    {
+        var record = _map.Program.MapRecords[_map.Configuration];
+        if (record.ChunksX != 16 || record.ChunksZ != 16) throw new NotSupportedException($"World-map record {_map.Configuration} is {record.ChunksX} x {record.ChunksZ} chunks; the terrain is laid out 16 x 16 (WorldMapScene.BuildTerrain).");
+        var shown = new HashSet<int>();
+        foreach (var (chunk, shiftX, shiftZ) in WorldMapScene.TerrainWindow(targetX, targetZ, record.ChunksX, record.ChunksZ))
+        {
+            if (!_scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) throw new InvalidOperationException($"Terrain chunk {chunk} has no scene object.");
+            node.Visible = true; node.Position = new Vector3(shiftX * record.ChunksX * 2048, 0, -shiftZ * record.ChunksZ * 2048) / 64f; shown.Add(chunk);
+        }
+        foreach (int chunk in _shownChunks) if (!shown.Contains(chunk) && _scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) node.Visible = false;
+        if (_shownChunks.Count == 0)
+            for (int chunk = 0; chunk < 256; chunk++)
+                if (!shown.Contains(chunk) && _scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) node.Visible = false;
+        _shownChunks.Clear(); _shownChunks.UnionWith(shown);
+    }
+
+    private void PresentInstances(WorldMapLandmarkInstance[] instances, IReadOnlyList<int>? only, int drawBuffer, Func<int, bool> drawn)
     {
         static (Basis Basis, Vector3 Origin) Local(WorldMapLandmarkInstance instance)
         {
@@ -258,7 +280,7 @@ public sealed partial class WorldMapTasks
             int index = only?[at] ?? at;
             if (!_scene.Actors.TryGetValue((100 + index).ToString(CultureInfo.InvariantCulture), out var node)) continue;
             var instance = instances[index];
-            if (instance.Hidden != 0) { node.Visible = false; continue; }
+            if (instance.Hidden != 0 || !drawn(index)) { node.Visible = false; continue; }
             var (basis, origin) = Local(instance);
             if (instance.Parent >= 0)
             {
@@ -324,7 +346,7 @@ public sealed partial class WorldMapTasks
         // 80071b60: the clouds (80086798, its hook the mover 80086700) at the end of the draw task.
         _owner.DrawClouds(centre); PresentQuads(CloudsKey, _owner.CloudQuads, centre);
         // The playable map does not keep the draw buffer 8009d7f0; the object tasks' writer sets both buffers alike.
-        if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0);
+        if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0, index => WorldMapLandmarkCull.Drawn(_map, objects.Instances, index, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, _map.Program.Projection, centre));
         _owner.Surface.Advance();
         // 8008fef8..8008ff38: a scripted departure names its field when it is done.
         if (_owner.DepartureFinished != 0 && _owner.Departure is { } ship) { Leave(world, ship.Departure.Field, ship.Departure.Entry); return; }
