@@ -79,14 +79,14 @@ internal static class DiscBattleContracts
     /// <summary>--battle-world: the save the campaign starts from (null: New Game).</summary>
     internal static string? World;
 
-    public static void Run(string spec, string image, bool drawn = false, bool menu = false, bool items = false, bool fight = false, bool ether = false)
+    public static void Run(string spec, string image, bool drawn = false, bool menu = false, bool items = false, bool fight = false, bool ether = false, bool player = false)
     {
         var parts = spec.Split(':'); int field = int.Parse(parts[0].Split('.')[0], CultureInfo.InvariantCulture), formation = int.Parse(parts[0].Split('.')[1], CultureInfo.InvariantCulture);
         using var disc = XenoDisc.OpenImage(image);
         var world = Campaign(disc, parts, out string newGame);
         var arena = BattleArenaSource.Load(disc, BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation));
         var encounter = BattleEncounter.FromDisc(world, disc, field, formation);
-        Run(disc, world, encounter, arena, field, formation, newGame, parts, drawn, menu, items, fight, ether);
+        Run(disc, world, encounter, arena, field, formation, newGame, parts, drawn, menu, items, fight, ether, player);
     }
 
     /// <summary>New Game from the kernel block with the spec's field party instructions (joins, leaves, mounts) and items.</summary>
@@ -113,7 +113,7 @@ internal static class DiscBattleContracts
         return world;
     }
 
-    private static void Run(XenoDisc disc, XenoWorld world, BattleEncounter encounter, BattleArenaData arena, int field, int formation, string newGame, string[] parts, bool drawn, bool menu, bool items, bool fight, bool ether = false)
+    private static void Run(XenoDisc disc, XenoWorld world, BattleEncounter encounter, BattleArenaData arena, int field, int formation, string newGame, string[] parts, bool drawn, bool menu, bool items, bool fight, bool ether = false, bool player = false)
     {
         var state = encounter.State;
         // Gear bytes no routine writes (+f, +74): a save that predates them reads the kernel's (GearKernelRecords).
@@ -131,6 +131,7 @@ internal static class DiscBattleContracts
             Console.WriteLine($"  slot={slot} {(slot < 3 ? "character=" + actor.Character.Id + (live ? " (live roster record)" : " (copy)") : "enemy_type=" + actor.EnemyType)} mounted={actor.Mounted} hp={actor.Hp}/{actor.MaxHp} attack={actor.Character.Attack} defence={actor.Character.Defence} agility={actor.Character.Agility} row={actor.Row} home=({actor.Home.X:0.###},{actor.Home.Z:0.###})" + (slot >= 3 ? $" exp={actor.ExpReward} gold={actor.GoldReward}" : ""));
             if (slot < 3 && !live && !actor.Guest) throw new Exception("A party slot does not hold the live roster record.");
         }
+        var routePlayer = player ? new Xeno.Tests.RouteBattlePlayer(line => Console.WriteLine($"DISC_BATTLE_PLAYER {line}")) : null;
         int itemsUsed = 0, itemTurns = 2, listTicks = 0, ethers = 0, abilityGearFrames = 0, etherShown = 0;
         int ticks = 0, attacks = 0, receipts = 0, eventFrames = 0, calls = 0, warpFrames = 0; string stop = ""; bool calling = false;
         // The battle-entry mode a field's launch hands over (8005954c): a story battle is a literal launch, which takes the
@@ -192,6 +193,12 @@ internal static class DiscBattleContracts
                 int press = state.Selection.Stage != BattleSelectionStage.Idle || controls.TechniqueCommand ? 0x20 : controls.AttackCommand ? 0x1000 : 0x2000;
                 encounter.SetButtons(ticks % 2 == 0 ? press : 0);
                 if (before != BattleSelectionStage.Committed && state.Selection.Stage == BattleSelectionStage.Committed) ethers++;
+            }
+            else if (routePlayer != null)
+            {
+                // --disc-battle-player: the rendered route's battle player (RouteBattlePlayer), its held button as the pad word.
+                string? held = routePlayer.Step(encounter);
+                encounter.SetButtons(held == null ? 0 : Xeno.Tests.RouteBattlePlayer.Mask(held));
             }
             else if (fight)
             {

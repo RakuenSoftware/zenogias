@@ -119,6 +119,7 @@
     <Compile Include="AbilityGearContracts.cs" />
     <Compile Include="DiscBattleInputContracts.cs" />
     <Compile Include="../GearPlayer.cs" />
+    <Compile Include="../RouteBattlePlayer.cs" />
     <Compile Include="MixedEncounterContracts.cs" />
     <Compile Include="EscapeContracts.cs" />
     <Compile Include="MenuContracts.cs" />

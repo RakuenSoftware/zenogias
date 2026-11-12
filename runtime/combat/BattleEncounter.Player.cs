@@ -50,6 +50,10 @@ public sealed partial class BattleEncounter
         if(actor.Mounted || cost!=3 || _footPatterns==null || State.RemainingAp<3)return -1;
         return _footPatterns.Row(State.InputCodes.AsSpan(0,State.InputCount),actor.Character.Abilities0);
     }
+    /// <summary>The on-foot Deathblow inputs (one table for all, 800c3160 / 800c31ac).</summary>
+    public FootDeathblowPatterns? FootPatterns=>_footPatterns;
+    /// <summary>Whether the slot's on-foot Deathblow row has a drawing (its attack record is installed).</summary>
+    public bool FootDeathblowInstalled(int slot,int row)=>(uint)slot<3 && (uint)row<7 && _footDeathblows[slot] is { } table && table[row].Installed;
     /// <summary>The Gear attack table the current mounted player uses, or empty.</summary>
     public ReadOnlySpan<BattleGearAttack> GearAttacks=>State.Cycle.Slot is >=0 and <3 && State[State.Cycle.Slot].Mounted && _gearAttacks[State.Cycle.Slot] is { } table?table:ReadOnlySpan<BattleGearAttack>.Empty;
     /// <summary>The record a strength input would queue now: a basic attack, or the opened tier's Deathblow. -1 when retail ignores the input.</summary>

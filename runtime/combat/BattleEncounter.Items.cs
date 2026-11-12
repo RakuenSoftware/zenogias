@@ -12,6 +12,8 @@ public sealed partial class BattleEncounter
         var selection=State.Selection;selection.Kind=BattleSelectionKind.Items;selection.Stage=BattleSelectionStage.List;selection.Cursor=selection.Scroll=selection.Counter=0;selection.Pointer=4;selection.Target=-1;selection.Revision++;
         State.Controls.Ready=false;return true;
     }
+    /// <summary>The consumable's definition (item 1..47; 0 and out of range: none).</summary>
+    public BattleItem ItemDefinition(int item)=>(uint)item<48?_items[item]:default;
     public ReadOnlySpan<BattleTechnique?> Techniques => State.Cycle.Slot is >=0 and <3?_techniques[State.Cycle.Slot][State[State.Cycle.Slot].Mounted?1:0]:[];
     public bool TechniqueAvailable(int ability)
     {
