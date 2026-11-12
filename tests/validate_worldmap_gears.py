@@ -175,7 +175,7 @@ class Tasks:
         chosen); the Gear option 801e27f0 for each slot in turn (a mounted member gets off, one whose character has a Gear,
         record +0 not 0xff, gets on: only +0x22b1 + slot is written); then 80075d4c (the menu's return 80075d2c, or the battle
         return's 8007242c after 8007565c, followed by the resume registration)."""
-        box=self.box
+        box=self.box;self.log=[]
         for slot in range(3):box.half(GEAR_COPY+2*slot,box.read(IN_GEAR+slot,1)[0])
         for slot in slots:
             if box.read(IN_GEAR+slot,1)[0]:box.write(IN_GEAR+slot,b'\x00')
