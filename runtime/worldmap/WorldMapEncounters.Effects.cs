@@ -57,6 +57,9 @@ public sealed partial class WorldMapEncounters
 
     /// <summary>80071a98 / 80071aa0: the emitters spawn and the particles move (drawing from the campaign's one generator),
     /// then the draw projects them with the view and the camera target (map units); the packets go to <see cref="Packets"/>.</summary>
+    /// <summary>1f8000aa after this frame's draw task (800983a0 writes 0; object tasks after it leave it unknown), what the map
+    /// hands the next module (XenoWorld.ScratchPlaceY).</summary>
+    public int? ScratchPlaceY { get; private set; }
     public void DrawEffects(Func<int> random, in BattlingMatrix view, int targetX, int targetZ, int centreY)
     {
         var effects = Effects ?? throw new InvalidOperationException("The draw task runs the emitters before the set-up's 80088f64.");
@@ -67,7 +70,8 @@ public sealed partial class WorldMapEncounters
         Packets.Clear(); WorldMapParticleDraw.Draw(Package.Program, effects, view, targetX, targetZ, Package, Package.Program.Projection, centreY, Packets);
         ObjectEmitters(effects);
         // 800983a0 (80071b14) wrote 1f8000aa = 0; the object tasks run after it.
-        Ship?.Drawn(SeaObjects is { } objects && objects.Tasks.Count > 0);
+        bool objects = SeaObjects is { } set && set.Tasks.Count > 0;
+        Ship?.Drawn(objects); ScratchPlaceY = objects ? null : 0;
         // 800983a0 also left its grid's last corner at 1f8000a0 (the dock's and the surfacing's dust read it).
         Ship?.DrawnAngles(targetX << 12, targetZ << 12, _objectAngles);
     }

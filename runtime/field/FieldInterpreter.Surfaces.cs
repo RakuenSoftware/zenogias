@@ -23,7 +23,7 @@ public sealed partial class FieldInterpreter
     /// +0x10, +6 of them; a record's type bit 3 makes its primitives quads, every primitive takes 8 index bytes) is turned
     /// into the field by the model's matrix and its vertices taken by RotTrans (8004a54c, IR saturated to s16). A triangle
     /// holds the point when NormalClip (8004a70c) of each edge with the packed point (x &lt;&lt; 16) + z and of the triangle
-    /// itself is not negative; a quad when each of its four edges (0-1, 1-3, 3-2, 2-0) is, its height then taken on (0, 1, 2)
+    /// itself is not negative; a quad when each of its four edges (0-1, 1-3, 3-2, 2-0) and its corners 0, 1, 2 are, its height then taken on (0, 1, 2)
     /// when NormalClip(1, 2, point) is not negative, else on (1, 3, 2). 8007b07c gives the height there and the plane normal;
     /// the lowest height (y down: the highest point) is the top. The normal handed back is the last holding polygon's.
     /// The matrix (80083324..80083554): with a turn axis (script entity +0x12c bits 0..1) 800afaa4 times (the model matrix
@@ -52,7 +52,7 @@ public sealed partial class FieldInterpreter
             matrix = PsxGte.CompMatrix(basis, local);
         }
         int point = WalkmeshLayer.Pack(x, z);
-        var corners = new short[12]; int lowest = 0x7fffffff; normal = default;
+        var corners = new short[12]; int lowest = 0x7fffffff; normal = default; bool written = false;
         foreach (var primitive in block.Primitives)
         {
             bool quad = (primitive.MeshType & 8) != 0;
@@ -62,13 +62,15 @@ public sealed partial class FieldInterpreter
                 var v = PsxGte.RotTransShort(matrix, block.Vertices[vertex * 3], block.Vertices[vertex * 3 + 1], block.Vertices[vertex * 3 + 2]);
                 corners[corner * 3] = v.X; corners[corner * 3 + 1] = v.Y; corners[corner * 3 + 2] = v.Z;
             }
+            written = true;
             int Packed(int corner) => WalkmeshLayer.Pack(corners[corner * 3], corners[corner * 3 + 2]);
             int p0 = Packed(0), p1 = Packed(1), p2 = Packed(2);
             int a, b, c;
             if (quad)
             {
                 int p3 = Packed(3);
-                if (Xeno.Battling.BattlingMath.NormalClip(p0, p1, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(p1, p3, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(p3, p2, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(p2, p0, point) < 0) continue;
+                if (Xeno.Battling.BattlingMath.NormalClip(p0, p1, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(p1, p3, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(p3, p2, point) < 0 || Xeno.Battling.BattlingMath.NormalClip(p2, p0, point) < 0
+                    || Xeno.Battling.BattlingMath.NormalClip(p0, p1, p2) < 0) continue;   // 80083860: the quad's own winding too
                 (a, b, c) = Xeno.Battling.BattlingMath.NormalClip(p1, p2, point) >= 0 ? (0, 1, 2) : (1, 3, 2);
             }
             else
@@ -80,6 +82,8 @@ public sealed partial class FieldInterpreter
             int height = WalkmeshLayer.PlaneHeight(corners, a, b, c, x, z);
             if (height < lowest) lowest = height;
         }
+        // 8004a564: the last primitive's corner 2 left its IR3 word at 1f8000a8, so 1f8000aa holds its sign.
+        if (written) Host.SurfaceScratch(corners[8] < 0 ? -1 : 0);
         top = lowest;
         return lowest != 0x7fffffff;
     }

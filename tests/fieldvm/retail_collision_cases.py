@@ -37,6 +37,7 @@ SURFACE_GTE = ((0x8003f738, 0x8003f8b0), (0x8004931c, 0x8004947c), (0x80049bdc, 
 OBJECTS_AT, ANGLES = 0x80170000, 0x80168000   # surface actor a's drawn object at OBJECTS_AT + 0x1000 * a; RotMatrix angle scratch
 WORLD_ANGLES, WORLD_MATRIX, TURN_ANGLES, TURN_MATRIX = 0x800afa54, 0x800afaa4, 0x800b2184, 0x800afc30
 MODEL, MODEL_STATE = 0x80110000, 0x80150000   # model a at MODEL + 0x100 * a; its +0x7c state block (+0xc = 0: no landing)
+SCRATCH_PLACE = 0x1f8000a8                    # 80083288's block (8007cd3c with 800adc10 = 0x20) + 0x28: corner 2's IR3 word
 RECORDS = 0x80160800                          # the boarding records (+0x110) the stubbed 80031bdc hands out
 ENTRIES = {'step': 0x80084158, 'surface': 0x80084158, 'talk': 0x8008399c, 'follow': 0x800815f0, 'record': 0x80081c54}
 
@@ -96,6 +97,8 @@ class CollisionSandbox(motion.MotionSandbox):
             self.w(model + 0xac, struct.pack('<I', (words['speed'] & 0xfff) << 7))
         self.w(MODEL_STATE, bytes(0x20))
         if c.get('surface'): self.surfaces_prepare(case, c['surface'])
+        # 1f8000a8: a mark no RotTrans word leaves in its upper half (0 or -1), to tell whether 8004a564 wrote 1f8000aa.
+        self.w(SCRATCH_PLACE, struct.pack('<I', 0x77770000))
         trail = c['trail']
         for index, record in enumerate(trail['records']):
             at = TRAIL + 0x48 * index
@@ -163,7 +166,8 @@ class CollisionSandbox(motion.MotionSandbox):
             trail.append(dict(flags0=f0, flags4=f4, position=[x, y, z], ground=ground, animation=animation, direction=direction,
                               velocity=list(struct.unpack('<3i', self.r(at + 0x20, 12))), normal=list(struct.unpack('<3i', self.r(at + 0x30, 12))),
                               material=struct.unpack('<I', self.r(at + 0x40, 4))[0], layer=self.r(at + 0x44, 1)[0]))
-        after['collision'] = dict(actors=words, commits=self.commits, latch=struct.unpack('<I', self.r(LATCH, 4))[0],
+        scratch_y = struct.unpack('<h', self.r(SCRATCH_PLACE + 2, 2))[0]
+        after['collision'] = dict(scratch_y=None if scratch_y == 0x7777 else scratch_y, actors=words, commits=self.commits, latch=struct.unpack('<I', self.r(LATCH, 4))[0],
                                   index=list(struct.unpack('<3I', self.r(TRAIL_INDEX, 12))), recorded=struct.unpack('<i', self.r(RECORDED, 4))[0], trail=trail)
 
 

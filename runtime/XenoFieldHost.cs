@@ -149,6 +149,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// 8009e670, the followers 80081a34, a model surface 80084338); never written yet, the plane normal of the actor's
     /// triangle on its layer.</summary>
     private readonly Dictionary<int, (int X, int Y, int Z)> _surfaceNormals = new();
+    public void SurfaceScratch(int y) => World.ScratchPlaceY = y;
     public void SetSurfaceNormal(int actor, (int X, int Y, int Z) normal) => _surfaceNormals[actor] = normal;
     public (int X, int Y, int Z) SurfaceNormal(int actor)
     {

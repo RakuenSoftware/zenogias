@@ -50,6 +50,12 @@ public interface IFieldHost
     /// (800223b0 with the drawn view heading 800af98e added).</summary>
     void ObjectFacing(int actor, int facing, bool model) { }
 
+    /// <summary>The scratch half-word 1f8000aa as the field's model-surface collision last wrote it: 80083288's RotTrans
+    /// (8004a54c, swc2 at 8004a564) stores each corner's IR3 as a word, and its block from the scratch allocator 8007cd3c is
+    /// 1f800080, so the last primitive's corner 2 z word is 1f8000a8 and its upper half 0 or -1 (the sign). The world map's
+    /// ship reads it at its first frame (WorldMapShip.EnterScratch).</summary>
+    void SurfaceScratch(int y) { }
+
     /// <summary>80023290(drawn object, mode) on the actor's drawn object (field entity +4; fe 5e): the kernel sprite routine
     /// the sprite interpreter's ba runs (blend mode +0x3c bits 5..7, +0x2b bit 1, then the drawing applies it).</summary>
     void SpriteBlend(int actor, int mode);
@@ -464,6 +470,9 @@ public class UnboundFieldHost : IFieldHost
     private readonly int[] _party;
     public UnboundFieldHost(params int[] party) { _party = party.Length == 3 ? party : [0xff, 0xff, 0xff]; }
     public FieldMovie Movie { get; } = new();
+    /// <summary>The last 1f8000aa the model-surface collision wrote (<see cref="IFieldHost.SurfaceScratch"/>), or null.</summary>
+    public int? ScratchY;
+    public virtual void SurfaceScratch(int y) => ScratchY = y;
     public virtual bool FirstActorOnly => Movie.State == 1;
     public virtual bool PartyActorsSuspended { get; set; }
     public int PartyPlacing { get; set; }

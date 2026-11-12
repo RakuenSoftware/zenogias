@@ -92,6 +92,8 @@ public sealed partial class WorldMapEncounters
             ? WorldMapShip.Flying(Package, rules, travel.YggdrasilType, x << 12, place.Y ?? throw new InvalidOperationException("A travel-mode-7 arrival reads the arrival place's y (8008e388, 8009c5b0), which the arrival left unset."), z << 12, heading, world.PartyCount)
             : new WorldMapShip(Package, rules, travel.TravelMode(false), travel.YggdrasilType, x << 12, z << 12, heading, world.PartyCount);
         Ship.Camera = Camera;
+        // 1f8000aa as the module before the map left it: no map routine writes it before the ship's first frame.
+        Ship.EnterScratch(world.ScratchPlaceY);
         if (arrivalMode == 2) Ship.Surface();
         else if (arrivalMode != 1) throw new InvalidOperationException($"Arrival mode {arrivalMode} hands the map to a scripted Yggdrasil (BeginDeparture), not to the player's ship.");
         // 8008e300 / 8008e3a0: the init writes its place (with its height) to 8009d55c.

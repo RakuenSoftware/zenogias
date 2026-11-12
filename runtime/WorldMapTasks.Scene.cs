@@ -143,6 +143,8 @@ public sealed partial class WorldMapTasks
         // 800721e4 / 80038428: the record's sound-effect set (map file b+6), registered for the tasks' sound calls.
         // 8003fa38: the routines draw from the campaign's one generator.
         _cutscene!.Random = world.NextRandom;
+        // 1f8000aa: the cutscene routines' scratch writes are not tracked, so the next module sees it unknown.
+        world.ScratchPlaceY = null;
         if (_cutscene.SoundSetRegistered) _soundSet = _music.Sound.RegisterSet(_music.MapFile(_cutscene.SoundSetFile));
         // 80037fd8 / 80039850 / 80039a80: a set-up that loads the record's bank (b+4) and opens its music (b+5) plays it at
         // its volume; the others keep the field's music playing.
@@ -295,6 +297,7 @@ public sealed partial class WorldMapTasks
         // The draw task projects about the GTE offset the previous pass set (8007199c after the runner).
         int centre = _owner.ScreenOffset?.ProjectedY ?? SceneCentreY;
         _owner.DrawEffects(world.NextRandom, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, centre);
+        world.ScratchPlaceY = _owner.ScratchPlaceY;
         PresentParticles(_owner.Packets, centre);
         // The playable map does not keep the draw buffer 8009d7f0; the object tasks' writer sets both buffers alike.
         if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0);
