@@ -84,14 +84,16 @@ def main():
         end=run(cpu,0x800789b8,{0x80078a28,0x80078a40});assert end in (0x80078a28,0x80078a40)
         dispatches.append(dict(pending=request!=0xff,buffer=buffer,flags=flags,served=end==0x80078a28))
 
-    # 800798bc: the on-foot or Gear body variant.
+    # 800798bc: the on-foot or Gear body variant (80059179): 800b2268 (the field has party Gear graphics, fe 1e) and the
+    # controlled actor's (800b226c) script entity (800afb10 + 5ch*actor, +4ch) material word +14h; the override 800b234c.
     variants=[]
-    for controlled,flags,override in itertools.product((0,1),(0,0x40,0x80,0xc0,0x38,0x100),(0xff,0,1,2)):
+    for gears,material,override,actor in itertools.product((0,1,2),(0,0x40,0x80,0xc0,0x38,0x100,0x3f,0x1c0,-1),(0xff,0,1,2,-1),(0,2)):
         cpu=machine(executable,field,menu)
-        poke(cpu,0x800b2268,'I',controlled);poke(cpu,0x800b226c,'I',2);poke(cpu,0x800afb10,'I',ACTORS);poke(cpu,ACTORS+2*0x5c+0x4c,'I',ENTITY)
-        poke(cpu,ENTITY+0x14,'I',flags);poke(cpu,0x800b234c,'h',override);poke(cpu,0x80059179,'B',0x55)
+        poke(cpu,0x800b2268,'I',gears);poke(cpu,0x800b226c,'I',actor);poke(cpu,0x800afb10,'I',ACTORS);poke(cpu,ACTORS+actor*0x5c+0x4c,'I',ENTITY)
+        poke(cpu,ENTITY+0x14,'i',material);poke(cpu,0x800b234c,'h',override);poke(cpu,0x80059179,'B',0x55)
         assert run(cpu,0x800798bc,set())==STOP
-        variants.append(dict(controlled=bool(controlled),flags=flags,override=override,variant=peek(cpu,0x80059179,'B')))
+        variants.append(dict(gear_graphics=gears!=0,material=material,override=override,actor=actor,variant=peek(cpu,0x80059179,'B')))
+    assert {case['variant'] for case in variants}>={0,1,2}
 
     def menu_machine():
         cpu=machine(executable,field,menu)

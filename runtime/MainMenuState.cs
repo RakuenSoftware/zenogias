@@ -96,12 +96,27 @@ public sealed class MainMenuState
     public static bool Dispatchable(XenoFieldState field) =>
         (uint)field.ControlledEntity<(uint)field.Entities.Length && Dispatchable(field.MainMenuRequested,field.Entities[field.ControlledEntity].Flags0);
 
-    /// <summary>800798bc: without an override (fe b7, 0xff) the menu is the on-foot one only for a controlled body whose flags lack 0xc0; the byte it writes.</summary>
-    public static int Variant(int menuOverride,bool controlled,uint bodyFlags4) => menuOverride!=0xff?menuOverride&0xff:controlled && (bodyFlags4&0xc0)==0?0:1;
+    /// <summary>
+    /// 800798bc, the byte 80059179 the menu program reads (Gear variant 1, on foot 0): in a field without party Gear graphics
+    /// (800b2268 = 0, fe 1e) 1; otherwise the controlled actor's (800b226c) script entity (800afb10 + 5ch*actor, +4ch) material
+    /// word +14h (80080968's surface word, <see cref="Xeno.Field.FieldActor.Material"/>): bits c0h set 1, clear 0. Then the override
+    /// 800b234c (fe b7), when not ffh, replaces it.
+    /// </summary>
+    public static int Variant(int menuOverride,bool partyGearGraphics,int material) =>
+        (short)menuOverride!=0xff?menuOverride&0xff:!partyGearGraphics?1:(material&0xc0)!=0?1:0;
+    /// <summary>800798bc over a disc field's host: its party-Gear-graphics flag and the controlled actor's material word.</summary>
+    public static int Variant(int menuOverride,Xeno.Field.IFieldHost host)
+    {
+        if(!host.PartyGearGraphics)return Variant(menuOverride,false,0);
+        if(host.ControlledActor<0)throw new InvalidOperationException("800798bc: a field with party Gear graphics has no controlled actor (800b226c) whose material word to read.");
+        return Variant(menuOverride,true,host.Actor(host.ControlledActor).Material);
+    }
+    /// <summary>800798bc over the converted field state, which keeps no actor material word: refused where retail reads it.</summary>
     public static int Variant(XenoFieldState field)
     {
-        bool controlled=(uint)field.ControlledEntity<(uint)field.Entities.Length;
-        return Variant(field.MenuOverride,controlled,controlled?field.Entities[field.ControlledEntity].Flags4:0);
+        if(field.GearGraphics && (short)field.MenuOverride==0xff)
+            throw new InvalidOperationException("800798bc reads the controlled actor's material word (script entity +14h) in a field with party Gear graphics; the converted field state does not keep it.");
+        return Variant(field.MenuOverride,field.GearGraphics,0);
     }
 
     /// <summary>801c6aa0: list the party, count its Gears and place the cursor.</summary>

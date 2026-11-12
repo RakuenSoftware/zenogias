@@ -40,7 +40,7 @@ internal static class MainMenuContracts
         }
         foreach(var test in root.GetProperty("variants").EnumerateArray())
         {
-            Require(MainMenuState.Variant(test.GetProperty("override").GetInt32(),test.GetProperty("controlled").GetBoolean(),test.GetProperty("flags").GetUInt32())==test.GetProperty("variant").GetInt32(),"The body variant differs from 800798bc: "+test);
+            Require(MainMenuState.Variant(test.GetProperty("override").GetInt32(),test.GetProperty("gear_graphics").GetBoolean(),test.GetProperty("material").GetInt32())==test.GetProperty("variant").GetInt32(),"The body variant differs from 800798bc: "+test);
             cases++;
         }
         foreach(var test in root.GetProperty("opens").EnumerateArray())

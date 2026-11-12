@@ -31,9 +31,7 @@ public partial class TitleLoop
             case FieldMenus.MainMenu or FieldMenus.ScriptedMainMenu:
             {
                 PrepareMainMenu();
-                int controlled = view.Host.ControlledActor; var entities = view.Interpreter.Entities;
-                bool body = (uint)controlled < (uint)entities.Length;
-                int variant = MainMenuState.Variant(menus.Override, body, body ? entities[controlled].Flags4 : 0);    // 800798bc
+                int variant = MainMenuState.Variant(menus.Override, view.Host);    // 800798bc
                 if (MainMenu.Present(world, variant, menus.Parameter & 0xff, () => DiscMenuClosed(view)) != Error.Ok) throw new InvalidOperationException($"The main menu (request {request:x2}) did not open.");
                 break;
             }
