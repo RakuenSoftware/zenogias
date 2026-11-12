@@ -36,9 +36,6 @@ public sealed partial class FieldInterpreter
             for (int corner = 0; corner < 8; corner++) zone[corner] = (short)vm.Operand(1 + 2 * corner, flags, 0x80 >> corner);   // 8009cf78 .. 8009d154
             vm.Advance(0x12);
         });
-        // fe 16 (8008c7d8): with +0x12c bit 0x1000 (the zone 17 allocated at +0x114) the buffer is freed (800320e8) and the bit
-        // cleared, so the walk no longer keeps the actor inside it (80082494); 2 bytes.
-        Register(0x116, static vm => { vm.Entity.Flags12C &= ~0x1000u; vm.Advance(2); });
         Register(0x103, static vm =>                                                          // fe 03, 8008d0f4: one scale for x, y, z
         {
             int scale = vm.ImmediateOrVariable(2); var actor = vm.Host.Actor(vm.Actor);
