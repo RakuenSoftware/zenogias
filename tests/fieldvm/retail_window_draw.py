@@ -18,7 +18,8 @@ Everything is retail code except what touches hardware or other modules:
 usage: retail_window_draw.py disc1.bin scenarios.json out.json
 scenario: {"name", "field", "frames", "confirm": [frame, ...], "dump": [frame, ...], "opens": [{"frame", "x", "y", "message",
 "width", "height", "owner", "anchor", "mode", "facing", "flags", "point": [x, y], "portrait", "flags12c", "numbers": [4],
-"transition"}], "choices": [{"frame", "window", "lines"}]}
+"transition"}], "choices": [{"frame", "window", "lines"}],
+"pad": [[frame, pressed 800c2694, repeat 800c3900], ...]}
 """
 import json, struct, sys
 from pathlib import Path
@@ -139,7 +140,7 @@ class Oracle:
             box.w(ACTORS + actor * 0x5c + 0x4c, struct.pack('<I', ENTITIES + actor * 0x200)); box.w(ENTITIES + actor * 0x200 + 0x80, bytes([0xff, 0]))
         box.w(0x800b21d6, struct.pack('<h', 8))
         self.call(0x8007decc)
-        frames = []; dump = set(scenario.get('dump', [])); confirm = set(scenario.get('confirm', [])); down = set(scenario.get('down', []))
+        frames = []; dump = set(scenario.get('dump', [])); confirm = set(scenario.get('confirm', [])); down = set(scenario.get('down', [])); pad = {f: (p, r) for f, p, r in scenario.get('pad', [])}
         for frame in range(scenario['frames']):
             self.loads = []
             for open_ in scenario['opens']:
@@ -167,6 +168,7 @@ class Oracle:
             self.loads = []   # only the windows' frame's own loads (the portrait pictures above are the opener's)
             pressed = 0x20 if frame in confirm else 0
             repeat = pressed | (0x4000 if frame in down else 0)
+            if frame in pad: pressed, repeat = pad[frame]
             box.w(0x800c2694, struct.pack('<H', pressed)); box.w(0x800c3900, struct.pack('<H', repeat))
             box.w(OT, struct.pack('<I', 0x00ffffff))
             self.call(0x800805f4); self.call(0x8008004c, OT, frame & 1)

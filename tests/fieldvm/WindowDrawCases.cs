@@ -39,6 +39,7 @@ internal static class WindowDrawCases
             var windows = new FieldDialogueWindows(); var sink = new FieldWindowFrame();
             var confirm = scenario.TryGetProperty("confirm", out var c) ? c.EnumerateArray().Select(e => e.GetInt32()).ToHashSet() : [];
             var down = scenario.TryGetProperty("down", out var d) ? d.EnumerateArray().Select(e => e.GetInt32()).ToHashSet() : [];
+            var pad = scenario.TryGetProperty("pad", out var p) ? p.EnumerateArray().ToDictionary(e => e[0].GetInt32(), e => (e[1].GetInt32(), e[2].GetInt32())) : [];
             var opens = scenario.GetProperty("opens").EnumerateArray().ToArray();
             int transition = 8; string? failure = null;
             foreach (var frame in expected.GetProperty("frames").EnumerateArray())
@@ -72,6 +73,7 @@ internal static class WindowDrawCases
                         window.Text.Colour(0xef, 0x1e, 0xf0);
                     }
                 int pressed = confirm.Contains(at) ? 0x20 : 0, repeated = pressed | (down.Contains(at) ? 0x4000 : 0);
+                if (pad.TryGetValue(at, out var word)) (pressed, repeated) = word;
                 sink.Clear();
                 windows.Frame(pressed, repeated, source, (_, _) => { }, transition, packets, sink);
                 foreach (var (x, y, w, h, words) in sink.Uploads) vram.Write(x, y, w, h, words);

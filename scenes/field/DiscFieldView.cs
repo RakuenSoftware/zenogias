@@ -160,6 +160,8 @@ public partial class DiscFieldView : Node3D
 
     private MenuFramePresenter _windowPresenter = null!;
     private Wol.Engine.Ui.ScreenPolygonCanvas _windowCanvas = null!;
+    /// <summary>The dialogue windows' canvas (checks hide it to capture the field alone).</summary>
+    public Wol.Engine.Ui.ScreenPolygonCanvas WindowCanvas => _windowCanvas;
     private bool _windowVramChanged = true;
 
     /// <summary>The windows' packets of the frame (8008004c) through the GPU-packet presenter; decoded pictures are dropped
