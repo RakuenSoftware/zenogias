@@ -17,7 +17,8 @@ namespace Xeno.Battle;
 /// +34 (object record model +10h + 38h * n), and 8002c8cc (with the set-up's packet mode 2) the object's +30 bytes once
 /// per object (its +0 bit 0 marks it given).</item>
 /// <item>800aa6e0: 70h per emitter (configuration +0e); 800a915c: 30h per screen slot (+10); 800a91f8: 24h per +12.</item>
-/// <item>Unless the set-up flag 2: 8002c644 / 8002c4bc undo the model's relocation, 800a94b8 takes the copy's capacity
+/// <item>Unless the set-up flag 2: 8002c644 cuts the copy after the model's u32 +24 bytes (80031f70) unless its +4 bit 1,
+/// 8002c4bc undoes the relocation, 800a94b8 takes the copy's capacity
 /// (80031894) from the bottom, 800a94e0 frees the copy and 8009f708 frees the object table (8009f81c) and takes it again
 /// (8009ebe0) over the moved model.</item>
 /// </list>
@@ -56,8 +57,8 @@ public sealed class GearSetupHeap
         public byte? Byte(int offset)
         {
             if ((uint)offset >= (uint)skeleton.Records.Length) return null;
-            int field = offset % GearSkeleton.RecordSize;
-            if (field < 4 || field >= 0x68) return null;
+            int within = offset % GearSkeleton.RecordSize;
+            if (within < 4 || within >= 0x68) return null;
             return skeleton.Records[offset];
         }
     }
@@ -103,6 +104,9 @@ public sealed class GearSetupHeap
         if (config[0x12] != 0) Take("+114 records", 0x24u * config[0x12], 0, 0x800a91f8, new Opaque(Label("+114 records (800a91f8)")));
         if (moveModel)
         {
+            // 8002c644: unless the model's +4 bit 1, the copy is cut (80031f70) after the model's u32 +24 bytes (object 0's
+            // relocated +14: the data the objects keep), the model's +4 bit 1 then set.
+            if ((BinaryPrimitives.ReadUInt32LittleEndian(model.AsSpan(4)) & 2) == 0) heap.Shrink(copy, BinaryPrimitives.ReadUInt32LittleEndian(model.AsSpan(0x24)));
             Take("model", heap.Capacity(copy), 0, 0x800a94b8, new Opaque(Label("model (800a94b8)")));
             heap.Free(copy); heap.Free(table); setup._live.Remove(copy); setup._live.Remove(table);
             Take("object table", (uint)objects * 4, 0, 0x8009ebe0, new Opaque(Label("object table (8009eba8 over the moved model)")));
