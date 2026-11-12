@@ -63,6 +63,10 @@ LOGGED={
     0x80089160:'effect emitter start (a0 group, a1 -> place, a2)',
     0x800721e4:"the record's sound-effect set load (map file b+6 into [8006259c])",0x80038428:'sound: register a set (a0 = [8006259c])',
     0x800894c8:'effect emitter group stop (a0 group: clears bit 0x80 of its eight emitters)',
+    0x80089514:'effect emitter group release (a0 group: clears +4 of the live effects the group started, list [8009bdf4])',
+    0x8003a89c:'sound: music volume (a0 = the music handle [80062528], volume a1 over a2 frames)',
+    0x80037fd8:'sound: load a bank (a0 = the map file b+4 buffer [8009c88c]; the handle goes to 8006258c)',
+    0x80039a80:'sound: play the opened music (a0 = the handle [80062528], volume a1, a2)',
 }
 GTE={0x8004947c:'ApplyMatrixLV',0x80049cec:'ApplyMatrixSV',0x80048d7c:'VectorNormal',0x8004a480:'OuterProduct12',0x8004a4d8:'OuterProduct0',
      0x8004920c:'MulMatrix0',0x80048c4c:'SquareRoot0'}
@@ -144,7 +148,9 @@ class Cutscene:
             if address==0x80089160:self.log.append([address,a0,int(a1!=0),*(struct.unpack('<3h',self.box.read(a1,6)) if a1 else (0,0,0)),wrap(a2),*(struct.unpack('<3h',self.box.read(a2,6)) if a2 else ())])
             elif address in(0x80039e60,0x80039e18):self.log.append([address,a0&0xffff])
             elif address in(0x800721e4,0x80038428):self.log.append([address])
-            elif address==0x800894c8:self.log.append([address,a0])
+            elif address in(0x800894c8,0x80089514):self.log.append([address,a0])
+            elif address==0x80037fd8:self.log.append([address,wrap(a1)])
+            elif address in(0x8003a89c,0x80039a80):self.log.append([address,wrap(a1),wrap(a2)])
             elif address==0x8003a2e4:self.log.append([address,a0&0xffff,wrap(a1)])
             else:self.log.append([address,a0&0xffff,wrap(a1),wrap(a2)])
             cpu.reg_write(UC_MIPS_REG_V0,0);cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA));return
