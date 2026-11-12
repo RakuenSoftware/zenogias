@@ -237,6 +237,28 @@ public sealed class WorldMapProgram
 
     /// <summary>Whether the range lies inside the program file's image (its code and initialised data, not the bss).</summary>
     public bool InImage(long address, int size) { long offset = address - ProgramBase; return offset >= 0 && offset + size <= _program.Length; }
+
+    /// <summary>The emitter routines <see cref="WorldMapEffects"/> reimplements: the table init 80088f64, start 80089160, stop
+    /// 800894c8, release 80089514, the spawn 80089748 and the move 80089580 (table words [8009bcc0] / [8009bdf4], the record
+    /// offsets, the draws, the kernel calls).</summary>
+    public void ExpectEffects()
+    {
+        if (_effectsVerified) return;
+        foreach (var (address, code) in new (long, uint)[]
+        {
+            (0x80088f70, 0x8c42bcc0), (0x80088fb4, 0x0c00c6f7), (0x80088fc0, 0xac22bdf4), (0x80089180, 0x8c63bcc0), (0x8008918c, 0x9122004f), (0x800891f4, 0x34420080),
+            (0x80089208, 0xa482fffa), (0x8008920c, 0xac83ffec), (0x800892a0, 0xacc0fffc), (0x80089318, 0xa482fffc), (0x800894fc, 0x3042007f), (0x80089540, 0x84a20002),
+            (0x80089554, 0xa4a00000), (0x80089788, 0x9223004b), (0x800897a0, 0x1040000d), (0x800897c8, 0x26b5ffff), (0x800897d8, 0x8622000e), (0x800897f4, 0x9622000c),
+            (0x80089808, 0x8622000a), (0x8008983c, 0x144000f0), (0x8008984c, 0xa4770000), (0x80089858, 0x0c012a4b), (0x80089868, 0x0c01273b), (0x80089884, 0x30420fff),
+            (0x80089888, 0x2442f800), (0x800898c0, 0x0c01235f), (0x800898f0, 0x0043001a), (0x80089924, 0x00450018), (0x80089b2c, 0x8e220030), (0x80089b84, 0x0c012ccb),
+            (0x80089be0, 0x3442009d), (0x80089bf4, 0x24420001), (0x80089c24, 0xae220000), (0x80089c3c, 0x0c022560), (0x800895a0, 0x00055403), (0x800895e8, 0x01cb7021),
+            (0x80089608, 0x94c40038), (0x8008964c, 0x00441021), (0x800896ac, 0x01421024), (0x8008970c, 0x9462000a), (0x80089714, 0x2442ffff),
+        })
+            if (Code(address) != code) throw new System.IO.InvalidDataException($"Unverified map effect emitters: {address:x8} holds {Code(address):x8}, expected {code:x8}.");
+        _effectsVerified = true;
+    }
+    private bool _effectsVerified;
+
     public short Half(long address) => BinaryPrimitives.ReadInt16LittleEndian(_program.AsSpan(Offset(address, 2)));
     public int Word(long address) => BinaryPrimitives.ReadInt32LittleEndian(_program.AsSpan(Offset(address, 4)));
     public uint Code(long address) => BinaryPrimitives.ReadUInt32LittleEndian(_program.AsSpan(Offset(address, 4)));

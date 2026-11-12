@@ -215,7 +215,9 @@ public sealed class WorldMapCutscene
     }
 
     /// <summary>A recorded sound or effect call (routine and its arguments).</summary>
-    internal void Call(uint routine, params int[] arguments) => Calls.Add(new(routine, arguments));
+    internal void Call(uint routine, params int[] arguments) { Calls.Add(new(routine, arguments)); WorldMapCutsceneRoutines.Emitters(this, routine, arguments); }
+    /// <summary>The map's effect emitters and particles ([8009bcc0] / [8009bdf4]), set up by the set-up's 80088f64.</summary>
+    public WorldMapEffects? Effects { get; internal set; }
 
     /// <summary>The base matrix 8009a180 (identity in the installed program) the angle routine 80097070 starts from.</summary>
     public BattlingMatrix BaseMatrix()
@@ -435,9 +437,11 @@ public static partial class WorldMapCutsceneRoutines
             }
             else if (call.Target == EmitterStart)
             {
-                if (call.A0 is not int group || call.A1 != 0 || call.A2 is not int third) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} starts an emitter with computed arguments.");
-                map.SetUpCalls.Add(new(EmitterStart, [group, 0, 0, 0, 0, third]));
+                if (call.A0 is not int group || call.A1 != 0 || call.A2 is not 0) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} starts an emitter with computed arguments.");
+                map.SetUpCalls.Add(new(EmitterStart, [group, 0, 0, 0, 0, 0])); Emitters(map, EmitterStart, [group, 0, 0, 0, 0, 0]);
             }
+            // 80088f64: the emitter table's words cleared and the particles allocated.
+            else if (call.Target == WorldMapEffects.Init) { map.Effects = WorldMapEffects.Load(map.Package); map.Effects.Initialise(); }
             else if (SoundRoutines.Contains(call.Target)) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} calls the sound routine {call.Target:x8}, which the shared set-up does not convert.");
         }
         Through(stores.Count);
@@ -609,6 +613,37 @@ public static partial class WorldMapCutsceneRoutines
         }
     }
 
+    /// <summary>Whether the routine at <paramref name="routine"/> calls <paramref name="target"/> before its jr $ra.</summary>
+    private static bool CallsRoutine(WorldMapProgram program, uint routine, uint target)
+    {
+        uint call = 0x0c000000 | (target >> 2 & 0x3ffffff);
+        for (long pc = routine; ; pc += 4)
+        {
+            uint code = program.Code(pc);
+            if (code == call) return true;
+            if (code == 0x03e00008) return false;
+            if (pc - routine > 0x1000) throw new InvalidDataException($"World-map routine {routine:x8} has no jr $ra within 0x1000 bytes.");
+        }
+    }
+
+    /// <summary>The emitter calls a routine makes (80089160 start with its logged place and direction, 800894c8 stop,
+    /// 80089514 release) applied to the map's emitters.</summary>
+    internal static void Emitters(WorldMapCutscene map, uint routine, int[] a)
+    {
+        if (routine is not (EmitterStart or EmitterStop or EmitterRelease)) return;
+        var effects = map.Effects ?? throw new InvalidOperationException($"Emitter call {routine:x8} before the set-up's 80088f64.");
+        if (routine == EmitterStop) effects.StopGroup(a[0]);
+        else if (routine == EmitterRelease) effects.ReleaseGroup(a[0]);
+        else
+        {
+            // (group, place given, x, y, z, a2, direction x, y, z when a2 is given); the place's fourth halfword (+0x1a) is the
+            // caller's and is not read.
+            (short, short, short, short)? place = a[1] != 0 ? ((short)a[2], (short)a[3], (short)a[4], 0) : null;
+            (short, short, short)? direction = a[5] != 0 ? ((short)a[6], (short)a[7], (short)a[8]) : null;
+            effects.StartGroup(a[0], place, direction);
+        }
+    }
+
     // ---- instruction words ----
 
     private static int Signed(WorldMapProgram program, long address, uint opcode)
@@ -756,6 +791,7 @@ public static partial class WorldMapCutsceneRoutines
         /// <summary>80076a14 / 80076a1c (modes 13, 17): the map's draw with sprites and shadows, no minimap.</summary>
         public static readonly Draw Scripted = new(0x80076a1c, 0x80076a54, 0x80076af0, 0x80076af8, 0x80076b00, sprites: true);
         private readonly uint _update, _form, _load, _add, _store;
+        private readonly System.Collections.Generic.Dictionary<uint, bool> _effects = new();
         public bool Sprites { get; }
         private Draw(uint update, uint form, uint load, uint add, uint store, bool sprites) { _update = update; _form = form; _load = load; _add = add; _store = store; Sprites = sprites; }
         public short Init(WorldMapCutscene map, WorldMapTaskSlot slot) => 1;
@@ -763,6 +799,9 @@ public static partial class WorldMapCutsceneRoutines
         {
             Expect(map.Program, "draw task", (_update, 0x3c02800a), (_update + 4, 0x8c42d144), (_form, 0x0c025c91), (_load, 0x8c42c5bc), (_store, 0xac22c5bc));
             if (map.DrawForm != 0) map.LookAt();
+            // 80089748: the emitters spawn and the particles move (before the draw 80089c78).
+            if (!_effects.TryGetValue(_update, out bool calls)) _effects[_update] = calls = CallsRoutine(map.Program, _update, WorldMapEffects.Tick);
+            if (calls) (map.Effects ?? throw new InvalidOperationException("The draw task runs the emitters before the set-up's 80088f64.")).Frame(map.NextRandom, map.Program.Yggdrasil.Arctangent);
             map.Clock += Signed(map.Program, _add, 9); return 1;
         }
     }

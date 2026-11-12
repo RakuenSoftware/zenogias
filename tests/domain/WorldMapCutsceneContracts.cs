@@ -19,7 +19,7 @@ internal static class WorldMapCutsceneContracts
         var program = WorldMapProgram.Load(set.Disc(1));
         var packages = new System.Collections.Generic.Dictionary<int, WorldMapPackage>();
         WorldMapPackage Package(int mode) { int record = program.MapRecord(mode, 0); if (!packages.TryGetValue(record, out var package)) packages[record] = package = WorldMapPackage.Load(set, 1, record, program); return package; }
-        int cases = 0, frames = 0, slots = 0, instanceRecords = 0, calls = 0; var modes = new System.Collections.Generic.SortedSet<int>();
+        int cases = 0, frames = 0, slots = 0, instanceRecords = 0, calls = 0, effectFrames = 0; long liveParticles = 0; var modes = new System.Collections.Generic.SortedSet<int>();
         foreach (var expected in document.RootElement.EnumerateArray())
         {
             int mode = expected.GetProperty("mode").GetInt32(); string script = expected.GetProperty("script").GetString()!;
@@ -73,6 +73,13 @@ internal static class WorldMapCutsceneContracts
                 calls += map.Calls.Count;
                 One("distance", map.Distance); One("fade_step", map.FadeStep); One("fade_colour", map.FadeBlend); One("fading", map.Fading);
                 if ((uint)map.Hook != words.GetProperty("hook").GetUInt32()) throw new Exception($"{where}: hook {map.Hook:x8}.");
+                if (words.TryGetProperty("effects", out var effects) && effects[0].GetString() != "")
+                {
+                    var (emitterDigest, particleDigest) = (map.Effects ?? throw new Exception($"{where}: retail runs emitters, the map has none.")).Digests();
+                    if (emitterDigest != effects[0].GetString() || particleDigest != effects[1].GetString() || map.Effects.Live != effects[2].GetInt32())
+                        throw new Exception($"{where}: emitters {emitterDigest} particles {particleDigest} live {map.Effects.Live}, retail {effects[0]} {effects[1]} {effects[2]}.");
+                    effectFrames++; liveParticles += map.Effects.Live;
+                }
                 One("clock", map.Clock); One("enabled", map.Enabled); One("exit_code", map.ExitCode);
                 if (world.RandomSeed != words.GetProperty("seed").GetUInt32()) throw new Exception($"{where}: random seed {world.RandomSeed:x8}, retail {words.GetProperty("seed").GetUInt32():x8}.");
                 frame++; frames++;
@@ -96,7 +103,7 @@ internal static class WorldMapCutsceneContracts
             catch (Exception error) when (error is NotSupportedException or InvalidDataException) { result = "refused: " + error.Message; }
             Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_MODE mode={mode} setup={program.Modes[mode].Update:x8} free={program.Modes[mode].Free:x8} record={program.MapRecord(mode, 0)} base={program.MapRecords[program.MapRecord(mode, 0)].Base} {result}");
         }
-        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_CONTRACT_PASS converted_modes={converted}  cases={cases} frames={frames} task_records={slots} instance_records={instanceRecords} calls={calls} modes={string.Join(',', modes)}");
+        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_CONTRACT_PASS converted_modes={converted}  cases={cases} frames={frames} task_records={slots} instance_records={instanceRecords} calls={calls} effect_frames={effectFrames} live_particles={liveParticles} modes={string.Join(',', modes)}");
     }
     /// <summary>Every cutscene mode's set-up (8..18) as the shared set-up decodes it (WorldMapCutsceneRoutines.Stores)
     /// against the retail routine run by the oracle (--export-setups): the tasks it registers, in order, and every word it
