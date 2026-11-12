@@ -72,6 +72,9 @@ public sealed class FieldControl
     /// field into the record (800a30fc: resume words, then the variable bank copy). 56 (800931cc) and the load screen's
     /// result (80079ee4 / 80079f3c) set it.</summary>
     public bool RecordFrozen;
+    /// <summary>800b2350: fe 68 keeps the controlled actor's script entity +0 here on its walk's first frame (while the word
+    /// is 0) and clears it on arrival (80092d10..80092ddc); 0 at field start (80070900).</summary>
+    public uint WalkKeptFlags;
     /// <summary>800adb05: the field is not drawn (0 at field start, 800708e0). Party organisation's tail sets it
     /// (8007a364) while the field leaves to reload the party: the draw 800752c8 returns at once and 80073d5c skips the actor
     /// pass, so nothing of the old field is drawn again.</summary>

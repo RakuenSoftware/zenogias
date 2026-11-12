@@ -253,7 +253,8 @@ class Sandbox:
         for (address, kind), value in zip(GATES, case['gates']): self.w(address, struct.pack('<' + kind, value))
         self.w(STUB, words(case['disc'], 0, case['screen_point'][0], case['screen_point'][1]) + bytes(0x70))
         self.w(BLOCK, bytes.fromhex(case['block'])); self.w(0x800adbf0, struct.pack('<I', BLOCK))
-        if code[0] == 0x47: self.w(0x800821f4, words(0x03e00008, 0))   # the exit walk's animation call (drawing; not compared)
+        if code[0] == 0x47 or code[:2] == b'\xfe\x68': self.w(0x800821f4, words(0x03e00008, 0))   # the walk's animation call (drawing; not compared)
+        if 'walk_saved' in case: self.w(0x800b2350, struct.pack('<I', case['walk_saved']))   # fe 68's kept +0 word
         # 8009c154 runs; its disc and memory calls are stubbed: the read poll 80028a60 finds the read done, 80070340 (upload)
         # counts at STUB+0x70, 800288ec sizes, 80031bdc allocates, 80028470 / 80029afc / 800320e8 return.
         self.w(0x80028a60, words(0x03e00008, 0x00001021)); self.w(0x800288ec, words(0x03e00008, 0x24020800)); self.w(0x80031bdc, words(0x03e00008, 0x3c028016))
@@ -290,6 +291,7 @@ class Sandbox:
         if 'title' in case: result |= dict(title=[struct.unpack(kind, self.r(address, struct.calcsize(kind)))[0] for address, kind in TITLE_WORDS])
         if 'lights' in case: result |= dict(lights=self.r(LIGHTS, LIGHTS_SIZE).hex(), words21a0=self.r(WORDS21A0, 12).hex())
         if 'seed' in case: result |= dict(seed=struct.unpack('<I', self.r(SEED, 4))[0])
+        if 'walk_saved' in case: result |= dict(walk_saved=struct.unpack('<I', self.r(0x800b2350, 4))[0])
         if 'distance' in case: result |= dict(distance=self.r(0x800b22e2, 0x58).hex())
         if 'actor_colours' in case: result |= dict(actor_colours=[list(self.r(ENTITIES + a * 0x200 + 0xfc, 6)) for a in range(ACTOR_COUNT)])
         if 'margins' in case: result |= dict(margins=list(struct.unpack('<2i', self.r(0x800c3a5c, 8))))
@@ -576,6 +578,7 @@ def camera_instruction(rng, op):
         mode = rng.randrange(4)
         return bytes([0xfe, 0x27, mode]) + (literal_or_variable(rng, [0, 1, 30]) if mode == 0 else b'')
     if op == 0x47: return bytes([op, rng.randrange(256)]) + literal_or_variable(rng, [1, 4, 200]) + literal_or_variable(rng, [0, 3])
+    if op == 0x168: return bytes([0xfe, 0x68]) + bytes(5)   # the point and flags are filled in by main (near the controlled actor)
     if op in (0xb3, 0xb4): return bytes([op]) + (struct.pack('<H', 0x8000 | rng.choice([1, 0x20, 0x3c, 0x7fff])) if rng.random() < 0.7 else struct.pack('<H', variable(rng)))
     if op in (0x14, 0x15): return bytes([op])
     if op in CONTROL_OPS: return bytes([0xfe, op & 0xff])
@@ -624,7 +627,7 @@ def particle_instruction(rng, op):
     raise ValueError(op)
 
 
-CONTROL_OPS = [0x14, 0x15, 0x14f, 0x150, 0x151, 0x152, 0x153, 0x154, 0x13f, 0x125, 0xe5, 0x98, 0x12, 0x5a, 0x5b, 0xb3, 0xb4, 0x47, 0x126, 0x127]
+CONTROL_OPS = [0x14, 0x15, 0x14f, 0x150, 0x151, 0x152, 0x153, 0x154, 0x13f, 0x125, 0xe5, 0x98, 0x12, 0x5a, 0x5b, 0xb3, 0xb4, 0x47, 0x126, 0x127, 0x168]
 CAMERA_OPS = [0xeb, 0xb6, 0xb5, 0xc7, 0xa4, 0xa2, 0xb7, 0xb8, 0xee, 0xec, 0xa0, 0x63, 0xa3, 0x9b, 0x99, 0x60, 0x64, 0xac, 0x61, 0x62, 0x65, 0x66, 0xab, 0x9a, 0xef, 0xad, 0xae, 0x1a8, 0x1a9,
               0xaf, 0xb0, 0xb1, 0xf0, 0x16d, 0x16e, 0x76, 0x77, 0xa1, 0x97, 0xf1, 0x9d, 0xf2, 0xe7, 0xf3, 0xe6, 0x1aa]
 
@@ -699,6 +702,24 @@ def main():
                     case['positions'][c] = [(x0 + round(40 * math.cos(angle)) + rng.randrange(-8, 9)) << 16, case['positions'][c][1], (z0 - round(40 * math.sin(angle)) + rng.randrange(-8, 9)) << 16]
                 elif kind < 0.6:   # standing still: the compared position is the actor's own
                     case['stuck'][c][:3] = [v >> 16 for v in case['positions'][c]]
+            if op == 0x168:   # fe 68: a point near the controlled actor (some at it), the kept word 800b2350, standing still or not
+                case['positions'] = [[rng.randrange(-0x100, 0x100) << 16 | rng.randrange(0x10000) for _ in range(3)] for _ in range(ACTOR_COUNT)]
+                case['gates'][0] = rng.choice([0] * 5 + [1])
+                case['stuck'] = [[rng.randrange(-0x100, 0x100) for _ in range(3)] + [rng.choice([0, 0x3f, 0x40, 0x41, 5])] for _ in range(ACTOR_COUNT)]
+                case['walk_saved'] = rng.choice([0, 0, 0, 0x80, 0x81, 1, rng.randrange(1 << 32)])
+                c = case['controlled']; cx, cz = case['positions'][c][0] >> 16, case['positions'][c][2] >> 16
+                if rng.random() < 0.3: case['stuck'][c][:3] = [v >> 16 for v in case['positions'][c]]
+                near = rng.random() < 0.4
+                x = cx + rng.randrange(-9, 10) if near else rng.randrange(-0x300, 0x300) if rng.random() < 0.8 else rng.randrange(-0x8000, 0x8000)
+                z = cz + rng.randrange(-9, 10) if near else rng.randrange(-0x300, 0x300) if rng.random() < 0.8 else rng.randrange(-0x8000, 0x8000)
+                flags = rng.choice([0xc0, 0xc0, 0x80, 0x40, 0]) | rng.randrange(0x40)
+                vars_ = bytearray.fromhex(case['vars']); operands = b''
+                for value, mask in ((x, 0x80), (z, 0x40)):
+                    if flags & mask: operands += struct.pack('<h', value)
+                    else:
+                        offset = variable(rng); operands += struct.pack('<H', offset)
+                        vars_[offset:offset + 2] = struct.pack("<h", value)
+                case['vars'] = vars_.hex(); case['code'] = (bytes([0xfe, 0x68]) + operands + bytes([flags])).hex()
             if op in (0x10c, 0x13d, 0x13e):
                 case['lights'] = bytes(rng.randrange(256) for _ in range(LIGHTS_SIZE)).hex(); case['words21a0'] = bytes(rng.randrange(256) for _ in range(12)).hex()
                 if op != 0x10c and not bytes.fromhex(case['code'])[10] & 0x80:   # a variable row: one of the rows the runtime takes
