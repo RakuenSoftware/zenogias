@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validate_menu_draw_retail import Machine, P, BASE, lines, texel_rects
 from asset_pipeline.xenogears_disc import XenogearsDisc
+from unicorn import UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_V0
 
 MERCHANT = 1
@@ -41,12 +42,21 @@ def main():
     export = next((a[9:] for a in sys.argv if a.startswith('--export=')), None)
     screens = []
     for name, script in SCRIPTS.items():
-        machine = Merchant(image); machine.run(codes=script)
+        machine = Merchant(image)
+        # 801c7178(row, first, 0, 0): the Buy list cursor's calls, each one tick of its glyph animation (state for the C#
+        # view), counted up to the recorded frame's DrawOTag (80044bd0).
+        ticks = [0, 0]
+        def tick(m, a, s_, _):
+            if machine.a(3) & 0xff == 0: ticks[0] += 1
+        def drawn(m, a, s_, _): ticks[1] = ticks[0]
+        machine.cpu.hook_add(UC_HOOK_CODE, tick, begin=0x801c7178, end=0x801c7178)
+        machine.cpu.hook_add(UC_HOOK_CODE, drawn, begin=0x80044bd0, end=0x80044bd0)
+        machine.run(codes=script)
         frame = [list(struct.unpack('<%dI' % (len(p) // 4), p)) for p in machine.frames[-1]]
         settled = machine.frames[-1] == machine.frames[-2]
         text = [line for words in frame for line in lines(words)]
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
-        screens.append(dict(name=name, script=script, frames=len(machine.frames), settled=settled, lines=text, vram=rects))
+        screens.append(dict(name=name, script=script, frames=len(machine.frames), settled=settled, list_cursor_calls=ticks[1], lines=text, vram=rects))
         print('SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d' % (name, len(machine.frames), settled, len(frame), len(text), len(rects)))
     if export:
         Path(export).write_text(json.dumps(dict(disc=image, screens=screens)))

@@ -1,0 +1,176 @@
+using System;
+using Xeno.Disc;
+
+namespace Xeno.Menu;
+
+/// <summary>One stock row of the merchant's Buy list as 801cdd14 builds it: the encoded item (category * 100h + id), its
+/// price, the widths 80034eac returned for its name and its price, whether the gold covers the price (flag 80h: bright) and the count
+/// chosen for it (work[450h]+4654h + index).</summary>
+public sealed record MenuShopRow(int Item, int Price, int NameWidth, int PriceWidth, bool Affordable, int Chosen);
+
+/// <summary>
+/// The Buy list (801cf780) of an open merchant: the eight rows from the list's first (<paramref name="Scroll"/>), the cursor
+/// row, the stock count ([801d1f50]), the list cursor's ticks (calls of 801c7178 up to the drawn frame), the item under the
+/// cursor with its description width and the count stored in its bank (801ce91c), the characters shown (work+30ch), the
+/// gold panel's three figures (801cd8d0: gold, cost, gold left) and the width of the window's label (801d1fd4[0]).
+/// </summary>
+public sealed record MenuShopBuyView(MenuShopRow?[] Rows, int Cursor, int Scroll, int Count, int ListTicks, int Item, int DescriptionWidth,
+    int Stored, int StoredWidth, int[] Shown, uint Gold, uint Cost, uint Left, int LabelWidth);
+
+/// <summary>
+/// The merchant's Buy list (menu mode 4, kernel directory 16 file 7), linked by its frame routine 801cb014 as 801cabf4 links
+/// it: the window label (801ca404, the text item of 801cbcf0 mode 1), the cursor's draw mode (801c8e28: its glyph is off),
+/// the list cursor (801cab80 over 801c7178), the list element 801ccff4, the scroll bar (801c8ddc over 801c6f30), the dimmed
+/// arc (801ca444), the windows (801c9ab4: slots 2, 3 and 5 of 801cf9b8..801cfa18) and the backdrop (801ca388).
+/// </summary>
+public static class MenuShopBuyScreen
+{
+    /// <summary>The Buy screen's text items (801cf93c: 801cbc88(1, 2, work+6e0h, 801d1fd4)), rendered by 801c5cbc with vbase 2.</summary>
+    public const uint LabelTexts = 0x801d1fd4;
+    public const int Labels = 2, LabelRowBase = 2;
+    /// <summary>801cd6f8's four glyphs (bytes 801d2210, x words 801d2218, y words 801d2230): the count bar and the two
+    /// labels under the portraits, and the cost's sign.</summary>
+    public const uint PanelGlyphs = 0x801d2210, PanelX = 0x801d2218, PanelY = 0x801d2230;
+    /// <summary>801cd5d0: the portraits' x (801d21cc + 4 * shown index) and y a6h.</summary>
+    public const uint PortraitX = 0x801d21cc;
+    /// <summary>801cd8d0's three figures: (x, y) words at 801d2248 (gold), 801d2250 (cost), 801d2258 (gold left).</summary>
+    public const uint GoldPlace = 0x801d2248, CostPlace = 0x801d2250, LeftPlace = 0x801d2258;
+    /// <summary>The stock count word 801c6f30 reads for the scroll bar.</summary>
+    public const uint StockCount = 0x801d1f50;
+    public const int Rows = 8, RowHeight = 0xd, ListTop = 0x32;
+
+    public static void Draw(MenuProgram program, MenuShopBuyView view, MenuOrderTable table)
+    {
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        // 801ca404: the label item 0 (801cbcf0 mode 1 at (ech, 7eh) .. + width, 8bh).
+        Add(Label(view.LabelWidth));
+        // 801c8e28: the cursor's draw mode; its glyph is not linked on this screen ([work+33ch]+4 clear).
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        ListCursor(program, view.Cursor, view.ListTicks, Add);
+        List(program, view, Add);
+        // 801c8ddc: the bar 801c6f30(ch, 32h, 3ch, count, first) built.
+        ScrollBar(program, view.Count, view.Scroll, Add);
+        MenuMainScreen.Arc(program, MenuShopScreen.Buy, packet => Add(MenuArcs.Faded(packet, 0x20)), 3, MenuShopScreen.ArcTable);
+        MenuWindows.Link(program, table, Windows);
+        MenuMainScreen.Backdrop(table);
+    }
+
+    /// <summary>801cf9b8..801cfa18: 801c896c(slot, x, y, w, h, 0, 1, 4, ornament): the list (slot 2, with the ornament), the
+    /// description (slot 3) and the stored count (slot 5), each through the screen's matrix.</summary>
+    public static readonly MenuWindow[] Windows =
+    [
+        new(2, 0xc, 0x2a, 0xc4, 0x74, ScreenMatrix: true, Ornament: true),
+        new(3, 0x20, 0xe, 0xfc, 0x14, ScreenMatrix: true),
+        new(5, 0xe0, 0x7a, 0x40, 0x24, ScreenMatrix: true),
+    ];
+
+    /// <summary>801cbcf0 mode 1 for item 0: its 801c5a7c packet (page 5, texels (0, ((0 + 2)/4)*dh), the even CLUT) at
+    /// (ech, 7eh) to (ech + width, 8bh).</summary>
+    public static MenuPacket Label(int width) =>
+        MenuPacket.TexturedQuad([(0xec, 0x7e), (0xec + width, 0x7e), (0xec, 0x8b), (0xec + width, 0x8b)], [(0, 0), (width, 0), (0, 0xd), (width, 0xd)],
+            MenuPacket.Clut(0, 0x1d1), MenuPacket.Page(0, 0, 0x140, 0), 0x808080, semi: false, raw: false);
+
+    /// <summary>
+    /// 801c7178(row, first, 0, 0): its record (work[444h]) counts calls at +74h; every sixth the phase +70h steps down, wrapping
+    /// from -1 to 4. Glyph 15bh + phase built at the origin and moved by 801c6e90 by (1ch, 32h + row*dh).
+    /// </summary>
+    public static void ListCursor(MenuProgram program, int row, int ticks, Action<MenuPacket> add)
+    {
+        int phase = ((4 - ticks / 6) % 5 + 5) % 5;
+        program.Glyphs.Emit(add, 0x15b + phase, 0x1c, ListTop + row * RowHeight);
+    }
+
+    /// <summary>
+    /// 801c6f30(ch, 32h, 3ch, count, first): glyph 107h at (ch, 32h) stretched by 801c6e90 to 8 wide; fewer than nine rows
+    /// give it 64h high at the top, otherwise 3ch high moved down by ((first*100)/(count-8))*4000/10000.
+    /// </summary>
+    public static void ScrollBar(MenuProgram program, int count, int first, Action<MenuPacket> add)
+    {
+        if (count < 9) { MenuEquipScreen.Bar(program, 0xc, ListTop, 0x64, add); return; }
+        int offset = first * 100 / (count - 8) * 4000 / 10000;
+        MenuEquipScreen.Bar(program, 0xc, ListTop + offset, 0x3c, add);
+    }
+
+    /// <summary>
+    /// 801ccff4 (while [work+33ch]+5ah): 801cd6f8's glyphs (+5a0h), the portraits of 801cd5d0 (+0), the rows of 801cdd14
+    /// (name then price, +3c30h / +4030h + 80h*row), the description (+4430h, while an item is under the cursor), the
+    /// stored count (+45b0h), the gold panel's separator (+3bf0h) and figures (+c80h, +f50h, +1ae0h) and the chosen counts
+    /// of the rows (+1db0h + 140h*row). The equipment comparison of 801ceb3c (+2d0h labels, +3890h pairs, +27b0h / +3020h
+    /// figures) is drawn for character weapons and accessories only, which this view refuses.
+    /// </summary>
+    public static void List(MenuProgram program, MenuShopBuyView view, Action<MenuPacket> add)
+    {
+        for (int i = 0; i < 4; i++) program.Glyphs.Emit(add, program.Byte(PanelGlyphs + (uint)i), program.Word(PanelX + (uint)i * 4), program.Word(PanelY + (uint)i * 4));
+        int shown = 0;
+        foreach (int character in view.Shown) program.Glyphs.Emit(add, 0x14e + character, program.Word(PortraitX + (uint)shown++ * 4), 0xa6);
+        for (int row = 0; row < Rows; row++)
+        {
+            if (view.Rows[row] is not { } item) continue;
+            int y = ListTop + row * RowHeight;
+            add(MenuItemsScreen.Strip(row, 1, item.Affordable, item.NameWidth, 0x24, y));
+            add(MenuItemsScreen.Strip(row, 2, item.Affordable, item.PriceWidth, 0x8c, y));
+        }
+        // 801ceb3c: the description (801c5a7c(+4430h, 0, 0, 0), texels (0, 4eh) by 801c5040, placed at (2ch, 12h)).
+        if (view.Item != 0) add(MenuItemsScreen.Description(view.DescriptionWidth, 0x2c, 0x12));
+        // 801ce91c: the stored count (801c5a7c(+45b0h, 9, 80h, 82h) at (f8h, 8eh)).
+        add(MenuItemsScreen.Strip(9, 2, true, view.StoredWidth, 0xf8, 0x8e));
+        // 801c6d90: the separator (LINE_F2, white) from ([801d2250] - 8, [801d2254] + 9) to ([801d2250] + 4eh, same y).
+        int lineX = program.Word(CostPlace), lineY = program.Word(CostPlace + 4) + 9;
+        add(MenuPacket.Line((lineX - 8, lineY), (lineX + 0x4e, lineY), 0xffffff, semi: false));
+        MenuMainScreen.Figure(program, view.Gold, 0, 9, 0, 0, GoldPlace, byPosition: true, add);
+        MenuMainScreen.Figure(program, view.Cost, 0, 9, 0, 0, CostPlace, byPosition: true, add);
+        MenuMainScreen.Figure(program, view.Left, 0, 9, 0, 0, LeftPlace, byPosition: true, add);
+        // 801ce22c..801ce3dc: a row's chosen count: glyph f1h at (b4h, 36h + row*dh), its tens (when not 0) at bch, its units at c4h.
+        for (int row = 0; row < Rows; row++)
+        {
+            if (view.Rows[row] is not { Chosen: > 0 } item) continue;
+            int y = 0x36 + row * RowHeight;
+            program.Glyphs.Emit(add, 0xf1, 0xb4, y);
+            if (item.Chosen / 10 % 256 != 0) program.Glyphs.Emit(add, item.Chosen / 10 % 256, 0xbc, y);
+            program.Glyphs.Emit(add, item.Chosen % 10, 0xc4, y);
+        }
+    }
+
+    /// <summary>The label texts of the Buy screen (801d1fd4, two bytes).</summary>
+    public static int[] LabelTextIds(MenuProgram program)
+    {
+        var ids = new int[Labels]; for (int i = 0; i < Labels; i++) ids[i] = program.Byte(LabelTexts + (uint)i);
+        return ids;
+    }
+
+    /// <summary>
+    /// The view of the one merchant state's Buy page. Rows (801cdd14): stock index first + row; a character weapon (category 1,
+    /// merchant kind 0, name 80033848), a character accessory (category 2, kind 1, 800337e8) or an item (category 0, kind 2,
+    /// 80033818); the price as five font codes (801cdfa0..801ce054: c3h for leading zeros, 10h + digit) through 80033b34;
+    /// bright while the gold (8006ef58) is not below the price. Stored (801ce91c): the item's first slot in its bank.
+    /// </summary>
+    public static MenuShopBuyView View(XenoDisc disc, MenuProgram program, ShopState shop, int listTicks)
+    {
+        var world = shop.Campaign ?? throw new InvalidOperationException("The merchant is not open.");
+        var text = MenuText.For(disc); var stock = shop.Catalog.Stock; var rows = new MenuShopRow?[Rows];
+        for (int row = 0; row < Rows; row++)
+        {
+            int index = shop.Scroll + row; if (index >= stock.Length) break;
+            var entry = stock[index];
+            rows[row] = new(entry.Item, (int)entry.Price, text.Width(Name(text, entry.Item)), text.Width(text.Price((int)entry.Price)), world.Gold >= entry.Price, shop.Basket[index]);
+        }
+        int cursor = shop.Scroll + shop.Cursor, item = cursor < stock.Length ? stock[cursor].Item : 0;
+        if (item >> 8 != 0) throw new NotSupportedException($"The Buy list's equipment comparison (801ceb3c: +2d0h labels, +3890h pairs, +27b0h / +3020h figures) for {item:x} is not reproduced.");
+        int stored = item == 0 ? 0 : world.Inventory.Quantity(item);
+        var shown = new System.Collections.Generic.List<int>();
+        for (int character = 0; character < 11; character++)
+            if (PartyOrganizationState.Selectable(world, world.Roster.Get(character))) shown.Add(character);
+        uint cost = shop.PurchaseTotal;
+        return new(rows, shop.Cursor, shop.Scroll, stock.Length, listTicks, item, item == 0 ? 0 : text.Width(text.ItemDescription(item & 0xff)),
+            stored, text.Width(text.Quantity(stored)), [.. shown], world.Gold, cost, unchecked(world.Gold - cost), text.Menu(program.Byte(LabelTexts)));
+    }
+
+    /// <summary>The row's name: 80033848 (weapons), 800337e8 (accessories), 80033818 (items).</summary>
+    public static byte[]? Name(MenuText text, int item) => (item >> 8) switch
+    {
+        0 => text.ItemName(item & 0xff),
+        1 => text.WeaponName(item & 0xff),
+        2 => text.AccessoryName(item & 0xff),
+        _ => throw new ArgumentOutOfRangeException(nameof(item)),
+    };
+}

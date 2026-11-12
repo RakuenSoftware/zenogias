@@ -131,6 +131,22 @@ public sealed class MenuVram
     }
 
     /// <summary>
+    /// The merchant's Buy list (801cf780): its labels (801cbc88(1, 2, ..., 801d1fd4) -> 801c5cbc, vbase 2), the rows 801cdd14
+    /// renders (the name in the low bits, the price in the high bits of one 28h x dh upload at (180h + (row&amp;1)*18h,
+    /// 80h + (row/2)*dh), in row order), the description of 801ceb3c (3ch x dh at (140h, 4eh)) and the stored count of
+    /// 801ce91c in the high bits of row 9's place (198h, b4h).
+    /// </summary>
+    public void ShopBuyPage(MenuShopBuyView view, MenuText text)
+    {
+        MenuTexts(MenuShopBuyScreen.LabelTextIds(_program), MenuShopBuyScreen.LabelRowBase);
+        for (int row = 0; row < view.Rows.Length; row++)
+            if (view.Rows[row] is { } item)
+                TextPair(MenuShopBuyScreen.Name(text, item.Item), text.Price(item.Price), 0x180 + (row & 1) * 0x18, 0x80 + (row >> 1) * 0xd, 0x28);
+        if (view.Item != 0) TextPair(text.ItemDescription(view.Item & 0xff), null, 0x140, 0x4e, 0x3c);
+        TextPair(null, text.Quantity(view.Stored), 0x198, 0xb4, 0x28);
+    }
+
+    /// <summary>
     /// The Abilities entry (mode 0): its labels (801dc28c: 801e8018 over 801ea548, vbase 4), 801dc3d8's rows in order (the name in
     /// the low bits, the value's two digits in the high bits of one 28h x dh upload at (180h + (row&amp;1)*18h, 80h + (row/2)*dh);
     /// rows 12 and 13 render only their value, over what the buffer kept) and 801dce60's two description lines (3ch x dh at

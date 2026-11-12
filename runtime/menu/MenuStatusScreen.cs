@@ -159,9 +159,35 @@ public sealed class MenuText
         int tens = quantity / 10 % 256;
         Span<byte> codes = stackalloc byte[XenoNameCodes.SlotBytes]; codes.Clear();
         codes[0] = (byte)(tens == 0 ? 0xc3 : 0x10 + tens); codes[2] = (byte)(quantity - quantity / 10 * 10 + 0x10);
+        return Bytes(codes);
+    }
+    /// <summary>
+    /// 801cdfa0..801ce054 (the merchant's rows): a price as five font codes, the ten-thousands to the tens each 10h + digit
+    /// once a digit was not zero (c3h, a blank, before), the units 10h + price % 10, turned into bytes by 80033b34.
+    /// </summary>
+    public byte[] Price(int price)
+    {
+        Span<byte> codes = stackalloc byte[XenoNameCodes.SlotBytes]; codes.Clear();
+        bool started = false; int at = 0;
+        foreach (int unit in (ReadOnlySpan<int>)[10000, 1000, 100, 10])
+        {
+            int digit = price / unit;
+            if (digit != 0 || started) { codes[at] = (byte)(digit + 0x10); started = true; price -= digit * unit; }
+            else codes[at] = 0xc3;
+            at += 2;
+        }
+        codes[at] = (byte)(price % 10 + 0x10);
+        return Bytes(codes);
+    }
+    private byte[] Bytes(ReadOnlySpan<byte> codes)
+    {
         var bytes = new byte[XenoNameCodes.SlotBytes]; _codes.ToBytes(codes, bytes);
         int end = Array.IndexOf(bytes, (byte)0); return bytes[..(end < 0 ? bytes.Length : end)];
     }
+    /// <summary>80033848: a character weapon's name (system text 23).</summary>
+    public byte[]? WeaponName(int id) => BattleInterfaceSource.Entry(_weapons, id);
+    /// <summary>800337e8: a character accessory's name (system text 17).</summary>
+    public byte[]? AccessoryName(int id) => BattleInterfaceSource.Entry(_accessories, id);
     /// <summary>80033728: menu text <paramref name="id"/> (menu bundle part 3).</summary>
     public int Menu(int id) => Width(BattleInterfaceSource.Entry(_menu, id));
     /// <summary>80033848: a character weapon's name.</summary>
