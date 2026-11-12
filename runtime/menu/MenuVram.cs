@@ -115,12 +115,33 @@ public sealed class MenuVram
         TextPair(Accessory(accessories[2]), null, 0x140, 0x27 + 0xd, 0x28);
     }
 
-    /// <summary>Equip (801e0f78 -> 801de2c8) for a member: its labels (801e8018(6, ..., 801ea558 + character*6) -> the pair
-    /// uploads of 801e7e68, vbase 4) and the member's equipment rows (801d8ea4).</summary>
-    public void EquipPage(int character, int weapon, ReadOnlySpan<int> accessories)
+    /// <summary>Equip (801e0f78 -> 801de2c8(0)): its labels (801e8018(6, ..., 801ea558, the character screen's set) -> the pair
+    /// uploads of 801e7e68, vbase 4) and the rows 801d8ea4 names (<see cref="EquipScreenState.Named"/>: page 0 the weapon and
+    /// accessories, page 1 the four ammunition rows, weapon names).</summary>
+    public void EquipPage(ReadOnlySpan<int> named, int page)
     {
-        Span<int> texts = stackalloc int[6]; for (int i = 0; i < 6; i++) texts[i] = _program.Byte(0x801ea558 + (uint)(character * 6 + i));
-        MenuTexts(texts, 4); EquipmentRows(weapon, accessories);
+        Span<int> texts = stackalloc int[6]; for (int i = 0; i < 6; i++) texts[i] = _program.Byte(0x801ea558 + (uint)i);
+        MenuTexts(texts, 4);
+        if (page == 0) { EquipmentRows(named[0], named[1..]); return; }
+        var system = ResourceContainer.Split(XenoDisc.Unpack(_disc!.DirectoryFile(1, 5)));
+        for (int row = 0; row < 4; row += 2) TextPair(BattleInterfaceSource.Entry(system[23], named[row]), BattleInterfaceSource.Entry(system[23], named[row + 1]), 0x140 + (row / 2 & 1) * 0x20, 0x27 + row / 4 * 0xd, 0x28);
+    }
+
+    /// <summary>
+    /// The Equip list (801de5cc): each candidate with an id, its name (80033848 / 800337e8) in the low bits and its quantity in
+    /// the high bits of one 28h x dh upload at (180h + (i&amp;1)*18h, 80h + (i/2)*dh), in row order; then 801dff5c's three
+    /// description lines (80033728 over work[434h]+a00h + 4*table), each alone in the low bits at (180h + ((line+8)&amp;1)*18h,
+    /// 80h + ((line+8)/2)*dh).
+    /// </summary>
+    public void EquipList(MenuEquipView view, MenuText text)
+    {
+        if (view.Rows != null)
+            for (int i = 0; i < view.Rows.Length; i++)
+                if (view.Rows[i] is { } row)
+                    TextPair(view.ListAccessory ? text.AccessoryName(row.Item) : text.WeaponName(row.Item), text.Quantity(row.Quantity), 0x180 + (i & 1) * 0x18, 0x80 + (i >> 1) * 0xd, 0x28);
+        if (view.Described == 0) return;
+        for (int line = 0; line < 3; line++)
+            TextPair(text.EquipDescription(view.DescribedTable, view.Described, line), null, 0x180 + ((line + 8) & 1) * 0x18, 0x80 + ((line + 8) >> 1) * 0xd, 0x28);
     }
 
     /// <summary>801d8ea4: the equipment rows of a character page, each pair of rows one text pair of 28h x dh words at
@@ -161,6 +182,32 @@ public sealed class MenuVram
                 TextPair(MenuShopBuyScreen.Name(text, item.Item), text.Price(item.Price), 0x180 + (row & 1) * 0x18, 0x80 + (row >> 1) * 0xd, 0x28);
         if (view.Item != 0) TextPair(MenuShopBuyScreen.Description(text, view.Item), null, 0x140, 0x4e, 0x3c);
         TextPair(null, text.Quantity(view.Stored), 0x198, 0xb4, 0x28);
+    }
+
+    /// <summary>
+    /// The Gear merchant's list (801d498c): its labels (801cce90(2, ..., 801d6a2c), vbase 2), 801d2b74's rows (the name in the
+    /// low bits, the price in the high bits of one 28h x dh upload at (180h + (row&amp;1)*18h, 80h + (row/2)*dh)), 801d3c78's
+    /// description (3ch x dh at (140h, 4eh)), and at (198h, b4h) the Gear's present part (801d2950, Tune-up, low bits) or the
+    /// stored count (801d3a80, Buy, high bits).
+    /// </summary>
+    public void GearShopListPage(MenuGearShopListView view, GearShopState shop, MenuText text)
+    {
+        MenuTexts(MenuGearShopListScreen.LabelTextIds(_program), MenuGearShopListScreen.LabelRowBase);
+        for (int row = 0; row < view.Rows.Length; row++)
+            if (view.Rows[row] is { } item)
+                TextPair(text.GearPartName(item.Kind, item.Item), text.Price(item.Price), 0x180 + (row & 1) * 0x18, 0x80 + (row >> 1) * 0xd, 0x28);
+        if (view.Item != 0) TextPair(text.GearPartDescription(view.Kind, view.Item), null, 0x140, 0x4e, 0x3c);
+        if (view.Tune) TextPair(text.GearPartName(view.Kind, shop.Present((GearPartKind)view.Kind)), null, 0x198, 0xb4, 0x28);
+        else TextPair(null, text.Quantity(view.Item == 0 ? 0 : shop.Stored((GearPartKind)view.Kind, view.Item)), 0x198, 0xb4, 0x28);
+    }
+
+    /// <summary>The Gear merchant's Sell list (801d2054): 801d18f8's rows (name low bits, count held high bits, at the Buy rows'
+    /// places) and 801d1304's name and sale price of the part under the cursor (3ch x dh at (140h, 4eh)).</summary>
+    public void GearShopSalePage(GearShopState shop, GearShopSale sale, MenuText text)
+    {
+        for (int row = 0; row < 8 && sale.Scroll + row < sale.Items.Length; row++)
+            TextPair(text.GearPartName(sale.Kind, sale.Items[sale.Scroll + row]), text.Price(sale.Held[sale.Scroll + row]), 0x180 + (row & 1) * 0x18, 0x80 + (row >> 1) * 0xd, 0x28);
+        if (sale.CursorItem is int item and not 0) TextPair(text.GearPartName(sale.Kind, item), text.Price((int)shop.SalePrice(sale.Kind, item)), 0x140, 0x4e, 0x3c);
     }
 
     /// <summary>

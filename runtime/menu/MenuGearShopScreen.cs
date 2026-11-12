@@ -58,7 +58,7 @@ public static class MenuGearShopScreen
     /// raw off at 20h, additive, as the main menu's 801ceca8), the options (801cb2e8 = 801cf308: labels, then orbs), the
     /// Gear's panel and the merchant's mark.
     /// </summary>
-    public static void Main(MenuProgram program, XenoFont font, MenuGearShopView view, MenuOrderTable table)
+    public static void Main(MenuProgram program, XenoFont font, MenuGearShopView view, MenuOrderTable table, MenuGearShopDecorations? decorations = null)
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
         if (view.Option is { } option)
@@ -81,9 +81,53 @@ public static class MenuGearShopScreen
         }
         else if (view.ArcUndimmed) MenuMainScreen.Arc(program, view.Cursor, packet => Add(MenuArcs.Undimmed(packet)), Entries, ArcTable);
         else MenuMainScreen.Arc(program, view.Cursor, Add, Entries, ArcTable);
+        // 801ce82c: the decorations while they run (+65h: retracting after a sub-screen, 801cff18), then the panel (+66h).
+        decorations?.Draw(program, Add);
         Panel(program, view, Add);
         // 801c7340: the merchant's mark, glyph 166h at (108h, 18h), linked by 801c94cc([work+454h]+80h).
         program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
+    }
+
+    /// <summary>The Gear merchant's unfold: 801cd310(5, its arc table), five steps over the four entries.</summary>
+    public const int UnfoldSteps = 5;
+
+    /// <summary>
+    /// The Gear merchant's opening, frame by frame: the arc unfold (801cd310 = 801e8474, two frames a step) under the panel and
+    /// the merchant's mark, the cursor's draw mode alone; a frame with the two marks 164h / 165h added; then the loop
+    /// (<see cref="Main"/>). Returns false while it lasts.
+    /// </summary>
+    public static bool Opening(MenuProgram program, XenoFont font, MenuGearShopView view, int frame, MenuOrderTable table)
+    {
+        if (frame > UnfoldSteps * 2) { Main(program, font, view, table); return true; }
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        if (frame == UnfoldSteps * 2) for (int i = 0; i < 2; i++) program.Glyphs.Emit(Add, 0x164 + i, program.Word(MarkX + (uint)i * 4), 0x64);
+        MenuMainScreen.ArcUnfold(program, Math.Min(frame / 2 + 1, UnfoldSteps), UnfoldSteps, Add, Entries, ArcTable);
+        Panel(program, view, Add);
+        program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
+        return false;
+    }
+
+    /// <summary>The frames the options' unfold (801cd56c) shows: <see cref="MenuArcs.OptionFrames"/>.</summary>
+    public static int OptionFrames(int count) => MenuArcs.OptionFrames(count);
+
+    /// <summary>
+    /// Confirm on an entry: a frame with the arc dimmed and nothing else of the cursor's (no text item, the cursor's draw mode
+    /// alone), then 801cd56c(variant): round k = 1, 2, ... builds the orbs of options 0..k-1 (two frames), then their labels
+    /// (two frames), each at (a0h, 96h), linked as the settled options (labels, then orbs: 801cb2e8); the round that meets an
+    /// absent option (ffffh) shows no frame. <paramref name="frame"/> 0 is the dimmed frame. Returns false while it lasts.
+    /// </summary>
+    public static bool OptionsOpening(MenuProgram program, XenoFont font, MenuGearShopView view, int count, int frame, MenuOrderTable table)
+    {
+        if (frame > OptionFrames(count)) { Main(program, font, view, table); return true; }
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        for (int i = 0; i < 2; i++) program.Glyphs.Emit(Add, 0x164 + i, program.Word(MarkX + (uint)i * 4), 0x64);
+        MenuMainScreen.Arc(program, view.Cursor, packet => Add(MenuArcs.Faded(packet, 0x20)), Entries, ArcTable);
+        MenuArcs.OptionsUnfold(program, OptionTable + (uint)(view.Cursor * 32), frame, Add);
+        Panel(program, view, Add);
+        program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
+        return false;
     }
 
     /// <summary>

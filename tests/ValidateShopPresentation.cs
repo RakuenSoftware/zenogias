@@ -101,6 +101,8 @@ public partial class ValidateShopPresentation : Node
                 else
                 {
                     if (loop.Shop.Press(1)!=Error.Ok || loop.Shop.Press(4)!=Error.Ok) throw new InvalidOperationException("Original sell-category drawing failed.");
+                    // 801cc278: the categories unfold first; presses meanwhile are lost.
+                    for (int frame=0;loop.Shop.Opening && frame<600;frame++) loop.Shop._PhysicsProcess(1d/60);
                     for (int down=0;down<3;down++) if (loop.Shop.Press(1)!=Error.Ok) throw new InvalidOperationException("Original sell-category cursor drawing failed.");
                     var equippedDrawing=loop.Shop.Press(4);if (equippedDrawing!=Error.Ok) throw new InvalidOperationException("Original equipment-selector drawing failed: "+equippedDrawing);
                     if (shop.Page!=ShopPage.Equipped || shop.EquippedCount!=2 || !ReferenceEquals(shop.EquippedChoices[0],fei) || !ReferenceEquals(shop.EquippedChoices[1],world.Roster.Get(2))) throw new InvalidOperationException("Equipped selection does not refer to the active character.");

@@ -31,7 +31,9 @@ public static class MenuAbilitiesScreen
     private const int Entry = MenuMainScreen.ElementEntry;
     public const int Rows = 14, Cells = 12;
 
-    public static void Draw(MenuProgram program, MenuAbilitiesView view, MenuOrderTable table)
+    /// <summary>The Abilities entry; opened from Status's options (<paramref name="fromStatus"/>), Status's three options stay
+    /// linked after the dimmed arc with the cursor's orb on Abilities (801e8b4c's row of the main cursor, option 1).</summary>
+    public static void Draw(MenuProgram program, MenuAbilitiesView view, MenuOrderTable table, bool fromStatus = false)
     {
         void Add(MenuPacket packet) => table.Add(Entry, packet);
         foreach (var label in view.Labels) Add(Label(program, label));
@@ -41,6 +43,7 @@ public static class MenuAbilitiesScreen
         MenuMarkers.Draw(program, 2, view.ListedMembers, Add);
         MenuWindows.Link(program, table, Windows(program, view.Kind));
         MenuArcs.Dimmed(program, view.MainCursor, Add);
+        if (fromStatus) MenuArcs.Options(program, 0, view.MainCursor, (int)StatusOption.Abilities, StatusScreenState.Options, Add);
         MenuMainScreen.Backdrop(table);
     }
 

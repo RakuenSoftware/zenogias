@@ -10,7 +10,7 @@ namespace Xeno;
 /// <summary>
 /// The one campaign as the retail save record (names in font codes): the card file's content (<see cref="XenoMemoryCard"/>).
 /// Field offsets are New Game's (<see cref="XenoNewGame"/>: character records +0x26c, Gear records +0x978, abilities
-/// +0x16c0, gold +0x1924, party +0x1d30..+0x1d36, banks, ammunition +0x22b8, locks +0x2318); values are read and written
+/// +0x16c0, gold +0x1924, party +0x1d30..+0x1d36, the slots' in-Gear bytes +0x22b1..+0x22b3, banks, ammunition +0x22b8, locks +0x2318); values are read and written
 /// through the campaign's own field bindings (<see cref="CharacterState.BindDiscFields"/>), so each field has one meaning.
 /// Also: names +20*n, variables 0..0x3ff at +0x1930, the world-map words +0x1820..+0x182a, +0x1836 and +0x182c..+0x1856, the record-overwrite and
 /// deathblow bits of +0x22b6, the resume words +0x231a..+0x2322 and the enemy-AI words at +0x2324 (written by the card
@@ -19,7 +19,7 @@ namespace Xeno;
 /// </summary>
 public static class XenoSaveRecord
 {
-    public const int Size = XenoMemoryCard.RecordSize, Variables = 0x1930, VariableBytes = 0x400, Flags22b6 = 0x22b6, Resume = 0x231a;
+    public const int Size = XenoMemoryCard.RecordSize, Variables = 0x1930, VariableBytes = 0x400, Flags22b6 = 0x22b6, Resume = 0x231a, MountedBytes = 0x22b1;
 
     private sealed class Fields : FlowStateSchema<CharacterState, int>
     {
@@ -91,6 +91,8 @@ public static class XenoSaveRecord
         for (int slot = 0; slot < 3; slot++)
             if (slot == guest) party[slot] = XenoWorld.FieldGuest; else if (index < world.Roster.Active.Count) party[slot] = (byte)world.Roster.Active[index++].Id;
         party.CopyTo(record.AsSpan(0x1d34));
+        // +0x22b1 + slot: the slot's in-Gear byte (fe 41 / fe 42, the Gear entry's boarding 801e27f0; the battle reads it, 801e40d4).
+        for (int slot = 0; slot < 3; slot++) record[MountedBytes + slot] = party[slot] < XenoNewGame.Characters && world.Roster.Get(party[slot]).Mounted ? (byte)1 : (byte)0;
         BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(0x1924), world.Gold);
         for (int address = 0; address < VariableBytes; address += 2) W16(record, Variables + address, world.Variables.Read(address, false));
         foreach (var (category, ids, quantities, count) in XenoNewGame.InventoryBanks)
@@ -144,6 +146,7 @@ public static class XenoSaveRecord
         }
         for (int address = 0; address < VariableBytes; address += 2) world.Variables.Write(address, U16(record, Variables + address));
         int flags = U16(record, Flags22b6); world.RecordOverwrites = (ushort)(flags & 0x3000); world.AdvancedDeathblows = (flags & 0x4000) != 0;
+        for (int slot = 0; slot < 3; slot++) if (record[0x1d34 + slot] is var id && id < XenoNewGame.Characters) world.Roster.Get(id).Mounted = record[MountedBytes + slot] != 0;
         var map = world.WorldMap;
         for (int word = 0; word < map.Saved.Length; word++) map.Saved[word] = U16(record, 0x1820 + word * 2);
         map.Resume = U16(record, 0x1836);

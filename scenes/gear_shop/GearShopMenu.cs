@@ -9,9 +9,9 @@ namespace Xeno;
 
 /// <summary>
 /// The Gear merchant (menu mode 5) over the campaign's Gear records: the one <see cref="GearShopState"/> takes the pad; the
-/// first screen and every entry's options are drawn by the Gear merchant program's routines (<see cref="MenuGearShopScreen"/>
-/// over <see cref="MenuVram"/>, through the engine's polygon canvas over the 320 x 224 frame). The parts lists and their
-/// questions behind the options (801d5a60's sub-screens) are not reimplemented yet and still show as a list.
+/// first screen, every entry's options and the sub-screens behind them (the lists, Sell, Fuel and their questions) are drawn
+/// by the Gear merchant program's routines (<see cref="MenuGearShopScreen"/>, <see cref="MenuGearShopListScreen"/> over
+/// <see cref="MenuVram"/>, through the engine's polygon canvas over the 320 x 224 frame).
 /// </summary>
 public partial class GearShopMenu : CanvasLayer
 {
@@ -22,23 +22,28 @@ public partial class GearShopMenu : CanvasLayer
     private PresentationReceipt _receipt;
     private TitleLoop _loop=null!;
     private bool _fieldProcessing;
-    private Control? _root;
-    private VBoxContainer _content=null!;
-    private Label _status=null!;
-    /// <summary>Arc: the retail first screen or options; the rest: the sub-screens behind an option.</summary>
-    private enum Page : byte { Arc,Stock,Sell,Confirm,Partial }
-    private Page _page;
-    private GearPartKind _category;
-    private int _choice;
-    private bool _service,_selling;
     private MenuProgram? _program;
     private XenoFont? _font;
     private MenuVram? _vram;
     private XenoDisc? _disc;
     private int _vramPilot=-1,_vramTexts=-1;
+    private string _vramPage="";
     private CanvasLayer? _retailLayer;
     private ScreenPolygonCanvas? _retailCanvas;
     private readonly MenuFramePresenter _presenter=new();
+    /// <summary>The scan decorations while a sub-screen shows (801cf33c's animators), drawn from a random source of their own.</summary>
+    private MenuGearShopDecorations _decorations=new();
+    private bool _decorating;
+    private readonly Random _decorationRandom=new();
+    /// <summary>801c78ec's calls since the list or sale opened (the list cursor's glyph phase) and the 60 Hz accumulator.</summary>
+    private int _listTicks,_messageFrames;
+    /// <summary>The frame of the opening on show (<see cref="MenuGearShopScreen.Opening"/>), -1 once the loop runs.</summary>
+    private int _openingFrame=-1;
+    /// <summary>The frame of the options' unfold on show (<see cref="MenuGearShopScreen.OptionsOpening"/>), -1 when none.</summary>
+    private int _optionsFrame=-1;
+    /// <summary>The opening's frames (the arc unfolding, the marks) are on show; presses are lost meanwhile.</summary>
+    public bool Opening => _state!=null && (_openingFrame>=0 || _optionsFrame>=0);
+    private double _accumulator;
     public bool IsOpen => _state!=null;
     public GearShopState? State => _state;
     /// <summary>The packets of the retail frame shown last (null while a sub-screen list shows).</summary>
@@ -48,25 +53,25 @@ public partial class GearShopMenu : CanvasLayer
     {
         if(IsOpen || owner.ScriptState?.GearShop is not { Receipt:{ } receipt,Campaign:not null } state)return Error.InvalidParameter;
         _loop=GetNode<TitleLoop>("/root/TitleLoop");_owner=owner;_state=state;_closed=null;_receipt=receipt;_fieldProcessing=owner.Field.IsPhysicsProcessing();
-        _loop.Paused=true;owner.Field.SetPhysicsProcess(false);Prepare();_page=Page.Arc;ShowPage();return Error.Ok;
+        _loop.Paused=true;owner.Field.SetPhysicsProcess(false);Prepare();ShowPage();return Error.Ok;
     }
     /// <summary>A disc field's Gear merchant (menu request 5): <paramref name="state"/> already holds the request;
     /// <paramref name="closed"/> runs once the player leaves (the menu service's tail).</summary>
     public Error OpenDisc(GearShopState state,in PresentationReceipt receipt,Action closed)
     {
         if(IsOpen || state.Receipt!=receipt || state.Campaign==null)return Error.InvalidParameter;
-        _loop=GetNode<TitleLoop>("/root/TitleLoop");_owner=null;_state=state;_closed=closed;_receipt=receipt;Prepare();_page=Page.Arc;ShowPage();return Error.Ok;
+        _loop=GetNode<TitleLoop>("/root/TitleLoop");_owner=null;_state=state;_closed=closed;_receipt=receipt;Prepare();ShowPage();return Error.Ok;
     }
     public void Close()
     {
-        var state=_state;if(state==null)return;var owner=_owner;var receipt=_receipt;var closed=_closed;Clear();HideRetail();_owner=null;_state=null;_closed=null;
+        var state=_state;if(state==null)return;var owner=_owner;var receipt=_receipt;var closed=_closed;HideRetail();_owner=null;_state=null;_closed=null;
         if(owner==null){state.Finish(receipt);closed?.Invoke();return;}
         if(owner.ScriptEvents!=null)owner.Field.SetPhysicsProcess(_fieldProcessing);
         _loop.FieldGearShopFinished(owner,receipt);
     }
     public void Cancel(FieldView owner,in PresentationReceipt receipt)
     {
-        if(_owner!=owner || _receipt!=receipt)return;Clear();HideRetail();_owner=null;_state=null;
+        if(_owner!=owner || _receipt!=receipt)return;HideRetail();_owner=null;_state=null;
         if(owner.ScriptEvents!=null)owner.Field.SetPhysicsProcess(_fieldProcessing);
     }
 
@@ -78,7 +83,7 @@ public partial class GearShopMenu : CanvasLayer
         {
             _program=MenuProgram.Load(disc,8);_font=XenoFont.Load(disc);_vram=new MenuVram(_program,_font,disc);_disc=disc;_presenter.Vram=_vram.Vram;
         }
-        _vramPilot=_vramTexts=-1;
+        _vramPilot=_vramTexts=-1;_vramPage="";_decorations=new();_decorating=false;_listTicks=0;_accumulator=0;_openingFrame=0;_optionsFrame=-1;
         if(_retailLayer==null || !IsInstanceValid(_retailLayer))
         {
             // Above the field's scene and dialogue layers, as the main menu.
@@ -104,8 +109,28 @@ public partial class GearShopMenu : CanvasLayer
         }
         int gear=state.Pilot!.Gear.Id;
         if(gear!=_vramPilot){var names=XenoNames.Load(_disc!);vram.GearShopName(world.Names.Resolve(gear+0xb,names[gear+0xb]));_vramPilot=gear;}
-        var table=new MenuOrderTable();
-        MenuGearShopScreen.Main(program,_font!,MenuGearShopScreen.View(state),table);
+        var table=new MenuOrderTable();var disc=_disc!;var text=MenuText.For(disc);
+        if(state.Sale is { } sale)
+        {
+            Page("sale",()=>{Portraits(world);vram.GearShopSalePage(state,sale,text);});
+            if(state.Question is { } asked){Page("sale-q"+asked.Message,()=>vram.MessageLines(asked.Message));MenuGearShopListScreen.Question(program,_font!,state.Selection,asked,_decorations,table);}
+            else{vram.GearShopSalePage(state,sale,text);MenuGearShopListScreen.Sale(program,state,_decorations,_listTicks,disc,table);}
+        }
+        else if(state.List!=null)
+        {
+            var view=MenuGearShopListScreen.View(disc,program,state,_decorations,_listTicks);
+            Page("list",()=>Portraits(world));
+            if(state.Question is { } asked){Page("list-q"+asked.Message,()=>vram.MessageLines(asked.Message));MenuGearShopListScreen.Question(program,_font!,state.Selection,asked,_decorations,table);}
+            else{vram.GearShopListPage(view,state,text);MenuGearShopListScreen.Draw(program,view,table);}
+        }
+        else if(state.Refuelling && state.Question is { } fuel)
+        {
+            Page("fuel-q"+fuel.Message,()=>vram.MessageLines(fuel.Message));
+            MenuGearShopListScreen.Question(program,_font!,state.Selection,fuel,_decorations,table,world.Gold);
+        }
+        else if(_openingFrame>=0){_vramPage="";if(MenuGearShopScreen.Opening(program,_font!,MenuGearShopScreen.View(state),_openingFrame,table))_openingFrame=-1;}
+        else if(_optionsFrame>=0 && state.Options){_vramPage="";if(MenuGearShopScreen.OptionsOpening(program,_font!,MenuGearShopScreen.View(state),state.OptionCount,_optionsFrame,table))_optionsFrame=-1;}
+        else{_vramPage="";MenuGearShopScreen.Main(program,_font!,MenuGearShopScreen.View(state),table,_decorating?_decorations:null);}
         _presenter.Invalidate();
         var shown=_retailCanvas!.Show(_presenter.Polygons(table.Drawn()),MenuFramePresenter.Frame);
         if(shown!=Error.Ok)throw new InvalidOperationException($"The Gear merchant frame was refused by the canvas: {shown}.");
@@ -116,130 +141,83 @@ public partial class GearShopMenu : CanvasLayer
         DrawnFrame=null;
         if(_retailLayer!=null && IsInstanceValid(_retailLayer))_retailLayer.Visible=false;
     }
-    private void Clear()
+    /// <summary>A sub-screen's VRAM uploads (once per page: the portraits of 801d0220, a question's message lines).</summary>
+    private void Page(string page,Action upload){if(_vramPage==page)return;upload();_vramPage=page;}
+    private void Portraits(XenoWorld world)
     {
-        if(_root!=null){RemoveChild(_root);_root.QueueFree();_root=null;}
+        for(int slot=0;slot<3;slot++)if(world.PartyRecord(slot) is { } member)_vram!.Portrait(slot,member.Id);
     }
 
     /// <summary>
-    /// One pad code on the retail screens (1 down, 3 up, 4 confirm, 5 cancel, 9 R1, 10 L1): the first screen's and the options'
-    /// moves (<see cref="GearShopState.Move"/>), the pilot switch, Confirm on Exit or Cancel on the first screen closing, Confirm
-    /// on another entry opening its options and Confirm on an option opening its sub-screen.
+    /// One pad code (0 Right, 1 down, 2 Left, 3 up, 4 confirm, 5 cancel, 9 R1, 10 L1) through the one state: the first screen's
+    /// and the options' moves (<see cref="GearShopState.Move"/>), the pilot switch, Confirm on Exit or Cancel on the first screen
+    /// closing, Confirm on an entry opening its options, Confirm on an option opening its list (Buy, Tune-up's parts), Sell's
+    /// list or Fuel's question; the lists, the sale and the questions take their own codes.
     /// </summary>
     public Error Press(int code)
     {
-        if(_state is not { } state || _page!=Page.Arc)return Error.InvalidParameter;
-        if(code is 9 or 10){state.CyclePilot(code);}
+        if(_state is not { } state)return Error.InvalidParameter;
+        if(_openingFrame>=0 || _optionsFrame>=0)return Error.Ok;
+        bool sub=state.List!=null || state.Sale!=null || state.Refuelling;
+        if(state.Sale!=null)state.SalePress(code);
+        else if(state.List!=null)state.ListPress(code);
+        else if(state.Refuelling)state.QuestionPress(code);
+        else if(code is 9 or 10){state.CyclePilot(code);}
         else if(code==4 && !state.Options)
         {
             if(state.Selection==0){Close();return Error.Ok;}
-            state.OpenOptions(MenuGearShopScreen.OptionCount(_program!,state.Selection));
+            // 801cd56c: the options unfold over the next frames.
+            if(state.OpenOptions(MenuGearShopScreen.OptionCount(_program!,state.Selection))){_optionsFrame=0;_accumulator=0;}
         }
         else if(code==4)
         {
-            OpenOption(state);return Error.Ok;
+            bool opened=state.Selection==1?state.OpenSale():state.Selection==3 && state.Option==3?state.OpenFuel():state.OpenList();
+            // 801cfc60: Confirm on an option starts the decorations.
+            if(opened){_decorations.Start();_decorating=true;_listTicks=0;_messageFrames=0;_vramPage="";_vramTexts=-2;}
         }
         else if(code==5 && !state.Options){Close();return Error.Ok;}
         else state.Move(code);
+        // 801cff18: leaving a sub-screen retracts them.
+        if(sub && state.List==null && state.Sale==null && !state.Refuelling)_decorations.Close();
         ShowPage();return Error.Ok;
     }
 
-    /// <summary>The option chosen: Buy (0 Parts, 1 Weapons) and Sell (the same) list the Gear accessories or weapons; Tune-up
-    /// (0 Armor, 1 Frame, 2 Engine, 3 Fuel) lists the upgrades or asks for the refuel.</summary>
-    private void OpenOption(GearShopState state)
-    {
-        int option=state.Option;
-        switch(state.Selection)
-        {
-            case 2:_selling=false;_category=option==0?GearPartKind.Accessory:GearPartKind.Weapon;_page=Page.Stock;break;
-            case 1:_selling=true;_category=option==0?GearPartKind.Accessory:GearPartKind.Weapon;_page=Page.Sell;break;
-            case 3:
-                if(option==3){_service=true;_page=Page.Confirm;}
-                else{_selling=false;_category=option==0?GearPartKind.Armour:option==1?GearPartKind.Frame:GearPartKind.Engine;_page=Page.Stock;}
-                break;
-            default:return;
-        }
-        ShowPage();
-    }
-
-    private void Button(string text,Action pressed,bool disabled=false)
-    {
-        var button=new Button { Text=text,Disabled=disabled,FocusMode=Control.FocusModeEnum.All,CustomMinimumSize=new Vector2(0,34) };
-        button.Pressed+=pressed;_content.AddChild(button);
-    }
     private void ShowPage()
     {
-        var state=State??throw new InvalidOperationException("The Gear merchant lost its invocation.");var world=state.Campaign!;var pilot=state.Pilot!;var gear=pilot.Gear;
-        Clear();
-        if(_page==Page.Arc){DrawRetail(state);return;}
-        HideRetail();
-        _root=new Control();_root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);AddChild(_root);
-        var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);
-        var margin=new MarginContainer();margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
-        var layout=new VBoxContainer();margin.AddChild(layout);
-        layout.AddChild(new Label {Text=$"{state.Equipment.PilotName(pilot.Id)}   HP {gear.Hp}/{gear.MaxHp}   Fuel {gear.Fuel}/{gear.MaxFuel}   Gold {world.Gold}"});
-        var scroll=new ScrollContainer {SizeFlagsVertical=Control.SizeFlags.ExpandFill};layout.AddChild(scroll);_content=new VBoxContainer {SizeFlagsHorizontal=Control.SizeFlags.ExpandFill};scroll.AddChild(_content);
-        if(_page==Page.Stock)
-        {
-            bool any=false;for(int row=0;row<state.Merchant.Stock.Length;row++)
-            {
-                var stock=state.Merchant.Stock[row];if(stock.Kind!=_category)continue;any=true;int choice=row;
-                long cost=stock.Kind<=GearPartKind.Engine?state.UpgradeCost(stock.Kind,stock.Item):state.Price(stock.Kind,stock.Item);
-                bool unavailable=stock.Kind<=GearPartKind.Engine && !state.Compatible(stock.Kind,stock.Item);
-                Button($"{state.Name(stock.Kind,stock.Item)}  {cost} G{(stock.Kind<=GearPartKind.Engine?" after trade-in":"")}\n{state.Description(stock.Kind,stock.Item)}",()=>{_choice=choice;_service=false;_page=Page.Confirm;ShowPage();},unavailable);
-            }
-            if(!any)_content.AddChild(new Label {Text="No stock available."});
-            Button("Back",Back);
-        }
-        else if(_page==Page.Sell)
-        {
-            int bank=_category==GearPartKind.Weapon?3:4;bool any=false;
-            for(int slot=0;slot<world.Inventory.Categories[bank].Length;slot++)
-            {
-                var item=world.Inventory.Categories[bank][slot];if(item.Item==0 || item.Quantity<=0)continue;any=true;int choice=slot;
-                Button($"{state.Name(_category,item.Item)} x{item.Quantity}  {state.Price(_category,item.Item)>>1} G",()=>{_choice=choice;_service=false;_page=Page.Confirm;ShowPage();});
-            }
-            if(!any)_content.AddChild(new Label {Text="No parts to sell."});
-            Button("Back",Back);
-        }
-        else
-        {
-            string prompt;
-            if(_page==Page.Partial)prompt="Not enough money. Buy as much fuel as possible?";
-            else if(_service)prompt=$"Restore HP and fuel for {state.ServiceCost} G?";
-            else if(_selling)prompt="Sell this part?";
-            else
-            {
-                var selected=state.Merchant.Stock[_choice];
-                long cost=selected.Kind<=GearPartKind.Engine?state.UpgradeCost(selected.Kind,selected.Item):state.Price(selected.Kind,selected.Item);
-                prompt=$"Buy {state.Name(selected.Kind,selected.Item)} for {cost} G?";
-            }
-            _content.AddChild(new Label {Text=prompt,AutowrapMode=TextServer.AutowrapMode.WordSmart});
-            Button("No",Back);
-            Button("Yes",()=>
-            {
-                GearShopResult result;
-                if(_service)result=state.Service(_page==Page.Partial);
-                else result=_selling?state.Sell(_category,_choice):state.Buy(_choice);
-                if(_service && result==GearShopResult.InsufficientGold){_page=Page.Partial;ShowPage();return;}
-                _service=false;_page=Page.Arc;ShowPage();
-                GD.Print("GEAR_SHOP_RESULT "+(result==GearShopResult.Ok?"Done.":result==GearShopResult.InsufficientGold?"Not enough money.":result==GearShopResult.InventoryFull?"No room for more parts.":"Unable to complete this transaction."));
-            });
-        }
-        _status=new Label();layout.AddChild(_status);
-        foreach(var child in _content.GetChildren())if(child is Button {Disabled:false} button){button.GrabFocus();break;}
+        var state=State??throw new InvalidOperationException("The Gear merchant lost its invocation.");
+        DrawRetail(state);
     }
-    /// <summary>A sub-screen left: back to the options it was opened from.</summary>
-    private void Back(){_service=false;_page=Page.Arc;ShowPage();}
+
+    /// <summary>60 frames a second: the list cursor's ticks while a list shows and 801cf33c's animators while they run.</summary>
+    public override void _PhysicsProcess(double delta)
+    {
+        if(_state is not { } state || _program==null)return;
+        if(_openingFrame>=0 || _optionsFrame>=0)
+        {
+            _accumulator+=delta*60;bool advanced=false;
+            while(_accumulator>=1-.000001 && (_openingFrame>=0 || _optionsFrame>=0)){_accumulator-=1;if(_openingFrame>=0)_openingFrame++;else _optionsFrame++;advanced=true;}
+            if(advanced)DrawRetail(state);
+            if(_openingFrame<0 && _optionsFrame<0)_accumulator=0;
+            return;
+        }
+        if(!_decorating && state.List==null && state.Sale==null && !state.Refuelling)return;
+        _accumulator+=delta*60;bool stepped=false;
+        while(_accumulator>=1-.000001)
+        {
+            _accumulator-=1;stepped=true;
+            if(state.List!=null || state.Sale!=null)_listTicks++;
+            // 801cca40 mode 0 ("HP and fuel are at max."): the message closes on any press or after 3ch frames.
+            if(state.Refuelling && state.Question is {Answer:GearShopAnswer.None} && ++_messageFrames>=0x3c){_messageFrames=0;state.QuestionPress(4);_decorations.Close();}
+            if(_decorating)_decorations.Tick(_program,state.Selection*4+state.Option,(lo,hi)=>hi-lo>=0xff?_decorationRandom.Next(256):lo+_decorationRandom.Next(256)%(hi-lo+1));
+            if(_decorations.Lines==0 && _decorations.Box==0 && _decorations.Blips[0]==0 && _decorations.Blips[1]==0)_decorating=false;
+        }
+        if(stepped)DrawRetail(state);
+    }
+
     public override void _Input(InputEvent @event)
     {
         if(!IsOpen)return;
-        if(_page!=Page.Arc)
-        {
-            if(@event.IsActionPressed("ui_cancel")){GetViewport().SetInputAsHandled();Back();}
-            return;
-        }
-        int code=@event.IsAction("ui_down")?1:@event.IsAction("ui_up")?3:@event.IsAction("ui_accept")?4:@event.IsAction("ui_cancel")?5:@event.IsAction("ui_page_down")?9:@event.IsAction("ui_page_up")?10:-1;
+        int code=@event.IsAction("ui_right")?0:@event.IsAction("ui_down")?1:@event.IsAction("ui_left")?2:@event.IsAction("ui_up")?3:@event.IsAction("ui_accept")?4:@event.IsAction("ui_cancel")?5:@event.IsAction("ui_page_down")?9:@event.IsAction("ui_page_up")?10:-1;
         if(code<0)return;GetViewport().SetInputAsHandled();if(!@event.IsPressed() || @event.IsEcho())return;
         var result=Press(code);if(result!=Error.Ok)_loop.FieldFailed("Original Gear merchant input failed: "+result);
     }

@@ -162,8 +162,9 @@ public sealed class EquipScreenState
     private XenoWorld? _world;
     // Registers of the loop: the member (s7), cursor (sp+0x70) and scroll (sp+0x78) last shown, whether the next change
     // is written into the record (sp+0x48), and the confirm forced into the next frame (sp+0x58).
-    private int _shownMember,_shownCursor,_shownTop;
-    private bool _preview,_forced;
+    private int _shownMember,_shownCursor,_shownTop,_shownRow;
+    private bool _preview,_forced,_refresh;
+    private readonly int[] _named=new int[CharacterEquipRules.Rows];
     public EquipScreenState(CharacterEquipmentCatalog equipment) { _equipment=equipment; }
     public bool IsOpen => _world!=null;
     /// <summary>The party slot being edited (s4).</summary>
@@ -185,8 +186,21 @@ public sealed class EquipScreenState
     public CharacterDisplayStats Shown { get; private set; }
     public CharacterDisplayStats Before => _snapshot.Shown;
     public int Recalculations { get; private set; }
+    /// <summary>work[35ch]+32f2h: a value of an open list's preview differed from the snapshot (801d8d3c); the compare bars
+    /// and changes stay linked for every row until the list closes (801e0f20).</summary>
+    public bool Compared { get; private set; }
+    /// <summary>The item 801dff5c describes (its three lines in the lower-left window): the hovered candidate after each
+    /// recalculation, the row's equipped item when the row or member changes. 0 describes nothing.</summary>
+    public int Described { get; private set; }
+    /// <summary>The table of <see cref="Described"/>: an accessory (800337e8) or a weapon (80033848).</summary>
+    public bool DescribedAccessory { get; private set; }
+    /// <summary>The row ids the equipment names show (801d8ea4 at the loop's head, fp: on entry, a new member, the list
+    /// opened, a page switch); a preview written into the record later does not change them.</summary>
+    public ReadOnlySpan<int> Named => _named;
+    /// <summary>The kind of the candidate list last built (801de5cc): its rows name accessories, else weapons.</summary>
+    public bool ListAccessory { get; private set; }
     /// <summary>The next frame acts without input: a change is still to be shown, or a confirm is forced.</summary>
-    public bool Settling => IsOpen && (_forced || Member!=_shownMember || Cursor!=_shownCursor || Top!=_shownTop);
+    public bool Settling => IsOpen && (_forced || _refresh || Member!=_shownMember || Cursor!=_shownCursor || Top!=_shownTop || Row!=_shownRow);
     public int Candidate(int index) => _ids[index];
     public int Quantity(int index) => _quantities[index];
     /// <summary>The id a row holds now: a weapon-table id for row 0 and for the ammunition page, an accessory id otherwise.</summary>
@@ -200,7 +214,7 @@ public sealed class EquipScreenState
         if(IsOpen || menu.Campaign is not { } world || (uint)member>=MainMenuState.PartySlots || menu.Party[member]<0)return false;
         if(world.Inventory.Categories.Length<=CharacterEquipRules.AccessoryBank || world.Inventory.Categories[CharacterEquipRules.WeaponBank].Length!=100 || world.Inventory.Categories[CharacterEquipRules.AccessoryBank].Length!=200)return false;
         _world=world;menu.Party.CopyTo(_party);Member=member;Page=Row=Cursor=Top=MaxTop=Count=0;ListOpen=_preview=_forced=false;
-        _shownMember=_shownCursor=_shownTop=None;Shown=default;_snapshot.Take(Character,Shown);return true;
+        _shownMember=_shownCursor=_shownTop=_shownRow=None;Compared=false;_refresh=true;Described=0;Shown=default;_snapshot.Take(Character,Shown);return true;
     }
     /// <summary>801d9704 with its third argument clear: the next or previous listed slot, wrapping.</summary>
     private int Step(int slot,int direction)
@@ -210,18 +224,22 @@ public sealed class EquipScreenState
     }
     private void CloseList()
     {
-        // 801e0ef8: the next frame recalculates without writing a candidate.
-        Cursor=Top=0;ListOpen=false;_shownCursor=None;_shownMember=None;_preview=false;
+        // 801e0ef8 (s7 = ffh on both ways out, 801e0dfc / 801e0e28): the next frame rebuilds the list, recalculates without
+        // writing a candidate and describes the row again; the compare flag is cleared (801e0f20).
+        Cursor=Top=0;ListOpen=false;_shownCursor=None;_shownMember=None;_preview=false;Compared=false;
     }
     /// <summary>One original frame. Returns false once the screen has been left.</summary>
     public bool Frame(int code)
     {
         if(!IsOpen)return false;
         bool member=Member!=_shownMember;
+        // 801e0680: fp or a new member: the equipment names (801d8ea4) and label strips (801de474) of the page.
+        if(_refresh || member){for(int row=0;row<_named.Length;row++)_named[row]=Equipped(row);_refresh=false;}
         // 801e06c4: a new scroll position or member rebuilds the list from the snapshot.
         if(Top!=_shownTop || member)
         {
             Count=CharacterEquipRules.Candidates(_equipment,Bank,Character.Id,Row,Page,_snapshot,_ids,_quantities);MaxTop=Math.Max(Count-CharacterEquipRules.Visible,0);
+            ListAccessory=!WeaponRow;
         }
         // 801e0788: a new cursor, scroll position or member previews the hovered candidate and recalculates the record.
         if(Cursor!=_shownCursor || Top!=_shownTop || member)
@@ -229,7 +247,13 @@ public sealed class EquipScreenState
             if(_preview)CharacterEquipRules.Field(Character,Row,Page)=_ids[Top+Cursor];
             _preview=true;_equipment.Recalculate(Character);Shown=CharacterEquipmentCatalog.Display(Character);Recalculations++;
             _shownCursor=Cursor;_shownTop=Top;
+            // 801d8644 with the list open: a value unlike the snapshot's sets the compare flag.
+            if(ListOpen && !Shown.Equals(_snapshot.Shown))Compared=true;
+            // 801e0864: 801dff5c(row, cursor, top, page, .., 0) describes the candidate under the cursor.
+            Described=_ids[Top+Cursor];DescribedAccessory=!WeaponRow;
         }
+        // 801e088c: a new row or member describes the row's equipped item (801dff5c with its flag set) and moves the row cursor.
+        if(Row!=_shownRow || member){Described=Equipped(Row);DescribedAccessory=!WeaponRow;_shownRow=Row;}
         _shownMember=Member;
         // 801e0b90: a new weapon on character 4 confirms the ammunition page's first row by itself.
         if(_forced){_forced=false;code=4;}
@@ -238,10 +262,10 @@ public sealed class EquipScreenState
             // Jump table 801c515c.
             switch(code)
             {
-                case 0:case 2:if(Character.Id==CharacterEquipRules.Gunner){Page^=1;Row=0;}break;
+                case 0:case 2:if(Character.Id==CharacterEquipRules.Gunner){Page^=1;Row=0;_shownRow=None;_refresh=true;}break;
                 case 1:Row=Row+1<CharacterEquipRules.Rows?Row+1:0;break;
                 case 3:Row=Row>0?Row-1:CharacterEquipRules.Rows-1;break;
-                case 4:_snapshot.Take(Character,Shown);ListOpen=true;Cursor=Top=0;_shownCursor=_shownTop=None;break;
+                case 4:_snapshot.Take(Character,Shown);ListOpen=true;Cursor=Top=0;_shownCursor=_shownTop=None;_refresh=true;break;
                 case 5:_world=null;return false;
                 case 9:case 10:
                     int next=Step(Member,code==9?1:-1);
@@ -260,7 +284,7 @@ public sealed class EquipScreenState
             case 4:
                 if(CharacterEquipRules.Confirm(_world!,Character,Row,Page,_snapshot))
                 {
-                    Page^=1;_forced=true;CharacterEquipRules.Unload(_world!.Inventory.Categories[CharacterEquipRules.WeaponBank],Character);
+                    Page^=1;_forced=true;_refresh=true;CharacterEquipRules.Unload(_world!.Inventory.Categories[CharacterEquipRules.WeaponBank],Character);
                 }
                 _snapshot.Take(Character,Shown);CloseList();break;
         }

@@ -68,6 +68,8 @@ public partial class ValidateDiscMenus : Node
             await Tap("battle_medium");
             for (int frame = 0; frame < 60 && !loop.MainMenu.IsOpen; frame++) { await Frame(); Fail(loop); }
             if (!loop.MainMenu.IsOpen) throw new Exception($"The menu button did not open the main menu (800adb64={menus.Request:x2}).");
+            // The opening (arc unfold, panels sliding, windows): presses are lost until it ends; a few of its frames captured.
+            for (int frame = 0; loop.MainMenu.Opening; frame++) { if (frame is 6 or 14 or 24 or 36) await Capture($"opening-{frame}"); await Frame(); if (frame > 600) throw new Exception("The menu's opening never ended."); }
             GD.Print($"DISC_MENUS main_menu open request=80 parameter={menus.Parameter} cursor={loop.MainMenu.State.Cursor} members={loop.MainMenu.State.Members} leader={loop.MainMenu.Catalog!.Names[loop.MainMenu.State.Party[0]]}");
             await Capture("main");
             async Task Enter(MainMenuEntry entry, string name)
@@ -76,6 +78,8 @@ public partial class ValidateDiscMenus : Node
                 await Tap("ui_accept"); await Seconds(0.3);
                 GD.Print($"DISC_MENUS {name} status=\"{loop.MainMenu.Status.Replace('\n', ' ')}\"");
                 await Capture(name);
+                // Equip's list over the third row (Martial Cap: the blank row that removes it previewed against the snapshot).
+                if (entry == MainMenuEntry.Equip) { await Tap("ui_down"); await Tap("ui_down"); await Tap("ui_accept"); await Seconds(0.3); GD.Print($"DISC_MENUS equip_list open={loop.MainMenu.Equip?.ListOpen} row={loop.MainMenu.Equip?.Row} compared={loop.MainMenu.Equip?.Compared}"); await Capture("equip-accessory"); await Tap("ui_cancel"); await Seconds(0.2); }
                 for (int i = 0; i < 4 && loop.MainMenu.IsOpen && !(loop.MainMenu.State.Cursor == (int)entry && loop.MainMenu.Status == "" && loop.MainMenu.State.IsOpen && TopLevel(loop.MainMenu)); i++) await Tap("ui_cancel");
             }
             await Enter(MainMenuEntry.Items, "items");
@@ -106,6 +110,7 @@ public partial class ValidateDiscMenus : Node
             if (!loop.Shop.IsOpen) throw new Exception($"The merchant did not open (800adb64={menus.Request:x2}, 8004f350={menus.Pending}; actor {talk} object={target.ObjectFlags:x4} flags4={target.Flags4:x8} pc={target.Pc:x4} current={target.CurrentSlot} slots={string.Join(",", target.Slots.Select(s => $"{s.Priority}@{s.Pc:x4}"))}).");
             var shop = loop.Shop.State!;
             GD.Print($"DISC_MENUS shop open merchant={shop.Catalog.Merchant} stock={shop.Catalog.Stock.Length} gold={shop.MoneyOwned} parameter={menus.Parameter} pending={menus.Pending}");
+            for (int frame = 0; loop.Shop.Opening; frame++) { if (frame == 3) await Capture("shop-opening-3"); await Frame(); if (frame > 600) throw new Exception("The merchant's opening never ended."); }
             await Seconds(0.3); await Capture("shop");
             GD.Print($"DISC_MENUS shop_frame page=main lines={loop.Shop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1}");
             await Tap("ui_accept"); await Seconds(0.3); await Capture("shop-buy");
@@ -141,6 +146,7 @@ public partial class ValidateDiscMenus : Node
                 await Seconds(0.5); await Tap("battle_medium");
                 for (int frame = 0; frame < 60 && !loop.MainMenu.IsOpen; frame++) { await Frame(); Fail(loop); }
                 if (!loop.MainMenu.IsOpen) throw new Exception("The menu button did not open the main menu after the merchant.");
+                while (loop.MainMenu.Opening) await Frame();
                 while (loop.MainMenu.State.Cursor != (int)MainMenuEntry.Items) await Tap("ui_up");
                 await Tap("ui_accept"); await Seconds(0.5); await Capture("items-bag");
                 await Tap("ui_right"); await Seconds(0.3); await Capture("items-bag-right");
@@ -164,6 +170,8 @@ public partial class ValidateDiscMenus : Node
         var shop = loop.GearShop.State!;
         string GearFrame(string page) => $"DISC_MENUS gear_frame page={page} entry={shop.Selection} options={shop.Options} option={shop.Option} pilot={shop.Pilot!.Id} lines={loop.GearShop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1} drawn_by={(loop.GearShop.DrawnFrame != null ? "menu_program" : "none")}";
         GD.Print($"DISC_MENUS gear_shop open merchant={shop.Merchant.Merchant} parameter={menus.Parameter} pilot={shop.Pilot!.Id} gear={shop.Pilot.Gear.Id}");
+        // The opening (the arc unfolding, the marks): presses are lost until it ends.
+        for (int frame = 0; loop.GearShop.Opening; frame++) { if (frame is 2 or 6) await Capture($"gear-opening-{frame}"); await Frame(); if (frame > 600) throw new Exception("The Gear merchant's opening never ended."); }
         await Seconds(0.3); await Capture("gear-main"); GD.Print(GearFrame("main"));
         await Tap("ui_up"); await Seconds(0.2); await Capture("gear-main-up"); GD.Print(GearFrame("main_up"));
         await Tap("ui_down"); await Tap("ui_down"); await Seconds(0.2); await Capture("gear-main-down"); GD.Print(GearFrame("main_down"));
@@ -171,6 +179,15 @@ public partial class ValidateDiscMenus : Node
         await Tap("ui_cancel"); await Seconds(0.3); await Capture("gear-buy-back"); GD.Print(GearFrame("buy_back"));
         await Tap("ui_up"); await Tap("ui_accept"); await Seconds(0.3); await Capture("gear-tune"); GD.Print(GearFrame("tune"));
         await Tap("ui_down"); await Seconds(0.2); await Capture("gear-tune-moved"); GD.Print(GearFrame("tune_moved"));
+        // The sub-screens behind the options: Tune-up's Engine (the list), back; Buy's Parts with Confirm on nothing chosen; Sell's
+        // Parts; Fuel's question.
+        await Tap("ui_accept"); await Seconds(1.5); await Capture("gear-tune-engine"); GD.Print(GearFrame("tune_engine") + $" list={shop.List?.Kind}");
+        await Tap("ui_cancel"); await Seconds(0.8); await Tap("ui_cancel"); await Seconds(0.3);
+        await Tap("ui_down"); await Tap("ui_accept"); await Seconds(0.3); await Tap("ui_accept"); await Seconds(1.5); await Capture("gear-buy-parts"); GD.Print(GearFrame("buy_parts") + $" list={shop.List?.Kind} rows={shop.List?.Items.Length}");
+        await Tap("ui_cancel"); await Seconds(0.8); await Tap("ui_cancel"); await Seconds(0.3);
+        await Tap("ui_down"); await Tap("ui_accept"); await Seconds(0.3); await Tap("ui_accept"); await Seconds(1.5); await Capture("gear-sell-parts"); GD.Print(GearFrame("sell_parts") + $" sale={shop.Sale?.Items.Length}");
+        await Tap("ui_cancel"); await Seconds(0.8); await Tap("ui_cancel"); await Seconds(0.3);
+        await Tap("ui_up"); await Tap("ui_up"); await Tap("ui_accept"); await Seconds(0.3); await Tap("ui_accept"); await Seconds(1.0); await Capture("gear-fuel"); GD.Print(GearFrame("fuel") + $" question={shop.Question?.Message:x2}");
         while (loop.GearShop.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
         for (int frame = 0; frame < 30; frame++) { await Frame(); Fail(loop); }
         GD.Print($"DISC_MENUS gear_shop closed request={menus.Request:x2} pending={menus.Pending} paused={loop.Paused}");

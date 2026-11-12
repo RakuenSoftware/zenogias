@@ -82,6 +82,25 @@ public static class MenuWindows
         add(MenuPacket.DrawMode(MenuPacket.Page(0, 0, top.PageX, top.PageY), false, false, 0));
     }
 
+    /// <summary>
+    /// A slot flagged for linking (work[33ch]+20h+slot) before 801d397c has built it: 801d0c78 links its packets as the
+    /// program's set-up left them (801e53cc: every vertex 0, projected to the screen's centre (a0h, 70h); the edges raw with
+    /// texels 0 and colour ffffffh, their pages and CLUTs set; the grey fill; the draw mode) and no corners, into the entry its
+    /// record's +718h holds before the build: 0, the last drawn.
+    /// </summary>
+    public static void Unbuilt(MenuProgram program, MenuOrderTable table, int slot, int entry = 0)
+    {
+        void Add(MenuPacket packet) => table.Add(entry, packet);
+        (int, int)[] centre = [(0xa0, 0x70), (0xa0, 0x70), (0xa0, 0x70), (0xa0, 0x70)];
+        (int, int)[] origin = [(0, 0), (0, 0), (0, 0), (0, 0)];
+        var top = Edge(program, 0xfe);
+        foreach (var source in new[] { top, Edge(program, 0x103), Edge(program, 0x100), Edge(program, 0x101) })
+            for (int part = 0; part < 2; part++)
+                Add(MenuPacket.TexturedQuad(centre, origin, MenuPacket.Clut(source.ClutX, source.ClutY), MenuPacket.Page(source.Depth, 0, source.PageX, source.PageY), 0xffffff, semi: false, raw: true));
+        Add(MenuPacket.ShadedQuad(centre, [Grey, Grey, Grey, Grey], semi: true));
+        Add(MenuPacket.DrawMode(MenuPacket.Page(0, 0, top.PageX, top.PageY), false, false, 0));
+    }
+
     /// <summary>(n - 16) / 2, rounded toward zero (801d3ff8: srl 31, addu, sra 1).</summary>
     private static int Half(int size) { int span = (short)(size - 16); return (span + (int)((uint)span >> 31)) >> 1; }
 

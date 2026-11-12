@@ -41,6 +41,28 @@ internal static class MenuDrawContracts
             if (first < 0) first = Math.Min(drawn.Length, expected.Length);
             failures.Add($"screen {name}: {drawn.Length} lines drawn, {expected.Length} retail; first difference at {first}:\n  retail {(first < expected.Length ? expected[first] : "-")}\n  drawn  {(first < drawn.Length ? drawn[first] : "-")}");
         }
+        int animatedFrames = 0, animated = 0;
+        foreach (var screen in cases.RootElement.GetProperty("screens").EnumerateArray())
+        {
+            if (!screen.TryGetProperty("frame_lines", out var frames) || frames.ValueKind != JsonValueKind.Array) continue;
+            string name = screen.GetProperty("name").GetString()!; int frame = 0, before = failures.Count;
+            foreach (var retail in frames.EnumerateArray())
+            {
+                var expected = retail.EnumerateArray().Select(static line => line.GetString()!).ToArray();
+                var drawn = Animated(name, disc, program, screen, frame);
+                if (drawn == null) { failures.Add($"screen {name}: no frame-by-frame drawing"); break; }
+                int first = Enumerable.Range(0, Math.Min(drawn.Length, expected.Length)).FirstOrDefault(i => drawn[i] != expected[i], -1);
+                if (first >= 0 || drawn.Length != expected.Length)
+                {
+                    if (first < 0) first = Math.Min(drawn.Length, expected.Length);
+                    failures.Add($"screen {name} frame {frame}: {drawn.Length} lines drawn, {expected.Length} retail; first difference at {first}:\n  retail {(first < expected.Length ? expected[first] : "-")}\n  drawn  {(first < drawn.Length ? drawn[first] : "-")}");
+                    break;
+                }
+                frame++;
+            }
+            if (failures.Count == before) { animated++; animatedFrames += frame; Console.WriteLine($"MENU_DRAW_FRAMES screen={name} frames={frame} equal"); }
+        }
+        if (animated != 0) Console.WriteLine($"XENO_MENU_DRAW_FRAMES_PASS screens={animated} frames={animatedFrames}");
         if (cases.RootElement.TryGetProperty("wearers", out var wearers)) Wearers(disc, wearers, failures);
         foreach (var failure in failures) Console.WriteLine("MENU_DRAW_FAIL " + failure);
         if (failures.Count != 0) throw new Exception($"{failures.Count} menu screens differ from the retail menu program.");
@@ -116,10 +138,27 @@ internal static class MenuDrawContracts
         foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()))
         {
             if (code == 8) continue;
+            if (shop.Sale != null) { if (!shop.SalePress(code)) throw new Exception($"The Gear merchant's sale does not model pad code {code} here."); continue; }
+            if (shop.Refuelling) { shop.QuestionPress(code); continue; }
+            if (shop.List != null) { if (!shop.ListPress(code)) throw new Exception($"The Gear merchant's list does not model pad code {code} here."); continue; }
             if (code == 4 && !shop.Options) { if (!shop.OpenOptions(MenuGearShopScreen.OptionCount(MenuProgram.Load(disc, 8), shop.Selection))) throw new Exception("The Gear merchant's options did not open."); continue; }
+            if (code == 4) { if (!(shop.Selection == 1 ? shop.OpenSale() : shop.Selection == 3 && shop.Option == 3 ? shop.OpenFuel() : shop.OpenList())) throw new Exception("The Gear merchant's option did not open."); continue; }
             if (!shop.Move(code)) throw new Exception($"The Gear merchant does not model pad code {code} here.");
         }
         return shop;
+    }
+
+    /// <summary>The decorations of the Gear merchant oracle's session: started by the option's Confirm (801cfc60), then the
+    /// recorded frames of 801cf33c run with the values 8001bd40 returned to them in retail (the oracle's "decoration_random").</summary>
+    private static MenuGearShopDecorations GearDecorations(MenuProgram program, GearShopState shop, JsonElement screen)
+    {
+        var decorations = new MenuGearShopDecorations(); decorations.Start();
+        var values = screen.GetProperty("decoration_random").EnumerateArray().Select(static v => v.GetInt32()).ToArray(); int next = 0;
+        int frames = screen.GetProperty("decoration_frames").GetInt32();
+        for (int frame = 0; frame < frames; frame++)
+            decorations.Tick(program, shop.Selection * 4 + shop.Option, (lo, hi) => next < values.Length ? values[next++] : throw new Exception("The decorations drew more random values than retail."));
+        if (next != values.Length) throw new Exception($"The decorations drew {next} random values, retail {values.Length}.");
+        return decorations;
     }
 
     private static int Step(PartyOrganizationState state, int rows) { state.Move(rows); return 0; }
@@ -244,13 +283,117 @@ internal static class MenuDrawContracts
         return MenuAbilitiesScreen.View(disc, program, abilities, state.Cursor, listed, screen.GetProperty("list_cursor_calls").GetInt32());
     }
 
+    /// <summary>The oracle's Equip script: Down twice (Exit -> Status -> Equip), Confirm: Equip on the first listed member;
+    /// then each press after that Confirm is one frame of the screen, each change shown on the frames after it.</summary>
+    private static EquipScreenState EquipPlayed(XenoDisc disc, MainMenuState state, JsonElement screen)
+    {
+        state.Press(MainMenuInput.Down); state.Press(MainMenuInput.Down);
+        var equip = new EquipScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
+        if (!equip.Open(state, state.Member)) throw new Exception("Equip did not open.");
+        while (equip.Settling) equip.Frame(EquipScreenState.NoInput);
+        bool open = false;
+        foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()))
+        {
+            if (open && code != 8) { if (!equip.Frame(code)) throw new Exception("Equip closed before the script ended."); while (equip.Settling) equip.Frame(EquipScreenState.NoInput); }
+            open |= code == 4;
+        }
+        return equip;
+    }
+
+    /// <summary>The oracle's Gear script: Up twice (Exit -> File -> Gear), Confirm: the first member with a Gear; then each press
+    /// after that Confirm into the one Gear screen state.</summary>
+    private static GearScreenState GearPlayed(XenoDisc disc, MainMenuState state, JsonElement screen)
+    {
+        state.Press(MainMenuInput.Up); state.Press(MainMenuInput.Up);
+        var gear = new GearScreenState(DiscMenuCatalogs.For(disc).MainMenu.Gear!);
+        if (!gear.Open(state)) throw new Exception("Gear did not open.");
+        bool open = false;
+        foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()))
+        {
+            if (open && code != 8) gear.Press(code);
+            open |= code == 4;
+        }
+        return gear;
+    }
+
+    /// <summary>
+    /// Frame <paramref name="frame"/> of a Gear merchant session as the program shows it: its opening (the pad is read, not
+    /// acted on), then the loop, where the code read in a frame acts on the next (a Confirm on an entry: the options' unfold,
+    /// whose frames read the pad without acting on it).
+    /// </summary>
+    private static void GearFrame(XenoDisc disc, XenoWorld world, JsonElement screen, int frame, MenuOrderTable table)
+    {
+        var program = MenuProgram.Load(disc, 8); var font = XenoFont.Load(disc); var catalogs = DiscMenuCatalogs.For(disc);
+        var shop = new GearShopState(catalogs.GearEquipment, catalogs.GearMerchants);
+        if (!shop.Request(world, new PresentationReceipt(-1, 0, 1), screen.TryGetProperty("merchant", out var m) ? m.GetInt32() : 1)) throw new Exception("The Gear merchant did not open.");
+        var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).ToArray();
+        int opening = MenuGearShopScreen.UnfoldSteps * 2 + 1, unfolding = -1, unfoldFrom = 0;
+        for (int k = 0; k <= frame; k++)
+        {
+            if (k == frame)
+            {
+                if (k < opening) MenuGearShopScreen.Opening(program, font, MenuGearShopScreen.View(shop), k, table);
+                else if (unfolding >= 0) MenuGearShopScreen.OptionsOpening(program, font, MenuGearShopScreen.View(shop), shop.OptionCount, k - unfoldFrom, table);
+                else MenuGearShopScreen.Main(program, font, MenuGearShopScreen.View(shop), table);
+                return;
+            }
+            if (k < opening - 1) continue;
+            if (unfolding >= 0) { if (k - unfoldFrom >= MenuGearShopScreen.OptionFrames(shop.OptionCount)) unfolding = -1; else continue; }
+            int code = k < codes.Length ? codes[k] : 8; if (code == 8) continue;
+            if (code == 4 && !shop.Options) { shop.OpenOptions(MenuGearShopScreen.OptionCount(program, shop.Selection)); unfolding = 0; unfoldFrom = k + 1; continue; }
+            shop.Move(code);
+        }
+    }
+
+    /// <summary>Frame <paramref name="frame"/> of a merchant session: its opening, then the loop (the pad read in a frame acts on
+    /// the next); Confirm on Sell: the categories' unfold.</summary>
+    private static void ShopFrame(XenoDisc disc, XenoWorld world, JsonElement screen, int frame, MenuOrderTable table)
+    {
+        var program = MenuProgram.Load(disc, 7); var font = XenoFont.Load(disc);
+        var shop = new ShopState(DiscMenuCatalogs.For(disc).Merchants);
+        if (!shop.Request(world, new PresentationReceipt(-1, 0, 1), 1)) throw new Exception("Merchant 1 did not open.");
+        var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).ToArray();
+        int opening = MenuShopScreen.UnfoldSteps * 2 + 1, unfoldFrom = -1;
+        for (int k = 0; k <= frame; k++)
+        {
+            if (k == frame)
+            {
+                if (k < opening) MenuShopScreen.Opening(program, font, shop.Selection, k, table);
+                else if (shop.Page == ShopPage.Categories) MenuShopScreen.CategoriesOpening(program, font, shop.Category, unfoldFrom < 0 ? int.MaxValue : k - unfoldFrom, table);
+                else if (shop.Page == ShopPage.Main) MenuShopScreen.Main(program, font, shop.Selection, table);
+                else throw new Exception($"The merchant's page {shop.Page} has no frame-by-frame drawing.");
+                return;
+            }
+            if (k < opening - 1) continue;
+            if (unfoldFrom >= 0) { if (k - unfoldFrom >= MenuArcs.OptionFrames(MenuShopScreen.Categories)) unfoldFrom = -1; else continue; }
+            int code = k < codes.Length ? codes[k] : 8; if (code == 8) continue;
+            var before = shop.Page; shop.Press(code, world.PartyFrameMask);
+            if (before == ShopPage.Main && shop.Page == ShopPage.Categories) unfoldFrom = k + 1;
+        }
+    }
+
+    /// <summary>Frame <paramref name="frame"/> of an animated screen (the oracle's recording from the program's start).</summary>
+    private static string[]? Animated(string name, XenoDisc disc, MenuProgram program, JsonElement screen, int frame)
+    {
+        var world = Played(disc, screen); var table = new MenuOrderTable();
+        var state = new MainMenuState(); state.Open(world, 0, RequestMode(screen));
+        switch (name)
+        {
+            case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
+            case "shop-main" or "shop-sell-categories": ShopFrame(disc, world, screen, frame, table); break;
+            case "gear-main" or "gear-buy" or "gear-tune": GearFrame(disc, world, screen, frame, table); break;
+            default: return null;
+        }
+        return table.Drawn().SelectMany(static packet => packet.Lines()).ToArray();
+    }
+
     private static string[]? Draw(string name, XenoDisc disc, MenuProgram program, JsonElement screen)
     {
         var world = Played(disc, screen); var table = new MenuOrderTable();
         var state = new MainMenuState(); state.Open(world, 0, RequestMode(screen));
         switch (name)
         {
-            case "main": MenuMainScreen.Draw(program, MenuViews.Main(world, state.Party, state.Cursor, 0), table); break;
+            case "main" or "main-party": MenuMainScreen.Draw(program, MenuViews.Main(world, state.Party, state.Cursor, 0), table); break;
             case "status":
             {
                 // The oracle's script: Down (Exit -> Status), Confirm.
@@ -263,6 +406,15 @@ internal static class MenuDrawContracts
             // The Gear merchant (tests/validate_gear_shop_draw_retail.py, merchant 1): its first screen, the oracle's moves.
             case "gear-main" or "gear-main-up" or "gear-main-down" or "gear-buy" or "gear-sell" or "gear-tune" or "gear-tune-moved" or "gear-buy-back":
                 MenuGearShopScreen.Main(MenuProgram.Load(disc, 8), XenoFont.Load(disc), MenuGearShopScreen.View(GearMerchant(disc, world, screen)), table); break;
+            // The Gear merchant's lists (801d498c): Buy's Parts and Weapons, Tune-up's Armor, Frame and Engine.
+            case "gear-buy-parts" or "gear-buy-weapons" or "gear-tune-armor" or "gear-tune-frame" or "gear-tune-engine" or "gear-buy-chosen" or "gear-buy-confirm" or "gear-buy-confirm-yes" or "gear-buy-cancel" or "gear-tune-confirm" or "gear-tune-confirm-no" or "gear-sell-parts" or "gear-sell-chosen" or "gear-sell-confirm" or "gear-sell-cancel" or "gear-fuel" or "gear-fuel-yes" or "gear-fuel-full" or "gear-tune-notice":
+            {
+                var gearProgram = MenuProgram.Load(disc, 8); var shop = GearMerchant(disc, world, screen);
+                if (shop.Question is { } question) { MenuGearShopListScreen.Question(gearProgram, XenoFont.Load(disc), shop.Selection, question, GearDecorations(gearProgram, shop, screen), table, shop.Refuelling ? world.Gold : null); break; }
+                if (shop.Sale != null) { MenuGearShopListScreen.Sale(gearProgram, shop, GearDecorations(gearProgram, shop, screen), screen.GetProperty("list_cursor_calls").GetInt32(), disc, table); break; }
+                if (shop.List == null) { MenuGearShopScreen.Main(gearProgram, XenoFont.Load(disc), MenuGearShopScreen.View(shop), table); break; }
+                MenuGearShopListScreen.Draw(gearProgram, MenuGearShopListScreen.View(disc, gearProgram, shop, GearDecorations(gearProgram, shop, screen), screen.GetProperty("list_cursor_calls").GetInt32()), table); break;
+            }
             case "shop-main": MenuShopScreen.Main(MenuProgram.Load(disc, 7), XenoFont.Load(disc), 2, table); break;
             case "shop-sell-categories" or "shop-sell-categories-moved":
             {
@@ -286,15 +438,10 @@ internal static class MenuDrawContracts
                 MenuShopQuestionScreen.Draw(merchant, XenoFont.Load(disc), message, shop.Confirmation, total, shop.Selection, table); break;
             }
             case "shop-buy" or "shop-buy-chosen" or "shop-buy-weapon" or "shop-buy-scrolled": { var merchant = MenuProgram.Load(disc, 7); MenuShopBuyScreen.Draw(merchant, MenuShopBuyScreen.View(disc, merchant, Merchant(disc, world, screen), screen.GetProperty("list_cursor_calls").GetInt32()), table); break; }
-            case "equip":
+            case "equip" or "equip-list" or "equip-accessory" or "equip-bag" or "equip-bag-moved" or "equip-bag-chosen" or "equip-bag-next" or "equip-bag-third":
             {
-                // The oracle's script: Down twice (Exit -> Status -> Equip), Confirm: Equip on the first listed member.
-                state.Press(MainMenuInput.Down); state.Press(MainMenuInput.Down);
-                var equip = new EquipScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
-                if (!equip.Open(state, state.Member)) throw new Exception("Equip did not open.");
-                equip.Frame(EquipScreenState.NoInput);
                 int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
-                MenuEquipScreen.Draw(program, MenuEquipScreen.View(disc, program, equip, state.Cursor, listed), table); break;
+                MenuEquipScreen.Draw(program, MenuEquipScreen.View(disc, program, EquipPlayed(disc, state, screen), state.Cursor, listed, screen.GetProperty("list_cursor_calls").GetInt32()), table); break;
             }
             case "items" or "items-bag" or "items-bag-right":
             {
@@ -302,16 +449,28 @@ internal static class MenuDrawContracts
                 // are retail's calls of 801db0a8 up to the recorded frame.
                 MenuItemsScreen.Draw(program, ItemsView(disc, program, world, state, screen), table); break;
             }
-            case "gear":
-            {
-                // The oracle's script: Up twice (Exit -> File -> Gear), Confirm: the first member with a Gear.
-                state.Press(MainMenuInput.Up); state.Press(MainMenuInput.Up);
-                var gear = new GearScreenState(DiscMenuCatalogs.For(disc).MainMenu.Gear!);
-                if (!gear.Open(state)) throw new Exception("Gear did not open.");
-                MenuGearScreen.Draw(program, MenuGearScreen.View(disc, program, gear, state, 0), table); break;
-            }
+            case "gear" or "gearpage-mounted" or "gearpage-weapon":
+                MenuGearScreen.Draw(program, MenuGearScreen.View(disc, program, GearPlayed(disc, state, screen), state, 0), table); break;
             case "file" or "file-save" or "file-saved" or "file-block" or "file-block-moved" or "file-ask" or "file-ask-yes" or "file-finished":
                 MenuFileScreen.Draw(program, FileView(disc, world, screen, print: true), table, XenoFont.Load(disc)); break;
+            // Equip and Abilities chosen on Status's options (the arc stays on Status).
+            case "status-equip":
+            {
+                state.Press(MainMenuInput.Down);
+                var equip = new EquipScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
+                if (!equip.Open(state, state.Member)) throw new Exception("Equip did not open.");
+                equip.Frame(EquipScreenState.NoInput);
+                int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+                MenuEquipScreen.Draw(program, MenuEquipScreen.View(disc, program, equip, state.Cursor, listed), table); break;
+            }
+            case "status-abilities":
+            {
+                state.Press(MainMenuInput.Down);
+                var abilities = new AbilitiesScreenState(DiscMenuCatalogs.For(disc).MainMenu.Abilities!);
+                if (!abilities.Open(state, state.Member)) throw new Exception("Abilities did not open.");
+                int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+                MenuAbilitiesScreen.Draw(program, MenuAbilitiesScreen.View(disc, program, abilities, state.Cursor, listed, screen.GetProperty("list_cursor_calls").GetInt32()), table, fromStatus: true); break;
+            }
             case "abilities" or "abilities-next":
                 MenuAbilitiesScreen.Draw(program, AbilitiesView(disc, program, world, state, screen), table); break;
             // Mode 1 (the party order program, 16/4): New Game's party and reserve (the one organisation state), cursor 0.
@@ -449,6 +608,18 @@ internal static class MenuDrawContracts
             // 801d5828: the open entry's option texts over the same strips (801cce90, row base 2).
             if (shop.Options) gearVram.MenuTexts(MenuGearShopScreen.OptionTextIds(gearProgram, shop.Selection), MenuGearShopScreen.ItemRowBase);
             gearVram.GearShopName(world.Names.Resolve(slot, installed[slot]));
+            if (shop.Sale is { } sale)
+            {
+                for (int party = 0; party < 3; party++) if (state.Party[party] >= 0) gearVram.Portrait(party, state.Party[party]);
+                gearVram.GearShopSalePage(shop, sale, MenuText.For(disc));
+            }
+            if ((shop.Refuelling || shop.Sale != null) && shop.Question is { } asked) gearVram.MessageLines(asked.Message);
+            if (shop.List != null)
+            {
+                for (int party = 0; party < 3; party++) if (state.Party[party] >= 0) gearVram.Portrait(party, state.Party[party]);
+                gearVram.GearShopListPage(MenuGearShopListScreen.View(disc, gearProgram, shop, new MenuGearShopDecorations(), 0), shop, MenuText.For(disc));
+                if (shop.Question is { } question) gearVram.MessageLines(question.Message);
+            }
             return gearVram;
         }
         // The merchant's first screen: its text items (801cbc88 -> 801c5cbc, row base 2).
@@ -502,8 +673,27 @@ internal static class MenuDrawContracts
             if (file.Save?.Message is >= 0 and var message) vram.MessageLines(message);
         }
         if (name == "status") { var record = world.Roster.Get(state.Party[0]); vram.StatusPage(record.WeaponId, record.Accessories); }
-        if (name == "gear") { int first = 0; while (!state.HasGear[first]) first++; var record = world.Roster.Get(state.Party[first]); var g = record.Gear; vram.GearPage(record.Mounted, g.WeaponId, g.SecondGunId, g.Accessories); }
-        if (name == "equip") { var record = world.Roster.Get(state.Party[state.Member]); vram.EquipPage(record.Id, record.WeaponId, record.Accessories); }
+        if (name is "gear" or "gearpage-mounted" or "gearpage-weapon") { var gear = GearPlayed(disc, state, screen); var g = gear.Gear; vram.GearPage(gear.Mounted, g.WeaponId, g.SecondGunId, g.Accessories); }
+        if (name == "equip" || name.StartsWith("equip-", StringComparison.Ordinal))
+        {
+            var equip = EquipPlayed(disc, state, screen); vram.EquipPage(equip.Named, equip.Page);
+            int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+            vram.EquipList(MenuEquipScreen.View(disc, program, equip, state.Cursor, listed), MenuText.For(disc));
+        }
+        // From Status: its page first, then the entry's.
+        if (name.StartsWith("status-", StringComparison.Ordinal))
+        {
+            var record = world.Roster.Get(state.Party[0]); vram.StatusPage(record.WeaponId, record.Accessories);
+            state.Press(MainMenuInput.Down);
+            if (name == "status-equip") vram.EquipPage([record.WeaponId, .. record.Accessories], 0);
+            else
+            {
+                var abilities = new AbilitiesScreenState(DiscMenuCatalogs.For(disc).MainMenu.Abilities!); abilities.Open(state, state.Member);
+                int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+                var text = MenuText.For(disc);
+                vram.AbilitiesPage(MenuAbilitiesScreen.View(disc, program, abilities, state.Cursor, listed, 0), text.EtherName, text.EtherDescription, text.Quantity);
+            }
+        }
         return vram;
     }
 

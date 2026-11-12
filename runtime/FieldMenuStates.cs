@@ -55,7 +55,12 @@ public sealed class PartyOrganizationState
             if(world.Roster.TryGet(id,out var member) && Selectable(world,member) && Array.IndexOf(_party,id)<0)_reserve[row++]=id;
         Campaign=world;Receipt=receipt;Side=PartySide.Party;Row=0;Picked=false;Changed=false;return true;
     }
-    /// <summary>801caf30/801caf74: the party column wraps over its three slots; the reserve list stops at its six rows.</summary>
+    /// <summary>
+    /// 801caf30/801caf74: the party column wraps over its three slots; the reserve list stops at its six rows. A reserve longer
+    /// than six never scrolls: Down at row 5 stays there (801caf60..801caf70: s1 clamped to 5, the first shown row s3 untouched),
+    /// Up at row 0 lowers s3 and clamps it at 0 (801cafa8..801cafb8), and nothing in 801cad00..801cb0a8 raises s3, so the first
+    /// shown row (work+1e14h's first, 801cadec) stays 0 and the members past the sixth are not reachable in this program.
+    /// </summary>
     public void Move(int rows)
     {
         if(!IsOpen || rows is not (1 or -1))return;

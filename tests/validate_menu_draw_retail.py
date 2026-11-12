@@ -282,12 +282,33 @@ MODES={'title':2,'party':1,'party-reserve':1,'party-picked':1,'party-picked-move
 # 801cb0a8, its pad reader 801c92ac (leaves the code at work+0x325 as 801c7d78 does), its frame routine 801c94a0 (ClearOTag,
 # the element list 801c9210, DrawOTag at 801c9584).
 PROGRAMS={1:(4,0x801c92ac)}
+# Status's options (801d2ec0's cursor starts on Skills): Down twice to Equip, Confirm; Down once to Abilities, Confirm.
+SCRIPTS['status-equip']=SCRIPTS['status']+[1,8,8,1]+[8]*10+[4]+[8]*60
+SCRIPTS['status-abilities']=SCRIPTS['status']+[1]+[8]*10+[4]+[8]*60
 SCRIPTS['party']=[8]*60
+# Equip's list (801e05d0 with sp+60h set: 801dff5c's rows, the list cursor 801db0a8, the compare bars of 801d8de4): Confirm on
+# the Weapon row (New Game's bank holds no weapon: the empty list); Down twice and Confirm on Martial Cap's row (the blank row
+# that removes it, previewed: Defense 15-1).
+SCRIPTS['equip-list']=SCRIPTS['equip']+[4]+[8]*40
+SCRIPTS['equip-accessory']=SCRIPTS['equip']+[1,8,8,1,8,8,4]+[8]*40
+# Over a route save earned by play (bledavik-work 74bledavik: Fei, Elly and Citan; accessory bank 2 holds one id 18): Down
+# (Martial Wear's row: its description); Down, Confirm, Down (the list's second row, id 18, previewed against the snapshot);
+# then Confirm (the exchange: the closed screen over the rebuilt list).
+SCRIPTS['equip-bag']=SCRIPTS['equip']+[1]+[8]*40
+SCRIPTS['equip-bag-chosen']=SCRIPTS['equip']+[1,8,8,4,8,8,1]+[8]*40
+# The Gear entry over the same save: Fei mounted (the boarding text Get off, 801ea568 + 6); R1 to Bart, whose Gear (4)
+# holds weapon 16.
+SCRIPTS['gearpage-mounted']=SCRIPTS['gear']
+SCRIPTS['gearpage-weapon']=SCRIPTS['gear']+[9]+[8]*40
+SCRIPTS['equip-bag-next']=SCRIPTS['equip']+[9]+[8]*20+[1,8,8,4,8,8,1]+[8]*40
+SCRIPTS['equip-bag-third']=SCRIPTS['equip']+[9]+[8]*20+[9]+[8]*20+[1,8,8,4,8,8,1]+[8]*40
+SCRIPTS['equip-bag-moved']=SCRIPTS['equip']+[1,8,8,4,8,8,1,8,8,4]+[8]*40
 # Party order over a route save earned by play (gangway-work 45sigurd: Fei in the party, Citan and Bart recruited and held
 # out of it): its save block written by the C# contracts (--save-record, New Game's image under the save's typed fields)
 # into 8006d634 after New Game. 'party-reserve': cursor 0; 'party-picked': Confirm (Fei picked, the cursor on the reserve);
 # 'party-picked-moved': then Down.
 SAVES={'party-reserve':'/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json'}
+for _name in ('equip-bag','equip-bag-chosen','equip-bag-moved','equip-bag-next','equip-bag-third','gearpage-mounted','gearpage-weapon','main-party'):SAVES[_name]='/home/virant/dev/wol/xeno-agents/bledavik-work/saves/74bledavik.json'
 SAVES['party-picked']=SAVES['party-picked-moved']=SAVES['party-reserve']
 SCRIPTS['party-reserve']=[8]*60
 SCRIPTS['party-picked']=[8]*60+[4]+[8]*30
@@ -320,6 +341,11 @@ SCRIPTS['file-ask']=[8]*40+[4]+[8]*60+[4]+[8]*60+[4]+[8]*40
 SCRIPTS['file-ask-yes']=[8]*40+[4]+[8]*60+[4]+[8]*60+[4]+[8]*40+[2]+[8]*10
 SCRIPTS['file-finished']=[8]*40+[4]+[8]*60+[4]+[8]*60+[4]+[8]*40+[2]+[8]*10+[4]+[8]*150
 for _name in ('file-block','file-block-moved','file-ask','file-ask-yes','file-finished'):REQUEST[_name]=1
+# Screens recorded frame by frame: the top level's opening (801d2dxx: the arc unfold 801e8474(8, 801ea19c), two frames a step;
+# the party panels' slide 801d29a8(1) -> 801c81e0 / 801c8324; the gold window, then the play-time window; then the loop).
+# 'main-party': the same opening over the 74bledavik route save (three listed members sliding on their three paths).
+SCRIPTS['main-party']=[8]*60
+ANIMATED={'main','main-party'}
 def alphabet_rects(image):
     """The menu bundle's 8 x 8 alphabet (glyphs 10..61 of the glyph table, part 2): the VRAM rectangles its quads sample and
     their CLUT rows. Recorded with the title so the port's added Settings label (MenuTitleScreen) is checked against the
@@ -393,7 +419,9 @@ def main():
         shown=texel_rects(frame)+(alphabet_rects(image) if name=='title' else [])
         rects=[dict(x=x,y=y,w=w,h=h,words=bytes(b for r in range(h) for b in machine.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]).hex()) for x,y,w,h in sorted(set(shown))]
         gold=struct.unpack('<I',machine.cpu.mem_read(P(0x8006ef58),4))[0]
-        screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,list_cursor_calls=ticks[1],card_calls=cards[1],lines=text,vram=rects,
+        # Animated screens: every recorded frame's lines (DrawOTag order), for the frame-by-frame contracts.
+        every=[[line for p in f for line in lines(list(struct.unpack('<%dI'%(len(p)//4),p)))] for f in machine.frames] if name in ANIMATED else None
+        screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,list_cursor_calls=ticks[1],card_calls=cards[1],lines=text,vram=rects,frame_lines=every,
             shop_inputs=[c for c in prelude if c!=8] if prelude else [],gold=gold,request_mode=REQUEST.get(name,0),
             card={n:bytes(d).hex() for n,d in ports[0].items()},save=SAVES.get(name)))
         print('MENU_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d'%(name,len(machine.frames),settled,len(frame),len(text),len(rects)))

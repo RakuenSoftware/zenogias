@@ -33,7 +33,7 @@ public partial class MainMenu : CanvasLayer
     public Error Present(XenoWorld world,int variant,int requestMode,Action closed)
     {
         if(Catalog==null || IsOpen || !State.Open(world,variant,requestMode))return Error.InvalidParameter;
-        _closed=closed;_menuVram=null;_menuTicks=1;Build();Refresh("");return Error.Ok;
+        _closed=closed;_menuVram=null;_menuTicks=1;_openingFrame=0;Build();Refresh("");return Error.Ok;
     }
     private void Close()
     {
@@ -98,6 +98,8 @@ public partial class MainMenu : CanvasLayer
     public MainMenuResult Press(string input)
     {
         if(!IsOpen)return MainMenuResult.None;
+        // The opening (801d2dxx) reads the pad every frame (801c7bf4) but acts on none of it: a press is lost.
+        if(Opening)return MainMenuResult.None;
         if(_file!=null)return PressFile(input);
         if(_gearEquip!=null)return PressGearEquip(input);
         if(_gearAbilities!=null)return PressGearAbilities(input);

@@ -59,13 +59,20 @@ public partial class MainMenu
         if (shown != Error.Ok) throw new InvalidOperationException($"The menu frame was refused by the canvas: {shown}.");
     }
 
-    /// <summary>The top level (mode 0): 801d1b20's elements over the darkened frame.</summary>
+    /// <summary>The frame of the top level's opening on show (<see cref="MenuMainScreen.Opening"/>), -1 once the loop runs.</summary>
+    private int _openingFrame = -1;
+    /// <summary>The opening's frames are on show: the arc unfolds, the panels slide in, the windows open; presses are lost.</summary>
+    public bool Opening => _openingFrame >= 0 && _program != null;
+
+    /// <summary>The top level (mode 0): 801d1b20's elements over the darkened frame; while opening, the opening's frame.</summary>
     private void DrawTop()
     {
         if (_program == null || State.Campaign is not { } world) return;
         if (_menuVram == null) LoadMenuVram();
         var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
-        MenuMainScreen.Draw(_program, MenuViews.Main(world, State.Party, State.Cursor, world.PlayTime), table);
+        var view = MenuViews.Main(world, State.Party, State.Cursor, world.PlayTime);
+        if (_openingFrame >= 0) { if (MenuMainScreen.Opening(_program, view, _openingFrame, table)) _openingFrame = -1; }
+        else MenuMainScreen.Draw(_program, view, table);
         Show(table);
     }
 
@@ -85,11 +92,16 @@ public partial class MainMenu
     {
         if (_program == null || _equip is not { } equip || State.Campaign is null) return;
         if (_menuVram == null) LoadMenuVram();
-        var record = equip.Character; _menuVram!.EquipPage(record.Id, record.WeaponId, record.Accessories); _presenter.Invalidate();
+        var view = MenuEquipScreen.View(_drawingDisc!, _program, equip, State.Cursor, State.Members, _equipListTicks);
+        _menuVram!.EquipPage(equip.Named, equip.Page); _menuVram.EquipList(view, MenuText.For(_drawingDisc!)); _presenter.Invalidate();
         var table = new MenuOrderTable();
-        MenuEquipScreen.Draw(_program, MenuEquipScreen.View(_drawingDisc!, _program, equip, State.Cursor, State.Members), table);
+        MenuEquipScreen.Draw(_program, view, table);
         Show(table);
     }
+
+    /// <summary>Calls of the list cursor 801db0a8 while an Equip list is open (one per shown frame; 801e0de4 / 801e0e7c add
+    /// one as the list closes).</summary>
+    private int _equipListTicks;
 
     /// <summary>The Gear entry (801e23cc) on the member's Gear: the page's strips, then its elements.</summary>
     private void DrawGear()
@@ -139,7 +151,7 @@ public partial class MainMenu
         var text = MenuText.For(_drawingDisc!);
         _menuVram!.AbilitiesPage(view, text.EtherName, text.EtherDescription, text.Quantity); _presenter.Invalidate();
         var table = new MenuOrderTable();
-        MenuAbilitiesScreen.Draw(_program, view, table);
+        MenuAbilitiesScreen.Draw(_program, view, table, fromStatus: State.Cursor == (int)MainMenuEntry.Status);
         Show(table);
     }
 
@@ -173,10 +185,12 @@ public partial class MainMenu
     {
         if (_program == null || _canvas == null || !IsInstanceValid(_canvas) || State.Campaign is not { } world) return;
         _menuTicks++;
+        if (_openingFrame >= 0) { _openingFrame++; DrawTop(); return; }
         if (_save != null) { FileFrame(); return; }
         // The Items list cursor steps its glyph every sixth call (801db0a8): redraw when the step changes.
         if (_items != null && _file == null && !_items.Targeting && ++_itemListTicks % 6 == 0) { DrawItems(); return; }
         if (_abilities != null && DrawsAbilities && !_abilities.Targeting) { if (++_abilityListTicks % 6 == 0) DrawAbilities(); return; }
+        if (_equip is { ListOpen: true } && _gearEquip == null) { if (++_equipListTicks % 6 == 0) DrawEquip(); return; }
         if (world.PlayTime / 60 == _drawnTime) return;
         if (_items != null) { if (_file == null && !_items.Targeting) DrawItems(); return; }
         if (_file == null && _gearEquip == null && _gearAbilities == null && _equip == null && _abilities == null && _skills == null)

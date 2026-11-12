@@ -164,7 +164,7 @@ def main():
             for _,ids,quantities,count in BANKS:allowed|=set(range(ids,ids+count))|set(range(quantities,quantities+count))
             changed=[offset for offset in range(0x2400) if after[offset]!=save[offset] and offset not in allowed]
             assert not changed,(merchant,trial,[hex(offset) for offset in changed])
-            sessions.append(dict(merchant=merchant,character=character,gear=gear,plan=plan,inputs=shop.consumed,commits=shop.commits,before=typed(save,gear),after=typed(after,gear)))
+            sessions.append(dict(merchant=merchant,character=character,gear=gear,plan=plan,select=select,inputs=shop.consumed,commits=shop.commits,before=typed(save,gear),after=typed(after,gear)))
     upgrades=sum(1 for s in sessions for c in s['commits'] for r in c['rows'] if r[0]<3)
     goods=sum(1 for s in sessions for c in s['commits'] for r in c['rows'] if r[0]>=3)
     sales=sum(1 for s in sessions if s['plan']=='sell' and s['after']['gold']!=s['before']['gold'])
