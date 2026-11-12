@@ -118,8 +118,11 @@ public partial class ValidateDiscTitle : Node
                 await Capture("saved");
                 var world = loop.Campaign!;
                 // The play time the save holds (the counter runs on while the menu is open, as in retail).
-                using var saveFile = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(System.IO.Path.Combine(ProjectSettings.GlobalizePath(saveRoot), "slot-01.json")));
-                uint gold = world.Gold, time = saveFile.RootElement.GetProperty("payload").GetProperty("world").GetProperty("play_time").GetUInt32(); int field = world.Resume.Field, entry = world.Resume.Entry, saved54 = world.Variables.Read(0x54, false);
+                // The slot's memory-card file: data word 0 is the play time (801cbca0).
+                var saveFile = System.IO.File.ReadAllBytes(System.IO.Path.Combine(ProjectSettings.GlobalizePath(saveRoot), XenoMemoryCard.FileName(0)[5..]));
+                if (saveFile.Length != XenoMemoryCard.FileSize || saveFile[0] != 'S' || saveFile[1] != 'C') throw new Exception("The save is not a memory-card block.");
+                uint gold = world.Gold, time = System.BitConverter.ToUInt32(saveFile, XenoMemoryCard.HeaderSize);
+                GD.Print($"DISC_TITLE card file={XenoMemoryCard.FileName(0)} bytes={saveFile.Length} sum_ok={XenoMemoryCard.Checksum(saveFile.AsSpan(XenoMemoryCard.HeaderSize, XenoMemoryCard.DataSize)) == saveFile[XenoMemoryCard.HeaderSize + 0x1eff]}"); int field = world.Resume.Field, entry = world.Resume.Entry, saved54 = world.Variables.Read(0x54, false);
                 string words = string.Join(",", world.Variables.Words.ToArray().Take(0x200).Select(w => w.ToString("x")));
                 GD.Print($"DISC_TITLE saved field={field} entry={entry} var54={saved54} gold={gold} play_time={time}");
                 while (loop.MainMenu.IsOpen) { await Tap("ui_cancel"); Fail(loop); }

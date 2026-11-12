@@ -39,8 +39,7 @@ public partial class TitleLoop
         _saveSlots=new ItemList { CustomMinimumSize=new Vector2(380,330) }; _saveDialog.AddChild(_saveSlots);
         for (int slot=0;slot<15;slot++)
         {
-            string path=SaveRoot.PathJoin($"slot-{slot+1:00}.json");
-            _saveSlots.AddItem($"Slot {slot+1:00} — "+(Godot.FileAccess.FileExists(path)?"Saved game":"Empty"));
+            _saveSlots.AddItem($"Slot {slot+1:00} — "+(Occupied(slot)?"Saved game":"Empty"));
         }
         _saveSlots.Select(0);
         _saveSlots.ItemActivated+=_=> { if (_saveDialog!=null) _saveDialog.GetOkButton().EmitSignal(Button.SignalName.Pressed); };
