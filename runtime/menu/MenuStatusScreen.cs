@@ -118,7 +118,7 @@ public sealed class MenuText
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<XenoDisc, MenuText> Cache = new();
     private readonly XenoFont _font; private readonly byte[] _menu, _weapons, _accessories, _gearWeapons, _gearAccessories, _items, _itemText, _ethers, _etherText; private readonly XenoDisc _disc;
-    private readonly XenoNameCodes _codes;
+    private readonly XenoNameCodes _codes; private readonly byte[] _itemRecords; private readonly byte[][] _techniques;
     private MenuText(XenoDisc disc)
     {
         _disc = disc; _font = XenoFont.Load(disc);
@@ -130,6 +130,9 @@ public sealed class MenuText
         _itemText = XenoDisc.Unpack(tables[14]);
         // 801c72bc(2): member 15 (+40h) the ether descriptions (work[430h]+1080h); names system text 20 (80033908).
         _etherText = XenoDisc.Unpack(tables[15]); _ethers = system[20];
+        // 801c72bc(0): member 0 the item records (+4 the target word); 801c72bc(2): members 3 + character the technique blocks.
+        _itemRecords = XenoDisc.Unpack(tables[0]);
+        _techniques = new byte[11][]; for (int character = 0; character < 11; character++) _techniques[character] = XenoDisc.Unpack(tables[3 + character]);
         _codes = new XenoNameCodes(system[27], _font.Lead);
     }
     public static MenuText For(XenoDisc disc) => Cache.GetValue(disc, static d => new MenuText(d));
@@ -138,6 +141,10 @@ public sealed class MenuText
     public byte[]? ItemName(int id) => BattleInterfaceSource.Entry(_items, id);
     /// <summary>80033728(work[42ch]+1180h, item): an item's description.</summary>
     public byte[]? ItemDescription(int id) => BattleInterfaceSource.Entry(_itemText, id);
+    /// <summary>Item record +4 (16 bytes each): the word 801dad70 reads for the target labels.</summary>
+    public int ItemTarget(int id) => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(_itemRecords.AsSpan(id * 16 + 4));
+    /// <summary>Ether row +0 (technique block +370h + cell*28h): the word 801dd424 reads for the target labels.</summary>
+    public int EtherTarget(int character, int cell) => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(_techniques[character].AsSpan(0x370 + cell * 0x28));
     /// <summary>80033908(character*16 + cell): an ether's name.</summary>
     public byte[]? EtherName(int character, int cell) => BattleInterfaceSource.Entry(_ethers, character * 16 + cell);
     /// <summary>80033728(work[430h]+1080h, index): an ether description line ((character*16 + cell)*2 and + 1).</summary>

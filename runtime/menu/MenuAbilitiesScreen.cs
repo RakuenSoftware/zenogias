@@ -110,7 +110,7 @@ public static class MenuAbilitiesScreen
         {
             int line = (character * 16 + screen.Cursor) * 2;
             description = (text.Width(text.EtherDescription(line)), text.Width(text.EtherDescription(line + 1)));
-            int flags = screen.Ether(screen.Cursor).Target;
+            int flags = text.EtherTarget(character, screen.Cursor);
             int target = (flags & 0x4000) != 0 ? 2 : (flags & 0x1000) == 0 ? 1 : 0, range = (flags & 3) + 3;
             placed[target] = new(target, 0, LabelWidth(target)); placed[range] = new(range, 0, LabelWidth(range));
         }

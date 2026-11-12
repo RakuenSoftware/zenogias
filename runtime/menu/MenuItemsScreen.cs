@@ -157,11 +157,11 @@ public static class MenuItemsScreen
         MenuItemDescription? description = null;
         if (rows[items.Cursor] is { } shown)
         {
-            var item = items.Item(items.Index); int target = -1, range = -1;
+            var item = items.Item(items.Index); int target = -1, range = -1, flags = text.ItemTarget(shown.Item);
             if ((item.Availability & 0xc0) != 0)
             {
-                target = (item.Target & 0x4000) != 0 ? 2 : (item.Target & 0x1000) == 0 ? 1 : 0;
-                range = (item.Target & 3) + 3;
+                target = (flags & 0x4000) != 0 ? 2 : (flags & 0x1000) == 0 ? 1 : 0;
+                range = (flags & 3) + 3;
             }
             description = new(items.Cursor, text.Width(text.ItemDescription(shown.Item)), target, range,
                 target < 0 ? 0 : text.Menu(program.Byte(LabelTexts + (uint)target)), range < 0 ? 0 : text.Menu(program.Byte(LabelTexts + (uint)range)));
