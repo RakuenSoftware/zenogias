@@ -21,7 +21,7 @@ from unicorn import Uc, UcError, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_EN
 from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, UC_MIPS_REG_0, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_V0
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.xenogears_disc import XenogearsDisc, unpack
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validate_battling_math import Gte, s16, s32  # the modelled geometry coprocessor (Unicorn has no COP2)
 

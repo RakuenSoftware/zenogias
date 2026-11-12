@@ -6,7 +6,7 @@ using Xeno.Combat;
 
 namespace Xeno;
 
-/// <summary>Battles on the disc path (<see cref="DiscFields"/>): start, the field retained beneath a resuming battle, and the
+/// <summary>Battles: start, the field retained beneath a resuming battle, and the
 /// return to the field.</summary>
 public partial class TitleLoop
 {
@@ -18,7 +18,7 @@ public partial class TitleLoop
     /// <summary>The world map retained beneath its random battle: the map keeps its owner (timers, fade, party place) as
     /// retail keeps them in the block 80075460 saves to 8005a4e4 when the battle starts (80072a58) and 8007565c restores
     /// on the return (80072424).</summary>
-    private (FieldView View, int Field, int Entry, int Hz, double Accumulator)? _discSuspendedMap;
+    private (WorldMapView View, int Field, int Entry, int Hz, double Accumulator)? _discSuspendedMap;
 
     /// <summary>
     /// The one entry point for a battle on the disc path: the field's battle requests (71 / fe 84, through the field's
@@ -29,15 +29,14 @@ public partial class TitleLoop
     /// </summary>
     public void StartDiscBattle(in BattleHandoff request)
     {
-        if (!DiscFields) throw new InvalidOperationException("Disc battles run only on the disc path (--disc-fields).");
         if (DiscBattleRequest != null || _discSuspendedField != null || _discSuspendedMap != null) throw new InvalidOperationException("A disc battle is already active.");
         // The world map's random battle (80071774) resumes the map scene it was chosen in.
-        bool map = request.Resume && IsInstanceValid(FieldView) && FieldId == WorldMapField && FieldView!.WorldMapTasks != null;
+        bool map = request.Resume && IsInstanceValid(WorldMapView) && FieldId == WorldMapField && WorldMapView!.Tasks != null;
         bool retain = request.Resume && (map || IsInstanceValid(DiscField));
         if (request.Resume && !retain) throw new InvalidOperationException($"Battle {request.Field}.{request.Formation} resumes its field, but no disc field is running.");
-        if (map) _discSuspendedMap = (FieldView!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
+        if (map) _discSuspendedMap = (WorldMapView!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
         else if (retain) _discSuspendedField = (DiscField!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
-        RetireTitle(); DiscField = null; DiscBattle = null; DiscBattleRequest = request; DiscBattleMovie = null; FieldId = request.Field & 0x3fff; FieldView = null; SceneTickAccumulator = 0; Paused = true;
+        DiscField = null; DiscBattle = null; DiscBattleRequest = request; DiscBattleMovie = null; FieldId = request.Field & 0x3fff; WorldMapView = null; SceneTickAccumulator = 0; Paused = true;
         _ = _scenes.ChangeScene("res://scenes/field/disc_battle.tscn", 0, mode: retain ? SceneManager.SceneChangeMode.Suspend : SceneManager.SceneChangeMode.Replace);
     }
 
@@ -58,13 +57,14 @@ public partial class TitleLoop
     public void DiscBattleReturned(BattleExit exit)
     {
         var request = DiscBattleRequest ?? throw new InvalidOperationException("A disc battle returned without its request.");
-        // 800594d0 = the result; the field's start after a battle (80078d44 -> 80079118) runs the record step, which
-        // publishes it as variable 0x46 (800a314c), and every record step after it does again.
+        // 800594d0 = the result. Nothing writes variable 0x46 here: the field main loop's start after the battle
+        // (80078d44 -> 80079118, DiscFieldView.Restarted or a new field's start) runs the record step, which publishes the
+        // byte as variable 0x46 (800a314c), and every record step after it does again.
         var campaign = Campaign ?? throw new InvalidOperationException("A battle return has no campaign.");
-        campaign.ResultByte = (int)exit & 0xff; campaign.Variables.Write(BattleEncounter.FieldResultVariable, campaign.ResultByte);
+        campaign.ResultByte = (int)exit & 0xff;
         GD.Print($"XENO_DISC_BATTLE_RETURN battle={request.Field}.{request.Formation} exit={exit} ({(int)exit:x})");
         DiscBattle = null; DiscBattleRequest = null; Paused = true;
-        if (exit == BattleExit.GameOver) { _discSuspendedField = null; _discSuspendedMap = null; _startupAction = "title.return"; _titleAfterDefeat = true; ReturnToTitle(); return; }
+        if (exit == BattleExit.GameOver) { _discSuspendedField = null; _discSuspendedMap = null; _startupAction = "title.return"; ReturnToTitle(); return; }
         // 8001b77c..8001b808: with 800d3338 set (battle event op 27) the battle mode leaves for game mode 6, the movie, which
         // then enters the field mode from the record's resume words.
         if (DiscBattleMovie is { } movie)
@@ -117,7 +117,7 @@ public partial class TitleLoop
             if (ActiveBattling != null || _discBattlingField != null || DiscBattleRequest != null) throw new InvalidOperationException("The Battling program cannot start while a bout or a battle is active.");
             world.Resume.StoreLeaving(view.Interpreter.RecordEntryCopy, view.Host.Sound.RequestedMusic);   // 80079644..80079658: the record's +0x1932
             _discBattlingField = (view, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
-            DiscField = null; FieldView = null; ActiveBattling = request; SceneTickAccumulator = 0; Paused = true;
+            DiscField = null; WorldMapView = null; ActiveBattling = request; SceneTickAccumulator = 0; Paused = true;
             _ = EnterBattling();
         }
         catch (Exception error) { FieldFailed("Leaving for the Battling program failed: " + error.Message); }
@@ -153,9 +153,9 @@ public partial class TitleLoop
             _discSuspendedMap = null;
             await _scenes.ChangeScene("", 0, mode: SceneManager.SceneChangeMode.Resume);
             if (Failure != "") return;
-            var state = saved.View.ScriptState ?? throw new InvalidOperationException("The retained map has no scene state.");
-            if (!state.BattleHandoff.Finish(saved.View.ScriptEvents!, state.BattleHandoff.Receipt)) throw new InvalidOperationException("The retained map rejected its battle return.");
-            FieldView = saved.View; FieldId = saved.Field; FieldEntry = saved.Entry; SceneTickHz = saved.Hz; SceneTickAccumulator = saved.Accumulator;
+            var state = saved.View.State ?? throw new InvalidOperationException("The retained map has no scene state.");
+            if (!state.BattleHandoff.Finish(state.BattleHandoff.Receipt)) throw new InvalidOperationException("The retained map rejected its battle return.");
+            WorldMapView = saved.View; FieldId = saved.Field; FieldEntry = saved.Entry; SceneTickHz = saved.Hz; SceneTickAccumulator = saved.Accumulator;
             Audio.PresentationHz = SceneTickHz; Paused = false;
         }
         catch (Exception error) { FieldFailed("Disc battle return to the world map failed: " + error); }

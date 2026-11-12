@@ -20,7 +20,7 @@ from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_
 from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, UC_MIPS_REG_A0
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.xenogears_disc import XenogearsDisc, unpack
 
 BASE, RETURN = 0x8006faf0, 0x80001000
 ENT, PLACE, FILLED, MOUNT, AIMEM, CTX = 0x800ccce8, 0x800c3eb4, 0x800d2dcc, 0x800d32a1, 0x800d3400, 0x800d2e5c

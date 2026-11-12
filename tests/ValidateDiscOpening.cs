@@ -6,7 +6,7 @@ using Xeno.Field;
 namespace Xeno.Tests;
 
 /// <summary>
-/// New Game on the disc path (TitleLoop.DiscFields): the title as installed, then the fields loaded from the copied disc
+/// New Game on the disc path: the title as installed, then the fields loaded from the copied disc
 /// and run by the field interpreter at 30 Hz, driven like a player with real input (Godot input actions that the title
 /// loop reads into the pad word): confirm is tapped while a dialogue window is up, and the held directions of
 /// <c>--walk</c> are pressed while none is. Prints the windows, field changes, a summary of where every actor's script
@@ -28,7 +28,6 @@ public partial class ValidateDiscOpening : Node
         int code = 1;
         try
         {
-            TitleLoop.DiscFields = true;
             // --route=FIELD:X:Z[:t],...: goal-directed walking as a player steers. In each field the player first learns which
             // way each direction button walks (12 ticks each), then holds the button (or pair) whose walk points most toward
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
@@ -135,11 +134,9 @@ public partial class ValidateDiscOpening : Node
                     loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     continue;
                 }
-                if (TitleLoop.DiscFields && (continueSlot > 0 ? loop.FieldId != TitleLoop.TitleField && loop.FieldId >= 0 && (IsInstanceValid(loop.DiscField) || IsInstanceValid(loop.FieldView)) : loop.FieldId == 4 && IsInstanceValid(loop.DiscField))) { selected = true; break; }
+                if (continueSlot > 0 ? loop.FieldId != TitleLoop.TitleField && loop.FieldId >= 0 && (IsInstanceValid(loop.DiscField) || IsInstanceValid(loop.WorldMapView)) : loop.FieldId == 4 && IsInstanceValid(loop.DiscField)) { selected = true; break; }
                 if (continueSlot > 0 && screenTicks > 0 && !loop.DiscLoadScreenOpen) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); loop._PhysicsProcess(1.0 / 60); continue; }
                 if (GetTree().Paused) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
-                if (loop.Title?.Movie != null && GetTree().CurrentScene is MovieView movie && !movie.Leaving) movie.OnFinished();
-                else if (loop.MenuVisible && GetTree().CurrentScene is TitleScreen title) { title.Menu.GetNode<Button>("NewGame").EmitSignal(BaseButton.SignalName.Pressed); selected = true; break; }
                 if (tick % 16 < 2) Input.ActionPress("ui_accept"); else Input.ActionRelease("ui_accept");
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
@@ -262,7 +259,7 @@ public partial class ValidateDiscOpening : Node
                 string? want = null;
                 // A player taps confirm through windows and scenes that wait for a button; with control and a walk
                 // schedule, the schedule's direction is held instead.
-                bool onMap = !IsInstanceValid(loop.DiscField) && IsInstanceValid(loop.FieldView) && loop.FieldView!.WorldMapTasks != null;
+                bool onMap = !IsInstanceValid(loop.DiscField) && IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null;
                 bool control = !window && (IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold == 0 || onMap);
                 // A scene took control away: the camera may have turned, so the player learns the buttons again.
                 if (!control && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold != 0) learnField = -1;
@@ -284,7 +281,7 @@ public partial class ValidateDiscOpening : Node
                     // map position, 4096 to a unit, the world-map owner's).
                     var view = IsInstanceValid(loop.DiscField) ? loop.DiscField : null; int field = view?.FieldId ?? TitleLoop.WorldMapField;
                     Fixed3 me = default; bool located = view != null ? view.Host.TryActorPosition(view.Host.ControlledActor, out me)
-                        : loop.FieldView!.ScriptState?.WorldMap is { } map && (me = new Fixed3((int)(map.X * 16L), 0, (int)(map.Z * 16L))) == me;
+                        : loop.WorldMapView!.State?.WorldMap is { } map && (me = new Fixed3((int)(map.X * 16L), 0, (int)(map.Z * 16L))) == me;
                     if (route[routeIndex].Field != field)
                         for (int next = routeIndex + 1; next < route.Count; next++) if (route[next].Field == field) { routeIndex = next; learnField = -1; break; }
                     if (route[routeIndex].Field == field && located && route[routeIndex].X == SaveStep)

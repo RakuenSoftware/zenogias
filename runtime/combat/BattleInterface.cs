@@ -37,8 +37,8 @@ public sealed class BattleInterface : IDisposable
     private readonly List<ScreenQuad> _drawings=new(512),_rasters=new(256),_fills=new(4);
     private bool _invalid;
     private readonly int[] _partyColumns=[],_partyOffsets=[];
-    /// <summary>The columns start at 800c3068 (<see cref="BattlePartyWindow.Columns"/>, on foot and mounted); a converted
-    /// document holds only the mounted part from 800c3076 (<see cref="GearPartyWindow"/>).</summary>
+    /// <summary>The columns start at 800c3068 (<see cref="BattlePartyWindow.Columns"/>, on foot and mounted); without the
+    /// foot rows only the mounted part from 800c3076 (<see cref="GearPartyWindow"/>).</summary>
     private readonly bool _footRows;
     private readonly CockpitGlyph[] _cockpitGlyphs=new CockpitGlyph[GearCockpit.Capacity];
     private GearCommandPanel? _panel;
@@ -59,84 +59,9 @@ public sealed class BattleInterface : IDisposable
         BattleMenuGlyph[][] Menus,int[]? Descriptors,int[]? PartyColumns,int[]? PartyOffsets,bool FootRows,bool Result,IReadOnlyList<(int Id,Texture2D Texture,Vector2 Size)> Portraits,
         BattleLabelGlyph[] Summary,BattleLabelGlyph[] Progress,Texture2D[] Bars,IReadOnlyList<(string Name,Vector2 Position)> Headings);
 
-    /// <summary>The interface of a converted install (reference pipeline): its document and the textures it names.</summary>
-    public BattleInterface(FieldScene scene,JsonElement source,IReadOnlyDictionary<string,string> assets,Func<string,TextureScaling>? scaling=null):this(scene,FromDocument(source,assets,scaling)) {}
     /// <summary>The interface decoded from the disc at battle load (<see cref="Xeno.Disc.BattleInterfaceSource"/>).</summary>
     public BattleInterface(FieldScene scene,Xeno.Disc.BattleInterfaceData data):this(scene,FromDisc(data)) {}
 
-    private static Source FromDocument(JsonElement source,IReadOnlyDictionary<string,string> assets,Func<string,TextureScaling>? scaling)
-    {
-        if (source.GetProperty("schema").GetInt32()!=1) throw new ArgumentException("Unsupported original battle interface schema.");
-        var extra=new List<string>();
-        if (source.TryGetProperty("progress_bars",out var bars)) foreach (var bar in bars.EnumerateObject()) extra.Add(bar.Value.GetString()!);
-        var atlas=new ScreenGlyphAtlas(source,assets,extra,scaling);
-        try
-        {
-            var names=new List<(string,Texture2D,Vector2)>();
-            if(source.TryGetProperty("names",out var labels))foreach (var label in labels.EnumerateObject())
-            {
-                var size=label.Value.GetProperty("size");names.Add((label.Name,atlas.Textures[label.Value.GetProperty("texture").GetString()!],new(size[0].GetSingle(),size[1].GetSingle())));
-            }
-            var color=Colors.White;var blend=CanvasItemMaterial.BlendModeEnum.Mix;
-            if(source.TryGetProperty("window_style",out var style))
-            {
-                var channels=style.GetProperty("color");color=new(channels[0].GetSingle(),channels[1].GetSingle(),channels[2].GetSingle(),channels[3].GetSingle());
-                blend=style.GetProperty("blend").GetString() switch { "mix"=>CanvasItemMaterial.BlendModeEnum.Mix,"add"=>CanvasItemMaterial.BlendModeEnum.Add,"subtract"=>CanvasItemMaterial.BlendModeEnum.Sub,_=>throw new ArgumentException("Unknown original window blend.") };
-            }
-            BattleMenuGlyph[][] menus=[];int[]? descriptors=null,columns=null,offsets=null;
-            if (source.TryGetProperty("menus",out var menuSource))
-            {
-                var states=menuSource.GetProperty("states");menus=new BattleMenuGlyph[states.GetArrayLength()][];
-                for (int page=0;page<menus.Length;page++)
-                {
-                    var state=states[page];var rows=new List<BattleMenuGlyph>();
-                    for (int batch=0;batch<2;batch++)
-                    {
-                        if (state.GetProperty("batches")[batch].GetInt32()==255) break;
-                        string layout=state.GetProperty("layouts")[batch].GetInt32().ToString(CultureInfo.InvariantCulture);
-                        foreach (var row in menuSource.GetProperty("layouts").GetProperty(layout).EnumerateArray())
-                        {
-                            var position=row.GetProperty("position");rows.Add(new(row.GetProperty("glyph").GetInt32(),new(position[0].GetSingle(),position[1].GetSingle()),row.GetProperty("flags").GetInt32()));
-                        }
-                    }
-                    menus[page]=rows.ToArray();
-                }
-                var table=source.GetProperty("items").GetProperty("descriptors");descriptors=new int[table.GetArrayLength()];
-                for (int item=0;item<descriptors.Length;item++) descriptors[item]=table[item].GetInt32();
-            }
-            if (source.TryGetProperty("party_window",out var party))
-            {
-                columns=party.GetProperty("hp_columns").EnumerateArray().Select(v=>v.GetInt32()).ToArray();offsets=party.GetProperty("offsets").EnumerateArray().Select(v=>v.GetInt32()).ToArray();
-            }
-            bool result=source.TryGetProperty("portraits",out var portraits);
-            var faces=new List<(int,Texture2D,Vector2)>();BattleLabelGlyph[] summary=[],progress=[];var barTextures=new Texture2D[result?4:0];var headings=new List<(string,Vector2)>();
-            if (result)
-            {
-                foreach (var portrait in portraits.EnumerateObject())
-                {
-                    var size=portrait.Value.GetProperty("size");faces.Add((int.Parse(portrait.Name,CultureInfo.InvariantCulture),atlas.Textures[portrait.Value.GetProperty("texture").GetString()!],new(size[0].GetSingle(),size[1].GetSingle())));
-                }
-                foreach (string name in new[]{"summary_labels","progress_labels"})
-                {
-                    var table=source.GetProperty(name);var glyphs=new BattleLabelGlyph[table.GetArrayLength()];int index=0;
-                    foreach (var label in table.EnumerateArray())
-                    {
-                        var position=label.GetProperty("position");var tint=Colors.White;
-                        if (label.TryGetProperty("color",out var channels)) tint=new(channels[0].GetSingle(),channels[1].GetSingle(),channels[2].GetSingle(),channels[3].GetSingle());
-                        glyphs[index++]=new(label.GetProperty("glyph").GetInt32(),new(position[0].GetSingle(),position[1].GetSingle()),tint);
-                    }
-                    if (name=="summary_labels") summary=glyphs;else progress=glyphs;
-                }
-                for (int index=0;index<4;index++) barTextures[index]=atlas.Textures[bars.GetProperty(index.ToString(CultureInfo.InvariantCulture)).GetString()!];
-                foreach (var heading in source.GetProperty("reward_headings").EnumerateArray())
-                {
-                    var position=heading.GetProperty("position");headings.Add((heading.GetProperty("name").GetString()!,new(position[0].GetSingle(),position[1].GetSingle())));
-                }
-            }
-            return new(atlas,names,color,blend,menus,descriptors,columns,offsets,false,result,faces,summary,progress,barTextures,headings);
-        }
-        catch { atlas.Dispose();throw; }
-    }
 
     private static Source FromDisc(Xeno.Disc.BattleInterfaceData data)
     {
@@ -262,7 +187,7 @@ public sealed class BattleInterface : IDisposable
     }
     /// <summary>
     /// The party window rows (800742a0) of every filled slot: from a disc interface both forms (<see cref="BattlePartyWindow.AppendRows"/>:
-    /// on foot HP / maximum HP and the AP stock, mounted Gear HP and fuel), from a converted document the mounted rows only
+    /// on foot HP / maximum HP and the AP stock, mounted Gear HP and fuel), otherwise the mounted rows only
     /// (<see cref="GearPartyWindow"/>). The AP-or-fuel selector (work+853dh+slot*1e4h) is taken as 2 for a mounted member
     /// (80082784 stores 2 when a member boards) and 1 on foot; its battle-start value is not established in the overlay.
     /// </summary>

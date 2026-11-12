@@ -52,7 +52,7 @@ public sealed partial class XenoWorld
         }
         if(source.TryGetProperty("advanced_deathblows",out var deathblows))world.AdvancedDeathblows=deathblows.GetBoolean();
         world.ReadMenuState(source);
-        // A save written before the resume words were typed resumes from its field and pose (the converted path).
+        // A campaign written before the resume words were typed has none.
         if(source.TryGetProperty("resume",out var resume))world.Resume.ReadSave(resume);
         if(source.TryGetProperty("names",out var names))world.Names.ReadSave(names);
         var variables=source.GetProperty("variables");

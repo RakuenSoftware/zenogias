@@ -31,8 +31,8 @@ import subprocess
 import sys
 import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.rig_assets import RigAssetImporter
-from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+from oracle.containers import parts
+from oracle.xenogears_disc import XenogearsDisc,unpack
 from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE,UC_HOOK_MEM_READ
 from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_SP,UC_MIPS_REG_RA,UC_MIPS_REG_PC,UC_MIPS_REG_V0
 
@@ -117,8 +117,8 @@ def main():
     image=sys.argv[1] if len(sys.argv)>1 and not sys.argv[1].startswith('--') else '/home/virant/dev/wol/xeno/disc1.bin'
     sessions_per_merchant=int(next((a[11:] for a in sys.argv if a.startswith('--sessions=')),'12'))
     with XenogearsDisc(image) as disc:
-        overlay=disc.file(disc.dirs[16]+7);tables=RigAssetImporter.parts(disc.file(disc.dirs[16]))
-        bundle=RigAssetImporter.parts(disc.file(disc.dirs[16]-1));stock=unpack(bundle[6]);font=unpack(bundle[2])
+        overlay=disc.file(disc.dirs[16]+7);tables=parts(disc.file(disc.dirs[16]))
+        bundle=parts(disc.file(disc.dirs[16]-1));stock=unpack(bundle[6]);font=unpack(bundle[2])
         weapons,accessories,items=unpack(tables[1]),unpack(tables[2]),unpack(tables[0])
     shop=Merchant(overlay,weapons,accessories,items,stock,font)
     price=lambda kind,item:struct.unpack_from('<H',(weapons,accessories,items)[kind],item*16+(4 if kind==0 else 2))[0]

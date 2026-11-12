@@ -10,8 +10,7 @@ namespace Xeno.Disc;
 
 /// <summary>
 /// Pictures decoded from one VRAM state and named by what they read: "texture-PPPP-CCCC[-u-v-w-h]" for a page
-/// rectangle through a CLUT, "texture-PPPP-CCCC-atlas-HASH" for packed rectangles. Names match the converted
-/// pipeline's so both paths can be compared picture by picture.
+/// rectangle through a CLUT, "texture-PPPP-CCCC-atlas-HASH" for packed rectangles. One name per distinct read.
 /// </summary>
 public sealed class VramPictureSet
 {

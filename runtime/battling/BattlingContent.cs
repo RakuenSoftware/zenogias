@@ -1,5 +1,5 @@
 using System;
-using System.Text.Json;
+using System.Collections.Generic;
 
 namespace Xeno.Battling;
 
@@ -79,8 +79,8 @@ public readonly record struct BattlingAnimationType(byte Type, sbyte Next);
 /// <summary>Projectile type record of table 800910f4.</summary>
 public readonly record struct BattlingProjectileType(short Homing, byte Behaviour, byte Life, byte Speed, byte Mode, byte SpawnEffect);
 
-/// <summary>The installed Battling catalogue (`battling/catalog.json` and the Gears' `motions.bin`) bound to typed
-/// records. Godot-free: the caller supplies the file reader.</summary>
+/// <summary>Everything the simulation reads of the Battling program (kernel module 4) and its data files, decoded from
+/// the disc copy (<see cref="BattlingProgram"/>). Godot-free.</summary>
 public sealed class BattlingContent
 {
     public readonly BattlingArctangent Arctangent;
@@ -91,127 +91,75 @@ public sealed class BattlingContent
     /// <summary>Program table 800925a4: the computer opponent's command sequences.</summary>
     public readonly byte[] ComputerSequences;
 
-    static BattlingJoint Joint(JsonElement value)
+    public BattlingContent(BattlingProgram program)
     {
-        var offset=value.GetProperty("offset");
-        int bone=value.GetProperty("bone").GetInt32(); if ((uint)bone>255) throw new ArgumentException("A Battling joint names a bone outside the node array.");
-        return new BattlingJoint { Bone=(byte)bone,Vertex=value.GetProperty("vertex").GetInt16(),X=offset[0].GetInt16(),Y=offset[1].GetInt16(),Z=offset[2].GetInt16() };
-    }
-
-    static byte[] Bytes(JsonElement array)
-    {
-        var bytes=new byte[array.GetArrayLength()];
-        for (int index=0;index<bytes.Length;index++) bytes[index]=array[index].GetByte();
-        return bytes;
-    }
-
-    /// <summary>read(path) returns the bytes of a file of the installed Battling directory, path relative to it.</summary>
-    public BattlingContent(Func<string,byte[]> read)
-    {
-        using var catalog=JsonDocument.Parse(read("catalog.json")); var root=catalog.RootElement;
-        if (root.GetProperty("schema").GetInt32()!=1) throw new ArgumentException("Unsupported Battling catalogue schema.");
-        var octant=root.GetProperty("arctangent_octant"); var table=new short[octant.GetArrayLength()];
-        for (int index=0;index<table.Length;index++) table[index]=octant[index].GetInt16();
-        Arctangent=new(table);
-        if (!root.TryGetProperty("pad_axes",out var axes) || !root.TryGetProperty("combo_tree_raw",out var tree)) throw new ArgumentException("The installed Battling catalogue predates the fighter simulation; reinstall.");
-        Tables=new(Arctangent,Bytes(axes.GetProperty("x")),Bytes(axes.GetProperty("y")),Bytes(tree));
-        if (!root.TryGetProperty("computer_sequences",out var sequences)) throw new ArgumentException("The installed Battling catalogue predates the computer opponent; reinstall.");
-        ComputerSequences=Bytes(sequences);
-        var types=root.GetProperty("animation_types"); AnimationTypes=new BattlingAnimationType[types.GetArrayLength()];
-        for (int index=0;index<AnimationTypes.Length;index++)
+        Arctangent=BattlingArctangent.FromExecutable(program.Executable);
+        var (x,y)=program.PadAxes();
+        Tables=new(Arctangent,x,y,program.ComboTree());
+        ComputerSequences=program.ComputerSequences();
+        AnimationTypes=program.AnimationTypes();
+        ProjectileTypes=program.ProjectileTypes();
+        var rules=program.RuleRecords(); var names=program.GearNames(); var classes=program.ClassBits(); var extra=program.ExtraHiddenPart();
+        Gears=new BattlingGearData[BattlingProgram.GearCount];
+        for (int gear=0;gear<Gears.Length;gear++)
         {
-            var next=types[index].GetProperty("next");
-            AnimationTypes[index]=new((byte)types[index].GetProperty("type").GetInt32(),next.ValueKind==JsonValueKind.Null?(sbyte)-1:(sbyte)next.GetInt32());
+            Gears[gear]=Gear(new BattlingGearFile(gear,program.GearFile(gear)),rules.AsSpan(gear*BattlingProgram.RuleRecordSize,BattlingProgram.RuleRecordSize),names[gear],classes[gear],extra);
+            foreach (var combo in Gears[gear].Rules.Combos)
+                if (combo.Attack!=0 && 0x12+combo.Attack>=AnimationTypes.Length) throw new System.IO.InvalidDataException($"Battling Gear {gear}: a combo animation has no type.");
         }
-        var shots=root.GetProperty("projectile_types"); ProjectileTypes=new BattlingProjectileType[shots.GetArrayLength()];
-        for (int index=0;index<ProjectileTypes.Length;index++)
-        {
-            var shot=shots[index];
-            ProjectileTypes[index]=new(shot.GetProperty("homing").GetInt16(),shot.GetProperty("behaviour").GetByte(),shot.GetProperty("life").GetByte(),shot.GetProperty("speed").GetByte(),shot.GetProperty("mode").GetByte(),shot.GetProperty("spawn_effect").GetByte());
-        }
-        var gears=root.GetProperty("gears"); Gears=new BattlingGearData[gears.GetArrayLength()];
-        for (int index=0;index<Gears.Length;index++) Gears[index]=Gear(gears[index],index,read);
     }
 
-    static BattlingGearData Gear(JsonElement gear, int gearId, Func<string,byte[]> read)
+    /// <summary>
+    /// One Gear as the setup 80084c88 and the round reset read it. Rule record (80092874 + Gear * 0x20): s16 +0 the
+    /// power percentage (80077c74), +6..+9 the computer opponent's bytes (fighter +0x15fc), +9 + state the damage of
+    /// the move entering combo state 0..14 (80077c40), +0x18 the ether shot power. Parameter block (fighter +0x8fc):
+    /// +0 bottom joint bone with its vertex at +8 (80079434), +1 / +2 the top joint bones with vertices +4 / +6
+    /// (80079230..800792b8), +3 body radius (80078a64), +0xc animation speed (80079080), +0xe the hidden-part count
+    /// and u32 +0x30 its list (80084e00, 80074a18), +0xf move speed (80079074), +0x10..+0x12 the hit-flash colour
+    /// (80084e1c), +0x13 hurt radius (80075cb0), +0x20 root scale (80078f48).
+    /// </summary>
+    static BattlingGearData Gear(BattlingGearFile file, System.ReadOnlySpan<byte> record, string name, byte classBits, (int Gear, int Bone) extra)
     {
-        if (gear.GetProperty("id").GetInt32()!=gearId) throw new ArgumentException("The Battling catalogue is not in Gear order.");
-        var data=new BattlingGearData { Id=gearId,Name=gear.GetProperty("name").GetString()! };
-        var parameters=gear.GetProperty("parameters");
-        var rules=new BattlingGearRules { Id=(byte)gearId,ClassBits=gear.GetProperty("class_bits").GetByte(),PowerPercent=gear.GetProperty("power_percent").GetInt16(),
-            ShotPower=gear.GetProperty("shot_damage").GetByte(),BodyRadius=parameters.GetProperty("body_radius").GetByte() };
-        data.ComputerParameters=Bytes(gear.GetProperty("computer_parameters"));
-        if (data.ComputerParameters.Length!=4) throw new ArgumentException("A Battling rule record has four computer bytes.");
-        // Rule record byte 9 is the damage of combo state 0, +0xa.. those of states 1..14.
-        rules.MoveDamage[0]=data.ComputerParameters[3];
-        for (int weight=0;weight<3;weight++) rules.ComputerWeights[weight]=data.ComputerParameters[weight];
-        var damage=gear.GetProperty("combo_damage"); if (damage.GetArrayLength()!=14) throw new ArgumentException("A Battling rule record has 14 move damages.");
-        for (int state=1;state<BattlingGearRules.ComboStates;state++) rules.MoveDamage[state]=damage[state-1].GetByte();
-        var combos=gear.GetProperty("combos"); if (combos.GetArrayLength()!=BattlingGearRules.ComboStates) throw new ArgumentException("A Battling combo table has 15 entries.");
+        int gearId=file.Gear;
+        byte[] block=file.ParameterBlock.ToArray();
+        if (block.Length<BattlingGearFile.ParameterHeader+2*BattlingGearFile.Slots) throw new System.IO.InvalidDataException($"Battling Gear {gearId}: truncated parameter block.");
+        var data=new BattlingGearData { Id=gearId,Name=name };
+        var rules=new BattlingGearRules { Id=(byte)gearId,ClassBits=classBits,PowerPercent=System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(record),ShotPower=record[0x18],BodyRadius=block[3] };
+        data.ComputerParameters=record.Slice(6,4).ToArray();
+        for (int weight=0;weight<3;weight++) rules.ComputerWeights[weight]=record[6+weight];
+        for (int state=0;state<BattlingGearRules.ComboStates;state++) rules.MoveDamage[state]=record[9+state];
         for (int state=0;state<BattlingGearRules.ComboStates;state++)
         {
-            var combo=combos[state]; var animation=combo.GetProperty("animation");
-            rules.Combos[state]=new BattlingComboEntry { Attack=animation.ValueKind==JsonValueKind.Null?(byte)0:(byte)(animation.GetInt32()-0x12),Lunge=combo.GetProperty("lunge").GetBoolean()?(byte)1:(byte)0,
-                Trail=combo.GetProperty("trail").GetBoolean()?(byte)1:(byte)0,Class=combo.GetProperty("group").GetByte() };
+            var combo=file.Combo(state);
+            if (combo[0]>14) throw new System.IO.InvalidDataException($"Battling Gear {gearId}: a combo names an unknown attack.");
+            rules.Combos[state]=new BattlingComboEntry { Attack=combo[0],Lunge=combo[1],Trail=combo[2],Class=combo[3] };
         }
         data.Rules=rules;
-        var skeleton=gear.GetProperty("skeleton"); data.Rest=new BattlingBone[skeleton.GetArrayLength()]; data.Modelled=new bool[data.Rest.Length];
-        for (int bone=0;bone<data.Rest.Length;bone++)
-        {
-            var source=skeleton[bone]; var rotation=source.GetProperty("rotation"); var translation=source.GetProperty("translation");
-            data.Rest[bone]=new BattlingBone { Parent=source.GetProperty("parent").GetInt16(),RotationX=rotation[0].GetInt16(),RotationY=rotation[1].GetInt16(),RotationZ=rotation[2].GetInt16(),
-                TranslationX=translation[0].GetInt16(),TranslationY=translation[1].GetInt16(),TranslationZ=translation[2].GetInt16() };
-            data.Modelled[bone]=source.GetProperty("model_block").GetInt32()>=0;
-        }
-        data.Bottom=Joint(parameters.GetProperty("bottom_joint"));
-        var tops=parameters.GetProperty("top_joints"); data.TopA=Joint(tops[0]); data.TopB=Joint(tops[1]);
-        data.HurtRadius=parameters.GetProperty("hurt_radius").GetByte();
-        data.AnimationSpeed=parameters.GetProperty("animation_speed").GetInt16(); data.MoveSpeed=parameters.GetProperty("move_speed").GetInt16(); data.ModelScale=parameters.GetProperty("model_scale").GetInt16();
-        data.HiddenParts=Bytes(parameters.GetProperty("hidden_parts")); data.FlashColour=Bytes(parameters.GetProperty("hit_flash"));
-        foreach (byte part in data.HiddenParts) if (part>=data.Rest.Length) throw new ArgumentException("A Battling hidden part names a missing bone.");
-        string directory=gear.GetProperty("directory").GetString()!;
-        byte[] motions=read(directory+"/"+gear.GetProperty("motion_file").GetString());
-        int stride=gear.GetProperty("motion_stride").GetInt32(); if (stride!=data.Rest.Length*BattlingGearData.Channels*2) throw new ArgumentException("A Battling motion frame holds six words a bone.");
-        var index=gear.GetProperty("motions"); data.Motions=new BattlingMotionClip[index.GetArrayLength()];
-        for (int motion=0;motion<data.Motions.Length;motion++)
-        {
-            int frames=index[motion].GetProperty("frames").GetInt32(), offset=index[motion].GetProperty("offset").GetInt32();
-            if (frames<=0 || offset<0 || offset+frames*stride>motions.Length) throw new ArgumentException("A Battling motion lies outside its file.");
-            var values=new short[frames*stride/2];
-            Buffer.BlockCopy(motions,offset,values,0,frames*stride);
-            if (!BitConverter.IsLittleEndian) throw new PlatformNotSupportedException();
-            data.Motions[motion]=new BattlingMotionClip { Frames=frames,Values=values };
-        }
-        var animations=gear.GetProperty("animations"); if (animations.GetArrayLength()!=BattlingGearData.Slots) throw new ArgumentException("A Battling Gear has 48 animation slots.");
+        data.Rest=file.Bones; data.Modelled=new bool[file.Bones.Length];
+        for (int bone=0;bone<data.Rest.Length;bone++) data.Modelled[bone]=file.BoneModels[bone]>=0;
+        short S16(int at)=>System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(at));
+        data.Bottom=file.Joint(block[0],S16(8)); data.TopA=file.Joint(block[1],S16(4)); data.TopB=file.Joint(block[2],S16(6));
+        data.HurtRadius=block[0x13];
+        data.AnimationSpeed=S16(0xc); data.MoveSpeed=block[0xf]; data.ModelScale=S16(0x20);
+        if (data.ModelScale<=0) throw new System.IO.InvalidDataException($"Battling Gear {gearId}: invalid model scale.");
+        int hiddenCount=block[0xe], hiddenAt=(int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(0x30));
+        if (hiddenCount!=0 && (hiddenAt<BattlingGearFile.ParameterHeader || hiddenAt+hiddenCount>block.Length)) throw new System.IO.InvalidDataException($"Battling Gear {gearId}: the hidden-part list lies outside the parameter block.");
+        var hidden=new List<byte>(hiddenCount==0?System.ReadOnlySpan<byte>.Empty.ToArray():block.AsSpan(hiddenAt,hiddenCount).ToArray());
+        // 80074a78: the program's own Gear compare adds one more part (read from its instructions).
+        if (gearId==extra.Gear) hidden.Add((byte)extra.Bone);
+        data.HiddenParts=hidden.ToArray();
+        foreach (byte part in data.HiddenParts) if (part>=data.Rest.Length) throw new System.IO.InvalidDataException($"Battling Gear {gearId}: a hidden part names a missing bone.");
+        data.FlashColour=block.AsSpan(0x10,3).ToArray();
+        // Distinct motions in slot order; a slot repeating an earlier offset shares its motion.
+        var motions=new List<BattlingMotionClip>(); var byOffset=new Dictionary<int,int>();
         for (int slot=0;slot<BattlingGearData.Slots;slot++)
         {
-            var source=animations[slot]; if (source.GetProperty("slot").GetInt32()!=slot) throw new ArgumentException("The Battling animation slots are out of order.");
-            int motion=source.GetProperty("motion").GetInt32(); if ((uint)motion>=(uint)data.Motions.Length) throw new ArgumentException("A Battling animation slot names a missing motion.");
-            var entry=new BattlingAnimationSlot { Motion=motion,BlendFrames=source.GetProperty("blend_frames").GetByte(),Rate=source.GetProperty("rate").GetByte() };
-            // An empty list and a list offset of 0 walk alike: neither runs a record before 80073ca4.
-            if (source.GetProperty("events") is { ValueKind: JsonValueKind.Array } events)
-            {
-                entry.Events=new BattlingEventEntry[events.GetArrayLength()];
-                for (int item=0;item<entry.Events.Length;item++)
-                {
-                    var record=events[item].GetProperty("record"); string kind=record.GetProperty("record").GetString()!;
-                    var decoded=new BattlingEventRecord();
-                    switch (kind)
-                    {
-                        case "hit": decoded.Kind=BattlingEventKind.Hit; decoded.Value=record.GetProperty("kind").GetByte(); decoded.A=Joint(record.GetProperty("point_a")); decoded.B=Joint(record.GetProperty("point_b")); break;
-                        case "effect": decoded.Kind=BattlingEventKind.Effect; decoded.Value=record.GetProperty("effect").GetByte(); decoded.A=Joint(record.GetProperty("point_a")); decoded.B=Joint(record.GetProperty("point_b")); break;
-                        case "sounds": decoded.Kind=BattlingEventKind.Sounds; var sounds=record.GetProperty("sounds"); decoded.FirstSound=sounds[0].GetByte(); decoded.SecondSound=sounds[1].GetByte(); break;
-                        case "snap": decoded.Kind=BattlingEventKind.Snap; break;
-                        case "hide_part": decoded.Kind=BattlingEventKind.HidePart; decoded.Value=record.GetProperty("bone").GetByte(); break;
-                        case "show_part": decoded.Kind=BattlingEventKind.ShowPart; decoded.Value=record.GetProperty("bone").GetByte(); break;
-                        default: throw new ArgumentException("Unknown Battling event record "+kind+".");
-                    }
-                    if (decoded.Kind is BattlingEventKind.HidePart or BattlingEventKind.ShowPart && decoded.Value>=data.Rest.Length) throw new ArgumentException("A Battling part event names a missing bone.");
-                    entry.Events[item]=new(events[item].GetProperty("first").GetByte(),events[item].GetProperty("last").GetByte(),decoded);
-                }
-            }
-            data.Animations[slot]=entry;
+            int offset=file.MotionOffset(slot);
+            if (!byOffset.TryGetValue(offset,out int motion)) { motion=motions.Count; byOffset.Add(offset,motion); motions.Add(file.Motion(offset)); }
+            ushort word=file.SlotWord(slot);
+            data.Animations[slot]=new BattlingAnimationSlot { Motion=motion,BlendFrames=(byte)word,Rate=(byte)(word>>8),Events=file.Events(slot) };
         }
+        data.Motions=motions.ToArray();
         return data;
     }
 }

@@ -208,7 +208,6 @@ public sealed partial class FieldInterpreter
     /// </summary>
     public void Start()
     {
-        RecordEntryCopy = Get(2) & 0xffff; RecordCameraCopy = Get(8) & 0xffff;    // 80070b94: the bank comes from the record
         for (int actor = 0; actor < Entities.Length; actor++)
         {
             Select(actor);

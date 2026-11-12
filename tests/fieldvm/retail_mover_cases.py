@@ -25,7 +25,7 @@ from unicorn.mips_const import UC_MIPS_REG_SP, UC_MIPS_REG_RA, UC_MIPS_REG_PC, U
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import retail_field_cases as base
 import retail_camera_frame_cases as frame
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.xenogears_disc import XenogearsDisc, unpack
 
 ACTORS, ENTITIES, MODELS = base.ACTORS, base.ENTITIES, 0x80118000   # past the largest walkmesh (field 48, 0x13e1c bytes from 0x80100000)
 SCRATCH = 0x80168000             # the step (3 words), the edge buffer (+0x20), 8007b1c4's point (+0x40) and normal (+0x50)

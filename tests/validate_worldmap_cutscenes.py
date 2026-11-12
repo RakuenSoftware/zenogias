@@ -27,7 +27,7 @@ from unicorn import UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_T4,UC_MIPS_REG_ZERO,UC_MIPS_REG_S0,UC_MIPS_REG_S3
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from oracle.xenogears_disc import XenogearsDisc
 from tests.validate_worldmap_encounters import CHUNKS as CHUNK_TABLE,RETURN,SEED,STATE,TERRAIN,Sandbox
 from tests.validate_worldmap_package import RetailMap
 

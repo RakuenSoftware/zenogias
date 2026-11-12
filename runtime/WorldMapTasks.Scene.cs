@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Text.Json;
 using Godot;
 using Wol.Engine.Flow;
 using Wol.Engine.World;
@@ -38,18 +37,12 @@ public sealed partial class WorldMapTasks
     private readonly FieldScene _scene;
     private readonly WorldMapEncounters _owner;
     private readonly WorldMapPackage _map;
-    private readonly Func<XenoWorld, Error> _step;
-    private readonly List<JsonDocument> _documents;
-    private readonly Func<XenoWorld, XenoPresentation> _party, _camera, _fade, _update, _hidePrompt;
     /// <summary>The travel mode 8009be10 the arrival set (80073300), which the camera's init reads.</summary>
     private int _travelMode;
     private readonly Music _music;
-    private readonly Dictionary<(string Actor, int Bank), Func<XenoWorld, XenoPresentation>> _characters = new();
-    /// <summary>Actors 4..6: the Gear tasks of party slots 0..2 drawn while parked (8008c364 -> 8008c28c loads the slot's Gear
-    /// sprite).</summary>
-    private readonly List<Func<XenoWorld, XenoPresentation>> _gearTasks = new();
-    private readonly Dictionary<int, Func<XenoWorld, XenoPresentation>> _prompts = new();
-    private readonly Dictionary<(int Field, int Entry), Func<XenoWorld, XenoPresentation>> _changes = new();
+    /// <summary>The exits the map can leave by (its exit groups, the Yggdrasil's departures, the sea objects and a cutscene
+    /// mode's free routine), named before the map runs.</summary>
+    private readonly HashSet<(int Field, int Entry)> _changes = new();
     private (int Group, int Record) _inside = (-1, -1);
     private bool _prompted, _leaving, _mounted, _battle;
     private (uint Handle, int Identifier)? _soundSet;
@@ -61,69 +54,46 @@ public sealed partial class WorldMapTasks
     /// (<see cref="WorldMapCutsceneRoutines.Draw.Map"/>); the flight draw 80078948 / 80078950 has none.</summary>
     public bool MinimapDrawn => _cutscene == null || Array.Exists(_cutscene.Tasks, slot => slot.Update != 0 && slot.Task == WorldMapCutsceneRoutines.Draw.Map);
 
-    internal WorldMapTasks(XenoSceneBindings bindings, XenoFieldState field, FieldScene scene, WorldMapEncounters owner, int[] characterBanks,
-        Func<string, Func<XenoWorld, XenoPresentation>> command, Func<XenoWorld, Error> step, List<JsonDocument> documents, Music music, WorldMapArrival? arrival = null, int arrivalPosition = 0)
+    internal WorldMapTasks(XenoFieldState field, FieldScene scene, WorldMapEncounters owner, WorldMapBanks banks, Music music, WorldMapArrival? arrival = null, int arrivalPosition = 0)
     {
         _music = music;
-        _field = field; _scene = scene; _owner = owner; _map = owner.Package; _step = step; _documents = documents;
-        var program = _map.Program; string Invariant(FormattableString text) => FormattableString.Invariant(text);
-        // 0x80091ba4..0x80091bb8 / 0x80072bd8: distance 0x460, pitch 0x260, projection 0x100 (4096 to the turn, 64 units).
-        _camera = command(Invariant($"{{\"type\":\"camera.geometry\",\"args\":{{\"distance\":{program.CameraDistance / 64.0},\"vertical_fov\":{Mathf.RadToDeg(2 * Math.Atan(112.0 / program.Projection))},\"azimuth\":0,\"pitch\":{program.CameraPitch * 360.0 / 4096}}}}}"));
-        // 8008c364 -> 8008c28c: the map draws a party member whose in-Gear byte is set with its Gear sprite; no shadow.
-        _party = command("{\"type\":\"party.graphics\",\"args\":{\"gears\":true,\"shadow_scale\":0}}");
-        // 0x800923dc: the fader opens the map.
-        _fade = command("{\"type\":\"screen.fade\",\"args\":{\"direction\":\"in\",\"ticks\":15}}");
-        _update = command("{\"type\":\"actor.update\",\"args\":{\"actor\":\"1\",\"continuous\":true}}");
-        _hidePrompt = command("{\"type\":\"screen.prompt\",\"args\":{\"visible\":false}}");
-        for (int name = 0; name < _map.Names.Length; name++)
-            if (_map.Names[name] != null) _prompts[name] = command("{\"type\":\"screen.prompt\",\"args\":{\"text\":" + JsonSerializer.Serialize(_map.Names[name]) + ",\"visible\":true}}");
-        void Change(int target, int entry)
-        {
-            if (!_changes.ContainsKey((target, entry))) _changes[(target, entry)] = command(Invariant($"{{\"type\":\"field.change\",\"args\":{{\"field\":{target},\"entry\":{entry}}},\"await\":true}}"));
-        }
-        for (int group = 0; group < 3; group++) foreach (var exit in _map.ExitGroups[group]) if (exit.Kind is WorldMapExitKind.Confirm or WorldMapExitKind.Contact) Change(exit.Field | exit.FieldFlags, exit.Entry);
-        if (_map.Yggdrasil is { } ygg) foreach (var departure in ygg.Departures.Values) Change(departure.Field, departure.Entry);
-        foreach (var exit in WorldMapSeaObjectSet.Exits(program)) Change(exit.Field | exit.FieldFlags, exit.Entry);
+        _field = field; _scene = scene; _owner = owner; _map = owner.Package;
+        var program = _map.Program;
+        for (int group = 0; group < 3; group++) foreach (var exit in _map.ExitGroups[group]) if (exit.Kind is WorldMapExitKind.Confirm or WorldMapExitKind.Contact) _changes.Add((exit.Field | exit.FieldFlags, exit.Entry));
+        if (_map.Yggdrasil is { } ygg) foreach (var departure in ygg.Departures.Values) _changes.Add((departure.Field, departure.Entry));
+        foreach (var exit in WorldMapSeaObjectSet.Exits(program)) _changes.Add((exit.Field | exit.FieldFlags, exit.Entry));
         // A cutscene mode (8..18: its own set-up routine in the mode table) runs its own program state; the field its free
-        // routine returns to is bound now, before the bindings seal.
+        // routine returns to is one of the map's exits.
         int arrivalMode = (arrival?.Mode ?? 1) & 0x7fff;
         if (arrivalMode >= 8 && arrivalMode < program.Modes.Length && program.Modes[arrivalMode].Update != program.Modes[1].Update)
         {
             _cutscene = WorldMapCutscene.Start(program, arrivalMode, _map, arrivalPosition);   // 8009d3d4: the arrival's +0x231e
-            var (target, entry) = WorldMapCutsceneRoutines.Destination(_cutscene); Change(target, entry);
+            _changes.Add(WorldMapCutsceneRoutines.Destination(_cutscene));
         }
-        for (int slot = 0; slot < 3; slot++)
-            if (scene.Actors.ContainsKey((4 + slot).ToString(CultureInfo.InvariantCulture))) _gearTasks.Add(command(Invariant($"{{\"type\":\"actor.map_gear\",\"args\":{{\"actor\":\"{4 + slot}\",\"slot\":{slot}}}}}")));
-        // The party's sprite banks (party members 0..2: actors 1..3).
-        foreach (string actor in new[] { "1", "2", "3" })
-        {
-            if (!scene.Actors.ContainsKey(actor)) continue;
-            foreach (int bank in characterBanks) _characters[(actor, bank)] = command(Invariant($"{{\"type\":\"actor.character\",\"args\":{{\"actor\":\"{actor}\",\"asset\":{bank}}}}}"));
-        }
+        // The party's sprite banks (party members 0..2: actors 1..3; the parked Gears: actors 4..6).
+        PrepareBanks(banks);
     }
 
     private PresentationReceipt Receipt() => new(-1, -1, ++_sequence, 0);
 
-    private void Run(XenoWorld world, Func<XenoWorld, XenoPresentation> command, string what)
+    /// <summary>0x80091ba4..0x80091bb8 / 0x80072bd8: the map camera's projection, distance 0x460, pitch 0x260, projection 0x100
+    /// (4096 to the turn, 64 units).</summary>
+    private void CameraGeometry()
     {
-        var error = command(world).Execute(world, Receipt());
-        if (error != Error.Ok) throw new InvalidOperationException($"World-map {what} failed: {error}.");
+        var program = _map.Program;
+        Check(_scene.SetCameraGeometry(program.CameraDistance / 64f, Mathf.RadToDeg(2 * Mathf.Atan(112f / program.Projection)), 0, program.CameraPitch * 360f / 4096, 0), "camera geometry");
     }
 
-    private void Character(XenoWorld world, string actor, int slot)
-    {
-        int identity = world.PartyIdentity(slot);
-        if (!_characters.TryGetValue((actor, identity), out var command)) throw new InvalidOperationException($"The map has no sprite bank for party member {identity} (slot {slot}, actor {actor}).");
-        Run(world, command, $"party member {identity}");
-    }
+    /// <summary>8008c364 -> 8008c28c: the map draws a party member whose in-Gear byte is set with its Gear sprite; no shadow.</summary>
+    private void PartyGraphics() { _field.GearGraphics = true; _field.GearShadowScale = 0; }
 
     /// <summary>Mode init 0x80071cdc: graphics, the leader's sprite (the campaign's party slot 0), the arrival place
     /// (<see cref="WorldMapArrivalRoutine"/>: entry 80070cfc, first loop pass 800723d4), camera, fade, music.</summary>
     public void Start(XenoWorld world, int position, WorldMapArrival? arrival)
     {
-        Run(world, _party, "party graphics");
+        PartyGraphics();
         Character(world, "1", 0);
-        foreach (var gearTask in _gearTasks) Run(world, gearTask, "parked Gear sprite");
+        foreach (int slot in _gearSlots) MapGear(world, slot);
         var start = arrival ?? new WorldMapArrival(0, 1); int mode = start.Mode & 0x7fff;
         if (_cutscene != null)
         {
@@ -140,7 +110,7 @@ public sealed partial class WorldMapTasks
         // Slots 9 and 10 (80091430, 80091b54) are the map's camera: the scene draws from the view they build each frame
         // (WorldMapCamera), so the engine's follow camera and orbit control are not used.
         _owner.StartCamera(_travelMode, _owner.Arrival!.Value.Heading);
-        Run(world, _camera, "camera geometry"); _scene.SetCameraScriptMode(true); PresentCamera(); Run(world, _fade, "fade"); _music.Sound.PlayMusic(_music.Sequence, _music.Bank);
+        CameraGeometry(); _scene.SetCameraScriptMode(true); PresentCamera(); _scene.FadeScreen(true, 15);   // 0x800923dc: the fader opens the map _music.Sound.PlayMusic(_music.Sequence, _music.Bank);
     }
 
     /// <summary>The arrival (80070f5c 80073300 travel mode with the program's bss still zero; 800723d4 the place) and the
@@ -183,7 +153,7 @@ public sealed partial class WorldMapTasks
         }
         foreach (string actor in new[] { "1", "2", "3" }) if (_scene.Actors.TryGetValue(actor, out var hidden)) hidden.Visible = false;
         _scene.SetControlEnabled(false);
-        Run(world, _camera, "camera geometry");
+        CameraGeometry();
         _scene.SetCameraScriptMode(true);
         PresentCutscene();
     }
@@ -292,8 +262,8 @@ public sealed partial class WorldMapTasks
         if (_cutscene is { } cutscene) { CutsceneFrame(world, cutscene); return; }
         if (_paused) { PauseFrame(world); return; }
         if (_leaving || _battle) return;
-        Run(world, _update, "party update");
-        var stepped = _step(world); if (stepped != Error.Ok) throw new InvalidOperationException("World-map frame failed: " + stepped);
+        UpdateLeader();
+        Step(world);
         // The draw task (slot 14) after the movers, in its order: 80089748 and 80089c78 (80071a98 / 80071aa0, with the scene
         // camera's view), the landmark draw 800848f4 over the object tasks' instances (80071ac0), then the draw clock (80071b44).
         // Slots 9 and 10 after the movers (the held pad turns the heading by L1/R1), then the draw task's view 80097440.
@@ -314,16 +284,15 @@ public sealed partial class WorldMapTasks
             _field.BattleEntry.Selected = BattleEntryMode.Encounter;
             _music.Sound.HoldMusic(); _music.Sound.PlayMusic(_music.BattleSequence, null);
             // 80075e7c copied the region's block to the formation buffer 800658dc; the battle reads its formation there.
-            // The disc path names the battle by the map (the block carries the formations); the converted reference keys its
-            // installed battles by the region's source number.
-            var requested = _field.RequestBattle(world, TitleLoop.DiscFields ? TitleLoop.WorldMapField : _owner.Source, _owner.Formation, true, 0, 0, Receipt(), () => Returned(world), _map.Regions[_owner.Region].Block, starterMusic: true);
+            // The battle is named by the map (the block carries the formations).
+            var requested = _field.RequestBattle(world, TitleLoop.WorldMapField, _owner.Formation, true, 0, 0, Receipt(), () => Returned(world), _map.Regions[_owner.Region].Block, starterMusic: true);
             if (requested != true) throw new InvalidOperationException($"The map battle {_owner.Source:x}:{_owner.Formation} could not start ({(requested == null ? "invalid" : "busy")}).");
             _battle = true; return;
         }
         Exits(world);
         // 8008f918..8008f980: once the party sits in its Gears every present member is drawn as its Gear (8008c28c).
         // 80075d4c: after L2+R2 the party stands where its Gears were and walks; the leader is drawn on foot again.
-        // 8008e7d4: the Gears went aboard; the hull is drawn and the party rides inside it (XenoSceneBindings.WorldMapStep).
+        // 8008e7d4: the Gears went aboard; the hull is drawn and the party rides inside it (WorldMapTasks.Step).
         if (_mounted && _owner.Mounted == 0 && _owner.Aboard) _mounted = false;
         if (_mounted && _owner.Mounted == 0)
         {
@@ -351,15 +320,13 @@ public sealed partial class WorldMapTasks
                 bool rides = WorldMapEncounters.InGear(world, slot);
                 if (_slotRides[slot] == rides) continue;
                 _slotRides[slot] = rides; Character(world, (slot + 1).ToString(CultureInfo.InvariantCulture), slot);
-                PartyPlacement?.Invoke(world);
+                PlaceParty(world);
             }
         PauseCheck(world);
     }
 
     /// <summary>The last in-Gear byte each party slot's actor was bound for.</summary>
     private readonly bool?[] _slotRides = new bool?[3];
-    /// <summary>Stands the party's actors where their tasks are (XenoSceneBindings.PlaceParty), after a rebinding.</summary>
-    internal Action<XenoWorld>? PartyPlacement { get; init; }
 
     private void Returned(XenoWorld world)
     {
@@ -370,19 +337,23 @@ public sealed partial class WorldMapTasks
 
     private void Leave(XenoWorld world, int target, int entry)
     {
-        if (!_changes.TryGetValue((target, entry), out var change)) throw new InvalidOperationException($"The map has no bound exit to {target}:{entry}.");
+        if (!_changes.Contains((target, entry))) throw new InvalidOperationException($"The map has no exit to {target}:{entry}.");
         Prompt(world, -1);
-        var error = change(world).Execute(world, Receipt());
-        if (error == Error.Busy) return;
-        if (error != Error.Ok) throw new InvalidOperationException($"World-map exit to {target}:{entry} failed: {error}.");
+        // The map's field change serves the field program's entry values (80070868): mode 2 over 0x20 frames; the departing
+        // facing and camera sectors are written as the field's change writes them.
+        int direction = _scene.TryGetActorFacing(_scene.PlayerId, out var facing) ? facing.Sector : 0;
+        var camera = _scene.CameraTarget - _scene.CameraEye;
+        int cameraTan = (Mathf.RoundToInt(Mathf.Atan2(camera.Z, camera.X) * 4096 / Mathf.Tau) - 0x400) & 0xfff;
+        int cameraDirection = (7 - ((cameraTan - 0x100) >> 9)) & 7;
+        if (_field.Transition.Phase != FieldTransitionPhase.Idle || !_field.RequestTransition(world, new(target, entry, 2, 0x20), Receipt(), direction, cameraDirection, false)) return;
         _leaving = true;
     }
 
     private void Prompt(XenoWorld world, int name)
     {
-        if (name < 0) { if (_prompted) Run(world, _hidePrompt, "prompt"); _prompted = false; return; }
-        if (!_prompts.TryGetValue(name, out var prompt)) throw new NotSupportedException($"World-map {_map.Configuration} name {name} is not plain text: {_map.LiveNames.GetValueOrDefault(name)}");
-        Run(world, prompt, "prompt"); _prompted = true;
+        if (name < 0) { if (_prompted) _scene.SetScreenPrompt("", false); _prompted = false; return; }
+        if ((uint)name >= (uint)_map.Names.Length || _map.Names[name] is not { } text) throw new NotSupportedException($"World-map {_map.Configuration} name {name} is not plain text: {_map.LiveNames.GetValueOrDefault(name)}");
+        _scene.SetScreenPrompt(text, true); _prompted = true;
     }
 
     /// <summary>The exit test 80094238 over the active mover's group (0 on foot, 1 Gear, 2 Yggdrasil): the first record
@@ -428,7 +399,4 @@ public sealed partial class WorldMapTasks
 
     /// <summary>80075d0c..80075d28, the menu's return: +0x1836 = 0 again.</summary>
     public void MenuClosed(XenoWorld world) => world.WorldMap.Resume = 0;
-
-    /// <summary>The scene closes: the bound command sources are released.</summary>
-    public void Retire() { foreach (var document in _documents) document.Dispose(); _documents.Clear(); }
 }

@@ -8,6 +8,9 @@ namespace Xeno;
 public sealed partial class XenoWorld
 {
     public Roster<int, CharacterState> Roster { get; } = new(3, static character => character.Id);
+    /// <summary>The save record's 0x200 campaign words ([8005a39c]+0x1930), which the world map, menus and the memory-card
+    /// save read and write. A running disc field works on its own bank (800c3a68, FieldVariableBank): field init loads it
+    /// from these (80070b94) and the record step copies it back (800a31a8).</summary>
     public ScriptVariables Variables { get; } = new(0,0x400);
     /// <summary>Game clock set by 94/95/96: the executable's mode word (8004f328; 0xff at boot,
     /// bit 0x80 stopped, bit 0x04 counting down) and field-frame counter (8004f318). Neither is saved.</summary>
@@ -18,9 +21,12 @@ public sealed partial class XenoWorld
     /// <summary>800594d0, the result byte (a battle's result, the load screen's; 0 when a menu module starts). The field's
     /// record step publishes it as variable 0x46 (800a314c). Not saved: the kernel word starts at 0.</summary>
     public int ResultByte;
-    /// <summary>8005941c (u16): the battle overlay adds one to it when the battle work byte +0x2ea is set (800720b4..800720d8;
-    /// 80080160 / 80080c94 set it). The field's record step publishes it as variable 0x44 (800a3100). The C# battle does
-    /// not count it yet, and it is not saved.</summary>
+    /// <summary>8005941c (u16), the party's counted turns of the current or last battle. Every write on the disc: battle
+    /// setup 801e4048 (directory 12 file 2, stage 1 of 801e5840) clears it (BattleEncounter's construction); the battle
+    /// overlay adds one when a party member's command phase returns still counting (800720b4..800720d8,
+    /// XenogearsCombatRules.CommandPhaseReturned). Its one reader is the field's record step, which publishes it as
+    /// variable 0x44 (800a3100), so the save record (+0x1974, card data +0x1178) holds it as of that step. The card load
+    /// does not set the kernel word (no other writer), so a loaded save's variable 0x44 lasts until the next record step.</summary>
     public int BattleCounter;
     /// <summary>The play-time bytes 80059484 (hours), 80059420 (minutes), 80059418 (seconds): the vertical-blank step
     /// 80035e44 counts them from its own frame byte 80059370 (60 frames a second) and stops at 100 hours (800501f8 = 1).

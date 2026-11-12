@@ -30,12 +30,11 @@ public sealed partial class BattleEncounter
     private readonly BattleParticipant[][] _opponents=new BattleParticipant[BattleState.SlotCount][];
 
     /// <summary>The enemy set's AI file from the disc (directory 13, file 2s). When present, enemies decide by running
-    /// their own programs in <see cref="EnemyAiInterpreter"/>; the converted <c>decisions</c> of an old install are then
-    /// not read.</summary>
+    /// their own programs in <see cref="EnemyAiInterpreter"/>.</summary>
     public EnemyAiScript? EnemyScript { get; }
 
-    /// <param name="enemyScript">The disc AI file of the formation's enemy set; null only for a converted install,
-    /// whose compiled <c>decisions</c> stand in until the converted pipeline is retired.</param>
+    /// <param name="enemyScript">The disc AI file of the formation's enemy set; null for a formation with no AI programs
+    /// (a test fixture), whose enemies then make no decisions.</param>
     public BattleEncounter(XenoWorld world,JsonElement source,CommandExecutor<XenoWorld,CombatCommand> commands,EnemyAiScript? enemyScript=null)
     {
         EnemyScript=enemyScript;
@@ -78,6 +77,8 @@ public sealed partial class BattleEncounter
         _rewardCategories=new int[categories.GetArrayLength()];
         for (int index=0;index<_rewardCategories.Length;index++) { int category=categories[index].GetInt32();if ((uint)category>=5) throw new ArgumentException("Invalid original reward category.");_rewardCategories[index]=category; }
         var rewards=BattleRewards.Import(results);
+        // 801e4048 (battle setup stage 1, 801e5840(1) from 800b7a54): 8005941c = 0.
+        world.BattleCounter=0;
         State=world.BeginBattle();State.Controls.MarkerColors=markerColors;State.Rewards=rewards;State.Navigation.Order=State.Priority.Entries;
         try
         {
@@ -175,18 +176,8 @@ public sealed partial class BattleEncounter
                 actor.Home=actor.Position=actor.Mounted?State.GearPositions[actor.Row,slot<3?0:1]:State.RowPositions[actor.Row][member+(slot<3?0:3)];
             }
             if (enemyScript!=null) BindEnemyPrograms(enemyScript);
-            else
-            {
-                var bindings=new EnemyDecisionBindings(commands);
-                EnemyDecisionState.Bind(bindings);
-                foreach (var decision in source.GetProperty("decisions").EnumerateArray())
-                {
-                    var origin=decision.GetProperty("source");int slot=origin.GetProperty("slot").GetInt32();int program=origin.GetProperty("program").GetInt32() switch { 0=>0,2=>1,3=>2,_=>throw new ArgumentException("Invalid enemy program phase.") };
-                    if (slot is <3 or >10 || !State[slot].Filled || _decisions[program,slot]!=null) throw new ArgumentException("An enemy decision has no unique encounter owner.");
-                    _decisions[program,slot]=CommandExecutor<XenoWorld,CombatCommand>.CompileSynchronous(decision,bindings);
-                }
-                bindings.Seal();bindings.ReleaseAuthoring();
-            }
+            // An enemy acts by its AI program from the disc (BattleEncounterSource); there is no other decision source.
+            else if (source.TryGetProperty("decisions",out var decisions) && decisions.GetArrayLength()!=0) throw new ArgumentException("Enemy decisions come from the disc's AI programs, not from a document.");
             for(int slot=3;slot<BattleState.SlotCount;slot++)
             {
                 _reactions[slot]=_decisions[1,slot];

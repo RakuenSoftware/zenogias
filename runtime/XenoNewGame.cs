@@ -11,9 +11,8 @@ namespace Xeno;
 /// New Game's campaign as the kernel starts it: kernel directory 16 file 1 is the initial game-state image that the
 /// New Game path copies to 0x8006d634 (character records at +0x26c = 0x8006d8a0, 0xa4 bytes each; Gear records at
 /// +0x978; party slots +0x1d34; available mask +0x1d30; frame mask +0x1d32; gold +0x1924; inventory banks; ammunition
-/// counters +0x22b8; party-locked mask +0x2318). Its fields are read into the one campaign state through the existing
-/// campaign loader (XenoFieldBindings.CreateCampaign), in the same named fields every other source uses.
-/// Field layout: asset_pipeline/xenogears_disc.py initial_campaign_state (reference).
+/// counters +0x22b8; party-locked mask +0x2318). Its fields are read into the one campaign state by <see cref="Campaign"/>,
+/// each character field through its one meaning (<see cref="CharacterState.LoadDiscFields"/>).
 /// </summary>
 public static class XenoNewGame
 {
@@ -270,7 +269,7 @@ public static class XenoNewGame
     }
 
     /// <summary>New Game's campaign from a disc: the image's fields loaded into a fresh XenoWorld by the campaign loader.
-    /// Nobody is mounted, script variables start at zero and the random seed at 0 (the converted source's values).</summary>
+    /// Nobody is mounted, script variables start at zero and the random seed at 0.</summary>
     public static XenoWorld Create(XenoDisc disc)
     {
         var image = StateImage(disc); var world = Campaign(image);
@@ -279,25 +278,54 @@ public static class XenoNewGame
         return world;
     }
 
-    /// <summary>The campaign loader over a record image's fields (shared by New Game and a loaded card file).</summary>
+    /// <summary>The campaign loader over a record image's fields (shared by New Game and a loaded card file): the roster
+    /// records with their disc fields (one meaning each, <see cref="CharacterState.LoadDiscFields"/>), recruitment, Gear
+    /// assignments, the ordered party with the field guest's slot, gold and the inventory banks. Nobody is mounted, script
+    /// variables start at zero and the random seed at 0.</summary>
     internal static XenoWorld Campaign(ReadOnlySpan<byte> image)
     {
-        var world = World(image);
-        var mounted = new JsonObject(); for (int character = 0; character < Characters; character++) mounted[character.ToString()] = false;
-        world["mounted"] = mounted; world["vars"] = new JsonObject(); world["random_seed"] = 0;
-        var host = new JsonObject { ["schema"] = 1, ["catalog"] = new JsonArray(), ["source"] = new JsonObject { ["variable_signed"] = new JsonObject() }, ["world"] = world };
-        using var document = JsonDocument.Parse(host.ToJsonString());
-        var campaign = new XenoFieldBindings<int>(document.RootElement).CreateCampaign(document.RootElement);
+        using var document = JsonDocument.Parse(World(image).ToJsonString()); var fields = document.RootElement; var world = new XenoWorld();
+        int counter = 0; foreach (var value in fields.GetProperty("ammunition_counters").EnumerateArray()) world.AmmunitionCounters[counter++] = value.GetInt32();
+        world.PartyFrameMask = fields.GetProperty("party_frame_mask").GetUInt32();
+        foreach (var stats in fields.GetProperty("character_stats").EnumerateObject())
+        {
+            var character = new CharacterState(int.Parse(stats.Name, System.Globalization.CultureInfo.InvariantCulture)); world.Roster.AddInactive(character);
+            character.LoadDiscFields(stats.Value);
+        }
+        foreach (var member in fields.GetProperty("available_party").EnumerateArray())
+            if (member.GetInt32() == XenoWorld.FieldGuest) world.GuestRecruited = true; else world.Roster.Get(member.GetInt32()).Available = true;
+        foreach (var gear in fields.GetProperty("assigned_gears").EnumerateObject()) world.AssignGear(world.Roster.Get(int.Parse(gear.Name, System.Globalization.CultureInfo.InvariantCulture)), gear.Value.GetInt32());
+        // The ordered party slots; identity 11 is the field guest's slot, not a roster record.
+        Span<int> active = stackalloc int[3]; int count = 0, guest = -1;
+        foreach (var member in fields.GetProperty("party").EnumerateArray())
+            if (member.GetInt32() != XenoWorld.FieldGuest) active[count++] = member.GetInt32();
+            else if (guest >= 0) throw new InvalidDataException("A party cannot contain the field guest twice."); else guest = count;
+        world.Roster.SetActive(active[..count]); world.RestoreGuest(world.GuestRecruited, guest);
+        world.Gold = fields.GetProperty("gold").GetUInt32();
+        var slots = fields.GetProperty("inventory_slots"); var quantities = fields.GetProperty("inventory");
+        int categories = 0; foreach (var _ in slots.EnumerateObject()) categories++;
+        world.Inventory.Categories = new ItemStack[categories][];
+        foreach (var items in slots.EnumerateObject())
+        {
+            int number = int.Parse(items.Name, System.Globalization.CultureInfo.InvariantCulture); var bank = new ItemStack[items.Value.GetArrayLength()]; world.Inventory.Categories[number] = bank;
+            int index = 0;
+            foreach (var item in items.Value.EnumerateArray())
+            {
+                int encoded = item.GetInt32();
+                if (encoded != -1) bank[index] = new() { Item = encoded & 255, Quantity = quantities.GetProperty(encoded.ToString(System.Globalization.CultureInfo.InvariantCulture)).GetInt32() };
+                index++;
+            }
+        }
         // The record holds all twenty Gear records (+0x978 + id * 0xa4) whether or not a character's +0xa0 names one; a field
         // that later names one (fe a1, 80088360, writes only +0xa0) gives the character that record. Records no character
         // names are the table's spare records.
-        for (int id = 0; id < campaign.Gears.Length; id++)
+        for (int id = 0; id < world.Gears.Length; id++)
         {
-            if (campaign.GearRecordLoaded(id)) continue;
+            if (world.GearRecordLoaded(id)) continue;
             var holder = new CharacterState(-1); var gear = new GearState { Id = id }; holder.BindGear(gear);
             foreach (var (name, offset, encoding) in GearFields) XenoSaveRecord.LoadField(holder, name, Read(image, GearRecords + id * RecordSize + offset, encoding));
-            gear.Id = id; campaign.RestoreGearRecord(gear);
+            gear.Id = id; world.RestoreGearRecord(gear);
         }
-        return campaign;
+        return world;
     }
 }
