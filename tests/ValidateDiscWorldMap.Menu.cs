@@ -33,6 +33,8 @@ public partial class ValidateDiscWorldMap
         for (int frame = 0; frame < 30 && !loop.MainMenu.IsOpen; frame++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
         if (!loop.MainMenu.IsOpen) throw new InvalidOperationException("The menu button did not open the main menu on the map.");
         var menu = loop.MainMenu;
+        // The menu's opening (arc unfold, panels sliding) loses presses until it ends.
+        for (int frame = 0; menu.Opening && frame < 600; frame++) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         if (!ReferenceEquals(menu.State.Campaign, world)) throw new InvalidOperationException("The map's menu opened over another campaign.");
         GD.Print($"DISC_WORLDMAP menu open cursor={menu.State.Cursor} request_mode={menu.State.RequestMode} members={menu.State.Members} leader={menu.Catalog!.Names[menu.State.Party[menu.State.Member]]} gold={world.Gold}");
         await Capture("map-menu");
