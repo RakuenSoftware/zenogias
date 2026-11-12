@@ -18,7 +18,7 @@ Everything is retail code except what touches hardware or other modules:
 usage: retail_window_draw.py disc1.bin scenarios.json out.json
 scenario: {"name", "field", "frames", "confirm": [frame, ...], "dump": [frame, ...], "opens": [{"frame", "x", "y", "message",
 "width", "height", "owner", "anchor", "mode", "facing", "flags", "point": [x, y], "portrait", "flags12c", "numbers": [4],
-"transition"}], "choices": [{"frame", "window", "lines"}],
+"transition"}], "choices": [{"frame", "window", "lines"}], "closes": [{"frame", "window"}],
 "pad": [[frame, pressed 800c2694, repeat 800c3900], ...]}
 """
 import json, struct, sys
@@ -165,6 +165,9 @@ class Oracle:
                 record = 0x800c26b0 + 0x498 * choice['window']; lines = choice['lines']
                 box.w(record + 0x364, struct.pack('<4h', 0, lines >> 4, (lines & 0xf) - (lines >> 4) + 1, 0))
                 self.call(0x80034800, record, 0xef, 0x1e, 0xf0)
+            for close in scenario.get('closes', []):
+                # A script's close (9c / f4 / the opener's 8009c5a8 retry: +0x3fc = 0), which 800805f4 frees.
+                if close['frame'] == frame: box.w(0x800c26b0 + 0x498 * close['window'] + 0x3fc, struct.pack('<h', 0))
             self.loads = []   # only the windows' frame's own loads (the portrait pictures above are the opener's)
             pressed = 0x20 if frame in confirm else 0
             repeat = pressed | (0x4000 if frame in down else 0)

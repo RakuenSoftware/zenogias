@@ -72,6 +72,8 @@ internal static class WindowDrawCases
                         window.Choice = 0; window.ChoiceFirst = (short)(lines >> 4); window.ChoiceCount = (short)((lines & 0xf) - (lines >> 4) + 1); window.ChoiceCursor = 0;
                         window.Text.Colour(0xef, 0x1e, 0xf0);
                     }
+                if (scenario.TryGetProperty("closes", out var closes))
+                    foreach (var close in closes.EnumerateArray().Where(o => o.GetProperty("frame").GetInt32() == at)) windows[close.GetProperty("window").GetInt32()].State = 0;
                 int pressed = confirm.Contains(at) ? 0x20 : 0, repeated = pressed | (down.Contains(at) ? 0x4000 : 0);
                 if (pad.TryGetValue(at, out var word)) (pressed, repeated) = word;
                 sink.Clear();
