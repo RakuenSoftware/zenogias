@@ -105,6 +105,7 @@ public sealed partial class FieldInterpreter
             Advance(0xd);
         }
         Host.MoveActorTo(Actor, position);                                            // 800998b4: field entity and model take it
+        actor.ModelPosition = position;                                               // 80099914..: model +0..+8
         actor.Frames++;
     }
 

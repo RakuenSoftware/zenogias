@@ -167,6 +167,7 @@ internal static class ActorCases
             {
                 host.LaunchEnabled = launch.GetInt32(); host.LaunchAnimation = moving.GetProperty("jump_animation").GetInt32();
                 host.Actor(0).Ground = (short)moving.GetProperty("ground").GetInt32();   // model +0x84
+                state.ModelPosition = state.ModelPosition with { Y = host.Positions[0].Y };   // the sandbox's model +4 (80082fd4 reads +6)
                 if (words.TryGetProperty("model82", out var model82)) state.Model82 = (ushort)model82.GetInt32();
             }
             if (moving.TryGetProperty("push_scale", out var pushScale)) { host.SurfacePushScale = pushScale.GetInt32(); host.SurfacePushHeading = moving.GetProperty("push_heading").GetInt32(); host.PartyActorsSuspended = moving.GetProperty("suspended").GetInt32() != 0; }
