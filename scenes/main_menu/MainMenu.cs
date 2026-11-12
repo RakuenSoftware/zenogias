@@ -220,11 +220,13 @@ public partial class MainMenu : CanvasLayer
     private ItemsScreenState? _items;
     private readonly Label[] _cells=new Label[ItemsScreenState.Visible],_targets=new Label[MainMenuState.PartySlots];
     private Label _description=null!;
+    private MarginContainer? _itemsPanel;
     private void BuildItems()
     {
         Clear();_root=new Control();_root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);AddChild(_root);
-        var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);
-        var margin=new MarginContainer();margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
+        if(!DrawsRetail){var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);}
+        // The list is drawn as the menu program draws it; the text panel stays for the use window (801db920), not drawn yet.
+        var margin=_itemsPanel=new MarginContainer {Visible=!DrawsRetail};_itemListTicks=0;margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
         var layout=new VBoxContainer();margin.AddChild(layout);
         layout.AddChild(new Label {Text=Catalog!.Labels[(int)MainMenuEntry.Items],HorizontalAlignment=HorizontalAlignment.Center});
         var columns=new HBoxContainer {SizeFlagsVertical=Control.SizeFlags.ExpandFill};columns.AddThemeConstantOverride("separation",36);layout.AddChild(columns);
@@ -258,6 +260,7 @@ public partial class MainMenu : CanvasLayer
         int item=items.Targeting?-1:items.Stack(items.Index).Item;
         _description.Text=items.Targeting?$"Use {items.Using.Name} on whom?":item>0?catalog.Items[item].Description:"";
         _status.Text=status;
+        DrawItems();
     }
     private MainMenuResult PressItems(string input)
     {

@@ -89,7 +89,7 @@ public sealed class MenuTables
             items.Add(new JsonObject
             {
                 ["Name"] = itemNames[item].Text.Trim('\n'), ["Description"] = itemText[item].Text.Trim('\n').Replace('\n', ' '),
-                ["Availability"] = records[at + 6], ["Party"] = (U16(records, at + 4) & 1) != 0, ["Factor"] = records[at + 8], ["Flags"] = U16(records, at + 10), ["Mask"] = U16(records, at + 12),
+                ["Availability"] = records[at + 6], ["Party"] = (U16(records, at + 4) & 1) != 0, ["Factor"] = records[at + 8], ["Flags"] = U16(records, at + 10), ["Mask"] = U16(records, at + 12)
             });
         }
         // 801c7490..7518: members 1 and 2, the character weapon and accessory records the recalculation 801e36d4 reads;
@@ -147,7 +147,7 @@ public sealed class MenuTables
                 cells.Add(new JsonObject
                 {
                     ["Name"] = name, ["Description"] = string.Join(' ', Enumerable.Range(0, 2).Select(row => Line(etherText, (character * 16 + cell) * 2 + row)).Where(text => text.Length != 0)),
-                    ["Cost"] = block[0x370 + cell * 0x28 + 0x13], ["Party"] = party, ["Power"] = block[cell * 0x28 + 0x11],
+                    ["Cost"] = block[0x370 + cell * 0x28 + 0x13], ["Party"] = party, ["Power"] = block[cell * 0x28 + 0x11]
                 });
             }
             ethers.Add(cells);

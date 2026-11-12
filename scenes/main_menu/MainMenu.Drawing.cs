@@ -102,11 +102,57 @@ public partial class MainMenu
         Show(table);
     }
 
+    /// <summary>Calls of the list cursor 801db0a8 since the Items entry opened (one per shown frame).</summary>
+    private int _itemListTicks;
+
+    /// <summary>Items (801dbe54): the labels, rows and description into the menu VRAM, then its elements. The use window
+    /// (801db920) has no retail drawing yet: while it is open the text panel shows instead.</summary>
+    private void DrawItems()
+    {
+        if (_program == null || _items is not { } items || State.Campaign is not { } world) return;
+        if (_menuVram == null) LoadMenuVram();
+        bool targeting = items.Targeting;
+        if (_itemsPanel != null && IsInstanceValid(_itemsPanel)) _itemsPanel.Visible = targeting;
+        Canvas().Visible = !targeting;
+        if (targeting) return;
+        var view = MenuItemsScreen.View(_drawingDisc!, _program, items, State.Cursor, _itemListTicks, world.PlayTime);
+        var text = MenuText.For(_drawingDisc!);
+        _menuVram!.ItemsPage(view, text.ItemName, text.ItemDescription, text.Quantity); _presenter.Invalidate();
+        var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
+        MenuItemsScreen.Draw(_program, view, table);
+        Show(table);
+    }
+
+    /// <summary>Calls of the list cursor 801db0a8 since the Abilities entry opened.</summary>
+    private int _abilityListTicks;
+
+    /// <summary>The Abilities entry (801ddf24, mode 0): its labels, rows and description into the menu VRAM, then its elements.</summary>
+    private void DrawAbilities()
+    {
+        if (_program == null || _abilities is not { } screen || State.Campaign is null) return;
+        if (_menuVram == null) LoadMenuVram();
+        bool targeting = screen.Targeting;
+        if (_abilitiesPanel != null && IsInstanceValid(_abilitiesPanel)) _abilitiesPanel.Visible = targeting;
+        Canvas().Visible = !targeting;
+        if (targeting) return;
+        var view = MenuAbilitiesScreen.View(_drawingDisc!, _program, screen, State.Cursor, State.Members, _abilityListTicks);
+        var text = MenuText.For(_drawingDisc!);
+        _menuVram!.AbilitiesPage(view, text.EtherName, text.EtherDescription, text.Quantity); _presenter.Invalidate();
+        var table = new MenuOrderTable();
+        MenuAbilitiesScreen.Draw(_program, view, table);
+        Show(table);
+    }
+
     /// <summary>801d2968 redraws the play-time digits every frame; the frame changes when a second passes.</summary>
     private void RedrawTime()
     {
-        if (_program == null || _canvas == null || !IsInstanceValid(_canvas) || State.Campaign is not { } world || world.PlayTime / 60 == _drawnTime) return;
-        if (_file == null && _gearEquip == null && _gearAbilities == null && _equip == null && _abilities == null && _skills == null && _items == null)
+        if (_program == null || _canvas == null || !IsInstanceValid(_canvas) || State.Campaign is not { } world) return;
+        // The Items list cursor steps its glyph every sixth call (801db0a8): redraw when the step changes.
+        if (_items != null && _file == null && !_items.Targeting && ++_itemListTicks % 6 == 0) { DrawItems(); return; }
+        if (_abilities != null && DrawsAbilities && !_abilities.Targeting) { if (++_abilityListTicks % 6 == 0) DrawAbilities(); return; }
+        if (world.PlayTime / 60 == _drawnTime) return;
+        if (_items != null) { if (_file == null && !_items.Targeting) DrawItems(); return; }
+        if (_file == null && _gearEquip == null && _gearAbilities == null && _equip == null && _abilities == null && _skills == null)
         {
             if (_gearScreen != null) DrawGear(); else if (_statusScreen == null) DrawTop(); else DrawStatus();
         }
