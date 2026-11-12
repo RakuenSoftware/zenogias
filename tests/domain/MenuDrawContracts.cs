@@ -116,7 +116,7 @@ internal static class MenuDrawContracts
         foreach (var code in screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()))
         {
             if (code == 8) continue;
-            if (shop.List != null) { if (!shop.ListMove(code)) throw new Exception($"The Gear merchant's list does not model pad code {code} here."); continue; }
+            if (shop.List != null) { if (!shop.ListPress(code)) throw new Exception($"The Gear merchant's list does not model pad code {code} here."); continue; }
             if (code == 4 && !shop.Options) { if (!shop.OpenOptions(MenuGearShopScreen.OptionCount(MenuProgram.Load(disc, 8), shop.Selection))) throw new Exception("The Gear merchant's options did not open."); continue; }
             if (code == 4) { if (!shop.OpenList()) throw new Exception("The Gear merchant's list did not open."); continue; }
             if (!shop.Move(code)) throw new Exception($"The Gear merchant does not model pad code {code} here.");
@@ -279,9 +279,10 @@ internal static class MenuDrawContracts
             case "gear-main" or "gear-main-up" or "gear-main-down" or "gear-buy" or "gear-sell" or "gear-tune" or "gear-tune-moved" or "gear-buy-back":
                 MenuGearShopScreen.Main(MenuProgram.Load(disc, 8), XenoFont.Load(disc), MenuGearShopScreen.View(GearMerchant(disc, world, screen)), table); break;
             // The Gear merchant's lists (801d498c): Buy's Parts and Weapons, Tune-up's Armor, Frame and Engine.
-            case "gear-buy-parts" or "gear-buy-weapons" or "gear-tune-armor" or "gear-tune-frame" or "gear-tune-engine":
+            case "gear-buy-parts" or "gear-buy-weapons" or "gear-tune-armor" or "gear-tune-frame" or "gear-tune-engine" or "gear-buy-chosen" or "gear-buy-confirm" or "gear-buy-confirm-yes" or "gear-buy-cancel" or "gear-tune-confirm" or "gear-tune-confirm-no":
             {
                 var gearProgram = MenuProgram.Load(disc, 8); var shop = GearMerchant(disc, world, screen);
+                if (shop.Question is { } question) { MenuGearShopListScreen.Question(gearProgram, XenoFont.Load(disc), shop.Selection, question, GearDecorations(gearProgram, shop, screen), table); break; }
                 MenuGearShopListScreen.Draw(gearProgram, MenuGearShopListScreen.View(disc, gearProgram, shop, GearDecorations(gearProgram, shop, screen), screen.GetProperty("list_cursor_calls").GetInt32()), table); break;
             }
             case "shop-main": MenuShopScreen.Main(MenuProgram.Load(disc, 7), XenoFont.Load(disc), 2, table); break;
@@ -474,6 +475,7 @@ internal static class MenuDrawContracts
             {
                 for (int party = 0; party < 3; party++) if (state.Party[party] >= 0) gearVram.Portrait(party, state.Party[party]);
                 gearVram.GearShopListPage(MenuGearShopListScreen.View(disc, gearProgram, shop, new MenuGearShopDecorations(), 0), shop, MenuText.For(disc));
+                if (shop.Question is { } question) gearVram.MessageLines(question.Message);
             }
             return gearVram;
         }

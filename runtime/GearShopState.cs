@@ -9,6 +9,23 @@ public readonly record struct GearStockEntry(GearPartKind Kind,int Item);
 public enum GearShopResult : byte { None,Ok,Unavailable,InsufficientGold,InventoryFull,NoSelection }
 
 /// <summary>
+/// A question of the Gear merchant (801ccc18(message, second, 1) -> 801cc530 / 801cca40): the message shown, whether the Yes
+/// / No cursor shows (work[428h]+143h; not on a notice that a second message follows), the answer under it (s0: Yes after
+/// Left, No after Right; it starts on No), the message that follows the notice (ffh none), the total shown (801d0c20, Buy's
+/// total question) and what a Yes does.
+/// </summary>
+public sealed class GearShopQuestion
+{
+    public int Message { get; set; }
+    public int Second { get; init; }=0xff;
+    public bool Cursor { get; set; }
+    public bool Yes { get; set; }
+    public uint? Total { get; init; }
+    /// <summary>True: Confirm's question (a Yes buys); false: Cancel's (a Yes leaves the list).</summary>
+    public bool Purchase { get; init; }
+}
+
+/// <summary>
 /// The list behind Buy's or Tune-up's options while it shows (801d498c(buy, tune)): list <see cref="Kind"/> of the merchant's
 /// record (the part kind: Buy's Parts 3, Weapons 4; Tune-up's Armor 0, Frame 1, Engine 2), the first row shown (s2) and the
 /// cursor row (s4, 0..7), the counts chosen (work[450h]+4654h), the cost (s6), the gold left (s5) and the trade-in (sp+70h).
@@ -159,6 +176,87 @@ public sealed class GearShopState
         }
         CursorPart();return true;
     }
+
+    /// <summary>The question over the list, or null.</summary>
+    public GearShopQuestion? Question { get; private set; }
+
+    /// <summary>
+    /// Confirm (4) and Cancel (5) on the list (801d4e80 / 801d5098). Confirm with nothing to pay (the cost 0) only sounds a
+    /// refusal; Buy asks "Total ... Is that okay?" (8fh, 801d0c20's total); Tune-up asks "Change equipment?" (a3h) for an upgrade
+    /// (801d4888), otherwise shows the notice afh, then asks b2h. Cancel with something chosen on Buy asks
+    /// "Cancel all purchases?" (8ch); otherwise it leaves the list. Returns false when the list is not open.
+    /// </summary>
+    public bool ListPress(int code)
+    {
+        var list=List;if(list==null)return false;
+        if(Question!=null)return QuestionPress(code);
+        if(code==4)
+        {
+            if(list.Cost==0)return true;
+            Question=!list.Tune?new GearShopQuestion { Message=0x8f,Cursor=true,Total=list.Cost,Purchase=true }
+                :Upgrade()?new GearShopQuestion { Message=0xa3,Cursor=true,Purchase=true }:new GearShopQuestion { Message=0xaf,Second=0xb2,Purchase=true };
+            return true;
+        }
+        if(code==5)
+        {
+            if(list.Cost!=0 && !list.Tune){Question=new GearShopQuestion { Message=0x8c,Cursor=true };return true;}
+            CloseList();return true;
+        }
+        return ListMove(code);
+    }
+
+    /// <summary>801d4888: the cursor's part has a higher id than the Gear's present part of its kind ("Change equipment?",
+    /// a3h); otherwise the notice "Chosen equipment has abilities less than or equal to current!" (afh) comes first.</summary>
+    private bool Upgrade(){var list=List!;return Present((GearPartKind)list.Kind)<list.CursorItem;}
+
+    /// <summary>801cca40 over the question: Left (2) puts the cursor on Yes, Right (0) on No (while it shows), Confirm (4) answers,
+    /// Cancel (5) answers No. A notice's answer shows its second message with the cursor on No.</summary>
+    private bool QuestionPress(int code)
+    {
+        var question=Question!;
+        if(code==2 && question.Cursor){question.Yes=true;return true;}
+        if(code==0 && question.Cursor){question.Yes=false;return true;}
+        if(code is not (4 or 5))return true;
+        bool yes=code==4 && question.Yes;
+        if(question.Second!=0xff && !question.Cursor){Question=new GearShopQuestion { Message=question.Second,Cursor=true,Purchase=question.Purchase,Total=question.Total };return true;}
+        Question=null;
+        if(!yes)return true;
+        if(question.Purchase)Purchase();
+        CloseList();return true;
+    }
+
+    /// <summary>
+    /// 801d44fc(gold left): the gold becomes the gold left (at most 9999999); each list part chosen goes on: an armour, frame
+    /// or engine onto the pilot's Gear (record +8, +2, +3; Tune-up's Yes marks its one row chosen), a Gear weapon or accessory
+    /// into its bank (bank 3, 100 slots; bank 4, 150): onto its slot with the count added (99 at most), or the first empty
+    /// slot.
+    /// </summary>
+    private void Purchase()
+    {
+        var list=List!;var world=Campaign!;
+        if(list.Tune)list.Chosen[list.Scroll+list.Cursor]=1;
+        world.Gold=Math.Min(list.Left,9999999u);
+        for(int index=0;index<list.Items.Length;index++)
+        {
+            int item=list.Items[index],count=list.Chosen[index];if(item==0 || count==0)continue;
+            switch((GearPartKind)list.Kind)
+            {
+                case GearPartKind.Armour:Pilot!.Gear.ArmourId=item;break;
+                case GearPartKind.Frame:Pilot!.Gear.FrameId=item;break;
+                case GearPartKind.Engine:Pilot!.Gear.EngineId=item;break;
+                default:
+                {
+                    var bank=world.Inventory.Categories[list.Kind==(int)GearPartKind.Weapon?3:4];bool found=false;
+                    for(int slot=0;slot<bank.Length;slot++)if(bank[slot].Item==item){bank[slot].Quantity=Math.Min(99,bank[slot].Quantity+count);found=true;}
+                    if(!found)for(int slot=0;slot<bank.Length;slot++)if(bank[slot].Item==0){bank[slot]=new() { Item=item,Quantity=count };break;}
+                    break;
+                }
+            }
+        }
+    }
+
+    /// <summary>The list left (801d5320): back to the entry's options.</summary>
+    public void CloseList(){List=null;Question=null;}
 
     /// <summary>The part's flags (armour, frames, engines and Gear accessories their record word +0, Gear weapons +4) admit
     /// Gear <paramref name="gear"/> (801c527c: the flag word and 801d6c88[gear], bit gear).</summary>

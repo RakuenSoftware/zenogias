@@ -44,9 +44,19 @@ TUNE = [8] * 60 + [3, 8, 8, 4] + [8] * 60
 SCRIPTS.update({'gear-buy-parts': BUY + [4] + [8] * 90, 'gear-buy-weapons': BUY + [1, 8, 8, 4] + [8] * 90,
                 'gear-tune-armor': TUNE + [3, 8, 8, 4] + [8] * 90, 'gear-tune-frame': TUNE + [3, 8, 8, 3, 8, 8, 4] + [8] * 90,
                 'gear-tune-engine': TUNE + [1, 8, 8, 4] + [8] * 90})
+# Over a route save earned by play (gangway-work 45sigurd: 8060 gold, Weltall's fuel 630 of 1200, Gear accessories 1 x9 and
+# 2 x3): Parts with two of the first chosen (Right twice) and one of the second (Down, Right); Confirm: "Total ... Is that
+# okay?" (801d0c20's total, 801ccc18(8fh, ffh, 1), cursor on No); Left: Yes; Cancel instead: "Cancel all purchases?" (8ch).
+# Tune-up's Engine (Z9-1500 over Weltall's G4-1200, an upgrade by id: 801d4888), Confirm: "Change equipment?" (a3h), cursor
+# on No; Confirm again: No, back on the list.
+CHOSEN = BUY + [4] + [8] * 90 + [0, 8, 8, 0, 8, 8, 1, 8, 8, 0] + [8] * 30
+SCRIPTS.update({'gear-buy-chosen': CHOSEN, 'gear-buy-confirm': CHOSEN + [4] + [8] * 60, 'gear-buy-confirm-yes': CHOSEN + [4] + [8] * 60 + [2] + [8] * 20,
+                'gear-buy-cancel': CHOSEN + [5] + [8] * 60,
+                'gear-tune-confirm': TUNE + [1, 8, 8, 4] + [8] * 90 + [4] + [8] * 60,
+                'gear-tune-confirm-no': TUNE + [1, 8, 8, 4] + [8] * 90 + [4] + [8] * 60 + [4] + [8] * 60})
 MERCHANTS = {}
 # Route saves earned by play, written into the save block by the C# contracts (--save-record, as the main menu oracle's).
-SAVES = {}
+SAVES = {name: '/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json' for name in ('gear-buy-chosen', 'gear-buy-confirm', 'gear-buy-confirm-yes', 'gear-buy-cancel', 'gear-tune-confirm', 'gear-tune-confirm-no')}
 
 
 class GearMerchant(Machine):

@@ -84,6 +84,34 @@ public static class MenuGearShopListScreen
             MenuPacket.Clut((item & 1) * 16, 0x1d1), MenuPacket.Page(0, 0, 0x140, 0), 0x808080, semi: false, raw: false);
     }
 
+    /// <summary>801cc31c's small cursor places (= the merchant's 801cb13c: x words 801d6a60, y words 801d6a70; Yes 2, No 3).</summary>
+    public const uint QuestionCursorX = 0x801d6a60, QuestionCursorY = 0x801d6a70;
+    /// <summary>801cc530's window: 801c90e0(4, 42h, 46h, c0h, 40h, 0, 1, 4, 0) (the merchant's is bch wide).</summary>
+    public static readonly MenuWindow QuestionWindow = new(4, 0x42, 0x46, 0xc0, 0x40, ScreenMatrix: true);
+
+    /// <summary>
+    /// A question over the list (801ccc18 -> 801cc530, the merchant's 801cb384; the list element hidden: [work+33ch]+5ah clear):
+    /// the small cursor (Yes or No), the message's three lines at (50h, 50h), the cursor's draw mode, Buy's total (801d0c20 over
+    /// +1220h: the digits of 801c5298 at (6bh + 8*digit, 54h)), the arc dimmed, the window (slot 4: 42h, 46h, c0h, 40h), the
+    /// decorations and the merchant's mark.
+    /// </summary>
+    public static void Question(MenuProgram program, XenoFont font, int entry, GearShopQuestion question, MenuGearShopDecorations decorations, MenuOrderTable table)
+    {
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        Add(MenuFileScreen.SmallCursor(program, question.Yes ? 2 : 3, QuestionCursorX, QuestionCursorY));
+        MenuFileScreen.MessageLines(program, font, question.Message, Add, 0x50, 0x50);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        if (question.Total is uint total)
+        {
+            Span<int> digits = stackalloc int[MainMenuPanel.NumberDigits]; MainMenuPanel.Number(total, digits);
+            for (int i = 0; i < digits.Length; i++) if (digits[i] != MainMenuPanel.Blank) program.Glyphs.Emit(Add, digits[i], 0x6b + 8 * i, 0x54);
+        }
+        MenuMainScreen.Arc(program, entry, packet => Add(MenuArcs.Faded(packet, 0x20)), MenuGearShopScreen.Entries, MenuGearShopScreen.ArcTable);
+        MenuWindows.Link(program, table, [QuestionWindow]);
+        decorations.Draw(program, Add);
+        program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
+    }
+
     /// <summary>
     /// 801ce32c (while [work+33ch]+5ah), in its link order: the frames of the admitting pilots (+3890h), 801d04e8's glyphs
     /// (+5a0h), the marks (+2d0h), the portraits (+0), the rows (name +3c30h, price +4030h), the present part (+4530h, Tune-up),
