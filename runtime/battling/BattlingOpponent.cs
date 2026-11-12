@@ -342,7 +342,7 @@ public static class BattlingOpponent
     }
 
     // 8008f9b0: beyond the arena centre on both X and Z, or on surface class 1 (800828c4).
-    static bool InZone(BattlingFighter fighter, BattlingMatchState match)
+    public static bool InZone(BattlingFighter fighter, BattlingMatchState match)
     {
         if (unchecked(fighter.Position.X-ZoneCentre)>0 && unchecked(fighter.Position.Z-ZoneCentre)>0) return true;
         return match.Terrain.SurfaceClass(fighter.Position.X,fighter.Position.Z)==1;

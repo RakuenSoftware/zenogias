@@ -421,6 +421,10 @@ public enum BattlingPresentationKind : byte
     Part,
     /// <summary>Announcer text of the round state 800751c8 (Parameter: BattlingAnnouncement).</summary>
     Announce,
+    /// <summary>80071f8c(0): the program's music stops (80039c4c) and every effect (80039ff8).</summary>
+    StopSounds,
+    /// <summary>8008e2b8(handle, volume, mode): the music volume of the self-destruct's fade (Parameter: volume).</summary>
+    MusicVolume,
 }
 
 /// <summary>Strings the round state 800751c8 prints through 8007ec54.</summary>
