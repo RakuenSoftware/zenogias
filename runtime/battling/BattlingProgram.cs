@@ -61,6 +61,16 @@ public sealed class BattlingProgram
     /// read as stored (8007efb4).</summary>
     public byte[] DataFile(int id)=>id==PortraitsFile?KernelFile(DataDirectory,id):XenoDisc.Unpack(KernelFile(DataDirectory,id));
 
+    /// <summary>The program start's file list 800917c0 (80029afc, read as stored): file 2 is the program's sound set, which
+    /// 80085448 registers (80038428) from [800917cc]; file 1 (its music, [800917c4]) starts only when the word 800917f0 is
+    /// set, and this build leaves it 0.</summary>
+    public byte[] SoundSet()
+    {
+        var seds=KernelFile(DataDirectory,2);
+        if (seds.Length<0x18 || !seds.AsSpan(0,4).SequenceEqual("seds"u8)) throw new InvalidDataException("The Battling sound set (data file 2) is not a seds.");
+        return seds;
+    }
+
     /// <summary>The Gear file 8008509c loads for a Gear id: id Gear + 2 under dirs[0x31], unpacked.</summary>
     public byte[] GearFile(int gear)
     {

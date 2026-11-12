@@ -36,9 +36,12 @@ public sealed class BattleHudSource
     /// <summary>The system texts (directory 1 file 5, [80059360]): bank c is character c's Deathblow names (80033784).</summary>
     public byte[][] System { get; }
     public XenoDisc Disc { get; }
+    /// <summary>The battle messages ([800d39f0] = part 37 of the interface container, unpacked by 801e572c), entries by
+    /// 80033728.</summary>
+    public byte[] Messages { get; }
 
-    private BattleHudSource(XenoDisc disc, GlyphTable glyphs, PsxVram vram, int[] columns, int[] offsets, CommandRingTables ring, DeathblowDisplayTables deathblows, XenoFont font, byte[][] system)
-    { Disc = disc; Glyphs = glyphs; Vram = vram; Columns = columns; Offsets = offsets; Ring = ring; Deathblows = deathblows; Font = font; System = system; }
+    private BattleHudSource(XenoDisc disc, GlyphTable glyphs, PsxVram vram, int[] columns, int[] offsets, CommandRingTables ring, DeathblowDisplayTables deathblows, XenoFont font, byte[][] system, byte[] messages)
+    { Messages = messages; Disc = disc; Glyphs = glyphs; Vram = vram; Columns = columns; Offsets = offsets; Ring = ring; Deathblows = deathblows; Font = font; System = system; }
 
     /// <summary>80033784(character, row): the character's Deathblow name, system text bank [character] entry row.</summary>
     public byte[]? DeathblowName(int character, int row) => (uint)character < (uint)System.Length ? BattleInterfaceSource.Entry(System[character], row) : null;
@@ -63,7 +66,7 @@ public sealed class BattleHudSource
         for (int index = 0; index < columns.Length; index++) columns[index] = overlay.Half(0x800c3068 + (uint)index * 2);
         for (int index = 0; index < offsets.Length; index++) offsets[index] = overlay.Half(0x800c3254 + (uint)index * 2);
         var system = ResourceContainer.Split(XenoDisc.Unpack(disc.DirectoryFile(BattleInterfaceSource.SystemDirectory, BattleInterfaceSource.SystemFile)), maxCount: 1024);
-        return new(disc, glyphs, vram, columns, offsets, CommandRingTables.Read(overlay), DeathblowDisplayTables.Read(overlay), XenoFont.Load(disc), system);
+        return new(disc, glyphs, vram, columns, offsets, CommandRingTables.Read(overlay), DeathblowDisplayTables.Read(overlay), XenoFont.Load(disc), system, XenoDisc.Unpack(banks[37]));
     }
 
     /// <summary>80033698(0, 1f0h): LoadImage of the 32 halfwords at 80050190 (the CLUTs 800595d4 = GetClut(0, 1f0h) and 80059414 =
@@ -129,6 +132,8 @@ public sealed class BattleHudFrame
     public MenuOrderTable Table { get; } = new();
     public PsxVram Vram => _source.Vram;
     private readonly BattleCommandRing _ring;
+    /// <summary>The Gear cockpit (80088b80, 80074ab8), linked after the draw modes in HUD modes 1 and 2.</summary>
+    public BattleCockpitFrame Cockpit { get; }
 
     /// <summary>The gauge CLUT rows 80077990 saves (StoreImage at work+8970h / 8fa0h / 95d0h / 9c00h, four copies each):
     /// rows (glyph 5ch's CLUT y) - 1, + 0, - 2, - 3, words 1..198.</summary>
@@ -179,9 +184,10 @@ public sealed class BattleHudFrame
     /// on-foot turn).</summary>
     private readonly bool[] _drawable = new bool[3];
 
-    public BattleHudFrame(BattleHudSource source)
+    /// <param name="decorationSeed">The cockpit decoration's own generator seed (<see cref="GearCockpitDecoration"/>).</param>
+    public BattleHudFrame(BattleHudSource source, uint decorationSeed = GearCockpitDecoration.InitialSeed)
     {
-        _source = source; _ring = new BattleCommandRing(source.Glyphs, source.Ring);
+        _source = source; _ring = new BattleCommandRing(source.Glyphs, source.Ring); Cockpit = new BattleCockpitFrame(source.Glyphs, decorationSeed);
         var gauge = source.Glyphs.Source(BattleHudSource.GaugeGlyph);
         _gaugeDepth = gauge.Depth; _gaugeX = gauge.X; _gaugeY = gauge.Y; _gaugeClutX = gauge.ClutX; _gaugeClutY = gauge.ClutY;
         for (int row = 0; row < 4; row++) _gaugeRows[row] = source.Vram.Read(1, _gaugeClutY + GaugeRowOffsets[row], GaugeRowWords, 1);
@@ -270,7 +276,7 @@ public sealed class BattleHudFrame
             drawable[slot] = true;
         }
         // 800764ec: 80073f08, 8007500c (the labels), 80074f70, 80073fb8.
-        if (!linked) { Labels?.LinkLabels(Table, HudEntry); DrawModes(party, mode); return Table; }
+        if (!linked) { Labels?.LinkLabels(Table, HudEntry); DrawModes(party, mode); Cockpit.Link(Table, HudEntry); return Table; }
         // The command area's frame is built into the fourth label pool (work+3768h), linked after the three slots'.
         if (_moving)
         {
@@ -321,6 +327,7 @@ public sealed class BattleHudFrame
         Labels?.LinkLabels(Table, HudEntry);
         Deathblow?.Link(Table, HudEntry);
         DrawModes(party, mode);
+        Cockpit.Link(Table, HudEntry);
         return Table;
     }
 

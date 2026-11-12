@@ -112,6 +112,7 @@ public sealed partial class BattleEncounter
                 continues=(learned&(0x8000>>first))!=0 || (learned&(0x8000>>(first+1)))!=0 && (disabled&0x4000)==0 || (learned&(0x8000>>(first+2)))!=0 && (disabled&0x2000)==0;
             }
         }
+        if((uint)State.GearStep<(uint)State.GearInputs.Length)State.GearInputs[State.GearStep]=(byte)(cost-1);
         State.GearStep++;State.RemainingAp=continues?actor.Character.ApPerTurn:0;
         State.SelectedTarget=target;actor.CurrentTarget=target;State.PlayerHitMask=1<<target;State.Controls.TargetMask=0;
         FirstGearInput(actor,target);   // 80083f00 -> 80087af0

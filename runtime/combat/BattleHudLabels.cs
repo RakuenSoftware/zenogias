@@ -76,6 +76,9 @@ public sealed class BattleHudLabels
         int label = Counter++; Render(label, name); return label;
     }
 
+    /// <summary>80078658 for a plan row whose record holds <paramref name="label"/> (+172h): the name rendered into that label.</summary>
+    public void Name(int label, ReadOnlySpan<byte> name) { Check(label); if (label == 0) throw new ArgumentOutOfRangeException(nameof(label), "Label 0 is the enemy's name (80071d18), not a plan row's."); Render(label, name); }
+
     /// <summary>80079e18: the label and window 4 shown.</summary>
     public void Show(int label) { Check(label); _shown[label] = true; _nameWindowShown = true; }
     /// <summary>80079e4c: the label and window 4 hidden.</summary>

@@ -135,7 +135,10 @@ public sealed class FieldWalkmesh
                 for (int axis = 0; axis < 3; axis++) points[index * 3 + axis] = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(vertices + index * VertexSize + axis * 2));
             Layers[layer] = new() { Triangles = faces, Vertices = points };
         }
-        Materials = new uint[highestMaterial + 1];
+        // The table runs from +20's offset to the section's end (0x400 bytes, 256 words, in all but 14 archives, which keep
+        // 0x280): retail indexes it by a byte (80080968, the 80 writer 800924d4) without a bound, so every word in it is
+        // addressable, whether a triangle uses it or not.
+        Materials = new uint[Math.Max(highestMaterial + 1, Math.Min(256, (data.Length - materials) / 4))];
         for (int index = 0; index < Materials.Length; index++) Materials[index] = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(materials + index * 4));
     }
 }

@@ -65,7 +65,6 @@ public partial class DiscFieldView : Node3D
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             var sound = _sound = assets.Sound(disc);
             sound.EnterField(); // 80077f18/80077f20 slots, 80085890 common field set
-            Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
             Host = new XenoFieldHost(Field, world, State)
             {
                 Sound = sound, Drawings = new FieldSpriteDrawings(archive, Vram, assets), Vram = Vram, SceneData = data, SceneTextures = textures, FieldFile = number => disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
@@ -112,6 +111,11 @@ public partial class DiscFieldView : Node3D
             // 80078d44 -> 80079118: a start of the field main loop (from another game mode, or after a battle) runs the record
             // step once after field init; a field change inside the loop (80078540 -> 800a5c40) does not.
             if (change == null) Interpreter.RecordFrame();
+            // The particle pass stops over the load: the field mode's start (80078d64) until its main loop's start frames
+            // have run (8007923c); a field change (800a5c84) until the new field's first frames have run (800a63b4: the
+            // fade in's frames in the fading styles, four otherwise). Style 6 neither stops nor resumes it (800a5c7c,
+            // 800a63ac).
+            SuspendParticles(change == null ? FieldControl.MainLoopStartFrames(Host.ResultByte, (int)loop.BattleReturnMode) : change.Mode == 6 ? 0 : change.Mode is 0 or 2 or 4 ? entryTicks : 4);
             // 800a5f0c: the field fades in from black over those frames (80071e58). A field change's overlay draws that
             // fade itself (FieldChangeOverlay's entering stage); otherwise the scene's fader does.
             // A field change's routine (800a5c40) fades the new field in from black in modes 0, 2, 4 and 6 (80071e58, the
@@ -173,6 +177,15 @@ public partial class DiscFieldView : Node3D
     /// per that many blanks of its 60 Hz clock.</summary>
     public int FrameVblanks => Movies.Running ? 2 : Host.FrameVblanks;
 
+    /// <summary>The bytes a field change reads for this field (800a5c40): its archive in field init (directory 4 entry
+    /// 182 + 2n) and its texture stream after it (80070488: the next entry).</summary>
+    public (int Archive, int Stream) DiscReadBytes()
+    {
+        var disc = Discs(TitleLoop.DiscRoot).Disc(1);
+        int entry = disc.Directories[XenoDisc.FileTableDirectory] + FieldId * 2 + 182;
+        return (Math.Max(0, disc.Entries[entry].Size), Math.Max(0, disc.Entries[entry + 1].Size));
+    }
+
     /// <summary>The running campaign (after Continue the title field's host still holds New Game's).</summary>
     private XenoWorld LiveCampaign => GetNode<TitleLoop>("/root/TitleLoop").Campaign ?? Host.World;
 
@@ -211,6 +224,14 @@ public partial class DiscFieldView : Node3D
 
     private bool _leftMode;
 
+    /// <summary>800a915c: the particle pass stops (800adb34 = 1); 800a91f0 resumes it after <paramref name="frames"/> field
+    /// frames (none: at once; -1: not here).</summary>
+    private void SuspendParticles(int frames)
+    {
+        State.Control.ParticlesSuspended = frames != 0; State.Control.ParticleResumeFrames = frames > 0 ? frames : -1;
+        Field.ParticlesSuspended = State.Control.ParticlesSuspended;
+    }
+
     private void FieldFrame()
     {
         State.Input.BeginFrame(); // 80074700
@@ -235,10 +256,12 @@ public partial class DiscFieldView : Node3D
         ScreenPicture.EndTick(); // 800782e4 -> 800a5924 after the frame's scripts and draw
         Interpreter.SoundSources.Frame(Interpreter); // 8007557c -> 80086908: positional sounds after the scripts
         MenuFrame();
+        Host.KernelRandom(); // 80078b5c's head (80078b64): one rand() per main-loop frame, its value unused
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
         Host.Control.CountStartFrame(); // 80078b5c's tail: 800adc18
         State.Screen.Warp.Frame(); // 80075638 -> 800a4dac: the distortion's parameters and phases (the engine draws it)
         Field.AdvancePresentation(); // the frame's draw (800756f0): the scene's jobs (camera moves, fader, windows) step once
+        if (State.Control.CountParticleResume()) Field.ParticlesSuspended = false; // 8007923c / 800a63b4 -> 800a91f0 after the start frames
         if (State.Control.DrawHeld && Field.Visible) Field.Visible = false; // 800adb05: 800752c8 draws nothing more of this field
         State.Input.Pressed = 0; // 80074754 builds the pressed word per frame: this frame's edges are spent
         // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.
@@ -270,6 +293,7 @@ public partial class DiscFieldView : Node3D
     public void Restarted()
     {
         Host.Control.Restart();
+        SuspendParticles(FieldControl.MainLoopStartFrames(Host.ResultByte, (int)GetNode<TitleLoop>("/root/TitleLoop").BattleReturnMode)); // 80078d64 .. 8007923c
         _leftMode = false;
         Interpreter.RecordFrame(); // 80078d44 -> 80079118: the restarted main loop's record step (publishes the battle's result byte as variable 0x46)
     }
