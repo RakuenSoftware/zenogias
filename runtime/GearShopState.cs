@@ -21,8 +21,28 @@ public sealed class GearShopQuestion
     public bool Cursor { get; set; }
     public bool Yes { get; set; }
     public uint? Total { get; init; }
-    /// <summary>True: Confirm's question (a Yes buys); false: Cancel's (a Yes leaves the list).</summary>
-    public bool Purchase { get; init; }
+    /// <summary>What a Yes does.</summary>
+    public GearShopAnswer Answer { get; init; }
+}
+
+/// <summary>What a Yes to a Gear merchant question does: buy the list's parts (801d44fc), leave the list or the sale, sell
+/// (801d1f20), refuel (801d5398's paid and partial branches) or restore HP.</summary>
+public enum GearShopAnswer : byte { Purchase,LeaveList,Sell,LeaveSale,Refuel,RefuelPartial,Restore,None }
+
+/// <summary>
+/// Sell's list (801d2804 -> 801d2784 / 801d27c4 -> 801d2054(count, ids, kind, ...)): the bank's slots with an id and a count
+/// (Parts: bank 4, 150 slots; Weapons: bank 3, 100), in slot order; each one's count still held, the count chosen, the first
+/// row shown and the cursor row, the sale total (s3) and the gold after it (s4).
+/// </summary>
+public sealed class GearShopSale
+{
+    public int Kind { get; init; }
+    public int[] Items { get; init; }=[];
+    public int[] Held { get; init; }=[];
+    public int[] Chosen { get; init; }=[];
+    public int Scroll,Cursor;
+    public uint Total,After;
+    public int CursorItem => Scroll+Cursor<Items.Length?Items[Scroll+Cursor]:0;
 }
 
 /// <summary>
@@ -193,13 +213,13 @@ public sealed class GearShopState
         if(code==4)
         {
             if(list.Cost==0)return true;
-            Question=!list.Tune?new GearShopQuestion { Message=0x8f,Cursor=true,Total=list.Cost,Purchase=true }
-                :Upgrade()?new GearShopQuestion { Message=0xa3,Cursor=true,Purchase=true }:new GearShopQuestion { Message=0xaf,Second=0xb2,Purchase=true };
+            Question=!list.Tune?new GearShopQuestion { Message=0x8f,Cursor=true,Total=list.Cost }
+                :Upgrade()?new GearShopQuestion { Message=0xa3,Cursor=true }:new GearShopQuestion { Message=0xaf,Second=0xb2 };
             return true;
         }
         if(code==5)
         {
-            if(list.Cost!=0 && !list.Tune){Question=new GearShopQuestion { Message=0x8c,Cursor=true };return true;}
+            if(list.Cost!=0 && !list.Tune){Question=new GearShopQuestion { Message=0x8c,Cursor=true,Answer=GearShopAnswer.LeaveList };return true;}
             CloseList();return true;
         }
         return ListMove(code);
@@ -211,18 +231,120 @@ public sealed class GearShopState
 
     /// <summary>801cca40 over the question: Left (2) puts the cursor on Yes, Right (0) on No (while it shows), Confirm (4) answers,
     /// Cancel (5) answers No. A notice's answer shows its second message with the cursor on No.</summary>
-    private bool QuestionPress(int code)
+    public bool QuestionPress(int code)
     {
         var question=Question!;
         if(code==2 && question.Cursor){question.Yes=true;return true;}
         if(code==0 && question.Cursor){question.Yes=false;return true;}
         if(code is not (4 or 5))return true;
         bool yes=code==4 && question.Yes;
-        if(question.Second!=0xff && !question.Cursor){Question=new GearShopQuestion { Message=question.Second,Cursor=true,Purchase=question.Purchase,Total=question.Total };return true;}
+        if(question.Second!=0xff && !question.Cursor){Question=new GearShopQuestion { Message=question.Second,Cursor=true,Answer=question.Answer,Total=question.Total };return true;}
         Question=null;
-        if(!yes)return true;
-        if(question.Purchase)Purchase();
-        CloseList();return true;
+        switch(question.Answer)
+        {
+            case GearShopAnswer.Purchase:if(yes){Purchase();CloseList();}break;
+            case GearShopAnswer.LeaveList:if(yes)CloseList();break;
+            case GearShopAnswer.Sell:if(yes){SaleApply();Sale=null;}break;
+            case GearShopAnswer.LeaveSale:if(yes)Sale=null;break;
+            default:FuelAnswer(question,yes);break;
+        }
+        return true;
+    }
+
+    /// <summary>Sell's list while it shows, or null.</summary>
+    public GearShopSale? Sale { get; private set; }
+
+    /// <summary>Confirm on Sell's options (801d2804): the list of the option's bank (Parts: Gear accessories, bank 4; Weapons:
+    /// bank 3), the gold after the sale the gold.</summary>
+    public bool OpenSale()
+    {
+        if(!IsOpen || !Options || Selection!=1 || Sale!=null || Campaign==null)return false;
+        int kind=3+Option;var bank=Campaign.Inventory.Categories[kind==3?4:3];
+        var items=new System.Collections.Generic.List<int>();var held=new System.Collections.Generic.List<int>();
+        foreach(var slot in bank)if(slot.Item!=0 && slot.Quantity!=0){items.Add(slot.Item);held.Add(slot.Quantity);}
+        Sale=new GearShopSale { Kind=kind,Items=[..items],Held=[..held],Chosen=new int[items.Count],After=Campaign.Gold };return true;
+    }
+
+    /// <summary>The sale price of a part (801d1304: the record's price &gt;&gt; 1).</summary>
+    public uint SalePrice(int kind,int item) => (uint)Price((GearPartKind)kind,item)>>1;
+
+    /// <summary>
+    /// Sell's pad codes (801d2384, table 801c5050): Down / Up as the list's; Right chooses one more while one is held (the
+    /// total and the gold after grow by the sale price), Left one fewer while one is chosen; Confirm with a total asks "Total ...
+    /// Is that okay?" (95h), with none sounds a refusal; Cancel with a total asks "Cancel all sales?" (92h), with none leaves.
+    /// </summary>
+    public bool SalePress(int code)
+    {
+        var sale=Sale;if(sale==null)return false;
+        if(Question!=null)return QuestionPress(code);
+        int index=sale.Scroll+sale.Cursor;
+        switch(code)
+        {
+            case 1:if(++sale.Cursor>=8){sale.Scroll++;if(sale.Items.Length-8<sale.Scroll)sale.Scroll--;sale.Cursor=7;}break;
+            case 3:if(--sale.Cursor<0){sale.Scroll--;if(sale.Scroll<0)sale.Scroll=0;sale.Cursor=0;}break;
+            case 0:
+                if((uint)index>=sale.Items.Length || sale.Held[index]-1<0)break;
+                {uint price=SalePrice(sale.Kind,sale.Items[index]);sale.Total+=price;sale.After+=price;sale.Chosen[index]++;sale.Held[index]--;}
+                break;
+            case 2:
+                if((uint)index>=sale.Items.Length || sale.Chosen[index]-1<0)break;
+                {uint price=SalePrice(sale.Kind,sale.Items[index]);sale.Total-=price;sale.After-=price;sale.Chosen[index]--;sale.Held[index]++;}
+                break;
+            case 4:if(sale.Total!=0)Question=new GearShopQuestion { Message=0x95,Cursor=true,Total=sale.Total,Answer=GearShopAnswer.Sell };break;
+            case 5:if(sale.Total!=0)Question=new GearShopQuestion { Message=0x92,Cursor=true,Answer=GearShopAnswer.LeaveSale };else Sale=null;break;
+            default:return false;
+        }
+        return true;
+    }
+
+    /// <summary>801d1f20: the gold becomes the gold after the sale (at most 9999999); each listed part's chosen count comes off
+    /// its bank slot, a slot left at 0 loses its id.</summary>
+    private void SaleApply()
+    {
+        var sale=Sale!;var world=Campaign!;var bank=world.Inventory.Categories[sale.Kind==3?4:3];
+        world.Gold=Math.Min(sale.After,9999999u);
+        for(int index=0;index<sale.Items.Length;index++)
+            for(int slot=0;slot<bank.Length;slot++)
+                if(bank[slot].Item==sale.Items[index]){bank[slot].Quantity-=sale.Chosen[index];if(bank[slot].Quantity==0)bank[slot]=default;}
+    }
+
+    /// <summary>
+    /// Confirm on Tune-up's Fuel (801d5398): the Gear's fuel below its maximum asks "Restore HP and fuel? Total ... G." (a6h)
+    /// at the cost max(1, (maximum - fuel) / 100) * 10; otherwise HP below its maximum asks "Restore Gear HP?" (b5h, no cost);
+    /// otherwise "HP and fuel are at max. No need to restore." (b8h) shows for 3ch frames. The gold shows beside (801d0d4c).
+    /// </summary>
+    public bool OpenFuel()
+    {
+        if(!IsOpen || !Options || Selection!=3 || Option!=3 || Pilot==null || Question!=null)return false;
+        var gear=Pilot.Gear;uint cost=(uint)Math.Max(1L,(gear.MaxFuel-gear.Fuel)/100)*10;FuelCost=cost;Refuelling=true;
+        if(gear.Fuel!=gear.MaxFuel)Question=new GearShopQuestion { Message=0xa6,Cursor=true,Total=cost,Answer=GearShopAnswer.Refuel };
+        else if(gear.Hp!=gear.MaxHp)Question=new GearShopQuestion { Message=0xb5,Cursor=true,Answer=GearShopAnswer.Restore };
+        else Question=new GearShopQuestion { Message=0xb8,Answer=GearShopAnswer.None };
+        return true;
+    }
+    /// <summary>Whether Fuel's window (slot 5 with the gold) shows, and the refuel's cost.</summary>
+    public bool Refuelling { get; private set; }
+    public uint FuelCost { get; private set; }
+
+    /// <summary>Fuel's question answered: on a Yes the paid refuel (the gold covering the cost: gold less it, fuel to its maximum)
+    /// or "Not enough money. Buy as much as possible?" (a9h); its Yes buys gold / 10 units of 100 fuel (at most the maximum) for
+    /// 10 gold each; any refuel or the HP question's Yes restores the Gear's HP.</summary>
+    private void FuelAnswer(GearShopQuestion question,bool yes)
+    {
+        var gear=Pilot!.Gear;var world=Campaign!;bool restore=false;
+        if(yes && question.Answer==GearShopAnswer.Refuel)
+        {
+            if(world.Gold<FuelCost){Question=new GearShopQuestion { Message=0xa9,Cursor=true,Answer=GearShopAnswer.RefuelPartial };return;}
+            world.Gold-=FuelCost;gear.Fuel=gear.MaxFuel;restore=true;
+        }
+        else if(yes && question.Answer==GearShopAnswer.RefuelPartial)
+        {
+            if(world.Gold!=0)restore=true;
+            uint units=world.Gold/10;gear.Fuel=Math.Min(gear.MaxFuel,gear.Fuel+units*100);world.Gold%=10;
+        }
+        else if(yes && question.Answer==GearShopAnswer.Restore)restore=true;
+        if(restore)gear.Hp=gear.MaxHp;
+        Refuelling=false;
     }
 
     /// <summary>

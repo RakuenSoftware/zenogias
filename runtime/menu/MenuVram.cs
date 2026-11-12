@@ -180,6 +180,15 @@ public sealed class MenuVram
         else TextPair(null, text.Quantity(view.Item == 0 ? 0 : shop.Stored((GearPartKind)view.Kind, view.Item)), 0x198, 0xb4, 0x28);
     }
 
+    /// <summary>The Gear merchant's Sell list (801d2054): 801d18f8's rows (name low bits, count held high bits, at the Buy rows'
+    /// places) and 801d1304's name and sale price of the part under the cursor (3ch x dh at (140h, 4eh)).</summary>
+    public void GearShopSalePage(GearShopState shop, GearShopSale sale, MenuText text)
+    {
+        for (int row = 0; row < 8 && sale.Scroll + row < sale.Items.Length; row++)
+            TextPair(text.GearPartName(sale.Kind, sale.Items[sale.Scroll + row]), text.Price(sale.Held[sale.Scroll + row]), 0x180 + (row & 1) * 0x18, 0x80 + (row >> 1) * 0xd, 0x28);
+        if (sale.CursorItem is int item and not 0) TextPair(text.GearPartName(sale.Kind, item), text.Price((int)shop.SalePrice(sale.Kind, item)), 0x140, 0x4e, 0x3c);
+    }
+
     /// <summary>
     /// The merchant's Sell list (801d0e68): 801d05bc's rows (the name in the low bits, the quantity in the high bits of one
     /// 28h x dh upload at (180h + (row&amp;1)*18h, 80h + (row/2)*dh)) and 801cff58's name and sale price of the item under the

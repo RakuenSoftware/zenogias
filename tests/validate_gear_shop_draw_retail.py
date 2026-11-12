@@ -54,9 +54,16 @@ SCRIPTS.update({'gear-buy-chosen': CHOSEN, 'gear-buy-confirm': CHOSEN + [4] + [8
                 'gear-buy-cancel': CHOSEN + [5] + [8] * 60,
                 'gear-tune-confirm': TUNE + [1, 8, 8, 4] + [8] * 90 + [4] + [8] * 60,
                 'gear-tune-confirm-no': TUNE + [1, 8, 8, 4] + [8] * 90 + [4] + [8] * 60 + [4] + [8] * 60})
+# Sell's Parts over the route save (801d2804(1) -> 801d2784 -> 801d2054 over bank 4); one chosen (Right), Confirm (the sale
+# total question), Cancel (Cancel all sales?). Fuel over the route save (Weltall's fuel 630 of 1200): Tune-up, Confirm on
+# Fuel (801d5398), then Left and Confirm (Yes).
+SELL = [8] * 60 + [1, 8, 8, 4] + [8] * 60 + [4] + [8] * 90
+FUEL = TUNE + [4] + [8] * 90
+SCRIPTS.update({'gear-sell-parts': SELL, 'gear-sell-chosen': SELL + [0] + [8] * 30, 'gear-sell-confirm': SELL + [0, 8, 8, 4] + [8] * 60,
+                'gear-sell-cancel': SELL + [0, 8, 8, 5] + [8] * 60, 'gear-fuel': FUEL, 'gear-fuel-yes': FUEL + [2, 8, 8, 4] + [8] * 90})
 MERCHANTS = {}
 # Route saves earned by play, written into the save block by the C# contracts (--save-record, as the main menu oracle's).
-SAVES = {name: '/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json' for name in ('gear-buy-chosen', 'gear-buy-confirm', 'gear-buy-confirm-yes', 'gear-buy-cancel', 'gear-tune-confirm', 'gear-tune-confirm-no')}
+SAVES = {name: '/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json' for name in ('gear-buy-chosen', 'gear-buy-confirm', 'gear-buy-confirm-yes', 'gear-buy-cancel', 'gear-tune-confirm', 'gear-tune-confirm-no', 'gear-sell-parts', 'gear-sell-chosen', 'gear-sell-confirm', 'gear-sell-cancel', 'gear-fuel', 'gear-fuel-yes')}
 
 
 class GearMerchant(Machine):
