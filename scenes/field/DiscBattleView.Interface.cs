@@ -152,6 +152,7 @@ public partial class DiscBattleView
         }
         else _hudPage = -1;
         _hudFrame.Command(area);
+        PrepareCockpit(_hudFrame.Cockpit);
         int mode = state.Script?.CameraMode ?? 1;
         if (!_hudOpened)
         {

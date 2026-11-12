@@ -18,14 +18,8 @@ public sealed partial class BattleEncounter
             // costs (low byte of table 800d2c0c) into the slot's selector bytes 10h..12h, 14h..16h and 18h..1ah as
             // left-aligned digit glyphs 83h+digit; unused cells stay ffh. The attack page layout (18) reads them.
             _menuMappings[character][loadout].CopyTo(_gearMapping,0);
-            for(int record=0;record<3;record++)
-            {
-                int cost=table[record].Fuel&255,cell=16+4*record,written=0;
-                _gearMapping[cell]=_gearMapping[cell+1]=_gearMapping[cell+2]=255;
-                if(cost>=100){_gearMapping[cell+written++]=0x83+cost/100;cost%=100;}
-                if(cost>=10 || written!=0){_gearMapping[cell+written++]=0x83+cost/10;cost%=10;}
-                _gearMapping[cell+written]=0x83+cost;
-            }
+            Span<int> costs=stackalloc int[3];for(int record=0;record<3;record++)costs[record]=table[record].Fuel;
+            GearTurnCells.Write(_gearMapping,costs);
             return _gearMapping;
         }
     }
