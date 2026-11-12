@@ -93,6 +93,33 @@ public sealed class GlyphTable
     }
 
     /// <summary>
+    /// 800263e4(table, glyph, buffer, half, x, y, scale, mirror x, mirror y): 8002675c with the glyph mirrored about (x, y) on
+    /// the axes asked for (each quad's scaled offset and size negated), each quad's own flip then ordering its corners; the
+    /// texels start one before the quad's on an axis whose drawn corners come out reversed (decided from the corners: the
+    /// fourth corner left of / above the first; a texel origin of 0 becomes 0 with the size one less).
+    /// </summary>
+    public int EmitMirrored(Action<MenuPacket> add, int glyph, int x, int y, int scale, bool mirrorX, bool mirrorY)
+    {
+        var pieces = this[glyph];
+        foreach (var q in pieces)
+        {
+            int Scaled(int value) { long product = (long)value * scale; return (int)((product < 0 ? product + 0xfff : product) >> 12); }
+            int dx = Scaled(q.X), dy = Scaled(q.Y), width = Scaled(q.Width), height = Scaled(q.Height);
+            if (mirrorX) { dx = -dx; width = -width; }
+            if (mirrorY) { dy = -dy; height = -height; }
+            short left = (short)(x + dx), top = (short)(y + dy);
+            short x0 = q.FlipX ? (short)(width + left) : left, x1 = q.FlipX ? left : (short)(width + left);
+            short y0 = q.FlipY ? (short)(height + top) : top, y2 = q.FlipY ? top : (short)(height + top);
+            int u = (ushort)q.U, v = (ushort)q.V, w = (ushort)q.Width, h = (ushort)q.Height;
+            if (x1 < x0) { u -= 1; if ((short)u < 0) { u = 0; w -= 1; } }
+            if (y2 < y0) { v -= 1; if ((short)v < 0) { v = 0; h -= 1; } }
+            add(MenuPacket.TexturedQuad([(x0, y0), (x1, y0), (x0, y2), (x1, y2)], [(u, v), (u + w, v), (u, v + h), (u + w, v + h)],
+                MenuPacket.Clut(q.ClutX, q.ClutY), MenuPacket.Page(q.Depth, 0, q.PageX, q.PageY), 0, semi: false, raw: true));
+        }
+        return pieces.Length;
+    }
+
+    /// <summary>
     /// 8002675c(table, glyph, buffer, half, x, y, scale): one raw-textured, opaque POLY_FT4 per quad. Offsets and sizes are
     /// scaled by <paramref name="scale"/>/4096, rounded toward zero (y and height are shifted logically, which keeps the same low halfword);
     /// texels stay unscaled. A flipped axis swaps the corners and starts its texels one before the quad's (a texel origin of 0
