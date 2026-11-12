@@ -20,17 +20,17 @@ public partial class ValidateDiscTitle : Node
 {
     private string _prefix = "user://disc-title"; private int _captures;
 
-    /// <summary>Milliseconds from the process's start to this scene's first script call. Godot draws the boot splash
-    /// before it starts any script (the .NET runtime, autoloads and this scene come after), so the splash - the first
-    /// frame the player sees - was on screen by then: this is an upper bound for the first Wol frame.</summary>
+    /// <summary>Milliseconds from the process's start to the game's first C# code (<see cref="LaunchClock"/>). Godot draws
+    /// the boot splash before it starts .NET, so the splash - the first frame the player sees - was on screen by then:
+    /// an upper bound for the first Wol frame.</summary>
     private double _firstScriptMs;
-    private static double SinceLaunchMs() => (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds;
+    private static double SinceLaunchMs() => LaunchClock.SinceProcessStart(DateTime.Now);
     /// <summary>--boot fails when the first Wol frame takes longer than this (the owner's limit: under one second).</summary>
     public const double FirstWolFrameLimitMs = 1000;
 
     public override async void _Ready()
     {
-        _firstScriptMs = SinceLaunchMs();
+        _firstScriptMs = LaunchClock.SinceProcessStart(LaunchClock.FirstCode);
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         GetTree().CurrentScene = null;
         int code = 1;
