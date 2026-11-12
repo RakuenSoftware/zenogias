@@ -61,9 +61,15 @@ SELL = [8] * 60 + [1, 8, 8, 4] + [8] * 60 + [4] + [8] * 90
 FUEL = TUNE + [4] + [8] * 90
 SCRIPTS.update({'gear-sell-parts': SELL, 'gear-sell-chosen': SELL + [0] + [8] * 30, 'gear-sell-confirm': SELL + [0, 8, 8, 4] + [8] * 60,
                 'gear-sell-cancel': SELL + [0, 8, 8, 5] + [8] * 60, 'gear-fuel': FUEL, 'gear-fuel-yes': FUEL + [2, 8, 8, 4] + [8] * 90})
+# Fuel on New Game (Weltall's fuel and HP full): the timed "no need" message (801d5398: b8h through 801cca40 mode 0), recorded
+# twenty frames into its 3ch.
+SCRIPTS['gear-fuel-full'] = TUNE + [4] + [8] * 20
+# Tune-up's Armor over the route save, Confirm on its first row: 801d4888 finds no upgrade, so the notice afh shows first
+# (801ccc18(afh, b2h, 1)), twenty frames in.
+SCRIPTS['gear-tune-notice'] = TUNE + [3, 8, 8, 4] + [8] * 90 + [4] + [8] * 20
 MERCHANTS = {}
 # Route saves earned by play, written into the save block by the C# contracts (--save-record, as the main menu oracle's).
-SAVES = {name: '/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json' for name in ('gear-buy-chosen', 'gear-buy-confirm', 'gear-buy-confirm-yes', 'gear-buy-cancel', 'gear-tune-confirm', 'gear-tune-confirm-no', 'gear-sell-parts', 'gear-sell-chosen', 'gear-sell-confirm', 'gear-sell-cancel', 'gear-fuel', 'gear-fuel-yes')}
+SAVES = {name: '/home/virant/dev/wol/xeno-agents/gangway-work/saves/45sigurd.json' for name in ('gear-buy-chosen', 'gear-buy-confirm', 'gear-buy-confirm-yes', 'gear-buy-cancel', 'gear-tune-confirm', 'gear-tune-confirm-no', 'gear-sell-parts', 'gear-sell-chosen', 'gear-sell-confirm', 'gear-sell-cancel', 'gear-fuel', 'gear-fuel-yes', 'gear-tune-notice')}
 
 
 class GearMerchant(Machine):

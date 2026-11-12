@@ -310,7 +310,8 @@ public sealed class MenuTables
 
     /// <summary>Gear merchant <paramref name="merchant"/> (menu bundle part 7: 30 records of 100 bytes, 20 ids per list), in
     /// <c>GearMerchantCatalog</c>'s shape. The Gear shop program (kernel directory file 8, 801c6e74) copies the record's lists in
-    /// the order +0x14, +0, +0x28, +0x50, +0x3c into its lists 0..4 (work +0x4720.., counts 801d908c..801d909c); the list
+    /// the order +0x14, +0, +0x28, +0x50, +0x3c into its lists 0..4 (work +0x4720.., counts 801d908c..801d909c: the non-zero ids;
+    /// the list shows that many bytes, an id 0 among them an empty row); the list
     /// index is the part kind (<c>GearPartKind</c>: armour, frame, engine, accessory, weapon). Merchant 15's weapon list
     /// (+0x3c) repeats its accessory list (+0x50) and names weapon 101 of the 100-row table: no field opens merchant 15
     /// with a literal (Disc 1 fe 5a literals: 0..3, 5..11, 14, 16..19; fields 488 and 723 pass variable 0x16).</summary>
@@ -320,8 +321,14 @@ public sealed class MenuTables
         var raw = XenoDisc.Unpack(_bundleParts[7]);
         if (merchant * 100 + 100 > raw.Length) throw new InvalidDataException("Truncated original Gear merchant stock.");
         var stock = new JsonArray();
+        // Each list's 20 bytes are copied in place and counted by their non-zero ids (801c6ed8..801c6f30): the list shows its
+        // first count bytes, so an id 0 inside them is an empty row (and an id past them is not shown).
         foreach (var (kind, offset) in new[] { (0, 20), (1, 0), (2, 40), (3, 80), (4, 60) })
-            foreach (byte item in raw.AsSpan(merchant * 100 + offset, 20)) if (item != 0) stock.Add(new JsonObject { ["Kind"] = kind, ["Item"] = item });
+        {
+            var list = raw.AsSpan(merchant * 100 + offset, 20); int count = 0;
+            foreach (byte item in list) if (item != 0) count++;
+            foreach (byte item in list[..count]) stock.Add(new JsonObject { ["Kind"] = kind, ["Item"] = item });
+        }
         return JsonSerializer.SerializeToElement(new JsonObject { ["Merchant"] = merchant, ["Stock"] = stock });
     }
 

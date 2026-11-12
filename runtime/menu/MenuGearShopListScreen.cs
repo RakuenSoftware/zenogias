@@ -100,7 +100,8 @@ public static class MenuGearShopListScreen
     public static void Question(MenuProgram program, XenoFont font, int entry, GearShopQuestion question, MenuGearShopDecorations decorations, MenuOrderTable table, uint? gold = null)
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
-        Add(MenuFileScreen.SmallCursor(program, question.Yes ? 2 : 3, QuestionCursorX, QuestionCursorY));
+        // 801cca40 mode 0 (a notice without an answer: b8h, the afh before b2h) unlinks the cursor (work[428h]+142h, +143h).
+        if (question.Cursor) Add(MenuFileScreen.SmallCursor(program, question.Yes ? 2 : 3, QuestionCursorX, QuestionCursorY));
         MenuFileScreen.MessageLines(program, font, question.Message, Add, 0x50, 0x50);
         Add(MenuPacket.DrawMode(5, false, false, 0));
         if (question.Total is uint total)
@@ -260,7 +261,8 @@ public static class MenuGearShopListScreen
         for (int row = 0; row < Rows; row++)
         {
             int index = list.Scroll + row; if (index >= list.Items.Length) break;
-            int item = list.Items[index], price = shop.Price((GearPartKind)list.Kind, item);
+            int item = list.Items[index]; if (item == 0) continue;
+            int price = shop.Price((GearPartKind)list.Kind, item);
             uint gold = list.Tune ? world.Gold : list.Left;
             bool bright = gold >= (uint)price && (list.Kind >= 3 || shop.Admits((GearPartKind)list.Kind, item, shop.Pilot!.Gear.Id));
             rows[row] = new(list.Kind, item, price, text.Width(text.GearPartName(list.Kind, item)), text.Width(text.Price(price)), bright, list.Chosen[index]);

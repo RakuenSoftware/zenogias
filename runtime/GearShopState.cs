@@ -70,7 +70,7 @@ public sealed class GearMerchantCatalog
         Merchant=source.GetProperty("Merchant").GetInt32();if((uint)Merchant>=30)throw new ArgumentException("Invalid original Gear merchant.");
         _stock=source.GetProperty("Stock").Deserialize<GearStockEntry[]>()!;
         if(_stock.Length>100)throw new ArgumentException("Invalid original Gear stock capacity.");
-        foreach(var entry in _stock)if((uint)entry.Kind>4 || entry.Item<=0 || entry.Item>= (entry.Kind==GearPartKind.Frame?180:entry.Kind==GearPartKind.Weapon?100:150))throw new ArgumentException("Invalid original Gear stock item.");
+        foreach(var entry in _stock)if((uint)entry.Kind>4 || entry.Item<0 || entry.Item>= (entry.Kind==GearPartKind.Frame?180:entry.Kind==GearPartKind.Weapon?100:150))throw new ArgumentException("Invalid original Gear stock item.");
     }
 }
 
@@ -145,6 +145,8 @@ public sealed class GearShopState
     {
         var list=List;if(list==null || Campaign==null || Pilot==null || (uint)index>=list.Items.Length)return false;
         int item=list.Items[index];uint gold=list.Tune?Campaign.Gold:list.Left;
+        // An id 0 inside the copied list (801c6e74) is an empty row: no part there.
+        if(item==0)return false;
         return gold>=(uint)Price((GearPartKind)list.Kind,item) && (list.Kind>=3 || Admits((GearPartKind)list.Kind,item,Pilot.Gear.Id));
     }
 
