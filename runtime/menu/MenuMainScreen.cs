@@ -37,12 +37,13 @@ public static class MenuMainScreen
 
     /// <summary>
     /// 801ce338: the cursor's draw mode (work[348h]+128h, texture page 5) then, while [work+33ch]+4 is set, the cursor glyph
-    /// 108h that 801d1ee0(index) built at the index's place (x table 801e9a00, y table 801e9a2c).
+    /// 108h that 801d1ee0(index) built at the index's place (x table 801e9a00, y table 801e9a2c; the merchant's 801c8e28 /
+    /// 801c6060: 801d2194, 801d21b0).
     /// </summary>
-    public static void Cursor(MenuProgram program, int index, Action<MenuPacket> add)
+    public static void Cursor(MenuProgram program, int index, Action<MenuPacket> add, uint xTable = 0x801e9a00, uint yTable = 0x801e9a2c)
     {
         add(MenuPacket.DrawMode(5, false, false, 0));
-        program.Glyphs.Emit(add, 0x108, program.Word(0x801e9a00 + (uint)index * 4), program.Word(0x801e9a2c + (uint)index * 4));
+        program.Glyphs.Emit(add, 0x108, program.Word(xTable + (uint)index * 4), program.Word(yTable + (uint)index * 4));
     }
 
     /// <summary>The settled origin of party slot <paramref name="slot"/> (801d29a8 slides slot s to (60h+8s, 6+38h*s)).</summary>
@@ -123,14 +124,18 @@ public static class MenuMainScreen
         program.Glyphs.Emit(add, 0xee, 0xd0 + 48, 0xca);
     }
 
+    /// <summary>The top level's arc: seven (orb, label) pairs at 801ea19c (Exit .. Status).</summary>
+    public const uint ArcTable = 0x801ea19c;
+
     /// <summary>
-    /// 801e8978(7, cursor, 801ea19c): the arc's seven entries, each drawn at (a0h, 96h) as its orb glyph (+dh for the
-    /// cursor's entry) into the orb buffer and its label glyph into the label buffer; 801cec40 links the labels, then the orbs.
+    /// 801e8978(entries, cursor, table): each entry drawn at (a0h, 96h) as its orb glyph (+dh for the cursor's entry) into
+    /// the orb buffer and its label glyph into the label buffer; 801cec40 links the labels, then the orbs. The glyphs carry
+    /// their places on the arc.
     /// </summary>
-    public static void Arc(MenuProgram program, int cursor, Action<MenuPacket> add)
+    public static void Arc(MenuProgram program, int cursor, Action<MenuPacket> add, int entries = 7, uint table = ArcTable)
     {
-        for (int entry = 0; entry < 7; entry++) program.Glyphs.Emit(add, program.Word(0x801ea19c + (uint)entry * 8 + 4), 0xa0, 0x96);
-        for (int entry = 0; entry < 7; entry++) program.Glyphs.Emit(add, program.Word(0x801ea19c + (uint)entry * 8) + (entry == cursor ? 0xd : 0), 0xa0, 0x96);
+        for (int entry = 0; entry < entries; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8 + 4), 0xa0, 0x96);
+        for (int entry = 0; entry < entries; entry++) program.Glyphs.Emit(add, program.Word(table + (uint)entry * 8) + (entry == cursor ? 0xd : 0), 0xa0, 0x96);
     }
 
     /// <summary>801d1258: the backdrop (work[348h]+98h, a semi-transparent POLY_F4 over 320 x 224, colour 80h, subtracted:

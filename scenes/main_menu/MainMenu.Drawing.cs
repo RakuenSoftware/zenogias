@@ -16,6 +16,7 @@ public partial class MainMenu
     private MenuProgram? _program;
     private XenoFont? _font;
     private XenoDisc? _drawingDisc;
+    private string[] _installedNames = [];
     private MenuVram? _menuVram;
     private ScreenPolygonCanvas? _canvas;
     private readonly MenuFramePresenter _presenter = new();
@@ -27,7 +28,7 @@ public partial class MainMenu
     public void PrepareDrawing(XenoDisc disc)
     {
         if (_program != null) return;
-        _program = MenuProgram.Load(disc); _font = XenoFont.Load(disc); _drawingDisc = disc;
+        _program = MenuProgram.Load(disc); _font = XenoFont.Load(disc); _drawingDisc = disc; _installedNames = XenoNames.Load(disc);
     }
     public bool DrawsRetail => _program != null;
 
@@ -35,11 +36,11 @@ public partial class MainMenu
     private void LoadMenuVram()
     {
         if (_program == null || State.Campaign is not { } world) return;
-        var vram = new MenuVram(_program, _font!, _drawingDisc); var installed = Catalog!.Names;
+        var vram = new MenuVram(_program, _font!, _drawingDisc); var installed = _installedNames;
         for (int slot = 0; slot < MainMenuState.PartySlots; slot++)
         {
             int character = State.Party[slot]; if (character < 0) continue;
-            vram.Portrait(slot, character); vram.NameStrip(slot, character, id => world.Names.Resolve(id, installed[id]));
+            vram.Portrait(slot, character); vram.PartyStrips(slot, character, world.Roster.Get(character).Gear.Id, id => world.Names.Resolve(id, installed[id]));
         }
         _menuVram = vram; _presenter.Invalidate(); _presenter.Vram = vram.Vram;
     }
@@ -68,10 +69,24 @@ public partial class MainMenu
         Show(table);
     }
 
+    /// <summary>Status (801e2be4) on its member: the page's strips into the menu VRAM, then its elements.</summary>
+    private void DrawStatus()
+    {
+        if (_program == null || _statusScreen is not { } screen || State.Campaign is not { } world) return;
+        if (_menuVram == null) LoadMenuVram();
+        var record = screen.Character; _menuVram!.StatusPage(record.WeaponId, record.Accessories); _presenter.Invalidate();
+        var table = new MenuOrderTable(); _drawnTime = world.PlayTime / 60;
+        MenuStatusScreen.Draw(_program, MenuStatusScreen.View(_drawingDisc!, screen, State.Cursor, State.Members, world.PlayTime), table);
+        Show(table);
+    }
+
     /// <summary>801d2968 redraws the play-time digits every frame; the frame changes when a second passes.</summary>
     private void RedrawTime()
     {
         if (_program == null || _canvas == null || !IsInstanceValid(_canvas) || State.Campaign is not { } world || world.PlayTime / 60 == _drawnTime) return;
-        if (_file == null && _gearEquip == null && _gearAbilities == null && _gearScreen == null && _equip == null && _abilities == null && _skills == null && _items == null && _statusScreen == null) DrawTop();
+        if (_file == null && _gearEquip == null && _gearAbilities == null && _gearScreen == null && _equip == null && _abilities == null && _skills == null && _items == null)
+        {
+            if (_statusScreen == null) DrawTop(); else DrawStatus();
+        }
     }
 }

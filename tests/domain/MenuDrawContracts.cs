@@ -28,23 +28,12 @@ internal static class MenuDrawContracts
             if (drawn == null) { Console.WriteLine($"MENU_DRAW screen={name} not drawn by C# yet"); continue; }
             if (Environment.GetEnvironmentVariable("MENU_DRAW_DUMP") is { Length: > 0 } dump) File.WriteAllLines(Path.Combine(dump, name + ".drawn.txt"), drawn);
             int first = Enumerable.Range(0, Math.Min(drawn.Length, expected.Length)).FirstOrDefault(i => drawn[i] != expected[i], -1);
-            var vram = Vram(name, disc, program); int rects = 0, words = 0, vramFailures = failures.Count;
-            foreach (var rect in screen.GetProperty("vram").EnumerateArray())
-            {
-                int x = rect.GetProperty("x").GetInt32(), y = rect.GetProperty("y").GetInt32(), w = rect.GetProperty("w").GetInt32(), h = rect.GetProperty("h").GetInt32();
-                var retail = Convert.FromHexString(rect.GetProperty("words").GetString()!);
-                for (int i = 0; i < w * h; i++)
-                {
-                    int value = retail[i * 2] | retail[i * 2 + 1] << 8, mine = vram.Vram[x + i % w, y + i / w];
-                    if (value != mine) { failures.Add($"screen {name}: VRAM ({x + i % w},{y + i / w}) of rect ({x},{y},{w},{h}) is {mine:x4}, retail {value:x4}"); break; }
-                    words++;
-                }
-                rects++;
-            }
+            var vram = Vram(name, disc, program); int vramFailures = failures.Count;
+            var (texels, unshown) = CompareTexels(screen, expected, vram.Vram, name, failures);
             if (first < 0 && drawn.Length == expected.Length)
             {
                 passed++; lines += drawn.Length;
-                Console.WriteLine($"MENU_DRAW screen={name} lines={drawn.Length} equal vram_rects={rects} words={words} vram={(failures.Count == vramFailures ? "equal" : "differs")}");
+                Console.WriteLine($"MENU_DRAW screen={name} lines={drawn.Length} equal texels={texels} texels_shown={(failures.Count == vramFailures ? "equal" : "differ")} words_differing_in_unshown_bits={unshown}");
                 continue;
             }
             if (first < 0) first = Math.Min(drawn.Length, expected.Length);
@@ -70,6 +59,18 @@ internal static class MenuDrawContracts
                 int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
                 MenuStatusScreen.Draw(program, MenuStatusScreen.View(disc, status, state.Cursor, listed, 0), table); break;
             }
+            // The merchant (tests/validate_shop_draw_retail.py, merchant 1): its first screen, cursor on Buy (801cc9xx starts it at 2).
+            case "shop-main": MenuShopScreen.Main(MenuProgram.Load(disc, 7), XenoFont.Load(disc), 2, table); break;
+            case "equip":
+            {
+                // The oracle's script: Down twice (Exit -> Status -> Equip), Confirm: Equip on the first listed member.
+                state.Press(MainMenuInput.Down); state.Press(MainMenuInput.Down);
+                var equip = new EquipScreenState(DiscMenuCatalogs.For(disc).MainMenu.Equipment);
+                if (!equip.Open(state, state.Member)) throw new Exception("Equip did not open.");
+                equip.Frame(EquipScreenState.NoInput);
+                int listed = 0; foreach (int member in state.Party) if (member >= 0) listed++;
+                MenuEquipScreen.Draw(program, MenuEquipScreen.View(disc, program, equip, state.Cursor, listed), table); break;
+            }
             default: return null;
         }
         return table.Drawn().SelectMany(static packet => packet.Lines()).ToArray();
@@ -80,11 +81,55 @@ internal static class MenuDrawContracts
     {
         var world = XenoNewGame.Create(disc); var state = new MainMenuState(); state.Open(world, 0, 0);
         var vram = new MenuVram(program, XenoFont.Load(disc), disc); var installed = XenoNames.Load(disc);
+        // The merchant's first screen: its text items (801cbc88 -> 801c5cbc, row base 2).
+        if (name.StartsWith("shop", StringComparison.Ordinal)) { vram.MenuTexts(MenuShopScreen.ItemTextIds(MenuProgram.Load(disc, 7)), MenuShopScreen.ItemRowBase); return vram; }
         for (int slot = 0; slot < 3; slot++)
         {
             int character = state.Party[slot]; if (character < 0) continue;
-            vram.Portrait(slot, character); vram.NameStrip(slot, character, id => world.Names.Resolve(id, installed[id]));
+            vram.Portrait(slot, character); vram.PartyStrips(slot, character, world.Roster.Get(character).Gear.Id, id => world.Names.Resolve(id, installed[id]));
         }
+        if (name == "status") { var record = world.Roster.Get(state.Party[0]); vram.StatusPage(record.WeaponId, record.Accessories); }
         return vram;
+    }
+
+    /// <summary>
+    /// Every texel each textured retail packet samples, as the GPU shows it: its index through the packet's page depth, then
+    /// the colour word of its CLUT entry (index and colour from the retail VRAM recorded by the oracle and from the C# menu
+    /// VRAM). A 4-bit text strip carries two texts, one per CLUT; bits the packet's CLUT does not show are not compared
+    /// (they hold the shared render buffer's leftovers, 801e7e68 reuses work[558h]), only counted.
+    /// </summary>
+    private static (int Texels, int Unshown) CompareTexels(JsonElement screen, string[] lines, PsxVram mine, string name, List<string> failures)
+    {
+        var retail = new Dictionary<(int, int), int>();
+        foreach (var rect in screen.GetProperty("vram").EnumerateArray())
+        {
+            int x = rect.GetProperty("x").GetInt32(), y = rect.GetProperty("y").GetInt32(), w = rect.GetProperty("w").GetInt32(), h = rect.GetProperty("h").GetInt32();
+            var bytes = Convert.FromHexString(rect.GetProperty("words").GetString()!);
+            for (int i = 0; i < w * h; i++) retail[(x + i % w, y + i / w)] = bytes[i * 2] | bytes[i * 2 + 1] << 8;
+        }
+        int texels = 0; var unshown = new HashSet<(int, int)>();
+        foreach (string line in lines)
+        {
+            if (!line.StartsWith("2c", StringComparison.Ordinal) && !line.StartsWith("2d", StringComparison.Ordinal) && !line.StartsWith("2e", StringComparison.Ordinal) && !line.StartsWith("2f", StringComparison.Ordinal)) continue;
+            var parts = line.Split(' '); var uv = parts[3].Trim('(', ')').Split(")(").Select(static p => p.Split(',').Select(int.Parse).ToArray()).ToArray();
+            int clut = Convert.ToInt32(parts[4][5..], 16), page = Convert.ToInt32(parts[5][5..], 16), depth = page >> 7 & 3;
+            int u0 = uv.Min(static t => t[0]), u1 = uv.Max(static t => t[0]), v0 = uv.Min(static t => t[1]), v1 = uv.Max(static t => t[1]);
+            int tx = (page & 15) * 64, ty = (page >> 4 & 1) * 256, cx = (clut & 63) * 16, cy = clut >> 6;
+            for (int v = v0; v <= Math.Min(v1, 255); v++)
+                for (int u = u0; u <= Math.Min(u1, 255); u++)
+                {
+                    int perWord = 4 >> depth, x = tx + u / perWord, y = ty + v;
+                    if (!retail.TryGetValue((x, y), out int word)) continue;
+                    int mineWord = mine[x, y];
+                    if (depth == 2) { if (word != mineWord) { failures.Add($"screen {name}: 15-bit texel ({x},{y}) is {mineWord:x4}, retail {word:x4}"); return (texels, unshown.Count); } texels++; continue; }
+                    int bits = 16 / perWord, shift = u % perWord * bits, mask = (1 << bits) - 1;
+                    int index = word >> shift & mask, mineIndex = mineWord >> shift & mask;
+                    int colour = retail.TryGetValue((cx + index, cy), out int c) ? c : -1, mineColour = mine[cx + mineIndex, cy];
+                    if (colour != mineColour) { failures.Add($"screen {name}: texel ({x},{y}) u={u} through CLUT {clut:x4} is {mineColour:x4} (index {mineIndex}), retail {colour:x4} (index {index})"); return (texels, unshown.Count); }
+                    if (word != mineWord) unshown.Add((x, y));
+                    texels++;
+                }
+        }
+        return (texels, unshown.Count);
     }
 }

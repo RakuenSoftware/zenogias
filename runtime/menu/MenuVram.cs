@@ -43,21 +43,72 @@ public sealed class MenuVram
     }
 
     /// <summary>
-    /// 801e8da8(character, slot*2): the names of the pair (character &amp; ~1, character | 1) rendered by the executable's text
-    /// renderer 80034eac into one 4-bit strip (the even name in bits 0-1, the odd one in bits 2-3 of each texel; ink bit 0,
-    /// outline bit 1), uploaded as 28h x dh words at (180h + 801ea578[slot], 801ea5c4[slot]).
+    /// 801e8da8(character, strip*2): the names of the pair (character &amp; ~1, character | 1) as one text pair (<see cref="TextPair"/>),
+    /// 28h x dh words at (180h + 801ea578[strip], 801ea5c4[strip]); strips 0..2 hold the slots' members, 3..5 their Gears (<see cref="PartyStrips"/>).
     /// </summary>
-    public void NameStrip(int slot, int character, Func<int, string> name)
+    public void NameStrip(int strip, int character, Func<int, string> name)
     {
-        const int Words = 0x28, Rows = 0xd;
-        var texels = new ushort[Words * Rows];
+        byte[] Encoded(int id) => XenoText.Encode(name(id))[..^1];
+        TextPair(Encoded(character & ~1), Encoded(character | 1), 0x180 + _program.UHalf(0x801ea578 + (uint)strip * 4), _program.UHalf(0x801ea5c4 + (uint)strip * 4), 0x28);
+    }
+
+    /// <summary>801d2dd0..801d2e7c (the party init): per listed slot the member's name strip (801e8da8(character, slot*2)) and
+    /// its Gear's name strip (801e8da8(gear + bh, slot*2 + 6), the name slots after the characters; a member without a Gear,
+    /// record +a0h = ffh, gets a blank strip there).</summary>
+    public void PartyStrips(int slot, int character, int gear, Func<int, string> name)
+    {
+        NameStrip(slot, character, name);
+        if (gear >= 0) NameStrip(slot + 3, gear + 0xb, name);
+        else TextPair(null, null, 0x180 + _program.UHalf(0x801ea578 + (uint)(slot + 3) * 4), _program.UHalf(0x801ea5c4 + (uint)(slot + 3) * 4), 0x28);
+    }
+
+    /// <summary>
+    /// 801e7e68(records, texts, vbase, count): the menu texts <paramref name="texts"/> (menu bundle part 3 through 80033728), each
+    /// pair (i, i+1) one text pair of 1ch x dh words at (140h + ((i/2)&amp;1)*20h, ((i+vbase)/4)*dh).
+    /// </summary>
+    public void MenuTexts(ReadOnlySpan<int> texts, int vbase)
+    {
+        for (int i = 0; i < texts.Length; i += 2)
+            TextPair(MenuString(texts[i]), i + 1 < texts.Length ? MenuString(texts[i + 1]) : null, 0x140 + (i / 2 & 1) * 0x20, (i + vbase) / 4 * 0xd, 0x1c);
+    }
+
+    /// <summary>Status (801e2be4) for a member: its labels (801d249c(1) -> 801e7e68 over the texts at 801ea534, vbase 4) and
+    /// the member's equipment rows (801d8ea4).</summary>
+    public void StatusPage(int weapon, ReadOnlySpan<int> accessories)
+    {
+        Span<int> texts = stackalloc int[6]; for (int i = 0; i < 6; i++) texts[i] = _program.Byte(0x801ea534 + (uint)i);
+        MenuTexts(texts, 4); EquipmentRows(weapon, accessories);
+    }
+
+    /// <summary>801d8ea4: the equipment rows of a character page, each pair of rows one text pair of 28h x dh words at
+    /// (140h + ((row/2)&amp;1)*20h, 27h + (row/4)*dh): row 0 the weapon (80033848, system text 23), rows 1..3 the accessories
+    /// (800337e8, system text 17).</summary>
+    public void EquipmentRows(int weapon, ReadOnlySpan<int> accessories)
+    {
+        var system = ResourceContainer.Split(XenoDisc.Unpack(_disc!.DirectoryFile(1, 5)));
+        byte[]?[] rows = [BattleInterfaceSource.Entry(system[23], weapon), BattleInterfaceSource.Entry(system[17], accessories[0]), BattleInterfaceSource.Entry(system[17], accessories[1]), BattleInterfaceSource.Entry(system[17], accessories[2])];
+        for (int row = 0; row < 4; row += 2) TextPair(rows[row], rows[row + 1], 0x140 + (row / 2 & 1) * 0x20, 0x27 + row / 4 * 0xd, 0x28);
+    }
+
+    private byte[]? MenuString(int id) => BattleInterfaceSource.Entry(XenoDisc.Unpack(_program.Bundle[3]), id);
+
+    /// <summary>
+    /// Two texts rendered by the executable's text renderer 80034eac into one 4-bit strip of <paramref name="words"/> x dh words:
+    /// the first in bits 0-1, the second in bits 2-3 of each texel (ink bit 0, outline bit 1), uploaded at (x, y). The text
+    /// CLUTs (GetClut(0,1d1h) / GetClut(10h,1d1h)) show one or the other.
+    /// </summary>
+    public void TextPair(byte[]? first, byte[]? second, int x, int y, int words)
+    {
+        const int Rows = 0xd;
+        var texels = new ushort[words * Rows];
         for (int plane = 0; plane < 2; plane++)
         {
-            var cells = LabelRaster.Cells(_font, XenoText.Encode(name(character & ~1 | plane))[..^1], _disc, out int width);
+            if ((plane == 0 ? first : second) is not { Length: > 0 } text) continue;
+            var cells = LabelRaster.Cells(_font, text, _disc, out int width);
             for (int row = 0; row < Rows; row++)
-                for (int column = 0; column < Math.Min(width, Words * 4); column++)
-                    texels[row * Words + column / 4] |= (ushort)((cells[row, column] & 3) << (plane * 2) << (column % 4 * 4));
+                for (int column = 0; column < Math.Min(width, words * 4); column++)
+                    texels[row * words + column / 4] |= (ushort)((cells[row, column] & 3) << (plane * 2) << (column % 4 * 4));
         }
-        Vram.Write(0x180 + _program.UHalf(0x801ea578 + (uint)slot * 4), _program.UHalf(0x801ea5c4 + (uint)slot * 4), Words, Rows, texels);
+        Vram.Write(x, y, words, Rows, texels);
     }
 }

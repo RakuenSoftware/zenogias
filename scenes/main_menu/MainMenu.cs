@@ -158,8 +158,8 @@ public partial class MainMenu : CanvasLayer
     private void BuildStatus()
     {
         Clear();_root=new Control();_root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);AddChild(_root);
-        var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);
-        var margin=new MarginContainer();margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
+        if(!DrawsRetail){var backdrop=new ColorRect {Color=new Color(0.015f,0.025f,0.07f,.98f)};backdrop.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);_root.AddChild(backdrop);}
+        var margin=new MarginContainer {Visible=!DrawsRetail};margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);foreach(string side in new[]{"margin_left","margin_right","margin_top","margin_bottom"})margin.AddThemeConstantOverride(side,28);_root.AddChild(margin);
         var layout=new VBoxContainer();margin.AddChild(layout);
         layout.AddChild(new Label {Text=Catalog!.Labels[(int)MainMenuEntry.Status],HorizontalAlignment=HorizontalAlignment.Center});
         var columns=new HBoxContainer {SizeFlagsVertical=Control.SizeFlags.ExpandFill};columns.AddThemeConstantOverride("separation",48);layout.AddChild(columns);
@@ -192,6 +192,7 @@ public partial class MainMenu : CanvasLayer
             _options[option].Text=(cursor?"> ":"  ")+catalog.StatusOptions[option];_options[option].Modulate=cursor?new Color(1,.9f,.35f):Colors.White;
         }
         _status.Text=status;
+        DrawStatus();
     }
     private static string Named(string name) => name.Length==0?"-":name;
     private MainMenuResult PressStatus(string input)
