@@ -6,8 +6,8 @@ namespace Xeno.Field;
 /// The actor frame after the scripts (8008110c): every actor's walk (<see cref="WalkPass"/>), the controlled actor's step
 /// against the other actors (<see cref="ControlledStep"/>, 80084158), every other actor's move (<see cref="Commit"/>,
 /// 80084a40), the talk and contact check (<see cref="TalkContact"/>, 8008399c) and the party's followers
-/// (<see cref="Followers"/>, 800815f0). This is the one collision path of the field: the engine's mover only takes each
-/// committed move along the walk surface.
+/// (<see cref="Followers"/>, 800815f0). This is the one collision path of the field; the walk surface's own routines
+/// (FieldWalkSurface) take every step and move, and the engine is told the result.
 /// </summary>
 public sealed partial class FieldInterpreter
 {
@@ -22,8 +22,9 @@ public sealed partial class FieldInterpreter
         Trail.Recorded = -1;                                                              // 80081130: 800c3910 = -1
         // 8008113c..800811c8: after the scripts every actor's +0x68 / +0x6a / +0x6c takes its whole position (the walks of
         // 8009aee0 and the exit walk 80092b40 compare against it the next frame).
+        // An actor placed since its last move has its walk-surface words found again first (LocateSurface).
         for (int index = 0; index < Entities.Length; index++)
-            if (Host.TryActorPosition(index, out var at)) Host.Actor(index).Previous = at.Integer;
+            if (Host.TryActorPosition(index, out var at)) { Host.Actor(index).Previous = at.Integer; LocateSurface(index); }
         WalkPass();
         int controlled = Host.ControlledActor;
         if ((uint)controlled >= (uint)Entities.Length) throw Error($"the actor frame's controlled actor {controlled} (800b226c) is not one of the field's {Entities.Length} actors");
@@ -188,27 +189,6 @@ public sealed partial class FieldInterpreter
         return BattlingMath.NormalClip(a, b, point) >= 0 && BattlingMath.NormalClip(b, c, point) >= 0 && BattlingMath.NormalClip(c, d, point) >= 0 && BattlingMath.NormalClip(d, a, point) >= 0;
     }
 
-    /// <summary>
-    /// 80084a40's start and end around the move: an idle-marked actor (+0 0x1000000), one whose +4 has 0x200000 or whose +0
-    /// has 0x10000 does not move; nor does one standing still on the ground (no lift, the still check 8008492c, model +0x84 =
-    /// its height) unless it is the controlled actor while 800b21cf holds. Otherwise the walk surface's mover takes the
-    /// velocity (the per-layer triangles 8007d3d4, the layer choice and the fall are the host's one mover). With carriers
-    /// (<paramref name="count"/>) the actor stands at the carrier's top and leaves it (+0x74 = 0xff) when the walk surface is
-    /// more than 10 above that; +0 bit 0x40000 holds it at +0xec instead. The controlled actor's move is recorded on the
-    /// party's trail (80081c54).
-    /// </summary>
-    public void Commit(int index, int carrierTop, int count)
-    {
-        var entity = Entities[index]; var actor = Host.Actor(index);
-        if ((entity.Flags0 & 0x1000000) != 0 || (entity.Flags4 & 0x200000) != 0 || (entity.Flags0 & 0x10000) != 0) return;
-        if (index != Host.ControlledActor || Trail.KeepUp != 1)
-            if (actor.Lift == 0 && StillCheck(index) == 0 && (short)Host.ActorGround(index) == (short)(Host.ActorPosition(index).Y >> 16)) return;
-        int? elevation = (entity.Flags0 & 0x40000) != 0 ? actor.Elevation : count != 0 ? carrierTop : null;   // 80085034, 80085028
-        Host.CommitActor(index, actor.Velocity, elevation);
-        if (count != 0 && (entity.Flags0 & 0x40000) == 0 && (short)Host.ActorGround(index) < carrierTop + 10) actor.Carrier = 0xff;   // 80085010
-        RecordTrail(index);
-    }
-
     /// <summary>800814b4 / 800848b8: an actor whose model's animation reached its end (model +0x7c, +0xc = 1) lands from its
     /// jump (+0 &amp;= ~0x800): not on the disc path (the model's animation state is the engine's).</summary>
     private void JumpLanded(int index) { }
@@ -224,10 +204,11 @@ public sealed partial class FieldInterpreter
         var record = Trail.Records[Trail.Index[0]];
         record.VelocityX = actor.ObjectC; record.Lift = actor.Lift; record.VelocityZ = actor.Object14;
         (record.NormalX, record.NormalY, record.NormalZ) = Host.SurfaceNormal(index);
-        record.Direction = (ushort)(actor.Direction106 & 0xfff); record.Ground = (ushort)Host.ActorGround(index);
+        record.Direction = (ushort)(actor.Direction106 & 0xfff); record.Ground = (ushort)actor.Ground;
         record.X = (short)(at.X >> 16); record.Y = (short)(at.Y >> 16); record.Z = (short)(at.Z >> 16);
         record.Animation = actor.Animation; record.Material = actor.Material;
         record.Flags0 = entity.Flags0; record.Flags4 = entity.Flags4; record.Layer = (byte)Host.ActorLayer(index);
+        System.Array.Copy(actor.Triangles, record.Triangles, 4);                                  // 80081ec0..80081f10
         Trail.Recorded = 0;
         Trail.Index[0] = (Trail.Index[0] - 1) & 0x1f;
     }
@@ -271,7 +252,7 @@ public sealed partial class FieldInterpreter
                     {
                         if (Trail.Recorded == -1)
                         {
-                            if ((short)Host.ActorGround(index) == (short)(Host.ActorPosition(index).Y >> 16))
+                            if (actor.Ground == (short)(Host.ActorPosition(index).Y >> 16))
                             {
                                 if ((short)actor.Animation == 6) entity.Flags4 |= 0x1000;
                                 else if ((short)actor.Animation != (short)actor.IdleAnimation) Animate(index, (short)actor.IdleAnimation);
@@ -295,9 +276,11 @@ public sealed partial class FieldInterpreter
             if ((short)record.Animation != (short)actor.Animation) Animate(index, (short)record.Animation);
             Host.SetActorLayer(index, record.Layer);
             actor.ObjectC = record.VelocityX; actor.Lift = record.Lift; actor.Object14 = record.VelocityZ;
-            // The record's ground (model +0x84), normal (+0x50..) and triangles (+8..) are the walk surface's under the
-            // recorded point: the scene's own surface answers them there.
+            // 800819a4..80081bc4: the triangles, normal, position and ground the leader left.
+            System.Array.Copy(record.Triangles, actor.Triangles, 4);
+            Host.SetSurfaceNormal(index, (record.NormalX, record.NormalY, record.NormalZ));
             Host.MoveActorTo(index, new(record.X << 16, record.Y << 16, record.Z << 16));
+            actor.Ground = (short)record.Ground; actor.Located = Host.ActorPosition(index);
             actor.Direction = record.Direction; actor.Direction106 = record.Direction;
             Host.ActorChanged(index, ActorChange.Direction);
             Trail.Index[slot] = (Trail.Index[slot] - 1) & 0x1f;

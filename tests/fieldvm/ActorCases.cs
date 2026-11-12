@@ -166,7 +166,7 @@ internal static class ActorCases
             if (moving.TryGetProperty("launch", out var launch))
             {
                 host.LaunchEnabled = launch.GetInt32(); host.LaunchAnimation = moving.GetProperty("jump_animation").GetInt32();
-                host.Grounds[0] = moving.GetProperty("ground").GetInt32();   // model +0x84
+                host.Actor(0).Ground = (short)moving.GetProperty("ground").GetInt32();   // model +0x84
                 if (words.TryGetProperty("model82", out var model82)) state.Model82 = (ushort)model82.GetInt32();
             }
             if (moving.TryGetProperty("push_scale", out var pushScale)) { host.SurfacePushScale = pushScale.GetInt32(); host.SurfacePushHeading = moving.GetProperty("push_heading").GetInt32(); host.PartyActorsSuspended = moving.GetProperty("suspended").GetInt32() != 0; }

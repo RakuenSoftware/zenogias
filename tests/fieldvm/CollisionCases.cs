@@ -18,7 +18,7 @@ internal static class CollisionCases
         {
             var words = actors[actor]; var state = host.Actor(actor);
             state.Carrier = (byte)words.GetProperty("carrier").GetInt32(); state.Counter3 = (byte)words.GetProperty("counter3").GetInt32();
-            state.Material = (int)words.GetProperty("material").GetUInt32(); host.Grounds[actor] = words.GetProperty("ground").GetInt32();
+            state.Material = (int)words.GetProperty("material").GetUInt32(); state.Ground = (short)words.GetProperty("ground").GetInt32();
             var normal = words.GetProperty("normal"); host.Normals[actor] = (normal[0].GetInt32(), normal[1].GetInt32(), normal[2].GetInt32());
             var record = words.GetProperty("carrier_record");
             state.CarrierRecord = ((ushort)record[0].GetInt32(), (ushort)record[1].GetInt32(), (ushort)record[2].GetInt32(), (short)record[3].GetInt32());

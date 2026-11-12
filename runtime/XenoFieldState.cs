@@ -138,7 +138,11 @@ public sealed class FieldInputState
         SetButtons(raw);
     }
     /// <summary>80074700: the field frame takes the gathered words (800c2694 pressed, 800c3900 repeat) and starts over.</summary>
-    public void BeginFrame() { FramePressed=_framePressed; FrameRepeat=_frameRepeat; _framePressed=_frameRepeat=0; }
+    public void BeginFrame() { FrameMask=MoveMask; FramePressed=_framePressed&FrameMask; FrameRepeat=_frameRepeat&FrameMask; _framePressed=_frameRepeat=0; }
+    /// <summary>800adb00: the field frame's gathering (8007480c) ANDs the held, pressed and repeat words with it. The
+    /// controlled actor's move sets it to 0xffff, and to 0xfff (no direction buttons) when a triangle's classes refuse the
+    /// move (80084f18); the field start sets 0xffff (80070638). <see cref="FrameMask"/> is the word this frame gathered with.</summary>
+    public int MoveMask=0xffff, FrameMask=0xffff;
     /// <summary>800c2694 / 800c3900 for the current field frame.</summary>
     public int FramePressed, FrameRepeat;
     public int PollCount;

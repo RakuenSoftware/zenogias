@@ -34,7 +34,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     public int PartyPlacing { get => Field.PartyMoveInstant; set => Field.PartyMoveInstant = value; }
     public int PartyActor(int slot) => Field.PartyActors[slot];
     /// <summary>The field's input owner: held (masked by d5's enable mask) and accumulated words.</summary>
-    public int Buttons => Field.Input.Buttons;
+    public int Buttons => Field.Input.Buttons & Field.Input.FrameMask;
     public int AccumulatedButtons { get => Field.Input.Accumulated; set => Field.Input.Accumulated = value; }
     /// <summary>Sprite setups requested by scripts (80076ac0), in order.</summary>
     public readonly System.Collections.Generic.List<(int Actor, FieldSpriteSetup Setup)> Sprites = new();
@@ -113,25 +113,22 @@ public sealed partial class XenoFieldHost : IFieldHost
 
     /// <summary>The field's walkmesh (the one walkmesh reader); its triangles carry the retail material words.</summary>
     public Xeno.Disc.FieldWalkmesh? Walkmesh { get; init; }
-    /// <summary>80080968: the material word of the triangle under the actor on its layer (the scene's triangles are the
-    /// walkmesh's, in order).</summary>
+    /// <summary>80080968's word (the material of the actor's triangle +8 + 2 * layer on its layer: the one walk surface,
+    /// <see cref="FieldInterpreter.WalkSurface"/>).</summary>
     public int SurfaceMaterial(int actor)
     {
-        if (Walkmesh == null || !Scene.Actors.TryGetValue(Id(actor), out var node)) return 0;
-        int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
-        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length || layer >= Walkmesh.Layers.Length) return 0;
-        var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
-        return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? (int)Walkmesh.Materials[Walkmesh.Layers[layer].Triangles[hit.Triangle].Material] : 0;
+        if (Interpreter?.WalkSurface is not { } surface) return 0;
+        int layer = ActorLayer(actor);
+        return (uint)layer < (uint)surface.Layers ? unchecked((int)surface.MaterialOf(layer, Actor(actor).Triangles[layer & 3])) : 0;
     }
-    /// <summary>fe 06: the material index of the walkmesh triangle under the actor on its layer (the scene's triangles are the
-    /// walkmesh's, in order).</summary>
+    /// <summary>fe 06 (80095d6c): the material index (+0xc) of the actor's triangle on its layer.</summary>
     public int SurfaceMaterialIndex(int actor)
     {
-        if (Walkmesh == null || !Scene.Actors.TryGetValue(Id(actor), out var node)) return 0;
-        int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
-        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length || layer >= Walkmesh.Layers.Length) return 0;
-        var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
-        return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? Walkmesh.Layers[layer].Triangles[hit.Triangle].Material : 0;
+        if (Walkmesh == null) return 0;
+        int layer = ActorLayer(actor);
+        if ((uint)layer >= (uint)Walkmesh.Layers.Length) return 0;
+        var triangles = Walkmesh.Layers[layer].Triangles; int triangle = Actor(actor).Triangles[layer & 3];
+        return (uint)triangle < (uint)triangles.Length ? triangles[triangle].Material : 0;
     }
     /// <summary>80: the material table word changes (the one walkmesh's <see cref="Xeno.Disc.FieldWalkmesh.Materials"/>), and
     /// every scene triangle of that material takes its walk rules again (as FieldDiscDocument made them).</summary>
@@ -148,26 +145,19 @@ public sealed partial class XenoFieldHost : IFieldHost
                     target[index] = target[index] with { Walkable = (word & 0x800000) == 0, BlockedClasses = (int)(word >> 5 & 7), JumpBlockedClasses = (int)(word >> 3 & 3), JumpUpHill = (word & 0x400000) != 0 };
         }
     }
-    /// <summary>A model surface's plane normal the controlled actor's step wrote (+0x50..+0x58, 80084338); the actor's next move
-    /// takes the walk surface's again.</summary>
+    /// <summary>Script entity +0x50..+0x58: the stored surface normal (every writer stores it: the move 80084fac, placement
+    /// 8009e670, the followers 80081a34, a model surface 80084338); never written yet, the plane normal of the actor's
+    /// triangle on its layer.</summary>
     private readonly Dictionary<int, (int X, int Y, int Z)> _surfaceNormals = new();
     public void SetSurfaceNormal(int actor, (int X, int Y, int Z) normal) => _surfaceNormals[actor] = normal;
     public (int X, int Y, int Z) SurfaceNormal(int actor)
     {
         if (_surfaceNormals.TryGetValue(actor, out var written)) return written;
-        if (Walkmesh == null || !Scene.Actors.TryGetValue(Id(actor), out var node)) return default;
-        int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
-        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length || layer >= Walkmesh.Layers.Length) return default;
-        var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
-        return hit.Ok && hit.Triangle < Walkmesh.Layers[layer].Triangles.Length ? Walkmesh.Layers[layer].Normal(hit.Triangle) : default;
-    }
-    public int ActorGround(int actor)
-    {
-        if (!Scene.Actors.TryGetValue(Id(actor), out var node) || Scene.WalkmeshLayers.Length == 0) return 0;
-        int layer = Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
-        if ((uint)layer >= (uint)Scene.WalkmeshLayers.Length) return 0;
-        var hit = Scene.SurfacePosition(node.Position, -1, Scene.WalkmeshLayers[layer], new SurfaceConstraints(IgnoreMaterial: true));
-        return hit.Ok ? (int)Math.Round(-hit.Position.Y * 64) : 0;
+        if (Walkmesh == null) return default;
+        int layer = ActorLayer(actor);
+        if ((uint)layer >= (uint)Walkmesh.Layers.Length) return default;
+        int triangle = Actor(actor).Triangles[layer & 3];
+        return (uint)triangle < (uint)Walkmesh.Layers[layer].Triangles.Length ? Walkmesh.Layers[layer].Normal(triangle) : default;
     }
     /// <summary>800b2344 / 800b2346 (<see cref="XenoFieldState.Launch"/>).</summary>
     public int LaunchEnabled => Field.Launch.Enabled;
@@ -175,88 +165,14 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <summary>800b218c / 800b2178 (<see cref="XenoFieldState.SurfacePushScale"/>, <see cref="XenoFieldState.SurfacePushHeading"/>).</summary>
     public int SurfacePushScale { get => Field.SurfacePushScale; set => Field.SurfacePushScale = value; }
     public int SurfacePushHeading { get => Field.SurfacePushHeading; set => Field.SurfacePushHeading = value; }
-    /// <summary>8007b814 / 8007bac0: the step along the walk surface as the scene's one mover (FieldScene.MoveActor:
-    /// walk surface, slides, layers) would take it, handed back without moving the actor (its node, triangle, layer and
-    /// heading are restored); the move commits in <see cref="CommitActor"/> after the controlled actor's step. False when
-    /// the actor has no surface under it or the mover cannot take the step.</summary>
-    public bool WalkActor(int actor, ref Fixed3 step, int? elevation = null)
-    {
-        string id = Id(actor);
-        if (!Scene.Actors.TryGetValue(id, out var node)) return false;
-        Relocate(id, node);
-        var before = node.Position; bool player = id == Scene.PlayerId;
-        int triangle = player ? Scene.PlayerTriangle : Scene.ActorSteering.GetValueOrDefault(id)?.Triangle ?? -1;
-        bool hadLayer = Scene.ActorWalkmeshes.TryGetValue(id, out int layer); var walkLayer = Scene.WalkLayer;
-        bool hadHeading = Scene.ActorHeadings.TryGetValue(id, out float heading);
-        bool moved = Move(id, node, step, elevation);
-        var after = node.Position;
-        Scene.SetActorPosition(id, before); node.Position = before; _located[id] = before;
-        if (player) { Scene.PlayerTriangle = triangle; Scene.WalkLayer = walkLayer; }
-        else if (Scene.ActorSteering.TryGetValue(id, out var steering)) steering.Triangle = triangle;
-        if (hadLayer) Scene.ActorWalkmeshes[id] = layer; else Scene.ActorWalkmeshes.Remove(id);
-        if (hadHeading) Scene.ActorHeadings[id] = heading; else Scene.ActorHeadings.Remove(id);
-        if (!moved) return false;
-        // The step the mover took (16.16 field units, y down); an unchanged step keeps its exact words.
-        int x = (int)Math.Round((after.X - before.X) * FieldUnit), z = (int)Math.Round((after.Z - before.Z) * FieldUnit), y = (int)Math.Round(-(after.Y - before.Y) * FieldUnit);
-        if (Math.Abs(x - step.X) > 0x10 || Math.Abs(z - step.Z) > 0x10) step = new(x, y, z); else step = step with { Y = y };
-        return true;
-    }
-    /// <summary>80084a40: the actor moves by its velocity through the scene's one mover.</summary>
-    public void CommitActor(int actor, Fixed3 velocity, int? elevation)
-    {
-        _surfaceNormals.Remove(actor);
-        string id = Id(actor);
-        if (Scene.Actors.TryGetValue(id, out var node)) Move(id, node, velocity, elevation);
-    }
+    /// <summary>The disc path walks and moves on the field's walkmesh in the interpreter (FieldWalkSurface, 80084a40); a field
+    /// without a walkmesh cannot walk.</summary>
+    public bool WalkActor(int actor, ref Fixed3 step, int? elevation = null) => throw new InvalidOperationException($"Field {CurrentField} actor {actor} walks (8007b814 / 8007bac0) on a field without a walkmesh.");
+    public void CommitActor(int actor, Fixed3 velocity, int? elevation) => throw new InvalidOperationException($"Field {CurrentField} actor {actor} moves (80084a40) on a field without a walkmesh.");
+    /// <summary>800adb00 (<see cref="FieldInputState.MoveMask"/>).</summary>
+    public int MoveMask { get => Field.Input.MoveMask; set => Field.Input.MoveMask = value & 0xffff; }
     /// <summary>800c2694 (<see cref="XenoFieldState.Input"/>).</summary>
     public int PressedButtons => Field.Input.FramePressed;
-    /// <summary>One step of the scene's mover. The scene's own actor collision is off for every disc actor: the field's
-    /// collision is the controlled actor's step (FieldInterpreter.ControlledStep, 80084158).</summary>
-    private bool Move(string id, Node3D node, Fixed3 step, int? elevation)
-    {
-        RetireSceneCollision(); Relocate(id, node); MovementClasses(id);
-        var move = new Vector3((float)(step.X / FieldUnit), 0, (float)(step.Z / FieldUnit));
-        var before = node.Position;
-        if (move.LengthSquared() >= 1e-12f)
-        {
-            float baseSpeed = id == Scene.PlayerId ? Scene.MovementSpeed : Scene.ActorSpeeds.GetValueOrDefault(id, Scene.DefaultActorSpeed) * Scene.ActorTimeScales.GetValueOrDefault(id, 1);
-            Scene.MoveActor(move.Normalized(), 1.0 / 30, id, speedScale: move.Length() * 30 / baseSpeed);
-        }
-        bool moved = move.LengthSquared() < 1e-12f || node.Position.DistanceSquaredTo(before) > 1e-12f;
-        if (moved && elevation is int y && node.Position.Y != -y / 64f) Scene.SetActorPosition(id, node.Position with { Y = -y / 64f });
-        _located[id] = node.Position;
-        return moved;
-    }
-    /// <summary>Where the mover last left each actor. An actor found elsewhere was placed by something else (a script's
-    /// placement, party staging, a battle return): the mover's triangle for it (the scene's start triangle for the next
-    /// projection) belongs to the old place, so it is dropped and the mover locates the actor afresh, as retail's walk
-    /// finds the triangle under the actor's own position (8007b1c4) every time.</summary>
-    private readonly System.Collections.Generic.Dictionary<string, Vector3> _located = new();
-    private void Relocate(string id, Node3D node)
-    {
-        if (_located.TryGetValue(id, out var at) && at == node.Position) return;
-        if (id == Scene.PlayerId) Scene.PlayerTriangle = -1;
-        else if (Scene.ActorSteering.TryGetValue(id, out var steering)) steering.Triangle = -1;
-        _located[id] = node.Position;
-    }
-    /// <summary>Every scene actor's body takes no part in the scene's own actor collision (ActorPhysicsState.Collision).</summary>
-    /// <summary>The walk surface blocks an actor by its movement classes, +0 bits 8..10 (16 gives a party body 0x400 on
-    /// foot, 0x200 in a Gear): a triangle whose material bits 5..7 share one stops it (8007c9d4..8007c9e4). The mover takes
-    /// the actor's live classes, not the scene's default for its player or actors.</summary>
-    private void MovementClasses(string id)
-    {
-        if (Interpreter == null || !int.TryParse(id, out int actor) || (uint)actor >= (uint)Interpreter.Entities.Length) return;
-        if (!Scene.ActorPhysics.TryGetValue(id, out var body)) Scene.ActorPhysics[id] = body = new ActorPhysicsState();
-        body.MovementClass = (int)(Interpreter.Entities[actor].Flags0 >> 8 & 7);
-    }
-    private void RetireSceneCollision()
-    {
-        foreach (var id in Scene.Actors.Keys)
-        {
-            if (!Scene.ActorPhysics.TryGetValue(id, out var body)) Scene.ActorPhysics[id] = body = new ActorPhysicsState();
-            if (body.Collision != false) body.Collision = false;
-        }
-    }
     public int ActorLayer(int actor) => Scene.ActorWalkmeshes.GetValueOrDefault(Id(actor));
     /// <summary>800adb68 (XenoFieldState.PlayerControlTick).</summary>
     public bool PlayerControlTicked { get => Field.PlayerControlTick; set => Field.PlayerControlTick = value; }
@@ -266,10 +182,13 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <summary>8009e574: the actor stands at (x, z) on the walk surface (height from the surface under it, 0 off it).</summary>
     public void PlaceActor(int actor, int x, int z)
     {
-        var at = new Vector3(x / 64f, 0, z / 64f); var ground = Scene.SurfacePosition(at);
-        if (ground.Ok) at.Y = ground.Position.Y;
-        var placed = Scene.SetActorPosition(Id(actor), at);
-        if (placed != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot stand at ({x}, {z}): {placed}.");
+        // 8009e5e4..8009e75c: y is the height of 8007b1c4 on the actor's layer (0 off it); the triangles, ground, walk height
+        // and normal follow from the same lookups (FieldInterpreter.LocateSurface).
+        int layer = ActorLayer(actor), height = 0;
+        if (Walkmesh != null && (uint)layer < (uint)Walkmesh.Layers.Length - 1 && Walkmesh.Layers[layer].Surface(x, z, out int found) >= 0) height = found;
+        MoveActorTo(actor, new Fixed3(x << 16, height << 16, z << 16));
+        Actor(actor).Located = null;
+        Interpreter?.LocateSurface(actor);
     }
 
     /// <summary>8009e810: the actor's height (y grows downward in field units).</summary>
@@ -651,13 +570,18 @@ public sealed partial class XenoFieldHost : IFieldHost
     public static Fixed3 FromScene(Vector3 point) => new(checked((int)Math.Round(point.X * FieldUnit)), checked((int)Math.Round(-point.Y * FieldUnit)), checked((int)Math.Round(point.Z * FieldUnit)));
 
     public FieldCamera Camera => Field.Camera;
+    /// <summary>Script entity +0x20..+0x28 as the interpreter last wrote them (16.16), with the scene position they were handed
+    /// as: the scene keeps floats, so the exact words are kept here while the node stays where they put it. A node moved by
+    /// anything else reads back from the scene.</summary>
+    private readonly Dictionary<int, (Fixed3 Exact, Vector3 Scene)> _positions = new();
     public bool TryActorPosition(int actor, out Fixed3 position)
     {
         position = default;
         if (!Scene.Actors.TryGetValue(actor.ToString(), out var node)) return false;
-        position = FromScene(node.Position); return true;
+        position = _positions.TryGetValue(actor, out var kept) && kept.Scene == node.Position ? kept.Exact : FromScene(node.Position);
+        return true;
     }
-    public Fixed3 ActorPosition(int actor) => Scene.Actors.TryGetValue(actor.ToString(), out var node) ? FromScene(node.Position)
+    public Fixed3 ActorPosition(int actor) => TryActorPosition(actor, out var position) ? position
         : throw new InvalidOperationException($"Field camera: actor {actor} has no scene actor (8009cd7c operand).");
 
 
@@ -725,8 +649,8 @@ public sealed partial class XenoFieldHost : IFieldHost
         Scene.Camera.Far = !_secondList.Value && FieldControl.DrawDistance(boundary) is { } far ? Math.Max(Scene.Camera.Near * 2, far) : unlimited;
     }
 
-    /// <summary>Script entity +0x72 (the y its last move or placement left): the integer part of the actor's y.</summary>
-    public int ActorWalkHeight(int actor) => ActorPosition(actor).Y >> 16;
+    /// <summary>Script entity +0x72 (the walk step 8007b814 / 8007bac0 and placement 8009e75c write it).</summary>
+    public int ActorWalkHeight(int actor) => Actor(actor).WalkHeight;
 
     public FieldScreen Screen => Field.Screen;
     public FieldControl Control => Field.Control;
@@ -862,6 +786,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         var placed = Scene.SetActorPosition(Id(actor), ToScene(position));
         if (placed != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot move: {placed}.");
+        if (Scene.Actors.TryGetValue(Id(actor), out var node)) _positions[actor] = (position, node.Position);
     }
     /// <summary>80081f80: the model faces the walk direction (as rotation y, 4096 per turn).</summary>
     public void FaceDirection(int actor, int direction)

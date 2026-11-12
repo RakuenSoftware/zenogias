@@ -164,10 +164,10 @@ public sealed partial class FieldInterpreter
                 actor.Direction106 = (ushort)direction;
             }
             else step = actor.Motion40;
-            // 80082494 (the movement zone), then the walk surface's step 8007b814 (in the air, held, on an actor or with
-            // 800b2598) or 8007bac0: it hands back the step along the surface; +0 bit 0x40000 holds the actor at +0xec
-            // instead of the surface (8007b9f4). The move itself commits after the controlled actor's step (80084a40).
-            blocked = !InsideZone(index, step) || !Host.WalkActor(index, ref step, (entity.Flags0 & 0x40000) != 0 ? actor.Elevation : null);
+            // 80082494 (the movement zone), then the walk surface's step (8007b814 / 8007bac0, SurfaceStep): it hands back
+            // the step along the surface. The move itself commits after the controlled actor's step (80084a40).
+            int heading = (direction & 0x8000) == 0 ? direction : actor.Direction106 & 0xfff;      // 80082d6c / 80082d8c
+            blocked = !InsideZone(index, step) || SurfaceStep(index, ref step, heading) == -1;
         }
         if (stop)
         {
@@ -190,7 +190,7 @@ public sealed partial class FieldInterpreter
             if ((short)Host.LaunchEnabled == 0)
             {
                 var at = Host.ActorPosition(index);
-                bool airborne = (short)(at.Y >> 16) != (short)Host.ActorGround(index);
+                bool airborne = (short)(at.Y >> 16) != actor.Ground;
                 actor.ModelSpeed = airborne ? (short)actor.Model82 * ((short)animation == 2 ? 0x60 : 0x30) : 0;
             }
             animation = (short)Host.LaunchAnimation;

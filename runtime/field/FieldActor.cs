@@ -126,6 +126,18 @@ public sealed class FieldActor
     /// <summary>Script entity +0x74: the actor the controlled actor stands on (0xff none, entity creation 80080b34): the
     /// controlled actor's step (80084158) sets it, its move (80085024) and the next step clear it.</summary>
     public byte Carrier = 0xff;
+    /// <summary>Script entity +8..+0xe: the actor's triangle on each walk layer (entity creation 80080d78 and placement
+    /// 8009e574 find them by 8007b1c4; the move 80084a40 walks them on by 8007d3d4).</summary>
+    public readonly short[] Triangles = new short[4];
+    /// <summary>Script entity +0x72: the height of the point the last walk step reached (8007b814 / 8007bac0); placement sets
+    /// it to the surface height (8009e75c).</summary>
+    public short WalkHeight;
+    /// <summary>Model (field entity +4) +0x84: the ground height under the actor, written by the move (80084a40) and placement
+    /// (8009e71c); the move, the walk and the party trail compare the feet with it.</summary>
+    public short Ground { get => (short)ModelU16(0x84); set => SetModel16(0x84, value); }
+    /// <summary>Not a retail word: the position the walk surface last found the triangles for (<see cref="FieldInterpreter"/>
+    /// locates them again, as placement does, for an actor found anywhere else).</summary>
+    public Fixed3? Located;
     /// <summary>Script entity +0x124: the directory 4 file fe 4a read for the actor (-1 none, its buffer +0x120).</summary>
     public short File = -1;
     /// <summary>Script entity +0x110 (12 bytes from 80031bdc, +0x134 bit 0x80 once given): the carrier's model rotation (its

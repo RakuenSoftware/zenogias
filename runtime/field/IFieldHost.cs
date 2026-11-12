@@ -203,25 +203,22 @@ public interface IFieldHost
     /// <summary>The material index (byte +0xc) of the triangle the actor stands on in its walk layer (script entity +8 + 2*layer
     /// into the layer's table 800afb24), read by fe 06 (80095d6c).</summary>
     int SurfaceMaterialIndex(int actor);
-    /// <summary>8007b814 / 8007bac0: the step <paramref name="step"/> (16.16, y down) one frame of the actor's walk takes on
-    /// its walk surface, handed back along the surface (to the surface's height, or with an <paramref name="elevation"/>,
-    /// +0 bit 0x40000 / 8007b9f4, to that height); false when it cannot be taken (no triangle, blocked). The actor does
-    /// not move: its move commits with <see cref="CommitActor"/>.</summary>
+    /// <summary>8007b814 / 8007bac0 for a host without a disc walkmesh (<see cref="Walkmesh"/> null: the opcode harness, whose
+    /// oracles stub the walk step): false when the step is blocked. With a walkmesh the interpreter walks it itself
+    /// (<see cref="FieldWalkSurface.Step"/>).</summary>
     bool WalkActor(int actor, ref Fixed3 step, int? elevation = null);
-    /// <summary>80084a40's move: the actor moves by its velocity (+0x30..+0x38) through the one mover on the walk surface
-    /// (the per-layer triangles 8007d3d4 and the layer choice), ending at <paramref name="elevation"/> when given (a
-    /// carrier's top, or +0xec while +0 bit 0x40000 holds it).</summary>
+    /// <summary>80084a40 for a host without a disc walkmesh (the opcode harness, whose oracles stub the move). With a walkmesh
+    /// the interpreter moves the actor itself (<see cref="FieldInterpreter.Commit"/>).</summary>
     void CommitActor(int actor, Fixed3 velocity, int? elevation);
+    /// <summary>800adb00: the mask the field frame applies to the pad words it gathers (8007480c); the move sets it.</summary>
+    int MoveMask { get; set; }
     /// <summary>800c2694: the buttons pressed in this field frame (80074700), read by the talk check (8008399c).</summary>
     int PressedButtons { get; }
-    /// <summary>Script entity +0x50..+0x58: the plane normal (8007b07c) of the triangle under the actor on its walk layer, as
-    /// the frame's commit (800815f0) left it.</summary>
+    /// <summary>Script entity +0x50..+0x58: the stored surface normal: the move writes its layer's (80084fac), placement its
+    /// triangle's (8009e670), the followers their record's (80081a34) and a model surface its polygon's (80084338).</summary>
     (int X, int Y, int Z) SurfaceNormal(int actor);
     /// <summary>80084338: standing on a model surface again writes that polygon's plane normal into the actor's +0x50..+0x58.</summary>
     void SetSurfaceNormal(int actor, (int X, int Y, int Z) normal);
-    /// <summary>Model (field entity +4) +0x84: the walk surface's height under the actor (y down, whole units) as the frame's
-    /// commit (80081bc4) and the placement (8009e71c) keep it.</summary>
-    int ActorGround(int actor);
     /// <summary>800b2344 (fe ae; 0 on field entry): nonzero replaces the jump with the launch.</summary>
     int LaunchEnabled { get; }
     /// <summary>800b2346 (fe ae; 3 on field entry): the animation a jumping actor (+0 bit 0x800) plays.</summary>
@@ -579,8 +576,7 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.Dictionary<int, (int X, int Y, int Z)> Normals = new();
     public virtual (int X, int Y, int Z) SurfaceNormal(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Normals, actor);
     public virtual void SetSurfaceNormal(int actor, (int X, int Y, int Z) normal) => Normals[actor] = normal;
-    public readonly System.Collections.Generic.Dictionary<int, int> Grounds = new();
-    public virtual int ActorGround(int actor) => System.Collections.Generic.CollectionExtensions.GetValueOrDefault(Grounds, actor);
+    public int MoveMask { get; set; } = 0xffff;
     public int LaunchEnabled { get; set; }
     public int LaunchAnimation { get; set; } = 3;
     public int SurfacePushScale { get; set; } = 0x1000;
