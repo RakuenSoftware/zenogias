@@ -475,12 +475,12 @@ public sealed partial class XenoFieldHost : IFieldHost
         }
         _portraitSlots[slot] = (portrait, Load(file), Load(second));
     }
-    /// <summary>8007f814 / 80086200 through the one field projection: the camera's view matrix 800afa64 from the drawn
+    /// <summary>8007f814 / 80086200 through the one field projection: the camera's view matrix 800afa64 from the view's
     /// eye and target (<see cref="FieldCamera.ViewMatrix"/>), the actor's model matrix (rotation, scale 0x1000, integer
     /// position), H from a0's projection distance.</summary>
     public (int X, int Y) ActorScreenPoint(int actor, int lift)
     {
-        var view = Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
+        var view = Camera.ViewTaken ? Camera.ViewMatrix(Camera.ViewEye, Camera.ViewTarget) : Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
         return FieldProjection.ActorPoint(view, FieldProjection.ActorMatrix(Actor(actor), ActorPosition(actor)), lift, Math.Max(1, Camera.Projection));
     }
 
@@ -647,8 +647,9 @@ public sealed partial class XenoFieldHost : IFieldHost
         // 80074108 (every frame's draw): SetGeomScreen(800af9f8): the projection plane is the camera distance word, which the
         // camera's initialisation sets to 0x200 (8007266c) and a0, b6 and the zoom step (80072dd4) change.
         if (Camera.Distance > 0 && Camera.Distance != _projectionApplied) { Camera.Projection = Camera.Distance; CameraChanged(CameraChange.Geometry); }
-        var placed = Scene.SetCameraView(ToScene(Camera.EyeDrawn), ToScene(Camera.TargetDrawn));
-        if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.EyeDrawn}, target {Camera.TargetDrawn}): {placed}.");
+        Camera.TakeView(Control.StartFrames);
+        var placed = Scene.SetCameraView(ToScene(Camera.ViewEye), ToScene(Camera.ViewTarget));
+        if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.ViewEye}, target {Camera.ViewTarget}): {placed}.");
     }
 
     private readonly System.Collections.Generic.Dictionary<int, bool> _drawnSprites = new();

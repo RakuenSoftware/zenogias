@@ -60,7 +60,7 @@ public partial class ValidateFieldFrame : Node
                 using var image = GetViewport().GetTexture().GetImage();
                 string path = $"{capture}-f{done:d4}.png"; image.SavePng(path);
                 var camera = view.Host.Camera;
-                GD.Print($"FIELD_FRAME field={field} frame={done} eye={camera.EyeDrawn.X},{camera.EyeDrawn.Y},{camera.EyeDrawn.Z} target={camera.TargetDrawn.X},{camera.TargetDrawn.Y},{camera.TargetDrawn.Z} distance={camera.Distance} projection={camera.Projection} compass={(view.Compass == null ? "none" : $"{view.Compass.Visible}/{view.Compass.Shown}")} hidden={view.State.CompassHidden} size={image.GetWidth()}x{image.GetHeight()} png={path}");
+                GD.Print($"FIELD_FRAME field={field} frame={done} eye={camera.EyeDrawn.X},{camera.EyeDrawn.Y},{camera.EyeDrawn.Z} target={camera.TargetDrawn.X},{camera.TargetDrawn.Y},{camera.TargetDrawn.Z} distance={camera.Distance} projection={camera.Projection} godot_eye={view.Field.Camera.GlobalPosition} scene_eye={view.Field.CameraEye} expected={XenoFieldHost.ToScene(camera.EyeDrawn)} compass={(view.Compass == null ? "none" : $"{view.Compass.Visible}/{view.Compass.Shown}")} hidden={view.State.CompassHidden} size={image.GetWidth()}x{image.GetHeight()} png={path}");
             }
             code = 0;
         }
