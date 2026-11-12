@@ -274,8 +274,15 @@ SCRIPTS={'file':[8]*40+[3]+[8]*10+[4]+[8]*140,'main':[8]*60,'status':[8]*40+[1]+
  'items':[8]*40+[1,8,8,1,8,8,1]+[8]*10+[4]+[8]*60,'abilities':[8]*40+[3,8,8,3,8,8,3]+[8]*10+[4]+[8]*60,
  'gear':[8]*40+[3,8,8,3]+[8]*10+[4]+[8]*60,
  'title':[8]*60}
-# Menu mode per screen (80059460): 0 the field's main menu, 2 the title's load screen (New Game / Continue / Sound).
-MODES={'title':2}
+# Menu mode per screen (80059460): 0 the field's main menu, 2 the title's load screen (New Game / Continue / Sound), 1 party
+# order.
+MODES={'title':2,'party':1}
+# Programs other than the main menu (16/3): the launcher reads file mode + 5 of directory 10h (800295d8 at 8001c4d4; disc
+# file dirs[16] - 2 + n) and calls the mode's entry (table 800183bc). Mode 1, party order: dirs[16] + 4 (26012 bytes), entry
+# 801cb0a8, its pad reader 801c92ac (leaves the code at work+0x325 as 801c7d78 does), its frame routine 801c94a0 (ClearOTag,
+# the element list 801c9210, DrawOTag at 801c9584).
+PROGRAMS={1:(4,0x801c92ac)}
+SCRIPTS['party']=[8]*60
 # Screens whose state is played first: a merchant session (tests/validate_shop_draw_retail.py, merchant 1) with the pad, its
 # save block (8006d634, 2400h bytes: gold, the inventory banks) carried into the menu. 'items-bag': with the New Game's 100
 # gold, Buy, three Aquasols (right three times), Confirm, Yes (left), Confirm: bank 0 holds them.
@@ -331,6 +338,11 @@ def main():
     for name,script in SCRIPTS.items():
         if only and name not in only:continue
         machine=Machine(image,mode=MODES.get(name,0))
+        if MODES.get(name,0) in PROGRAMS:
+            file,pad=PROGRAMS[MODES[name]]
+            with XenogearsDisc(image) as d:machine.cpu.mem_write(P(BASE),d.file(d.dirs[16]+file))
+            for address in (0x801c7d78,0x801c8574):machine.stubs.pop(address,None)
+            machine.stubs[pad]=machine.pad;machine.stubs[0x80039db8]=lambda m:m.reg_write(UC_MIPS_REG_V0,0)
         if name in REQUEST:machine.cpu.mem_write(P(0x80059171),bytes((REQUEST[name],)))
         # The File entry reads the cards: an empty formatted card in port 1, none in port 2.
         ports={0:{},1:None}
