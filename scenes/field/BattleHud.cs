@@ -23,37 +23,16 @@ public sealed class BattleHud
     public BattleHud(FieldScene field, BattleInterface face, string?[] markers)
     {
         _field = field; Interface = face; _markers = markers;
-        if (field.PrepareScreenQuads("battle.items", face.ItemQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare the item selector.");
         foreach (string key in DamageKeys) if (field.PrepareScreenQuads(key, face.DamageQuadCapacity) != Error.Ok) throw new InvalidOperationException("Cannot prepare native hit-number drawings.");
         foreach (var marker in markers) if (marker != null) field.Actors[marker].Visible = false;
     }
 
-    public void HideCommands() => _field.HideScreenQuads("battle.items");
-
     /// <summary>Everything of the battle frame's HUD (80076418): once the battle loop has ended, the result program draws alone.</summary>
     public void Hide(BattleState state)
     {
-        HideCommands();
         foreach (string key in DamageKeys) _field.HideScreenQuads(key);
         for (int slot = 0; slot < _markers.Length; slot++) if (_markers[slot] is { } marker) _field.Actors[marker].Visible = false;
         _popupMask = 0;
-    }
-
-    /// <summary>The command phase: the open list (items 80090a18, techniques, Special Options 8008cfb8) or, while the member may
-    /// act and nothing is selected, the command ring of its menu page.</summary>
-    public void PresentCommands(BattleEncounter encounter)
-    {
-        var state = encounter.State;
-        if (state.Selection.Stage == BattleSelectionStage.List)
-        {
-            var selection = state.Selection;
-            // The Item list is the HUD frame's (BattleHudLists).
-            if (selection.Kind == BattleSelectionKind.Items) { _field.HideScreenQuads("battle.items"); return; }
-            if ((selection.Kind switch { BattleSelectionKind.Techniques => Interface.DrawTechniques("battle.items", encounter), _ => Interface.DrawSpecialOptions("battle.items", encounter) }) != Error.Ok) throw new InvalidOperationException("Cannot draw the original item selector.");
-            return;
-        }
-        // The command ring and the AP dividers are the HUD frame's (BattleHudFrame / BattleCommandRing).
-        _field.HideScreenQuads("battle.items");
     }
 
     /// <summary>Every frame (the party window is drawn as retail packets by <see cref="BattleHudFrame"/>): the hit numbers the queued

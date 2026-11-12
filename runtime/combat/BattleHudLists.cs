@@ -39,6 +39,11 @@ namespace Xeno.Combat;
 /// Gear (+a0h), EP (+50h, +52h) and ether (+5bh), and the descriptions 8007fd38 read (directory 35 file -1, mounted 0).</summary>
 public readonly record struct BattleHudTechniques(int Character, bool Mounted, int Learned, byte[] Records, int Loadout, int Gear, int Ep, int MaxEp, int Ether, byte[] Lines);
 
+/// <summary>What the Special Options (800930ac, 800939cc) read of the slot: the pilot's word (8006ed0e + 20h * character), the
+/// slot's command flags (entity +7ah), the Gear (+a0h) and its records (part 16 + Gear at 800cef10 + 690h * slot: option k is
+/// entry 25h + k, +0 descriptor, +24h fuel cost) and the descriptions 8007fe3c read (directory 35 file 1).</summary>
+public readonly record struct BattleHudOptions(int Learned, int Disabled, int Gear, byte[] Records, byte[] Lines);
+
 public sealed class BattleHudLists
 {
     public const int BlockSize = 0x670, Windows = 4, Places = 48;
@@ -75,6 +80,8 @@ public sealed class BattleHudLists
         // 800c3468: the learned word's mask of each technique (80089c6c).
         var overlay = new BattleOverlayTables(source.Disc);
         for (int k = 0; k < 16; k++) _masks[k] = (ushort)overlay.Half(0x800c3468 + (uint)k * 2);
+        uint[] flags = [0x800c324e, 0x800c3250, 0x800c3252, 0x800c323a];
+        for (int k = 0; k < 4; k++) _optionFlags[k] = (ushort)overlay.Half(flags[k]);
         // 801e5e78: digit d is 800338d8(d) rendered by 80034eac(text, buffer, 2, plane 0) into 8008ac00(4)'s buffer.
         for (int digit = 0; digit < 10; digit++)
         {
@@ -450,6 +457,85 @@ public sealed class BattleHudLists
         Block[0x668] = (byte)b;
     }
 
+    // ---- the Special Options (8008cfb8, work2 + b7h = 4) ----
+
+    private BattleHudOptions _options;
+    /// <summary>8008cfb8 / 800939cc: option k listed when the pilot's word has its mask (800c3468[k]) and the slot's command
+    /// flags (entity +7ah) lack the option's flag (800c324e, 800c3250, 800c3252, 800c323a).</summary>
+    public bool OptionListed(int option) => (uint)option < 4 && (_options.Learned & _masks[option]) != 0 && (_options.Disabled & _optionFlags[option]) == 0;
+    private readonly int[] _optionFlags = new int[4];
+
+    /// <summary>800930ac(slot, listed, costs) after its 80077610 and 80076ea4 (<see cref="Allocate"/>, <see cref="Labels"/>): the 3ch-word strip at (3c0h, 0) blanked; per option k of four:
+    /// a 1bh x 10h blank at (380h, 100h + 10h * k), a listed option's name (system bank 52 at Gear * 4 + k) uploaded 2 rows down,
+    /// the digit row blanked at (3c0h, same row), its fuel cost (the Gear's record 25h + k, +24h; 0 unlisted) as four digits at
+    /// (3c0h + 2 * i, 2 rows down) with the leading zeros blank (the ones only for a listed option); then +0 (94h, 54h; 60h x 40h)
+    /// and +a0h (fch, 54h; 20h x 40h) from (0, 0), +668h the buffer, +669h set, work2 + b7h = 4.</summary>
+    public void Options(in BattleHudOptions options)
+    {
+        _options = options;
+        var blank = new ushort[0x3c * Rows];
+        _source.Vram.Write(DigitStripX, 0, 0x3c, Rows, blank);
+        var strip = new ushort[0x1e * Rows]; var none = blank.AsSpan(0, 6 * Rows);
+        for (int k = 0; k < 4; k++)
+        {
+            bool listed = OptionListed(k); int row = StripY + 0x10 * k;
+            int cost = listed ? BinaryPrimitives.ReadUInt16LittleEndian(options.Records.AsSpan(0x28 * (0x25 + k) + 0x24)) : 0;
+            Array.Clear(strip);
+            _source.Vram.Write(NameStripX, row, 0x1b, 0x10, blank.AsSpan(0, 0x1b * 0x10));
+            if (listed)
+            {
+                Render(System(52, options.Gear * 4 + k), strip, 0x1b, 0);
+                _source.Vram.Write(NameStripX, row + 2, 0x1e, Rows, strip);
+            }
+            _source.Vram.Write(DigitStripX, row, 0x1b, 0x10, blank.AsSpan(0, 0x1b * 0x10));
+            bool started = false;
+            for (int i = 0, divisor = 1000; i < 3; i++, divisor /= 10)
+            {
+                int digit = cost / divisor;
+                if ((digit & 0xff) != 0 || started)
+                {
+                    _source.Vram.Write(DigitStripX + 2 * i, row + 2, 6, Rows, _digits[digit & 0xff].AsSpan(0, 6 * Rows));
+                    started = true; cost = (ushort)(cost - (digit & 0xff) * divisor);
+                }
+                else _source.Vram.Write(DigitStripX + 2 * i, row + 2, 6, Rows, none);
+            }
+            _source.Vram.Write(DigitStripX + 6, row + 2, 6, Rows, listed ? _digits[cost % 10].AsSpan(0, 6 * Rows) : none);
+        }
+        int b = _buffer();
+        Half(Slot(0, b) + 0xe, BattleHudLabels.EvenClut);
+        Quad(Slot(0, b), 0x94, 0x54, 0, 0, 0x60, 0x40);
+        Quad(Slot(0xa0, b), 0xfc, 0x54, 0, 0, 0x20, 0x40);
+        Block[0x668] = (byte)b; Block[0x669] = 1; Kind = 4;
+    }
+
+    /// <summary>800939cc(slot, cursor): a listed option selected: 80093578 (its name by +140h at (7ch, a4h), 60h x 10h from row
+    /// 10h * cursor; its target and range labels by +320h at (24h, a6h) and +370h at (48h, a6h), from the record's descriptor),
+    /// 8009382c (its two description lines, [800c3de8] (Gear * 4 + cursor) * 2 and + 1, by +280h at (88h, b6h) and +2d0h at
+    /// (88h, c6h)); +66ah the buffer, +66bh set. Not listed: +66bh cleared.</summary>
+    public void SelectOption(int cursor)
+    {
+        cursor &= 0xff;
+        if (!OptionListed(cursor)) { Block[0x66b] = 0; return; }
+        int b = _buffer();
+        Quad(Slot(0x140, b), 0x7c, 0xa4, 0, cursor << 4 & 0xff, 0x60, 0x10);
+        int descriptor = BinaryPrimitives.ReadUInt16LittleEndian(_options.Records.AsSpan(0x28 * (0x25 + cursor)));
+        int target = (descriptor & 0x4000) != 0 ? 9 : (descriptor & 0x1000) != 0 ? 7 : 8;
+        int range = (descriptor & 0xf) switch { 1 => 0xd, 2 => 0x15, _ => 0xc };
+        foreach (var (prim, entry, x) in new[] { (0x320, target, 0x24), (0x370, range, 0x48) })
+        {
+            Line(Slot(prim, b), x, 0xa6, _labels[4 * entry + 2], _labels[4 * entry + 3], _labels[4 * entry]);
+            Half(Slot(prim, b) + 0xe, _labels[4 * entry + 1] != 0 ? BattleHudLabels.OddClut : BattleHudLabels.EvenClut);
+        }
+        int text = (_options.Gear * 4 + cursor) * 2 & 0xffff;
+        var strip = new ushort[0x3c * Rows];
+        int first = Render(BattleInterfaceSource.Entry(_options.Lines, text), strip, 0x39, 0);
+        int second = Render(BattleInterfaceSource.Entry(_options.Lines, text | 1), strip, 0x39, 1);
+        _source.Vram.Write(DigitStripX, 0, 0x3c, Rows, strip);
+        Line(Slot(0x280, b), 0x88, 0xb6, 0, 0, first);
+        Line(Slot(0x2d0, b), 0x88, 0xc6, 0, 0, second);
+        Block[0x66a] = (byte)b; Block[0x66b] = 1;
+    }
+
     // ---- the links ----
 
     /// <summary>80073f08: the dots (work2 + 9ch), the cursor (+ 9eh), the bar (+ 9dh), each pool in order (800728b8).</summary>
@@ -467,6 +553,7 @@ public sealed class BattleHudLists
     {
         if (Kind == 0) return;
         if (Kind == 1) { LinkTechniques(table, entry); return; }
+        if (Kind == 4) { LinkOptions(table, entry); return; }
         if (Kind != 2) throw new InvalidOperationException($"List kind {Kind} (work2 + b7h) is not drawn by this port.");
         if (Flag(0x669)) foreach (int prim in (ReadOnlySpan<int>)[0, 0x50, 0xa0, 0xf0]) table.Add(entry, Packet(Slot(prim, Block[0x668])));
         if (!Flag(0x66b)) return;
@@ -490,6 +577,17 @@ public sealed class BattleHudLists
         table.Add(entry, Packet(Slot(0x140, b)));
         for (int k = 0; k < Block[0x66e]; k++) table.Add(entry, Packet(0x190 + 0x28 * (b + 2 * k)));
         foreach (int prim in (ReadOnlySpan<int>)[0x280, 0x2d0, 0x320, 0x370]) table.Add(entry, Packet(Slot(prim, b)));
+    }
+
+    /// <summary>800745ec for the Special Options (800749e0): 800743a4; while +66bh: +3c0h (buffer +66ch) when +66eh, +140h,
+    /// 80074554 (+280h, +2d0h), 800744bc (+320h, +370h) of buffer +66ah.</summary>
+    private void LinkOptions(MenuOrderTable table, int entry)
+    {
+        if (Flag(0x669)) foreach (int prim in (ReadOnlySpan<int>)[0, 0x50, 0xa0, 0xf0]) table.Add(entry, Packet(Slot(prim, Block[0x668])));
+        if (!Flag(0x66b)) return;
+        if (Flag(0x66e)) table.Add(entry, Packet(Slot(0x3c0, Block[0x66c])));
+        int b = Block[0x66a];
+        foreach (int prim in (ReadOnlySpan<int>)[0x140, 0x280, 0x2d0, 0x320, 0x370]) table.Add(entry, Packet(Slot(prim, b)));
     }
 
     /// <summary>80073fb8's window loop for windows 0..3 (each shown window's packets).</summary>

@@ -63,7 +63,7 @@ class Machine:
             self.font = unpack(d.file(d.dirs[1] + 4)); self.system = unpack(d.file(d.dirs[1] + 5))
             self.sets = [d.file(d.dirs[13] + 2 * k) for k in range(64)]
             # The technique descriptions 8007fd38 reads from the disc (directory 35 file -1 on foot, 0 mounted).
-            self.lines = [d.file(d.dirs[35] - 1), d.file(d.dirs[35])]
+            self.lines = [d.file(d.dirs[35] - 1), d.file(d.dirs[35]), d.file(d.dirs[35] + 1)]
         c = self.cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN); c.mem_map(0, 0x200000); c.mem_map(0x1f800000, 0x10000)
         for bios in (0xa0, 0xb0, 0xc0): c.mem_write(bios, struct.pack('<2I', 0x03e00008, 0))
         load, size = struct.unpack_from('<II', exe, 24); c.mem_write(P(load), exe[2048:2048 + size]); c.reg_write(UC_MIPS_REG_GP, struct.unpack_from('<I', exe, 0x14)[0])
@@ -75,7 +75,7 @@ class Machine:
         self.stubs[0x800448f8] = self.store_image
         self.stubs[0x8008abb8] = self.malloc; self.stubs[0x80031bdc] = self.malloc; self.stubs[0x800320e8] = ret
         self.stubs[0x80044894] = self.load_image
-        self.stubs[0x8007fd38] = self.load_lines
+        self.stubs[0x8007fd38] = self.load_lines; self.stubs[0x8007fe3c] = self.load_options
         # Who linked each primitive: AddPrim's (80043b48) call site, or for a chain linked by 800728b8 that routine's caller.
         self.linker = {}; self.chain = None
         c.hook_add(UC_HOOK_CODE, self.code, begin=0x80010000, end=0x801fffff)
@@ -153,6 +153,12 @@ class Machine:
         slot = self.a(0) & 0xff; data = self.lines[1 if self.r(0x800d32a1 + 8 * slot, 'B') else 0]
         p = self.heap; self.heap += (len(data) + 15) & ~15
         m.mem_write(P(p), bytes(data)); self.w(0x800d367c, p); self.w(WORK2 + 0xae, 1, 'B')
+
+    def load_options(self, m):
+        """8007fe3c (once per command phase, work2 + 96h): the Special Option descriptions (file 3) into a buffer at 800c3de8."""
+        if self.r(WORK2 + 0x96, 'B'): return
+        data = self.lines[2]; p = self.heap; self.heap += (len(data) + 15) & ~15
+        m.mem_write(P(p), bytes(data)); self.w(0x800c3de8, p); self.w(WORK2 + 0x96, 1, 'B')
 
     def gear_bank(self, gear):
         """Battle bank (directory 12 file 1) part 16 + Gear, unpacked."""
@@ -296,6 +302,11 @@ LIST_EVENTS = {
     0x80091d38: lambda m: ['tech-select'] + [v & 0xff for v in _args(m, 3)],
     0x80091604: lambda m: ['tech-dots', m.a(0)],
     0x80091ec4: lambda m: ['tech-rows', m.a(0)],
+    # The Special Options (8008cfb8): 8008cccc(keep) hides windows 0..2; 800930ac(slot, listed, costs) from 80093108 (after its block and labels) builds and shows the list;
+    # select 800939cc(slot, cursor).
+    0x8008cccc: lambda m: ['hide3', m.a(0) & 0xff],
+    0x80093108: lambda m: ['options', m.cpu.reg_read(UC_MIPS_REG_S0) & 0xff],
+    0x800939cc: lambda m: ['opt-select', m.a(0) & 0xff, m.a(1) & 0xff],
 }
 
 
@@ -342,6 +353,7 @@ def seed(m, case):
         # the slot's on-foot technique records (801e55a8: part 4 + character, 5f0h bytes at 800cdd40 + 5f0h * slot).
         m.w(entity + 0x50, member.get('ep', 0), 'H'); m.w(entity + 0x52, member.get('max_ep', 0), 'H'); m.w(entity + 0x5b, member.get('ether', 0), 'B')
         m.w(0x8006ecf6 + 0x20 * member['character'], member.get('chi', 0), 'H'); m.w(0x8006ecfa + 0x20 * member['character'], member.get('gear_chi', 0), 'H')
+        m.w(0x8006ed0e + 0x20 * member['character'], member.get('options', 0), 'H')
         m.w(0x8006d8a0 + 0xa4 * member['character'] + 0xa0, member.get('gear', {}).get('gear', 0), 'B')
         m.cpu.mem_write(P(0x800cdd40 + slot * 0x5f0), m.character_bank(member['character'])[:0x5f0])
     # Enemies (slots 3..): present (800d2dcc + slot) with the HP the case gives them, targetable by the party (80083ff4).
@@ -436,6 +448,7 @@ def run(m, case):
 
 FEI_CITAN = [dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]
 ITEMS = [(1, 5), (2, 12), (5, 1), (9, 99), (13, 3), (20, 40), (33, 7)] + [(i, i) for i in range(21, 33)] + [(40, 2), (47, 1)]
+OPTION_PILOT = dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1150, max_fuel=1200, turn_ap=3, gear=dict(gear=0, level=1, pilot_level=5, engine=32, scale=10, trait0=6, agility=14, loss=25))
 ITEMS_FULL = [(i, (i * 7) % 99 + 1) for i in range(1, 48)]
 
 
@@ -496,6 +509,13 @@ CASES = [
     dict(name='tech-elly', turn=0, frames=60, set_pages={'40': 4}, inputs={'44': 4, '54': 1, '57': 0}, party=[dict(character=1, hp=50, max_hp=50, turn_ap=3, chi=0xf8f0, ep=30, max_ep=40, ether=35), FEI_CITAN[1]]),
     dict(name='tech-gear', turn=0, frames=80, set_pages={'60': 19}, inputs={'64': 4, '74': 1}, party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1150, max_fuel=1200, turn_ap=3, gear_chi=0xe000,
                                                          gear=dict(gear=0, level=1, pilot_level=5, engine=32, scale=10, trait0=6, agility=14, loss=25))]),
+
+    # The Special Options (page 24 -> 80083748 -> 8008cfb8): windows 0..2 a frame each, then 800930ac (names, fuel costs; an
+    # option listed when its bit of the pilot's word 8006ed0e is set and the slot's command flags allow it) with the first
+    # selected; 800939cc as the cursor moves (an unlisted option: nothing shown).
+    dict(name='options', turn=0, frames=60, set_pages={'40': 24}, inputs={'44': 4, '52': 1, '55': 1}, party=[dict(OPTION_PILOT, options=0xb000)]),
+    dict(name='options-first', turn=0, frames=50, set_pages={'40': 24}, inputs={'44': 4}, party=[dict(OPTION_PILOT, options=0xf000), FEI_CITAN[1]]),
+    dict(name='options-disabled', turn=0, frames=56, set_pages={'40': 24}, inputs={'44': 4, '52': 1}, party=[dict(OPTION_PILOT, options=0xf000, disabled=0xffff)]),
 
     # The on-foot Deathblow input display (800861d0 after each input, linked by 80074eec): inputs only (nothing learned),
     # the rows the inputs lead to (names two and three inputs on), a trigger (X after a pattern), inputs after a trigger.

@@ -70,14 +70,12 @@ public partial class DiscBattleView
             if (state[slot].Filled) objects.Add(new Godot.Collections.Dictionary { ["id"] = MarkerActorBase + slot, ["model"] = model, ["position"] = new Godot.Collections.Array { 0, 0, 0 }, ["sprite"] = false });
     }
 
-    /// <summary>The combat interface of this battle's enemy set and the live party's Gears (Ether and Special Option texts
-    /// are read per pilot), then the HUD.</summary>
+    /// <summary>The combat interface of this battle's enemy set, then the HUD.</summary>
     private void StartInterface(XenoDisc disc, int enemySet)
     {
         _font = XenoFont.Load(disc); _disc = disc;
-        var state = Encounter.State; var pilots = new Dictionary<int, int>();
-        for (int slot = 0; slot < 3; slot++) if (state[slot].Filled && state[slot].Character.Gear.Id >= 0) pilots[state[slot].Character.Gear.Id] = state[slot].Character.Id;
-        _interface = new BattleInterface(Field, BattleInterfaceSource.Combat(disc, enemySet, pilots, _font));
+        var state = Encounter.State;
+        _interface = new BattleInterface(Field, BattleInterfaceSource.Combat(disc, enemySet, _font));
         var markers = new string?[BattleState.SlotCount];
         for (int slot = 0; slot < BattleState.SlotCount; slot++) if (state[slot].Filled) markers[slot] = (MarkerActorBase + slot).ToString(System.Globalization.CultureInfo.InvariantCulture);
         _hud = new BattleHud(Field, _interface, markers);
@@ -128,8 +126,6 @@ public partial class DiscBattleView
         var state = Encounter.State;
         if (state.Queue.Playback.Requested != _impactRequest) { _impactRequest = state.Queue.Playback.Requested; _impactShown = false; }
         if (_result != null) { _hud.Hide(state); _hudCanvas?.Show([], MenuFramePresenter.Frame); return; }
-        if (state.Cycle.Stage == TurnStage.Finished || state.Queue.Playback.AwaitingPlayback) _hud.HideCommands();
-        else _hud.PresentCommands(Encounter);
         // 80071a8c at the end of an enemy's turn: every label and both windows hidden.
         if (state.Queue.NameNext && state.Queue.Actor is { Slot: >= 3 }) { _hudFrame?.Labels?.HideAll(); _shownLabel = -1; state.Queue.NameNext = false; }
         // A sprite without a drawn frame stands at height 0 until its first frame shows.
