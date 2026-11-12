@@ -180,16 +180,21 @@ public partial class ValidateDiscOpening : Node
                 string? want = null;
                 // A player taps confirm through windows and scenes that wait for a button; with control and a walk
                 // schedule, the schedule's direction is held instead.
-                bool control = !window && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold == 0;
+                bool onMap = !IsInstanceValid(loop.DiscField) && IsInstanceValid(loop.FieldView) && loop.FieldView!.WorldMapTasks != null;
+                bool control = !window && (IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold == 0 || onMap);
                 // A scene took control away: the camera may have turned, so the player learns the buttons again.
                 if (!control && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold != 0) learnField = -1;
                 bool walking = control && walk.Count > 0;
                 if (control && routeIndex < route.Count)
                 {
-                    var view = loop.DiscField!; int field = view.FieldId;
+                    // The scene the player walks: a disc field (the controlled actor), or the world map (field 0x400: the party's
+                    // map position, 4096 to a unit, the world-map owner's).
+                    var view = IsInstanceValid(loop.DiscField) ? loop.DiscField : null; int field = view?.FieldId ?? TitleLoop.WorldMapField;
+                    Fixed3 me = default; bool located = view != null ? view.Host.TryActorPosition(view.Host.ControlledActor, out me)
+                        : loop.FieldView!.ScriptState?.WorldMap is { } map && (me = new Fixed3((int)(map.X * 16L), 0, (int)(map.Z * 16L))) == me;
                     if (route[routeIndex].Field != field)
                         for (int next = routeIndex + 1; next < route.Count; next++) if (route[next].Field == field) { routeIndex = next; learnField = -1; break; }
-                    if (route[routeIndex].Field == field && view.Host.TryActorPosition(view.Host.ControlledActor, out var me))
+                    if (route[routeIndex].Field == field && located)
                     {
                         walking = false; confirmAge = 0;
                         if (learnField != field)
@@ -208,10 +213,10 @@ public partial class ValidateDiscOpening : Node
                         else
                         {
                             var (_, gx0, gz0, talk) = route[routeIndex];
-                            if (gx0 < int.MinValue + 256 && view.Host.TryActorPosition(gx0 - int.MinValue, out var target)) { gx0 = target.X >> 16; gz0 = target.Z >> 16; }
+                            if (gx0 < int.MinValue + 256 && view != null && view.Host.TryActorPosition(gx0 - int.MinValue, out var target)) { gx0 = target.X >> 16; gz0 = target.Z >> 16; }
                             double gx = gx0 - me.X / 65536.0, gz = gz0 - me.Z / 65536.0, distance = Math.Sqrt(gx * gx + gz * gz);
                             if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) distance={distance:0} tick={tick}"); await Capture("stuck"); }
-                            if (distance < (route[routeIndex].X < int.MinValue + 256 ? 56 : 8) || stuck > 600)
+                            if (distance < (route[routeIndex].X < int.MinValue + 256 ? 56 : field == TitleLoop.WorldMapField ? 12 : 8) || stuck > 600)
                             {
                                 if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < 2 ? "ui_accept" : null;
                                 else { GD.Print($"DISC_OPENING route {(stuck > 600 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}"); routeIndex++; arrivedTicks = 0; bestDistance = double.MaxValue; stuck = 0; }

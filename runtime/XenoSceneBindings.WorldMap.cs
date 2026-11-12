@@ -34,27 +34,36 @@ public sealed partial class XenoSceneBindings
         // Arrival modes 2..5 hand the map to a scripted Yggdrasil (8008e474); the party rides it.
         if (encounters.Departure == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } arrival && (arrival.Mode & 0x7fff) is >= 2 and <= 5)
         {
-            var start = player.Position; encounters.BeginDeparture(world, arrival.Mode & 0x7fff, (int)Math.Floor(start.X * 64), (int)Math.Floor(-start.Z * 64));
+            encounters.BeginDeparture(world, arrival.Mode & 0x7fff, encounters.Arrival ?? throw new InvalidOperationException("The map departs before its arrival."));
         }
         // Arrival mode 1 aboard (290 actor 12 script 2 pc 0d1f..0d37 writes travel flags 0x4001 at progress 60): the map hands
         // the party the Yggdrasil under player control (8008e2b0: task 7 state 3 at the entry, heading +0x231c).
         if (encounters.Departure == null && encounters.Ship == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } normal && (normal.Mode & 0x7fff) == 1 && world.WorldMap.TravelMode(false) >= 4)
         {
-            var start = player.Position; encounters.BeginShip(world, (int)Math.Floor(start.X * 64), (int)Math.Floor(-start.Z * 64), normal.CameraYaw);
+            encounters.BeginShip(world, encounters.Arrival ?? throw new InvalidOperationException("The map hands over the ship before its arrival."));
         }
-        if (encounters.Ship is { } controlled)
+        // Arrival mode 1 in travel mode 2 (the party in its Gears, not aboard): tasks 4..6 start in state 1 at the arrival place
+        // and the Yggdrasil parks at its saved place (8008c530, 8008d3f0, 8008e190).
+        if (encounters.Departure == null && encounters.Ship == null && encounters.Gear == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } geared && (geared.Mode & 0x7fff) == 1 && !world.WorldMap.Aboard && world.PartyRecord(0) is { Mounted: true })
+            encounters.BeginGears(world, encounters.Arrival ?? throw new InvalidOperationException("The map hands over the Gears before its arrival."));
+        if (encounters.Ship != null || encounters.Gear != null)
         {
+            var controlled = encounters.Ship;
             // 8009bd3a: the camera heading; up on the pad moves along the camera's view (80090e14).
             var forward = -scene.Camera.GlobalBasis.Z; int camera = (int)Math.Round(Math.Atan2(forward.X, forward.Z) * 4096 / Math.Tau) & 0xfff;
             if (scene.ControlEnabled) scene.SetControlEnabled(false);
             bool wasGear = encounters.Gear != null;
             encounters.AdvanceControl(world, field.Input.Buttons, field.Input.Pressed, camera, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
-            var hull = new Vector3((controlled.X >> 12) / 64f, 0, -(controlled.Z >> 12) / 64f); var hullGround = scene.SurfacePosition(hull);
-            if (hullGround.Ok) hull.Y = hullGround.Position.Y;
-            // y grows downward on the map: a positive lift sinks the hull (8008f0bc), a negative one raises it.
-            hull.Y -= controlled.Lift / 4096f / 64f;
-            foreach (string part in new[] { "100", "101" })
-                if (scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Rotation = new(0, controlled.Heading * Mathf.Tau / 4096, 0); model.Visible = true; }
+            var hull = Vector3.Zero; var hullGround = default(Wol.Engine.World.SurfaceHit);
+            if (controlled != null)
+            {
+                hull = new Vector3((controlled.X >> 12) / 64f, 0, -(controlled.Z >> 12) / 64f); hullGround = scene.SurfacePosition(hull);
+                if (hullGround.Ok) hull.Y = hullGround.Position.Y;
+                // y grows downward on the map: a positive lift sinks the hull (8008f0bc), a negative one raises it.
+                hull.Y -= controlled.Lift / 4096f / 64f;
+                foreach (string part in new[] { "100", "101" })
+                    if (scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Rotation = new(0, controlled.Heading * Mathf.Tau / 4096, 0); model.Visible = true; }
+            }
             if (encounters.Gear is { } gear)
             {
                 var at = new Vector3(gear.X / 4096f / 64f, 0, -gear.Z / 4096f / 64f); var ground = scene.SurfacePosition(at);
@@ -96,6 +105,9 @@ public sealed partial class XenoSceneBindings
         var position = player.Position;
         int x = (int)Math.Floor(position.X * 64.0 * 4096.0), z = (int)Math.Floor(-position.Z * 64.0 * 4096.0);
         encounters.Advance(world, x, z, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+        // 8008b240..8008b270: the player update stores its place and heading as the saved place (+0x1820/22/24).
+        world.WorldMap.Saved[0] = (ushort)(x >> 12); world.WorldMap.Saved[1] = (ushort)(z >> 12);
+        if (scene.TryGetActorFacing(scene.PlayerId, out var facing)) world.WorldMap.Saved[2] = (ushort)((int)Math.Round(facing.Radians * 4096 / Math.Tau) & 0xfff);
         return Error.Ok;
     }
 

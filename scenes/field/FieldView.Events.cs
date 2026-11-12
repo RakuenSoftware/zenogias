@@ -14,16 +14,20 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
 
     /// <summary>
     /// Hosts the world map: no converted program and no flows. The scene state carries the party leader's entity (actor
-    /// 1); the map's own owner runs every frame (<see cref="WorldMapTasks"/>). The campaign is the live one.
+    /// 1); the map's own owner runs every frame (<see cref="WorldMapTasks"/>). The campaign is the live one. The save
+    /// record's resume words (position id +0x231e, heading +0x231c, mode +0x2320) decide where the party arrives
+    /// (<see cref="WorldMapArrivalRoutine"/>).
     /// </summary>
-    public void LoadWorldMap(XenoWorld campaign, int disc, int configuration)
+    public void LoadWorldMap(XenoWorld campaign, int disc, int configuration, int position, WorldMapArrival? arrival)
     {
+        _worldMapArrival=(position,arrival);
         string host=System.FormattableString.Invariant($"{{\"schema\":1,\"presentation_hz\":30,\"catalog\":[],\"errors\":[],\"source\":{{\"field\":1024,\"worldmap\":{configuration},\"variable_signed\":{{}}}},\"worldmap_host\":{{\"disc\":{disc},\"configuration\":{configuration}}},")+
             "\"world\":{\"entities\":{\"1\":{\"enabled\":true,\"initialized\":true,\"update_tick\":0,\"flags0\":16384,\"flags4\":0,\"destination\":{\"x\":0,\"z\":0},\"dialogue_style\":{\"x\":0,\"y\":0,\"width\":0,\"height\":0,\"flags\":0}}},\"initialized_count\":1,\"requests\":{},\"input\":{\"buttons\":0,\"accumulated\":0,\"pressed\":0,\"serial\":0}}}";
         using var document=JsonDocument.Parse(host);
         LoadTypedEvents(document.RootElement,campaign);
     }
 
+    private (int Position,WorldMapArrival? Arrival) _worldMapArrival;
     public XenoFieldState? ScriptState { get; private set; }
     private string[] _scriptProgramNames=[];
     private Wol.Engine.SceneManager _sceneManager=null!;
@@ -93,7 +97,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         if (campaign==null) campaign=bindings.CreateCampaign(program);
         bindings.ReleaseAuthoring();
         ScriptEvents = new(campaign, programs, this, bindings.ClockObservers); ScriptState = bindings.Field; ScriptState.Events = ScriptEvents;
-        if (worldMapTasks!=null) { WorldMapTasks=worldMapTasks; worldMapTasks.Start(campaign); }
+        if (worldMapTasks!=null) { WorldMapTasks=worldMapTasks; worldMapTasks.Start(campaign,_worldMapArrival.Position,_worldMapArrival.Arrival); }
         if(Encounter!=null)Encounter.State.Script=ScriptState.Cinematic;
         if (ScriptState.Shop!=null) _loop.Shop.Prepare(Field);
         Field.InteractionTargets.Clear();

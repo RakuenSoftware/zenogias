@@ -20,24 +20,38 @@ public sealed partial class WorldMapEncounters
     /// <summary>1 once the party sits in its Gears on the map (8008f918..8008f980).</summary>
     public int Mounted => Gear != null ? 1 : 0;
 
-    /// <summary>80073448 + 8008e2b0: an aboard arrival in mode 1 starts the ship in state 3 at the saved position and
-    /// heading when travel flag 0x2000 is set (cleared), else at the entry point with the arrival heading (+0x231c).</summary>
-    public void BeginShip(XenoWorld world, int entryX, int entryZ, int arrivalHeading)
+    /// <summary>8008e2b0: an aboard arrival in mode 1 starts the ship in state 3 at the arrival place and the party heading
+    /// 8009c584 (8008e2e4), both from the one arrival routine (<see cref="WorldMapArrivalRoutine"/>: the entry point with
+    /// +0x231c, or with travel flag 0x2000 the saved Yggdrasil place and +0x1832).</summary>
+    public void BeginShip(XenoWorld world, WorldMapArrivalPlace place)
     {
         var travel = world.WorldMap; var rules = Package.Controls ?? throw new InvalidOperationException("The installed map predates the converted Yggdrasil control.");
         if (!travel.Aboard) throw new InvalidOperationException("A mode-1 Yggdrasil arrival needs the party aboard (travel flag 0x4000).");
-        int x = entryX, z = entryZ, heading = arrivalHeading;
-        if (travel.ArrivesAtSavedPosition) { x = (short)travel.YggdrasilX; z = (short)travel.YggdrasilZ; heading = travel.YggdrasilHeading; travel.Flags = (ushort)(travel.Flags & ~0x2000); }
+        int x = place.X >> 12, z = place.Z >> 12, heading = place.Heading & 0xffff;
         Ship = new WorldMapShip(Package, rules, travel.TravelMode(false), travel.YggdrasilType, x << 12, z << 12, heading);
         // 8008e460..8008e470: the init stores the heading as the saved one before the first frame turns from it.
         travel.YggdrasilHeading = (ushort)Ship.Heading;
+    }
+
+    /// <summary>An arrival in travel mode 2 (8008c530 task 4, 8008d3f0 / 8008dd6c tasks 5 and 6, 8008e190 task 7): the
+    /// leader's Gear and the Gears of the slots whose in-Gear byte is set start in state 1 at the arrival place; the
+    /// Yggdrasil, when the travel flags name a form, parks at its saved place.</summary>
+    public void BeginGears(XenoWorld world, WorldMapArrivalPlace place)
+    {
+        var rules = Package.Controls ?? throw new InvalidOperationException("The installed map has no map Gear rules.");
+        if (world.WorldMap.EntryTravelMode(true) != 2) throw new InvalidOperationException($"Travel flags {world.WorldMap.Flags:x4} do not put the party in its map Gears.");
+        if (world.PartyRecord(0) is not { Mounted: true }) throw new InvalidOperationException("Travel mode 2 without the leader in its Gear (task 4 stays idle) is not converted.");
+        Ship = WorldMapShip.Parked(Package, rules, world.WorldMap);
+        Gear = new WorldMapGear(Package, rules, Ship, place);
+        for (int slot = 1; slot < 3; slot++)
+            Followers[slot - 1] = world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { Mounted: true } ? new WorldMapGearFollower(rules, Gear, 4 + slot, place) : null;
     }
 
     /// <summary>One map frame of the controlled mover, then the map loop's encounter check over its exit group.
     /// Returns what the ship asked for (exit, dock, bridge); a Gear's circle in an exit sets Confirmed.</summary>
     public WorldMapShipEvent AdvanceControl(XenoWorld world, int held, int pressed, int camera, bool busy)
     {
-        var ship = Ship ?? throw new InvalidOperationException("No Yggdrasil is under player control.");
+        if (Ship == null && Gear == null) throw new InvalidOperationException("No Yggdrasil or map Gear is under player control.");
         Confirmed = 0;
         if (Formation >= 0) return WorldMapShipEvent.None;
         if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _entered = true; }
@@ -45,6 +59,8 @@ public sealed partial class WorldMapEncounters
         bool stepped = false; var happened = WorldMapShipEvent.None;
         if (Gear is { } gear)
         {
+            // 80090620: the parked ship keeps storing the saved Yggdrasil cells.
+            Ship?.Store(world.WorldMap);
             stepped = gear.Frame(held, pressed, camera, world.WorldMap, out bool confirm);
             if (confirm) Confirmed = 1;
             // Tasks 5 and 6 run after task 4 in the same frame (80099e8c).
@@ -53,6 +69,7 @@ public sealed partial class WorldMapEncounters
         }
         else
         {
+            var ship = Ship!;
             happened = ship.Frame(held, pressed, camera, world.WorldMap);
             _partyX = ship.X; _partyZ = ship.Z;
             if (happened == WorldMapShipEvent.Disembarked)

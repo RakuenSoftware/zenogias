@@ -96,12 +96,41 @@ public sealed class WorldMapTasks
         Run(world, command, $"party member {identity}");
     }
 
-    /// <summary>Mode init 0x80071cdc: graphics, the leader's sprite (the campaign's party slot 0), camera, fade, music.</summary>
-    public void Start(XenoWorld world)
+    /// <summary>Mode init 0x80071cdc: graphics, the leader's sprite (the campaign's party slot 0), the arrival place
+    /// (<see cref="WorldMapArrivalRoutine"/>: entry 80070cfc, first loop pass 800723d4), camera, fade, music.</summary>
+    public void Start(XenoWorld world, int position, WorldMapArrival? arrival)
     {
         Run(world, _party, "party graphics");
         Character(world, "1", 0);
+        var start = arrival ?? new WorldMapArrival(0, 1); int mode = start.Mode & 0x7fff;
+        // 80070cfc: mode 0 installs the program's debug default (80070d50..80070ef4); modes 8..18 run their own update routine
+        // on a small map of their own (mode table 0x8009a058, records 0x8009b58c + mode * 8), not this playable map.
+        var routines = _map.Program.Modes[Math.Min(mode, _map.Program.Modes.Length - 1)];
+        if (mode == 0 || mode >= _map.Program.Modes.Length || routines.Update != _map.Program.Modes[1].Update)
+            throw new NotSupportedException($"World-map mode {mode} (+0x2320 {start.Mode:x4}, update {routines.Update:x8}) is not the playable map (update {_map.Program.Modes[1].Update:x8}); its routine is not converted.");
+        Arrive(world, position, start);
         Run(world, _camera, "camera geometry"); Run(world, _follow, "camera follow"); Run(world, _fade, "fade"); _music.Sound.PlayMusic(_music.Sequence, _music.Bank); Run(world, _orbit, "camera control");
+    }
+
+    /// <summary>The arrival (80070f5c 80073300 travel mode with the program's bss still zero; 800723d4 the place) and the
+    /// player task's init (8008a3e0..8008a410: the place, the ground height 80093978, the heading 8009c584; then
+    /// 8008a4e0..8008a514 stores the saved place +0x1820/22/24).</summary>
+    private void Arrive(XenoWorld world, int position, WorldMapArrival arrival)
+    {
+        bool mounted = false;
+        for (int slot = 0; slot < 3; slot++) mounted |= world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { Mounted: true };
+        var place = WorldMapArrivalRoutine.Resolve(world.WorldMap, _map, position, arrival.CameraYaw, (arrival.Mode & 0x8000) != 0, world.WorldMap.EntryTravelMode(mounted));
+        // A map battle returns to the retained map (TitleLoop keeps it suspended under the battle), as retail restores its
+        // saved block (8007565c); a fresh load with the bit has no block to restore.
+        if (place.Source == WorldMapArrivalSource.BattleReturn) throw new InvalidOperationException($"World-map arrival mode {arrival.Mode:x4} returns from a battle, but no map block was kept.");
+        if (!_scene.Actors.TryGetValue(_scene.PlayerId, out var leader)) throw new InvalidOperationException("The map has no party leader actor.");
+        // An unplaced arrival (travel mode 0, 3 or 6) keeps the program's cleared place: the origin.
+        var at = new Vector3(place.X / 4096f / 64f, 0, -place.Z / 4096f / 64f); var ground = _scene.SurfacePosition(at);
+        if (ground.Ok) at.Y = ground.Position.Y;
+        leader.Position = at;
+        _scene.UpdateCharacterDirection(_scene.PlayerId, false, (place.Heading & 0xfff) * Mathf.Tau / 4096);
+        _owner.Arrival = place;
+        world.WorldMap.Saved[0] = (ushort)(place.X >> 12); world.WorldMap.Saved[1] = (ushort)(place.Z >> 12); world.WorldMap.Saved[2] = (ushort)place.Heading;
     }
 
     /// <summary>One map frame (update 0x80072238): the party task, the movers and the map loop's checks.</summary>

@@ -88,6 +88,16 @@ public sealed class WorldMapShip
         _speed = speed; _mover = travelMode; X = x; Z = z; Heading = heading & 0xffff; Lift = rules.ArrivalLift;
     }
 
+    private WorldMapShip(WorldMapPackage map, WorldMapControlRules rules) { _map = map; _rules = rules; }
+
+    /// <summary>8008e190 for travel modes 2 and 3 (table 80070a10 -> 8008e290): the ship parks (state 1) at the saved
+    /// Yggdrasil place (8008dff4) with the saved heading +0x1832 on the ground; type 0 (800709f8 -> 8008e234) starts no ship.</summary>
+    public static WorldMapShip? Parked(WorldMapPackage map, WorldMapControlRules rules, WorldMapTravelState travel)
+    {
+        if (travel.YggdrasilType is < 1 or > 4) return null;
+        return new WorldMapShip(map, rules) { X = (short)travel.YggdrasilX << 12, Z = (short)travel.YggdrasilZ << 12, Heading = travel.YggdrasilHeading, State = 1, Lift = 0 };
+    }
+
     public void Store(WorldMapTravelState travel)
     {
         travel.YggdrasilX = unchecked((ushort)(X >> 12)); travel.YggdrasilZ = unchecked((ushort)(Z >> 12)); travel.YggdrasilHeading = unchecked((ushort)Heading);
@@ -194,7 +204,7 @@ public sealed class WorldMapGear
     /// <summary>Accepted steps with a velocity: each is one call of the encounter step.</summary>
     public int Steps { get; private set; }
     private int _vx, _vz, _targetX, _targetZ;
-    private readonly WorldMapShip _ship;
+    private readonly WorldMapShip? _ship;
     private (int X, int Z, int Heading)[] _trail = [];
     private int _cursor;
     /// <summary>8009cec4 / 8009d154: the record a party Gear <paramref name="behind"/> records back stands on.</summary>
@@ -205,6 +215,16 @@ public sealed class WorldMapGear
     {
         _map = map; _rules = rules; _ship = ship;
         if (ship.State != 1 || ship.DisembarkHeading < 0) throw new InvalidOperationException("A map Gear leaves only a parked Yggdrasil.");
+    }
+
+    /// <summary>8008c5b8..8008c688: an arrival in travel mode 1..3 with party slot 0 in its Gear (+0x22b1 == 1) starts the
+    /// Gear in state 1 at the arrival place with the party heading 8009c584 and fills the 32-record trail there.</summary>
+    public WorldMapGear(WorldMapPackage map, WorldMapControlRules rules, WorldMapShip? parked, WorldMapArrivalPlace place)
+    {
+        _map = map; _rules = rules; _ship = parked;
+        if (_rules.Trail is <= 0 or > 64 || (_rules.Trail & (_rules.Trail - 1)) != 0) throw new InvalidOperationException("The installed map has no party Gear trail.");
+        X = place.X; Z = place.Z; Heading = place.Heading & 0xffff; State = 1;
+        _trail = new (int, int, int)[_rules.Trail]; _cursor = 0; Array.Fill(_trail, (X, Z, Heading));
     }
 
     /// <summary>Travel mode once the Gear has the party (8008d340); 0 before.</summary>
@@ -231,6 +251,7 @@ public sealed class WorldMapGear
         {
             case 0x30:
             {
+                if (_ship == null) throw new InvalidOperationException("A map Gear walks out only of a parked Yggdrasil.");
                 // 8008d194: the saved ship position (8008dff4) and the ship's +0x78; aim 0x60 units out (800941c4).
                 X = (short)travel.YggdrasilX << 12; Z = (short)travel.YggdrasilZ << 12;
                 int heading = _ship.DisembarkHeading;
@@ -261,8 +282,9 @@ public sealed class WorldMapGear
                 // 80090d6c: circle within the parked ship's cylinder (8008c040: radius 0x40 registered at 8008eb54, the Gear's
                 // 0x18, near band 0x10) asks to re-board (8008c9cc, state 8). Re-boarding is not converted; the test ignores the
                 // cylinder's height, so it refuses at least every retail re-board.
-                long dx = (X - _ship.X) >> 12, dz = (Z - _ship.Z) >> 12; const int reach = 0x40 + 0x18 + 0x10;
-                int input = Input(pressed, ShownName, Message, dx * dx + dz * dz < reach * reach, out _);
+                const int reach = 0x40 + 0x18 + 0x10; bool cylinder = false;
+                if (_ship is { State: 1 } parked) { long dx = (X - parked.X) >> 12, dz = (Z - parked.Z) >> 12; cylinder = dx * dx + dz * dz < reach * reach; }
+                int input = Input(pressed, ShownName, Message, cylinder, out _);
                 if (input == 3) throw new InvalidOperationException("Re-boarding the parked Yggdrasil from a map Gear (8008c9cc, state 8) is not converted.");
                 if (input == 1) { confirm = true; return false; }
                 // 80090a18: L2 and R2 held together raise the boarding toggle the map loop serves (80071568).
@@ -292,7 +314,7 @@ public sealed class WorldMapGear
 public sealed class WorldMapGearFollower
 {
     private readonly WorldMapControlRules _rules;
-    private readonly WorldMapShip _ship;
+    private readonly WorldMapShip? _ship;
     private readonly WorldMapGear _leader;
     private readonly int _spacing;
     public int X { get; private set; }
@@ -301,10 +323,17 @@ public sealed class WorldMapGearFollower
     public int State { get; private set; } = 0x30;
     private int _vx, _vz, _targetX, _targetZ;
 
-    public WorldMapGearFollower(WorldMapControlRules rules, WorldMapShip ship, WorldMapGear leader, int task)
+    public WorldMapGearFollower(WorldMapControlRules rules, WorldMapShip? ship, WorldMapGear leader, int task)
     {
         if (task is not (5 or 6) || rules.FollowerSpacing.Length != 2) throw new InvalidOperationException($"Task {task} is not a converted party Gear.");
         _rules = rules; _ship = ship; _leader = leader; _spacing = rules.FollowerSpacing[task - 5];
+    }
+
+    /// <summary>8008d45c..8008d4b4 (task 5; 8008dd6c task 6): an arrival in travel mode 1..3 with the slot in its Gear starts
+    /// the party Gear in state 1 at the arrival place with the party heading; its update then stands it on the trail.</summary>
+    public WorldMapGearFollower(WorldMapControlRules rules, WorldMapGear leader, int task, WorldMapArrivalPlace place) : this(rules, null, leader, task)
+    {
+        X = place.X; Z = place.Z; Heading = place.Heading & 0xffff; State = 1;
     }
 
     public void Frame(WorldMapTravelState travel)
@@ -313,6 +342,7 @@ public sealed class WorldMapGearFollower
         {
             case 0x30:
             {
+                if (_ship == null) throw new InvalidOperationException("A party Gear walks out only of a parked Yggdrasil.");
                 X = (short)travel.YggdrasilX << 12; Z = (short)travel.YggdrasilZ << 12; int heading = _ship.DisembarkHeading;
                 int tx = X + BattlingMath.Sin((short)heading) * _rules.GearWalkOut, tz = Z - BattlingMath.Cos((short)heading) * _rules.GearWalkOut;
                 Heading = (_rules.Arctangent.Atan2(tz - Z, tx - X) + 0x400) & 0xfff; _vx = BattlingMath.Sin(Heading); _vz = -BattlingMath.Cos(Heading);
