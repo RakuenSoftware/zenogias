@@ -8,6 +8,15 @@ namespace Xeno.Combat;
 public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, CombatCommand>
 {
     /// <summary>
+    /// 800720a8..800720d8: a party member's command phase (80080160 / 80080c94) has returned; when it still counts
+    /// ([800c3eac]+2eah, <see cref="BattleControls.CommandCounts"/>) the battle count 8005941c (u16) goes up by one.
+    /// </summary>
+    public static void CommandPhaseReturned(XenoWorld world, BattleState battle)
+    {
+        if (battle.Controls.CommandCounts) world.BattleCounter = (world.BattleCounter + 1) & 0xffff;
+    }
+
+    /// <summary>
     /// Retail 8009a5ec..8009a618 in the Gear turn setup's latch (8009a2d4, from 8007ff14 for a mounted slot): a tank of 0
     /// (Gear +38h, unsigned halfword) clears bit 8000h of the Gear's +80h and of the pilot entity's +84h (the Booster).
     /// </summary>
@@ -520,6 +529,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                         cycle.Completed = cycle.Requested; cycle.Stage = TurnStage.Finish; if (OfferEvent(battle)) return CommandResult.Success; continue;
                     }
                     if (cycle.Completed != cycle.Requested) return CommandResult.Success;
+                    CommandPhaseReturned(world, battle);
                     if (battle.FormationCommitted) participant.Character.ApStock = Math.Min(28, (participant.Character.ApStock + battle.RemainingAp) & 255);
                     // 80072110: the party member's turn played; the event is called before the hit enemies' programs (80079c24).
                     cycle.PostIndex = 0; cycle.Stage = TurnStage.Post; if (OfferEvent(battle)) return CommandResult.Success; continue;
@@ -580,7 +590,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             if (actor==null || actor.Slot is <0 or >2 || !ReferenceEquals(battle[actor.Slot],actor) || cycle.Slot!=actor.Slot || battle.Phase!=BattlePhase.Player || cycle.Stage!=TurnStage.Active || cycle.Requested==cycle.Completed || battle.Queue.Requested!=battle.Queue.Completed || battle.FormationCommitted || !actor.Filled || actor.Hp<=0 || (actor.Status7c&0x8000)!=0 || (actor.Character.CommandsEnabled&0x80)!=0) return new(false,"The current player cannot attempt escape.");
             uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
             battle.EscapeRoll=(int)((seed>>16)&32767)%100;battle.EscapeSucceeded=battle.EscapeRoll<50;battle.Timing.Enabled=false;
-            if (battle.EscapeSucceeded) { battle.Phase=cycle.Result=BattlePhase.Escaped;cycle.Stage=TurnStage.Finished;battle.Rewards.ResultCode=0x40; }
+            // 800835b4: a successful escape sets the end byte (0x40) and closes the command phase like any other, so it counts.
+            if (battle.EscapeSucceeded) { battle.Phase=cycle.Result=BattlePhase.Escaped;cycle.Stage=TurnStage.Finished;battle.Rewards.ResultCode=0x40;CommandPhaseReturned(world,battle); }
             else cycle.Completed=cycle.Requested;
             return CommandResult.Success;
         }

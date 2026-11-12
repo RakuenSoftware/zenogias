@@ -51,11 +51,14 @@ public static partial class WorldMapCutsceneRoutines
 
     /// <summary>80093484: a place difference (x and z in 20.12) brought within half the map: below -0x4000000 the map's
     /// width (chunks &lt;&lt; 23) is added, above 0x4000000 subtracted (z with the depth).</summary>
-    public static void WrapDifference(WorldMapCutscene map, ref int x, ref int z)
+    public static void WrapDifference(WorldMapCutscene map, ref int x, ref int z) => WrapDifference(map.Program, map.ChunksX, map.ChunksZ, ref x, ref z);
+
+    /// <summary>80093484 over any map's chunks in x and z (the one implementation; the playable camera's too).</summary>
+    public static void WrapDifference(WorldMapProgram program, int chunksX, int chunksZ, ref int x, ref int z)
     {
-        Expect(map.Program, "place difference wrap", (0x80093488, 0x3c02fc00), (0x8009348c, 0x0062102a), (0x800934a4, 0x000215c0), (0x800934b0, 0x3c020400), (0x800934b4, 0x0043102a),
+        Expect(program, "place difference wrap", (0x80093488, 0x3c02fc00), (0x8009348c, 0x0062102a), (0x800934a4, 0x000215c0), (0x800934b0, 0x3c020400), (0x800934b4, 0x0043102a),
             (0x800934d0, 0x00621023), (0x800934d4, 0xac820000), (0x800934f0, 0x8c42d2b4), (0x80093528, 0xac820008));
-        int width = map.ChunksX << 23, depth = map.ChunksZ << 23;
+        int width = chunksX << 23, depth = chunksZ << 23;
         if (x < -0x4000000) x += width; else if (0x4000000 < x) x -= width;
         if (z < -0x4000000) z += depth; else if (0x4000000 < z) z -= depth;
     }

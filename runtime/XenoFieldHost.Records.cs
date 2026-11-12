@@ -22,6 +22,12 @@ public sealed partial class XenoFieldHost
     /// <summary>8004f328 / 8004f318: XenoWorld.ClockMode / ClockTicks.</summary>
     public int ClockMode { get => World.ClockMode; set => World.ClockMode = value; }
     public int ClockTicks { get => World.ClockTicks; set => World.ClockTicks = value; }
+    /// <summary>800594d0 / 8005941c / the play-time bytes: XenoWorld.ResultByte / BattleCounter / PlayClock.</summary>
+    public int ResultByte { get => World.ResultByte; set => World.ResultByte = value & 0xff; }
+    public int BattleCounter => World.BattleCounter;
+    /// <summary>[8005a39c]+0x1930: the save record's campaign words, XenoWorld.Variables.</summary>
+    public ScriptVariables RecordVariables => World.Variables;
+    public (int Hours, int Minutes, int Seconds) PlayClock => World.PlayClock();
     /// <summary>800b2354: XenoFieldState.ControlsReversed (one byte).</summary>
     public int ControlsReversed { get => Field.ControlsReversed; set => Field.ControlsReversed = value & 0xff; }
     /// <summary>Campaign +0x1844 / +0x1846 / +0x184e / +0x1852: XenoWorld.WorldMap.</summary>

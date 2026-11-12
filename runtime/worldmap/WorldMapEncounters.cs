@@ -105,14 +105,17 @@ public sealed partial class WorldMapEncounters
         _partyX = x; _partyZ = z;
         if (Formation >= 0) return false;
         if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _entered = true; }
-        // The object tasks (slots 15..) run on foot as well: registered by the set-up, updated after the party task.
-        StartSeaObjects(world); SeaObjects?.Advance(world);
+        StartSeaObjects(world);
         // An arrival places the party (80073398); only movement after it is a step.
         if (_arrived) { _lastX = x; _lastZ = z; _arrived = false; }
         if (FadeFrames > 0) FadeFrames--;
         bool moved = x != _lastX || z != _lastZ; _lastX = x; _lastZ = z;
         // 8008aa88..8008aae0: a step on foot writes the next record of the party's trail before the encounter step.
         if (moved) Trail?.Advance(x, z, heading);
+        // Tasks 2..7 after the party task (WorldMapEncounters.Control.cs), then the object tasks (slots 15..), registered by the
+        // set-up.
+        FootTasks(world, x, z);
+        SeaObjects?.Advance(world);
         // A map that is not armed keeps its entry state and fade (the menu reads them) but never steps or draws.
         if (!Armed) return false;
         if (moved) Step(world.NextRandom);
@@ -139,7 +142,10 @@ public sealed partial class WorldMapEncounters
         if (!travel.Aboard) throw new InvalidOperationException($"World-map arrival mode {mode} needs the party aboard the Yggdrasil (travel flag 0x4000).");
         // The place is the one arrival routine's (WorldMapArrivalRoutine: entry point, or with flag 0x2000 the saved place).
         int x = place.X >> 12, z = place.Z >> 12;
-        Departure = new WorldMapYggdrasil(rules, mode, x, z, travel.YggdrasilHeading, travel.YggdrasilType); _departureMode = mode; _entered = true; Enabled = false;
+        Departure = new WorldMapYggdrasil(rules, mode, x, z, travel.YggdrasilHeading, travel.YggdrasilType, Package, travel.TravelMode(false), place.Y); _departureMode = mode; _entered = true; Enabled = false;
+        // 8008e458: the init stores the place and height; the set-up registered the object tasks (8007272c) beside it.
+        Departure.Store(travel);
+        StartSeaObjects(world);
     }
 
     /// <summary>One map frame of the departure; the campaign's saved cells follow the ship.</summary>
@@ -147,6 +153,8 @@ public sealed partial class WorldMapEncounters
     {
         if (Departure is not { } ship || DepartureFinished != 0) return false;
         bool done = ship.Advance(); ship.Store(world.WorldMap); DepartureFrames++;
+        // The runner (80097800) passes the object tasks (slots 15..) after the ship (slot 7) while it flies the departure too.
+        SeaObjects?.Advance(world);
         if (done) { DepartureFinished = _departureMode; Enabled = false; }
         return done;
     }

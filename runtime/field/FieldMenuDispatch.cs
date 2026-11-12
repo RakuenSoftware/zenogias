@@ -20,7 +20,7 @@ public static class FieldMenuDispatch
         // 8007ffe8: every dialogue window in use (+0x3f6 == 0) is freed (8007f6f8).
         for (int window = 0; window < FieldDialogueWindows.Count; window++) if (host.DialogueWindows[window].Closing == 0) host.DialogueWindows.Free(window);
         // 80079e30..80079e64: 800594d0 = 0, 8006be2c[slot] = campaign +0x22b1 + slot.
-        menus.LoadResult = 0;
+        host.ResultByte = 0;
         for (int slot = 0; slot < 3; slot++) menus.SeatsAtOpen[slot] = host.PartySlotInGear(slot) ? 1 : 0;
         return true;
     }
@@ -36,18 +36,18 @@ public static class FieldMenuDispatch
     public static void End(FieldInterpreter vm)
     {
         var host = vm.Host; var menus = host.Menus; int request = menus.Request & 0x7f;
-        if (request == FieldMenus.Load && menus.LoadResult == 0)                                     // 80079ec4
+        if (request == FieldMenus.Load && host.ResultByte == 0)                                     // 80079ec4
         {
             host.Control.RecordFrozen = true;                                                          // 800b02c8 = 1
             vm.Set(0x46, 0); vm.Set(4, 4); host.Control.Field = 4;
             menus.ResumeEntry = 0; vm.Set(2, 0); menus.ResumeField = 4;
         }
-        if (menus.LoadResult == 2)                                                                     // 80079f20
+        if (host.ResultByte == 2)                                                                     // 80079f20
         {
             host.Control.RecordFrozen = true;                                                          // 800b02c8 = 1
             vm.Set(0x46, 2); vm.Set(4, menus.ResumeField & 0x3fff);
             // 80079f88: +0x2320 = the record's +0x1984 (variable 0x54 of the loaded save).
-            if ((menus.ResumeField & 0x3fff) < 0x400) menus.ResumeEntry = (menus.RecordVariable?.Invoke(0x54) ?? vm.Get(0x54)) & 0xffff;
+            if ((menus.ResumeField & 0x3fff) < 0x400) menus.ResumeEntry = (menus.RecordVariable?.Invoke(0x54) ?? host.RecordVariables.Read(0x54, false)) & 0xffff;
         }
         if (request == FieldMenus.PartyOrganization)                                                    // 8007a308
         {

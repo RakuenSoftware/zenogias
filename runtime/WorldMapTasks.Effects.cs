@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using Wol.Engine.World;
-using Xeno.Battling;
+using Xeno.Disc;
 
 namespace Xeno;
 
@@ -63,22 +63,34 @@ public sealed partial class WorldMapTasks
 
     /// <summary>A landmark model as its packets stand in the buffer the frame draws (<see cref="WorldMapInstancePackets"/>): the
     /// colour modulates the texels (0x80 leaves them) and a semi-transparent packet blends by its draw word's abr (0 half,
-    /// 1 add, 2 subtract, 3 add a quarter). The texture page and CLUT the writers point the packets at are not applied: the
-    /// map document binds each model group to its own decoded page with page-relative texel coordinates, which the loaded
-    /// meshes do not keep, so the model keeps its own texels.</summary>
-    private void PresentPackets(Node3D node, WorldMapInstancePackets packets, int buffer)
+    /// 1 add, 2 subtract, 3 add a quarter). A writer that names a texture page (draw word bits 0..4 and 7..8) and a CLUT draws
+    /// every textured primitive from that page through that CLUT at the primitive's own texels: each model group's atlas (the
+    /// page-relative rectangles <see cref="VramPictureSet.Atlas"/> packed, <see cref="WorldMapScene.LoadLandmarks"/>) is
+    /// decoded again from the named page and CLUT (the group's own CLUT where the writer keeps it) with the same layout, so the
+    /// group's atlas texels stand where they stood.</summary>
+    private void PresentPackets(Node3D node, int instance, WorldMapInstancePackets packets, int buffer)
     {
         if (packets.Stride == 0) return;
         var colour = packets.Colour[buffer & 1]; bool semi = packets.SemiTransparent(buffer); int abr = packets.Abr;
-        string look = $"{colour}/{semi}/{abr}";
+        int? page = packets.Page is int word ? word & ~0x60 : null; int? clut = packets.Clut;
+        string look = $"{colour}/{semi}/{abr}/{page}/{clut}";
         if (_packetLooks.TryGetValue(node, out var shown) && shown == look) return;
         _packetLooks[node] = look;
         var tint = colour is { } rgb ? new Color(rgb.R / 128f, rgb.G / 128f, rgb.B / 128f) : new Color(1, 1, 1);
         var (blend, strength) = !semi ? (BaseMaterial3D.BlendModeEnum.Mix, 1f) : abr switch { 1 => (BaseMaterial3D.BlendModeEnum.Add, 1f), 2 => (BaseMaterial3D.BlendModeEnum.Sub, 1f), 3 => (BaseMaterial3D.BlendModeEnum.Add, .25f), _ => (BaseMaterial3D.BlendModeEnum.Mix, .5f) };
         tint = semi && abr == 0 ? new Color(tint.R, tint.G, tint.B, strength) : new Color(tint.R * strength, tint.G * strength, tint.B * strength);
+        List<MeshGroup>? groups = null;
+        if (page != null)
+        {
+            _landmarkModels ??= WorldMapScene.LoadLandmarks(_music.Sound.Disc, _map);
+            var landmark = _landmarkModels.Value.Landmarks.Find(item => item.Placement == instance) ?? throw new InvalidOperationException($"Landmark instance {instance} has no model to rewrite the page of.");
+            groups = landmark.Block.Groups.FindAll(group => group.Vertices.Count != 0);
+        }
         foreach (var mesh in node.FindChildren("*", nameof(MeshInstance3D), true, false))
         {
             if (mesh is not MeshInstance3D model || model.Mesh == null) continue;
+            if (groups != null && model.Mesh.GetSurfaceCount() != groups.Count)
+                throw new NotSupportedException($"Landmark instance {instance}: {model.Mesh.GetSurfaceCount()} drawn surfaces for {groups.Count} model groups; the page rewrite of its packets cannot be placed.");
             for (int surface = 0; surface < model.Mesh.GetSurfaceCount(); surface++)
             {
                 if (!_modelMaterials.TryGetValue((model, surface), out var original))
@@ -89,31 +101,54 @@ public sealed partial class WorldMapTasks
                 var material = (BaseMaterial3D)original.Duplicate();
                 material.AlbedoColor = original.AlbedoColor * tint; material.BlendMode = blend;
                 if (semi) { material.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; material.DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled; }
+                if (groups != null && groups[surface].Texture != "") material.AlbedoTexture = RewrittenPage(groups[surface].Texture, page!.Value, clut);
                 model.SetSurfaceOverrideMaterial(surface, material);
             }
         }
     }
 
-    /// <summary>The camera target the draw subtracts (8009be28 / 8009be30, map units): here the scene camera's own x and z,
-    /// so the short way round the map (80093534) is taken about what the camera sees.</summary>
-    private (int X, int Z) CameraTarget()
+    private (VramPictureSet Pictures, List<WorldMapLandmark> Landmarks)? _landmarkModels;
+    private readonly Dictionary<string, ImageTexture> _rewrittenPages = new();
+
+    /// <summary>The group's atlas (texture-STATUS-CLUT-atlas-…) decoded from <paramref name="page"/> through <paramref name="clut"/>
+    /// (the atlas's own CLUT when null) with the atlas's layout.</summary>
+    private ImageTexture RewrittenPage(string atlas, int page, int? clut)
     {
-        var eye = _scene.Camera.GlobalPosition; return ((int)Math.Round(eye.X * 64), (int)Math.Round(-eye.Z * 64));
+        var pictures = _landmarkModels!.Value.Pictures;
+        if (!pictures.Layouts.TryGetValue(atlas, out var layout)) throw new NotSupportedException($"Landmark group texture {atlas} is not a page atlas; the packet writers' page rewrite cannot be drawn from it.");
+        int own = Convert.ToInt32(atlas.Split('-')[2], 16);
+        string key = pictures.Atlas(page, clut ?? own, layout);
+        if (_rewrittenPages.TryGetValue(key, out var known)) return known;
+        var picture = pictures.Pictures[key];
+        using var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels);
+        if (image.GenerateMipmaps() != Error.Ok) throw new InvalidOperationException("Cannot prepare the rewritten page " + key);
+        return _rewrittenPages[key] = ImageTexture.CreateFromImage(image);
     }
 
-    /// <summary>The view 8009c808 the playable map's draw would build, read from the scene's camera (its terrain draw is the
-    /// scene's). 80089c78 rotates (place x - target x, place y, -(place z - target z)); the scene stands that vector at
-    /// (x, -y, z) / 64 from (target x, 0, -target z) / 64. So the rows are the camera's right, down and forward with y negated
-    /// (4.12), and the translation is that rotation applied to (target x, 0, -target z) less the scene eye (x, -y, z) * 64.</summary>
-    private BattlingMatrix CameraView(int targetX, int targetZ)
+    /// <summary>The scene camera at retail's view: the camera record 8009bd40 (x and z relative to the target 8009be28, y
+    /// absolute; 64 map units to a scene unit, y and z negated). Draw form 0 (80097440) stands at the record's eye and turns by
+    /// the angles (RotMatrixX/Y/Z of -pitch, -yaw, -roll), so it looks along (sin yaw cos pitch, -sin pitch, cos yaw cos pitch);
+    /// form 1 (80097244) aims from the eye at the record's second point. The projection is the program's H at the centre
+    /// (camera geometry), so terrain and the particles 80089c78 projects with the same view register.</summary>
+    private void ShowView(int[] target, short[] camera, short pitch, short yaw, int drawForm)
     {
-        var camera = _scene.Camera; var basis = camera.GlobalBasis; var eye = camera.GlobalPosition;
-        static Vector3 Flip(Vector3 scene) => new(scene.X, -scene.Y, scene.Z);
-        Vector3 right = Flip(basis.X), down = -Flip(basis.Y), forward = -Flip(basis.Z);
-        static short S(float value) => (short)Math.Clamp(Math.Round(value * 4096), -0x8000, 0x7fff);
-        var view = new BattlingMatrix { M00 = S(right.X), M01 = S(right.Y), M02 = S(right.Z), M10 = S(down.X), M11 = S(down.Y), M12 = S(down.Z), M20 = S(forward.X), M21 = S(forward.Y), M22 = S(forward.Z) };
-        var offset = new Vector3(targetX, 0, -targetZ) - Flip(eye) * 64;
-        view.Tx = (int)Math.Round(right.Dot(offset)); view.Ty = (int)Math.Round(down.Dot(offset)); view.Tz = (int)Math.Round(forward.Dot(offset));
-        return view;
+        int fx = target[0] >> 12, fz = target[2] >> 12;
+        Vector3 Scene(float x, float y, float z) => new((fx + x) / 64f, -y / 64f, -(fz + z) / 64f);
+        var eye = Scene(camera[0], camera[1], camera[2]); Vector3 at;
+        if (drawForm == 0)
+        {
+            float turn = yaw * Mathf.Tau / 4096, tilt = pitch * Mathf.Tau / 4096;
+            at = Scene(camera[0] + 256 * Mathf.Sin(turn) * Mathf.Cos(tilt), camera[1] - 256 * Mathf.Sin(tilt), camera[2] + 256 * Mathf.Cos(turn) * Mathf.Cos(tilt));
+        }
+        else at = Scene(camera[4], camera[5], camera[6]);
+        var error = _scene.SetCameraView(eye, at);
+        if (error != Error.Ok) throw new InvalidOperationException("The map camera was refused: " + error);
+    }
+
+    /// <summary>The playable map's scene camera from its camera tasks (<see cref="WorldMapCamera"/>).</summary>
+    private void PresentCamera()
+    {
+        var camera = _owner.Camera ?? throw new InvalidOperationException("The map camera is presented before its tasks start.");
+        ShowView(camera.Target, camera.Camera, camera.Pitch, camera.Yaw, camera.DrawForm);
     }
 }

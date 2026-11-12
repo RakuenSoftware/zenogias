@@ -4,8 +4,8 @@ using Xeno.Combat;
 namespace Xeno;
 
 /// <summary>The mounted combatants' bodies show their Gear controllers' skeletons each battle frame: the bones the
-/// interpreter posed (records n+1 = Bone n) and the root's rotation (record 0 +54..+58) under the model's yaw; the root's
-/// place is the combatant's position (BattleGears.Publish).</summary>
+/// interpreter posed (records n+1 = Bone n) under the root's drawing matrix (record 0 +0c, <see cref="GearRigScene.Frame"/>);
+/// the root's place is the combatant's position (BattleGears.Publish).</summary>
 public partial class DiscBattleView
 {
     private readonly Node3D?[] _gearBodies = new Node3D?[0x20];
@@ -74,10 +74,21 @@ public partial class DiscBattleView
             if (_gearBodies[slot] is not { } body || gears.Controllers[slot] is not { } controller) continue;
             var s = controller.Skeleton;
             GearRigScene.Pose(body, s);
-            const int r = Xeno.Battle.GearSkeleton.Rotation;
-            body.Quaternion = new Quaternion(Vector3.Up, (float)GearRigScene.ModelYaw) * GearRigScene.Rotation(s.S16(0, r), s.S16(0, r + 2), s.S16(0, r + 4));
+            // 8009fb70..8009fb84: the Gear is drawn with CompMatrix(view, record 0's +0c), the root's drawing matrix 8009ef3c /
+            // 8009f1c4 build (RotMatrix of +54..+58 times the motion scale x root scale, translation +5c..+64): the body takes
+            // that matrix as it is (no model yaw), its translation being the actor's place (the combatant's / clone's root).
+            var m = s.Matrix(0, 0x0c);
+            var frame = GearRigScene.Frame(new Xeno.Field.GteMatrix(m.M00, m.M01, m.M02, m.M10, m.M11, m.M12, m.M20, m.M21, m.M22, 0, 0, 0));
+            if (!_gearFrameReported.Contains(slot))
+            {
+                _gearFrameReported.Add(slot);
+                var before = new Basis(new Quaternion(Vector3.Up, (float)GearRigScene.ModelYaw) * GearRigScene.Rotation(s.S16(0, Xeno.Battle.GearSkeleton.Rotation), s.S16(0, Xeno.Battle.GearSkeleton.Rotation + 2), s.S16(0, Xeno.Battle.GearSkeleton.Rotation + 4))).Scaled(body.Scale);
+                GD.Print($"XENO_BATTLE_GEAR_FRAME slot={slot:x} root_matrix=[{m.M00},{m.M01},{m.M02};{m.M10},{m.M11},{m.M12};{m.M20},{m.M21},{m.M22}] forward_drawn={frame.Basis.Z} forward_model_yaw={before.Z} scale_drawn={frame.Basis.Scale} scale_model_yaw={before.Scale}");
+            }
+            body.Transform = frame;
         }
     }
+    private readonly System.Collections.Generic.HashSet<int> _gearFrameReported = new();
 
     public const int CloneActorBase = 9300;
     private int _cloneBodies;

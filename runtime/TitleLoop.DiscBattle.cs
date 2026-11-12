@@ -47,14 +47,19 @@ public partial class TitleLoop
     }
 
     /// <summary>
-    /// The battle has ended (its result program finished): the field reads the result byte as variable 0x46 (800a3148);
+    /// The battle has ended (its result program finished): the result byte 800594d0, which the field reads as variable 0x46
+    /// (800a3148);
     /// a lost battle (end byte 0x81) goes to the title; a resuming battle hands control back to its retained field;
     /// otherwise the field the request named is loaded.
     /// </summary>
     public void DiscBattleReturned(BattleExit exit)
     {
         var request = DiscBattleRequest ?? throw new InvalidOperationException("A disc battle returned without its request.");
-        (Campaign ?? throw new InvalidOperationException("A battle return has no campaign.")).Variables.Write(BattleEncounter.FieldResultVariable, (int)exit);
+        // 800594d0 = the result. Nothing writes variable 0x46 here: the field main loop's start after the battle
+        // (80078d44 -> 80079118, DiscFieldView.Restarted or a new field's start) runs the record step, which publishes the
+        // byte as variable 0x46 (800a314c), and every record step after it does again.
+        var campaign = Campaign ?? throw new InvalidOperationException("A battle return has no campaign.");
+        campaign.ResultByte = (int)exit & 0xff;
         DiscBattle = null; DiscBattleRequest = null; Paused = true;
         if (exit == BattleExit.GameOver) { _discSuspendedField = null; _discSuspendedMap = null; _startupAction = "title.return"; _titleAfterDefeat = true; ReturnToTitle(); return; }
         if (request.Resume) { _ = _discSuspendedMap != null ? ResumeDiscMap() : ResumeDiscField(); return; }
@@ -97,7 +102,7 @@ public partial class TitleLoop
             var world = Campaign ?? throw new InvalidOperationException("fe bf left for the Battling program without a campaign.");
             var request = view.State.Battling.Active ?? throw new InvalidOperationException("800adbe8 is clear but fe bf left no Battling request.");
             if (ActiveBattling != null || _discBattlingField != null || DiscBattleRequest != null) throw new InvalidOperationException("The Battling program cannot start while a bout or a battle is active.");
-            world.Resume.StoreLeaving(view.Interpreter.Get(2), view.Host.Sound.RequestedMusic);   // 80079644..80079658
+            world.Resume.StoreLeaving(view.Interpreter.RecordEntryCopy, view.Host.Sound.RequestedMusic);   // 80079644..80079658: the record's +0x1932
             _discBattlingField = (view, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
             DiscField = null; FieldView = null; ActiveBattling = request; SceneTickAccumulator = 0; Paused = true;
             _ = EnterBattling();

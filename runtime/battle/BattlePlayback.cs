@@ -50,7 +50,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         EntryMode = entryMode;
         _encounter = encounter; _random = random; _disc = disc; _enemySet = enemySet; _arenaConfiguration = arenaConfiguration;
         Array.Fill(EventResults, 0xff);
-        Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
+        var executable = disc.Executable();
+        Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(executable), StaticLights = BattleModelPackets.StaticLights.FromExecutable(executable), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
         // Loader file 2615's callback 801e6e48 after the common bank's load: 80022224 binds it to the set record 8006be10 with
         // origin (380h, 0) and CLUT (0, 1d1h).
         Vm.CommonSetRecord.Origin = (0x380, 0); Vm.CommonSetRecord.Clut = (0, 0x1d1);

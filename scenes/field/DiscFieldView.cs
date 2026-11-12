@@ -31,8 +31,10 @@ public partial class DiscFieldView : Node3D
     /// opcodes other lanes own are registered here and reported by the validator).</summary>
     public static Action<FieldInterpreter>? InterpreterCreated;
 
-    /// <summary>The installed discs (copy install), opened once per process.</summary>
-    public static XenoDiscSet Discs(string root) => _discs ??= XenoDiscSet.Open(root);
+    /// <summary>The installed discs (copy install), opened once per process. The game's start reads only the two
+    /// disc.json indexes (no up-front pass over every file): each read checks its own file's size (<see cref="XenoDiscInstall"/>),
+    /// and install verified every hash when it copied.</summary>
+    public static XenoDiscSet Discs(string root) => _discs ??= XenoDiscSet.Open(root, XenoDiscVerification.None);
 
     public override void _Ready()
     {
@@ -74,13 +76,14 @@ public partial class DiscFieldView : Node3D
             State.Menus.Resume = world.Resume; // the save record's resume words are the campaign's
             // After a full-screen movie the field's texture stream is read into VRAM again (80070488 / 80070508).
             Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, file => loop.FieldMovieSource(this, file), sound, Vram, ScreenPicture), State.Pictures, () => FieldVram.UploadStream(Vram.Words, archive.TextureStream));
-            Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
+            Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(new ScriptVariables(0, FieldVariableBank.Split), State.Variables), Host);   // 800c3a68, the field's own bank
             Host.Interpreter = Interpreter;
             Host.PortraitFile = file => DialoguePortraitPictures.File(disc, file);
             var kernelNames = Host.KernelNames;
             Host.Text = new FieldTextSource(XenoFont.Load(disc), XenoDisc.Unpack(disc.DirectoryFile(1, 5)),
                 slot => XenoText.Encode(XenogearsAssets.NameResolver(world, kernelNames)(slot) ?? throw new InvalidOperationException($"Name slot {slot} has no name.")), world.PartyIdentity, FieldTextSource.ButtonMap(disc.Executable()));
             world.Variables.Write(2, loop.FieldEntry);
+            Interpreter.Variables.Load(world.Variables); // 80070b94: field init loads the bank from the save record
             int entryTicks = State.Control.TransitionTicks; // 800a5eb4: 800afd14 as field init left it, kept over the startup scripts
             InterpreterCreated?.Invoke(Interpreter);
             Interpreter.Start();
@@ -88,11 +91,14 @@ public partial class DiscFieldView : Node3D
             // 800a5ed0: after field init (80070cc8 runs the startup scripts, 800a28d4 -> 800a1ec8) a pending music change
             // is requested (80085b20); 75 in a startup script names the field's music this way.
             if (sound.PendingMusic == -1) sound.RequestMusic(sound.RequestedMusic);
+            var change = loop.FieldChange is { Phase: FieldChangeOverlay.Stage.Loading } leaving ? leaving : null;
+            // 80078d44 -> 80079118: a start of the field main loop (from another game mode, or after a battle) runs the record
+            // step once after field init; a field change inside the loop (80078540 -> 800a5c40) does not.
+            if (change == null) Interpreter.RecordFrame();
             // 800a5f0c: the field fades in from black over those frames (80071e58). A field change's overlay draws that
             // fade itself (FieldChangeOverlay's entering stage); otherwise the scene's fader does.
             // A field change's routine (800a5c40) fades the new field in from black in modes 0, 2, 4 and 6 (80071e58, the
             // screen layer); 3 and 5 show it at once after the old frame, 1 fades from white (the overlay's entering stage).
-            var change = loop.FieldChange is { Phase: FieldChangeOverlay.Stage.Loading } leaving ? leaving : null;
             if ((change == null || change.Mode is 0 or 2 or 4 or 6) && State.Screen.FadeIn(entryTicks)) Host.ScreenChanged(0);
             loop.DiscFieldReady(this);
         }
@@ -152,12 +158,7 @@ public partial class DiscFieldView : Node3D
         State.Input.BeginFrame(); // 80074700
         DrawBuffer ^= 1;
         State.Pictures.BeginFrame(); // 80073f50: the swap clears the next ordering table (no fe d4 sprite linked yet)
-        if (!State.Control.RecordFrozen)
-        {
-            State.Menus.Resume.Store(Interpreter); // 80078acc -> 800a31e8 -> 800a30fc
-            // 800a325c..800a336c: the game clock (94 / 95 set it) counts the frame and every 31st frame steps variable 0xa.
-            if (Host.World.StepClock(out int clock)) Interpreter.Set(0xa, clock);
-        }
+        Interpreter.RecordFrame(); // 80077dac -> 800a31e8: the record step (resume words, clock, Gear places, published words)
         Host.CameraFrame();
         Interpreter.Frame();
         Interpreter.ActorFrame(); // 8008110c after 800a2030: every actor's walk / animation through the one mover
@@ -184,6 +185,7 @@ public partial class DiscFieldView : Node3D
         if (State.Transition.Phase == FieldTransitionPhase.Ready && _sound.PendingMusic == 0 && (short)State.Screen.Effects[0].Ticks == 0)
         {
             var destination = State.Transition.Destination;
+            if (!_leftMode) { _leftMode = true; Interpreter.StoreRecord(); } // 80078530: the field change stores the record (800a30fc), not the whole step
             // 800a5c40: the field leaves in the style 12 chose (800b0048 / 800afd14; 2 over 0x20 frames by default).
             GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, ScreenPicture.Current, destination);
         }
@@ -194,12 +196,12 @@ public partial class DiscFieldView : Node3D
         if (!_leftMode)
             switch (State.Control.MainLoopExit(DrawBuffer, _sound.PendingMusic != 0 || Host.FieldBusy))
             {
-                case 1: _leftMode = true; loop.LeaveForWorldMap(this); return;
-                case 2: _leftMode = true; loop.LeaveForBattling(this); return;
-                case 3: _leftMode = true; loop.LeaveFieldMode(this, State.Control.NextMode); return;
+                case 1: _leftMode = true; Interpreter.RecordFrame(); loop.LeaveForWorldMap(this); return;   // 80078acc: the exit runs the record step once more
+                case 2: _leftMode = true; Interpreter.RecordFrame(); loop.LeaveForBattling(this); return;
+                case 3: _leftMode = true; Interpreter.RecordFrame(); loop.LeaveFieldMode(this, State.Control.NextMode); return;
             }
         // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
-        if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) loop.StartDiscBattle(battle);
+        if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) { Interpreter.RecordFrame(); loop.StartDiscBattle(battle); }   // 80078acc
     }
 
     /// <summary>The field kept beneath a battle or the Battling program starts its main loop again (8004f30c set: field
@@ -208,5 +210,6 @@ public partial class DiscFieldView : Node3D
     {
         Host.Control.Restart();
         _leftMode = false;
+        Interpreter.RecordFrame(); // 80078d44 -> 80079118: the restarted main loop's record step (publishes the battle's result byte as variable 0x46)
     }
 }

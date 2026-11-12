@@ -56,7 +56,7 @@ public sealed partial class XenoSceneBindings
         {
             var controlled = encounters.Ship;
             // 8009bd3a: the camera heading; up on the pad moves along the camera's view (80090e14).
-            var forward = -scene.Camera.GlobalBasis.Z; int camera = (int)Math.Round(Math.Atan2(forward.X, forward.Z) * 4096 / Math.Tau) & 0xfff;
+            int camera = (encounters.Camera ?? throw new InvalidOperationException("The movers run before the camera tasks start.")).Yaw & 0xfff;
             if (scene.ControlEnabled) scene.SetControlEnabled(false);
             var happened = encounters.AdvanceControl(world, field.Input.Buttons, field.Input.Pressed, camera, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
             // L2+R2 left the Gears this frame (80075d4c): the party walks from the Gear's place (WorldMapTasks places the leader).
@@ -69,8 +69,10 @@ public sealed partial class XenoSceneBindings
                 // y grows downward on the map: a positive lift sinks the hull (8008f0bc), a negative one raises it.
                 hull.Y -= controlled.Lift / 4096f / 64f;
                 foreach (string part in new[] { "100", "101" })
-                    if (scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Rotation = new(0, controlled.Heading * Mathf.Tau / 4096, 0); model.Visible = true; }
+                    if (scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Rotation = new(0, controlled.Heading * Mathf.Tau / 4096, 0); model.Visible = part == "100" || !controlled.PartsHidden; }
             }
+            if (encounters.Stranded) throw new NotSupportedException("The party re-boarded a Yggdrasil type without a branch in 8008e834..8008e864: the hull stays parked (phase 1) with nobody under the pad; retail leaves the map there.");
+            if (controlled != null) Parts(controlled);
             if (encounters.Gear is { } gear)
             {
                 var at = new Vector3(gear.X / 4096f / 64f, 0, -gear.Z / 4096f / 64f); var ground = scene.SurfacePosition(at);
@@ -84,11 +86,7 @@ public sealed partial class XenoSceneBindings
                 {
                     string key = (slot + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
                     if (!scene.Actors.TryGetValue(key, out var body)) continue;
-                    if (encounters.Followers[slot - 1] is not { } follower) { body.Visible = false; continue; }
-                    var place = new Vector3(follower.X / 4096f / 64f, 0, -follower.Z / 4096f / 64f); var floor = scene.SurfacePosition(place);
-                    if (floor.Ok) place.Y = floor.Position.Y;
-                    bool moving = body.Position.DistanceSquaredTo(place) > 1e-8f; body.Position = place; body.Visible = !follower.Hidden;
-                    scene.UpdateCharacterDirection(key, moving, follower.Heading * Mathf.Tau / 4096);
+                    PlaceSlot(world, encounters, slot);
                 }
             }
             else
@@ -116,6 +114,11 @@ public sealed partial class XenoSceneBindings
         int heading = scene.TryGetActorFacing(scene.PlayerId, out var leaderFacing) ? (int)Math.Round(leaderFacing.Radians * 4096 / Math.Tau) & 0xfff : world.WorldMap.Saved[2];
         if (encounters.FootToggle(world, field.Input.Buttons, scene.InputPrompt.Visible, x, z)) { ParkedGears(world, encounters); return Error.Ok; }
         encounters.Advance(world, x, z, heading, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+        // Tasks 2..6 and the parked ship ran after the leader (WorldMapEncounters.FootTasks): actors 2 and 3, the parked Gears and
+        // the hull's parts follow them.
+        for (int slot = 1; slot < 3; slot++) PlaceSlot(world, encounters, slot);
+        ParkedGears(world, encounters);
+        if (encounters.Ship is { } parkedShip) Parts(parkedShip);
         // 8008a8a8..8008a930: the leader's trail emitters on foot.
         if (encounters.Effects != null) encounters.FootTrail(x, (int)Math.Floor(-position.Y * 64.0 * 4096.0), z, heading);
         // 8008b240..8008b270: the player update stores its place and heading as the saved place (+0x1820/22/24).
@@ -123,6 +126,34 @@ public sealed partial class XenoSceneBindings
         if (scene.TryGetActorFacing(scene.PlayerId, out var facing)) world.WorldMap.Saved[2] = (ushort)((int)Math.Round(facing.Radians * 4096 / Math.Tau) & 0xfff);
         return Error.Ok;
     }
+
+    /// <summary>Party slot 1 or 2 (actor 2 / 3): a slot whose in-Gear byte is set is drawn as its riding Gear task (5 / 6), else
+    /// as its member on foot (task 2 / 3: place, heading, hidden +0x24, walking while its animation is 1); an empty slot hides.</summary>
+    private void PlaceSlot(XenoWorld world, WorldMapEncounters encounters, int slot)
+    {
+        var scene = _scene; string key = (slot + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (!scene.Actors.TryGetValue(key, out var body)) return;
+        // The member tasks register no cylinder (only 8008bfd4's owners: the hull, the objects): the leader walks through them, so
+        // the drawn members never block it (the engine would collide with a visible character actor).
+        if (scene.ActorPhysics.GetValueOrDefault(key)?.Collision != false) scene.SetActorPhysics(key, collision: false);
+        (int X, int Z, int Heading, bool Hidden, bool Walking)? task = WorldMapEncounters.InGear(world, slot)
+            ? encounters.Followers[slot - 1] is { } follower ? (follower.X, follower.Z, follower.Heading, follower.Hidden, follower.Pose == 1) : null
+            : encounters.Members[slot - 1] is { } member ? (member.X, member.Z, member.Heading, member.Hidden, member.Pose == 1) : null;
+        if (task is not { } t) { body.Visible = false; return; }
+        var place = new Vector3(t.X / 4096f / 64f, 0, -t.Z / 4096f / 64f); var floor = scene.SurfacePosition(place);
+        if (floor.Ok) place.Y = floor.Position.Y;
+        body.Position = place; body.Visible = !t.Hidden;
+        scene.UpdateCharacterDirection(key, t.Walking, t.Heading * Mathf.Tau / 4096);
+    }
+
+    /// <summary>Landmark instances 1..3 (actors 101..103): hidden while <see cref="WorldMapShip.PartsHidden"/>.</summary>
+    private void Parts(WorldMapShip ship)
+    {
+        foreach (string part in new[] { "101", "102", "103" }) if (_scene.Actors.TryGetValue(part, out var model)) model.Visible = !ship.PartsHidden;
+    }
+
+    /// <summary>Stands actors 2 and 3 where their tasks are.</summary>
+    internal void PlaceParty(XenoWorld world) { if (_worldMap is { } encounters) for (int slot = 1; slot < 3; slot++) PlaceSlot(world, encounters, slot); }
 
     /// <summary>The parked Gear tasks (4..6, the map document's actors 4..6 with the party Gears' sprite banks): while a slot
     /// walks its Gear stands where its task keeps it (place, heading) in pose 3 (8008cca4 / 8008d88c: sprite animation 3),
@@ -160,6 +191,6 @@ public sealed partial class XenoSceneBindings
         if (_worldMap != encounters) throw new InvalidOperationException("Bind the world-map owner before its tasks.");
         var documents = new System.Collections.Generic.List<JsonDocument>();
         Func<XenoWorld, XenoPresentation> Command(string json) { var document = JsonDocument.Parse(json); documents.Add(document); return BindPresentation(document.RootElement); }
-        return new WorldMapTasks(this, Field, _scene, encounters, characterBanks, Command, world => WorldMapStep(world, encounters), documents, music, arrival, arrivalPosition);
+        return new WorldMapTasks(this, Field, _scene, encounters, characterBanks, Command, world => WorldMapStep(world, encounters), documents, music, arrival, arrivalPosition) { PartyPlacement = PlaceParty };
     }
 }

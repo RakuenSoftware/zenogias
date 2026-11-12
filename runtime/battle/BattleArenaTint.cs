@@ -29,11 +29,28 @@ public sealed class BattleArenaTint
         return Level != 0;
     }
 
-    /// <summary>800b3c74: a level that changed since the last draw is handed to the lighting slot (800a6444).</summary>
-    public void Draw()
+    /// <summary>800b3c74: a level that changed since the last draw is handed to the lighting slot (800a6444); true then.</summary>
+    public bool Draw()
     {
-        if (Shown == Level) return;
+        if (Shown == Level) return false;
         Shown = Level;
         Slot = (true, Word48 & 0xff, (0x20 - Level) & 0xff, Word4a & 0xff, Word4c & 0xff, Word4e & 0xff);
+        return true;
     }
+
+    /// <summary>The clear colour live when the task was made (800a5eb4 saves the draw environments' colours into 800c3ac4,
+    /// 800a63a4..800a6430): every apply tints this copy (800a6b78 copies it to 800c3ac8, 800a6f08 tints from there), and
+    /// the end writes it back (800a64e4).</summary>
+    public BattleClearColour SavedClear = BattleClearColour.Arena;
+}
+
+/// <summary>
+/// The clear colour of the battle's two draw environments (800c4a39.. / 800c8aa9..): the arena's own as the arena loader set
+/// it (<see cref="Arena"/>, 800b81a0 -> 800a5e9c), an explicit colour (sub 12's black), or the arena tint's result: 800a6884
+/// with lighting slot <see cref="Tint"/> (mode, kept weight, offsets) applied to <see cref="Source"/>.
+/// </summary>
+public sealed record BattleClearColour(int Red, int Green, int Blue, bool IsArena = false, BattleClearColour? Source = null, (bool Enabled, int A, int B, int C, int D, int E) Tint = default)
+{
+    public static readonly BattleClearColour Arena = new(0, 0, 0, IsArena: true);
+    public static readonly BattleClearColour Black = new(0, 0, 0);
 }

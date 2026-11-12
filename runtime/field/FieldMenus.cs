@@ -30,7 +30,7 @@ public sealed class FieldMenus
     public int ResumeField { get => Resume.Field; set => Resume.Field = value; }
     /// <summary>The save record's variable words ([8005a39c]+0x1930 + n) when they are not the running bank's: after the
     /// load screen loaded a save the record is the loaded campaign while the field still runs on its bank (80079f88 reads
-    /// +0x1984 = variable 0x54 of the record). Null: the record is the bank (800a31e8 copies it every frame).</summary>
+    /// +0x1984 = variable 0x54 of the record). Null: the record is the host's (IFieldHost.RecordVariables).</summary>
     public System.Func<int, int>? RecordVariable;
     /// <summary>800afe84: fe 86's byte; after a menu 8007a168 fades the screen in from black (0x20..0x3e, 800adb50 = 1)
     /// when it is set, else out (0x1f..0, 800adb50 = 0); the field movie end (800a8248) reads it the same way.</summary>
@@ -38,8 +38,6 @@ public sealed class FieldMenus
     /// <summary>8006be2c: the party's in-Gear bytes (+0x22b1 + slot) when the menu opened (80079e4c); 800ace24 turns them
     /// into "changed" flags when it closes.</summary>
     public readonly int[] SeatsAtOpen = new int[3];
-    /// <summary>800594d0: the load screen's result (0 New Game, 2 a save was loaded); read by 800799d4 after module 7.</summary>
-    public int LoadResult;
 
     /// <summary>The script opcodes' common tail (80093740..80093a64): the request, 8004f350 + 1.</summary>
     public void Raise(int request) { Request = request; Pending++; }

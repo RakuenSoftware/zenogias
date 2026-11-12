@@ -401,7 +401,7 @@ public sealed class WorldMapProgram
         return new()
         {
             Directions = ship, ShipTurn = 0x80, DisembarkDistance = 0x68000, DisembarkStep = 0x100, DisembarkMover = 2, Descent = 0x800, DrivingLift = 0x18000, ArrivalLift = -0x40000,
-            ShipTerrain = 3, SeaSpray = 0x28, GearSpeed = 0xc, GearWalkOut = 0x60, Arrive = 5, Arctangent = arctangent, FollowerSpacing = [0xf, 0x1f], WalkerSpacing = [0xf, 0x1e], Trail = 32,
+            ShipTerrain = 3, SeaSpray = 0x28, GearSpeed = 0xc, GearWalkOut = 0x60, Arrive = 5, Arctangent = arctangent, FollowerSpacing = [0xf, 0x1f], WalkerSpacing = [0xf, 0x1e], WalkerSpeed = 8, Trail = 32,
             ParkedLift = -0x1000, ShipRadius = 0x40, ShipHeight = 0x400, GearRadius = 0x18, GearHeight = 0x30, CylinderMoves = moves, BoardLift = 0x18000, Rise = 0x800,
         };
     }
@@ -420,6 +420,30 @@ public sealed class WorldMapProgram
             values[index] = (last >> 26) switch { 9 => (short)(last & 0xffff), 0x29 => 0, _ => throw new InvalidDataException($"Pad direction {index + 1} of {table:x8}: {target + 0xc:x8} holds {last:x8}, neither addiu nor sh.") };
         }
         return values;
+    }
+
+    /// <summary>The party members' tasks 2 and 3 (inits 8008b2bc / 8008bb40, update 8008b644): walking speed +0x4a = 8
+    /// (8008b3ac), emitter group task + 0x2e (8008b7c0, 8008b7ec, 8008b85c; stop 8008b870), message 1's target +6 (8008b93c),
+    /// the party Gears' group task + 0x28 (8008d820, 8008d84c; stop 8008d8ac) and message 8's vanish (8008da7c..8008db54: id 7
+    /// skips it, group task + 1 started 8008dad0, countdowns 8 and 0x10, pose 3 8008db40); the in-Gear byte of a present slot
+    /// in travel modes 4..7 (8008b460); the re-board's on-foot branch (8008cd5c message 1, 8008cd80 the target, 8008cd7c
+    /// message 8); the leader's on-foot cylinder test (8008a9e0 radius 0x10, 8008a9e4 height 0x20) and its list reset
+    /// 8008ab60.</summary>
+    public void ExpectPartyMembers() => Expect("world-map party members", (0x8008b3ac, 0x24020008), (0x8008b7c0, 0x2644002e), (0x8008b7ec, 0x2644002e), (0x8008b85c, 0x2644002e),
+        (0x8008b870, 0x0c022532), (0x8008b6c4, 0xa6200004), (0x8008b8bc, 0x26240028), (0x8008b93c, 0x86240006), (0x8008d820, 0x26440028), (0x8008d84c, 0x26440028), (0x8008d8ac, 0x0c022532),
+        (0x8008da88, 0x24020007), (0x8008da90, 0x26440001), (0x8008dad0, 0x0c022458), (0x8008dadc, 0x24030008), (0x8008db10, 0x24030010), (0x8008db40, 0x0c009176), (0x8008b460, 0x3c038007),
+        (0x8008cd5c, 0x0c025ddc), (0x8008cd7c, 0x0c025ddc), (0x8008cd80, 0xa4620106), (0x8008a9e0, 0x24050010), (0x8008a9e4, 0x24060020), (0x8008ab60, 0xa420bd04));
+
+    /// <summary>800715dc..80071680: L2+R2 seats a slot when its character record's +0 (8006d940 + id * 0xa4, 80071600) is not
+    /// 0xff. An empty slot's id 0xff reads 8006d940 + 0xff * 0xa4 = 80077c9c, a byte of this program; true when it is not 0xff
+    /// (the empty slot is seated: its in-Gear byte becomes 1).</summary>
+    public bool VacantSlotSeated
+    {
+        get
+        {
+            Expect("vacant slot seating", (0x80071600, 0x9022d940), (0x800715e4, 0x00021880));
+            return (Code(0x8006d940 + 0xff * 0xa4) & 0xff) != 0xff;
+        }
     }
 
     /// <summary>The landmark instance init 80084580..800847c4 as <see cref="WorldMapCutscene.PlaceInstances"/> reads it: the

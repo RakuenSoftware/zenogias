@@ -10,6 +10,11 @@ public sealed class BattleControls
     public int Menu=5,NavigationArmed,Buttons,TargetMask;
     public long TurnSeen,PreviewReset;
     public bool Ready=true,ItemsEnabled;
+    /// <summary>[800c3eac]+2eah: the party member's command phase counts as a turn. 80080160 / 80080c94 set it on entry
+    /// (80080184, 80080ce8); the guard 8009aa44 clears it (Defend 80081538 -> 8008154c, Charge 80082d84 -> 80082e20, the
+    /// controlled turn's fallback 800810bc -> 800810d0). When the command phase returns with it set, 800720b4..800720d8 add
+    /// one to 8005941c (<see cref="XenoWorld.BattleCounter"/>).</summary>
+    public bool CommandCounts;
     public int CameraActor=-1,CameraTarget=-1;
     // Retail menu byte (state +2ddh): pages 1..10 are the on-foot ring, 10h..18h the Gear ring (80080508..800805f8),
     // 5 the on-foot attack page and 19h the Gear attack page (80083948).
