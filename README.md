@@ -13,6 +13,8 @@ export GODOT_BIN="$(python -c 'import json; print(json.load(open("addons/wol_eng
 "$GODOT_BIN" --path .
 ```
 
+A Linux release build (official Godot 4.7.2 .NET export template, ReadyToRun, baked shaders, Wol splash and icon, window title "Xeno") is made with `packaging/export_linux.sh` into `build/export/linux/`; `packaging/check_export_linux.sh --disc-root=DIR OUTDIR` launches it as a player would (splash, boot movie, title, New Game, field 4) after `packaging/export_linux.sh --validation`.
+
 The private editor and managed export references use the same API correction for collection pinning. The original installed SDK is preserved. This setup runs during development, separately from users' disc installation; see [SDK qualification](addons/wol_engine/docs/godot_interop.md).
 
 The runtime is a testbed for the shared engine. First-run installation copies the game's data off the user's US discs and nothing else. At runtime Xeno runs the original Xenogears scripts and makes the calls to wol-engine. (The current code still converts scripts at install time; that is being replaced.) The title/menu uses original artwork with Settings added, and all AMV requests share an Eldridge → Stars of Tears rotation. Ordered community packs can upgrade audiovisual assets without changing events. See [installation and validation](docs/BOOT_RUNTIME.md) and [content packs](docs/CONTENT_PACKS.md).
