@@ -300,9 +300,9 @@ public partial class ValidateDiscOpening : Node
                         if (learnField != field)
                         {
                             if (learnTick == 0) { learned.Clear(); GD.Print($"DISC_OPENING route learn field={field} tick={tick}"); }
-                            int phase = learnTick / 12; want = buttons[phase];
-                            if (learnTick % 12 == 2) learnFrom = me;
-                            if (learnTick % 12 == 11)
+                            int phase = learnTick / 6; want = buttons[phase];
+                            if (learnTick % 6 == 1) learnFrom = me;
+                            if (learnTick % 6 == 5)
                             {
                                 // The way the character faces while the button is held (its walk direction +0x104, as a player
                                 // sees it turn), so a step slid along a wall does not mislead the learning; the distance
@@ -312,7 +312,7 @@ public partial class ValidateDiscOpening : Node
                                     ? (10 * Math.Cos((heading & 0xfff) * Math.PI / 2048), -10 * Math.Sin((heading & 0xfff) * Math.PI / 2048))
                                     : ((me.X - learnFrom.X) / 65536.0, (me.Z - learnFrom.Z) / 65536.0);
                             }
-                            if (++learnTick == 48)
+                            if (++learnTick == 24)
                             {
                                 // A sample taken across a jump of the position (the scene still placing the body) is no walk:
                                 // learn again.
