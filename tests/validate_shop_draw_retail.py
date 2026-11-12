@@ -39,7 +39,13 @@ SCRIPTS = {'shop-main': [8] * 60, 'shop-buy': [8] * 40 + [4] + [8] * 60,
            'shop-sell-items': SELL,
            'shop-sell-chosen': SELL + [0, 8, 8] + [8] * 20,
            'shop-sell-confirm': SELL + [0, 8, 8, 4] + [8] * 60,
-           'shop-sell-cancel': SELL + [0, 8, 8, 5] + [8] * 60}
+           'shop-sell-cancel': SELL + [0, 8, 8, 5] + [8] * 60,
+           # Sell, Up three times to Equipment, Confirm: "Choose party member." over the members; then Right once.
+           'shop-sell-equipped': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60,
+           'shop-sell-equipped-moved': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60 + [0] + [8] * 30,
+           # Fei chosen (Confirm): his worn accessories as the Sell list; one chosen.
+           'shop-sell-worn': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60 + [4] + [8] * 60,
+           'shop-sell-worn-chosen': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60 + [4] + [8] * 60 + [0] + [8] * 20}
 MERCHANTS = {'shop-buy-weapon': 3, 'shop-buy-scrolled': 3}
 
 

@@ -196,7 +196,14 @@ internal static class MenuDrawContracts
                 if (shop.Page != ShopPage.Categories) throw new Exception($"The merchant is on page {shop.Page}, not Sell's categories.");
                 MenuShopScreen.SellCategories(MenuProgram.Load(disc, 7), XenoFont.Load(disc), shop.Category, table); break;
             }
-            case "shop-sell-items" or "shop-sell-chosen": { var merchant = MenuProgram.Load(disc, 7); MenuShopSellScreen.Draw(merchant, MenuShopSellScreen.View(disc, Merchant(disc, world, screen), screen.GetProperty("list_cursor_calls").GetInt32()), table); break; }
+            case "shop-sell-equipped" or "shop-sell-equipped-moved":
+            {
+                var shop = Merchant(disc, world, screen);
+                if (shop.Page != ShopPage.Equipped) throw new Exception($"The merchant is on page {shop.Page}, not the equipped selector.");
+                int[] shown = [.. Enumerable.Range(0, shop.EquippedCount).Select(i => shop.EquippedChoices[i]!.Id)];
+                MenuShopQuestionScreen.Equipped(MenuProgram.Load(disc, 7), XenoFont.Load(disc), shown, shop.EquippedCursor, table); break;
+            }
+            case "shop-sell-items" or "shop-sell-chosen" or "shop-sell-worn" or "shop-sell-worn-chosen": { var merchant = MenuProgram.Load(disc, 7); MenuShopSellScreen.Draw(merchant, MenuShopSellScreen.View(disc, Merchant(disc, world, screen), screen.GetProperty("list_cursor_calls").GetInt32()), table); break; }
             case "shop-buy-confirm" or "shop-buy-confirm-yes" or "shop-buy-cancel" or "shop-sell-confirm" or "shop-sell-cancel":
             {
                 var merchant = MenuProgram.Load(disc, 7); var shop = Merchant(disc, world, screen);
@@ -332,6 +339,11 @@ internal static class MenuDrawContracts
                 for (int slot = 0; slot < 3; slot++) if (state.Party[slot] >= 0) shopVram.Portrait(slot, state.Party[slot]);
                 var shop = Merchant(disc, world, screen);
                 shopVram.ShopBuyPage(MenuShopBuyScreen.View(disc, merchant, shop, 0), MenuText.For(disc));
+            }
+            else if (name.StartsWith("shop-sell-equipped", StringComparison.Ordinal))
+            {
+                for (int slot = 0; slot < 3; slot++) if (state.Party[slot] >= 0) shopVram.Portrait(slot, state.Party[slot]);
+                shopVram.MessageLines(MenuShopQuestionScreen.ChooseMember);
             }
             else if (name.StartsWith("shop-sell-", StringComparison.Ordinal) && !name.StartsWith("shop-sell-categories", StringComparison.Ordinal))
             {
