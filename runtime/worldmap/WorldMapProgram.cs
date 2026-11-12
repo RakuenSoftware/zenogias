@@ -209,6 +209,34 @@ public sealed class WorldMapProgram
     }
     private bool _surfaceVerified;
 
+    /// <summary>The instruction words <see cref="WorldMapPackage.GroundHeight"/> reimplements (80093978, 80093740): the split bit,
+    /// the corner bytes, the 0x10 edges, the triangle tables, the normal and plane calls and the final shift.</summary>
+    public void ExpectGroundHeight()
+    {
+        if (_groundVerified) return;
+        ExpectSurfaceHeight();
+        foreach (var (address, code) in new (long, uint)[]
+        {
+            (0x800939d8, 0x30420080), (0x800939e4, 0xafa00020), (0x800939f4, 0x00021300), (0x800939f8, 0xafa20020), (0x80093a00, 0x80820004), (0x80093a08, 0x00021300),
+            (0x80093a1c, 0x0c024dd0), (0x80093a2c, 0x0c024d77), (0x80093a3c, 0x000210c0), (0x800937b4, 0x8c42b254), (0x800937c8, 0x8c63b25c), (0x8009387c, 0x8c63b244),
+            (0x80093890, 0x8c63b24c), (0x800937e0, 0x24020010), (0x800937e8, 0x2402fff0), (0x80093804, 0x80820028), (0x8009381c, 0x80820024), (0x80093944, 0x0c012936), (0x80093950, 0x0c01235f),
+        })
+            if (Code(address) != code) throw new System.IO.InvalidDataException($"Unverified ground height routine: {address:x8} holds {Code(address):x8}, expected {code:x8}.");
+        _groundVerified = true;
+    }
+    private bool _groundVerified;
+
+    /// <summary>A routine's instruction words from <paramref name="start"/> up to <paramref name="end"/> (exclusive) hashed with
+    /// SHA-256: a conversion that inlines a routine's constants (with their addresses) checks the whole routine at once.</summary>
+    public string Digest(long start, long end)
+    {
+        var bytes = new byte[end - start];
+        for (long address = start; address < end; address += 4) System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan((int)(address - start)), Code(address));
+        return System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant()[..16];
+    }
+
+    /// <summary>Whether the range lies inside the program file's image (its code and initialised data, not the bss).</summary>
+    public bool InImage(long address, int size) { long offset = address - ProgramBase; return offset >= 0 && offset + size <= _program.Length; }
     public short Half(long address) => BinaryPrimitives.ReadInt16LittleEndian(_program.AsSpan(Offset(address, 2)));
     public int Word(long address) => BinaryPrimitives.ReadInt32LittleEndian(_program.AsSpan(Offset(address, 4)));
     public uint Code(long address) => BinaryPrimitives.ReadUInt32LittleEndian(_program.AsSpan(Offset(address, 4)));

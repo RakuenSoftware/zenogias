@@ -281,6 +281,9 @@ class Cutscene:
             record=box.read(LANDMARKS+index*0x54,0x54);parent=struct.unpack_from('<I',record,0x50)[0]
             instances.append(list(struct.unpack_from('<9h',record,0x20))+list(struct.unpack_from('<3i',record,8))+[(parent-LANDMARKS)//0x54 if parent else -1,struct.unpack_from('<h',record,0)[0]])
         words['instances']=instances
+        # [8009d148]: the streak lengths a task allocates on the heap (0xc0 halfwords), when it has.
+        lengths=box.word(0x8009d148)&0xffffffff
+        words['lengths']=list(struct.unpack('<192H',box.read(lengths,384))) if lengths else []
         words['calls']=self.log;self.log=[]
         return slots,words
 
@@ -342,6 +345,10 @@ LIMIT=4000
 # The kernel generator's seed word 8005a1fc (8003fa38) at the mode's start, per pad script: the C# owner draws from the
 # campaign's one generator (XenoWorld.NextRandom) started at the same seed.
 SEEDS={'look':0x2545f491,'still':0x1b873593}
+# The arrival's position word 8009d3d4 (+0x231e, stored by the entry 80070fd8, which the oracle does not run), per pad script:
+# set-ups, tasks and free routines that index a table by it see both values.
+ARRIVALS={'look':0,'still':1}
+ARRIVAL=0x8009d3d4
 
 
 def run(disc,mode,script,progress,audit=False):
@@ -349,7 +356,7 @@ def run(disc,mode,script,progress,audit=False):
     # 80071ef0 (the mode's init) loads the record's metadata and terrain (record mode + 1, 80071b9c): the chunk table
     # 8009c184 and width 8009d160 the terrain routines read (80093660, 80093a5c).
     box.load_map(RetailMap(disc,box.program,mode+1))
-    box.word(SEED,SEEDS[script])
+    box.word(SEED,SEEDS[script]);box.word(ARRIVAL,ARRIVALS[script])
     # Campaign words: story progress (field variable word 0, 0x8006ef64 = 0x80070000 - 0x109c); the rest zero, so the
     # minimap shows (+0x1842 = 0).
     state=bytearray(0x2400)
@@ -357,6 +364,9 @@ def run(disc,mode,script,progress,audit=False):
     # 80070ff4: the entry selects the map record (80071b9c: its files and the exit code 8009d7cc) before the loop.
     box.call(0x80071b9c,mode,progress)
     plan=cut.setup(mode,bytes(state),disc)
+    # 80097bc0 (run in the set-up) clears the chunk table 8009c184..8009c580 (80097c1c..80097c34) and the terrain window keep
+    # 800980d4 (stubbed: its CD requests) would load the chunks around the window into it; every chunk stays resident here.
+    box.write(0x8009c184,struct.pack('<256I',*(0x80100000+index*2048 for index in range(256))))
     # 800712d0..80071308: the frame loop starts with the draw buffer 8009bc40, buffer index 1 and the loop enabled.
     box.word(0x8009be3c,0x8009bc40);box.word(0x8009d7f0,1);box.word(ENABLED,1)
     if audit:cut.audit()
@@ -376,7 +386,7 @@ def run(disc,mode,script,progress,audit=False):
             else:ranges.append([address,address])
         for start,end in ranges:print(f'XENO_WORLDMAP_CUTSCENE_AUDIT mode={mode} {start:08x}..{end+3:08x}',flush=True)
     exit_=cut.leave(plan['free'])
-    return dict(mode=mode,script=script,seed=SEEDS[script],setup=plan['setup'],free=plan['free'],tasks=[[a,b] for a,b in plan['tasks']],calls=plan['calls'],frames=frames,exit=exit_)
+    return dict(mode=mode,script=script,seed=SEEDS[script],arrival=ARRIVALS[script],setup=plan['setup'],free=plan['free'],tasks=[[a,b] for a,b in plan['tasks']],calls=plan['calls'],frames=frames,exit=exit_)
 
 
 def main():
