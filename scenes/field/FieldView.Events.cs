@@ -64,7 +64,7 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
             var banks=new System.Collections.Generic.List<int>();
             for(int bank=0;bank<Definition.CharacterAssets.Length;bank++)if(!string.IsNullOrEmpty(Definition.CharacterAssets[bank]))banks.Add(bank);
             var mapDisc=_assets.Discs.Disc(mapHost.GetProperty("disc").GetInt32());
-            worldMapTasks=bindings.BindWorldMapTasks(owner,banks.ToArray(),WorldMapTasks.Music.Load(_assets.Sound(mapDisc),mapDisc,package.Program,package.Configuration),_worldMapArrival.Arrival);
+            worldMapTasks=bindings.BindWorldMapTasks(owner,banks.ToArray(),WorldMapTasks.Music.Load(_assets.Sound(mapDisc),mapDisc,package.Program,package.Configuration),_worldMapArrival.Arrival,_worldMapArrival.Position);
         }
         var catalog = program.GetProperty("catalog"); var programs = new FlowProgram<XenoWorld, XenoPresentation>[programSlots.IsEmpty?catalog.GetArrayLength():programSlots.Length]; int slot = 0;
         _scriptProgramNames=new string[programs.Length];
@@ -149,6 +149,8 @@ public partial class FieldView : IFlowPresentation<XenoPresentation>
         var events=ScriptEvents??throw new InvalidOperationException("The field has no source program.");
         // US800a5884: a picture leaving the screen is first drawn alone for four frames in which nothing updates.
         if (ScreenPicture is { Frozen: true } still) { still.EndTick(); return; }
+        // 8007634c: the map's pause holds the whole frame; only its start test runs (the press edges are spent).
+        if (WorldMapTasks is { Paused: true } paused) { paused.PauseFrame(events.World); _clearInputEdges!(events.World); return; }
         _sceneManager.RestorePresentationPoses();
         if (Encounter!=null) AdvanceBattle();
         // Retail 80078acc runs the clock (800a31e8) ahead of the frame's scripts.

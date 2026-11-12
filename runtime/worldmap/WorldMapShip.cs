@@ -83,6 +83,12 @@ public sealed class WorldMapShip
     /// <summary>This frame's accepted moving step in state 4, which calls the encounter step 8007528c (8008f488..8008f4a0).</summary>
     public bool Stepped { get; private set; }
     private int _vx, _vz;
+    /// <summary>The map's cylinders (8009be6c) the hull tests each accepted step against (8008c040: radius 0x40, height
+    /// 0x20, the hull's place 0x18000 above the ground or the sea); null where no object task registers one.</summary>
+    public WorldMapCylinders? Cylinders { get; set; }
+    /// <summary>8008e078 after the exit test: a cylinder hit (8009d738) whose owner is task slot 15 or 16 shows that object's
+    /// exit record (8009b6c4 / 8009b6d4, its name at +0xc) instead of the group's; null otherwise.</summary>
+    public WorldMapExit? ObjectExit { get; private set; }
 
     /// <summary>8008e2b0..8008e2fc (travel modes 4 and 5): state 3 at the arrival position with the arrival heading and the
     /// hull 0x40000 above the ground; the type's speed (800709f8).</summary>
@@ -120,6 +126,35 @@ public sealed class WorldMapShip
 
     private void ExitTest() => (ShownName, Message, Record) = _map.ExitShown(2, X, Z);
 
+    private WorldMapExitKind ShownKind() => ObjectExit is { } exit ? exit.Kind : _map.ExitGroups[2][Record].Kind;
+
+    /// <summary>8008c040 over the step's place: the hull's height is its lift above the ground (80093978, on land) or the
+    /// sea surface (80093a5c, at sea; the surface's +-32 units never decide a test at sea, which tests/validate_worldmap_sea_objects.py
+    /// checks for every test: the surface is taken as 0 there). True when the step stays inside a cylinder (hit 2).</summary>
+    private bool Blocked(int x, int z, bool land)
+    {
+        if (Cylinders is not { } cylinders) return false;
+        _map.Program.ExpectCylinders();
+        int y = cylinders.Count > 0 ? (land ? _map.GroundHeight(x, z) : 0) + _rules.DrivingLift : 0;
+        cylinders.Test(_map, x, y, z, 0x40, 0x20);
+        return cylinders.Hit == 2;
+    }
+
+    /// <summary>8008e078: after the group's exit test a cylinder hit by task slot 15 or 16 shows that object's exit.</summary>
+    private void ObjectExits()
+    {
+        ObjectExit = null;
+        if (Cylinders is not { Hit: not 0 } cylinders) return;
+        var program = _map.Program; program.ExpectCylinders();
+        long record = cylinders.Owner switch { 0xf => 0x8009b6c4, 0x10 => 0x8009b6d4, _ => 0 };
+        if (record == 0) return;
+        short H(int offset) => program.Half(record + offset);
+        int field = H(8), kind = H(14);
+        if ((uint)kind > 4) throw new System.IO.InvalidDataException($"The object exit record {record:x8} has kind {kind}.");
+        ObjectExit = new(H(0), H(2), H(4), H(6), field & 0x3fff, field & 0xc000, H(10), H(12), (WorldMapExitKind)kind);
+        ShownName = H(12); Record = -1;
+    }
+
     /// <summary>80090e14 (second half): circle in a shown exit -> 1, cross -> 4, triangle outside every exit and message
     /// region -> the bridge request (8009d804); else 0.</summary>
     public static int Input(int pressed, int shown, int message, out bool bridge)
@@ -156,7 +191,7 @@ public sealed class WorldMapShip
             {
                 // 8008eea0: a dock record (kind 2) starts the docking sequence (8008f2a4); any other exit hands over to the
                 // exit prompt (8008faac).
-                result = _map.ExitGroups[2][Record].Kind == WorldMapExitKind.Dock ? WorldMapShipEvent.Dock : WorldMapShipEvent.Exit;
+                result = ShownKind() == WorldMapExitKind.Dock ? WorldMapShipEvent.Dock : WorldMapShipEvent.Exit;
             }
             else if (input == 4)
             {
@@ -170,11 +205,11 @@ public sealed class WorldMapShip
                 Heading = Turn(Heading, travel.YggdrasilHeading, _rules.ShipTurn);
                 if (WorldMapMover.Step(_map, _mover, X, Z, ref _vx, ref _vz, _speed << 12, out int nx, out int nz))
                 {
-                    // 8008f0b4..8008f124: no cylinder of a configuration without object tasks can stop the hull (the parked
-                    // ship registers the only one, type 7, and only while parked).
-                    X = nx; Z = nz; Lift = _rules.DrivingLift;
+                    // 8008f0b4..8008f124: the hull 0x18000 above the ground at the step (80093978) is tested against the
+                    // registered cylinders; inside one (hit 2) it stays.
+                    if (!Blocked(nx, nz, true)) { X = nx; Z = nz; Lift = _rules.DrivingLift; }
                 }
-                ExitTest(); _vx = _vz = 0;
+                ExitTest(); ObjectExits(); _vx = _vz = 0;
                 // 8008f22c..8008f270: off the ship terrain the ship enters state 4 with the entry spray (effect 3).
                 if (_map.TerrainType(X, Z) != _rules.ShipTerrain) { State = 4; Spray = _rules.SeaSpray; }
             }
@@ -186,20 +221,19 @@ public sealed class WorldMapShip
             if (steering) { _vx = vx; _vz = vz; }
             int input = Input(pressed, ShownName, Message, out bool bridge);
             if (bridge) result = WorldMapShipEvent.Bridge;
-            if (input == 1) result = _map.ExitGroups[2][Record].Kind == WorldMapExitKind.Dock ? WorldMapShipEvent.Dock : WorldMapShipEvent.Exit;
+            if (input == 1) result = ShownKind() == WorldMapExitKind.Dock ? WorldMapShipEvent.Dock : WorldMapShipEvent.Exit;
             else
             {
                 // 8008f2ec..8008f36c the turn, 8008f374..8008f40c the step with its retry.
                 Heading = Turn(Heading, travel.YggdrasilHeading, _rules.ShipTurn);
                 bool accepted = WorldMapMover.Step(_map, _mover, X, Z, ref _vx, ref _vz, _speed << 12, out int nx, out int nz);
                 // 8008f418..8008f4ec: the hull rides 0x18000 above the sea surface (80093a5c) whether or not it moved; an
-                // accepted step that no registered cylinder stops (8008c040; no converted task registers one at sea) moves it,
+                // accepted step that no registered cylinder stops (8008c040, the hull 0x18000 above the surface) moves it,
                 // and a step with a velocity calls the encounter step.
                 Lift = _rules.DrivingLift;
-                if (accepted) { X = nx; Z = nz; Stepped = _vx != 0 || _vz != 0; }
-                // 8008f4f0..8008f534: the saved place, the exit test (group 2) and the moving objects' exits (8008e078, none
-                // without a cylinder hit).
-                ExitTest();
+                if (accepted && !Blocked(nx, nz, false)) { X = nx; Z = nz; Stepped = _vx != 0 || _vz != 0; }
+                // 8008f4f0..8008f534: the saved place, the exit test (group 2) and the moving objects' exits (8008e078).
+                ExitTest(); ObjectExits();
                 // 8008f588..8008f648: the spray counts down; a frame without a velocity ends the wake and the spray.
                 if (--Spray <= 0) Spray = 0;
                 if (_vx == 0 && _vz == 0) Spray = 0;
@@ -207,6 +241,9 @@ public sealed class WorldMapShip
                 // 8008f63c..8008f68c: the terrain test reads the mover's output (scratch 1f800090): the destination, or after a
                 // second refusal the second slide vector. On the ship terrain the ship returns to state 3.
                 if (_map.TerrainType(nx, nz) == _rules.ShipTerrain) State = 3;
+                // 8008f66c / 8008f688 -> 8008ec44: the frame's end empties the cylinder list (8009bd04 = 0); the objects that
+                // run after the ship register again before its next test.
+                if (Cylinders != null) Cylinders.Count = 0;
             }
         }
         else if (State == 0x14)
@@ -265,6 +302,14 @@ public sealed class WorldMapGear
         if (_rules.Trail is <= 0 or > 64 || (_rules.Trail & (_rules.Trail - 1)) != 0) throw new InvalidOperationException("The installed map has no party Gear trail.");
         X = place.X; Z = place.Z; Heading = place.Heading & 0xffff; State = 1;
         _trail = new (int, int, int)[_rules.Trail]; _cursor = 0; Array.Fill(_trail, (X, Z, Heading));
+    }
+
+    /// <summary>80075d4c: a parked Gear task is moved to its member when the slot boards (place +0x28.. and heading +0x58);
+    /// its phase and the leader's trail stay as they were.</summary>
+    public void Board(int x, int z, int heading)
+    {
+        if (State != 1) throw new InvalidOperationException($"A map Gear in state {State:x} cannot be boarded.");
+        X = x; Z = z; Heading = heading & 0xffff;
     }
 
     /// <summary>Travel mode once the Gear has the party (8008d340); 0 before.</summary>
@@ -374,6 +419,13 @@ public sealed class WorldMapGearFollower
     public WorldMapGearFollower(WorldMapControlRules rules, WorldMapGear leader, int task, WorldMapArrivalPlace place) : this(rules, null, leader, task)
     {
         X = place.X; Z = place.Z; Heading = place.Heading & 0xffff; State = 1;
+    }
+
+    /// <summary>80075d4c: as <see cref="WorldMapGear.Board"/> for a party Gear (task 5 or 6).</summary>
+    public void Board(int x, int z, int heading)
+    {
+        if (State != 1) throw new InvalidOperationException($"A party Gear in state {State:x} cannot be boarded.");
+        X = x; Z = z; Heading = heading & 0xffff;
     }
 
     public void Frame(WorldMapTravelState travel)

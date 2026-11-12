@@ -42,16 +42,23 @@ public sealed class WorldMapScene
     /// <summary>The minimap background (80073e30's semi-transparent abr 0 POLY_FT4): STP texels at alpha 128.</summary>
     public required RgbaImage MinimapPicture { get; init; }
 
+    /// <summary>The record's VRAM: its texture files b+3 then b+2, each a packed list of TIMs uploaded at their stored
+    /// rectangles.</summary>
+    public static PsxVram LoadVram(XenoDisc disc, WorldMapPackage map)
+    {
+        var vram = new PsxVram();
+        foreach (int number in new[] { 3, 2 })
+        {
+            var data = XenoDisc.Unpack(disc.File(map.Program.FileIndex(disc, map.Configuration, number)));
+            foreach (int offset in ResourceContainer.Offsets(data, 0, int.MaxValue / 4, ascending: false)) vram.Upload(PsxTim.Read(data, offset));
+        }
+        return vram;
+    }
+
     public static WorldMapScene Load(XenoDisc disc, WorldMapPackage map)
     {
         var program = map.Program;
-        var vram = new PsxVram();
-        // The map's texture files: b+3 then b+2, each a packed list of TIMs uploaded at their stored rectangles.
-        foreach (int number in new[] { 3, 2 })
-        {
-            var data = XenoDisc.Unpack(disc.File(program.FileIndex(disc, map.Configuration, number)));
-            foreach (int offset in ResourceContainer.Offsets(data, 0, int.MaxValue / 4, ascending: false)) vram.Upload(PsxTim.Read(data, offset));
-        }
+        var vram = LoadVram(disc, map);
         var pictures = new VramPictureSet(vram);
         var terrain = BuildTerrain(disc, map, pictures, out var vertices, out var triangles);
         var landmarks = BuildLandmarks(map, pictures);

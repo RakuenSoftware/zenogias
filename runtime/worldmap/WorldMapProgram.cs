@@ -177,6 +177,136 @@ public sealed class WorldMapProgram
         if (offset < 0 || offset + size > _program.Length) throw new InvalidDataException($"Address {address:x8} lies outside the world-map program.");
         return (int)offset;
     }
+    /// <summary>The map loop's pause gate (800716a0..80071704: fader 8009c178, leave 8009d804, loop 8009d554, due battle
+    /// 8009d80c, start 0x800 pressed) and the pause 8007634c (play-time word 80059488 kept and put back, voices 80037ee4 /
+    /// 80037e8c, the picture 8001fab4(0x88, 0x64), start ends the wait) that <see cref="WorldMapTasks"/> reimplements.</summary>
+    public void ExpectPause()
+    {
+        foreach (var (address, code) in new (long, uint)[]
+        {
+            (0x800716a0, 0x8c42c178), (0x800716b4, 0x8c42d804), (0x800716c8, 0x8c42d554), (0x800716dc, 0x8c42d80c), (0x800716f0, 0x9442bd10), (0x800716f8, 0x30420800),
+            (0x80071704, 0x0c01d8d3), (0x80076358, 0x8e319488), (0x800763c4, 0x0c00dfb9), (0x800763dc, 0x24040088), (0x800763e0, 0x0c007ead), (0x800763e4, 0x24050064),
+            (0x800764e4, 0x30420800), (0x800764f0, 0x0c00dfa3), (0x80076578, 0xac319488),
+        })
+            if (Code(address) != code) throw new System.IO.InvalidDataException($"Unverified map pause: {address:x8} holds {Code(address):x8}, expected {code:x8}.");
+    }
+
+    /// <summary>The instruction words <see cref="WorldMapPackage.SurfaceHeight"/> reimplements (80093a5c, 80093660, 800935dc):
+    /// the corner offsets, the wave shifts, the split bit, the triangle tables and the plane division.</summary>
+    public void ExpectSurfaceHeight()
+    {
+        if (_surfaceVerified) return;
+        foreach (var (address, code) in new (long, uint)[]
+        {
+            (0x80093a94, 0x00178cc2), (0x80093a98, 0x32310007), (0x80093a9c, 0x00119a40), (0x80093acc, 0x00021100), (0x80093ad0, 0x0002a0c3),
+            (0x80093b0c, 0x00071d03), (0x80093b04, 0x000210c0), (0x80093b54, 0x82c20004), (0x80093ba4, 0x82c20024), (0x80093be4, 0x82c20028),
+            (0x80093c30, 0x30420080), (0x80093c40, 0x8c42b254), (0x80093c54, 0x8c63b25c), (0x80093d00, 0x8c63b244), (0x80093d14, 0x8c63b24c),
+            (0x80093dd4, 0x0c012936), (0x80093de0, 0x0c01235f), (0x80093e44, 0x0c024d77), (0x80093e54, 0x00021300),
+            (0x80093674, 0x8c63d160), (0x80093724, 0x8c24c184), (0x80093618, 0x0043001a),
+        })
+            if (Code(address) != code) throw new System.IO.InvalidDataException($"Unverified surface height routine: {address:x8} holds {Code(address):x8}, expected {code:x8}.");
+        _surfaceVerified = true;
+    }
+    private bool _surfaceVerified;
+
+    /// <summary>The instruction words <see cref="WorldMapPackage.GroundHeight"/> reimplements (80093978, 80093740): the split bit,
+    /// the corner bytes, the 0x10 edges, the triangle tables, the normal and plane calls and the final shift.</summary>
+    public void ExpectGroundHeight()
+    {
+        if (_groundVerified) return;
+        ExpectSurfaceHeight();
+        foreach (var (address, code) in new (long, uint)[]
+        {
+            (0x800939d8, 0x30420080), (0x800939e4, 0xafa00020), (0x800939f4, 0x00021300), (0x800939f8, 0xafa20020), (0x80093a00, 0x80820004), (0x80093a08, 0x00021300),
+            (0x80093a1c, 0x0c024dd0), (0x80093a2c, 0x0c024d77), (0x80093a3c, 0x000210c0), (0x800937b4, 0x8c42b254), (0x800937c8, 0x8c63b25c), (0x8009387c, 0x8c63b244),
+            (0x80093890, 0x8c63b24c), (0x800937e0, 0x24020010), (0x800937e8, 0x2402fff0), (0x80093804, 0x80820028), (0x8009381c, 0x80820024), (0x80093944, 0x0c012936), (0x80093950, 0x0c01235f),
+        })
+            if (Code(address) != code) throw new System.IO.InvalidDataException($"Unverified ground height routine: {address:x8} holds {Code(address):x8}, expected {code:x8}.");
+        _groundVerified = true;
+    }
+    private bool _groundVerified;
+
+    /// <summary>A routine's instruction words from <paramref name="start"/> up to <paramref name="end"/> (exclusive) hashed with
+    /// SHA-256: a conversion that inlines a routine's constants (with their addresses) checks the whole routine at once.</summary>
+    public string Digest(long start, long end)
+    {
+        var bytes = new byte[end - start];
+        for (long address = start; address < end; address += 4) System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan((int)(address - start)), Code(address));
+        return System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant()[..16];
+    }
+
+    /// <summary>Whether the range lies inside the program file's image (its code and initialised data, not the bss).</summary>
+    public bool InImage(long address, int size) { long offset = address - ProgramBase; return offset >= 0 && offset + size <= _program.Length; }
+
+    /// <summary>The emitter routines <see cref="WorldMapEffects"/> reimplements: the table init 80088f64, start 80089160, stop
+    /// 800894c8, release 80089514, the spawn 80089748 and the move 80089580 (table words [8009bcc0] / [8009bdf4], the record
+    /// offsets, the draws, the kernel calls).</summary>
+    public void ExpectEffects()
+    {
+        if (_effectsVerified) return;
+        foreach (var (address, code) in new (long, uint)[]
+        {
+            (0x80088f70, 0x8c42bcc0), (0x80088fb4, 0x0c00c6f7), (0x80088fc0, 0xac22bdf4), (0x80089180, 0x8c63bcc0), (0x8008918c, 0x9122004f), (0x800891f4, 0x34420080),
+            (0x80089208, 0xa482fffa), (0x8008920c, 0xac83ffec), (0x800892a0, 0xacc0fffc), (0x80089318, 0xa482fffc), (0x800894fc, 0x3042007f), (0x80089540, 0x84a20002),
+            (0x80089554, 0xa4a00000), (0x80089788, 0x9223004b), (0x800897a0, 0x1040000d), (0x800897c8, 0x26b5ffff), (0x800897d8, 0x8622000e), (0x800897f4, 0x9622000c),
+            (0x80089808, 0x8622000a), (0x8008983c, 0x144000f0), (0x8008984c, 0xa4770000), (0x80089858, 0x0c012a4b), (0x80089868, 0x0c01273b), (0x80089884, 0x30420fff),
+            (0x80089888, 0x2442f800), (0x800898c0, 0x0c01235f), (0x800898f0, 0x0043001a), (0x80089924, 0x00450018), (0x80089b2c, 0x8e220030), (0x80089b84, 0x0c012ccb),
+            (0x80089be0, 0x3442009d), (0x80089bf4, 0x24420001), (0x80089c24, 0xae220000), (0x80089c3c, 0x0c022560), (0x800895a0, 0x00055403), (0x800895e8, 0x01cb7021),
+            (0x80089608, 0x94c40038), (0x8008964c, 0x00441021), (0x800896ac, 0x01421024), (0x8008970c, 0x9462000a), (0x80089714, 0x2442ffff),
+        })
+            if (Code(address) != code) throw new System.IO.InvalidDataException($"Unverified map effect emitters: {address:x8} holds {Code(address):x8}, expected {code:x8}.");
+        _effectsVerified = true;
+    }
+    private bool _effectsVerified;
+
+    /// <summary>The base matrix 8009a180 (identity in the installed program) the angle routine 80097070 starts from and the
+    /// object tasks copy.</summary>
+    public Xeno.Battling.BattlingMatrix BaseMatrixValue()
+    {
+        var m = new Xeno.Battling.BattlingMatrix();
+        m.M00 = Half(0x8009a180); m.M01 = Half(0x8009a182); m.M02 = Half(0x8009a184);
+        m.M10 = Half(0x8009a186); m.M11 = Half(0x8009a188); m.M12 = Half(0x8009a18a);
+        m.M20 = Half(0x8009a18c); m.M21 = Half(0x8009a18e); m.M22 = Half(0x8009a190);
+        m.Tx = Word(0x8009a194); m.Ty = Word(0x8009a198); m.Tz = Word(0x8009a19c);
+        return m;
+    }
+
+    /// <summary>80097070 over any matrix into an angle triple: false when its row 2 x and z are both 0 (the routine then
+    /// leaves the angles as they were). yaw = ratan2(m20, m22) &amp; 0xfff; the matrix times the base turned by the yaw
+    /// (RotMatrixY 8004afec, MulMatrix0 8004920c) gives pitch = ratan2(m12, m11); that times the base turned by the pitch
+    /// (RotMatrixX 8004ae4c) gives roll = -ratan2(m10, m11).</summary>
+    public bool AnglesOf(in Xeno.Battling.BattlingMatrix matrix, out short pitch, out short yaw, out short roll)
+    {
+        pitch = yaw = roll = 0;
+        if ((matrix.M20 | matrix.M22) == 0) return false;
+        var arctangent = Yggdrasil.Arctangent;
+        yaw = (short)(arctangent.Atan2(matrix.M20, matrix.M22) & 0xfff);
+        var turned = BaseMatrixValue(); Xeno.Battling.BattlingMath.RotMatrixY(yaw, ref turned);
+        var product = new Xeno.Battling.BattlingMatrix(); Xeno.Battling.BattlingMath.MulMatrix0(matrix, turned, ref product);
+        pitch = (short)arctangent.Atan2(product.M12, product.M11);
+        var tilted = BaseMatrixValue(); Xeno.Battling.BattlingMath.RotMatrixX(pitch, ref tilted);
+        var rolled = new Xeno.Battling.BattlingMatrix(); Xeno.Battling.BattlingMath.MulMatrix0(product, tilted, ref rolled);
+        roll = (short)-arctangent.Atan2(rolled.M10, rolled.M11);
+        return true;
+    }
+
+    /// <summary>The cylinders (8008bfd4 register into 8009be6c with the count 8009bd04 wrapping at 32; 8008c040 test), the
+    /// ship's own radius 0x40 / height 0x20 and lift 0x18000 (8008f0bc..8008f0cc, 8008f42c), and 8008e078 (the moving objects'
+    /// exits: hit byte 8009d738, owner 8009bd60 against slots 0xf and 0x10, their records 8009b6c4 / 8009b6d4 into 8009d7d8
+    /// and names 8009b6d0 / 8009b6e0 into 8009bd24).</summary>
+    public void ExpectCylinders()
+    {
+        foreach (var (address, code) in ObjectExitWords)
+            if (Code(address) != code) throw new System.IO.InvalidDataException($"Unverified cylinders / object exits: {address:x8} holds {Code(address):x8}, expected {code:x8}.");
+    }
+    private static readonly (long, uint)[] ObjectExitWords = [
+        (0x8008e07c, 0x9042d738), (0x8008e088, 0x2402000f), (0x8008e09c, 0x24020010), (0x8008e0b4, 0x9463b6d0), (0x8008e0bc, 0x2442b6c4), (0x8008e0cc, 0x9463b6e0),
+        (0x8008e0d4, 0x2442b6d4), (0x8008e0dc, 0xac22d7d8), (0x8008e0e4, 0xa423bd24), (0x8008bfdc, 0x2463be6c), (0x8008bfe4, 0x8508bd04), (0x8008c01c, 0x3108001f),
+        (0x8008c028, 0xac470010), (0x8008c02c, 0xa4460014), (0x8008c084, 0x8442bd04), (0x8008c08c, 0x2631be6c), (0x8008c0b0, 0x0064102a), (0x8008c0e8, 0x0062182a),
+        (0x8008c120, 0x0c024d4d), (0x8008c148, 0x0c012313), (0x8008c15c, 0x0083102a), (0x8008c168, 0x24620010), (0x8008c16c, 0x0082102a), (0x8008f0c8, 0x24050040),
+        (0x8008f0cc, 0x24060020), (0x8008f42c, 0x24050040), (0x8008f430, 0x24060020), (0x8008f0bc, 0x3c030001), (0x8008f0c0, 0x34638000),
+    ];
+
     public short Half(long address) => BinaryPrimitives.ReadInt16LittleEndian(_program.AsSpan(Offset(address, 2)));
     public int Word(long address) => BinaryPrimitives.ReadInt32LittleEndian(_program.AsSpan(Offset(address, 4)));
     public uint Code(long address) => BinaryPrimitives.ReadUInt32LittleEndian(_program.AsSpan(Offset(address, 4)));

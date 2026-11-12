@@ -17,7 +17,7 @@ namespace Xeno;
 /// <see cref="WorldMapYggdrasil"/>) and makes its engine calls through the scene's one binder per call path. It reads
 /// and changes the one campaign state; the party it draws is the campaign's live party.
 /// </summary>
-public sealed class WorldMapTasks
+public sealed partial class WorldMapTasks
 {
     /// <summary>
     /// The map's own music files, played through the one sound service: 800725d8..80072628 an arrival plays the map piece
@@ -57,7 +57,7 @@ public sealed class WorldMapTasks
     public bool MinimapDrawn => _cutscene == null || Array.Exists(_cutscene.Tasks, slot => slot.Update != 0 && slot.Task == WorldMapCutsceneRoutines.Draw.Map);
 
     internal WorldMapTasks(XenoSceneBindings bindings, XenoFieldState field, FieldScene scene, WorldMapEncounters owner, int[] characterBanks,
-        Func<string, Func<XenoWorld, XenoPresentation>> command, Func<XenoWorld, Error> step, List<JsonDocument> documents, Music music, WorldMapArrival? arrival = null)
+        Func<string, Func<XenoWorld, XenoPresentation>> command, Func<XenoWorld, Error> step, List<JsonDocument> documents, Music music, WorldMapArrival? arrival = null, int arrivalPosition = 0)
     {
         _music = music;
         _field = field; _scene = scene; _owner = owner; _map = owner.Package; _step = step; _documents = documents;
@@ -81,12 +81,13 @@ public sealed class WorldMapTasks
         }
         for (int group = 0; group < 3; group++) foreach (var exit in _map.ExitGroups[group]) if (exit.Kind is WorldMapExitKind.Confirm or WorldMapExitKind.Contact) Change(exit.Field | exit.FieldFlags, exit.Entry);
         if (_map.Yggdrasil is { } ygg) foreach (var departure in ygg.Departures.Values) Change(departure.Field, departure.Entry);
+        foreach (var exit in WorldMapSeaObjectSet.Exits(program)) Change(exit.Field | exit.FieldFlags, exit.Entry);
         // A cutscene mode (8..18: its own set-up routine in the mode table) runs its own program state; the field its free
         // routine returns to is bound now, before the bindings seal.
         int arrivalMode = (arrival?.Mode ?? 1) & 0x7fff;
         if (arrivalMode >= 8 && arrivalMode < program.Modes.Length && program.Modes[arrivalMode].Update != program.Modes[1].Update)
         {
-            _cutscene = WorldMapCutscene.Start(program, arrivalMode, _map);
+            _cutscene = WorldMapCutscene.Start(program, arrivalMode, _map, arrivalPosition);   // 8009d3d4: the arrival's +0x231e
             var (target, entry) = WorldMapCutsceneRoutines.Destination(_cutscene); Change(target, entry);
         }
         // The party's sprite banks (party members 0..2: actors 1..3).
@@ -160,7 +161,16 @@ public sealed class WorldMapTasks
     private void StartCutscene(XenoWorld world)
     {
         // 800721e4 / 80038428: the record's sound-effect set (map file b+6), registered for the tasks' sound calls.
-        if (_cutscene!.SoundSetRegistered) _soundSet = _music.Sound.RegisterSet(_music.MapFile(_cutscene.SoundSetFile));
+        // 8003fa38: the routines draw from the campaign's one generator.
+        _cutscene!.Random = world.NextRandom;
+        if (_cutscene.SoundSetRegistered) _soundSet = _music.Sound.RegisterSet(_music.MapFile(_cutscene.SoundSetFile));
+        // 80037fd8 / 80039850 / 80039a80: a set-up that loads the record's bank (b+4) and opens its music (b+5) plays it at
+        // its volume; the others keep the field's music playing.
+        if (_cutscene.MusicFile >= 0)
+        {
+            if (_cutscene.MusicBankFile != 4 || _cutscene.MusicFile != 5) throw new InvalidOperationException($"Cutscene mode {_cutscene.Mode} plays map files b+{_cutscene.MusicBankFile} / b+{_cutscene.MusicFile}, not the record's music.");
+            _music.Sound.PlayMusic(_music.Sequence, _music.Bank); _music.Sound.FadeMusic(_cutscene.MusicVolume, 0);
+        }
         foreach (string actor in new[] { "1", "2", "3" }) if (_scene.Actors.TryGetValue(actor, out var hidden)) hidden.Visible = false;
         _scene.SetControlEnabled(false);
         Run(world, _camera, "camera geometry");
@@ -189,12 +199,16 @@ public sealed class WorldMapTasks
     {
         foreach (var call in cutscene.Calls)
         {
-            if (call.Routine == WorldMapCutsceneRoutines.EmitterStart) continue;
+            // The map's effect emitters (80089160 start, 800894c8 stop, 80089514 release) have no drawn effect yet.
+            if (call.Routine is WorldMapCutsceneRoutines.EmitterStart or WorldMapCutsceneRoutines.EmitterStop or WorldMapCutsceneRoutines.EmitterRelease) continue;
+            // 8003a89c: the music's volume over frames.
+            if (call.Routine == WorldMapCutsceneRoutines.MusicVolume) { _music.Sound.FadeMusic(call.Arguments[0], call.Arguments[1]); continue; }
             var set = _soundSet ?? throw new InvalidOperationException($"Cutscene mode {cutscene.Mode} calls sound routine {call.Routine:x8} without a registered set.");
             var a = call.Arguments;
             switch (call.Routine)
             {
                 case WorldMapCutsceneRoutines.SoundStart: _music.Sound.PlaySetSound(set.Identifier, a[0]); break;
+                case WorldMapCutsceneRoutines.SoundStartFixed: _music.Sound.PlayFixedSetSound(set.Identifier, a[0]); break;
                 case WorldMapCutsceneRoutines.SoundVolume: _music.Sound.SetSetSoundLevel(set.Identifier, a[0], a[1]); break;
                 case WorldMapCutsceneRoutines.SoundFade: _music.Sound.SetSetSoundVolume(set.Identifier, a[0], a[1], a[2]); break;
                 default: throw new NotSupportedException($"Cutscene mode {cutscene.Mode}: call {call.Routine:x8} has no presentation.");
@@ -228,6 +242,7 @@ public sealed class WorldMapTasks
             var other => throw new InvalidOperationException($"Fader draw mode abr {other} (8009cca4) is not converted."),
         };
         PresentInstances(cutscene);
+        PresentEffects(cutscene);
         float level = cutscene.FadeLevel / 255f;
         error = _scene.SetScreenColorEffect(new Color(level, level, level, 1), 1, blend, releaseWhenZero: true);
         if (error != Error.Ok) throw new InvalidOperationException("The cutscene fader was refused: " + error);
@@ -257,6 +272,9 @@ public sealed class WorldMapTasks
                 var (parentBasis, parentOrigin) = Local(cutscene.Instances[instance.Parent]);
                 origin = parentBasis * origin + parentOrigin; basis = parentBasis * basis;
             }
+            // A model scaled to nothing (the wake's first frames, ScaleMatrix by 0) draws nothing.
+            if (Mathf.IsZeroApprox(basis.Determinant())) { node.Visible = false; continue; }
+            node.Visible = true;
             node.Basis = flip * basis * flip; node.Position = new Vector3(origin.X, -origin.Y, origin.Z) / 64f;
         }
     }
@@ -265,6 +283,7 @@ public sealed class WorldMapTasks
     public void Frame(XenoWorld world)
     {
         if (_cutscene is { } cutscene) { CutsceneFrame(world, cutscene); return; }
+        if (_paused) { PauseFrame(world); return; }
         if (_leaving || _battle) return;
         Run(world, _update, "party update");
         var stepped = _step(world); if (stepped != Error.Ok) throw new InvalidOperationException("World-map frame failed: " + stepped);
@@ -304,6 +323,7 @@ public sealed class WorldMapTasks
             for (int slot = 1; slot < 3; slot++) if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot) Character(world, (slot + 1).ToString(CultureInfo.InvariantCulture), slot);
             Character(world, "1", 0);
         }
+        PauseCheck(world);
     }
 
     private void Returned(XenoWorld world)
@@ -335,6 +355,7 @@ public sealed class WorldMapTasks
     /// confirm (8008c9b4 / 8008faac); a dock (kind 2) is the ship's own sequence.</summary>
     private void Exits(XenoWorld world)
     {
+        if (SeaObjectExit(world)) return;
         int group = _owner.ExitGroup, record = group >= 0 ? _map.ExitAt(group, _owner.X, _owner.Z) : -1;
         if ((group, record) != _inside)
         {

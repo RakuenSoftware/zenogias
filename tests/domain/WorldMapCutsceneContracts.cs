@@ -19,11 +19,13 @@ internal static class WorldMapCutsceneContracts
         var program = WorldMapProgram.Load(set.Disc(1));
         var packages = new System.Collections.Generic.Dictionary<int, WorldMapPackage>();
         WorldMapPackage Package(int mode) { int record = program.MapRecord(mode, 0); if (!packages.TryGetValue(record, out var package)) packages[record] = package = WorldMapPackage.Load(set, 1, record, program); return package; }
-        int cases = 0, frames = 0, slots = 0, instanceRecords = 0, calls = 0; var modes = new System.Collections.Generic.SortedSet<int>();
+        int cases = 0, frames = 0, slots = 0, instanceRecords = 0, calls = 0, effectFrames = 0; long liveParticles = 0; var modes = new System.Collections.Generic.SortedSet<int>();
         foreach (var expected in document.RootElement.EnumerateArray())
         {
             int mode = expected.GetProperty("mode").GetInt32(); string script = expected.GetProperty("script").GetString()!;
-            var map = WorldMapCutscene.Start(program, mode, Package(mode));
+            var map = WorldMapCutscene.Start(program, mode, Package(mode), expected.GetProperty("arrival").GetInt32());
+            // The kernel generator 8003fa38: the campaign's one generator started at the oracle's seed word 8005a1fc.
+            var world = new XenoWorld { RandomSeed = expected.GetProperty("seed").GetUInt32() }; map.Random = world.NextRandom;
             if (map.Routines.Update != expected.GetProperty("setup").GetUInt32() || map.Routines.Free != expected.GetProperty("free").GetUInt32()) throw new Exception($"Mode {mode}: routines {map.Routines.Update:x8}/{map.Routines.Free:x8} differ from the oracle's.");
             var registered = map.Tasks.Where(slot => slot.Update != 0).Select(slot => (slot.Init, slot.Update)).ToArray();
             var tasks = expected.GetProperty("tasks").EnumerateArray().Select(pair => (pair[0].GetUInt32(), pair[1].GetUInt32())).ToArray();
@@ -53,7 +55,7 @@ internal static class WorldMapCutsceneContracts
                 }
                 void One(string name, int mine) { int retail = (int)words.GetProperty(name).GetInt64(); if (mine != retail) throw new Exception($"{where}: {name} {mine}, retail {retail}."); }
                 Check("angles", [map.Pitch, map.Yaw, map.Roll]); Check("camera", map.Camera.Select(value => (int)value).ToArray()); Check("up", map.Up);
-                Check("focus", map.Focus[..3]); Check("target", map.Target[..3]);
+                Check("focus", map.Focus[..3]); Check("target", map.Target[..3]); Check("position", map.Position);
                 var view = map.View; Check("view", [view.M00, view.M01, view.M02, view.M10, view.M11, view.M12, view.M20, view.M21, view.M22, view.Tx, view.Ty, view.Tz]);
                 Check("window", map.Window);
                 var instances = words.GetProperty("instances").EnumerateArray().ToArray();
@@ -66,11 +68,20 @@ internal static class WorldMapCutsceneContracts
                     if (!mine.SequenceEqual(retail)) throw new Exception($"{where}: landmark instance {index} [{string.Join(',', mine)}], retail [{string.Join(',', retail)}].");
                     instanceRecords++;
                 }
+                if (words.TryGetProperty("lengths", out _)) Check("lengths", System.Array.ConvertAll(WorldMapCutsceneRoutines.Rain.Lengths(map) ?? [], value => (int)value));
                 if (Calls(map.Calls) != Retail(words.GetProperty("calls"))) throw new Exception($"{where}: calls [{Calls(map.Calls)}], retail [{Retail(words.GetProperty("calls"))}].");
                 calls += map.Calls.Count;
                 One("distance", map.Distance); One("fade_step", map.FadeStep); One("fade_colour", map.FadeBlend); One("fading", map.Fading);
                 if ((uint)map.Hook != words.GetProperty("hook").GetUInt32()) throw new Exception($"{where}: hook {map.Hook:x8}.");
+                if (words.TryGetProperty("effects", out var effects) && effects[0].GetString() != "")
+                {
+                    var (emitterDigest, particleDigest) = (map.Effects ?? throw new Exception($"{where}: retail runs emitters, the map has none.")).Digests();
+                    if (emitterDigest != effects[0].GetString() || particleDigest != effects[1].GetString() || map.Effects.Live != effects[2].GetInt32())
+                        throw new Exception($"{where}: emitters {emitterDigest} particles {particleDigest} live {map.Effects.Live}, retail {effects[0]} {effects[1]} {effects[2]}.");
+                    effectFrames++; liveParticles += map.Effects.Live;
+                }
                 One("clock", map.Clock); One("enabled", map.Enabled); One("exit_code", map.ExitCode);
+                if (world.RandomSeed != words.GetProperty("seed").GetUInt32()) throw new Exception($"{where}: random seed {world.RandomSeed:x8}, retail {words.GetProperty("seed").GetUInt32():x8}.");
                 frame++; frames++;
             }
             if (!map.Ended) throw new Exception($"Mode {mode} script {script}: the loop did not end where retail's did.");
@@ -92,7 +103,7 @@ internal static class WorldMapCutsceneContracts
             catch (Exception error) when (error is NotSupportedException or InvalidDataException) { result = "refused: " + error.Message; }
             Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_MODE mode={mode} setup={program.Modes[mode].Update:x8} free={program.Modes[mode].Free:x8} record={program.MapRecord(mode, 0)} base={program.MapRecords[program.MapRecord(mode, 0)].Base} {result}");
         }
-        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_CONTRACT_PASS converted_modes={converted}  cases={cases} frames={frames} task_records={slots} instance_records={instanceRecords} calls={calls} modes={string.Join(',', modes)}");
+        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_CONTRACT_PASS converted_modes={converted}  cases={cases} frames={frames} task_records={slots} instance_records={instanceRecords} calls={calls} effect_frames={effectFrames} live_particles={liveParticles} modes={string.Join(',', modes)}");
     }
     /// <summary>Every cutscene mode's set-up (8..18) as the shared set-up decodes it (WorldMapCutsceneRoutines.Stores)
     /// against the retail routine run by the oracle (--export-setups): the tasks it registers, in order, and every word it
@@ -128,4 +139,24 @@ internal static class WorldMapCutsceneContracts
         Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_SETUPS_PASS modes={matched} refused={refused} tasks={tasks} words={words}");
     }
 
+    /// <summary>The sea surface 80093a5c (<see cref="WorldMapPackage.SurfaceHeight"/>) against the retail routine run by the
+    /// oracle (--export-surface): random points of several records' terrain at random draw clocks and wave phases.</summary>
+    public static void Surface(string path, string discs)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        using var set = Xeno.Disc.XenoDiscSet.Open(discs);
+        var program = WorldMapProgram.Load(set.Disc(1));
+        var packages = new System.Collections.Generic.Dictionary<int, WorldMapPackage>();
+        int points = 0, nonzero = 0; var records = new System.Collections.Generic.SortedSet<int>();
+        foreach (var row in document.RootElement.EnumerateArray())
+        {
+            var v = row.EnumerateArray().Select(value => value.GetInt64()).ToArray();
+            int record = (int)v[0];
+            if (!packages.TryGetValue(record, out var package)) packages[record] = package = WorldMapPackage.Load(set, 1, record, program);
+            int mine = package.SurfaceHeight((int)v[1], (int)v[2], (int)v[3], (int)v[4]);
+            if (mine != (int)v[5]) throw new Exception($"Surface of record {record} at ({v[1]:x}, {v[2]:x}) clock {v[3]:x} phase {v[4]:x}: {mine:x}, retail {v[5]:x}.");
+            points++; if (mine != 0) nonzero++; records.Add(record);
+        }
+        Console.WriteLine($"XENO_WORLDMAP_SURFACE_PASS points={points} nonzero={nonzero} records={string.Join(',', records)}");
+    }
 }
