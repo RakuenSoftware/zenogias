@@ -190,6 +190,13 @@ internal static class MenuDrawContracts
             }
             // The merchant (tests/validate_shop_draw_retail.py, merchant 1): its first screen, cursor on Buy (801cc9xx starts it at 2).
             case "shop-main": MenuShopScreen.Main(MenuProgram.Load(disc, 7), XenoFont.Load(disc), 2, table); break;
+            case "shop-buy-confirm" or "shop-buy-confirm-yes" or "shop-buy-cancel":
+            {
+                var merchant = MenuProgram.Load(disc, 7); var shop = Merchant(disc, world, screen);
+                int message = MenuShopQuestionScreen.Message(shop.Page) ?? throw new Exception($"The merchant is on page {shop.Page}, not a question.");
+                uint? total = shop.Page == ShopPage.BuyConfirm ? shop.PurchaseTotal : shop.Page == ShopPage.SellConfirm ? shop.SaleTotal : null;
+                MenuShopQuestionScreen.Draw(merchant, XenoFont.Load(disc), message, shop.Confirmation, total, shop.Selection, table); break;
+            }
             case "shop-buy" or "shop-buy-chosen" or "shop-buy-weapon" or "shop-buy-scrolled": { var merchant = MenuProgram.Load(disc, 7); MenuShopBuyScreen.Draw(merchant, MenuShopBuyScreen.View(disc, merchant, Merchant(disc, world, screen), screen.GetProperty("list_cursor_calls").GetInt32()), table); break; }
             case "equip":
             {
@@ -308,7 +315,12 @@ internal static class MenuDrawContracts
         {
             var merchant = MenuProgram.Load(disc, 7); var shopVram = new MenuVram(merchant, XenoFont.Load(disc), disc);
             shopVram.MenuTexts(MenuShopScreen.ItemTextIds(merchant), MenuShopScreen.ItemRowBase);
-            if (name.StartsWith("shop-buy", StringComparison.Ordinal))
+            if (name is "shop-buy-confirm" or "shop-buy-confirm-yes" or "shop-buy-cancel")
+            {
+                var shop = Merchant(disc, world, screen);
+                shopVram.MessageLines(MenuShopQuestionScreen.Message(shop.Page)!.Value);
+            }
+            else if (name.StartsWith("shop-buy", StringComparison.Ordinal))
             {
                 for (int slot = 0; slot < 3; slot++) if (state.Party[slot] >= 0) shopVram.Portrait(slot, state.Party[slot]);
                 var shop = Merchant(disc, world, screen);

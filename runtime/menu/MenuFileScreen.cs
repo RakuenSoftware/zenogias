@@ -101,11 +101,11 @@ public static class MenuFileScreen
     /// 0, 0) / 801e920c / 801c851c: page 5, the CLUT of the line's parity, texels (0, 4eh + (line/2)*dh) to + (width, dh), at
     /// (84h, a0h + 10h*line); the width is the renderer's return.
     /// </summary>
-    public static void MessageLines(MenuProgram program, XenoFont font, int message, Action<MenuPacket> add)
+    public static void MessageLines(MenuProgram program, XenoFont font, int message, Action<MenuPacket> add, int left = 0x84, int top = 0xa0)
     {
         for (int line = 0; line < 3; line++)
         {
-            int width = MessageWidth(program, font, message + line), v = 0x4e + line / 2 * 0xd, x = 0x84, y = 0xa0 + 0x10 * line;
+            int width = MessageWidth(program, font, message + line), v = 0x4e + line / 2 * 0xd, x = left, y = top + 0x10 * line;
             add(MenuPacket.TexturedQuad([(x, y), (x + width, y), (x, y + 0xd), (x + width, y + 0xd)], [(0, v), (width, v), (0, v + 0xd), (width, v + 0xd)],
                 MenuPacket.Clut((line & 1) * 16, 0x1d1), MenuPacket.Page(0, 0, 0x140, 0), 0x808080, semi: false, raw: false));
         }
@@ -122,10 +122,10 @@ public static class MenuFileScreen
     /// <summary>
     /// The small cursor <paramref name="index"/> of 801d22f4(0): glyph 108h at half scale (800h) at (801e9a58[i], 801e9a68[i]).
     /// </summary>
-    public static MenuPacket SmallCursor(MenuProgram program, int index)
+    public static MenuPacket SmallCursor(MenuProgram program, int index, uint xTable = 0x801e9a58, uint yTable = 0x801e9a68)
     {
         MenuPacket? packet = null;
-        program.Glyphs.Emit(p => packet = p, 0x108, program.Word(0x801e9a58 + (uint)index * 4), program.Word(0x801e9a68 + (uint)index * 4), 0x800);
+        program.Glyphs.Emit(p => packet = p, 0x108, program.Word(xTable + (uint)index * 4), program.Word(yTable + (uint)index * 4), 0x800);
         return packet ?? throw new System.IO.InvalidDataException("The cursor glyph has no quad.");
     }
 

@@ -60,6 +60,7 @@ public partial class ShopMenu
         }
         else if (_merchant != null && _retailCanvas != null && state.Page == ShopPage.Buy && BuyView(state) is { } buy)
         {
+            // The list's labels share the strips of the first screen's and the question's (140h): rendered on every draw.
             if (!_portraitsLoaded)
             {
                 // 801c55e0..801c5814: the party slots' portraits (work[33ch]+30h..), as the main menu loads them.
@@ -72,6 +73,13 @@ public partial class ShopMenu
             // builders render them, then the frame is linked.
             _merchantVram!.ShopBuyPage(buy, MenuText.For(_merchantDisc!)); _retailPresenter.Invalidate();
             MenuShopBuyScreen.Draw(_merchant, buy, table);
+        }
+        else if (_merchant != null && _retailCanvas != null && MenuShopQuestionScreen.Message(state.Page) is int message)
+        {
+            // 801cba50 -> 801cb384: the question's three lines rendered into the message strips (140h, 4eh / 5bh).
+            if (_drawnPage != state.Page) { _merchantVram!.MessageLines(message); _retailPresenter.Invalidate(); }
+            uint? total = state.Page == ShopPage.BuyConfirm ? state.PurchaseTotal : state.Page == ShopPage.SellConfirm ? state.SaleTotal : null;
+            MenuShopQuestionScreen.Draw(_merchant, _merchantFont!, message, state.Confirmation, total, state.Selection, table);
         }
         else
         {

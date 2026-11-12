@@ -25,7 +25,11 @@ SCRIPTS = {'shop-main': [8] * 60, 'shop-buy': [8] * 40 + [4] + [8] * 60,
            'shop-buy-chosen': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 0, 8, 8, 1, 8, 8, 1, 8, 8, 1] + [8] * 20,
            # Merchant 3 (weapons, accessories, items): the cursor on its first weapon, then moved below the eighth row.
            'shop-buy-weapon': [8] * 40 + [4] + [8] * 60,
-           'shop-buy-scrolled': [8] * 40 + [4] + [8] * 60 + [1, 8, 8] * 8 + [8] * 20}
+           'shop-buy-scrolled': [8] * 40 + [4] + [8] * 60 + [1, 8, 8] * 8 + [8] * 20,
+           # One Aquasol chosen, then Confirm (the total question, cursor on No), Left (Yes); Cancel (cancel all purchases?).
+           'shop-buy-confirm': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 4] + [8] * 60,
+           'shop-buy-confirm-yes': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 4] + [8] * 60 + [2] + [8] * 20,
+           'shop-buy-cancel': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 5] + [8] * 60}
 MERCHANTS = {'shop-buy-weapon': 3, 'shop-buy-scrolled': 3}
 
 
