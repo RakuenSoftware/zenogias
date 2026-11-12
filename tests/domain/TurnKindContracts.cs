@@ -226,6 +226,41 @@ internal static class TurnKindContracts
             }
             world.EndBattle();
         }
+        int footRows = 0, footMoves = 0, footToGear = 0;
+        foreach (var item in root.GetProperty("foot_rows").EnumerateArray())
+        {
+            int index = footRows++, slot = item.GetProperty("slot").GetInt32(), target = item.GetProperty("target").GetInt32();
+            var world = NewWorld(); foreach (var member in world.Roster.Active) member.Gear.Id = 0; var battle = world.BeginBattle();
+            var rows = item.GetProperty("rows"); var members = item.GetProperty("members"); var mounted = item.GetProperty("mounted"); var spots = item.GetProperty("spots");
+            for (int n = 3; n < 11; n++) battle[n].SetEnemy(new CharacterState(n));
+            for (int n = 0; n < 11; n++) { battle[n].SetBody(mounted[n].GetInt32() != 0); battle[n].Row = rows[n].GetInt32(); battle[n].Member = members[n].GetInt32(); }
+            for (int n = 0; n < 32; n++) battle.Formations[n] = new() { Count = item.GetProperty("counts")[n].GetInt32(), MemberMask = item.GetProperty("masks")[n].GetInt32() };
+            battle.RowPositions = new System.Numerics.Vector3[8][];
+            for (int n = 0; n < 8; n++) { battle.RowPositions[n] = new System.Numerics.Vector3[8]; for (int k = 0; k < 8; k++) battle.RowPositions[n][k] = new(spots[n][2 * k].GetInt32() / 64f, 0, spots[n][2 * k + 1].GetInt32() / 64f); }
+            var home = battle[slot].Home; bool toGear = battle[target].Mounted;
+            var moved = battle.MoveRow(slot, target); if (!moved.Succeeded) throw new Exception($"Foot row case {index}: {moved.Error}");
+            var after = item.GetProperty("after");
+            void Same(string name, long port, long retail) { if (port != retail) throw new Exception($"Foot row case {index} (slot {slot} -> {target}): {name} {port:x}, retail {retail:x}."); }
+            for (int n = 0; n < 11; n++) { Same($"800c3eb4 slot {n}", battle[n].Row, after.GetProperty("rows")[n].GetInt32()); Same($"800c3eb5 slot {n}", battle[n].Member, after.GetProperty("members")[n].GetInt32()); }
+            for (int n = 0; n < 32; n++) { Same($"800d301c row {n}", battle.Formations[n].Count, after.GetProperty("counts")[n].GetInt32()); Same($"800d301d row {n}", battle.Formations[n].MemberMask, after.GetProperty("masks")[n].GetInt32()); }
+            if (battle[slot].Row != rows[slot].GetInt32())
+            {
+                Same("800c3ebe", (long)Math.Round(battle[slot].Home.X * 64), after.GetProperty("home")[0].GetInt32()); Same("800c3ec0", (long)Math.Round(battle[slot].Home.Z * 64), after.GetProperty("home")[1].GetInt32());
+                footMoves++; if (toGear) footToGear++;
+            }
+            world.EndBattle();
+        }
+        int approaches = 0, approachToGear = 0;
+        foreach (var item in root.GetProperty("approaches").EnumerateArray())
+        {
+            int slot = item.GetProperty("slot").GetInt32(), target = item.GetProperty("target").GetInt32();
+            var move = BattleEncounter.ApproachMove(item.GetProperty("delay").GetInt32(), item.GetProperty("mounted")[slot].GetInt32() != 0);
+            var calls = item.GetProperty("calls"); string retail = calls.GetArrayLength() == 0 ? "None" : calls[0].GetProperty("name").GetString() == "row" ? "Row" : "GearRow";
+            if (move.ToString() != retail || calls.GetArrayLength() > 1 || calls.GetArrayLength() == 1 && (calls[0].GetProperty("a0").GetInt32() != slot || calls[0].GetProperty("a1").GetInt32() != target))
+                throw new Exception($"Approach case {approaches}: port {move}, retail {item}.");
+            if (move == BattleEncounter.FirstMove.Row && item.GetProperty("mounted")[target].GetInt32() != 0) approachToGear++;
+            approaches++;
+        }
         int firstInputs = 0, firstGear = 0;
         foreach (var item in root.GetProperty("first_inputs").EnumerateArray())
         {
@@ -268,7 +303,7 @@ internal static class TurnKindContracts
         }
         if (dispatches < 100 || skipped == 0 || automaticTurns == 0 || attacks == 0 || ethers == 0 || guards == 0 || poorEthers == 0 || amounts == 0 || gears == 0 || boardings == 0 || chuchu == 0 || bart == 0 || bodyHeld == 0 || refusedPasses == 0 || emptyPasses == 0
             || gearMoves == 0 || firstGear == 0 || billy == 0 || chuchuTables == 0 || gearBodies == 0 || popups == gearBodies) throw new Exception($"Too few turn-kind cases of some kind: body_held={bodyHeld} refused={refusedPasses} empty={emptyPasses} gear_moves={gearMoves} first_gear={firstGear} billy={billy} chuchu={chuchuTables} gear_bodies={gearBodies}/{popups} chuchu_boardings={chuchu} bart={bart}.");
-        Console.WriteLine($"XENO_TURN_KIND_PASS dispatches={dispatches} skipped={skipped} automatic={automaticTurns} automatic_turns={automatic} attacks={attacks} ethers={ethers} gear_calls={gears} guards={guards} (poor_ethers={poorEthers}) endless_loops={hangs} turn_end_results={results} hp_ep={amounts} boardings={boardings} (loadout7={chuchu} loadout3={bart} field_bytes_set={fieldBytes} body_byte_held={bodyHeld}) follow_up_passes={followUps} (refused_at_ffffffff={refusedPasses} empty={emptyPasses}) s2_chain_instructions={chain.GetProperty("scanned").GetInt32()} field_bank={bankCases} gear_rows={gearRows} (moved={gearMoves}) first_inputs={firstInputs} (gear_row={firstGear}) command_tables={tables} (billy_ammo={billy} chuchu_mounted={chuchuTables}) popups={popups} (gear_body={gearBodies})");
+        Console.WriteLine($"XENO_TURN_KIND_PASS dispatches={dispatches} skipped={skipped} automatic={automaticTurns} automatic_turns={automatic} attacks={attacks} ethers={ethers} gear_calls={gears} guards={guards} (poor_ethers={poorEthers}) endless_loops={hangs} turn_end_results={results} hp_ep={amounts} boardings={boardings} (loadout7={chuchu} loadout3={bart} field_bytes_set={fieldBytes} body_byte_held={bodyHeld}) follow_up_passes={followUps} (refused_at_ffffffff={refusedPasses} empty={emptyPasses}) s2_chain_instructions={chain.GetProperty("scanned").GetInt32()} field_bank={bankCases} gear_rows={gearRows} (moved={gearMoves}) foot_rows={footRows} (moved={footMoves} to_gear_row={footToGear}) approaches={approaches} (foot_to_mounted={approachToGear}) first_inputs={firstInputs} (gear_row={firstGear}) command_tables={tables} (billy_ammo={billy} chuchu_mounted={chuchuTables}) popups={popups} (gear_body={gearBodies})");
     }
 
     /// <summary>All eleven characters in the roster (8006ecf4's ability records), the first three active.</summary>

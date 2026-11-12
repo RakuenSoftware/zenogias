@@ -22,6 +22,11 @@ Runs the battle overlay (disc 1 file 38, base 8006faf0, with the main executable
   (none), from the disc's field overlay (file 36), executable and battle overlay.
 * field_bank: field init 80070b3c..80070bb4 (field overlay) loads 800c3a68.. from the record's +1930h words: 800c3d64.
 * gear_rows: 800881b8(slot, target), the mounted row move, on random rows, counts and Gear spots.
+* foot_rows: 80087edc(slot, target), the on-foot row move, on random rows (eight), counts (0..5), member bytes, mounted
+  bytes and row spots (config +4 + row*20h).
+* approaches: 80078b34(slot, context, target), an approach / relocate of the plan, with 800877e0, 800bc404 and 800785d4
+  stubbed: the row move it calls (80087edc / 800881b8 / none) by the context's delay byte (800d2e60), the actor's mounted
+  byte and the target's.
 * first_inputs: 80087af0 up to 80085388: 800c3e18, the mounted byte and the character byte decide 80087edc / 800881b8.
 * command_tables: 800802bc..800804f0, the slot's command table with characters 4 and 7 and the ammunition bytes.
 * popups: 800be538(slot, hp, ep, fuel) with no drawing record or a Gear body record (+48 = 0): the numbers 800bd3ac starts
@@ -47,7 +52,7 @@ P = lambda address: address & 0x1fffffff
 # Calls of the automatic turn that only draw, move or wait: they return 0.
 STUBS = (0x80085350, 0x80071a08, 0x800baf48, 0x800716d8, 0x800bc404, 0x800877e0, 0x80080ae4, 0x800b89fc, 0x80080b64, 0x800bcd98, 0x80071a8c, 0x80071964, 0x80071ae0)
 RECORDED = {0x80087af0: 'attack', 0x8008add0: 'ether', 0x800826cc: 'gear', 0x80080160: 'command', 0x80080c94: 'automatic', 0x80079778: 'plays',
-            0x80087edc: 'row', 0x800881b8: 'gear_row', 0x800bd3ac: 'number', 0x800bf6f8: 'numbers', 0x800be790: 'frame', 0x800be0dc: 'popup_end'}
+            0x80087edc: 'row', 0x800881b8: 'gear_row', 0x800bd3ac: 'number', 0x800bf6f8: 'numbers', 0x800be790: 'frame', 0x800be0dc: 'popup_end', 0x800785d4: 'pack'}
 
 
 class Machine:
@@ -307,6 +312,35 @@ def main():
                               after=dict(rows=[m.r(RECORD + n * 0x1c, 1)[0] for n in range(11)], members=[m.r(RECORD + n * 0x1c + 1, 1)[0] for n in range(11)],
                                          home=list(struct.unpack('<hh', m.r(RECORD + slot * 0x1c + 0xa, 4))),
                                          counts=[m.r(ROWS + n * 4, 1)[0] for n in range(32)], masks=[m.r(ROWS + n * 4 + 1, 1)[0] for n in range(32)])))
+    foot_rows = []; frng = random.Random(0x7edc)
+    for index in range(count):
+        # 80087edc(slot, target), the on-foot row move (the target's row byte may be a Gear row).
+        m.reset(()); slot = frng.randrange(11); target = frng.randrange(11)
+        rows = [frng.randrange(8) for _ in range(11)]; members = [frng.randrange(4) for _ in range(11)]
+        if frng.random() < 0.15: rows[target] = rows[slot]
+        counts = [frng.choice([0, 1, 2, 3, 3, 4, 5]) for _ in range(32)]; masks = [frng.randrange(16) for _ in range(32)]
+        spots = [[frng.randrange(-3000, 3000) for _ in range(16)] for _ in range(8)]
+        mounted = [frng.choice([0, 0, 0, 1]) for n in range(11)]
+        for n in range(32): m.w(ROWS + n * 4, bytes([counts[n], masks[n]]))
+        for n in range(8): m.w(ROUTES + 4 + n * 0x20, struct.pack('<16h', *spots[n]))
+        for n in range(11): m.w(RECORD + n * 0x1c, bytes([rows[n], members[n]])); m.w(MOUNT + n * 8, bytes([mounted[n]]))
+        m.cpu.reg_write(UC_MIPS_REG_A1, target)
+        if not m.run(0x80087edc, RETURN, slot): raise RuntimeError('80087edc did not return')
+        foot_rows.append(dict(slot=slot, target=target, rows=rows, members=members, counts=counts, masks=masks, spots=spots, mounted=mounted,
+                              after=dict(rows=[m.r(RECORD + n * 0x1c, 1)[0] for n in range(11)], members=[m.r(RECORD + n * 0x1c + 1, 1)[0] for n in range(11)],
+                                         home=list(struct.unpack('<hh', m.r(RECORD + slot * 0x1c + 0xa, 4))),
+                                         counts=[m.r(ROWS + n * 4, 1)[0] for n in range(32)], masks=[m.r(ROWS + n * 4 + 1, 1)[0] for n in range(32)])))
+    approaches = []; arng = random.Random(0x8b34)
+    for index in range(count):
+        # 80078b34(slot, context, target): which row move the plan's approach calls.
+        m.reset({0x80087edc, 0x800881b8, 0x800785d4}); slot = arng.randrange(11); target = arng.randrange(11); context = arng.randrange(32)
+        delay = arng.choice([0, 1, 1, 2, arng.randrange(256)]); mounted = [arng.choice([0, 1, 2]) for _ in range(11)]
+        m.w(0x800d2e5e + context * 8, bytes([0, 0, delay, 0]) + struct.pack('<H', 1 << target))
+        for n in range(11): m.w(MOUNT + n * 8, bytes([mounted[n]]))
+        m.cpu.reg_write(UC_MIPS_REG_A1, context); m.cpu.reg_write(UC_MIPS_REG_A2, target)
+        if not m.run(0x80078b34, RETURN, slot): raise RuntimeError('80078b34 did not return')
+        moves = [dict(name=c['name'], a0=c['a0'], a1=c['a1']) for c in m.calls if c['name'] in ('row', 'gear_row')]
+        approaches.append(dict(slot=slot, target=target, delay=delay, mounted=mounted, calls=moves))
     first_inputs = []; irng = random.Random(0x7af0)
     for index in range(count):
         # 80087af0's head up to 80085388: the first input's row move.
@@ -355,7 +389,7 @@ def main():
                            after=dict(pose=m.r(BODY + 0xaf, 1)[0], program=struct.unpack('<I', m.r(BODY + 0x64, 4))[0])))
     chain = s2_chain(image); bank = field_bank(image, count)
     Path(out).write_text(json.dumps(dict(dispatch=dispatch, automatic=automatic, results=results, boarding=boarding, followups=followups,
-                                         gear_rows=gear_rows, first_inputs=first_inputs, command_tables=tables, popups=popups, s2_chain=chain, field_bank=bank)))
+                                         gear_rows=gear_rows, foot_rows=foot_rows, approaches=approaches, first_inputs=first_inputs, command_tables=tables, popups=popups, s2_chain=chain, field_bank=bank)))
     print(f's2 chain: {chain["scanned"]} instructions, s2 writers {chain["writers"]}, field loop 8007816c = {chain["field_loop_set"]}; '
           f'field bank: 80070b04 = {bank["restart_branch"]}, {sum(c["word"] == c["record"] for c in bank["cases"])}/{len(bank["cases"])} 800c3d64 = record +1930h+2fch')
     kinds = {}
