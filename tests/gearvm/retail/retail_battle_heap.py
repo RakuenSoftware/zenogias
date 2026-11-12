@@ -17,7 +17,7 @@ tests/fieldvm/retail_field_frame.py): CD reads, GPU calls, VSync, the GTE (tests
 executable's text, the overlay's text and any module read into 801e0000..), the pad (no buttons), the SPU transfer queue.
 
 usage: retail_battle_heap.py disc1.bin OUT.json --field=F --formation=N [--party=0,1] [--mounted=1,1] [--frames=N]
-       [--until-gears=N]  (stop N frames after the N-th Gear set up 800a979c returned)
+       [--until-gears=N]  (stop 4 frames after the N-th skeleton 8009ec4c, the arena's included)
 """
 import json, struct, sys, ctypes
 from pathlib import Path
@@ -35,6 +35,7 @@ BSS = (0x800c3a6c, 0x800d39f0)
 HEAP_BOOT, HEAP_TOP = 0x8006faf0, 0x801fc000
 ALLOC, ALLOC_RET, FREE, FREE_RET = 0x80031bdc, 0x80031f68, 0x800320e8, 0x80032184
 GEAR_SETUP = 0x800a979c
+SKELETON = 0x8009ec4c
 
 
 class Battle:
@@ -105,11 +106,20 @@ class Battle:
         S[0x80044ad8] = clear_ot; S[0x80044b70] = clear_ot_r; S[0x80044bd0] = draw_ot
         for a in (0x80044894, 0x800448f8, 0x8004495c, 0x80044764, 0x80044c44, 0x800445d0, 0x80044e9c, 0x80044534, 0x8004b4ac): S[a] = ret()
         S[0x8004b54c] = vsync
+        # HEAP_NODRAW=1: the Gears' draw loop 8009f844 returns at once (it allocates nothing; it only fills packets), which
+        # makes a run many times faster.
+        if os.environ.get('HEAP_NODRAW'): S[0x8009f844] = ret()
         for a in (0x800404d4, 0x800404e4): S[a] = ret(1)
-        self.watch = {ALLOC: self.on_alloc, ALLOC_RET: self.on_alloc_ret, FREE: self.on_free, FREE_RET: self.on_free_ret, GEAR_SETUP: self.on_gear}
+        self.watch = {ALLOC: self.on_alloc, ALLOC_RET: self.on_alloc_ret, FREE: self.on_free, FREE_RET: self.on_free_ret, GEAR_SETUP: self.on_gear, SKELETON: self.on_skeleton}
         for at in self.bios_calls: self.watch[at] = lambda m: m.reg_write(UC_MIPS_REG_PC, m.reg_read(UC_MIPS_REG_RA))
         for address in sorted(set(self.gte.ops) | {a - 4 for a in self.gte.ops} | set(S) | set(self.watch)): self.hook(address)
         self.trail = collections.deque(maxlen=60)
+        self.window_writes = collections.Counter()
+        if os.environ.get('HEAP_WINDOW'):
+            from unicorn import UC_HOOK_MEM_WRITE
+            w0, n = (int(v, 16) for v in os.environ['HEAP_WINDOW'].split(','))
+            def window(uc, access, address, size, value, data): self.window_writes['%08x+%x f%d' % (uc.reg_read(UC_MIPS_REG_PC), (address - P(w0)), self.frames)] += 1
+            c.hook_add(UC_HOOK_MEM_WRITE, window, begin=P(w0), end=P(w0) + n - 1)
         if os.environ.get('HEAP_WATCH'):
             from unicorn import UC_HOOK_MEM_WRITE
             w0, w1 = (int(v, 16) for v in os.environ['HEAP_WATCH'].split(','))
@@ -148,6 +158,8 @@ class Battle:
             p = nxt - 8; guard += 1
     def on_alloc(self, m):
         self.check('alloc')
+        # A Gear set-up (800a8bf0) starts with its controller: the heap as it finds it, for the set-up comparison.
+        if m.reg_read(UC_MIPS_REG_RA) - 8 == 0x800a8c8c: self.events.append(dict(op='heap', at='setup', blocks=self.walk(), tag=struct.unpack('<H', m.mem_read(P(GP + 0x1ac), 2))[0], dirty=self.w32(GP + 0x1bc)))
         self.pending = dict(op='alloc', size=self.a(0), mode=self.a(1), ra='%08x' % (m.reg_read(UC_MIPS_REG_RA) - 8),
                             tag=struct.unpack('<H', m.mem_read(P(GP + 0x1ac), 2))[0], kind=struct.unpack('<H', m.mem_read(P(GP + 0x1a8), 2))[0], frame=self.frames)
     def on_alloc_ret(self, m):
@@ -160,6 +172,8 @@ class Battle:
         if not f: return
         f['rc'] = m.reg_read(UC_MIPS_REG_V0) & 0xffffffff; self.events.append(f); self.pending_free = None
         if f['rc'] == 0: self.live.discard(int(f['at'], 16))
+    def on_skeleton(self, m):
+        self.skeletons = getattr(self, 'skeletons', 0) + 1; self.events.append(dict(op='skeleton', frame=self.frames, ra='%08x' % (m.reg_read(UC_MIPS_REG_RA) - 8)))
     def on_gear(self, m):
         self.gears += 1; self.events.append(dict(op='gear', slot=self.a(0), frame=self.frames))
 
@@ -239,7 +253,10 @@ class Battle:
             pc = c.reg_read(UC_MIPS_REG_PC)
             if os.environ.get('HEAP_PROGRESS'): print('CHUNK pc %08x ra %08x frames %d events %d gears %d' % (pc, c.reg_read(UC_MIPS_REG_RA), self.frames, len(self.events), self.gears), flush=True)
             if pc == RET: break
-            if self.gears >= until_gears and self.after_gears is None: self.after_gears = 4
+            if os.environ.get('HEAP_PROGRESS'):
+                for e in self.events[getattr(self, 'printed', 0):]: print('EVENT', json.dumps(e), flush=True)
+                self.printed = len(self.events)
+            if getattr(self, 'skeletons', 0) >= until_gears and self.after_gears is None: self.after_gears = int(os.environ.get('HEAP_AFTER', '4'))
             if self.after_gears is not None and self.after_gears <= 0: break
             idle = idle + 1 if self.frames == before else 0
             if idle > 4: print('STALL pc %08x ra %08x frames %d' % (pc, c.reg_read(UC_MIPS_REG_RA), self.frames), flush=True); break
@@ -252,6 +269,10 @@ def main():
     b = Battle(image, int(o['--field']), int(o['--formation']), party, mounted, int(o.get('--frames', '400')))
     b.boot(); b.run(int(o.get('--until-gears', '99')))
     events = b.events; events.append(dict(op='heap', blocks=b.walk()))
+    if os.environ.get('HEAP_WINDOW'):
+        w0, n = (int(v, 16) for v in os.environ['HEAP_WINDOW'].split(','))
+        events.append(dict(op='window', at='%08x' % w0, bytes=bytes(b.cpu.mem_read(P(w0), n)).hex(), writes=dict(b.window_writes)))
+        print('WINDOW', bytes(b.cpu.mem_read(P(w0), n)).hex()); print('WINDOW_WRITERS', sorted(set(k.split('+')[0] for k in b.window_writes)))
     json.dump(dict(field=b.field, formation=b.formation, party=party, mounted=mounted, frames=b.frames, gears=b.gears, events=events), open(out, 'w'), indent=0)
     allocs = sum(1 for e in events if e['op'] == 'alloc'); frees = sum(1 for e in events if e['op'] == 'free')
     print('RETAIL_BATTLE_HEAP field=%d formation=%d frames=%d gears=%d allocs=%d frees=%d' % (b.field, b.formation, b.frames, b.gears, allocs, frees))

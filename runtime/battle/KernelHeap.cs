@@ -82,19 +82,38 @@ public sealed class KernelHeap
         if (backing != null) Backing = backing;
         start &= ~3u; end &= ~3u;
         First = start + 8;
-        Write(start, Word.Of(end));
+        WriteNext(start, end);
         Write(start + 4, Keep(Read(start + 4), 0xfe1fffff & 0x03ffffff, 0x84000000));
         var endFlags = Read(end - 4);
         endFlags = Keep(endFlags, 0xfe1fffff, 0x00200000);
         endFlags = Keep(endFlags, 0x03ffffff, 0x80000000);
-        Write(end - 8, Word.Of(end)); Write(end - 4, endFlags);
+        WriteNext(end - 8, end); Write(end - 4, endFlags);
         Tag = 0xa; Kind = 0x20;
+    }
+
+    private KernelHeap() { }
+
+    /// <summary>A heap as a block list holds it (data address, next, flags, from the first block to the end block), with
+    /// the tag 1ac($gp) and the dirty flag: for comparing a routine's allocations with retail from the same state.</summary>
+    public static KernelHeap FromBlocks(IEnumerable<(uint Data, uint Next, uint Flags)> blocks, int tag, bool dirty, Func<uint, byte?>? backing = null)
+    {
+        var heap = new KernelHeap { Tag = tag, Dirty = dirty, Backing = backing ?? (static _ => null) };
+        bool first = true;
+        foreach (var (data, next, flags) in blocks)
+        {
+            if (first) { heap.First = data; first = false; }
+            heap.WriteNext(data - 8, next); heap.Write(data - 4, Word.Of(flags));
+        }
+        if (first) throw new ArgumentException("A heap needs at least its end block.");
+        return heap;
     }
 
     /// <summary>(word &amp; keep) | set, the kept bits as known as the word's.</summary>
     private static Word Keep(Word word, uint keep, uint set) => new((word.Value & keep) | set, (word.Known & keep) | ~keep);
 
     public uint Next(uint header) => Known(header, "next");
+    /// <summary>80031894(block): the block's capacity, next - block - 8.</summary>
+    public uint Capacity(uint block) => Next(block - 8) - block - 8;
     public uint FlagsOf(uint header) => Read(header + 4).Value;
     private uint Known(uint header, string what)
     {
@@ -163,9 +182,9 @@ public sealed class KernelHeap
         if (chosen < exact) return Take(exact, caller, owner, need);
         // 80031dfc: a block of the size at the top of the chosen one.
         uint top = Next(chosen), newData = top - (need + 8);
-        Write(newData - 8, Word.Of(top));
+        WriteNext(newData - 8, top);
         Write(newData - 4, Allocated(caller));
-        Write(chosen, Word.Of(newData));
+        WriteNext(chosen, newData);
         return Own(newData, need, owner);
     }
 
@@ -180,9 +199,9 @@ public sealed class KernelHeap
     private uint Split(uint header, uint data, uint need, uint caller, IKernelHeapContents? owner)
     {
         uint rest = data + need; var old = Read(header + 4);
-        Write(rest, Word.Of(Next(header)));
+        WriteNext(rest, Next(header));
         Write(rest + 4, old);
-        Write(header, Word.Of(rest + 8));
+        WriteNext(header, rest + 8);
         Write(header + 4, Allocated(caller));
         return Own(data, need, owner);
     }
@@ -231,7 +250,7 @@ public sealed class KernelHeap
                 if (HeaderTag(a1) == 0)
                 {
                     uint next = Next(a1);
-                    while (HeaderTag(next - 8) == 0) { next = Next(next - 8); Write(a1, Word.Of(next)); }
+                    while (HeaderTag(next - 8) == 0) { next = Next(next - 8); WriteNext(a1, next); }
                 }
                 uint following = Next(a1);
                 if (HeaderTag(following - 8) == EndTag) break;
@@ -247,9 +266,9 @@ public sealed class KernelHeap
         if (!(size + 0x10 < next - header - 0x10)) return 0;
         uint cut = block + size;
         Dirty = true;
-        Write(cut, Word.Of(next));
+        WriteNext(cut, next);
         Write(cut + 4, Word.Of(FreeFlags));
-        Write(header, Word.Of(cut + 8));
+        WriteNext(header, cut + 8);
         return header;
     }
 
@@ -271,7 +290,7 @@ public sealed class KernelHeap
         First = start + 8;
         var flags = Keep(Read(start + 4), 0xfe1fffff & 0x03ffffff, 0x84000000);
         uint next0 = Next(oldFirst - 8);
-        Write(start + 4, flags); Write(start, Word.Of(next0));
+        Write(start + 4, flags); WriteNext(start, next0);
     }
 
     /// <summary>8003218c(tag): every block of the tag freed.</summary>
@@ -288,7 +307,14 @@ public sealed class KernelHeap
         }
     }
 
-    private void Write(uint address, Word word) => _words[address] = (word, ++_sequence);
+    private void Write(uint address, Word word) { _words[address] = (word, ++_sequence); _nextWords.Remove(address); }
+    private void WriteNext(uint address, uint next) { _words[address] = (Word.Of(next), ++_sequence); _nextWords.Add(address); }
+    private readonly HashSet<uint> _nextWords = new();
+
+    /// <summary>The heap's addresses are the model's own, not retail's (the allocations before it are not modelled): the
+    /// blocks' places relative to each other are retail's, a header's next word (an absolute address) is not known to a
+    /// reader (<see cref="ByteAt"/>).</summary>
+    public bool AddressesNominal { get; init; }
 
     /// <summary>The word at <paramref name="address"/> (4-aligned) as the model holds it: a header word the heap wrote last
     /// with its known bits, else the bytes of whatever lies there.</summary>
@@ -334,6 +360,7 @@ public sealed class KernelHeap
             if (header is { } h)
             {
                 writer = $"heap header word {address & ~3u:x8}";
+                if (AddressesNominal && _nextWords.Contains(address & ~3u)) { writer += " (a block's next address; the battle's absolute addresses are not modelled)"; return null; }
                 return (h.Known >> shift & 0xff) == 0xff ? (byte)(h.Value >> shift) : null;
             }
             if (span == null) { writer = BackingName; return Backing(address); }

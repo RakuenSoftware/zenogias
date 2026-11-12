@@ -17,6 +17,17 @@ public sealed partial class BattleGears : IGearHost
     /// <summary>800d3368[20h]: the combatants' controllers (slots below 11), their clones (13h..1eh) and effect slots.</summary>
     public readonly GearController?[] Controllers = new GearController?[0x20];
     public readonly GearRigData?[] Rigs = new GearRigData?[0x20];
+    /// <summary>
+    /// The battle heap (80031bdc) as far as it is modelled: from the module switch the heap starts after the battle's BSS
+    /// (80019bdc: 80031b10(800d39f0 + 4)) and reaches the boot's end block (801fc000). The battle start's allocations before
+    /// the Gear set-ups (80070f40's buffers, the loader module 801e4000's, the event module's: retail/retail_battle_heap.py
+    /// lists them) are not modelled: they are all taken from the bottom before the first set-up and none is freed before
+    /// it (the temporaries come from the top), so each set-up lays its blocks out at the free tail exactly as here, while
+    /// absolute addresses (the headers' next words) are not known (<see cref="KernelHeap.AddressesNominal"/>).
+    /// </summary>
+    public readonly KernelHeap Heap = new(0x800d39f4, 0x801fc000) { AddressesNominal = true };
+    /// <summary>Each slot's set-up blocks on <see cref="Heap"/>.</summary>
+    public readonly GearSetupHeap?[] SetUpBlocks = new GearSetupHeap?[0x20];
     private readonly BattleEncounter _encounter;
     private readonly BattleTerrain _terrain;
     private readonly Func<int> _random;
@@ -75,6 +86,9 @@ public sealed partial class BattleGears : IGearHost
     {
         Rigs[slot] = rig;
         var skeleton = GearSkeleton.FromRig(rig);
+        // 800a8bf0's heap blocks, in its order (GearSetupHeap): what a retail read past the skeleton finds.
+        SetUpBlocks[slot]?.Release(Heap);
+        SetUpBlocks[slot] = GearSetupHeap.SetUp(Heap, rig, skeleton, $"slot {slot}");
         var controller = new GearController { Skeleton = skeleton, Name = $"slot {slot}", Slot = slot };
         controller.Programs = animation => animation < 0x50 ? rig.Program(animation) : BundleProgram(controller, animation);
         // 800a8bf0 from 800bb540 -> 800a979c (setup flags 0): the configuration record, the motion scale times the

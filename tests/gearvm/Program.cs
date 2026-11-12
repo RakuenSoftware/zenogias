@@ -23,6 +23,7 @@ internal static class Program
             "updates" => UpdateCases.Run(args[1]),
             "records" => RecordCases.Run(args[1]),
             "heap" => HeapCases.Run(args[1]),
+            "setupheap" => SetupHeapCases.Run(args[1], int.Parse(args[2]), int.Parse(args[3])),
             "arch" => Xeno.Tests.BattleVm.ArchitectureRules.Run(args.Length > 1 ? args[1] : root),
             "scan" => GearScan.Run(args.Length > 2 && args[1] == "--report" ? args[2] : "/home/virant/dev/wol/xeno-agents/OPCODES_BATTLE.md"),
             _ => 2,
