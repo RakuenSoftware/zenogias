@@ -127,6 +127,11 @@ public partial class ValidateDiscMenus : Node
             await Tap("ui_accept"); for (int frame = 0; loop.Shop.Opening; frame++) { if (frame == 20) await Capture("shop-buy-entering"); await Frame(); if (frame > 600) throw new Exception("Buy's entry never ended."); }
             await Seconds(0.3); await Capture("shop-buy");
             GD.Print($"DISC_MENUS shop_frame page=buy lines={loop.Shop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1} drawn_by={(loop.Shop.DrawnFrame != null ? "menu_program" : "field_drawings")}");
+            // Cancel leaves Buy's list (its one leaving frame), the first screen's arc undimmed; then Buy again.
+            await Tap("ui_cancel"); for (int frame = 0; loop.Shop.Opening; frame++) { await Frame(); if (frame > 60) throw new Exception("Buy's leaving frame never ended."); }
+            await Seconds(0.2); await Capture("shop-buy-closed"); GD.Print($"DISC_MENUS shop_frame page={shop.Page} after_buy_cancel lines={loop.Shop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1}");
+            await Tap("ui_accept"); for (int frame = 0; loop.Shop.Opening; frame++) { await Frame(); if (frame > 600) throw new Exception("Buy's entry never ended."); }
+            await Seconds(0.2);
             uint gold = shop.MoneyOwned; int item = shop.Catalog.Stock[0].Item, owned = shop.Owned(0);
             await Tap("ui_right"); await Tap("ui_accept"); await Tap("ui_left"); await Seconds(0.2); await Capture("shop-confirm");
             GD.Print($"DISC_MENUS shop_frame page={shop.Page} lines={loop.Shop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1} drawn_by={(loop.Shop.DrawnFrame != null ? "menu_program" : "field_drawings")}");
@@ -139,7 +144,9 @@ public partial class ValidateDiscMenus : Node
             string ShopFrame(string page) => $"DISC_MENUS shop_frame page={page} state={shop.Page} lines={loop.Shop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1} drawn_by={(loop.Shop.DrawnFrame != null ? "menu_program" : "none")}";
             while (shop.Selection != 1) await Tap("ui_down");
             await Tap("ui_accept"); await Seconds(0.3); await Capture("shop-sell-categories"); GD.Print(ShopFrame("sell_categories"));
-            await Tap("ui_accept"); await Seconds(0.3); await Capture("shop-sell"); GD.Print(ShopFrame("sell"));
+            // Sell's list entry (801d0e68: the portraits, the zoom) loses presses until its loop runs.
+            await Tap("ui_accept"); for (int frame = 0; loop.Shop.Opening; frame++) { if (frame is 6 or 20) await Capture($"shop-sell-entering-{frame}"); await Frame(); if (frame > 600) throw new Exception("Sell's entry never ended."); }
+            await Seconds(0.3); await Capture("shop-sell"); GD.Print(ShopFrame("sell"));
             await Tap("ui_right"); await Seconds(0.2); await Capture("shop-sell-chosen"); GD.Print(ShopFrame("sell_chosen"));
             uint beforeSale = world.Gold; int held = world.Inventory.Quantity(item);
             await Tap("ui_accept"); await Seconds(0.2); await Tap("ui_left"); await Seconds(0.2); await Capture("shop-sell-confirm"); GD.Print(ShopFrame("sell_confirm"));
