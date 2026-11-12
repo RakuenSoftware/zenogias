@@ -54,6 +54,9 @@ public sealed class WorldMapProgram
     public int CameraPitch { get; }
     public int Projection { get; }
     public int LandmarkCollisionFlag { get; }
+    /// <summary>The configuration in which the playable set-up sets 80059179 to 1, so the frame loop never serves L2+R2
+    /// (80072910..80072938, 800714c8).</summary>
+    public int GearGateConfiguration { get; }
     /// <summary>The landmark instance the map's init hides: 800847f0..800847f4 store 1 into instance +0 at offset
     /// imm / 0x54 (instances are 0x54 bytes, 800847a8), and the draw loop 800848f4 skips an instance whose +0 is set
     /// (800849bc..800849c4).</summary>
@@ -156,6 +159,13 @@ public sealed class WorldMapProgram
         }
         Tasks = tasks.ToArray();
         if (Tasks.Length != 15 || Tasks[7] != (0x8008e190, 0x8008e76c) || Tasks[12] != (0x80092be4, 0x80092c70)) throw new InvalidDataException("Unverified world-map task list (0x80099e8c): 15 tasks with the Yggdrasil at 7 and the exit prompt at 12.");
+        // 80059179 on the map (the main menu's body byte, which the frame loop's L2+R2 test 800714c8..800714d4 also reads): the
+        // playable set-up clears it (80072918) and, when the configuration index 8009c610 (80071bf0) is 0, starts emitter 0xe
+        // and sets it to 1 (8007291c..80072938). The map menu (800758c0) saves and restores it around the menu (80075920,
+        // 80075d28); no other map routine writes it.
+        Expect("map body byte", (0x80072910, 0x8c42c610), (0x80072918, 0xa0209179), (0x8007291c, 0x14400007), (0x80072920, 0x2404000e), (0x80072930, 0x24020001),
+            (0x80072938, 0xa0229179), (0x800714cc, 0x90429179), (0x800714d4, 0x1440006f), (0x80071bf0, 0x2482ffff), (0x80071bf8, 0xac22c610));
+        GearGateConfiguration = 0;
         Minimap = ReadMinimap();
         Yggdrasil = ReadYggdrasil(executable);
         Controls = ReadControls(Yggdrasil.Arctangent);

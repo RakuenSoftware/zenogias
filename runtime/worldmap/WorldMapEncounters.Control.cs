@@ -76,11 +76,16 @@ public sealed partial class WorldMapEncounters
     /// seat anyone is refused.</summary>
     public void FootToggle(XenoWorld world, int held, bool exitShown)
     {
-        if (!Toggle(held) || FadeFrames > 0 || exitShown || Due != 0) return;
+        if (!Toggle(held) || BodyByte != 0 || FadeFrames > 0 || exitShown || Due != 0) return;
         for (int slot = 0; slot < 3; slot++)
             if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { } member && (uint)member.Gear.Id < (uint)world.Gears.Length)
                 throw new NotSupportedException("Boarding the Gears on foot (L2+R2: 80071594..80071680, 80075d4c) is not converted.");
     }
+
+    /// <summary>80059179 as the playable set-up leaves it (80072918..80072938): 1 in the configuration whose index is
+    /// <see cref="WorldMapProgram.GearGateConfiguration"/>, else 0; the frame loop serves L2+R2 only while it is 0
+    /// (800714c8). (The map menu changes it only while the menu is open, 80075920 / 80075d28.)</summary>
+    public int BodyByte => Package.Configuration == Package.Program.GearGateConfiguration ? 1 : 0;
 
     /// <summary>Variable words 21..29 (+0x195a): per party slot {field the Gear stands in (0x400 the map), x, z} in map units.</summary>
     public const int GearWords = 0x2a;
@@ -138,7 +143,7 @@ public sealed partial class WorldMapEncounters
         // 800714c8..80071564: the mount toggle the Gear's pad read raised (80090a18: L2 and R2 newly held together) is served
         // after the tasks when nothing else holds the party: no fade, no shown exit or message, no encounter due this frame
         // (8009d80c), and the party not on terrain 4 (80071578..8007158c).
-        if (Gear is { PadRead: true } mover && Toggle(held) && FadeFrames == 0 && mover.ShownName == -1 && mover.Message == -1 && Due == 0 && Package.TerrainType(mover.X, mover.Z) != 4)
+        if (Gear is { PadRead: true } mover && Toggle(held) && BodyByte == 0 && FadeFrames == 0 && mover.ShownName == -1 && mover.Message == -1 && Due == 0 && Package.TerrainType(mover.X, mover.Z) != 4)
         {
             Dismount(world); happened = WorldMapShipEvent.Dismounted;
         }

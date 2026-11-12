@@ -289,12 +289,14 @@ public sealed class WorldMapTasks
         if (_mounted && _owner.Mounted == 0)
         {
             _mounted = false;
+            // The leader is drawn on foot again first: the party character binding (field OP16) stands a character at the
+            // scene's entry, so the owner's place is applied after it (the map draws the leader where task 1 keeps it).
+            foreach (string follower in new[] { "2", "3" }) if (_scene.Actors.TryGetValue(follower, out var body)) body.Visible = false;
+            Character(world, "1", 0);
             var at = new Vector3(_owner.X / 4096f / 64f, 0, -_owner.Z / 4096f / 64f); var ground = _scene.SurfacePosition(at);
             if (ground.Ok) at.Y = ground.Position.Y;
             if (_scene.SetActorPosition(_scene.PlayerId, at) != Error.Ok) throw new InvalidOperationException("The party leader could not stand where its Gear was.");
             _scene.SetControlEnabled(true);
-            foreach (string follower in new[] { "2", "3" }) if (_scene.Actors.TryGetValue(follower, out var body)) body.Visible = false;
-            Character(world, "1", 0);
         }
         if (!_mounted && _owner.Mounted == 1)
         {
