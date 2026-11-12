@@ -336,6 +336,7 @@ public sealed partial class WorldMapEncounters
     private void FootTasks(XenoWorld world, int x, int z)
     {
         if (Trail == null || Gear != null) return;
+        if (ResumeFrame(world)) return;
         if (Ship?.Cylinders is { } cylinders)
         {
             Package.Program.ExpectCylinders(); Package.Program.ExpectPartyMembers();
@@ -344,6 +345,23 @@ public sealed partial class WorldMapEncounters
         _partyX = x; _partyZ = z;
         PartyTasks(world, null);
         Ship?.ParkedFrame(world.WorldMap, world.PartyCount);
+    }
+
+    private bool _resume;
+    /// <summary>The return from a battle (8007565c restores the task list; the set-up's branch 80072784..8007280c registers
+    /// each fixed slot's resume routine): the next map frame runs those instead of the updates.</summary>
+    public void ResumeTasks() => _resume = true;
+
+    /// <summary>The resume frame: the members (8008b498 / 8008bd1c) and the ship (8008e4f4) as converted; the Gear tasks' resumes
+    /// (8008c6ec / 8008d520 / 8008de9c re-run 8008c364 for their slot) leave a parked Gear where its words keep it and are run
+    /// here as no update. The leader's (8008a52c) does not move it.</summary>
+    private bool ResumeFrame(XenoWorld world)
+    {
+        if (!_resume) return false;
+        _resume = false;
+        foreach (var member in Members) member?.Resume();
+        Ship?.Resume(TravelMode);
+        return true;
     }
 
     /// <summary>Tasks 2 and 3, then 4 (the leader's Gear, run by <paramref name="leader"/> when it rides) and 5, 6, in the
@@ -371,6 +389,7 @@ public sealed partial class WorldMapEncounters
         if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _entered = true; }
         if (FadeFrames > 0) FadeFrames--;
         bool stepped = false; var happened = WorldMapShipEvent.None;
+        if (ResumeFrame(world)) { Due = 0; return happened; }
         if (Gear is { } gear)
         {
             // Tasks 2, 3, 4, 5, 6 and then the parked ship (7) in the runner's order (80099e8c).

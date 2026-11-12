@@ -143,6 +143,10 @@ public sealed class WorldMapPartyMember
         }
     }
 
+    /// <summary>8008b498 / 8008bd1c, the resume routines after a battle (registered by 800727a4 / 800727b4): the sprite is made
+    /// again at animation 0; nothing else changes and the update does not run that frame.</summary>
+    public void Resume() => Pose = 0;
+
     /// <summary>80075d4c for a slot that left its Gear: the member stands at its Gear task's place with its +0x58.</summary>
     public void Leave(int x, int z, int spacing) { X = x; Z = z; Spacing = spacing; }
 }

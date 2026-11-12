@@ -263,6 +263,7 @@ internal static class WorldMapGearContracts
                     if (owner.Gear != null || owner.Ship is { State: not (0 or 1) } || owner.Ship is { Wait: > 0 } || owner.Stranded) owner.AdvanceControl(world, held, pressed, 0, false);
                     else { var lead = f.GetProperty("tasks")[0]; owner.Advance(world, I(lead, X), I(lead, Z), I(lead, Heading), false); }
                 }
+                else if (kind == "resume") owner.ResumeTasks();
                 else if (kind == "toggle" && owner.Gear == null)
                 {
                     var lead = f.GetProperty("tasks")[0]; owner.FadeFrames = 0;

@@ -191,6 +191,21 @@ public sealed class WorldMapShip
     /// in the same frame. Otherwise states 0 and 1 (8008eb30) stand the hull <see cref="WorldMapControlRules.ParkedLift"/> off
     /// the ground (+0x2c = 80093978 - 0x1000) and register its cylinder (8008bfd4, owner 7) there. The saved cells follow
     /// (80090620). Returns true on boarding.</summary>
+    /// <summary>8008e4f4, the ship's resume routine the set-up registers on the return from a battle (80072804..8007280c): run
+    /// once instead of the update. It places instance 0 at the hull with the task's +0x24 and, by travel mode (table 80070a30):
+    /// 1 the height on the ground (80093978, 8008e5a8), 2 and 3 the same with phase 1 (8008e5b8), 4 and 5 instances 1..3 hidden
+    /// (8008e5d8), 6 and 7 shown (8008e5f4). The ship does not move and its saved cells are not stored.</summary>
+    public void Resume(int travelMode)
+    {
+        switch (travelMode)
+        {
+            case 1: Y = _map.GroundHeight(X, Z); Lift = 0; break;
+            case 2 or 3: Y = _map.GroundHeight(X, Z); Lift = 0; State = 1; break;
+            case 4 or 5: PartsHidden = true; break;
+            case 6 or 7: PartsHidden = false; break;
+        }
+    }
+
     public bool ParkedFrame(WorldMapTravelState travel, int party)
     {
         bool boarded = false; int wait = 0;

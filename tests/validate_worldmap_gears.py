@@ -109,6 +109,17 @@ class Tasks:
         box=self.box;box.half(HELD,held);box.half(PRESSED,pressed);box.word(0x8009d804,0)
         self.log=[];steps=self.steps;box.call(RUN);return self.snapshot(held,pressed,self.steps-steps)
 
+    def resume(self):
+        """The set-up's battle-return branch (80072784..80072800, 8009c894 = 1 after 8007565c restored the task list): each
+        fixed slot 1..7 gets its resume routine through 800976fc (status 0, +0x18 = routine), read here from the lui/addiu
+        pairs of the branch; the next runner pass runs them instead of the updates."""
+        box=self.box
+        for at in range(0x80072794,0x80072804,0x10):
+            hi,lo,_,slot=struct.unpack('<4I',box.read(at,16))
+            assert hi>>16==0x3c04 and lo>>16==0x2484 and slot>>16==0x2405,('Unexpected resume registration',hex(at))
+            routine=((hi&0xffff)<<16)+((lo&0xffff)^0x8000)-0x8000;slot&=0xffff
+            box.call(0x800976fc,routine,slot)
+
     def toggle(self):
         """80071594..80071688: the in-Gear bytes copied to +0x183c.., the slots with a Gear seated, 80075d4c."""
         cpu=self.box.cpu;cpu.reg_write(UC_MIPS_REG_SP,0x801fe000);cpu.reg_write(UC_MIPS_REG_S1,IN_GEAR);cpu.reg_write(UC_MIPS_REG_V1,0)
@@ -137,6 +148,7 @@ class Tasks:
         rows=[]
         for step in steps:
             if step=='toggle':self.toggle();row=self.snapshot(0,0,0);row['kind']='toggle'
+            elif step=='resume':self.resume();row=self.snapshot(0,0,0);row['kind']='resume'
             else:row=self.frame(*step);row['kind']='frame'
             rows.append(row)
         return rows
@@ -306,6 +318,30 @@ def disembark(disc):
     return case(t,'disembark',(0,1,2),(0,0,0),((0x400,x,z),)*3,0x4001,(x,0,z,0x300),4,(x<<12,z<<12),0x300,{0:0,1:1,2:2},(0,0,0),steps,checks)
 
 
+def battle_return(disc):
+    """The map resumes after a battle: the fixed slots run their resume routines once (members 8008b498 / 8008bd1c recreate
+    their sprite at animation 0; the ship 8008e4f4 only places its instance and hides or shows instances 1..3 by travel mode,
+    without moving) and then their updates again."""
+    t=Tasks(disc);x,z=21800,14800
+    def checks(rows):
+        at=[index for index,row in enumerate(rows) if row['kind']=='resume'][0]
+        assert rows[at+1]['tasks'][1][8]==0 and rows[at]['tasks'][1][8]==1,(rows[at]['tasks'][1],rows[at+1]['tasks'][1])
+        return f'resume_step={at} member_pose={rows[at]["tasks"][1][8]}->{rows[at+1]["tasks"][1][8]} ship_y={rows[at+1]["tasks"][6][5]}'
+    steps=[(0x1000,0)]*24+['resume']+[(0x1000,0)]*6
+    return case(t,'battle_return',(0,1,2),(0,0,0),((0x400,x+0x30,z-0x20),(0x400,x-0x40,z+0x10),(101,7,9)),0x0001,(21600,0,14600,0x400),1,(x<<12,z<<12),0x200,{0:0,1:1,2:2},(0x123,0x456,0x789),steps,checks)
+
+
+def battle_return_aboard(disc):
+    """The same aboard the driving sand cruiser (travel mode 4): the ship's resume frame does not move it."""
+    t=Tasks(disc);x,z=21900,14700
+    def checks(rows):
+        at=[index for index,row in enumerate(rows) if row['kind']=='resume'][0]
+        assert rows[at+1]['tasks'][6][4:7]==rows[at]['tasks'][6][4:7] and rows[at+2]['tasks'][6][4:7]!=rows[at+1]['tasks'][6][4:7],(rows[at]['tasks'][6],rows[at+1]['tasks'][6],rows[at+2]['tasks'][6])
+        return f'resume_step={at} ship_still={rows[at+1]["tasks"][6][4]>>12},{rows[at+1]["tasks"][6][6]>>12} parts={rows[at+1]["parts"]}'
+    steps=[(0x1000,0)]*12+['resume']+[(0x1000,0)]*6
+    return case(t,'battle_return_aboard',(0,1,2),(0,0,0),((0x400,x,z),)*3,0x4001,(x,0,z,0x300),4,(x<<12,z<<12),0x300,{0:0,1:1,2:2},(0,0,0),steps,checks)
+
+
 def main():
     repository=Path(__file__).resolve().parents[1]
     parser=argparse.ArgumentParser(description=__doc__)
@@ -313,7 +349,7 @@ def main():
     parser.add_argument('--export-cases',type=Path)
     args=parser.parse_args()
     with XenogearsDisc(args.disc) as disc:
-        cases=[foot(disc),reboard(disc),foot_vacant(disc),foot_gearless(disc),foot_by_hull(disc),reboard_foot(disc),reboard_type(disc,3),reboard_type(disc,4),disembark(disc)]
+        cases=[foot(disc),reboard(disc),foot_vacant(disc),foot_gearless(disc),foot_by_hull(disc),reboard_foot(disc),reboard_type(disc,3),reboard_type(disc,4),disembark(disc),battle_return(disc),battle_return_aboard(disc)]
     if args.export_cases:args.export_cases.write_text(json.dumps(dict(configuration=2,cases=cases),separators=(',',':'))+'\n')
     print(f'XENO_WORLDMAP_GEARS_ORACLE cases={len(cases)} frames={sum(len(c.get("frames",[]))+len(c.get("after",[]))+len(c.get("steps",[])) for c in cases)}',flush=True)
 
