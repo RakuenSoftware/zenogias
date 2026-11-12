@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Text.Json;
 using Godot;
 using Wol.Engine.World;
 using Xeno.Battling;
+using Xeno.Disc;
 using GArray = Godot.Collections.Array;
 using GDictionary = Godot.Collections.Dictionary;
 using ScreenQuad = Wol.Engine.World.FieldScene.ScreenQuad;
@@ -216,44 +216,37 @@ public sealed partial class BattlingView : Node3D
     /// the GPU scales each 5-bit channel by colour / 0x80 and clamps. 0x80 is the unscaled texel.</summary>
     public static byte Modulate(byte texel, byte colour)=>(byte)(Math.Min(31,((texel*31+127)/255*colour)>>7)*255/31);
 
-    // The terrain as the renderer 80072d18 draws it: the installed mesh and tile atlas, unlit, unfiltered, no fog.
+    // The terrain as the renderer 80072d18 draws it (BattlingPictures.Terrain): unlit, unfiltered, no fog.
     void BuildTerrain()
     {
-        var scene=BattlingInstallation.Scene(Installation.TerrainMesh);
-        MeshInstance3D? found=null;
-        foreach (var node in scene.FindChildren("*","MeshInstance3D",true,false)) { if (found!=null) throw new ArgumentException("The Battling terrain is one mesh."); found=(MeshInstance3D)node; }
-        if (found==null || found.Mesh.GetSurfaceCount()!=1) throw new ArgumentException("The Battling terrain is one mesh.");
-        using var atlas=BattlingInstallation.Picture(Installation.TerrainAtlas);
+        var (positions,uv,indices,picture)=Installation.Pictures.Terrain(Installation.Terrain);
         var palette=Palette;
+        byte[] pixels=(byte[])picture.Pixels.Clone();
         if (palette.TerrainRed!=0x80 || palette.TerrainGreen!=0x80 || palette.TerrainBlue!=0x80)
-        {
-            byte[] pixels=atlas.GetData();
             for (int offset=0;offset<pixels.Length;offset+=4) { pixels[offset]=Modulate(pixels[offset],palette.TerrainRed); pixels[offset+1]=Modulate(pixels[offset+1],palette.TerrainGreen); pixels[offset+2]=Modulate(pixels[offset+2],palette.TerrainBlue); }
-            atlas.SetData(atlas.GetWidth(),atlas.GetHeight(),false,Image.Format.Rgba8,pixels);
-        }
+        using var atlas=Image.CreateFromData(picture.Width,picture.Height,false,Image.Format.Rgba8,pixels);
+        var vertices=new Vector3[positions.Length/3]; var texels=new Vector2[vertices.Length];
+        for (int index=0;index<vertices.Length;index++) { vertices[index]=new(positions[index*3],positions[index*3+1],positions[index*3+2]); texels[index]=new(uv[index*2],uv[index*2+1]); }
+        using var arrays=new Godot.Collections.Array(); arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex]=vertices; arrays[(int)Mesh.ArrayType.TexUV]=texels; arrays[(int)Mesh.ArrayType.Index]=indices;
+        var mesh=new ArrayMesh(); mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles,arrays);
         var material=new StandardMaterial3D { ResourceName="battling_terrain",ShadingMode=BaseMaterial3D.ShadingModeEnum.Unshaded,AlbedoTexture=ImageTexture.CreateFromImage(atlas),TextureFilter=BaseMaterial3D.TextureFilterEnum.Nearest,
-            Transparency=BaseMaterial3D.TransparencyEnum.AlphaScissor,AlphaScissorThreshold=.5f,DisableFog=true };
-        Terrain=found; Terrain.MaterialOverride=material; Terrain.Name="Terrain";
-        Field.Geometry.AddChild(scene);
+            Transparency=BaseMaterial3D.TransparencyEnum.AlphaScissor,AlphaScissorThreshold=.5f,DisableFog=true,CullMode=BaseMaterial3D.CullModeEnum.Disabled };
+        Terrain=new MeshInstance3D { Name="Terrain",Mesh=mesh,MaterialOverride=material };
+        Field.Geometry.AddChild(Terrain);
     }
 
     void BuildGear(int player, BattlingGearAsset gear)
     {
         string actor=player==0?"0":"1", bank="gear-"+gear.Id;
-        var asset=Installation.Rig(gear);
-        try
-        {
-            foreach (int bone in gear.StandHidden)
-                if (asset.Scene.FindChild("Part"+bone,true,false) is Node3D part) part.Visible=false;
-            if (gear.EnvironmentTexels is { } texels) BindEnvironment(asset.Scene,gear,texels,gear.EnvironmentOffset!.Value);
-        }
-        catch { asset.Scene.Free(); throw; }
-        if (Field.PrepareRigBank(actor,bank,asset.Scene,asset.Plans)!=Error.Ok) { if (asset.Scene.GetParent()==null) asset.Scene.Free(); throw new ArgumentException("Cannot install the rig of Battling Gear "+gear.Id+"."); }
+        var (root,geometry,textures)=Installation.Rig(gear,Field);
+        try { BindEnvironment(root,geometry,textures,gear.File); }
+        catch { root.Free(); throw; }
+        if (Field.PrepareRigBank(actor,bank,root)!=Error.Ok) { if (root.GetParent()==null) root.Free(); throw new ArgumentException("Cannot install the rig of Battling Gear "+gear.Id+"."); }
         var rig=Field.RigBanks[(actor,bank)];
         if (Field.ActivateRig(rig)!=Error.Ok) throw new InvalidOperationException("Cannot activate the rig of Battling Gear "+gear.Id+".");
         _rigs[player]=rig;
-        Pose(player,gear.StandMotion,0);
-        int count=Installation.Content.Gears[gear.Id].Rest.Length;
+        int count=gear.File.Bones.Length;
         _bones[player]=new Node3D[count]; _parts[player]=new Node3D?[count];
         for (int index=0;index<count;index++)
         {
@@ -262,78 +255,53 @@ public sealed partial class BattlingView : Node3D
         }
     }
 
-    /// <summary>Shows one retail frame of a distinct motion. The clip has one key per retail frame at 30 a second;
-    /// the animation clock is the simulation's, so the player is sought and never advanced.</summary>
-    public void Pose(int player, int motion, float frame)
-    {
-        var rig=_rigs[player]; var plan=rig.Programs[motion.ToString(System.Globalization.CultureInfo.InvariantCulture)];
-        if (plan.Clips.Length!=1 || !float.IsFinite(frame) || frame<0) throw new ArgumentException("A Battling motion is one clip.");
-        rig.Player.Play(plan.Clips[0]); rig.Player.Seek(frame/30,true); rig.Player.Advance(0); rig.Player.Pause();
-    }
-
     /// <summary>
-    /// Environment-mapped groups (kernel mesh type 0x10, Gears 21 and 22). The kernel drawer 80030750 rotates each
-    /// vertex normal by the composed screen matrix and writes texel = offset + (MAC >> shift) per vertex. Here the
-    /// unnormalised source normal travels in a custom vertex channel, the node transforms and the view rotation
-    /// stand for the bone, root and look-at matrices, and the texel is computed per vertex and floored as the
-    /// integer shift does. Unlit and opaque. A texel outside the 128-texel map is held at its edge; retail's byte
-    /// would read the neighbouring page there.
+    /// Environment-mapped groups (kernel mesh type 0x10). The kernel drawer 80030750 rotates each vertex normal by the
+    /// composed screen matrix and writes texel = offset + (MAC >> shift) per vertex (<see cref="BattlingInstallation.EnvironmentMapping"/>).
+    /// Here the unnormalised source normal travels in a custom vertex channel, the node transforms and the view rotation
+    /// stand for the bone, root and look-at matrices, and the texel is computed per vertex and floored as the integer
+    /// shift does. Unlit and opaque. A texel outside the 128-texel map is held at its edge; retail's byte would read the
+    /// neighbouring page there. The model builder makes one surface per non-empty group in order, with its vertices.
     /// </summary>
-    void BindEnvironment(Node3D scene, BattlingGearAsset gear, Vector2 texels, Vector2 offset)
+    void BindEnvironment(Node3D root, MeshModel geometry, VramPictureSet textures, BattlingGearFile file)
     {
-        string sidecarPath=gear.Directory+"/rig.environment.json", modelPath=gear.Directory+"/rig.gltf";
-        using var sidecar=JsonDocument.Parse(FileAccess.GetFileAsBytes(sidecarPath)); using var model=JsonDocument.Parse(FileAccess.GetFileAsBytes(modelPath));
-        if (sidecar.RootElement.GetProperty("schema").GetInt32()!=1) throw new ArgumentException("Unsupported Battling environment map.");
-        var users=new Dictionary<int,List<string>>();
-        foreach (var node in model.RootElement.GetProperty("nodes").EnumerateArray())
-            if (node.TryGetProperty("mesh",out var index)) { if (!users.TryGetValue(index.GetInt32(),out var names)) users.Add(index.GetInt32(),names=new()); names.Add(node.GetProperty("name").GetString()!); }
-        var groups=new Dictionary<int,Dictionary<int,JsonElement>>();
-        foreach (var group in sidecar.RootElement.GetProperty("groups").EnumerateArray())
+        var (texels,offset)=BattlingInstallation.EnvironmentMapping();
+        Shader? shader=null;
+        var rebuilt=new Dictionary<Mesh,ArrayMesh>();
+        foreach (var node in root.FindChildren("Part*","MeshInstance3D",true,false))
         {
-            int mesh=group.GetProperty("mesh").GetInt32(); if (!groups.TryGetValue(mesh,out var primitives)) groups.Add(mesh,primitives=new());
-            primitives.Add(group.GetProperty("primitive").GetInt32(),group);
-        }
-        var shader=new Shader { Code="shader_type spatial;render_mode unshaded,cull_disabled;uniform sampler2D map:source_color,filter_nearest,repeat_disable;uniform vec2 origin;uniform vec2 size;uniform vec2 map_texels;uniform vec2 texels_per_unit;uniform vec2 zero_texel;varying vec2 texel;void vertex(){vec3 normal=mat3(VIEW_MATRIX)*(mat3(MODEL_MATRIX)*CUSTOM0.xyz);texel=zero_texel+floor(vec2(normal.x,-normal.y)*texels_per_unit);}void fragment(){vec2 inside=clamp(floor(texel),vec2(0.0),map_texels-vec2(1.0));ALBEDO=texture(map,origin+(inside+vec2(0.5))/map_texels*size).rgb;}" };
-        foreach (var entry in groups)
-        {
-            if (!users.TryGetValue(entry.Key,out var names)) throw new ArgumentException("A Battling environment group names an unused mesh.");
-            ArrayMesh? source=null, rebuilt=null;
-            foreach (string name in names)
+            var instance=(MeshInstance3D)node; int bone=int.Parse(instance.Name.ToString()[4..]);
+            // A part draws its bone's model block (GearRigScene.Build); bones sharing a block share its mesh.
+            if (rebuilt.TryGetValue(instance.Mesh,out var done)) { instance.Mesh=done; continue; }
+            int block=file.BoneModels[bone];
+            var groups=geometry.Blocks[block].Groups;
+            bool mapped=false; foreach (var group in groups) if (group.EnvironmentNormals!=null && group.VertexCount>0) mapped=true;
+            if (!mapped) continue;
+            var source=(ArrayMesh)instance.Mesh; var mesh=new ArrayMesh { ResourceName=source.ResourceName }; int surface=0;
+            foreach (var group in groups)
             {
-                if (scene.FindChild(name,true,false) is not MeshInstance3D instance || instance.Mesh is not ArrayMesh mesh) throw new ArgumentException("A Battling environment group has no mesh instance.");
-                if (rebuilt==null)
+                if (group.VertexCount==0) continue;
+                using var arrays=source.SurfaceGetArrays(surface); Material? material=source.SurfaceGetMaterial(surface); Mesh.ArrayFormat format=0;
+                if (group.EnvironmentNormals is { } normals)
                 {
-                    source=mesh; rebuilt=new ArrayMesh { ResourceName=mesh.ResourceName };
-                    for (int surface=0;surface<mesh.GetSurfaceCount();surface++)
-                    {
-                        using var arrays=mesh.SurfaceGetArrays(surface); Material? material=mesh.SurfaceGetMaterial(surface); Mesh.ArrayFormat format=0;
-                        if (entry.Value.TryGetValue(surface,out var group))
-                        {
-                            var normals=group.GetProperty("normals"); var shown=arrays[(int)Mesh.ArrayType.Normal].AsVector3Array(); int count=arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array().Length;
-                            if (normals.GetArrayLength()!=count || shown.Length!=count) throw new ArgumentException("A Battling environment group lost its vertex order.");
-                            var custom=new float[count*3];
-                            for (int vertex=0;vertex<count;vertex++)
-                            {
-                                var normal=new Vector3(normals[vertex][0].GetSingle(),normals[vertex][1].GetSingle(),normals[vertex][2].GetSingle());
-                                // The exported shading normal is this normal's direction; a mismatch means the importer reordered vertices.
-                                if (normal.LengthSquared()>1e-6f && normal.Normalized().Dot(shown[vertex])<.98f) throw new ArgumentException("A Battling environment group lost its vertex order.");
-                                custom[vertex*3]=normal.X; custom[vertex*3+1]=normal.Y; custom[vertex*3+2]=normal.Z;
-                            }
-                            arrays[(int)Mesh.ArrayType.Custom0]=custom; format=(Mesh.ArrayFormat)((long)Mesh.ArrayCustomFormat.RgbFloat<<(int)Mesh.ArrayFormat.FormatCustom0Shift);
-                            if (material is not BaseMaterial3D { AlbedoTexture: { } map }) throw new ArgumentException("A Battling environment group has no map.");
-                            var origin=group.GetProperty("origin"); var size=group.GetProperty("size"); var mapTexels=group.GetProperty("texels");
-                            var mapped=new ShaderMaterial { Shader=shader,ResourceName="battling_environment" };
-                            mapped.SetShaderParameter("map",map); mapped.SetShaderParameter("origin",new Vector2(origin[0].GetSingle(),origin[1].GetSingle())); mapped.SetShaderParameter("size",new Vector2(size[0].GetSingle(),size[1].GetSingle()));
-                            mapped.SetShaderParameter("map_texels",new Vector2(mapTexels[0].GetSingle(),mapTexels[1].GetSingle())); mapped.SetShaderParameter("texels_per_unit",texels); mapped.SetShaderParameter("zero_texel",offset);
-                            material=mapped;
-                        }
-                        rebuilt.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles,arrays,null,null,format);
-                        rebuilt.SurfaceSetMaterial(surface,material);
-                    }
+                    int count=arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array().Length;
+                    if (normals.Count!=count*3) throw new ArgumentException("A Battling environment group lost its vertex order.");
+                    var custom=new float[count*3]; for (int index=0;index<custom.Length;index++) custom[index]=(float)normals[index];
+                    arrays[(int)Mesh.ArrayType.Custom0]=custom; format=(Mesh.ArrayFormat)((long)Mesh.ArrayCustomFormat.RgbFloat<<(int)Mesh.ArrayFormat.FormatCustom0Shift);
+                    if (!textures.Pictures.ContainsKey(group.Texture)) throw new ArgumentException("A Battling environment group has no map.");
+                    shader??=new Shader { Code="shader_type spatial;render_mode unshaded,cull_disabled;uniform sampler2D map:source_color,filter_nearest,repeat_disable;uniform vec2 origin;uniform vec2 size;uniform vec2 map_texels;uniform vec2 texels_per_unit;uniform vec2 zero_texel;varying vec2 texel;void vertex(){vec3 normal=mat3(VIEW_MATRIX)*(mat3(MODEL_MATRIX)*CUSTOM0.xyz);texel=zero_texel+floor(vec2(normal.x,-normal.y)*texels_per_unit);}void fragment(){vec2 inside=clamp(floor(texel),vec2(0.0),map_texels-vec2(1.0));ALBEDO=texture(map,origin+(inside+vec2(0.5))/map_texels*size).rgb;}" };
+                    var environment=new ShaderMaterial { Shader=shader,ResourceName="battling_environment" };
+                    environment.SetShaderParameter("map",BattlingInstallation.Texture(textures.Pictures[group.Texture]));
+                    environment.SetShaderParameter("origin",new Vector2((float)group.EnvironmentOrigin[0],(float)group.EnvironmentOrigin[1])); environment.SetShaderParameter("size",new Vector2((float)group.EnvironmentSize[0],(float)group.EnvironmentSize[1]));
+                    environment.SetShaderParameter("map_texels",new Vector2(128,128)); environment.SetShaderParameter("texels_per_unit",texels); environment.SetShaderParameter("zero_texel",offset);
+                    material=environment;
                 }
-                else if (mesh!=source) throw new ArgumentException("A Battling environment mesh was split by the importer.");
-                instance.Mesh=rebuilt;
+                mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles,arrays,null,null,format);
+                mesh.SurfaceSetMaterial(surface,material);
+                surface++;
             }
+            if (surface!=source.GetSurfaceCount()) throw new ArgumentException("A Battling environment mesh does not match its groups.");
+            rebuilt[instance.Mesh]=mesh; instance.Mesh=mesh;
         }
     }
 
@@ -343,28 +311,21 @@ public sealed partial class BattlingView : Node3D
     // in the ordering table was not traced, and the plate is drawn over the frame here.
     void BuildHud(BattlingGearAsset first, BattlingGearAsset second)
     {
-        static ImageTexture Texture(string path) { using var image=BattlingInstallation.Picture(path); return ImageTexture.CreateFromImage(image); }
         static Vector2 Size(Texture2D texture)=>new(texture.GetWidth(),texture.GetHeight());
-        using var index=JsonDocument.Parse(FileAccess.GetFileAsBytes(Installation.Directory+"/ui/index.json")); string? frameFile=null;
-        // Common TIM 21 (800868e0 passes it to 800864b4).
-        foreach (var texture in index.RootElement.GetProperty("textures").EnumerateArray()) if (texture.GetProperty("tim").GetInt32()==21) frameFile=texture.GetProperty("file").GetString();
-        if (frameFile==null) throw new ArgumentException("The installed Battling interface has no gauge frame.");
-        var frame=Texture(Installation.Directory+"/ui/"+frameFile); var frameSize=Size(frame);
-        _ether=Texture(Installation.Directory+"/ui/ether-gauge.png");
-        using (var font=JsonDocument.Parse(FileAccess.GetFileAsBytes(Installation.Directory+"/ui/font.json")))
+        var pictures=Installation.Pictures;
+        var frame=BattlingInstallation.Texture(pictures.Tim(BattlingPictures.GaugeFrameTim)); var frameSize=Size(frame);
+        _ether=BattlingInstallation.Texture(pictures.Tim(BattlingPictures.EtherGaugeTim));
+        var atlas=BattlingInstallation.Texture(pictures.Tim(BattlingPictures.FontTim)); var glyphs=Installation.Program.Glyphs();
+        foreach (var (character,index) in Installation.Program.GlyphLookup())
         {
-            var atlas=Texture(Installation.Directory+"/ui/"+font.RootElement.GetProperty("texture").GetString());
-            var glyphs=font.RootElement.GetProperty("glyphs");
-            foreach (var entry in font.RootElement.GetProperty("characters").EnumerateArray())
-            {
-                var glyph=glyphs[entry.GetProperty("glyph").GetInt32()];
-                int w=glyph.GetProperty("width").GetInt32(), h=glyph.GetProperty("height").GetInt32();
-                var region=new AtlasTexture { Atlas=atlas,Region=new Rect2(glyph.GetProperty("u").GetInt32(),glyph.GetProperty("v").GetInt32(),w|3,Math.Max(h,1)) };
-                _glyphs[entry.GetProperty("character").GetString()![0]]=(region,w,h);
-            }
+            var glyph=glyphs[index];
+            if (glyph.U+glyph.Width>atlas.GetWidth() || glyph.V+glyph.Height>atlas.GetHeight()) throw new ArgumentException("A Battling glyph lies outside the font texture.");
+            var region=new AtlasTexture { Atlas=atlas,Region=new Rect2(glyph.U,glyph.V,glyph.Width|3,Math.Max((int)glyph.Height,1)) };
+            _glyphs[character]=(region,glyph.Width,glyph.Height);
         }
-        var firstIcon=Texture(first.Directory+"/icon.png"); var secondIcon=Texture(second.Directory+"/icon.png");
-        var firstPlate=Texture(first.Directory+"/nameplate.png"); var secondPlate=Texture(second.Directory+"/nameplate.png");
+        var (firstIconPicture,firstPlatePicture)=pictures.Hud(first.File); var (secondIconPicture,secondPlatePicture)=pictures.Hud(second.File);
+        var firstIcon=BattlingInstallation.Texture(firstIconPicture); var secondIcon=BattlingInstallation.Texture(secondIconPicture);
+        var firstPlate=BattlingInstallation.Texture(firstPlatePicture); var secondPlate=BattlingInstallation.Texture(secondPlatePicture);
         _hud.Add(new(frame,FirstFrame,frameSize,Colors.White));
         _hud.Add(new(frame,new(SecondFrameRight-frameSize.X,FirstFrame.Y),frameSize,Colors.White,FlipX:true));
         _hud.Add(new(firstIcon,FirstIcon,Size(firstIcon),Colors.White,FlipX:true));
