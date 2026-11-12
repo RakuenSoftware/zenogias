@@ -83,7 +83,8 @@ public sealed partial class WorldMapTasks
         {
             var texture = QuadPage(k.Page, k.Clut); float width = texture.GetWidth(), height = texture.GetHeight();
             Vector2 Screen(int x, int y) => new(x - WorldMapParticleDraw.OffsetX + SceneCentreX, y - centreY + _shownCentre);
-            Vector2 Texel(ushort uv) => new((uv & 0xff) / width, (uv >> 8) / height);
+            // A vertex takes its texel's centre: the GPU samples the texel a vertex names, never its neighbour across the edge.
+            Vector2 Texel(ushort uv) => new(((uv & 0xff) + .5f) / width, ((uv >> 8) + .5f) / height);
             var tint = new Color(k.R / 128f, k.G / 128f, k.B / 128f);
             var blend = CanvasItemMaterial.BlendModeEnum.Mix;
             if (k.SemiTransparent)
