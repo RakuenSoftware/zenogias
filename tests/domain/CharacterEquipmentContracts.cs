@@ -34,7 +34,7 @@ internal static class CharacterEquipmentContracts
     public static void Run(string file)
     {
         using var fixture=JsonDocument.Parse(File.ReadAllText(file));var root=fixture.RootElement;
-        var equipment=new MainMenuCatalog(root.GetProperty("catalog")).Equipment;int cases=0;
+        var equipment=MenuCatalogSource.MainMenu.Equipment;int cases=0;
         foreach(var test in root.GetProperty("cases").EnumerateArray())
         {
             string name=test.GetProperty("name").GetString()!;var member=Load(test.GetProperty("before"));
