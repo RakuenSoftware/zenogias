@@ -114,11 +114,14 @@ public sealed partial class WorldMapTasks
     {
         var scene = _scene; var field = _field; var encounters = _owner;
         if (!scene.Actors.TryGetValue(scene.PlayerId, out var player)) throw new InvalidOperationException("The map has no party leader actor.");
-        // Arrival modes 2..5 hand the map to a scripted Yggdrasil (8008e474); the party rides it.
-        if (encounters.Departure == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } arrival && (arrival.Mode & 0x7fff) is >= 2 and <= 5)
+        // Arrival modes 3..5 hand the map to a scripted Yggdrasil (8008e474); the party rides it.
+        if (encounters.Departure == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } arrival && (arrival.Mode & 0x7fff) is >= 3 and <= 5)
         {
             encounters.BeginDeparture(world, arrival.Mode & 0x7fff, encounters.Arrival ?? throw new InvalidOperationException("The map departs before its arrival."));
         }
+        // Arrival mode 2 (8008e474 -> state 0x24): the player's ship surfaces first (WorldMapShip states 0x24..0x26).
+        if (encounters.Departure == null && encounters.Ship == null && field.WorldMapArrival is { } surfacing && (surfacing.Mode & 0x7fff) == 2)
+            encounters.BeginShip(world, encounters.Arrival ?? throw new InvalidOperationException("The map hands over the ship before its arrival."), 2);
         // Arrival mode 1 aboard (290 actor 12 script 2 pc 0d1f..0d37 writes travel flags 0x4001 at progress 60): the map hands
         // the party the Yggdrasil under player control (8008e2b0: task 7 state 3 at the entry, heading +0x231c).
         if (encounters.Departure == null && encounters.Ship == null && encounters.DepartureFinished == 0 && field.WorldMapArrival is { } normal && (normal.Mode & 0x7fff) == 1 && world.WorldMap.TravelMode(false) >= 4)
@@ -160,7 +163,7 @@ public sealed partial class WorldMapTasks
                 var flip = new Basis(new Vector3(1, 0, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1));
                 var basis = flip * new Basis(new Vector3(turned.M00, turned.M10, turned.M20) / 4096f, new Vector3(turned.M01, turned.M11, turned.M21) / 4096f, new Vector3(turned.M02, turned.M12, turned.M22) / 4096f) * flip;
                 foreach (string part in new[] { "100", "101" })
-                    if (scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Basis = basis; model.Visible = part == "100" || !controlled.PartsHidden; }
+                    if (scene.Actors.TryGetValue(part, out var model)) { model.Position = hull; model.Basis = basis; model.Visible = part == "100" ? !controlled.HullHidden : !controlled.PartsHidden; }
             }
             if (controlled != null) Parts(controlled);
             if (encounters.Gear is { } gear)
@@ -192,10 +195,13 @@ public sealed partial class WorldMapTasks
             encounters.AdvanceDeparture(world);
             var at = new Vector3((ship.X >> 12) / 64f, 0, -(ship.Z >> 12) / 64f); var ground = scene.SurfacePosition(at);
             if (ground.Ok) at.Y = ground.Position.Y;
+            // y grows downward on the map: the sequence's height +0x2c above the ground there (arrival modes 4 and 5 ride the sea
+            // surface or sink from -0x100000).
+            if (ship.Y is int high) at.Y -= (high - _map.GroundHeight(ship.X, ship.Z)) / 4096f / 64f;
             player.Position = at; if (player.GetNodeOrNull<Node3D>("Sprite") is { } sprite) sprite.Visible = false;
             // Placements 0 and 1 are the Yggdrasil's two models (8008e534..8008e554 place instance 0; 80090620 both).
             foreach (string part in new[] { "100", "101" })
-                if (scene.Actors.TryGetValue(part, out var model)) { model.Position = at; model.Rotation = new(0, ship.Heading * Mathf.Tau / 4096, 0); model.Visible = true; }
+                if (scene.Actors.TryGetValue(part, out var model)) { model.Position = at; model.Rotation = new(0, ship.Heading * Mathf.Tau / 4096, 0); model.Visible = part == "100" || !ship.PartsHidden; }
             return;
         }
         // On foot the player task (task 1, WorldMapLeader) walks the leader with the pad: the scene's own walker is not used.
