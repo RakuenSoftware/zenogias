@@ -27,6 +27,7 @@ internal static class MoverCases
         {
             number++;
             string kind = item.GetProperty("kind").GetString()!;
+            if (kind == "jump") continue;                                                              // JumpCases
             string label = kind + (item.GetProperty("target").ValueKind == JsonValueKind.String ? ":" + item.GetProperty("target").GetString()!.Split(':')[0] : "");
             string? mismatch;
             try { mismatch = Compare(item, raw, arctangent); }
@@ -38,7 +39,9 @@ internal static class MoverCases
             kinds[label] = tally;
         }
         Console.WriteLine($"retail mover cases: {passed} match, {failed} differ ({string.Join(" ", kinds.Select(k => $"{k.Key}:{k.Value.Pass}/{k.Value.Pass + k.Value.Fail}"))}); field 15 gap: {gapSteps} of {gap} steps taken as retail takes them");
-        return failed == 0 ? 0 : 1;
+        int jumpsFailed = JumpCases.Run(document.RootElement, raw, disc, arctangent, out string jumps);
+        Console.WriteLine(jumps);
+        return failed == 0 && jumpsFailed == 0 ? 0 : 1;
     }
 
     private static int[] Ints(JsonElement e) => e.EnumerateArray().Select(v => v.GetInt32()).ToArray();

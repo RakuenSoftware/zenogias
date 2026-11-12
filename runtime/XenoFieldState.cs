@@ -137,6 +137,9 @@ public sealed class FieldInputState
         _framePressed|=pressed&EnabledMask; _frameRepeat|=repeat&EnabledMask;
         SetButtons(raw);
     }
+    /// <summary>80035db0: the pad driver's poll queue (8005937c..80059384, its 16 entries) and current words start over: the
+    /// polls queued since the frame's gathering (80074700) are not gathered.</summary>
+    public void ResetQueue() { _framePressed=_frameRepeat=0; }
     /// <summary>80074700: the field frame takes the gathered words (800c2694 pressed, 800c3900 repeat) and starts over.</summary>
     public void BeginFrame() { FrameMask=MoveMask; FramePressed=_framePressed&FrameMask; FrameRepeat=_frameRepeat&FrameMask; _framePressed=_frameRepeat=0; }
     /// <summary>800adb00: the field frame's gathering (8007480c) ANDs the held, pressed and repeat words with it. The

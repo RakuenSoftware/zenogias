@@ -128,7 +128,7 @@ public sealed partial class FieldInterpreter
         {
             if ((short)actor.Animation == (short)actor.WalkAnimation) return;
             actor.Animation = actor.WalkAnimation;
-            Host.ActorChanged(index, ActorChange.Animation);
+            PlayAnimation(index);                                                      // 80081370: 800821f4
         }
     }
 
@@ -185,12 +185,11 @@ public sealed partial class FieldInterpreter
         if ((entity.Flags0 & 0x800) != 0)
         {
             // 80082fc0..8008303c: a jumping actor. Without the launch (800b2344 = 0) the model's speed word is its rate
-            // +0x82 * 48 (* 96 running, animation 2) while it is off the ground (model y +6 != the surface height +0x84),
+            // +0x82 * 48 (* 96 running, animation 2) while it is off the ground (model y +6 != its ground +0x84),
             // else 0; the jump animation 800b2346 replaces the stand and material checks.
             if ((short)Host.LaunchEnabled == 0)
             {
-                var at = Host.ActorPosition(index);
-                bool airborne = (short)(at.Y >> 16) != actor.Ground;
+                bool airborne = (short)(actor.ModelPosition.Y >> 16) != actor.Ground;           // 80082fd4: model +6 against +0x84
                 actor.ModelSpeed = airborne ? (short)actor.Model82 * ((short)animation == 2 ? 0x60 : 0x30) : 0;
             }
             animation = (short)Host.LaunchAnimation;
@@ -210,7 +209,7 @@ public sealed partial class FieldInterpreter
         if ((short)actor.Animation != animation && (entity.Flags0 & 0x2000000) == 0)
         {
             actor.Animation = (ushort)animation;
-            Host.ActorChanged(index, ActorChange.Animation);                           // 800821f4
+            PlayAnimation(index);                                                      // 800830ec: 800821f4
         }
         if ((actor.Material & 0x100) != 0) step = step with { X = step.X >> 1, Z = step.Z >> 1 };
         actor.Velocity = step; actor.Motion40 = default;
