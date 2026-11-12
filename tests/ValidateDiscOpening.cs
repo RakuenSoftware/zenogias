@@ -33,7 +33,7 @@ public partial class ValidateDiscOpening : Node
             // way each direction button walks (12 ticks each), then holds the button (or pair) whose walk points most toward
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
-            var route = new List<(int Field, int X, int Z, bool Talk)>(); int routeIndexStart = 0; int traceFrom = -1, traceActor = 10, traceEvery = 30; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var jumps = new HashSet<int>(); bool jumpHeld = false, jumpWant = false;
+            var route = new List<(int Field, int X, int Z, bool Talk)>(); int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int traceFrom = -1, traceActor = 10, traceEvery = 30; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var jumps = new HashSet<int>(); bool jumpHeld = false, jumpWant = false;
             var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false; int battleStart = 0;
@@ -64,6 +64,9 @@ public partial class ValidateDiscOpening : Node
                         else route.Add((int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), parts.Length > 3 && parts[3] == "t"));
                         // FIELD:X:Z:j jumps (field_jump, pad 0x80) while steering the last stretch to the point: a gap the walk cannot cross.
                         if (parts.Length > 3 && parts[^1] == "j") jumps.Add(route.Count - 1);
+                        // FIELD:X:Z:r is walked only by a run continued from the save before it (a load resumes at the save
+                        // record's entry, not where the run that saved stood).
+                        if (parts.Length > 3 && parts[^1] == "r") resumeOnly.Add(route.Count - 1);
                     }
                 else if (arg.StartsWith("--walk=", StringComparison.Ordinal))
                     foreach (string step in arg[7..].Split(',', StringSplitOptions.RemoveEmptyEntries))
@@ -258,6 +261,7 @@ public partial class ValidateDiscOpening : Node
                         if (error != "") throw new InvalidOperationException($"Route save {saves + 1} failed: {error}");
                         saves++; GD.Print($"DISC_OPENING save slot={saves} field={field} entry={loop.FieldEntry} progress={loop.Campaign?.Variables.Read(0, false)} tick={tick}");
                         routeIndex++; learnField = -1; walking = false;
+                        while (resumeOnly.Contains(routeIndex)) routeIndex++;
                     }
                     else if (route[routeIndex].Field == field && located)
                     {

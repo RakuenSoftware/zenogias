@@ -10,7 +10,7 @@ namespace Xeno.Tests;
 /// list with its inputs). Nothing is written into the battle: every action is a button press the battle's own input code
 /// accepts or refuses.
 /// On each turn: a member under 40% HP is healed (an HP item from the Item list, or an Ether that restores HP; with neither,
-/// the low member runs: Escape), else the
+/// the low member runs: Escape, once under 20%), else the
 /// actor attacks: the strongest learned Deathblow the turn's AP can input (its listed inputs, then the 3-AP button), else a
 /// combo that spends the AP (smaller inputs first, the 3-AP input last, so the turn's combo practises the Deathblow inputs).
 /// A Gear's turn is GearPlayer's (one Gear player for every check). The ring is learned by pressing directions and seeing which command
@@ -148,7 +148,9 @@ public sealed class RouteBattlePlayer
                 _log($"turn {who}: slot {low} low, no heal on the lists (learned ethers 0x{actor.Character.Abilities1:x4}; {string.Join(" ", shown)})");
             }
             // Nothing heals: the actor runs (the ring's Escape), as a player with no recovery does.
-            if (_intent == Intent.Attack && actor.Slot == low) { _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape"); return; }
+            // Above a fifth of its HP it still fights: an escape is a coin flip (XenogearsCombatRules: roll < 50) and each
+            // refused one gives the opponents a free round, so a nearly won battle is better finished.
+            if (_intent == Intent.Attack && actor.Slot == low && share < 0.2) { _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape"); return; }
             if (_intent != Intent.Attack) { _wantTarget = low; _log($"turn {who}: heal slot {low} ({state[low].Hp}/{state[low].MaxHp}) with {(_intent == Intent.HealEther ? "ether" : "item")} #{_wantIndex}"); if (_intent == Intent.HealEther) Ethers++; else Items++; return; }
         }
         if (actor.Mounted) { _log($"turn {who}: gear page"); return; }
