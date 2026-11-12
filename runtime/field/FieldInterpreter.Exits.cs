@@ -91,7 +91,7 @@ public sealed partial class FieldInterpreter
             goalZ = (short)(exit.ForwardZ + (short)place.Z) + (-(Xeno.Battling.BattlingMath.Sin(facing) * 40) >> 12);
         }
         int dx = goalX - x0, dz = goalZ - z0;
-        int distance = FieldWalkSurface.Root(dx, dz);                                        // 80099a4c: Square0 of the s16 differences (lwc2 to IR1/IR2), SquareRoot0
+        int distance = Root(dx, dz);                                        // 80099a4c: Square0 of the s16 differences (lwc2 to IR1/IR2), SquareRoot0
         bool arrived = distance <= 16;                                                       // 80092a60: 2 * 80099a8c(8)
         if (!arrived)
         {

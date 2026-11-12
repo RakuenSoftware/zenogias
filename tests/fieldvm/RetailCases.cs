@@ -155,8 +155,11 @@ internal static class RetailCases
             host.Control.ModuleExit = BinaryPrimitives.ReadInt32LittleEndian(words); host.Control.Running = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(4)); host.Control.Ready = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0xc)); host.Control.Prepared = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(8));
             host.Control.PlayerHold = item.GetProperty("hold").GetInt32();
             host.Control.Exit = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0x14));
+            host.Control.BattlingExit = BinaryPrimitives.ReadInt32LittleEndian(words.AsSpan(0x10));
             var busy = item.GetProperty("busy");
             host.FieldBusy = gates[0] != 0 || busy[0].GetInt32() == -1 || busy[1].GetInt32() != 0;   // 800adb2c (the gates), 8004f308, 800adb90
+            host.MusicStreaming = gates[0] != 0;                                                              // 800adb2c
+            if (!item.TryGetProperty("sound", out _)) host.RecordedSound.PendingMusic = busy[0].GetInt32();   // 8004f308 (campaign cases set it again below)
             host.Control.Field = item.GetProperty("field").GetInt32();
             host.Control.TransitionMode = item.GetProperty("style")[0].GetInt32(); host.Control.TransitionTicks = item.GetProperty("style")[1].GetInt32();
             host.ControlledActor = item.GetProperty("controlled").GetInt32();
@@ -257,6 +260,7 @@ internal static class RetailCases
         vm.Started = item.TryGetProperty("sound", out var soundWords) && soundWords.GetProperty("field_change").GetBoolean() || item.TryGetProperty("started", out var started) && started.GetInt32() != 0;   // 800adb1c (the snapshot's 0 otherwise)
         var entities = item.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++) Load(vm.Entities[actor], entities[actor]);
+        MemWords.Load(host, item);
         vm.Select(0);
         vm.SlotEnded = item.GetProperty("ended").GetInt32() != 0;
         vm.Yielded = false;
@@ -299,7 +303,7 @@ internal static class RetailCases
             if (after.GetProperty("switches")[0].GetInt32() > 1 || after.GetProperty("switches")[1].GetInt32() > 1) return "menu / compass byte is not 0/1";
             var lifecycleAfter = Convert.FromHexString(after.GetProperty("lifecycle").GetString()!); var lifecycleBefore = Convert.FromHexString(lifecycleHex.GetString()!);
             // 800adbe8 stays; 800adbd8 (+0), 800adbdc (+4), 800adbe0 (+8) and 800adbe4 (+0xc) are FieldControl's.
-            if (!lifecycleAfter.AsSpan(0x10, 4).SequenceEqual(lifecycleBefore.AsSpan(0x10, 4))) return "retail changed a lifecycle word";
+            if (BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0x10)) != host.Control.BattlingExit) return $"800adbe8 retail {BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0x10))}, runtime {host.Control.BattlingExit}";
             if (BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter) != host.Control.ModuleExit) return $"800adbd8 retail {BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter)}, runtime {host.Control.ModuleExit}";
             if (BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(4)) != host.Control.Running || BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(8)) != host.Control.Prepared || BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0xc)) != host.Control.Ready)
                 return $"800adbdc/800adbe0/800adbe4 retail {BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(4))}/{BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(8))}/{BinaryPrimitives.ReadInt32LittleEndian(lifecycleAfter.AsSpan(0xc))}, runtime {host.Control.Running}/{host.Control.Prepared}/{host.Control.Ready}";
@@ -348,6 +352,7 @@ internal static class RetailCases
             int expected = BinaryPrimitives.ReadUInt16LittleEndian(expectedVars.AsSpan(offset)), actual = bank.Read(offset, true);
             if (expected != actual) return $"variable 0x{offset:x}: retail {expected:x4}, runtime {actual:x4}";
         }
+        if (MemWords.Diff(host, item, after) is { } wordDifference) return wordDifference;
         var afterEntities = after.GetProperty("entities");
         for (int actor = 0; actor < ActorCount; actor++)
         {
@@ -511,7 +516,7 @@ internal static class RetailCases
         {
             bool requested = launch.GetProperty("requested").GetInt32() != 0, change = launch.GetProperty("change").GetInt32() != 0;
             if (launch.GetProperty("requested").GetInt32() != (host.Control.BattleRequested ? 1 : 0)) return $"800adb88 retail {launch.GetProperty("requested").GetInt32()}, runtime {host.Control.BattleRequested}";
-            requested = requested && requestedBefore == 0;
+            requested = requested && requestedBefore == 0 && launch.GetProperty("mode").GetInt32() != 0xee;   // a battle writes 8005954c (fe bf sets 800adb88 for the Battling program)
             if (requested != (host.Battles.Count == 1) || host.Battles.Count > 1) return $"battle launch retail {requested}, runtime {host.Battles.Count} requests";
             if (requested)
             {

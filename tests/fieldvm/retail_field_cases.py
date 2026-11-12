@@ -281,6 +281,7 @@ class Sandbox:
         if 'title' in case:
             for (address, kind), value in zip(TITLE_WORDS, case['title']): self.w(address, struct.pack(kind, value))
             self.w(DIRECTORY, struct.pack('<61h', *case['directories'])); self.w(0x8004fdf4, struct.pack('<I', DIRECTORY))
+        for address, kind, value in case.get('mem', []): self.w(address, struct.pack('<' + kind, value))   # single words (MEM_WORDS)
         cpu.reg_write(UC_MIPS_REG_SP, 0x801ff000); cpu.reg_write(UC_MIPS_REG_RA, RETURN)
         cpu.emu_start(self.table[code[0]], RETURN, count=200000)
         if cpu.reg_read(UC_MIPS_REG_PC) != RETURN: raise RuntimeError(f"handler for {code[0]:02x} did not return")
@@ -288,6 +289,7 @@ class Sandbox:
                       requested=struct.unpack('<I', self.r(0x800adb88, 4))[0], change=struct.unpack('<I', self.r(0x800adb18, 4))[0], mounts=list(self.r(CAMPAIGN + 0x22b1, 3)))
         menus = [struct.unpack('<i', self.r(0x800adb64, 4))[0]] + [struct.unpack(kind, self.r(address, struct.calcsize(kind)))[0] for address, kind in MENU_WORDS]
         result = {}
+        if 'mem' in case: result |= dict(mem=[struct.unpack('<' + kind, self.r(address, struct.calcsize(kind)))[0] for address, kind, _ in case['mem']])
         if 'title' in case: result |= dict(title=[struct.unpack(kind, self.r(address, struct.calcsize(kind)))[0] for address, kind in TITLE_WORDS])
         if 'lights' in case: result |= dict(lights=self.r(LIGHTS, LIGHTS_SIZE).hex(), words21a0=self.r(WORDS21A0, 12).hex())
         if 'seed' in case: result |= dict(seed=struct.unpack('<I', self.r(SEED, 4))[0])
@@ -446,7 +448,7 @@ def instruction(rng, op):
     if op in (0x13d, 0x13e):
         flags = rng.randrange(0x100); row = rng.choice([0, 1, 2, 3, 4, 9])
         return bytes([0xfe, op & 0xff]) + (struct.pack('<h', row) if flags & 0x80 else u16(variable(rng))) + b''.join(struct.pack('<h', rng.randrange(-0x1000, 0x1000)) if flags & m else u16(variable(rng)) for m in (0x40, 0x20, 0x10)) + bytes([flags])
-    if op in CAMERA_OPS or op in CONTROL_OPS: return camera_instruction(rng, op)
+    if op in CAMERA_OPS or op in CONTROL_OPS or op in WORD_OPS: return camera_instruction(rng, op)
     if op == 0x71: return bytes([op]) + literal_or_variable(rng, list(range(16)) + [0x123])
     if op == 0x184:
         destination = struct.pack('<H', 0xffff) if rng.random() < 0.4 else literal_or_variable(rng, [2, 15, 70, 0x200])
@@ -578,7 +580,26 @@ def camera_instruction(rng, op):
         mode = rng.randrange(4)
         return bytes([0xfe, 0x27, mode]) + (literal_or_variable(rng, [0, 1, 30]) if mode == 0 else b'')
     if op == 0x47: return bytes([op, rng.randrange(256)]) + literal_or_variable(rng, [1, 4, 200]) + literal_or_variable(rng, [0, 3])
-    if op == 0x168: return bytes([0xfe, 0x68]) + bytes(5)   # the point and flags are filled in by main (near the controlled actor)
+    if op == 0x168: return bytes([0xfe, 0x68]) + bytes(5)
+    if op == 0x94: return bytes([op]) + literal_or_variable(rng, [0, 1, 59, 99, 0xff, 0x1234]) + literal_or_variable(rng, [0, 1, 59, 60, 0xff])
+    if op == 0x95: return bytes([op, rng.choice([0, 4, 0x80, 0x84, 0xff, rng.randrange(256)])])
+    if op in (0x1bb, 0x1c0, 0x1d5, 0x1d6, 0x1b9): return bytes([0xfe, op & 0xff]) + b''.join(struct.pack('<H', variable(rng)) for _ in range({0x1d5: 2, 0x1d6: 2, 0x1b9: 4}.get(op, 1)))
+    if op in (0x1d1, 0x149, 0x116): return bytes([0xfe, op & 0xff])
+    if op in (0x7c, 0x7e): return bytes([op]) + (struct.pack('<h', rng.choice([0, 1, 10, 100, 0x7fff, -5, rng.randrange(-0x8000, 0x8000)])) + bytes([0x80 | rng.randrange(4)]) if rng.random() < 0.6 else struct.pack('<H', variable(rng)) + bytes([rng.randrange(4)]))
+    if op in (0x1ad, 0x1b4): return bytes([0xfe, op & 0xff]) + struct.pack('<H', variable(rng)) + bytes([rng.randrange(3)])
+    if op == 0x1db: return bytes([0xfe, 0xdb]) + struct.pack('<H', 0x8000 | rng.randrange(11))
+    if op in (0x1d0, 0x1e1): return bytes([0xfe, op & 0xff]) + b''.join(struct.pack('<H', 0x8000 | rng.randrange(11 if op == 0x1d0 else 20)) for _ in range(2))
+    if op == 0x1bf: return bytes([0xfe, 0xbf]) + b''.join(literal_or_variable(rng, [0, 1, 2, 3, 0x7f, 0x1ff]) for _ in range(6))
+    if op == 0x2f: return bytes([op]) + struct.pack('<H', variable(rng))
+    if op == 0xe0:
+        flags = rng.randrange(256)
+        return bytes([op, rng.choice([0, 1, 2, 3, 0xfb, 0xff, 0xfe])]) + (struct.pack('<h', rng.randrange(-8, 8)) if flags & 0x80 else struct.pack('<H', variable(rng))) + (struct.pack('<h', rng.randrange(-0x8000, 0x8000)) if flags & 0x40 else struct.pack('<H', variable(rng))) + bytes([flags])
+    if op == 0x1d9: return bytes([0xfe, 0xd9, rng.choice([0, 1, 0xff, rng.randrange(256)])])
+    if op == 0x19e: return bytes([0xfe, 0x9e]) + b''.join(literal_or_variable(rng, [0, 8, 16, 0x140, 0xe0, 0x7fff]) for _ in range(4))
+    if op == 0x1d3: return bytes([0xfe, 0xd3]) + b''.join(literal_or_variable(rng, [0, 1, 100, 0x100, 0x7fff]) for _ in range(2)) + b''.join(struct.pack('<H', 0x8000 | rng.choice([1, 3, 100, 0x7fff])) for _ in range(2)) + b''.join(literal_or_variable(rng, [0, 1, 100, 0x7fff]) for _ in range(2)) + b''.join(struct.pack('<H', variable(rng)) for _ in range(2))
+    if op in (0x172, 0x173):
+        count = 3 if op == 0x172 else 4; flags = rng.randrange(256)
+        return bytes([0xfe, op & 0xff]) + struct.pack('<H', variable(rng)) + b''.join(struct.pack('<h', rng.randrange(-0x8000, 0x8000) if rng.random() < 0.3 else rng.randrange(-0x1000, 0x1000)) if flags & (0x40 >> k) else struct.pack('<H', variable(rng)) for k in range(count)) + bytes([flags])   # the point and flags are filled in by main (near the controlled actor)
     if op in (0xb3, 0xb4): return bytes([op]) + (struct.pack('<H', 0x8000 | rng.choice([1, 0x20, 0x3c, 0x7fff])) if rng.random() < 0.7 else struct.pack('<H', variable(rng)))
     if op in (0x14, 0x15): return bytes([op])
     if op in CONTROL_OPS: return bytes([0xfe, op & 0xff])
@@ -651,12 +672,37 @@ def camera_block(rng):
     return block.hex()
 
 
+# Opcodes whose state is single words (MEM_WORDS, written before the handler and compared after): the clock 94 / 95,
+# the campaign words fe bb / fe d5 / fe d6 / fe b9 / fe d1, the records 7c / 7e / fe ad / fe b4 / fe db / fe d0 / fe e1,
+# the Battling words fe bf / fe c0, actor words 2f / fe 49 / e0 / fe 16, 800b2354 fe d9, the clip fe 9e, and the pure
+# variable opcodes fe d3 / fe 72 / fe 73.
+WORD_OPS = [0x94, 0x95, 0x1bb, 0x1d5, 0x1d6, 0x1b9, 0x1d1, 0x7c, 0x7e, 0x1ad, 0x1b4, 0x1db, 0x1d0, 0x1e1, 0x1bf, 0x1c0, 0x2f, 0x149, 0xe0, 0x116, 0x1d9, 0x19e, 0x1d3, 0x172, 0x173]
+CLOCK, TICKS, REVERSED, BATTLING, CLIP0, CLIP1 = 0x8004f328, 0x8004f318, 0x800b2354, 0x80050618, 0x800b249c, 0x800ba590
+
+
+def mem_words(rng, op):
+    words = []
+    if op in (0x94, 0x95): words += [[CLOCK, 'I', rng.choice([0, 0xff, 4, 0x80, rng.randrange(1 << 32)])], [TICKS, 'I', rng.randrange(0x40)]]
+    if op == 0x1d9: words += [[REVERSED, 'B', rng.randrange(256)]]
+    if op in (0x1bf, 0x1c0): words += [[BATTLING, 'I', rng.randrange(1 << 32)]] + [[BATTLING + 4 + k, 'B', rng.randrange(256)] for k in range(7)]
+    if op in (0x1d1, 0x1d0): words += [[CAMPAIGN + 0x22b6, 'H', rng.randrange(0x10000)]]
+    if op in (0x1d5, 0x1d6): words += [[CAMPAIGN + offset, 'H', rng.randrange(0x10000)] for offset in (0x1844, 0x1846, 0x184e, 0x1852)]
+    if op == 0x19e:
+        rect = [rng.randrange(0x10000) for _ in range(4)]
+        words += [[CLIP0 + 2 * k, 'H', rect[k]] for k in range(4)] + [[CLIP1 + 2 * k, 'H', (rect[k] + (0x100 if k == 1 else 0)) & 0xffff] for k in range(4)]
+    if op in (0x2f, 0x149, 0xe0):
+        for actor in range(ACTOR_COUNT):
+            base = ENTITIES + actor * 0x200
+            words += [[base + 0xe4, 'H', rng.choice([0xff, rng.randrange(0x10000)])], [base + 0x75, 'B', rng.randrange(256)], [base + 0x134, 'I', rng.randrange(1 << 32)], [base + 0xee, 'H', rng.randrange(0x10000)]]
+    return words
+
+
 # Menu requests and their wait: fe 55, fe da, fe 57, fe 58, fe 59, fe 5a, fe 56, fe cf, fe 87, fe 99, fe b7.
 MENU_OPS = [0x155, 0x1da, 0x157, 0x158, 0x159, 0x15a, 0x156, 0x1cf, 0x187, 0x199, 0x1b7]
 # The title field's words: fe e0, fe 86, fe cd, fe 83.
 TITLE_OPS = [0x1e0, 0x186, 0x1cd, 0x183]
 OPCODES = [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0d, 0x13, 0x26, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b,
-           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb, 0xde, 0xdf, 0x6d, 0x6e, 0x10a, 0x10b, 0x102, 0x56, 0x130, 0x131, 0x132, 0x133, 0x134, 0x135, 0x136, 0x137, 0x18e, 0x16a, 0x16f, 0xa6, 0x11d, 0x170, 0x19f, 0xd5, 0x148, 0x8a, 0x122, 0xca, 0xa5, 0x18d, 0x1bc, 0x1ba, 0x1de, 0x176, 0x49, 0x15c, 0x1d2, 0x188, 0x189, 0x174, 0x146, 0x19a, 0x15f] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS + TITLE_OPS + TRIGGER_OPS + CAMPAIGN_OPS
+           0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x84, 0x85, 0x86, 0x87, 0x88, 0x43, 0xa8, 0x92, 0x17f, 0x10c, 0x13d, 0x13e, 0xfd, 0xff, 0x1f, 0x20, 0x2a, 0x2b, 0xcd, 0xce, 0xc6, 0x107, 0x31, 0x32, 0x33, 0xe2, 0xe3, 0xcf, 0xd0, 0xf4, 0x9c, 0xa9, 0x10d, 0xd6, 0xd2, 0xf5, 0xd3, 0x03, 0xd4, 0xfc, 0x71, 0x184, 0x141, 0x142, 0xfb, 0xde, 0xdf, 0x6d, 0x6e, 0x10a, 0x10b, 0x102, 0x56, 0x130, 0x131, 0x132, 0x133, 0x134, 0x135, 0x136, 0x137, 0x18e, 0x16a, 0x16f, 0xa6, 0x11d, 0x170, 0x19f, 0xd5, 0x148, 0x8a, 0x122, 0xca, 0xa5, 0x18d, 0x1bc, 0x1ba, 0x1de, 0x176, 0x49, 0x15c, 0x1d2, 0x188, 0x189, 0x174, 0x146, 0x19a, 0x15f] + CAMERA_OPS + CONTROL_OPS + PARTICLE_OPS + MENU_OPS + TITLE_OPS + TRIGGER_OPS + CAMPAIGN_OPS + WORD_OPS
 
 
 def main():
@@ -720,6 +766,14 @@ def main():
                         offset = variable(rng); operands += struct.pack('<H', offset)
                         vars_[offset:offset + 2] = struct.pack("<h", value)
                 case['vars'] = vars_.hex(); case['code'] = (bytes([0xfe, 0x68]) + operands + bytes([flags])).hex()
+            if op in WORD_OPS: case['mem'] = mem_words(rng, op)
+            if op in (0x7c, 0x7e, 0x1ad, 0x1b4, 0x1db, 0x1d0, 0x1e1):   # the records (campaign words), party characters among them
+                case['characters'] = [rng.choice([0, 1, 2, 5, 9, 10, 0xff]) for _ in range(3)]
+                case['campaign'] = dict(gold=0, recruited=0, frame=0, music_step=0,
+                                        records=[[rng.randrange(1000), rng.randrange(1000), rng.choice([0, rng.randrange(200), 0xfff0]), rng.choice([0, rng.randrange(200), 0xffff]), rng.choice([-1, 0, 3, 19]), rng.randrange(256), rng.choice([0, 0, 5, 200])] for _ in range(11)],
+                                        items=[item_bank(rng, size) for _, _, size in ITEM_BANKS],
+                                        gears=[[rng.randrange(1 << 20), rng.randrange(1 << 20), rng.randrange(0x10000), rng.randrange(0x10000)] for _ in range(20)])
+                case['commands'] = [rng.randrange(0x10000) for _ in range(11)]
             if op in (0x10c, 0x13d, 0x13e):
                 case['lights'] = bytes(rng.randrange(256) for _ in range(LIGHTS_SIZE)).hex(); case['words21a0'] = bytes(rng.randrange(256) for _ in range(12)).hex()
                 if op != 0x10c and not bytes.fromhex(case['code'])[10] & 0x80:   # a variable row: one of the rows the runtime takes

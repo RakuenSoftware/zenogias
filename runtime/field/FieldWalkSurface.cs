@@ -180,7 +180,7 @@ public sealed class FieldWalkSurface
     }
 
     /// <summary>80099a4c: SquareRoot0 of the s16 squares (Square0 8004a414) of x and z.</summary>
-    internal static int Root(int x, int z) => BattlingMath.SquareRoot0(unchecked((short)x * (short)x + (short)z * (short)z));
+    private static int Root(int x, int z) => BattlingMath.SquareRoot0(unchecked((short)x * (short)x + (short)z * (short)z));
 
     private Fixed3 Probe(Fixed3 step, int angle) => new(unchecked(step.X + (BattlingMath.Cos(angle) << 6)), step.Y, unchecked(step.Z - (BattlingMath.Sin(angle) << 6)));
 

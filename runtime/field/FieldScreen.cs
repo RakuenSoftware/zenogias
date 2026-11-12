@@ -20,6 +20,10 @@ public sealed class FieldScreen
     public byte BackgroundRed, BackgroundGreen, BackgroundBlue;
     /// <summary>The fe 26 / fe 27 screen distortion (800b2078..800b20b2).</summary>
     public readonly FieldScreenWarp Warp = new();
+    /// <summary>800b249c..800b24a2 (s16): the clip rectangle of draw environment 0 (x, y, width, height), which 80071f64
+    /// also gives environment 1 (800ba590..800ba596) with y + 0x100. Field init sets (0, 0, 320, 224) (8007060c); fe 9e
+    /// writes it.</summary>
+    public short ClipX, ClipY, ClipWidth = 320, ClipHeight = 224;
 
     /// <summary>800adc08 (s16): 1 keeps a finished layer active (the screen stays black after a fade out). Field init
     /// sets it (80070980); the fade out 80071dcc sets it, the fade in 80071e58 clears it.</summary>
@@ -74,7 +78,7 @@ public sealed class FieldScreen
     }
 
     /// <summary>The R3000 <c>div</c>: a zero divisor leaves LO = -1 for a non-negative dividend, 1 for a negative one.</summary>
-    private static int Divide(int dividend, int divisor) => divisor == 0 ? (dividend >= 0 ? -1 : 1) : dividend == int.MinValue && divisor == -1 ? dividend : dividend / divisor;
+    internal static int Divide(int dividend, int divisor) => divisor == 0 ? (dividend >= 0 ? -1 : 1) : dividend == int.MinValue && divisor == -1 ? dividend : dividend / divisor;
 
     /// <summary>
     /// 80071d08(layer, frames, r, g, b, mode): the step of each channel is ((value &lt;&lt; 8) - current) / frames (the

@@ -190,5 +190,8 @@ public partial class DiscFieldView : Node3D
         if (!_leftMode && State.Control.ModuleExit == 0 && DrawBuffer == 1 && _sound.PendingMusic == 0 && !Host.FieldBusy) { _leftMode = true; loop.LeaveFieldMode(this, State.Control.NextMode); return; }
         // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
         if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) loop.StartDiscBattle(battle);
+        // fe bf cleared 800adbe8: the main loop leaves for the Battling program (800785e8..80078660). The disc path does not
+        // hand the field to that program yet: stop with the request rather than wait behind fe 7f forever.
+        if (State.Battling.Active is { } bout) throw new NotSupportedException($"Field {FieldId}: fe bf requested the Battling program ({bout}); the disc path does not run it yet.");
     }
 }
