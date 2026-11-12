@@ -27,6 +27,7 @@ public partial class ValidateDiscWorldMap : Node
     private static readonly Dictionary<string, string> Buttons = new() { ["confirm"] = "ui_accept", ["cancel"] = "ui_cancel", ["l1"] = "field_camera_left", ["r1"] = "field_camera_right", ["l2r2"] = "field_l2+field_r2" };
     private string _capture = ""; private int _captures;
     private string? _held;
+    private int _dismountTick = -1;
 
     private static List<(string? Action, int Ticks)> Walk(string text)
     {
@@ -236,7 +237,8 @@ public partial class ValidateDiscWorldMap : Node
                         if (tick % 30 == 0) GD.Print($"DISC_WORLDMAP cutscene tick={tick} frame={cutscene.Frame} pitch={cutscene.Pitch} yaw={cutscene.Yaw} fade={cutscene.FadeLevel} held={cutscene.Held:x4} enabled={cutscene.Enabled} camera=[{string.Join(',', cutscene.Camera)}]");
                     }
                     var owner = loop.FieldView.ScriptState!.WorldMap!;
-                    if (owner.Gear == null && owner.Mounted == 0 && summary.Contains(" gear_seen=1") && !summary.Contains(" dismounted=")) summary += $" dismounted=({owner.X >> 12},{owner.Z >> 12})";
+                    if (owner.Gear == null && owner.Mounted == 0 && summary.Contains(" gear_seen=1") && !summary.Contains(" dismounted=")) { summary += $" dismounted=({owner.X >> 12},{owner.Z >> 12})"; _dismountTick = tick; }
+                    if (_dismountTick >= 0 && (tick - _dismountTick) is 20 or 200) { var p = Position(loop); GD.Print($"DISC_WORLDMAP on foot tick={tick} at=({p?.X:0},{p?.Z:0}) mounted={owner.Mounted}"); await Capture("on-foot"); }
                     if (owner.Gear != null && !summary.Contains(" gear_seen=1")) summary += " gear_seen=1";
                     if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} prompt=\"{(loop.FieldView.Field.InputPrompt.Visible ? loop.FieldView.Field.InputPrompt.Text : "")}\"");
                     // A shown exit name (stage 2): confirm enters it as a player does.

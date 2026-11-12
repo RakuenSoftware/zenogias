@@ -55,6 +55,8 @@ public sealed partial class XenoSceneBindings
             if (scene.ControlEnabled) scene.SetControlEnabled(false);
             bool wasGear = encounters.Gear != null;
             encounters.AdvanceControl(world, field.Input.Buttons, field.Input.Pressed, camera, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
+            // L2+R2 left the Gears this frame (80075d4c): the party walks from the Gear's place (WorldMapTasks places the leader).
+            if (wasGear && encounters.Gear == null) { player.Visible = true; return Error.Ok; }
             var hull = Vector3.Zero; var hullGround = default(Wol.Engine.World.SurfaceHit);
             if (controlled != null)
             {
