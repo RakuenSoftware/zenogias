@@ -106,6 +106,8 @@ public sealed partial class WorldMapTasks
         if (mode == 0 || mode >= _map.Program.Modes.Length || routines.Update != _map.Program.Modes[1].Update)
             throw new NotSupportedException($"World-map mode {mode} (+0x2320 {start.Mode:x4}, update {routines.Update:x8}) is not the playable map (update {_map.Program.Modes[1].Update:x8}); its routine is not converted.");
         Arrive(world, position, start);
+        // 80072488: the clouds (800863e0) before the effects (80072928), from the campaign's generator.
+        _owner.StartClouds(world.NextRandom);
         _owner.StartEffects(mode);
         // Slots 9 and 10 (80091430, 80091b54) are the map's camera: the scene draws from the view they build each frame
         // (WorldMapCamera), so the engine's follow camera and orbit control are not used.
@@ -143,6 +145,7 @@ public sealed partial class WorldMapTasks
         // 800721e4 / 80038428: the record's sound-effect set (map file b+6), registered for the tasks' sound calls.
         // 8003fa38: the routines draw from the campaign's one generator.
         _cutscene!.Random = world.NextRandom;
+        _cutscene.StartClouds(world.NextRandom);
         // 1f8000aa: the cutscene routines' scratch writes are not tracked, so the next module sees it unknown.
         world.ScratchPlaceY = null;
         if (_cutscene.SoundSetRegistered) _soundSet = _music.Sound.RegisterSet(_music.MapFile(_cutscene.SoundSetFile));
@@ -203,6 +206,8 @@ public sealed partial class WorldMapTasks
     /// turns by the angles (RotMatrixX/Y/Z of -pitch, -yaw, -roll, 8004ae4c / 8004afec / 8004b18c), so it looks along
     /// (sin yaw cos pitch, -sin pitch, cos yaw cos pitch); form 1 (80097244) aims from the eye at the record's second point.
     /// The fader tile: abr 1 adds the level, abr 2 subtracts it.</summary>
+    private const string CloudsKey = "worldmap.clouds";
+
     private void PresentCutscene()
     {
         // The draws subtract the camera target 8009be28 (800848f4 reads it as the origin), so the record's x and z are relative
@@ -219,6 +224,7 @@ public sealed partial class WorldMapTasks
         // The packets the cutscene's draw task linked (80089748, 80089c78 with retail's view 8009c808, the view the scene's
         // camera stands at), so they stand at their depth in that frame.
         if (cutscene.Effects != null) PresentParticles(cutscene.Packets, cutscene.CentreY);
+        PresentQuads(CloudsKey, cutscene.CloudQuads, cutscene.CentreY);
         float level = cutscene.FadeLevel / 255f;
         var error = _scene.SetScreenColorEffect(new Color(level, level, level, 1), 1, blend, releaseWhenZero: true);
         if (error != Error.Ok) throw new InvalidOperationException("The cutscene fader was refused: " + error);
@@ -299,6 +305,8 @@ public sealed partial class WorldMapTasks
         _owner.DrawEffects(world.NextRandom, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, centre);
         world.ScratchPlaceY = _owner.ScratchPlaceY;
         PresentParticles(_owner.Packets, centre);
+        // 80071b60: the clouds (80086798, its hook the mover 80086700) at the end of the draw task.
+        _owner.DrawClouds(centre); PresentQuads(CloudsKey, _owner.CloudQuads, centre);
         // The playable map does not keep the draw buffer 8009d7f0; the object tasks' writer sets both buffers alike.
         if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0);
         _owner.Surface.Advance();
