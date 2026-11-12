@@ -24,7 +24,9 @@ CURRENT_FIELD = 0x8004f34c
 # 800afb1c: the sprite-bank section (u32 count, u32 offsets): a table of 0x40 members at 0x80120000.
 BANKS_POINTER, BANKS = 0x800afb1c, 0x80120000
 PAD, ALTERNATE, VIEW_HEADING, WINDOWS = 0x800afe9c, 0x800b2354, 0x800af98c, 0x800c2aa0
-STUBS = {0x80085634: 'sound', 0x800821f4: 'animate', 0x80081f80: 'face', 0x80079288: 'encounter', 0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn', 0x8007b1c4: 'surface', 0x80080968: 'material', 0x80031bdc: 'alloc', 0x8001ad1c: 'graphics', 0x8001b044: 'graphics', 0x8001b3a8: 'graphics', 0x80023290: 'blend', 0x801e8030: 'rig_remove'}
+# 800821f4 runs live (its jump rules on +0 0x800, 80082224..80082298); the animation starts it makes are stubbed: 800245d8 and
+# the field mecha module's 801e8330.
+STUBS = {0x80085634: 'sound', 0x800245d8: 'animate', 0x801e8330: 'animate', 0x80081f80: 'face', 0x80079288: 'encounter', 0x8009e574: 'place', 0x8009e810: 'height', 0x80076ac0: 'sprite', 0x8009fa54: 'entry', 0x800a0c94: 'sync', 0x80021bcc: 'speed', 0x80072254: 'turn', 0x8007b1c4: 'surface', 0x80080968: 'material', 0x80031bdc: 'alloc', 0x8001ad1c: 'graphics', 0x8001b044: 'graphics', 0x8001b3a8: 'graphics', 0x80023290: 'blend', 0x801e8030: 'rig_remove'}
 LAYER_COUNT = 0x800afb54
 ZONES = 0x80140000   # script entity +0x114 of actor a: ZONES + 0x10 * a (the zone 17 writes)
 PARTS = 0x80144000   # script entity +0x118 of actor a: PARTS + 0x80 * a (db's 32 part words)
@@ -42,6 +44,8 @@ class ActorSandbox(base.Sandbox):
     def __init__(self, image):
         super().__init__(image)
         self.calls = []
+        self.w(0x800b2346, struct.pack('<H', 3))   # the jump animation from field entry (8007067c)
+        self.snapshot = bytes(self.cpu.mem_read(0, 0x200000))
         for address in STUBS: self.cpu.hook_add(UC_HOOK_CODE, self.stub, begin=address, end=address, user_data=address)
 
     # Stubs a subclass runs live instead (the encounter oracle runs 80079288 itself).
