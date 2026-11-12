@@ -20,6 +20,7 @@ from unicorn import UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_V0
 
 MERCHANT = 1
+SELL = [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 0, 8, 8, 4] + [8] * 60 + [2, 8, 8, 4] + [8] * 60 + [1, 8, 8, 4] + [8] * 60 + [4] + [8] * 60
 SCRIPTS = {'shop-main': [8] * 60, 'shop-buy': [8] * 40 + [4] + [8] * 60,
            # Two Aquasols chosen (Right twice), the cursor moved onto the row the gold does not cover.
            'shop-buy-chosen': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 0, 8, 8, 1, 8, 8, 1, 8, 8, 1] + [8] * 20,
@@ -32,7 +33,13 @@ SCRIPTS = {'shop-main': [8] * 60, 'shop-buy': [8] * 40 + [4] + [8] * 60,
            'shop-buy-cancel': [8] * 40 + [4] + [8] * 60 + [0, 8, 8, 5] + [8] * 60,
            # Sell (Up from Buy), Confirm: the four categories, cursor on Items (801d1ca4 starts work+338h at 3); then Up once.
            'shop-sell-categories': [8] * 40 + [1, 8, 8, 4] + [8] * 60,
-           'shop-sell-categories-moved': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1] + [8] * 30}
+           'shop-sell-categories-moved': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1] + [8] * 30,
+           # Bought two Aquasols (Buy, Right twice, Confirm, Yes), then Sell / Items: the list; one chosen (Right); Confirm (the
+           # sale total question) and Cancel (cancel all sales?).
+           'shop-sell-items': SELL,
+           'shop-sell-chosen': SELL + [0, 8, 8] + [8] * 20,
+           'shop-sell-confirm': SELL + [0, 8, 8, 4] + [8] * 60,
+           'shop-sell-cancel': SELL + [0, 8, 8, 5] + [8] * 60}
 MERCHANTS = {'shop-buy-weapon': 3, 'shop-buy-scrolled': 3}
 
 
@@ -56,12 +63,15 @@ def main():
     screens = []
     for name, script in SCRIPTS.items():
         machine = Merchant(image, MERCHANTS.get(name, MERCHANT))
-        # 801c7178(row, first, 0, 0): the Buy list cursor's calls, each one tick of its glyph animation (state for the C#
-        # view), counted up to the recorded frame's DrawOTag (80044bd0).
+        # 801c7178(row, first, 0, 0): the list cursor's calls since the list was entered, each one tick of its glyph animation
+        # (state for the C# view), counted up to the recorded frame's DrawOTag (80044bd0).
         ticks = [0, 0]
         def tick(m, a, s_, _):
             if machine.a(3) & 0xff == 0: ticks[0] += 1
         def drawn(m, a, s_, _): ticks[1] = ticks[0]
+        # 801c70fc (Buy's 801cf864, Sell's 801d10a4) makes the cursor's record anew on each list's entry: phase 4, count 0.
+        def made(m, a, s_, _): ticks[0] = 0
+        machine.cpu.hook_add(UC_HOOK_CODE, made, begin=0x801c70fc, end=0x801c70fc)
         machine.cpu.hook_add(UC_HOOK_CODE, tick, begin=0x801c7178, end=0x801c7178)
         machine.cpu.hook_add(UC_HOOK_CODE, drawn, begin=0x80044bd0, end=0x80044bd0)
         machine.run(codes=script)
