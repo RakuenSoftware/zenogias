@@ -232,7 +232,7 @@ public partial class ValidateDiscOpening : Node
                                     double score = (way.X * gx + way.Z * gz) / length;
                                     if (score > best) { best = score; want = button; }
                                 }
-                                jumpWant = jumps.Contains(routeIndex) && distance < 140 && tick % 20 < 3;
+                                jumpWant = jumps.Contains(routeIndex) && distance < 130 && tick % 6 < 3;
                             }
                         }
                     }
