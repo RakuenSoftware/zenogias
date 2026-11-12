@@ -285,7 +285,7 @@ public sealed class BattlingScript
     /// step, the window easing toward its goal (800707d8 by 4), a changed message replaces the window's text (speed 3),
     /// the fight update and the tutorial camera.
     /// </summary>
-    public void TutorialFrame(BattlingMatch match, ReadOnlySpan<BattlingPadSample> samples, int pressed, int repeat)
+    public void TutorialFrame(BattlingMatch match, ReadOnlySpan<BattlingPadSample> samples, int pressed, int repeat, IFieldTextSource text)
     {
         if (LessonList)
         {
@@ -303,6 +303,7 @@ public sealed class BattlingScript
         if (At(Pc)==0) StartLesson(0,match);
         Step(match,pressed);
         WindowX+=Approach(WindowGoalX,WindowX,4); WindowY+=Approach(WindowGoalY,WindowY,4);
+        if (LessonList) List.Frame(text);
         ShowMessage(3);
         match.Update(samples);
         Camera(match);

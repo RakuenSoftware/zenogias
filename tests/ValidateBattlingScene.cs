@@ -61,7 +61,7 @@ public partial class ValidateBattlingScene : Node
                 var centre=fighter; centre.Y-=0xc0;
                 var point=camera.UnprojectPosition(BattlingView.ToEngine(centre));
                 var pixel=At(point); int sky=Distance(pixel,colours.SkyBottom);
-                GD.Print($"BATTLING_SCENE_GEAR player={index} gear={(index==0?player:opponent)} screen=({point.X:F0},{point.Y:F0}) pixel={pixel.ToHtml(false)}");
+                GD.Print($"BATTLING_SCENE_VIEW mirror={view.Field.MirrorView} right={camera.GlobalBasis.X}"); GD.Print($"BATTLING_SCENE_GEAR player={index} gear={(index==0?player:opponent)} screen=({point.X:F0},{point.Y:F0}) pixel={pixel.ToHtml(false)}");
                 // Count non-sky pixels in a box around the projected centre.
                 int found=0;
                 for (int dy=-20;dy<=20;dy+=2) for (int dx=-12;dx<=12;dx+=2) { var sample=At(point+new Vector2(dx,dy)); if (Distance(sample,colours.SkyBottom)>24 && Distance(sample,colours.SkyTop)>24) found++; }

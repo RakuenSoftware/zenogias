@@ -156,7 +156,7 @@ public sealed partial class BattlingView : Node3D
         }
         using var document=new GDictionary { ["schema"]=1,["presentation_hz"]=30,["models"]=new GArray(),["objects"]=objects,["walkmeshes"]=new GArray() };
         using var textures=new GDictionary();
-        Field=new FieldScene { Name="Arena" }; AddChild(Field);
+        Field=new FieldScene { Name="Arena",MirrorView=XenoHandedness.MirrorView }; AddChild(Field);
         if (Field.LoadField(document,textures)!=Error.Ok) throw new InvalidOperationException("The shared renderer refused the Battling scene.");
         Field.PrepareEnvironment();
         // The Gears' three scene lights (8008a3e0) are not drawn yet; their textures show unshaded.
