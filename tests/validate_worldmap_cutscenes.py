@@ -64,6 +64,7 @@ LOGGED={
     0x80072090:"the record's sound files load (b+4 bank, b+5 sequence, b+6 sound set into [8006259c], b+7, b+8)",
     0x80037fd8:'sound: register a bank (a0 = [8009c88c]; returns its handle)',0x80039850:'sound: open a sequence (a0 = 80062648)',
     0x80039a80:'sound: play a sequence (a0 handle, a1 volume, a2)',
+    0x8003a89c:'sound: a sequence volume over frames (a0 handle, a1 volume, a2 frames)',
     0x80089514:"effect particles cleared (a0 group: its particles' ids group * 8 + n in [8009bdf4])",
 }
 GTE={0x8004947c:'ApplyMatrixLV',0x80049cec:'ApplyMatrixSV',0x80048d7c:'VectorNormal',0x8004a480:'OuterProduct12',0x8004a4d8:'OuterProduct0',
@@ -147,7 +148,7 @@ class Cutscene:
             elif address in(0x800721e4,0x80038428):self.log.append([address])
             elif address in(0x800894c8,0x80089514):self.log.append([address,a0])
             elif address in(0x80072090,0x80037fd8,0x80039850):self.log.append([address])
-            elif address==0x80039a80:self.log.append([address,wrap(a1),wrap(a2)])
+            elif address in(0x80039a80,0x8003a89c):self.log.append([address,wrap(a1),wrap(a2)])
             elif address==0x8003a2e4:self.log.append([address,a0&0xffff,wrap(a1)])
             else:self.log.append([address,a0&0xffff,wrap(a1),wrap(a2)])
             cpu.reg_write(UC_MIPS_REG_V0,0);cpu.reg_write(UC_MIPS_REG_PC,cpu.reg_read(UC_MIPS_REG_RA));return
@@ -275,6 +276,9 @@ class Cutscene:
             record=box.read(LANDMARKS+index*0x54,0x54);parent=struct.unpack_from('<I',record,0x50)[0]
             instances.append(list(struct.unpack_from('<9h',record,0x20))+list(struct.unpack_from('<3i',record,8))+[(parent-LANDMARKS)//0x54 if parent else -1,struct.unpack_from('<h',record,0)[0]])
         words['instances']=instances
+        # [8009d148]: the streak lengths a task allocates on the heap (0xc0 halfwords), when it has.
+        lengths=box.word(0x8009d148)&0xffffffff
+        words['lengths']=list(struct.unpack('<192H',box.read(lengths,384))) if lengths else []
         words['calls']=self.log;self.log=[]
         return slots,words
 

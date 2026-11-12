@@ -317,6 +317,12 @@ public static partial class WorldMapCutsceneRoutines
         (0x8007eca4, 0x8007ee34) => Lander.Instance,
         (0x8007f8ac, 0x8007f968) => Beam.Instance,
         (0x8007fc8c, 0x8007fd30) => Glow.Instance,
+        (0x80081174, 0x800811c0) => SequenceDirector.Instance,
+        (0x800813e8, 0x80081470) => RisingCamera.Instance,
+        (0x800817a0, 0x80081868) => ColourRamp.Instance,
+        (0x800819c8, 0x80081b24) => TowerRamp.Instance,
+        (0x80081c3c, 0x80081d80) => Rain.Instance,
+        (0x80081fb4, 0x80081fd8) => RainControl.Instance,
         _ => throw new NotSupportedException($"World-map task {init:x8}/{update:x8} (registered by a cutscene set-up, 80097718) is not converted."),
     };
 

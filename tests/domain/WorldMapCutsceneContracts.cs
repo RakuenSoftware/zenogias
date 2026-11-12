@@ -68,6 +68,7 @@ internal static class WorldMapCutsceneContracts
                     if (!mine.SequenceEqual(retail)) throw new Exception($"{where}: landmark instance {index} [{string.Join(',', mine)}], retail [{string.Join(',', retail)}].");
                     instanceRecords++;
                 }
+                if (words.TryGetProperty("lengths", out _)) Check("lengths", System.Array.ConvertAll(WorldMapCutsceneRoutines.Rain.Lengths(map) ?? [], value => (int)value));
                 if (Calls(map.Calls) != Retail(words.GetProperty("calls"))) throw new Exception($"{where}: calls [{Calls(map.Calls)}], retail [{Retail(words.GetProperty("calls"))}].");
                 calls += map.Calls.Count;
                 One("distance", map.Distance); One("fade_step", map.FadeStep); One("fade_colour", map.FadeBlend); One("fading", map.Fading);
