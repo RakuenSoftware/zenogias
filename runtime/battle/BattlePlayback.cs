@@ -49,6 +49,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     {
         EntryMode = entryMode;
         _encounter = encounter; _random = random; _disc = disc; _enemySet = enemySet; _arenaConfiguration = arenaConfiguration;
+        // 800be330 draws the kernel random for the total's drifting copies.
+        encounter.State.Displays.Random = random;
         // The Gear call's drawing (800826cc -> 800baf48) is this playback's boarding.
         encounter.BoardingDrawing = Board;
         Array.Fill(EventResults, 0xff);
@@ -163,14 +165,19 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             Span<DamagePacket> packets = stackalloc DamagePacket[BattleState.SlotCount];
             for (int slot = 0; slot < packets.Length; slot++) packets[slot] = new DamagePacket { Type = EventResults[slot] == 0xff ? -1 : EventResults[slot], Amount = EventAmounts[slot] };
             int attacker = Array.IndexOf(Sprites, Root(task));
-            state.Displays.Dispatch(state, attacker, packets); Hits++;
+            // No action driver (800c3610) runs for a battle event's drawing: no total object (800bde58).
+            state.Displays.Dispatch(state, attacker, packets, HitBody, driver: playback.AwaitingPlayback); Hits++;
             return;
         }
         if (!playback.AwaitingPlayback) throw new BattleEffectException($"Battle effect 8b on {task.Name} shows results outside an action.");
         var actor = state.Queue.Actor ?? throw new BattleEffectException("A hit cue has no acting combatant.");
-        state.Displays.Dispatch(state, actor.Slot, playback.Current.Impact); Hits++;
+        state.Displays.Dispatch(state, actor.Slot, playback.Current.Impact, HitBody); Hits++;
     }
     public int Hits { get; private set; }
+
+    /// <summary>800c3eb0 + 8c8ch + slot * 4: the slot's sprite record the hit display reads (its place words and +ach bit 2);
+    /// null when the slot has none.</summary>
+    public HitBody? HitBody(int slot) => (uint)slot < (uint)Bodies.Length && Bodies[slot] is { } body ? new HitBody(body.S32(0), body.S32(4), body.S32(8), (body.SpeedWord & 4) != 0) : null;
 
     /// <summary>The record a Gear program reads (3e): a battle event's Gear action reads record 0 (800aa384 sets 800c360c =
     /// 1; OP45 and 800aa384 write its result bytes), an action the current one's results (ffh: no packet).</summary>
@@ -201,7 +208,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         var state = _encounter.State; var playback = state.Queue.Playback;
         if (_gearEvent || !playback.AwaitingPlayback) return;
         var actor = state.Queue.Actor ?? throw new BattleEffectException("A Gear hit cue has no acting combatant.");
-        state.Displays.Dispatch(state, actor.Slot, playback.Current.Impact); Hits++;
+        state.Displays.Dispatch(state, actor.Slot, playback.Current.Impact, HitBody); Hits++;
     }
     /// <summary>800aa7dc(record): the kind byte (800c3eb0 + record*48h + 17fh) of the first action record from
     /// <paramref name="record"/> on that is not f7h, ffh (the list's end) read as feh. The action's records are the playing
@@ -491,6 +498,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     private void EndDriver()
     {
         Vm.SignalRaised = false; Vm.VoiceLoaded = false; PreparedVariant = 0;   // 800b8ee8: 800c3df0 = 0
+        _encounter.State.Displays.EndTotal();   // 800b8f64 -> 800be0dc: the total object ends
         FreeBundle();
         // 800b8f9c..800b8fbc: a ducked battle music (800c35d4) returns to 7fh over 50h ticks (8003a89c).
         if (Vm.MusicDucked) { MusicFade?.Invoke(0x7f, 0x50); Vm.MusicDucked = false; }

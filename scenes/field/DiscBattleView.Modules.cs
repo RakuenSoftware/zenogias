@@ -60,6 +60,7 @@ public partial class DiscBattleView
                 case BattleShatterDrawing shatter: fragments += PresentShatter(shatter, frame); break;
             }
         }
+        PresentHitNumbers();
         ShowScreenPolygons();
         if (stretches > 0 && StretchesDrawing == 0) GD.Print($"XENO_BATTLE_STRETCH stretches={stretches} polygons={_screenPolygons.Count} frame={Engine.GetProcessFrames()}");
         if (trails > 0 && TrailsDrawing == 0) GD.Print($"XENO_BATTLE_TRAIL trails={trails} polygons={_screenPolygons.Count} frame={Engine.GetProcessFrames()}");

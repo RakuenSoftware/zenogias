@@ -1,83 +1,204 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace Xeno.Combat;
 
+/// <summary>A combatant's sprite record as the hit display reads it (800c3eb0 + 8c8ch + slot * 4): its position words +0 / +4 /
+/// +8 (16.16) and +ach bit 2, the side its number drifts to.</summary>
+public readonly record struct HitBody(int X, int Y, int Z, bool Side);
+
+/// <summary>The update routine a hit number runs (the object's +8): 800bdc78 drifting, 800bdc14 holding, 800bdb74 fading,
+/// 800bdb08 the Miss fade.</summary>
+public enum HitStage : byte { Drift, Hold, Fade, Miss }
+
+/// <summary>One hit number: the object 800bd3ac creates (8001d1d8, 1b0h bytes).</summary>
 public struct BattleDamagePopup
 {
-    public int Kind,Amount,Age;
+    public int Kind, Amount, Age;
     public long Serial;
-    public Vector3 Position;
-    public byte Red,Green,Blue;
-    public float Opacity,StepX;
+    /// <summary>The object's place in the kernel's lists (newer objects run and draw first).</summary>
+    public long Order;
+    /// <summary>+48 / +4c / +50: the place (16.16), copied from the sprite record.</summary>
+    public int X, Y, Z;
+    /// <summary>+7c: the sprite's +ach bit 2.</summary>
+    public bool Side;
+    /// <summary>+80..+83: the packets' colour and GPU code (2dh raw, 2ch shaded, 2eh shaded and semi-transparent).</summary>
+    public byte Red, Green, Blue, Code;
+    /// <summary>+88: the frames left in the stage.</summary>
+    public int Timer;
+    public HitStage Stage;
     public bool Active;
 }
 
-/// <summary>Original hit-number lifetimes. Each active popup owns one small record on the game thread.</summary>
+/// <summary>A drifting copy of the total (800be330: 130h bytes, update 800be11c, draw 800be1c4).</summary>
+public struct BattleTotalCopy
+{
+    public int Value, Life, Step, Scale;
+    public ushort Angle;
+    public byte Red, Green, Blue;
+    public long Order;
+    public bool Active;
+}
+
+/// <summary>
+/// The battle's hit numbers and its "total damage", objects of the executable's object system the battle overlay creates
+/// (800bd2e4 -> 800bd1fc -> 800bd3ac) and the battle frame runs (800be790: the draw list 8001c9f8, then the update list
+/// 8001c964, newest object first). <see cref="BattleHitDrawing"/> draws them.
+/// <list type="bullet">
+/// <item>800bd3ac(sprite, amount, kind): with an action driver (800c3610) the total object is made (800bde58), every number on
+/// the same sprite ends (800bd3fc..800bd418), and a new number starts at the sprite's place with timer 8 and colour 80h
+/// grey raw (code 2dh); kinds 2 (green), 3 (magenta), 5 (red), 11 (blue) are shaded (2ch); kind 4 (Miss) runs 800bdb08 with
+/// timer 40h, semi-transparent (2eh).</item>
+/// <item>800bdc78: 0ch to the side each frame (+ when +ach bit 2), until the timer runs out (9 frames), then 800bdc14 holds
+/// 17 frames and turns semi-transparent; 800bdb74 fades: red - 8, green and blue = the new red - 8 (each kept to 0..ffh), the
+/// number ends when its timer runs out or it is black. 800bdb08: each colour - 2 (wrapping) for 41h frames.</item>
+/// <item>Each update first runs 800bdf1c: once the shown total (800c3d38, the last displayed slot's record total) differs from
+/// the one built (800d3680), the total is rebuilt in its kind's colour (800d3630) and a drifting copy of it starts
+/// (800be330: 20h frames, its angle step from the kernel random, -((r &amp; 3) - 2) * 8 or 6 for 0; angle + step, scale +
+/// 330h and colours - 4 a frame).</item>
+/// </list>
+/// The total object ends with the action driver (800b8f64 -> 800be0dc) and is not made while the turn-end popup runs
+/// (800c3780, 800be538).
+/// </summary>
 public sealed class BattleDamageDisplays
 {
-    public long Requested,Completed;
-    private readonly BattleDamagePopup[] _popups=new BattleDamagePopup[BattleState.SlotCount];
+    private readonly BattleDamagePopup[] _popups = new BattleDamagePopup[BattleState.SlotCount];
+    private readonly List<BattleTotalCopy> _copies = new();
+    private long _order;
     public ushort ActiveMask { get; private set; }
-    public ref readonly BattleDamagePopup this[int slot]=>ref _popups[slot];
+    public ref readonly BattleDamagePopup this[int slot] => ref _popups[slot];
+    public IReadOnlyList<BattleTotalCopy> Copies => _copies;
 
-    public bool Begin(int slot,int kind,int amount,Vector3 position,bool mirrored)
+    /// <summary>800d2d68 != 0: the total object is in the lists; its order, and whether its digits were built (+64).</summary>
+    public bool TotalShown { get; private set; }
+    public long TotalOrder { get; private set; }
+    public bool TotalBuilt { get; private set; }
+    /// <summary>800c3d38 / 800d3630: the total and kind 800bd1fc set last; 800d3680 the one built (-1 none).</summary>
+    public int TotalValue, TotalKind = 0xff;
+    public int TotalLast { get; private set; } = -1;
+    /// <summary>The value and colour the total's digits were built from (+60..+62).</summary>
+    public int TotalBuiltValue { get; private set; }
+    public (byte Red, byte Green, byte Blue) TotalColour { get; private set; }
+    /// <summary>800c3780: the turn-end popup runs (no total object, no rebuild).</summary>
+    public bool Suppressed;
+    /// <summary>The kernel random (8003fa38) the copies' angle steps come from.</summary>
+    public Func<int>? Random;
+
+    /// <summary>800bd3ac: a number on <paramref name="slot"/>'s sprite; <paramref name="driver"/>: an action driver (800c3610)
+    /// runs, so the total object is made (800bde58).</summary>
+    public bool Begin(int slot, int kind, int amount, HitBody body, bool driver = true)
     {
-        if ((uint)slot>=BattleState.SlotCount || (uint)kind>11 || (uint)amount>=65535 || !float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(position.Z)) return false;
-        ref var popup=ref _popups[slot];long serial=checked(popup.Serial+1);
-        popup=new() { Kind=kind,Amount=amount,Serial=serial,Position=position,StepX=mirrored ? .1875f : -.1875f,Opacity=kind==4 ? .5f : 1,Active=true };
+        if ((uint)slot >= BattleState.SlotCount || (uint)kind > 11 || (uint)amount >= 65535) return false;
+        if (driver) MakeTotal();
+        ref var popup = ref _popups[slot]; long serial = checked(popup.Serial + 1);
+        popup = new() { Kind = kind, Amount = amount, Serial = serial, Order = ++_order, X = body.X, Y = body.Y, Z = body.Z, Side = body.Side, Red = 0x80, Green = 0x80, Blue = 0x80, Code = 0x2d, Timer = 8, Stage = HitStage.Drift, Active = true };
         switch (kind)
         {
-            case 2:popup.Green=128;break;
-            case 3:popup.Red=popup.Blue=128;break;
-            case 5:popup.Red=128;break;
-            case 11:popup.Blue=128;break;
-            default:popup.Red=popup.Green=popup.Blue=128;break;
+            case 2: popup.Red = popup.Blue = 0; popup.Code = 0x2c; break;
+            case 3: popup.Green = 0; popup.Code = 0x2c; break;
+            case 4: popup.Timer = 0x40; popup.Code = 0x2e; popup.Stage = HitStage.Miss; break;
+            case 5: popup.Green = popup.Blue = 0; popup.Code = 0x2c; break;
+            case 11: popup.Red = popup.Green = 0; popup.Code = 0x2c; break;
         }
-        ActiveMask|=(ushort)(1<<slot);return true;
+        ActiveMask |= (ushort)(1 << slot); return true;
     }
-    public bool Cancel(int slot,long serial)
+    public bool Cancel(int slot, long serial)
     {
-        if ((uint)slot>=BattleState.SlotCount || !_popups[slot].Active || _popups[slot].Serial!=serial) return false;
-        _popups[slot].Active=false;ActiveMask&=(ushort)~(1<<slot);return true;
+        if ((uint)slot >= BattleState.SlotCount || !_popups[slot].Active || _popups[slot].Serial != serial) return false;
+        _popups[slot].Active = false; ActiveMask &= (ushort)~(1 << slot); return true;
     }
-    /// <summary>Original dispatch order and type-7 self-suppression. Only actual result packets are inspected.</summary>
-    public ushort Dispatch(BattleState battle,int attacker,ReadOnlySpan<DamagePacket> packets)
+
+    /// <summary>800bde58: the total object (800d30ec) joins the lists with nothing built, 800d3680 = -1.</summary>
+    private void MakeTotal()
     {
-        if ((uint)attacker>=BattleState.SlotCount || packets.Length!=BattleState.SlotCount) throw new ArgumentException("Invalid hit-display batch.");
-        ushort emitted=0;bool special=false;
-        for (int slot=0;slot<BattleState.SlotCount;slot++)
+        if (TotalShown || Suppressed) return;
+        TotalShown = true; TotalOrder = ++_order; TotalBuilt = false; TotalLast = -1;
+    }
+
+    /// <summary>800be0dc -> 800bdcf8: the total object leaves the lists (800d2d68 = 0).</summary>
+    public void EndTotal() => TotalShown = false;
+
+    /// <summary>800bd2e4: the current record's results in slot order (800bd1fc: a slot with a kind, an amount other than ffffh
+    /// and a sprite record; a type-7 packet hides the attacker's own number from then on), each first setting the shown total
+    /// and its kind (800c3d38 / 800d3630) from the record. Only actual result packets are inspected.</summary>
+    public ushort Dispatch(BattleState battle, int attacker, ReadOnlySpan<DamagePacket> packets, Func<int, HitBody?> body, bool driver = true)
+    {
+        if ((uint)attacker >= BattleState.SlotCount || packets.Length != BattleState.SlotCount) throw new ArgumentException("Invalid hit-display batch.");
+        ushort emitted = 0; bool special = false;
+        for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
-            ref readonly var packet=ref packets[slot];if (packet.Type==7) special=true;
-            var actor=battle[slot];if (!actor.Filled || packet.Type==-1 || packet.Amount==65535 || attacker==slot && special) continue;
-            if (!Begin(slot,packet.Type,checked((int)packet.Amount),actor.Position,actor.SourceMirror)) throw new ArgumentException("An unconverted damage packet reached its presenter.");
-            emitted|=(ushort)(1<<slot);
+            ref readonly var packet = ref packets[slot]; if (packet.Type == 7) special = true;
+            var actor = battle[slot]; if (!actor.Filled || packet.Type == -1 || packet.Amount == 65535 || attacker == slot && special) continue;
+            if (body(slot) is not { } place) continue;
+            TotalValue = packet.Total & 0xffff; TotalKind = packet.TotalKind & 0xff;
+            if (!Begin(slot, packet.Type, checked((int)packet.Amount), place, driver)) throw new ArgumentException("An unconverted damage packet reached its presenter.");
+            emitted |= (ushort)(1 << slot);
         }
         return emitted;
     }
+
+    /// <summary>The colour 800bdf78..800be014 / 800be3b8..800be430 give a total of <paramref name="kind"/>: 3 magenta, 2 green,
+    /// 11 blue, otherwise grey.</summary>
+    public static (byte Red, byte Green, byte Blue) TotalColourOf(int kind) => kind switch { 3 => (0x80, 0, 0x80), 2 => (0, 0x80, 0), 11 => (0, 0, 0x80), _ => (0x80, 0x80, 0x80) };
+
+    /// <summary>800bdf1c, at the start of every number's update.</summary>
+    private void Rebuild()
+    {
+        if (!TotalShown || Suppressed || TotalValue == TotalLast) return;
+        TotalLast = TotalValue;
+        // 800be330(the new total): a drifting copy.
+        int r = Random?.Invoke() ?? throw new InvalidOperationException("The total's drifting copy draws the kernel random (8003fa38), which the hit display was not given.");
+        int step = -((r & 3) - 2) * 8; if (step == 0) step = 6;
+        var colour = TotalColourOf(TotalKind);
+        _copies.Add(new() { Value = TotalValue, Life = 0x20, Step = step, Scale = 0x2000, Red = colour.Red, Green = colour.Green, Blue = colour.Blue, Order = ++_order, Active = true });
+        TotalBuilt = true; TotalBuiltValue = TotalValue; TotalColour = colour;
+    }
+
+    /// <summary>One pass of the update list (8001c964): the numbers newest first, then the copies that were there before it.</summary>
     public void AdvanceTick()
     {
-        uint active=ActiveMask;
-        while (active!=0)
+        int copies = _copies.Count;
+        Span<int> order = stackalloc int[BattleState.SlotCount]; int count = 0;
+        for (int slot = 0; slot < BattleState.SlotCount; slot++) if ((ActiveMask & (1 << slot)) != 0) order[count++] = slot;
+        // Newest first.
+        for (int i = 1; i < count; i++) for (int j = i; j > 0 && _popups[order[j]].Order > _popups[order[j - 1]].Order; j--) (order[j], order[j - 1]) = (order[j - 1], order[j]);
+        for (int i = 0; i < count; i++)
         {
-            int slot=BitOperations.TrailingZeroCount(active);active&=active-1;ref var popup=ref _popups[slot];popup.Age++;
-            if (popup.Kind==4)
+            int slot = order[i]; ref var popup = ref _popups[slot]; popup.Age++;
+            Rebuild();
+            switch (popup.Stage)
             {
-                popup.Red=unchecked((byte)(popup.Red-2));popup.Green=unchecked((byte)(popup.Green-2));popup.Blue=unchecked((byte)(popup.Blue-2));
-                if (popup.Age==65) popup.Active=false;
+                case HitStage.Drift:
+                    popup.X += popup.Side ? 0xc0000 : -0xc0000;
+                    if (--popup.Timer < 0) { popup.Timer = 16; popup.Stage = HitStage.Hold; }
+                    break;
+                case HitStage.Hold:
+                    if (--popup.Timer < 0) { popup.Timer = 16; popup.Code = (byte)((popup.Code | 2) & ~1); popup.Stage = HitStage.Fade; }
+                    break;
+                case HitStage.Fade:
+                    popup.Red = Clamp(popup.Red - 8); popup.Green = Clamp(popup.Red - 8); popup.Blue = Clamp(popup.Red - 8);
+                    if (--popup.Timer < 0 || (popup.Red | popup.Green | popup.Blue) == 0) popup.Active = false;
+                    break;
+                case HitStage.Miss:
+                    popup.Red = unchecked((byte)(popup.Red - 2)); popup.Green = unchecked((byte)(popup.Green - 2)); popup.Blue = unchecked((byte)(popup.Blue - 2));
+                    if (--popup.Timer < 0) popup.Active = false;
+                    break;
             }
-            else
-            {
-                if (popup.Age<=9) popup.Position.X+=popup.StepX;
-                if (popup.Age==26) popup.Opacity=.5f;
-                if (popup.Age>=27)
-                {
-                    popup.Red=(byte)Math.Max(0,popup.Red-8);
-                    popup.Green=popup.Blue=popup.Red<8?(byte)0:(byte)(popup.Red-8);
-                    if ((popup.Red|popup.Green|popup.Blue)==0) popup.Active=false;
-                }
-            }
-            if (!popup.Active) ActiveMask&=(ushort)~(1<<slot);
+            if (!popup.Active) ActiveMask &= (ushort)~(1 << slot);
         }
+        // 800be11c on each copy: angle + step, scale + 330h, colours - 4, the copy ends after 20h frames.
+        for (int i = 0; i < copies; i++)
+        {
+            var copy = _copies[i];
+            copy.Angle = unchecked((ushort)(copy.Angle + copy.Step)); copy.Scale += 0x330;
+            copy.Red = Clamp(copy.Red - 4); copy.Green = Clamp(copy.Green - 4); copy.Blue = Clamp(copy.Blue - 4);
+            if (--copy.Life == 0) copy.Active = false;
+            _copies[i] = copy;
+        }
+        _copies.RemoveAll(static c => !c.Active);
     }
+
+    /// <summary>80021ad8(c, d): c + d kept to 0..ffh.</summary>
+    private static byte Clamp(int value) => (byte)Math.Clamp(value, 0, 0xff);
 }

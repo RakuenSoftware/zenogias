@@ -329,6 +329,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 supportedMask |= 1 << target.Slot;
             }
             Span<DamagePacket> aggregate = stackalloc DamagePacket[BattleState.SlotCount];
+            // 80079778 -> 80079790: an enemy's plan starts its running totals over (80085350).
+            if (participant.Slot >= 3) battle.ClearRunningTotals();
             foreach (ref var action in queue.Playback.Preparation)
             {
                 if (action.Kind is BattleActionKind.Approach or BattleActionKind.Relocate)
@@ -362,6 +364,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     var use=executor.ExecuteChild(world,new CombatCommand(CombatOperation.ItemTransaction,participant,Target:battle[action.Target],Mask:action.TargetMask,Variable:action.Argument,ModifierTarget:battle[action.Target],Item:action.Item));
                     if (!use.Succeeded) return use;
                     for (int slot=0;slot<BattleState.SlotCount;slot++) action.Impact[slot]=battle.Damage[slot];
+                    battle.CommitTotals(action.Impact);   // 80085c88 -> 80085454
                     if (queue.Program==BattleProgram.PlayerItem && participant.Slot<3) PublishCommitted(battle,participant,in action);
                     continue;
                 }
@@ -428,6 +431,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if (aggregate[slot].Type!=-1 && battle[slot].Filled && battle[slot].Hp<=0) action.DefeatedMask|=(ushort)(1<<slot);
                 }
                 battle.DefeatedMask |= action.DefeatedMask;
+                battle.CommitTotals(action.Impact);   // 80085c88 -> 80085454
                 if (queue.Program == BattleProgram.PlayerTechnique && participant.Slot < 3) PublishCommitted(battle, participant, in action);
                 if (participant.Slot < 3 && !participant.Mounted && action.DamageRecord < 7 && actor.Proficiency[action.DamageRecord] < 65000)
                     actor.Proficiency[action.DamageRecord] = (actor.Proficiency[action.DamageRecord] + actor.LearningRate + actor.LearningModifier) & 0xffff;
@@ -523,6 +527,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     var actor = participant.Character;
                     // 80071c50: every turn starts with the hit mask 800d2c94 clear (a skipped turn's post pass finds no one hit).
                     battle.PlayerHitMask = 0; cycle.Kind = TurnKindOf(participant);
+                    // 80071bd8: the turn's running result totals start over (80085350).
+                    battle.ClearRunningTotals();
                     if (slot < 3 && cycle.Kind == TurnKind.Skipped)
                     {
                         // 80072064 / 80072080 -> 800720f8: no command phase, so no count (800720a8) and no AP stock.

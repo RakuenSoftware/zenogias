@@ -10,7 +10,7 @@ namespace Xeno;
 /// <summary>
 /// The disc battle's on-screen interface: <see cref="BattleInterface"/> over the interface decoded from the disc at load
 /// (<see cref="BattleInterfaceSource.Combat"/>: glyphs through the one VRAM loader, labels through the one font) drawn by the
-/// shared <see cref="BattleHud"/> (command ring and lists, party window, Gear cockpit, hit numbers, target cursors).
+/// shared <see cref="BattleHud"/> (command ring and lists, party window, Gear cockpit, target cursors).
 /// </summary>
 public partial class DiscBattleView
 {
@@ -18,8 +18,6 @@ public partial class DiscBattleView
     public const int MarkerActorBase = 9000;
     private BattleInterface? _interface, _resultInterface;
     private BattleHud? _hud;
-    private bool _impactShown;
-    private long _impactRequest = -1;
     private XenoFont? _font;
     private XenoDisc? _disc;
     private BattleResultScreen? _result;
@@ -126,14 +124,13 @@ public partial class DiscBattleView
     {
         if (_hud == null) return;
         var state = Encounter.State;
-        if (state.Queue.Playback.Requested != _impactRequest) { _impactRequest = state.Queue.Playback.Requested; _impactShown = false; }
         if (_result != null) { _hud.Hide(state); _hudCanvas?.Show([], MenuFramePresenter.Frame); return; }
         if (state.Cycle.Stage == TurnStage.Finished || state.Queue.Playback.AwaitingPlayback) _hud.HideCommands();
         else _hud.PresentCommands(Encounter);
         // 80071a8c at the end of an enemy's turn: every label and both windows hidden.
         if (state.Queue.NameNext && state.Queue.Actor is { Slot: >= 3 }) { _hudFrame?.Labels?.HideAll(); _shownLabel = -1; state.Queue.NameNext = false; }
         // A sprite without a drawn frame stands at height 0 until its first frame shows.
-        _hud.PresentStatus(Encounter, ref _impactShown, static _ => 0);
+        _hud.PresentStatus(Encounter, static _ => 0);
         PresentHudFrame();
     }
 

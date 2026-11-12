@@ -117,7 +117,7 @@ internal static class HudFrames
 
     /// <summary>The VRAM words a textured packet samples (as the oracle prints them): each texel row over the rectangle the
     /// packet's texels span, then the CLUT row (16 or 256 words).</summary>
-    private static (string[] Rows, string Clut) Texels(PsxVram vram, uint[] w)
+    internal static (string[] Rows, string Clut) Texels(PsxVram vram, uint[] w)
     {
         int code = (int)(w[0] >> 24); int[] uvAt = code >= 0x3c ? [2, 5, 8, 11] : [2, 4, 6, 8];
         int clut = (int)(w[2] >> 16), page = (int)(w[uvAt[1]] >> 16 & 0xffff);
