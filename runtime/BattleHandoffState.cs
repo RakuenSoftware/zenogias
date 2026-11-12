@@ -32,7 +32,7 @@ public enum BattleReturnMode : byte { Reveal=0, BrightnessRamp=1 }
 /// <param name="StarterMusic">The starter plays the battle piece and brings its own piece back itself: the world map plays
 /// its map file b+8 with its piece held (800711b0..80071258) and resumes the held piece on the return (800723a4..800726bc).
 /// False for a field's battle, whose piece the battle side starts (800783a0) and ends (800790b0).</param>
-public readonly record struct BattleHandoff(int Field, int Formation, bool Resume, FieldDestination? Return, BattleEntryMode Entry=BattleEntryMode.Encounter, byte[]? Encounters=null, bool StarterMusic=false)
+public readonly record struct BattleHandoff(int Field, int Formation, bool Resume, FieldDestination? Return, BattleEntryMode Entry=BattleEntryMode.Encounter, byte[]? Encounters=null, bool StarterMusic=false, Xeno.Field.GteDepthCue? DepthCue=null)
 {
     /// <summary>The block the battle reads its formation from (800658dc): <see cref="Encounters"/>, else the archive's
     /// encounter section of <see cref="Field"/>.</summary>

@@ -37,6 +37,7 @@ internal static class Program
             "projectioncases" => ProjectionCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx9-work/projection_cases.json")),
             "arenaprobe" => ArenaProbe.Run(discs[0]),
             "clearcases" => ClearColourCases.Run(),
+            "depthcuecases" => DepthCueCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx10-work/depth_cue_cases.json")),
             "packetcolourcases" => PacketColourCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx10-work/packet_colour_cases.json"), discs[0]),
             "objectmatrixcases" => ObjectMatrixCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlefx8-work/object_matrix_cases.json")),
             "models" => AbilityPictures.Models(discs),

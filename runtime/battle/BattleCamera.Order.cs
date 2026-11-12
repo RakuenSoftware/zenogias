@@ -1,4 +1,5 @@
 using System;
+using Xeno.Field;
 
 namespace Xeno.Battle;
 
@@ -22,6 +23,22 @@ public sealed partial class BattleCamera
     /// <summary>A sprite's entry +2e as its draw stores it (8002526c..8002531c, module 2 801fc09c..801fc0e0, module 4
     /// 801fc57c..801fc5c0): RotTransPers' otz (SZ3 &gt;&gt; 2) &gt;&gt; [80050100] plus the sprite's depth bias +30, kept as an s16.</summary>
     public static short SpriteEntry(int viewZ, short bias) => OtzEntry(ScreenZ(viewZ) >> 2, bias);
+
+    /// <summary><see cref="SpriteEntry(int, short)"/> with the flag test that follows it (800252f0..80025304, module 2
+    /// 801fc0b4..801fc0c8, module 4 801fc594..801fc5a8): FLAG bit 15 (MAC0 below -2^31: DQB + DQA * H / SZ3 with the depth
+    /// cue the scene before the battle left, <see cref="DepthCue"/>) makes the entry 0, which no gate draws.</summary>
+    public short CuedSpriteEntry(int viewZ, short bias) => DepthCueOverflow(viewZ) ? (short)0 : SpriteEntry(viewZ, bias);
+
+    /// <summary>The GTE's DQA / DQB in this battle (<see cref="GteDepthCue"/>): what the field (or other scene) before it left;
+    /// null when the launch did not say (FLAG bit 15 is then taken clear).</summary>
+    public GteDepthCue? DepthCue { get; set; }
+
+    /// <summary>FLAG bit 15 of an RTPS of a point at <paramref name="viewZ"/> (MAC3) with the battle's H.</summary>
+    public bool DepthCueOverflow(int viewZ) => DepthCue is { } cue && cue.NegativeOverflow(ScreenZ(viewZ), ScreenDistance);
+
+    /// <summary>RotTransPers4's FLAG bit 15 (8004a73c / 8004a7bc: the FLAG of RTPT, whose MAC0 is its third vector's, ORed
+    /// with the RTPS of the fourth): set when the third or fourth vector's MAC0 overflows below.</summary>
+    public bool QuadDepthCueOverflow(int z2, int z3) => DepthCueOverflow(z2) || DepthCueOverflow(z3);
 
     /// <summary>The entry of an otz RotTransPers handed back: otz &gt;&gt; [80050100] plus the depth bias, kept as an s16.</summary>
     public static short OtzEntry(int otz, short bias) => unchecked((short)((otz >> EntryShift) + bias));
