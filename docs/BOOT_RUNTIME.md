@@ -126,8 +126,11 @@ drawn by the field renderer: the projection plane is the camera distance word
 (800af9f8, 0x200 from the camera's initialisation) every frame, so fe 80's picture
 fills the 320x224 frame; the title's actor has object flag 0x20 and is not drawn.
 `tests/fieldvm/retail_field_frame.py` renders retail's frame of a field for
-comparison; `validate_disc_title.tscn -- --boot` plays the launch from the main
-scene and captures each stage.
+comparison (`--field=F --entry=E --dump=K,..`: field frames K, the calls of the
+field frame 8007554c; the field mode's start runs 0x20 of them before the main
+loop), and `tests/validate_field_frame.tscn` captures the port's frame of the same
+field after the same number of `DiscFieldView.Tick`s; `validate_disc_title.tscn --
+--boot` plays the launch from the main scene and captures each stage.
 
 The title's attract movies rotate (the owner's decision of 2026-11-12): when the
 title sits idle its script raises Eldridge (`fe 60`, file 13 + 2, pc 0104 after the
