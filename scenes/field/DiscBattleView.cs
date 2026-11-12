@@ -183,7 +183,9 @@ public partial class DiscBattleView : Node3D
             for (int slot = 0; slot < BattleState.SlotCount; slot++)
             {
                 var participant = state[slot];
-                if (participant.Filled && participant.CurrentTarget >= 0 && Field.AimActor(participant.ActorId, new(ActorAimKind.Actor, Target: state[participant.CurrentTarget].ActorId)) != Error.Ok) throw new InvalidOperationException("Cannot face the combatant's target.");
+                // A mounted combatant's body faces by its Gear's root drawing matrix alone (8009fb70: CompMatrix(view, record 0
+                // +0c)); an engine aim would turn its rig a second time.
+                if (participant.Filled && participant.CurrentTarget >= 0 && _gearBodies[slot] == null && Field.AimActor(participant.ActorId, new(ActorAimKind.Actor, Target: state[participant.CurrentTarget].ActorId)) != Error.Ok) throw new InvalidOperationException("Cannot face the combatant's target.");
             }
             StartCamera(arena);
             StartInterface(disc, enemySet);
