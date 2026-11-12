@@ -318,6 +318,20 @@ public readonly record struct FieldDialogueRequest(int X, int Y, int Message, in
 /// </summary>
 public sealed class FieldPortraits
 {
+    /// <summary>
+    /// 8009c1fc / 8009c258: 80070340 loads a slot's two pictures (8-bit TIMs, CLUT 256 x 1) at the rows of the overlay's table
+    /// 800aeae4 (per slot: the first picture's pixel x, y and CLUT x, y, then the second's): slot s at (704, 256 + 64s) CLUT
+    /// (0, 225 + 2s) and (736, 256 + 64s) CLUT (0, 224 + 2s); the window's portrait polygon samples them (texels 800adf34[k]).
+    /// </summary>
+    public static void Upload(Xeno.Disc.PsxVram vram, byte[] overlay, int slot, byte[] first, byte[] second)
+    {
+        int at = checked((int)(0x800aeae4u - Xeno.Disc.FieldVram.OverlayBase)) + slot * 16;
+        if ((uint)slot >= 3 || at + 16 > overlay.Length) throw new InvalidOperationException($"Portrait slot {slot} has no row in 800aeae4.");
+        short S(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(overlay.AsSpan(at + offset));
+        vram.Upload(Xeno.Disc.PsxTim.Read(first), (S(0), S(2)), (S(4), S(6)), (0x100, 1));
+        vram.Upload(Xeno.Disc.PsxTim.Read(second), (S(8), S(10)), (S(12), S(14)), (0x100, 1));
+    }
+
     public readonly short[] Ids = [0xff, 0xff, 0xff], States = [0xff, 0xff, 0xff], Seconds = [0, 0, 0];
     public int Cursor;
 

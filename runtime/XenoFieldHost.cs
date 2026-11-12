@@ -463,19 +463,12 @@ public sealed partial class XenoFieldHost : IFieldHost
     public System.Func<int, byte[]>? PortraitFile { get; set; }
     /// <summary>The portrait each cache slot's pictures hold in VRAM (80070340), -1 before the first upload.</summary>
     private readonly int[] _portraitSlots = [-1, -1, -1];
-    /// <summary>
-    /// 8009c1fc / 8009c258: 80070340 loads the slot's two pictures (8-bit TIMs) at the places of the overlay's table 800aeae4
-    /// (per slot: the first picture's pixel x, y and CLUT x, y, then the second's): slot s at (704, 256 + 64s) CLUT (0, 225 + 2s)
-    /// and (736, 256 + 64s) CLUT (0, 224 + 2s); the window's portrait polygon samples them (texels 800adf34[k]).
-    /// </summary>
+    /// <summary>8009c1fc / 8009c258: the slot's pictures into the field's VRAM (<see cref="FieldPortraits.Upload"/>).</summary>
     public void UploadPortrait(int slot, int portrait, int file, int second)
     {
         if (PortraitFile == null) throw new InvalidOperationException("Portrait upload without a disc reader.");
         if (Vram == null) throw new InvalidOperationException("Portrait upload without the field's VRAM.");
-        int at = (int)(0x800aeae4u - Xeno.Disc.FieldVram.OverlayBase) + slot * 16;
-        short S(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(Overlay.AsSpan(at + offset));
-        Vram.Words.Upload(Xeno.Disc.PsxTim.Read(PortraitFile(file)), (S(0), S(2)), (S(4), S(6)));
-        Vram.Words.Upload(Xeno.Disc.PsxTim.Read(PortraitFile(second)), (S(8), S(10)), (S(12), S(14)));
+        FieldPortraits.Upload(Vram.Words, Overlay, slot, PortraitFile(file), PortraitFile(second));
         _portraitSlots[slot] = portrait;
     }
     /// <summary>8007f814 / 80086200 through the one field projection: the camera's view matrix 800afa64 from the drawn
