@@ -209,6 +209,82 @@ public sealed class WorldMapProgram
     }
     private bool _surfaceVerified;
 
+    /// <summary>The instruction words <see cref="WorldMapPackage.GroundHeight"/> reimplements (80093978, 80093740): the split bit,
+    /// the corner bytes, the 0x10 edges, the triangle tables, the normal and plane calls and the final shift.</summary>
+    public void ExpectGroundHeight()
+    {
+        if (_groundVerified) return;
+        ExpectSurfaceHeight();
+        foreach (var (address, code) in new (long, uint)[]
+        {
+            (0x800939d8, 0x30420080), (0x800939e4, 0xafa00020), (0x800939f4, 0x00021300), (0x800939f8, 0xafa20020), (0x80093a00, 0x80820004), (0x80093a08, 0x00021300),
+            (0x80093a1c, 0x0c024dd0), (0x80093a2c, 0x0c024d77), (0x80093a3c, 0x000210c0), (0x800937b4, 0x8c42b254), (0x800937c8, 0x8c63b25c), (0x8009387c, 0x8c63b244),
+            (0x80093890, 0x8c63b24c), (0x800937e0, 0x24020010), (0x800937e8, 0x2402fff0), (0x80093804, 0x80820028), (0x8009381c, 0x80820024), (0x80093944, 0x0c012936), (0x80093950, 0x0c01235f),
+        })
+            if (Code(address) != code) throw new System.IO.InvalidDataException($"Unverified ground height routine: {address:x8} holds {Code(address):x8}, expected {code:x8}.");
+        _groundVerified = true;
+    }
+    private bool _groundVerified;
+
+    /// <summary>A routine's instruction words from <paramref name="start"/> up to <paramref name="end"/> (exclusive) hashed with
+    /// SHA-256: a conversion that inlines a routine's constants (with their addresses) checks the whole routine at once.</summary>
+    public string Digest(long start, long end)
+    {
+        var bytes = new byte[end - start];
+        for (long address = start; address < end; address += 4) System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan((int)(address - start)), Code(address));
+        return System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant()[..16];
+    }
+
+    /// <summary>Whether the range lies inside the program file's image (its code and initialised data, not the bss).</summary>
+    public bool InImage(long address, int size) { long offset = address - ProgramBase; return offset >= 0 && offset + size <= _program.Length; }
+    /// <summary>The base matrix 8009a180 (identity in the installed program) the angle routine 80097070 starts from and the
+    /// object tasks copy.</summary>
+    public Xeno.Battling.BattlingMatrix BaseMatrixValue()
+    {
+        var m = new Xeno.Battling.BattlingMatrix();
+        m.M00 = Half(0x8009a180); m.M01 = Half(0x8009a182); m.M02 = Half(0x8009a184);
+        m.M10 = Half(0x8009a186); m.M11 = Half(0x8009a188); m.M12 = Half(0x8009a18a);
+        m.M20 = Half(0x8009a18c); m.M21 = Half(0x8009a18e); m.M22 = Half(0x8009a190);
+        m.Tx = Word(0x8009a194); m.Ty = Word(0x8009a198); m.Tz = Word(0x8009a19c);
+        return m;
+    }
+
+    /// <summary>80097070 over any matrix into an angle triple: false when its row 2 x and z are both 0 (the routine then
+    /// leaves the angles as they were). yaw = ratan2(m20, m22) &amp; 0xfff; the matrix times the base turned by the yaw
+    /// (RotMatrixY 8004afec, MulMatrix0 8004920c) gives pitch = ratan2(m12, m11); that times the base turned by the pitch
+    /// (RotMatrixX 8004ae4c) gives roll = -ratan2(m10, m11).</summary>
+    public bool AnglesOf(in Xeno.Battling.BattlingMatrix matrix, out short pitch, out short yaw, out short roll)
+    {
+        pitch = yaw = roll = 0;
+        if ((matrix.M20 | matrix.M22) == 0) return false;
+        var arctangent = Yggdrasil.Arctangent;
+        yaw = (short)(arctangent.Atan2(matrix.M20, matrix.M22) & 0xfff);
+        var turned = BaseMatrixValue(); Xeno.Battling.BattlingMath.RotMatrixY(yaw, ref turned);
+        var product = new Xeno.Battling.BattlingMatrix(); Xeno.Battling.BattlingMath.MulMatrix0(matrix, turned, ref product);
+        pitch = (short)arctangent.Atan2(product.M12, product.M11);
+        var tilted = BaseMatrixValue(); Xeno.Battling.BattlingMath.RotMatrixX(pitch, ref tilted);
+        var rolled = new Xeno.Battling.BattlingMatrix(); Xeno.Battling.BattlingMath.MulMatrix0(product, tilted, ref rolled);
+        roll = (short)-arctangent.Atan2(rolled.M10, rolled.M11);
+        return true;
+    }
+
+    /// <summary>The cylinders (8008bfd4 register into 8009be6c with the count 8009bd04 wrapping at 32; 8008c040 test), the
+    /// ship's own radius 0x40 / height 0x20 and lift 0x18000 (8008f0bc..8008f0cc, 8008f42c), and 8008e078 (the moving objects'
+    /// exits: hit byte 8009d738, owner 8009bd60 against slots 0xf and 0x10, their records 8009b6c4 / 8009b6d4 into 8009d7d8
+    /// and names 8009b6d0 / 8009b6e0 into 8009bd24).</summary>
+    public void ExpectCylinders()
+    {
+        foreach (var (address, code) in ObjectExitWords)
+            if (Code(address) != code) throw new System.IO.InvalidDataException($"Unverified cylinders / object exits: {address:x8} holds {Code(address):x8}, expected {code:x8}.");
+    }
+    private static readonly (long, uint)[] ObjectExitWords = [
+        (0x8008e07c, 0x9042d738), (0x8008e088, 0x2402000f), (0x8008e09c, 0x24020010), (0x8008e0b4, 0x9463b6d0), (0x8008e0bc, 0x2442b6c4), (0x8008e0cc, 0x9463b6e0),
+        (0x8008e0d4, 0x2442b6d4), (0x8008e0dc, 0xac22d7d8), (0x8008e0e4, 0xa423bd24), (0x8008bfdc, 0x2463be6c), (0x8008bfe4, 0x8508bd04), (0x8008c01c, 0x3108001f),
+        (0x8008c028, 0xac470010), (0x8008c02c, 0xa4460014), (0x8008c084, 0x8442bd04), (0x8008c08c, 0x2631be6c), (0x8008c0b0, 0x0064102a), (0x8008c0e8, 0x0062182a),
+        (0x8008c120, 0x0c024d4d), (0x8008c148, 0x0c012313), (0x8008c15c, 0x0083102a), (0x8008c168, 0x24620010), (0x8008c16c, 0x0082102a), (0x8008f0c8, 0x24050040),
+        (0x8008f0cc, 0x24060020), (0x8008f42c, 0x24050040), (0x8008f430, 0x24060020), (0x8008f0bc, 0x3c030001), (0x8008f0c0, 0x34638000),
+    ];
+
     public short Half(long address) => BinaryPrimitives.ReadInt16LittleEndian(_program.AsSpan(Offset(address, 2)));
     public int Word(long address) => BinaryPrimitives.ReadInt32LittleEndian(_program.AsSpan(Offset(address, 4)));
     public uint Code(long address) => BinaryPrimitives.ReadUInt32LittleEndian(_program.AsSpan(Offset(address, 4)));
