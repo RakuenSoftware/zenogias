@@ -1,4 +1,5 @@
-"""Compare the native main menu's request and top-level rules with the owned US code.
+"""Compare the native main menu's request and top-level rules with the owned US code (the C# side reads its catalogue
+from the disc: --disc-image).
 
 Runs the original field loop's menu-button test (80078a40), its dispatch test
 (800789b8), the body-variant routine (800798bc), the menu program's party
@@ -15,8 +16,7 @@ import subprocess
 import sys
 import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.main_menu import MainMenuImporter
-from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+from oracle.xenogears_disc import XenogearsDisc,unpack
 from unicorn import UC_HOOK_CODE,Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN
 from unicorn.mips_const import UC_MIPS_REG_SP,UC_MIPS_REG_RA,UC_MIPS_REG_PC,UC_MIPS_REG_S1,UC_MIPS_REG_S3
 
@@ -50,8 +50,9 @@ def nop_calls(cpu,image,base,start,end,keep=()):
 
 def main():
     root=Path(__file__).resolve().parents[1]
-    with XenogearsDisc(next((argument for argument in sys.argv[1:] if not argument.startswith('--')),None) or (root.parent.parent/'xeno'/'disc1.bin' if not (root/'disc1.bin').exists() else root/'disc1.bin')) as disc:
-        executable=disc.executable();field=unpack(disc.file(36));menu=disc.file(disc.dirs[16]+3);catalog=MainMenuImporter(disc).export_catalog()
+    disc_path=str(next((argument for argument in sys.argv[1:] if not argument.startswith('--')),None) or (root.parent.parent/'xeno'/'disc1.bin' if not (root/'disc1.bin').exists() else root/'disc1.bin'))
+    with XenogearsDisc(disc_path) as disc:
+        executable=disc.executable();field=unpack(disc.file(36));menu=disc.file(disc.dirs[16]+3);image=disc_path
     generator=random.Random(0x58454e4f)
 
     # 80078a40..80078aac: the menu button's request.
@@ -166,13 +167,13 @@ def main():
         statuses.append(dict(party=party,steps=steps))
     assert any(step['entered']==2 for case in statuses for step in case['steps'])
 
-    fixture=dict(catalog=catalog,ownerships=ownerships,statuses=statuses,gates=gates,dispatches=dispatches,variants=variants,opens=opens,loops=loops)
+    fixture=dict(ownerships=ownerships,statuses=statuses,gates=gates,dispatches=dispatches,variants=variants,opens=opens,loops=loops)
     export=next((argument[9:] for argument in sys.argv if argument.startswith('--export=')),None)
     if export:
         Path(export).write_text(json.dumps(fixture));print(f'XENO_MAIN_MENU_EXPORTED gates={len(gates)} opens={len(opens)} loops={len(loops)}');return
     with tempfile.TemporaryDirectory(prefix='xeno-main-menu-') as temporary:
         path=Path(temporary)/'cases.json';path.write_text(json.dumps(fixture))
-        result=subprocess.run(['dotnet','run','--project','tests/domain/XenoDomainContracts.csproj','--','--main-menu-cases='+str(path)],cwd=root,capture_output=True,text=True,timeout=300)
+        result=subprocess.run(['dotnet','run','--project','tests/domain/XenoDomainContracts.csproj','--','--main-menu-cases='+str(path),'--disc-image='+image],cwd=root,capture_output=True,text=True,timeout=300)
         assert result.returncode==0 and 'XENO_NATIVE_MAIN_MENU_PASS' in result.stdout,result.stdout+result.stderr
         print(result.stdout,end='')
     print(f'XENO_RETAIL_MAIN_MENU_PASS gates={len(gates)} dispatches={len(dispatches)} variants={len(variants)} opens={len(opens)} loops={len(loops)} status_sessions={len(statuses)} steps={sum(len(case["steps"]) for case in loops)}')

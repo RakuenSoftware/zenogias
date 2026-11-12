@@ -27,7 +27,7 @@ public partial class ValidateDiscInstall : Node
         }
         if (disc1 == "" || disc2 == "" || _root == "") { GD.PushError("usage: --disc1= --disc2= --root="); GetTree().Quit(2); return; }
         _startup = GD.Load<PackedScene>("res://scenes/startup.tscn").Instantiate<Startup>();
-        _startup.InstallRoot = _root; _startup.StartWhenInstalled = false; _startup.RunReferenceConverter = false;
+        _startup.InstallRoot = _root; _startup.StartWhenInstalled = false;
         AddChild(_startup);
         _startup.GetNode<LineEdit>("Installer/Disc1/Path").Text = disc1;
         _startup.GetNode<LineEdit>("Installer/Disc2/Path").Text = disc2;
@@ -48,7 +48,6 @@ public partial class ValidateDiscInstall : Node
             if (message != "Disc 1 and Disc 2 installed and verified.") throw new InvalidOperationException("Installer ended with: " + message);
             if (!_messages.Exists(text => text.StartsWith("Copying Disc 1", StringComparison.Ordinal)) || !_messages.Exists(text => text.StartsWith("Copying Disc 2", StringComparison.Ordinal)))
                 throw new InvalidOperationException("No copy progress was shown: " + string.Join(" | ", _messages));
-            if (FileAccess.FileExists(_root + "manifest.json")) throw new InvalidOperationException("The disc copy wrote a converted manifest.");
             using var set = XenoDiscSet.Open(ProjectSettings.GlobalizePath(_root), XenoDiscVerification.Hashes);
             int files = set.Disc(1).Entries.Count + set.Disc(2).Entries.Count;
             GD.Print($"XENO_DISC_INSTALL_PASS seconds={seconds:F1} progress_messages={_messages.Count} disc1={set.Disc(1).Identifier} disc2={set.Disc(2).Identifier} table_records={files} sha256_verified=1");

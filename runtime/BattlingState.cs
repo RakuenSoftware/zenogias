@@ -42,11 +42,6 @@ public sealed class BattlingHandoffState
         if (Active.HasValue) return false;
         Active=request; Receipt=default; return true;
     }
-    public bool Finish(IFlowControl<XenoWorld> events, in PresentationReceipt receipt, byte result)
-    {
-        if (!Active.HasValue || Receipt!=receipt || !events.Complete(receipt)) return false;
-        Result=result; Active=null; Receipt=default; return true;
-    }
     /// <summary>The disc path: the program left with its result byte 80050622, which the field's fe c0 reads.</summary>
     public bool Return(byte result)
     {

@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validate_menu_draw_retail import Machine, P, BASE, lines, texel_rects
-from asset_pipeline.xenogears_disc import XenogearsDisc
+from oracle.xenogears_disc import XenogearsDisc
 from unicorn import UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_V0, UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_SP, UC_MIPS_REG_RA
 

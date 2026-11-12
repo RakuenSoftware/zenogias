@@ -12,13 +12,12 @@ public partial class TitleLoop : IMenuSaveSlots
 {
     public const int SaveSlots=15;
     int IMenuSaveSlots.Count => SaveSlots;
-    /// <summary>A slot's file: on the disc path the memory-card file (port 1's "bu00:" device is the save folder), on the
-    /// converted reference its JSON payload.</summary>
-    private string SlotPath(int slot) => ProjectSettings.GlobalizePath(SaveRoot.PathJoin(DiscFields?XenoMemoryCard.FileName(slot)[5..]:$"slot-{slot+1:00}.json"));
+    /// <summary>A slot's memory-card file (port 1's "bu00:" device is the save folder).</summary>
+    private string SlotPath(int slot) => ProjectSettings.GlobalizePath(SaveRoot.PathJoin(XenoMemoryCard.FileName(slot)[5..]));
     public bool Occupied(int slot) => slot is >=0 and <SaveSlots && System.IO.File.Exists(SlotPath(slot));
     public byte[]? CardFile(int slot)
     {
-        if (!DiscFields || !Occupied(slot)) return null;
+        if (!Occupied(slot)) return null;
         try { var file=System.IO.File.ReadAllBytes(SlotPath(slot)); return file.Length==XenoMemoryCard.FileSize ? file : null; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
@@ -27,7 +26,7 @@ public partial class TitleLoop : IMenuSaveSlots
     {
         if (slot is <0 or >=SaveSlots) return "Invalid save slot.";
         if (!MainMenu.IsOpen || (MainMenu.State.RequestMode&0xff)==0) return "Saving here is not allowed.";
-        return WriteCampaignSave(slot);
+        return WriteDiscSave(slot);
     }
     public string Delete(int slot)
     {

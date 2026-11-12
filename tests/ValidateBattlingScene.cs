@@ -11,7 +11,7 @@ namespace Xeno.Tests;
 /// terrain, sky and the static HUD. Prints the camera integers and checks pixels of the capture:
 /// the top screen line is the arena record's sky top colour, each Gear's projected body centre is neither sky nor
 /// the pixel the terrain shows beside it, and the gauge frames are drawn.
-/// Arguments: --battling=&lt;installed battling dir&gt; [--player=0] [--opponent=5] [--rule=0] [--seed=0x...]
+/// Arguments: --discs=&lt;disc copy root (disc1/, disc2/)&gt; [--player=0] [--opponent=5] [--rule=0] [--seed=0x...]
 /// [--frames=60] [--capture=&lt;png&gt;].
 /// </summary>
 public partial class ValidateBattlingScene : Node
@@ -24,7 +24,7 @@ public partial class ValidateBattlingScene : Node
             string directory="", capture=""; int player=0, opponent=5, rule=0, frames=60; uint seed=0x2a;
             foreach (string argument in OS.GetCmdlineUserArgs())
             {
-                if (argument.StartsWith("--battling=")) directory=argument[11..];
+                if (argument.StartsWith("--discs=")) directory=argument[8..];
                 else if (argument.StartsWith("--capture=")) capture=argument[10..];
                 else if (argument.StartsWith("--player=")) player=int.Parse(argument[9..]);
                 else if (argument.StartsWith("--opponent=")) opponent=int.Parse(argument[11..]);
@@ -32,8 +32,9 @@ public partial class ValidateBattlingScene : Node
                 else if (argument.StartsWith("--frames=")) frames=int.Parse(argument[9..]);
                 else if (argument.StartsWith("--seed=")) seed=Convert.ToUInt32(argument[7..],16);
             }
-            if (directory=="") throw new ArgumentException("--battling=<installed battling directory> is required.");
-            var installation=new BattlingInstallation(directory);
+            if (directory=="") throw new ArgumentException("--discs=<disc copy root> is required.");
+            using var discs=Xeno.Disc.XenoDiscSet.Open(directory);
+            var installation=BattlingInstallation.For(discs.Disc(1));
             var scene=new BattlingScene(installation.Terrain,installation.Arctangent);
             var random=new BattlingRandom(seed); scene.Start(ref random);
             var view=new BattlingView { Name="Battling" }; AddChild(view);

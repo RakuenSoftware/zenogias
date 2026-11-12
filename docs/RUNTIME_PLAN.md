@@ -49,11 +49,10 @@ Xeno's typed game state). There is no intermediate converted program, no per-scr
 - Typed C# rules (combat, Gear, world-map mover/ship/encounters, menus, shops, saves) stay; they read their data from
   the disc files instead of converted JSON.
 - wol-engine features are what the interpreters call.
-- The Python converter (`asset_pipeline/`), the handoffs in `xeno-agents/` and this repository's docs are the
-  specification of retail behaviour (with addresses). They are not translated line by line: their per-field lists and
-  patches are exactly what this plan removes.
-- Route stages (real input) are the acceptance tests. The old pipeline stays runnable as a reference until the route
-  requalifies on the new runtime, then it is deleted.
+- The handoffs in `xeno-agents/`, this repository's docs and the retail oracles (`oracle/`, the MIPS sandbox checks) are
+  the specification of retail behaviour (with addresses). The former Python converter, removed in P8, remains in the
+  repository history as reference only; its per-field lists and patches are exactly what this plan removed.
+- Route stages (real input) are the acceptance tests.
 
 ## Phases
 
@@ -71,7 +70,9 @@ Xeno's typed game state). There is no intermediate converted program, no per-scr
 - **P5 Battle interpreters** (AI, event, effect, Gear action) and battle data at load time.
 - **P6 Menus, shops, title** tables from disc.
 - **P7 Requalify and continue** the route from New Game to the Bledavik exit, then S03..S17.
-- **P8 Remove** install-time conversion, manifests and formats.
+- **P8 Remove** install-time conversion, manifests and formats. **Done (2026-11-12):** the converter, its installer step,
+  its manifest and every intermediate format, the switch between paths and the converted-only runtime and checks
+  are deleted; the world map has its own host; packs bind by logical name on the disc path.
 
 Order: P0 and the P2 core first; then P1, P2 families, P3, P4 in parallel; P5 once fields run; P7 follows each
 piece; P8 last.

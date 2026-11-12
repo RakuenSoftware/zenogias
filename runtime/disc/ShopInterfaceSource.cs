@@ -12,7 +12,7 @@ namespace Xeno.Disc;
 /// (<see cref="BattleInterfaceSource.Glyphs"/>), and the raster labels the merchant draws as text through the one font
 /// (<see cref="LabelRaster"/>): item, weapon and accessory names (system banks 22 / 23 / 17), prices, sale prices and counts
 /// in the digit codes of system bank 27, shop descriptions (menu table members 41 / 39 / 40) and menu text (part 3: 124,
-/// 140..154). Reference: asset_pipeline/shop_assets.py.
+/// 140..154).
 /// </summary>
 public sealed class ShopInterfaceData
 {

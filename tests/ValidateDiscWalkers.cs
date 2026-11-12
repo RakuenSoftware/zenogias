@@ -24,7 +24,6 @@ public partial class ValidateDiscWalkers : Node
         void Press(string action, bool pressed) => Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = pressed });
         try
         {
-            TitleLoop.DiscFields = true;
             int field = 141, entry = 0, ticks = 600; string capture = ""; bool roam = false; string held = ""; int seek = -1;
             // --seek=A: the player first learns which way each direction button walks (held 10 ticks each), then holds the
             // button whose walk points most toward actor A, tapping circle as it goes (a player steering to an NPC).

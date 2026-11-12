@@ -23,7 +23,7 @@ import sys,struct,json
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+from oracle.xenogears_disc import XenogearsDisc,unpack
 from unicorn import Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN,UC_HOOK_CODE,UC_HOOK_MEM_UNMAPPED
 from unicorn.mips_const import *
 P=lambda a:a&0x1fffffff

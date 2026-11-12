@@ -5,7 +5,7 @@ namespace Xeno;
 /// <summary>
 /// The kernel block's New Game Gear records (state+978h, 0a4h bytes each, 20 Gears): the source of the record bytes no
 /// routine ever writes (+0xf second gun, +0x74 power attribute). A <see cref="GearState"/> saved before those bytes were
-/// typed reads them from here, so every campaign entry (New Game, disc saves, converted and legacy saves) holds them without
+/// typed reads them from here, so every campaign entry (New Game, disc saves, earlier campaign files) holds them without
 /// its caller doing anything. Supplied by whatever reads the kernel block: New Game (XenoNewGame.StateImage), the disc
 /// menu tables (MenuTables), every disc battle (BattleEncounterSource.Build) and a Gear catalogue (installed Defaults). Two sources must agree.
 /// </summary>

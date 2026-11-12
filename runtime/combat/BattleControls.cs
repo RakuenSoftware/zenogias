@@ -16,6 +16,8 @@ public sealed class BattleControls
     /// one to 8005941c (<see cref="XenoWorld.BattleCounter"/>).</summary>
     public bool CommandCounts;
     public int CameraActor=-1,CameraTarget=-1;
+    /// <summary>The command the game chose for an automatic turn (80080c94).</summary>
+    public readonly AutomaticCommand Automatic=new();
     // Retail menu byte (state +2ddh): pages 1..10 are the on-foot ring, 10h..18h the Gear ring (80080508..800805f8),
     // 5 the on-foot attack page and 19h the Gear attack page (80083948).
     public bool AttackPage => Menu is 5 or 0x19;
@@ -45,6 +47,18 @@ public sealed class BattleControls
         marker.Brightness=MarkerColors[marker.Age&63]/128d;marker.Angle=(marker.Age&255)*Math.Tau/256;
         return true;
     }
+}
+
+/// <summary>
+/// The automatic turn's choice (80080c94): <see cref="Kind"/> is the byte 8009bac4 leaves at sp+10h (0 guard, 1 attack,
+/// 2 Ether, 4 the Gear, anything else guard), <see cref="Ability"/> the byte after it (the attack's strength 0..2, the
+/// Ether's ability bit) and <see cref="Target"/> the target 800c3e2ch the pick loop chose.
+/// </summary>
+public sealed class AutomaticCommand
+{
+    public int Kind,Ability,Target=-1;
+    /// <summary>The command phase was closed by the guard (800810bc..800810e4).</summary>
+    public bool Guarded;
 }
 
 public struct BattleTargetMarker

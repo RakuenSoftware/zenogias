@@ -19,15 +19,6 @@ public partial class TitleLoop
     private CanvasLayer? _discLoadLayer;
     private DiscFieldView? _discLoadOwner;
 
-    /// <summary>The normal startup's choice: the disc path runs when the copied discs are installed at <see cref="DiscRoot"/>
-    /// unless the converted reference is asked for (--converted-fields or XENO_DISC_FIELDS=0).</summary>
-    public static void ChooseStartupPath()
-    {
-        if (DiscFields) return;
-        if (OS.GetEnvironment("XENO_DISC_FIELDS") == "0" || Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--converted-fields")) return;
-        DiscFields = Disc.XenoDiscSet.IsInstalled(ProjectSettings.GlobalizePath(DiscRoot));
-    }
-
     /// <summary>Game mode 6 while its boot movie runs (<see cref="MovieView"/> plays it); null otherwise.</summary>
     public XenoBootProgram? Boot { get; private set; }
 
@@ -38,7 +29,7 @@ public partial class TitleLoop
     /// </summary>
     private void StartDiscTitle()
     {
-        bool powerOn = _startupAction == "boot"; _startupAction = "boot"; _titleAfterDefeat = false;
+        bool powerOn = _startupAction == "boot"; _startupAction = "boot";
         Campaign = null;
         if (powerOn)
         {
@@ -104,7 +95,7 @@ public partial class TitleLoop
     /// <summary>
     /// 8007954c reason 1 (after 56): the field mode ends and game mode 3, the world map (80070cfc), starts from the save
     /// record's resume words: +0x231a the map (0x400), +0x231e the entry point, +0x231c the camera heading, +0x2320 the
-    /// travel mode. The disc path hands this to the one world-map owner (WorldMapTasks through FieldView.LoadWorldMap).
+    /// travel mode. The disc path hands this to the one world-map owner (WorldMapView, WorldMapTasks).
     /// </summary>
     public void LeaveForWorldMap(DiscFieldView view)
     {
@@ -133,7 +124,7 @@ public partial class TitleLoop
     /// screen's result freezes the save record (800b02c8, <see cref="FieldControl.RecordFrozen"/>, 80079ee4 / 80079f3c), so
     /// a request for Eldridge in the title field with the record not frozen is an attract showing; New Game's Eldridge is
     /// played as retail plays it and does not turn the rotation. The rotation's one state is <see cref="_titleExtraAmvNext"/>
-    /// (also the converted title's): false plays Eldridge next.
+    /// : false plays Eldridge next.
     /// </summary>
     public (Disc.XenoDisc Disc, int File) FieldMovieSource(DiscFieldView view, int file)
     {
@@ -207,7 +198,7 @@ public partial class TitleLoop
     private string WriteDiscSave(int slot)
     {
         var view = DiscField;
-        bool map = view == null && IsInstanceValid(FieldView) && FieldView!.ScriptState?.WorldMap != null;
+        bool map = view == null && IsInstanceValid(WorldMapView) && WorldMapView!.Tasks != null;
         if (Campaign == null || DiscBattle != null || view == null && !map) return "The party cannot save here.";
         // The resume words are the ones the field's last record step wrote (800a31e8 at the start of the frame that served
         // the menu); the menu itself does not run the step.

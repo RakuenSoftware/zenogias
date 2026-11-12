@@ -9,7 +9,7 @@ namespace Xeno;
 /// The world map's minimap (80073e30 builds it, 800740b8 draws it while campaign word +0x1842 is 0): a 104x96
 /// semi-transparent page at (0xd0,0x78) of the 320-wide frame, 2x2 points of interest from the field variable pair
 /// 254/255, and an additive red radar at the party's map position (x/315, z/341) turned with the camera. Every
-/// constant is installed data (asset_pipeline/worldmap_package.py WorldMapRules.minimap).
+/// constant is the map document's (<see cref="WorldMapSceneDocument"/>, "worldmap_minimap").
 /// </summary>
 public partial class WorldMapMinimap : Control
 {

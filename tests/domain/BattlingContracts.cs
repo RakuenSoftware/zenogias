@@ -26,18 +26,6 @@ public static class BattlingContracts
             if (actual != expected) throw new Exception($"The round result differs from retail 80075060: {actual:x} != {expected:x} for {sample.GetRawText()}.");
             results++;
         }
-        // fe c0: the lobby reads the result byte into a field-local word.
-        using var source = JsonDocument.Parse("{\"source\":{\"variable_signed\":{\"1028\":true}},\"world\":{\"vars\":{\"1028\":0}}}");
-        var bindings = new XenoFieldBindings<int>(source.RootElement);
-        var effects = root.GetProperty("result_effects");
-        if (effects.GetArrayLength() != 1) throw new Exception("The fe c0 lowering changed its shape.");
-        var read = bindings.BindEffect(effects[0]); var world = new XenoWorld(); int copied = 0;
-        foreach (byte value in new byte[] { 0, 1, 2, 3, BattlingResult.GaveUp, 0x81, 0x88, 0xff })
-        {
-            bindings.Field.Battling.Result = value; bindings.Field.Variables.Write(0x404, -1); read(world);
-            if (bindings.Field.Variables.Read(0x404, false) != value) throw new Exception($"fe c0 did not copy Battling result {value:x}.");
-            copied++;
-        }
-        Console.WriteLine($"XENO_TYPED_BATTLING_RESULT_PASS fraction_cases={fractions} result_cases={results} result_register_reads={copied}");
+        Console.WriteLine($"XENO_TYPED_BATTLING_RESULT_PASS fraction_cases={fractions} result_cases={results}");
     }
 }

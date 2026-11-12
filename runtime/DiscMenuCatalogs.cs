@@ -7,9 +7,8 @@ using Xeno.Disc;
 namespace Xeno;
 
 /// <summary>
-/// The disc path's menu, shop and name-entry catalogues: the typed owners' immutable tables read from the disc once per
-/// disc (<see cref="MenuTables"/>, one decoder per table) and shared by every field. The converted pipeline keeps reading its
-/// installed documents; the disc path reads these.
+/// The menu, shop and name-entry catalogues: the typed owners' immutable tables read from the disc once per disc
+/// (<see cref="MenuTables"/>, one decoder per table) and shared by every field.
 /// </summary>
 public sealed class DiscMenuCatalogs
 {

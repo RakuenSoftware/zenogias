@@ -37,8 +37,8 @@ from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_
 from unicorn.mips_const import UC_MIPS_REG_0, UC_MIPS_REG_A0, UC_MIPS_REG_PC, UC_MIPS_REG_RA, UC_MIPS_REG_SP, UC_MIPS_REG_V0
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.battling_assets import GEAR_COUNT, gear_container, gear_model_file
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.battling import GEAR_COUNT, gear_container, gear_model_file
+from oracle.xenogears_disc import XenogearsDisc, unpack
 
 OVERLAY = 0x8006faf0
 KERNEL_WORDS = {0x8003f738: 0x8c890000, 0x8003f8b0: 0x30840fff, 0x8003f8cc: 0x30840fff, 0x8003fa38: 0x3c0341c6, 0x8004b32c: 0x00003021,

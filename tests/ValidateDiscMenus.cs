@@ -25,7 +25,6 @@ public partial class ValidateDiscMenus : Node
         int code = 1;
         try
         {
-            TitleLoop.DiscFields = true;
             int field = 6, talk = -1, at = -1; bool menu = true, menuAfterShop = false; string[] skips = [];
             foreach (string arg in OS.GetCmdlineUserArgs())
             {

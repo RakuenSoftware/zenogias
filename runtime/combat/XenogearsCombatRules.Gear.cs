@@ -228,15 +228,17 @@ public sealed partial class XenogearsCombatRules
 
     /// <summary>
     /// Retail 80085b58, called once at the end of every turn (80072220) unless the survivor check 8007252c just decided
-    /// the battle (800c48ea). 8009ada0 builds up to three results for the actor: HP (8: +7c bit 800h), EP (9: +80 bit
-    /// 200h, Gear +7c bit 200h) and fuel (10: a fiftieth of the tank for Gear +7c bit 80h, another for Gear +80 bit 8000h,
-    /// the Booster). Nothing is produced for a fallen actor (+7c bit 8000h). Each result is stored for the actor alone and
-    /// applied by 80085618 (fuel: 800859cc subtracts and stops at zero), with its hit number.
+    /// the battle (800c48ea). 8009ada0 builds up to three results for the actor: HP (8: entity +7c bit 800h, a twentieth
+    /// of +4e, the maximum HP), EP (9: +80 bit 200h or Gear +7c bit 200h, a twentieth of +52, the maximum EP) and fuel
+    /// (10: a fiftieth of the tank for Gear +7c bit 80h, another for Gear +80 bit 8000h, the Booster). Nothing is produced
+    /// for a fallen actor (+7c bit 8000h). Each non-zero result in that order is stored for the actor alone (type
+    /// 800c4000 + slot, the halfword amount 800c3fe8 + slot*2) and committed by 80085618 (ApplyDamage); 800be538 then
+    /// shows them (hit numbers 0, 1 and 10; the popup keeps the last).
     /// </summary>
-    private CommandResult TurnEndStatus(BattleState battle,BattleParticipant participant)
+    private CommandResult TurnEndStatus(XenoWorld world,BattleState battle,BattleParticipant participant,CommandExecutor<XenoWorld,CombatCommand> executor)
     {
         if(!participant.Filled)return CommandResult.Success;
-        var a=participant.Character;var g=a.Gear;
+        var a=participant.Character;
         if((a.Status7c&0x8000)!=0)return CommandResult.Success;
         for(int side=0;side<2;side++)
         {
@@ -245,16 +247,35 @@ public sealed partial class XenogearsCombatRules
                 if(battle[candidate].Filled && !battle[candidate].Hidden && battle[candidate].Hp>0 && ((candidate<3 || !battle[candidate].Mounted?battle[candidate].Character.Status7c:battle[candidate].Character.Gear.Status7c)&0xc000)==0){alive=true;break;}
             if(!alive)return CommandResult.Success;
         }
-        if((a.Status7c&0x800)!=0 || (a.Status80&0x200)!=0 || (g.Status7c&0x200)!=0)return new(false,"Unconverted turn-end HP or EP condition (8009ada0 results 8 and 9).");
-        int drain=0,tank=unchecked((ushort)g.MaxFuel);
-        if((g.Status7c&0x80)!=0)drain=tank/50;
-        if((g.Status80&0x8000)!=0)drain+=tank/50;
-        drain&=0xffff;if(drain==0)return CommandResult.Success;
-        foreach(ref var damage in battle.Damage.AsSpan()){damage.Type=-1;damage.Amount=0;}
-        battle.Damage[participant.Slot].Type=10;battle.Damage[participant.Slot].Amount=drain;
-        g.Fuel=unchecked((ushort)Math.Max(0,g.Fuel-drain));battle.HpChanged[participant.Slot]=true;
-        if(!battle.Displays.Begin(participant.Slot,10,drain,participant.Position,participant.SourceMirror))return new(false,"The turn-end fuel result has no hit number.");
+        if(!TurnEndResults(a,out int hp,out int ep,out int fuel))return CommandResult.Success;
+        for(int result=0;result<3;result++)
+        {
+            int amount=result==0?hp:result==1?ep:fuel;if(amount==0)continue;
+            foreach(ref var damage in battle.Damage.AsSpan()){damage.Type=-1;damage.Amount=0;}
+            battle.Damage[participant.Slot].Type=8+result;battle.Damage[participant.Slot].Amount=amount&0xffff;
+            var applied=Execute(world,new CombatCommand(CombatOperation.ApplyDamage),executor);if(!applied.Succeeded)return applied;
+        }
+        for(int result=0;result<3;result++)
+        {
+            int amount=result==0?hp:result==1?ep:fuel;if(amount==0)continue;
+            if(!battle.Displays.Begin(participant.Slot,result==0?0:result==1?1:10,amount&0xffff,participant.Position,participant.SourceMirror))return new(false,"The turn-end result has no hit number.");
+        }
         return CommandResult.Success;
+    }
+
+    /// <summary>8009ada0(slot, out): the turn-end amounts of an entity, false for a fallen one (+7c bit 8000h) or one with
+    /// none of the conditions (an amount can still be 0). HP: +7c bit 800h, a twentieth of +4e; EP: +80 bit 200h or Gear
+    /// +7c bit 200h (+120h), a twentieth of +52; fuel: a fiftieth of the tank (+deh) for Gear +7c bit 80h plus one for
+    /// Gear +80 bit 8000h (+124h).</summary>
+    public static bool TurnEndResults(CharacterState a,out int hp,out int ep,out int fuel)
+    {
+        hp=ep=fuel=0;if((a.Status7c&0x8000)!=0)return false;
+        var g=a.Gear;bool any=false;int tank=unchecked((ushort)g.MaxFuel);
+        if((a.Status7c&0x800)!=0){hp=unchecked((ushort)a.MaxHp)/20;any=true;}
+        if((a.Status80&0x200)!=0 || (g.Status7c&0x200)!=0){ep=unchecked((ushort)a.MaxEp)/20;any=true;}
+        if((g.Status7c&0x80)!=0){fuel=tank/50;any=true;}
+        if((g.Status80&0x8000)!=0){fuel+=tank/50;any=true;}
+        return any;
     }
 
     /// <summary>Retail 8009e410 (result 0ah) and 8009e48c (result 0bh): power/20 of the recipient Gear's fuel capacity.</summary>

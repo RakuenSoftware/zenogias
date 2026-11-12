@@ -54,7 +54,7 @@ def retail_place(executable,overlay,registers,destination):
 
 
 def main():
-    from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+    from oracle.xenogears_disc import XenogearsDisc,unpack
     executable=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--executable='))).read_bytes()
     assert hashlib.sha256(executable).hexdigest()==EXECUTABLE_SHA256
     with XenogearsDisc(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--disc='))) as disc:overlay=unpack(disc.file(disc.dirs[1]+14))

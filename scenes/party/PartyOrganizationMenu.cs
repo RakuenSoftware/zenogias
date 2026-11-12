@@ -16,7 +16,6 @@ public partial class PartyOrganizationMenu : CanvasLayer
 {
     private PartyOrganizationState? _state;
     private Action? _closed;
-    private Func<bool>? _restore;
     private MenuProgram? _program;
     private MenuVram? _vram;
     private XenoDisc? _disc;
@@ -30,19 +29,10 @@ public partial class PartyOrganizationMenu : CanvasLayer
     /// <summary>The packets of the frame shown last.</summary>
     public MenuOrderTable? DrawnFrame { get; private set; }
 
-    public Error Open(FieldView owner)
-    {
-        if(IsOpen || owner.ScriptState?.PartyOrganization is not { Receipt:{ } receipt,Campaign:not null } state)return Error.InvalidParameter;
-        var loop=GetNode<TitleLoop>("/root/TitleLoop");bool processing=owner.Field.IsPhysicsProcessing();
-        loop.Paused=true;owner.Field.SetPhysicsProcess(false);
-        _restore=()=>{if(owner.ScriptEvents!=null)owner.Field.SetPhysicsProcess(processing);return true;};
-        return Present(state,()=>loop.FieldPartyOrganizationFinished(owner,receipt));
-    }
     /// <summary>A disc field's party organisation (menu request 1): <paramref name="state"/> already holds the request; the screen ends it and
     /// <paramref name="closed"/> runs (the menu service's tail).</summary>
     public Error OpenDisc(PartyOrganizationState state,PresentationReceipt receipt,Action closed)
     {
-        _restore=null;
         return Present(state,()=>{state.Finish(receipt);closed();});
     }
     /// <summary>Presents an accepted invocation; <paramref name="closed"/> completes it once the player leaves.</summary>
@@ -51,14 +41,9 @@ public partial class PartyOrganizationMenu : CanvasLayer
         if(IsOpen || !state.IsOpen)return Error.InvalidParameter;
         _state=state;_closed=closed;Status="";Prepare();Draw();return Error.Ok;
     }
-    public void Cancel(FieldView owner,in PresentationReceipt receipt)
-    {
-        if(!IsOpen || owner.ScriptState?.PartyOrganization!=_state)return;
-        Hide();_state=null;_closed=null;_restore?.Invoke();_restore=null;
-    }
     private void Close()
     {
-        var closed=_closed;Hide();_state=null;_closed=null;_restore?.Invoke();_restore=null;closed?.Invoke();
+        var closed=_closed;Hide();_state=null;_closed=null;closed?.Invoke();
     }
 
     /// <summary>The program, its bundle and the font from the disc (once), and the VRAM its start fills: the bundle images

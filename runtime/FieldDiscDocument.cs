@@ -62,7 +62,7 @@ public static class FieldDiscDocument
         var movement = new GArray(); for (int layer = 0; layer < data.Walkmesh.Layers.Length - 1; layer++) movement.Add(layer);
         document["movement_layers"] = movement;
         document["actor_speed"] = 4 * 30 / 64.0;
-        // The converted pipeline's lighting; the field's own view setup (FieldViewSetup, 8006fdec) is decoded but not yet bound.
+        // A fixed lighting; the field's own view setup (FieldViewSetup, 8006fdec) is decoded but not yet bound.
         document["lighting"] = new GDictionary
         {
             ["color_space"] = "linear", ["ambient"] = new GArray { 30 / 255.0, 30 / 255.0, 30 / 255.0 },

@@ -111,12 +111,15 @@ public sealed class MainMenuState
         if(host.ControlledActor<0)throw new InvalidOperationException("800798bc: a field with party Gear graphics has no controlled actor (800b226c) whose material word to read.");
         return Variant(menuOverride,true,host.Actor(host.ControlledActor).Material);
     }
-    /// <summary>800798bc over the converted field state, which keeps no actor material word: refused where retail reads it.</summary>
+    /// <summary>
+    /// The world map's menu body variant (TitleLoop's map menu; DiscMenuContracts' New Game field). NOT 800798bc: the map's
+    /// loop (80071890..80071978) calls the kernel menu without it, so 80059179 is whatever the last field's 800798bc left;
+    /// unproven, kept as it was (the override, else the controlled body's Flags4 bits c0h) for the world-map lane to trace.
+    /// </summary>
     public static int Variant(XenoFieldState field)
     {
-        if(field.GearGraphics && (short)field.MenuOverride==0xff)
-            throw new InvalidOperationException("800798bc reads the controlled actor's material word (script entity +14h) in a field with party Gear graphics; the converted field state does not keep it.");
-        return Variant(field.MenuOverride,field.GearGraphics,0);
+        bool controlled=(uint)field.ControlledEntity<(uint)field.Entities.Length;
+        return (short)field.MenuOverride!=0xff?field.MenuOverride&0xff:controlled && (field.Entities[field.ControlledEntity].Flags4&0xc0)==0?0:1;
     }
 
     /// <summary>801c6aa0: list the party, count its Gears and place the cursor.</summary>

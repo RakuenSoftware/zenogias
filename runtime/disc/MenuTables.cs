@@ -22,8 +22,6 @@ namespace Xeno.Disc;
 /// <item>16/3: the main-menu program (base 801c5000), 16/8: the Gear shop program; 1/5: the system name banks;
 /// 12/1 part 2: the combat item records; 18/0 part 0: the Result program's deathblow requirements.</item>
 /// </list>
-/// Reference: asset_pipeline/main_menu.py, shop_catalog.py, gear_equipment.py, name_entry.py (the converted documents
-/// these must equal).
 /// </summary>
 public sealed class MenuTables
 {

@@ -34,8 +34,8 @@ import struct
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.rig_assets import RigAssetImporter
-from asset_pipeline.xenogears_disc import XenogearsDisc, unpack
+from oracle.containers import parts
+from oracle.xenogears_disc import XenogearsDisc, unpack
 from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_MIPS32, UC_MODE_LITTLE_ENDIAN, UC_HOOK_CODE
 from unicorn.mips_const import (UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3, UC_MIPS_REG_SP, UC_MIPS_REG_RA,
                                 UC_MIPS_REG_PC, UC_MIPS_REG_V0, UC_MIPS_REG_S4, UC_MIPS_REG_S7)
@@ -104,7 +104,7 @@ class Card:
         system = f['system']; start = struct.unpack_from('<I', system, 4 + 27 * 4)[0]
         self.codes = [tuple(system[start + 2 * i:start + 2 * i + 2]) for i in range(0x144)]
         self.lead = struct.unpack_from('<H', f['font'], 4)[0]
-        container = RigAssetImporter.parts(f['bundle']); tim = unpack(container[0])
+        container = parts(f['bundle']); tim = unpack(container[0])
         assert struct.unpack_from('<II', tim) == (0x10, 8), 'The save icon is not a 4-bit TIM with a CLUT.'
         clut_size = struct.unpack_from('<I', tim, 8)[0]; self.clut = tim[8 + 12:8 + 12 + 0x20]
         pixel_block = 8 + clut_size; self.pixels = tim[pixel_block + 12:pixel_block + 12 + 0x80]
@@ -183,7 +183,7 @@ def retail_save(f, record, play_time, enemy_words, party, slot, variable0, disc_
     # Menu start: the location line of variable 0 (801c64e4..801c65c4), then the header's magic and icon (801c665c..801c67a8).
     cpu.delivered[0] = f['locations']
     call(cpu, 0x801c64e4, until=0x801c65d8)
-    tim = 0x801a8000; cpu.mem_write(P(tim), unpack(RigAssetImporter.parts(f['bundle'])[0]))
+    tim = 0x801a8000; cpu.mem_write(P(tim), unpack(parts(f['bundle'])[0]))
     call(cpu, 0x800471b4, tim); call(cpu, 0x800471c4, W + 0xb80)
     call(cpu, 0x801c665c, until=0x801c67a8)
     call(cpu, 0x801ca8c0, slot)
