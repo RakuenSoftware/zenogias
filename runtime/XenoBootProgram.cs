@@ -40,6 +40,8 @@ public sealed class XenoBootProgram
     public int Ending { get; private set; }
     public bool Ended => Ending == 1;
     public bool Skipped { get; private set; }
+    /// <summary>80038d18 (volume, ticks): the sound driver's CD-input volume, which the skip fades to 0 over 10 ticks.</summary>
+    public System.Action<int, int>? CdVolume { get; set; }
     private int _previous, _held, _delay = RepeatDelay;
 
     public XenoBootProgram(XenoDisc disc)
@@ -57,6 +59,10 @@ public sealed class XenoBootProgram
         if (Ending == 0 && frame >= LastFrame) Ending = 1;
     }
 
+    /// <summary>80076a74 / 80076acc: the CD-input volume fades to 0 over 10 driver ticks (80038d18(0, 10)); the loop leaves
+    /// four passes later (7014 = 5).</summary>
+    private void Skip() { CdVolume?.Invoke(0, 10); Ending = 5; Skipped = true; }
+
     /// <summary>One pass of the movie loop (8007670c..8007682c): the pad step 800769a4 on the pad word, then the count-down.
     /// Returns true when the loop leaves this pass.</summary>
     public bool Pass(int pad)
@@ -64,8 +70,8 @@ public sealed class XenoBootProgram
         int previous = _previous; _previous = pad;                                                                 // 800769a8..800769d0
         if (previous != pad || previous == 0) { _delay = RepeatDelay; _held = 0; }                                 // 80076a1c..80076a2c
         else if (++_held > _delay) { previous = 0; _delay = 1; _held = 0; }                                        // 800769e4..80076a28
-        if ((previous & 0x40) == 0 && (pad & 0x40) != 0) { Ending = 5; Skipped = true; }                          // 80076a30..80076a84
-        if ((previous & 0x800) == 0 && (pad & 0x800) != 0) { Ending = 5; Skipped = true; }                        // 80076a88..80076adc
+        if ((previous & 0x40) == 0 && (pad & 0x40) != 0) Skip();                                                   // 80076a30..80076a84
+        if ((previous & 0x800) == 0 && (pad & 0x800) != 0) Skip();                                                 // 80076a88..80076adc
         if (Ending == 1) return true;                                                                              // 80076814
         if (Ending > 1) Ending--;                                                                                  // 80076818..8007682c
         return false;

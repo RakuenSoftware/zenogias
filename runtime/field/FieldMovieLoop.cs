@@ -78,12 +78,12 @@ public sealed class FieldMovieLoop
         Channel = silent ? -2 : 1;
         _screen.Play(_movie.File + 2, _movie.Sector, _movie.FirstFrame, Channel, _movie);
         _movie.Started = 1;
-        Running = true; Skipped = false;
+        Running = true; Skipped = false; _skipWait = 0;
         return true;
     }
 
     /// <summary>What the field runs this frame (<see cref="FieldMovieFrame"/>); the caller runs it, then calls <see cref="Frame"/>.</summary>
-    public FieldMovieFrame FieldWork => !Running || _screen.ShownFrame < 0 ? FieldMovieFrame.None : _movie.State switch
+    public FieldMovieFrame FieldWork => !Running || _skipWait > 0 || _screen.ShownFrame < 0 ? FieldMovieFrame.None : _movie.State switch
     {
         1 => FieldMovieFrame.Scripts,
         2 => FieldMovieFrame.Field,
@@ -91,13 +91,23 @@ public sealed class FieldMovieLoop
     };
 
     /// <summary>
-    /// The decoder and cue part of one loop pass (800a732c: 801d3f7c then 80085678), then the exits: the pad skip (mode bit
-    /// 0x80 and a press of pad bit 0x20, 800a7ffc), a stop request in state 2 (800a8074), and the last frame unless the
-    /// movie loops (800a8088..800a80ac). Returns true when the loop ended this frame.
+    /// The decoder and cue part of one loop pass (800a732c: 801d3f7c then 80085678), then the exits, as the retail build
+    /// runs them (800c268c = 1: the word at 80010000 is -1, 80077e88..80077ed0): with mode bit 0x80 (800adb80) the loop
+    /// reads the pad (80074700, <paramref name="readPad"/> returns the repeat word 800c3900 it gathered) and a 0x20 there
+    /// skips (800a7ffc..800a802c): the CD-input volume fades to 0 over 10 driver ticks (80038d18(0, 10)) and the loop waits
+    /// five vertical blanks (800a803c..800a8058) before its epilogue, whose first wait (800a80b4) makes six: three field
+    /// frames, during which nothing of the field runs. Otherwise a stop request in state 2 (800a8074) and the last frame
+    /// unless the movie loops (800a8088..800a80ac) end it. Returns true when the loop ended this frame.
     /// </summary>
-    public bool Frame(int pressed)
+    public bool Frame(System.Func<int> readPad)
     {
         if (!Running) return false;
+        if (_skipWait > 0)
+        {
+            if (--_skipWait > 0) return false;
+            End();
+            return true;
+        }
         int shown = _screen.ShownFrame;
         if (shown >= 0) _movie.Frame = shown;
         if (_movie.CueList != 0xff) _sound.StepMovieCues(_movie.FirstFrame, _movie.Frame);
@@ -109,16 +119,25 @@ public sealed class FieldMovieLoop
         // A looping movie (800c3a3a, decoder flag 2 at 801d3864): once the decoder's frame reaches the last frame the step
         // 801d3f7c..801d4090 seeks back to the start sector (801d41ac with the stored file, sector, channel and mode).
         if (_movie.Loop != 0 && _movie.Frame >= (ushort)_movie.LastFrame) _screen.Play(_movie.File + 2, _movie.Sector, _movie.FirstFrame, Channel, _movie);
-        bool skip = (_movie.Flags & 0x80) != 0 && (pressed & 0x20) != 0;
+        if ((_movie.Flags & 0x80) != 0 && (readPad() & 0x20) != 0)
+        {
+            Skipped = true;
+            _sound.RampCdVolume(0, 10);                                                                     // 800a8034
+            _skipWait = SkipFrames;
+            return false;
+        }
         bool stop = _movie.State == 2 && _movie.StopRequests != 0;
         bool last = _movie.Loop == 0 && _movie.Frame >= (ushort)_movie.LastFrame;
         // The stream ending before the last frame would leave retail's loop waiting for a frame that never comes; the
         // loop ends with the stream instead.
-        if (!skip && !stop && !last && !_screen.Ended) return false;
-        Skipped = skip;
+        if (!stop && !last && !_screen.Ended) return false;
         End();
         return true;
     }
+
+    /// <summary>Field frames (two vertical blanks each) from the skip to the epilogue: 800a8040's five waits and 800a80b4's.</summary>
+    public const int SkipFrames = 3;
+    private int _skipWait;
 
     /// <summary>800a80b4..800a82f0: the decoder stops; after a full-screen movie (state other than 2) the field's texture
     /// stream is read into VRAM again (80070488 / 80070508) and the screen picture dissolves from the frame on screen over
@@ -135,6 +154,6 @@ public sealed class FieldMovieLoop
         }
         if (_movie.CueList != 0xff) _sound.EndMovieCues();
         _movie.CueList = 0xff; _movie.State = 0; _movie.Request = 0;
-        Running = false;
+        Running = false; _skipWait = 0;
     }
 }

@@ -348,9 +348,9 @@ internal static class UnitTests
         Check(host.Movie.Request == 1 && host.Movie.State == 0 && host.Movie.CueList == 3, "fe a0 requests a full-screen movie with its cue list");
         Check(loop.Begin(1) && screen.File == 6 && screen.Sector == 100 && screen.First == 10 && screen.Channel == -2, "the loop starts directory 0x19 file 6 at sector 100 from frame 10, XA off (decoder flags 3)");
         Check(host.RecordedSound.Calls.Contains("cues-start 3") && host.Movie.Started == 1, "80085788 loads cue list 3; 800adb7c set");
-        Check(loop.FieldWork == FieldMovieFrame.None && !loop.Frame(0), "before the first frame nothing of the field runs");
+        Check(loop.FieldWork == FieldMovieFrame.None && !loop.Frame(() => 0), "before the first frame nothing of the field runs");
         int frames = 0;
-        for (screen.Shown = 10; frames < 30 && !loop.Frame(0); frames++) { Check(loop.FieldWork == FieldMovieFrame.None, "state 0 runs no scripts"); screen.Shown++; }
+        for (screen.Shown = 10; frames < 30 && !loop.Frame(() => 0); frames++) { Check(loop.FieldWork == FieldMovieFrame.None, "state 0 runs no scripts"); screen.Shown++; }
         Check(host.Movie.Frame == 20 && frames == 10 && screen.Stopped, $"the loop ends on the last frame (800a8098), after {frames} passes");
         Check(host.RecordedSound.Calls.Contains("cues 10 15") && host.RecordedSound.Calls[^1] == "cues-end", "80085678 steps the cues each pass; 80085738 releases them");
         Check(host.Movie.State == 0 && host.Movie.Request == 0 && host.Movie.CueList == 0xff, "the loop clears 800adb74, 800adb70 and 800c3a38");
@@ -368,15 +368,18 @@ internal static class UnitTests
         int before0 = field2.Read(0x416, false), before1 = field2.Read(0x418, false);
         if (loop2.FieldWork == FieldMovieFrame.Scripts) vm2.Frame();
         Check(field2.Read(0x416, false) > before0 && field2.Read(0x418, false) == before1, "state 1 runs actor 0 only (800a2054)");
-        Check(!loop2.Frame(0) && loop2.Frame(0x20) && loop2.Skipped && host2.Movie.State == 0, "mode bit 0x80: a pad 0x20 press leaves the loop (800a7ffc)");
+        int reads = 0;
+        Check(!loop2.Frame(() => { reads++; return 0; }) && reads == 1, "mode bit 0x80: each pass reads the pad (80074700)");
+        Check(!loop2.Frame(() => { reads++; return 0x20; }) && loop2.Skipped && loop2.Running && host2.RecordedSound.Calls[^1] == "cd-volume 0 10", "a repeat-word 0x20 skips: the CD-input volume fades over 10 ticks (800a8034)");
+        Check(loop2.FieldWork == FieldMovieFrame.None && !loop2.Frame(() => { reads++; return 0; }) && !loop2.Frame(() => { reads++; return 0; }) && loop2.Frame(() => { reads++; return 0; }) && reads == 2 && host2.Movie.State == 0, "the loop waits six vertical blanks (800a8040, 800a80b4), three frames, and leaves without reading the pad");
 
         // A looping movie (fe 67 mode 0xfe) seeks back to its start sector at the last frame; fe cb's stop request ends it (state 2).
         var host3 = new UnboundFieldHost(); var screen3 = new MovieScreen(); var loop3 = new FieldMovieLoop(host3.Movie, host3.RecordedSound, screen3);
         var m = host3.Movie; m.File = 4; m.Sector = 300; m.FirstFrame = 5; m.LastFrame = 8; m.Loop = 1; m.State = 2; m.Request = 1;
         Check(loop3.Begin(1) && loop3.Begin(0) == false, "started");
         screen3.Shown = 8; screen3.File = -1;
-        Check(!loop3.Frame(0) && screen3.File == 6 && screen3.Sector == 300 && screen3.Shown == -1, "at the last frame the decoder restarts from the start sector (801d41ac)");
+        Check(!loop3.Frame(() => 0) && screen3.File == 6 && screen3.Sector == 300 && screen3.Shown == -1, "at the last frame the decoder restarts from the start sector (801d41ac)");
         screen3.Shown = 6; m.StopRequests = 1;
-        Check(loop3.Frame(0) && m.State == 0, "state 2 ends on a stop request (800a8074)");
+        Check(loop3.Frame(() => 0) && m.State == 0, "state 2 ends on a stop request (800a8074)");
     }
 }

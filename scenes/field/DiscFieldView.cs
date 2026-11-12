@@ -73,7 +73,7 @@ public partial class DiscFieldView : Node3D
             State.Control.Field = loop.FieldId;
             State.Menus.Resume = world.Resume; // the save record's resume words are the campaign's
             // After a full-screen movie the field's texture stream is read into VRAM again (80070488 / 80070508).
-            Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, disc, Vram, ScreenPicture), State.Pictures, () => FieldVram.UploadStream(Vram.Words, archive.TextureStream));
+            Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, file => loop.FieldMovieSource(this, file), sound, Vram, ScreenPicture), State.Pictures, () => FieldVram.UploadStream(Vram.Words, archive.TextureStream));
             Interpreter = FieldInterpreter.ForArchive(archive, new FieldVariableBank(world.Variables, State.Variables), Host);
             Host.Interpreter = Interpreter;
             Host.PortraitFile = file => DialoguePortraitPictures.File(disc, file);
@@ -106,19 +106,24 @@ public partial class DiscFieldView : Node3D
     /// </summary>
     public void Tick(int buttons)
     {
-        State.Input.Poll(buttons); State.Input.Poll(buttons); // the pad's vsync step (8003634c), twice per 30 Hz frame
         if (Movies.Running)
         {
+            // The pad's vsync step (8003634c) twice per pass. State 1's frame (80075910) gathers the pad (80074700) before
+            // its vertical-blank wait (80075954), so the loop's own pad read (800a8014) gathers the second poll.
             switch (Movies.FieldWork)
             {
                 case FieldMovieFrame.Scripts:                                // 800a7ec4 -> 80073f50 (buffer swap), 80075910: actor 0 only (800a2054), dialogue windows
-                    State.Input.BeginFrame(); DrawBuffer ^= 1; State.Pictures.BeginFrame(); Interpreter.Frame(); Host.DialogueFrame(); break;
-                case FieldMovieFrame.Field: FieldFrame(); break;            // 80077dac + 8007554c
+                    State.Input.Poll(buttons);
+                    State.Input.BeginFrame(); DrawBuffer ^= 1; State.Pictures.BeginFrame(); Interpreter.Frame(); Host.DialogueFrame();
+                    State.Input.Poll(buttons); break;
+                case FieldMovieFrame.Field: State.Input.Poll(buttons); State.Input.Poll(buttons); FieldFrame(); break;   // 80077dac + 8007554c
+                default: State.Input.Poll(buttons); State.Input.Poll(buttons); break;
             }
-            int pressed = State.Input.Pressed; State.Input.Pressed = 0;
-            Movies.Frame(pressed);
+            State.Input.Pressed = 0;
+            Movies.Frame(() => { State.Input.BeginFrame(); return State.Input.FrameRepeat; });   // 80074700, then 800c3900
             return;
         }
+        State.Input.Poll(buttons); State.Input.Poll(buttons); // the pad's vsync step (8003634c), twice per 30 Hz frame
         // 800a5884: the screen picture's four still frames run inside 800a5924; nothing else of the field advances.
         if (ScreenPicture.Frozen) { ScreenPicture.EndTick(); return; }
         FieldFrame();

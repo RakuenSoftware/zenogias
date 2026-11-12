@@ -15,7 +15,7 @@ namespace Xeno.Sound;
 /// Disc files are named as the game names them: (directory table index, file number) is entry
 /// Directories[index] + number - 2 (80028470 selects table[index] - 1, 800295d8 reads base + number - 1).
 /// </summary>
-public sealed partial class XenoSound : Xeno.Field.IFieldSound
+public sealed partial class XenoSound : Xeno.Field.IFieldSound, Xeno.Media.ICdVolume
 {
     /// <summary>The field overlay (directory 1, file 14), identical on both discs; it holds the music bank table.</summary>
     private const string FieldOverlaySha256 = "38a1ce829a6f094c";
@@ -274,6 +274,10 @@ public sealed partial class XenoSound : Xeno.Field.IFieldSound
 
     /// <summary>Music volume ramp (8003a89c): volume 0..127 over <paramref name="ticks"/> driver ticks (240 Hz).</summary>
     public void FadeMusic(int volume, int ticks) { if (_music != 0) Driver.SetMusicVolume(_music, volume, ticks); }
+    /// <summary>The CD-input volume (80038d18): 0..0x7fff, at once (ticks 0) or over <paramref name="ticks"/> driver ticks.</summary>
+    public void RampCdVolume(int volume, int ticks) => Driver.SetCdVolume(volume, ticks);
+    /// <summary>The CD-input volume the driver hands to the SPU now (0..0x7fff).</summary>
+    public int CdVolume => Driver.CdVolume;
     /// <summary>Music pitch/tempo ramp (8008c938 -> 8003a948).</summary>
     public void ShiftMusic(int semitones, int ticks) { if (_music != 0) Driver.SetMusicTempo(_music, semitones, ticks); }
     public void ScaleMusicTempo(int scale, int ticks) { if (_music != 0) Driver.SetMusicSpeed(_music, scale, ticks); }
