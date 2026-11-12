@@ -9,6 +9,8 @@ public sealed partial class WorldMapEncounters
     public WorldMapCamera? Camera { get; private set; }
     /// <summary>Task slot 8, the spin of the Yggdrasil's instances 2 and 3.</summary>
     public WorldMapShipParts? ShipParts { get; private set; }
+    /// <summary>Task slot 11, the screen centre y 8009be0c.</summary>
+    public WorldMapScreenOffset? ScreenOffset { get; private set; }
     private readonly int[] _followed = new int[4];
     /// <summary>8009d560 as the party's mover last wrote it: the leader Gear's +0x2c (<see cref="WorldMapGear.Y"/>: 8008c614 its
     /// init, 8008cc68 / 8008cebc each frame it drives or walks in), the Yggdrasil's (8008e7e0 the boarding, 800905e8 / 8008ecf4 /
@@ -36,6 +38,8 @@ public sealed partial class WorldMapEncounters
         // 800906e0: slot 8, the Yggdrasil's turning parts, before the camera tasks.
         ShipParts = new WorldMapShipParts(Package.Program, travelMode);
         Camera = new WorldMapCamera(Package); Camera.Start(travelMode, Followed(), heading);
+        // 80092234: slot 11 over the cleared bss (8009be0c = 0).
+        ScreenOffset = new WorldMapScreenOffset(Package.Program, travelMode);
         if (Ship != null) Ship.Camera = Camera;
     }
 
@@ -73,5 +77,7 @@ public sealed partial class WorldMapEncounters
         if (_objectAngles is { } written) Ship?.ObjectAngles(written);
         if (answer == 0xb)
             (Ship ?? throw new NotSupportedException("Camera slot 9 sends message 0xb (800917ac) with no Yggdrasil task.")).Send(0xb);
+        // Slot 11 (800922ac) after the camera; it has no battle-return resume (80072784..80072840), so it runs its update.
+        ScreenOffset?.Frame();
     }
 }

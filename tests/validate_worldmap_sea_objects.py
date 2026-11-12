@@ -184,6 +184,8 @@ def run(disc,configuration,name,progress,placed,anchor,offset,script,drifted=(0,
     """A ship at sea beside the objects. battle=(frame, after): after that many frames the map leaves for a battle and comes
     back (see battle_return), then the script's rest runs (it is cut to the frame count before plus after)."""
     oracle,box,cut,objects,steps=sandbox(disc,configuration);package=oracle.package;slots,pairs=objects.slots,objects.pairs
+    # --scratch-y: 1f8000aa as the module before the map left it (no map write; the write hook does not see the host's store).
+    if SCRATCH_Y is not None:box.half(0x1f8000aa,SCRATCH_Y&0xffff)
     campaign(box,progress,placed,drifted)
     # The first runner pass: the objects' inits read no word the ship's init writes (instances 0..3, its slot), so they run first.
     init_calls=objects.run_pass(oracle)
@@ -228,7 +230,15 @@ def run(disc,configuration,name,progress,placed,anchor,offset,script,drifted=(0,
     case=dict(name=name,kind='sea',configuration=configuration,progress=progress,placed=list(placed),drifted=list(drifted),pairs=[list(p) for p in pairs],
         buffers=[n for _,n in objects.buffers],start=start,initial=initial,frames=frames,final_packets=final_packets)
     if battle:case.update(kind='battle',battle_frame=battle[0],returned=returned)
+    if SCRATCH_Y is not None:case['scratch_seed']=SCRATCH_Y
     return case
+
+
+# 1f8000aa at the map's entry, as the previous module left it (None: the sandbox's own scratch pad). The field's last writer is
+# the model-surface collision's RotTrans (8004a54c's swc2 at 8004a564, called by 80083288 at 8008377c with its block at
+# 1f800080: IR3 of the last primitive's corner 2, sign-extended into 1f8000a8, so 1f8000aa = 0 or -1); a field without a
+# model-surface actor leaves the module before's value. The module runner 80019acc, the loader and the battle write none.
+SCRATCH_Y=None
 
 
 MODULES,BSS_CLEAR=0x8001808c,0x80019560
@@ -364,7 +374,9 @@ def main():
     parser.add_argument('--export-cases',type=Path)
     parser.add_argument('--configurations',default='0,3,4,5,6,7,8')
     parser.add_argument('--kinds',default='sea,battle,departure,reboard',help='case kinds to run (sea: the ship at sea; battle: a battle return; departure: the scripted departure; reboard: the Gears re-board)')
+    parser.add_argument('--scratch-y',type=int,help='1f8000aa as the previous module left it (the field\'s surface collision leaves 0 or -1)')
     args=parser.parse_args();kinds=set(args.kinds.split(','))
+    global SCRATCH_Y;SCRATCH_Y=args.scratch_y
     # Pad words (800712d0's layout): 0x2000 right, 0x8000 left, 0x1000 up, 0x4000 down, 0x20 circle.
     ram=[(0x2000,0)]*45+[(0,0)]*20+[(0,0x20)]+[(0,0)]*4
     sail=[(0,0)]*150+[(0x8000,0)]*30+[(0,0)]*60

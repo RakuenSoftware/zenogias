@@ -210,8 +210,10 @@ public sealed partial class WorldMapShip
     /// (8008e5d8), 6 and 7 shown (8008e5f4). The ship does not move and its saved cells are not stored.</summary>
     public void Resume(int travelMode)
     {
-        // The update does not run this frame, so the ship makes no emitter call; the battle had the scratch pad.
-        Calls.Clear(); Refused.Clear(); Messages.Clear(); MusicCalls.Clear(); ScratchY = null;
+        // The update does not run this frame, so the ship makes no emitter call. 1f8000aa keeps the map's last write before the
+        // battle: the battle overlay, its end module (directory 0x10 file 4), the executable and the module runner 80019acc
+        // store nothing at 1f8000a8..ab (their scratch-pad bases reach 1f800051 at most; their scratch stacks stop above it).
+        Calls.Clear(); Refused.Clear(); Messages.Clear(); MusicCalls.Clear();
         switch (travelMode)
         {
             case 1: Y = _map.GroundHeight(X, Z); Lift = 0; break;
@@ -381,6 +383,13 @@ public sealed partial class WorldMapShip
     /// <summary>The frame loop after the ship: the draw task's 800983a0 wrote 1f8000aa = 0; object tasks that run after it
     /// (slots 15..) leave it unknown (their writes, 80087798 / 800878bc / 80087b34 / 800887d0 / 800970b8 / 80093b70, are not kept).</summary>
     public void Drawn(bool objects) => ScratchY = objects ? null : 0;
+
+    /// <summary>1f8000aa as the module before the map left it, at the map's entry (null: not known). From a field it is the
+    /// last write of the field's model-surface collision, the RotTrans 8004a54c (swc2 at 8004a564, from 80083288 at 8008377c, its
+    /// block 1f800080 from the scratch allocator 8007cd3c): IR3 of the last primitive's corner 2 sign-extended, so 0 or -1; a
+    /// field with no model-surface actor (+4 bit 0x80) keeps the value of the module before it. The runner 80019acc, the loader
+    /// and the decompressor 80032eb4 write none.</summary>
+    public void EnterScratch(int? y) => ScratchY = y is int value ? (short)value : null;
 
     /// <summary>80089160(group, 1f8000a8, 1f8000a0): the hull's place (+0x28..+0x30 &gt;&gt; 12) and the angles (-(+0x70 &gt;&gt; 12), the
     /// heading +0x48, the camera roll 8009bd3c): +0x70 is only ever cleared (8008e1f0) and the playable map's roll is 0 (80091480).</summary>

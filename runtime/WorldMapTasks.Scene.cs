@@ -207,6 +207,7 @@ public sealed partial class WorldMapTasks
         // to the target (the focus while the overlook view holds it there; the flight moves it).
         var cutscene = _cutscene!;
         ShowView(cutscene.Target, cutscene.Camera, cutscene.Pitch, cutscene.Yaw, cutscene.DrawForm);
+        ShowCentre(cutscene.CentreY);
         var blend = cutscene.FadeBlend switch
         {
             1 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub,
@@ -288,10 +289,13 @@ public sealed partial class WorldMapTasks
         // camera's view), the landmark draw 800848f4 over the object tasks' instances (80071ac0), then the draw clock (80071b44).
         // Slots 9 and 10 after the movers (the held pad turns the heading by L1/R1), then the draw task's view 80097440.
         _owner.CameraFrame(_field.Input.Buttons, _owner.Arrival!.Value.Heading);
+        if (_owner.Ship is { } turning) TurnParts(turning);
         PresentCamera();
         var camera = _owner.Camera!;
-        _owner.DrawEffects(world.NextRandom, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, SceneCentreY);
-        PresentParticles(_owner.Packets, SceneCentreY);
+        // The draw task projects about the GTE offset the previous pass set (8007199c after the runner).
+        int centre = _owner.ScreenOffset?.ProjectedY ?? SceneCentreY;
+        _owner.DrawEffects(world.NextRandom, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, centre);
+        PresentParticles(_owner.Packets, centre);
         // The playable map does not keep the draw buffer 8009d7f0; the object tasks' writer sets both buffers alike.
         if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0);
         _owner.Surface.Advance();

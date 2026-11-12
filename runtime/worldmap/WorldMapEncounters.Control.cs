@@ -439,8 +439,10 @@ public sealed partial class WorldMapEncounters
 
     private bool _resume;
     /// <summary>The return from a battle (8007565c restores the task list; the set-up's branch 80072784..8007280c registers
-    /// each fixed slot's resume routine): the next map frame runs those instead of the updates.</summary>
-    public void ResumeTasks() { _resume = true; _partsResume = true; }
+    /// each fixed slot's resume routine): the next map frame runs those instead of the updates. Before it the set-up placed the
+    /// landmark instances again (8007244c: 80084580 clears +0), so the hull's instances 1..3 are shown until a resume hides them;
+    /// slot 8's instances have their placement matrices until its next update (<see cref="WorldMapShipParts.Turned"/>).</summary>
+    public void ResumeTasks() { _resume = true; _partsResume = true; if (Ship != null) Ship.PartsHidden = false; ShipParts?.Placed(); }
     private bool _partsResume;
 
     /// <summary>The resume frame: each fixed party slot runs its resume routine instead of its update: the player task 8008a52c
@@ -492,14 +494,14 @@ public sealed partial class WorldMapEncounters
             if (GearTask(slot) is { } task) { task.Frame(world.WorldMap, InGear(world, slot), world.PartyIdentity(slot)); StoreGear(world, slot, task.X, task.Z, task.Heading); }
     }
 
-    /// <summary>80097770 from the Yggdrasil task to the hull's turning parts (slot 8) and the camera tasks (slots 9 and 10), which
-    /// read them in this frame's later pass. Slot 11 (the screen offset 8009be0c, 800922ac) is not modelled: the scene's camera
-    /// keeps its centre.</summary>
+    /// <summary>80097770 from the Yggdrasil task to the hull's turning parts (slot 8), the camera tasks (slots 9 and 10) and the
+    /// screen centre (slot 11, <see cref="WorldMapScreenOffset"/>), which read them in this frame's later pass.</summary>
     private void ShipMessages(WorldMapShip ship)
     {
         if (Camera is not { } camera) return;
         foreach (var (slot, message) in ship.Messages)
             if (slot == 9) camera.MessageWorld(message); else if (slot == 10) camera.MessageCamera(message); else if (slot == 8) ShipParts?.Send(message);
+            else if (slot == 11) ScreenOffset?.Send(message);
     }
 
     /// <summary>One map frame of the controlled mover, then the map loop's encounter check over its exit group.

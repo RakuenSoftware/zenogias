@@ -244,10 +244,29 @@ public sealed partial class WorldMapTasks
         scene.UpdateCharacterDirection(key, t.Walking, t.Heading * Mathf.Tau / 4096);
     }
 
-    /// <summary>Landmark instances 1..3 (actors 101..103): hidden while <see cref="WorldMapShip.PartsHidden"/>.</summary>
+    /// <summary>Landmark instances 1..3 (actors 101..103): hidden while <see cref="WorldMapShip.PartsHidden"/>; 2 and 3 turn with
+    /// slot 8 (<see cref="WorldMapShipParts"/>) on the hull.</summary>
     private void Parts(WorldMapShip ship)
     {
         foreach (string part in new[] { "101", "102", "103" }) if (_scene.Actors.TryGetValue(part, out var model)) model.Visible = !ship.PartsHidden;
+    }
+
+    /// <summary>The draw task's pass over instances 2 and 3 after slot 8's update this frame (slots 7, 8, then the draw, 14).</summary>
+    private void TurnParts(WorldMapShip ship)
+    {
+        if (ship.PartsHidden || _owner.ShipParts is not { } spin || !_scene.Actors.TryGetValue("100", out var hull)) return;
+        // Instances 2 and 3 hang from instance 0 (800848b4) with slot 8's turns: the landmark draw composes them with the hull's
+        // matrix and place (WorldMapShipParts.Drawn); the scene stands them at the drawn hull plus the composed offset (the
+        // scene's axes are the draw's with y negated, 64 units to one).
+        var parent = WorldMapShipParts.Hull(ship.Pitch, ship.Heading, ship.Roll, ship.X, ship.Y, ship.Z);
+        var flip = new Basis(new Vector3(1, 0, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1));
+        foreach (int instance in new[] { 2, 3 })
+        {
+            if (!_scene.Actors.TryGetValue((100 + instance).ToString(CultureInfo.InvariantCulture), out var node)) continue;
+            spin.Drawn(_map, instance, parent, out var m);
+            node.Basis = flip * new Basis(new Vector3(m.M00, m.M10, m.M20) / 4096f, new Vector3(m.M01, m.M11, m.M21) / 4096f, new Vector3(m.M02, m.M12, m.M22) / 4096f) * flip;
+            node.Position = hull.Position + new Vector3(m.Tx - parent.Tx, -(m.Ty - parent.Ty), m.Tz - parent.Tz) / 64f;
+        }
     }
 
     /// <summary>Stands actors 2 and 3 where their tasks are, after a rebinding.</summary>
