@@ -57,7 +57,7 @@ public sealed partial class WorldMapTasks
     public bool MinimapDrawn => _cutscene == null || Array.Exists(_cutscene.Tasks, slot => slot.Update != 0 && slot.Task == WorldMapCutsceneRoutines.Draw.Map);
 
     internal WorldMapTasks(XenoSceneBindings bindings, XenoFieldState field, FieldScene scene, WorldMapEncounters owner, int[] characterBanks,
-        Func<string, Func<XenoWorld, XenoPresentation>> command, Func<XenoWorld, Error> step, List<JsonDocument> documents, Music music, WorldMapArrival? arrival = null)
+        Func<string, Func<XenoWorld, XenoPresentation>> command, Func<XenoWorld, Error> step, List<JsonDocument> documents, Music music, WorldMapArrival? arrival = null, int arrivalPosition = 0)
     {
         _music = music;
         _field = field; _scene = scene; _owner = owner; _map = owner.Package; _step = step; _documents = documents;
@@ -86,7 +86,7 @@ public sealed partial class WorldMapTasks
         int arrivalMode = (arrival?.Mode ?? 1) & 0x7fff;
         if (arrivalMode >= 8 && arrivalMode < program.Modes.Length && program.Modes[arrivalMode].Update != program.Modes[1].Update)
         {
-            _cutscene = WorldMapCutscene.Start(program, arrivalMode, _map);
+            _cutscene = WorldMapCutscene.Start(program, arrivalMode, _map, arrivalPosition);   // 8009d3d4: the arrival's +0x231e
             var (target, entry) = WorldMapCutsceneRoutines.Destination(_cutscene); Change(target, entry);
         }
         // The party's sprite banks (party members 0..2: actors 1..3).
