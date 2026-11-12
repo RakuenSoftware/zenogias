@@ -18,6 +18,10 @@ public sealed partial class XenoFieldHost : IFieldHost
     public XenoFieldHost(FieldScene scene, XenoWorld world, XenoFieldState field)
     {
         Scene = scene; World = world; Field = field;
+        // 800aa6b4 (a particle born): rand() & 0xfff for the rotation (template +0x2a bit 0), 800a987c(+0x26) for the start
+        // range (unless bit 0x80), 800a987c(0xfff) for the angle and 800a987c(+0x28) for the end range, every draw the
+        // kernel rand() (8003fa38) the scripts share; the engine's emitter takes its draws in that order.
+        scene.ParticleRandomSource = () => KernelRandom() / 32768f;
     }
 
     public FieldScene Scene { get; }
@@ -134,7 +138,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// every scene triangle of that material takes its walk rules again (as FieldDiscDocument made them).</summary>
     public void SetSurfaceMaterial(int material, int part, int value)
     {
-        if (Walkmesh == null || (uint)material >= (uint)Walkmesh.Materials.Length) throw new InvalidOperationException($"80 changes material {material} of a walk surface with {Walkmesh?.Materials.Length ?? 0}.");
+        if (Walkmesh == null || (uint)material >= (uint)Walkmesh.Materials.Length) throw new InvalidOperationException($"80 changes material {material} past the walk surface's {Walkmesh?.Materials.Length ?? 0}-word table: 800924d4 would write past the section's allocation (not modelled).");
         uint word = UnboundFieldHost.MaterialWord(Walkmesh.Materials[material], part, value);
         Walkmesh.Materials[material] = word;
         for (int layer = 0; layer < Math.Min(Walkmesh.Layers.Length, Scene.WalkmeshLayers.Length); layer++)
@@ -723,7 +727,9 @@ public sealed partial class XenoFieldHost : IFieldHost
         else
         {
             error = Scene.SetAmbientLight(Color.Color8(lighting.CueRed, lighting.CueGreen, lighting.CueBlue), true);
-            if (error == Error.Ok) error = Scene.SetDepthFog(Color.Color8(lighting.FogRed, lighting.FogGreen, lighting.FogBlue), lighting.FogNear / 64f, lighting.FogFar / 64f, 100 / 64f);
+            // Only the models take the cue (80073e38 gives each model draw mode 4 / 5); the frame's clear colour (e7,
+            // 800756f0) and the backdrops stay as they are.
+            if (error == Error.Ok) error = Scene.SetDepthFog(Color.Color8(lighting.FogRed, lighting.FogGreen, lighting.FogBlue), lighting.FogNear / 64f, lighting.FogFar / 64f, 100 / 64f, affectBackground: false);
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field lighting: the engine refused {(fog ? "e5" : "fe 3f")} ({error}).");
     }
@@ -806,12 +812,9 @@ public sealed partial class XenoFieldHost : IFieldHost
                 _projectionApplied = camera.Projection;
                 break;
             case CameraChange.Shake:
-            {
-                var goal = new Fixed3(camera.Shake.X + camera.ShakeStep.X * camera.ShakeTicks, camera.Shake.Y + camera.ShakeStep.Y * camera.ShakeTicks, camera.Shake.Z + camera.ShakeStep.Z * camera.ShakeTicks);
-                var amplitude = ToScene(goal);
-                error = Scene.ShakeCamera(new Vector3(amplitude.X, -amplitude.Y, amplitude.Z), Math.Max(1, camera.ShakeTicks));
+                // The shake reaches the view through the look-at offset (FieldCamera.ShakeOffset, 80073b08), drawn with the
+                // frame's view; the engine's own camera shake is not used.
                 break;
-            }
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused {change} ({error}).");
     }
