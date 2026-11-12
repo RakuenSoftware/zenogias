@@ -104,25 +104,28 @@ public static class WorldMapSeaObjects
 /// place (+0x182c..+0x1830) unless the ship flies (y below -0xbf), starts its wake (emitter 0x13) above speed 0x1000, keeps
 /// its campaign words and registers its cylinder (radius 0x80, height 0xb0, 0x30000 below its place).
 /// </summary>
-public sealed class WorldMapThames
+public sealed class WorldMapThames : WorldMapSeaObjectTask
 {
     public const uint InitRoutine = 0x80087c6c, UpdateRoutine = 0x80087fd0;
     private const long Instances = 0x8009b674, RouteX = 0x8009af80, RouteZ = 0x8009af90;
     private readonly WorldMapPackage _map;
     private readonly WorldMapProgram _program;
-    public readonly WorldMapTaskSlot Slot = new();
-    public int SlotIndex { get; }
     /// <summary>8009cd68: 32 headings {x, z} (halfwords at +0 and +4 of 8-byte records).</summary>
     public readonly short[] Headings = new short[64];
     public int Instance { get; }
     public readonly List<WorldMapCutsceneCall> Calls = new();
 
-    public WorldMapThames(WorldMapPackage map, int slot)
+    public WorldMapThames(WorldMapPackage map, int slot) : base(map, slot, InitRoutine, UpdateRoutine)
     {
-        _map = map; _program = map.Program; SlotIndex = slot;
+        _map = map; _program = map.Program;
         Instance = (ushort)_program.Half(Instances + map.Configuration * 2);
-        Slot.Init = InitRoutine; Slot.Update = UpdateRoutine;
     }
+
+    /// <summary>The body and the four instances hanging from it (80087f60).</summary>
+    public override IEnumerable<int> Owned { get { for (int index = Instance - 4; index <= Instance; index++) yield return index; } }
+    /// <summary>80087c6c and 80087fd0 return 1 (80087f3c, 80088540).</summary>
+    public override short Init(WorldMapSeaObjectFrame frame) { Init(frame.Instances, frame.Travel, frame.Progress); return 1; }
+    public override short Update(WorldMapSeaObjectFrame frame) { Update(frame.Instances, frame.Travel, frame.Progress, frame.Cylinders); return 1; }
 
     private void Expect()
     {
@@ -260,23 +263,26 @@ public sealed class WorldMapThames
 /// time (+0x1854 placed) and from the campaign words +0x184c..+0x1852 (low 16 bits of the 20.12 place, then map units)
 /// after; it keeps them and registers its cylinder (radius 0x180, height 0xc0) every frame.
 /// </summary>
-public sealed class WorldMapDrift
+public sealed class WorldMapDrift : WorldMapSeaObjectTask
 {
     public const uint InitRoutine = 0x80088570, UpdateRoutine = 0x80088720;
     private const long Instances = 0x8009b688, Hangs = 0x8009afa0;
     private readonly WorldMapPackage _map;
     private readonly WorldMapProgram _program;
-    public readonly WorldMapTaskSlot Slot = new();
-    public int SlotIndex { get; }
     public int Instance { get; }
     private static readonly (uint Store, int Offset, int Matrix)[] Copies = [(0x80088824, 5, 0), (0x8008887c, 3, 1), (0x800888c0, 2, 1), (0x80088900, 1, 1), (0x80088940, 0, 1)];
 
-    public WorldMapDrift(WorldMapPackage map, int slot)
+    public WorldMapDrift(WorldMapPackage map, int slot) : base(map, slot, InitRoutine, UpdateRoutine)
     {
-        _map = map; _program = map.Program; SlotIndex = slot;
+        _map = map; _program = map.Program;
         Instance = (ushort)_program.Half(Instances + map.Configuration * 2);
-        Slot.Init = InitRoutine; Slot.Update = UpdateRoutine;
     }
+
+    /// <summary>The fourteen instances from its own (the hangings 8009afa0, the turned 5, 3, 2, 1, 0 and the standing 12).</summary>
+    public override IEnumerable<int> Owned { get { for (int index = Instance; index < Instance + 14; index++) yield return index; } }
+    /// <summary>80088570 and 80088720 return 1 (80088668, 80088b0c).</summary>
+    public override short Init(WorldMapSeaObjectFrame frame) { Init(frame.Instances, frame.Travel); return 1; }
+    public override short Update(WorldMapSeaObjectFrame frame) { Update(frame.Instances, frame.Travel, frame.Cylinders); return 1; }
 
     private void Expect()
     {
@@ -343,48 +349,84 @@ public sealed class WorldMapDrift
 }
 
 /// <summary>
-/// The playable map's object tasks (the list 8009a034[configuration] the set-up registers at 8007272c..8007277c after the
-/// fixed list, so from task slot 15) as far as they are converted: the Thames and the drifting object run every frame after
-/// the movers, on the record's landmark instances (80084580) and the campaign words, registering their cylinders into the
-/// one list the ship tests. The other routines a list names (800879a8, 800877e0, 80088b40, 80088f54, 80088ea0, 80088d64)
-/// are not converted and are listed in <see cref="Unconverted"/>.
+/// The playable map's object tasks: the list 8009a034[configuration] the set-up registers at 8007272c..8007277c after the fixed
+/// list, so from task slot 15, each routine pair one typed task (<see cref="WorldMapSeaObjectTask"/>). The first runner pass
+/// runs their inits in slot order; every later frame runs, after the movers, the update of each task whose state is 1 (the
+/// runner 80097800 writes each routine's return into the state). They work on the record's landmark instances (80084580) and
+/// the campaign words and register their cylinders into the one list the ship tests. A routine pair with no typed task is
+/// refused with its addresses.
 /// </summary>
 public sealed class WorldMapSeaObjectSet
 {
     public const long Lists = 0x8009a034, FirstSlot = 15;
     public WorldMapCylinders Cylinders { get; } = new();
     public WorldMapLandmarkInstance[] Instances { get; }
+    public IReadOnlyList<WorldMapSeaObjectTask> Tasks => _tasks;
     public WorldMapThames? Thames { get; }
     public WorldMapDrift? Drift { get; }
-    public readonly List<(int Slot, uint Init, uint Update)> Unconverted = new();
+    private readonly List<WorldMapSeaObjectTask> _tasks = new();
+    /// <summary>The instances any task writes, in index order: the map draws them per the tasks' state.</summary>
+    public IReadOnlyList<int> Owned { get; }
 
-    private WorldMapSeaObjectSet(WorldMapPackage map, XenoWorld world)
+    /// <summary>The typed task of one routine pair, or null when none is converted.</summary>
+    public static WorldMapSeaObjectTask? Create(WorldMapPackage map, int slot, uint init, uint update)
     {
-        var program = map.Program; Instances = WorldMapLandmarkInstance.Place(map);
-        long list = (uint)program.Word(Lists + map.Configuration * 4);
+        switch (init, update)
+        {
+            case (WorldMapThames.InitRoutine, WorldMapThames.UpdateRoutine): return new WorldMapThames(map, slot);
+            case (WorldMapDrift.InitRoutine, WorldMapDrift.UpdateRoutine): return new WorldMapDrift(map, slot);
+            case (WorldMapTurnedPair.InitRoutine, WorldMapTurnedPair.UpdateRoutine): return new WorldMapTurnedPair(map, slot);
+            case (WorldMapSpinningPair.InitRoutine, WorldMapSpinningPair.UpdateRoutine): return new WorldMapSpinningPair(map, slot);
+            case (WorldMapStoryObject.InitRoutine, WorldMapStoryObject.UpdateRoutine): return new WorldMapStoryObject(map, slot);
+            case (WorldMapIdleObject.InitRoutine, WorldMapIdleObject.UpdateRoutine): return new WorldMapIdleObject(map, slot);
+        }
+        foreach (var shape in WorldMapStandingCylinder.Shapes) if ((init, update) == (shape.Init, shape.Update)) return new WorldMapStandingCylinder(map, slot, shape);
+        return null;
+    }
+
+    /// <summary>The configuration's list (8009a034), each pair a typed task in its slot; a pair with no typed task is refused.</summary>
+    public static IEnumerable<WorldMapSeaObjectTask> List(WorldMapPackage map)
+    {
+        var program = map.Program; long list = (uint)program.Word(Lists + map.Configuration * 4);
         for (int index = 0; ; index++)
         {
             uint init = (uint)program.Word(list + index * 8), update = (uint)program.Word(list + index * 8 + 4);
-            if (init == 0) break;
+            if (init == 0) yield break;
             int slot = (int)FirstSlot + index;
-            if ((init, update) == (WorldMapThames.InitRoutine, WorldMapThames.UpdateRoutine)) { Thames = new WorldMapThames(map, slot); Thames.Init(Instances, world.WorldMap, world.Variables.Read(0, false)); }
-            else if ((init, update) == (WorldMapDrift.InitRoutine, WorldMapDrift.UpdateRoutine)) { Drift = new WorldMapDrift(map, slot); Drift.Init(Instances, world.WorldMap); }
-            else Unconverted.Add((slot, init, update));
+            yield return Create(map, slot, init, update) ?? throw new NotSupportedException($"World-map {map.Configuration} object task slot {slot} ({init:x8} / {update:x8}) is not converted.");
         }
     }
 
-    /// <summary>The configuration's objects, or null when its list names none.</summary>
-    public static WorldMapSeaObjectSet? Start(WorldMapPackage map, XenoWorld world)
+    private WorldMapSeaObjectSet(WorldMapPackage map, WorldMapTravelState travel, int progress)
     {
-        var set = new WorldMapSeaObjectSet(map, world);
-        return set.Thames == null && set.Drift == null && set.Unconverted.Count == 0 ? null : set;
+        Instances = WorldMapLandmarkInstance.Place(map);
+        _tasks.AddRange(List(map));
+        Thames = _tasks.Find(task => task is WorldMapThames) as WorldMapThames;
+        Drift = _tasks.Find(task => task is WorldMapDrift) as WorldMapDrift;
+        var owned = new SortedSet<int>(); foreach (var task in _tasks) owned.UnionWith(task.Owned);
+        Owned = new List<int>(owned);
+        var frame = Frame(travel, progress);
+        foreach (var task in _tasks) task.Slot.State = task.Init(frame);
     }
 
-    /// <summary>One frame of the objects, in slot order after the movers.</summary>
-    public void Frame(XenoWorld world)
+    /// <summary>A frame's inputs: the instances, the campaign words, the story progress (8006ef64) and the cylinders.</summary>
+    public WorldMapSeaObjectFrame Frame(WorldMapTravelState travel, int progress) => new(Instances, travel, progress, Cylinders);
+
+    /// <summary>The configuration's objects, or null when its list names none.</summary>
+    public static WorldMapSeaObjectSet? Start(WorldMapPackage map, XenoWorld world) => Start(map, world.WorldMap, world.Variables.Read(0, false));
+
+    public static WorldMapSeaObjectSet? Start(WorldMapPackage map, WorldMapTravelState travel, int progress)
     {
-        Thames?.Update(Instances, world.WorldMap, world.Variables.Read(0, false), Cylinders);
-        Drift?.Update(Instances, world.WorldMap, Cylinders);
+        var set = new WorldMapSeaObjectSet(map, travel, progress);
+        return set._tasks.Count == 0 ? null : set;
+    }
+
+    /// <summary>One frame of the objects, in slot order after the movers: each task in state 1 runs its update.</summary>
+    public void Advance(XenoWorld world) => Advance(Frame(world.WorldMap, world.Variables.Read(0, false)));
+
+    public void Advance(WorldMapSeaObjectFrame frame)
+    {
+        foreach (var task in _tasks) if (task.Slot.State == 1) task.Slot.State = task.Update(frame);
     }
 
     /// <summary>The object exits 8008e078 can show (8009b6c4 for slot 15, 8009b6d4 for slot 16): their destinations.</summary>

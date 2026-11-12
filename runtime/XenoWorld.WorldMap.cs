@@ -17,7 +17,8 @@ public sealed class WorldMapTravelState
     /// (80075d20); otherwise it comes from the saved record.</summary>
     public ushort Resume;
     /// <summary>+0x182c, +0x182e, +0x1830: saved Yggdrasil position in map units. Field fe ba stores and fe b9 loads
-    /// them; the map loads them at 8008dff4 and stores them at 8008e034.</summary>
+    /// them; the map loads them at 8008dff4 and stores them at 8008e034 (the ship task's init 8008e458 and every update's
+    /// 80090620: its place +0x28..+0x30 shifted down by 12, the height +0x2c being <see cref="WorldMapShip.Y"/>).</summary>
     public ushort YggdrasilX, YggdrasilY, YggdrasilZ;
     /// <summary>+0x1832: saved Yggdrasil heading (map readers 8007342c, 80073480, 8008e1cc).</summary>
     public ushort YggdrasilHeading;
