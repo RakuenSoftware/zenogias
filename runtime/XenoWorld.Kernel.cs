@@ -16,13 +16,13 @@ public sealed partial class XenoWorld
     /// <summary>A byte of the save record ([8005a39c] + <paramref name="offset"/>) that the battle's command table reads by a
     /// weapon's ammunition id (800802c0..800804e8): +0x2286 + id on foot (8006f8ba), +0x22b6 + id for a Gear's weapon
     /// (8006f8ea). +0x22b8..+0x2317 are the loaded-ammunition counters (<see cref="AmmunitionCounters"/>); +0x22b6 is the low
-    /// byte of the record flags halfword, of which the campaign holds no bit (0 in New Game's record). Any other byte is
+    /// byte of the record flags halfword (XenoSaveRecord.Flags22b6), of which the campaign holds no bit (0 in New Game's record). Any other byte is
     /// refused.</summary>
     public int AmmunitionByte(int offset)
     {
-        int counter = offset - Xeno.XenoNewGame.AmmunitionCounters;
+        int counter = offset - 0x22b8;   // XenoNewGame.AmmunitionCounters
         if ((uint)counter < (uint)AmmunitionCounters.Length) return AmmunitionCounters[counter] & 0xff;
-        if (offset == XenoSaveRecord.Flags22b6) return 0;
+        if (offset == 0x22b6) return 0;   // XenoSaveRecord.Flags22b6
         throw new System.NotSupportedException($"The command table would read save+0x{offset:x}, which is no loaded-ammunition counter.");
     }
 }
