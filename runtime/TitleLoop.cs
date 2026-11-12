@@ -102,6 +102,7 @@ public partial class TitleLoop : Node
                 if (change.Mode == 1) change.Enter(view.Field, SceneTickHz); else change.Entered();
                 SceneTickAccumulator = 0; Paused = false;
             });
+            GD.Print($"XENO_FIELD_READ field={view.FieldId} mode={change.Mode} init_frames={change.InitFrames} stream_frames={change.StreamFrames} build_frames={change.BuildFrames}");
         }
     }
 

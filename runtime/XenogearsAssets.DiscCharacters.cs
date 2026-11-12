@@ -85,6 +85,17 @@ public partial class XenogearsAssets
     }
 
     /// <summary>The dialogue font decoded from the disc, through the same <c>BitmapFontAsset.Load</c> as <see cref="FontAsset(string)"/>.</summary>
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<XenoDisc, Dictionary<int, Font>> _dialogueFonts = new();
+    /// <summary>The disc's dialogue font as an engine font at the current text scaling, built once per disc and scaling
+    /// (every field and battle draws with it; nothing changes it).</summary>
+    public Font DialogueFont(XenoDisc disc)
+    {
+        var fonts = _dialogueFonts.GetValue(disc, static _ => new());
+        int factor = TextScaling.Factor * 2 + (TextScaling.Smooth ? 1 : 0);
+        if (!fonts.TryGetValue(factor, out var font)) fonts[factor] = font = FontAsset(XenoFont.Load(disc));
+        return font;
+    }
+
     public Font FontAsset(XenoFont font)
     {
         var atlas = font.Atlas();

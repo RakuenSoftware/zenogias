@@ -126,7 +126,7 @@ public partial class DiscBattleView : Node3D
             // a proper rotation: drawn through the mirrored view (XenoHandedness), as the disc fields are.
             Field = new FieldScene { MirrorView = XenoHandedness.MirrorView }; AddChild(Field);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
-            Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
+            Field.DialogueFont = assets.DialogueFont(disc);
             var loaded = Field.LoadField(document, textures);
             if (loaded != Error.Ok) throw new InvalidOperationException($"Arena of battle {FieldId}.{Formation} did not load: {loaded}");
             // The arena's pictures are bound live to the battle's VRAM: a write to a rectangle one samples decodes it again.

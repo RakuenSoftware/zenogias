@@ -66,6 +66,9 @@ public sealed partial class FieldChangeOverlay : CanvasLayer
     public int InitFrames { get; private set; }
     /// <summary>Field frames the texture stream's read takes (in modes 2 and 4 a growing frame each).</summary>
     public int StreamFrames { get; private set; }
+    /// <summary>Field frames of wall time the new field took to build (counted against <see cref="InitFrames"/>).</summary>
+    public int BuildFrames { get; private set; }
+    private ulong _loadingSince;
 
     /// <summary>Field frames (1/30 s) the drive takes for <paramref name="bytes"/> of one file (whole sectors).</summary>
     public static int DiscFrames(int bytes)
@@ -85,7 +88,11 @@ public sealed partial class FieldChangeOverlay : CanvasLayer
         if (Phase != Stage.Loading || _read != null) throw new InvalidOperationException("The field change read the new field twice or outside its load.");
         InitFrames = DiscFrames(archiveBytes); StreamFrames = DiscFrames(streamBytes);
         if (Mode is 3 or 5) { StreamFrames = Math.Max(0, StreamFrames - InitFrames); }
-        _initLeft = InitFrames; _streamLeft = StreamFrames; _read = done;
+        // Building the new field is this port's part of field init: the frames it took since the old field left count
+        // against the archive's read, during which retail draws nothing new either, so the held picture lasts the longer
+        // of the two instead of both.
+        BuildFrames = (int)Math.Min(int.MaxValue, (Time.GetTicksUsec() - _loadingSince) * (ulong)SourceHz / 1_000_000UL);
+        _initLeft = Math.Max(0, InitFrames - BuildFrames); _streamLeft = StreamFrames; _read = done;
         if (_initLeft == 0 && _streamLeft == 0) Finish();
     }
     private void Finish() { var done = _read; _read = null; done?.Invoke(); }
@@ -125,7 +132,7 @@ public sealed partial class FieldChangeOverlay : CanvasLayer
         switch (Phase)
         {
             case Stage.Leaving:
-                if (Frame >= LeavingFrames) { Phase = Stage.Loading; Frame = 0; Left?.Invoke(); break; }
+                if (Frame >= LeavingFrames) { Phase = Stage.Loading; Frame = 0; _loadingSince = Time.GetTicksUsec(); Left?.Invoke(); break; }
                 Frame++;
                 // 80071a8c steps the fader before 80071cb4 draws it.
                 if (Mode is 0 or 1 or 6) Fader = Math.Min(0xff00, Frame * _step) >> 8;

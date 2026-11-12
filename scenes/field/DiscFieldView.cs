@@ -46,7 +46,7 @@ public partial class DiscFieldView : Node3D
             FieldId = loop.FieldId;
             var disc = Discs(TitleLoop.DiscRoot).Disc(1);
             var archive = FieldArchive.Load(disc, FieldId);
-            var data = FieldSceneSource.Load(disc, FieldId, new FieldSharedResources(disc));
+            var data = FieldSceneSource.Load(disc, FieldId, FieldSharedResources.For(disc));
             var (document, textures) = FieldDiscDocument.Build(data);
             XenoFieldHost.AddChildActors(document); // the actors the sprite programs' spawned children draw on
             // Retail's views are proper rotations of its y-down coordinates (look-at 80073750): draw mirrored.
@@ -94,7 +94,7 @@ public partial class DiscFieldView : Node3D
             // the one GPU-packet presenter (MenuFramePresenter) on a 320 x 224 canvas in the scene's dialogue layer.
             FieldWindowPackets.UploadTextPalette(Vram.Words, disc.Executable());
             _windowPresenter = new MenuFramePresenter { Vram = Vram.Words };
-            Vram.Words.Written += (_, _, _, _) => _windowVramChanged = true;
+            Vram.Words.Written += (x, y, width, height) => { if (_windowWrites.Count < 64) _windowWrites.Add(new Rect2I(x, y, width, height)); else _windowWritesOverflow = true; };
             _windowCanvas = MenuFramePresenter.Canvas(); _windowCanvas.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopLeft); _windowCanvas.Position = Vector2.Zero; _windowCanvas.Size = MenuFramePresenter.Frame;
             Field.DialogueLayer.AddChild(_windowCanvas);
             Host.WindowsDrawn += ShowWindows;
@@ -212,13 +212,17 @@ public partial class DiscFieldView : Node3D
     private Wol.Engine.Ui.ScreenPolygonCanvas _windowCanvas = null!;
     /// <summary>The dialogue windows' canvas (checks hide it to capture the field alone).</summary>
     public Wol.Engine.Ui.ScreenPolygonCanvas WindowCanvas => _windowCanvas;
-    private bool _windowVramChanged = true;
+    private readonly System.Collections.Generic.List<Rect2I> _windowWrites = new();
+    private bool _windowWritesOverflow;
 
-    /// <summary>The windows' packets of the frame (8008004c) through the GPU-packet presenter; decoded pictures are dropped
-    /// whenever the VRAM changed (the text strips load every character step).</summary>
+    /// <summary>The windows' packets of the frame (8008004c) through the GPU-packet presenter; the decoded pictures that read
+    /// words written since the last frame are dropped (the text strips load every character step; the frames, portraits and
+    /// palettes they do not touch stay decoded).</summary>
     private void ShowWindows(FieldWindowFrame frame)
     {
-        if (_windowVramChanged) { _windowPresenter.Invalidate(); _windowVramChanged = false; }
+        if (_windowWritesOverflow) _windowPresenter.Invalidate();
+        else foreach (var written in _windowWrites) _windowPresenter.Invalidate(written.Position.X, written.Position.Y, written.Size.X, written.Size.Y);
+        _windowWrites.Clear(); _windowWritesOverflow = false;
         var shown = _windowCanvas.Show(_windowPresenter.Polygons(frame.Drawn()), MenuFramePresenter.Frame);
         if (shown != Error.Ok) throw new InvalidOperationException($"The dialogue windows' packets did not draw: {shown}.");
     }
