@@ -160,6 +160,9 @@ static class XenoDiscTests
         var (name, (bytes, _)) = install.Files.Where(file => file.Value.Bytes > 0).OrderBy(file => file.Value.Bytes).First();
         string path = Path.Combine(folder, name);
         var original = File.ReadAllBytes(path);
+        // An install opened without the up-front pass (the game's start) still rejects the file when it is read.
+        int entry = name.StartsWith("files/", StringComparison.Ordinal) ? int.Parse(name.AsSpan(6, 5)) : -1;
+        bool ReadFails() { using var opened = new XenoDiscInstall(folder, XenoDiscVerification.None); return Throws(() => _ = entry < 0 ? opened.Executable() : name.EndsWith(".str", StringComparison.Ordinal) ? opened.RawStream(entry) : opened.File(entry)); }
         try
         {
             var changed = (byte[])original.Clone(); changed[0] ^= 0xff; File.WriteAllBytes(path, changed);
@@ -167,12 +170,14 @@ static class XenoDiscTests
             Check(Throws(() => new XenoDiscInstall(folder, XenoDiscVerification.Hashes)), $"changed byte in {name} fails the hash check");
             File.WriteAllBytes(path, original.AsSpan(0, original.Length - 1).ToArray());
             Check(Throws(() => new XenoDiscInstall(folder, XenoDiscVerification.Sizes)), $"truncated {name} fails the size check");
+            Check(ReadFails(), $"truncated {name} fails its read");
             File.Delete(path);
             Check(Throws(() => new XenoDiscInstall(folder, XenoDiscVerification.Sizes)), $"missing {name} fails the size check");
+            Check(ReadFails(), $"missing {name} fails its read");
         }
         finally { File.WriteAllBytes(path, original); }
         new XenoDiscInstall(folder, XenoDiscVerification.Hashes).Dispose();
-        Console.WriteLine($"tamper checks on {name} ({bytes} bytes): hash, size and missing-file detection");
+        Console.WriteLine($"tamper checks on {name} ({bytes} bytes): hash, size and missing-file detection, up front and on read");
     }
 
     static void SetChecks(string root)

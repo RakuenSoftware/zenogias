@@ -107,6 +107,9 @@ public partial class DiscBattleView : Node3D
             // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
             Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom, request.Entry);
             Playback.Vm.PictureSlots = world.PictureSlots;
+            // The GTE's DQA / DQB the launching scene left (FLAG bit 15 of the battle's entries).
+            Camera.DepthCue = request.DepthCue;
+            if (request.DepthCue == null) GD.Print("XENO_BATTLE_FX undrawn depth_cue reason=\"the launching scene did not hand its DQA / DQB over; FLAG bit 15 of the order-table entries is taken clear\"");
             var state = Encounter.State;
             var (document, textures) = FieldDiscDocument.BuildArena(arena);
             var objects = document["objects"].AsGodotArray();

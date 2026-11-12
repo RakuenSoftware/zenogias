@@ -9,7 +9,7 @@ using Xeno.Field;
 namespace Xeno;
 
 /// <summary>
-/// The battle modules' drawings on screen, in the order the kernel draws the tasks, each as screen polygons at its order-table
+/// The battle modules' drawings and the tasks' flat primitives on screen, in the order the kernel draws the tasks, each as screen polygons at its order-table
 /// entry (<see cref="AddPolygon"/>). Module 2's wave (draw 801fc020) redraws the first part of the effect task's current frame
 /// (the sprite object's built part, object +30: x +0, y +2, u +4, v +5, w +6, h +7) in strips of four lines from the bottom
 /// up: strip n covers rows h + s4 .. + 4 of the part (s4 = y + h - 4, then 4 less per strip, while y &lt; s4) at the
@@ -45,11 +45,12 @@ public partial class DiscBattleView
     private void PresentModuleDrawings()
     {
         _screenPolygons.Clear(); _partPictures.Clear(); _frameSwatch = null;
-        int waves = 0, stretches = 0, trails = 0, fragments = 0; _ribbonQuads = 0;
+        int waves = 0, stretches = 0, trails = 0, fragments = 0, flats = 0; _ribbonQuads = 0;
         var frame = FrameView();
         foreach (var task in Playback.Vm.Tasks)
         {
             if (task.Released) continue;
+            if (task.ModuleDrawing == null && PresentFlat(task, frame)) { flats++; continue; }
             switch (task.ModuleDrawing)
             {
                 case BattleWaveDrawing wave: if (PresentWave(wave, frame)) waves++; break;
@@ -64,7 +65,7 @@ public partial class DiscBattleView
         if (trails > 0 && TrailsDrawing == 0) GD.Print($"XENO_BATTLE_TRAIL trails={trails} polygons={_screenPolygons.Count} frame={Engine.GetProcessFrames()}");
         if (_ribbonQuads > 0 && RibbonQuadsDrawing == 0) GD.Print($"XENO_BATTLE_RIBBON quads={_ribbonQuads} frame={Engine.GetProcessFrames()}");
         if (fragments > 0 && ShatterFragmentsDrawing == 0) ReportShatter(fragments);
-        WavesDrawing = waves; StretchesDrawing = stretches; TrailsDrawing = trails; RibbonQuadsDrawing = _ribbonQuads; ShatterFragmentsDrawing = fragments;
+        PrimitivesDrawn = flats; WavesDrawing = waves; StretchesDrawing = stretches; TrailsDrawing = trails; RibbonQuadsDrawing = _ribbonQuads; ShatterFragmentsDrawing = fragments;
     }
 
     /// <summary>Module 2's wave of one task; false when nothing is drawn.</summary>
@@ -80,6 +81,7 @@ public partial class DiscBattleView
         var centre = PsxGte.RotTrans(frame, sprite.S16(2), sprite.S16(6), sprite.S16(0xa));
         var at = CameraSpace with { TX = centre.X, TY = centre.Y, TZ = centre.Z };
         Vector2 Corner(int x, int y) { var p = FieldProjection.RotTransPers(at, ((short)((short)x << scaleShift) * scale >> 12, (short)((short)y << scaleShift) * scale >> 12, 0), BattleCamera.ScreenDistance, Camera.GeomOffsetX, Camera.GeomOffsetY); return new(p.X, p.Y); }
+        int Depth(int x, int y) => PsxGte.RotTrans(at, (short)((short)x << scaleShift) * scale >> 12, (short)((short)y << scaleShift) * scale >> 12, 0).Z;
         var (tint, blend) = SpriteLookOf(sprite);
         int phase = wave.Phase, amplitude = wave.Amplitude << 8, step = wave.PhaseStep << 8;
         int previous = Shift(phase, wave.Amplitude);
@@ -87,7 +89,8 @@ public partial class DiscBattleView
         {
             int shift = Shift(phase, amplitude >> 8);
             int row = part.Height + s4, top = part.Y + part.Height + s4;
-            if (row >= 0 && row + 4 <= part.Height)
+            // 801fc498..801fc4b0: a strip whose RotTransPers4 FLAG has bit 15 (its bottom corners' MAC0) is not filed.
+            if (row >= 0 && row + 4 <= part.Height && !Camera.QuadDepthCueOverflow(Depth(part.X + previous, top + 4), Depth(part.X + part.Width + previous, top + 4)))
             {
                 float v0 = row / (float)part.Height, v1 = (row + 4) / (float)part.Height;
                 AddPolygon(entry, part.Texture, [Corner(part.X + shift, top), Corner(part.X + part.Width + shift, top), Corner(part.X + previous, top + 4), Corner(part.X + part.Width + previous, top + 4)],
@@ -116,7 +119,8 @@ public partial class DiscBattleView
                 var z = new int[4]; var screen = new Vector2[4];
                 for (int k = 0; k < 4; k++) { z[k] = PsxGte.RotTrans(m, v[k].X, v[k].Y, 0).Z; var s = Screen(m, v[k].X, v[k].Y, 0); screen[k] = new(s.X, s.Y); }
                 int entry = BattleCamera.QuadEntry(BattleCamera.QuadOtz(z[0], z[1], z[2], z[3]), bias);
-                if (!BattleCamera.EntryDrawn(entry)) continue;
+                // 801fc410..801fc42c: FLAG bit 15 or an entry outside 1..fffh files nothing.
+                if (Camera.QuadDepthCueOverflow(z[2], z[3]) || !BattleCamera.EntryDrawn(entry)) continue;
                 int at = n * Xeno.Disc.SpriteBank.PartSize;
                 var picture = PartPicture(p[at + 4], p[at + 5], p[at + 6], p[at + 7], p[at + 0xa] | p[at + 0xb] << 8, p[at + 0xc] | p[at + 0xd] << 8);
                 if (picture == null) continue;

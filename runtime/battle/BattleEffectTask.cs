@@ -104,6 +104,11 @@ public sealed class BattleEffectTask
     /// <summary>The drawing routine a sub-opcode installed in the kernel task (+1c; sub 2c: 80025a88), 0 = the type's.</summary>
     public uint DrawRoutine;
     public int ModelAt = -1;
+    /// <summary>The colours of the TMD model's two packet buffers (object +2c / +30; <see cref="BattleModelPackets"/>), null
+    /// while a buffer holds what 800b1720 built at f3; <see cref="PacketLightsUnknown"/>: a type-7 draw without +40 bit 1
+    /// lit the buffer with light registers left by other drawing.</summary>
+    public readonly byte[]?[] PacketColours = new byte[]?[2];
+    public readonly bool[] PacketLightsUnknown = new bool[2];
     /// <summary>What <see cref="Model"/> holds at <see cref="ModelAt"/>: a TMD (f3, the battle's 800c1a84), one sprite-model
     /// block (f5, prepared by 8002c59c) or a field model whose first block header object +34 names (f6, 8002c3e8, the
     /// model starting 10h before).</summary>

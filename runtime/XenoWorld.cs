@@ -12,23 +12,23 @@ public sealed partial class XenoWorld
     /// <summary>Game clock set by 94/95/96: the executable's mode word (8004f328; 0xff at boot,
     /// bit 0x80 stopped, bit 0x04 counting down) and field-frame counter (8004f318). Neither is saved.</summary>
     public int ClockMode = 0xff, ClockTicks;
-    /// <summary>One field frame of 800a325c: every 31st frame an unstopped clock steps the minutes
-    /// (high byte) and seconds (low byte) of script variable 10. Returns whether it wrote the word.</summary>
-    public bool StepClock(out int word)
+    /// <summary>One field frame of 800a325c (FieldInterpreter.StepGameClock) over script variable 10. Returns whether
+    /// it wrote the word.</summary>
+    public bool StepClock(out int word) => Xeno.Field.FieldInterpreter.StepGameClock(ClockMode, ref ClockTicks, Variables.Read(10, false), out word);
+    /// <summary>800594d0, the result byte (a battle's result, the load screen's; 0 when a menu module starts). The field's
+    /// record step publishes it as variable 0x46 (800a314c). Not saved: the kernel word starts at 0.</summary>
+    public int ResultByte;
+    /// <summary>8005941c (u16): the battle overlay adds one to it when the battle work byte +0x2ea is set (800720b4..800720d8;
+    /// 80080160 / 80080c94 set it). The field's record step publishes it as variable 0x44 (800a3100). The C# battle does
+    /// not count it yet, and it is not saved.</summary>
+    public int BattleCounter;
+    /// <summary>The play-time bytes 80059484 (hours), 80059420 (minutes), 80059418 (seconds): the vertical-blank step
+    /// 80035e44 counts them from its own frame byte 80059370 (60 frames a second) and stops at 100 hours (800501f8 = 1).
+    /// They count the same vertical blanks as <see cref="PlayTime"/>, so they are read from it.</summary>
+    public (int Hours, int Minutes, int Seconds) PlayClock()
     {
-        word=0;
-        if (++ClockTicks<0x1f) return false;
-        ClockTicks=0;
-        if ((ClockMode&0x80)!=0) return false;
-        int current=Variables.Read(10,false),seconds=current&0xff,minutes=current>>8&0xff;
-        if ((ClockMode&4)==0)
-        {
-            // Retail compares the incremented seconds with 0x3d, so a minute holds 61 steps.
-            if (++seconds>=0x3d) { seconds=0; minutes++; }
-        }
-        else if (seconds!=0) seconds--;
-        else if (minutes!=0) { seconds=0x3b; minutes--; }
-        word=(minutes<<8|seconds&0xff)&0xffff; return true;
+        uint seconds = Math.Min(PlayTime / 60, 100u * 3600);
+        return ((int)(seconds / 3600), (int)(seconds / 60 % 60), (int)(seconds % 60));
     }
     /// <summary>The kernel's rotating picture slots (80059194 / 80059196), which every sprite interpreter (field and battle)
     /// takes from and the game keeps for as long as it runs (not saved).</summary>

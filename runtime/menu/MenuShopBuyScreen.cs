@@ -44,6 +44,40 @@ public static class MenuShopBuyScreen
     public const uint StockCount = 0x801d1f50;
     public const int Rows = 8, RowHeight = 0xd, ListTop = 0x32;
 
+    /// <summary>
+    /// Buy's entry frame by frame (801cf8xx from the options' Confirm), <paramref name="frame"/> 0 the first: the arc dimmed
+    /// alone; then the windows (801c896c slots 2, 3, 5) and the list built with the zoom started (801cb340, the merchant's
+    /// 801d1e80): 801cd5d0's eleven frames add the portraits (frame k: the listed characters below k), 801cd6f8 the panel's glyphs and the
+    /// marks (neither through the matrix),
+    /// the zoom's loop (801cfa44..801cfa68, the screen matrix of <see cref="MenuScreenMatrix"/>, the merchant's 801caed4)
+    /// until it has finished; then 801cd8d0 the label and the gold panel, the loop. Returns false while the entry lasts.
+    /// </summary>
+    public static bool Entering(MenuProgram program, MenuShopBuyView view, int frame, MenuOrderTable table)
+    {
+        const int Portraits = 11, Build = 1;
+        var matrix = MenuEntry.Matrix(frame, Build);
+        if (frame >= EntryFrames) { Draw(program, view, table); return true; }
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        if (frame >= Build)
+        {
+            var through = matrix.Through(Add);
+            ListCursor(program, view.Cursor, 0, through);
+            List(program, view, through, portraitsBelow: Math.Min(frame, Portraits), panel: frame > Portraits, gold: false, portraits: Add);
+            ScrollBar(program, view.Count, view.Scroll, through);
+        }
+        MenuMainScreen.Arc(program, MenuShopScreen.Buy, packet => Add(MenuArcs.Faded(packet, 0x20)), 3, MenuShopScreen.ArcTable);
+        if (frame >= Build) MenuWindows.Link(program, table, Windows, matrix);
+        MenuMainScreen.Backdrop(table);
+        return false;
+    }
+
+    /// <summary>The frames of Buy's entry before its loop's first (801cf884, where the list cursor 801c7178 starts counting).</summary>
+    public static int EntryFrames
+    {
+        get { int frame = 13; while (!MenuEntry.Matrix(frame - 1, 1).Settled) frame++; return frame; }
+    }
+
     public static void Draw(MenuProgram program, MenuShopBuyView view, MenuOrderTable table)
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
@@ -103,12 +137,16 @@ public static class MenuShopBuyScreen
     /// of the rows (+1db0h + 140h*row). The equipment comparison of 801ceb3c (+2d0h labels, +3890h pairs, +27b0h / +3020h
     /// figures) is drawn for character weapons and accessories only, which this view refuses.
     /// </summary>
-    public static void List(MenuProgram program, MenuShopBuyView view, Action<MenuPacket> add)
+    /// <param name="portraitsBelow">801cd5d0's unfold: only the shown characters below this id have their portrait.</param>
+    /// <param name="panel">801cd6f8 has built the panel's glyphs and the marks.</param>
+    /// <param name="gold">801cd8d0 has built the gold panel.</param>
+    /// <param name="portraits">Where the portraits, the panel's glyphs and the marks go (801cd5d0 / 801cd6f8 build them at their
+    /// places: not through the screen matrix).</param>
+    public static void List(MenuProgram program, MenuShopBuyView view, Action<MenuPacket> add, int portraitsBelow = int.MaxValue, bool panel = true, bool gold = true, Action<MenuPacket>? portraits = null)
     {
         Frames(program, view.Shown, add);
-        Panel(program, PanelGlyphs, PanelX, PanelY, 4, add);
-        Marks(program, view.Shown, add);
-        Portraits(program, view.Shown, add);
+        if (panel) { Panel(program, PanelGlyphs, PanelX, PanelY, 4, portraits ?? add); Marks(program, view.Shown, portraits ?? add); }
+        Portraits(program, Array.FindAll(view.Shown, w => w.Character < portraitsBelow), portraits ?? add);
         for (int row = 0; row < Rows; row++)
         {
             if (view.Rows[row] is not { } item) continue;
@@ -120,7 +158,7 @@ public static class MenuShopBuyScreen
         if (view.Item != 0) add(MenuItemsScreen.Description(view.DescriptionWidth, 0x2c, 0x12));
         // 801ce91c: the stored count (801c5a7c(+45b0h, 9, 80h, 82h) at (f8h, 8eh)).
         add(MenuItemsScreen.Strip(9, 2, true, view.StoredWidth, 0xf8, 0x8e));
-        GoldPanel(program, view.Gold, view.Cost, view.Left, add);
+        if (gold) GoldPanel(program, view.Gold, view.Cost, view.Left, add);
         Chosen(program, ChosenGlyph, Array.ConvertAll(view.Rows, static row => row?.Chosen ?? 0), add);
         // 801cf038..801cf21c: per shown character the changes (attack at y beh, +27b0h; defence at c6h, +3020h): the last three
         // of 801c50e8's digits at 49h + 1ah*i + 8*digit, recoloured by 801cd404 (raw off; 80h, 40h, 40h for a rise, 40h, 40h,

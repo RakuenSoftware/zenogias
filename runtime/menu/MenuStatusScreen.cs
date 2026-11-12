@@ -39,6 +39,26 @@ public static class MenuStatusScreen
     }
 
     /// <summary>
+    /// The Status entry's opening frame by frame (801e2be4 from the top level's Confirm), <paramref name="frame"/> 0 the
+    /// first: the strips (801e2ae0: 801d249c(1)) and the markers (801d3488) through the far screen matrix, the arc dimmed, the
+    /// top level still shown (frame 0, 801e2c88); the page (801d2ec0: a frame at 801d2f04), the stat block (a frame at
+    /// 801d2f20); then 801d1e80 and 801d29a8(0, 0): the equipment names with the panels' slide-out while the screen matrix
+    /// zooms in; a frame without panels or the gold window (801d2cb4); the options' unfold 801e86c8(0) (the shared
+    /// <see cref="MenuArcs.OptionsUnfold"/>, four frames an option); then the loop (<see cref="Draw"/>). Returns false while
+    /// the opening lasts.
+    /// </summary>
+    public static bool Entering(MenuProgram program, MainMenuView main, MenuStatusView view, int frame, MenuOrderTable table, MenuScreenMatrix? start = null) => MenuEntry.PageOpening(program, main, Pieces(program, view), frame, table, start);
+
+    /// <summary>The entry closing frame by frame (<see cref="MenuEntry.PageClosing"/>); true once <paramref name="top"/> has
+    /// drawn the top level.</summary>
+    public static bool Closing(MenuProgram program, MainMenuView main, MenuStatusView view, int frame, MenuOrderTable table, Action<MenuOrderTable> top) =>
+        MenuEntry.PageClosing(program, main, Pieces(program, view), frame, table, top);
+
+    private static MenuEntry.PagePieces Pieces(MenuProgram program, MenuStatusView view) => new(add => LabelStrips(program, view.LabelWidths, add), 0, add => Page(program, view, add),
+            add => MenuStatBlock.Draw(program, 0x98, 0x26, 0, view.Shown, view.Shown, add), add => EquipmentNames(program, view, 0xd0, 0, 5, add),
+            add => MenuMarkers.Draw(program, 0, view.ListedMembers, add), view.PlayTicks, view.MainCursor, 3, add => MenuArcs.Options(program, 0, view.MainCursor, view.Cursor, 3, add), t => Draw(program, view, t));
+
+    /// <summary>
     /// 801d249c(1): menu text 12h, 11h, 10h, 13h, 14h, 15h (table 801ea534) rendered by 801e7e68 into the strip records
     /// work+ae0h + 80h*i (two texts per 1ch x dh upload at (140h + ((i/2)&amp;1)*20h, ((i+4)/4)*dh), the even one in the low
     /// pixel bits and the odd one in the high, 80034eac); the last three (Weapon, Accessories, Gear) placed at
