@@ -125,15 +125,17 @@ public sealed partial class WorldMapTasks
         return _rewrittenPages[key] = ImageTexture.CreateFromImage(image);
     }
 
-    /// <summary>The scene camera at retail's view: the camera record 8009bd40 (x and z relative to the target 8009be28, y
-    /// absolute; 64 map units to a scene unit, y and z negated). Draw form 0 (80097440) stands at the record's eye and turns by
+    /// <summary>The scene camera at retail's view: the camera record 8009bd40 is in the draw space, where a place p stands at
+    /// (p.x - target.x, p.y, -(p.z - target.z)) (the landmark draw 800848f4 negates the instance z at 80084a38 and again after
+    /// subtracting the target at 80084be4; the particle draw 80089c78 the same), the target 8009be28; the scene is the map
+    /// (x, -y, -z) / 64, so a record point (x, y, z) stands at ((target.x + x), -y, z - target.z) / 64. Draw form 0 (80097440) stands at the record's eye and turns by
     /// the angles (RotMatrixX/Y/Z of -pitch, -yaw, -roll), so it looks along (sin yaw cos pitch, -sin pitch, cos yaw cos pitch);
     /// form 1 (80097244) aims from the eye at the record's second point. The projection is the program's H at the centre
     /// (camera geometry), so terrain and the particles 80089c78 projects with the same view register.</summary>
     private void ShowView(int[] target, short[] camera, short pitch, short yaw, int drawForm)
     {
         int fx = target[0] >> 12, fz = target[2] >> 12;
-        Vector3 Scene(float x, float y, float z) => new((fx + x) / 64f, -y / 64f, -(fz + z) / 64f);
+        Vector3 Scene(float x, float y, float z) => new((fx + x) / 64f, -y / 64f, (z - fz) / 64f);
         var eye = Scene(camera[0], camera[1], camera[2]); Vector3 at;
         if (drawForm == 0)
         {
