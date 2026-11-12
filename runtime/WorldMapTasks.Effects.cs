@@ -37,14 +37,14 @@ public sealed partial class WorldMapTasks
     }
 
     /// <summary>This frame's particle packets drawn at their depth; <paramref name="centreY"/> is the GTE offset y they were
-    /// projected with (the scene's frame is centred at (160, 112)).</summary>
+    /// projected with, the scene camera's projection centre (<see cref="ShowCentre"/>), so the packets stand at their own rows.</summary>
     private void PresentParticles(IReadOnlyList<WorldMapParticlePacket> packets, int centreY)
     {
         _ordered.Clear(); _ordered.AddRange(packets); WorldMapParticleDraw.DrawOrder(_ordered); _particlePolygons.Clear();
         foreach (var k in _ordered)
         {
             var texture = ParticlePage(k.Page); float width = texture.GetWidth(), height = texture.GetHeight();
-            Vector2 Screen(int x, int y) => new(x - WorldMapParticleDraw.OffsetX + SceneCentreX, y - centreY + SceneCentreY);
+            Vector2 Screen(int x, int y) => new(x - WorldMapParticleDraw.OffsetX + SceneCentreX, y - centreY + _shownCentre);
             Vector2 Texel(ushort uv) => new((uv & 0xff) / width, (uv >> 8) / height);
             int abr = k.Page >> 5 & 3;
             var tint = new Color(k.R / 128f, k.G / 128f, k.B / 128f);
@@ -145,10 +145,25 @@ public sealed partial class WorldMapTasks
         if (error != Error.Ok) throw new InvalidOperationException("The map camera was refused: " + error);
     }
 
-    /// <summary>The playable map's scene camera from its camera tasks (<see cref="WorldMapCamera"/>).</summary>
+    /// <summary>The playable map's scene camera from its camera tasks (<see cref="WorldMapCamera"/>), projected about the GTE
+    /// offset y slot 11 left (<see cref="WorldMapScreenOffset.ProjectedY"/>).</summary>
     private void PresentCamera()
     {
         var camera = _owner.Camera ?? throw new InvalidOperationException("The map camera is presented before its tasks start.");
         ShowView(camera.Target, camera.Camera, camera.Pitch, camera.Yaw, camera.DrawForm);
+        ShowCentre(_owner.ScreenOffset?.ProjectedY ?? SceneCentreY);
+    }
+
+    private int _shownCentre = SceneCentreY;
+    /// <summary>The scene camera's projection centre at the GTE offset (0xa0, <paramref name="centreY"/>): the map's frame (320 by
+    /// 216 at VRAM row 0, 80072be4..80072c44, shown from the same display row as the field's) stands at the scene's 224-line
+    /// frame's top, so the centre is <paramref name="centreY"/> lines down (x stays at the 320-pixel centre, 0xa0); H is the
+    /// program's projection.</summary>
+    private void ShowCentre(int centreY)
+    {
+        if (centreY == _shownCentre && _scene.Camera.Projection == Camera3D.ProjectionType.Frustum) return;
+        float near = _scene.Camera.Near, h = _map.Program.Projection;
+        _scene.Camera.SetFrustum(2 * SceneCentreY * near / h, new Vector2(0, (centreY - SceneCentreY) * near / h), near, _scene.Camera.Far);
+        _shownCentre = centreY;
     }
 }

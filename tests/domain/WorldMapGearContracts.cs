@@ -32,6 +32,7 @@ internal static class WorldMapGearContracts
             else throw new Exception("Unknown Gear case " + name);
         }
         Console.WriteLine($"XENO_WORLDMAP_GEAR_CONTRACT_PASS cases={cases} frames={frames} parked_checks={parked} board_frame={boardFrame} rise_frames={riseFrames}");
+        WorldMapPartsContracts.Report();
         Console.WriteLine($"XENO_WORLDMAP_PARTY_CONTRACT_PASS scripted={stats.Cases} steps={stats.Steps} leader_rows={stats.Leaders} gear_heights={stats.GearHeights} member_rows={stats.Members} gear_rows={stats.Gears} ship_rows={stats.Ships} emitter_checks={stats.Emitters} camera_rows={stats.Cameras} flight_rows={stats.Flights} ship_calls={stats.ShipCalls} refused={string.Join(',', stats.Refused)}");
     }
 
@@ -329,6 +330,7 @@ internal static class WorldMapGearContracts
         var parts = f.GetProperty("spin"); var p = owner.ShipParts!;
         int[] ownParts = [p.State, p.Message, p.AngleTwo, p.AngleThree, p.SpeedTwo, p.SpeedThree];
         if (!Enumerable.Range(0, 6).All(i => ownParts[i] == I(parts, i))) throw new Exception($"{at}: slot 8 [{string.Join(',', ownParts)}], retail {parts}.");
+        WorldMapPartsContracts.Check(at, f, owner);
         if (owner.Ship is not { } ship) return;
         if (ship.State is 2 or 0x10)
         {

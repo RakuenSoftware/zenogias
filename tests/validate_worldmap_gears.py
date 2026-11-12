@@ -38,7 +38,7 @@ import sys
 from pathlib import Path
 
 from unicorn import UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_S1,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_V1
+from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_S1,UC_MIPS_REG_S2,UC_MIPS_REG_S3,UC_MIPS_REG_S4,UC_MIPS_REG_S5,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_V1
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from oracle.xenogears_disc import XenogearsDisc
@@ -102,6 +102,7 @@ class Tasks:
         cut=Cutscene.__new__(Cutscene);cut.box=box;cut.cpu=cpu;cut.program=box.program;cut.saved={};cut.log=[]
         cpu.hook_add(UC_HOOK_CODE,cut.gte,begin=min(GTE),end=max(GTE))
         box.word(MATRICES,LANDMARKS);box.write(LANDMARKS,bytes(0x54*INSTANCES));cut.place(disc,configuration)
+        self.place=lambda:cut.place(disc,configuration)
         box.word(TASKS,LIST);box.write(LIST,bytes(0x2000));box.word(CONFIGURATION,configuration)
         box.word(COUNT,0);box.write(CYLINDERS,bytes(32*0x18));box.write(HIT,b'\0');box.write(OWNER,b'\0')
         # With the camera: slots 8 (the hull's turning parts), 9 and 10 (the camera tasks) and 11 (the screen offset) as well, which
@@ -137,10 +138,14 @@ class Tasks:
     def resume(self):
         """The set-up's battle-return branch (80072784..80072800, 8009c894 = 1 after 8007565c restored the task list): each
         fixed slot 1..7 gets its resume routine through 800976fc (status 0, +0x18 = routine), read here from the lui/addiu
-        pairs of the branch; the next runner pass runs them instead of the updates."""
+        pairs of the branch; the next runner pass runs them instead of the updates. The landmark instances are placed again first
+        (8007244c, as on every set-up)."""
         box=self.box
         # 8007565c: the arrival place 8009c5ac.. is restored from the party's place 8009d55c.. saved at the battle (80075460).
         for offset in (0,4,8):box.word(PLACE+offset,box.word(POSITION+offset))
+        # 8007244c: both arrival branches of the set-up place the landmark instances again (80084580: placement matrices, +0 and
+        # +0x50 cleared, the record's hidden instance), before the resume routines run.
+        self.place()
         for at in range(0x80072794,0x80072814 if self.camera else 0x80072804,0x10):
             hi,lo,_,slot=struct.unpack('<4I',box.read(at,16))
             assert hi>>16==0x3c04 and lo>>16==0x2484 and slot>>16==0x2405,('Unexpected resume registration',hex(at))
@@ -177,9 +182,44 @@ class Tasks:
         box=self.box
         def u(address,fmt):return list(struct.unpack(fmt,box.read(address,struct.calcsize(fmt))))
         ship=LIST+7*0x80
+        slot11=LIST+11*0x80
         return dict(camera=u(PITCH_ROLL,'<3h')+[box.word(DISTANCE),box.word(SCREEN_Y)],
+            screen=[box.word(SCREEN_Y),box.half(slot11),box.half(slot11+0x20),box.half(slot11+4)]+u(slot11+0x50,'<i'),parts_draw=self.parts_draw(),
             camera_tasks=[box.half(LIST+9*0x80+0x20),box.half(LIST+9*0x80+4),box.half(LIST+10*0x80+0x20),box.half(LIST+10*0x80+4),box.half(LIST+8*0x80+0x20),box.half(LIST+11*0x80+0x20)]+u(LIST+10*0x80+0x50,'<3i')+u(LIST+10*0x80+0x60,'<i')+u(LIST+9*0x80+0x28,'<3i'),
             flight=u(ship+0x58,'<6i')+u(ship+0x70,'<i')+u(ship+0x78,'<2i'),spin=[box.half(LIST+8*0x80+0x20),box.half(LIST+8*0x80+4)]+u(LIST+8*0x80+0x50,'<4i'))
+
+    def parts_draw(self):
+        """Slot 8's instances as the draw task's landmark draw 800848f4 composes them: instance 0's matrix +0x20 and place +8..+0x10
+        (80090620..80090660 every Yggdrasil frame), instances 2 and 3's matrices (800909e8 / 800909f4, RotMatrix 8004abbc of
+        (0, +0x50 / +0x54, instance +0x1c)), their places and parents (+0x50, 800848b4), and the composed matrix the draw's chain
+        loop 800849ac..80084bac leaves at 1f8000f0 (rotation) / 1f800104 (translation: the instance's (x, y, -z) through each
+        parent, 80084a54..80084ba8 on the GTE model) for instances 2 and 3 -- that code run as retail code, the scratch pad and
+        the landmark words restored after it (the oracle's draw task is not run). A hidden instance (+0 set) is not drawn: null."""
+        box=self.box;cpu=box.cpu
+        def own(index):
+            at=LANDMARKS+index*0x54
+            return dict(hidden=s16(box.half(at)&0xffff),matrix=list(struct.unpack('<9h',box.read(at+0x20,18))),place=list(struct.unpack('<3i',box.read(at+8,12))),
+                        parent=((box.word(at+0x50)&0xffffffff)-LANDMARKS)//0x54 if box.word(at+0x50) else -1)
+        rows=dict(instances={str(index):own(index) for index in (0,2,3)},composed={})
+        if not hasattr(self,'cop2'):
+            sys.path.insert(0,str(Path(__file__).resolve().parent))
+            from psx_gte import Gte
+            self.cop2=Gte();self.cop2_code=box.read(0x80084a7c,0x80084ba0-0x80084a7c)
+            self.cop2.patch(cpu,0x80084a7c,0x80084ba0);self.cop2_patched=box.read(0x80084a7c,0x80084ba0-0x80084a7c);box.write(0x80084a7c,self.cop2_code)
+        scratch=box.read(0x1f800000,0x400);landmarks=box.read(LANDMARKS,0x54*8)
+        box.write(0x80084a7c,self.cop2_patched)
+        hook=cpu.hook_add(UC_HOOK_CODE,lambda c,a,s,d:self.cop2.step(c,a),begin=0x80084a7c,end=0x80084b9c)
+        try:
+            for index in (2,3):
+                if box.half(LANDMARKS+index*0x54)&0xffff:rows['composed'][str(index)]=None;continue
+                regs={UC_MIPS_REG_S1:0x1f800000,UC_MIPS_REG_S3:0x1f8000f0,UC_MIPS_REG_S5:0x1f8000f2,UC_MIPS_REG_S2:index*0x54,UC_MIPS_REG_S4:index,UC_MIPS_REG_SP:0x801fe000}
+                for reg,value in regs.items():cpu.reg_write(reg,value)
+                cpu.emu_start(0x800849ac,0x80084bb0,count=5000)
+                if cpu.reg_read(UC_MIPS_REG_PC)!=0x80084bb0:raise AssertionError('The landmark draw\'s chain loop did not end at 80084bb0.')
+                rows['composed'][str(index)]=list(struct.unpack('<9h',box.read(0x1f8000f0,18)))+list(struct.unpack('<3i',box.read(0x1f800104,12)))
+        finally:
+            cpu.hook_del(hook);box.write(0x80084a7c,self.cop2_code);box.write(0x1f800000,scratch);box.write(LANDMARKS,landmarks)
+        return rows
 
     def script(self,steps):
         """Run a list of steps: (held, pressed) a frame; 'toggle' the L2+R2 fragment after the frame before it (the loop serves

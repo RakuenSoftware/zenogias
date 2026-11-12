@@ -132,6 +132,7 @@
     <Compile Include="WorldMapTravelContracts.cs" />
     <Compile Include="WorldMapControlContracts.cs" />
     <Compile Include="WorldMapGearContracts.cs" />
+    <Compile Include="WorldMapPartsContracts.cs" />
     <Compile Include="WorldMapCutsceneContracts.cs" />
     <Compile Include="WorldMapSeaContracts.cs" />
     <Compile Include="WorldMapSeaObjectsContracts.cs" />
