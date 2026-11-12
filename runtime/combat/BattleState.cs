@@ -173,7 +173,7 @@ public sealed class BattleState
     public BattleControls Controls { get; } = new();
     public BattleItems Items { get; } = new();
     public BattleSelection Selection { get; } = new();
-    public AbilityTargets AbilityTargets { get; } = new();
+    public AbilityTargets AbilityTargets { get; }
     public BattleDamageDisplays Displays { get; } = new();
     public EnemyDecisions Decisions { get; } = new();
     public BattleCinematicState? Script;
@@ -291,6 +291,7 @@ public sealed class BattleState
 
     internal BattleState(XenoWorld world)
     {
+        AbilityTargets = new(world);
         for (int slot = 0; slot < SlotCount; slot++)
         {
             _participants[slot] = slot < 3 ? new(world.Roster,slot,world.BattlePartyMember(slot),world.PartyRecord(slot) is { Mounted: true }) : new(slot);
