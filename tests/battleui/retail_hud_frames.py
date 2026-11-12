@@ -62,6 +62,8 @@ class Machine:
             # 13, file 2 * set: the name table at u16 +30h), for the labels 80034eac renders.
             self.font = unpack(d.file(d.dirs[1] + 4)); self.system = unpack(d.file(d.dirs[1] + 5))
             self.sets = [d.file(d.dirs[13] + 2 * k) for k in range(64)]
+            # The technique descriptions 8007fd38 reads from the disc (directory 35 file -1 on foot, 0 mounted).
+            self.lines = [d.file(d.dirs[35] - 1), d.file(d.dirs[35])]
         c = self.cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN); c.mem_map(0, 0x200000); c.mem_map(0x1f800000, 0x10000)
         for bios in (0xa0, 0xb0, 0xc0): c.mem_write(bios, struct.pack('<2I', 0x03e00008, 0))
         load, size = struct.unpack_from('<II', exe, 24); c.mem_write(P(load), exe[2048:2048 + size]); c.reg_write(UC_MIPS_REG_GP, struct.unpack_from('<I', exe, 0x14)[0])
@@ -73,6 +75,7 @@ class Machine:
         self.stubs[0x800448f8] = self.store_image
         self.stubs[0x8008abb8] = self.malloc; self.stubs[0x80031bdc] = self.malloc; self.stubs[0x800320e8] = ret
         self.stubs[0x80044894] = self.load_image
+        self.stubs[0x8007fd38] = self.load_lines
         # Who linked each primitive: AddPrim's (80043b48) call site, or for a chain linked by 800728b8 that routine's caller.
         self.linker = {}; self.chain = None
         c.hook_add(UC_HOOK_CODE, self.code, begin=0x80010000, end=0x801fffff)
@@ -137,6 +140,19 @@ class Machine:
     def call_bytes(self, part, n):
         """80032e88(part) and the first <n> bytes it unpacked."""
         return self.cpu.mem_read(P(self.call(0x80032e88, part)), n)
+
+    def character_bank(self, character):
+        """Battle bank part 4 + character, unpacked."""
+        offsets = parts(self.container); end = next((o for o in offsets[5 + character:] if o), len(self.container))
+        return unpack(self.container[offsets[4 + character]:end])
+
+    def load_lines(self, m):
+        """8007fd38 (once per command phase, work2 + aeh): the technique descriptions read from the disc (800288ec / 800295d8,
+        file 1 on foot, 2 mounted by 800d32a1 + 8 * slot) into a buffer at 800d367c."""
+        if self.r(WORK2 + 0xae, 'B'): return
+        slot = self.a(0) & 0xff; data = self.lines[1 if self.r(0x800d32a1 + 8 * slot, 'B') else 0]
+        p = self.heap; self.heap += (len(data) + 15) & ~15
+        m.mem_write(P(p), bytes(data)); self.w(0x800d367c, p); self.w(WORK2 + 0xae, 1, 'B')
 
     def gear_bank(self, gear):
         """Battle bank (directory 12 file 1) part 16 + Gear, unpacked."""
@@ -271,6 +287,15 @@ LIST_EVENTS = {
     0x8009023c: lambda m: ['dots', m.a(0)],
     0x8009093c: lambda m: ['rows', m.a(0)],
     0x80090bf8: lambda m: ['cursor', m.a(2) & 0xffff, m.a(3) & 0xffff, m.a(0)],
+    # The technique list (8008b478): 8008b108(keep) hides windows 0..3 too; 80091064(slot) from 800910b4 (after its block,
+    # labels and bar; before its yield), shown 8009157c (after it), select 80091d38(slot, cursor, scroll), dots 80091604(y),
+    # rows 80091ec4(v).
+    0x8008b108: lambda m: ['hide4', m.a(0) & 0xff],
+    0x800910b4: lambda m: ['techniques', m.cpu.reg_read(UC_MIPS_REG_S6) & 0xff],
+    0x8009157c: lambda m: ['tech-shown'],
+    0x80091d38: lambda m: ['tech-select'] + [v & 0xff for v in _args(m, 3)],
+    0x80091604: lambda m: ['tech-dots', m.a(0)],
+    0x80091ec4: lambda m: ['tech-rows', m.a(0)],
 }
 
 
@@ -312,6 +337,13 @@ def seed(m, case):
         if 'turn_ap' in member: m.w(0x800d32a4 + slot * 8, member['turn_ap'], 'B')
         m.w(0x800d2dcc + slot, 1, 'B'); m.w(entity + 0x56, member.get('loadout', member['character']), 'B'); m.w(entity + 0x7a, member.get('disabled', 0), 'H')
         if member.get('mounted'): seed_gear(m, slot, member)
+        # The character record's fields the technique list reads (the battle set-up copies the record to the entity, 801e54f0):
+        # EP +50h / +52h, ether +5bh, Gear +a0h; the learned words 8006ecf6 (on foot) / 8006ecfa (Gear) + 20h * character, and
+        # the slot's on-foot technique records (801e55a8: part 4 + character, 5f0h bytes at 800cdd40 + 5f0h * slot).
+        m.w(entity + 0x50, member.get('ep', 0), 'H'); m.w(entity + 0x52, member.get('max_ep', 0), 'H'); m.w(entity + 0x5b, member.get('ether', 0), 'B')
+        m.w(0x8006ecf6 + 0x20 * member['character'], member.get('chi', 0), 'H'); m.w(0x8006ecfa + 0x20 * member['character'], member.get('gear_chi', 0), 'H')
+        m.w(0x8006d8a0 + 0xa4 * member['character'] + 0xa0, member.get('gear', {}).get('gear', 0), 'B')
+        m.cpu.mem_write(P(0x800cdd40 + slot * 0x5f0), m.character_bank(member['character'])[:0x5f0])
     # Enemies (slots 3..): present (800d2dcc + slot) with the HP the case gives them, targetable by the party (80083ff4).
     for slot in case.get('enemies', []):
         m.w(0x800d2dcc + slot, 1, 'B'); m.w(TYPES + slot * 0x1c, 1, 'B'); m.w(ENTITY + slot * 0x170 + 0x4c, 100, 'H'); m.w(ENTITY + slot * 0x170 + 0x4e, 100, 'H')
@@ -454,6 +486,16 @@ CASES = [
     dict(name='item-scroll', turn=0, frames=72, items=ITEMS_FULL, inputs={'40': 1, '44': 4, **{str(f): 1 for f in range(50, 68)}, '69': 0}, party=FEI_CITAN),
     dict(name='item-scroll-back', turn=0, frames=78, items=ITEMS_FULL, inputs={'40': 1, '44': 4, **{str(f): 1 for f in range(50, 62)}, **{str(f): 3 for f in range(62, 70)}, '71': 2}, party=FEI_CITAN),
     dict(name='item-cancel', turn=0, frames=60, items=ITEMS, inputs={'40': 1, '44': 4, '52': 1, '55': 5}, party=FEI_CITAN),
+
+    # The technique list (page 4 -> 800816f8 -> 8008b478): windows 0..3 (a frame each), 80091064 (the strips, 80090e7c's EP),
+    # then the list shown; 80091d38 for the selected technique (unlearned: nothing), the scroll moving 2 pixels a frame
+    # (8008a274 twice) with 80091604 / 80091ec4 each frame it moves; Elly's (character 1) power digits; a Gear's list.
+    dict(name='tech-list', turn=0, frames=60, set_pages={'40': 4}, inputs={'44': 4, '54': 0, '57': 1}, party=[dict(FEI_CITAN[0], chi=0xd000, ep=37, max_ep=48, ether=20), FEI_CITAN[1]]),
+    dict(name='tech-unlearned', turn=0, frames=62, set_pages={'40': 4}, inputs={'44': 4, '58': 1}, party=[dict(FEI_CITAN[0], chi=0xd000, ep=7, max_ep=9, ether=20), FEI_CITAN[1]]),
+    dict(name='tech-scroll', turn=0, frames=100, set_pages={'40': 4}, inputs={'44': 4, **{str(f): 1 for f in range(52, 90, 3)}, '95': 0}, party=[dict(FEI_CITAN[0], chi=0xffff, ep=120, max_ep=150, ether=20), FEI_CITAN[1]]),
+    dict(name='tech-elly', turn=0, frames=60, set_pages={'40': 4}, inputs={'44': 4, '54': 1, '57': 0}, party=[dict(character=1, hp=50, max_hp=50, turn_ap=3, chi=0xf8f0, ep=30, max_ep=40, ether=35), FEI_CITAN[1]]),
+    dict(name='tech-gear', turn=0, frames=80, set_pages={'60': 19}, inputs={'64': 4, '74': 1}, party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1150, max_fuel=1200, turn_ap=3, gear_chi=0xe000,
+                                                         gear=dict(gear=0, level=1, pilot_level=5, engine=32, scale=10, trait0=6, agility=14, loss=25))]),
 
     # The on-foot Deathblow input display (800861d0 after each input, linked by 80074eec): inputs only (nothing learned),
     # the rows the inputs lead to (names two and three inputs on), a trigger (X after a pattern), inputs after a trigger.

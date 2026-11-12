@@ -32,6 +32,13 @@ namespace Xeno.Combat;
 /// <item>8008bc40: the pools hidden, windows 0 and 1 hidden, the list kind cleared.</item>
 /// </list>
 /// </summary>
+/// <summary>What the technique list (80091064, 80091d38) reads of the slot taking its turn: the character (800d2d24 + slot), mounted
+/// (800d32a1 + 8 * slot), the learned word (8006ecf6, mounted 8006ecfa, + 20h * character), the slot's technique records (on
+/// foot battle bank part 4 + character at 800cdd40 + 5f0h * slot, entries k + 16h; mounted the Gear's part 16 + Gear at
+/// 800cef10 + 690h * slot, entries k + 15h; 28h bytes: +0 descriptor, +13h cost, +14h power), the entity's loadout (+56h),
+/// Gear (+a0h), EP (+50h, +52h) and ether (+5bh), and the descriptions 8007fd38 read (directory 35 file -1, mounted 0).</summary>
+public readonly record struct BattleHudTechniques(int Character, bool Mounted, int Learned, byte[] Records, int Loadout, int Gear, int Ep, int MaxEp, int Ether, byte[] Lines);
+
 public sealed class BattleHudLists
 {
     public const int BlockSize = 0x670, Windows = 4, Places = 48;
@@ -65,6 +72,9 @@ public sealed class BattleHudLists
         if (records.Length < Places * 16) throw new InvalidDataException("Truncated Item records (800d2200).");
         for (int item = 0; item < Places; item++) _descriptors[item] = BinaryPrimitives.ReadUInt16LittleEndian(records.AsSpan(item * 16 + 4));
         _descriptions = XenoDisc.Unpack(banks[DescriptionsPart]);
+        // 800c3468: the learned word's mask of each technique (80089c6c).
+        var overlay = new BattleOverlayTables(source.Disc);
+        for (int k = 0; k < 16; k++) _masks[k] = (ushort)overlay.Half(0x800c3468 + (uint)k * 2);
         // 801e5e78: digit d is 800338d8(d) rendered by 80034eac(text, buffer, 2, plane 0) into 8008ac00(4)'s buffer.
         for (int digit = 0; digit < 10; digit++)
         {
@@ -134,12 +144,13 @@ public sealed class BattleHudLists
 
     private static void Check(int window) { if ((uint)window >= Windows) throw new ArgumentOutOfRangeException(nameof(window), $"Window {window} is not one of the lists' (0..3)."); }
 
-    /// <summary>8008bc40(keep): the pools (work2 + 9ch..9eh) and windows 0 and 1 hidden, the list kind cleared (the command
+    /// <summary>8008bc40(keep) (<paramref name="windows"/> 2; 8008b108, the technique list's, 4): the pools (work2 + 9ch..9eh)
+    /// and windows 0 and 1 (0..3) hidden, the list kind cleared (the command
     /// ring's flag work2 + cbh comes back unless <paramref name="keep"/>, the caller's).</summary>
-    public void Hide()
+    public void Hide(int windows = 2)
     {
         _dotsShown = _barShown = _cursorShown = false;
-        _windowShown[0] = _windowShown[1] = false;
+        for (int window = 0; window < windows; window++) _windowShown[window] = false;
         Kind = 0;
     }
 
@@ -299,6 +310,146 @@ public sealed class BattleHudLists
         _cursorShown = true;
     }
 
+    // ---- the technique list (8008b478, work2 + b7h = 1) ----
+
+    private BattleHudTechniques _techniques;
+    private readonly int[] _masks = new int[16];
+    private int TechniqueEntry(int index) => 0x28 * (index + (_techniques.Mounted ? 0x15 : 0x16));
+    /// <summary>80089c6c(word, k): the learned word against the mask 800c3468[k].</summary>
+    private bool Learned(int index) => (uint)index < 16 && (_techniques.Learned & _masks[index]) != 0;
+
+    /// <summary>80091064(slot) from 800910b4 (after 80077610, 80076ea4 and 8008fc1c; before its yield): per technique k of
+    /// 16 its learned flag and cost (record k + 16h, or k + 15h mounted, byte +13h); the 3ch-word strip at (3c0h, 0) blanked;
+    /// per technique a 1bh x 10h blank at (380h + 1eh * (k &amp; 1), 100h + 10h * (k / 2)), a learned one's name (system bank 20
+    /// at loadout * 16 + k, mounted bank 48 at Gear * 16 + k) rendered and uploaded 2 rows down; for an even k the digit strip
+    /// row blanked (3c0h, same row, 1bh x 10h); its cost's tens (when not 0) and ones (when learned) at (3c0h + 10h * (k &amp; 1)
+    /// + 0/2, 2 rows down); then 80090e7c.</summary>
+    public void Techniques(in BattleHudTechniques techniques)
+    {
+        _techniques = techniques;
+        var blank = new ushort[0x3c * Rows];
+        _source.Vram.Write(DigitStripX, 0, 0x3c, Rows, blank);
+        var strip = new ushort[0x1e * Rows];
+        var none = blank.AsSpan(0, 6 * Rows);
+        for (int k = 0; k < 16; k++)
+        {
+            bool learned = Learned(k); int cost = learned ? techniques.Records[TechniqueEntry(k) + 0x13] : 0;
+            int column = k & 1, row = StripY + 0x10 * (k >> 1);
+            Array.Clear(strip);
+            _source.Vram.Write(NameStripX + 0x1e * column, row, 0x1b, 0x10, blank.AsSpan(0, 0x1b * 0x10));
+            if (learned)
+            {
+                Render(techniques.Mounted ? System(48, techniques.Gear * 16 + k) : System(20, techniques.Loadout * 16 + k), strip, 0x1b, 0);
+                _source.Vram.Write(NameStripX + 0x1e * column, row + 2, 0x1e, Rows, strip);
+            }
+            if (column == 0) _source.Vram.Write(DigitStripX, row, 0x1b, 0x10, blank.AsSpan(0, 0x1b * 0x10));
+            int x = DigitStripX + 0x10 * column;
+            _source.Vram.Write(x, row + 2, 6, Rows, cost / 10 != 0 ? _digits[cost / 10].AsSpan(0, 6 * Rows) : none);
+            _source.Vram.Write(x + 2, row + 2, 6, Rows, learned ? _digits[cost % 10].AsSpan(0, 6 * Rows) : none);
+        }
+        Points();
+    }
+
+    /// <summary>80090e7c: label 6 by +3c0h at (a8h, a6h), label 5 by +410h at (ech, c6h), the EP digits (80090c44), glyph 71h
+    /// (the slash) at (118h, d1h) into +5a0h; +66ch the buffer.</summary>
+    private void Points()
+    {
+        int b = _buffer();
+        foreach (var (prim, entry, x, y) in new[] { (0x3c0, 6, 0xa8, 0xa6), (0x410, 5, 0xec, 0xc6) })
+        {
+            Line(Slot(prim, b), x, y, _labels[4 * entry + 2], _labels[4 * entry + 3], _labels[4 * entry]);
+            Half(Slot(prim, b) + 0xe, _labels[4 * entry + 1] != 0 ? BattleHudLabels.OddClut : BattleHudLabels.EvenClut);
+        }
+        // 80090c44: EP (entity +50h) and its maximum (+52h): the tens (when not 0) by +460h / +500h, the ones by +4b0h / +550h,
+        // 8 wide from the digits at (3deh + 2 * d, 100h).
+        int Texel(int digit) => (digit * 8 + 0x78) & 0xf8;
+        int ep = (ushort)_techniques.Ep, max = (ushort)_techniques.MaxEp;
+        if (ep / 10 != 0) Line(Slot(0x460, b), 0x104, 0xc6, Texel(ep / 10), 0, 8);
+        Line(Slot(0x4b0, b), 0x10c, 0xc6, Texel(ep % 10), 0, 8);
+        if (max / 10 != 0) Line(Slot(0x500, b), 0x11c, 0xc6, Texel(max / 10), 0, 8);
+        Line(Slot(0x550, b), 0x124, 0xc6, Texel(max % 10), 0, 8);
+        var glyph = new List<MenuPacket>(1);
+        _source.Glyphs.Emit(glyph.Add, 0x71, 0x118, 0xd1);
+        if (glyph.Count != 1 || glyph[0].Words.Length != 9) throw new InvalidDataException("Glyph 71h is not one POLY_FT4 (80076a10 into +5a0h).");
+        for (int i = 0; i < 9; i++) BinaryPrimitives.WriteUInt32LittleEndian(Block.AsSpan(Slot(0x5a0, b) + 4 + 4 * i), glyph[0].Words[i]);
+        Block[0x66c] = (byte)b;
+    }
+
+    /// <summary>80091064 after its yield (8009157c): +140h's CLUT (both copies) the even one, the list shown (+669h), the
+    /// technique list linked (work2 + b7h = 1).</summary>
+    public void ShowTechniques()
+    {
+        Half(0x14e, BattleHudLabels.EvenClut); Half(0x176, BattleHudLabels.EvenClut);
+        Block[0x669] = 1; Kind = 1;
+    }
+
+    /// <summary>80091d38(slot, cursor, scroll): a learned technique (2 * scroll + cursor) selected: 800916d4 (its name by +140h
+    /// at (20h, a4h), 60h x 10h; for character 1 its power, 8009a258, as up to three digits by +190h.. at (8ch + 8 * i, a6h),
+    /// +66eh their count), 8009187c (its target and range labels by +320h at (dah, aah) and +370h at (feh, aah)), 80091b38 (its
+    /// two description lines by +280h at (30h, b6h) and +2d0h at (30h, c6h)); +66ah the buffer, +66bh set. Not learned: +66bh
+    /// cleared.</summary>
+    public void SelectTechnique(int cursor, int scroll)
+    {
+        int index = 2 * (scroll & 0xff) + (cursor & 0xff);
+        if (!Learned(index)) { Block[0x66b] = 0; return; }
+        int b = _buffer(), column = index & 1;
+        Quad(Slot(0x140, b), 0x20, 0xa4, 0x78 * column & 0xf8, 0x10 * (index >> 1) & 0xff, 0x60, 0x10);
+        Block[0x66e] = 0;
+        if (_techniques.Character == 1)
+        {
+            int power = Math.Min(100, (_techniques.Records[TechniqueEntry(index) + 0x14] + _techniques.Ether) & 0xff);
+            // 8008aaa0: nine decimal digits, the leading zeros ffh up to the first one that is not; 800c3cfa.. the last three.
+            Span<int> digits = stackalloc int[9];
+            for (int i = 8, n = power; i >= 0; i--, n /= 10) digits[i] = n % 10;
+            for (int i = 1; i < 9; i++) { if (digits[i] == 0) { digits[i - 1] = 0xff; continue; } if (digits[i - 1] == 0) digits[i - 1] = 0xff; break; }
+            for (int i = 0; i < 3; i++)
+            {
+                int digit = digits[6 + i]; if (digit == 0xff) continue;
+                Line(0x190 + 0x28 * (2 * Block[0x66e] + b), 0x8c + 8 * i, 0xa6, (digit * 8 + 0x78) & 0xf8, 0, 8);
+                Block[0x66e]++;
+            }
+        }
+        // 8009187c: the record's descriptor (+0).
+        int descriptor = BinaryPrimitives.ReadUInt16LittleEndian(_techniques.Records.AsSpan(TechniqueEntry(index)));
+        int target = (descriptor & 0x4000) != 0 ? 9 : (descriptor & 0x1000) != 0 ? 7 : 8;
+        int range = (descriptor & 0xf) switch { 1 => 0xd, 2 => 0x15, _ => 0xc };
+        foreach (var (prim, entry, x) in new[] { (0x320, target, 0xda), (0x370, range, 0xfe) })
+        {
+            Line(Slot(prim, b), x, 0xaa, _labels[4 * entry + 2], _labels[4 * entry + 3], _labels[4 * entry]);
+            Half(Slot(prim, b) + 0xe, _labels[4 * entry + 1] != 0 ? BattleHudLabels.OddClut : BattleHudLabels.EvenClut);
+        }
+        // 80091b38: lines (character, or mounted the Gear) * 32 + 2 * index and + 1 of [800d367c], planes 0 and 1.
+        int text = ((_techniques.Mounted ? _techniques.Gear : _techniques.Character) * 32 + 2 * index) & 0xffff;
+        var strip = new ushort[0x3c * Rows];
+        int first = Render(BattleInterfaceSource.Entry(_techniques.Lines, text), strip, 0x39, 0);
+        int second = Render(BattleInterfaceSource.Entry(_techniques.Lines, text | 1), strip, 0x39, 1);
+        _source.Vram.Write(DigitStripX, 0, 0x3c, Rows, strip);
+        Line(Slot(0x280, b), 0x30, 0xb6, 0, 0, first);
+        Line(Slot(0x2d0, b), 0x30, 0xc6, 0, 0, second);
+        Block[0x66a] = (byte)b; Block[0x66b] = 1;
+    }
+
+    /// <summary>80091604(y): eight glyphs 66h at (20h, 38h + 8 * i + y) into the pool at work + ba8h; shown.</summary>
+    public void TechniqueDots(int y)
+    {
+        _dots.Clear();
+        for (int i = 0; i < 8; i++) _source.Glyphs.Emit(_dots.Add, 0x66, 0x20, (short)(0x38 + 8 * i + y));
+        _dotsShown = true;
+    }
+
+    /// <summary>80091ec4(v): +0 and +50h on the even CLUT; the row primitives at (34h, 34h) / (b8h, 34h; u 78h) for the names,
+    /// (9ch, 34h) / (120h, 34h; u 40h) for the costs, 60h rows high from v; +668h the buffer.</summary>
+    public void TechniqueRows(int v)
+    {
+        int b = _buffer(); v &= 0xff;
+        Half(Slot(0, b) + 0xe, BattleHudLabels.EvenClut); Half(Slot(0x50, b) + 0xe, BattleHudLabels.EvenClut);
+        Quad(Slot(0, b), 0x34, 0x34, 0, v, 0x60, 0x60);
+        Quad(Slot(0x50, b), 0xb8, 0x34, 0x78, v, 0x60, 0x60);
+        Quad(Slot(0xa0, b), 0x9c, 0x34, 0, v, 0x10, 0x60);
+        Quad(Slot(0xf0, b), 0x120, 0x34, 0x40, v, 0x10, 0x60);
+        Block[0x668] = (byte)b;
+    }
+
     // ---- the links ----
 
     /// <summary>80073f08: the dots (work2 + 9ch), the cursor (+ 9eh), the bar (+ 9dh), each pool in order (800728b8).</summary>
@@ -315,6 +466,7 @@ public sealed class BattleHudLists
     public void Link(MenuOrderTable table, int entry)
     {
         if (Kind == 0) return;
+        if (Kind == 1) { LinkTechniques(table, entry); return; }
         if (Kind != 2) throw new InvalidOperationException($"List kind {Kind} (work2 + b7h) is not drawn by this port.");
         if (Flag(0x669)) foreach (int prim in (ReadOnlySpan<int>)[0, 0x50, 0xa0, 0xf0]) table.Add(entry, Packet(Slot(prim, Block[0x668])));
         if (!Flag(0x66b)) return;
@@ -322,6 +474,22 @@ public sealed class BattleHudLists
         table.Add(entry, Packet(Slot(0x140, b))); table.Add(entry, Packet(Slot(0x190, b)));
         if (!Flag(0x66d)) return;
         foreach (int prim in (ReadOnlySpan<int>)[0x320, 0x370, 0x280, 0x2d0]) table.Add(entry, Packet(Slot(prim, b)));
+    }
+
+    /// <summary>800745ec for the technique list (80074630): 800743a4; while +669h the points (+410h, +460h, +4b0h, +500h, +550h,
+    /// +5a0h of buffer +66ch); while +66bh: +3c0h (buffer +66ch) when +66eh, +140h and the +66eh power digits (800728b8 from
+    /// +190h) of buffer +66ah, 80074554 (+280h, +2d0h), 800744bc (+320h, +370h).</summary>
+    private void LinkTechniques(MenuOrderTable table, int entry)
+    {
+        if (!Flag(0x669)) return;
+        foreach (int prim in (ReadOnlySpan<int>)[0, 0x50, 0xa0, 0xf0]) table.Add(entry, Packet(Slot(prim, Block[0x668])));
+        foreach (int prim in (ReadOnlySpan<int>)[0x410, 0x460, 0x4b0, 0x500, 0x550, 0x5a0]) table.Add(entry, Packet(Slot(prim, Block[0x66c])));
+        if (!Flag(0x66b)) return;
+        if (Flag(0x66e)) table.Add(entry, Packet(Slot(0x3c0, Block[0x66c])));
+        int b = Block[0x66a];
+        table.Add(entry, Packet(Slot(0x140, b)));
+        for (int k = 0; k < Block[0x66e]; k++) table.Add(entry, Packet(0x190 + 0x28 * (b + 2 * k)));
+        foreach (int prim in (ReadOnlySpan<int>)[0x280, 0x2d0, 0x320, 0x370]) table.Add(entry, Packet(Slot(prim, b)));
     }
 
     /// <summary>80073fb8's window loop for windows 0..3 (each shown window's packets).</summary>

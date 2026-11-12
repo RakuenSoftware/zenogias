@@ -27,6 +27,7 @@ internal static class HudFrames
             var party = new BattleHudMember[3]; var characters = new[] { -1, -1, -1 };
             int turn = item.TryGetProperty("turn", out var tu) ? tu.GetInt32() : -1;
             var skip = item.TryGetProperty("skip", out var sk) ? sk.EnumerateArray().Select(e => e.GetString()!).ToHashSet() : new HashSet<string>();
+            var techniques = new BattleHudTechniques[3];
             int index = 0; var mappings = new int[3][]; var enabled = new int[3]; GearCommandPanel? turnPanel = null;
             foreach (var m in item.GetProperty("party").EnumerateArray())
             {
@@ -50,6 +51,12 @@ internal static class HudFrames
                 }
                 // 8007ff14 builds no panel for character 7.
                 if (index == turn && I("character") != 7) turnPanel = panel;
+                // The technique list's view of the slot (retail_hud_frames.seed: chi / gear_chi, ep, max_ep, ether).
+                {
+                    int gearId = m.TryGetProperty("gear", out var gg) && gg.TryGetProperty("gear", out var gi) ? gi.GetInt32() : 0;
+                    techniques[index] = new(I("character"), mounted, mounted ? I("gear_chi") : I("chi"), mounted ? bank.GearAttacks(gearId) : bank.CharacterAttacks(I("character")),
+                        I("loadout", I("character")), gearId, I("ep"), I("max_ep"), I("ether"), disc.DirectoryFile(35, mounted ? 0 : -1));
+                }
                 party[index] = new(true, I("character"), mounted, mounted ? 2 : 1, I("hp"), I("max_hp"), I("ap_stock"), I("fuel"), I("max_fuel", 1), I("readiness"), I("saved", 100), I("status7c"), I("status84"), I("status86"),
                     State: index == turn ? 1 : 0, Commanding: index == turn);
                 index++;
@@ -116,7 +123,7 @@ internal static class HudFrames
                     if (step.TryGetProperty("panel", out var shown))
                         frame.Cockpit.Set(shown.GetInt32() != 0, step.GetProperty("decorated").GetInt32() != 0, party[turn].Fuel, party[turn].MaxFuel);
                     if (step.TryGetProperty("buffer", out var buffer) && buffer.GetInt32() != frame.Buffer) throw new InvalidDataException($"{name}: buffer index ours={frame.Buffer} retail={buffer.GetInt32()}.");
-                    if (step.TryGetProperty("lists", out var events)) foreach (var e in events.EnumerateArray()) List(frame.Lists, e, mode, places, counts);
+                    if (step.TryGetProperty("lists", out var events)) foreach (var e in events.EnumerateArray()) List(frame.Lists, e, mode, places, counts, techniques);
                     // work2 + cbh also gates the command-area gauge.
                     var now = party.Select((m, i) => i == turn ? m with { Commanding = open } : m).ToArray();
                     frame.Draw(now, mode, hidden); frame.Tick(); frame.Tick(); party = now;
@@ -148,7 +155,7 @@ internal static class HudFrames
     }
 
     /// <summary>One list routine the oracle's turn frame ran (retail_hud_frames.LIST_EVENTS), made on <paramref name="lists"/>.</summary>
-    private static void List(BattleHudLists lists, JsonElement e, int mode, int[] places, int[] counts)
+    private static void List(BattleHudLists lists, JsonElement e, int mode, int[] places, int[] counts, BattleHudTechniques[]? techniques)
     {
         int A(int i) => e[i].GetInt32();
         switch (e[0].GetString())
@@ -156,6 +163,12 @@ internal static class HudFrames
             case "window": lists.Window(A(1), A(2), A(3), A(4), A(5), mode); break;
             case "close": lists.Close(A(1)); break;
             case "hide": lists.Hide(); break;
+            case "hide4": lists.Hide(4); break;
+            case "techniques": lists.Techniques(techniques![A(1)]); break;
+            case "tech-shown": lists.ShowTechniques(); break;
+            case "tech-select": lists.SelectTechnique(A(2), A(3)); break;
+            case "tech-dots": lists.TechniqueDots(A(1)); break;
+            case "tech-rows": lists.TechniqueRows(A(1)); break;
             case "block": lists.Allocate(); break;
             case "labels": lists.Labels(); break;
             case "bar": lists.Bar(A(1), A(2), A(3), A(4), A(5)); break;
