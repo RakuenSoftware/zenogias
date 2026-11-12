@@ -18,13 +18,13 @@ namespace Xeno.Tests;
 /// [--pad=T:ACTION[:LEN],... (ticks counted from the first field the run enters after the title; ACTION one of the
 /// input map's actions, '+' joins several; LEN frames held, default 2)] [--no-auto (no confirm taps, no battle player)].
 /// [--bare (each capture is followed by one with the dialogue windows' canvas hidden, for the window oracle's backdrop)].
-/// Prints FOOTAGE lines: phase changes with the tick, every field entered, battles, captures, dialogue windows opened
-/// and confirm presses while windows run, each with the windows' frame count (one per DialogueFrame).
+/// Prints FOOTAGE lines: phase changes with the tick, every field entered, battles, captures (with the windows' frame
+/// count, XenoFieldHost.DialogueFrames; XENO_WINDOW_TRACE=1 logs the windows' opens and pad words against it).
 /// </summary>
 public partial class FootageDriver : Node
 {
     private string _capture = ""; private int _captures; private static int _tick;
-    private bool _bare; private int _windowFrames; private DiscFieldView? _counted;
+    private bool _bare; private DiscFieldView? _counted;
 
     public override async void _Ready()
     {
@@ -120,28 +120,7 @@ public partial class FootageDriver : Node
                 if (want != held) { if (held != "") Press(held, false); if (want != "") Press(want, true); held = want; }
                 if (dumps.Contains(tick)) Dump(GetTree().Root, tick);
                 // Each dialogue window record that starts (the opener's arguments, for the retail window-drawing oracle).
-                if (IsInstanceValid(loop.DiscField) && loop.DiscField != _counted)
-                {
-                    var view = _counted = loop.DiscField!;
-                    view.Host.WindowsDrawn += frame =>
-                    {
-                        _windowFrames++;
-                        int pressed = view.State.Input.FramePressed, repeated = view.State.Input.FrameRepeat;
-                        if (view.Host.DialogueWindows.Windows.Any(w => w.Closing == 0) && (pressed | repeated) != 0) GD.Print($"FOOTAGE window_pad tick={_tick} frame={_windowFrames} pressed={pressed} repeat={repeated}");
-                    };
-                }
-                if (IsInstanceValid(loop.DiscField) && loop.DiscField!.Host is { } host)
-                    for (int index = 0; index < Xeno.Field.FieldDialogueWindows.Count; index++)
-                    {
-                        var record = host.DialogueWindows[index]; var request = record.Request;
-                        string key = record.Closing == 0 ? $"{loop.FieldId}:{request}" : "";
-                        if (key != _windowKeys[index] && key != "")
-                        {
-                            var owner = loop.DiscField.Interpreter.Entities[request.Owner];
-                            GD.Print($"FOOTAGE window_open tick={tick} frame={_windowFrames} field={loop.FieldId} window={index} x={request.X} y={request.Y} message={request.Message} width={request.Width} height={request.Height} owner={request.Owner} anchor={request.Anchor} mode={request.Mode} facing={request.Facing} flags={request.Flags} point={record.OpenPoint.X},{record.OpenPoint.Y} portrait={owner.DialoguePortrait} flags12c={owner.Flags12C} transition={host.TransitionTicks} numbers={string.Join(',', record.Text.Numbers)}");
-                        }
-                        _windowKeys[index] = key;
-                    }
+                if (IsInstanceValid(loop.DiscField)) _counted = loop.DiscField;
                 if (frames > 0 && tick >= framesFrom && tick <= framesTo && tick % frames == 0) await Capture($"{phase}-t{tick}");
                 if (!GetTree().Paused) loop._PhysicsProcess(1.0 / 60);
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -153,8 +132,6 @@ public partial class FootageDriver : Node
         catch (Exception error) { GD.PrintErr("FOOTAGE error " + error); }
         GetTree().Quit(code);
     }
-
-    private readonly string[] _windowKeys = ["", "", "", ""];
 
     /// <summary>--dump-at: every visible drawn node under the tree with its blend, colour and texture (analysis only).</summary>
     private static void Dump(Node node, int tick)
@@ -185,7 +162,7 @@ public partial class FootageDriver : Node
         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
         using var image = GetViewport().GetTexture().GetImage();
         string path = $"{_capture}-{++_captures:d4}-{what}.png";
-        image.SavePng(path); GD.Print($"FOOTAGE capture {path} frame={_windowFrames}");
+        image.SavePng(path); GD.Print($"FOOTAGE capture {path} frame={(IsInstanceValid(_counted) ? _counted!.Host.DialogueFrames - 1 : -1)}");
         if (_bare && IsInstanceValid(_counted) && _counted!.WindowCanvas is { } canvas)
         {
             canvas.Visible = false;

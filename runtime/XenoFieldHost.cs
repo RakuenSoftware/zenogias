@@ -503,6 +503,8 @@ public sealed partial class XenoFieldHost : IFieldHost
         var opened = Scene.OpenDialogue(channel, new DialogueMessage(" "), engineStyle);
         if (opened != Godot.Error.Ok) throw new System.InvalidOperationException($"Dialogue window {request.Window} for actor {request.Owner} did not open: {opened}");
         Scene.Dialogues[channel].Panel.Hide();
+        if (WindowTrace)
+            GD.Print($"WINDOW open frame={DialogueFrames} field={ArchiveField} window={request.Window} x={request.X} y={request.Y} message={request.Message} width={request.Width} height={request.Height} owner={request.Owner} anchor={request.Anchor} mode={request.Mode} facing={request.Facing} flags={request.Flags} point={window.OpenPoint.X},{window.OpenPoint.Y} portrait={owner.DialoguePortrait} flags12c={owner.Flags12C} transition={TransitionTicks} numbers={string.Join(',', numbers)}");
     }
 
     /// <summary>The interpreter whose entities the window model reads (+0x80 portrait, +4 off screen) and writes (+0x81).</summary>
@@ -537,8 +539,27 @@ public sealed partial class XenoFieldHost : IFieldHost
             var error = Scene.SetDialogueView(channel, view);
             if (error != Godot.Error.Ok) throw new InvalidOperationException($"Dialogue window {index}: the registry did not take its view ({error}).");
         }
+        int frame = DialogueFrames++;
+        if (WindowTrace)
+        {
+            if (System.Linq.Enumerable.Any(DialogueWindows.Windows, w => w.Closing == 0) && (Field.Input.FramePressed | Field.Input.FrameRepeat) != 0)
+                GD.Print($"WINDOW pad frame={frame} pressed={Field.Input.FramePressed} repeat={Field.Input.FrameRepeat}");
+            for (int index = 0; index < FieldDialogueWindows.Count; index++)
+            {
+                var window = DialogueWindows[index];
+                if (window.Choice == 0 && _choiceWas[index] != 0) GD.Print($"WINDOW choice frame={frame} window={index} lines={window.ChoiceFirst << 4 | window.ChoiceFirst + window.ChoiceCount - 1}");
+                _choiceWas[index] = window.Choice;
+            }
+        }
         WindowsDrawn?.Invoke(_windowFrame);
     }
+
+    private readonly short[] _choiceWas = [-1, -1, -1, -1];
+    /// <summary>The windows' frames run so far (one per <see cref="DialogueFrame"/>).</summary>
+    public int DialogueFrames { get; private set; }
+    /// <summary>Analysis only (XENO_WINDOW_TRACE=1): each window opened and each pad word while windows run, against
+    /// <see cref="DialogueFrames"/>, as the retail window oracle's scenarios take them.</summary>
+    public static readonly bool WindowTrace = System.Environment.GetEnvironmentVariable("XENO_WINDOW_TRACE") == "1";
 
     /// <summary>The windows' packets of the last frame (GPU order: <see cref="FieldWindowFrame.Drawn"/>), for the presenter.</summary>
     public event Action<FieldWindowFrame>? WindowsDrawn;
