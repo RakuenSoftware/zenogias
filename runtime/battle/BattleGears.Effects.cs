@@ -24,6 +24,7 @@ public sealed partial class BattleGears
     {
         if ((data[at + 4] & 0x80) != 0) throw new GearProgramException($"Gear {c.Name}: timeline effect at 0x{at:x} takes its number from the combatant's entity (800ccde9 + slot*170h), not yet traced.");
         int effect = data[at + 3];
+        if (GearVm.TraceGear) Console.WriteLine($"GTRACE effect {c.Name} records={c.Skeleton.Count} target={FirstTarget()} bytes={Convert.ToHexString(data, at, 0x14)}");
         var source = c; int home = -1;
         if ((data[at + 0xc] & 0x80) != 0)
         {
@@ -71,7 +72,9 @@ public sealed partial class BattleGears
     {
         var s = c.Skeleton; var root = s.Matrix(0, 0x0c);
         if (record == 0) return root;
-        if (record >= s.Count) throw new GearProgramException($"Gear {c.Name}: skeleton record {record} of {s.Count}.");
+        // Retail (800ae42c / 800afc9c) indexes the skeleton block (80031bdc, count*7ch) without a bound: a record past it reads
+        // the battle heap after the block, which is not modelled.
+        if (record >= s.Count) throw new GearProgramException($"Gear {c.Name}: skeleton record {record} of {s.Count}: retail reads {(record - s.Count) * GearSkeleton.RecordSize:x}h bytes past the skeleton's heap block (80031bdc), the battle heap is not modelled.");
         BattlingMath.Compose(root, s.Matrix(record, 0x2c), out var composed);
         return composed;
     }
