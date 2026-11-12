@@ -54,10 +54,12 @@ public partial class MainMenu
         if(slot<0)return "The memory card is full.";
         return slots.SaveFromMenu(slot);
     }
-    /// <summary>One frame of the save's screens: the highlight steps every frame and "Finished" closes by itself.</summary>
+    /// <summary>One frame of the save's screens: the highlight steps every frame, a message's window opens (801d2f4c) and
+    /// "Finished" closes by itself.</summary>
     private void FileFrame()
     {
         if(_save==null)return;
+        _save.Frame();
         if(_save.Stage==FileSaveStage.Finished && _save.Press(8)==FileSaveResult.Closed){LeaveFile("Saved.");return;}
         DrawFile();
     }

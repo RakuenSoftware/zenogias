@@ -78,14 +78,20 @@ public static class MenuFileScreen
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
         var save = view.Save;
+        // A save's message (801d2f4c): the window grows (801d3b00) for its first frames, the text then shows, and the question's
+        // cursor once its loop (801caa38) runs.
+        int calls = save is { Message: >= 0 } ? save.MessageShown + 1 : 0, opened = MenuWindows.OpeningCalls(MessageWindow);
+        if (save != null && opened + 2 != FileSaveChoice.MessageOpening) throw new InvalidOperationException("801d2f4c's frames disagree with its window's opening.");
         int message = save?.Message ?? (pieces.Text ? ScanMessage : -1);
+        var windowCalls = save != null ? (calls < opened ? calls : 0) : pieces.WindowCalls;
+        bool text = save == null ? message >= 0 : message >= 0 && calls > opened;
         // 801d11f0: the message window's three text records (801d2f4c).
-        if (message >= 0) MessageLines(program, font ?? throw new ArgumentNullException(nameof(font)), message, Add);
+        if (text) MessageLines(program, font ?? throw new ArgumentNullException(nameof(font)), message, Add);
         // 801ce3c8: the small cursors while [33ch]+2fh is set (801d22f4(0) at Save, cleared by Yes, 801cc1a4).
         if (save is { Stage: FileSaveStage.Blocks or FileSaveStage.Question })
         {
             Add(BlockCursor(program, FileSaveChoice.Block(save.Position)));
-            if (save.Stage == FileSaveStage.Question) Add(SmallCursor(program, save.Yes ? 2 : 3));
+            if (save.Stage == FileSaveStage.Question && save.MessageOpen) Add(SmallCursor(program, save.Yes ? 2 : 3));
         }
         // 801ce338: the cursor's draw mode; the File cursor itself only before an option is chosen (801d22c4 clears +4).
         if (save == null && pieces.Cursor) MenuMainScreen.Cursor(program, 7 + view.OptionCursor, Add);
@@ -103,8 +109,8 @@ public static class MenuFileScreen
         var windows = new System.Collections.Generic.List<MenuWindow>();
         if (pieces.Top is { Gold: true }) windows.Add(MenuMainScreen.Windows[0]);
         if (pieces.PlayTime) windows.Add(MenuMainScreen.Windows[1]);
-        if (message >= 0 || pieces.WindowCalls > 0)
-            windows.Add(pieces.WindowCalls > 0 && pieces.WindowCalls < MenuWindows.OpeningCalls(MessageWindow) ? MenuWindows.Grown(MessageWindow, pieces.WindowCalls) : MessageWindow);
+        if (message >= 0 || windowCalls > 0)
+            windows.Add(windowCalls > 0 && windowCalls < opened ? MenuWindows.Grown(MessageWindow, windowCalls) : MessageWindow);
         MenuWindows.Link(program, table, windows, pieces.Matrix);
         MenuArcs.Dimmed(program, view.MainCursor, Add);
         pieces.Options(Add);

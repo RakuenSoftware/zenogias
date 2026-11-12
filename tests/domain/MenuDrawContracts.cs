@@ -45,7 +45,8 @@ internal static class MenuDrawContracts
         foreach (var screen in cases.RootElement.GetProperty("screens").EnumerateArray())
         {
             if (!screen.TryGetProperty("frame_lines", out var frames) || frames.ValueKind != JsonValueKind.Array) continue;
-            string name = screen.GetProperty("name").GetString()!; int frame = 0, before = failures.Count;
+            string name = screen.GetProperty("name").GetString()!; int before = failures.Count;
+            int from = screen.TryGetProperty("frame_from", out var start) ? start.GetInt32() : 0, frame = from;
             foreach (var retail in frames.EnumerateArray())
             {
                 var expected = retail.EnumerateArray().Select(static line => line.GetString()!).ToArray();
@@ -61,7 +62,7 @@ internal static class MenuDrawContracts
                 }
                 frame++;
             }
-            if (failures.Count == before) { animated++; animatedFrames += frame; Console.WriteLine($"MENU_DRAW_FRAMES screen={name} frames={frame} equal"); }
+            if (failures.Count == before) { animated++; animatedFrames += frame - from; Console.WriteLine($"MENU_DRAW_FRAMES screen={name} frames={frame - from}{(from > 0 ? $" from={from}" : "")} equal"); }
         }
         if (animated != 0) Console.WriteLine($"XENO_MENU_DRAW_FRAMES_PASS screens={animated} frames={animatedFrames}");
         int cameraScreens = 0, cameraFrames = 0;
@@ -252,16 +253,18 @@ internal static class MenuDrawContracts
     /// the one retail wrote, byte for byte. "Finished" closes on a press and ends the entry; a later Confirm opens File again
     /// over the written card. The highlight and icon steps are retail's calls of 801d01d0 up to the drawn frame.
     /// </summary>
-    private static MenuFileView FileView(XenoDisc disc, XenoWorld world, JsonElement screen, bool print = false)
+    private static MenuFileView FileView(XenoDisc disc, XenoWorld world, JsonElement screen, bool print = false, int upTo = int.MaxValue)
     {
-        var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).Where(static c => c != 8).ToArray();
+        // Each code is one frame's pad; an idle frame (8) is a shown frame for the save's message window (FileSaveChoice.Frame).
+        var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).Take(upTo).ToArray();
         var cards = screen.TryGetProperty("card", out var card) ? card.EnumerateObject().ToDictionary(static f => f.Name, static f => Convert.FromHexString(f.Value.GetString()!)) : [];
         int ticks = screen.TryGetProperty("card_calls", out var calls) ? calls.GetInt32() : 1;
         var menu = new MainMenuState(); menu.Open(world, 0, RequestMode(screen));
-        if (codes.Length == 0) throw new Exception("The File script has no input.");
+        if (!codes.Any(static c => c != 8)) throw new Exception("The File script has no input.");
         var files = new List<byte[]>(); FileScreenState? options = null; FileSaveChoice? save = null; (int, byte[])? written = null;
         foreach (int code in codes)
         {
+            if (code == 8) { save?.Frame(); continue; }
             if (options == null)
             {
                 if (code is 1 or 3) { menu.Press(code == 1 ? MainMenuInput.Down : MainMenuInput.Up); continue; }
@@ -441,6 +444,14 @@ internal static class MenuDrawContracts
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
             case "status" or "gear" or "equip" or "items" or "abilities" or "status-close" or "gearpage-close" or "equip-close" or "items-close" or "abilities-close" or "status-again" or "items-again": MainFrame(disc, program, world, state, screen, frame, table); break;
             case "file": FileFrame(disc, program, world, state, screen, frame, table); break;
+            // File / Save's question opening over its block choice (the oracle's frames from frame_from): the File loop's
+            // state as the pad left it by the frame (the press read in frame k acts on frame k + 1), 801d01d0's calls counted
+            // back from the recorded frame's.
+            case "file-ask":
+            {
+                int last = screen.GetProperty("frames").GetInt32() - 1, calls = screen.GetProperty("card_calls").GetInt32();
+                MenuFileScreen.Draw(program, FileView(disc, world, screen, upTo: frame) with { Ticks = calls - (last - frame) }, table, XenoFont.Load(disc)); break;
+            }
             case "shop-main" or "shop-sell-categories" or "shop-buy": ShopFrame(disc, world, screen, frame, table); break;
             case "gear-main" or "gear-buy" or "gear-tune": GearFrame(disc, world, screen, frame, table); break;
             default: return null;
