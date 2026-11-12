@@ -121,7 +121,9 @@ public partial class ValidateDiscMenus : Node
             for (int frame = 0; loop.Shop.Opening; frame++) { if (frame == 3) await Capture("shop-opening-3"); await Frame(); if (frame > 600) throw new Exception("The merchant's opening never ended."); }
             await Seconds(0.3); await Capture("shop");
             GD.Print($"DISC_MENUS shop_frame page=main lines={loop.Shop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1}");
-            await Tap("ui_accept"); await Seconds(0.3); await Capture("shop-buy");
+            // Buy's entry (the portraits, the zoom) loses presses until its loop runs.
+            await Tap("ui_accept"); for (int frame = 0; loop.Shop.Opening; frame++) { if (frame == 20) await Capture("shop-buy-entering"); await Frame(); if (frame > 600) throw new Exception("Buy's entry never ended."); }
+            await Seconds(0.3); await Capture("shop-buy");
             GD.Print($"DISC_MENUS shop_frame page=buy lines={loop.Shop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1} drawn_by={(loop.Shop.DrawnFrame != null ? "menu_program" : "field_drawings")}");
             uint gold = shop.MoneyOwned; int item = shop.Catalog.Stock[0].Item, owned = shop.Owned(0);
             await Tap("ui_right"); await Tap("ui_accept"); await Tap("ui_left"); await Seconds(0.2); await Capture("shop-confirm");

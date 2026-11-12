@@ -78,7 +78,10 @@ public partial class ShopMenu
             {
                 // 801cf780: the list's labels, rows, description and stored count rendered as the builders render them.
                 var view = MenuShopBuyScreen.View(_merchantDisc!, program, state, _sourceTick);
-                vram.ShopBuyPage(view, text); MenuShopBuyScreen.Draw(program, view, table); break;
+                vram.ShopBuyPage(view, text);
+                if (_buyFrame >= 0) { if (MenuShopBuyScreen.Entering(program, view, _buyFrame, table)) { _buyFrame = -1; _sourceTick = 0; _accumulator = 0; } }
+                else MenuShopBuyScreen.Draw(program, view, table);
+                break;
             }
             case ShopPage.Sell:
             {

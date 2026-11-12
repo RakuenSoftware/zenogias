@@ -55,6 +55,7 @@ internal static class MenuDrawContracts
                 if (first >= 0 || drawn.Length != expected.Length)
                 {
                     if (first < 0) first = Math.Min(drawn.Length, expected.Length);
+                    if (Environment.GetEnvironmentVariable("MENU_DRAW_DUMP") is { Length: > 0 } dumped) { File.WriteAllLines(Path.Combine(dumped, $"{name}-f{frame}.drawn.txt"), drawn); File.WriteAllLines(Path.Combine(dumped, $"{name}-f{frame}.retail.txt"), expected); }
                     failures.Add($"screen {name} frame {frame}: {drawn.Length} lines drawn, {expected.Length} retail; first difference at {first}:\n  retail {(first < expected.Length ? expected[first] : "-")}\n  drawn  {(first < drawn.Length ? drawn[first] : "-")}");
                     break;
                 }
@@ -387,7 +388,7 @@ internal static class MenuDrawContracts
         var shop = new ShopState(DiscMenuCatalogs.For(disc).Merchants);
         if (!shop.Request(world, new PresentationReceipt(-1, 0, 1), 1)) throw new Exception("Merchant 1 did not open.");
         var codes = screen.GetProperty("script").EnumerateArray().Select(static c => c.GetInt32()).ToArray();
-        int opening = MenuShopScreen.UnfoldSteps * 2 + 1, unfoldFrom = -1;
+        int opening = MenuShopScreen.UnfoldSteps * 2 + 1, unfoldFrom = -1, buyFrom = -1;
         for (int k = 0; k <= frame; k++)
         {
             if (k == frame)
@@ -395,6 +396,7 @@ internal static class MenuDrawContracts
                 if (k < opening) MenuShopScreen.Opening(program, font, shop.Selection, k, table);
                 else if (shop.Page == ShopPage.Categories) MenuShopScreen.CategoriesOpening(program, font, shop.Category, unfoldFrom < 0 ? int.MaxValue : k - unfoldFrom, table);
                 else if (shop.Page == ShopPage.Main) MenuShopScreen.Main(program, font, shop.Selection, table);
+                else if (shop.Page == ShopPage.Buy) MenuShopBuyScreen.Entering(program, MenuShopBuyScreen.View(disc, program, shop, Math.Max(0, k - buyFrom - MenuShopBuyScreen.EntryFrames + 1)), k - buyFrom, table);
                 else throw new Exception($"The merchant's page {shop.Page} has no frame-by-frame drawing.");
                 return;
             }
@@ -403,6 +405,7 @@ internal static class MenuDrawContracts
             int code = k < codes.Length ? codes[k] : 8; if (code == 8) continue;
             var before = shop.Page; shop.Press(code, world.PartyFrameMask);
             if (before == ShopPage.Main && shop.Page == ShopPage.Categories) unfoldFrom = k + 1;
+            if (before == ShopPage.Main && shop.Page == ShopPage.Buy) buyFrom = k + 1;
         }
     }
 
@@ -415,7 +418,7 @@ internal static class MenuDrawContracts
         {
             case "main" or "main-party": MenuMainScreen.Opening(program, MenuViews.Main(world, state.Party, state.Cursor, 0), frame, table); break;
             case "status" or "gear" or "equip" or "items" or "abilities" or "status-close" or "gear-close" or "equip-close" or "items-close" or "abilities-close": MainFrame(disc, program, world, state, screen, frame, table); break;
-            case "shop-main" or "shop-sell-categories": ShopFrame(disc, world, screen, frame, table); break;
+            case "shop-main" or "shop-sell-categories" or "shop-buy": ShopFrame(disc, world, screen, frame, table); break;
             case "gear-main" or "gear-buy" or "gear-tune": GearFrame(disc, world, screen, frame, table); break;
             default: return null;
         }

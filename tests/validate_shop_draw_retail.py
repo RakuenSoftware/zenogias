@@ -47,8 +47,8 @@ SCRIPTS = {'shop-main': [8] * 60, 'shop-buy': [8] * 40 + [4] + [8] * 60,
            'shop-sell-worn': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60 + [4] + [8] * 60,
            'shop-sell-worn-chosen': [8] * 40 + [1, 8, 8, 4] + [8] * 60 + [1, 8, 8] * 3 + [4] + [8] * 60 + [4] + [8] * 60 + [0] + [8] * 20}
 MERCHANTS = {'shop-buy-weapon': 3, 'shop-buy-scrolled': 3}
-# Screens recorded frame by frame: the opening and Sell's categories unfold.
-ANIMATED = {'shop-main', 'shop-sell-categories'}
+# Screens recorded frame by frame: the opening, Sell's categories unfold, Buy's entry.
+ANIMATED = {'shop-main', 'shop-sell-categories', 'shop-buy'}
 
 
 class Merchant(Machine):
