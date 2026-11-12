@@ -337,6 +337,11 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     foreach (var candidate in arguments.Targets) if (action.TargetMask == 0 || (action.TargetMask & (1 << candidate.Slot)) != 0) { target = candidate; break; }
                     if (target == null) return new(false, "Unsupported combat approach target.");
                     participant.CurrentTarget=target.Slot;
+                    if(participant.Mounted && participant.Slot>=3 && action.Delay!=1)
+                    {
+                        // 80078c04..80078c38: a mounted enemy's approach moves it to its target's Gear row (800881b8).
+                        var moved=battle.MoveGearRow(participant.Slot,target.Slot);if(!moved.Succeeded)return moved;
+                    }
                     if(participant.Mounted || target.Mounted) { action.Target=target.Slot;action.Home=participant.Home;continue; }
                     int row = participant.Row, targetRow = target.Row;
                     action.Target = target.Slot; action.StartHome = participant.Home; action.Route = battle.Routes[row][targetRow];
@@ -484,26 +489,18 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 }
                 if (cycle.Stage == TurnStage.FollowUp)
                 {
-                    // 80072324: each slot 3..10 in 800d39e0 in turn is revived (80085ac4: +4ch = +4eh; +7ch, +80h, +84h, +88h, +8ch
-                    // cleared), the action records and the contexts are cleared with row 0 preset to type 4, animation 17h, and the
-                    // turn routine runs with its decision skipped (80071b94(1)). That routine takes its actor from +2d3, which
-                    // still holds the last turn's actor (80072324 does not set it): 0 returns at once (80071bd0), any other is
-                    // decremented, so the turn is the slot below the last actor's. A pass over the mask is one main-loop pass.
+                    // 80072324: for each slot 3..10 in 800d39e0 the pass first clears 100h bytes at its caller's s2 (8007235c),
+                    // then revives the slot and plays a turn. No routine between the field main loop and this pass sets s2:
+                    // 8007954c, 8001996c, 80019acc, the battle mode 8001b6c4, the main loop 80070f40 (its own s2 store,
+                    // 800713f4, comes after its loop) and 800723e0; every later mode runs nested under the field loop's
+                    // 8007954c -> 80019acc. So s2 is the field loop's -1 (8007816c) and the clear writes ffffffffh and then
+                    // 0..feh, the kernel's low RAM with the exception vector at 80h: retail does not survive it. A mask
+                    // without slots 3..10 plays nothing and the main loop asks again (800723e0), so no turn follows.
                     int mask = battle.Decisions.FollowUpMask;
-                    while (cycle.FollowUpNext < BattleState.SlotCount && (mask >> cycle.FollowUpNext & 1) == 0) cycle.FollowUpNext++;
-                    if (cycle.FollowUpNext >= BattleState.SlotCount) { cycle.FollowUpNext = 3; cycle.Stage = TurnStage.Check; return CommandResult.Success; }
-                    var revived = battle[cycle.FollowUpNext++];
-                    if (revived.Filled)
-                    {
-                        var entity = revived.Character; entity.Hp = entity.MaxHp & 0xffff;
-                        entity.Status7c = entity.Status80 = entity.Status84 = entity.Status88 = entity.Status8c = 0;
-                    }
-                    if (cycle.Slot <= 0) continue;
-                    int actor = cycle.Slot - 1;
-                    if (!battle[actor].Filled) return new(false, $"80071b94(1): the follow-up turn falls to slot {actor} (+2d3 - 1), which holds no combatant; retail plays the turn routine on its empty entity.");
-                    var follower = battle[actor];
-                    battle.StatusExpiration.Target = follower; battle.StatusExpiration.Requested = checked(battle.StatusExpiration.Requested + 1);
-                    cycle.Slot = actor; cycle.FollowUp = true; cycle.Stage = TurnStage.Status; return CommandResult.Success;
+                    for (int follower = 3; follower < BattleState.SlotCount; follower++)
+                        if ((mask >> follower & 1) != 0)
+                            return new(false, $"80072324: the follow-up pass (800d39e0 = {mask:x}, slot {follower}) clears 100h bytes at its caller's s2, the field main loop's -1 (8007816c): ffffffffh and 0..feh, the kernel's exception vector; retail does not survive it.");
+                    cycle.Stage = TurnStage.Check; return CommandResult.Success;
                 }
                 if (cycle.Stage == TurnStage.Time)
                 {
@@ -519,7 +516,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     var selected = battle[slot];
                     if (!selected.Filled || selected.Hp <= 0) { selected.ReadinessReady = -1; cycle.Stage = TurnStage.Check; continue; }
                     battle.StatusExpiration.Target = selected; battle.StatusExpiration.Requested = checked(battle.StatusExpiration.Requested + 1);
-                    cycle.Slot = slot; cycle.FollowUp = false; cycle.Stage = TurnStage.Status; return CommandResult.Success;
+                    cycle.Slot = slot; cycle.Stage = TurnStage.Status; return CommandResult.Success;
                 }
                 if (cycle.Stage == TurnStage.Finished) return CommandResult.Success;
                 if ((uint)slot >= BattleState.SlotCount) return new(false, "Invalid active combat participant.");
@@ -542,8 +539,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     {
                         // 8008060c -> 8009ab00: the command phase clears the defending bit (enemies keep theirs).
                         actor.EntityFlags &= 254;
-                        // 800802f8..8008031c: the slot's command table is copied from +7ah again (entry 7, +2ah: the Gear command).
-                        participant.GearCommandHalfword = actor.CommandsEnabled & 0x100;
+                        // 800802f8..800804e8: the slot's command table from +7ah and the character's entries.
+                        participant.CommandTable = CommandTable(world, participant);
                         battle.RemainingAp = actor.ApPerTurn; battle.Chain = 0; battle.FormationCommitted = false; battle.InputCount = 0;
                         // Retail 80085e78/8008024c clear the Gear input state; 8009a2d4 latches the attack level.
                         battle.GearStep = 0; battle.GearTier = -1; battle.GearTurnLevel = participant.AttackLevel;
@@ -633,7 +630,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         if (arguments.Operation==CombatOperation.AttemptEscape)
         {
             var actor=arguments.Attacker;var cycle=battle.Cycle;
-            if (actor==null || actor.Slot is <0 or >2 || !ReferenceEquals(battle[actor.Slot],actor) || cycle.Slot!=actor.Slot || battle.Phase!=BattlePhase.Player || cycle.Stage!=TurnStage.Active || cycle.Requested==cycle.Completed || battle.Queue.Requested!=battle.Queue.Completed || battle.FormationCommitted || !actor.Filled || actor.Hp<=0 || (actor.Status7c&0x8000)!=0 || (actor.Character.CommandsEnabled&0x80)!=0) return new(false,"The current player cannot attempt escape.");
+            if (actor==null || actor.Slot is <0 or >2 || !ReferenceEquals(battle[actor.Slot],actor) || cycle.Slot!=actor.Slot || battle.Phase!=BattlePhase.Player || cycle.Stage!=TurnStage.Active || cycle.Requested==cycle.Completed || battle.Queue.Requested!=battle.Queue.Completed || battle.FormationCommitted || !actor.Filled || actor.Hp<=0 || (actor.Status7c&0x8000)!=0 || (actor.CommandTable&0x80)!=0) return new(false,"The current player cannot attempt escape.");
             uint seed=unchecked(world.RandomSeed*1103515245u+12345u);world.RandomSeed=seed;
             battle.EscapeRoll=(int)((seed>>16)&32767)%100;battle.EscapeSucceeded=battle.EscapeRoll<50;battle.Timing.Enabled=false;
             // 800835b4: a successful escape sets the end byte (0x40) and closes the command phase like any other, so it counts.

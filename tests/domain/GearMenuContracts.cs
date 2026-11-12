@@ -100,7 +100,7 @@ internal static class GearMenuContracts
             world.Roster.SetActive(party.Where(static id=>id!=0xff).ToArray());
             var mounted=test.GetProperty("before").GetProperty("mounted");
             for(int slot=0;slot<party.Length;slot++)if(party[slot]!=0xff)world.Roster.Get(party[slot]).Mounted=mounted[slot].GetInt32()!=0;
-            var menu=new MainMenuState();Require(menu.Open(world,test.GetProperty("variant").GetInt32(),0),"The menu did not open in "+name);
+            world.GearBodyByte=test.GetProperty("variant").GetInt32();var menu=new MainMenuState();Require(menu.Open(world,0),"The menu did not open in "+name);
             var gear=new GearScreenState(catalog);Require(gear.Open(menu),"The Gear entry did not open in "+name);
             GearEquipScreenState? equip=null;GearAbilitiesScreenState? abilities=null;
             var inputs=new Queue<int>(test.GetProperty("inputs").EnumerateArray().Select(static value=>value.GetInt32()));

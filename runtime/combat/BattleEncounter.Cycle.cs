@@ -48,7 +48,7 @@ public sealed partial class BattleEncounter
                         if (actor==null || !ReferenceEquals(State[actor.Slot],actor)) return new(false,"The action has no current encounter owner.");
                         if (actor.Slot>=3)
                         {
-                            result=cycle.FollowUp && queue.ExpectedProgram==BattleProgram.Turn?FollowUpPlan(actor.Slot):Decide(actor.Slot,queue.ExpectedProgram);if (!result.Succeeded) return result;
+                            result=Decide(actor.Slot,queue.ExpectedProgram);if (!result.Succeeded) return result;
                             // 80071d8c..80071de8: a skipped enemy turn decided (800799c8) but its plan is not played (80079778).
                             if (cycle.Kind==TurnKind.Skipped && queue.ExpectedProgram==BattleProgram.Turn) { queue.Running=queue.Completed=queue.Requested;break; }
                         }
@@ -92,14 +92,5 @@ public sealed partial class BattleEncounter
     /// <summary>80087af0 also returns 1 for a Deathblow (chain row+8 with its row learned): the same +2e5 path ends the input.
     /// The automatic turn (80080c94) plays one input and returns home (80080b64) whatever is left.</summary>
     private bool InputEndsTurn(BattleParticipant actor)=>State.Cycle.Kind==TurnKind.Automatic || ReactionEndsTurn(actor) || actor.Slot<3 && !actor.Mounted && State.Chain>=8;
-    /// <summary>80072340..800723a0 for a follow-up turn (80071b94(1) skips 800799c8): the plan is the preset context row 0,
-    /// type 4 with animation 17h (800d2e5c = 4, 800d2e60 = 17h), as 8007942c converts it.</summary>
-    private CommandResult FollowUpPlan(int slot)
-    {
-        var begun=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.BeginDecision));if (!begun.Succeeded) return begun;
-        var contexts=State.Decisions.Contexts;contexts[0,0]=4;contexts[0,4]=0x17;
-        var appended=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.AppendAction,Cursor:0,ActionKind:BattleActionKind.Animation));if (!appended.Succeeded) return appended;
-        var ai=State.Decisions;ai.TurnSlot=-1;ai.ReadySlot=slot;ai.ReadyProgram=BattleProgram.Turn;return CommandResult.Success;
-    }
     public bool CompletePlayback(long receipt)=>ReferenceEquals(World.Battle,State) && State.Queue.Playback.Acknowledge(receipt);
 }

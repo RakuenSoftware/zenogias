@@ -138,11 +138,12 @@ internal static class TurnKindEncounterContracts
     }
 
     /// <summary>
-    /// Follow-up turns in a whole encounter (field 15 formation 0, one enemy in slot 3, three party members playing automatic
+    /// The follow-up pass in a whole encounter (field 15 formation 0, one enemy in slot 3, three party members playing automatic
     /// turns). No enemy program on the discs writes context type 5 (tests/battlevm contexts scan), so the enemy runs a program
     /// made for the contract: 01 06 08 00, 01 07 00 00, 01 00 05 00, fd (row 0: word +6 = 8, type 5). Its played plan sets
-    /// 800d39e0 = 8; from then on every main-loop pass revives slot 3 and plays the follow-up turn of the slot below the last
-    /// actor (80072324 -> 80071b94(1)): slots 2, 1, 0, then none, while the readiness clock stands still.
+    /// 800d39e0 = 8; the next main-loop pass (800723e0 -> 80072324) clears 100h bytes at its caller's s2, the field main
+    /// loop's -1: the battle refuses there (retail wipes the kernel's exception vector), with slot 3 not revived and no
+    /// follow-up turn played.
     /// </summary>
     private static string FollowUpTurns(Xeno.Disc.XenoDisc disc,JsonElement characters)
     {
@@ -158,19 +159,18 @@ internal static class TurnKindEncounterContracts
         using var document=Xeno.Disc.BattleEncounterSource.Build(disc,15,encounters,0,BattleEncounter.LiveFighters(world,false));
         var encounter=new BattleEncounter(world,document.RootElement,new(new XenogearsCombatRules()),new EnemyAiScript(file));var state=encounter.State;
         state[3].Character.Hp=state[3].Character.MaxHp=60000;
-        var turns=new System.Collections.Generic.List<int>();long turn=-1;bool following=false;long clock=-1;int idle=0;
+        bool following=false;string? refused=null;
         for(int tick=0;tick<60000 && state.Cycle.Stage!=TurnStage.Finished;tick++)
         {
             foreach(var member in world.Roster.Active)member.Status80|=0x2000;
-            var advanced=encounter.AdvanceTick();if(!advanced.Succeeded)throw new Exception(advanced.Error);
+            var advanced=encounter.AdvanceTick();
+            if(!advanced.Succeeded){refused=advanced.Error;break;}
             if(state.Decisions.FollowUpMask!=0 && !following){following=true;if(state.Decisions.FollowUpMask!=8)throw new Exception("800d39e0 is not the row's word.");}
-            if(state.Cycle.Requested!=turn){turn=state.Cycle.Requested;if(following && state.Cycle.FollowUp)turns.Add(state.Cycle.Slot);}
             if(state.Queue.Playback.AwaitingPlayback && !encounter.CompletePlayback(state.Queue.Playback.Requested))throw new Exception("The queue rejected its own receipt.");
-            if(turns.Count==3 && state.Cycle.Stage is TurnStage.FollowUp or TurnStage.Check){if(clock<0)clock=state.Timing.Completed;if(++idle>600)break;}
         }
-        if(!following || string.Join(',',turns)!="2,1,0" || state.Timing.Completed!=clock || state[3].Character.Hp!=60000)
-            throw new Exception($"Follow-up turns ({state.Cycle.Stage} {state.Phase} turn {state.Cycle.Requested} slot {state.Cycle.Slot} max {state[3].Character.MaxHp}): mask {following}, turns {string.Join(',',turns)}, clock {clock} -> {state.Timing.Completed}, slot 3 HP {state[3].Character.Hp}.");
+        if(!following || refused==null || !refused.StartsWith("80072324:",StringComparison.Ordinal) || state.Cycle.Stage!=TurnStage.FollowUp || state[3].Character.Hp!=60000)
+            throw new Exception($"Follow-up pass ({state.Cycle.Stage} {state.Phase} turn {state.Cycle.Requested}): mask {following}, refusal {refused}, slot 3 HP {state[3].Character.Hp}.");
         world.EndBattle();
-        return string.Join('/',turns);
+        return "refused";
     }
 }

@@ -144,11 +144,32 @@ public partial class DiscFieldView : Node3D
         var menus = State.Menus; int controlled = Host.ControlledActor;
         uint body = (uint)controlled < (uint)Interpreter.Entities.Length ? Interpreter.Entities[controlled].Flags0 : 0;
         // 80078870..80078934: L2 + R2 (FieldMenus.GearButton) -> 800ace90, the party boards or leaves its Gears.
-        if ((uint)controlled < (uint)Interpreter.Entities.Length && menus.GearButton(State.Control, _sound.PendingMusic != 0 || Host.FieldBusy, Host.Buttons, Host.PlayerControlTicked, Host.PartyGearGraphics, body, Host.Actor(controlled).Material))
+        if ((uint)controlled < (uint)Interpreter.Entities.Length && menus.GearButton(ref LiveCampaign.GearBodyByte, State.Control, _sound.PendingMusic != 0 || Host.FieldBusy, Host.Buttons, Host.PlayerControlTicked, Host.PartyGearGraphics, body, Host.Actor(controlled).Material))
             Interpreter.GearToggle();
         if (menus.Dispatchable(DrawBuffer, body)) { GetNode<TitleLoop>("/root/TitleLoop").ServeDiscMenu(this); return; }
         menus.Button(State.Input.FrameRepeat, State.MenuDisabled, Host.PlayerControlTicked);
     }
+
+    /// <summary>The running campaign (after Continue the title field's host still holds New Game's).</summary>
+    private XenoWorld LiveCampaign => GetNode<TitleLoop>("/root/TitleLoop").Campaign ?? Host.World;
+
+    /// <summary>
+    /// 80078abc, the head of every exit of the field main loop (the battle launch 8007848c, the exits 800785a4 / 800785cc /
+    /// 80078668 / 800786ec): 800798bc writes the body byte 80059179 (<see cref="FieldMenus.StoreVariant"/>). The field's
+    /// variable bank (800c3a68..800c4267, field overlay data) is also the RAM the battle overlay's work word 800c3d64 lies in
+    /// (bank byte 0x2fc): whatever program runs next finds the bank's word there, so the campaign's
+    /// <see cref="XenoWorld.AbilityTargetMask"/> takes it (field init reloads the bank from the record at every start,
+    /// 80070b3c..80070bb4, the restart after a battle included, so a battle's value does not come back).
+    /// </summary>
+    private void LeaveMainLoop()
+    {
+        var world = LiveCampaign; int controlled = Host.ControlledActor;
+        int material = (uint)controlled < (uint)Interpreter.Entities.Length ? Host.Actor(controlled).Material : 0;
+        State.Menus.StoreVariant(ref world.GearBodyByte, Host.PartyGearGraphics, material);
+        world.AbilityTargetMask = Interpreter.Variables.Read(AbilityTargetMaskByte, true) & 0xffff;
+    }
+    /// <summary>800c3d64 - 800c3a68: the bank byte holding the battle's ability target mask.</summary>
+    public const int AbilityTargetMaskByte = 0x2fc;
 
     /// <summary>800adb08: the draw buffer index, 0 at field start (80070ab0), toggled by each frame's swap (80077dac -> 80073fe0 -> 80073f50).</summary>
     public int DrawBuffer { get; private set; }
@@ -187,7 +208,7 @@ public partial class DiscFieldView : Node3D
         if (State.Transition.Phase == FieldTransitionPhase.Ready && _sound.PendingMusic == 0 && (short)State.Screen.Effects[0].Ticks == 0)
         {
             var destination = State.Transition.Destination;
-            if (!_leftMode) { _leftMode = true; Interpreter.StoreRecord(); } // 80078530: the field change stores the record (800a30fc), not the whole step
+            if (!_leftMode) { _leftMode = true; Interpreter.StoreRecord(); LeaveMainLoop(); } // 80078530: the field change stores the record (800a30fc), not the whole step
             // 800a5c40: the field leaves in the style 12 chose (800b0048 / 800afd14; 2 over 0x20 frames by default).
             GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, ScreenPicture.Current, destination);
         }
@@ -198,12 +219,12 @@ public partial class DiscFieldView : Node3D
         if (!_leftMode)
             switch (State.Control.MainLoopExit(DrawBuffer, _sound.PendingMusic != 0 || Host.FieldBusy))
             {
-                case 1: _leftMode = true; Interpreter.RecordFrame(); loop.LeaveForWorldMap(this); return;   // 80078acc: the exit runs the record step once more
-                case 2: _leftMode = true; Interpreter.RecordFrame(); loop.LeaveForBattling(this); return;
-                case 3: _leftMode = true; Interpreter.RecordFrame(); loop.LeaveFieldMode(this, State.Control.NextMode); return;
+                case 1: _leftMode = true; LeaveMainLoop(); Interpreter.RecordFrame(); loop.LeaveForWorldMap(this); return;   // 80078abc, then 80078acc: the exit runs the record step once more
+                case 2: _leftMode = true; LeaveMainLoop(); Interpreter.RecordFrame(); loop.LeaveForBattling(this); return;
+                case 3: _leftMode = true; LeaveMainLoop(); Interpreter.RecordFrame(); loop.LeaveFieldMode(this, State.Control.NextMode); return;
             }
         // A launch this frame (71 / fe 84, 800adb88): the main loop leaves the field for the battle mode after the frame.
-        if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) { Interpreter.RecordFrame(); loop.StartDiscBattle(battle); }   // 80078acc
+        if (State.BattleHandoff.Active is { } battle && loop.DiscBattleRequest == null) { LeaveMainLoop(); Interpreter.RecordFrame(); loop.StartDiscBattle(battle); }   // 8007848c -> 80078abc, 80078acc
     }
 
     /// <summary>The field kept beneath a battle or the Battling program starts its main loop again (8004f30c set: field
