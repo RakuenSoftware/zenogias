@@ -132,6 +132,8 @@ public sealed class BattleHudFrame
     public MenuOrderTable Table { get; } = new();
     public PsxVram Vram => _source.Vram;
     private readonly BattleCommandRing _ring;
+    /// <summary>The Gear cockpit (80088b80, 80074ab8), linked after the draw modes in HUD modes 1 and 2.</summary>
+    public BattleCockpitFrame Cockpit { get; }
 
     /// <summary>The gauge CLUT rows 80077990 saves (StoreImage at work+8970h / 8fa0h / 95d0h / 9c00h, four copies each):
     /// rows (glyph 5ch's CLUT y) - 1, + 0, - 2, - 3, words 1..198.</summary>
@@ -182,9 +184,10 @@ public sealed class BattleHudFrame
     /// on-foot turn).</summary>
     private readonly bool[] _drawable = new bool[3];
 
-    public BattleHudFrame(BattleHudSource source)
+    /// <param name="decorationSeed">The cockpit decoration's own generator seed (<see cref="GearCockpitDecoration"/>).</param>
+    public BattleHudFrame(BattleHudSource source, uint decorationSeed = GearCockpitDecoration.InitialSeed)
     {
-        _source = source; _ring = new BattleCommandRing(source.Glyphs, source.Ring);
+        _source = source; _ring = new BattleCommandRing(source.Glyphs, source.Ring); Cockpit = new BattleCockpitFrame(source.Glyphs, decorationSeed);
         var gauge = source.Glyphs.Source(BattleHudSource.GaugeGlyph);
         _gaugeDepth = gauge.Depth; _gaugeX = gauge.X; _gaugeY = gauge.Y; _gaugeClutX = gauge.ClutX; _gaugeClutY = gauge.ClutY;
         for (int row = 0; row < 4; row++) _gaugeRows[row] = source.Vram.Read(1, _gaugeClutY + GaugeRowOffsets[row], GaugeRowWords, 1);
@@ -273,7 +276,7 @@ public sealed class BattleHudFrame
             drawable[slot] = true;
         }
         // 800764ec: 80073f08, 8007500c (the labels), 80074f70, 80073fb8.
-        if (!linked) { Labels?.LinkLabels(Table, HudEntry); DrawModes(party, mode); return Table; }
+        if (!linked) { Labels?.LinkLabels(Table, HudEntry); DrawModes(party, mode); Cockpit.Link(Table, HudEntry); return Table; }
         // The command area's frame is built into the fourth label pool (work+3768h), linked after the three slots'.
         if (_moving)
         {
@@ -324,6 +327,7 @@ public sealed class BattleHudFrame
         Labels?.LinkLabels(Table, HudEntry);
         Deathblow?.Link(Table, HudEntry);
         DrawModes(party, mode);
+        Cockpit.Link(Table, HudEntry);
         return Table;
     }
 

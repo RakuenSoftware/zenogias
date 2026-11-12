@@ -121,7 +121,9 @@ class Machine:
     def call(self, address, *args, stack=(), count=20000000):
         c = self.cpu
         for reg, v in zip((UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3), args): c.reg_write(reg, v & 0xffffffff)
-        sp = 0x801fe000
+        # Below the turn's stack (801fe000 down): a call made while the turn is suspended at a frame yield must not overwrite
+        # the turn's frames (8007ff14 returns through its saved ra after its yields).
+        sp = 0x801fa000
         for i, v in enumerate(stack): self.w(sp + 0x10 + 4 * i, v)
         c.reg_write(UC_MIPS_REG_SP, sp); c.reg_write(UC_MIPS_REG_RA, 0x801ff000)
         c.emu_start(address, 0x801ff000, count=count)
@@ -129,6 +131,11 @@ class Machine:
         return c.reg_read(UC_MIPS_REG_V0)
 
     def part(self, index): return CONTAINER + parts(self.container)[index]
+
+    def gear_bank(self, gear):
+        """Battle bank (directory 12 file 1) part 16 + Gear, unpacked."""
+        offsets = parts(self.container); end = next((o for o in offsets[17 + gear:] if o), len(self.container))
+        return unpack(self.container[offsets[16 + gear]:end])
 
     def set_up(self, case):
         """The interface program's loader steps (801e5674..801e56f8), the seeded state, 801e5840(3), 80077990, 8007819c."""
@@ -164,8 +171,11 @@ class Machine:
     def walk(self, entry):
         """The packets linked at OT entry <entry>, in the order the GPU draws them (to the next entry's tag), each with the
         call site that linked it."""
-        p = self.r(OT + 4 * entry) | 0x80000000; out = []
+        p = self.r(OT + 4 * entry) | 0x80000000; out = []; seen = set()
         while not OT <= p < OT + 64:
+            # A primitive linked twice in a frame makes the chain a cycle (the GPU would draw it forever).
+            if p in seen: raise AssertionError('the order table chain at %08x is a cycle' % p)
+            seen.add(p)
             tag = self.r(p); n = tag >> 24
             if n: out.append((bytes(self.cpu.mem_read(P(p + 4), n * 4)), self.linker.get(p, 0)))
             p = (tag & 0xffffff) | 0x80000000
@@ -184,13 +194,16 @@ class Machine:
             pending.clear(); cpu.emu_start(pc, 0x801ff000, count=20000000); pc = cpu.reg_read(UC_MIPS_REG_PC)
             if not pending: raise AssertionError('the turn ended at %08x' % pc)
             context = cpu.context_save()
+            # The kernel generator's seed (8005a1fc) the frame's cockpit decoration (80088b80) rolls from.
+            seed = self.r(0x8005a1fc)
             self.clear_ot(); self.linker.clear(); self.call(0x80076548)
             for tick in (0, 1): self.call(0x8008a9c0, tick)
             self.w(BUFFER, self.r(BUFFER) ^ 1)
             state = self.r(0x800c3eac)
             # The turn state this frame's ring and dividers were built from (+2ddh page, +2d4h AP left, +2d5h turn AP,
             # work2 + cbh the ring linked).
-            self.pages.append(dict(page=self.r(state + 0x2dd, 'B'), ap=self.r(state + 0x2d4, 'B'), turn_ap=self.r(state + 0x2d5, 'B'), ring=self.r(WORK2 + 0xcb, 'B'), counter=self.r(WORK2 + 0xaf, 'B')))
+            self.pages.append(dict(page=self.r(state + 0x2dd, 'B'), ap=self.r(state + 0x2d4, 'B'), turn_ap=self.r(state + 0x2d5, 'B'), ring=self.r(WORK2 + 0xcb, 'B'), counter=self.r(WORK2 + 0xaf, 'B'),
+                                   panel=self.r(WORK2 + 0xc7, 'B'), decorated=self.r(WORK2 + 0xad, 'B'), seed=seed))
             # The input code the pad decoder (8008a3ec) leaves in 800d3014 for the turn's next step: the case's code for
             # this frame (0..7), otherwise none (8, 80089ccc's default).
             self.w(0x800d3014, (inputs or {}).get(str(frame), 8), 'B')
@@ -262,10 +275,26 @@ def seed(m, case):
         for offset, key in ((0x7c, 'status7c'), (0x84, 'status84'), (0x86, 'status86')): m.w(entity + offset, member.get(key, 0), 'H')
         if 'turn_ap' in member: m.w(0x800d32a4 + slot * 8, member['turn_ap'], 'B')
         m.w(0x800d2dcc + slot, 1, 'B'); m.w(entity + 0x56, member.get('loadout', member['character']), 'B'); m.w(entity + 0x7a, member.get('disabled', 0), 'H')
+        if member.get('mounted'): seed_gear(m, slot, member)
     # Enemies (slots 3..): present (800d2dcc + slot) with the HP the case gives them, targetable by the party (80083ff4).
     for slot in case.get('enemies', []):
         m.w(0x800d2dcc + slot, 1, 'B'); m.w(TYPES + slot * 0x1c, 1, 'B'); m.w(ENTITY + slot * 0x170 + 0x4c, 100, 'H'); m.w(ENTITY + slot * 0x170 + 0x4e, 100, 'H')
     m.w(LAYOUT, filled - 1, 'B'); m.w(MODE, case.get('mode', 1), 'B'); m.w(HIDDEN, case.get('hidden', 0), 'B')
+
+
+# A mounted member's Gear: the fields the Gear turn set-up (8007ff14 -> 8009a2d4 latch, 80089af8 panel, 800898f0 fuel line)
+# reads, named by the case's 'gear' entry, at the entity (800ccce8 + 170h * slot) and its Gear record (entity + a4h).
+GEAR_FIELDS = dict(gear=(0xa0, 'B'), level=(0x148, 'B'), hyper=(0x54, 'B'), pilot_level=(0x62, 'B'), engine=(0xa4 + 0x3c, 'B'), scale=(0xa4 + 0x3f, 'B'),
+                   trait0=(0xa4 + 0x12, 'B'), trait2=(0xa4 + 0x22, 'B'), agility=(0xa4 + 0x98, 'B'), loss=(0xa4 + 0x99, 'B'),
+                   gear7c=(0xa4 + 0x7c, 'H'), gear80=(0xa4 + 0x80, 'H'))
+
+
+def seed_gear(m, slot, member):
+    entity = ENTITY + slot * 0x170; gear = member.get('gear', {})
+    for key, (offset, e) in GEAR_FIELDS.items(): m.w(entity + offset, gear.get(key, 0), e)
+    # The Gear's attack records as the battle loader copies them (801e54e0..801e55f8): bank part 16 + Gear, 690h bytes a
+    # slot at 800cef10 (8009a2d4 latches each record's +24h fuel cost into 800d2c0c).
+    m.cpu.mem_write(P(0x800cef10 + slot * 0x690), m.gear_bank(gear.get('gear', 0))[:0x690])
 
 
 COSTS = {4: 3, 6: 1, 7: 2}
@@ -387,6 +416,19 @@ CASES = [
     # The attack page's ring and dividers (page 5), then its fade-out after an attack input (page 64h, +2e0h = 1).
     dict(name='ring-fade', turn=0, frames=46, set_pages={'36': 5, '41': 0x64}, enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
     dict(name='ring-attack', turn=0, frames=46, set_pages={'40': 5}, enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]),
+    # A mounted turn (8007ff14: latch 8009a2d4, panel 80089af8, fuel line 800898f0; then the Gear command pages): the cockpit
+    # 80074ab8 with the decoration 80088b80, the Gear ring (page 10h) with the fuel-cost cells.
+    dict(name='gear-turn', turn=0, frames=60, party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1150, max_fuel=1200, turn_ap=3,
+                                                         gear=dict(gear=0, level=1, pilot_level=5, engine=32, scale=10, trait0=6, agility=14, loss=25))]),
+    # Status icons (Gear +7ch 100h, 200h, 10h; fuel below an eighth), the Booster (+80h 8000h), level 4 (a2h), the blink.
+    dict(name='gear-status', turn=1, frames=48, party=[dict(character=2, hp=200, max_hp=200, readiness=40, saved=100),
+                                                      dict(character=0, hp=900, max_hp=1900, mounted=True, fuel=120, max_fuel=1200, turn_ap=3,
+                                                           gear=dict(gear=0, level=4, pilot_level=60, hyper=3, engine=150, scale=60, trait0=40, agility=120, loss=150, gear7c=0x310, gear80=0x8000))]),
+    # Character 7's command cells 8..11 (801e5014: template 18), read by the Gear pages' layouts (10h: layout 10): mounted,
+    # with no cockpit (8007ff14 builds none for character 7).
+    dict(name='ring-character7', turn=0, frames=44, party=[dict(character=7, hp=900, max_hp=1000, mounted=True, fuel=500, max_fuel=900, turn_ap=3, gear=dict(gear=7, level=1))]),
+
+
     # The on-foot Deathblow input display (800861d0 after each input, linked by 80074eec): inputs only (nothing learned),
     # the rows the inputs lead to (names two and three inputs on), a trigger (X after a pattern), inputs after a trigger.
     dict(name='db-unlearned', enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3)], deathblow=dict(slot=0, inputs=[6, 7], abilities=0)),

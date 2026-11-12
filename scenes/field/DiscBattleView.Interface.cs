@@ -133,6 +133,7 @@ public partial class DiscBattleView
         if (state.Queue.NameNext && state.Queue.Actor is { Slot: >= 3 }) { _hudFrame?.Labels?.HideAll(); state.Queue.NameNext = false; }
         // A sprite without a drawn frame stands at height 0 until its first frame shows.
         _hud.PresentStatus(Encounter, static _ => 0);
+        ScaleTargetMarkers();
         PresentHudFrame();
     }
 
@@ -244,6 +245,7 @@ public partial class DiscBattleView
         }
         else _hudPage = -1;
         _hudFrame.Command(area);
+        PrepareCockpit(_hudFrame.Cockpit);
         int mode = state.Script?.CameraMode ?? 1;
         if (!_hudOpened)
         {

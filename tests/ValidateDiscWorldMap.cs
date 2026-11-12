@@ -142,6 +142,7 @@ public partial class ValidateDiscWorldMap : Node
                 else if (arg == "--map") map = true;
                 else if (arg == "--cycle") cycle = true;
                 else if (arg == "--map-menu") _mapMenu = true;
+                else if (arg.StartsWith("--map-gear-menu=", StringComparison.Ordinal)) foreach (string visit in arg[16..].Split(';')) { var parts = visit.Split('@'); _gearMenus.Add((parts[0].Split(',').Select(int.Parse).ToArray(), parts.Length > 1 ? int.Parse(parts[1]) : 200)); }
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
@@ -169,7 +170,7 @@ public partial class ValidateDiscWorldMap : Node
                     {
                         inBattle = true; battles++; battleField = lastField; var request = loop.DiscBattleRequest!.Value;
                         goldBefore = world!.Gold; expBefore = world.Roster.Get(0).PhysicalExpRemaining;
-                        GD.Print($"DISC_WORLDMAP battle start tick={tick} from={(battleField == TitleLoop.WorldMapField ? "map" : "field")} field={request.Field} formation={request.Formation} entry={request.Entry} resume={request.Resume} map_block={(request.Encounters != null ? 1 : 0)} gold={goldBefore} fei_exp_to_next={expBefore}");
+                        GD.Print($"DISC_WORLDMAP battle start tick={tick} from={(battleField == TitleLoop.WorldMapField ? "map" : "field")} field={request.Field} formation={request.Formation} entry={request.Entry} resume={request.Resume} map_block={(request.Encounters != null ? 1 : 0)} in_gear={string.Join(',', Enumerable.Range(0, 3).Select(slot => WorldMapEncounters.InGear(world, slot) ? 1 : 0))} gold={goldBefore} fei_exp_to_next={expBefore}");
                     }
                     if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Field.Visible && (tick % 900 == 300)) await Capture("battle");
                     // A player confirms the ring's command; on the attack page on foot they press the attack buttons the
@@ -260,6 +261,12 @@ public partial class ValidateDiscWorldMap : Node
                         }
                     }
                     var owner = loop.WorldMapView.State!.WorldMap!;
+                    // --map-gear-menu: the main menu's Gear entry once the map is under control, before its battle.
+                    if (_gearMenus.Count > 0 && stage == 1 && mapTicks >= _gearMenus[0].Tick && loop.WorldMapView.Tasks.Cutscene == null && owner.Trail != null && !loop.MainMenu.IsOpen)
+                    {
+                        var slots = _gearMenus[0].Slots; _gearMenus.RemoveAt(0); await MapGearMenu(loop, slots); summary += $" gear_menu=[{string.Join(',', slots)}]:in_gear={string.Join(',', Enumerable.Range(0, 3).Select(slot => WorldMapEncounters.InGear(world!, slot) ? 1 : 0))}";
+                        mapOwner = owner; continue;
+                    }
                     // 8007634c: start pauses the map; nothing moves and the play time stands until start again.
                     if (loop.WorldMapView.Tasks.Paused && _pauseTick < 0) { _pauseTick = tick; _pausePlayTime = world!.PlayTime; _pausePlace = (owner.X, owner.Z); GD.Print($"DISC_WORLDMAP paused tick={tick} play_time={world.PlayTime} at=({owner.X >> 12},{owner.Z >> 12})"); }
                     if (_pauseTick >= 0 && loop.WorldMapView.Tasks.Paused && tick - _pauseTick == 30) await Capture("paused");
