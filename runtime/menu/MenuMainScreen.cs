@@ -19,14 +19,18 @@ public static class MenuMainScreen
     /// <summary>Order-table entries: elements at +80h (entry 4), the backdrop and its draw mode at +90h (entry 8).</summary>
     public const int ElementEntry = 4, BackdropEntry = 8;
 
-    public static void Draw(MenuProgram program, MainMenuView view, MenuOrderTable table, Action<MenuOrderTable>? windows = null)
+    /// <summary>The top level's windows: gold (801d28a8: 801d397c(0, d4h, b2h, 60h, 10h, 0, 0, 4, 0)) and play time
+    /// (801d28fc: 801d397c(1, cch, c6h, 50h, 10h, 0, 0, 4, 0)).</summary>
+    public static readonly MenuWindow[] Windows = [new(0, 0xd4, 0xb2, 0x60, 0x10), new(1, 0xcc, 0xc6, 0x50, 0x10)];
+
+    public static void Draw(MenuProgram program, MainMenuView view, MenuOrderTable table)
     {
         void Add(MenuPacket packet) => table.Add(ElementEntry, packet);
         Cursor(program, view.Cursor, Add);
         for (int slot = 0; slot < 3; slot++) if (view.Party[slot] is { } member) PartySlot(program, slot, member, Add);
         Money(program, view.Gold, Add);
         PlayTime(program, view.PlayTicks, Add);
-        windows?.Invoke(table);
+        MenuWindows.Link(program, table, Windows);
         Arc(program, view.Cursor, Add);
         Backdrop(table);
     }

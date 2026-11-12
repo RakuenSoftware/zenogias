@@ -28,7 +28,25 @@ internal static class MenuDrawContracts
             if (drawn == null) { Console.WriteLine($"MENU_DRAW screen={name} not drawn by C# yet"); continue; }
             if (Environment.GetEnvironmentVariable("MENU_DRAW_DUMP") is { Length: > 0 } dump) File.WriteAllLines(Path.Combine(dump, name + ".drawn.txt"), drawn);
             int first = Enumerable.Range(0, Math.Min(drawn.Length, expected.Length)).FirstOrDefault(i => drawn[i] != expected[i], -1);
-            if (first < 0 && drawn.Length == expected.Length) { passed++; lines += drawn.Length; Console.WriteLine($"MENU_DRAW screen={name} lines={drawn.Length} equal"); continue; }
+            var vram = Vram(name, disc, program); int rects = 0, words = 0, vramFailures = failures.Count;
+            foreach (var rect in screen.GetProperty("vram").EnumerateArray())
+            {
+                int x = rect.GetProperty("x").GetInt32(), y = rect.GetProperty("y").GetInt32(), w = rect.GetProperty("w").GetInt32(), h = rect.GetProperty("h").GetInt32();
+                var retail = Convert.FromHexString(rect.GetProperty("words").GetString()!);
+                for (int i = 0; i < w * h; i++)
+                {
+                    int value = retail[i * 2] | retail[i * 2 + 1] << 8, mine = vram.Vram[x + i % w, y + i / w];
+                    if (value != mine) { failures.Add($"screen {name}: VRAM ({x + i % w},{y + i / w}) of rect ({x},{y},{w},{h}) is {mine:x4}, retail {value:x4}"); break; }
+                    words++;
+                }
+                rects++;
+            }
+            if (first < 0 && drawn.Length == expected.Length)
+            {
+                passed++; lines += drawn.Length;
+                Console.WriteLine($"MENU_DRAW screen={name} lines={drawn.Length} equal vram_rects={rects} words={words} vram={(failures.Count == vramFailures ? "equal" : "differs")}");
+                continue;
+            }
             if (first < 0) first = Math.Min(drawn.Length, expected.Length);
             failures.Add($"screen {name}: {drawn.Length} lines drawn, {expected.Length} retail; first difference at {first}:\n  retail {(first < expected.Length ? expected[first] : "-")}\n  drawn  {(first < drawn.Length ? drawn[first] : "-")}");
         }
@@ -43,12 +61,22 @@ internal static class MenuDrawContracts
         var state = new MainMenuState(); state.Open(world, 0, 0);
         switch (name)
         {
-            case "main": MenuMainScreen.Draw(program, MenuViews.Main(world, state.Party, state.Cursor, 0), table, MenuWindowsHook); break;
+            case "main": MenuMainScreen.Draw(program, MenuViews.Main(world, state.Party, state.Cursor, 0), table); break;
             default: return null;
         }
         return table.Drawn().SelectMany(static packet => packet.Lines()).ToArray();
     }
 
-    /// <summary>The top level's windows (money 0, play time 1), set by the window builder once it exists.</summary>
-    internal static Action<MenuOrderTable>? MenuWindowsHook;
+    /// <summary>The VRAM the menu program has filled when the screen is drawn (same New Game state).</summary>
+    private static MenuVram Vram(string name, XenoDisc disc, MenuProgram program)
+    {
+        var world = XenoNewGame.Create(disc); var state = new MainMenuState(); state.Open(world, 0, 0);
+        var vram = new MenuVram(program, XenoFont.Load(disc), disc); var installed = XenoNames.Load(disc);
+        for (int slot = 0; slot < 3; slot++)
+        {
+            int character = state.Party[slot]; if (character < 0) continue;
+            vram.Portrait(slot, character); vram.NameStrip(slot, character, id => world.Names.Resolve(id, installed[id]));
+        }
+        return vram;
+    }
 }
