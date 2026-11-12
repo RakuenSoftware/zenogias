@@ -347,3 +347,59 @@ public sealed class WorldMapDrift
         (0x80088ae4, 0xa422ee80), (0x80088af8, 0xa422ee82), (0x80088b04, 0xa422ee84), (0x80088b18, 0xa423ee86),
     ];
 }
+
+/// <summary>
+/// The playable map's object tasks (the list 8009a034[configuration] the set-up registers at 8007272c..8007277c after the
+/// fixed list, so from task slot 15) as far as they are converted: the Thames and the drifting object run every frame after
+/// the movers, on the record's landmark instances (80084580) and the campaign words, registering their cylinders into the
+/// one list the ship tests. The other routines a list names (800879a8, 800877e0, 80088b40, 80088f54, 80088ea0, 80088d64)
+/// are not converted and are listed in <see cref="Unconverted"/>.
+/// </summary>
+public sealed class WorldMapSeaObjectSet
+{
+    public const long Lists = 0x8009a034, FirstSlot = 15;
+    public WorldMapCylinders Cylinders { get; } = new();
+    public WorldMapLandmarkInstance[] Instances { get; }
+    public WorldMapThames? Thames { get; }
+    public WorldMapDrift? Drift { get; }
+    public readonly List<(int Slot, uint Init, uint Update)> Unconverted = new();
+
+    private WorldMapSeaObjectSet(WorldMapPackage map, XenoWorld world)
+    {
+        var program = map.Program; Instances = WorldMapLandmarkInstance.Place(map);
+        long list = (uint)program.Word(Lists + map.Configuration * 4);
+        for (int index = 0; ; index++)
+        {
+            uint init = (uint)program.Word(list + index * 8), update = (uint)program.Word(list + index * 8 + 4);
+            if (init == 0) break;
+            int slot = (int)FirstSlot + index;
+            if ((init, update) == (WorldMapThames.InitRoutine, WorldMapThames.UpdateRoutine)) { Thames = new WorldMapThames(map, slot); Thames.Init(Instances, world.WorldMap, world.Variables.Read(0, false)); }
+            else if ((init, update) == (WorldMapDrift.InitRoutine, WorldMapDrift.UpdateRoutine)) { Drift = new WorldMapDrift(map, slot); Drift.Init(Instances, world.WorldMap); }
+            else Unconverted.Add((slot, init, update));
+        }
+    }
+
+    /// <summary>The configuration's objects, or null when its list names none.</summary>
+    public static WorldMapSeaObjectSet? Start(WorldMapPackage map, XenoWorld world)
+    {
+        var set = new WorldMapSeaObjectSet(map, world);
+        return set.Thames == null && set.Drift == null && set.Unconverted.Count == 0 ? null : set;
+    }
+
+    /// <summary>One frame of the objects, in slot order after the movers.</summary>
+    public void Frame(XenoWorld world)
+    {
+        Thames?.Update(Instances, world.WorldMap, world.Variables.Read(0, false), Cylinders);
+        Drift?.Update(Instances, world.WorldMap, Cylinders);
+    }
+
+    /// <summary>The object exits 8008e078 can show (8009b6c4 for slot 15, 8009b6d4 for slot 16): their destinations.</summary>
+    public static IEnumerable<WorldMapExit> Exits(WorldMapProgram program)
+    {
+        foreach (long record in new[] { 0x8009b6c4L, 0x8009b6d4L })
+        {
+            short H(int offset) => program.Half(record + offset);
+            yield return new(H(0), H(2), H(4), H(6), H(8) & 0x3fff, H(8) & 0xc000, H(10), H(12), (WorldMapExitKind)H(14));
+        }
+    }
+}
