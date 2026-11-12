@@ -114,6 +114,19 @@ public partial class FootageDriver : Node
                 }
                 if (want != held) { if (held != "") Press(held, false); if (want != "") Press(want, true); held = want; }
                 if (dumps.Contains(tick)) Dump(GetTree().Root, tick);
+                // Each dialogue window record that starts (the opener's arguments, for the retail window-drawing oracle).
+                if (IsInstanceValid(loop.DiscField) && loop.DiscField!.Host is { } host)
+                    for (int index = 0; index < Xeno.Field.FieldDialogueWindows.Count; index++)
+                    {
+                        var record = host.DialogueWindows[index]; var request = record.Request;
+                        string key = record.Closing == 0 ? $"{loop.FieldId}:{request}" : "";
+                        if (key != _windowKeys[index] && key != "")
+                        {
+                            var owner = loop.DiscField.Interpreter.Entities[request.Owner];
+                            GD.Print($"FOOTAGE window_open tick={tick} field={loop.FieldId} window={index} x={request.X} y={request.Y} message={request.Message} width={request.Width} height={request.Height} owner={request.Owner} anchor={request.Anchor} mode={request.Mode} facing={request.Facing} flags={request.Flags} point={record.OpenPoint.X},{record.OpenPoint.Y} portrait={owner.DialoguePortrait} flags12c={owner.Flags12C} transition={host.TransitionTicks} numbers={string.Join(',', record.Text.Numbers)}");
+                        }
+                        _windowKeys[index] = key;
+                    }
                 if (frames > 0 && tick >= framesFrom && tick <= framesTo && tick % frames == 0) await Capture($"{phase}-t{tick}");
                 if (!GetTree().Paused) loop._PhysicsProcess(1.0 / 60);
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -125,6 +138,8 @@ public partial class FootageDriver : Node
         catch (Exception error) { GD.PrintErr("FOOTAGE error " + error); }
         GetTree().Quit(code);
     }
+
+    private readonly string[] _windowKeys = ["", "", "", ""];
 
     /// <summary>--dump-at: every visible drawn node under the tree with its blend, colour and texture (analysis only).</summary>
     private static void Dump(Node node, int tick)

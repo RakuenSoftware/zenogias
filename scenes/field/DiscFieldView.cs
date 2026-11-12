@@ -80,7 +80,15 @@ public partial class DiscFieldView : Node3D
             Host.PortraitFile = file => DialoguePortraitPictures.File(disc, file);
             var kernelNames = Host.KernelNames;
             Host.Text = new FieldTextSource(XenoFont.Load(disc), XenoDisc.Unpack(disc.DirectoryFile(1, 5)),
-                slot => XenoText.Encode(XenogearsAssets.NameResolver(world, kernelNames)(slot) ?? throw new InvalidOperationException($"Name slot {slot} has no name.")), world.PartyIdentity, FieldTextSource.ButtonMap(disc.Executable()));
+                slot => XenoText.Encode(XenogearsAssets.NameResolver(world, kernelNames)(slot) ?? throw new InvalidOperationException($"Name slot {slot} has no name.")), world.PartyIdentity, FieldTextSource.ButtonMap(disc.Executable()), LabelRaster.Fallback(disc));
+            // 800775a4: the field load's text palette (80033698(0x100, 0xf0)); the windows' packets draw over the field through
+            // the one GPU-packet presenter (MenuFramePresenter) on a 320 x 224 canvas in the scene's dialogue layer.
+            FieldWindowPackets.UploadTextPalette(Vram.Words, disc.Executable());
+            _windowPresenter = new MenuFramePresenter { Vram = Vram.Words };
+            Vram.Words.Written += (_, _, _, _) => _windowVramChanged = true;
+            _windowCanvas = MenuFramePresenter.Canvas(); _windowCanvas.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopLeft); _windowCanvas.Position = Vector2.Zero; _windowCanvas.Size = MenuFramePresenter.Frame;
+            Field.DialogueLayer.AddChild(_windowCanvas);
+            Host.WindowsDrawn += ShowWindows;
             world.Variables.Write(2, loop.FieldEntry);
             Interpreter.Variables.Load(world.Variables); // 80070b94: field init loads the bank from the save record
             int entryTicks = State.Control.TransitionTicks; // 800a5eb4: 800afd14 as field init left it, kept over the startup scripts
@@ -149,6 +157,21 @@ public partial class DiscFieldView : Node3D
         if (menus.Dispatchable(DrawBuffer, body)) { GetNode<TitleLoop>("/root/TitleLoop").ServeDiscMenu(this); return; }
         menus.Button(State.Input.FrameRepeat, State.MenuDisabled, Host.PlayerControlTicked);
     }
+
+    private MenuFramePresenter _windowPresenter = null!;
+    private Wol.Engine.Ui.ScreenPolygonCanvas _windowCanvas = null!;
+    private bool _windowVramChanged = true;
+
+    /// <summary>The windows' packets of the frame (8008004c) through the GPU-packet presenter; decoded pictures are dropped
+    /// whenever the VRAM changed (the text strips load every character step).</summary>
+    private void ShowWindows(FieldWindowFrame frame)
+    {
+        if (_windowVramChanged) { _windowPresenter.Invalidate(); _windowVramChanged = false; }
+        var shown = _windowCanvas.Show(_windowPresenter.Polygons(frame.Drawn()), MenuFramePresenter.Frame);
+        if (shown != Error.Ok) throw new InvalidOperationException($"The dialogue windows' packets did not draw: {shown}.");
+    }
+
+    public override void _ExitTree() { _windowPresenter?.Dispose(); }
 
     /// <summary>800adb08: the draw buffer index, 0 at field start (80070ab0), toggled by each frame's swap (80077dac -> 80073fe0 -> 80073f50).</summary>
     public int DrawBuffer { get; private set; }
