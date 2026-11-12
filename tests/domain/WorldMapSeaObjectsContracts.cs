@@ -117,7 +117,7 @@ internal static class WorldMapSeaObjectsContracts
         using var set = Xeno.Disc.XenoDiscSet.Open(discs);
         var program = WorldMapProgram.Load(set.Disc(1));
         var kinds = new SortedSet<string>(); int resumes = 0, reboardRise = -1;
-        int cases = 0, frames = 0, hits = 0, exits = 0, calls = 0, semi = 0, semiPrimitives = 0; var semiCorners = new SortedSet<int>(); var configurations = new SortedSet<int>(); var routines = new SortedSet<string>();
+        int cases = 0, frames = 0, hits = 0, exits = 0, calls = 0, shipCalls = 0, refusedShipCalls = 0, semi = 0, semiPrimitives = 0; var semiCorners = new SortedSet<int>(); var configurations = new SortedSet<int>(); var routines = new SortedSet<string>();
         foreach (var expected in document.RootElement.EnumerateArray())
         {
             string name = expected.GetProperty("name").GetString()!; int configuration = expected.GetProperty("configuration").GetInt32(), progress = expected.GetProperty("progress").GetInt32();
@@ -203,13 +203,25 @@ internal static class WorldMapSeaObjectsContracts
                 int[] saved = [travel.YggdrasilX, travel.YggdrasilY, travel.YggdrasilZ, travel.YggdrasilHeading];
                 if (!saved.SequenceEqual(Ints(row, "saved"))) throw new Exception($"{where}: saved cells [{string.Join(',', saved)}], retail [{string.Join(',', Ints(row, "saved"))}].");
                 Compare(where, row, objects, travel, Calls(row));
+                // The Yggdrasil task's emitter calls (8008ef4c..8008f9f4) against the retail log; a start the ship refused
+                // (WorldMapShip.StaleSpray) is the retail spray start at the scratch place it did not write.
+                var ownShip = ship.Calls.Select(call => $"{call.Routine:x8}({string.Join(',', call.Arguments)})").ToList();
+                var retailShip = row.GetProperty("ship_calls").EnumerateArray().Select(call => { var v = call.EnumerateArray().Select(x => x.GetInt64()).ToArray(); return $"{v[0]:x8}({string.Join(',', v.Skip(1))})"; }).ToList();
+                foreach (var _ in ship.Refused)
+                {
+                    int at = retailShip.FindIndex(call => call.StartsWith("80089160(3,", StringComparison.Ordinal));
+                    if (at < 0) throw new Exception($"{where}: the ship refused a spray start retail did not make.");
+                    retailShip.RemoveAt(at); refusedShipCalls++;
+                }
+                if (!ownShip.SequenceEqual(retailShip)) throw new Exception($"{where}: ship calls [{string.Join(' ', ownShip)}], retail [{string.Join(' ', retailShip)}].");
+                shipCalls += ownShip.Count;
                 if (cylinders.Hit != 0) hits++; if (objectExit) exits++;
                 frame++; frames++;
             }
             ComparePackets($"{name} end", expected.GetProperty("final_packets"));
             cases++; configurations.Add(configuration);
         }
-        Console.WriteLine($"XENO_WORLDMAP_SEA_OBJECTS_PASS cases={cases} kinds={string.Join(',', kinds)} frames={frames} resume_inits={resumes} reboard_rise_frame={reboardRise} hit_frames={hits} object_exit_frames={exits} calls={calls + _calls} semi_transparent_instances={semi} semi_transparent_primitives={semiPrimitives} corners={string.Join('/', semiCorners)} configurations={string.Join(',', configurations)} routines={string.Join(',', routines)}");
+        Console.WriteLine($"XENO_WORLDMAP_SEA_OBJECTS_PASS cases={cases} kinds={string.Join(',', kinds)} frames={frames} resume_inits={resumes} reboard_rise_frame={reboardRise} hit_frames={hits} object_exit_frames={exits} calls={calls + _calls} ship_emitter_calls={shipCalls} ship_refused={refusedShipCalls} semi_transparent_instances={semi} semi_transparent_primitives={semiPrimitives} corners={string.Join('/', semiCorners)} configurations={string.Join(',', configurations)} routines={string.Join(',', routines)}");
     }
     /// <summary>The scripted departure (WorldMapEncounters.BeginDeparture / AdvanceDeparture with the object tasks after the
     /// ship) against a departure row set: the ship's place, heading, state and saved cells (+0x182e the height), the objects.</summary>

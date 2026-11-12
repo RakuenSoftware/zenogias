@@ -386,6 +386,10 @@ public sealed class WorldMapPackage
         }
     }
 
+    /// <summary>The signed height byte of the point's vertex word (80093660 then lb: the byte the camera's distance choice
+    /// 80091ff8 reads, 80092118..80092120).</summary>
+    public int VertexHeight(int x, int z) => (sbyte)_terrain[VertexAt(x, z)];
+
     /// <summary>80093660: the offset in the terrain of the point's vertex word (chunk (z &gt;&gt; 23) * the record's chunks in x +
     /// (x &gt;&gt; 23) of the chunk table 8009c184, tile bits 1 (x) and 2 (z) of the 0x400-unit halves, then row * 9 + column
     /// of the tile's 9x9 words).</summary>

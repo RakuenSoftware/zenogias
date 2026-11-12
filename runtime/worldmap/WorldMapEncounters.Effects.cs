@@ -67,7 +67,21 @@ public sealed partial class WorldMapEncounters
     public void DrawEffects(Func<int> random, in BattlingMatrix view, int targetX, int targetZ, int centreY)
     {
         var effects = Effects ?? throw new InvalidOperationException("The draw task runs the emitters before the set-up's 80088f64.");
+        // The Yggdrasil task (slot 7) runs before the draw task: its emitter calls this frame reach 80089748.
+        if (Ship != null) foreach (var call in Ship.Calls) WorldMapCutsceneRoutines.Emitters(effects, call.Routine, call.Arguments);
         effects.Frame(random, Package.Program.Yggdrasil.Arctangent);
         Packets.Clear(); WorldMapParticleDraw.Draw(Package.Program, effects, view, targetX, targetZ, Package, Package.Program.Projection, centreY, Packets);
+        ObjectEmitters(effects);
+    }
+
+    /// <summary>The object tasks' emitter calls this frame. 8007272c registers the configuration's object tasks after the
+    /// fixed list, so they run after the draw task (slot 14) and their calls reach the emitters after this frame's 80089748:
+    /// the Thames's wake (80087fd0: 800884c4 starts group 0x13 at its place, turned as its frame; 800884d4 stops it), the only
+    /// emitter calls among the object routines 80087000..80089000.</summary>
+    private void ObjectEmitters(WorldMapEffects effects)
+    {
+        if (SeaObjects is not { } set) return;
+        foreach (var task in set.Tasks)
+            if (task is WorldMapThames thames) foreach (var call in thames.Calls) WorldMapCutsceneRoutines.Emitters(effects, call.Routine, call.Arguments);
     }
 }

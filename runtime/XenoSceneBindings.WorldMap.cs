@@ -56,7 +56,7 @@ public sealed partial class XenoSceneBindings
         {
             var controlled = encounters.Ship;
             // 8009bd3a: the camera heading; up on the pad moves along the camera's view (80090e14).
-            var forward = -scene.Camera.GlobalBasis.Z; int camera = (int)Math.Round(Math.Atan2(forward.X, forward.Z) * 4096 / Math.Tau) & 0xfff;
+            int camera = (encounters.Camera ?? throw new InvalidOperationException("The movers run before the camera tasks start.")).Yaw & 0xfff;
             if (scene.ControlEnabled) scene.SetControlEnabled(false);
             var happened = encounters.AdvanceControl(world, field.Input.Buttons, field.Input.Pressed, camera, field.Transition.Phase != FieldTransitionPhase.Idle || field.BattleHandoff.Active.HasValue);
             // L2+R2 left the Gears this frame (80075d4c): the party walks from the Gear's place (WorldMapTasks places the leader).
