@@ -153,8 +153,8 @@ def main():
             machine.poke(0x8005948c, 'H', pressed)
             machine.call(STEP)
             steps.append(dict(stop=stop, pressed=pressed, calls=kernel.calls, globals=globals_of(machine), state=state.read()))
-        cases.append(dict(gears=list(pair), script=data, before=before, vm=vm, steps=steps))
-    args.export_cases.write_text(json.dumps(dict(schema=1, names=names, terrain=list(struct.unpack_from('<16384I', terrain_file, 0)), cases=cases), separators=(',', ':')) + '\n')
+        cases.append(dict(gears=list(pair), names=names, script=data, before=before, vm=vm, steps=steps))
+    args.export_cases.write_text(json.dumps(dict(schema=1, terrain=list(struct.unpack_from('<16384I', terrain_file, 0)), cases=cases), separators=(',', ':')) + '\n')
     ops = {}
     for case in cases:
         at = 0

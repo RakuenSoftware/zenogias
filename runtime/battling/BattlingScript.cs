@@ -51,7 +51,13 @@ public sealed class BattlingScript
         _program=program??throw new ArgumentNullException(nameof(program));
         _state=match.State;
         _messages=new TextCursor(program.Messages(),0);
-        // 800718c0 (program start): the message window 800a868c at row 0x30, x 0x1c, y 0x9a, 0x40 wide, 4 lines; no message shown.
+        Window.Initialise(0x30,0x1c,0x9a,0x40,4);
+    }
+
+    /// <summary>800718c0 (program start): the message window 800a868c at row 0x30, x 0x1c, y 0x9a, 0x40 wide, 4 lines;
+    /// message 0 and none shown (800925d8 = -1).</summary>
+    public void ProgramStart()
+    {
         Window.Initialise(0x30,0x1c,0x9a,0x40,4); Shown=-1; Message=0;
     }
 
@@ -142,7 +148,7 @@ public sealed class BattlingScript
                 case 0x1d: { var target=At(Pc,1)!=0?actor.Opponent:actor; target.Hp=1; Pc+=2; continue; }
                 case 0x1e:
                     // 800707a8: program state 3 (leave), the lesson list closed (800346d4).
-                    ProgramRequest=3; List.EndIfIdle(); Pc++; continue;
+                    match.Program=3; ProgramRequest=3; List.EndIfIdle(); Pc++; continue;
                 case 0x1f: actor.Heat=(short)(At(Pc,1)<<4); Pc+=2; continue;
                 case 0x20: HeatPin=(short)(At(Pc,1)<<4); Pc+=2; continue;
                 case 0x21: Reposition(At(Pc,1),match); Pc+=2; continue;

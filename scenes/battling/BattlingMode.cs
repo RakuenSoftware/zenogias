@@ -60,7 +60,7 @@ public sealed partial class BattlingMode : Node3D
         Request=request;
         Installation=installation;
         Match=new BattlingMatch(installation.Content,Installation.Terrain,request.PlayerGear,request.OpponentGear,seed) { Rounds=request.Rounds,Level=request.Level };
-        Script=new BattlingScript(installation.Program,Match);
+        Script=new BattlingScript(installation.Program,Match); Script.ProgramStart();
         Match.Sequence=()=>Script.EventFrame(Match,_pressed);
         Match.State.HpFloor=0;
         if (request.Launch==BattlingLaunch.ScriptedBout) { Match.State.HpFloor=1; Match.State.Tether=0; }

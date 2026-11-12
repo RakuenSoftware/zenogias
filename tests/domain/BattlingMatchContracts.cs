@@ -13,7 +13,7 @@ namespace Xeno.Tests.Domain;
 /// globals) must equal retail's.</summary>
 public static class BattlingMatchContracts
 {
-    sealed record Accessor(Func<BattlingMatch,long> Get, Action<BattlingMatch,long> Set);
+    internal sealed record Accessor(Func<BattlingMatch,long> Get, Action<BattlingMatch,long> Set);
 
     static readonly Dictionary<string,BattlingStage?> Stages=new()
     {
@@ -32,7 +32,7 @@ public static class BattlingMatchContracts
     static Accessor Vector3(Func<BattlingMatch,BattlingVector> get, Action<BattlingMatch,BattlingVector> set, int axis)=>new(m=>axis==0?get(m).X:axis==1?get(m).Y:get(m).Z,
         (m,v)=>{ var vector=get(m); if (axis==0) vector.X=(int)v; else if (axis==1) vector.Y=(int)v; else vector.Z=(int)v; set(m,vector); });
 
-    static Dictionary<string,Accessor> Accessors(BattlingMatch sample)
+    internal static Dictionary<string,Accessor> Accessors(BattlingMatch sample)
     {
         var map=new Dictionary<string,Accessor>(StringComparer.Ordinal);
         foreach (var field in BattlingFighterContracts.Fields())
@@ -266,7 +266,7 @@ public static class BattlingMatchContracts
         Console.WriteLine($"XENO_TYPED_BATTLING_MATCH_PASS bouts={bouts} round_inits={roundInits} frames={frames} stages={stages} values_compared={compared} hit_ticks={hits} live_shot_ticks={shots} live_volume_ticks={volumes} decided={decided} camera_stale_words_equal={staleChecked} differing_but_unused={staleUnused} round_first_frames_open={staleOpen} frames_where_the_word_mattered={staleUsed}");
     }
 
-    static void Check(BattlingMatch match, Accessor[] accessors, JsonElement names, long[] expected, int bout, int frame, string stage)
+    internal static void Check(BattlingMatch match, Accessor[] accessors, JsonElement names, long[] expected, int bout, int frame, string stage)
     {
         List<string>? wrong=null;
         for (int index=0;index<accessors.Length;index++)
