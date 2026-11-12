@@ -538,7 +538,7 @@ public sealed partial class XenoSceneBindings : XenoFieldBindings<XenoPresentati
             bool gears=args.GetProperty("gears").GetBoolean();int scale=args.GetProperty("shadow_scale").GetInt32();var state=Field;
             var prepared=new XenoPresentation((XenoWorld _,in PresentationReceipt _) => {state.GearGraphics=gears;state.GearShadowScale=scale;return Error.Ok;});return _=>prepared;
         }
-        if (type is "actor.character" or "actor.sprite" or "actor.special_animation" or "actor.gear" or "actor.board" or "actor.gear_signal" or "actor.disembark")
+        if (type is "actor.character" or "actor.sprite" or "actor.special_animation" or "actor.gear" or "actor.board" or "actor.gear_signal" or "actor.disembark" or "actor.map_gear")
         {
             var prepared = (_bindCharacter ?? throw new ArgumentException("No installed field character loader is bound."))(command);
             return _ => prepared;

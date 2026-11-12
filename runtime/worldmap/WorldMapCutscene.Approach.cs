@@ -218,7 +218,7 @@ public static partial class WorldMapCutsceneRoutines
 
     /// <summary>
     /// The lander 8007eca4 / 8007ee34 (instance 1 with 2 and 3 hanging from it). Init: 8007ebbc makes instances 1..3's
-    /// packets semi-transparent (draw only); instance 1 shown, unturned; the direction +0x38..+0x40 (-0x85a, 0, 0xda6), the
+    /// packets semi-transparent (abr 3, 3, 1); instance 1 shown, unturned; the direction +0x38..+0x40 (-0x85a, 0, 0xda6), the
     /// stop +0x50 / +0x54 of the arrival position (8009a674 + position * 8, x and z &lt;&lt; 12) and the place 13952
     /// directions before the focus. Update: any message resets the direction and the stop; messages (jump table 0x8006ff5c)
     /// 1..4, 16, 24 put the lander back on its line (and 4, 16, 24 start moving phases), 5 aims it at (0x1f9e000, 0x5998000)
@@ -256,6 +256,7 @@ public static partial class WorldMapCutsceneRoutines
         {
             Verify(map.Program);
             map.Instances[2].Parent = 1; map.Instances[3].Parent = 1;                                   // 8007ecc0 / 8007eccc: 800848b4(1, 2), (1, 3)
+            map.Instances[1].Packets.Beam(3); map.Instances[2].Packets.Beam(3); map.Instances[3].Packets.Beam(1);   // 8007ecfc, 8007ed14, 8007ed2c
             var body = map.Instances[1];
             body.Hidden = 0; body.RotationX = body.RotationY = body.RotationZ = 0;
             BattlingMath.RotMatrixYXZ(0, 0, 0, ref body.Rotation); body.Turned = true;
@@ -370,7 +371,7 @@ public static partial class WorldMapCutsceneRoutines
 
     /// <summary>
     /// The beams 8007f8ac / 8007f968 (slots 4..8, each turning the instance of its slot number). Init: 8007ebbc sets the
-    /// instance's packets (draw only); the direction (-0x85a, 0, 0xda6), phase 0, the scale +0x5c of the slot (8009a68c +
+    /// instance's packets (abr 1 for slot 8, else 3); the direction (-0x85a, 0, 0xda6), phase 0, the scale +0x5c of the slot (8009a68c +
     /// (slot - 4) * 2), +0x22 0x3c. Update: messages (jump table 0x800701cc) 2 and 5 hold (phase 1), 3 and 4 restore the
     /// instance (shown, unturned, the scale back, emitters 0x23 / 0x24 stopped; 3 to phase 0 with +0x22 0x3c, 4 to phase 1
     /// with 4). Phase 0 follows the lander (slot 3's place) with emitters 0x23 and 0x24 beside it; phase 1 counts +0x22 out,
@@ -390,6 +391,7 @@ public static partial class WorldMapCutsceneRoutines
             if (index < 4 || index >= map.Instances.Length) throw new InvalidDataException($"The beam task runs in slot {index}, which names no beam instance.");
             slot.Word(0x38, -0x85a); slot.Word(0x40, 0xda6); slot.Phase = 0; slot.Word(0x3c, 0);
             slot.Word(0x5c, Scale(map, index)); slot.Frames = 0x3c;
+            map.Instances[index].Packets.Beam(index - 4 == 4 ? 1 : 3);                                  // 8007f8f4..8007f910
             return 1;
         }
 
@@ -438,11 +440,11 @@ public static partial class WorldMapCutsceneRoutines
     }
 
     /// <summary>
-    /// The glow 8007fc8c / 8007fd30 (instances 9 and 10). Init: 8007a06c sets their packets (draw only); the place
+    /// The glow 8007fc8c / 8007fd30 (instances 9 and 10). Init: 8007a06c sets their packets; the place
     /// (0x1498000, -0x80000, 0x4af2000), +0x54 -0x800, phase and +0x50 cleared, +0x58 0x80; the task ends until a message
     /// runs it. Update: message 1 is taken; both instances stand at the place; instance 9's rotation is the base matrix
     /// (8009a180) scaled by (+0x50, 0x1000, +0x50), instance 10's by (+0x54, 0x1000, +0x54); both scales grow 0x180 a frame
-    /// up to 0x7fff; 800809ec fades the packets' colour to +0x58 (draw only), which falls 3 a frame; below 0 the task ends.
+    /// up to 0x7fff; 800809ec fades the draw buffer's packets' colour to +0x58, which falls 3 a frame; below 0 the task ends.
     /// </summary>
     public sealed class Glow : IWorldMapTask
     {
@@ -452,6 +454,7 @@ public static partial class WorldMapCutsceneRoutines
         {
             Verify(map.Program);
             slot.Word(0x28, 0x1498000); slot.Word(0x2c, unchecked((int)0xfff80000)); slot.Word(0x54, -0x800); slot.Phase = 0; slot.Word(0x30, 0x4af2000); slot.Word(0x50, 0); slot.Word(0x58, 0x80);
+            map.Instances[9].Packets.Glow(); map.Instances[10].Packets.Glow();                          // 8007fcc0, 8007fcd4
             return 3;
         }
         public short Update(WorldMapCutscene map, WorldMapTaskSlot slot)
@@ -463,6 +466,7 @@ public static partial class WorldMapCutsceneRoutines
             var outer = map.BaseMatrix(); BattlingMath.ScaleMatrix(ref outer, slot.Word(0x54), 0x1000, slot.Word(0x54));
             map.Instances[9].Rotation = inner; map.Instances[9].Turned = true; map.Instances[10].Rotation = outer; map.Instances[10].Turned = true;
             slot.Word(0x50, Math.Min(slot.Word(0x50) + 0x180, 0x7fff)); slot.Word(0x54, Math.Min(slot.Word(0x54) + 0x180, 0x7fff));
+            foreach (int index in new[] { 9, 10 }) map.Instances[index].Packets.Tint(map.DrawBuffer, 0x28, slot.Word(0x58), slot.Word(0x58), slot.Word(0x58));   // 8007fef4, 8007ff24
             slot.Word(0x58, slot.Word(0x58) - 3);
             if (slot.Word(0x58) >= 0) return 1;
             slot.Word(0x58, 0); return 3;

@@ -388,10 +388,21 @@ public sealed class WorldMapProgram
         for (int index = 0; index < 12; index++) if (ship[index] != gear[index]) throw new InvalidDataException($"The Gear (80070b84) and Yggdrasil (80070bb4) pad tables differ at direction {index + 1}.");
         // Party Gears (tasks 5 and 6, update 8008d678) stand 0xf and 0x1f records behind the leader's 32-record trail cursor.
         Expect("world-map party Gears", (0x8008d438, 0x2403000f), (0x8008ddb4, 0x2403001f), (0x8008dbe8, 0x21840), (0x8008dbf4, 0x31940), (0x8008dc20, 0x21840), (0x8008dc2c, 0x31940), (0x8008d2f4, 0x2406001f));
+        // The parked hull's height and cylinder (8008eb30..8008eb58), the Gear's cylinder test and its table (8008cb28..8008cb80,
+        // 8008cc24..8008cc40), the re-board (Gear 8008c9cc / 8008cd04..8008cf2c, party Gears 8008d6e0 / 8008d8ec..8008d994, the
+        // ship's message 4 8008e7ac..8008e8a0 and its rise 8008f6ec..8008f728).
+        Expect("world-map re-board", (0x8008eb48, 0x24060040), (0x8008eb4c, 0x24070400), (0x8008eb50, 0x2442f000), (0x8008eb54, 0x0c022ff5), (0x8008cb2c, 0x24050018), (0x8008cb30, 0x24060030),
+            (0x8008cc30, 0x24050018), (0x8008cc40, 0x24060030), (0x8008cb4c, 0x24020007), (0x8008cb68, 0x24c60003), (0x8008cb78, 0x9422b180), (0x8008c9cc, 0x24020008), (0x8008d07c, 0x96220020),
+            (0x8008ce38, 0x0c025071), (0x8008d8f8, 0x0c025071), (0x8008e7ac, 0x24020004), (0x8008e7c8, 0x24420001), (0x8008e81c, 0x34424000), (0x8008e820, 0x30501fff), (0x8008e888, 0x3c050001),
+            (0x8008e88c, 0x34a58000), (0x8008e874, 0xa6420020), (0x8008e87c, 0xac34be10), (0x8008f6f4, 0x24420800), (0x8008f704, 0x24020003), (0x8008f708, 0xae43002c), (0x8008ea94, 0xa420bd04));
+        Expect("world-map party members on foot", (0x8008b3b4, 0x2402000f), (0x8008b3b8, 0xae020058), (0x8008bc38, 0x2402001e), (0x8008bc3c, 0xae020058), (0x8008b738, 0x8e220058));
+        var moves = new bool[6];
+        for (int index = 0; index < 6; index++) moves[index] = Half(0x8009b180 + index * 2) != 0;
         return new()
         {
             Directions = ship, ShipTurn = 0x80, DisembarkDistance = 0x68000, DisembarkStep = 0x100, DisembarkMover = 2, Descent = 0x800, DrivingLift = 0x18000, ArrivalLift = -0x40000,
-            ShipTerrain = 3, SeaSpray = 0x28, GearSpeed = 0xc, GearWalkOut = 0x60, Arrive = 5, Arctangent = arctangent, FollowerSpacing = [0xf, 0x1f], Trail = 32,
+            ShipTerrain = 3, SeaSpray = 0x28, GearSpeed = 0xc, GearWalkOut = 0x60, Arrive = 5, Arctangent = arctangent, FollowerSpacing = [0xf, 0x1f], WalkerSpacing = [0xf, 0x1e], Trail = 32,
+            ParkedLift = -0x1000, ShipRadius = 0x40, ShipHeight = 0x400, GearRadius = 0x18, GearHeight = 0x30, CylinderMoves = moves, BoardLift = 0x18000, Rise = 0x800,
         };
     }
 

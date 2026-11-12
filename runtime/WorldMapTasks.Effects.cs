@@ -1,75 +1,119 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using Godot;
 using Wol.Engine.World;
+using Xeno.Battling;
 
 namespace Xeno;
 
 /// <summary>
-/// The map's particles as 80089c78 draws them: each live particle (<see cref="WorldMapEffects"/>) is a textured quad facing
-/// the camera at its place (20.12 map units). Its corners are its shape's four short vectors (8009b040 + shape * 32), scaled
-/// by its size (+0x38 x, +0x3a y; 0x1000 the corner's own size) in view space; its texels are the shape's corners
-/// (8009aff0 + shape * 8: uv0, uv1, uv2; 8009aff6 + shape * 8: uv3) on the 8-bit page at (0x340, 0x100) through the CLUT at
-/// (0x100, 0x1ff) (8008901c: 80043a1c(1, 1, 0x340, 0x100), 80043a58(0x100, 0x1ff)); its colour modulates the texels (0x80
-/// leaves them) and its draw word's abr (+0x48 bits 5..6) blends it with the frame (0 half, 1 add, 2 subtract, 3 add a
-/// quarter). Drawn as screen quads over the 3D frame (no depth test against the terrain).
+/// The map's particles as 80089c78 draws them (<see cref="WorldMapParticleDraw"/>): each linked packet is a textured quad at
+/// its screen corners (GTE screen pixels, offset (0xa0, centre y)) standing at its depth SZ3 in the ordering table, so the
+/// scene's depth test sorts it against the terrain and models as the ordering table does (FieldScene.ShowScreenPolygons;
+/// 64 map units to a scene unit). The packets are given far slot first and, within a slot, the packet linked last first
+/// (the GPU's order). Texels: the packet's draw word (+0x16; 0x9d: the 8-bit page at (0x340, 0x100)) through the CLUT at
+/// (0x100, 0x1ff) the packets carry (8008901c: 80043a1c(1, 1, 0x340, 0x100), 80043a58(0x100, 0x1ff)), from the record's
+/// textures as <see cref="WorldMapScene"/> uploads them; the colour modulates the texels (0x80 leaves them) and the draw
+/// word's abr (bits 5..6) blends with the frame (0 half, 1 add, 2 subtract, 3 add a quarter).
 /// </summary>
 public sealed partial class WorldMapTasks
 {
     private const string EffectsKey = "worldmap.particles";
-    private ImageTexture? _particlePage;
-    private readonly Dictionary<int, AtlasTexture> _particleShapes = new();
-    private readonly List<FieldScene.ScreenQuad> _particleQuads = new();
+    /// <summary>The screen centre the scene's camera projects about (camera geometry: vertical field 2 atan(112 / H)).</summary>
+    private const int SceneCentreX = 160, SceneCentreY = 112;
+    private readonly Dictionary<int, ImageTexture> _particlePages = new();
+    private readonly List<ScreenPolygon> _particlePolygons = new();
+    private readonly List<WorldMapParticlePacket> _ordered = new();
 
-    /// <summary>The page the particle prims point at (their draw word 0x9d with the CLUT 0x100, 0x1ff), from the record's
-    /// textures b+3 and b+2 (as <see cref="WorldMapScene"/> uploads them).</summary>
-    private ImageTexture ParticlePage()
+    /// <summary>The page a packet's draw word names (abr bits masked), through the CLUT (0x100, 0x1ff) the packets carry.</summary>
+    private ImageTexture ParticlePage(int page)
     {
-        if (_particlePage != null) return _particlePage;
+        page &= ~0x60;
+        if (_particlePages.TryGetValue(page, out var known)) return known;
         var vram = WorldMapScene.LoadVram(_music.Sound.Disc, _map);
-        var page = vram.DecodePage(0x9d, 0x100 >> 4 | 0x1ff << 6);
-        using var image = Image.CreateFromData(page.Width, page.Height, false, Image.Format.Rgba8, page.Pixels);
-        return _particlePage = ImageTexture.CreateFromImage(image);
+        var decoded = vram.DecodePage(page, 0x100 >> 4 | 0x1ff << 6);
+        using var image = Image.CreateFromData(decoded.Width, decoded.Height, false, Image.Format.Rgba8, decoded.Pixels);
+        return _particlePages[page] = ImageTexture.CreateFromImage(image);
     }
 
-    /// <summary>This frame's particles of a cutscene's emitters, drawn as 80089c78 draws them.</summary>
-    private void PresentEffects(WorldMapCutscene cutscene)
+    /// <summary>This frame's particle packets drawn at their depth; <paramref name="centreY"/> is the GTE offset y they were
+    /// projected with (the scene's frame is centred at (160, 112)).</summary>
+    private void PresentParticles(IReadOnlyList<WorldMapParticlePacket> packets, int centreY)
     {
-        if (cutscene.Effects is not { } effects) return;
-        var program = _map.Program; var data = effects.Particles; var camera = _scene.Camera;
-        var layer = _scene.DialogueLayer; _particleQuads.Clear();
-        for (int index = 0; index < WorldMapEffects.ParticleCount; index++)
+        _ordered.Clear(); _ordered.AddRange(packets); WorldMapParticleDraw.DrawOrder(_ordered); _particlePolygons.Clear();
+        foreach (var k in _ordered)
         {
-            int p = index * WorldMapEffects.ParticleSize, shape = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(p + 6));
-            if (shape == 0) continue;
-            int x = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(p + 8)) >> 12, y = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(p + 0xc)) >> 12, z = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(p + 0x10)) >> 12;
-            var centre = new Vector3(x / 64f, -y / 64f, -z / 64f);
-            if (camera.IsPositionBehind(centre)) continue;
-            float sx = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(p + 0x38)) / 4096f, sy = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(p + 0x3a)) / 4096f;
-            // The shape's corners in view space (x right, y down), scaled; their projected extent is the quad.
-            var basis = camera.GlobalBasis; Vector2 low = new(float.MaxValue, float.MaxValue), high = new(float.MinValue, float.MinValue);
-            for (int corner = 0; corner < 4; corner++)
-            {
-                long at = 0x8009b040 + shape * 32 + corner * 8;
-                float cx = program.Half(at) * sx / 64f, cy = program.Half(at + 2) * sy / 64f;
-                var screen = (camera.UnprojectPosition(centre + basis.X * cx - basis.Y * cy) - layer.Position) / layer.Scale;
-                low = low.Min(screen); high = high.Max(screen);
-            }
-            if (!_particleShapes.TryGetValue(shape, out var region))
-            {
-                int uv0 = (ushort)program.Half(0x8009aff0 + shape * 8), uv1 = (ushort)program.Half(0x8009aff2 + shape * 8), uv2 = (ushort)program.Half(0x8009aff4 + shape * 8);
-                int u = uv0 & 0xff, v = uv0 >> 8;
-                _particleShapes[shape] = region = new AtlasTexture { Atlas = ParticlePage(), Region = new Rect2(u, v, (uv1 & 0xff) - u + 1, (uv2 >> 8) - v + 1) };
-            }
-            int colour = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(p + 0x40)), abr = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(p + 0x48)) >> 5 & 3;
-            var tint = new Color((colour & 0xff) / 128f, (colour >> 8 & 0xff) / 128f, (colour >> 16 & 0xff) / 128f);
+            var texture = ParticlePage(k.Page); float width = texture.GetWidth(), height = texture.GetHeight();
+            Vector2 Screen(int x, int y) => new(x - WorldMapParticleDraw.OffsetX + SceneCentreX, y - centreY + SceneCentreY);
+            Vector2 Texel(ushort uv) => new((uv & 0xff) / width, (uv >> 8) / height);
+            int abr = k.Page >> 5 & 3;
+            var tint = new Color(k.R / 128f, k.G / 128f, k.B / 128f);
             var (blend, strength) = abr switch { 1 => (CanvasItemMaterial.BlendModeEnum.Add, 1f), 2 => (CanvasItemMaterial.BlendModeEnum.Sub, 1f), 3 => (CanvasItemMaterial.BlendModeEnum.Add, .25f), _ => (CanvasItemMaterial.BlendModeEnum.Mix, .5f) };
             tint = abr == 0 ? new Color(tint.R, tint.G, tint.B, strength) : new Color(tint.R * strength, tint.G * strength, tint.B * strength);
-            var size = high - low; if (size.X <= 0 || size.Y <= 0) continue;
-            _particleQuads.Add(new(region, low, size, tint, Blend: blend));
+            _particlePolygons.Add(new ScreenPolygon(texture, [Screen(k.X0, k.Y0), Screen(k.X1, k.Y1), Screen(k.X2, k.Y2), Screen(k.X3, k.Y3)],
+                [Texel(k.Uv0), Texel(k.Uv1), Texel(k.Uv2), Texel(k.Uv3)], [tint, tint, tint, tint], k.Depth / 64f, blend));
         }
-        if (_particleQuads.Count == 0) { _scene.HideScreenQuads(EffectsKey); return; }
-        if (_scene.ShowScreenQuads(EffectsKey, _particleQuads, Vector2.Zero) != Error.Ok) throw new InvalidOperationException("The map's particles could not be drawn.");
+        if (_particlePolygons.Count == 0) { _scene.HideScreenPolygons(EffectsKey); return; }
+        if (_scene.ShowScreenPolygons(EffectsKey, _particlePolygons) != Error.Ok) throw new InvalidOperationException("The map's particles could not be drawn.");
+    }
+
+    private readonly List<WorldMapParticlePacket> _cutscenePackets = new();
+    private readonly Dictionary<Node3D, string> _packetLooks = new();
+    private readonly Dictionary<(MeshInstance3D, int), BaseMaterial3D> _modelMaterials = new();
+
+    /// <summary>A landmark model as its packets stand in the buffer the frame draws (<see cref="WorldMapInstancePackets"/>): the
+    /// colour modulates the texels (0x80 leaves them) and a semi-transparent packet blends by its draw word's abr (0 half,
+    /// 1 add, 2 subtract, 3 add a quarter). The texture page and CLUT the writers point the packets at are not applied: the
+    /// map document binds each model group to its own decoded page with page-relative texel coordinates, which the loaded
+    /// meshes do not keep, so the model keeps its own texels.</summary>
+    private void PresentPackets(Node3D node, WorldMapInstancePackets packets, int buffer)
+    {
+        if (packets.Stride == 0) return;
+        var colour = packets.Colour[buffer & 1]; bool semi = packets.SemiTransparent(buffer); int abr = packets.Abr;
+        string look = $"{colour}/{semi}/{abr}";
+        if (_packetLooks.TryGetValue(node, out var shown) && shown == look) return;
+        _packetLooks[node] = look;
+        var tint = colour is { } rgb ? new Color(rgb.R / 128f, rgb.G / 128f, rgb.B / 128f) : new Color(1, 1, 1);
+        var (blend, strength) = !semi ? (BaseMaterial3D.BlendModeEnum.Mix, 1f) : abr switch { 1 => (BaseMaterial3D.BlendModeEnum.Add, 1f), 2 => (BaseMaterial3D.BlendModeEnum.Sub, 1f), 3 => (BaseMaterial3D.BlendModeEnum.Add, .25f), _ => (BaseMaterial3D.BlendModeEnum.Mix, .5f) };
+        tint = semi && abr == 0 ? new Color(tint.R, tint.G, tint.B, strength) : new Color(tint.R * strength, tint.G * strength, tint.B * strength);
+        foreach (var mesh in node.FindChildren("*", nameof(MeshInstance3D), true, false))
+        {
+            if (mesh is not MeshInstance3D model || model.Mesh == null) continue;
+            for (int surface = 0; surface < model.Mesh.GetSurfaceCount(); surface++)
+            {
+                if (!_modelMaterials.TryGetValue((model, surface), out var original))
+                {
+                    if (model.GetActiveMaterial(surface) is not BaseMaterial3D own) continue;
+                    _modelMaterials[(model, surface)] = original = own;
+                }
+                var material = (BaseMaterial3D)original.Duplicate();
+                material.AlbedoColor = original.AlbedoColor * tint; material.BlendMode = blend;
+                if (semi) { material.Transparency = BaseMaterial3D.TransparencyEnum.Alpha; material.DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled; }
+                model.SetSurfaceOverrideMaterial(surface, material);
+            }
+        }
+    }
+
+    /// <summary>The camera target the draw subtracts (8009be28 / 8009be30, map units): here the scene camera's own x and z,
+    /// so the short way round the map (80093534) is taken about what the camera sees.</summary>
+    private (int X, int Z) CameraTarget()
+    {
+        var eye = _scene.Camera.GlobalPosition; return ((int)Math.Round(eye.X * 64), (int)Math.Round(-eye.Z * 64));
+    }
+
+    /// <summary>The view 8009c808 the playable map's draw would build, read from the scene's camera (its terrain draw is the
+    /// scene's). 80089c78 rotates (place x - target x, place y, -(place z - target z)); the scene stands that vector at
+    /// (x, -y, z) / 64 from (target x, 0, -target z) / 64. So the rows are the camera's right, down and forward with y negated
+    /// (4.12), and the translation is that rotation applied to (target x, 0, -target z) less the scene eye (x, -y, z) * 64.</summary>
+    private BattlingMatrix CameraView(int targetX, int targetZ)
+    {
+        var camera = _scene.Camera; var basis = camera.GlobalBasis; var eye = camera.GlobalPosition;
+        static Vector3 Flip(Vector3 scene) => new(scene.X, -scene.Y, scene.Z);
+        Vector3 right = Flip(basis.X), down = -Flip(basis.Y), forward = -Flip(basis.Z);
+        static short S(float value) => (short)Math.Clamp(Math.Round(value * 4096), -0x8000, 0x7fff);
+        var view = new BattlingMatrix { M00 = S(right.X), M01 = S(right.Y), M02 = S(right.Z), M10 = S(down.X), M11 = S(down.Y), M12 = S(down.Z), M20 = S(forward.X), M21 = S(forward.Y), M22 = S(forward.Z) };
+        var offset = new Vector3(targetX, 0, -targetZ) - Flip(eye) * 64;
+        view.Tx = (int)Math.Round(right.Dot(offset)); view.Ty = (int)Math.Round(down.Dot(offset)); view.Tz = (int)Math.Round(forward.Dot(offset));
+        return view;
     }
 }

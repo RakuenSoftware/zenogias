@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 from unicorn import UC_HOOK_CODE
-from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0
+from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2,UC_MIPS_REG_PC,UC_MIPS_REG_RA,UC_MIPS_REG_SP,UC_MIPS_REG_V0,UC_MIPS_REG_T4,UC_MIPS_REG_ZERO,UC_MIPS_REG_S0,UC_MIPS_REG_S3
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from asset_pipeline.xenogears_disc import XenogearsDisc
@@ -45,16 +45,16 @@ DESTINATION=STATE+0x231a     # +0x231a field, +0x231c heading, +0x2320 entry
 SCRATCH_PAD=0x1f800000
 # Calls a task makes that only draw or talk to the GPU, CD or sound unit, with the role each has (wm.asm, exe.asm).
 STUBS={
-    0x80097440:'view matrix from the angles (form 0, not compared)',
-    0x80089c78:'effect draw',0x80085cdc:'sprite draw',0x8008615c:'sprite draw',0x800747dc:'object draw',
+    0x80085cdc:'sprite draw',0x8008615c:'sprite draw',0x800747dc:'object draw',
     0x800848f4:'landmark draw',0x800980d4:'terrain window keep (chunk requests)',0x800981c8:'sea draw',0x80096130:'sea draw',0x80098cc0:'sea draw',
     0x800983a0:'horizon draw',0x8009932c:'ordering-table link',0x80073b04:'shadow draw',0x800737ec:'shadow draw',
     0x80086798:'particle draw (calls the frame hook 8009cd40)',0x800740b8:'minimap draw',0x8004a14c:'GTE: SetBackColor',
-    0x80043a1c:'GPU: draw-mode word',0x80043e20:'GPU: draw-mode packet',0x80043bfc:'GPU: tile packet',
+    0x80043e20:'GPU: draw-mode packet',0x80043bfc:'GPU: tile packet',
     0x8004a12c:'GTE: SetGeomOffset',
 }
-# Form 0's view matrix from the angles (80097440, the draw form 8009d144 = 0) is not compared and stays stubbed. Form 1's
-# (80097244: the look-at of the camera record into 8009c808) runs as retail code: the camera-path task reads it back.
+# Both view builders run as retail code: form 0 (80097440, the angles) and form 1 (80097244: the look-at of the camera record
+# into 8009c808, which the camera-path task reads back). The particles' draw 80089c78 runs as retail code too: its
+# coprocessor instructions are emulated (see Gte), the packets it links are recorded (see Cutscene.packets).
 # Calls that are recorded with their arguments and then return 0: the sound unit (kernel) and the effect emitter start.
 LOGGED={
     0x80039e60:'sound: start (a0 = channel << 16 | sound)',0x8003a3b8:'sound: fade (a0, volume a1, frames a2)',
@@ -78,10 +78,21 @@ VIEW,WINDOW,WINDOW_START=0x8009c808,0x8009bbb4,0x80097bc0
 # served from a cleared arena in order (a task's buffers are its own; their addresses are not compared).
 # The map's effect emitters: [8009bcc0] points at the record metadata's section +0x18 (0x200 emitters of 0x54 bytes,
 # 800769b4..800769d0 / 800735c8..800735e4); [8009bdf4] at the 0x100 particles of 0x4c bytes 80088f64 allocates. Every set-up
-# calls 80088f64 (cleared emitter words, particles allocated), which runs as retail code here; the draw tasks' 80089748
-# (spawn and move) runs too; only 80089c78 (the particles' draw) stays stubbed. The emitter calls 80089160 / 800894c8 /
-# 80089514 are logged and then run.
-EMITTERS,PARTICLES,EFFECTS_INIT=0x8009bcc0,0x8009bdf4,0x80088f64
+# calls 80088f64 (cleared emitter words, particles allocated) and 8008901c (the two packet buffers [8009be1c] / [8009be20] of
+# 0x100 POLY_FT4, 80089028..80089100), which run as retail code here; the draw tasks' 80089748 (spawn and move) and 80089c78
+# (the draw) run too. The emitter calls 80089160 / 800894c8 / 80089514 are logged and then run.
+EMITTERS,PARTICLES,EFFECTS_INIT,PACKETS_INIT=0x8009bcc0,0x8009bdf4,0x80088f64,0x8008901c
+# The draw buffers 8009bc40 / 8009bcb8 ([8009be3c] alternates between them each frame): +0x70 their ordering tables. The
+# sandbox gives each a table of 0x100 slots (the draw's slots are SZ3 >> 4 < 0xc0).
+ORDERING_TABLES=(0x801cc000,0x801cc400)
+# GTE state the map program sets outside the routines run here: H = 0x100 (SetGeomScreen 8004a14c with 0x100,
+# 80072bc8..80072bd8, also stored at 8009bcdc), the offset x 0xa0 and y [8009be0c] (SetGeomOffset 8004a12c, 8007199c).
+PROJECTION,OFFSET_X,CENTRE_Y=0x100,0xa0,0x8009be0c
+DRAW,DRAWN=0x80089c78,0x8008a224
+# Kernel helpers without hardware access the task routines reach, which run as retail code even where a set-up's own call to
+# them is stubbed: memcpy 8003f968 (the packet writers copy the first buffer into the second), GetTPage 80043a1c, GetClut
+# 80043a58.
+PURE={0x8003f968,0x80043a1c,0x80043a58}
 EMITTER_CALLS=(0x80089160,0x800894c8,0x80089514)
 ALLOCATE_HEAP,RELEASE_HEAP,ARENA,ARENA_END=0x80031bdc,0x800320e8,0x801d4000,0x801f0000
 
@@ -105,6 +116,89 @@ def trunc_shift(value):
     return value>>12
 
 
+def _unr():
+    return [max(0,(0x40000//(index+0x100)+1)//2-0x101) for index in range(0x101)]
+UNR=_unr()
+
+
+class Gte:
+    """The coprocessor instructions of the particles' draw 80089c78 (the hardware's arithmetic): the routine's control and
+    data loads (ctc2 of the rotation and translation, lwc2 of the vectors) are replaced by nops and each command reads its
+    operands from the memory those loads read: MVMVA 4a486012 (sf=1, rotation x V0, no translation) at 80089fa4 with the
+    view copy 1f800028 and the vector 1f800020; RTPT 4a280030 at 8008a04c and RTPS 4a180001 at 8008a09c with the matrix
+    1f800048 (rotation +0, translation +0x14) and the corners 1f800000 / +8 / +0x10 and +0x18. cfc2 $31 (FLAG) writes t4;
+    each swc2 stores its register (MAC1..3 25..27, SXY0..2 12..14, SZ3 19) at its base register plus offset. RTPS: MAC =
+    (TR << 12 + R.V) >> 12, IR1/IR2 saturated to s16, SZ3 clamped to 0..0xffff, the unsigned Newton-Raphson division
+    (table UNR) of H by SZ3 (0x1ffff with the overflow flag when H >= 2 SZ3), SX/SY clamped to -0x400..0x3ff; FLAG bit 31
+    summarises bits 30..23 and 18..13 (the depth cue MAC0/IR0 is not computed)."""
+    COMMANDS={0x80089fa4:'mvmva',0x8008a04c:'rtpt',0x8008a09c:'rtps'}
+    FLAG_READS=(0x8008a054,0x8008a0a0)
+
+    def __init__(self,box,cpu):
+        self.box=box;self.cpu=cpu;self.mac=[0,0,0];self.sxy=[(0,0)]*3;self.sz=0;self.flag=0
+        program=box.program
+        for pc in range(DRAW,0x8008a2c8,4):
+            word=struct.unpack_from('<I',program,pc-0x8006faf0)[0];op=word>>26
+            if op in(0x12,0x32,0x3a):
+                box.write(pc,bytes(4))
+                if op==0x12 and word>>21&0x1f==6:continue          # ctc2
+                if op==0x32:continue                                 # lwc2
+                cpu.hook_add(UC_HOOK_CODE,self.step,begin=pc,end=pc,user_data=word)
+
+    def half(self,address,count):return struct.unpack('<%dh'%count,self.box.read(address,2*count))
+
+    def project(self,rotation,translation,vector):
+        flag=0;mac=[]
+        for row in range(3):
+            total=translation[row]*0x1000+sum(rotation[row*3+k]*vector[k] for k in range(3))
+            if total>=1<<43:flag|=1<<(30-row)
+            elif total<-(1<<43):flag|=1<<(27-row)
+            mac.append(wrap(total>>12))
+        if not -0x8000<=mac[0]<=0x7fff:flag|=1<<24
+        if not -0x8000<=mac[1]<=0x7fff:flag|=1<<23
+        ir1=max(-0x8000,min(0x7fff,mac[0]));ir2=max(-0x8000,min(0x7fff,mac[1]))
+        if not 0<=mac[2]<=0xffff:flag|=1<<18
+        sz=max(0,min(0xffff,mac[2]))
+        if PROJECTION<sz*2:
+            shift=0
+            while shift<16 and not (sz<<shift)&0x8000:shift+=1
+            numerator=PROJECTION<<shift;divisor=sz<<shift
+            u=UNR[(divisor-0x7fc0)>>7]+0x101
+            divisor=(0x2000080-divisor*u)>>8;divisor=(0x80+divisor*u)>>8
+            n=min(0x1ffff,(numerator*divisor+0x8000)>>16)
+        else:n=0x1ffff;flag|=1<<17
+        offset_y=self.box.word(CENTRE_Y)
+        x=(n*ir1+(OFFSET_X<<16))>>16;y=(n*ir2+(offset_y<<16))>>16
+        if not -0x400<=x<=0x3ff:flag|=1<<14
+        if not -0x400<=y<=0x3ff:flag|=1<<13
+        return (max(-0x400,min(0x3ff,x)),max(-0x400,min(0x3ff,y))),sz,flag
+
+    def step(self,cpu,address,size,word):
+        op=word>>26
+        if op==0x12 and address in self.COMMANDS:
+            kind=self.COMMANDS[address]
+            if kind=='mvmva':
+                r=self.half(SCRATCH_PAD+0x28,9);v=self.half(SCRATCH_PAD+0x20,3)
+                self.mac=[wrap(sum(r[row*3+k]*v[k] for k in range(3))>>12) for row in range(3)];return
+            r=self.half(SCRATCH_PAD+0x48,9);t=struct.unpack('<3i',self.box.read(SCRATCH_PAD+0x5c,12))
+            corners=[0,8,0x10] if kind=='rtpt' else [0x18]
+            self.flag=0
+            for at in corners:
+                point,self.sz,flag=self.project(r,t,self.half(SCRATCH_PAD+at,3));self.flag|=flag
+                self.sxy=self.sxy[1:]+[point]
+            if self.flag&0x7f87e000:self.flag|=0x80000000
+            return
+        if op==0x12:                                                 # cfc2 $31 -> t4
+            cpu.reg_write(UC_MIPS_REG_T4,self.flag);return
+        rt=word>>16&0x1f;base=word>>21&0x1f;offset=word&0xffff;offset-=0x10000 if offset&0x8000 else 0
+        target=(cpu.reg_read(UC_MIPS_REG_ZERO+base)+offset)&0xffffffff
+        if 25<=rt<=27:value=self.mac[rt-25]
+        elif 12<=rt<=14:x,y=self.sxy[rt-12];value=(x&0xffff)|(y&0xffff)<<16
+        elif rt==19:value=self.sz
+        else:raise AssertionError(f'swc2 of GTE register {rt} at {address:#x} is not emulated.')
+        self.box.word(target,value)
+
+
 class Cutscene:
     def __init__(self,box):
         self.box=box;self.cpu=box.cpu;self.program=box.program
@@ -113,9 +207,30 @@ class Cutscene:
         for address in LOGGED:self.cpu.hook_add(UC_HOOK_CODE,self.gte,begin=address,end=address)
         for address in (ALLOCATE_HEAP,RELEASE_HEAP):self.cpu.hook_add(UC_HOOK_CODE,self.heap,begin=address,end=address)
         self.arena=ARENA;self.memory=None;self.written=set()
-        self.saved={};self.log=[]
+        self.saved={};self.log=[];self.setup_stubs=set()
+        self.gte=Gte(box,self.cpu);self.drawn=[]
+        self.cpu.hook_add(UC_HOOK_CODE,self.packet,begin=DRAWN,end=DRAWN)
+        box.word(0x8009bc40+0x70,ORDERING_TABLES[0]);box.word(0x8009bcb8+0x70,ORDERING_TABLES[1])
         # [8009c620]: the landmark instances (a cleared block; place() fills one per placement).
         box.word(0x8009c620,LANDMARKS);box.write(LANDMARKS,bytes(0x54*INSTANCES));self.count=0
+
+    def packet(self,cpu,address,size,data):
+        """8008a224: a packet the draw is about to link: its particle (s0 - 6), the packet (s3) and SZ3 (1f8000b0)."""
+        particles=self.box.word(PARTICLES)&0xffffffff
+        self.drawn.append(((cpu.reg_read(UC_MIPS_REG_S0)-6-particles)//0x4c,cpu.reg_read(UC_MIPS_REG_S3),self.box.word(SCRATCH_PAD+0xb0)))
+
+    def packets(self):
+        """The packets the draw linked this frame, in particle order, as the digest the C# draw exports (WorldMapParticleDraw
+        .Digest): words {index, SZ3, x0, y0 .. x3, y3, r, g, b, draw word, uv0..uv3}, and their count."""
+        import hashlib
+        rows=[]
+        for index,at,depth in self.drawn:
+            prim=self.box.read(at,0x28)
+            xy=[value for o in (8,0x10,0x18,0x20) for value in struct.unpack_from('<2h',prim,o)]
+            uv=[struct.unpack_from('<H',prim,o)[0] for o in (0xc,0x14,0x1c,0x24)]
+            rows+= [index,depth,*xy,prim[4],prim[5],prim[6],struct.unpack_from('<H',prim,0x16)[0],*uv]
+        self.drawn=[]
+        return [hashlib.sha1(struct.pack('<%di'%len(rows),*rows)).hexdigest()[:16],len(rows)//18]
 
     def code(self,address):return struct.unpack_from('<I',self.program,address-0x8006faf0)[0]
 
@@ -133,9 +248,12 @@ class Cutscene:
     def stub(self,address):
         if address not in self.saved:self.saved[address]=self.box.read(address,8)
         self.box.write(address,struct.pack('<2I',0x03e00008,0x00001021))   # jr $ra / move $v0, $zero
+        self.cpu.ctl_remove_cache(address,address+8)
 
     def restore(self):
-        for address,data in self.saved.items():self.box.write(address,data)
+        # Unicorn keeps translated blocks across memory writes: each restored entry drops its cached (stubbed) block, or a
+        # routine the set-up stubbed would keep running as a stub in the frames.
+        for address,data in self.saved.items():self.box.write(address,data);self.cpu.ctl_remove_cache(address,address+len(data))
         self.saved.clear()
 
     def heap(self,cpu,address,size,data):
@@ -195,6 +313,24 @@ class Cutscene:
             box.call(0x8004a92c,at+0x18,at+0x20)
         box.half(LANDMARKS+0x150,1);self.count=count
 
+    def packet_buffers(self):
+        """Each instance's model (+0x40: a header whose +4 count is 2 here) and its two draw buffers' packet lists (+0x48 /
+        +0x4c, 0x50 cleared bytes each), which the draw-only writers (8007a06c, 8007ebbc, 800816dc, 80083108, 800809ec,
+        800831d8) fill; the model's own packets are not decoded, so the buffers start cleared."""
+        box=self.box
+        for index in range(self.count):
+            at=LANDMARKS+index*0x54;header=self.allocate(8);packets=self.allocate(0xa0)
+            box.write(header,struct.pack('<4xH2x',2));box.word(at+0x40,header);box.word(at+0x48,packets);box.word(at+0x4c,packets+0x50)
+
+    def allocate(self,size):
+        value=self.arena;self.arena=(self.arena+size+7)&~7;self.box.write(value,bytes(size));return value
+
+    def packet_lists(self):
+        """Both draw buffers' first two packets of every landmark instance (0xa0 bytes each, in instance order), hashed."""
+        import hashlib
+        data=b''.join(self.box.read(self.box.word(LANDMARKS+index*0x54+0x48)&0xffffffff,0xa0) for index in range(self.count))
+        return hashlib.sha1(data).hexdigest()[:16]
+
     def gte_more(self,cpu,address,a0,a1,a2):
         """The coprocessor routines the cutscene tasks reach, from the instruction sequences of the kernel (exe.asm):
         VectorNormal 80048d7c (SQR lm=1 sf=0 on the low halves, LZCS of the sum, table 80056b94 read from kernel memory,
@@ -253,7 +389,10 @@ class Cutscene:
         targets,_=self.calls(setup)
         # 80097bc0 (the terrain window's start, called with the focus) runs as retail code; its own calls are stubbed.
         if PLACE not in targets:raise AssertionError(f'Set-up {setup:x} does not place the landmarks (80084580).')
-        for target in set(targets)-{REGISTER,ALLOCATE,WINDOW_START,EFFECTS_INIT,*EMITTER_CALLS}:self.stub(target)
+        # The routines the set-up's calls are stubbed by stay stubbed in the frames (sound, CD, GPU, VSync, loaders), except
+        # the pure kernel helpers the draw-only packet writers use (PURE).
+        self.setup_stubs=set(targets)-{REGISTER,ALLOCATE,WINDOW_START,EFFECTS_INIT,PACKETS_INIT,*EMITTER_CALLS}
+        for target in self.setup_stubs:self.stub(target)
         for target in self.calls(WINDOW_START)[0]:self.stub(target)
         # 8009766c: the list is fixed here and cleared by the retail clear 800976c8.
         if ALLOCATE in targets:
@@ -264,7 +403,7 @@ class Cutscene:
         # (stubbed) fills it again around the window before a frame reads the terrain: the whole record's table is put back.
         box.write(CHUNK_TABLE,struct.pack('<256I',*(TERRAIN+index*2048 for index in range(256))))
         # 80071b9c: a cutscene mode loads map record mode + 1.
-        self.place(disc,mode+1)
+        self.place(disc,mode+1);self.packet_buffers()
         tasks=[]
         for slot in range(64):
             record=box.read(LIST+slot*0x80,0x80)
@@ -312,6 +451,8 @@ class Cutscene:
         words['lengths']=list(struct.unpack('<192H',box.read(lengths,384))) if lengths else []
         words['calls']=self.log;self.log=[]
         words['effects']=self.effects()
+        words['draw']=self.packets()
+        words['packets']=self.packet_lists()
         return slots,words
 
     def audit(self):
@@ -340,7 +481,7 @@ class Cutscene:
             update=struct.unpack_from('<I',record,0x1c)[0]
             if update:
                 for routine in struct.unpack_from('<2I',record,0x18):targets|=set(self.reach(routine))
-        for target in (targets&set(STUBS))-set(LOGGED):self.stub(target)
+        for target in ((targets&set(STUBS))|(self.setup_stubs-PURE))-set(LOGGED):self.stub(target)
         self.call(RUN);self.restore()
 
     def reach(self,routine,seen=None):
@@ -417,6 +558,52 @@ def run(disc,mode,script,progress,audit=False):
     return dict(mode=mode,script=script,seed=SEEDS[script],arrival=ARRIVALS[script],setup=plan['setup'],free=plan['free'],tasks=[[a,b] for a,b in plan['tasks']],calls=plan['calls'],frames=frames,exit=exit_)
 
 
+PLAYABLE_SEED=0x6b8b4567
+MOVER=0x801cd000               # a task record for 8008c1dc (+0x28..+0x30 the place, +0x5c the heading)
+
+
+def playable(disc,progress,start=None,frames=600):
+    """The playable map's effects (--export-playable): the record mode 1 selects for the progress (80071b9c, which writes its
+    index, the configuration, to 8009c610); 80088f64 and 8008901c as the set-up runs them; the set-up's own instructions
+    8007290c..80072938 (group 0xe started when 8009c610 is 0); then per frame the party task's trail (8008a8a8..8008a930: a
+    frame whose place moved runs 8008c1dc(0x2f, task, 1f800000), a still frame 800894c8(0x2f)) for a party walking in x and
+    z over the map, and the draw task's 80089748 and 80089c78 with the form-0 view 80097440 of a camera behind and above
+    the party (8009be28 the party's place). Each frame exports the view, target and centre y the draw used, the place and
+    heading, the emitter and particle digests, the live count, the draw's packet digest and count and the seed word."""
+    box=Sandbox(disc);cut=Cutscene(box)
+    # 80071be0..80071bf8: entry 8009b57c + n * 8 for the band n (1-based), so the record table index (0x8009b584 + i * 8,
+    # the C# configuration) is n - 1, which 8009c610 keeps.
+    box.call(0x80071b9c,1,progress);record=box.word(0x8009c610)
+    retail=RetailMap(disc,box.program,record);box.load_map(retail)
+    box.word(EMITTERS,0x80180000+struct.unpack_from('<I',retail.metadata,0x18)[0]);box.word(SEED,PLAYABLE_SEED)
+    box.write(0x8009c184,struct.pack('<256I',*(0x80100000+index*2048 for index in range(256))))
+    cut.call(EFFECTS_INIT);cut.call(PACKETS_INIT)
+    box.cpu.emu_start(0x8007290c,0x8007293c,count=100000)
+    box.word(0x8009be3c,0x8009bc40);box.word(0x8009d7f0,1);box.half(CENTRE_Y,0x70)
+    # The walk, 6 units in x and 3 in z a frame, standing still every 50th frame: from the start given (a stretch that
+    # enters and leaves terrain type 3, the trail's), else from the group 0xe emitter's first offset (record metadata) less
+    # 0x300 in x.
+    emitter=0x80180000+struct.unpack_from('<I',retail.metadata,0x18)[0]+0xe*8*0x54
+    sx,sy,sz=struct.unpack('<3h',box.read(emitter+0x24,6))
+    x,z,y=((sx-0x300)<<12,sz<<12,sy<<12) if start is None else (start[0]<<12,start[1]<<12,0);heading=0x400
+    rows=[];last=None
+    for frame in range(frames):
+        buffer=box.word(0x8009be3c)&0xffffffff;box.word(0x8009be3c,0x8009bc40+0x78 if buffer==0x8009bc40 else 0x8009bc40);box.word(0x8009d7f0,box.word(0x8009d7f0)==0)
+        if frame%50!=49:x+=6<<12;z+=3<<12
+        box.write(MOVER+0x28,struct.pack('<3i',x,y,z));box.word(MOVER+0x5c,heading)
+        moving=last is not None and last!=(x,z);last=(x,z)
+        if moving:
+            box.cpu.reg_write(UC_MIPS_REG_A2,SCRATCH_PAD);box.call(0x8008c1dc,0x2f,MOVER)
+        else:box.call(0x800894c8,0x2f)
+        # The camera record 8009bd40 (eye relative to the target) and the angles 8009bd38: 0x300 behind, 0x200 above.
+        box.write(TARGET,struct.pack('<3i',x,y,z));box.write(CAMERA,struct.pack('<3h',0,-0x200,-0x300));box.write(ANGLES,struct.pack('<3h',-0x130,0,0))
+        cut.cpu.reg_write(UC_MIPS_REG_A0,CAMERA);cut.call(0x80097440)
+        cut.call(0x80089748);cut.call(DRAW)
+        view=list(struct.unpack('<9h',box.read(VIEW,18)))+list(struct.unpack('<3i',box.read(VIEW+0x14,12)))
+        rows.append(dict(place=[x,y,z,heading],moving=int(moving),view=view,target=[x>>12,z>>12],centre=box.half(CENTRE_Y),effects=cut.effects(),draw=cut.packets(),seed=box.word(SEED)&0xffffffff,terrain=box.call(0x80093f18,MOVER+0x28)))
+    return dict(progress=progress,record=record,index=record,start=list(start or ()),seed=PLAYABLE_SEED,frames=rows)
+
+
 def main():
     repository=Path(__file__).resolve().parents[1]
     parser=argparse.ArgumentParser(description=__doc__)
@@ -425,6 +612,7 @@ def main():
     parser.add_argument('--export-cases',type=Path)
     parser.add_argument('--export-setups',type=Path)
     parser.add_argument('--export-surface',type=Path,help='80093a5c at random points of the cutscene records (sea surface contract)')
+    parser.add_argument('--export-playable',type=Path,help="the playable map's effects and draw (records 1 and 2)")
     parser.add_argument('--audit',action='store_true',help='list the memory the frames write that the snapshot does not compare')
     args=parser.parse_args()
     cases=[]
@@ -462,6 +650,14 @@ def main():
                     surface.append([record,x,z,clock,phase,wrap(cut.cpu.reg_read(UC_MIPS_REG_V0))])
             args.export_surface.write_text(json.dumps(surface,separators=(',',':'))+'\n')
             print(f'XENO_WORLDMAP_SURFACE_ORACLE points={len(surface)} records=2,11,13,15 nonzero={sum(1 for row in surface if row[5])}',flush=True)
+        if args.export_playable:
+            playables=[]
+            # Progress 0 (configuration 0: group 0xe runs) and 30 (configuration 1); the start (17408, 11776) walks
+            # in and out of terrain type 3 nine times in 600 frames on both records.
+            for progress,start in ((0,None),(0,(17408,11776)),(30,(17408,11776))):
+                case=playable(disc,progress,start);playables.append(case);rows=case['frames']
+                print(f'XENO_WORLDMAP_PLAYABLE_EFFECTS record={case["record"]} index={case["index"]} frames={len(rows)} live={sum(r["effects"][2] for r in rows)} drawn={sum(r["draw"][1] for r in rows)} moving={sum(r["moving"] for r in rows)} terrain3={sum(r["terrain"]==3 for r in rows)}',flush=True)
+            args.export_playable.write_text(json.dumps(playables,separators=(',',':'))+'\n')
     if args.export_cases:args.export_cases.write_text(json.dumps(cases,separators=(',',':'))+'\n')
     if args.export_setups:args.export_setups.write_text(json.dumps(setups,separators=(',',':'))+'\n')
     print(f'XENO_WORLDMAP_CUTSCENE_ORACLE cases={len(cases)} frames={sum(len(c["frames"]) for c in cases)} modes={args.modes}',flush=True)

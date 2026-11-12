@@ -191,7 +191,7 @@ public static partial class WorldMapCutsceneRoutines
 
     /// <summary>
     /// The growing rings 8007b200 / 8007b394 and its copy 8007b604 / 8007b798, the same code over landmark instances b, b+1
-    /// (b 4 and 6, the immediate of 8007b23c / 8007b640). Init: 8007a06c makes b and b+1 semi-transparent (draw only); +0x50,
+    /// (b 4 and 6, the immediate of 8007b23c / 8007b640). Init: 8007a06c makes b and b+1 semi-transparent; +0x50,
     /// +0x54 cleared; instances b+2 and b+3 take the base matrix scaled by (0, 0x1000, 0) and are hidden; the task ends (3)
     /// until a message runs it. Update: a message shows b and b+1; both stand at (focus x, -0x40, focus z) in map units;
     /// +0x50 grows 0x180 a frame and, past 0x800, +0x54 too, each held at 0x7f00; b's rotation is the base matrix (8009a180)
@@ -238,6 +238,7 @@ public static partial class WorldMapCutsceneRoutines
             int b = Base(program);
             slot.Word(0x54, 0); slot.Word(0x50, 0);
             var scaled = map.BaseMatrix(); BattlingMath.ScaleMatrix(ref scaled, slot.Word(0x50), 0x1000, slot.Word(0x50));
+            map.Instances[b].Packets.Glow(); map.Instances[b + 1].Packets.Glow();                      // 8007b25c (b, b + 1)
             foreach (int index in new[] { b + 2, b + 3 }) { var part = map.Instances[index]; part.Rotation = scaled; part.Turned = true; part.Hidden = 1; }
             return 3;
         }

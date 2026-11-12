@@ -79,6 +79,18 @@ public sealed class WorldMapEffects
         }
     }
 
+    /// <summary>8008c1dc(group, mover, scratch): on terrain type 3 under the mover's place (80093f18) the group starts
+    /// (80089160) at the place (+0x28..+0x30 &gt;&gt; 12) with the direction (0, heading +0x5c, 0); on any other terrain it stops
+    /// (800894c8). <paramref name="x"/>, <paramref name="y"/>, <paramref name="z"/> are 20.12.</summary>
+    public void TerrainTrail(WorldMapPackage map, int group, int x, int y, int z, int heading)
+    {
+        var program = map.Program;
+        foreach (var (address, code) in new (long, uint)[] { (0x8008c1fc, 0x0c024fc6), (0x8008c20c, 0x24030003), (0x8008c210, 0x14430015), (0x8008c250, 0x8e22005c), (0x8008c258, 0x0c022458), (0x8008c268, 0x0c022532) })
+            if (program.Code(address) != code) throw new InvalidDataException($"Unverified terrain trail 8008c1dc: {address:x8} holds {program.Code(address):x8}, expected {code:x8}.");
+        if ((short)map.TerrainType(x, z) == 3) StartGroup(group, ((short)(x >> 12), (short)(y >> 12), (short)(z >> 12), 0), (0, (short)heading, 0));
+        else StopGroup(group);
+    }
+
     /// <summary>800894c8: the group's eight emitters turned off (flag 0x80 cleared); their particles live on.</summary>
     public void StopGroup(int group) { for (int member = 0; member < GroupSize; member++) Emitters[(group * GroupSize + member) * EmitterSize + 0x4f] &= 0x7f; }
 
